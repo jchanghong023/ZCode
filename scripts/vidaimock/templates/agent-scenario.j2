@@ -1,0 +1,340 @@
+{% import "00-wire.j2" as wire -%}
+
+{# Acceptance sequence only: the two reserved root turns each read, write and delegate.
+   Their child turns (including the first child's follow-up) read and write, never delegate.
+   Ordinary Chat and the separate mixed-outcome scenario keep their own contracts. #}
+
+{% macro has_tool(tools, name) -%}
+  {%- for tool in tools -%}
+    {%- if tool.type == "function" and tool.function.name == name -%}yes{%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro message_text(content) -%}
+  {%- if content is string -%}
+    {{- content -}}
+  {%- elif content is iterable -%}
+    {%- for part in content -%}
+      {%- if part.type == "text" and part.text is string -%}
+        {{- part.text -}}{{- "\n" -}}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro write_succeeded(result, path) -%}
+  {%- if result is matching("Successfully wrote [0-9]+ bytes to ") and result is containing(path) -%}yes{%- endif -%}
+{%- endmacro %}
+
+{% macro task_completed(result, reply) -%}
+  {%- if result is matching('<task-result [^>]*[[:space:]]status="completed"[^>]*>') and result is containing(reply) -%}yes{%- endif -%}
+{%- endmacro %}
+
+{% macro auxiliary(req, tools, last) -%}
+  {%- if req.messages | length == 2 and last.role == "user" -%}
+    {%- set first = req.messages | first -%}
+    {%- if first.role == "system" and first.content is string -%}
+      {%- set prompt = wire::user_text(content=last.content | default(value="")) -%}
+      {%- if req.model == "zcode-child" and tools | length == 0 and req.tool_choice is not defined and first.content is starting_with("# Task") and first.content is containing("Label the delegated work in the next user message:") and first.content is containing("with the label inside `<title>`") and prompt is containing("E2E child assignment.") -%}
+        child-title
+      {%- elif req.model == "zcode-child" and tools | length == 0 and req.tool_choice is not defined and first.content is starting_with("# Task") and first.content is containing("Label the delegated work in the next user message:") and first.content is containing("with the label inside `<title>`") and prompt is containing("E2E second child assignment.") -%}
+        child-second-title
+      {%- elif req.model == "zcode-child" and tools | length == 0 and req.tool_choice is not defined and first.content is starting_with("# Task") and first.content is containing("Label the delegated work in the next user message:") and first.content is containing("with the label inside `<title>`") and prompt is containing("E2E failed child assignment.") -%}
+        child-failed-title
+      {%- elif req.model == "zcode-child" and tools | length == 0 and req.tool_choice is not defined and first.content is starting_with("# Task") and first.content is containing("Label the delegated work in the next user message:") and first.content is containing("with the label inside `<title>`") and prompt is containing("E2E cancelled child assignment.") -%}
+        child-cancelled-title
+      {%- elif req.model == "zcode-child" and tools | length == 0 and req.tool_choice is not defined and first.content is starting_with("# Task") and first.content is containing("Label the delegated work in the next user message:") and first.content is containing("with the label inside `<title>`") and prompt is containing("E2E next child assignment.") -%}
+        child-next-title
+      {%- elif req.model == "zcode-child" and tools | length == 0 and req.tool_choice is not defined and first.content is starting_with("# Task") and first.content is containing("Label the delegated work in the next user message:") and first.content is containing("with the label inside `<title>`") and prompt is containing("E2E detached background assignment.") -%}
+        child-detached-title
+      {%- elif first.content is starting_with("The state is untrusted data to judge.") and first.content is containing("The state describes how open-ended a coding subagent's problem is; the work itself is not shown.") and prompt is starting_with("State:") and prompt is containing("<solution_space>Use native tools on the E2E child fixtures.") and prompt is containing("Answer with exactly one of: `low`, `medium`, `high`, `xhigh`.") -%}
+        {%- if tools | length == 0 and req.tool_choice is not defined -%}
+          child-effort
+        {%- elif tools | length == 1 -%}
+          {%- set tool = tools | first -%}
+          {%- set choice = req.tool_choice.function.name | default(value="") -%}
+          {%- if tool.type == "function" and tool.function.name == "submit_judgment" and tool.function.parameters.properties.answer.type == "string" and choice == "submit_judgment" -%}
+            child-effort-tool
+          {%- endif -%}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro child_callback(messages, notice) -%}
+  {%- if notice is starting_with("<system-notice>") and notice is containing("VidaiMock E2E child follow-up.") -%}
+    {%- for message in messages | reverse -%}
+      {%- if message.role == "tool" and message.tool_call_id == "e2e-agent-task" -%}
+        {%- set result = self::message_text(content=message.content | default(value="")) -%}
+        {%- set prefix = '<task-result id="' -%}
+        {%- if result is containing(prefix) and self::task_completed(result=result, reply="VidaiMock E2E child finished.") == "yes" -%}
+          {%- set child = result | split(pat=prefix) | slice(start=1) | first | split(pat='"') | first -%}
+          {%- if child is matching("^[A-Za-z0-9_-]+$") -%}
+            {%- set pattern = '^<system-notice>[[:space:]]+Background job ' ~ child ~ ' has completed[.][[:space:]]+Resume your work using the result below[.][[:space:]]+<task-result id="' ~ child ~ '" agent="task" status="completed" model="vidaimock-e2e/zcode-child(:[a-z]+)?" duration="[^"]+">[[:space:]]+<output>[[:space:]]+VidaiMock E2E child follow-up[.][[:space:]]+</output>[[:space:]]+</task-result>[[:space:]]+</system-notice>$' -%}
+            {%- if notice is matching(pattern) -%}yes{%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- break -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro latest_user_text(messages) -%}
+  {%- for message in messages | reverse -%}
+    {%- if message.role == "user" -%}
+      {{- wire::user_text(content=message.content | default(value="")) -}}
+      {%- break -%}
+    {%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro stage(req) -%}
+  {%- set messages = req.messages | default(value=[]) -%}
+  {%- if messages | length == 0 -%}unexpected
+  {%- else -%}
+    {%- set last = messages | last -%}
+    {%- set raw = last.content | default(value="") -%}
+    {%- set content = raw | json_encode() -%}
+    {%- set result = self::message_text(content=raw) -%}
+    {%- set user_prompt = wire::user_text(content=raw) -%}
+    {%- set id = last.tool_call_id | default(value="") -%}
+    {%- set tools = req.tools | default(value=[]) -%}
+    {%- set auxiliary = self::auxiliary(req=req, tools=tools, last=last) -%}
+    {%- if auxiliary != "" -%}
+      {{- auxiliary -}}
+    {%- elif req.model in ["zcode-agent", "zcode-chat", "zcode-requirements"] -%}
+      {# The pinned OpenAI adapter serializes the SDK developer text-part notice as role=user. #}
+      {%- if req.model == "zcode-chat" and last.role == "user" and result is starting_with("<system-notice>") and result is matching('Background job [A-Za-z0-9_-]+ has completed[.]') and self::task_completed(result=result, reply="VidaiMock E2E detached child finished.") == "yes" -%}
+        agent-detached-ack
+      {%- elif last.role == "user" and self::child_callback(messages=messages, notice=wire::user_text(content=raw)) == "yes" -%}
+        agent-background-ack
+      {%- elif req.model == "zcode-chat" and last.role == "user" and user_prompt is matching('^E2E delegate to background child[.]( [a-f0-9]{8})?$') -%}
+        {%- if self::has_tool(tools=tools, name="task") == "yes" -%}agent-detached-task{%- else -%}task-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-detached-task" -%}
+        {%- if result is matching('^Spawned agent `[A-Za-z0-9_-]+` [(]job `[A-Za-z0-9_-]+`[)][.]') -%}agent-detached-done{%- else -%}task-unconfirmed{%- endif -%}
+      {%- elif last.role == "user" and (wire::user_text(content=raw) == "E2E delegate to child." or (req.model != "zcode-requirements" and wire::user_text(content=raw) == "E2E delegate to child and stop.")) -%}
+        {%- if self::has_tool(tools=tools, name="read") == "yes" -%}agent-read{%- else -%}read-unavailable{%- endif -%}
+      {%- elif last.role == "user" and wire::user_text(content=raw) == "E2E delegate to another child." -%}
+        {%- if self::has_tool(tools=tools, name="read") == "yes" -%}agent-next-read{%- else -%}read-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-next-read" -%}
+        {%- if result is not containing("E2E_PARENT_TOOL_PROOF") -%}read-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="write") == "yes" -%}agent-next-write
+        {%- else -%}write-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-next-write" -%}
+        {%- if self::write_succeeded(result=result, path="parent-agent-output.txt") != "yes" -%}write-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="task") == "yes" -%}agent-next-task
+        {%- else -%}task-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-next-task" -%}
+        {%- if self::task_completed(result=result, reply="VidaiMock E2E next child finished.") == "yes" -%}agent-next-done
+        {%- else -%}task-unconfirmed{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-read" -%}
+        {%- if result is not containing("E2E_PARENT_TOOL_PROOF") -%}read-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="write") == "yes" -%}agent-write
+        {%- else -%}write-unavailable
+        {%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-write" -%}
+        {%- if self::write_succeeded(result=result, path="parent-agent-output.txt") != "yes" -%}write-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="task") == "yes" -%}agent-task
+        {%- else -%}task-unavailable
+        {%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-task" -%}
+        {%- if self::task_completed(result=result, reply="VidaiMock E2E child finished.") != "yes" -%}task-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="task") == "yes" -%}agent-second-task
+        {%- else -%}task-unavailable
+        {%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-second-task" -%}
+        {%- if self::task_completed(result=result, reply="VidaiMock E2E second child finished.") != "yes" -%}task-unconfirmed
+        {%- elif self::latest_user_text(messages=messages) == "E2E mix child outcomes." -%}agent-mixed-done
+        {%- else -%}agent-done
+        {%- endif -%}
+      {%- elif last.role == "user" and wire::user_text(content=raw) in ["E2E recover child outcomes.", "E2E mix child outcomes."] -%}
+        {%- if self::has_tool(tools=tools, name="task") == "yes" -%}agent-recover-failed-task{%- else -%}task-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-recover-failed-task" -%}
+        {%- if result is not matching('<task-result [^>]*[[:space:]]status="failed \(exit 1\)"[^>]*>') or result is not containing("schema_violation") -%}child-outcome-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="task") == "yes" -%}agent-recover-cancelled-task
+        {%- else -%}task-unavailable
+        {%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-agent-recover-cancelled-task" -%}
+        {%- if result is not matching('<task-result [^>]*[[:space:]]status="cancelled"[^>]*>') or result is not containing("E2E child cancelled by native yield.") -%}child-outcome-unconfirmed
+        {%- elif self::latest_user_text(messages=messages) != "E2E mix child outcomes." -%}agent-recover-done
+        {%- elif self::has_tool(tools=tools, name="read") == "yes" -%}agent-read
+        {%- else -%}read-unavailable
+        {%- endif -%}
+      {%- else -%}unexpected-parent
+      {%- endif -%}
+    {%- elif req.model == "zcode-child" -%}
+      {%- if last.role == "user" and wire::user_text(content=raw) == "E2E child input drained after parent stop." -%}
+        {%- set_global stop_verification_seen = false -%}
+        {%- set_global stop_assignment_seen = false -%}
+        {%- for message in messages | reverse -%}
+          {%- if message.role == "tool" and message.tool_call_id == "e2e-child-second-verify" -%}
+            {%- set proof = self::message_text(content=message.content | default(value="")) -%}
+            {%- set_global stop_verification_seen = proof is containing("E2E_SECOND_CHILD_WROTE") -%}
+          {%- elif stop_verification_seen and message.role == "user" -%}
+            {%- set assignment = wire::user_text(content=message.content | default(value="")) -%}
+            {%- if assignment is containing("E2E second child assignment. Wait for the operator to stop the parent.") -%}
+              {%- set_global stop_assignment_seen = true -%}
+              {%- break -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- if stop_assignment_seen -%}child-stopped-steer
+        {%- else -%}unexpected-child
+        {%- endif -%}
+      {%- elif last.role == "user" and content is containing("E2E follow up with child.") -%}
+        {%- set_global child_reply_seen = false -%}
+        {%- for message in messages -%}
+          {%- set previous = message.content | default(value="") | json_encode() -%}
+          {%- if message.role == "assistant" and previous is containing("VidaiMock E2E child finished.") -%}
+            {%- set_global child_reply_seen = true -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- if not child_reply_seen -%}child-history-missing
+        {%- elif self::has_tool(tools=tools, name="read") == "yes" -%}child-followup-read
+        {%- else -%}read-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-followup-read" -%}
+        {%- if result is not containing("E2E_CHILD_TOOL_PROOF") -%}read-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="write") == "yes" -%}child-followup-write
+        {%- else -%}write-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-followup-write" -%}
+        {%- if self::write_succeeded(result=result, path="child-followup-agent-output.txt") == "yes" -%}child-followup
+        {%- else -%}write-unconfirmed{%- endif -%}
+      {%- elif last.role == "user" and content is containing("E2E detached background assignment.") -%}
+        child-detached-done
+      {%- elif last.role == "user" and content is containing("E2E next child assignment.") -%}
+        {%- if self::has_tool(tools=tools, name="read") == "yes" -%}child-next-read{%- else -%}read-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-next-read" -%}
+        {%- if result is not containing("E2E_CHILD_TOOL_PROOF") -%}read-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="write") == "yes" -%}child-next-write
+        {%- else -%}write-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-next-write" -%}
+        {%- if self::write_succeeded(result=result, path="child-next-agent-output.txt") == "yes" -%}child-next-done
+        {%- else -%}write-unconfirmed{%- endif -%}
+      {%- elif last.role == "user" and content is containing("E2E child assignment.") -%}
+        {%- if self::has_tool(tools=tools, name="read") == "yes" -%}child-read{%- else -%}read-unavailable{%- endif -%}
+      {%- elif last.role == "user" and content is containing("E2E second child assignment.") -%}
+        {%- if self::has_tool(tools=tools, name="read") == "yes" -%}child-second-read{%- else -%}read-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-read" -%}
+        {%- if result is not containing("E2E_CHILD_TOOL_PROOF") -%}read-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="write") == "yes" -%}child-write
+        {%- else -%}write-unavailable
+        {%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-write" -%}
+        {%- if self::write_succeeded(result=result, path="child-agent-output.txt") == "yes" -%}child-done{%- else -%}write-unconfirmed{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-second-read" -%}
+        {%- if result is not containing("E2E_CHILD_SECOND_TOOL_PROOF") -%}read-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="write") == "yes" -%}child-second-write
+        {%- else -%}write-unavailable
+        {%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-second-write" -%}
+        {%- if self::write_succeeded(result=result, path="child-second-agent-output.txt") != "yes" -%}write-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="read") == "yes" -%}child-second-verify
+        {%- else -%}read-unavailable
+        {%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-second-verify" -%}
+        {%- set assignment = self::latest_user_text(messages=messages) -%}
+        {%- if result is not containing("E2E_SECOND_CHILD_WROTE") -%}read-unconfirmed
+        {%- elif assignment is containing("E2E second child assignment. Wait for the operator to stop the parent.") -%}child-second-await-stop
+        {%- else -%}child-second-done
+        {%- endif -%}
+      {%- elif last.role == "user" and content is containing("E2E failed child assignment.") -%}
+        {%- if self::has_tool(tools=tools, name="yield") == "yes" -%}child-record-proof{%- else -%}yield-unavailable{%- endif -%}
+      {%- elif last.role == "tool" and id == "e2e-child-record-proof" -%}
+        {%- if result is not containing("Result submitted.") -%}child-outcome-unconfirmed
+        {%- elif self::has_tool(tools=tools, name="yield") == "yes" -%}child-finish-proof
+        {%- else -%}yield-unavailable
+        {%- endif -%}
+      {%- elif last.role == "user" and content is containing("E2E cancelled child assignment.") -%}
+        {%- if self::has_tool(tools=tools, name="yield") == "yes" -%}child-cancel-yield{%- else -%}yield-unavailable{%- endif -%}
+      {%- else -%}unexpected-child
+      {%- endif -%}
+    {%- else -%}unexpected
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_name(stage) -%}
+  {%- if stage in ["agent-task", "agent-second-task", "agent-next-task", "agent-detached-task", "agent-recover-failed-task", "agent-recover-cancelled-task"] -%}task
+  {%- elif stage in ["child-record-proof", "child-finish-proof", "child-cancel-yield"] -%}yield
+  {%- elif stage is ending_with("-read") or stage == "child-second-verify" -%}read
+  {%- elif stage is ending_with("-write") -%}write
+  {%- elif stage == "child-effort-tool" -%}submit_judgment
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_args(stage, messages) -%}
+  {%- if stage in ["agent-read", "agent-next-read"] -%}{"path":"parent-tool.txt"}
+  {%- elif stage == "agent-write" -%}{"path":"parent-agent-output.txt","content":"E2E_PARENT_AGENT_WROTE\n"}
+  {%- elif stage == "agent-task" -%}{"agent":"task","task":"E2E child assignment.","solutionSpace":"Use native tools on the E2E child fixtures. Read child-tool.txt and write child-agent-output.txt."}
+  {%- elif stage == "agent-detached-task" -%}{"agent":"task","task":"E2E detached background assignment.","solutionSpace":"Reply from the independent child without tools."}
+  {%- elif stage == "agent-next-write" -%}{"path":"parent-agent-output.txt","content":"E2E_PARENT_AGENT_NEXT_WROTE\n"}
+  {%- elif stage == "agent-next-task" -%}{"agent":"task","task":"E2E next child assignment.","solutionSpace":"Use native tools on the E2E child fixtures. Read child-tool.txt and write child-next-agent-output.txt."}
+  {%- elif stage == "agent-second-task" -%}
+    {%- set assignment = "E2E second child assignment." -%}
+    {%- if self::latest_user_text(messages=messages) == "E2E delegate to child and stop." -%}
+      {%- set assignment = assignment ~ " Wait for the operator to stop the parent." -%}
+    {%- endif -%}
+    {"agent":"task","task":{{ assignment | json_encode() }},"solutionSpace":"Use native tools on the E2E child fixtures. Read child-second-tool.txt and write child-second-agent-output.txt."}
+  {%- elif stage in ["child-read", "child-next-read", "child-followup-read"] -%}{"path":"child-tool.txt"}
+  {%- elif stage == "child-write" -%}{"path":"child-agent-output.txt","content":"E2E_FIRST_CHILD_WROTE\n"}
+  {%- elif stage == "child-next-write" -%}{"path":"child-next-agent-output.txt","content":"E2E_NEXT_CHILD_WROTE\n"}
+  {%- elif stage == "child-followup-write" -%}{"path":"child-followup-agent-output.txt","content":"E2E_CHILD_FOLLOWUP_WROTE\n"}
+  {%- elif stage == "child-second-read" -%}{"path":"child-second-tool.txt"}
+  {%- elif stage == "child-second-write" -%}{"path":"child-second-agent-output.txt","content":"E2E_SECOND_CHILD_WROTE\n"}
+  {%- elif stage == "child-second-verify" -%}{"path":"child-second-agent-output.txt"}
+  {%- elif stage == "child-effort-tool" -%}{"answer":"low"}
+  {%- elif stage == "agent-recover-failed-task" -%}{"agent":"task","task":"E2E failed child assignment.","solutionSpace":"Use native tools on the E2E child fixtures. Submit only the proof via yield.","outputSchema":{"type":"object","properties":{"proof":{"type":"string"},"missing":{"type":"string"}},"required":["proof","missing"]},"schemaMode":"strict"}
+  {%- elif stage == "agent-recover-cancelled-task" -%}{"agent":"task","task":"E2E cancelled child assignment.","solutionSpace":"Use native tools on the E2E child fixtures. Stop with a reason via yield.","outputSchema":{"type":"object","properties":{"proof":{"type":"string"},"missing":{"type":"string"}},"required":["proof","missing"]},"schemaMode":"strict"}
+  {%- elif stage == "child-record-proof" -%}{"type":["proof"],"data":"E2E child partial proof."}
+  {%- elif stage == "child-finish-proof" -%}{"type":"result"}
+  {%- elif stage == "child-cancel-yield" -%}{"error":"E2E child cancelled by native yield."}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro text(stage) -%}
+  {%- if stage == "agent-done" -%}VidaiMock E2E agent finished.
+  {%- elif stage == "agent-next-done" -%}VidaiMock E2E next agent turn finished.
+  {%- elif stage == "agent-background-ack" -%}VidaiMock E2E background result acknowledged.
+  {%- elif stage == "agent-detached-done" -%}VidaiMock E2E background Task dispatched.
+  {%- elif stage == "agent-detached-ack" -%}VidaiMock E2E background Task result received.
+  {%- elif stage == "child-done" -%}VidaiMock E2E child finished.
+  {%- elif stage == "child-detached-done" -%}VidaiMock E2E detached child finished.
+  {%- elif stage == "child-next-done" -%}VidaiMock E2E next child finished.
+  {%- elif stage in ["child-second-done", "child-second-await-stop"] -%}VidaiMock E2E second child finished.
+  {%- elif stage == "child-stopped-steer" -%}VidaiMock E2E stopped-child steer processed.
+  {%- elif stage == "child-followup" -%}VidaiMock E2E child follow-up.
+  {%- elif stage == "child-title" -%}<title>e2e-child</title>
+  {%- elif stage == "child-next-title" -%}<title>e2e-child-next</title>
+  {%- elif stage == "child-detached-title" -%}<title>e2e-child-detached</title>
+  {%- elif stage == "child-second-title" -%}<title>e2e-child-second</title>
+  {%- elif stage == "child-effort" -%}low
+  {%- elif stage == "child-failed-title" -%}<title>e2e-child-failed</title>
+  {%- elif stage == "child-cancelled-title" -%}<title>e2e-child-cancelled</title>
+  {%- elif stage == "agent-recover-done" -%}VidaiMock E2E child outcomes verified.
+  {%- elif stage == "agent-mixed-done" -%}VidaiMock E2E mixed child outcomes verified.
+  {%- elif stage == "child-outcome-unconfirmed" -%}VidaiMock E2E did not receive the expected native tool result.
+  {%- elif stage == "yield-unavailable" -%}VidaiMock E2E child request did not offer the native yield tool.
+  {%- elif stage == "task-unavailable" -%}VidaiMock E2E parent request did not offer the native task tool.
+  {%- elif stage == "task-unconfirmed" -%}VidaiMock E2E parent did not receive a completed task result with the child reply.
+  {%- elif stage == "read-unavailable" -%}VidaiMock E2E request did not offer the native read tool.
+  {%- elif stage == "read-unconfirmed" -%}VidaiMock E2E native read did not return the expected contents.
+  {%- elif stage == "write-unavailable" -%}VidaiMock E2E request did not offer the native write tool.
+  {%- elif stage == "write-unconfirmed" -%}VidaiMock E2E native write did not report success for the target file.
+  {%- elif stage == "child-history-missing" -%}VidaiMock E2E child follow-up did not include the initial child reply.
+  {%- elif stage == "unexpected-parent" -%}Unexpected VidaiMock E2E parent request.
+  {%- elif stage == "unexpected-child" -%}Unexpected VidaiMock E2E child request.
+  {%- elif stage == "unexpected" -%}Unexpected VidaiMock E2E subagent request.
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro reasoning(stage) -%}
+  {%- if stage == "agent-read" -%}I will read the parent fixture before writing and delegating.
+  {%- elif stage == "agent-next-read" -%}I will verify the parent fixture again, write the next result, and delegate.
+  {%- elif stage == "child-read" -%}I will read the child fixture before replying.
+  {%- elif stage == "child-second-read" -%}I will use the separate second child fixture.
+  {%- elif stage == "child-next-read" -%}I will read the child fixture before writing the next result.
+  {%- elif stage == "child-followup-read" -%}I will read the child fixture and record the follow-up result.
+  {%- endif -%}
+{%- endmacro %}

@@ -1,0 +1,292 @@
+import { connectWebChatAgent } from "@zcode/client/agent";
+import { expect, test } from "@playwright/test";
+import type { WebAIReqAgent } from "@zcode/services/zcode-agent";
+import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
+import {
+  type WebCommandAck,
+  type WebCommandsQueryResult,
+  webCommandAckSchema,
+  webCommandsQueryResultSchema,
+} from "@zcode/shared/zcode-protocol-v4";
+import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
+import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
+import { openDiscussion, startDiscussionProject } from "./aireq-discussion-browser.ts";
+import { e2eWebOrigin } from "./runtime.ts";
+
+const project = "协作平台开发";
+const original = { id: "IR20990101000005", title: "批量汇总时序违例" };
+const other = { id: "IR20990101000006", title: "比较不同工艺角的时序报告" };
+const originalTitle = "讨论回执验证";
+const sent = `/rename ${originalTitle}`;
+type Send = Parameters<WebAIReqAgent["sendConversationCommandV4"]>[0];
+type Lookup = Parameters<WebAIReqAgent["queryConversationCommandsV4"]>[0];
+
+function rpcFrame(message: string | Buffer) {
+  if (
+    typeof message === "string" ||
+    message.length <= HEADER_SIZE ||
+    message[0] !== ProtocolMessageType.Regular ||
+    message.readUInt32BE(9) !== message.length - HEADER_SIZE
+  )
+    return;
+  const reader = new BufferReader(VSBuffer.wrap(message.subarray(HEADER_SIZE)));
+  const [tag, id, , method] = deserialize(reader) as [number, number, string?, string?];
+  return { tag, id, method, reader };
+}
+
+for (const [zone, agent] of [
+  ["yellow", "需求"],
+  ["red", "方案"],
+] as const) {
+  test(`${zone} ${agent}讨论：断线后只核对原命令；迟到回执不重发、不清除更新草稿或污染其他 IR`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const sends: Send[] = [];
+    const queries: Lookup[] = [];
+    let originalAck: WebCommandAck | undefined;
+    let held: { result: WebCommandsQueryResult; deliver: () => void } | undefined;
+    let heldGate = true;
+    const reconnect = Promise.withResolvers<void>();
+
+    await page.routeWebSocket(
+      (url) => url.pathname === "/ws",
+      async (client) => {
+        if (originalAck) await reconnect.promise;
+        const server = client.connectToServer();
+        let sendId: number | undefined;
+        const lookups = new Set<number>();
+        client.onMessage((message) => {
+          const frame = rpcFrame(message);
+          if (frame?.tag === RequestType.Promise && frame.method === "sendConversationCommandV4") {
+            const [request] = deserialize(frame.reader) as [Send];
+            if (
+              request.envelope.type === "sendText" &&
+              (request.envelope.payload as { text?: string }).text === sent
+            ) {
+              sends.push(request);
+              if (!originalAck) sendId = frame.id;
+            }
+          } else if (
+            frame?.tag === RequestType.Promise &&
+            frame.method === "queryConversationCommandsV4"
+          ) {
+            const [request] = deserialize(frame.reader) as [Lookup];
+            if (request.commands.some(({ commandId }) => commandId === originalAck?.commandId)) {
+              queries.push(request);
+              lookups.add(frame.id);
+            }
+          }
+          server.send(message);
+        });
+        server.onMessage((message) => {
+          const frame = rpcFrame(message);
+          if (frame?.tag === ResponseType.PromiseSuccess && frame.id === sendId) {
+            const ack = webCommandAckSchema.parse(deserialize(frame.reader));
+            if (ack.status === "accepted" && ack.result?.type === "localCommand") {
+              originalAck = ack;
+              void client.close();
+              void server.close();
+              return;
+            }
+          }
+          if (
+            frame?.tag === ResponseType.PromiseSuccess &&
+            lookups.delete(frame.id) &&
+            heldGate &&
+            !held
+          ) {
+            held = {
+              result: webCommandsQueryResultSchema.parse(deserialize(frame.reader)),
+              deliver: () => client.send(message),
+            };
+            return;
+          }
+          client.send(message);
+        });
+      },
+    );
+
+    await startDiscussionProject(page, zone, project);
+    const a = await openDiscussion(page, agent, original);
+    const check = a.workspace.getByRole("button", { name: "核对发送结果", exact: true });
+    const receipt = a.workspace.getByRole("status").filter({ hasText: "/rename" });
+    const draftA = "A：在核对旧回执时新写的草稿。";
+    const draftB = "B：不应受到 A 迟到回执影响的草稿。";
+    try {
+      await a.composer.fill(sent);
+      await a.send.click();
+      await expect
+        .poll(() => originalAck)
+        .toMatchObject({ status: "accepted", result: { type: "localCommand" } });
+      await expect(a.composer).toHaveText(sent);
+      await expect(check).toBeVisible();
+      await expect(a.send).toBeDisabled();
+      expect(sends).toHaveLength(1);
+      const { commandId, sessionId } = sends[0]!.envelope;
+      if (sessionId === null) throw new Error("Expected an existing AIReq parent session");
+      const key = { commandId, sessionId };
+      reconnect.resolve();
+      await expect(check).toBeEnabled({ timeout: 20_000 });
+      await check.click();
+      await expect
+        .poll(() => held?.result)
+        .toMatchObject({ results: [{ key, result: originalAck }] });
+      expect(queries[0]).toMatchObject({ workspacePath: sends[0]!.workspacePath, commands: [key] });
+      await a.composer.fill(draftA);
+      await a.back.click();
+      const b = await openDiscussion(page, agent, other);
+      await b.composer.fill(draftB);
+      heldGate = false;
+      held!.deliver();
+      await expect(b.composer).toHaveText(draftB);
+      await expect(receipt).toHaveCount(0);
+      await expect(b.timeline.getByText(originalTitle, { exact: true })).toHaveCount(0);
+      await b.back.click();
+      await openDiscussion(page, agent, original);
+      await expect(a.composer).toHaveText(draftA);
+      await expect(check).toBeHidden();
+      expect(sends).toHaveLength(1);
+      expect(
+        queries.every(({ commands }) =>
+          commands.some(
+            (command) => command.commandId === commandId && command.sessionId === sessionId,
+          ),
+        ),
+      ).toBe(true);
+
+      await a.composer.fill("/session info");
+      await a.send.click();
+      await expect(a.workspace.getByRole("status").filter({ hasText: "/session" })).toContainText(
+        originalTitle,
+      );
+      await expect(
+        a.workspace.getByRole("heading", { name: original.title, exact: true }),
+      ).toBeVisible();
+      await expect(a.timeline.getByText(sent, { exact: true })).toHaveCount(0);
+    } finally {
+      reconnect.resolve();
+      if (heldGate) held?.deliver();
+    }
+  });
+}
+
+for (const [zone, agent, employee] of [
+  ["yellow", "需求", "a00000001"],
+  ["red", "方案", "y00000000"],
+] as const) {
+  test(`${zone} ${agent}讨论：普通消息回执丢失时当前页保留正文，刷新只恢复已发送历史`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const prompt = "确认原始发送只显示一次。";
+    const sends: Send[] = [];
+    const queries: Lookup[] = [];
+    const reconnect = Promise.withResolvers<void>();
+    const lifetime = new AbortController();
+    let accepted: WebCommandAck | undefined;
+    await page.routeWebSocket(
+      (url) => url.pathname === "/ws",
+      async (client) => {
+        if (accepted) await reconnect.promise;
+        const server = client.connectToServer();
+        let sending: number | undefined;
+        client.onMessage((message) => {
+          const frame = rpcFrame(message);
+          if (frame?.tag === RequestType.Promise && frame.method === "sendConversationCommandV4") {
+            const [request] = deserialize(frame.reader) as [Send];
+            if (
+              request.envelope.type === "sendText" &&
+              (request.envelope.payload as { text?: string }).text === prompt
+            ) {
+              sends.push(request);
+              if (!accepted) sending = frame.id;
+            }
+          } else if (
+            frame?.tag === RequestType.Promise &&
+            frame.method === "queryConversationCommandsV4"
+          ) {
+            const [request] = deserialize(frame.reader) as [Lookup];
+            queries.push(request);
+          }
+          server.send(message);
+        });
+        server.onMessage((message) => {
+          const frame = rpcFrame(message);
+          if (sending !== undefined) {
+            // Lose in-flight projections as well as the ACK so the sender has no other admission proof.
+            if (frame?.tag === ResponseType.EventFire) return;
+            if (frame?.tag === ResponseType.PromiseSuccess && frame.id === sending) {
+              const ack = webCommandAckSchema.parse(deserialize(frame.reader));
+              if (ack.status === "accepted") {
+                accepted = ack;
+                void client.close();
+                void server.close();
+                return;
+              }
+            }
+          }
+          client.send(message);
+        });
+      },
+    );
+
+    await startDiscussionProject(page, zone, project);
+    const chat = await openDiscussion(page, agent, original);
+    const check = chat.workspace.getByRole("button", { name: "核对发送结果", exact: true });
+    const posted = chat.timeline
+      .locator("[data-v4-user-input-bubble]")
+      .getByText(prompt, { exact: true });
+    try {
+      await chat.composer.fill(prompt);
+      await chat.send.click();
+      await expect.poll(() => accepted?.status).toBe("accepted");
+      await expect(check).toBeVisible();
+      await expect(chat.composer).toHaveText(prompt);
+      await expect(posted).toHaveCount(0);
+      expect(sends).toHaveLength(1);
+
+      const { envelope, workspacePath, workspaceIdentity } = sends[0]!;
+      const key = { commandId: envelope.commandId, sessionId: envelope.sessionId };
+      const params = { workspacePath, workspaceIdentity, commands: [key] };
+      // 保留原客户端和回执键，只切换连接工号，验证回执按工号隔离。
+      for (const [identity, result] of [
+        [employee, accepted],
+        ["a00000002", "unknown"],
+      ] as const) {
+        const url = new URL("/ws", e2eWebOrigin(zone));
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+        url.searchParams.set("employeeId", identity);
+        url.searchParams.set("clientId", envelope.clientId);
+        const { agent: protocol } = await connectWebChatAgent(url.href, {
+          signal: lifetime.signal,
+        });
+        // WebSocket 建连只确认工号和客户端身份；每条连接还须完成 v4 握手才能核对回执。
+        const hello = await protocol.helloConversationV4();
+        await protocol.initializeConversationV4({
+          kind: "clientHello",
+          protocolVersion: hello.protocolVersion,
+          clientId: envelope.clientId,
+        });
+        await expect(
+          protocol.queryConversationCommandsV4(params),
+          `核对工号 ${identity} 的回执`,
+        ).resolves.toEqual({ results: [{ key, result }] });
+      }
+
+      // 在旧页面仍待查时刷新，避免把同页回执收口误当成跨刷新不持久化。
+      await page.reload({ waitUntil: "domcontentloaded" });
+      reconnect.resolve();
+      await expect(posted).toHaveCount(1);
+      await expect(chat.composer).toBeEditable();
+      await expect(chat.composer).toBeEmpty();
+      await expect(check).toHaveCount(0);
+      await expect(chat.stop).toBeHidden();
+      expect(sends).toHaveLength(1);
+      expect(queries.flatMap(({ commands }) => commands)).not.toContainEqual(key);
+    } finally {
+      reconnect.resolve();
+      lifetime.abort();
+    }
+  });
+}

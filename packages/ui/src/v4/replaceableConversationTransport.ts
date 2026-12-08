@@ -1,0 +1,181 @@
+import { logger } from "@/logger.js";
+import type { ConversationTransport } from "@/v4/transport.js";
+
+type FrameListener = Parameters<ConversationTransport["onFrame"]>[0];
+type AssemblyFaultListener = Parameters<ConversationTransport["onAssemblyFault"]>[0];
+
+async function unsubscribeIgnoringFailure(
+  transport: ConversationTransport,
+  subscriptionId: string,
+): Promise<void> {
+  try {
+    await transport.unsubscribe(subscriptionId);
+  } catch (error) {
+    logger.warn(
+      `[v4-conversation] unsubscribe ${subscriptionId} 失败（忽略）: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
+/**
+ * Web service proxy 换代期间保持 renderer 侧 transport 身份稳定。
+ *
+ * 同一 workspace 的存量 pane 会继续持有本对象；replace 后命令与订阅统一转发到
+ * 最新 proxy，旧 proxy 的监听先同步解除，避免新旧 Store 竞争同一 topic ownership。
+ */
+export class ReplaceableConversationTransport implements ConversationTransport {
+  private readonly frameListeners = new Set<FrameListener>();
+  private readonly assemblyFaultListeners = new Set<AssemblyFaultListener>();
+  private readonly connectionReplacementListeners = new Set<() => void>();
+  private readonly transportBySubscriptionId = new Map<string, ConversationTransport>();
+  private offFrame: (() => void) | null = null;
+  private offAssemblyFault: (() => void) | null = null;
+
+  constructor(private current: ConversationTransport) {}
+
+  replace(transport: ConversationTransport): void {
+    if (transport === this.current) return;
+
+    const previous = this.current;
+    this.detachCurrentListeners();
+    // 旧 proxy 上的 active subscription 必须先释放，但断线 RPC 可能永久
+    // pending；cleanup 只做 best-effort，不能阻塞新 proxy 的重订阅接管。
+    for (const [subscriptionId, owner] of this.transportBySubscriptionId) {
+      if (owner !== previous) continue;
+      this.transportBySubscriptionId.delete(subscriptionId);
+      void unsubscribeIgnoringFailure(previous, subscriptionId);
+    }
+
+    this.current = transport;
+    this.bindCurrentListeners();
+    // 连接 ownership 失效，但 logEpoch 仍可能连续；由 Store 携当前水位重订阅。
+    for (const listener of this.connectionReplacementListeners) listener();
+  }
+
+  async subscribe(
+    params: Parameters<ConversationTransport["subscribe"]>[0],
+  ): ReturnType<ConversationTransport["subscribe"]> {
+    const owner = this.current;
+    const result = await owner.subscribe(params);
+    if (owner !== this.current) {
+      // 换代前发起的迟到 ACK 不能重新写入稳定 transport 的 ownership 映射。
+      void unsubscribeIgnoringFailure(owner, result.ack.subscriptionId);
+      throw new Error("fault.subscription.transportReplaced");
+    }
+    this.transportBySubscriptionId.set(result.ack.subscriptionId, owner);
+    return result;
+  }
+
+  activate(subscriptionId: string): void {
+    (this.transportBySubscriptionId.get(subscriptionId) ?? this.current).activate(subscriptionId);
+  }
+
+  resync(
+    params: Parameters<ConversationTransport["resync"]>[0],
+  ): ReturnType<ConversationTransport["resync"]> {
+    return (this.transportBySubscriptionId.get(params.subscriptionId) ?? this.current).resync(
+      params,
+    );
+  }
+
+  unsubscribe(subscriptionId: string): ReturnType<ConversationTransport["unsubscribe"]> {
+    const owner = this.transportBySubscriptionId.get(subscriptionId) ?? this.current;
+    this.transportBySubscriptionId.delete(subscriptionId);
+    return owner.unsubscribe(subscriptionId);
+  }
+
+  sendCommand(
+    ...params: Parameters<ConversationTransport["sendCommand"]>
+  ): ReturnType<ConversationTransport["sendCommand"]> {
+    // Bug 原因：旧代理只转发 envelope，丢失 projectId，远端任务因而被预留成空归属。
+    return this.current.sendCommand(...params);
+  }
+
+  queryCommands(
+    params: Parameters<ConversationTransport["queryCommands"]>[0],
+  ): ReturnType<ConversationTransport["queryCommands"]> {
+    return this.current.queryCommands(params);
+  }
+
+  rowsRange(
+    params: Parameters<ConversationTransport["rowsRange"]>[0],
+  ): ReturnType<ConversationTransport["rowsRange"]> {
+    return this.current.rowsRange(params);
+  }
+
+  attachmentPut(
+    params: Parameters<ConversationTransport["attachmentPut"]>[0],
+    options?: Parameters<ConversationTransport["attachmentPut"]>[1],
+  ): ReturnType<ConversationTransport["attachmentPut"]> {
+    return this.current.attachmentPut(params, options);
+  }
+
+  attachmentRead(
+    params: Parameters<ConversationTransport["attachmentRead"]>[0],
+  ): ReturnType<ConversationTransport["attachmentRead"]> {
+    return this.current.attachmentRead(params);
+  }
+
+  attachmentReadRange(
+    params: Parameters<ConversationTransport["attachmentReadRange"]>[0],
+  ): ReturnType<ConversationTransport["attachmentReadRange"]> {
+    return this.current.attachmentReadRange(params);
+  }
+
+  onFrame(listener: FrameListener): () => void {
+    this.frameListeners.add(listener);
+    this.bindFrameListener();
+    return () => {
+      this.frameListeners.delete(listener);
+      if (this.frameListeners.size === 0) {
+        this.offFrame?.();
+        this.offFrame = null;
+      }
+    };
+  }
+
+  onAssemblyFault(listener: AssemblyFaultListener): () => void {
+    this.assemblyFaultListeners.add(listener);
+    this.bindAssemblyFaultListener();
+    return () => {
+      this.assemblyFaultListeners.delete(listener);
+      if (this.assemblyFaultListeners.size === 0) {
+        this.offAssemblyFault?.();
+        this.offAssemblyFault = null;
+      }
+    };
+  }
+
+  onConnectionReplaced(listener: () => void): () => void {
+    this.connectionReplacementListeners.add(listener);
+    return () => this.connectionReplacementListeners.delete(listener);
+  }
+
+  private bindCurrentListeners(): void {
+    this.bindFrameListener();
+    this.bindAssemblyFaultListener();
+  }
+
+  private bindFrameListener(): void {
+    if (this.offFrame || this.frameListeners.size === 0) return;
+    this.offFrame = this.current.onFrame((frame, context) => {
+      for (const listener of this.frameListeners) listener(frame, context);
+    });
+  }
+
+  private bindAssemblyFaultListener(): void {
+    if (this.offAssemblyFault || this.assemblyFaultListeners.size === 0) return;
+    this.offAssemblyFault = this.current.onAssemblyFault((fault) => {
+      for (const listener of this.assemblyFaultListeners) listener(fault);
+    });
+  }
+
+  private detachCurrentListeners(): void {
+    this.offFrame?.();
+    this.offFrame = null;
+    this.offAssemblyFault?.();
+    this.offAssemblyFault = null;
+  }
+}

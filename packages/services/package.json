@@ -1,0 +1,29 @@
+{
+  "name": "@zcode/services",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#src/*": "./src/*"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./aireq": "./src/aireq/index.ts",
+    "./zcode-agent": "./src/zcode-agent/zcodeAgent.ts",
+    "./model-selection": "./src/model-provider/providerFacadeServices.ts",
+    "./logger": "./src/logger/serviceLogger.ts"
+  },
+  "scripts": {
+    "lint": "bun --bun run oxlint",
+    "lint:fix": "bun --bun run oxlint --fix"
+  },
+  "dependencies": {
+    "@zcode/provider": "workspace:*",
+    "@zcode/rpc": "workspace:*",
+    "@zcode/shared": "workspace:*",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^25.5.0",
+    "typescript": "^6.0.2"
+  }
+}

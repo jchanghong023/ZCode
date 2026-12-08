@@ -1,0 +1,566 @@
+import { expect, test, type Page } from "@playwright/test";
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { WebModelSelectionView } from "@zcode/client/agent";
+import { IModelSelectionService } from "@zcode/services/model-selection";
+import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
+import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
+import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
+import {
+  activate,
+  chooseWorkspace,
+  closeRecent,
+  newChatContext,
+  openRecent,
+  selectModel,
+} from "./chat-browser.ts";
+import { e2ePaths } from "./runtime.ts";
+
+const defaultModel = "zcode-chat";
+const defaultReply = "VidaiMock E2E response.";
+const slowPrompt = "Chat E2E controls slow turn";
+const finiteStreamPrompt = "Chat E2E controls finite stream";
+const partialReplyPrefix = /^Chat controls(?:\s|$)/;
+const terminalReply = "Chat controls terminal reply.";
+
+function controls(page: Page, isMobile: boolean) {
+  const main = page.getByRole("main");
+  const timeline = main.getByTestId("v4-timeline");
+  const turns = timeline.locator("[data-v4-turn-unit]");
+  return {
+    page,
+    isMobile,
+    main,
+    timeline,
+    turns,
+    composer: main.getByRole("textbox", { name: "消息内容", exact: true }),
+    send: main.getByRole("button", { name: "发送消息", exact: true }),
+    stop: main.getByRole("button", { name: "停止当前任务", exact: true }),
+    model: main.getByRole("button", { name: /^选择模型(?: |$)/ }),
+    drawer: page.getByRole("complementary", { name: "会话列表", exact: true }),
+    recent: page.getByRole("navigation", { name: "最近会话", exact: true }),
+    turn: (prompt: string) => turns.filter({ has: page.getByText(prompt, { exact: true }) }),
+    pending: timeline.locator("[data-v4-pending-guide-list]"),
+  };
+}
+
+type Chat = ReturnType<typeof controls>;
+
+async function chooseModel(chat: Chat, id: string) {
+  await selectModel(chat.page, chat.isMobile, id);
+  await expect(chat.model).toContainText(id);
+  await expect(chat.model).toBeEnabled();
+}
+
+async function startChat(page: Page, isMobile: boolean) {
+  await page.goto("/chat");
+  const chat = controls(page, isMobile);
+  await expect(chat.main.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await chooseModel(chat, defaultModel);
+  return chat;
+}
+
+async function send(chat: Chat, text: string, desktopEnter = false) {
+  await chat.composer.fill(text);
+  await expect(chat.send).toBeEnabled();
+  if (desktopEnter && !chat.isMobile) await chat.composer.press("Enter");
+  else await activate(chat.send, chat.isMobile);
+}
+
+async function waitForReply(chat: Chat, prompt: string, reply = defaultReply) {
+  await expect(chat.turn(prompt).getByText(reply, { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(chat.stop).toBeHidden();
+  await expect(chat.model).toBeEnabled();
+}
+
+test("OMP 下一条消息建议只填入草稿，桌面及触控可接受后编辑发送", async ({ page, isMobile }) => {
+  const chat = await startChat(page, isMobile);
+  const prompt = `Help me plan the ${isMobile ? "mobile" : "desktop"} release checklist.`;
+  const suggested = "Draft the staging checklist.";
+  const edited = "Draft the staging checklist with rollback steps.";
+  const group = page.getByRole("group", { name: "下一条消息建议" });
+  const suggestion = group.getByRole("button", { name: `填入建议：${suggested}` });
+  const clearDraft = async () => {
+    // fill("") 直接改 DOM 选区再发 Delete，Lexical 可能仍按编辑前的光标删除单字。
+    await chat.composer.press("ControlOrMeta+a");
+    await chat.composer.press("Backspace");
+    await expect(chat.composer).toHaveText("");
+  };
+
+  await expect(group).toBeHidden();
+  await send(chat, prompt);
+  await waitForReply(chat, prompt);
+  await expect(suggestion).toBeVisible({ timeout: 20_000 });
+  await expect(chat.composer).toHaveText("");
+  await expect(chat.send).toBeDisabled();
+
+  await chat.composer.fill("My own draft");
+  await chat.composer.press("Home");
+  await chat.composer.press("ArrowRight");
+  await page.keyboard.insertText(isMobile ? " " : "!");
+  await expect(group).toBeHidden();
+  await expect(chat.composer).toHaveText(isMobile ? "M y own draft" : "M!y own draft");
+  await clearDraft();
+  await expect(suggestion).toBeVisible();
+
+  await openRecent(page, isMobile);
+  const current = chat.recent.getByRole("button", { name: prompt, exact: true });
+  await expect(current).toHaveAttribute("aria-current", "true");
+  await activate(page.getByRole("button", { name: "新建会话", exact: true }), isMobile);
+  await expect(group).toBeHidden();
+  await expect(chat.composer).toHaveText("");
+  await reopenConversation(chat, prompt);
+  await expect(suggestion).toBeVisible();
+
+  const acceptWith = isMobile
+    ? [
+        // insertText 走浏览器 beforeinput，不依赖软键盘发出 keydown。
+        () => page.keyboard.insertText(" "),
+        () => activate(suggestion, true, 48),
+      ]
+    : [() => chat.composer.press("ArrowRight"), () => chat.composer.press("Tab")];
+  for (const accept of acceptWith) {
+    await clearDraft();
+    await expect(suggestion).toBeVisible();
+    await chat.composer.focus();
+    await accept();
+    await expect(chat.composer).toBeFocused();
+    await expect(chat.composer).toHaveText(suggested);
+    await expect(group).toBeHidden();
+    await expect(chat.turn(suggested)).toHaveCount(0);
+    await expect(chat.turns).toHaveCount(1);
+  }
+
+  await send(chat, edited);
+  await waitForReply(chat, edited);
+  await expect(group).toBeHidden();
+  await expect(chat.timeline.getByText("NO_PREDICTION")).toHaveCount(0);
+  await expect(chat.turns).toHaveCount(2);
+});
+
+async function expectRecentSelected(chat: Chat, title: string) {
+  await openRecent(chat.page, chat.isMobile);
+  const item = chat.recent.getByRole("button", { name: title, exact: true });
+  await expect(item).toHaveAttribute("aria-current", "true");
+  await closeRecent(chat.page, chat.isMobile);
+}
+
+async function reopenConversation(chat: Chat, title: string) {
+  await openRecent(chat.page, chat.isMobile);
+  const item = chat.recent.getByRole("button", { name: title, exact: true });
+  await activate(item, chat.isMobile);
+  if (chat.isMobile) await expect(chat.drawer).toBeHidden();
+  await expectRecentSelected(chat, title);
+  await expect(chat.model).toBeEnabled();
+}
+
+async function waitForStream(chat: Chat, prompt: string) {
+  // The live renderer may expose only a prefix of the first SSE chunk until more text arrives.
+  await expect(chat.turn(prompt).getByText(partialReplyPrefix)).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(chat.stop).toBeEnabled();
+  await expect(chat.model).toBeDisabled();
+}
+
+function rpcFrame(frame: string | Buffer) {
+  if (
+    typeof frame === "string" ||
+    frame.length <= HEADER_SIZE ||
+    frame[0] !== ProtocolMessageType.Regular ||
+    frame.readUInt32BE(9) !== frame.length - HEADER_SIZE
+  )
+    return;
+  const reader = new BufferReader(VSBuffer.wrap(frame.subarray(HEADER_SIZE)));
+  return { header: deserialize(reader), reader };
+}
+
+// Delay one real UI send so both clients can submit from an idle snapshot, but the server
+// admits the second only after the first has started. Forward every original frame unchanged.
+async function deferSend(page: Page, text: string) {
+  const deferred = Promise.withResolvers<() => void>();
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws/chat",
+    (browser) => {
+      const server = browser.connectToServer();
+      browser.onMessage((frame) => {
+        const rpc = rpcFrame(frame);
+        if (
+          rpc?.header?.[0] === RequestType.Promise &&
+          rpc.header[3] === "sendConversationCommandV4"
+        ) {
+          const envelope = deserialize(rpc.reader)?.[0]?.envelope;
+          if (envelope?.type === "sendText" && envelope.payload?.text === text) {
+            deferred.resolve(() => server.send(frame));
+            return;
+          }
+        }
+        server.send(frame);
+      });
+    },
+  );
+  return deferred;
+}
+
+test("触控发送或桌面发送与 Enter 依次接纳忙时引导；停止按序回填并可主动续发", async ({
+  page,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const title = `Chat stop ${testInfo.project.name}`;
+  const first = "Chat E2E controls return first";
+  const second = "Chat E2E controls return second";
+  const originalDraft = "Chat E2E controls original draft";
+  const chat = await startChat(page, isMobile);
+  await send(chat, title);
+  await waitForReply(chat, title);
+  await send(chat, slowPrompt);
+  await waitForStream(chat, slowPrompt);
+
+  await send(chat, first);
+  await expect(chat.pending.getByText(first, { exact: true })).toBeVisible();
+  await expect(chat.composer).toBeEmpty();
+  await send(chat, second, true);
+  await expect(chat.pending.getByText(second, { exact: true })).toBeVisible();
+  await expect(chat.composer).toBeEmpty();
+  const pendingMessages = chat.pending
+    .getByText(first, { exact: true })
+    .or(chat.pending.getByText(second, { exact: true }));
+  await expect(pendingMessages).toHaveText([first, second]);
+  await expect(chat.stop).toBeVisible();
+  await expect(chat.send).toBeHidden();
+  const stopBox = await chat.stop.boundingBox();
+  await chat.composer.fill(originalDraft);
+  await expect(chat.send).toBeEnabled();
+  await expect(chat.stop).toBeHidden();
+  expect(await chat.send.boundingBox()).toEqual(stopBox);
+  await chat.composer.fill("   ");
+  await expect(chat.stop).toBeVisible();
+  await expect(chat.send).toBeHidden();
+  await chat.composer.fill("");
+  await expect(chat.composer).toBeEmpty();
+  await expect(chat.stop).toBeEnabled();
+
+  await activate(chat.stop, isMobile);
+  await expect(chat.stop).toBeHidden();
+  await expect(chat.model).toBeEnabled();
+  await expect(chat.pending).toHaveCount(0);
+  await expect(chat.composer.locator("p")).toHaveText([first, second]);
+  await expect(chat.turns).toHaveCount(2);
+  await expect(chat.timeline.getByText(terminalReply)).toHaveCount(0);
+  const sentBubbles = chat.turns.locator("[data-v4-user-input-bubble]");
+  await expect(sentBubbles.filter({ hasText: first })).toHaveCount(0);
+  await expect(sentBubbles.filter({ hasText: second })).toHaveCount(0);
+
+  const resumedPrompt = [first, second, originalDraft].join("\n\n");
+  await chat.composer.fill(resumedPrompt);
+  await activate(chat.send, isMobile);
+  await waitForReply(chat, resumedPrompt);
+  await expect(chat.composer).toBeEmpty();
+  await expect(chat.turns).toHaveCount(3);
+  await expect(chat.timeline.getByText(terminalReply)).toHaveCount(0);
+});
+
+test("两个匿名客户端同时发送时，后接纳的普通消息排队，在活跃回合之后另起一轮", async ({
+  page,
+  browser,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(75_000);
+  const title = `Chat queue ${testInfo.project.name}`;
+  const queuedPrompt = "Chat E2E controls queue";
+  const queuedReply = "Chat controls queued reply.";
+  const chat = await startChat(page, isMobile);
+  await send(chat, title);
+  await waitForReply(chat, title);
+
+  const peerContext = await newChatContext(browser, testInfo);
+  try {
+    const peerPage = await peerContext.newPage();
+    const deferred = await deferSend(peerPage, queuedPrompt);
+    await peerPage.goto("/chat");
+    const peer = controls(peerPage, isMobile);
+    await reopenConversation(peer, title);
+    await waitForReply(peer, title);
+
+    await send(peer, queuedPrompt);
+    const release = await deferred.promise;
+    await send(chat, finiteStreamPrompt);
+    await expect(chat.stop).toBeVisible();
+    release();
+    // The draft is only cleared by the real admission ACK; delivery has not happened yet.
+    await expect(peer.composer).toBeEmpty();
+    await expect(peer.stop).toBeVisible();
+    await expect(peer.timeline.getByText(queuedPrompt, { exact: true })).toHaveCount(0);
+    await waitForStream(chat, finiteStreamPrompt);
+
+    await waitForReply(peer, queuedPrompt, queuedReply);
+    await expect(chat.turn(queuedPrompt).getByText(queuedReply, { exact: true })).toBeVisible();
+    await expect(chat.turn(finiteStreamPrompt).getByText(terminalReply)).toBeVisible();
+    await expect(chat.turn(finiteStreamPrompt).or(chat.turn(queuedPrompt))).toHaveText([
+      /Chat E2E controls finite stream.*Chat controls terminal reply\./s,
+      /Chat E2E controls queue.*Chat controls queued reply\./s,
+    ]);
+    await expect(chat.timeline.getByText(queuedPrompt, { exact: true })).toHaveCount(1);
+  } finally {
+    await peerContext.close();
+  }
+});
+
+test("触控选项或桌面 Enter 只补全；显式发送斜杠命令后获得真实执行回执", async ({
+  page,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const title = `Chat slash ${testInfo.project.name}`;
+  const renamed = `Slash renamed ${testInfo.project.name}`;
+  const unknown = "/e2e-unknown-command";
+  const chat = await startChat(page, isMobile);
+  await send(chat, title);
+  await waitForReply(chat, title);
+  const heading = chat.main.getByRole("heading", { level: 1 });
+  // The generated title can be shorter than the first prompt; completion must not change it.
+  const originalTitle = await heading.innerText();
+
+  await chat.composer.pressSequentially("/ren");
+  const completion = page.getByRole("option", { name: /^\/rename(?:\s|$)/ });
+  await expect(completion).toBeVisible();
+  if (isMobile) await activate(completion, isMobile);
+  else await chat.composer.press("Enter");
+  await expect(completion).toBeHidden();
+  await expect(chat.composer).toHaveText("/rename");
+  await expect(heading).toHaveText(originalTitle);
+  await expect(chat.turns).toHaveCount(1);
+
+  await send(chat, `/rename ${renamed}`);
+  const renameReceipt = chat.main.getByRole("status").filter({ hasText: "/rename" });
+  await expect(renameReceipt).toContainText(`会话已重命名为「${renamed}」。`);
+  await expect(chat.composer).toBeEmpty();
+  await expect(chat.main.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
+  await expectRecentSelected(chat, renamed);
+
+  await send(chat, "/session info");
+  const infoReceipt = chat.main.getByRole("status").filter({ hasText: "/session" });
+  await expect(infoReceipt).toContainText(`会话：${renamed}`);
+  await expect(infoReceipt).toContainText(/会话 ID：\S+/);
+  await expect(infoReceipt).toContainText(`模型：${defaultModel}`);
+  await expect(chat.composer).toBeEmpty();
+  await expect(chat.stop).toBeHidden();
+  await expect(chat.turns).toHaveCount(1);
+
+  await send(chat, unknown);
+  await expect(chat.main.getByRole("alert")).toHaveText("当前服务不支持此命令。");
+  await expect(chat.composer).toHaveText(unknown);
+  await expect(chat.send).toBeEnabled();
+  await expect(chat.stop).toBeHidden();
+  await expect(chat.turns).toHaveCount(1);
+
+  await page.reload();
+  await reopenConversation(chat, renamed);
+  await expect(chat.main.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
+  await waitForReply(chat, title);
+  await expect(chat.turns).toHaveCount(1);
+});
+
+test("真实开发模型目录缺省 API 元数据时仍可首发，并可切换模型及重开续聊", async ({
+  page,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const title = `Chat model ${testInfo.project.name}`;
+  const prompt = "Chat E2E controls selected model";
+  const nextModel = "zcode-tools";
+  const initialReply = `Chat controls selected model: ${defaultModel}.`;
+  const nextReply = `Chat controls selected model: ${nextModel}.`;
+  // Observe the actual catalog used by this page, without intercepting or changing transport.
+  const catalog = Promise.withResolvers<WebModelSelectionView>();
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname !== "/ws/chat") return;
+    const requests = new Set<number>();
+    socket.on("framesent", ({ payload }) => {
+      const header = rpcFrame(payload)?.header;
+      if (
+        header?.[0] === RequestType.Promise &&
+        header[2] === IModelSelectionService.channelName &&
+        header[3] === "getView"
+      ) {
+        requests.add(header[1]);
+      }
+    });
+    socket.on("framereceived", ({ payload }) => {
+      const rpc = rpcFrame(payload);
+      if (rpc?.header?.[0] === ResponseType.PromiseSuccess && requests.delete(rpc.header[1])) {
+        catalog.resolve(deserialize(rpc.reader) as WebModelSelectionView);
+      }
+    });
+  });
+  const chat = await startChat(page, isMobile);
+  const provider = (await catalog.promise).providers.find(
+    ({ providerId }) => providerId === "vidaimock-e2e",
+  );
+  expect(provider?.models).toContainEqual(expect.objectContaining({ modelId: defaultModel }));
+  expect(provider!.config).not.toHaveProperty("api");
+  await send(chat, prompt);
+  await waitForReply(chat, prompt, initialReply);
+  await chooseModel(chat, nextModel);
+  await send(chat, prompt);
+  await waitForReply(chat, prompt, nextReply);
+  await expect(chat.turn(prompt)).toHaveText([
+    /Chat controls selected model: zcode-chat\./,
+    /Chat controls selected model: zcode-tools\./,
+  ]);
+
+  // Keep the provider's exact model-probe prompt while giving each project its own recent item.
+  await send(chat, `/rename ${title}`);
+  await expect(chat.main.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await expect(chat.composer).toBeEmpty();
+
+  await page.reload();
+  await reopenConversation(chat, title);
+  await expect(chat.model).toContainText(nextModel);
+  await expect(chat.turn(prompt).getByText(initialReply, { exact: true })).toBeVisible();
+  await expect(chat.turn(prompt).getByText(nextReply, { exact: true })).toBeVisible();
+  await send(chat, prompt);
+  await expect(chat.turn(prompt).getByText(nextReply, { exact: true })).toHaveCount(2, {
+    timeout: 30_000,
+  });
+  await expect(chat.turn(prompt).getByText(initialReply, { exact: true })).toHaveCount(1);
+  await expect(chat.stop).toBeHidden();
+});
+
+test("Shift+Enter 换行；无效目录拒绝首发，改正后原样发送多行草稿", async ({ page, isMobile }) => {
+  const workspace = await realpath(
+    await mkdtemp(join(e2ePaths("yellow").workspace, "draft-path-")),
+  );
+  const invalid = join(workspace, "missing");
+  const firstLine = "Chat draft first line";
+  const secondLine = "Chat draft second line";
+  const text = `${firstLine}\n${secondLine}`;
+  const submitted: string[] = [];
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname !== "/ws/chat") return;
+    socket.on("framesent", ({ payload }) => {
+      const frame = rpcFrame(payload);
+      if (
+        frame?.header?.[0] !== RequestType.Promise ||
+        frame.header[3] !== "sendConversationCommandV4"
+      )
+        return;
+      const envelope = deserialize(frame.reader)?.[0]?.envelope;
+      if (envelope?.type === "createSession") submitted.push(envelope.payload.firstInput.text);
+    });
+  });
+  const chat = await startChat(page, isMobile);
+  await chooseWorkspace(page, isMobile, invalid);
+  await chat.composer.fill(firstLine);
+  await chat.composer.press("Shift+Enter");
+  await page.keyboard.insertText(secondLine);
+  await expect(chat.composer).toHaveJSProperty("innerText", text);
+  await expect(chat.turns).toHaveCount(0);
+  expect(submitted).toEqual([]);
+  await activate(chat.send, isMobile);
+  await expect(chat.main.getByRole("alert")).toHaveText(
+    "工作目录不可用，请输入服务端工作目录根下已有的目录。",
+  );
+  await expect(chat.main.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await expect(chat.composer).toHaveJSProperty("innerText", text);
+  await expect(chat.turns).toHaveCount(0);
+  await chooseWorkspace(page, isMobile, workspace);
+  await expect(chat.composer).toHaveJSProperty("innerText", text);
+  await activate(chat.send, isMobile);
+  await expect(chat.turns.getByText(defaultReply, { exact: true })).toBeVisible();
+  expect(submitted).toEqual([text, text]);
+  await expect(
+    chat.main.locator(":scope > header").getByText(workspace, { exact: true }),
+  ).toBeVisible();
+  await expect(chat.composer).toBeEmpty();
+});
+
+test("真实项目 Skill 补全不发送，同一 SDK 命令可首发及继续讨论", async ({ page, isMobile }) => {
+  test.setTimeout(60_000);
+  const name = "chat-command-proof";
+  const workspace = await realpath(
+    await mkdtemp(join(e2ePaths("yellow").workspace, "skill-command-")),
+  );
+  const skillDir = join(workspace, ".omp", "skills", name);
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(
+    join(skillDir, "SKILL.md"),
+    `---\nname: ${name}\ndescription: Verify native Chat command activation.\n---\nZCODE_CHAT_E2E_ACTIVATED_SKILL_BODY\n`,
+  );
+  const duplicateSkillDir = join(workspace, ".agents", "skills", name);
+  await mkdir(duplicateSkillDir, { recursive: true });
+  await writeFile(
+    join(duplicateSkillDir, "SKILL.md"),
+    `---\nname: ${name}\ndescription: Another skill with the same name.\n---\nNamespaced Skill.\n`,
+  );
+  const chat = await startChat(page, isMobile);
+  const anySkill = page.getByRole("option", { name: /^\/skill:/ }).first();
+  await chat.composer.pressSequentially("/");
+  await expect(anySkill).toBeVisible();
+  await chat.composer.fill("");
+  await chooseWorkspace(page, isMobile, workspace);
+  const command = `/skill:${name}`;
+  const namespacedCommand = `/skill:agents/${name}`;
+  const option = page.getByRole("option", { name: /^\/skill:chat-command-proof(?:\s|$)/ });
+  const namespacedOption = page.getByRole("option", {
+    name: /^\/skill:agents\/chat-command-proof(?:\s|$)/,
+  });
+  await chat.composer.pressSequentially("/");
+  await expect(option).toBeVisible();
+  await expect(namespacedOption).toBeVisible();
+  await chat.composer.pressSequentially("skill:chat-command");
+  await expect(option).toBeVisible();
+  if (isMobile) await activate(option, isMobile);
+  else await chat.composer.press("Enter");
+  await expect(chat.composer).toHaveText(command);
+  await expect(option).toBeHidden();
+  await expect(chat.turns).toHaveCount(0);
+  await expect(chat.main.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+
+  // The dev provider emits these replies only for the SDK-expanded Skill body and exact arguments.
+  const initial = `${command} initial-activation`;
+  const later = `${command} later-activation`;
+  await send(chat, initial);
+  await waitForReply(chat, initial, "Chat Skill first activation verified.");
+  await send(chat, later);
+  await waitForReply(chat, later, "Chat Skill later activation verified.");
+  await expect(chat.turns).toHaveCount(2);
+  await expect(chat.composer).toBeEmpty();
+  await chat.composer.pressSequentially("/");
+  await expect(option).toBeVisible();
+  await expect(namespacedOption).toBeVisible();
+  await expect(page.getByRole("option", { name: /^\/session(?:\s|$)/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /^\/rename(?:\s|$)/ })).toBeVisible();
+  await activate(namespacedOption, isMobile);
+  await expect(chat.composer).toHaveText(namespacedCommand);
+  await expect(chat.turns).toHaveCount(2);
+
+  const unavailable = "/skill:chat-command-unlisted";
+  await send(chat, unavailable);
+  await expect(chat.main.getByRole("alert")).toHaveText("此会话未启用该技能。");
+  await expect(chat.composer).toHaveText(unavailable);
+  await expect(chat.turns).toHaveCount(2);
+});
+
+test("原生 Todo 从执行中更新到完成，聊天时间线保留两次工具记录", async ({ page, isMobile }) => {
+  const chat = await startChat(page, isMobile);
+  const prompt = "Chat E2E native Todo updates";
+  const task = "Verify isolated chat workspace";
+  const result = "Chat Todo verification finished.";
+  const turn = chat.turn(prompt);
+  const todoCards = turn.getByTestId(/^chat-tool-call-block-/);
+  await send(chat, prompt);
+  await expect(todoCards.getByText(task, { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(todoCards.getByText(/0\/1/)).toBeVisible();
+  await expect(chat.stop).toBeEnabled();
+  await expect(turn.getByText(result, { exact: true })).toHaveCount(0);
+  await waitForReply(chat, prompt, result);
+  const work = turn.getByRole("button", { name: /^工作过程(?: · .+)?$/ });
+  await expect(work).toBeVisible();
+  if ((await work.getAttribute("aria-expanded")) === "false") await activate(work, isMobile);
+  await expect(todoCards.getByText(/1\/1/)).toBeVisible();
+  await expect(todoCards.getByText(/0\/1/)).toBeVisible();
+});

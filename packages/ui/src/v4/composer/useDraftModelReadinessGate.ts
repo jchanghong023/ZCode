@@ -1,0 +1,181 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { isZCodeAgentProvider, ZCODE_AGENT_PROVIDER, type ZCodeProvider } from "@zcode/shared";
+import type { IServiceAccessor, WebModelSelectionView } from "@zcode/services";
+import {
+  buildModelConfigMissingUiError,
+  type ModelConfigMissingUiError,
+} from "@/lib/chatPrepareError.js";
+import { logger } from "@/logger.js";
+
+type DraftModelReadinessStatus = "checking" | "ready" | "missing" | "check-failed";
+
+interface DraftModelReadinessState {
+  scope: object;
+  status: DraftModelReadinessStatus;
+  dismissed: boolean;
+}
+
+export interface DraftModelReadinessGate {
+  /** 只有 readiness 已确认或检查本身不可用时，才允许进入 workspace prepare/prewarm。 */
+  agentStartupAllowed: boolean;
+  error: ModelConfigMissingUiError | null;
+  dismissError(): void;
+  /** 首发 admission 的权威复查；false 表示应保留 composer 并返回 blocked。 */
+  ensureReadyForSend(): Promise<boolean>;
+  /** Host 门禁在 UI 复查后竞态命中时，将同一错误重新投影到草稿横幅。 */
+  markProviderNotReady(): void;
+}
+
+export function resolveModelSelectionReadinessStatus(
+  view: WebModelSelectionView,
+): Extract<DraftModelReadinessStatus, "ready" | "missing"> {
+  return view.providers.some((provider) => provider.models.length > 0) ? "ready" : "missing";
+}
+
+/**
+ * V4 草稿的 provider/model admission。
+ *
+ * 草稿首发先校验当前模型目录，避免先登记 pending command 再被 Host 以
+ * provider_not_ready 确定性拒绝后，恢复账本将其误判为 unknown。
+ * Host 门禁继续负责接纳时的竞态校验。
+ */
+export function useDraftModelReadinessGate(params: {
+  workspacePath: string;
+  workspaceIdentity?: string;
+  provider?: ZCodeProvider;
+  sessionId: string | null;
+  modelSelectionService: IServiceAccessor["modelSelectionService"];
+}): DraftModelReadinessGate {
+  const { workspacePath, workspaceIdentity, provider, sessionId, modelSelectionService } = params;
+  const workspaceKey = workspaceIdentity?.trim() || workspacePath;
+  const displayProvider = provider ?? ZCODE_AGENT_PROVIDER;
+  const enabled = sessionId === null && isZCodeAgentProvider(displayProvider);
+  const gateKey = `${workspaceKey}\u0000${displayProvider}`;
+  const scope = useMemo(
+    () => ({ enabled, gateKey, modelSelectionService }),
+    [enabled, gateKey, modelSelectionService],
+  );
+  const [state, setState] = useState<DraftModelReadinessState>(() => ({
+    scope,
+    status: enabled ? "checking" : "ready",
+    dismissed: false,
+  }));
+  // 进入新草稿的首帧不能沿用正式会话的 ready，否则先建预热、effect 再改 checking，
+  // 会立刻回收在途创建。检查结果只属于本次生命周期，旧复查也不能覆盖新草稿。
+  const effectiveState: DraftModelReadinessState =
+    state.scope === scope
+      ? state
+      : { scope, status: enabled ? "checking" : "ready", dismissed: false };
+  if (state.scope !== scope) setState(effectiveState);
+
+  const commitStatus = useCallback(
+    (status: DraftModelReadinessStatus, options: { revealMissing?: boolean } = {}) => {
+      setState((current) =>
+        current.scope !== scope
+          ? current
+          : {
+              scope,
+              status,
+              dismissed:
+                status === "missing"
+                  ? options.revealMissing
+                    ? false
+                    : current.status === "missing"
+                      ? current.dismissed
+                      : false
+                  : false,
+            },
+      );
+    },
+    [scope],
+  );
+
+  useEffect(() => {
+    if (!enabled) {
+      commitStatus("ready");
+      return;
+    }
+
+    commitStatus("checking");
+    let disposed = false;
+    // Web 目录只支持读取；首发仍会显式重读，避免沿用首读的可用性。
+    void modelSelectionService
+      .getView()
+      .then((view) => {
+        if (!disposed) commitStatus(resolveModelSelectionReadinessStatus(view));
+      })
+      .catch((error) => {
+        handleReadinessFailure(error);
+      });
+
+    function handleReadinessFailure(error: unknown) {
+      if (disposed) return;
+      // registry 读取异常不等价于“确实没有模型”。保留 Host 门禁作为兜底，避免把
+      // app-global service 的瞬时故障错误显示成用户配置问题。
+      commitStatus("check-failed");
+      logger.warn("[v4-draft-readiness] provider registry 检查失败，回落 Host 门禁", {
+        error: error instanceof Error ? error.message : String(error),
+        workspaceKey,
+      });
+    }
+
+    return () => {
+      disposed = true;
+    };
+  }, [commitStatus, enabled, modelSelectionService, workspaceKey]);
+
+  const markProviderNotReady = useCallback(() => {
+    commitStatus("missing", { revealMissing: true });
+  }, [commitStatus]);
+
+  const ensureReadyForSend = useCallback(async (): Promise<boolean> => {
+    if (!enabled) return true;
+    try {
+      const view = await modelSelectionService.getView();
+      const status = resolveModelSelectionReadinessStatus(view);
+      commitStatus(status, { revealMissing: status === "missing" });
+      if (status === "missing") {
+        logger.info("[v4-draft-readiness] 无可用 provider/model，草稿首发在 UI admission 拒绝", {
+          providerCount: view.providers.length,
+          revision: view.revision,
+          workspaceKey,
+        });
+        return false;
+      }
+      return true;
+    } catch (error) {
+      // 与 mount 检查一致：读 registry 失败不冒充“没有模型”，继续由 Host 启动门禁裁决。
+      commitStatus("check-failed");
+      logger.warn("[v4-draft-readiness] 首发复查 provider registry 失败，回落 Host 门禁", {
+        error: error instanceof Error ? error.message : String(error),
+        workspaceKey,
+      });
+      return true;
+    }
+  }, [commitStatus, enabled, modelSelectionService, workspaceKey]);
+
+  const error = useMemo(
+    () =>
+      enabled && effectiveState.status === "missing" && !effectiveState.dismissed
+        ? buildModelConfigMissingUiError()
+        : null,
+    [effectiveState.dismissed, effectiveState.status, enabled],
+  );
+
+  const dismissError = useCallback(() => {
+    setState((current) =>
+      current.scope === scope && current.status === "missing"
+        ? { ...current, dismissed: true }
+        : current,
+    );
+  }, [scope]);
+
+  return {
+    agentStartupAllowed:
+      !enabled || effectiveState.status === "ready" || effectiveState.status === "check-failed",
+    error,
+    dismissError,
+    ensureReadyForSend,
+    markProviderNotReady,
+  };
+}

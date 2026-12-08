@@ -1,0 +1,403 @@
+import { expect, test, type Locator } from "@playwright/test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  discussionWorkDirectory,
+  openDiscussion,
+  openProject,
+  redAdministrator,
+  requirementsModelId,
+  signIn,
+  startDiscussionProject,
+} from "./aireq-discussion-browser.ts";
+import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
+
+const project = "工作台开发";
+const projectId = "gmockdev02";
+const skillName = "aireq-command-proof";
+const skillProof = "AIREQ_SKILL_PROOF";
+const commandIR = { id: "IR20990101000004", title: "展示最近访问的项目" };
+const imageIR = { id: "IR20990101000010", title: "定位版图差异" };
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=",
+  "base64",
+);
+
+async function imageBytes(locator: Locator) {
+  await expect(locator).toBeVisible();
+  return locator.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const response = await fetch(image.currentSrc);
+    if (!response.ok) throw new Error(`Cannot open image: ${response.status}`);
+    return [...new Uint8Array(await response.arrayBuffer())];
+  });
+}
+
+for (const [zone, agent, reader] of [
+  ["yellow", "需求", "a00000002"],
+  ["red", "方案", redAdministrator],
+] as const) {
+  test(`${zone} ${agent}讨论：像 Chat 一样切换会话模型和思考档位`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await startDiscussionProject(page, zone, project);
+    const chat = await openDiscussion(page, agent, commandIR);
+    const picker = chat.composerGroup.getByRole("button", { name: /^选择模型(?: |$)/ });
+    const configureRoles = chat.composerGroup.getByRole("button", {
+      name: "配置角色模型",
+      exact: true,
+    });
+    const expectSingleModelControls = async () => {
+      await expect(picker).toHaveCount(1);
+      await expect(configureRoles).toHaveCount(1);
+    };
+    const nextModel = "zcode-tools";
+    const reasoning = page.getByRole("slider", { name: "思考强度", exact: true });
+    const chooseModel = async (model: string) => {
+      await picker.click();
+      await page.getByRole("menuitem", { name: /^供应商:/ }).click();
+      await page.getByRole("menuitemradio", { name: "vidaimock-e2e", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: new RegExp(`^${model}(?: |$)`) }).click();
+      await page.keyboard.press("Escape");
+      await expect(picker).toContainText(model);
+      await expect(picker).toBeEnabled();
+    };
+
+    await expect(picker).toContainText(requirementsModelId);
+    if (zone === "yellow") {
+      await expect(chat.workspace.getByText("暂无文档", { exact: true })).toBeVisible();
+      await expect(chat.workspace.getByText("生成文档后即可发起评审。", { exact: true })).toBeVisible();
+    }
+    await chat.workspace.getByRole("button", { name: "查看云龙原文", exact: true }).click();
+    await expect(
+      page.getByRole("complementary", { name: "右侧工作区", exact: true }),
+    ).toBeVisible();
+    await expectSingleModelControls();
+    const defaultModel = new RegExp(`^选择模型 ${requirementsModelId}(?: |$)`);
+    const reviewLabel = agent === "需求" ? "评审需求" : "审查方案";
+    const review = chat.composerGroup.getByRole("button", { name: reviewLabel, exact: true });
+    for (const [width, height] of [
+      [1100, 700],
+      [1280, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(review).toHaveText(reviewLabel);
+      await expect(review).toBeInViewport({ ratio: 0.99 });
+      await expect(chat.send).toBeInViewport({ ratio: 0.99 });
+      if (zone === "yellow") {
+        const insert = chat.composerGroup.getByRole("button", {
+          name: "插入云龙原文",
+          exact: true,
+        });
+        await expect(
+          insert.getByText(/^插入(?:云龙)?原文$/).filter({ visible: true }),
+        ).toBeVisible();
+      }
+      await expect(picker).toHaveAccessibleName(defaultModel);
+      await picker.hover();
+      await expect(page.getByRole("tooltip")).toContainText(requirementsModelId);
+      await chat.composer.hover();
+    }
+    await configureRoles.click();
+    const roles = page.getByRole("dialog", { name: "配置角色模型", exact: true });
+    await expect(roles.getByRole("combobox", { name: "批量选择", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(roles).toBeHidden();
+    await chat.composer.fill("AIReq E2E 停止前的进行中回合");
+    await chat.send.click();
+    await expect(chat.stop).toBeVisible();
+    await expect(picker).toBeDisabled();
+    await expectSingleModelControls();
+    await chat.stop.click();
+    await expect(chat.stop).toBeHidden();
+
+    await chooseModel(nextModel);
+    const modelMarker = chat.timeline.getByText(/模型已切换 .*zcode-tools/);
+    await expect(modelMarker).toHaveCount(1);
+    await expectSingleModelControls();
+    await picker.click();
+    await reasoning.press("End");
+    await expect(reasoning).toHaveAttribute("aria-valuetext", "高");
+    await page.keyboard.press("Escape");
+    const thoughtMarker = chat.timeline.getByText(/^思考强度已切换：.+ → 高$/);
+    await expect(thoughtMarker).toHaveCount(1);
+    await picker.click();
+    await reasoning.press("End");
+    await page.keyboard.press("Escape");
+    await expect(thoughtMarker).toHaveCount(1);
+    await expect(modelMarker).toHaveCount(1);
+    const prompt = "Chat E2E controls selected model";
+    const reply = chat.timeline.getByText(`Chat controls selected model: ${nextModel}.`, {
+      exact: true,
+    });
+    await chat.composer.fill(prompt);
+    await chat.send.click();
+    await expect(reply).toHaveCount(1, { timeout: 30_000 });
+    await expect(chat.stop).toBeHidden();
+
+    await page.reload();
+    await expect(picker).toContainText(nextModel);
+    await expect(thoughtMarker).toHaveCount(1);
+    await expect(modelMarker).toHaveCount(1);
+    await expectSingleModelControls();
+    await picker.click();
+    await expect(reasoning).toHaveAttribute("aria-valuetext", "高");
+    await page.keyboard.press("Escape");
+    await chat.back.click();
+    await openDiscussion(page, agent, imageIR);
+    await expect(picker).toContainText(requirementsModelId);
+    await chat.back.click();
+    await openDiscussion(page, agent, commandIR);
+    await expect(picker).toContainText(nextModel);
+    // 其余讨论用例复用同一后端和 IR，恢复 OMP 默认模型。
+    await chooseModel(requirementsModelId);
+  });
+
+  test(`${zone} ${agent}讨论：OMP 下一条消息建议只填草稿且不跨 IR`, async ({ page }) => {
+    const prompt = "Help me plan the desktop release checklist.";
+    const suggested = "Draft the staging checklist.";
+    const edited = "Draft the staging checklist with rollback steps.";
+    await startDiscussionProject(page, zone, project);
+    const chat = await openDiscussion(page, agent, commandIR);
+    const group = chat.composerGroup.getByRole("group", { name: "下一条消息建议" });
+    const suggestion = group.getByRole("button", { name: `填入建议：${suggested}` });
+    const messages = chat.timeline.locator("[data-v4-user-input-bubble]");
+    await expect(group).toBeHidden();
+    await chat.composer.fill(prompt);
+    await chat.send.click();
+    await expect(suggestion).toBeVisible({ timeout: 30_000 });
+    await expect(messages.getByText(prompt, { exact: true })).toHaveCount(1);
+    const countAfterPrompt = await messages.count();
+    await expect(chat.composer).toBeEmpty();
+
+    await chat.composer.fill("保留我写的草稿");
+    await expect(group).toBeHidden();
+    await expect(chat.composer).toHaveText("保留我写的草稿");
+    await chat.composer.press("ControlOrMeta+a");
+    await chat.composer.press("Backspace");
+    await expect(chat.composer).toBeEmpty();
+    await expect(suggestion).toBeVisible();
+    await chat.back.click();
+    const other = await openDiscussion(page, agent, imageIR);
+    await expect(other.composerGroup.getByRole("group", { name: "下一条消息建议" })).toBeHidden();
+    await other.back.click();
+    await openDiscussion(page, agent, commandIR);
+
+    await expect(suggestion).toBeVisible();
+    for (const [width, height] of [
+      [1100, 700],
+      [1280, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await chat.composer.press("Tab");
+      await expect(chat.composer).not.toBeFocused();
+      await expect(chat.composer).toBeEmpty();
+      await expect(suggestion).toBeVisible();
+    }
+    if (zone === "yellow") await chat.composer.press("ArrowRight");
+    else await suggestion.press("Enter");
+    await expect(chat.composer).toBeFocused();
+    await expect(chat.composer).toHaveText(suggested);
+    await expect(group).toBeHidden();
+    await expect(messages).toHaveCount(countAfterPrompt);
+
+    await chat.composer.fill(edited);
+    await chat.send.click();
+    await expect(messages.getByText(edited, { exact: true })).toHaveCount(1);
+    await expect(chat.timeline.getByText("VidaiMock E2E response.", { exact: true })).toHaveCount(
+      2,
+    );
+    await expect(group).toBeHidden();
+    await expect(messages).toHaveCount(countAfterPrompt + 1);
+  });
+
+  test(`${zone} ${agent}讨论：@ 保留原文且不打开提及面板`, async ({ page }) => {
+    const publishedRoot = join(e2ePaths(zone).data, "files", "aireq", "projects", projectId);
+    const filename = "mention-reference.txt";
+    await mkdir(join(publishedRoot, "mention-reference-directory"), { recursive: true });
+    await writeFile(join(publishedRoot, filename), "A published workspace file.");
+
+    await startDiscussionProject(page, zone, project);
+    const { composer, composerGroup, timeline } = await openDiscussion(page, agent, commandIR);
+    const panel = composerGroup.locator('[data-trigger="@"]');
+    const userMessages = timeline.locator("[data-v4-user-input-bubble]");
+    const originalCount = await userMessages.count();
+
+    await composer.press("@");
+    await expect(panel).toHaveCount(0);
+    await expect(composer).toHaveText("@");
+
+    await composer.pressSequentially("mention-ref");
+    await expect(panel).toHaveCount(0);
+    await expect(composer).toHaveText("@mention-ref");
+    await expect(userMessages).toHaveCount(originalCount);
+  });
+
+  test(`${zone} ${agent}讨论：不打开斜杠菜单，手输命令和 Skill 可执行，拒绝未知命令`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    // 只在 OMP 实际执行目录安装 Skill，不能靠区内发布目录的副本让验收通过。
+    const skillDir = join(discussionWorkDirectory(zone, project), ".omp", "skills", skillName);
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      join(skillDir, "SKILL.md"),
+      `---\nname: ${skillName}\ndescription: Verify native AIReq command activation.\n---\n${skillProof}\n`,
+    );
+    await startDiscussionProject(page, zone, project);
+    const { workspace, timeline, composer, composerGroup, send, stop } = await openDiscussion(
+      page,
+      agent,
+      commandIR,
+    );
+    const title = `讨论命令验证 ${zone}`;
+    const unknown = "/e2e-unknown-command";
+    const skill = `/skill:${skillName}`;
+    const bubble = (text: string) =>
+      timeline.locator("[data-v4-user-input-bubble]").getByText(text, { exact: true });
+    const local = (command: string) => workspace.getByRole("status").filter({ hasText: command });
+    const sendText = async (text: string) => {
+      await composer.fill(text);
+      await send.click();
+    };
+
+    const slashPanel = composerGroup.locator('[data-trigger="/"]');
+    await composer.pressSequentially("/");
+    await expect(slashPanel).toHaveCount(0);
+    await expect(composer).toHaveText("/");
+    await composer.pressSequentially("ren");
+    await expect(slashPanel).toHaveCount(0);
+    await expect(composer).toHaveText("/ren");
+    await expect(local("/rename")).toHaveCount(0);
+
+    await sendText(`/rename ${title}`);
+    await expect(local("/rename")).toContainText(title);
+    await expect(composer).toBeEmpty();
+    await expect(
+      workspace.getByRole("heading", { name: commandIR.title, exact: true }),
+    ).toBeVisible();
+    await expect(bubble(`/rename ${title}`)).toHaveCount(0);
+
+    await sendText("/session info");
+    await expect(local("/session")).toContainText(title);
+    await expect(local("/session")).toContainText(requirementsModelId);
+    await expect(composer).toBeEmpty();
+    await expect(bubble("/session info")).toHaveCount(0);
+
+    await sendText(unknown);
+    await expect(
+      composerGroup.getByText("当前会话不支持此命令或技能。", { exact: true }),
+    ).toBeVisible();
+    await expect(composer).toHaveText(unknown);
+    await expect(bubble(unknown)).toHaveCount(0);
+    await expect(stop).toBeHidden();
+
+    await composer.fill("");
+    await composer.pressSequentially(skill);
+    await expect(slashPanel).toHaveCount(0);
+    await expect(composer).toHaveText(skill);
+    await expect(bubble(skill)).toHaveCount(0);
+    const invocation = `${skill} check-acceptance`;
+    await sendText(invocation);
+    await expect(bubble(invocation)).toHaveCount(1);
+    await expect(
+      timeline.getByText("AIReq Skill native proof verified.", { exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(timeline).not.toContainText(skillProof);
+  });
+
+  test(`${zone} ${agent}讨论：设置往返保留文件与手绘 PNG，提交后独立客户端可预览原图`, async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    await startDiscussionProject(page, zone, project);
+    const chat = await openDiscussion(page, agent, imageIR);
+    const draft = "AIReq E2E PNG attachment";
+    const fileName = "discussion-browser.png";
+    await chat.composer.fill(draft);
+    const add = chat.workspace.getByRole("button", { name: "添加", exact: true });
+    await add.click();
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByRole("button", { name: "添加附件", exact: true }).press("Enter"),
+    ]);
+    await chooser.setFiles({
+      name: fileName,
+      mimeType: "image/png",
+      buffer: png,
+    });
+    const draw = chat.composerGroup.getByRole("button", { name: "画图", exact: true });
+    await expect(draw).toBeVisible();
+    const drawBox = (await draw.boundingBox())!;
+    const sendBox = (await chat.send.boundingBox())!;
+    const gap = sendBox.x - (drawBox.x + drawBox.width);
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(12);
+    expect(
+      Math.abs(drawBox.y + drawBox.height / 2 - (sendBox.y + sendBox.height / 2)),
+    ).toBeLessThan(2);
+    await draw.click();
+    const sketch = page.getByRole("dialog", { name: "Sketch 画图", exact: true });
+    const board = sketch.frameLocator('iframe[title="Sketch 画图"]');
+    const canvas = board.getByLabel("绘图画布", { exact: true });
+    await canvas.hover({ position: { x: 80, y: 80 } });
+    await page.mouse.down();
+    await canvas.hover({ position: { x: 140, y: 110 } });
+    await page.mouse.up();
+    await board.getByRole("button", { name: "添加附件", exact: true }).click();
+    await expect(sketch).toBeHidden();
+    const localImage = chat.composerGroup.getByAltText(fileName, { exact: true });
+    const sketchImage = chat.composerGroup.getByAltText(/^sketch-\d+\.png$/);
+    const sketchBytes = await imageBytes(sketchImage);
+    expect(sketchBytes.slice(0, 8)).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    const sketchName = (await sketchImage.getAttribute("alt"))!;
+    expect(await imageBytes(localImage)).toEqual([...png]);
+
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("button", { name: "返回工作区", exact: true }).click();
+    await expect(chat.composer).toHaveText(draft);
+    await expect(localImage).toBeVisible();
+    await expect(sketchImage).toBeVisible();
+
+    const peer = await browser.newContext({ locale: "zh-CN" });
+    try {
+      const otherPage = await peer.newPage();
+      await otherPage.goto(e2eWebOrigin(zone));
+      await signIn(otherPage, reader);
+      await openProject(otherPage, project);
+      const other = await openDiscussion(otherPage, agent, imageIR);
+      // 正式消息的附件和正文气泡是同一消息行里的兄弟节点，预览需从消息行查找。
+      const submitted = other.timeline.locator("[data-row-id]").filter({
+        has: otherPage.locator("[data-v4-user-input-bubble]").getByText(draft, { exact: true }),
+      });
+      await expect(other.composer).toBeEmpty();
+      await expect(submitted).toHaveCount(0);
+      await expect(other.workspace.getByAltText(sketchName, { exact: true })).toHaveCount(0);
+
+      await chat.send.click();
+      await expect(submitted).toHaveCount(1);
+      await expect(
+        other.timeline.getByText("AIReq PNG attachment received.", { exact: true }),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(chat.composer).toBeEmpty();
+      await expect(localImage).toHaveCount(0);
+      await expect(sketchImage).toHaveCount(0);
+      for (const [name, bytes] of [
+        [fileName, [...png]],
+        [sketchName, sketchBytes],
+      ] as const) {
+        await submitted
+          .getByRole("button", { name: "打开图片预览", exact: true })
+          .filter({ has: otherPage.getByAltText(name, { exact: true }) })
+          .click();
+        const preview = otherPage.getByRole("dialog", { name, exact: true });
+        expect(await imageBytes(preview.getByRole("img", { name, exact: true }))).toEqual(bytes);
+        await otherPage.keyboard.press("Escape");
+        await expect(preview).toBeHidden();
+      }
+    } finally {
+      await peer.close();
+    }
+  });
+}

@@ -1,0 +1,2162 @@
+import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  configureDiscussionWorkspace,
+  discussionControls,
+  projectRequirementsEntry,
+} from "./aireq-discussion-browser.ts";
+import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
+import {
+  invalidateYunlongComments,
+  invalidateYunlongProjectRequirements,
+} from "./yunlong-edge-fixture.ts";
+import { holdAIReqReply } from "./aireq-navigation-transport.ts";
+
+const lander = "Lander开发";
+const release2 = "2026release2";
+const release3 = "2026release3";
+const employee = "a00000001";
+const overviewViewports = [
+  { width: 1100, height: 700 },
+  { width: 1280, height: 800 },
+];
+
+function textContrast(label: Locator, pseudo?: "::placeholder") {
+  return label.evaluate((element, pseudo) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d")!;
+    const surfaces: string[] = [];
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      surfaces.push(getComputedStyle(node).backgroundColor);
+    }
+    const luminance = () => {
+      const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((channel) => {
+        const value = channel / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    // 深色选中项使用半透明表面，先合成祖先背景再计算文字对比度。
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, 1, 1);
+    for (const color of surfaces.reverse()) {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+    }
+    const bg = luminance();
+    ctx.fillStyle = getComputedStyle(element, pseudo).color;
+    ctx.fillRect(0, 0, 1, 1);
+    const fg = luminance();
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+  }, pseudo);
+}
+
+const projectPicker = (page: Page) => page.getByRole("combobox", { name: "项目", exact: true });
+const releasePicker = (page: Page) => page.getByRole("combobox", { name: "版本范围", exact: true });
+const search = (page: Page) =>
+  page.getByRole("combobox", { name: "搜索标题、编号或原文", exact: true });
+const pager = (page: Page) => page.getByRole("navigation", { name: "需求分页", exact: true });
+const removeChip = (page: Page, summary: string) =>
+  page.getByRole("button", { name: `移除 ${summary}`, exact: true });
+const requirement = (page: Page, title: string) =>
+  page.getByRole("button", { name: `${title} · 查看需求详情`, exact: true });
+const total = (page: Page, text: string) =>
+  page.getByRole("region", { name: "需求列表", exact: true }).getByRole("status").filter({
+    hasText: text,
+  });
+
+async function enterWorkbench(page: Page, identity = employee) {
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "工号", exact: true }).fill(identity);
+  await page.getByRole("button", { name: "进入工作台", exact: true }).click();
+  await expect(page.getByTestId("aireq-project-progress")).toBeVisible();
+  await expect(projectPicker(page)).toBeEnabled();
+}
+
+async function chooseProject(page: Page, name: string) {
+  await projectPicker(page).click();
+  await page.getByRole("option", { name, exact: true }).click();
+}
+
+async function openProjectRequirements(page: Page, project: string) {
+  await chooseProject(page, project);
+  await projectRequirementsEntry(page).click();
+  await expect(releasePicker(page)).toHaveText("全部需求");
+}
+
+async function chooseRelease(page: Page, name: string) {
+  await releasePicker(page).click();
+  await page.getByRole("option", { name, exact: true }).click();
+  await expect(releasePicker(page)).toHaveText(name);
+}
+
+async function setKeyword(page: Page, value: string) {
+  await search(page).fill(value);
+  await search(page).press("Enter");
+  await expect(removeChip(page, `关键词：${value}`)).toBeVisible();
+}
+
+async function applyFilter(page: Page, name: string, ...options: string[]) {
+  await search(page).press("ArrowDown");
+  const dialog = page.getByRole("dialog", { name: "添加筛选条件", exact: true });
+  await dialog.getByRole("button", { name, exact: true }).click();
+  for (const option of options) {
+    await dialog.getByRole("checkbox", { name: option, exact: true }).check();
+  }
+  await dialog.getByRole("button", { name: "确定", exact: true }).click();
+}
+
+async function expectPage(page: Page, number: number) {
+  await expect(pager(page).getByRole("status")).toContainText(`第 ${number} 页，共`);
+}
+
+async function nextPage(page: Page) {
+  await pager(page).getByRole("button", { name: "下一页", exact: true }).press("Enter");
+  await expectPage(page, 2);
+}
+
+function report(release: string, number: number) {
+  return `${release} · 归档验收报告（用例 ${number}）`;
+}
+
+test("关键词与多列筛选取交集，变更筛选回到首页且可逐项移除", async ({ page }) => {
+  await enterWorkbench(page);
+  await openProjectRequirements(page, lander);
+  await setKeyword(page, "验收报告");
+  await expect(total(page, "匹配 76 条 · 当前范围共 316 条")).toBeVisible();
+  await applyFilter(page, "PI", release2, release3);
+  await expect(total(page, "匹配 23 条 · 当前范围共 316 条")).toBeVisible();
+  await expect(requirement(page, report(release3, 16))).toBeVisible();
+  await nextPage(page);
+  await expect(requirement(page, report(release2, 4))).toBeVisible();
+
+  await applyFilter(page, "进展", "完成");
+  await expectPage(page, 1);
+  await expect(total(page, "匹配 22 条 · 当前范围共 316 条")).toBeVisible();
+  await expect(requirement(page, report(release3, 12))).toBeVisible();
+  await expect(requirement(page, report(release3, 16))).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^移除 PI：/ }).click();
+  await expect(total(page, "匹配 59 条 · 当前范围共 316 条")).toBeVisible();
+  await expect(removeChip(page, "进展：完成")).toBeVisible();
+  await expect(removeChip(page, "关键词：验收报告")).toBeVisible();
+  await removeChip(page, "关键词：验收报告").click();
+  await expect(total(page, "匹配 253 条 · 当前范围共 316 条")).toBeVisible();
+  await removeChip(page, "进展：完成").click();
+  await expect(total(page, "共 316 条需求")).toBeVisible();
+  await expect(releasePicker(page)).toHaveText("全部需求");
+});
+
+test("历史前进后退恢复各范围的关键词和列筛选，但不恢复页码", async ({ page }) => {
+  await enterWorkbench(page);
+  await openProjectRequirements(page, lander);
+  await setKeyword(page, "记录构建参数");
+  await applyFilter(page, "进展", "完成");
+  await expect(total(page, "匹配 66 条 · 当前范围共 316 条")).toBeVisible();
+  await nextPage(page);
+
+  await chooseRelease(page, release2);
+  await expect(total(page, "匹配 19 条 · 当前范围共 76 条")).toBeVisible();
+  await expect(removeChip(page, "关键词：记录构建参数")).toBeVisible();
+  await expect(removeChip(page, "进展：完成")).toBeVisible();
+  await removeChip(page, "关键词：记录构建参数").click();
+  await removeChip(page, "进展：完成").click();
+  await setKeyword(page, release2);
+  await applyFilter(page, "PI", release2);
+  await expect(total(page, "匹配 76 条 · 当前范围共 76 条")).toBeVisible();
+  await nextPage(page);
+
+  await page.goBack();
+  await expect(releasePicker(page)).toHaveText("全部需求");
+  await expect(removeChip(page, "关键词：记录构建参数")).toBeVisible();
+  await expect(removeChip(page, "进展：完成")).toBeVisible();
+  await expect(removeChip(page, `PI：${release2}`)).toHaveCount(0);
+  await expect(total(page, "匹配 66 条 · 当前范围共 316 条")).toBeVisible();
+  await expectPage(page, 1);
+
+  await page.goForward();
+  await expect(releasePicker(page)).toHaveText(release2);
+  await expect(removeChip(page, `关键词：${release2}`)).toBeVisible();
+  await expect(removeChip(page, `PI：${release2}`)).toBeVisible();
+  await expect(removeChip(page, "进展：完成")).toHaveCount(0);
+  await expect(total(page, "匹配 76 条 · 当前范围共 76 条")).toBeVisible();
+  await expectPage(page, 1);
+  await expect(requirement(page, report(release2, 76))).toBeVisible();
+
+  await nextPage(page);
+  await chooseProject(page, "Sailor开发");
+  await expect(releasePicker(page)).toHaveText("全部需求");
+  await expect(page.getByRole("button", { name: "清除筛选", exact: true })).toHaveCount(0);
+  await expect(total(page, "共 84 条需求")).toBeVisible();
+  await expectPage(page, 1);
+});
+
+type CatalogueProject = {
+  id: string;
+  name: string;
+  domains: { id: string; name: string }[];
+};
+type CatalogueIssue = {
+  projectId: string;
+  record: {
+    id: string;
+    businessNo: string;
+    domain: string;
+    name: string;
+    description: string;
+    pi: string | null;
+    piName: string | null;
+    process: string;
+    creator: string;
+    submitter: string;
+    createDate: string;
+    delivererOwner?: string;
+    turnAnalysisTime?: string;
+    labels?: { name: string }[];
+    priority?: string;
+    isRelatedDoc?: boolean;
+    comments?: unknown[];
+    sourceContext?: unknown;
+  };
+  comments: unknown[];
+};
+
+type Catalogue = {
+  projects: CatalogueProject[];
+  issues: CatalogueIssue[];
+  nextSequence: number;
+};
+
+function updateCatalogue(update: (state: Catalogue) => void) {
+  // The supported offline CLI owns this sandbox database. Edit only the fixture's source
+  // records; the browser still goes through the real refresh, projection and transport.
+  const db = new Database(e2ePaths("yellow").cloudDragonDb, {
+    create: false,
+  });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.transaction(() => {
+      const row = db.query<{ data: string }, []>("SELECT data FROM catalogue WHERE id = 1").get();
+      if (!row) throw new Error("The CloudDragon source was not initialized by the workbench.");
+      const state: Catalogue = JSON.parse(row.data);
+      update(state);
+      db.query("UPDATE catalogue SET data = ? WHERE id = 1").run(JSON.stringify(state));
+    }).immediate();
+  } finally {
+    db.close();
+  }
+}
+
+async function withSourceProject(
+  name: string,
+  rows: {
+    title: string;
+    original: string;
+    release?: { id: string; name: string };
+    fields?: Partial<CatalogueIssue["record"]>;
+    comments?: unknown[];
+  }[],
+  runWithProject: (project: CatalogueProject, records: CatalogueIssue["record"][]) => Promise<void>,
+) {
+  const suffix = randomUUID().slice(0, 8);
+  const domain = { id: "990001", name };
+  const project = { id: `e2e${suffix}`, name: `${name}开发 ${suffix}`, domains: [domain] };
+  const records: CatalogueIssue["record"][] = [];
+  updateCatalogue((state) => {
+    state.projects.push(project);
+    for (const [index, row] of rows.entries()) {
+      const sequence = state.nextSequence++;
+      const record = {
+        id: String(9000000100 + sequence),
+        businessNo: `IR20990101${String(sequence).padStart(6, "0")}`,
+        domain: domain.id,
+        name: row.title,
+        description: row.original,
+        pi: row.release?.id ?? null,
+        piName: row.release?.name ?? null,
+        process: "分析",
+        creator: employee,
+        submitter: employee,
+        createDate: `2026-10-${String(index + 1).padStart(2, "0")} 09:00:00`,
+        ...row.fields,
+      };
+      records.push(record);
+      state.issues.push({ projectId: project.id, record, comments: row.comments ?? [] });
+    }
+  });
+  try {
+    await runWithProject(project, records);
+  } finally {
+    removeSourceProject(project);
+  }
+}
+
+function removeSourceProject(project: CatalogueProject) {
+  updateCatalogue((state) => {
+    state.projects = state.projects.filter(({ id }) => id !== project.id);
+    state.issues = state.issues.filter(({ projectId }) => projectId !== project.id);
+  });
+}
+
+async function refreshProjects(page: Page) {
+  const refresh = page.getByRole("button", { name: "刷新项目", exact: true });
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+}
+
+const catalogueRefresh = { intervals: [3_000], timeout: 15_000 };
+
+async function refreshToInclude(page: Page, project: string) {
+  // Explicit refresh can reuse the real server's three-second catalogue read cache.
+  await expect
+    .poll(async () => {
+      await refreshProjects(page);
+      await projectPicker(page).click();
+      const published = await page.getByRole("option", { name: project, exact: true }).isVisible();
+      await page.keyboard.press("Escape");
+      return published;
+    }, catalogueRefresh)
+    .toBe(true);
+}
+
+test("源项目刷新后失效版本回到全部需求，项目移除后回到总览", async ({ page }) => {
+  test.setTimeout(60_000);
+  await enterWorkbench(page);
+  const rows = [
+    {
+      title: "已撤回版本中的接入需求",
+      original: "接入请求",
+      release: { id: "99001", name: "即将撤回" },
+    },
+    {
+      title: "保留版本中的报表需求",
+      original: "报表请求",
+      release: { id: "99002", name: "继续交付" },
+    },
+  ];
+  await withSourceProject("范围回退", rows, async (project) => {
+    await refreshToInclude(page, project.name);
+    await openProjectRequirements(page, project.name);
+    await chooseRelease(page, "即将撤回");
+    await expect(total(page, "共 1 条需求")).toBeVisible();
+    await expect(requirement(page, "已撤回版本中的接入需求")).toBeVisible();
+    await expect(requirement(page, "保留版本中的报表需求")).toHaveCount(0);
+
+    updateCatalogue(({ issues }) => {
+      const moved = issues.find(
+        ({ projectId, record }) => projectId === project.id && record.pi === "99001",
+      )!;
+      moved.record.pi = null;
+      moved.record.piName = null;
+      moved.record.name = "迁到未分配范围的接入需求";
+    });
+    await expect(async () => {
+      await refreshProjects(page);
+      await expect(releasePicker(page)).toHaveText("全部需求", { timeout: 1_000 });
+    }).toPass(catalogueRefresh);
+    await expect(page.getByText("已更新项目和需求。", { exact: true })).toBeVisible();
+    await expect(projectPicker(page)).toHaveText(project.name);
+    await expect(total(page, "共 2 条需求")).toBeVisible();
+    await expect(requirement(page, "迁到未分配范围的接入需求")).toBeVisible();
+    await expect(requirement(page, "保留版本中的报表需求")).toBeVisible();
+    await expect(requirement(page, "已撤回版本中的接入需求")).toHaveCount(0);
+
+    removeSourceProject(project);
+    await expect(async () => {
+      await refreshProjects(page);
+      await expect(page.getByTestId("aireq-project-progress")).toBeVisible({ timeout: 1_000 });
+    }).toPass(catalogueRefresh);
+    await expect(page.getByRole("region", { name: "需求列表", exact: true })).toHaveCount(0);
+    await openProjectRequirements(page, lander);
+    await expect(total(page, "共 316 条需求")).toBeVisible();
+    await expect(requirement(page, "迁到未分配范围的接入需求")).toHaveCount(0);
+  });
+});
+
+test.describe("1100 × 700 文档键盘阅读", () => {
+  test.use({ viewport: { width: 1100, height: 700 } });
+
+  test("空文档与真实草稿可从分页列表键盘阅读，收起后回到打开位置", async ({ page }) => {
+    test.setTimeout(90_000);
+    const keyword = "文档导航用例";
+    const title = `${keyword} 1`;
+    const original = "云龙原文仍单独保留给读者核对。";
+    const content = "筛选后的列表位置必须在关闭文档后保留。";
+    await enterWorkbench(page);
+    const rows = Array.from({ length: 21 }, (_, index) => ({
+      title: `${keyword} ${index + 1}`,
+      original: index === 0 ? original : "供文档定位分页使用的另一条原始需求。",
+      fields: { delivererOwner: employee },
+    }));
+    rows.push({
+      title: "不在筛选中的列表项",
+      original: "本条只用于验证关键词排除。",
+      fields: { delivererOwner: employee },
+    });
+    await withSourceProject("文档导航", rows, async (project, records) => {
+      await refreshToInclude(page, project.name);
+      // 随机云龙项目只有目录记录，原生需求 Agent 写文件前必须走项目设置绑定工作目录。
+      await configureDiscussionWorkspace(page, "yellow", project.name);
+      await openProjectRequirements(page, project.name);
+      await setKeyword(page, keyword);
+      await expect(total(page, "匹配 21 条 · 当前范围共 22 条")).toBeVisible();
+      await nextPage(page);
+
+      const pane = page.getByRole("complementary", { name: "右侧工作区", exact: true });
+      const tab = pane.getByRole("tab", { name: `${title} · 需求文档`, exact: true });
+      const materials = pane.getByRole("region", { name: "需求文档", exact: true });
+      const collapse = pane.getByRole("button", { name: "收起文档", exact: true });
+      const opener = page.getByRole("button", { name: `查看文档 · ${title}`, exact: true });
+      await opener.press("Enter");
+      await expect(tab).toBeFocused();
+      await expect(materials.getByRole("status").filter({ hasText: "暂无文档" })).toBeVisible();
+      await expect(materials.getByRole("button", { name: "讨论需求", exact: true })).toBeVisible();
+      await collapse.press("Enter");
+      await expect(pane).toBeHidden();
+      await expect(opener).toBeFocused();
+      await expectPage(page, 2);
+
+      const chat = discussionControls(page, "需求");
+      await page.getByRole("button", { name: `讨论需求 · ${title}`, exact: true }).press("Enter");
+      await chat.composer.fill("AIReq E2E 写入导航验收正文");
+      await chat.send.click();
+      await expect(chat.workspace.getByText("导航验收正文已写入。", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(materials.getByText(content, { exact: true })).toBeVisible({ timeout: 15_000 });
+      await chat.back.click();
+      await expect(removeChip(page, `关键词：${keyword}`)).toBeVisible();
+      await nextPage(page);
+
+      const draft = page.getByRole("button", { name: `V1 · 草稿 · ${title}`, exact: true });
+      await draft.press("Enter");
+      await expect(tab).toBeFocused();
+      const selectedRow = page.getByRole("row").filter({ has: requirement(page, title) });
+      await expect(selectedRow).toHaveAttribute("aria-current", "true");
+      await expect(selectedRow.getByText(records[0].businessNo, { exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(selectedRow.getByText(new RegExp(`${employee}$`))).toBeInViewport({ ratio: 1 });
+      await expect(draft).toBeInViewport({ ratio: 1 });
+      await expect(
+        materials.getByRole("heading", { name: "导航验收业务需求", exact: true }),
+      ).toBeVisible();
+      await expect(materials.getByText(content, { exact: true })).toBeVisible();
+
+      const fullView = pane.getByRole("button", { name: "完整视图", exact: true });
+      const exit = pane.getByRole("button", { name: /^退出完整视图/ });
+      const directory = materials.getByRole("combobox", { name: "文档目录", exact: true });
+      await fullView.press("Enter");
+      await expect(exit).toBeFocused();
+      await directory.press("Space");
+      await expect(page.getByRole("option", { name: "云龙原文", exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(directory).toBeFocused();
+      await expect(exit).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(fullView).toBeFocused();
+
+      await directory.press("Space");
+      await page.keyboard.press("Home");
+      await expect(page.getByRole("option", { name: "云龙原文", exact: true })).toBeFocused();
+      await page.keyboard.press("Enter");
+      const originalTab = pane.getByRole("tab", { name: `${title} · 云龙原文`, exact: true });
+      await expect(originalTab).toHaveAttribute("aria-selected", "true");
+      await expect(
+        pane
+          .getByRole("tabpanel", { name: `${title} · 云龙原文`, exact: true })
+          .getByText(original, { exact: true }),
+      ).toBeVisible();
+      await originalTab.press("ArrowLeft");
+      await expect(tab).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(materials.getByText(content, { exact: true })).toBeVisible();
+
+      await collapse.press("Enter");
+      await expect(pane).toBeHidden();
+      await expect(draft).toBeFocused();
+      await expect(removeChip(page, `关键词：${keyword}`)).toBeVisible();
+      await expect(total(page, "匹配 21 条 · 当前范围共 22 条")).toBeVisible();
+      await expectPage(page, 2);
+      await expect(requirement(page, title)).toBeInViewport();
+    });
+  });
+});
+
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+
+test("总览原位切换版本并更新四项指标，历史版本和未分配仍可进入", async ({ page }) => {
+  test.setTimeout(90_000);
+  await enterWorkbench(page, "y00000000");
+  const recent = { id: "99001", name: "近期验证" };
+  const next = { id: "99002", name: "交付验证" };
+  const historic = { id: "99003", name: "历史验证" };
+  const rows = [
+    {
+      title: `${recent.name} · 持续分析`,
+      original: "先核对阶段",
+      release: recent,
+      fields: { createDate: daysAgo(10), turnAnalysisTime: daysAgo(45), delivererOwner: employee },
+    },
+    {
+      title: `${recent.name} · 补录日期`,
+      original: "缺少阶段起点",
+      release: recent,
+      fields: { createDate: "", delivererOwner: "" },
+    },
+    {
+      title: `${recent.name} · 旧条目也计入`,
+      original: "已经完成",
+      release: recent,
+      fields: { createDate: daysAgo(510), process: "完成" },
+    },
+    {
+      title: "已交付的唯一需求",
+      original: "第二组",
+      release: next,
+      fields: { createDate: daysAgo(2), process: "完成" },
+    },
+    {
+      title: "只有历史版本",
+      original: "不显示在近期",
+      release: historic,
+      fields: { createDate: daysAgo(540) },
+    },
+    { title: "未分配版本的接入", original: "不属于任何版本", fields: { createDate: "" } },
+  ];
+  await withSourceProject("版本总览", rows, async (project, records) => {
+    await refreshToInclude(page, project.name);
+    await configureDiscussionWorkspace(page, "yellow", project.name);
+    await chooseProject(page, project.name);
+    const overview = page.getByTestId("aireq-project-progress");
+    const internalKeys = [
+      project.id,
+      recent.id,
+      next.id,
+      historic.id,
+      ...records.map(({ id }) => id),
+    ];
+    const expectBusinessDisplay = async (surface: ReturnType<Page["locator"]>) => {
+      const visibleText = await surface.innerText();
+      const accessibleTree = await surface.ariaSnapshot();
+      for (const key of internalKeys) {
+        expect(visibleText, `Visible business surface leaked ${key}`).not.toContain(key);
+        expect(accessibleTree, `Accessible business surface leaked ${key}`).not.toContain(key);
+      }
+    };
+    const choices = overview.getByRole("region", { name: "近期版本", exact: true });
+    const metric = (label: string) =>
+      overview
+        .locator("dl > div")
+        .filter({
+          has: page.getByText(label, { exact: true }),
+        })
+        .locator("dd");
+    await expect(choices.getByRole("button", { name: /交付验证/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(metric("需求总数")).toHaveText("1");
+    await expect(metric("已完成")).toHaveText(/(?=.*100%)(?=.*1\s*条)/);
+    await expect(metric("已有正式定版文档")).toHaveText("0");
+    await expect(metric("停留 ≥30 天")).toHaveText("0");
+    await expect(choices.getByRole("button", { name: /历史验证/ })).toHaveCount(0);
+
+    const recentChoice = choices.getByRole("button", { name: /近期验证/ });
+    await recentChoice.press("Enter");
+    await expect(overview.getByRole("heading", { name: recent.name, exact: true })).toBeVisible();
+    await expect(recentChoice).toHaveAttribute("aria-pressed", "true");
+    await expect(metric("需求总数")).toHaveText("3");
+    await expect(metric("已完成")).toHaveText(/(?=.*33\.3%)(?=.*1\s*条)/);
+    await expect(metric("已有正式定版文档")).toHaveText("0");
+    await expect(metric("停留 ≥30 天")).toHaveText("1");
+    const stayEntry = overview.locator(`[data-aireq-overview-entry="${records[0].businessNo}"]`);
+    await expect(stayEntry).toHaveAccessibleName(/分析.*a00000001.*\d+ 天/);
+    await expect(overview.getByRole("button", { name: /补录日期/ })).toHaveAccessibleName(
+      /当前责任人\s*—.*停留时间\s*—/,
+    );
+    await expect(overview.getByRole("button", { name: /旧条目也计入/ })).toHaveCount(0);
+    await expect(
+      overview.getByRole("heading", { name: project.name, level: 1, exact: true }),
+    ).toBeVisible();
+    await expectBusinessDisplay(overview);
+
+    const theme = page.getByRole("switch", { name: "动效主题", exact: true });
+    const done = metric("已完成");
+    const aged = metric("停留 ≥30 天");
+    const agedRow = stayEntry.locator('[data-stay-band="30-90"]');
+    const recentDate = recentChoice.getByText(/^\d{2}\/\d{2}$/);
+    const recentProgress = recentChoice.getByText("已完成 1 / 3", { exact: true });
+    for (const viewport of overviewViewports) {
+      await page.setViewportSize(viewport);
+      await expect(choices.getByRole("heading", { name: "近期版本", exact: true })).toBeVisible();
+      await expect(stayEntry.locator("svg.lucide-chevron-right")).toBeInViewport({ ratio: 1 });
+      await expect(stayEntry).toHaveAccessibleName(/查看需求详情$/);
+      await stayEntry.press("Enter");
+      await expect(requirementDetails(page, rows[0].title)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(stayEntry).toBeFocused();
+      await expect(projectPicker(page)).toHaveAttribute("data-variant", "input");
+      await expect(projectPicker(page)).toBeInViewport({ ratio: 1 });
+      await expect(projectPicker(page)).toHaveCSS("border-left-width", "1px");
+      await projectPicker(page).press("Enter");
+      await expect(page.getByRole("option", { name: project.name, exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(projectPicker(page)).toBeFocused();
+      for (const isDark of [false, true]) {
+        if (isDark) await theme.press("Enter");
+        await expect(done.locator("span").first()).toHaveText("33.3%");
+        await expect(done.locator("span").last()).toHaveText("1 条");
+        await expect.poll(async () => {
+          const color = await aged.evaluate((el) => getComputedStyle(el).color);
+          const warning = await agedRow.evaluate((el) => getComputedStyle(el).color);
+          const ordinary = await metric("需求总数").evaluate((el) => getComputedStyle(el).color);
+          return color === warning && color !== ordinary;
+        }).toBe(true);
+        if (isDark) {
+          const expectContrast = async () => {
+            await expect.poll(() => textContrast(recentDate)).toBeGreaterThanOrEqual(4.5);
+            await expect.poll(() => textContrast(recentProgress)).toBeGreaterThanOrEqual(4.5);
+          };
+          await expectContrast();
+          await recentChoice.hover();
+          await expectContrast();
+          await theme.hover();
+          await page.keyboard.press("Tab");
+          await recentChoice.focus();
+          await expect.poll(() => recentChoice.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
+          await expectContrast();
+          await theme.press("Enter");
+        }
+      }
+    }
+
+    // Confirm real saved content from the overview stay entry, not a seeded metric.
+    await stayEntry.press("Enter");
+    await requirementDetails(page, rows[0].title)
+      .getByRole("button", { name: "讨论此需求", exact: true })
+      .press("Enter");
+    await expect(
+      page.getByRole("heading", { name: "持续分析", level: 1, exact: true }),
+    ).toBeFocused();
+    await sendReaderDocument(page, "请保存第一版需求。 E2E material review-v1", "时序违例汇总初版");
+    const materials = sideWorkspace(page).getByRole("region", { name: "需求文档", exact: true });
+    await materials.getByRole("button", { name: "检查定版条件", exact: true }).click();
+    await materials
+      .getByRole("button", { name: "确认需求 V1 定版（1 个文件）", exact: true })
+      .click();
+    await expect(materials.getByText("确认人 y00000000", { exact: true })).toBeVisible();
+    await sideWorkspace(page).getByRole("button", { name: "收起文档", exact: true }).click();
+    await page.getByRole("button", { name: "项目总览", exact: true }).press("Enter");
+    await expect(stayEntry).toBeFocused();
+    await expect(metric("已有正式定版文档")).toHaveText("1");
+    await expect(
+      overview.getByRole("heading", { name: "最近文档更新", exact: true }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await expect(metric("需求总数")).toBeVisible();
+    await expect(metric("已完成")).toBeVisible();
+    await expect(metric("已有正式定版文档")).toBeVisible();
+    await expect(metric("停留 ≥30 天")).toBeVisible();
+
+    await overview
+      .getByRole("button", { name: "查看本版本的 3 条需求", exact: true })
+      .press("Enter");
+    await expect(page.getByRole("heading", { name: "需求共创", exact: true })).toBeFocused();
+    await expect(releasePicker(page)).toHaveText(recent.name);
+    await expect(total(page, "共 3 条需求")).toBeVisible();
+    await expect(requirement(page, rows[2].title)).toBeVisible();
+    const list = page.getByRole("main", { name: "需求共创", exact: true });
+    const businessRow = list.getByRole("row").filter({ has: requirement(page, rows[0].title) });
+    await expect(
+      businessRow.getByRole("cell", { name: records[0].businessNo, exact: true }),
+    ).toBeVisible();
+    await expect(businessRow.getByRole("cell", { name: employee, exact: true })).toBeVisible();
+    await expectBusinessDisplay(list);
+    await page.goBack();
+    await overview.getByRole("button", { name: "未分配到版本 · 1 条需求", exact: true }).click();
+    await expect(releasePicker(page)).toHaveText("全部需求");
+    await expect(total(page, "匹配 1 条 · 当前范围共 6 条")).toBeVisible();
+    await expect(requirement(page, rows[5].title)).toBeVisible();
+    await page.goBack();
+    await projectRequirementsEntry(overview).click();
+    await expect(total(page, "共 6 条需求")).toBeVisible();
+    await expect(requirement(page, rows[4].title)).toBeVisible();
+  });
+});
+
+test("总览查看全部未完成需求时，滚轮只滚动需求行，到底也不带动页面", async ({ page }) => {
+  test.setTimeout(45_000);
+  await enterWorkbench(page);
+  const release = { id: "99005", name: "停留滚动验证" };
+  const stays = Array.from({ length: 24 }, (_, i) => ({
+    title: `待处理需求 ${String(i + 1).padStart(2, "0")}`,
+    original: "核对当前阶段停留时间。",
+    release,
+    fields: { createDate: daysAgo(i + 1), turnAnalysisTime: daysAgo(30 - i) },
+  }));
+  // 让左列足够长，使页面本身可滚动，验证列表到底后也不会把滚轮交给外层。
+  const otherReleases = Array.from({ length: 15 }, (_, i) => ({
+    title: `另一版本的需求 ${i + 1}`,
+    original: "用于填充近期版本列表。",
+    release: { id: String(99100 + i), name: `其他近期版本 ${i + 1}` },
+    fields: { createDate: daysAgo(10 + i) },
+  }));
+  await withSourceProject("停留滚动", [...stays, ...otherReleases], async (project) => {
+    await refreshToInclude(page, project.name);
+    await chooseProject(page, project.name);
+    const overview = page.getByTestId("aireq-project-progress");
+    const heading = overview.getByRole("heading", {
+      name: "未完成需求 · 当前阶段停留时间",
+      exact: true,
+    });
+    const section = heading.locator("..");
+    const firstRow = section.getByRole("button", { name: /^待处理需求 01 / });
+    const lastRow = section.getByRole("button", { name: /^待处理需求 24 / });
+    const expand = section.getByRole("button", { name: "查看全部 24 条", exact: true });
+    const collapse = section.getByRole("button", { name: "收起", exact: true });
+    const readScroll = () => overview.evaluate((el) => el.scrollTop);
+    const top = (locator: Locator) => locator.evaluate((el) => el.getBoundingClientRect().top);
+
+    for (const viewport of overviewViewports) {
+      await page.setViewportSize(viewport);
+      await expect(lastRow).toHaveCount(0);
+      await expand.click();
+      await expect(collapse).toHaveAttribute("aria-expanded", "true");
+      await firstRow.hover();
+      const pageTop = await readScroll();
+      const headingTop = await top(heading);
+      const firstRowTop = await top(firstRow);
+      const header = section.getByText("当前责任人", { exact: true }).first();
+      const headerTop = await top(header);
+      await page.mouse.wheel(0, 150);
+      await expect.poll(() => top(firstRow)).toBeLessThan(firstRowTop);
+      expect(await readScroll()).toBe(pageTop);
+      expect(await top(heading)).toBe(headingTop);
+      expect(await top(header)).toBe(headerTop);
+
+      const scrollArea = section.getByRole("region", { name: await heading.innerText(), exact: true });
+      await scrollArea.hover();
+      await page.mouse.wheel(0, 2500);
+      await expect
+        .poll(() => scrollArea.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+        .toBeLessThanOrEqual(1);
+      await expect(lastRow).toBeInViewport({ ratio: 0.99 });
+      expect(await readScroll()).toBe(pageTop);
+      await expect
+        .poll(() => overview.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+        .toBeGreaterThan(100);
+      await page.mouse.wheel(0, 450);
+      // 鼠标滚轮由浏览器异步处理，等合成帧结束再读取页面位置。
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      expect(await readScroll()).toBe(pageTop);
+      expect(await top(heading)).toBe(headingTop);
+      await expect(collapse).toBeInViewport({ ratio: 1 });
+      await scrollArea.press("Home");
+      await expect(scrollArea).toBeFocused();
+      await expect.poll(() => scrollArea.evaluate((el) => el.scrollTop)).toBe(0);
+      await collapse.press("Enter");
+      await expect(expand).toBeFocused();
+      await expect(firstRow).toBeInViewport({ ratio: 1 });
+      await expect(lastRow).toHaveCount(0);
+    }
+  });
+});
+
+test("没有 Release 的项目仍可从总览和未分配入口读取全部 IR", async ({ page }) => {
+  test.setTimeout(45_000);
+  await enterWorkbench(page);
+  const title = "没有版本也要排入需求台账";
+  await withSourceProject(
+    "无版本",
+    [{ title, original: "尚未排期", fields: { createDate: "" } }],
+    async (project) => {
+      await refreshToInclude(page, project.name);
+      await chooseProject(page, project.name);
+      for (const viewport of overviewViewports) {
+        await page.setViewportSize(viewport);
+        const empty = page.getByRole("region", { name: "暂无近期版本", exact: true });
+        await expect(empty.getByText("近 12 个月没有版本新增需求。", { exact: true })).toBeVisible();
+        await expect(page.locator("[data-aireq-release-summary]")).toHaveCount(0);
+        const all = empty.getByRole("button", { name: "查看项目全部需求", exact: true });
+        await expect(all).toBeInViewport({ ratio: 1 });
+        await all.press("Enter");
+        await expect(total(page, "共 1 条需求")).toBeVisible();
+        await expect(requirement(page, title)).toBeVisible();
+        await page.goBack();
+        const unassigned = page.getByRole("button", { name: "未分配到版本 · 1 条需求", exact: true });
+        await expect(unassigned).toBeInViewport({ ratio: 1 });
+        await unassigned.press("Enter");
+        await expect(total(page, "匹配 1 条 · 当前范围共 1 条")).toBeVisible();
+        await expect(requirement(page, title)).toBeVisible();
+        await page.goBack();
+      }
+    },
+  );
+});
+
+for (const viewport of [
+  { width: 1280, height: 800 },
+  { width: 1100, height: 700 },
+]) {
+  test(`工号键盘焦点与设置主内容跳转（${viewport.width}×${viewport.height}）`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await enterWorkbench(page);
+    const navigation = page.getByRole("navigation", { name: "AIReq 工作台导航" });
+    const profile = navigation.getByRole("button", { name: /^工号与界面菜单/ });
+    await expect(profile.locator("svg.lucide-chevron-down")).toBeVisible();
+    const theme = navigation.getByRole("switch", { name: "动效主题", exact: true });
+    await theme.click();
+    await expect(theme).toHaveAttribute("aria-checked", "true");
+    for (const button of [
+      navigation.getByRole("button", { name: "最近讨论", exact: true }),
+      navigation.getByRole("button", { name: "帮助", exact: true }),
+      navigation.getByRole("button", { name: "设置", exact: true }),
+    ]) {
+      await expect(button).toHaveCSS("transition-property", "--aireq-control-wash, transform");
+    }
+    const unfocusedShadow = await profile.evaluate(
+      (element) => getComputedStyle(element).boxShadow,
+    );
+    await theme.focus();
+    await page.keyboard.press("Tab");
+    await expect(profile).toBeFocused();
+    await expect
+      .poll(() => profile.evaluate((element) => getComputedStyle(element).boxShadow))
+      .not.toBe(unfocusedShadow);
+    await page.keyboard.press("Enter");
+    const employeeMenu = page.getByRole("menu").filter({
+      has: page.getByRole("menuitem", { name: "切换工号", exact: true }),
+    });
+    await expect(employeeMenu).toBeVisible();
+    await expect(page.getByTestId("login-trigger")).toHaveAttribute("aria-expanded", "true");
+    await employeeMenu.getByRole("menuitem", { name: "界面缩放", exact: true }).press("ArrowRight");
+    const shortcuts = page.locator(
+      '[data-slot="dropdown-menu-sub-content"] [data-slot="dropdown-menu-shortcut"]',
+    );
+    await expect(shortcuts).toHaveCount(3);
+    for (const shortcut of await shortcuts.all()) {
+      await expect(shortcut).toBeVisible();
+      await expect(shortcut).toHaveCSS("font-size", "12px");
+    }
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Escape");
+    await expect(profile).toBeFocused();
+
+    const settings = navigation.getByRole("button", { name: "设置", exact: true });
+    await page.keyboard.press("Tab");
+    await expect(settings).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "返回工作区", exact: true })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    const skip = page.getByRole("link", { name: "跳到主内容", exact: true });
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeInViewport();
+    await page.keyboard.press("Enter");
+    const settingsMain = page.getByTestId("aireq-settings").getByRole("main");
+    await expect(settingsMain).toBeFocused();
+    await expect(settingsMain).toBeInViewport();
+    await page.getByRole("button", { name: "返回工作区", exact: true }).click();
+
+    const help = navigation.getByRole("button", { name: "帮助", exact: true });
+    await help.press("Enter");
+    const helpDialog = page.getByRole("dialog", { name: "业务流程帮助", exact: true });
+    const workflow = helpDialog.getByLabel("完整业务流程", { exact: true });
+    await expect(workflow).toBeFocused();
+    await expect(workflow).toHaveCSS("box-shadow", /inset/);
+    await expect(workflow).toContainText("IR（云龙中的原始需求）");
+    await expect(workflow).toContainText("SR（从需求拆出的方案条目）");
+    await expect(workflow).toContainText("可从顶栏「最近讨论」继续之前的讨论");
+    await page.keyboard.press("Escape");
+    await expect(help).toBeFocused();
+  });
+}
+
+test("跳过链接、帮助、列表与会话之间恢复键盘焦点", async ({ page }) => {
+  test.setTimeout(45_000);
+  await enterWorkbench(page);
+  const skip = page.getByRole("link", { name: "跳到主内容", exact: true });
+  // The workbench initially focuses its heading; re-enter the document by real tab order.
+  await page
+    .getByRole("navigation", { name: "AIReq 工作台导航" })
+    .getByRole("button", { name: "项目总览", exact: true })
+    .focus();
+  for (
+    let index = 0;
+    index < 4 && !(await skip.evaluate((element) => element === document.activeElement));
+    index++
+  ) {
+    await page.keyboard.press("Shift+Tab");
+  }
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#aireq-main")).toBeFocused();
+
+  const help = page.getByRole("button", { name: "帮助", exact: true });
+  await help.press("Enter");
+  const helpDialog = page.getByRole("dialog");
+  await expect(helpDialog.getByText(/单向交接全部项目的 IR/)).toContainText(
+    "作为评论发布到云龙中对应的需求下",
+  );
+  await expect(helpDialog.getByText(/在右侧检查定版条件/)).toContainText(
+    "黄区核对需求正文，红区核对需求依据和各 SR 材料",
+  );
+  await page.keyboard.press("Escape");
+  await expect(helpDialog).toBeHidden();
+  await expect(help).toBeFocused();
+
+  const title = "列表往返焦点";
+  await withSourceProject(
+    "焦点导航",
+    [{ title, original: "先定位，再打开会话。" }],
+    async (project) => {
+      await refreshToInclude(page, project.name);
+      await openProjectRequirements(page, project.name);
+      await expect(page.getByRole("heading", { name: "需求共创", exact: true })).toBeFocused();
+      const discuss = page.getByRole("button", { name: `讨论需求 · ${title}`, exact: true });
+      for (const viewport of overviewViewports) {
+        await page.setViewportSize(viewport);
+        await openDocument(page, title).press("Enter");
+        await expect(documentTab(page, title)).toBeFocused();
+        await expect(discuss).toBeInViewport({ ratio: 1 });
+        if (viewport.width === 1100) {
+          await expect(discuss.locator("svg.lucide-messages-square")).toBeVisible();
+        }
+        await discuss.press("Enter");
+        await expect(page.getByRole("heading", { name: title, level: 1, exact: true })).toBeFocused();
+        await page.getByRole("button", { name: "返回需求共创", exact: true }).press("Enter");
+        await expect(discuss).toBeFocused();
+      }
+    },
+  );
+});
+
+test("缺少标识、归属错误和不存在的 IR 链接明确报错", async ({ page }) => {
+  await enterWorkbench(page);
+  const known = { aireqProject: "gmockdev01", aireqIr: "IR20990101000005" };
+  for (const { params, message } of [
+    { params: { aireqProject: known.aireqProject }, message: "需求链接无效：缺少项目或需求标识。" },
+    {
+      params: { ...known, aireqProject: "gmockdev02" },
+      message: "需求链接无效或目标已不存在，请核对项目和需求归属。",
+    },
+    {
+      params: { ...known, aireqIr: "IR209901019999999" },
+      message: "需求链接无效或目标已不存在，请核对项目和需求归属。",
+    },
+  ]) {
+    const url = new URL(e2eWebOrigin("yellow"));
+    for (const [key, value] of Object.entries(params)) if (value) url.searchParams.set(key, value);
+    await page.goto(url.href);
+    const alert = page.getByRole("alert").filter({ hasText: message });
+    await expect(alert).toBeVisible();
+    await expect(page.getByTestId("aireq-agent-workspace")).toHaveCount(0);
+    await alert.getByRole("button", { name: "关闭", exact: true }).click();
+    await expect(alert).toHaveCount(0);
+  }
+});
+
+test("云龙刷新失败保留版本、筛选和旧数据；真实恢复后更新当前列表", async ({ page }) => {
+  test.setTimeout(60_000);
+  await enterWorkbench(page);
+  const release = { id: "99001", name: "保留范围" };
+  await withSourceProject(
+    "故障恢复",
+    [{ title: "电路旧标题", original: "同一筛选查询", release }],
+    async (project) => {
+      await refreshToInclude(page, project.name);
+      await openProjectRequirements(page, project.name);
+      await chooseRelease(page, release.name);
+      await setKeyword(page, "电路");
+      await expect(requirement(page, "电路旧标题")).toBeVisible();
+      const restore = invalidateYunlongProjectRequirements(project.id);
+      try {
+        await expect(async () => {
+          await refreshProjects(page);
+          await expect(
+            page.getByRole("alert").filter({ hasText: "部分云龙项目读取失败" }),
+          ).toBeVisible({ timeout: 1_000 });
+        }).toPass(catalogueRefresh);
+        await expect(projectPicker(page)).toHaveText(project.name);
+        await expect(releasePicker(page)).toHaveText(release.name);
+        await expect(removeChip(page, "关键词：电路")).toBeVisible();
+        await expect(total(page, "匹配 1 条 · 当前范围共 1 条")).toBeVisible();
+        await expect(requirement(page, "电路旧标题")).toBeVisible();
+      } finally {
+        restore();
+      }
+      updateCatalogue(({ issues }) => {
+        issues.find((row) => row.projectId === project.id)!.record.name = "电路恢复后新标题";
+      });
+      await expect(async () => {
+        await refreshProjects(page);
+        await expect(requirement(page, "电路恢复后新标题")).toBeVisible({ timeout: 1_000 });
+      }).toPass(catalogueRefresh);
+      await expect(releasePicker(page)).toHaveText(release.name);
+      await expect(removeChip(page, "关键词：电路")).toBeVisible();
+      await expect(requirement(page, "电路旧标题")).toHaveCount(0);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    },
+  );
+});
+
+test("原范围的真实刷新回执迟到时不能恢复旧范围或筛选", async ({ page }) => {
+  test.setTimeout(60_000);
+  const hold = await holdAIReqReply(page);
+  await enterWorkbench(page);
+  const release = { id: "99001", name: "刷新发起版本" };
+  await withSourceProject(
+    "迟到刷新",
+    [{ title: "只在原项目", original: "原范围内容", release }],
+    async (project) => {
+      await refreshToInclude(page, project.name);
+      await openProjectRequirements(page, project.name);
+      await chooseRelease(page, release.name);
+      await setKeyword(page, "只在原项目");
+      await expect(requirement(page, "只在原项目")).toBeVisible();
+
+      const result = hold("projects.refreshSnapshot");
+      await page.getByRole("button", { name: "刷新项目", exact: true }).click();
+      const captured = await result;
+      try {
+        await expect(page.getByRole("button", { name: "刷新中…", exact: true })).toBeDisabled();
+        await chooseProject(page, lander);
+        await expect(projectPicker(page)).toHaveText(lander);
+      } finally {
+        captured.release();
+      }
+      await expect(page.getByText("已更新项目和需求。", { exact: true })).toBeVisible();
+      await expect(releasePicker(page)).toHaveText("全部需求");
+      await expect(total(page, "共 316 条需求")).toBeVisible();
+      await expect(removeChip(page, "关键词：只在原项目")).toHaveCount(0);
+      await expect(requirement(page, "只在原项目")).toHaveCount(0);
+    },
+  );
+});
+
+test("标签筛选只全选搜索命中，未设置、清空草稿、取消与无结果恢复不改变版本", async ({ page }) => {
+  test.setTimeout(45_000);
+  await enterWorkbench(page);
+  const release = { id: "99001", name: "筛选版本" };
+  const rows = [
+    {
+      title: "读端校验",
+      original: "回归验证",
+      release,
+      fields: { labels: [{ name: "布局回归" }, { name: "跨列验证" }] },
+    },
+    {
+      title: "写端校验",
+      original: "覆盖回归",
+      release,
+      fields: { labels: [{ name: "布局冒烟" }] },
+    },
+    {
+      title: "另一类校验",
+      original: "不是布局",
+      release,
+      fields: { labels: [{ name: "其他场景" }] },
+    },
+    { title: "未设标签校验", original: "没有分类", release, fields: { labels: [] } },
+    {
+      title: "另一个版本的布局校验",
+      original: "跨版本排除",
+      fields: { labels: [{ name: "布局回归" }] },
+    },
+  ];
+  await withSourceProject("筛选边界", rows, async (project) => {
+    await refreshToInclude(page, project.name);
+    await openProjectRequirements(page, project.name);
+    await chooseRelease(page, release.name);
+    const dialog = page.getByRole("dialog", { name: "添加筛选条件", exact: true });
+    const openTags = async () => {
+      await search(page).press("ArrowDown");
+      await dialog.getByRole("searchbox", { name: "搜索筛选字段", exact: true }).fill("标签");
+      await dialog.getByRole("button", { name: "标签", exact: true }).click();
+    };
+    const options = dialog.getByRole("searchbox", { name: "搜索筛选选项", exact: true });
+    const apply = dialog.getByRole("button", { name: "确定", exact: true });
+    await openTags();
+    await options.fill("布局");
+    await dialog.getByRole("checkbox", { name: "全选", exact: true }).check();
+    await expect(dialog.getByRole("checkbox", { name: "其他场景", exact: true })).toHaveCount(0);
+    await apply.click();
+    await expect(total(page, "匹配 2 条 · 当前范围共 4 条")).toBeVisible();
+    await expect(requirement(page, rows[0].title)).toBeVisible();
+    await expect(requirement(page, rows[1].title)).toBeVisible();
+    await expect(requirement(page, rows[4].title)).toHaveCount(0);
+
+    await openTags();
+    await dialog.getByRole("button", { name: "清空", exact: true }).click();
+    await dialog.getByRole("checkbox", { name: "未设置", exact: true }).check();
+    await page.keyboard.press("Escape");
+    await expect(total(page, "匹配 2 条 · 当前范围共 4 条")).toBeVisible();
+    await expect(requirement(page, rows[3].title)).toHaveCount(0);
+    await openTags();
+    await dialog.getByRole("button", { name: "清空", exact: true }).click();
+    await dialog.getByRole("checkbox", { name: "未设置", exact: true }).check();
+    await apply.click();
+    await expect(total(page, "匹配 1 条 · 当前范围共 4 条")).toBeVisible();
+    await expect(requirement(page, rows[3].title)).toBeVisible();
+    await search(page).fill("这个即时输入没有匹配");
+    await expect(page.getByText("没有符合筛选条件的需求。", { exact: true })).toBeInViewport();
+    await expect(total(page, "匹配 0 条 · 当前范围共 4 条")).toBeVisible();
+    const clear = page.getByRole("button", { name: "清除筛选", exact: true }).last();
+    await expect(clear).toBeInViewport();
+    await clear.click();
+    await expect(search(page)).toBeFocused();
+    await expect(releasePicker(page)).toHaveText(release.name);
+    await expect(total(page, "共 4 条需求")).toBeVisible();
+    await expect(requirement(page, rows[2].title)).toBeVisible();
+  });
+});
+
+test("列预设、显隐、键盘重排和空值后置排序按工号跨项目和新浏览器保存", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(70_000);
+  const owner = "a00000464";
+  await enterWorkbench(page, owner);
+  const rows = [
+    { title: "创建时间早", original: "先创建", fields: { createDate: daysAgo(8) } },
+    { title: "创建时间晚", original: "后创建", fields: { createDate: daysAgo(2) } },
+    { title: "创建时间缺失", original: "没有时间戳", fields: { createDate: "" } },
+  ];
+  await withSourceProject("列首选项", rows, async (project, records) => {
+    await refreshToInclude(page, project.name);
+    await openProjectRequirements(page, project.name);
+    const config = (target: Page) => target.getByRole("button", { name: "列配置", exact: true });
+    const table = (target: Page) => target.getByRole("region", { name: "需求表格", exact: true });
+    const dialog = page.getByRole("dialog", { name: "列配置", exact: true });
+    const headers = (target: Page) => table(target).getByRole("columnheader");
+    const selected = dialog
+      .getByRole("list", { name: "已选字段顺序", exact: true })
+      .getByRole("listitem");
+    await config(page).click();
+    await expect(dialog.getByRole("button", { name: "精简", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await dialog.getByRole("button", { name: "责任分工", exact: true }).click();
+    await expect(selected.filter({ hasText: "测试责任人" })).toBeVisible();
+    await expect(selected.filter({ hasText: "文档版本" })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "全部字段", exact: true }).click();
+    await expect(selected.filter({ hasText: "创建时间" })).toBeVisible();
+    await expect(selected.filter({ hasText: "标签" })).toBeVisible();
+    await dialog.getByRole("button", { name: "精简", exact: true }).click();
+    const fields = dialog.getByRole("searchbox", { name: "搜索字段", exact: true });
+    await fields.fill("不存在的字段");
+    await expect(dialog.getByText("没有匹配的字段。", { exact: true })).toBeVisible();
+    await fields.fill("创建时间");
+    await dialog.getByRole("checkbox", { name: "创建时间", exact: true }).check();
+    for (const label of [
+      "标题",
+      "当前责任人",
+      "进展",
+      "停留时间",
+      "预估|卷积工作量",
+      "开发责任人",
+      "测试责任人",
+      "文档版本",
+    ]) {
+      await dialog.getByRole("button", { name: `隐藏 ${label}`, exact: true }).press("Enter");
+    }
+    await expect(selected).toHaveCount(2);
+    await expect(selected.first()).toContainText("需求编号");
+    await expect(dialog.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+    const handle = dialog.getByRole("button", { name: "拖动 创建时间", exact: true });
+    await handle.focus();
+    await expect(handle).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(handle).toHaveAttribute("aria-pressed", "true");
+    const dragStatus = dialog.getByRole("status").filter({ hasText: /^Draggable item date/ });
+    await expect(dragStatus).toHaveText("Draggable item date was moved over droppable area date.");
+    // aria-pressed only signals pickup; the keyboard sensor attaches keydown on a later task.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
+    await page.keyboard.press("ArrowUp");
+    await expect(dragStatus).toHaveText("Draggable item date was moved over droppable area id.");
+    await page.keyboard.press("Space");
+    await expect(selected.first()).toContainText("创建时间");
+    await dialog.getByRole("button", { name: "下移 创建时间", exact: true }).press("Enter");
+    await expect(selected.first()).toContainText("需求编号");
+    await dialog.getByRole("button", { name: "上移 创建时间", exact: true }).press("Enter");
+    await expect(dialog.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(headers(page)).toHaveText(["创建时间", "需求编号", "操作"]);
+    const ids = (target: Page) => table(target).locator("tbody tr td:nth-child(2)");
+    const created = table(page).getByRole("button", { name: "创建时间", exact: true });
+    await expect(ids(page)).toHaveText([
+      records[1].businessNo,
+      records[0].businessNo,
+      records[2].businessNo,
+    ]);
+    await created.press("Enter");
+    await expect(headers(page).first()).toHaveAttribute("aria-sort", "ascending");
+    await expect(ids(page)).toHaveText([
+      records[0].businessNo,
+      records[1].businessNo,
+      records[2].businessNo,
+    ]);
+    await created.press("Space");
+    await expect(headers(page).first()).toHaveAttribute("aria-sort", "descending");
+    await expect(ids(page)).toHaveText([
+      records[1].businessNo,
+      records[0].businessNo,
+      records[2].businessNo,
+    ]);
+    await created.press("Enter");
+    const titleless = table(page).getByRole("button", {
+      name: `查看需求详情 · ${rows[0].title}`,
+      exact: true,
+    });
+    await titleless.click();
+    await expect(
+      page.getByRole("dialog").getByRole("heading", { name: rows[0].title, exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await config(page).click();
+    await expect(dialog.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await chooseProject(page, lander);
+    await expect(headers(page)).toHaveText(["创建时间", "需求编号", "操作"]);
+    await expect(headers(page).first()).toHaveAttribute("aria-sort", "ascending");
+
+    const fresh = await browser.newContext({
+      baseURL: e2eWebOrigin("yellow"),
+      locale: "zh-CN",
+      viewport: { width: 1440, height: 900 },
+    });
+    try {
+      const other = await fresh.newPage();
+      await enterWorkbench(other, owner);
+      await openProjectRequirements(other, project.name);
+      await expect(headers(other)).toHaveText(["创建时间", "需求编号", "操作"]);
+      await expect(headers(other).first()).toHaveAttribute("aria-sort", "ascending");
+      await expect(ids(other)).toHaveText([
+        records[0].businessNo,
+        records[1].businessNo,
+        records[2].businessNo,
+      ]);
+      await config(other).click();
+      const otherDialog = other.getByRole("dialog", { name: "列配置", exact: true });
+      await otherDialog.getByRole("button", { name: "恢复默认", exact: true }).click();
+      await expect(otherDialog.getByRole("button", { name: "精简", exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(otherDialog.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+      await other.keyboard.press("Escape");
+      await expect(table(other).locator("tbody tr").first()).toContainText(rows[1].title);
+    } finally {
+      await fresh.close();
+    }
+  });
+});
+
+function requirementDetails(page: Page, title: string) {
+  return page.getByRole("dialog", { name: title, exact: true });
+}
+
+function scrollTop(locator: ReturnType<Page["locator"]>) {
+  return locator.evaluate((element) => element.scrollTop);
+}
+
+test.describe("1100 × 700 分层阅读和文档状态", () => {
+  test.use({ viewport: { width: 1100, height: 700 } });
+
+  test("长原文命中、多个长评论、独立字段和图片预览逐层回焦", async ({ page }) => {
+    test.setTimeout(60_000);
+    await enterWorkbench(page);
+    const imageUrl = await page
+      .getByRole("navigation", { name: "AIReq 工作台导航" })
+      .locator("img")
+      .evaluate((element) => (element as HTMLImageElement).src);
+    const paragraphs = (label: string) =>
+      Array.from({ length: 28 }, (_, index) =>
+        `${label}第 ${index + 1} 段：说明输入与反馈如何关联。`.repeat(4),
+      ).join("\n\n");
+    const title = "跨阶段说明和讨论";
+    const query = "命中位于原文末部";
+    const descriptionEnd = "描述结束：原文未被列表摘要截断。";
+    const original = `${paragraphs("描述")}\n\n这是${query}附近的完整上下文。\n\n![描述图](${imageUrl})\n\n${descriptionEnd}`;
+    const makeComment = (text: string) => ({
+      id: randomUUID(),
+      type: "comment",
+      detail: text,
+      display_author: employee,
+      createDate: daysAgo(1),
+    });
+    await withSourceProject(
+      "完整原文",
+      [
+        {
+          title,
+          original,
+          comments: [
+            makeComment(`${paragraphs("首条")}\n\n![评论图](${imageUrl})\n\n首条评论末句`),
+            makeComment(`${paragraphs("次条")}\n\n次条评论末句`),
+          ],
+          fields: {
+            labels: [{ name: "验收" }, { name: "跨阶段" }],
+            isRelatedDoc: true,
+            comments: ["不得呈现的内嵌评论"],
+            sourceContext: { lane: ["设计", null], required: false },
+          },
+        },
+        { title: "没有评论的另一条需求", original: "无评论正文" },
+      ],
+      async (project) => {
+        await refreshToInclude(page, project.name);
+        await openProjectRequirements(page, project.name);
+        await setKeyword(page, query);
+        const hit = page
+          .getByRole("row")
+          .filter({ has: requirement(page, title) })
+          .locator("mark");
+        await expect(hit).toHaveText(query);
+        await expect(hit).toBeInViewport();
+        await expect(hit.locator("..")).toHaveText(
+          new RegExp(`^….*这是${query}附近的完整上下文`, "s"),
+        );
+        const opener = requirement(page, title);
+        await opener.press("Enter");
+        const detail = requirementDetails(page, title);
+        const body = detail.getByRole("region", { name: "描述和评论", exact: true });
+        const fields = detail.getByRole("complementary", { name: "需求信息", exact: true });
+        const description = body.getByRole("region", { name: "描述", exact: true });
+        const comments = body.getByRole("region", { name: "评论", exact: true });
+        await expect(description.getByText(descriptionEnd, { exact: true })).toHaveCount(1);
+        await expect(comments.getByText("2 条", { exact: true })).toBeVisible();
+        await expect(fields.getByText(/验收.*跨阶段/)).toBeVisible();
+        await fields.getByText("更多业务字段", { exact: true }).click();
+        await expect(
+          fields
+            .getByText("是否需要关联文档", { exact: true })
+            .locator("..")
+            .getByText("是", { exact: true }),
+        ).toBeVisible();
+        await fields.getByText("原始字段", { exact: true }).click();
+        await expect(
+          fields.getByText("sourceContext", { exact: true }).locator(".."),
+        ).toContainText(/设计.*null.*false/s);
+        await expect(fields.getByText(/^(description|comments)$/)).toHaveCount(0);
+        await expect(await scrollTop(body)).toBe(0);
+
+        const verifyImage = async (container: ReturnType<Page["locator"]>, alt: string) => {
+          const thumbnail = container.getByRole("button", { name: "打开图片预览", exact: true });
+          await expect(thumbnail.getByRole("img", { name: alt, exact: true })).toBeVisible();
+          await thumbnail.press("Enter");
+          const preview = page.getByRole("dialog", { name: alt, exact: true });
+          await expect(preview.getByRole("img", { name: alt, exact: true })).toBeVisible();
+          await expect(preview.getByRole("button", { name: "关闭", exact: true })).toBeInViewport();
+          await page.keyboard.press("Escape");
+          await expect(preview).toBeHidden();
+          await expect(thumbnail).toBeFocused();
+        };
+        await verifyImage(description, "描述图");
+        const descriptionFull = description.getByRole("button", {
+          name: "全屏阅读 · 描述",
+          exact: true,
+        });
+        await descriptionFull.scrollIntoViewIfNeeded();
+        const position = await scrollTop(body);
+        await descriptionFull.press("Enter");
+        const fullscreen = page.getByRole("dialog", { name: "描述", exact: true });
+        const end = fullscreen.getByText(descriptionEnd, { exact: true });
+        await end.scrollIntoViewIfNeeded();
+        await expect(end).toBeInViewport();
+        await verifyImage(fullscreen, "描述图");
+        await page.keyboard.press("Escape");
+        await expect(descriptionFull).toBeFocused();
+        await expect.poll(() => scrollTop(body)).toBe(position);
+
+        await detail.getByRole("button", { name: "跳至评论", exact: true }).press("Enter");
+        await expect(comments).toBeFocused();
+        const commentFull = comments.getByRole("button", {
+          name: "全屏阅读 · 评论 1",
+          exact: true,
+        });
+        await verifyImage(comments.getByRole("region", { name: "评论 1", exact: true }), "评论图");
+        await commentFull.press("Enter");
+        const firstComment = page.getByRole("dialog", { name: "评论 1", exact: true });
+        await verifyImage(firstComment, "评论图");
+        await firstComment.getByText("首条评论末句", { exact: true }).scrollIntoViewIfNeeded();
+        await expect(firstComment.getByText("首条评论末句", { exact: true })).toBeInViewport();
+        await page.keyboard.press("Escape");
+        await expect(commentFull).toBeFocused();
+        const secondFull = comments.getByRole("button", { name: "全屏阅读 · 评论 2", exact: true });
+        await secondFull.press("Enter");
+        const secondComment = page.getByRole("dialog", { name: "评论 2", exact: true });
+        await secondComment.getByText("次条评论末句", { exact: true }).scrollIntoViewIfNeeded();
+        await expect(secondComment.getByText("次条评论末句", { exact: true })).toBeInViewport();
+        await expect(secondComment.getByText("首条评论末句", { exact: true })).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(secondFull).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(opener).toBeFocused();
+        await expect(removeChip(page, `关键词：${query}`)).toBeVisible();
+        await removeChip(page, `关键词：${query}`).click();
+        await requirement(page, "没有评论的另一条需求").click();
+        await expect(
+          requirementDetails(page, "没有评论的另一条需求").getByText("暂无评论", { exact: true }),
+        ).toBeVisible();
+      },
+    );
+  });
+
+  test("详情读取迟到不串 IR，评论真实读取故障独立恢复且不丢草稿", async ({ page }) => {
+    test.setTimeout(55_000);
+    const hold = await holdAIReqReply(page);
+    await enterWorkbench(page);
+    const titles = ["延迟的源需求", "当前的源需求"];
+    await withSourceProject(
+      "读取恢复",
+      titles.map((title, index) => ({
+        title,
+        original: `${title}正文`,
+        comments: [
+          {
+            id: randomUUID(),
+            type: "comment",
+            detail: `${title}的独有评论`,
+            display_author: employee,
+            createDate: daysAgo(index + 1),
+          },
+        ],
+      })),
+      async (project, records) => {
+        await refreshToInclude(page, project.name);
+        await openProjectRequirements(page, project.name);
+        const oldResponse = hold("readRequirementDetails");
+        await requirement(page, titles[0]).click();
+        const old = await oldResponse;
+        try {
+          await expect(
+            requirementDetails(page, titles[0]).getByText("正在加载需求详情…", { exact: true }),
+          ).toBeVisible();
+          await page.keyboard.press("Escape");
+          const recover = invalidateYunlongComments({
+            projectId: project.id,
+            irId: records[1].businessNo,
+          });
+          const current = requirementDetails(page, titles[1]);
+          const comments = current.getByRole("region", { name: "评论", exact: true });
+          const draft = comments.getByRole("textbox", { name: "评论内容", exact: true });
+          try {
+            await requirement(page, titles[1]).click();
+            await expect(current.getByText(`${titles[1]}正文`, { exact: true })).toBeVisible();
+            await expect(comments.getByRole("alert")).toBeVisible();
+            await draft.fill("读取失败期间的当前工号草稿");
+            await expect(
+              comments.getByRole("button", { name: "发表评论", exact: true }),
+            ).toBeDisabled();
+          } finally {
+            recover();
+          }
+          await comments.getByRole("button", { name: "重新加载评论", exact: true }).click();
+          await expect(comments.getByText(`${titles[1]}的独有评论`, { exact: true })).toBeVisible();
+          await expect(draft).toHaveValue("读取失败期间的当前工号草稿");
+        } finally {
+          old.release();
+        }
+        const current = requirementDetails(page, titles[1]);
+        await expect(current.getByText(`${titles[1]}正文`, { exact: true })).toBeVisible();
+        await expect(current.getByText(`${titles[0]}正文`, { exact: true })).toHaveCount(0);
+        await expect(current.getByText(`${titles[0]}的独有评论`, { exact: true })).toHaveCount(0);
+        await expect(current.getByRole("textbox", { name: "评论内容", exact: true })).toHaveValue(
+          "读取失败期间的当前工号草稿",
+        );
+      },
+    );
+  });
+});
+
+async function publishReaderDocument(page: Page, title: string, prompt: string, heading: string) {
+  await page.getByRole("button", { name: `讨论需求 · ${title}`, exact: true }).click();
+  const chat = discussionControls(page, "需求");
+  await sendReaderDocument(page, prompt, heading);
+  await chat.back.click();
+}
+
+async function sendReaderDocument(page: Page, prompt: string, heading: string) {
+  const chat = discussionControls(page, "需求");
+  await chat.composer.fill(prompt);
+  await chat.send.click();
+  await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(chat.stop).toBeHidden();
+}
+
+const sideWorkspace = (page: Page) =>
+  page.getByRole("complementary", { name: "右侧工作区", exact: true });
+const documentTab = (page: Page, title: string) =>
+  sideWorkspace(page).getByRole("tab", { name: `${title} · 需求文档`, exact: true });
+const openDocument = (page: Page, title: string) =>
+  page.getByRole("button", { name: `查看文档 · ${title}`, exact: true });
+
+test("需求共创显示当前排序与精简列状态，深色无匹配时筛选标签和搜索提示仍清晰", async ({ page }) => {
+  await enterWorkbench(page, "a00000008");
+  await openProjectRequirements(page, "Lander开发");
+  const theme = page.getByRole("switch", { name: "动效主题", exact: true });
+  const list = page.getByRole("main", { name: "需求共创", exact: true });
+  const marker = list.getByText(/^排序：/);
+  await expect(marker).toHaveText("排序：创建时间 · 降序");
+  const idSort = list.getByRole("button", { name: "需求编号", exact: true });
+  await idSort.press("Enter");
+  await expect(marker).toHaveText("排序：需求编号 · 升序");
+  await expect(idSort).toHaveAccessibleDescription("排序：需求编号 · 升序");
+  await theme.press("Enter");
+  await applyFilter(page, "进展", "完成");
+  await setKeyword(page, "无匹配验收关键词99999");
+  await expect(total(page, "匹配 0 条 · 当前范围共 316 条")).toBeVisible();
+  for (const viewport of overviewViewports) {
+    await page.setViewportSize(viewport);
+    await search(page).focus();
+    await expect.poll(() => textContrast(search(page), "::placeholder")).toBeGreaterThanOrEqual(4.5);
+    const keyword = list
+      .getByRole("button", { name: "编辑关键词", exact: true })
+      .getByText("关键词：", { exact: true });
+    await expect.poll(() => textContrast(keyword)).toBeGreaterThanOrEqual(4.5);
+    const progress = list.getByText("进展：", { exact: true });
+    await expect(progress).toBeVisible();
+    await expect.poll(() => textContrast(progress)).toBeGreaterThanOrEqual(4.5);
+    await expect.poll(() => textContrast(idSort)).toBeGreaterThanOrEqual(4.5);
+
+    await list.getByRole("button", { name: "列配置", exact: true }).click();
+    const fields = page.getByRole("list", { name: "已选字段顺序", exact: true });
+    await expect(fields.getByRole("listitem").filter({ hasText: "标题" })).toContainText("独立列");
+    await expect(fields.getByRole("listitem").filter({ hasText: "测试责任人" })).toContainText("宽度足够时显示");
+    await page.keyboard.press("Escape");
+  }
+});
+
+test("两条 IR 独立文档、真实分栏拖动、滚动和路径经标签切换及设置往返保留", async ({ page }) => {
+  test.setTimeout(90_000);
+  await enterWorkbench(page);
+  const titles = ["分栏阅读甲", "分栏阅读乙"];
+  const headings = ["工艺角报告逐条验收", "时序违例汇总初版"];
+  await withSourceProject(
+    "两条文档",
+    titles.map((title) => ({ title, original: `${title}原文` })),
+    async (project, records) => {
+      await refreshToInclude(page, project.name);
+      await configureDiscussionWorkspace(page, "yellow", project.name);
+      await openProjectRequirements(page, project.name);
+      await publishReaderDocument(
+        page,
+        titles[0],
+        "请保存可分条发送的验收说明。 E2E material comment-long",
+        headings[0],
+      );
+      await publishReaderDocument(
+        page,
+        titles[1],
+        "请保存第一版需求。 E2E material review-v1",
+        headings[1],
+      );
+      await setKeyword(page, "分栏阅读");
+      const pane = sideWorkspace(page);
+      const tab = (index: number) => documentTab(page, titles[index]);
+      const body = (index: number) =>
+        pane
+          .getByRole("tabpanel", { name: `${titles[index]} · 需求文档`, exact: true })
+          .getByTestId("material");
+      const left = page.getByRole("region", { name: "需求列表", exact: true });
+      const table = page.getByRole("region", { name: "需求表格", exact: true });
+      // The panel library replaces the group's test ID; the split state still scopes its handle.
+      const divider = page.getByRole("separator", { name: "调整需求列表与文档宽度", exact: true });
+      const box = async (locator: ReturnType<Page["locator"]>) => {
+        await expect(locator).toBeVisible();
+        const result = await locator.boundingBox();
+        if (!result) throw new Error("Expected a visible browser layout box");
+        return result;
+      };
+      await openDocument(page, titles[0]).click();
+      await expect(tab(0)).toBeFocused();
+      await expect(body(0).getByRole("heading", { name: headings[0], exact: true })).toBeVisible();
+      await expect(requirement(page, titles[0])).toBeInViewport();
+      const initialViewport = page.viewportSize()!;
+      for (const viewport of overviewViewports) {
+        await page.setViewportSize(viewport);
+        const narrow = viewport.width === 1100;
+        const discuss = table.getByRole("button", { name: `讨论需求 · ${titles[0]}`, exact: true });
+        await expect(discuss).toBeInViewport({ ratio: 1 });
+        if (narrow) await expect(discuss.locator("svg.lucide-messages-square")).toBeVisible();
+        else await expect(discuss.getByText("讨论需求", { exact: true })).toBeVisible();
+        await expect(divider).toHaveCSS("cursor", "col-resize");
+        await expect.poll(() => divider.evaluate((el) => getComputedStyle(el, "::before").height)).toBe("32px");
+        const start = Number(await divider.getAttribute("aria-valuenow"));
+        await divider.press("ArrowLeft");
+        await expect.poll(async () => Number(await divider.getAttribute("aria-valuenow"))).toBeLessThan(start);
+        await divider.press("ArrowRight");
+        await expect.poll(async () => Number(await divider.getAttribute("aria-valuenow"))).toBeCloseTo(start, 1);
+        await page.getByRole("button", { name: "列配置", exact: true }).click();
+        const fields = page.getByRole("list", { name: "已选字段顺序", exact: true });
+        await expect(fields.getByRole("listitem").filter({ hasText: "需求编号" })).toContainText(narrow ? "并入标题" : "独立列");
+        await page.keyboard.press("Escape");
+        if (narrow) {
+          const idSort = table.getByRole("button", { name: "需求编号", exact: true });
+          await idSort.press("Enter");
+          await expect(idSort).toHaveAccessibleDescription("排序：需求编号 · 升序");
+        }
+      }
+      await page.setViewportSize(initialViewport);
+      const leftBox = await box(left);
+      const paneBox = await box(pane);
+      const handleBox = await box(divider);
+      const ratio = leftBox.width / (leftBox.width + paneBox.width);
+      expect(ratio).toBeGreaterThan(0.52);
+      expect(ratio).toBeLessThan(0.64);
+      expect(Math.abs(paneBox.y - leftBox.y)).toBeLessThan(3);
+      expect(Math.abs(paneBox.y + paneBox.height - (leftBox.y + leftBox.height))).toBeLessThan(3);
+      expect(handleBox.width).toBeGreaterThanOrEqual(7);
+      expect(Math.abs(handleBox.height - paneBox.height)).toBeLessThan(3);
+      const tabsBox = await box(pane.getByTestId("aireq-side-pane-tabs"));
+      expect(Math.abs(tabsBox.y + tabsBox.height - (await box(table)).y)).toBeLessThan(5);
+      await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(handleBox.x - 75, handleBox.y + handleBox.height / 2, { steps: 5 });
+      await page.mouse.up();
+      await expect.poll(async () => (await box(pane)).width).toBeGreaterThan(paneBox.width + 35);
+      await expect(requirement(page, titles[0])).toBeInViewport();
+
+      const materialPath = `docs/areq/${records[0].businessNo}/requirements.md`;
+      const path = pane.getByRole("button", { name: "文件路径", exact: true });
+      await path.click();
+      await expect(page.getByTestId("material-full-path")).toHaveText(materialPath);
+      await page.keyboard.press("Escape");
+      await body(0).press("End");
+      await expect.poll(() => scrollTop(body(0))).toBeGreaterThan(100);
+      await expect
+        .poll(() =>
+          body(0).evaluate((element) =>
+            Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop),
+          ),
+        )
+        .toBeLessThanOrEqual(1);
+      // Use an interior reading position so a small viewport change cannot clamp it.
+      const pageUp = await body(0).evaluateHandle((element) => {
+        const state = { settled: false };
+        function onScrollEnd() {
+          if (
+            element.scrollTop <= 100 ||
+            element.scrollHeight - element.clientHeight - element.scrollTop <= 100
+          )
+            return;
+          state.settled = true;
+          element.removeEventListener("scrollend", onScrollEnd);
+        }
+        element.addEventListener("scrollend", onScrollEnd);
+        return state;
+      });
+      try {
+        await body(0).press("PageUp");
+        await expect.poll(() => pageUp.evaluate(({ settled }) => settled)).toBe(true);
+      } finally {
+        await pageUp.dispose();
+      }
+      // The locator is hidden while the other tab is active; its retained scroll is checked on reactivation.
+      const position = await scrollTop(body(0));
+      await openDocument(page, titles[1]).click();
+      await expect(tab(1)).toBeFocused();
+      await expect(body(1).getByRole("heading", { name: headings[1], exact: true })).toBeVisible();
+      await expect(body(1).getByRole("heading", { name: headings[0], exact: true })).toHaveCount(0);
+      await tab(1).press("ArrowLeft");
+      await expect(tab(0)).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(tab(0)).toHaveAttribute("aria-selected", "true");
+      await expect.poll(() => scrollTop(body(0))).toBe(position);
+      await expect(body(0)).toHaveAttribute("data-material-path", materialPath);
+
+      const settings = page.getByRole("button", { name: "设置", exact: true });
+      await settings.press("Enter");
+      await expect(page.getByRole("button", { name: "返回工作区", exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("tab", { name: `${titles[0]} · 需求文档`, exact: true }),
+      ).toHaveCount(0);
+      await expect(pane).toBeHidden();
+      await page.getByRole("button", { name: "返回工作区", exact: true }).press("Enter");
+      await expect(settings).toBeFocused();
+      await expect(tab(0)).toHaveAttribute("aria-selected", "true");
+      await expect.poll(() => scrollTop(body(0))).toBe(position);
+      await expect(body(0)).toHaveAttribute("data-material-path", materialPath);
+
+      await pane
+        .getByRole("button", { name: `关闭 ${titles[0]} · 需求文档`, exact: true })
+        .press("Enter");
+      await expect(tab(1)).toBeFocused();
+      await expect(tab(0)).toHaveCount(0);
+      await pane.getByRole("button", { name: "标签总览", exact: true }).press("Enter");
+      const closed = page.getByRole("group", { name: "最近关闭", exact: true });
+      await closed.getByRole("option", { name: `文档 · ${titles[0]}`, exact: true }).click();
+      await expect(tab(0)).toHaveAttribute("aria-selected", "true");
+      await expect(body(0).getByRole("heading", { name: headings[0], exact: true })).toBeVisible();
+      await expect(body(0)).toHaveAttribute("data-material-path", materialPath);
+      await expect(removeChip(page, "关键词：分栏阅读")).toBeVisible();
+      await expect(total(page, "匹配 2 条 · 当前范围共 2 条")).toBeVisible();
+    },
+  );
+});
+
+test("已关闭文档的迟到响应不接管活跃 IR；云龙原文读取失败后可在原标签重试", async ({ page }) => {
+  test.setTimeout(75_000);
+  const hold = await holdAIReqReply(page);
+  await enterWorkbench(page);
+  const titles = ["待关闭的阅读标签", "仍然活跃的阅读标签"];
+  await withSourceProject(
+    "文档可读性",
+    titles.map((title) => ({ title, original: `${title}原文` })),
+    async (project, records) => {
+      await refreshToInclude(page, project.name);
+      await openProjectRequirements(page, project.name);
+      await page.getByRole("button", { name: `讨论需求 · ${titles[0]}`, exact: true }).click();
+      const workspace = page.getByTestId("aireq-agent-workspace");
+      await workspace.getByRole("button", { name: "查看云龙原文", exact: true }).click();
+      const originalName = `${titles[0]} · 云龙原文`;
+      const originalTab = sideWorkspace(page).getByRole("tab", { name: originalName, exact: true });
+      const originalTabPanel = sideWorkspace(page).getByRole("tabpanel", {
+        name: originalName,
+        exact: true,
+      });
+      await expect(originalTabPanel.getByText(`${titles[0]}原文`, { exact: true })).toBeVisible();
+      await workspace.getByRole("button", { name: "返回需求共创", exact: true }).click();
+      await expect(total(page, "共 2 条需求")).toBeVisible();
+      const read = hold("readWorkflow");
+      await openDocument(page, titles[0]).click();
+      const old = await read;
+      try {
+        await expect(sideWorkspace(page).getByText("正在读取文档…", { exact: true })).toBeVisible();
+        await openDocument(page, titles[1]).click();
+        const activeTab = documentTab(page, titles[1]);
+        const inactiveTab = documentTab(page, titles[0]);
+        await expect(activeTab).toHaveAttribute("aria-selected", "true");
+        await expect(sideWorkspace(page).getByText("暂无文档", { exact: true })).toBeVisible();
+        // 未选中标签的关闭按钮在悬停或聚焦后才可用；移动焦点不激活该标签。
+        await expect(activeTab).toBeFocused();
+        await page.keyboard.press("ArrowLeft");
+        await expect(inactiveTab).toBeFocused();
+        const close = inactiveTab.getByRole("button", {
+          name: `关闭 ${titles[0]} · 需求文档`,
+          exact: true,
+        });
+        await page.keyboard.press("Tab");
+        await expect(close).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(inactiveTab).toHaveCount(0);
+        await expect(activeTab).toHaveAttribute("aria-selected", "true");
+      } finally {
+        old.release();
+      }
+      const removed = records[0].businessNo;
+      updateCatalogue(({ issues }) => {
+        issues.splice(
+          issues.findIndex(({ record }) => record.businessNo === removed),
+          1,
+        );
+      });
+      await expect(async () => {
+        await refreshProjects(page);
+        await expect(total(page, "共 1 条需求")).toBeVisible({ timeout: 1_000 });
+      }).toPass(catalogueRefresh);
+      await expect(documentTab(page, titles[1])).toHaveAttribute("aria-selected", "true");
+      await expect(documentTab(page, titles[0])).toHaveCount(0);
+
+      await sideWorkspace(page).getByRole("button", { name: "标签总览", exact: true }).click();
+      await page.getByRole("option", { name: `文档 · ${titles[0]}`, exact: true }).click();
+      const active = sideWorkspace(page).getByRole("tabpanel", {
+        name: `${titles[0]} · 需求文档`,
+        exact: true,
+      });
+      await expect(active.getByRole("alert")).toContainText("这条需求已不可用。");
+      await expect(active.getByText("暂无文档", { exact: true })).toHaveCount(0);
+
+      // The original tab calls readRequirementDetails, distinct from the official
+      // document projection above and from the comment-list call in the dialog.
+      await originalTab.press("Enter");
+      await expect(originalTabPanel.getByRole("alert")).toHaveText("当前项目不存在该需求。");
+      await expect(originalTabPanel.getByText(`${titles[0]}原文`, { exact: true })).toHaveCount(0);
+      const retry = originalTabPanel.getByRole("button", { name: "重试", exact: true });
+      await expect(retry).toBeVisible();
+      updateCatalogue(({ issues }) =>
+        issues.push({ projectId: project.id, record: records[0], comments: [] }),
+      );
+      await expect(async () => {
+        await refreshProjects(page);
+        await expect(total(page, "共 2 条需求")).toBeVisible({ timeout: 1_000 });
+      }).toPass(catalogueRefresh);
+      const retryRead = hold("readRequirementDetails");
+      await retry.press("Enter");
+      const retriedDetails = await retryRead;
+      try {
+        await expect(
+          originalTabPanel.getByText("正在加载需求详情…", { exact: true }),
+        ).toBeVisible();
+      } finally {
+        retriedDetails.release();
+      }
+      await expect(originalTabPanel.getByRole("alert")).toHaveCount(0);
+      await expect(originalTabPanel.getByText(`${titles[0]}原文`, { exact: true })).toBeVisible();
+      await expect(originalTab).toHaveAttribute("aria-selected", "true");
+      await documentTab(page, titles[0]).press("Enter");
+      await expect(active.getByRole("alert")).toHaveCount(0);
+      await expect(active.getByText("暂无文档", { exact: true })).toBeVisible();
+      await expect(documentTab(page, titles[0])).toHaveAttribute("aria-selected", "true");
+    },
+  );
+});
+
+test("列配置保存真实断线保留本次编辑，手动重试后新浏览器读取服务端配置", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(55_000);
+  const owner = "a00000465";
+  const transport = await holdAIReqReply(page);
+  await enterWorkbench(page, owner);
+  await openProjectRequirements(page, lander);
+  const columnConfig = (target: Page) =>
+    target.getByRole("button", { name: "列配置", exact: true });
+  const dialogFor = (target: Page) => target.getByRole("dialog", { name: "列配置", exact: true });
+  const compact = (target: Page) =>
+    dialogFor(target).getByRole("button", { name: "精简", exact: true });
+  const selectedField = (target: Page) =>
+    dialogFor(target).getByRole("checkbox", { name: "创建时间", exact: true });
+  const dialog = dialogFor(page);
+  await columnConfig(page).click();
+  await expect(compact(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(selectedField(page)).not.toBeChecked();
+
+  // Cut the original socket before forwarding the write. Unlike losing the ACK,
+  // this guarantees the old persisted state is real, without replacing a server reply.
+  const write = "proposalTable.savePreferences";
+  const fresh = await browser.newContext({ baseURL: e2eWebOrigin("yellow"), locale: "zh-CN" });
+  try {
+    const other = await fresh.newPage();
+    const [restore] = await Promise.all([
+      transport.interruptBefore(write),
+      selectedField(page).check(),
+    ]);
+    try {
+      await expect(dialog.getByRole("alert")).toContainText(/列配置尚未保存|连接已中断/);
+      await expect(selectedField(page)).toBeChecked();
+    } finally {
+      restore();
+    }
+
+    // 列配置弹窗打开时顶栏不在可访问树中；先确认原浏览器已经重连，再让同工号的另一实例上线。
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    const presence = page.getByRole("button", { name: /^在线人数\s*\d+ 人$/ });
+    await expect(presence).toBeVisible({ timeout: 15_000 });
+    await presence.click();
+    const roster = page.getByRole("dialog", { name: /^当前在线 · \d+ 人$/ });
+    const ownerRow = roster.getByRole("row").filter({
+      has: page.getByRole("cell", { name: owner, exact: true }),
+    });
+    await expect(ownerRow.getByRole("cell", { name: "127.0.0.1", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(roster).toBeHidden();
+    await columnConfig(page).click();
+    await enterWorkbench(other, owner);
+    await openProjectRequirements(other, lander);
+    await columnConfig(other).click();
+    await expect(compact(other)).toHaveAttribute("aria-pressed", "true");
+    await expect(selectedField(other)).not.toBeChecked();
+    await expect(selectedField(page)).toBeChecked();
+    const retried = transport(write);
+    await dialog.getByRole("button", { name: "重试", exact: true }).click();
+    const receipt = await retried;
+    try {
+      await expect(dialog.getByText("正在保存列配置…", { exact: true })).toBeVisible();
+    } finally {
+      receipt.release();
+    }
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await expect(dialog.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+    await other.reload();
+    await expect(other.getByTestId("aireq-project-progress")).toBeVisible();
+    await openProjectRequirements(other, lander);
+    await columnConfig(other).click();
+    await expect(selectedField(other)).toBeChecked();
+    await expect(other.getByRole("button", { name: "精简", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  } finally {
+    await fresh.close();
+  }
+});
+
+test("表头漏斗筛选跟随自定义横滚，清掉该列不影响当前版本", async ({ page }) => {
+  test.setTimeout(45_000);
+  await enterWorkbench(page, "a00000466");
+  const release = { id: "99001", name: "表头筛选范围" };
+  const rows = [
+    {
+      title: "带标签的回归",
+      original: "来自当前版本",
+      release,
+      fields: { labels: [{ name: "并排验证" }] },
+    },
+    { title: "未带标签的回归", original: "来自当前版本", release },
+    {
+      title: "不在当前版本的回归",
+      original: "不能因表头筛选进入范围",
+      fields: { labels: [{ name: "并排验证" }] },
+    },
+  ];
+  await withSourceProject("表头条件", rows, async (project) => {
+    await refreshToInclude(page, project.name);
+    await openProjectRequirements(page, project.name);
+    await chooseRelease(page, release.name);
+    await page.getByRole("button", { name: "列配置", exact: true }).click();
+    const columns = page.getByRole("dialog", { name: "列配置", exact: true });
+    await columns.getByRole("button", { name: "全部字段", exact: true }).click();
+    await page.keyboard.press("Escape");
+    const table = page.getByRole("region", { name: "需求表格", exact: true });
+    const labels = table.getByRole("button", { name: "筛选 标签", exact: true });
+    await labels.scrollIntoViewIfNeeded();
+    await expect.poll(() => table.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    await expect(labels).toBeInViewport();
+    await labels.press("Enter");
+    const popup = page.getByRole("dialog", { name: "筛选 标签", exact: true });
+    await popup.getByRole("checkbox", { name: "并排验证", exact: true }).check();
+    await page.keyboard.press("Escape");
+    await expect(total(page, "匹配 1 条 · 当前范围共 2 条")).toBeVisible();
+    await expect(requirement(page, rows[0].title)).toBeVisible();
+    await expect(requirement(page, rows[1].title)).toHaveCount(0);
+    await expect(requirement(page, rows[2].title)).toHaveCount(0);
+    await removeChip(page, "标签：并排验证").click();
+    await expect(total(page, "共 2 条需求")).toBeVisible();
+    await expect(releasePicker(page)).toHaveText(release.name);
+  });
+});
+
+test("设置与需求会话往返保留筛选，从总览重进全部需求清空旧条件", async ({ page }) => {
+  test.setTimeout(60_000);
+  await enterWorkbench(page);
+  const keyword = "往返筛选";
+  const rows = ["甲", "乙", "丙"].map((name) => ({
+    title: `${keyword} ${name}`,
+    original: `${name} 的真实原文。`,
+  }));
+  await withSourceProject("筛选往返", rows, async (project) => {
+    await refreshToInclude(page, project.name);
+    await openProjectRequirements(page, project.name);
+    await setKeyword(page, keyword);
+    await applyFilter(page, "进展", "分析");
+    await expect(total(page, "匹配 3 条 · 当前范围共 3 条")).toBeVisible();
+
+    const settings = page.getByRole("button", { name: "设置", exact: true });
+    await settings.click();
+    await expect(page.getByRole("button", { name: "返回工作区", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "返回工作区", exact: true }).click();
+    await expect(settings).toBeVisible();
+    await expect(removeChip(page, `关键词：${keyword}`)).toBeVisible();
+    await expect(removeChip(page, "进展：分析")).toBeVisible();
+    await expect(total(page, "匹配 3 条 · 当前范围共 3 条")).toBeVisible();
+
+    await page.getByRole("button", { name: `讨论需求 · ${rows[0].title}`, exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: rows[0].title, level: 1, exact: true }),
+    ).toBeFocused();
+    await page.getByRole("button", { name: "返回需求共创", exact: true }).click();
+    await expect(removeChip(page, `关键词：${keyword}`)).toBeVisible();
+    await expect(removeChip(page, "进展：分析")).toBeVisible();
+    await expect(total(page, "匹配 3 条 · 当前范围共 3 条")).toBeVisible();
+    await expect(requirement(page, rows[2].title)).toBeVisible();
+
+    await page.getByRole("button", { name: "项目总览", exact: true }).click();
+    await expect(page.getByTestId("aireq-project-progress")).toBeVisible();
+    await projectRequirementsEntry(page).click();
+    await expect(releasePicker(page)).toHaveText("全部需求");
+    await expect(removeChip(page, `关键词：${keyword}`)).toHaveCount(0);
+    await expect(removeChip(page, "进展：分析")).toHaveCount(0);
+    await expect(total(page, "共 3 条需求")).toBeVisible();
+    for (const row of rows) await expect(requirement(page, row.title)).toBeVisible();
+  });
+});
+
+test("未分配数为零的总览只给出全部需求入口，进入后仍在该项目", async ({ page }) => {
+  test.setTimeout(45_000);
+  await enterWorkbench(page);
+  const release = { id: "99004", name: "全部已分配" };
+  const rows = ["甲", "乙"].map((name) => ({
+    title: `已分配需求 ${name}`,
+    original: `${name} 的真实原文。`,
+    release,
+  }));
+  await withSourceProject("无未分配", rows, async (project) => {
+    await refreshToInclude(page, project.name);
+    await chooseProject(page, project.name);
+    const overview = page.getByTestId("aireq-project-progress");
+    await expect(overview.getByRole("region", { name: "近期版本", exact: true })).toBeVisible();
+    await expect(overview.getByRole("button", { name: /未分配到版本/ })).toHaveCount(0);
+    const all = overview.getByRole("button", { name: "项目全部需求", exact: true });
+    await expect(all).toBeVisible();
+    await all.click();
+    await expect(projectPicker(page)).toHaveText(project.name);
+    await expect(releasePicker(page)).toHaveText("全部需求");
+    await expect(total(page, "共 2 条需求")).toBeVisible();
+    for (const row of rows) await expect(requirement(page, row.title)).toBeVisible();
+  });
+});
+
+test("停留与文档更新列表在宽窄桌面按上限显示并可展开，更新入口打开对应 IR 文档", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await enterWorkbench(page);
+  const release = { id: "99005", name: "停留与更新" };
+  const keyword = "更新入口";
+  const rows = Array.from({ length: 6 }, (_, index) => ({
+    title: `${keyword} ${index + 1}`,
+    original: `第 ${index + 1} 条真实原文。`,
+    release,
+    fields: {
+      createDate: daysAgo(3 + index),
+      turnAnalysisTime: daysAgo(35 + index),
+      delivererOwner: employee,
+    },
+  }));
+  const heading = "时序违例汇总初版";
+  await withSourceProject("分组上限", rows, async (project) => {
+    await refreshToInclude(page, project.name);
+    await configureDiscussionWorkspace(page, "yellow", project.name);
+    await openProjectRequirements(page, project.name);
+    for (const row of rows.slice(0, 4)) {
+      await publishReaderDocument(
+        page,
+        row.title,
+        "请保存第一版需求。 E2E material review-v1",
+        heading,
+      );
+    }
+    await page.getByRole("button", { name: "项目总览", exact: true }).click();
+    const overview = page.getByTestId("aireq-project-progress");
+    await expect(overview).toBeVisible();
+    const stays = overview.locator("[data-aireq-overview-entry]");
+    const updatesHeading = overview.getByRole("heading", { name: "最近文档更新", exact: true });
+    const updatesSection = updatesHeading.locator("..");
+    await expect(overview.locator("[data-aireq-release-summary]")).toBeVisible();
+    await expect(updatesHeading).toBeVisible();
+    await expect(stays).toHaveCount(5);
+    await expect(updatesSection.getByRole("listitem")).toHaveCount(4);
+    const stayMore = overview.getByRole("button", { name: "查看全部 6 条", exact: true });
+    await expect(stayMore).toBeVisible();
+    await expect(overview.getByRole("button", { name: "查看全部 4 条", exact: true })).toBeHidden();
+    await stayMore.click();
+    await expect(stays).toHaveCount(6);
+    await overview.getByRole("button", { name: "收起", exact: true }).click();
+    await expect(stays).toHaveCount(5);
+
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await expect(overview.locator("[data-aireq-overview-entry]:visible")).toHaveCount(3);
+    await expect(updatesSection.locator("li:visible")).toHaveCount(3);
+    const stayMoreNarrow = overview.getByRole("button", { name: "查看全部 6 条", exact: true });
+    const updateMoreNarrow = overview.getByRole("button", { name: "查看全部 4 条", exact: true });
+    await expect(stayMoreNarrow).toBeVisible();
+    await expect(updateMoreNarrow).toBeVisible();
+    await stayMoreNarrow.click();
+    await updateMoreNarrow.click();
+    await expect(overview.locator("[data-aireq-overview-entry]:visible")).toHaveCount(6);
+    await expect(updatesSection.locator("li:visible")).toHaveCount(4);
+
+    await updatesSection.getByRole("button").filter({ hasText: rows[0].title }).click();
+    await expect(documentTab(page, rows[0].title)).toHaveAttribute("aria-selected", "true");
+    await expect(
+      sideWorkspace(page)
+        .getByRole("tabpanel", { name: `${rows[0].title} · 需求文档`, exact: true })
+        .getByRole("heading", { name: heading, exact: true }),
+    ).toBeVisible();
+    await expect(releasePicker(page)).toHaveText(release.name);
+    await expect(total(page, "共 6 条需求")).toBeVisible();
+  });
+});
+
+test("旧项目文档读取回执迟到时切换项目与版本不接管当前侧栏", async ({ page }) => {
+  test.setTimeout(90_000);
+  const hold = await holdAIReqReply(page);
+  await enterWorkbench(page);
+  const heading = "时序违例汇总初版";
+  const oldTitle = "迟到范围甲文档";
+  const newTitle = "迟到范围乙文档";
+  const oldRelease = { id: "99011", name: "旧范围版本" };
+  const newRelease = { id: "99012", name: "新范围版本" };
+  await withSourceProject(
+    "迟到范围甲",
+    [{ title: oldTitle, original: "旧范围原文用于核对。", release: oldRelease }],
+    async (oldProject) => {
+      await refreshToInclude(page, oldProject.name);
+      await configureDiscussionWorkspace(page, "yellow", oldProject.name);
+      await openProjectRequirements(page, oldProject.name);
+      await publishReaderDocument(
+        page,
+        oldTitle,
+        "请保存第一版需求。 E2E material review-v1",
+        heading,
+      );
+      await expect(releasePicker(page)).toHaveText("全部需求");
+      await chooseRelease(page, oldRelease.name);
+      const read = hold("readWorkflow");
+      await openDocument(page, oldTitle).click();
+      const old = await read;
+      let released = false;
+      const releaseOld = () => {
+        if (released) return;
+        released = true;
+        old.release();
+      };
+      try {
+        await withSourceProject(
+          "迟到范围乙",
+          [{ title: newTitle, original: "新范围暂无文档。", release: newRelease }],
+          async (newProject) => {
+            await refreshToInclude(page, newProject.name);
+            await chooseProject(page, newProject.name);
+            await expect(projectPicker(page)).toHaveText(newProject.name);
+            await chooseRelease(page, newRelease.name);
+            await openDocument(page, newTitle).click();
+            const currentTab = documentTab(page, newTitle);
+            await expect(currentTab).toHaveAttribute("aria-selected", "true");
+            await expect(
+              sideWorkspace(page)
+                .getByRole("tabpanel", { name: `${newTitle} · 需求文档`, exact: true })
+                .getByText("暂无文档", { exact: true }),
+            ).toBeVisible();
+
+            releaseOld();
+            await expect(projectPicker(page)).toHaveText(newProject.name);
+            await expect(releasePicker(page)).toHaveText(newRelease.name);
+            await expect(documentTab(page, oldTitle)).toHaveCount(0);
+            await expect(currentTab).toHaveAttribute("aria-selected", "true");
+            await expect(
+              sideWorkspace(page).getByRole("heading", { name: heading, exact: true }),
+            ).toHaveCount(0);
+            await expect(
+              sideWorkspace(page)
+                .getByRole("tabpanel", { name: `${newTitle} · 需求文档`, exact: true })
+                .getByText("暂无文档", { exact: true }),
+            ).toBeVisible();
+          },
+        );
+      } finally {
+        releaseOld();
+      }
+    },
+  );
+});

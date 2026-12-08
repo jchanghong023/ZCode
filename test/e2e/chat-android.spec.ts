@@ -1,0 +1,351 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { activate, expectTouchTarget } from "./chat-browser.ts";
+
+const slowPrompt = "Chat E2E controls slow turn";
+const layoutSlowPrompt = "Chat E2E Android layout slow turn";
+const finiteStreamPrompt = "Chat E2E controls finite stream";
+const partial = /^Chat controls(?:\s|$)/;
+const terminal = /Chat controls terminal reply\./;
+const ordinaryReply = "VidaiMock E2E response.";
+
+function controls(page: Page) {
+  const main = page.getByRole("main");
+  const timeline = main.getByTestId("v4-timeline");
+  return {
+    main,
+    timeline,
+    editor: main.getByRole("textbox", { name: "消息内容", exact: true }),
+    send: main.getByRole("button", { name: "发送消息", exact: true }),
+    stop: main.getByRole("button", { name: "停止当前任务", exact: true }),
+    model: main.getByRole("button", { name: /^选择模型(?: |$)/ }),
+    openRecent: main.getByRole("button", { name: "打开会话列表", exact: true }),
+    turn: (prompt: string) => timeline.locator("[data-v4-turn-unit]").filter({ hasText: prompt }),
+  };
+}
+
+async function pressSend(chat: ReturnType<typeof controls>, text: string, mobile: boolean) {
+  if (!mobile) await expectTouchTarget(chat.editor);
+  await activate(chat.editor, mobile);
+  await chat.editor.fill(text);
+  await expect(chat.send).toBeEnabled();
+  if (!mobile) await expectTouchTarget(chat.send);
+  await activate(chat.send, mobile, 48);
+}
+
+async function waitForStream(chat: ReturnType<typeof controls>, prompt: string) {
+  const turn = chat.turn(prompt).last();
+  await expect(turn.getByText(partial)).toBeAttached({ timeout: 30_000 });
+  await expect(turn.getByText(terminal)).toHaveCount(0);
+  await expect(chat.stop).toBeEnabled();
+  return turn;
+}
+
+test("真实流式正文增长时输入区与发送控件保持原位", async ({ page, isMobile }) => {
+  test.setTimeout(60_000);
+  await page.goto("/chat");
+  const chat = controls(page);
+  await expect(chat.model).toContainText("zcode-chat");
+  expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
+  if (isMobile) {
+    await expectTouchTarget(chat.openRecent, 48);
+    await expectTouchTarget(chat.model, 48);
+  }
+  // Start streaming from an existing conversation rather than comparing the centered
+  // draft with the live conversation's dock, which is a different layout.
+  const seed = "Chat stream composer baseline";
+  await pressSend(chat, seed, isMobile);
+  await expect(chat.turn(seed).getByText(ordinaryReply, { exact: true })).toBeVisible();
+  await expect(chat.stop).toBeHidden();
+  await pressSend(chat, finiteStreamPrompt, isMobile);
+  const turn = await waitForStream(chat, finiteStreamPrompt);
+  await expectTouchTarget(chat.stop, isMobile ? 48 : 0);
+  await chat.editor.fill("Unsent during streaming");
+  await expect(chat.send).toBeEnabled();
+  await expect(chat.stop).toBeHidden();
+  await expectTouchTarget(chat.editor);
+  await expectTouchTarget(chat.send, isMobile ? 48 : 0);
+
+  // Observe every rendered frame from a real partial reply until the real terminal
+  // text arrives; just comparing two screenshots would miss a transient jump.
+  const motion = await chat.editor.evaluate(async (editor, reply) => {
+    const main = editor.closest("main")!;
+    const send = main.querySelector('[aria-label="发送消息"]')!;
+    const read = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height];
+    };
+    const [editorStart, sendStart] = [read(editor), read(send)];
+    const deadline = performance.now() + 25_000;
+    let drift = 0;
+    let frames = 0;
+    const sample = (element: Element, start: number[]) => {
+      for (const [index, value] of read(element).entries()) {
+        drift = Math.max(drift, Math.abs(value - start[index]!));
+      }
+    };
+    do {
+      await new Promise(requestAnimationFrame);
+      frames++;
+      sample(editor, editorStart);
+      sample(send, sendStart);
+      const text = main.querySelector("[data-v4-live-tail]")?.textContent;
+      if (text?.includes(reply)) return { drift, frames, completed: true };
+    } while (performance.now() < deadline);
+    return { drift, frames, completed: false };
+  }, "Chat controls terminal reply.");
+  expect(motion.completed).toBe(true);
+  expect(motion.frames).toBeGreaterThan(1);
+  expect(motion.drift).toBeLessThanOrEqual(1);
+  await expect(turn.getByText(terminal)).toBeVisible();
+  await expect(chat.stop).toBeHidden();
+  await expectTouchTarget(chat.editor);
+  await expectTouchTarget(chat.send, isMobile ? 48 : 0);
+});
+
+async function expectInside(
+  page: Page,
+  target: Locator,
+  bounds: {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+  },
+) {
+  await expect(target).toBeInViewport({ ratio: 1 });
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  const box = await target.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(bounds.left);
+  expect(box!.y).toBeGreaterThanOrEqual(bounds.top);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width - bounds.right);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height - bounds.bottom);
+}
+
+async function simulateVisualKeyboard(page: Page, height: number, offsetTop: number) {
+  // Change the browser signal only. The layout viewport, app styles and DOM are untouched.
+  await page.evaluate(
+    ({ height, offsetTop }) => {
+      const viewport = window.visualViewport!;
+      Object.defineProperties(viewport, {
+        height: { configurable: true, value: height },
+        offsetTop: { configurable: true, value: offsetTop },
+      });
+      viewport.dispatchEvent(new Event("resize"));
+    },
+    { height, offsetTop },
+  );
+}
+
+async function restoreVisualViewport(page: Page) {
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Reflect.deleteProperty(viewport, "height");
+    Reflect.deleteProperty(viewport, "offsetTop");
+    viewport.dispatchEvent(new Event("resize"));
+  });
+}
+
+async function swipeHistory(page: Page, timeline: Locator) {
+  const historyScroll = () => timeline.evaluate((element) => element.scrollTop);
+  await expect.poll(historyScroll).toBeGreaterThan(40);
+  const original = await historyScroll();
+  const point = await timeline.evaluate((element) => {
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    const x = Math.round(left + (right - left) * 0.35);
+    for (let y = Math.ceil(top) + 4; y < bottom - 5; y += 4) {
+      const target = document.elementFromPoint(x, y);
+      if (element.contains(target) && !target?.closest("[data-v4-composer-dock]")) return { x, y };
+    }
+    return null;
+  });
+  if (!point) throw new Error("The history viewport has no exposed scrolling surface.");
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { x, y } = point;
+    const start = Date.now() / 1000 - 1;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      timestamp: start,
+      touchPoints: [{ x, y }],
+    });
+    for (const [index, offset] of [16, 32, 48, 64, 65].entries()) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        timestamp: start + 0.06 * (index + 1),
+        touchPoints: [{ x, y: y + offset }],
+      });
+    }
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      timestamp: start + 0.5,
+      touchPoints: [],
+    });
+  } finally {
+    await cdp.detach();
+  }
+  await expect.poll(historyScroll).toBeLessThan(original - 10);
+}
+
+async function expectDockStableOnSwipe(page: Page, chat: ReturnType<typeof controls>) {
+  const backToBottom = chat.main.getByRole("button", { name: "滚动到底部", exact: true });
+  if (await backToBottom.isVisible()) await activate(backToBottom, true);
+  const targets = [chat.editor, chat.send.or(chat.stop)];
+  const positions = () =>
+    Promise.all(
+      targets.map(async (target) => {
+        const box = await target.boundingBox();
+        if (!box) throw new Error("A composer control is not visible while history is scrolling.");
+        return [box.x, box.y, box.width, box.height];
+      }),
+    );
+  const before = (await positions()).flat();
+  await swipeHistory(page, chat.timeline);
+  const after = (await positions()).flat();
+  expect(
+    Math.max(...after.map((value, index) => Math.abs(value - before[index]!))),
+  ).toBeLessThanOrEqual(1);
+}
+
+test(
+  "视觉键盘、旋转与短横屏保持历史可滚动，输入与停止仍能点按",
+  { tag: "@android-chat-layout" },
+  async ({ page, viewport }) => {
+    test.setTimeout(65_000);
+    if (!viewport) throw new Error("The Android Chat project must provide its initial viewport.");
+    await page.goto("/chat");
+    const chat = controls(page);
+    await expect(chat.model).toContainText("zcode-chat");
+    const seed = "A previous history line must remain scrollable. ".repeat(32).trimEnd();
+    await pressSend(chat, seed, true);
+    await expect(chat.timeline.getByText(ordinaryReply, { exact: true })).toBeVisible();
+    await expect(chat.stop).toBeHidden();
+
+    await pressSend(chat, layoutSlowPrompt, true);
+    const keyboardTurn = await waitForStream(chat, layoutSlowPrompt);
+    const offsetTop = 20;
+    const keyboardHeight = 300;
+    await activate(chat.editor, true);
+    await expect(chat.editor).toBeFocused();
+    await chat.editor.fill("Unsent while the keyboard is open");
+    await expect(chat.send).toBeEnabled();
+    await simulateVisualKeyboard(page, keyboardHeight, offsetTop);
+    expect(await page.evaluate(() => innerHeight)).toBe(viewport.height);
+    await expectInside(page, chat.openRecent, { top: offsetTop, left: 0, right: 0, bottom: 0 });
+    const keyboardBounds = {
+      top: offsetTop,
+      left: 0,
+      right: 0,
+      bottom: viewport.height - offsetTop - keyboardHeight,
+    };
+    await expectInside(page, chat.editor, keyboardBounds);
+    await expectInside(page, chat.send, keyboardBounds);
+    await expectDockStableOnSwipe(page, chat);
+    await expectTouchTarget(chat.editor);
+    await expectTouchTarget(chat.send, 48);
+    await chat.editor.fill("");
+    await expectInside(page, chat.stop, keyboardBounds);
+    await activate(chat.stop, true, 48);
+    await expect(chat.stop).toBeHidden();
+    await expect(keyboardTurn.getByText(terminal)).toHaveCount(0);
+    const underKeyboard = "Chat send before the visual keyboard closes";
+    await pressSend(chat, underKeyboard, true);
+    await expect(chat.turn(underKeyboard).getByText(ordinaryReply, { exact: true })).toBeVisible();
+    await expect(chat.stop).toBeHidden();
+    await restoreVisualViewport(page);
+    await expect
+      .poll(async () => (await chat.send.boundingBox())!.y)
+      .toBeGreaterThan(offsetTop + keyboardHeight);
+
+    // Rotate at the native descriptor's dimensions, then independently use a
+    // shorter landscape viewport. Both widths remain in the compact breakpoint.
+    await page.setViewportSize({ width: viewport.height, height: viewport.width });
+    expect(await page.evaluate(() => matchMedia("(orientation: landscape)").matches)).toBe(true);
+    await expectTouchTarget(chat.openRecent, 48);
+    await expectTouchTarget(chat.editor);
+    await expect(chat.send).toBeInViewport({ ratio: 1 });
+
+    await page.setViewportSize({ width: viewport.height, height: 250 });
+    expect(await page.evaluate(() => [innerWidth, innerHeight])).toEqual([viewport.height, 250]);
+    await expectTouchTarget(chat.openRecent, 48);
+    await pressSend(chat, layoutSlowPrompt, true);
+    const landscapeTurn = await waitForStream(chat, layoutSlowPrompt);
+    await expect(chat.turn(layoutSlowPrompt)).toHaveCount(2);
+    await chat.editor.fill("Unsent in short landscape");
+    await expect(chat.send).toBeEnabled();
+    await expectDockStableOnSwipe(page, chat);
+    await expectTouchTarget(chat.editor);
+    await expectTouchTarget(chat.send, 48);
+    await chat.editor.fill("");
+    await expect(chat.editor).toBeEmpty();
+    await expect(chat.stop).toBeEnabled();
+    await activate(chat.stop, true, 48);
+    await expect(chat.stop).toBeHidden();
+    await expect(landscapeTurn.getByText(terminal)).toHaveCount(0);
+    const after = "Chat send after stopping in a short landscape";
+    await pressSend(chat, after, true);
+    await expect(chat.turn(after).getByText(ordinaryReply, { exact: true })).toBeVisible();
+    await expect(chat.stop).toBeHidden();
+    await page.setViewportSize(viewport);
+    expect(await page.evaluate(() => matchMedia("(orientation: portrait)").matches)).toBe(true);
+    await expectTouchTarget(chat.editor);
+    await expect(chat.send).toBeInViewport({ ratio: 1 });
+  },
+);
+
+test(
+  "Chromium 注入非零安全区后控件移入安全区且仍能点按",
+  { tag: "@android-chat-layout" },
+  async ({ page }) => {
+    test.setTimeout(40_000);
+    await page.goto("/chat");
+    const chat = controls(page);
+    await expect(chat.model).toContainText("zcode-chat");
+    const insets = { top: 26, right: 18, bottom: 34, left: 22 };
+    const baseline = await chat.openRecent.boundingBox();
+    expect(baseline).not.toBeNull();
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets });
+      // Measure CSS env itself with an offscreen probe, not the product's padding or test padding.
+      const measured = await page.evaluate(() => {
+        const probe = document.createElement("div");
+        probe.style.cssText =
+          "position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+        document.body.append(probe);
+        try {
+          const style = getComputedStyle(probe);
+          return {
+            top: parseFloat(style.paddingTop),
+            right: parseFloat(style.paddingRight),
+            bottom: parseFloat(style.paddingBottom),
+            left: parseFloat(style.paddingLeft),
+          };
+        } finally {
+          probe.remove();
+        }
+      });
+      expect(measured).toEqual(insets);
+      const moved = await chat.openRecent.boundingBox();
+      expect(moved!.x - baseline!.x).toBeGreaterThanOrEqual(insets.left);
+      expect(moved!.y - baseline!.y).toBeGreaterThanOrEqual(insets.top);
+      expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
+      for (const control of [chat.openRecent, chat.model, chat.editor, chat.send]) {
+        await expectInside(page, control, insets);
+      }
+      await activate(chat.openRecent, true, 48);
+      const back = page.getByRole("button", { name: "返回聊天", exact: true });
+      await expectInside(page, back, insets);
+      await activate(back, true, 48);
+      await pressSend(chat, slowPrompt, true);
+      const turn = await waitForStream(chat, slowPrompt);
+      for (const control of [chat.editor, chat.stop]) await expectInside(page, control, insets);
+      await activate(chat.stop, true, 48);
+      await expect(chat.stop).toBeHidden();
+      await expect(turn.getByText(terminal)).toHaveCount(0);
+    } finally {
+      await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
+      await cdp.detach();
+    }
+  },
+);

@@ -1,0 +1,106 @@
+{% import "00-wire.j2" as wire -%}
+{% import "01-tools-scenario.j2" as file_tools -%}
+
+{% macro requirements_roster(tools) -%}
+  {%- if wire::has_tool(tools=tools, name="write") == "yes"
+      and wire::has_tool(tools=tools, name="edit") == "yes"
+      and wire::has_tool(tools=tools, name="stage_ir_document") != "yes"
+      and wire::has_tool(tools=tools, name="stage_sr_document") != "yes" -%}
+    yes
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro solution_roster(tools) -%}
+  {%- if wire::has_tool(tools=tools, name="write") == "yes"
+      and wire::has_tool(tools=tools, name="edit") == "yes"
+      and wire::has_tool(tools=tools, name="stage_ir_document") != "yes"
+      and wire::has_tool(tools=tools, name="stage_sr_document") != "yes"
+      and wire::has_tool(tools=tools, name="vibe_wait") == "yes"
+      and self::solution_workers(tools=tools) == "yes" -%}
+    yes
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro solution_workers(tools) -%}
+  {%- for tool in tools -%}
+    {%- if tool.type == "function" and tool.function.name == "vibe_spawn" -%}
+      {%- set workers = tool.function.parameters.properties.cli.enum | default(value=[]) -%}
+      {%- if ("scout" in workers or "scan" in workers) and "reviewer" in workers -%}yes{%- endif -%}
+      {%- break -%}
+    {%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{# Mode transitions are asserted from the OMP journal in the E2E test. The mock checks the active native tool roster here. #}
+{% macro stage(req) -%}
+  {%- set messages = req.messages | default(value=[]) -%}
+  {%- if messages | length > 0 -%}
+    {%- set last = messages | last -%}
+    {%- if last.role == "tool" and last.tool_call_id is starting_with("e2e-aireq-list-") -%}
+      aireq-reply
+    {%- elif last.role == "tool" and last.tool_call_id is matching("^e2e-aireq-preview-(write|read|edit)-(yellow|red)$") -%}
+      {%- set zone = last.tool_call_id | split(pat="-") | last -%}
+      {%- if last.tool_call_id is containing("-write-") -%}aireq-preview-read-{{ zone }}
+      {%- elif last.tool_call_id is containing("-read-") -%}aireq-preview-edit-{{ zone }}
+      {%- else -%}aireq-preview-done{%- endif -%}
+    {%- elif last.role == "user" -%}
+      {%- set user = last.content | default(value="") | json_encode() -%}
+      {%- if user is containing("AIReq E2E review Write and Edit.") -%}
+        {%- set tools = req.tools | default(value=[]) -%}
+        {%- if user is containing("[yellow]") and self::requirements_roster(tools=tools) == "yes" -%}
+          aireq-preview-write-yellow
+        {%- elif user is containing("[red]") and self::solution_roster(tools=tools) == "yes" -%}
+          aireq-preview-write-red
+        {%- endif -%}
+      {%- elif user is containing("AIReq native-mode E2E (") -%}
+        {%- set tools = req.tools | default(value=[]) -%}
+        {%- set correct = (user is containing("[yellow]") and self::requirements_roster(tools=tools) == "yes")
+          or (user is containing("[red]") and self::solution_roster(tools=tools) == "yes") -%}
+        {%- if correct and wire::has_tool(tools=tools, name="vibe_list") == "yes" -%}
+          {%- if user is containing("(first)") -%}aireq-list-first
+          {%- elif user is containing("(reopened)") -%}aireq-list-reopened
+          {%- elif user is containing("(reconnected)") -%}aireq-list-reconnected
+          {%- else -%}aireq-reply
+          {%- endif -%}
+        {%- else -%}
+          aireq-reply
+        {%- endif -%}
+      {%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_name(stage) -%}
+  {%- if stage is starting_with("aireq-list-") -%}vibe_list
+  {%- elif stage is starting_with("aireq-preview-write-") -%}write
+  {%- elif stage is starting_with("aireq-preview-read-") -%}read
+  {%- elif stage is starting_with("aireq-preview-edit-") -%}edit
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_args(stage, messages) -%}
+  {%- if stage is starting_with("aireq-list-") -%}{}
+  {%- elif stage is starting_with("aireq-preview-") -%}
+    {%- set zone = stage | split(pat="-") | last -%}
+    {%- set ir = wire::document_ir(messages=messages) -%}
+    {%- set leaf = "requirements.md" -%}
+    {%- if zone == "red" -%}{%- set leaf = "SR-001/proposal.md" -%}{%- endif -%}
+    {%- set path = "docs/areq/" ~ ir ~ "/" ~ leaf -%}
+    {%- if stage is starting_with("aireq-preview-write-") -%}
+      {"path":{{ path | json_encode() }},"content":"# 写入验收预览\n\n## 范围\n\n只读审查此文件。\n"}
+    {%- elif stage is starting_with("aireq-preview-read-") -%}
+      {"path":{{ path | json_encode() }}}
+    {%- elif stage is starting_with("aireq-preview-edit-") -%}
+      {%- set id = "e2e-aireq-preview-read-" ~ zone -%}
+      {%- set filename = leaf | split(pat="/") | last -%}
+      {%- set tag = file_tools::read_tag(messages=messages, id=id, path=filename) -%}
+      {"input":"*** Begin Patch\n[{{ path }}#{{ tag }}]\nPUT 1.=1:\n+# 修改验收预览\n*** End Patch"}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro text(stage) -%}
+  {%- if stage == "aireq-reply" -%}先明确筛选条件，再确认空结果的展示。
+  {%- elif stage == "aireq-preview-done" -%}文件变更验收完成。
+  {%- endif -%}
+{%- endmacro %}

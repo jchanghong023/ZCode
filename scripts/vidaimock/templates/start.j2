@@ -1,0 +1,6 @@
+{% import "response.j2" as response -%}
+{% set stage = response::stage(req=json) -%}
+{% set reasoning = response::reasoning(stage=stage) -%}
+{% if reasoning != "" -%}
+data: {{ response::chunk_header(id="chatcmpl-" ~ uuid, model=json.model) }}[{"index":0,"delta":{"role":"assistant","reasoning_content":{{ reasoning | json_encode() }}},"finish_reason":null}]}
+{%- endif %}

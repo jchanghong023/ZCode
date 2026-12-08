@@ -1,0 +1,23 @@
+# 只登记当前真实存在的 workspace：根仓库仅 packages/*。
+packages:
+  - packages/*
+# 保留多平台架构矩阵：发布与 CI 仍要在 darwin/linux/win32 及 x64/arm64 上安装，
+# 当前依赖里仍含平台相关的可选原生包，没有证据支持收窄到当前平台。
+supportedArchitectures:
+  os:
+    - current
+    - darwin
+    - linux
+    - win32
+  cpu:
+    - current
+    - x64
+    - arm64
+  libc:
+    - current
+    - glibc
+# 只保留当前锁图中仍有 install 构建脚本的包（esbuild、msw）；
+# 这里只收紧、不新增：后续新出现的构建脚本仍需人工评估后显式批准。
+allowBuilds:
+  esbuild: true
+  msw: true

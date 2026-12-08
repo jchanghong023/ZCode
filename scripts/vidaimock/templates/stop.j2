@@ -1,0 +1,8 @@
+{% import "response.j2" as response -%}
+{% set stage = response::stage(req=json) -%}
+{% set name = response::tool_name(stage=stage) -%}
+data: {{ response::chunk_header(id="chatcmpl-" ~ uuid, model=json.model) }}[{"index":0,"delta":{},"finish_reason":{{ response::finish(name=name) | json_encode() }}}]}
+
+data: {{ response::chunk_header(id="chatcmpl-" ~ uuid, model=json.model) }}[],"usage":{{ response::usage(stage=stage) }}}
+
+data: [DONE]

@@ -1,0 +1,277 @@
+import {
+  expect,
+  type Browser,
+  type BrowserContextOptions,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from "@playwright/test";
+
+/** Return a stable, unobstructed touch point without letting Playwright scroll to it. */
+export async function expectTouchTarget(
+  control: Locator,
+  minSize = 0,
+  viewportRatio = 1,
+): Promise<{ x: number; y: number }> {
+  await expect(control).toBeInViewport({ ratio: viewportRatio });
+  let point: { x: number; y: number } | null = null;
+  await expect
+    .poll(
+      async () => {
+        point = await control.evaluate(async (element, minSize) => {
+          const before = element.getBoundingClientRect();
+          await new Promise(requestAnimationFrame);
+          const box = element.getBoundingClientRect();
+          if (
+            before.x !== box.x ||
+            before.y !== box.y ||
+            before.width !== box.width ||
+            before.height !== box.height ||
+            box.width < minSize ||
+            box.height < minSize
+          ) {
+            return null;
+          }
+          const x = box.left + box.width / 2;
+          const y = box.top + box.height / 2;
+          const edge = minSize / 2 - 1;
+          // Probe both axes; rounded controls need not accept touches at the corners.
+          const points = minSize
+            ? [
+                [x, y],
+                [x - edge, y],
+                [x + edge, y],
+                [x, y - edge],
+                [x, y + edge],
+              ]
+            : [[x, y]];
+          return points.every(([left, top]) =>
+            element.contains(document.elementFromPoint(left!, top!)),
+          )
+            ? { x, y }
+            : null;
+        }, minSize);
+        return point !== null;
+      },
+      {
+        message: `The control is stable and receives touch${minSize ? ` across ${minSize}×${minSize} CSS px` : ""}`,
+      },
+    )
+    .toBe(true);
+  return point!;
+}
+
+export async function activate(
+  control: Locator,
+  isMobile: boolean,
+  minSize = 0,
+  viewportRatio = 1,
+): Promise<void> {
+  if (!isMobile) return control.click();
+  await expect(control).toBeEnabled();
+  const { x, y } = await expectTouchTarget(control, minSize, viewportRatio);
+  await control.page().touchscreen.tap(x, y);
+}
+
+/** Only for intentional navigation inside a scrollable list, not pinned controls. */
+export async function revealByTouch(
+  container: Locator,
+  target: Locator,
+  axis: "vertical" | "horizontal" = "vertical",
+): Promise<void> {
+  await expect(target).toBeAttached();
+  // A portalled list may slide into place independently of the drawer beneath it.
+  // Sample swipe coordinates only after the list's final geometry reaches hit testing.
+  await container.evaluate(async (element) => {
+    const animations = element
+      .getAnimations()
+      .filter(({ effect }) => effect && Number.isFinite(effect.getComputedTiming().endTime));
+    if (!animations.length) return;
+    await Promise.all(animations.map((animation) => animation.finished));
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  const page = container.page();
+  const scrollPosition = () =>
+    container.evaluate(
+      (element, axis) => (axis === "vertical" ? element.scrollTop : element.scrollLeft),
+      axis,
+    );
+  const clip = () =>
+    container.evaluate(
+      (element) =>
+        new Promise<{
+          top: number;
+          bottom: number;
+          left: number;
+          right: number;
+        }>((resolve) => {
+          const observer = new IntersectionObserver(([entry]) => {
+            observer.disconnect();
+            const { top, bottom, left, right } = entry!.intersectionRect;
+            const box = entry!.boundingClientRect;
+            const contentTop = box.top + element.clientTop;
+            const contentLeft = box.left + element.clientLeft;
+            resolve({
+              top: Math.max(top, contentTop),
+              bottom: Math.min(bottom, contentTop + element.clientHeight),
+              left: Math.max(left, contentLeft),
+              right: Math.min(right, contentLeft + element.clientWidth),
+            });
+          });
+          observer.observe(element);
+        }),
+    );
+  let cdp: Awaited<ReturnType<ReturnType<Page["context"]>["newCDPSession"]>> | undefined;
+  try {
+    for (let gesture = 0; gesture < 24; gesture++) {
+      const item = await target.boundingBox();
+      if (!item) throw new Error("The list item is not rendered.");
+      const region = await clip();
+      const vertical = axis === "vertical";
+      const lower = vertical ? region.top : region.left;
+      const upper = vertical ? region.bottom : region.right;
+      const start = vertical ? item.y : item.x;
+      const end = start + (vertical ? item.height : item.width);
+      if (start >= lower && end <= upper) return;
+      if (end - start > upper - lower)
+        throw new Error("The list cannot expose a full touch target.");
+      const forward = end > upper;
+      const inset = Math.min(12, (upper - lower) / 4);
+      const origin = forward ? upper - inset : lower + inset;
+      const overlap = forward ? end - upper : lower - start;
+      const travel = Math.min(140, upper - lower - 2 * inset, overlap + 32);
+      const drag = await container.evaluate(
+        (element, { region, vertical, forward, origin, travel }) => {
+          const oppositeLow = vertical ? region.left : region.top;
+          const oppositeHigh = vertical ? region.right : region.bottom;
+          for (const fraction of [0.5, 0.25, 0.75]) {
+            const cross = oppositeLow + (oppositeHigh - oppositeLow) * fraction;
+            const at = (offset: number) =>
+              vertical ? { x: cross, y: origin + offset } : { x: origin + offset, y: cross };
+            const from = at(0);
+            if (element.contains(document.elementFromPoint(from.x, from.y))) {
+              return { from, to: at(forward ? -travel : travel) };
+            }
+          }
+          return null;
+        },
+        { region, vertical, forward, origin, travel },
+      );
+      if (!drag) throw new Error("The scrolling list has no exposed touch surface.");
+      const previous = await scrollPosition();
+      cdp ??= await page.context().newCDPSession(page);
+      const began = Date.now() / 1000 - 1;
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        timestamp: began,
+        touchPoints: [drag.from],
+      });
+      try {
+        for (let step = 1; step <= 5; step++) {
+          await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchMove",
+            timestamp: began + step * 0.05,
+            touchPoints: [
+              {
+                x: drag.from.x + ((drag.to.x - drag.from.x) * step) / 5,
+                y: drag.from.y + ((drag.to.y - drag.from.y) * step) / 5,
+              },
+            ],
+          });
+        }
+        await expect
+          .poll(scrollPosition, { message: "Touch drag scrolls the requested list" })
+          .not.toBe(previous);
+      } finally {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          timestamp: began + 0.45,
+          touchPoints: [],
+        });
+      }
+    }
+    throw new Error("The list did not expose the target after touch scrolling.");
+  } finally {
+    await cdp?.detach();
+  }
+}
+
+function sidebar(page: Page) {
+  return page.getByRole("complementary", { name: "会话列表", exact: true });
+}
+
+export async function openRecent(page: Page, isMobile: boolean): Promise<void> {
+  if (isMobile) {
+    await activate(page.getByRole("button", { name: "打开会话列表", exact: true }), isMobile);
+  }
+}
+
+export async function closeRecent(page: Page, isMobile: boolean): Promise<void> {
+  if (isMobile) {
+    await activate(sidebar(page).getByRole("button", { name: "返回聊天", exact: true }), isMobile);
+  }
+}
+
+export function projectPicker(page: Page, isMobile: boolean): Locator {
+  const container = isMobile ? sidebar(page) : page.getByRole("main");
+  return container.getByRole("button", { name: /^选择项目(?:：|$)/ });
+}
+
+export async function chooseWorkspace(
+  page: Page,
+  isMobile: boolean,
+  workspace: string,
+): Promise<void> {
+  await openRecent(page, isMobile);
+  await activate(projectPicker(page, isMobile), isMobile);
+  const dialog = page.getByRole("dialog", { name: "选择项目", exact: true });
+  const otherDirectory = dialog.getByRole("button", { name: "选择其他目录…", exact: true });
+  if (isMobile) await revealByTouch(dialog, otherDirectory);
+  await activate(otherDirectory, isMobile);
+  await dialog.getByRole("textbox", { name: "工作目录路径", exact: true }).fill(workspace);
+  await activate(dialog.getByRole("button", { name: "应用", exact: true }), isMobile);
+  await closeRecent(page, isMobile);
+}
+
+export async function selectModel(
+  page: Page,
+  isMobile: boolean,
+  model: string,
+  provider = "vidaimock-e2e",
+): Promise<void> {
+  await activate(
+    page.getByRole("main").getByRole("button", { name: /^选择模型(?: |$)/ }),
+    isMobile,
+  );
+  const providerMenu = page.getByRole("menuitem", { name: /^供应商:/ });
+  // A narrow viewport uses an in-menu provider page instead of a desktop submenu.
+  // Mobile viewport math can clip this pinned menu item by a fractional CSS pixel.
+  await activate(providerMenu, isMobile, 0, 0.999);
+  await activate(page.getByRole("menuitemradio", { name: provider, exact: true }), isMobile);
+  await activate(
+    page.getByRole("menuitemradio").filter({ has: page.getByText(model, { exact: true }) }),
+    isMobile,
+  );
+  await page.keyboard.press("Escape");
+}
+
+export function newChatContext(
+  browser: Browser,
+  testInfo: TestInfo,
+  overrides?: BrowserContextOptions,
+) {
+  const { baseURL, locale, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent } =
+    testInfo.project.use;
+  return browser.newContext({
+    baseURL,
+    locale,
+    viewport,
+    isMobile,
+    hasTouch,
+    deviceScaleFactor,
+    userAgent,
+    ...overrides,
+  });
+}

@@ -1,0 +1,130 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { promisify } from "node:util";
+import { expect, it, vi } from "vitest";
+import type { AIReqRequirementListSyncReceipt } from "@zcode/services/aireq";
+import { openProduction } from "../../packages/server/src/aireq/production-store.js";
+import type { RequirementListSnapshot } from "../../packages/server/src/aireq/requirement-list-transfer.js";
+import { AIReqService } from "../../packages/server/src/aireq/service.js";
+
+it("项目交接真实排队：固定受理目录，在前一轮传输完成后读取最新正文", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aireq-handoff-"));
+  const cloudDragonDb = join(root, "clouddragon.sqlite");
+  vi.stubEnv("ZCODE_CLOUDDRAGON_MODE", "mock");
+  vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_DB", cloudDragonDb);
+  vi.stubEnv("ZCODE_EMBEDDED_CLOUDDRAGON", "0");
+  const store = openProduction("yellow", join(root, "yellow"), join(root, "exchange"));
+  const firstTransfer = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const published: RequirementListSnapshot[] = [];
+  const receipt: AIReqRequirementListSyncReceipt = {
+    status: "completed",
+    projectCount: 1,
+    count: 1,
+    documentCount: 1,
+  };
+  const service = new AIReqService({
+    async publish(snapshot) {
+      published.push(snapshot);
+      if (published.length === 1) {
+        firstTransfer.resolve();
+        await release.promise;
+      }
+      return receipt;
+    },
+  });
+  const target = { projectId: "gmocklander", irId: "IR20990101000011" };
+  const identity = { employeeId: "e12345678", clientId: "queued-handoff-test" };
+  const earlierPage = {};
+  const queuedPage = {};
+  const workDirectory = join(root, "project");
+  const documentPath = join(workDirectory, "docs", "areq", target.irId, "requirements.md");
+  const earlierBody = "# 排队前正文\n";
+  const currentBody = "# 排队期间保存的正文\n";
+  const refreshedDescription = "排队期间刷新的云龙描述";
+  const readEntry = (snapshot: RequirementListSnapshot) =>
+    snapshot.projects
+      .find(({ projectId }) => projectId === target.projectId)
+      ?.requirements.find(({ source }) => source.businessNo === target.irId);
+  const pending: Promise<AIReqRequirementListSyncReceipt>[] = [];
+  try {
+    await service.bootstrap(identity, earlierPage);
+    await service.bootstrap(identity, queuedPage);
+    const original = await service.call(identity, "readRequirementDetails", [target], queuedPage);
+    expect(original.description).not.toBe(refreshedDescription);
+    await service.call(
+      identity,
+      "projects.saveRepository",
+      [
+        {
+          projectId: target.projectId,
+          workDirectory,
+          repositoryUrl: "",
+          defaultBranch: "",
+          expectedRevision: 0,
+          operationId: "configure-handoff-project",
+        },
+      ],
+      queuedPage,
+    );
+    await mkdir(dirname(documentPath), { recursive: true });
+    await writeFile(documentPath, earlierBody);
+
+    pending.push(service.call(identity, "proposals.syncToRedZone", [], earlierPage));
+    await Promise.race([
+      firstTransfer.promise,
+      pending[0]!.then(() => {
+        throw new Error("第一轮没有进入传输端口。");
+      }),
+    ]);
+    pending.push(service.call(identity, "proposals.syncToRedZone", [], queuedPage));
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "scripts/mock-clouddragon/cli.mjs",
+        "--project",
+        target.projectId,
+        "ir",
+        "update",
+        target.irId,
+        "--domain",
+        "900007",
+        "--description",
+        refreshedDescription,
+      ],
+      { env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: cloudDragonDb } },
+    );
+    await writeFile(documentPath, currentBody);
+    // 刷新必须跨过真实目录缓存窗口；发布闸门仍关着，与机器快慢无关。
+    await setTimeout(3_000);
+    await service.call(
+      identity,
+      "projects.refreshSnapshot",
+      [{ projectId: target.projectId }],
+      queuedPage,
+    );
+    const refreshed = await service.call(identity, "readRequirementDetails", [target], queuedPage);
+    expect(refreshed.description).toBe(refreshedDescription);
+    expect(published).toHaveLength(1);
+
+    release.resolve();
+    expect(await Promise.all(pending)).toEqual([receipt, receipt]);
+    expect(published.map((snapshot) => readEntry(snapshot)?.source.description)).toEqual([
+      original.description,
+      original.description,
+    ]);
+    expect(published.map((snapshot) => readEntry(snapshot)?.requirementsMarkdown)).toEqual([
+      earlierBody,
+      currentBody,
+    ]);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(pending);
+    store.db.close();
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+});

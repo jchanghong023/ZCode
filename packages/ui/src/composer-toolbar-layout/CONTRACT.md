@@ -1,0 +1,9 @@
+# Composer 工具栏布局
+
+`useComposerToolbarFit()` 管理布局观察器，`fitComposerToolbar(root)` 按工具栏实际宽度决定收缩档位。
+
+- 只读取工具栏 DOM 尺寸、更新紧凑显示属性；不持有模型选择、权限或会话状态。
+- React hook 统一管理尺寸及内容观察器，并在卸载时清理；测量副本不改变实际控件交互。
+- 普通入口与合并模型入口沿用各自已有的收缩顺序；宽屏与窄屏共用同一布局函数。
+- 收缩档位按 `data-composer-collapse-priority` 依次为 `extension`、`0`、`1`、`2`、`3`：扩展插槽 `composer.status`（`extension`）最先收起为只留图标，之后依次是 Computer、mode、Plan、think 文字。
+- 公开布局入口和各档位需由浏览器验收覆盖。

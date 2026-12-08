@@ -1,0 +1,557 @@
+import { expect, test, type Page } from "@playwright/test";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, toNamespacedPath } from "node:path";
+import { loadOmpSdk } from "../../packages/server/src/production/load-sdk.ts";
+import {
+  activate,
+  chooseWorkspace,
+  closeRecent,
+  newChatContext,
+  openRecent,
+  projectPicker,
+  revealByTouch,
+} from "./chat-browser.ts";
+import { readNativeJournals, type NativeJournal } from "./chat-native-terminal.ts";
+import { e2ePaths } from "./runtime.ts";
+
+const alphaPrompts = ["Chat projects E2E Alpha 1", "Chat projects E2E Alpha 2"] as const;
+const betaPrompts = ["Chat projects E2E Beta 1", "Chat projects E2E Beta 2"] as const;
+const followUp = "Chat projects E2E Alpha 1 follow-up";
+const prompts = [...alphaPrompts, ...betaPrompts, followUp];
+const replyText = "VidaiMock E2E response.";
+
+async function createProjectDirectories(device: string) {
+  const { workspace, agentSessions: sessionsRoot } = e2ePaths("yellow");
+  const projects = await mkdtemp(join(workspace, `projects-${device}-`));
+  // OMP derives a -tmp- bucket from the cwd relative to the Windows temp root.
+  // Use that to size the fixture; the test measures the real buckets enumerated from disk.
+  const relativeParent = relative(await realpath(tmpdir()), projects).replace(/[/\\:]/g, "-");
+  const prefixLength = join(sessionsRoot, `-tmp-${relativeParent}-`).length;
+  expect(
+    259 - prefixLength,
+    "room for a distinct project name at the MAX_PATH boundary",
+  ).toBeGreaterThanOrEqual("Beta".length);
+  const paths = [
+    join(projects, "Alpha".padEnd(260 - prefixLength, "a")),
+    join(projects, "Beta".padEnd(259 - prefixLength, "b")),
+  ] as const;
+  await Promise.all(paths.map((path) => mkdir(toNamespacedPath(path))));
+  const [alpha, beta] = await Promise.all([realpath(paths[0]), realpath(paths[1])]);
+  return { alpha, beta, sessionsRoot };
+}
+
+test("Windows：跨项目恢复 259/260 字符原生桶中的会话并续写原会话", async ({
+  page,
+  isMobile,
+}, testInfo) => {
+  test.skip(process.platform !== "win32", "仅验证 Windows 原生会话路径边界");
+  test.setTimeout(90_000);
+  const [{ alpha, beta, sessionsRoot }] = await Promise.all([
+    createProjectDirectories(testInfo.project.name),
+    page.goto("/chat"),
+  ]);
+  const workspaces = [alpha, beta];
+
+  const chat = page.getByRole("main");
+  const newChat = chat.getByRole("heading", { name: "新会话", exact: true });
+  const sidebar = page.getByRole("complementary", {
+    name: "会话列表",
+    exact: true,
+    includeHidden: true,
+  });
+  const recent = sidebar.getByRole("navigation", {
+    name: "最近会话",
+    exact: true,
+    includeHidden: true,
+  });
+  const picker = projectPicker(page, isMobile);
+  const pickerDialog = page.getByRole("dialog", { name: "选择项目", exact: true });
+  const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
+  const modelPicker = chat.getByRole("button", { name: /^选择模型(?: |$)/ });
+  const send = chat.getByRole("button", { name: "发送消息", exact: true });
+  const stop = chat.getByRole("button", { name: "停止当前任务", exact: true });
+  const timeline = chat.getByTestId("v4-timeline");
+  const replies = timeline.getByText(replyText, { exact: true });
+  const heading = (cwd: string) =>
+    page.getByRole("heading", { level: 3, name: cwd, exact: true, includeHidden: true });
+  const directoryHeading = (cwd: string) => recent.locator(heading(cwd));
+  const directoryGroup = (cwd: string) => recent.locator("section").filter({ has: heading(cwd) });
+  const directorySessions = (cwd: string) =>
+    directoryGroup(cwd).getByRole("list").getByRole("button");
+  const workspaceLabel = (cwd: string) =>
+    chat.locator(":scope > header").getByText(cwd, { exact: true });
+
+  async function sendMessage(text: string, replyCount: number) {
+    await composer.fill(text);
+    await activate(send, isMobile);
+    await expect(
+      timeline.locator("[data-v4-user-input-bubble]").getByText(text, { exact: true }),
+    ).toBeVisible();
+    await expect(replies).toHaveCount(replyCount, { timeout: 30_000 });
+    await expect(stop).toBeHidden();
+    await expect(modelPicker).toBeEnabled();
+  }
+
+  async function assertRecent(order: string[], alphaOrder: string[]) {
+    await openRecent(page, isMobile);
+    await expect(directoryHeading(alpha).or(directoryHeading(beta))).toHaveText(order);
+    await expect(directorySessions(alpha)).toHaveText(alphaOrder);
+    await expect(directorySessions(beta)).toHaveText([...betaPrompts].reverse());
+    await closeRecent(page, isMobile);
+  }
+
+  async function openSession(cwd: string, expected: [string, ...string[]]) {
+    await openRecent(page, isMobile);
+    const session = directoryGroup(cwd).getByRole("button", {
+      name: expected[0],
+      exact: true,
+      includeHidden: true,
+    });
+    if (isMobile) await revealByTouch(recent, session);
+    await activate(session, isMobile);
+    if (isMobile) await expect(sidebar).toBeHidden();
+    await expect(session).toHaveAttribute("aria-current", "true");
+    await expect(workspaceLabel(cwd)).toBeVisible();
+    for (const text of expected) {
+      const message = timeline.getByText(text, { exact: true });
+      await expect(message).toHaveCount(1);
+      await expect(message).toBeVisible();
+    }
+    await expect(replies).toHaveCount(expected.length);
+    for (const text of prompts) {
+      if (!expected.includes(text))
+        await expect(timeline.getByText(text, { exact: true })).toHaveCount(0);
+    }
+  }
+
+  for (const [cwd, texts] of [
+    [alpha, alphaPrompts],
+    [beta, betaPrompts],
+  ] as const) {
+    for (const text of texts) {
+      await test.step(`首发：${text}`, async () => {
+        await openRecent(page, isMobile);
+        await activate(sidebar.getByRole("button", { name: "新建会话", exact: true }), isMobile);
+        await expect(newChat).toBeVisible();
+        if (isMobile) await expect(projectPicker(page, false)).toHaveCount(0);
+        await openRecent(page, isMobile);
+        await activate(picker, isMobile);
+        const otherDirectory = pickerDialog.getByRole("button", {
+          name: "选择其他目录…",
+          exact: true,
+        });
+        if (isMobile) await revealByTouch(pickerDialog, otherDirectory);
+        await activate(otherDirectory, isMobile);
+        await pickerDialog.getByRole("textbox", { name: "工作目录路径", exact: true }).fill(cwd);
+        await activate(pickerDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
+        await expect(picker).toHaveAccessibleName(`选择项目：${cwd}`);
+        await closeRecent(page, isMobile);
+        await expect(modelPicker).toContainText("zcode-chat");
+        await sendMessage(text, 1);
+        await expect(workspaceLabel(cwd)).toBeVisible();
+      });
+    }
+  }
+
+  const expectedFirstTurns = [
+    ...alphaPrompts.map((text) => ({ cwd: alpha, userTexts: [text] })),
+    ...betaPrompts.map((text) => ({ cwd: beta, userTexts: [text] })),
+  ];
+  const before = await test.step("从磁盘确认四个原生会话和真实桶路径", async () => {
+    let journals: NativeJournal[] = [];
+    await expect(async () => {
+      journals = await readNativeJournals(sessionsRoot, workspaces);
+      expect(journals.map(({ cwd, userTexts }) => ({ cwd, userTexts }))).toEqual(
+        expectedFirstTurns,
+      );
+    }).toPass({ timeout: 10_000 });
+    expect(new Set(journals.map(({ id }) => id)).size).toBe(4);
+    for (const { file, cwd } of journals) {
+      const bucket = dirname(file);
+      expect(isAbsolute(bucket), bucket).toBe(true);
+      expect(bucket.length, bucket).toBe(cwd === alpha ? 260 : 259);
+    }
+    return journals;
+  });
+
+  await test.step("核对分组排序并按 Beta → Alpha → Beta 恢复会话", async () => {
+    await assertRecent([beta, alpha], [...alphaPrompts].reverse());
+    await openSession(beta, [betaPrompts[1]]);
+    await openSession(alpha, [alphaPrompts[0]]);
+    await openSession(beta, [betaPrompts[0]]);
+  });
+
+  await test.step("续写旧 Alpha，仍使用原生会话 ID 和原日志文件", async () => {
+    await openSession(alpha, [alphaPrompts[0]]);
+    await sendMessage(followUp, 2);
+    await expect(workspaceLabel(alpha)).toBeVisible();
+    const after = before.map((journal) =>
+      journal.userTexts[0] === alphaPrompts[0]
+        ? { ...journal, userTexts: [...journal.userTexts, followUp] }
+        : journal,
+    );
+    await expect(async () => {
+      expect(await readNativeJournals(sessionsRoot, workspaces)).toEqual(after);
+    }).toPass({ timeout: 10_000 });
+  });
+
+  await test.step("刷新后核对活动排序和独立历史", async () => {
+    await page.reload();
+    await expect(newChat).toBeVisible();
+    await assertRecent([alpha, beta], [...alphaPrompts]);
+    await openSession(alpha, [alphaPrompts[0], followUp]);
+    await openSession(alpha, [alphaPrompts[1]]);
+    await openSession(beta, [betaPrompts[1]]);
+  });
+});
+
+test("最近会话按活动只展示五个项目及每项目五条会话，较新的空草稿不占名额", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(90_000);
+  const { workspace, agentSessions, configRoot } = e2ePaths("yellow");
+  const root = await realpath(await mkdtemp(join(workspace, "recent-cap-")));
+  const paths = [
+    "project-0",
+    "project-1",
+    "project-2",
+    "project-3",
+    "project-4",
+    "project-5",
+    "empty",
+  ].map((name) => join(root, name));
+  await Promise.all(paths.map((path) => mkdir(path)));
+  const primary = paths[0]!;
+  const empty = paths[6]!;
+  const primaryPrompts = Array.from({ length: 6 }, (_, index) => `Chat cap primary ${index + 1}`);
+  const savedConfig = process.env.OMP_CONFIG_ROOT;
+  process.env.OMP_CONFIG_ROOT = configRoot;
+  try {
+    const sdk = await loadOmpSdk();
+    expect(resolve(sdk.getSessionsDir())).toBe(agentSessions);
+    async function save(cwd: string, prompt?: string) {
+      const { session } = await sdk.createAgentSession({
+        cwd,
+        disableExtensionDiscovery: true,
+        enableMCP: false,
+        enableLsp: false,
+      });
+      try {
+        if (prompt) await session.prompt(prompt, { throwOnDrop: true });
+        else await session.sessionManager.ensureOnDisk();
+        await session.sessionManager.flush();
+      } finally {
+        await session.dispose();
+      }
+    }
+    // 最近列表按真实活动时间排序；并行写入有消息的夹具会破坏预期顺序。
+    for (let index = 1; index <= 5; index++) {
+      await save(paths[index]!, `Chat cap other project ${index}`);
+    }
+    for (const prompt of primaryPrompts) await save(primary, prompt);
+    // Persist genuine empty native files newer than the populated candidates at both levels.
+    await save(primary);
+    await save(empty);
+  } finally {
+    if (savedConfig === undefined) delete process.env.OMP_CONFIG_ROOT;
+    else process.env.OMP_CONFIG_ROOT = savedConfig;
+  }
+  const [originals] = await Promise.all([
+    readNativeJournals(agentSessions, [primary, empty]),
+    page.goto("/chat"),
+  ]);
+  expect(
+    originals
+      .filter(({ userTexts }) => userTexts.length === 0)
+      .map(({ cwd }) => cwd)
+      .sort(),
+  ).toEqual([primary, empty].sort());
+
+  const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
+  const projects = recent.getByRole("heading", { level: 3 });
+  const sessions = recent
+    .locator("section")
+    .filter({
+      has: page.getByRole("heading", { level: 3, name: primary, exact: true }),
+    })
+    .getByRole("list")
+    .getByRole("button");
+  const projectOrder = [primary, ...paths.slice(2, 6).reverse()];
+  const sessionOrder = primaryPrompts.slice(1).reverse();
+  await chooseWorkspace(page, isMobile, empty);
+  await expect(
+    page.getByRole("main").getByRole("textbox", { name: "消息内容", exact: true }),
+  ).toBeEmpty();
+  await openRecent(page, isMobile);
+  await expect(projects).toHaveText(projectOrder);
+  await expect(sessions).toHaveText(sessionOrder);
+  // Resume the oldest visible conversation and let its actual new activity move it to the top.
+  const resumed = sessionOrder.at(-1)!;
+  const oldestSession = sessions.and(recent.getByRole("button", { name: resumed, exact: true }));
+  if (isMobile) await revealByTouch(recent, oldestSession);
+  await activate(oldestSession, isMobile);
+  const chat = page.getByRole("main");
+  const timeline = chat.getByTestId("v4-timeline");
+  await expect(timeline.getByText(resumed, { exact: true })).toBeVisible();
+  await expect(timeline.getByText(replyText, { exact: true })).toBeVisible();
+  await chat
+    .getByRole("textbox", { name: "消息内容", exact: true })
+    .fill("Chat cap resumed oldest visible");
+  await activate(chat.getByRole("button", { name: "发送消息", exact: true }), isMobile);
+  await expect(timeline.getByText(replyText, { exact: true })).toHaveCount(2);
+  await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
+  await openRecent(page, isMobile);
+  await expect(projects).toHaveText(projectOrder);
+  await expect(sessions).toHaveText([resumed, ...sessionOrder.slice(0, -1)]);
+
+  // A real continuation must also re-rank projects, independently of creation time.
+  const promotedProject = projectOrder.at(-1)!;
+  const oldestProjectSession = recent.getByRole("button", {
+    name: "Chat cap other project 2",
+    exact: true,
+  });
+  if (isMobile) await revealByTouch(recent, oldestProjectSession);
+  await activate(oldestProjectSession, isMobile);
+  await expect(timeline.getByText("Chat cap other project 2", { exact: true })).toBeVisible();
+  await chat
+    .getByRole("textbox", { name: "消息内容", exact: true })
+    .fill("Chat cap promote oldest project");
+  await activate(chat.getByRole("button", { name: "发送消息", exact: true }), isMobile);
+  await expect(timeline.getByText(replyText, { exact: true })).toHaveCount(2);
+  await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
+  await openRecent(page, isMobile);
+  await expect(projects).toHaveText([promotedProject, ...projectOrder.slice(0, -1)]);
+  await expect(sessions).toHaveText([resumed, ...sessionOrder.slice(0, -1)]);
+
+  const newTask = recent.getByRole("button", { name: `新建任务：${primary}`, exact: true });
+  if (isMobile) await revealByTouch(recent, newTask);
+  await activate(newTask, isMobile, 48);
+  if (isMobile) await expect(recent).toBeHidden();
+  await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
+  await expect(composer).toBeEmpty();
+  await openRecent(page, isMobile);
+  await expect(projectPicker(page, isMobile)).toHaveAccessibleName(`选择项目：${primary}`);
+  await expect(sessions).toHaveText([resumed, ...sessionOrder.slice(0, -1)]);
+  await closeRecent(page, isMobile);
+
+  const firstTaskMessage = "Chat cap primary 7";
+  await composer.fill(firstTaskMessage);
+  await activate(chat.getByRole("button", { name: "发送消息", exact: true }), isMobile);
+  await expect(timeline.getByText(replyText, { exact: true })).toBeVisible();
+  await openRecent(page, isMobile);
+  await expect(sessions).toHaveText([firstTaskMessage, resumed, ...sessionOrder.slice(0, -2)]);
+});
+
+test("两个项目并发首发时可读取原生 Skill 目录，回复、子代理和重开历史独立", async ({
+  page,
+  browser,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const { workspace, agentSessions } = e2ePaths("yellow");
+  const root = await realpath(await mkdtemp(join(workspace, "parallel-projects-")));
+  const alpha = {
+    cwd: join(root, "alpha"),
+    first: "E2E delegate to child.",
+    reply: "VidaiMock E2E agent finished.",
+    child: "VidaiMock E2E child finished.",
+    childCount: 2,
+    skill: "registry-alpha-scope",
+    output: ["child-second-agent-output.txt", "E2E_SECOND_CHILD_WROTE\n"] as const,
+  };
+  const beta = {
+    cwd: join(root, "beta"),
+    first: "E2E delegate to another child.",
+    reply: "VidaiMock E2E next agent turn finished.",
+    child: "VidaiMock E2E next child finished.",
+    childCount: 1,
+    skill: "chat-command-proof",
+    output: ["child-next-agent-output.txt", "E2E_NEXT_CHILD_WROTE\n"] as const,
+  };
+  const skillInput = `/skill:${beta.skill} later-activation`;
+  const skillReply = "Chat Skill later activation verified.";
+  await Promise.all(
+    [alpha, beta].map(async (project) => {
+      const skillDir = join(project.cwd, ".omp", "skills", project.skill);
+      await mkdir(skillDir, { recursive: true });
+      await Promise.all([
+        ...[
+          "parent-tool.txt",
+          "child-tool.txt",
+          ...(project === alpha ? ["child-second-tool.txt"] : []),
+        ].map((file) => copyFile(join(workspace, file), join(project.cwd, file))),
+        writeFile(
+          join(skillDir, "SKILL.md"),
+          `---\nname: ${project.skill}\ndescription: Native command for this project only.\n---\n` +
+            (project === beta
+              ? "ZCODE_CHAT_E2E_ACTIVATED_SKILL_BODY\n"
+              : "Use only in the Alpha project.\n"),
+        ),
+      ]);
+    }),
+  );
+
+  function pane(tab: Page) {
+    const main = tab.getByRole("main");
+    const messages = main
+      .getByTestId("v4-timeline")
+      .locator('[data-v4-timeline-message-layer="true"]');
+    const agents = main.getByRole("group", { name: "代理对话", exact: true });
+    return {
+      tab,
+      main,
+      messages,
+      agents,
+      composer: main.getByRole("textbox", { name: "消息内容", exact: true }),
+      send: main.getByRole("button", { name: "发送消息", exact: true }),
+      stop: main.getByRole("button", { name: "停止当前任务", exact: true }),
+      line: (text: string) => messages.getByText(text, { exact: true }),
+    };
+  }
+
+  const independent = await newChatContext(browser, testInfo);
+  try {
+    const a = pane(page);
+    const b = pane(await independent.newPage());
+    const cases = [
+      [a, alpha],
+      [b, beta],
+    ] as const;
+    await Promise.all(
+      cases.map(async ([view, project]) => {
+        await view.tab.goto("/chat");
+        await chooseWorkspace(view.tab, isMobile, project.cwd);
+        await expect(view.main.getByRole("button", { name: /^选择模型/ })).toContainText(
+          "zcode-chat",
+        );
+        await view.composer.fill(project.first);
+        await expect(view.send).toBeEnabled();
+      }),
+    );
+    await Promise.all([activate(a.send, isMobile), activate(b.send, isMobile)]);
+
+    // Admission changes the catalogue scope from draft to the new session. A matching
+    // option while the Task is live requires the real post-admission native catalogue.
+    await expect(a.stop).toBeEnabled();
+    await a.composer.pressSequentially("/skill:registry-alpha");
+    await expect(
+      a.tab.getByRole("option", { name: /^\/skill:registry-alpha-scope(?:\s|$)/ }),
+    ).toBeVisible();
+    // 查询词是可发送草稿；清空后恢复停止按钮，确认目录读取未中断原回合。
+    await expect(a.send).toBeEnabled();
+    await a.composer.fill("");
+    await expect(a.stop).toBeEnabled();
+
+    await Promise.all(
+      cases.map(async ([view, project]) => {
+        await expect(view.line(project.reply)).toBeVisible({ timeout: 40_000 });
+        await expect(view.stop).toBeHidden();
+      }),
+    );
+    const workspaces = [alpha.cwd, beta.cwd];
+    let journals: NativeJournal[] = [];
+    await expect(async () => {
+      journals = await readNativeJournals(agentSessions, workspaces);
+      expect(journals.map(({ cwd, userTexts }) => ({ cwd, userTexts }))).toEqual([
+        { cwd: beta.cwd, userTexts: [beta.first] },
+        { cwd: alpha.cwd, userTexts: [alpha.first] },
+      ]);
+    }).toPass({ timeout: 10_000 });
+    const [originalBeta, originalAlpha] = journals as [NativeJournal, NativeJournal];
+    expect(originalBeta.id).not.toBe(originalAlpha.id);
+    expect(originalBeta.file).not.toBe(originalAlpha.file);
+    for (const [project, other] of [
+      [alpha, beta],
+      [beta, alpha],
+    ] as const) {
+      expect(await readFile(join(project.cwd, project.output[0]), "utf8")).toBe(project.output[1]);
+      await expect(readFile(join(other.cwd, project.output[0]), "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+
+    await b.composer.pressSequentially("/skill:chat-command");
+    const option = b.tab.getByRole("option", { name: /^\/skill:chat-command-proof(?:\s|$)/ });
+    await expect(option).toBeVisible();
+    if (isMobile) await activate(option, isMobile);
+    else await b.composer.press("Enter");
+    await expect(b.composer).toHaveText(`/skill:${beta.skill}`);
+    await b.composer.fill(skillInput);
+    await activate(b.send, isMobile);
+    await expect(b.line(skillReply)).toBeVisible({ timeout: 30_000 });
+    await expect(b.stop).toBeHidden();
+    await expect(a.line(skillReply)).toHaveCount(0);
+
+    async function reopen(
+      view: ReturnType<typeof pane>,
+      project: typeof alpha | typeof beta,
+      other: typeof alpha | typeof beta,
+    ) {
+      await openRecent(view.tab, isMobile);
+      const recent = view.tab.getByRole("navigation", { name: "最近会话", exact: true });
+      const item = recent
+        .locator("section")
+        .filter({
+          has: view.tab.getByRole("heading", { level: 3, name: project.cwd, exact: true }),
+        })
+        .getByRole("list")
+        .getByRole("button");
+      await expect(item).toHaveCount(1);
+      if (isMobile) await revealByTouch(recent, item);
+      await activate(item, isMobile);
+      await expect(
+        view.main.locator(":scope > header").getByText(project.cwd, { exact: true }),
+      ).toBeVisible();
+      await expect(view.line(project.first)).toBeVisible();
+      await expect(view.line(project.reply)).toBeVisible();
+      await expect(view.line(other.first)).toHaveCount(0);
+      await expect(view.line(other.reply)).toHaveCount(0);
+      await expect(view.line(skillReply)).toHaveCount(project === beta ? 1 : 0);
+      const children = view.agents.getByRole("button", { name: /^task(?: \d+)? · 已执行$/ });
+      await expect(children).toHaveCount(project.childCount);
+      const firstChild = children.first();
+      if (isMobile) await revealByTouch(view.agents, firstChild, "horizontal");
+      await activate(firstChild, isMobile);
+      await expect(view.line(project.child)).toBeVisible();
+      await expect(view.line(other.child)).toHaveCount(0);
+      await expect(view.line(project.reply)).toHaveCount(0);
+    }
+
+    await Promise.all([page.reload(), b.tab.reload()]);
+    await Promise.all([reopen(a, beta, alpha), reopen(b, alpha, beta)]);
+
+    async function readSkillPrompts(file: string) {
+      const journal = await readFile(toNamespacedPath(file), "utf8");
+      return journal
+        .trimEnd()
+        .split("\n")
+        .flatMap((line) => {
+          const entry = JSON.parse(line) as {
+            type: string;
+            customType?: string;
+            attribution?: string;
+            details?: { prompt?: string };
+          };
+          return entry.type === "custom_message" && entry.customType === "skill-prompt"
+            ? [{ attribution: entry.attribution, prompt: entry.details?.prompt }]
+            : [];
+        });
+    }
+
+    await expect(async () => {
+      const current = await readNativeJournals(agentSessions, workspaces);
+      expect(current).toHaveLength(2);
+      expect(current.find(({ cwd }) => cwd === alpha.cwd)).toEqual(originalAlpha);
+      expect(current.find(({ cwd }) => cwd === beta.cwd)).toEqual(originalBeta);
+      expect(await readSkillPrompts(originalAlpha.file)).toEqual([]);
+      expect(await readSkillPrompts(originalBeta.file)).toEqual([
+        { attribution: "user", prompt: skillInput },
+      ]);
+    }).toPass({ timeout: 10_000 });
+  } finally {
+    await independent.close();
+  }
+});

@@ -1,0 +1,88 @@
+{% import "00-wire.j2" as wire -%}
+
+{% macro stage(req) -%}
+  {%- set last = req.messages | last -%}
+  {%- set raw = last.content | default(value="") -%}
+  {%- set chat = wire::document_ir(messages=req.messages) == "" -%}
+  {%- set surface = "chat" -%}
+  {%- if not chat -%}{%- set surface = "aireq" -%}{%- endif -%}
+  {%- if last.role == "user" -%}
+    {%- set prompt = wire::user_text(content=raw) -%}
+    {%- if (chat and prompt == "Chat E2E native Todo updates") or (not chat and prompt == "AIReq E2E native Todo updates") -%}
+      {%- if wire::has_tool(tools=req.tools | default(value=[]), name="todo") == "yes" -%}
+        native-{{ surface }}-todo-init
+      {%- else -%}native-todo-unavailable
+      {%- endif -%}
+    {%- elif chat and prompt is starting_with('[IMPORTANT: User invoked the "chat-command-proof" skill; follow its instructions. Full skill below.]') and prompt is containing("ZCODE_CHAT_E2E_ACTIVATED_SKILL_BODY") -%}
+      {%- if prompt is matching('\r?\nUser: initial-activation$') -%}native-chat-skill-first
+      {%- elif prompt is matching('\r?\nUser: later-activation$') -%}native-chat-skill-later
+      {%- endif -%}
+    {%- elif not chat and prompt is starting_with('[IMPORTANT: User invoked the "aireq-command-proof" skill; follow its instructions. Full skill below.]') and prompt is containing("AIREQ_SKILL_PROOF") and prompt is matching('\r?\nUser: check-acceptance$') -%}
+      native-aireq-skill
+    {%- elif not chat and prompt is starting_with("AIReq E2E insert original draft") and prompt is containing("版图定位的云龙原文。") and prompt is containing("原文的第二段说明。") and raw is iterable and raw is not string -%}
+      {%- set images = raw | filter(attribute="type", value="image_url") -%}
+      {%- if images | length == 3 -%}native-aireq-original{%- endif -%}
+    {%- elif not chat and prompt == "AIReq E2E PNG attachment" and raw is iterable and raw is not string -%}
+      {%- for part in raw -%}
+        {%- if part.type == "image_url" and part.image_url.url is starting_with("data:image/png;base64,iVBORw0KGgo") -%}
+          native-aireq-png
+          {%- break -%}
+        {%- endif -%}
+      {%- endfor -%}
+    {%- endif -%}
+  {%- elif last.role == "tool" -%}
+    {%- set id = last.tool_call_id | default(value="") -%}
+    {%- set init = "e2e-native-" ~ surface ~ "-todo-init" -%}
+    {%- set finish = "e2e-native-" ~ surface ~ "-todo-done" -%}
+    {%- if id == init or id == finish -%}
+      {%- set result = raw | json_encode() -%}
+      {%- set title = self::todo_title(surface=surface) -%}
+      {%- set active = title ~ " [in_progress]" -%}
+      {%- set checked = "[X] " ~ title -%}
+      {%- if result is containing("Errors:") -%}native-todo-unconfirmed
+      {%- elif id == init and result is containing(active) and wire::has_tool(tools=req.tools | default(value=[]), name="todo") == "yes" -%}
+        native-{{ surface }}-todo-done
+      {%- elif id == finish and result is containing(checked) and result is containing("Overall: 1/1 done, 0 open.") -%}
+        native-{{ surface }}-todo-finished
+      {%- else -%}native-todo-unconfirmed
+      {%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro todo_title(surface) -%}
+  {%- if surface == "chat" -%}Verify isolated chat workspace
+  {%- else -%}Verify isolated requirements workspace
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_name(stage) -%}
+  {%- if stage is ending_with("-todo-init") or stage is ending_with("-todo-done") -%}todo{%- endif -%}
+{%- endmacro %}
+
+{% macro tool_args(stage) -%}
+  {%- set surface = stage | split(pat="-") | slice(start=1) | first -%}
+  {%- set title = self::todo_title(surface=surface) -%}
+  {%- if stage is ending_with("-todo-init") -%}{"op":"init","items":[{{ title | json_encode() }}]}
+  {%- elif stage is ending_with("-todo-done") -%}{"op":"done","task":{{ title | json_encode() }}}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro reasoning(stage) -%}
+  {%- if stage == "native-aireq-todo-init" -%}I will track the isolated AIReq work.
+  {%- elif stage == "native-chat-todo-init" -%}I will track the isolated Chat work.
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro text(stage) -%}
+  {%- if stage == "native-chat-todo-finished" -%}Chat Todo verification finished.
+  {%- elif stage == "native-aireq-todo-finished" -%}AIReq Todo verification finished.
+  {%- elif stage == "native-todo-unavailable" -%}VidaiMock E2E request did not offer the native Todo tool.
+  {%- elif stage == "native-todo-unconfirmed" -%}VidaiMock E2E did not receive the expected Todo result.
+  {%- elif stage == "native-chat-skill-first" -%}Chat Skill first activation verified.
+  {%- elif stage == "native-chat-skill-later" -%}Chat Skill later activation verified.
+  {%- elif stage == "native-aireq-skill" -%}AIReq Skill native proof verified.
+  {%- elif stage == "native-aireq-original" -%}已收到云龙原文和三张图片。
+  {%- elif stage == "native-aireq-png" -%}AIReq PNG attachment received.
+  {%- endif -%}
+{%- endmacro %}

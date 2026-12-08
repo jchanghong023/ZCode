@@ -1,0 +1,669 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  configureDiscussionWorkspace,
+  discussionControls,
+  openProject,
+  projectRequirementsEntry,
+} from "./aireq-discussion-browser.ts";
+import { e2eRoot, e2eWebOrigin } from "./runtime.ts";
+import { USER_INSTRUCTIONS_MAX_BYTES } from "@zcode/shared";
+
+const project = "协作平台开发";
+const administrator = "y00000000";
+const member = "a00000273";
+const exact = (name: string) => ({ name, exact: true });
+
+async function signIn(page: Page, employee = administrator, url = "/") {
+  await page.goto(url);
+  await page.getByRole("textbox", exact("工号")).fill(employee);
+  await page.getByRole("button", exact("进入工作台")).click();
+}
+
+async function openSettings(page: Page, section: string) {
+  const settings = page.getByTestId("aireq-settings");
+  await page.getByRole("button", exact("设置")).click();
+  await settings.getByRole("button", exact(section)).click();
+}
+
+async function selectOption(page: Page, field: Locator, name: string | RegExp) {
+  await field.click();
+  await page.getByRole("option", { name, exact: true }).click();
+}
+
+async function withFreshAdmin(page: Page, action: (fresh: Page) => Promise<void>) {
+  const fresh = await page.context().newPage();
+  try {
+    await signIn(fresh);
+    await action(fresh);
+  } finally {
+    await fresh.close();
+  }
+}
+
+async function saveAndExpectReceipt(page: Page, button: string, receipt: string) {
+  await page.getByRole("button", exact(button)).click();
+  await expect(page.getByRole("status").filter({ hasText: receipt })).toBeVisible();
+}
+
+async function chooseProject(page: Page) {
+  await selectOption(page, page.getByRole("combobox", exact("项目")), project);
+}
+
+async function openRoles(page: Page) {
+  await page.getByRole("button", exact("角色管理")).click();
+  await chooseProject(page);
+}
+
+const developerList = (page: Page) => page.getByRole("table", exact("开发名单"));
+const memberRow = (page: Page) => developerList(page).getByRole("row").filter({ hasText: member });
+const removeMember = (page: Page) =>
+  memberRow(page).getByRole("button", exact(`从开发名单删除 ${member}`));
+const addDeveloper = (page: Page) => page.getByRole("button", exact("添加开发成员"));
+const roleSummary = (page: Page) => page.getByRole("status").filter({ hasText: "我的项目角色：" });
+
+async function deleteDeveloper(page: Page) {
+  await removeMember(page).click();
+  const dialog = page.getByRole("dialog", exact("删除角色成员"));
+  await dialog.getByRole("button", exact("确认删除")).click();
+  await expect(memberRow(page)).toHaveCount(0);
+}
+
+test("外观设置即时切换工作台主题，刷新后恢复钴蓝日间", async ({ page }) => {
+  await signIn(page);
+  await openSettings(page, "外观");
+  const theme = page.getByRole("combobox", exact("界面主题"));
+  await expect(page.getByText(/刷新后恢复钴蓝日间/)).toBeVisible();
+  await selectOption(page, theme, "动效主题");
+  await page.getByRole("button", exact("返回工作区")).click();
+  const motion = page.getByRole("switch", exact("动效主题"));
+  await expect(motion).toBeChecked();
+
+  await page.reload();
+  await expect(motion).not.toBeChecked();
+});
+
+test("红区项目配置拒绝无效分支，确认丢弃后恢复原配置", async ({ page }) => {
+  await signIn(page);
+  await openProject(page, project);
+  await page.getByRole("button", exact("项目交接")).click();
+  await page.getByRole("menuitem", exact("同步全部项目到红区")).click();
+  await expect(page.getByText(/^已提交交接：/)).toBeVisible();
+  await signIn(page, administrator, e2eWebOrigin("red"));
+  await openSettings(page, "项目配置");
+  await page.getByRole("textbox", exact("搜索项目")).fill(project);
+  const card = page.getByRole("article").filter({ has: page.getByRole("heading", exact(project)) });
+  const edit = card.getByRole("button", exact("编辑配置"));
+  const form = page.getByRole("dialog", exact("编辑项目配置"));
+  const branch = form.getByRole("textbox", exact("默认分支"));
+  await edit.click();
+  const originalBranch = await branch.inputValue();
+  await form.getByRole("textbox", exact("仓库地址")).fill("https://example.invalid/e2e/branch.git");
+  await form.getByRole("textbox", exact("工作目录")).fill(join(e2eRoot(), "invalid-branch-check"));
+  await branch.fill("invalid branch");
+  await form.getByRole("button", exact("保存配置")).click();
+  await expect(form.getByRole("alert")).toHaveText("请输入有效的默认分支名称。");
+  await expect(branch).toBeFocused();
+  await expect(branch).toHaveValue("invalid branch");
+
+  await form.getByRole("button", exact("取消")).click();
+  await page.getByRole("dialog", exact("保存更改？")).getByRole("button", exact("丢弃")).click();
+  await expect(form).toBeHidden();
+  await expect(edit).toBeFocused();
+  await edit.click();
+  await expect(branch).toHaveValue(originalBranch);
+});
+
+test("黄区只编辑工作目录，保存失败时保留草稿，修正后保存", async ({ page }) => {
+  const directory = await mkdtemp(join(e2eRoot(), "settings-repository-"));
+  const blocked = join(directory, "regular-file");
+  const working = join(directory, "actual-worktree");
+  const name = "模型库开发";
+  await writeFile(blocked, "not a work directory");
+  try {
+    await signIn(page);
+    await openSettings(page, "项目配置");
+    const picker = page.getByRole("textbox", exact("搜索项目"));
+    const card = page.getByRole("article").filter({ has: page.getByRole("heading", exact(name)) });
+    await picker.fill(name);
+    await expect(card).toBeVisible();
+    for (const text of ["仓库地址", "默认分支", "代码源待配置"]) {
+      await expect(card.getByText(text, { exact: true })).toHaveCount(0);
+    }
+    const edit = card.getByRole("button", exact("编辑配置"));
+    await edit.press("Enter");
+    const form = page.getByRole("dialog", exact("编辑项目配置"));
+    await expect(form.getByRole("textbox", exact("仓库地址"))).toHaveCount(0);
+    await expect(form.getByRole("textbox", exact("默认分支"))).toHaveCount(0);
+    const workDirectory = form.getByRole("textbox", exact("工作目录"));
+    await workDirectory.fill(blocked);
+    const cancel = form.getByRole("button", exact("取消"));
+    await cancel.press("Enter");
+    const gate = page.getByRole("dialog", exact("保存更改？"));
+    await gate.getByRole("button", exact("保存并离开")).press("Enter");
+    await expect(gate.getByRole("alert")).toContainText("保存失败");
+    await gate.getByRole("button", exact("取消")).press("Enter");
+    await expect(cancel).toBeFocused();
+    await expect(form.getByRole("alert")).toContainText(/工作目录|路径/);
+    await expect(workDirectory).toHaveValue(blocked);
+    await expect(workDirectory).toBeEditable();
+    await workDirectory.fill(working);
+    await cancel.press("Enter");
+    await gate.getByRole("button", exact("保存并离开")).press("Enter");
+    await expect(gate).toBeHidden();
+    await expect(form).toBeHidden();
+    await expect(card).toContainText(working);
+    await expect(edit).toBeFocused();
+    await page.reload();
+    await openSettings(page, "项目配置");
+    await picker.fill("actual-worktree");
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await expect(card).toContainText(working);
+  } finally {
+    await rm(blocked, { force: true });
+    // Leave the configured worktree available to the real service until the isolated run is removed.
+  }
+});
+
+test("设置键盘入口使工作台 inert，历史取消保留草稿，保存后恢复入口焦点", async ({ page }) => {
+  await signIn(page);
+  const navigation = page.getByTestId("aireq-workflow-root");
+  // 初始项目读完时会聚焦总览标题，设置键盘操作从已就绪的工作台开始。
+  await expect(navigation.getByRole("button", exact("需求共创"))).toBeEnabled();
+  const entry = navigation.getByRole("button", exact("设置"));
+  await entry.press("Enter");
+  const settings = page.getByTestId("aireq-settings");
+  const back = settings.getByRole("button", exact("返回工作区"));
+  await expect(back).toBeFocused();
+  await expect(navigation).toBeAttached();
+  await expect(navigation).toBeHidden();
+  expect(await navigation.evaluate((element) => Boolean(element.closest("[inert]")))).toBe(true);
+  await settings.getByRole("button", exact("AI 配置")).click();
+  const editor = settings.getByRole("textbox", exact("追加指令"));
+  const original = await editor.inputValue();
+  const edited = "先说明验收范围，再写用例。";
+  try {
+    await editor.fill(edited);
+    const beforeUnload = page.waitForEvent("dialog");
+    await page.close({ runBeforeUnload: true });
+    const native = await beforeUnload;
+    expect(native.type()).toBe("beforeunload");
+    await native.dismiss();
+    await expect(editor).toHaveValue(edited);
+
+    const gate = page.getByRole("dialog", exact("保存更改？"));
+    const cancel = gate.getByRole("button", exact("取消"));
+    await page.goBack();
+    await expect(cancel).toBeFocused();
+    await cancel.press("Escape");
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue(edited);
+    await expect(navigation).toBeHidden();
+
+    await page.goBack();
+    await expect(gate).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(settings).toBeHidden();
+    await expect(entry).toBeFocused();
+    await expect(navigation).toBeVisible();
+    await entry.press("Enter");
+    await expect(settings.getByRole("heading", exact("Agent 指令"))).toBeAttached();
+    await expect(editor).toHaveValue(edited);
+  } finally {
+    await withFreshAdmin(page, async (fresh) => {
+      await openSettings(fresh, "AI 配置");
+      const field = fresh.getByRole("textbox", exact("追加指令"));
+      if ((await field.inputValue()) !== original) {
+        await field.fill(original);
+        await saveAndExpectReceipt(fresh, "保存", "追加指令已保存。");
+      }
+    });
+  }
+});
+
+test("Agent 指令按 UTF-8 字节限制保存，超限保留草稿且上限值可持久化", async ({ page }) => {
+  await signIn(page);
+  const openInstructions = (target: Page) => openSettings(target, "AI 配置");
+  const instructions = (target: Page) => target.getByRole("textbox", exact("追加指令"));
+  const saveInstructions = (target: Page) =>
+    saveAndExpectReceipt(target, "保存", "追加指令已保存。");
+  await openInstructions(page);
+  const editor = instructions(page);
+  const original = await editor.inputValue();
+  const characters = Math.floor(USER_INSTRUCTIONS_MAX_BYTES / 3);
+  const atLimit = "界".repeat(characters) + "!".repeat(USER_INSTRUCTIONS_MAX_BYTES % 3);
+  const overLimit = `${atLimit}!!`;
+  try {
+    await editor.fill(overLimit);
+    const warning = /需求 Agent（超出 2 字节）/;
+    await expect(page.getByRole("alert")).toHaveText(warning);
+    await expect(page.getByRole("button", exact("保存"))).toBeDisabled();
+    await page.getByRole("button", exact("返回工作区")).click();
+    const gate = page.getByRole("dialog", exact("保存更改？"));
+    await expect(gate.getByRole("alert")).toHaveText(warning);
+    await expect(gate.getByRole("button", exact("保存并离开"))).toBeDisabled();
+    await gate.getByRole("button", exact("取消")).click();
+    expect(Buffer.byteLength(await editor.inputValue())).toBe(USER_INSTRUCTIONS_MAX_BYTES + 2);
+
+    await editor.fill(atLimit);
+    await saveInstructions(page);
+    await page.reload();
+    await openInstructions(page);
+    const saved = await instructions(page).inputValue();
+    expect(Buffer.byteLength(saved)).toBe(USER_INSTRUCTIONS_MAX_BYTES);
+    expect(saved === atLimit, "刷新后应保留完整的多字节指令").toBe(true);
+  } finally {
+    await withFreshAdmin(page, async (fresh) => {
+      await openInstructions(fresh);
+      const field = instructions(fresh);
+      if ((await field.inputValue()) === original) return;
+      await field.fill(original);
+      await saveInstructions(fresh);
+    });
+  }
+});
+
+test("Agent 指令跨角色保留独立草稿，键盘校验和放弃确认不会误保存", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await signIn(page);
+  await openSettings(page, "AI 配置");
+  const agent = page.getByRole("combobox", exact("选择 Agent"));
+  const editor = page.getByRole("textbox", exact("追加指令"));
+  const historyRule = "禁止通过工具读取、搜索或引用任何 Agent 会话记录";
+  const scoutBudget = "每个问题最多调用 2 次搜索工具、3 次读取工具";
+  const firstOriginal = await editor.inputValue();
+  expect(firstOriginal.match(/^## .+$/gm)).toEqual([
+    "## 所有代理通用规则",
+    "## 需求调研与 Scan 任务分配",
+    "## Scan 调用额度与停止条件",
+    "## 背景与目标",
+    "## 需求范围",
+    "## 需求详情",
+    "## 验收标准",
+  ]);
+  expect(firstOriginal).toContain(historyRule);
+  expect(firstOriginal).toContain(scoutBudget);
+  expect(firstOriginal).toContain("已授权的知识库、公开网页搜索和当前项目工作目录内的文件");
+  await selectOption(page, agent, "方案 Agent");
+  const solutionDefault = await editor.inputValue();
+  expect(solutionDefault.match(/^## .+$/gm)).toEqual([
+    "## 所有代理通用规则",
+    "## 方案调研与 Scout 任务分配",
+    "## Scout 调用额度与停止条件",
+  ]);
+  expect(solutionDefault).toContain(historyRule);
+  expect(solutionDefault).toContain(scoutBudget);
+  await selectOption(page, agent, "方案评审 Agent");
+  const solutionReviewDefault = await editor.inputValue();
+  expect(solutionReviewDefault).toContain(historyRule);
+  expect(solutionReviewDefault).not.toContain(scoutBudget);
+  await selectOption(page, agent, "需求 Agent");
+  const firstDraft =
+    "界".repeat(Math.floor(USER_INSTRUCTIONS_MAX_BYTES / 3)) +
+    "!".repeat((USER_INSTRUCTIONS_MAX_BYTES % 3) + 2);
+  const secondDraft = "评审时分别引用需求与验收条目。";
+  await editor.fill(firstDraft);
+  await selectOption(page, agent, "需求评审 Agent");
+  const secondOriginal = await editor.inputValue();
+  expect(secondOriginal).toContain(historyRule);
+  expect(secondOriginal).toContain("所在章节、具体问题、影响和修改建议");
+  expect(secondOriginal).not.toContain("云龙原文");
+  await editor.fill(secondDraft);
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(page.getByRole("alert")).toHaveText(
+    "请缩短指令后再保存：需求 Agent（超出 2 字节）。",
+  );
+  await expect(page.getByRole("status").filter({ hasText: "保存适用于全部草稿" })).toContainText(
+    "需求 Agent、需求评审 Agent",
+  );
+  await page.getByRole("button", exact("编辑超限指令")).press("Enter");
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveAccessibleDescription(/超出 2 字节/);
+  expect(Buffer.byteLength(await editor.inputValue())).toBe(USER_INSTRUCTIONS_MAX_BYTES + 2);
+  const firstValid = "请先说明业务边界。";
+  await editor.fill(firstValid);
+  const discard = page.getByRole("button", exact("放弃全部草稿"));
+  await discard.press("Enter");
+  const confirm = page.getByRole("alertdialog", exact("放弃全部草稿？"));
+  const keep = confirm.getByRole("button", exact("继续编辑"));
+  await expect(keep).toBeFocused();
+  await keep.press("ControlOrMeta+s");
+  await keep.press("Escape");
+  await expect(discard).toBeFocused();
+  await expect(editor).toHaveValue(firstValid);
+  await selectOption(page, agent, "需求评审 Agent · 未保存");
+  await expect(editor).toHaveValue(secondDraft);
+  await discard.press("Enter");
+  await confirm.getByRole("button", exact("放弃全部草稿")).press("Enter");
+  await expect(agent).toBeFocused();
+  await expect(editor).toHaveValue(secondOriginal);
+  await selectOption(page, agent, "需求 Agent");
+  await expect(editor).toHaveValue(firstOriginal);
+
+  const saveInstructions = (target: Page) =>
+    saveAndExpectReceipt(target, "保存", "追加指令已保存。");
+  try {
+    await editor.fill(firstValid);
+    await selectOption(page, agent, "需求评审 Agent");
+    await editor.fill(secondDraft);
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.getByRole("status").filter({ hasText: "追加指令已保存。" })).toBeVisible();
+    await page.reload();
+    await openSettings(page, "AI 配置");
+    await expect(editor).toHaveValue(firstValid);
+    await selectOption(page, agent, "需求评审 Agent");
+    await expect(editor).toHaveValue(secondDraft);
+
+    await editor.fill("");
+    await saveInstructions(page);
+    await page.reload();
+    await openSettings(page, "AI 配置");
+    await expect(editor).toHaveValue(firstValid);
+    await selectOption(page, agent, "需求评审 Agent");
+    await expect(editor).toHaveValue("");
+  } finally {
+    await withFreshAdmin(page, async (fresh) => {
+      await openSettings(fresh, "AI 配置");
+      const field = fresh.getByRole("textbox", exact("追加指令"));
+      const role = fresh.getByRole("combobox", exact("选择 Agent"));
+      await field.fill(firstOriginal);
+      await selectOption(fresh, role, "需求评审 Agent");
+      await field.fill(secondOriginal);
+      if (await fresh.getByRole("button", exact("保存")).isEnabled()) await saveInstructions(fresh);
+    });
+  }
+});
+
+test("管理员添加和删除开发成员，普通成员看到本人角色且名单操作只读", async ({ page }) => {
+  await signIn(page);
+  await openRoles(page);
+  await expect(roleSummary(page)).toContainText("我的项目角色：管理员（拥有开发与测试权限）");
+  const memberPage = await page.context().newPage();
+  try {
+    await addDeveloper(page).click();
+    await developerList(page).getByRole("textbox", exact("成员工号")).fill(member);
+    await developerList(page).getByRole("button", exact("确认添加")).click();
+    await expect(memberRow(page)).toBeVisible();
+
+    await signIn(memberPage, member);
+    await openRoles(memberPage);
+    await expect(
+      roleSummary(memberPage).getByText("我的项目角色：开发", { exact: true }),
+    ).toBeVisible();
+    await expect(memberRow(memberPage).getByText("本人", { exact: true })).toBeVisible();
+    await expect(addDeveloper(memberPage)).toBeDisabled();
+    await expect(removeMember(memberPage)).toBeDisabled();
+
+    await deleteDeveloper(page);
+    await memberPage.reload();
+    await openRoles(memberPage);
+    await expect(roleSummary(memberPage)).toContainText("我的项目角色：未加入开发或测试名单");
+    await expect(memberPage.getByText(/向项目负责人提供工号和所需角色/)).toBeVisible();
+    await expect(memberRow(memberPage)).toHaveCount(0);
+  } finally {
+    await memberPage.close();
+    if (await memberRow(page).isVisible()) await deleteDeveloper(page);
+  }
+});
+
+test("需求讨论从画布添加 PNG 到现有草稿，不自动发送", async ({ page }) => {
+  await signIn(page, member);
+  await chooseProject(page);
+  await projectRequirementsEntry(page).click();
+  // Use another IR so opening this draft cannot lock the requirements-mode fixture's model binding.
+  await page.getByRole("button", exact("讨论需求 · 统一需求列表的空状态提示")).click();
+  const workspace = page.getByTestId("aireq-agent-workspace");
+  const composer = workspace.getByRole("textbox", exact("需求 Agent 消息"));
+  const draft = "说明草图中的操作顺序。";
+  await expect(composer).toBeEditable();
+  await composer.fill(draft);
+  await workspace.getByRole("button", exact("添加")).click();
+  await page.getByRole("button", exact("画图")).click();
+  const dialog = page.getByRole("dialog", exact("Sketch 画图"));
+  const board = dialog.frameLocator('iframe[title="Sketch 画图"]');
+  const canvas = board.getByLabel("绘图画布", { exact: true });
+  await canvas.hover({ position: { x: 80, y: 80 } });
+  await page.mouse.down();
+  await canvas.hover({ position: { x: 140, y: 110 } });
+  await page.mouse.up();
+  await board.getByRole("button", exact("添加附件")).click();
+  await expect(dialog).toBeHidden();
+
+  const thumbnail = workspace.getByAltText(/^sketch-\d+\.png$/);
+  await expect(thumbnail).toBeVisible();
+  await expect
+    .poll(() => thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(composer).toHaveText(draft);
+  const renderedUserMessages = workspace
+    .getByTestId("v4-timeline")
+    .locator("[data-v4-user-input-bubble]");
+  await expect(renderedUserMessages.getByText(draft, { exact: true })).toHaveCount(0);
+  await workspace.getByRole("button", exact("移除附件")).click();
+  await expect(thumbnail).toHaveCount(0);
+  await composer.fill("");
+});
+
+test("红区角色名单实时更新，方案讨论不受项目角色变更影响", async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  const actor = "a00000274";
+  const otherProject = "工作台开发";
+  const title = "定位版图差异";
+  await signIn(page);
+  await openProject(page, project);
+  await page.getByRole("button", exact("项目交接")).click();
+  await page.getByRole("menuitem", exact("同步全部项目到红区")).click();
+  await expect(page.getByText(/^已提交交接：/)).toBeVisible();
+  const red = e2eWebOrigin("red");
+  await signIn(page, administrator, red);
+  await page.getByRole("button", exact("角色管理")).click();
+  const picker = (target: Page) => target.getByRole("combobox", exact("项目"));
+  await selectOption(page, picker(page), otherProject);
+
+  const applicantContext = await browser.newContext({ baseURL: red, locale: "zh-CN" });
+  const applicant = await applicantContext.newPage();
+  const table = (target: Page, role: string) => target.getByRole("table", exact(`${role}名单`));
+  const row = (target: Page, role: string) =>
+    table(target, role).getByRole("row").filter({ hasText: actor });
+  const add = (target: Page, role: string) => target.getByRole("button", exact(`添加${role}成员`));
+  const remove = (target: Page, role: string) =>
+    row(target, role).getByRole("button", exact(`从${role}名单删除 ${actor}`));
+  const openEntry = (target: Page) => target.getByRole("button", exact(`讨论方案 · ${title}`));
+  const summary = (role: string) =>
+    roleSummary(applicant).getByText(`我的项目角色：${role}`, { exact: true });
+  const openLists = async () => {
+    await applicant.getByRole("button", exact("角色管理")).click();
+    await selectOption(applicant, picker(applicant), otherProject);
+  };
+  async function addActor(role: string) {
+    await add(page, role).click();
+    const field = table(page, role).getByRole("textbox", exact("成员工号"));
+    await expect(field).toBeFocused();
+    await field.fill(actor);
+    await field.press("Enter");
+    return field;
+  }
+  async function deleteActor(role: string) {
+    await remove(page, role).click();
+    await page
+      .getByRole("dialog", exact("删除角色成员"))
+      .getByRole("button", exact("确认删除"))
+      .click();
+    await expect(row(page, role)).toHaveCount(0);
+  }
+  try {
+    await signIn(applicant, actor, red);
+    await openLists();
+    await expect(summary("未加入开发或测试名单")).toBeVisible();
+    await expect(add(applicant, "测试")).toBeDisabled();
+    await expect(row(page, "测试")).toHaveCount(0);
+    await expect(row(page, "开发")).toHaveCount(0);
+
+    await addActor("测试");
+    await expect(summary("测试")).toBeVisible();
+    await expect(row(applicant, "测试").getByText("本人", { exact: true })).toBeVisible();
+    await expect(remove(applicant, "测试")).toBeDisabled();
+    await expect(row(applicant, "开发")).toHaveCount(0);
+    await expect(add(page, "测试")).toBeFocused();
+    const duplicate = await addActor("测试");
+    await expect(table(page, "测试").getByRole("alert")).toHaveText("该工号已在当前角色名单中。");
+    await expect(duplicate).toHaveValue(actor);
+    // The inline edit's draft is not a list member.
+    await table(page, "测试").getByRole("button", exact("取消")).click();
+    await expect(row(page, "测试")).toHaveCount(1);
+    await expect(add(page, "测试")).toBeFocused();
+
+    await addActor("开发");
+    await expect(summary("开发、测试")).toBeVisible();
+    await expect(row(applicant, "开发").getByText("本人", { exact: true })).toBeVisible();
+    await selectOption(applicant, picker(applicant), project);
+    await expect(summary("未加入开发或测试名单")).toBeVisible();
+    await expect(row(applicant, "测试")).toHaveCount(0);
+    await expect(row(applicant, "开发")).toHaveCount(0);
+    await selectOption(applicant, picker(applicant), otherProject);
+    await expect(summary("开发、测试")).toBeVisible();
+
+    await deleteActor("开发");
+    await expect(summary("测试")).toBeVisible();
+    await applicant.getByRole("button", exact("项目总览")).click();
+    await openProject(applicant, otherProject);
+    await openEntry(applicant).click();
+    const chat = discussionControls(applicant, "方案");
+    await expect(chat.composer).toBeEditable();
+    await expect(applicant).toHaveURL((url) => url.searchParams.get("aireqAgent") === "solution");
+    await deleteActor("测试");
+    await expect(chat.composer).toBeEditable();
+    await chat.back.click();
+    await expect(openEntry(applicant)).toBeVisible();
+    await openEntry(applicant).click();
+    await expect(chat.composer).toBeEditable();
+    await chat.back.click();
+    await expect(applicant.getByRole("button", exact(`查看文档 · ${title}`))).toBeVisible();
+    await openLists();
+    await expect(summary("未加入开发或测试名单")).toBeVisible();
+  } finally {
+    await applicantContext.close();
+    for (const role of ["开发", "测试"])
+      if (await remove(page, role).isVisible()) await deleteActor(role);
+  }
+});
+
+test("实际代码块跨色系显示且保持对比度，减少动态效果只停止动效", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await signIn(page);
+  const workbench = "工作台开发";
+  await configureDiscussionWorkspace(page, "yellow", workbench);
+  const back = page.getByRole("button", exact("返回工作区"));
+  const light = page.getByRole("combobox", exact("浅色代码主题"));
+  const dark = page.getByRole("combobox", exact("深色代码主题"));
+  const lineNumbers = page.getByRole("switch", exact("显示行号"));
+  await openSettings(page, "外观");
+  const originals = [(await light.innerText()).trim(), (await dark.innerText()).trim()];
+  const originalNumbers = (await lineNumbers.getAttribute("aria-checked")) === "true";
+  const activePreview = async (label: string) => {
+    const preview = page.getByText(label, { exact: true });
+    await expect(
+      preview.locator("xpath=../..").getByText("当前生效", { exact: true }),
+    ).toBeVisible();
+  };
+  try {
+    await selectOption(page, light, "GitHub Dark");
+    await selectOption(page, dark, "GitHub Light");
+    if (!originalNumbers) await lineNumbers.click();
+    await activePreview("浅色预览");
+    await back.click();
+    await openProject(page, workbench);
+    await page.getByRole("button", exact("讨论需求 · 定位版图差异")).click();
+    const chat = discussionControls(page, "需求");
+    await chat.composer.fill("AIReq E2E render fenced code");
+    await chat.send.click();
+    const rendered = chat.timeline
+      .locator('[data-language="python"] [data-line="1"]')
+      .filter({ hasText: "slack" })
+      .last();
+    await expect(rendered).toHaveText("slack = -0.02", { timeout: 30_000 });
+    await rendered.scrollIntoViewIfNeeded();
+    const paint = () =>
+      rendered.evaluate((element) => {
+        const sample = document.createElement("canvas");
+        sample.width = sample.height = 1;
+        const ctx = sample.getContext("2d", { willReadFrequently: true })!;
+        const channels = (css: string) => {
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = css;
+          ctx.fillRect(0, 0, 1, 1);
+          return ctx.getImageData(0, 0, 1, 1).data;
+        };
+        const luminance = (rgba: Uint8ClampedArray) =>
+          [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+            const color = rgba[index]! / 255;
+            return (
+              sum + weight * (color <= 0.04045 ? color / 12.92 : ((color + 0.055) / 1.055) ** 2.4)
+            );
+          }, 0);
+        let background: number | null = null;
+        for (let node: Element | null = element; node; ) {
+          const rgba = channels(getComputedStyle(node).backgroundColor);
+          if (rgba[3] === 255) {
+            background = luminance(rgba);
+            break;
+          }
+          const root = node.getRootNode();
+          node = node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+        }
+        const bg = background;
+        if (bg === null) throw new Error("Code line has no painted background");
+        const tokens = [...element.querySelectorAll("span")].filter(
+          (span) => !span.childElementCount && span.textContent?.trim(),
+        );
+        const contrast = Math.min(
+          ...(tokens.length ? tokens : [element]).map((token) => {
+            const fg = luminance(channels(getComputedStyle(token).color));
+            return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+          }),
+        );
+        return { background: bg, contrast };
+      });
+
+    const nav = page.getByTestId("aireq-workflow-root");
+    const navColor = () => nav.evaluate((element) => getComputedStyle(element).backgroundColor);
+    const dayColor = await navColor();
+    await expect.poll(async () => (await paint()).background).toBeLessThan(0.2);
+    expect((await paint()).contrast).toBeGreaterThanOrEqual(4.5);
+    const toggle = page.getByRole("switch", exact("动效主题"));
+    const effects = page.locator("[data-aireq-motion-active]");
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await toggle.press("Space");
+    await expect(toggle).toBeChecked();
+    await expect(effects).toBeAttached();
+    const nightColor = await navColor();
+    expect(nightColor).not.toBe(dayColor);
+    await expect.poll(async () => (await paint()).background).toBeGreaterThan(0.65);
+    expect((await paint()).contrast).toBeGreaterThanOrEqual(4.5);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(effects).toHaveCount(0);
+    await expect(toggle).toBeChecked();
+    expect(await navColor()).toBe(nightColor);
+    expect((await paint()).background).toBeGreaterThan(0.65);
+    await chat.composer.fill("调整代码颜色不应丢失此草稿。");
+    const gear = page.getByRole("button", exact("设置"));
+    await gear.press("Enter");
+    await expect(back).toBeFocused();
+    await expect(chat.composerGroup).toBeHidden();
+    await expect(chat.composerGroup).toBeAttached();
+    await activePreview("深色预览");
+    await back.press("Enter");
+    await expect(gear).toBeFocused();
+    await expect(chat.composer).toHaveText("调整代码颜色不应丢失此草稿。");
+    await chat.composer.fill("");
+  } finally {
+    await openSettings(page, "外观");
+    await selectOption(page, light, originals[0]!);
+    await selectOption(page, dark, originals[1]!);
+    if (!originalNumbers) await lineNumbers.click();
+    await back.click();
+  }
+});

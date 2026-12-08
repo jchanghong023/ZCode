@@ -1,0 +1,200 @@
+{% import "01-tools-scenario.j2" as tools -%}
+{% import "02-native-scenario.j2" as native -%}
+{% import "03-delivery-scenario.j2" as delivery -%}
+{% import "04-scout-scenario.j2" as scout -%}
+{% import "agent-scenario.j2" as agent -%}
+{% import "aireq-requirements-scenario.j2" as aireq -%}
+{% import "00-wire.j2" as wire -%}
+{% import "knowledge-scenario.j2" as knowledge -%}
+
+{% macro plain_stage(prompt) -%}
+    {%- set plain_prompts = [
+      "Chat E2E controls queue seed",
+      "Chat E2E slash seed",
+      "Chat E2E restore anonymous conversation 01",
+      "Chat E2E restore anonymous conversation 01 composer completion",
+      "Receipt manual compact: Chat E2E restore anonymous conversation 01",
+      "Chat E2E receipt reconnect original first send",
+      "Chat projects E2E Alpha 1",
+      "Chat projects E2E Alpha 2",
+      "Chat projects E2E Beta 1",
+      "Chat projects E2E Beta 2",
+      "Chat projects E2E Alpha 1 follow-up"
+    ] -%}
+    {%- set composer_prompt = prompt is matching("^Chat E2E restore anonymous conversation 01 (composer (320|390)px|viewport turn [1-5][.]( Review this saved conversation history for the scrolling test[.]){3}|(390×200|1100×(320|460))( after scrolling|[.]( This draft must scroll without moving the send control[.]){30} Edited at the end[.]))$") -%}
+    {# Ordinary root turns do not enter the finite agent acceptance sequence. #}
+    {%- set reserved = prompt is matching("^(Chat E2E|Chat projects E2E|AIReq E2E|E2E([[:space:]]|$)|Receipt manual compact: Chat E2E)|[[:space:]](AIReq native-mode E2E|E2E material)([[:space:]]|$)") -%}
+    {%- if prompt in plain_prompts or composer_prompt or prompt is matching("^Chat E2E controls return first[[:space:]]+Chat E2E controls return second[[:space:]]+Chat E2E controls original draft$") -%}
+      plain-reply
+    {%- elif prompt != "" and not reserved and prompt is not starting_with("<system-") and prompt is not starting_with('{"projectId":"gmockdev01","irId":"IR20990101000005","version":') -%}
+      plain-reply
+    {%- else -%}
+      unexpected
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro composer_prediction_stage(req) -%}
+  {%- set messages = req.messages | default(value=[]) -%}
+  {%- if messages | length > 1 -%}
+    {%- set last = messages | last -%}
+    {%- set prompt = wire::user_text(content=last.content | default(value="")) -%}
+    {%- if last.role == "user" and prompt is containing("<composer-prediction>") -%}
+      {%- set history = messages | json_encode() -%}
+      {%- if (history is containing("Help me plan the desktop release checklist.") or history is containing("Help me plan the mobile release checklist.")) and history is not containing("Draft the staging checklist with rollback steps.") -%}
+        composer-prediction
+      {%- else -%}
+        composer-no-prediction
+      {%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro stage(req) -%}
+  {%- set messages = req.messages | default(value=[]) -%}
+  {%- set prediction_stage = self::composer_prediction_stage(req=req) -%}
+  {%- set scout_stage = "" -%}
+  {%- set aireq_discussion = wire::document_ir(messages=messages) != "" -%}
+  {%- set encoded_messages = messages | json_encode() -%}
+  {%- if messages | length > 0 and (aireq_discussion or req.model == "zcode-child") -%}
+    {%- set scout_stage = scout::stage(req=req) -%}
+  {%- endif -%}
+  {%- if prediction_stage != "" -%}
+    {{- prediction_stage -}}
+  {%- elif scout_stage != "" -%}
+    {{- scout_stage -}}
+  {%- elif req.model == "zcode-child" -%}
+    {{- agent::stage(req=req) -}}
+  {%- elif messages | length > 0 and req.model in ["zcode-chat", "zcode-tools", "zcode-agent", "zcode-requirements"] -%}
+    {%- set phase = knowledge::stage(req=req) -%}
+    {%- if phase == "" -%}{%- set phase = native::stage(req=req) -%}{%- endif -%}
+    {%- if phase == "" and (aireq_discussion or encoded_messages is containing("reviewId")) -%}
+      {%- set phase = delivery::stage(req=req) -%}
+      {%- if phase == "" -%}{%- set phase = aireq::stage(req=req) -%}{%- endif -%}
+      {%- if phase == "" -%}{%- set phase = agent::stage(req=req) -%}{%- endif -%}
+    {%- elif phase == "" -%}
+      {%- if req.model in ["zcode-chat", "zcode-tools"] -%}
+        {%- set phase = tools::stage(req=req) -%}
+      {%- endif -%}
+      {%- if req.model in ["zcode-chat", "zcode-agent"] and (phase == "" or phase == "unexpected") -%}
+        {%- set phase = agent::stage(req=req) -%}
+      {%- endif -%}
+    {%- endif -%}
+    {%- set last = messages | last -%}
+    {%- if phase != "" and phase is not starting_with("unexpected") -%}
+      {{- phase -}}
+    {%- elif last.role == "user" -%}
+      {%- set prompt = wire::user_text(content=last.content | default(value="")) -%}
+      {%- if req.model == "zcode-chat" and prompt == "Chat E2E restore anonymous conversation 01" and messages | filter(attribute="role", value="user") | length == 1 and messages | filter(attribute="role", value="assistant") | length == 0 -%}
+        plain-cached
+      {%- else -%}
+        {{- self::plain_stage(prompt=prompt) -}}
+      {%- endif -%}
+    {%- else -%}
+      unexpected
+    {%- endif -%}
+  {%- else -%}
+    unexpected
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_name(stage) -%}
+  {%- if stage is starting_with("knowledge-") -%}
+    {{- knowledge::tool_name(stage=stage) -}}
+  {%- elif stage is starting_with("scout-") -%}
+    {{- scout::tool_name(stage=stage) -}}
+  {%- elif stage is starting_with("native-") -%}
+    {{- native::tool_name(stage=stage) -}}
+  {%- elif stage is starting_with("delivery-") -%}
+    {{- delivery::tool_name(stage=stage) -}}
+  {%- elif stage is starting_with("aireq-") -%}
+    {{- aireq::tool_name(stage=stage) -}}
+  {%- elif stage is starting_with("parent-") -%}
+    {{- tools::tool_name(stage=stage) -}}
+  {%- else -%}
+    {{- agent::tool_name(stage=stage) -}}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro reasoning(stage) -%}
+  {%- if stage is starting_with("scout-") -%}
+    {{- scout::reasoning(stage=stage) -}}
+  {%- elif stage is starting_with("native-") -%}
+    {{- native::reasoning(stage=stage) -}}
+  {%- elif stage is starting_with("parent-") -%}
+    {{- tools::reasoning(stage=stage) -}}
+  {%- else -%}
+    {{- agent::reasoning(stage=stage) -}}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro finish(name) -%}
+  {%- if name == "" -%}stop{%- else -%}tool_calls{%- endif -%}
+{%- endmacro %}
+
+{% macro usage(stage="") -%}
+{%- if stage is starting_with("scout-read") or stage is starting_with("scout-inspected") -%}
+{"prompt_tokens":13,"completion_tokens":6,"total_tokens":19}
+{%- else -%}
+{"prompt_tokens":19,"completion_tokens":8,"total_tokens":27{% if stage == "plain-cached" or stage is starting_with("native-aireq-todo-") or stage is starting_with("scout-") %},"prompt_tokens_details":{"cached_tokens":1}{% endif %}}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro chunk_header(id, model) -%}
+{"id":{{ id | json_encode() }},"object":"chat.completion.chunk","created":1699000000,"model":{{ model | json_encode() }},"choices":
+{%- endmacro %}
+
+{% macro tool_args(stage, messages) -%}
+  {%- if stage is starting_with("knowledge-") -%}
+    {{- knowledge::tool_args(stage=stage) -}}
+  {%- elif stage is starting_with("scout-") -%}
+    {{- scout::tool_args(stage=stage, messages=messages) -}}
+  {%- elif stage is starting_with("native-") -%}
+    {{- native::tool_args(stage=stage) -}}
+  {%- elif stage is starting_with("delivery-") -%}
+    {{- delivery::tool_args(stage=stage, messages=messages) -}}
+  {%- elif stage is starting_with("aireq-") -%}
+    {{- aireq::tool_args(stage=stage, messages=messages) -}}
+  {%- elif stage is starting_with("parent-") -%}
+    {{- tools::tool_args(stage=stage, messages=messages) -}}
+  {%- else -%}
+    {{- agent::tool_args(stage=stage, messages=messages) -}}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro text(stage, messages) -%}
+  {%- if stage == "knowledge-done" -%}
+    Knowledge tool sequence complete.
+  {%- elif stage == "composer-prediction" -%}
+    Draft the staging checklist.
+  {%- elif stage == "composer-no-prediction" -%}
+    NO_PREDICTION
+  {%- elif stage is starting_with("scout-") -%}
+    {{- scout::text(stage=stage) -}}
+  {%- elif stage is starting_with("native-") -%}
+    {{- native::text(stage=stage) -}}
+  {%- elif stage is starting_with("delivery-") -%}
+    {{- delivery::text(stage=stage) -}}
+  {%- elif stage is starting_with("aireq-") -%}
+    {{- aireq::text(stage=stage) -}}
+  {%- elif stage is starting_with("parent-") -%}
+    {{- tools::text(stage=stage, messages=messages) -}}
+  {%- elif stage in ["plain-reply", "plain-cached"] -%}
+    VidaiMock E2E response.
+  {%- elif stage != "unexpected" -%}
+    {{- agent::text(stage=stage) -}}
+  {%- else -%}
+    Unexpected VidaiMock E2E request.
+  {%- endif -%}
+{%- endmacro %}
+
+{%- set stage = self::stage(req=json) -%}
+{%- set name = self::tool_name(stage=stage) -%}
+{%- set reasoning = self::reasoning(stage=stage) -%}
+{%- if name != "" -%}
+  {%- set call_id = "e2e-" ~ stage -%}
+  {%- set args = self::tool_args(stage=stage, messages=json.messages) -%}
+{%- else -%}
+  {%- set text = self::text(stage=stage, messages=json.messages) -%}
+{%- endif -%}
+{%- set id = "chatcmpl-" ~ uuid -%}
+{"id":{{ id | json_encode() }},"object":"chat.completion","created":1699000000,"model":{{ json.model | json_encode() }},"choices":[{"index":0,"message":{"role":"assistant"{% if reasoning != "" %},"reasoning_content":{{ reasoning | json_encode() }}{% endif %},{% if name != "" %}"content":null,"tool_calls":[{"index":0,"id":{{ call_id | json_encode() }},"type":"function","function":{"name":{{ name | json_encode() }},"arguments":{{ args | json_encode() }}}}]{% else %}"content":{{ text | json_encode() }}{% endif %}},"finish_reason":{{ self::finish(name=name) | json_encode() }}}],"usage":{{ self::usage(stage=stage) }}}

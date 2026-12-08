@@ -1,0 +1,54 @@
+{
+  "name": "@zcode/shared",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#src/*": "./src/*"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./channels": "./src/channels.ts",
+    "./uuid": "./src/uuid.ts",
+    "./runtime-env": "./src/runtimeEnv.ts",
+    "./test-ids": "./src/test-ids.ts",
+    "./mcp": "./src/mcp.ts",
+    "./runtime-tool-runtime": "./src/runtime-tool-runtime.ts",
+    "./node-repl-browser-broker": "./src/browser-use/nodeReplBroker.ts",
+    "./process-diagnostic": "./src/process-diagnostic.ts",
+    "./model-selection": "./src/model-selection.ts",
+    "./account-provider-state": "./src/account-provider-state.ts",
+    "./model-config": "./src/model-config.ts",
+    "./config-schema": "./src/config-schema.ts",
+    "./sqlite-migrations": "./src/sqlite-migrations/contract.ts",
+    "./zcodeEndpoint": "./src/zcodeEndpoint.ts",
+    "./workspaceFileSearch": "./src/workspaceFileSearch.ts",
+    "./aireq-original": "./src/aireq-original.ts",
+    "./zcode-protocol-v4": "./src/zcode-protocol-v4/index.ts",
+    "./workspace-hooks": "./src/workspace-hooks/contract.ts",
+    "./workspace-hook-review-monotonicity": "./src/workspace-hook-review-monotonicity.ts",
+    "./gen-ui": "./src/gen-ui/index.ts",
+    "./conversation-telemetry": "./src/conversation-telemetry/index.ts",
+    "./conversation-telemetry/messageTelemetry": "./src/conversation-telemetry/messageTelemetry.ts",
+    "./conversation-telemetry/providerTelemetryIdentity": "./src/conversation-telemetry/providerTelemetryIdentity.ts"
+  },
+  "scripts": {
+    "lint": "bun --bun run oxlint",
+    "lint:fix": "bun --bun run oxlint --fix"
+  },
+  "dependencies": {
+    "@zcode/model-option-map": "workspace:*",
+    "@zcode/session-control": "workspace:*",
+    "rehype-raw": "7.0.0",
+    "rehype-remark": "10.0.1",
+    "rehype-sanitize": "6.0.0",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "remark-rehype": "11.1.2",
+    "remark-stringify": "11.0.0",
+    "unified": "11.0.5",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
+  }
+}

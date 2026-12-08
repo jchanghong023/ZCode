@@ -1,0 +1,65 @@
+{
+  "name": "zcode",
+  "version": "0.0.1",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "bun --no-env-file scripts/start-production.ts --vidaimock",
+    "prod": "bun scripts/start-production.ts",
+    "updateOmpSdk": "bun scripts/update-omp-sdk.ts",
+    "clouddragon": "bun scripts/mock-clouddragon/cli.mjs",
+    "build": "bun run build:server && bun run build:web",
+    "build:server": "bun run --cwd packages/server build",
+    "build:web": "bun run --cwd packages/web build",
+    "build:prod": "bun scripts/build-production.ts",
+    "typecheck": "bun --bun run tsc -b packages/shared/tsconfig.testing.json packages/rpc packages/provider packages/model-option-map packages/session-control packages/shared packages/services packages/client packages/server packages/ui packages/web",
+    "lint": "bun --bun run oxlint",
+    "lint:fix": "bun --bun run oxlint --fix --fix-suggestions",
+    "fmt": "bun --bun run oxfmt",
+    "fmt:check": "bun --bun run oxfmt --check",
+    "knip": "bun ./node_modules/knip/bin/knip.js",
+    "clean": "bun scripts/clean.mjs",
+    "clean:deps": "bun scripts/clean.mjs --dependencies",
+    "bootstrap": "bun scripts/bootstrap.mjs",
+    "architecture:check": "bun scripts/architecture/architecture-check.mjs check",
+    "architecture:context": "bun scripts/architecture/architecture-check.mjs context",
+    "test:ut": "bun --bun ./node_modules/vitest/vitest.mjs run --project engineering --bail=0 --reporter=default --reporter=json --outputFile.json=.tmp/ut.json test/ut",
+    "test:ut:typecheck": "bun --bun ./node_modules/typescript/bin/tsc --project test/ut/tsconfig.json",
+    "test:e2e": "bun test/e2e/run.ts",
+    "test:e2e:install": "bun node_modules/@playwright/test/cli.js install chromium --only-shell",
+    "test:st": "bun test/st/launcher/run.ts",
+    "test:st:typecheck": "bun --bun ./node_modules/typescript/bin/tsc --project test/st/tsconfig.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "^25.5.0",
+    "@zcode/client": "workspace:*",
+    "@zcode/rpc": "workspace:*",
+    "@zcode/services": "workspace:*",
+    "@zcode/shared": "workspace:*",
+    "concurrently": "^9.1.2",
+    "knip": "^6.0.6",
+    "oxfmt": "^0.41.0",
+    "oxlint": "^1.57.0",
+    "typescript": "^6.0.2",
+    "vitest": "^4.1.1",
+    "yaml": "2.9.0"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
+  },
+  "packageManager": "pnpm@10.33.2",
+  "pnpm": {
+    "overrides": {
+      "react": "19.2.7",
+      "react-dom": "19.2.7"
+    },
+    "patchedDependencies": {
+      "@radix-ui/react-collapsible@1.1.12": "patches/@radix-ui__react-collapsible@1.1.12.patch",
+      "@radix-ui/react-menu@2.1.16": "patches/@radix-ui__react-menu@2.1.16.patch",
+      "@uiw/react-markdown-preview@5.2.1": "patches/@uiw__react-markdown-preview@5.2.1.patch",
+      "vite@8.0.8": "patches/vite@8.0.8.patch"
+    }
+  }
+}

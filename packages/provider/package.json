@@ -1,0 +1,20 @@
+{
+  "name": "@zcode/provider",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun --bun run tsc",
+    "typecheck": "bun --bun run tsc --noEmit",
+    "lint": "bun --bun run oxlint"
+  },
+  "dependencies": {
+    "@zcode/shared": "workspace:*",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
+  }
+}

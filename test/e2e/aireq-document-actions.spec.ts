@@ -1,0 +1,450 @@
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  configureDiscussionWorkspace,
+  discussionControls,
+  openDiscussion,
+  openProject,
+  redAdministrator,
+  signIn,
+  type DiscussionIR,
+} from "./aireq-discussion-browser.ts";
+import { e2ePaths, e2eRoot } from "./runtime.ts";
+import { ResponseType } from "../../packages/rpc/src/channels.shared.ts";
+import { delayAIReqRequestAcrossDisconnect } from "./aireq-delivery-transport.ts";
+import {
+  invalidateYunlongComments,
+  rejectYunlongCommentAddsAfter,
+} from "./yunlong-edge-fixture.ts";
+
+const collaborativeProject = "协作平台开发";
+const workbenchProject = "工作台开发";
+const reviewIr = { id: "IR20990101000005", title: "批量汇总时序违例" };
+const commentIr = { id: "IR20990101000006", title: "比较不同工艺角的时序报告" };
+const noDocumentIr = { id: "IR20990101000010", title: "定位版图差异" };
+const commentTitle = "工艺角报告逐条验收";
+const longBody = `# ${commentTitle}\n\n## 目标与范围\n\n第一段${"甲".repeat(5500)}\n\n## 业务验收标准\n\n第二段${"乙".repeat(5500)}\n`;
+const sendDocument = "将本需求正文发到云龙评论";
+const execute = promisify(execFile);
+
+async function signInAsAdministrator(page: Page) {
+  await page.goto("/");
+  await signIn(page, redAdministrator);
+}
+
+function documentPane(page: Page) {
+  return page.getByRole("region", { name: "需求文档", exact: true });
+}
+
+function versionCheck(page: Page) {
+  return documentPane(page).getByRole("region", { name: "定版核对", exact: true });
+}
+
+function confirmButton(page: Page, version: number) {
+  return versionCheck(page).getByRole("button", {
+    name: `确认需求 V${version} 定版（1 个文件）`,
+    exact: true,
+  });
+}
+
+async function openRequirementsDiscussion(page: Page, ir: DiscussionIR) {
+  await signInAsAdministrator(page);
+  await configureDiscussionWorkspace(page, "yellow", collaborativeProject);
+  await openProject(page, collaborativeProject);
+  await openDiscussion(page, "需求", ir);
+}
+
+async function saveDocument(page: Page, prompt: string, heading: string) {
+  const chat = discussionControls(page, "需求");
+  await chat.composer.fill(prompt);
+  await chat.send.click();
+  await expect(documentPane(page).getByRole("heading", { name: heading, exact: true })).toBeVisible(
+    {
+      timeout: 30_000,
+    },
+  );
+  await expect(chat.stop).toBeHidden();
+}
+
+async function checkVersion(page: Page, version: number) {
+  const preview = versionCheck(page);
+  const action = preview.getByRole("button", { name: "检查定版条件", exact: true });
+  await expect(action).toBeEnabled();
+  await action.click();
+  await expect(preview.getByRole("status")).toHaveText(`需求 V${version} · 1 个文件`);
+  await expect(preview.getByRole("button", { name: "取消", exact: true })).toBeFocused();
+  return preview;
+}
+
+async function verifyConfirmedByAdministrator(page: Page) {
+  await expect(
+    documentPane(page).getByText(`确认人 ${redAdministrator}`, { exact: true }),
+  ).toBeVisible();
+}
+
+test("阅读历史版时评审使用最新材料，同版再编辑使报告和定版预览过期", async ({ page }) => {
+  test.setTimeout(90_000);
+  await openRequirementsDiscussion(page, reviewIr);
+  await saveDocument(page, "请保存第一版需求。 E2E material review-v1", "时序违例汇总初版");
+  await checkVersion(page, 1);
+  await confirmButton(page, 1).click();
+  await verifyConfirmedByAdministrator(page);
+
+  await saveDocument(
+    page,
+    "请按工艺角更新已定版需求。 E2E material review-v2",
+    "按工艺角汇总时序违例",
+  );
+  const docs = documentPane(page);
+  const version = docs.getByRole("combobox", { name: "选择文档版本", exact: true });
+  await expect(version).toHaveText("V2 · 草稿");
+  await version.click();
+  await page.getByRole("option", { name: "V1 · 已定版", exact: true }).click();
+  await expect(docs.getByRole("heading", { name: "时序违例汇总初版", exact: true })).toBeVisible();
+  await expect(versionCheck(page)).toBeHidden();
+
+  const chat = discussionControls(page, "需求");
+  const review = chat.workspace.getByRole("button", { name: "评审需求 · 最新 V2", exact: true });
+  for (const [width, height] of [
+    [1280, 800],
+    [1100, 700],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(review).toHaveText("评审需求 · 最新 V2");
+    await expect(review).toBeInViewport({ ratio: 0.99 });
+  }
+  const status = chat.composerGroup.getByRole("button", { name: /^当前会话状态/ });
+  await expect
+    .poll(async () => {
+      const [reviewBox, statusBox, sendBox] = await Promise.all([
+        review.boundingBox(),
+        status.boundingBox(),
+        chat.send.boundingBox(),
+      ]);
+      if (!reviewBox || !statusBox || !sendBox) return Infinity;
+      return Math.max(
+        ...[statusBox, sendBox].map((other) =>
+          Math.min(
+            reviewBox.x + reviewBox.width - other.x,
+            reviewBox.y + reviewBox.height - other.y,
+          ),
+        ),
+      );
+    })
+    .toBeLessThanOrEqual(0);
+  await status.hover();
+  const capacity = page.getByText("上下文容量", { exact: true });
+  await expect(capacity).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(capacity).toBeHidden();
+  const initialReport = chat.timeline.getByText("评审 V2：需说明工艺角的显示顺序。", {
+    exact: true,
+  });
+  const unsentDraft = "待补充：请核对控制台的默认排序。";
+  await chat.composer.fill(unsentDraft);
+  await review.click();
+  await expect(initialReport).toBeVisible({ timeout: 30_000 });
+  await expect(chat.composer).toHaveText(unsentDraft);
+  await expect(version).toHaveText("V1 · 已定版 · 历史版本");
+
+  await version.click();
+  await page.getByRole("option", { name: "最新版本 · V2 · 草稿", exact: true }).click();
+  const preview = await checkVersion(page, 2);
+  await expect(
+    preview.getByText(`${reviewIr.title} · ${reviewIr.id}`, { exact: true }),
+  ).toBeVisible();
+  await preview.getByText("本次定版文件", { exact: true }).click();
+  await preview.getByRole("button", { name: "业务需求", exact: true }).click();
+  await expect(docs.getByRole("region", { name: "业务需求", exact: true })).toBeFocused();
+  await expect(confirmButton(page, 2)).toBeEnabled();
+
+  await saveDocument(
+    page,
+    "请补充零违例工艺角的展示。 E2E material review-v2-edit",
+    "列出零违例工艺角",
+  );
+  await expect(version).toHaveText("V2 · 草稿");
+  const staleReport = page.getByText("最近一次评审对应 V2 修改前的内容。", { exact: true });
+  await expect(staleReport).toBeVisible();
+  await expect(preview.getByRole("alert")).toHaveText("文档已变化，请重新检查。");
+  await expect(confirmButton(page, 2)).toBeHidden();
+
+  await review.click();
+  await expect(
+    chat.timeline.getByText("评审 V2：零违例工艺角应保持可见。", { exact: true }),
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(staleReport).toBeHidden();
+  await expect(confirmButton(page, 2)).toBeHidden();
+  await preview.getByRole("button", { name: "重新检查", exact: true }).click();
+  await confirmButton(page, 2).click();
+  await verifyConfirmedByAdministrator(page);
+  await expect(version).toHaveText("V2 · 已定版");
+});
+
+async function readDeliveredComments() {
+  const cli = fileURLToPath(new URL("../../scripts/mock-clouddragon/cli.mjs", import.meta.url));
+  const { stdout } = await execute(
+    process.execPath,
+    [
+      "--no-env-file",
+      cli,
+      "comment",
+      "list",
+      commentIr.id,
+      "--project",
+      "gmockdev01",
+      "--domain",
+      "900003",
+    ],
+    { env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: e2ePaths("yellow").cloudDragonDb } },
+  );
+  const { data } = JSON.parse(stdout) as { data: { items: { detail: string }[] } };
+  return data.items
+    .map(({ detail }) => detail)
+    .filter((text) => text.startsWith(`【${commentIr.id} · V`));
+}
+
+async function readIrComments(irId: string, projectId: string, domain: string) {
+  const cli = fileURLToPath(new URL("../../scripts/mock-clouddragon/cli.mjs", import.meta.url));
+  const { stdout } = await execute(
+    process.execPath,
+    ["--no-env-file", cli, "comment", "list", irId, "--project", projectId, "--domain", domain],
+    { env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: e2ePaths("yellow").cloudDragonDb } },
+  );
+  const { data } = JSON.parse(stdout) as { data: { items: { detail: string }[] } };
+  return data.items.map(({ detail }) => detail);
+}
+
+async function openComments(page: Page) {
+  await page
+    .getByRole("button", { name: `${commentIr.title} · 查看需求详情`, exact: true })
+    .click();
+  return page
+    .getByRole("dialog", { name: commentIr.title, exact: true })
+    .getByRole("region", { name: "评论", exact: true });
+}
+
+function verifyDeliveredBatch(comments: string[], state?: "草稿" | "已确认") {
+  expect(comments).toHaveLength(2);
+  const [first, second] = comments.map((comment) => comment.split("\n\n", 1)[0]!);
+  const versionState = state ?? (first!.includes(" · 已确认 · ") ? "已确认" : "草稿");
+  const prefix = `【${commentIr.id} · V1 · ${versionState} · `;
+  expect(first).toMatch(new RegExp(`^${prefix}第1条／共2条 · [\\da-f-]+】$`));
+  const batch = first!.slice(first!.lastIndexOf(" · ") + 3, -1);
+  expect(second).toBe(`${prefix}第2条／共2条 · ${batch}】`);
+  expect(comments.map((comment) => comment.slice(comment.indexOf("\n\n") + 2)).join("")).toBe(
+    longBody,
+  );
+  return batch;
+}
+
+test("长正文定版前后写入真实云龙；已确认批次部分失败后仅补发剩余原文", async ({ page }) => {
+  test.setTimeout(90_000);
+  const previous = await readDeliveredComments();
+  await openRequirementsDiscussion(page, commentIr);
+  await saveDocument(page, "请保存可分条发送的验收说明。 E2E material comment-long", commentTitle);
+  expect(await readDeliveredComments()).toEqual(previous);
+  await discussionControls(page, "需求").back.click();
+  let comments = await openComments(page);
+  await comments.getByRole("button", { name: sendDocument, exact: true }).click();
+  await expect(
+    comments.getByText("需求文档 V1 已发送，共 2 条评论。", { exact: true }),
+  ).toBeVisible();
+  const draft = (await readDeliveredComments()).slice(previous.length);
+  const draftBatch = verifyDeliveredBatch(draft, "草稿");
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: `查看文档 · ${commentIr.title}`, exact: true }).click();
+  const reader = documentPane(page).getByRole("region", { name: "业务需求", exact: true });
+  const acceptance = reader.getByRole("heading", { name: "业务验收标准", exact: true });
+  await acceptance.scrollIntoViewIfNeeded();
+  const position = await reader.evaluate((element) => element.scrollTop);
+  expect(position).toBeGreaterThan(0);
+  await checkVersion(page, 1);
+  await expect(acceptance).toBeInViewport();
+  await expect.poll(() => reader.evaluate((element) => element.scrollTop)).toBe(position);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await confirmButton(page, 1).click();
+  await verifyConfirmedByAdministrator(page);
+  expect(await readDeliveredComments()).toEqual([...previous, ...draft]);
+
+  // Reopening from the list must show the real read-back, not just the successful send message.
+  comments = await openComments(page);
+  await expect(
+    comments.getByText(`【${commentIr.id} · V1 · 草稿 · 第1条／共2条 · ${draftBatch}】`, {
+      exact: false,
+    }),
+  ).toBeVisible();
+  const target = { projectId: "gmockdev01", irId: commentIr.id };
+  const restoreWrites = rejectYunlongCommentAddsAfter(target, 1);
+  try {
+    await comments.getByRole("button", { name: sendDocument, exact: true }).click();
+    await expect(comments.getByRole("alert")).toHaveText("V1 已发送 1/2 条，剩余部分等待补发。");
+  } finally {
+    restoreWrites();
+  }
+  const partial = (await readDeliveredComments()).slice(previous.length + draft.length);
+  expect(partial).toHaveLength(1);
+  const confirmedPrefix = `【${commentIr.id} · V1 · 已确认 · 第1条／共2条 · `;
+  expect(partial[0]).toContain(confirmedPrefix);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: `${reviewIr.title} · 查看需求详情`, exact: true }).click();
+  const other = page.getByRole("dialog", { name: reviewIr.title, exact: true });
+  await expect(other.getByRole("button", { name: sendDocument, exact: true })).toBeEnabled();
+  await expect(other.getByRole("button", { name: /^补发剩余/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const restoreReads = invalidateYunlongComments(target);
+  try {
+    comments = await openComments(page);
+    await expect(
+      comments.getByRole("alert").filter({ hasText: "云龙返回了无法读取的数据。" }),
+    ).toBeVisible();
+    await expect(comments.getByRole("button", { name: "补发剩余 1 条", exact: true })).toBeHidden();
+    await comments
+      .getByRole("textbox", { name: "评论内容", exact: true })
+      .fill("未读回时不能写入。");
+    await expect(comments.getByRole("button", { name: "发表评论", exact: true })).toBeDisabled();
+  } finally {
+    restoreReads();
+  }
+
+  await comments.getByRole("button", { name: "重新加载评论", exact: true }).click();
+  const firstConfirmed = comments.getByText(confirmedPrefix, { exact: false });
+  await expect(firstConfirmed).toHaveCount(1);
+  await comments.getByRole("button", { name: "补发剩余 1 条", exact: true }).click();
+  await expect(
+    comments.getByText("需求文档 V1 已发送，共 2 条评论。", { exact: true }),
+  ).toBeVisible();
+  await expect(firstConfirmed).toHaveCount(1);
+  await expect(
+    comments.getByText(`【${commentIr.id} · V1 · 已确认 · 第2条／共2条 · `, { exact: false }),
+  ).toHaveCount(1);
+  const sent = (await readDeliveredComments()).slice(previous.length);
+  expect(sent.slice(0, 3)).toEqual([...draft, ...partial]);
+  expect(verifyDeliveredBatch(sent.slice(2), "已确认")).not.toBe(draftBatch);
+});
+
+test("云龙分条回执丢失且原写入迟到：同页重连空回读不补发，命中后只发送后续分条", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const transport = await delayAIReqRequestAcrossDisconnect(page, "requirementComments.add");
+  const previous = await readDeliveredComments();
+  await openRequirementsDiscussion(page, commentIr);
+  await saveDocument(page, "请保存可分条发送的验收说明。 E2E material comment-long", commentTitle);
+  await discussionControls(page, "需求").back.click();
+  const comments = await openComments(page);
+  const send = comments.getByRole("button", { name: sendDocument, exact: true });
+  await send.click();
+  const deliver = await transport.captured;
+  const reload = comments.getByRole("button", { name: "重新加载评论", exact: true });
+  const unconfirmed = comments
+    .getByRole("alert")
+    .filter({ hasText: "第 1 条写入未确认，暂不能补发" });
+  await expect(unconfirmed).toBeVisible();
+  await expect(reload).toBeEnabled();
+  await reload.click();
+  await transport.checked;
+  await expect(comments.getByText("正在加载评论…", { exact: true })).toBeHidden();
+  await expect(unconfirmed).toBeVisible();
+  await expect(send).toBeDisabled();
+  await expect(comments.getByRole("button", { name: /^补发剩余/ })).toHaveCount(0);
+  expect(await readDeliveredComments()).toEqual(previous);
+  expect(transport.requests()).toBe(1);
+
+  deliver();
+  expect(await transport.resumed).toBe(ResponseType.PromiseSuccess);
+  await reload.click();
+  await comments.getByRole("button", { name: "补发剩余 1 条", exact: true }).click();
+  await expect(
+    comments.getByText("需求文档 V1 已发送，共 2 条评论。", { exact: true }),
+  ).toBeVisible();
+  expect(transport.requests()).toBe(2);
+  verifyDeliveredBatch((await readDeliveredComments()).slice(previous.length));
+});
+
+test("同项目两行预览并复制同一条共享文档命令，复制后播报结果", async ({ page, context }) => {
+  const workDirectory = join(e2eRoot(), "document-link-project");
+  const rows = ["展示最近访问的项目", "导出 DRC 分类摘要"];
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await signInAsAdministrator(page);
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "项目配置", exact: true }).click();
+  await page
+    .getByRole("article")
+    .filter({ has: page.getByRole("heading", { name: workbenchProject, exact: true }) })
+    .getByRole("button", { name: "编辑配置", exact: true })
+    .click();
+  const settings = page.getByRole("dialog", { name: "编辑项目配置", exact: true });
+  await settings.getByRole("textbox", { name: "工作目录", exact: true }).fill(workDirectory);
+  await settings.getByRole("button", { name: "保存配置", exact: true }).click();
+  await expect(page.getByText("项目配置已保存。", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "返回工作区", exact: true }).click();
+  await openProject(page, workbenchProject);
+
+  const windows = process.platform === "win32";
+  const label = windows ? "复制目录联接命令" : "复制软链接命令";
+  const commandPrefix = windows ? "New-Item -ItemType Junction" : "ln -s ";
+  const sharedDirectory = join(workDirectory, "docs", "areq");
+  const commands: string[] = [];
+  for (const title of rows) {
+    const more = page.getByRole("button", { name: `更多操作 · ${title}`, exact: true });
+    await more.click();
+    const menu = page.getByRole("dialog", { name: "更多操作", exact: true });
+    const copy = menu.getByRole("button", { name: `${label} · ${title}`, exact: true });
+    await copy.hover();
+    const preview = page.getByTestId("document-link-command-preview");
+    await expect(preview).toBeVisible();
+    const command = await preview.innerText();
+    expect(command.startsWith(commandPrefix)).toBe(true);
+    expect(command).toContain(sharedDirectory);
+    commands.push(command);
+    await copy.click();
+    await expect(menu.getByRole("status")).toHaveText("已复制");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+    await more.click();
+  }
+  expect(commands[1]).toBe(commands[0]);
+});
+
+test("没有可读需求正文时说明原因且不提交空评论", async ({ page }) => {
+  test.setTimeout(60_000);
+  const before = await readIrComments(noDocumentIr.id, "gmockdev02", "900004");
+  await signInAsAdministrator(page);
+  await configureDiscussionWorkspace(page, "yellow", workbenchProject);
+  await openProject(page, workbenchProject);
+  await openDiscussion(page, "需求", noDocumentIr);
+  await expect(page.getByRole("button", { name: "查看文档", exact: true })).toBeVisible();
+  await discussionControls(page, "需求").back.click();
+
+  await page
+    .getByRole("button", { name: `${noDocumentIr.title} · 查看需求详情`, exact: true })
+    .click();
+  const comments = page
+    .getByRole("dialog", { name: noDocumentIr.title, exact: true })
+    .getByRole("region", { name: "评论", exact: true });
+  const post = comments.getByRole("button", { name: "发表评论", exact: true });
+  const composer = comments.getByRole("textbox", { name: "评论内容", exact: true });
+  await expect(post).toBeDisabled();
+  await composer.fill("   ");
+  await expect(post).toBeDisabled();
+  await composer.fill("");
+  const send = comments.getByRole("button", { name: sendDocument, exact: true });
+  await expect(send).toBeEnabled();
+  await expect(comments.getByText("暂无评论", { exact: true })).toBeVisible();
+  await send.click();
+  await expect(
+    comments.getByRole("alert").filter({ hasText: "此 IR 尚无可发送的需求文档正文。" }),
+  ).toHaveText("此 IR 尚无可发送的需求文档正文。", { timeout: 30_000 });
+  await expect(comments.getByText("评论已发布。", { exact: true })).toHaveCount(0);
+  await expect(comments.getByText("暂无评论", { exact: true })).toBeVisible();
+  await expect(post).toBeDisabled();
+  await page.keyboard.press("Escape");
+  expect(await readIrComments(noDocumentIr.id, "gmockdev02", "900004")).toEqual(before);
+});

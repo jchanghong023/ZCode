@@ -1,0 +1,9 @@
+# Engine binary digests for the pinned ENGINE_VERSION: <engine-version> <asset> <sha256>.
+# The launchers, the npm shim, `impeccable install` and scripts/fetch-engine.mjs verify
+# every engine download against this file. Written by
+# `node scripts/check-engine-release.mjs --record` after each engine release.
+0.1.38 impeccable-darwin-arm64 89300938f66660d4ecf59eef02463b1ab3d359da1b51258df20d532d0e777a2c
+0.1.38 impeccable-darwin-x64 91aaa3f2f79c0fc1010aeb0815c1fa982fbc7e733d18de073fb10d781e45b239
+0.1.38 impeccable-linux-x64 bda1a88d9164b87f98b45c7aff8281ce0ba9f486d89e95c5c7ab88f4d619d3ac
+0.1.38 impeccable-linux-arm64 a998d2df463f5e7d115079d428397778fd46d4ec6c5611aafa6edfc9ca54ea8c
+0.1.38 impeccable-windows-x64.exe af5aeba68eae810d971bc74da5cc87e39d8cb6a407cfe90b2ef3bcec5f875735

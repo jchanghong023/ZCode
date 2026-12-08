@@ -1,0 +1,36 @@
+{% import "00-wire.j2" as wire -%}
+
+{% macro stage(req) -%}
+  {%- set last = req.messages | last -%}
+  {%- if last.role == "user" and wire::user_text(content=last.content | default(value="")) == "AIReq E2E show knowledge results" -%}
+    knowledge-search
+  {%- elif last.role == "tool" -%}
+    {%- set content = last.content | default(value="") | json_encode() -%}
+    {%- if last.tool_call_id == "e2e-knowledge-search" and content is containing("e2e-knowledge-match-ref") -%}
+      knowledge-fetch
+    {%- elif last.tool_call_id == "e2e-knowledge-fetch" -%}
+      knowledge-empty
+    {%- elif last.tool_call_id == "e2e-knowledge-empty" -%}
+      knowledge-unpublished
+    {%- elif last.tool_call_id == "e2e-knowledge-unpublished" -%}
+      knowledge-error
+    {%- elif last.tool_call_id == "e2e-knowledge-error" -%}
+      knowledge-done
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_name(stage) -%}
+  {%- if stage in ["knowledge-search", "knowledge-empty", "knowledge-unpublished"] -%}mcp__knowledge_search
+  {%- elif stage in ["knowledge-fetch", "knowledge-error"] -%}mcp__knowledge_fetch
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_args(stage) -%}
+  {%- if stage == "knowledge-search" -%}{"query":"lander"}
+  {%- elif stage == "knowledge-empty" -%}{"query":"no-matches"}
+  {%- elif stage == "knowledge-unpublished" -%}{"query":"unpublished"}
+  {%- elif stage == "knowledge-fetch" -%}{"ref":"e2e-knowledge-match-ref"}
+  {%- elif stage == "knowledge-error" -%}{"ref":"invalid"}
+  {%- endif -%}
+{%- endmacro %}

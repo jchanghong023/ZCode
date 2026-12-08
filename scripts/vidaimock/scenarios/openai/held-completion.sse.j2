@@ -1,0 +1,40 @@
+{% import "response.j2" as response -%}
+{%- set stage = response::stage(req=json) -%}
+{%- set tool = response::tool_name(stage=stage) -%}
+{%- set reasoning = response::reasoning(stage=stage) -%}
+{%- set id = "chatcmpl-" ~ uuid -%}
+{%- set delay = 8000 -%}
+{%- if stage in ["native-aireq-todo-init", "scout-inspected", "scout-inspected-finished-follow-up"] -%}{%- set delay = 5000 -%}
+{%- elif stage in ["child-followup", "delivery-code", "delivery-report-draft", "delivery-report-failed"] -%}{%- set delay = 0 -%}
+{%- elif stage == "delivery-report-original" -%}{%- set delay = 3000 -%}
+{%- elif stage in ["child-detached-done", "delivery-hold-finish", "delivery-red-hold-finish"] -%}{%- set delay = 12000 -%}
+{%- elif stage == "delivery-report-confirmed" -%}{%- set delay = 8000 -%}
+{%- endif -%}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"role":"assistant"{% if reasoning != "" %},"reasoning_content":{{ reasoning | json_encode() }}{% endif %}},"finish_reason":null}]}
+
+{% if stage in ["delivery-hold-finish", "delivery-red-hold-finish"] %}
+{# 保留一个在流仍打开时就能看到的完整段落；原生流式脱敏会暂存尾部。 #}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"content":"文件已写入，正在等待当前回合结束。\n\n已收到原生写入工具的回执。这一轮不会再修改文件；可以现在停止生成，也可以切换到其他需求并稍后回来看完成结果。\n\n"},"finish_reason":null}]}
+
+{% elif stage == "scout-inspected-second" %}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"content":"已读取第二份材料，正在整理证据。\n\n"},"finish_reason":null}]}
+
+{% endif %}
+{% if delay > 0 %}
+:vidai-delay {{ delay }}
+{% endif %}
+{% if tool != "" %}
+{%- set args = response::tool_args(stage=stage, messages=json.messages) -%}
+{%- set call_id = "e2e-" ~ stage %}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"tool_calls":[{"index":0,"id":{{ call_id | json_encode() }},"type":"function","function":{"name":{{ tool | json_encode() }},"arguments":{{ args | json_encode() }}}}]},"finish_reason":null}]}
+
+{% elif stage != "delivery-report-failed" %}
+{%- set text = response::text(stage=stage, messages=json.messages) %}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"content":{{ text | json_encode() }}},"finish_reason":null}]}
+
+{% endif %}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{},"finish_reason":{{ response::finish(name=tool) | json_encode() }}}]}
+
+data: {{ response::chunk_header(id=id, model=json.model) }}[],"usage":{{ response::usage(stage=stage) }}}
+
+data: [DONE]

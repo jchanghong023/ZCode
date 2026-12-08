@@ -1,0 +1,95 @@
+import { resolve } from "node:path";
+import {
+  ServiceCollection,
+  IBroadcastService,
+  IModelSelectionService,
+  IZCodeAgentService,
+} from "@zcode/services";
+import { IAIReqService } from "@zcode/services/aireq";
+import { createServiceLogger } from "@zcode/services/logger";
+import { deploymentOptions, productionHelp } from "./options.js";
+import type { SdkModules } from "./omp.js";
+
+const logger = createServiceLogger("production");
+export async function startProduction(options: {
+  sdk: () => Promise<SdkModules>;
+  staticRoot?: string;
+  args?: string[];
+}) {
+  const config = deploymentOptions(options.args ?? process.argv.slice(2));
+  if (config.help) {
+    process.stdout.write(productionHelp + "\n");
+    return;
+  }
+  // 横幅要记录真正生效的 profile：未传 -P 时可能是环境值或 OMP 默认值。
+  const ompProfile = config.profile ?? process.env["OMP_PROFILE"] ?? "default";
+  if (config.profile !== undefined) process.env["OMP_PROFILE"] = config.profile;
+  process.env["ZCODE_CLOUDDRAGON_MODE"] = config.cloud;
+  if (config.zone === "yellow" && config.cloud === "mock") {
+    process.env["ZCODE_CLOUDDRAGON_MOCK_DB"] ||= resolve(config.root, "clouddragon.sqlite");
+  }
+  const sdk = await options.sdk();
+  const { openProduction, fileTransfer, startRedZoneImport, AIReqService } =
+    await import("../aireq/contract.js");
+  const { OmpEngine } = await import("./omp.js");
+  const store = openProduction(config.zone, config.root, config.exchange);
+  let stopImport: (() => void) | undefined;
+  const closeStore = () => {
+    stopImport?.();
+    store.db.close();
+  };
+  process.once("exit", closeStore);
+  const engine = new OmpEngine(sdk, store);
+  await engine.discover(config.workspace);
+  const { createHttpServer } = await import("../http.js");
+  const { SessionRuntime } = await import("../native/runtime.js");
+  const { NativeZCodeAgentService } = await import("../native/zcodeAgent.js");
+  const { InMemoryBroadcastService } = await import("../native/broadcast.js");
+  const { createWebChatServices } = await import("../chat/service.js");
+  const { registerProductionPlatformServices } = await import("./platform-services.js");
+  const services = new ServiceCollection();
+  const runtime = new SessionRuntime();
+  const business = new AIReqService(fileTransfer(store));
+  const native = new NativeZCodeAgentService(runtime, business, undefined, { engine, store });
+  business.bindReviewRuntime((work) => native.enqueueDocumentReview(work));
+  business.bindDiscussionHistoryRuntime((sessionId, logEpoch, seq) =>
+    native.clearDiscussionHistory(sessionId, logEpoch, seq),
+  );
+  services.register(IAIReqService, business.remote);
+  services.register(IZCodeAgentService, native);
+  services.register(IModelSelectionService, engine);
+  services.register(IBroadcastService, new InMemoryBroadcastService());
+  await registerProductionPlatformServices(services, runtime, store);
+  if (config.zone === "red") stopImport = startRedZoneImport(store);
+  const staticRoot = options.staticRoot ?? process.env["ZCODE_WEB_STATIC_ROOT"]?.trim();
+  const server = createHttpServer(services, {
+    port: config.port,
+    host: config.host,
+    webPort: config.webPort,
+    publicOrigin: config.publicOrigin,
+    trustedProxyIPs: config.trustedProxyIPs,
+    chatServices: createWebChatServices(
+      config.workspace,
+      { engine, store },
+      config.localTuiHistory,
+    ),
+    ...(staticRoot && { staticRoot, spaFallback: true }),
+  });
+  // 绑定完成后一次给出本实例的完整启动事实，避免只按端口/默认值推断区和模型来源。
+  logger.info(undefined, "Web 服务已启动", {
+    zone: config.zone,
+    host: config.host,
+    port: server.port,
+    webPort: config.webPort,
+    profile: ompProfile,
+    cloud: config.cloud,
+  });
+  return {
+    async stop() {
+      // 持久库由进程独占；先停止监听，再释放导入任务和数据库锁。
+      await server.stop(true);
+      process.off("exit", closeStore);
+      closeStore();
+    },
+  };
+}

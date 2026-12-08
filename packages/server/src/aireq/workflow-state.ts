@@ -1,0 +1,70 @@
+import type {
+  AIReqDiscussionAgent,
+  AIReqDocumentReview,
+  AIReqDocumentSnapshot,
+  AIReqDocumentVersion,
+  AIReqNativeSessionRef,
+  AIReqProjectRoleMember,
+  AIReqRequirementGroup,
+  AIReqSystemRequirement,
+} from "@zcode/services/aireq";
+import type { NativeRuntimeModel } from "./agent-models.js";
+import type { CloudDragonProposalFields } from "./clouddragon.js";
+
+export interface Project {
+  id: string;
+  name: string;
+  revision: number;
+  defaultBranch: string;
+  repositoryUrl?: string;
+  workDirectory?: string;
+  storageDirectory?: string;
+  root: string;
+}
+
+export interface NativeSessionRef extends AIReqNativeSessionRef {
+  runtimeModel?: NativeRuntimeModel;
+  promptSnapshot?: string;
+  /** 兼容旧会话已绑定的追加指令。 */
+  modelConfig?: { promptSnapshot: string };
+}
+
+export interface DocumentReview extends AIReqDocumentReview {
+  materialDigest: string;
+}
+
+export interface RequirementGroup extends Omit<
+  AIReqRequirementGroup,
+  "documentVersion" | "documentReviews" | "sessions"
+> {
+  cloudFields?: CloudDragonProposalFields;
+  documentVersion?: AIReqDocumentVersion | AIReqDocumentSnapshot;
+  documentReviews: DocumentReview[];
+  sessions: NativeSessionRef[];
+  sourceDescription: string;
+  releaseName?: string;
+}
+
+export interface SystemRequirement extends AIReqSystemRequirement {
+  dependencySrIds?: string[];
+}
+
+export interface BusinessOmpContext {
+  cwd: string;
+  options: Record<string, unknown>;
+  prompt: string;
+  dispose(): Promise<void>;
+}
+
+export interface BusinessOmpTurn extends BusinessOmpContext {
+  workMode?: AIReqDiscussionAgent;
+  commit?(): void;
+}
+
+/** 文档正文由项目目录中的实际文件持有；这里只保存确认历史、评审与会话事实。 */
+export interface WorkflowState {
+  revision: number;
+  projects: Project[];
+  projectRoleMembers: AIReqProjectRoleMember[];
+  requirements: RequirementGroup[];
+}

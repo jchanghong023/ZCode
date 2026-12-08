@@ -1,0 +1,2 @@
+{% import "response.j2" as response -%}
+data: {{ response::chunk_header(id="chatcmpl-" ~ uuid, model=json.model) }}[{"index":0,"delta":{% if chunk is string %}{"content":{{ chunk | json_encode() }}}{% else %}{"tool_calls":{{ chunk | json_encode() }}}{% endif %},"finish_reason":null}]}

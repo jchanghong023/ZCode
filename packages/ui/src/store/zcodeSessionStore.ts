@@ -1,0 +1,31 @@
+/**
+ * ZCode session UI 状态 store
+ *
+ * 一个 tab 对应一个 workspace，所以聊天相关状态也必须按 workspace 分桶保存。
+ * 这样切换标签页时，当前任务、输入中的草稿态和初始化状态才不会互相串台。
+ */
+import { create } from "zustand";
+import { type ZCodeSessionStoreState } from "./zcodeSessionStoreTypes.js";
+import { getWorkspaceState } from "./zcodeSessionStoreSelectors.js";
+import { createTaskSlice } from "./zcodeSessionStoreTaskSlice.js";
+import { createWorkspaceSlice } from "./zcodeSessionStoreWorkspaceSlice.js";
+import { uiMemoryDiagnosticsRegistry } from "@/lib/memoryDiagnostics.js";
+
+export const useZCodeSessionStore = create<ZCodeSessionStoreState>()((set, get) => ({
+  workspaces: {},
+  ...createWorkspaceSlice(set),
+  ...createTaskSlice(set),
+  getWorkspaceState: (workspacePath: string, workspaceIdentity?: string) =>
+    getWorkspaceState(get(), workspacePath, workspaceIdentity),
+}));
+
+// ────────────────────────────────────────────
+// Re-exports: 保持外部 `from '@/store/zcodeSessionStore'` 的导入路径继续工作
+// ────────────────────────────────────────────
+export * from "./zcodeSessionStoreTypes.js";
+export * from "./zcodeSessionStoreSelectors.js";
+
+// 内存诊断计数器：workspace 桶全仓无删除路径，先落日志。
+uiMemoryDiagnosticsRegistry.register("sessionStore", () => ({
+  workspaces: Object.keys(useZCodeSessionStore.getState().workspaces).length,
+}));

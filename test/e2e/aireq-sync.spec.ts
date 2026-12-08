@@ -1,0 +1,287 @@
+import { Database } from "bun:sqlite";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  configureDiscussionWorkspace,
+  discussionControls,
+  openProject,
+  redAdministrator,
+  signIn,
+  yellowEmployee,
+} from "./aireq-discussion-browser.ts";
+import { holdAIReqReply } from "./aireq-delivery-transport.ts";
+import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
+import { blockRedZoneTransfer, readRedZoneTransferSequence } from "./yunlong-edge-fixture.ts";
+
+const exact = (name: string) => ({ name, exact: true });
+const collaborative = "协作平台开发";
+const workbench = "工作台开发";
+const lander = "Lander开发";
+const syncRelease = "20250630";
+const syncTitle = "记录构建参数（用例 1）";
+const syncIr = { id: "IR20990101000011", title: `${syncRelease} · ${syncTitle}` };
+const irRoot = `docs/areq/${syncIr.id}`;
+const syncSrId = "SR-001";
+const first = {
+  prompt: "请保存第一版需求。 E2E material review-v1",
+  title: "时序违例汇总初版",
+  scope: "汇总 STA 报告中的端点和违例。",
+  acceptance: "按端点列出违例及裕量。",
+};
+const updated = {
+  prompt: "请按工艺角更新已定版需求。 E2E material review-v2",
+  title: "按工艺角汇总时序违例",
+  scope: "在 STA 汇总中标识用于对比的工艺角。",
+  acceptance: "每个工艺角单独展示违例及裕量。",
+};
+const redFiles = [
+  ["技术方案", "design.md", "红区同步保留设计", "重复同步云龙目录后保留红区设计。"],
+  ["测试方案", "test-plan.md", "红区同步保留测试方案", "重复同步后核对红区测试方案仍完整。"],
+] as const;
+const handoff = (page: Page) => page.getByRole("button", exact("项目交接"));
+const send = (page: Page) => page.getByRole("menuitem", exact("同步全部项目到红区"));
+const releasePicker = (page: Page) => page.getByRole("combobox", exact("版本范围"));
+const requirement = (page: Page, title: string) =>
+  page.getByRole("button", exact(`${title} · 查看需求详情`));
+const documents = (page: Page) => page.getByRole("region", exact("需求文档"));
+const markdown = (doc: typeof first) =>
+  `# ${doc.title}\n\n## 目标与范围\n\n${doc.scope}\n\n## 业务验收标准\n\n${doc.acceptance}\n`;
+
+async function chooseRelease(page: Page, name: string) {
+  await releasePicker(page).click();
+  await page.getByRole("option", exact(name)).click();
+  await expect(releasePicker(page)).toHaveText(name);
+}
+
+async function chooseProject(page: Page, name: string) {
+  const projectPicker = page.getByRole("combobox", exact("项目"));
+  await projectPicker.click();
+  await page.getByRole("option", exact(name)).click();
+  await expect(projectPicker).toHaveText(name);
+}
+
+async function openSyncDiscussion(page: Page, agent: "需求" | "方案") {
+  await chooseRelease(page, syncRelease);
+  await page.getByRole("button", exact(`讨论${agent} · ${syncIr.title}`)).press("Enter");
+  await expect(page).toHaveURL((url) => url.searchParams.get("aireqIr") === syncIr.id);
+  const chat = discussionControls(page, agent);
+  // 行入口保留云龙原题；会话标题按规格省略与当前 Release 完全匹配的前缀。
+  await expect(chat.workspace.getByRole("heading", exact(syncTitle))).toBeFocused();
+  await expect(chat.composer).toBeEditable();
+  return chat;
+}
+
+async function readDocument(page: Page, name: string, path: string, fileCount?: number) {
+  const directory = documents(page).getByRole("combobox", exact("文档目录"));
+  await directory.click();
+  const list = page.getByRole("listbox");
+  if (fileCount !== undefined) {
+    await expect(list.getByRole("option")).toHaveCount(fileCount + 1); // Includes the source text.
+  }
+  await list.getByRole("option", exact(name)).click();
+  await expect(documents(page).getByTestId("material")).toHaveAttribute("data-material-path", path);
+  return documents(page).getByRole("article");
+}
+
+async function expectRequirementDocument(page: Page, doc: typeof first, fileCount = 1) {
+  const body = await readDocument(page, "业务需求", `${irRoot}/requirements.md`, fileCount);
+  await expect(body).toHaveText(
+    `${doc.title} 目标与范围 ${doc.scope} 业务验收标准 ${doc.acceptance}`,
+    { useInnerText: true },
+  );
+}
+
+async function expectRedFiles(page: Page) {
+  for (const [label, file, title, text] of redFiles) {
+    const body = await readDocument(page, label, `${irRoot}/${syncSrId}/${file}`);
+    await expect(body.getByRole("heading", exact(title))).toBeVisible();
+    await expect(body.getByText(text, { exact: true })).toBeVisible();
+  }
+}
+
+async function submitHandoff(page: Page) {
+  await handoff(page).click();
+  await send(page).click();
+}
+
+type Source = { businessNo: string; pi: string | null; description: string };
+type Catalogue = {
+  projects: { id: string; name: string }[];
+  issues: { projectId: string; record: Source; comments: unknown[] }[];
+};
+type Transfer = {
+  sequence: number;
+  projects: { id: string; requirements: { source: Source; markdown?: string }[] }[];
+};
+
+async function publishedPacket(): Promise<Transfer> {
+  const { data } = JSON.parse(
+    await readFile(join(e2ePaths("yellow").exchange, "aireq-transfer.json"), "utf8"),
+  ) as { data: Transfer };
+  return data;
+}
+
+function transferredMarkdown(packet: Transfer) {
+  const project = packet.projects.find(({ id }) => id === "gmocklander");
+  return project?.requirements.find(({ source }) => source.businessNo === syncIr.id)?.markdown;
+}
+
+function catalogue(): Catalogue {
+  const db = new Database(e2ePaths("yellow").cloudDragonDb, { readonly: true });
+  try {
+    const row = db.query<{ data: string }, []>("SELECT data FROM catalogue WHERE id = 1").get();
+    if (!row) throw new Error("Yunlong catalogue was not initialized by project discovery");
+    return JSON.parse(row.data) as Catalogue;
+  } finally {
+    db.close();
+  }
+}
+
+test("从指定 Release 交接全项目及未分配 IR；切换范围保持待定、拒绝重复并保留失败，不新增评论", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90_000);
+  const reply = await holdAIReqReply(page, "proposals.syncToRedZone");
+  await page.goto("/");
+  await signIn(page, yellowEmployee);
+  await configureDiscussionWorkspace(page, "yellow", lander);
+  await openProject(page, lander);
+  const yellowChat = await openSyncDiscussion(page, "需求");
+  await yellowChat.composer.fill(first.prompt);
+  await yellowChat.send.click();
+  await expect(documents(page).getByRole("heading", exact(first.title))).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(yellowChat.stop).toBeHidden();
+  await expectRequirementDocument(page, first);
+  await yellowChat.back.click();
+  await chooseProject(page, collaborative);
+  await chooseRelease(page, "体验优化");
+  await expect(requirement(page, "按需求域筛选需求列表")).toBeVisible();
+  await expect(requirement(page, "明确需求延期的通知范围")).toHaveCount(0);
+  const before = catalogue();
+  const sequenceBefore = await readRedZoneTransferSequence();
+  const restore = await blockRedZoneTransfer();
+  const failure = page.getByRole("alert").filter({ hasText: "红区同步失败。" });
+  try {
+    await submitHandoff(page);
+    // The real staging-file rename has already failed when the RPC reply is held.
+    // This only delays what the browser observes; it cannot pause server publication.
+    await reply.captured;
+    await expect(handoff(page)).toHaveAttribute("aria-busy", "true");
+    await chooseRelease(page, "时序签核");
+    await expect(requirement(page, "批量汇总时序违例")).toBeVisible();
+    await chooseProject(page, workbench);
+    await chooseRelease(page, "工作台导航");
+    await expect(requirement(page, "展示最近访问的项目")).toBeVisible();
+    await expect(handoff(page)).toHaveAttribute("aria-busy", "true");
+    await handoff(page).click();
+    await expect(send(page)).toBeDisabled();
+    await page.keyboard.press("Escape");
+    expect(reply.requests()).toBe(1);
+    await expect(failure).toBeHidden();
+    reply.release();
+    await expect(failure).toBeVisible();
+    await expect(handoff(page)).toHaveAttribute("aria-busy", "false");
+    await chooseProject(page, collaborative);
+    await chooseRelease(page, "体验优化");
+    await expect(failure).toBeVisible();
+  } finally {
+    reply.release();
+    await restore();
+  }
+  // This is the last published packet, not the backend's allocated sequence counter.
+  expect(await readRedZoneTransferSequence()).toBe(sequenceBefore);
+
+  await submitHandoff(page);
+  const receipt = page.getByRole("status").filter({ hasText: /^已提交交接：/ });
+  await expect(receipt).toBeVisible();
+  await expect(failure).toBeHidden();
+  expect(reply.requests()).toBe(2);
+  const data = await publishedPacket();
+  expect(data.sequence).toBeGreaterThan(sequenceBefore ?? 0);
+  const projectIds = before.projects
+    .filter(({ name }) => name.includes("开发"))
+    .map(({ id }) => id)
+    .sort();
+  expect(data.projects.map(({ id }) => id).sort()).toEqual(projectIds);
+  const actual = data.projects.flatMap(({ id, requirements }) =>
+    requirements.map(
+      ({ source }) => [id, source.businessNo, source.pi ?? null, source.description] as const,
+    ),
+  );
+  const expected = before.issues
+    .filter(({ projectId }) => projectIds.includes(projectId))
+    .map(
+      ({ projectId, record }) =>
+        [projectId, record.businessNo, record.pi ?? null, record.description] as const,
+    );
+  expect(actual.sort()).toEqual(expected.sort());
+  expect(actual).toContainEqual([
+    "gmockdev01",
+    "IR20990101000003",
+    null,
+    "<p>梳理延期时需要通知的项目角色。</p>",
+  ]);
+  expect(transferredMarkdown(data)).toBe(markdown(first));
+  // This case independently created one real source document; other cases may already
+  // have added documents, so assert the observed lower bound, not a packet-derived count.
+  await expect(receipt).toHaveText(
+    new RegExp(
+      `^已提交交接：${projectIds.length} 个项目，${expected.length} 条需求，[1-9]\\d* 份文档。$`,
+    ),
+  );
+  const firstReceipt = await receipt.innerText();
+
+  const red = await context.newPage();
+  await red.goto(e2eWebOrigin("red"));
+  await signIn(red, redAdministrator);
+  await openProject(red, collaborative);
+  await requirement(red, "明确需求延期的通知范围").click();
+  const imported = red.getByRole("dialog", exact("明确需求延期的通知范围"));
+  await expect(imported.getByText("梳理延期时需要通知的项目角色。", { exact: true })).toBeVisible();
+  await red.keyboard.press("Escape");
+  await chooseProject(red, workbench);
+  await expect(requirement(red, "展示最近访问的项目")).toBeVisible();
+  await chooseProject(red, lander);
+  await configureDiscussionWorkspace(red, "red", lander);
+  const redChat = await openSyncDiscussion(red, "方案");
+  await expectRequirementDocument(red, first);
+  await redChat.composer.fill("AIReq E2E sync write red files");
+  await redChat.send.click();
+  await expect(redChat.timeline.getByText("红区同步验收材料已写入。", { exact: true })).toBeVisible(
+    { timeout: 20_000 },
+  );
+  await expect(redChat.stop).toBeHidden();
+  await expectRedFiles(red);
+
+  // Change the original requirements.md before resubmitting; a stale/no-op import
+  // must not pass the preservation assertions just by keeping the old red projection.
+  await chooseProject(page, lander);
+  await openSyncDiscussion(page, "需求");
+  await yellowChat.composer.fill(updated.prompt);
+  await yellowChat.send.click();
+  await expect(documents(page).getByRole("heading", exact(updated.title))).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(yellowChat.stop).toBeHidden();
+  await expectRequirementDocument(page, updated);
+  await yellowChat.back.click();
+  await chooseProject(page, collaborative);
+  await chooseRelease(page, "体验优化");
+  await submitHandoff(page);
+  await expect(receipt).toHaveText(firstReceipt);
+  expect(reply.requests()).toBe(3);
+  await expect.poll(async () => (await publishedPacket()).sequence).toBeGreaterThan(data.sequence);
+  const repeated = await publishedPacket();
+  expect(transferredMarkdown(repeated)).toBe(markdown(updated));
+  expect(catalogue().issues.map(({ comments }) => comments)).toEqual(
+    before.issues.map(({ comments }) => comments),
+  );
+
+  await red.reload();
+  await expectRequirementDocument(red, updated, 1 + redFiles.length);
+  await expectRedFiles(red);
+});

@@ -1,0 +1,214 @@
+{% import "00-wire.j2" as wire -%}
+
+{# OMP 会为同一会话中重用的模型工具 ID 加 _dupN；场景阶段仍按原 ID 匹配。 #}
+{% macro call_key(id) -%}
+  {%- if id is matching("_dup[0-9]+$") -%}
+    {{- id | split(pat="_dup") | first -}}
+  {%- else -%}
+    {{- id -}}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro agent(messages) -%}
+  {%- set encoded = messages | json_encode() -%}
+  {%- if encoded is containing("Scan") -%}scan{%- else -%}scout{%- endif -%}
+{%- endmacro %}
+
+{% macro stage(req) -%}
+  {%- set last = req.messages | last -%}
+  {%- set raw = last.content | default(value="") -%}
+  {%- set tools = req.tools | default(value=[]) -%}
+  {%- if wire::document_ir(messages=req.messages) != "" -%}
+    {%- if last.role == "user" and wire::user_text(content=raw) == "AIReq E2E Scan rejected spawn" -%}
+      scout-rejected-spawn
+    {%- elif last.role == "user" and wire::user_text(content=raw) in ["AIReq E2E Scout long inspection", "AIReq E2E Scan long inspection", "AIReq E2E Scout background inspection", "AIReq E2E Scan background inspection"] -%}
+      {%- if wire::has_tool(tools=tools, name="vibe_spawn") != "yes" -%}scout-unavailable
+      {%- elif wire::user_text(content=raw) in ["AIReq E2E Scout background inspection", "AIReq E2E Scan background inspection"] -%}scout-volume-background-spawn
+      {%- else -%}scout-volume-spawn{%- endif -%}
+    {%- elif last.role == "user" and wire::user_text(content=raw) in ["AIReq E2E Scout tool lifecycle", "AIReq E2E Scan tool lifecycle"] -%}
+      {%- if wire::has_tool(tools=tools, name="vibe_spawn") == "yes" -%}scout-lifecycle-spawn
+      {%- else -%}scout-unavailable{%- endif -%}
+    {%- elif last.role == "user" and wire::user_text(content=raw) in ["AIReq E2E native Scout inspection", "AIReq E2E native Scan inspection"] -%}
+      {%- if wire::has_tool(tools=tools, name="vibe_spawn") == "yes" -%}scout-spawn
+      {%- else -%}scout-unavailable{%- endif -%}
+    {%- elif last.role == "tool" -%}
+      {%- set call = self::call_key(id=last.tool_call_id | default(value="")) -%}
+      {%- if call == "e2e-scout-rejected-spawn" -%}scout-rejected-result
+      {%- elif call == "e2e-scout-volume-background-spawn" and self::spawned_id(raw=raw) != "" -%}scout-volume-background-dispatched
+      {%- elif call == "e2e-scout-volume-spawn" and self::spawned_id(raw=raw) != "" -%}scout-volume-wait
+      {%- elif call == "e2e-scout-volume-wait" -%}
+        {%- set worker = self::worker_id(messages=req.messages, call="e2e-scout-volume-spawn") -%}
+        {%- if raw is starting_with("## `" ~ worker ~ "` — completed") and raw is containing("Scout 长报告开始") -%}scout-volume-done
+        {%- else -%}scout-unconfirmed{%- endif -%}
+      {%- elif call == "e2e-scout-lifecycle-spawn" and self::spawned_id(raw=raw) != "" -%}scout-lifecycle-list
+      {%- elif call == "e2e-scout-lifecycle-list" and raw is containing("e2e-vibe-lifecycle") -%}scout-lifecycle-send
+      {%- elif call == "e2e-scout-lifecycle-send" and raw is containing("e2e-vibe-lifecycle") -%}scout-lifecycle-kill
+      {%- elif call == "e2e-scout-lifecycle-kill" and raw is starting_with("Killed session") -%}scout-lifecycle-done
+      {%- elif call is starting_with("e2e-scout-lifecycle-") -%}scout-unconfirmed
+      {%- elif call in ["e2e-scout-spawn", "e2e-scout-spawn-second"] -%}
+        {%- if self::spawned_id(raw=raw) == "" -%}scout-unconfirmed
+        {%- elif wire::has_tool(tools=tools, name="vibe_wait") != "yes" -%}scout-unavailable
+        {%- elif call == "e2e-scout-spawn" -%}scout-wait
+        {%- else -%}scout-wait-second
+        {%- endif -%}
+      {%- elif call in ["e2e-scout-wait", "e2e-scout-wait-second"] -%}
+        {%- set spawn = "e2e-scout-spawn" -%}
+        {%- set reply = "AIReq Scout inspection verified." -%}
+        {%- if call == "e2e-scout-wait-second" -%}
+          {%- set spawn = "e2e-scout-spawn-second" -%}
+          {%- set reply = "AIReq second Scout inspection verified." -%}
+        {%- endif -%}
+        {%- set worker = self::worker_id(messages=req.messages, call=spawn) -%}
+        {%- set completed = "## `" ~ worker ~ "` — completed" -%}
+        {%- if worker == "" or raw is not string or raw is not starting_with(completed) or (raw is not containing(reply) and (call != "e2e-scout-wait-second" or raw is not containing("AIReq running Scout follow-up verified."))) -%}scout-unconfirmed
+        {%- elif call == "e2e-scout-wait-second" -%}scout-dispatched
+        {%- elif wire::has_tool(tools=tools, name="vibe_spawn") == "yes" -%}scout-spawn-second
+        {%- else -%}scout-unavailable
+        {%- endif -%}
+      {%- endif -%}
+    {%- endif -%}
+  {%- elif req.model == "zcode-child" -%}
+    {# The dev profile already resolves the SDK Scout's @smol role to zcode-child. #}
+    {%- if last.role == "user" -%}
+      {%- set prompt = wire::user_text(content=raw) -%}
+      {# 原生 vibe_spawn 直接传 assignment；旧的通用子代理执行器可包装任务说明。 #}
+      {%- if prompt is matching("^(Complete assignment thoroughly:[[:space:]]*)?AIReq E2E long Scout assignment$") -%}
+        {%- if wire::has_tool(tools=tools, name="read") == "yes" -%}scout-volume-read-a
+        {%- else -%}scout-unavailable{%- endif -%}
+      {%- elif prompt is matching("^(Complete assignment thoroughly:[[:space:]]*)?AIReq E2E (first|second) Scout assignment$") -%}
+        {%- if wire::has_tool(tools=tools, name="read") != "yes" -%}scout-unavailable
+        {%- elif prompt is containing("AIReq E2E second Scout assignment") -%}scout-read-second
+        {%- else -%}scout-read
+        {%- endif -%}
+      {%- elif prompt in ["AIReq E2E Scout running follow-up", "AIReq E2E Scout finished follow-up"] -%}
+        {%- set followup = self::followup_stage(messages=req.messages, prompt=prompt) -%}
+        {%- if followup == "" -%}scout-unconfirmed
+        {%- elif wire::has_tool(tools=tools, name="read") == "yes" -%}{{- followup -}}
+        {%- else -%}scout-unavailable
+        {%- endif -%}
+      {%- endif -%}
+    {%- elif last.role == "tool" -%}
+      {%- set call = self::call_key(id=last.tool_call_id | default(value="")) -%}
+      {%- if call is starting_with("e2e-scout-volume-read-") -%}
+        {%- if self::read_succeeded(raw=raw) != "yes" -%}scout-unconfirmed
+        {%- elif call is starting_with("e2e-scout-volume-read-a-") -%}scout-volume-read-b
+        {%- else -%}scout-volume-report{%- endif -%}
+      {%- elif call in ["e2e-scout-read", "e2e-scout-read-second", "e2e-scout-read-running-follow-up", "e2e-scout-read-finished-follow-up"] -%}
+        {%- if self::read_succeeded(raw=raw) != "yes" -%}scout-unconfirmed
+        {%- elif call == "e2e-scout-read-second" -%}scout-inspected-second
+        {%- elif call == "e2e-scout-read-running-follow-up" -%}scout-inspected-running-follow-up
+        {%- elif call == "e2e-scout-read-finished-follow-up" -%}scout-inspected-finished-follow-up
+        {%- else -%}scout-inspected
+        {%- endif -%}
+      {%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro followup_stage(messages, prompt) -%}
+  {%- set running = prompt == "AIReq E2E Scout running follow-up" -%}
+  {%- set initial_call = "e2e-scout-read" -%}
+  {%- if running -%}{%- set initial_call = "e2e-scout-read-second" -%}{%- endif -%}
+  {%- set_global original_finished = false -%}
+  {%- for message in messages | reverse -%}
+    {%- if not running and message.role == "assistant" and wire::user_text(content=message.content | default(value="")) == "AIReq Scout inspection verified." -%}
+      {%- set_global original_finished = true -%}
+    {%- elif message.role == "tool" and self::call_key(id=message.tool_call_id) == initial_call -%}
+      {%- if self::read_succeeded(raw=message.content | default(value="")) == "yes" -%}
+        {%- if running -%}scout-read-running-follow-up
+        {%- elif original_finished -%}scout-read-finished-follow-up
+        {%- endif -%}
+      {%- endif -%}
+      {%- break -%}
+    {%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro read_succeeded(raw) -%}
+  {%- if raw is string and (raw is containing("AIREQ_SCOUT_INITIAL_PROOF") or raw is containing("AIREQ_SCAN_INITIAL_PROOF")) -%}yes{%- endif -%}
+{%- endmacro %}
+
+{% macro spawned_id(raw) -%}
+  {%- if raw is string and (raw is starting_with('Spawned scout session `') or raw is starting_with('Spawned scan session `')) and raw is containing('` (turn job `') and raw is containing('Continue this one with vibe_send `') -%}
+    {%- set pieces = raw | split(pat="`") -%}
+    {%- if pieces | length == 7 -%}
+      {%- set worker = pieces | slice(start=1) | first -%}
+      {%- set continuation = pieces | slice(start=5) | first -%}
+      {%- if worker == continuation -%}{{- worker -}}{%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro worker_id(messages, call) -%}
+  {%- for message in messages | reverse -%}
+    {%- if message.role == "tool" and self::call_key(id=message.tool_call_id) == call -%}
+      {{- self::spawned_id(raw=message.content | default(value="")) -}}
+      {%- break -%}
+    {%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro tool_name(stage) -%}
+  {%- if stage in ["scout-rejected-spawn", "scout-spawn", "scout-spawn-second", "scout-lifecycle-spawn", "scout-volume-spawn", "scout-volume-background-spawn"] -%}vibe_spawn
+  {%- elif stage == "scout-lifecycle-list" -%}vibe_list
+  {%- elif stage == "scout-lifecycle-send" -%}vibe_send
+  {%- elif stage == "scout-lifecycle-kill" -%}vibe_kill
+  {%- elif stage in ["scout-wait", "scout-wait-second", "scout-volume-wait"] -%}vibe_wait
+  {%- elif stage is starting_with("scout-read") -%}read
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_args(stage, messages) -%}
+  {%- set agent = self::agent(messages=messages) -%}
+  {%- if stage == "scout-rejected-spawn" -%}
+    {"cli":"e2e-invalid-agent","name":"e2e-rejected-scan","prompt":"Inspect the requirement"}
+  {%- elif stage in ["scout-volume-spawn", "scout-volume-background-spawn"] -%}
+    {"cli":"{{ agent }}","name":"e2e-scout-volume","prompt":"AIReq E2E long Scout assignment"}
+  {%- elif stage == "scout-volume-wait" -%}
+    {"sessions":[{{ self::worker_id(messages=messages, call="e2e-scout-volume-spawn") | json_encode() }}],"timeout":25}
+  {%- elif stage == "scout-lifecycle-spawn" -%}
+    {"cli":"{{ agent }}","name":"e2e-vibe-lifecycle","prompt":"AIReq E2E first Scout assignment"}
+  {%- elif stage == "scout-lifecycle-list" -%}
+    {}
+  {%- elif stage == "scout-lifecycle-send" -%}
+    {"session":{{ self::worker_id(messages=messages, call="e2e-scout-lifecycle-spawn") | json_encode() }},"message":"Inspect the evidence again."}
+  {%- elif stage == "scout-lifecycle-kill" -%}
+    {"session":{{ self::worker_id(messages=messages, call="e2e-scout-lifecycle-spawn") | json_encode() }}}
+  {%- elif stage == "scout-spawn" -%}
+    {"cli":"{{ agent }}","name":"e2e-aireq-scout","prompt":"AIReq E2E first Scout assignment"}
+  {%- elif stage == "scout-spawn-second" -%}
+    {"cli":"{{ agent }}","name":"e2e-aireq-scout-second","prompt":"AIReq E2E second Scout assignment"}
+  {%- elif stage in ["scout-wait", "scout-wait-second"] -%}
+    {%- set call = "e2e-scout-spawn" -%}
+    {%- if stage == "scout-wait-second" -%}{%- set call = "e2e-scout-spawn-second" -%}{%- endif -%}
+    {%- set worker = self::worker_id(messages=messages, call=call) -%}
+    {"sessions":[{{ worker | json_encode() }}],"timeout":30}
+  {%- elif stage == "scout-read-second" -%}
+    {"path":"e2e-aireq-scout-second-proof.txt"}
+  {%- elif stage is starting_with("scout-read") -%}
+    {"path":"e2e-aireq-scout-proof.txt"}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro reasoning(stage) -%}
+  {%- if stage in ["scout-spawn", "scout-spawn-second"] -%}I will delegate the isolated read-only inspection to a native Scout.
+  {%- elif stage in ["scout-read", "scout-read-second"] -%}I will read the isolated Scout inspection evidence.
+  {%- elif stage == "scout-inspected-second" -%}I am checking the second Scout evidence before replying.
+  {%- elif stage is starting_with("scout-read") -%}I will reread the isolated evidence for the operator's follow-up.
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro text(stage) -%}
+  {%- if stage == "scout-rejected-result" -%}子代理分配失败，调研尚未开始。
+  {%- elif stage == "scout-volume-done" -%}主代理收到 Scout 长调研结果。
+  {%- elif stage == "scout-volume-background-dispatched" -%}已安排 Scout 在后台调研。
+  {%- elif stage == "scout-lifecycle-done" -%}AIReq Scout lifecycle verified.
+  {%- elif stage == "scout-dispatched" -%}AIReq Scout dispatch verified.
+  {%- elif stage == "scout-inspected" -%}AIReq Scout inspection verified.
+  {%- elif stage == "scout-inspected-second" -%}AIReq second Scout inspection verified.
+  {%- elif stage == "scout-inspected-running-follow-up" -%}AIReq running Scout follow-up verified.
+  {%- elif stage == "scout-inspected-finished-follow-up" -%}AIReq finished Scout follow-up verified.
+  {%- elif stage == "scout-unavailable" -%}VidaiMock E2E request did not offer the required native Scout tool.
+  {%- elif stage == "scout-unconfirmed" -%}VidaiMock E2E did not receive the expected native Scout result.
+  {%- endif -%}
+{%- endmacro %}

@@ -1,0 +1,43 @@
+{# VidaiMock 0.4.0 loads macro templates by name; 00-wire and 01-tools must precede their importers. #}
+
+{% macro has_tool(tools, name) -%}
+  {%- for tool in tools -%}
+    {%- if tool.type == "function" and tool.function.name == name -%}yes{%- break -%}{%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{# Native document discussions carry the IR or requirement path in appendSystemPrompt. #}
+{% macro document_ir(messages) -%}
+  {%- set scope = messages | json_encode() -%}
+  {%- if scope is containing("当前 IR：") -%}
+    {{- scope | split(pat="当前 IR：") | last | split(pat="。") | first -}}
+  {%- elif scope is containing("需求正文：docs/areq/") -%}
+    {{- scope | split(pat="需求正文：docs/areq/") | last | split(pat="/") | first -}}
+  {%- endif -%}
+{%- endmacro %}
+{# The pinned SDK sends the date/cwd reminder before a user string or as its own text part. #}
+{% macro user_part(text) -%}
+  {%- set text = text | trim -%}
+  {%- set reminder = text | split(pat="</system-reminder>") | first -%}
+  {%- if reminder is matching("^<system-reminder>[[:space:]]*Today: [0-9]{4}-[0-9]{2}-[0-9]{2}; current working directory: '[^[:cntrl:]]*'[.] Do not repeat this information in your reply[.][[:space:]]*$") and text is containing("</system-reminder>") -%}
+    {%- set text = text | split(pat="</system-reminder>") | slice(start=1) | join(sep="</system-reminder>") | trim -%}
+  {%- endif -%}
+  {%- set notice = text | split(pat="</system-notice>") | first -%}
+  {%- if notice is matching("^<system-notice>[[:space:]]*User interjection during work: priority; supersedes conflicting prior instructions[.] Re-read; ensure current work reflects user intent[.][[:space:]]*$") and text is containing("</system-notice>") -%}
+    {%- set text = text | split(pat="</system-notice>") | slice(start=1) | join(sep="</system-notice>") | trim -%}
+  {%- endif -%}
+  {{- text -}}
+{%- endmacro %}
+
+{% macro user_text(content) -%}
+  {%- if content is string -%}
+    {{- self::user_part(text=content) -}}
+  {%- elif content is iterable -%}
+    {%- for part in content -%}
+      {%- if part.type == "text" and part.text is string -%}
+        {%- set text = self::user_part(text=part.text) -%}
+        {%- if text != "" -%}{{- text -}}{%- break -%}{%- endif -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+{%- endmacro %}

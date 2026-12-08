@@ -1,0 +1,111 @@
+import { mkdtemp, realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { expect, test } from "@playwright/test";
+import { loadOmpSdk } from "../../packages/server/src/production/load-sdk.ts";
+import { activate, openRecent, revealByTouch } from "./chat-browser.ts";
+import { e2ePaths } from "./runtime.ts";
+import { sessionStatusTrigger } from "./session-status-browser.ts";
+
+const cachedPrompt = "Chat E2E restore anonymous conversation 01";
+const nativeTitle = "Native OMP plan status";
+
+async function seedNativeStatus() {
+  const { workspace, configRoot, agentSessions } = e2ePaths("yellow");
+  const cwd = await realpath(await mkdtemp(join(workspace, "status-")));
+  const previous = process.env.OMP_CONFIG_ROOT;
+  process.env.OMP_CONFIG_ROOT = configRoot;
+  try {
+    const sdk = await loadOmpSdk();
+    if (resolve(sdk.getSessionsDir()) !== agentSessions)
+      throw new Error("会话状态历史只能写入隔离的 OMP 目录。");
+    const { session } = await sdk.createAgentSession({
+      cwd,
+      disableExtensionDiscovery: true,
+      enableMCP: false,
+      enableLsp: false,
+    });
+    try {
+      expect(session.model).toMatchObject({ provider: "vidaimock-e2e", id: "zcode-chat" });
+      await session.prompt(cachedPrompt, { throwOnDrop: true });
+      await session.setSessionName(nativeTitle, "user");
+      // The terminal writes this SDK journal entry when switching modes between turns.
+      const manager = session.sessionManager as typeof session.sessionManager & {
+        appendModeChange(mode: string): string;
+      };
+      manager.appendModeChange("plan");
+      await manager.flush();
+    } finally {
+      await session.dispose();
+    }
+  } finally {
+    if (previous === undefined) delete process.env.OMP_CONFIG_ROOT;
+    else process.env.OMP_CONFIG_ROOT = previous;
+  }
+  return cwd;
+}
+
+test("重开 OMP 历史状态显示已保存的模式和低缓存命中率，不把未知上下文或耗时显示为零", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  const workspace = await seedNativeStatus();
+  await page.goto("/chat");
+  const main = page.getByRole("main");
+  const ring = sessionStatusTrigger(main);
+  await expect(ring).toBeHidden();
+  await openRecent(page, isMobile);
+  const nav = page.getByRole("navigation", { name: "最近会话", exact: true });
+  const group = nav.locator("section").filter({
+    has: page.getByRole("heading", { name: workspace, level: 3, exact: true }),
+  });
+  const session = group.getByRole("button", { name: nativeTitle, exact: true });
+  if (isMobile) await revealByTouch(nav, session);
+  await activate(session, isMobile);
+  await expect(
+    main.getByTestId("v4-timeline").getByText("VidaiMock E2E response.", { exact: true }),
+  ).toBeVisible();
+  await expect(ring).toHaveAccessibleName("当前会话状态：上下文未知");
+  if (isMobile) {
+    await expect(ring).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        ring.evaluate((button) => {
+          const { left, top, width, height } = button.getBoundingClientRect();
+          return {
+            scale: visualViewport?.scale,
+            wideEnough: width >= 48,
+            tallEnough: height >= 48,
+            hit: [
+              [0.5, 0.5],
+              [0.25, 0.25],
+              [0.75, 0.25],
+              [0.25, 0.75],
+              [0.75, 0.75],
+            ].every(([x, y]) =>
+              button.contains(document.elementFromPoint(left + x! * width, top + y! * height)),
+            ),
+          };
+        }),
+      )
+      .toEqual({ scale: 1, wideEnough: true, tallEnough: true, hit: true });
+    await ring.tap();
+  } else {
+    await ring.hover();
+  }
+  const panel = page.locator('[data-slot="hover-card-content"]').filter({
+    has: page.getByText("上下文容量", { exact: true }),
+  });
+  await expect(panel).toBeVisible();
+  const detail = (name: string) =>
+    panel.getByText(name, { exact: true }).locator("xpath=following-sibling::*[1]");
+  await expect(detail("模型")).toHaveText("zcode-chat");
+  await expect(detail("工作模式")).toHaveText("plan");
+  await expect(detail("缓存命中率")).toHaveText("5.26%");
+  await expect(panel.getByText("未知", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("progressbar")).toHaveCount(0);
+  await expect(panel.getByText(/^(?:生成速率|首字耗时|总耗时)$/)).toHaveCount(0);
+  await expect(panel.getByText("运行中的子代理", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+});

@@ -1,0 +1,26 @@
+{% import "response.j2" as response -%}
+{%- set stage = response::stage(req=json) -%}
+{%- set id = "chatcmpl-" ~ uuid -%}
+{%- set header = response::chunk_header(id=id, model=json.model) -%}
+{% if stage == "scout-volume-report" -%}
+data: {{ header }}[{"index":0,"delta":{"role":"assistant","content":"Scout 长报告开始\n\n"},"finish_reason":null}]}
+
+:vidai-delay 7000
+{% for index in range(start=1, end=25) -%}
+data: {{ header }}[{"index":0,"delta":{"content":"## 材料核对 {{ index }}\n\n已对照两批材料核对来源、业务输入、预期行为和验收条件。该条保留文件来源，供需求讨论时核对。\n\n"},"finish_reason":null}]}
+
+{% endfor -%}
+data: {{ header }}[{"index":0,"delta":{"content":"Scout 长报告结束"},"finish_reason":null}]}
+
+data: {{ header }}[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+{% else -%}
+{%- set batch = stage | split(pat="-") | last -%}
+data: {{ header }}[{"index":0,"delta":{"role":"assistant","tool_calls":[{% for index in range(end=32) %}{% set call_id = "e2e-scout-volume-read-" ~ batch ~ "-" ~ index %}{% set file = "scout-volume-" ~ batch ~ "-" ~ index ~ ".txt" %}{% set file_json = file | json_encode() %}{% set args = '{"path":' ~ file_json ~ '}' %}{"index":{{ index }},"id":{{ call_id | json_encode() }},"type":"function","function":{"name":"read","arguments":{{ args | json_encode() }}}}{% if not loop.last %},{% endif %}{% endfor %}]},"finish_reason":null}]}
+
+data: {{ header }}[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+{% endif -%}
+data: {{ header }}[],"usage":{{ response::usage(stage=stage) }}}
+
+data: [DONE]

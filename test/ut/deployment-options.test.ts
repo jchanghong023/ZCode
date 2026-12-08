@@ -1,0 +1,98 @@
+import { expect, it } from "vitest";
+import { deploymentOptions } from "../../packages/server/src/production/options.js";
+
+it.each([
+  { development: true, webPort: 9332, port: 9334 },
+  { development: false, webPort: 9335, port: 9336 },
+])(
+  "selects the same default ports in both zones (development=$development)",
+  ({ development, webPort, port }) => {
+    const options = { env: {}, development };
+    expect(deploymentOptions([], options)).toMatchObject({
+      zone: "yellow",
+      webPort,
+      port,
+      host: "0.0.0.0",
+    });
+    expect(deploymentOptions(["--zone", "red"], options)).toMatchObject({
+      zone: "red",
+      webPort,
+      port,
+      host: "0.0.0.0",
+    });
+  },
+);
+
+it("resolves each port independently from CLI, environment, then mode defaults", () => {
+  const options = { env: { PORT: "8200", ZCODE_WEB_PORT: "8201" } };
+  expect(deploymentOptions([], options)).toMatchObject({ port: 8200, webPort: 8201 });
+  expect(deploymentOptions(["--webPort", "8301"], options)).toMatchObject({
+    port: 8200,
+    webPort: 8301,
+  });
+  expect(deploymentOptions(["--apiPort", "8300"], options)).toMatchObject({
+    port: 8300,
+    webPort: 8201,
+  });
+  expect(deploymentOptions(["--apiPort", "65535", "--webPort", "1"], options)).toMatchObject({
+    port: 65535,
+    webPort: 1,
+  });
+});
+
+it.each([
+  { args: ["--webPort", "0"], env: { ZCODE_WEB_PORT: "8301" } },
+  { args: ["--apiPort", "65536"], env: {} },
+  { args: ["--webPort", "8301.5"], env: {} },
+  { args: [], env: { PORT: "not-a-port" } },
+  { args: ["--webPort", "8300"], env: { PORT: "8300" } },
+])("rejects invalid or colliding ports from $args and $env", ({ args, env }) => {
+  expect(() => deploymentOptions(args, { env })).toThrow("不同且有效的监听端口");
+});
+
+it.each([
+  { args: ["--apiPort", "9337"], env: {} },
+  { args: ["--webPort", "9337"], env: {} },
+  { args: [], env: { PORT: "9337" } },
+  { args: [], env: { ZCODE_WEB_PORT: "9337" } },
+])("reserves the VidaiMock port with $args and $env", ({ args, env }) => {
+  expect(() => deploymentOptions(args, { env })).toThrow(/9337.*VidaiMock/);
+});
+
+it.each(["--port", "--webport", "--apiport"])("rejects the unsupported %s flag", (flag) => {
+  expect(() => deploymentOptions([flag, "8300"], { env: {} })).toThrow(flag);
+});
+
+it.each(["-P", "--profile"])("requires a value for %s", (flag) => {
+  expect(() => deploymentOptions([flag], { env: {} })).toThrow(/argument/i);
+  expect(() => deploymentOptions([flag, ""], { env: {} })).toThrow(/profile 名称/);
+});
+
+it("keeps the production profile option out of isolated development", () => {
+  expect(() => deploymentOptions(["-P", "work"], { development: true, env: {} })).toThrow("-P");
+});
+
+it("shares TUI history with the default production command even on all interfaces", () => {
+  const env = {};
+  expect(deploymentOptions(["-P", "glm"], { env })).toMatchObject({
+    host: "0.0.0.0",
+    profile: "glm",
+    localTuiHistory: true,
+  });
+  expect(deploymentOptions(["--zone", "red"], { env }).localTuiHistory).toBe(false);
+});
+
+it.each(["127.0.0.1", "127.0.0.2", "::1", "::", "192.168.1.2"])(
+  "preserves yellow-zone TUI history with explicit bind address %s",
+  (host) => {
+    const env = { ZCODE_SERVER_HOST: host };
+    expect(deploymentOptions([], { env }).localTuiHistory).toBe(true);
+  },
+);
+
+it.each([
+  { ZCODE_SERVER_HOST: "127.0.0.1", ZCODE_PUBLIC_ORIGIN: "https://example.invalid" },
+  { ZCODE_SERVER_HOST: "::1", ZCODE_TRUSTED_PROXY_IPS: "127.0.0.1" },
+])("does not expose TUI history on shared deployment %j", (env) => {
+  expect(deploymentOptions([], { env }).localTuiHistory).toBe(false);
+});

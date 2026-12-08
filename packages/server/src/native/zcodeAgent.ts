@@ -1,0 +1,3325 @@
+/* eslint-disable max-lines -- 原生 v4 会话、附件与订阅共享同一服务。 */
+// OMP 拥有执行；Web 服务管理会话投影、回执、上传及订阅。
+// 方法签名从服务契约派生，避免与公开接口漂移。
+import { createHash } from "node:crypto";
+import { relative } from "node:path";
+import { z } from "zod";
+import { Emitter } from "@zcode/rpc";
+import { createServiceLogger } from "@zcode/services/logger";
+import {
+  buildPromptWithConversationSelections,
+  createUuid,
+  type SkillSummary,
+} from "@zcode/shared";
+import {
+  COMMAND_QUERY_UNAVAILABLE_REASON,
+  COMMANDS_REQUIRING_BASE_REVISION,
+  PROTOCOL_V4_LIMITS,
+  commandEnvelopeSchema,
+  commandPayloadSchemas,
+  conversationRowSchema,
+  conversationTopicFrameSchema,
+  commandsQueryParamsSchema,
+  composerPredictionsSchema,
+  conversationTopicWireFrameSchema,
+  encodeTopicWireFrames,
+  measureTopicNotificationEnvelopeBytes,
+  projectWebCommandAck,
+  queueItemSchema,
+  subscribeParamsSchema,
+  v4ConversationRowsRangeParamsSchema,
+  webCreateSessionPayloadSchema,
+  type ClientHello,
+  type CommandAck,
+  type CommandEnvelope,
+  type CommandPayloadMap,
+  type CommandType,
+  type ConversationDelta,
+  type ConversationCommandCatalogEntry,
+  type ConversationTopicFrame,
+  type ConversationTopicWireFrame,
+  type HelloMessage,
+  type QueueItem,
+  type ReturnedConversationInput,
+  type StatePatch,
+  type SubagentRow,
+  type WebCommandAck,
+  type WebCommandsQueryResult,
+  type WebCreateSessionPayload,
+  type WireConversationRow,
+} from "@zcode/shared/zcode-protocol-v4";
+import type {
+  IZCodeAgentService,
+  RecentChatDirectory,
+  RecentChatSession,
+  WebAIReqAgent,
+  ZCodeAgentSessionTarget,
+  ZCodeAgentSubagentRowsRangeParams,
+  ZCodeAgentSubagentRowsRangeResult,
+  ZCodeAgentSendSubagentTextParams,
+  ZCodeAgentSubagentSummary,
+} from "@zcode/services/zcode-agent";
+import { zcodeAgentSendSubagentTextParamsSchema } from "@zcode/services/zcode-agent";
+import type {
+  AIReqNativeBridge,
+  AIReqNativeReviewWork,
+  ProductionStore,
+} from "../aireq/contract.js";
+import { withAIReqIdentity } from "../aireq/contract.js";
+import {
+  OmpSubagentUnavailable,
+  type OmpEngine,
+  type OmpJournal,
+  type OmpSessionManager,
+  type OmpSubagentTarget,
+  type OmpTurn,
+} from "../production/omp.js";
+import { DEFAULT_RESEARCH_AGENT } from "../production/research-agent.js";
+import { NativeRows } from "../production/native-rows.js";
+import { NativeStorage } from "../production/native-storage.js";
+import { sameOmpUsage } from "../production/omp-usage.js";
+import {
+  compareRecentChats,
+  TuiChatConflict,
+  type TuiChatHistory,
+  type TuiChatSource,
+  type TuiChatSummary,
+} from "../production/tui-chat-history.js";
+import { businessRule } from "../aireq/errors.js";
+import { readSkills } from "../aireq/skills.js";
+import {
+  buildConversationSnapshot,
+  projectSessionExecution,
+  projectSessionQueue,
+  workspaceKeyOf,
+  workspaceRefOf,
+  type ActiveTurn,
+  type InputContext,
+  type QueuedInput,
+  type SessionRuntime,
+  type SessionRecord,
+} from "./runtime.js";
+
+type P<M> = M extends (first: infer A, ...rest: never) => unknown ? A : never;
+type AR<M> = M extends (...args: never) => infer RT ? Awaited<RT> : never;
+type TextSubmission = CommandPayloadMap["sendText"];
+export interface ProductionNativeOptions {
+  engine: OmpEngine;
+  store: ProductionStore;
+}
+type TuiWrite = { manager: OmpSessionManager; taken?: true };
+type TuiSnapshot = NonNullable<
+  NonNullable<Awaited<ReturnType<TuiChatHistory["open"]>>>["snapshot"]
+>;
+type NativeInput = {
+  commandId: string;
+  clientId: string;
+  text: string;
+  attachments?: QueueItem["attachments"];
+  conversationQuotes?: QueueItem["conversationQuotes"];
+  context?: InputContext;
+  documentReview?: AIReqNativeReviewWork;
+  writer?: OmpSessionManager;
+  skillDesignActor?: ReturnType<AIReqNativeBridge["prepareNativeInput"]>;
+};
+type StandaloneChat = {
+  actorKey(): string;
+  resolveDirectory(path: string): Promise<string>;
+  tuiHistory?: TuiChatHistory;
+};
+const BUILTIN_COMMANDS = [
+  {
+    name: "session",
+    description: "查看当前会话（/session 或 /session info）。",
+    source: "builtin",
+  },
+  { name: "rename", description: "修改当前会话标题（/rename <title>）。", source: "builtin" },
+] as const satisfies readonly ConversationCommandCatalogEntry[];
+
+type ParsedInput =
+  | { kind: "text"; context?: InputContext }
+  | { kind: "builtin"; name: (typeof BUILTIN_COMMANDS)[number]["name"]; args: string }
+  | { kind: "rejected"; message: string };
+
+// 单次请求可超过物理帧上限，但队列全量投影仍须给逻辑帧的其他字段留空间。
+const CHAT_COMMAND_MAX_BYTES = PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes / 4;
+const RECENT_CHAT_LIMIT = 5;
+const CHAT_QUEUE_MAX_BYTES = PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes / 2;
+const ompLog = createServiceLogger("omp-session");
+
+const AIREQ_COMMANDS: ReadonlySet<CommandType> = new Set([
+  "createSession",
+  "sendText",
+  "stop",
+  "renameSession",
+  "switchModelConfig",
+  "switchRoleModels",
+  "acknowledgeReturnedInputs",
+]);
+const CHAT_COMMANDS: ReadonlySet<CommandType> = new Set([
+  "createSession",
+  "sendText",
+  "stop",
+  "switchModelConfig",
+  "switchRoleModels",
+  "acknowledgeReturnedInputs",
+]);
+
+// Channel 的扁平工作区目标复用 wire 的实际输入规则；仅保留连接 facade 注入的可信载体。
+const workspaceTargetShape = {
+  workspacePath: z.string(),
+  workspaceIdentity: z.string().optional(),
+  __zcodeTrustedV4Connection: z.unknown().optional(),
+};
+const conversationSubscribeInputSchema = subscribeParamsSchema
+  .omit({ topic: true, visibility: true, retryInitialization: true })
+  .extend({
+    ...workspaceTargetShape,
+    sessionId: z.string(),
+  });
+const conversationRowsRangeInputSchema = v4ConversationRowsRangeParamsSchema
+  .omit({ workspace: true, clientMode: true })
+  .extend(workspaceTargetShape);
+const subagentTargetInputSchema = z.strictObject({
+  ...workspaceTargetShape,
+  sessionId: z.string(),
+});
+const subagentRangeInputSchema = subagentTargetInputSchema.extend({
+  agentId: z.string().min(1),
+  beforeRowId: v4ConversationRowsRangeParamsSchema.shape.beforeRowId,
+  limit: v4ConversationRowsRangeParamsSchema.shape.limit,
+});
+const subagentSendInputSchema = zcodeAgentSendSubagentTextParamsSchema
+  .omit({ remoteSessionId: true })
+  .extend(workspaceTargetShape);
+type AssignedSubagent = {
+  summary: Pick<ZCodeAgentSubagentSummary, "id" | "name" | "status">;
+  agentId: string;
+  parentToolCallId?: string;
+  turnId: string;
+  journal?: OmpJournal;
+  scout?: boolean;
+};
+const SUBAGENT_RECEIPT_PREFIX = "subagent:";
+const SUBAGENT_UNAVAILABLE = "fault.conversation.subagentUnavailable";
+const SUBAGENT_UNDELIVERED = "fault.conversation.subagentInputUndelivered";
+
+function isBusinessRule(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "BUSINESS_RULE_VIOLATION";
+}
+const conversationCatalogInputSchema = z.strictObject({
+  workspacePath: z.string(),
+  workspaceIdentity: z.string().optional(),
+  sessionId: z.string().optional(),
+});
+const chatDraftCommandCatalogInputSchema = conversationCatalogInputSchema.extend({
+  historyProjectSessionId: z.string().min(1).optional(),
+});
+const strictConversationTopicFrameSchema = conversationTopicFrameSchema.strict();
+
+interface ConversationSubscription {
+  sessionId: string;
+  ordinal: number;
+  actor: string;
+  canRead?: () => boolean;
+}
+
+function assertFrame<T>(schema: { parse: (value: unknown) => T }, value: unknown): T {
+  return schema.parse(value);
+}
+
+export class NativeZCodeAgentService implements IZCodeAgentService {
+  private readonly storage: NativeStorage;
+  private readonly guideDispatch = new WeakMap<SessionRecord, () => void>();
+  private readonly renames = new Map<
+    string,
+    {
+      digest: string;
+      source: TuiChatSource | undefined;
+      result: Promise<TuiChatSource | undefined>;
+    }
+  >();
+  private tuiChatIndex = new Map<string, TuiChatSummary>();
+  private readonly openingTuiChats = new Map<string, Promise<void>>();
+  private readonly conversationFrameEmitter = new Emitter<ConversationTopicWireFrame>();
+  private readonly conversationSubs = new Map<string, ConversationSubscription>();
+
+  private readonly commandResults = new Map<string, { digest: string; ack: CommandAck }>();
+  private readonly subagentDecisions = new Map<
+    string,
+    { digest: string; result: Promise<CommandAck> }
+  >();
+  private readonly uploads = new Map<
+    string,
+    {
+      sessionId: string;
+      actor: string;
+      workspaceKey: string;
+      fileName: string;
+      mime: string;
+      totalBytes: number;
+      totalChunks: number;
+      checksum: string;
+      chunks: Buffer[];
+      ref?: string;
+    }
+  >();
+  private readonly attachments = new Map<
+    string,
+    {
+      actor: string;
+      sessionId: string;
+      bytes: Buffer;
+      mime: string;
+      fileName: string;
+      workspaceKey: string;
+      returnedToDraft?: true;
+    }
+  >();
+  constructor(
+    private readonly runtime: SessionRuntime,
+    private readonly business:
+      | {
+          assertNativeWritable(sessionId: string): void;
+          prepareNativeInput: AIReqNativeBridge["prepareNativeInput"];
+          prepareOmpTurn: AIReqNativeBridge["prepareOmpTurn"];
+          getNativeBinding: AIReqNativeBridge["getNativeBinding"];
+          getDiscussionSkillDirectory: AIReqNativeBridge["getDiscussionSkillDirectory"];
+          captureNativeReadPermission: AIReqNativeBridge["captureNativeReadPermission"];
+          recentDiscussionTarget: AIReqNativeBridge["recentDiscussionTarget"];
+          isPublishedNativeSession(sessionId: string): boolean;
+          actorKey(): string;
+          registerNativeDraft(
+            sessionId: string,
+            workspace: { workspacePath: string; workspaceIdentity?: string },
+            original: () => boolean,
+            exists: () => boolean,
+          ): void;
+        }
+      | undefined,
+    private readonly standalone: StandaloneChat | undefined,
+    private readonly production: ProductionNativeOptions,
+  ) {
+    this.storage = new NativeStorage(production.store, standalone ? "chat" : "team");
+    this.storage.restore(runtime.sessions, this.commandResults, this.uploads, this.attachments);
+    if (!business) return;
+    for (const session of runtime.sessions.values()) {
+      if (!session.draftCreatorActor) continue;
+      const actor = session.draftCreatorActor;
+      const split = actor.indexOf(":");
+      withAIReqIdentity(
+        { employeeId: actor.slice(0, split), clientId: actor.slice(split + 1) },
+        () =>
+          business.registerNativeDraft(
+            session.sessionId,
+            session.workspaceRef,
+            () =>
+              runtime.sessions.get(session.sessionId) === session &&
+              session.phase === "draft" &&
+              !session.rows.length &&
+              !session.queuedInputs.length &&
+              session.activeTurn === null,
+            () => runtime.sessions.get(session.sessionId) === session,
+          ),
+      );
+    }
+  }
+
+  private actorKey(): string {
+    return this.standalone ? this.standalone.actorKey() : this.business!.actorKey();
+  }
+
+  private sessionUnavailable(): Error {
+    return businessRule(
+      this.standalone
+        ? "会话不存在或当前无法访问。"
+        : "会话不存在或当前无法访问，请返回需求重新打开。",
+    );
+  }
+
+  async listRecentChatSessions(): Promise<RecentChatDirectory[]> {
+    const directories = await this.chatSessionDirectories(RECENT_CHAT_LIMIT);
+    return directories.map(({ sessions: [first, ...rest] }) => ({
+      sessions: [first.entry, ...rest.map(({ entry }) => entry)],
+    }));
+  }
+
+  async listRecentAIReqDiscussions(...args: unknown[]) {
+    z.tuple([]).parse(args);
+    const business = this.business;
+    if (!business) throw new Error("当前连接不支持 AIReq 最近讨论。");
+    const employeeId = this.actorKey().split(":", 1)[0];
+    await this.storage.waitForCommit();
+    const entries = [];
+    for (const session of this.runtime.sessions.values()) {
+      if (!session.rows.some((row) => row.kind === "userInput" && row.origin === "realUser"))
+        continue;
+      const target = business.recentDiscussionTarget(session.sessionId);
+      if (!target) continue;
+      const participated = session.rows.some((row) => {
+        if (row.kind !== "userInput" || !row.sourceCommandId || !row.clientId) return false;
+        // 会话输入行证明已实际交付；持久化收据验证该浏览器输入的工号。
+        const key = this.receiptKey(`${employeeId}:${row.clientId}`, session.workspaceRef, {
+          sessionId: session.sessionId,
+          commandId: row.sourceCommandId,
+        });
+        const ack = this.commandResults.get(key)?.ack;
+        return ack?.status === "accepted" && ack.result?.type === "inputAccepted";
+      });
+      entries.push({
+        ...target,
+        lastActivityAt: session.lastActivityAt,
+        running:
+          Boolean(session.activeTurn && !session.activeTurn.documentReview) ||
+          this.production.engine.hasRunningDiscussionScout(session.sessionId),
+        participated,
+      });
+    }
+    return entries.sort(
+      (a, b) =>
+        Number(b.running) - Number(a.running) ||
+        Number(b.participated) - Number(a.participated) ||
+        b.lastActivityAt - a.lastActivityAt,
+    );
+  }
+
+  async listChatMentionDirectories() {
+    // 补全必须能搜索完整可见历史，不受侧栏最近会话数量限制，也不替换侧栏打开索引。
+    return this.chatSessionDirectories(Number.POSITIVE_INFINITY);
+  }
+
+  private async chatSessionDirectories(limit: number) {
+    if (!this.standalone) throw new Error("当前连接不支持聊天最近列表。");
+    const history = this.standalone.tuiHistory;
+    const tui = await history?.list(limit);
+    const byNativeId = new Map<string, SessionRecord>();
+    const candidates: Array<{
+      sessionId: string;
+      directory: string;
+      createdAt: number;
+      lastActivityAt: number;
+      entry: RecentChatSession;
+      source?: TuiChatSummary;
+    }> = [];
+    for (const session of this.runtime.sessions.values()) {
+      if (!session.chatDirectory || (session.tuiSource && !history?.owns(session.tuiSource)))
+        continue;
+      if (session.tuiSource?.file) {
+        if (session.tuiSource.nativeId) byNativeId.set(session.tuiSource.nativeId, session);
+        if (!session.activeTurn) continue;
+      }
+      if (!session.rows.some((row) => row.kind === "userInput")) continue;
+      const { workspacePath, workspaceIdentity } = session.workspaceRef;
+      candidates.push({
+        sessionId: session.sessionId,
+        directory: session.chatDirectory,
+        createdAt: session.createdAt,
+        lastActivityAt: session.lastActivityAt,
+        entry: {
+          workspacePath,
+          ...(workspaceIdentity === undefined ? {} : { workspaceIdentity }),
+          sessionId: session.sessionId,
+          title: session.meta.title,
+        },
+      });
+    }
+    for (const source of tui ?? []) {
+      const paired = byNativeId.get(source.nativeId) ?? this.runtime.sessions.get(source.sessionId);
+      if (paired?.activeTurn) continue;
+      const local = paired?.chatDirectory === source.directory ? paired : undefined;
+      const sessionId = local?.sessionId ?? source.sessionId;
+      candidates.push({
+        ...source,
+        sessionId,
+        entry: {
+          ...(local?.workspaceRef ?? workspaceRefOf({ workspacePath: source.directory })),
+          sessionId,
+          title: source.title,
+        },
+        source,
+      });
+    }
+    candidates.sort(compareRecentChats);
+    type Candidate = (typeof candidates)[number];
+    const directories = new Map<string, { sessions: [Candidate, ...Candidate[]] }>();
+    const index = new Map<string, TuiChatSummary>();
+    for (const candidate of candidates) {
+      const { directory, entry, source } = candidate;
+      const group = directories.get(directory);
+      if (group ? group.sessions.length === limit : directories.size === limit) continue;
+      if (group) group.sessions.push(candidate);
+      else directories.set(directory, { sessions: [candidate] });
+      if (source) index.set(entry.sessionId, source);
+    }
+    if (limit === RECENT_CHAT_LIMIT) this.tuiChatIndex = index;
+    return [...directories.values()];
+  }
+
+  private async openTuiChat(params: {
+    sessionId: string;
+    workspacePath: string;
+    workspaceIdentity?: string;
+  }): Promise<void> {
+    const history = this.standalone?.tuiHistory;
+    const source = this.tuiChatIndex.get(params.sessionId);
+    const engine = this.production.engine;
+    const existing = this.runtime.sessions.get(params.sessionId);
+    if (!history || existing?.activeTurn || (existing && !existing.tuiSource)) return;
+    if (existing?.tuiSource && !history.owns(existing.tuiSource)) return;
+    const target =
+      source ??
+      (existing?.tuiSource?.file
+        ? { ...existing.tuiSource, file: existing.tuiSource.file }
+        : undefined);
+    const directory = source?.directory ?? existing?.chatDirectory;
+    if (!target || !directory) return;
+    const workspaceRef = existing?.workspaceRef ?? workspaceRefOf({ workspacePath: directory });
+    const workspaceKey = workspaceKeyOf(workspaceRef);
+    if (
+      existing
+        ? !this.matchesWorkspace(existing, params)
+        : params.workspacePath !== directory || workspaceKeyOf(params) !== workspaceKey
+    )
+      throw this.sessionUnavailable();
+    const opening = this.openingTuiChats.get(params.sessionId);
+    if (opening) return opening;
+    const revision = existing?.revision;
+    const load = (async () => {
+      // 目录索引只给出 SDK 原生路径；实际正文始终从当前 journal 读取。
+      const opened = await history.open(
+        { ...target, version: existing?.tuiSource?.version },
+        directory,
+        params.sessionId,
+        false,
+        existing?.rows,
+      );
+      const snapshot = opened?.snapshot;
+      if (!snapshot) return;
+      if (existing) {
+        if (!existing.activeTurn && existing.revision === revision)
+          this.replaceTuiProjection(existing, snapshot);
+        return;
+      }
+      const skills = await engine.skills(directory);
+      const session: SessionRecord = {
+        sessionId: params.sessionId,
+        workspaceRef,
+        workspaceKey,
+        chatDirectory: directory,
+        skills,
+        logEpoch: this.runtime.newLogEpoch(),
+        seq: 0,
+        revision: 0,
+        phase: snapshot.phase,
+        createdAt: source?.createdAt ?? snapshot.lastActivityAt,
+        lastActivityAt: snapshot.lastActivityAt,
+        meta: { title: snapshot.title, titleSource: snapshot.customTitle ? "custom" : "generated" },
+        tuiSource: snapshot.source,
+        rows: snapshot.rows,
+        usage: snapshot.usage,
+        plan: null,
+        queuedInputs: [],
+        nextAdmissionSeq: 1,
+        activeTurn: null,
+        config: this.initialConfig(),
+      };
+      this.applyTuiModel(session, snapshot);
+      this.storeNewSession(session);
+    })();
+    this.openingTuiChats.set(params.sessionId, load);
+    try {
+      await load;
+    } catch {
+      throw this.sessionUnavailable();
+    } finally {
+      this.openingTuiChats.delete(params.sessionId);
+    }
+  }
+
+  private applyTuiModel(session: SessionRecord, snapshot: TuiSnapshot): void {
+    if (session.explicitModelSelection) return;
+    const engine = this.production.engine;
+    const selection = snapshot.selection;
+    const config =
+      (selection &&
+        (engine.config(selection, session.chatDirectory) ?? engine.config(selection))) ||
+      engine.config(undefined, session.chatDirectory) ||
+      engine.config();
+    if (config) Object.assign(session.config, config);
+  }
+
+  private replaceTuiProjection(session: SessionRecord, snapshot: TuiSnapshot): void {
+    const prior = session.tuiSource;
+    const next = snapshot.source;
+    // 只升级工具投影且原生日志未变时，保留实时读取到的 OMP 状态。
+    const sameJournal =
+      next.version?.startsWith("v10:") &&
+      /^v[789]:/.test(prior?.statusVersion ?? "") &&
+      prior?.statusVersion?.slice(3) === next.version.slice(4);
+    const retainStatus =
+      prior !== undefined &&
+      next.version !== undefined &&
+      (prior.statusVersion === next.version || sameJournal) &&
+      prior.root === next.root &&
+      prior.file === next.file &&
+      prior.nativeId === next.nativeId;
+    const retainedContext =
+      next.version?.startsWith("v6:") &&
+      prior?.version !== undefined &&
+      /^v[45]:/.test(prior.version) &&
+      prior.version.slice(3) === next.version.slice(3)
+        ? session.usage.contextWindow
+        : null;
+    session.tuiSource = retainStatus ? { ...next, statusVersion: next.version } : next;
+    session.rows = snapshot.rows;
+    if (!retainStatus) session.usage = snapshot.usage;
+    if (!retainStatus && retainedContext) {
+      // 只在日志内容未变化且仅升级投影版本时沿用已经从原生 SDK 采集的上下文。
+      const { usedTokens, maxTokens, autoCompactThresholdTokens, breakdown } = retainedContext;
+      session.usage.contextWindow = {
+        usedTokens,
+        maxTokens,
+        autoCompactThresholdTokens,
+        ...(breakdown && { breakdown }),
+        ...(snapshot.usage.contextWindow?.cache && { cache: snapshot.usage.contextWindow.cache }),
+      };
+    }
+    session.meta = {
+      title: snapshot.title,
+      titleSource: snapshot.customTitle ? "custom" : "generated",
+    };
+    session.phase = snapshot.phase;
+    delete session.composerPrediction;
+    session.lastActivityAt = snapshot.lastActivityAt;
+    delete session.lastError;
+    session.logEpoch = this.runtime.newLogEpoch();
+    session.seq = 0;
+    session.revision += 1;
+    this.applyTuiModel(session, snapshot);
+    this.storage.saveSession(session);
+    const payload = { kind: "snapshot", snapshot: buildConversationSnapshot(session) } as const;
+    for (const [id, sub] of this.conversationSubs) {
+      if (sub.sessionId === session.sessionId)
+        this.emitConversationFrame(session, payload, "recovery", id);
+    }
+  }
+
+  private async prepareTuiWrite(
+    sessionId: string,
+    workspace: { workspacePath: string; workspaceIdentity?: string },
+    envelope: CommandEnvelope,
+  ): Promise<TuiWrite | undefined> {
+    const history = this.standalone?.tuiHistory;
+    if (!history || envelope.type !== "sendText") return;
+    if (!this.runtime.sessions.has(sessionId)) await this.openTuiChat({ ...workspace, sessionId });
+    const session = this.ensureSession({ sessionId, workspace });
+    const source = session.tuiSource;
+    const directory = session.chatDirectory;
+    const payload = envelope.payload as TextSubmission;
+    if (
+      !source?.file ||
+      !directory ||
+      session.activeTurn ||
+      !payload.text.trim() ||
+      payload.expectedForegroundExecutionId ||
+      this.parseConversationInput(payload.text, session.skills).kind !== "text"
+    )
+      return;
+    if (this.production.engine.ownsParentWriter("chat", sessionId, source)) return;
+    let writer: OmpSessionManager | undefined;
+    try {
+      const opened = await history.open(
+        { ...source, file: source.file },
+        directory,
+        sessionId,
+        true,
+        session.rows,
+      );
+      writer = opened?.manager;
+      if (!writer) throw this.sessionUnavailable();
+      if (opened?.snapshot) this.replaceTuiProjection(session, opened.snapshot);
+      return { manager: writer };
+    } catch (error) {
+      await writer?.close();
+      if (error instanceof TuiChatConflict) throw error;
+      throw new TuiChatConflict("无法打开原 OMP 会话，请重新打开历史后重试。");
+    }
+  }
+
+  // ── 帧发射 ──
+
+  private emitConversationFrame(
+    session: SessionRecord,
+    payload: ConversationTopicFrame["payload"],
+    ...delivery: ["online"] | ["initial" | "recovery", subscriptionId: string]
+  ): void {
+    const topic = `conversation/${session.sessionId}`;
+    const isDelta = payload.kind === "deltas";
+    const fromSeq = isDelta ? session.seq : 0;
+    const toSeq = isDelta ? session.seq + 1 : session.seq;
+    const [deliveryKind, targetSubscriptionId] = delivery;
+    const wireFrames: ConversationTopicWireFrame[] = [];
+    const delivered: ConversationSubscription[] = [];
+    const subscriptions =
+      targetSubscriptionId === undefined
+        ? this.conversationSubs
+        : ([[targetSubscriptionId, this.conversationSubs.get(targetSubscriptionId)]] as const);
+    for (const [subscriptionId, sub] of subscriptions) {
+      if (sub?.sessionId !== session.sessionId || sub.canRead?.() === false) continue;
+      const returnedInputs = session.returnedInputs?.get(sub.actor);
+      let projected = payload;
+      if (returnedInputs?.length) {
+        projected =
+          payload.kind === "snapshot"
+            ? {
+                ...payload,
+                snapshot: {
+                  ...payload.snapshot,
+                  queue: { ...payload.snapshot.queue, returnedInputs },
+                },
+              }
+            : {
+                ...payload,
+                deltas: payload.deltas.map((delta) =>
+                  delta.op === "state.updated" && delta.patch.queue
+                    ? {
+                        ...delta,
+                        patch: { ...delta.patch, queue: { ...delta.patch.queue, returnedInputs } },
+                      }
+                    : delta,
+                ),
+              };
+      }
+      const frame: ConversationTopicFrame = {
+        topic,
+        subscriptionId,
+        fromSeq,
+        toSeq,
+        sentAt: Date.now(),
+        payload: projected,
+      };
+      const logical = strictConversationTopicFrameSchema.parse(fitSnapshotTail(frame));
+      for (const wire of encodeTopicWireFrames(logical, {
+        deliveryKind,
+        logicalFrameId: createUuid(),
+        logicalFrameOrdinal: sub.ordinal + 1,
+        topic,
+        subscriptionId,
+        measurePhysicalFrameBytes: (candidate) =>
+          measureTopicNotificationEnvelopeBytes(candidate).maxBytes,
+      })) {
+        wireFrames.push(conversationTopicWireFrameSchema.parse(wire));
+      }
+      delivered.push(sub);
+    }
+    // 校验整批之后一起提交水位，分片不产生额外 seq 或订阅 ordinal。
+    if (isDelta) {
+      session.seq = toSeq;
+      this.storage.saveSession(session, payload.deltas);
+    }
+    for (const sub of delivered) sub.ordinal += 1;
+    const publish = () => {
+      for (const wire of wireFrames) this.conversationFrameEmitter.fire(wire);
+    };
+    this.storage.afterCommit(publish);
+  }
+
+  /** 应用一个 state patch 并以 deltas 帧下发（control/usage/plan 等 A 区键）。 */
+  private patchState(
+    session: SessionRecord,
+    patch: StatePatch,
+    deltas: ConversationDelta[] = [],
+  ): void {
+    session.revision += 1;
+    const fullPatch: StatePatch = { ...patch, revision: session.revision };
+    this.emitConversationFrame(
+      session,
+      { kind: "deltas", deltas: [{ op: "state.updated", patch: fullPatch }, ...deltas] },
+      "online",
+    );
+  }
+
+  private appendRow(session: SessionRecord, row: WireConversationRow, patch?: StatePatch): void {
+    session.rows.push(row);
+    const deltas: ConversationDelta[] = [{ op: "row.appended", row }];
+    if (patch) {
+      this.patchState(session, patch, deltas);
+      return;
+    }
+    this.emitConversationFrame(session, { kind: "deltas", deltas }, "online");
+  }
+
+  private upsertRow(session: SessionRecord, row: WireConversationRow): void {
+    const index = session.rows.findIndex((existing) => existing.rowId === row.rowId);
+    if (index >= 0) session.rows[index] = row;
+    this.emitConversationFrame(
+      session,
+      { kind: "deltas", deltas: [{ op: "row.upserted", row }] },
+      "online",
+    );
+  }
+
+  private nextRowId(session: SessionRecord): number {
+    const last = session.rows.at(-1);
+    return (last?.rowId ?? -1) + 1;
+  }
+
+  private async runTurn(
+    session: SessionRecord,
+    input: NativeInput,
+    owner: ActiveTurn,
+  ): Promise<void> {
+    const { startedAt, foregroundExecutionId } = owner.work;
+    const { signal } = owner.controller;
+    const modelSelection = session.config.modelSelection;
+    const documentReview = input.documentReview;
+    const model = documentReview ? undefined : (modelSelection?.modelId ?? session.config.model);
+    const turnId = foregroundExecutionId;
+    const responseId = `resp_${createUuid()}`;
+    session.lastActivityAt = startedAt;
+    session.phase = "running";
+    delete session.lastError;
+    session.composerPrediction = { turnId, choices: [] };
+    this.patchExecution(session);
+
+    const turnHeader: Extract<WireConversationRow, { kind: "turnHeader" }> = {
+      kind: "turnHeader",
+      rowId: this.nextRowId(session),
+      turnId,
+      entityId: `entity_${createUuid()}`,
+      createdAt: startedAt,
+      createdAtSeq: session.seq,
+      origin: "userInput",
+      executionKind: "agent",
+      sourceCommandId: input.commandId,
+      state: "running",
+      startedAt,
+    };
+    this.appendRow(session, turnHeader);
+    const enter = (submitted: NativeInput, fromPendingGuide = false) => {
+      this.appendRow(
+        session,
+        {
+          kind: "userInput",
+          rowId: this.nextRowId(session),
+          turnId,
+          entityId: `entity_${createUuid()}`,
+          createdAt: Date.now(),
+          createdAtSeq: session.seq,
+          text: submitted.text,
+          origin: "realUser",
+          sourceCommandId: submitted.commandId,
+          clientId: submitted.clientId,
+          attachments: submitted.attachments,
+          conversationQuotes: submitted.conversationQuotes,
+          modelSelection,
+        },
+        fromPendingGuide ? { queue: projectSessionQueue(session) } : undefined,
+      );
+    };
+
+    let undeliveredSkill = Boolean(this.standalone && input.context);
+    const onSkillDelivered = undeliveredSkill
+      ? () => {
+          undeliveredSkill = false;
+          enter(input);
+        }
+      : undefined;
+
+    try {
+      if (!undeliveredSkill) enter(input);
+      await this.runOmpTurn(session, input, owner, enter, onSkillDelivered);
+      signal.throwIfAborted();
+      this.returnPendingInputs(session, false);
+      this.finalizeTurn(session, turnHeader, owner, startedAt);
+    } catch (error) {
+      if (undeliveredSkill && session.activeTurn === owner) {
+        this.returnDraftInput(session, input.clientId, {
+          sourceCommandId: input.commandId,
+          text: input.text,
+          attachments: [],
+        });
+      }
+      if (signal.aborted && session.activeTurn === owner) {
+        if (documentReview) documentReview.settle("failed", `${documentReview.title}已停止。`);
+        this.interruptTurn(session, turnHeader, owner);
+        return;
+      }
+      if (signal.aborted || session.activeTurn !== owner) return;
+      const publicOmpError =
+        error instanceof Error && "publicMessage" in error && error.publicMessage === true
+          ? error.message
+          : "本轮执行未完成。请查看工作过程中的失败详情后重试。";
+      ompLog.warn(undefined, "OMP turn failed", {
+        kind: error instanceof Error ? error.name : "UnknownError",
+      });
+      const message = documentReview?.settle("failed", publicOmpError) ?? publicOmpError;
+      this.appendRow(session, {
+        kind: "assistantText",
+        rowId: this.nextRowId(session),
+        turnId,
+        entityId: `entity_${createUuid()}`,
+        createdAt: Date.now(),
+        createdAtSeq: session.seq,
+        assistantResponseId: responseId,
+        text: message,
+        state: "failed",
+        model,
+      });
+      this.interruptTurn(session, turnHeader, owner, message, !undeliveredSkill);
+      if (undeliveredSkill) this.maybeStartFollowUp(session);
+    }
+  }
+
+  private ompInput(input: NativeInput, prompt: string) {
+    if (this.standalone && input.context?.skill)
+      return { prompt: input.text, skillName: input.context.skill.name };
+    const nativeSkillName = input.context?.nativeSkillName;
+    const parts = [
+      buildPromptWithConversationSelections(
+        nativeSkillName ? input.text : prompt,
+        input.conversationQuotes ?? [],
+      ),
+    ];
+    if (this.business && input.context?.skill) {
+      parts.push(
+        JSON.stringify({
+          skill: input.context.skill.name,
+          instructions: input.context.skill.body,
+          arguments: input.context.args,
+        }),
+      );
+    }
+    const images: NonNullable<OmpTurn["images"]> = [];
+    for (const ref of input.attachments ?? []) {
+      const file = this.attachments.get(ref.ref);
+      if (!file) throw businessRule("输入附件已失效，请重新上传。");
+      if (["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.mime)) {
+        images.push({ type: "image", mimeType: file.mime, data: file.bytes.toString("base64") });
+      } else {
+        // 只将可无损解码的文本作为正文；二进制数据不能替换为空字符串或伪装成已读取。
+        let content: string;
+        try {
+          content = new TextDecoder("utf-8", { fatal: true }).decode(file.bytes);
+        } catch {
+          throw businessRule(`当前模型输入不支持附件「${file.fileName}」的二进制格式。`);
+        }
+        if (content.includes("\0")) throw businessRule(`附件「${file.fileName}」不是可读文本。`);
+        parts.push(JSON.stringify({ attachment: file.fileName, content }));
+      }
+    }
+    return { prompt: parts.join("\n\n"), images, skillName: nativeSkillName };
+  }
+
+  private async runOmpReview(
+    session: SessionRecord,
+    owner: ActiveTurn,
+    review: AIReqNativeReviewWork,
+  ): Promise<void> {
+    const { signal } = owner.controller;
+    const turnId = owner.work.foregroundExecutionId;
+    const context = await review.prepareOmp(signal);
+    signal.throwIfAborted();
+    const { engine } = this.production;
+    let parentJournal: OmpJournal | undefined;
+    for (let i = session.rows.length - 1; i >= 0; i--) {
+      const row = session.rows[i]!;
+      if (row.kind !== "userInput") continue;
+      parentJournal =
+        engine.transcriptJournal("aireq", session.sessionId, row.turnId) ??
+        engine.reviewChild(session.sessionId, row.turnId)?.journal;
+      if (parentJournal) break;
+    }
+    const selection = await engine.reviewSelection(context.cwd, session.config.roleModels?.slow);
+    signal.throwIfAborted();
+    let projected: SubagentRow | undefined;
+    const report = await engine.runReview({
+      sessionId: session.sessionId,
+      turnId,
+      ...context,
+      parentJournal,
+      selection,
+      signal,
+      onChild: ({ id, name, status, report }) => {
+        if (session.activeTurn !== owner) return;
+        const prior = projected;
+        const now = Date.now();
+        projected = {
+          ...prior,
+          kind: "subagent",
+          rowId: prior?.rowId ?? this.nextRowId(session),
+          turnId,
+          createdAt: prior?.createdAt ?? now,
+          createdAtSeq: prior?.createdAtSeq ?? session.seq,
+          agentId: id,
+          subagentType: name,
+          status,
+          summaryText: report ?? prior?.summaryText ?? "",
+          startedAt: prior?.startedAt ?? now,
+          ...(status !== "running" && { endedAt: now }),
+        };
+        if (prior) this.upsertRow(session, projected);
+        else this.appendRow(session, projected);
+      },
+    });
+    signal.throwIfAborted();
+    const text = review.settle("completed", report);
+    this.appendRow(session, {
+      kind: "assistantText",
+      rowId: this.nextRowId(session),
+      turnId,
+      entityId: `entity_${createUuid()}`,
+      createdAt: Date.now(),
+      createdAtSeq: session.seq,
+      text,
+      state: "complete",
+      model: selection.modelId,
+    });
+  }
+
+  private async runOmpTurn(
+    session: SessionRecord,
+    input: NativeInput,
+    owner: ActiveTurn,
+    enter: (submitted: NativeInput, fromPendingGuide: boolean) => void,
+    onSkillDelivered?: () => void,
+  ): Promise<void> {
+    // 输入行与回执一并落库之后才能交给 SDK，防止事务回滚后仍产生外部工具副作用。
+    await this.storage.waitForCommit();
+    const { engine } = this.production;
+    const { signal } = owner.controller;
+    if (input.documentReview) {
+      await this.runOmpReview(session, owner, input.documentReview);
+      return;
+    }
+    const key = JSON.stringify([this.standalone ? "chat" : "aireq", session.sessionId, null]);
+    const current = () => !signal.aborted && session.activeTurn === owner;
+    const logEpoch = session.logEpoch;
+    const context = await this.business?.prepareOmpTurn(
+      session.sessionId,
+      input.context?.args ?? input.text,
+      input.skillDesignActor,
+    );
+    try {
+      signal.throwIfAborted();
+      const cwd = context?.cwd ?? session.chatDirectory;
+      if (!cwd) throw businessRule("未找到 OMP 会话的工作目录。");
+      const rows = new NativeRows({
+        turnId: owner.work.foregroundExecutionId,
+        model: session.config.model,
+        showChatToolDetails: Boolean(this.standalone),
+        filePreviewRoot:
+          context?.workMode === "requirements" || context?.workMode === "solution"
+            ? cwd
+            : undefined,
+        base: () => ({
+          rowId: this.nextRowId(session),
+          createdAt: Date.now(),
+          createdAtSeq: session.seq,
+        }),
+        append: (row) => this.appendRow(session, row),
+        upsert: (row) => this.upsertRow(session, row),
+        appendText: (row, append) => {
+          const index = session.rows.findIndex((existing) => existing.rowId === row.rowId);
+          if (index < 0) throw new Error("OMP 增量缺少起始行。");
+          session.rows[index] = row;
+          this.emitConversationFrame(
+            session,
+            {
+              kind: "deltas",
+              deltas: [{ op: "row.delta", rowId: row.rowId, path: "text", append }],
+            },
+            "online",
+          );
+        },
+        setPlan: (plan) => {
+          session.plan = plan;
+          this.patchState(session, { plan });
+        },
+      });
+      const requested = new Set<string>();
+      let dispatching = false;
+      const dispatch = async () => {
+        if (dispatching || !current()) return;
+        dispatching = true;
+        try {
+          while (current()) {
+            const pending = session.queuedInputs.find(
+              ({ item }) =>
+                item.delivery.admitted === "guide" && !requested.has(item.sourceCommandId),
+            );
+            if (!pending) break;
+            requested.add(pending.item.sourceCommandId);
+            const submitted = this.queuedInput(pending);
+            const payload = this.ompInput(submitted, submitted.text);
+            try {
+              await engine.steer(key, payload, () => {
+                if (session.activeTurn !== owner || (signal.aborted && !payload.skillName)) return;
+                const index = session.queuedInputs.indexOf(pending);
+                if (index < 0) return;
+                session.queuedInputs.splice(index, 1);
+                enter(submitted, true);
+              });
+            } catch (error) {
+              if (!payload.skillName) throw error;
+              const index = session.queuedInputs.indexOf(pending);
+              if (index >= 0 && current()) {
+                session.queuedInputs.splice(index, 1);
+                this.returnDraftInput(session, pending.actor, pending.item);
+                this.patchQueue(session);
+              }
+            }
+          }
+        } finally {
+          dispatching = false;
+        }
+      };
+      const selection =
+        !this.standalone || session.explicitModelSelection
+          ? session.config.modelSelection
+          : undefined;
+      try {
+        const payload = this.ompInput(input, context?.prompt ?? input.text);
+        const writer = input.writer;
+        delete input.writer;
+        const reply = await engine.run({
+          key,
+          scope: this.standalone ? "chat" : "aireq",
+          cwd,
+          ...payload,
+          signal,
+          options: context?.options,
+          workMode: context?.workMode,
+          onSkillDelivered,
+          tuiSource: session.tuiSource,
+          transcriptParent: {
+            sessionId: session.sessionId,
+            turnId: owner.work.foregroundExecutionId,
+          },
+          isParentInUse: () => this.hasParentSubscription(session.sessionId),
+          onComposerPredictions: (choices) => {
+            // 预测可能先于原生回合结束返回；只在当前回合完成后广播。
+            if (
+              signal.aborted ||
+              this.runtime.sessions.get(session.sessionId) !== session ||
+              session.composerPrediction?.turnId !== owner.work.foregroundExecutionId ||
+              (session.phase !== "running" && session.phase !== "completedSuccess")
+            )
+              return;
+            const parsed = composerPredictionsSchema.safeParse(choices);
+            if (!parsed.success) return;
+            session.composerPrediction.choices = parsed.data;
+            if (session.phase === "completedSuccess")
+              this.patchState(session, { composerPredictions: parsed.data });
+          },
+          ...(this.standalone && {
+            onSubagentDirectoryChanged: () => {
+              if (this.runtime.sessions.get(session.sessionId) === session)
+                this.patchState(session, {});
+            },
+          }),
+          writer,
+          onSharedFile: (source) => {
+            session.tuiSource = source;
+            this.storage.saveSession(session, []);
+          },
+          onSharedStatus: (source, usage) => {
+            const currentSource = session.tuiSource;
+            if (
+              !currentSource ||
+              currentSource.root !== source.root ||
+              currentSource.file !== source.file ||
+              currentSource.nativeId !== source.nativeId ||
+              (session.activeTurn && session.activeTurn !== owner)
+            )
+              return;
+            const usageChanged = !sameOmpUsage(session.usage, usage);
+            if (currentSource.statusVersion === source.version && !usageChanged) return;
+            session.tuiSource = { ...currentSource, statusVersion: source.version };
+            if (usageChanged) {
+              session.usage = usage;
+              this.patchState(session, { usage });
+            } else {
+              this.storage.saveSession(session, []);
+            }
+          },
+          selection,
+          roleModels: session.config.roleModels,
+          onReady: (config) => {
+            if (!current()) return;
+            Object.assign(session.config, config);
+            this.patchState(session, { config: { ...session.config } });
+            // 引导输入在 SDK 确认已交付前始终停留于原队列。
+            const send = () => {
+              void dispatch().catch(() =>
+                ompLog.warn(undefined, "OMP steering admission failed; undelivered input retained"),
+              );
+            };
+            this.guideDispatch.set(session, send);
+            send();
+          },
+          onText: () => {},
+          onEvent: (event) => {
+            if (current()) rows.event(event);
+          },
+          onSubagent: (event) => {
+            if (session.activeTurn === owner) rows.subagent(event);
+          },
+          onScout: ({ turnId, parentToolCallId, status, agent }, transcriptChanged) => {
+            if (
+              this.runtime.sessions.get(session.sessionId) !== session ||
+              session.logEpoch !== logEpoch
+            )
+              return;
+            const previous = session.rows.find(
+              (row): row is SubagentRow =>
+                row.kind === "subagent" &&
+                row.turnId === turnId &&
+                row.parentToolCallId === parentToolCallId,
+            );
+            if (
+              previous?.status === status &&
+              previous.subagentType === (agent ?? DEFAULT_RESEARCH_AGENT)
+            ) {
+              if (transcriptChanged) this.upsertRow(session, previous);
+              return;
+            }
+            const at = Date.now();
+            const record = {
+              kind: "subagent" as const,
+              turnId,
+              parentToolCallId,
+              subagentType: agent ?? DEFAULT_RESEARCH_AGENT,
+              summaryText: "",
+              status,
+              startedAt: previous?.startedAt ?? (status === "running" ? at : undefined),
+              endedAt:
+                status === "success" || status === "failed" || status === "cancelled"
+                  ? at
+                  : undefined,
+            };
+            if (previous) this.upsertRow(session, { ...previous, ...record });
+            else
+              this.appendRow(session, {
+                ...record,
+                rowId: this.nextRowId(session),
+                createdAt: at,
+                createdAtSeq: session.seq,
+              });
+          },
+          onUsage: (usage) => {
+            if (session.activeTurn !== owner || sameOmpUsage(session.usage, usage)) return;
+            if (session.tuiSource) delete session.tuiSource.statusVersion;
+            session.usage = usage;
+            this.patchState(session, { usage });
+          },
+        });
+        signal.throwIfAborted();
+        context?.commit?.();
+        rows.finish("complete", reply);
+      } catch (error) {
+        rows.finish(signal.aborted ? "interrupted" : "failed");
+        throw error;
+      } finally {
+        this.guideDispatch.delete(session);
+      }
+    } finally {
+      await context?.dispose();
+    }
+  }
+
+  private interruptTurn(
+    session: SessionRecord,
+    turnHeader: Extract<WireConversationRow, { kind: "turnHeader" }>,
+    owner: ActiveTurn,
+    error?: string,
+    includeFollowUps = true,
+  ): void {
+    owner.controller.signal.onabort = null;
+    if (session.activeTurn !== owner) return;
+    const endedAt = Date.now();
+    session.activeTurn = null;
+    session.phase = error ? "error" : "completedInterrupted";
+    session.lastActivityAt = endedAt;
+    if (error)
+      session.lastError = {
+        code: "fault.omp.executionFailed",
+        message: error,
+        recoverable: true,
+        at: endedAt,
+        source: "runtime",
+      };
+    this.returnPendingInputs(session, includeFollowUps);
+    this.upsertRow(session, {
+      ...turnHeader,
+      state: error ? "failed" : "completedInterrupted",
+      endedAt,
+      activeMs: endedAt - turnHeader.startedAt,
+    });
+    this.patchExecution(session);
+  }
+
+  private returnPendingInputs(session: SessionRecord, includeFollowUps: boolean): void {
+    session.queuedInputs = session.queuedInputs.filter(({ item, actor, documentReview }) => {
+      if (!includeFollowUps && item.delivery.admitted !== "guide") return true;
+      if (documentReview) {
+        documentReview.settle("failed", `${documentReview.title}尚未开始，已随会话中断取消。`);
+      } else {
+        this.returnDraftInput(session, actor, item);
+      }
+      return false;
+    });
+  }
+
+  private returnDraftInput(
+    session: SessionRecord,
+    actor: string,
+    { sourceCommandId, text, attachments, conversationQuotes }: ReturnedConversationInput,
+  ): void {
+    for (const { ref } of attachments) {
+      const attachment = this.attachments.get(ref);
+      if (attachment) {
+        attachment.returnedToDraft = true;
+        this.storage.returnAttachment(ref);
+      }
+    }
+    const returned = (session.returnedInputs ??= new Map());
+    const inputs = returned.get(actor) ?? [];
+    inputs.push({ sourceCommandId, text, attachments, conversationQuotes });
+    returned.set(actor, inputs);
+  }
+
+  private patchExecution(session: SessionRecord): void {
+    this.patchState(session, {
+      ...projectSessionExecution(session, this.supportsModelSwitch(session)),
+      usage: session.usage,
+      meta: session.meta,
+      composerPredictions:
+        session.phase === "completedSuccess" ? (session.composerPrediction?.choices ?? []) : [],
+    });
+  }
+
+  private finalizeTurn(
+    session: SessionRecord,
+    turnHeader: Extract<WireConversationRow, { kind: "turnHeader" }>,
+    owner: ActiveTurn,
+    startedAt: number,
+  ): void {
+    if (owner.controller.signal.aborted || session.activeTurn !== owner) return;
+    owner.controller.signal.onabort = null;
+    session.activeTurn = null;
+    session.phase = "completedSuccess";
+    session.lastActivityAt = Date.now();
+    this.upsertRow(session, {
+      ...turnHeader,
+      state: "completedSuccess",
+      endedAt: session.lastActivityAt,
+      activeMs: session.lastActivityAt - startedAt,
+    });
+    this.patchExecution(session);
+    this.maybeStartFollowUp(session);
+  }
+
+  // ── 会话与命令 ──
+
+  private ensureSession(params: {
+    sessionId: string;
+    workspace?: { workspacePath: string; workspaceIdentity?: string };
+    allowSeed?: boolean;
+  }): SessionRecord {
+    let session = this.runtime.sessions.get(params.sessionId);
+    if (
+      !session &&
+      params.allowSeed !== false &&
+      params.workspace &&
+      this.business?.getNativeBinding(params.sessionId)
+    )
+      session = this.ensureOrSeedDraftSession(
+        { ...params.workspace, sessionId: params.sessionId },
+        workspaceKeyOf(params.workspace),
+      );
+    if (!session) throw this.sessionUnavailable();
+    if (session.tuiSource && !this.standalone?.tuiHistory?.owns(session.tuiSource))
+      throw this.sessionUnavailable();
+    if (this.business?.captureNativeReadPermission(session.sessionId)() === false)
+      throw this.sessionUnavailable();
+    if (params.workspace && !this.matchesWorkspace(session, params.workspace))
+      throw this.sessionUnavailable();
+    if (
+      session.draftCreatorActor &&
+      session.draftCreatorActor !== this.actorKey() &&
+      !this.business?.isPublishedNativeSession(session.sessionId)
+    )
+      throw this.sessionUnavailable();
+    return session;
+  }
+
+  private matchesWorkspace(
+    session: SessionRecord,
+    workspace: { workspacePath: string; workspaceIdentity?: string },
+  ): boolean {
+    return (
+      session.workspaceRef.workspacePath === workspace.workspacePath &&
+      ((this.standalone && workspace.workspaceIdentity === undefined) ||
+        session.workspaceKey === workspaceKeyOf(workspace))
+    );
+  }
+
+  private ackAccepted(envelope: CommandEnvelope, result?: CommandAck["result"]): CommandAck {
+    return {
+      commandId: envelope.commandId,
+      status: "accepted",
+      revisionAtDecision: envelope.sessionId
+        ? (this.runtime.sessions.get(envelope.sessionId)?.revision ?? 0)
+        : 0,
+      ...(result ? { result } : {}),
+    };
+  }
+
+  private ackNoop(envelope: CommandEnvelope, session: SessionRecord): CommandAck {
+    return {
+      commandId: envelope.commandId,
+      status: "noop",
+      revisionAtDecision: session.revision,
+    };
+  }
+
+  private reject(
+    envelope: CommandEnvelope,
+    session: SessionRecord | null,
+    reasonCode: string,
+    message: string,
+  ): CommandAck {
+    return {
+      commandId: envelope.commandId,
+      status: "rejected",
+      reasonCode,
+      message,
+      revisionAtDecision: session?.revision ?? 0,
+    };
+  }
+
+  private rejectUnsupported(envelope: CommandEnvelope, session: SessionRecord | null): CommandAck {
+    return this.reject(
+      envelope,
+      session,
+      "fault.command.capabilityUnsupported",
+      "当前服务暂不支持此操作。",
+    );
+  }
+
+  private createQueueItem(
+    session: SessionRecord,
+    input: NativeInput,
+    delivery: "queue" | "guide",
+  ): QueueItem {
+    return assertFrame(queueItemSchema, {
+      attachments: input.attachments ?? [],
+      conversationQuotes: input.conversationQuotes,
+      sourceCommandId: input.commandId,
+      queueItemId: `input_${createUuid()}`,
+      clientId: input.clientId,
+      kind: "sendText",
+      text: input.text,
+      modelSelection: session.config.modelSelection,
+      delivery: { requested: delivery, admitted: delivery },
+      order: { admissionSeq: session.nextAdmissionSeq, queuePosition: session.queuedInputs.length },
+      steer: { state: delivery === "guide" ? "steering" : "notRequested" },
+      dispatch: { state: "queued" },
+      admittedAt: Date.now(),
+    });
+  }
+
+  private patchQueue(session: SessionRecord): void {
+    this.patchState(session, { queue: projectSessionQueue(session) });
+  }
+
+  private queuedInput({
+    item,
+    context,
+    documentReview,
+    skillDesignActor,
+  }: QueuedInput): NativeInput {
+    return {
+      commandId: item.sourceCommandId,
+      clientId: item.clientId,
+      text: item.text,
+      attachments: item.attachments,
+      conversationQuotes: item.conversationQuotes,
+      context,
+      documentReview,
+      skillDesignActor,
+    };
+  }
+
+  enqueueDocumentReview(documentReview: AIReqNativeReviewWork): void {
+    const params = { ...documentReview.workspace, sessionId: documentReview.sessionId };
+    const session = this.ensureSession({ sessionId: params.sessionId, workspace: params });
+    this.applyNativeBinding(session);
+    const input: NativeInput = {
+      commandId: documentReview.id,
+      clientId: documentReview.clientId,
+      text: `已发起${documentReview.title} · V${documentReview.version}`,
+      documentReview,
+    };
+    if (!session.activeTurn) {
+      this.startTurn(session, input);
+      return;
+    }
+    const item = this.createQueueItem(session, input, "queue");
+    if (this.exceedsPendingInputBudget(session, item))
+      throw businessRule("待发送的消息过多，请等当前回合处理完成。");
+    session.nextAdmissionSeq += 1;
+    session.queuedInputs.push({ item, documentReview, actor: this.actorKey() });
+    this.patchQueue(session);
+  }
+
+  private exceedsPendingInputBudget(session: SessionRecord, item: QueueItem): boolean {
+    let returnedBytes = 0;
+    for (const inputs of session.returnedInputs?.values() ?? [])
+      returnedBytes = Math.max(returnedBytes, jsonByteLength(inputs));
+    return (
+      returnedBytes +
+        jsonByteLength(projectSessionQueue(session).items) +
+        jsonByteLength(item) +
+        1 >
+      CHAT_QUEUE_MAX_BYTES
+    );
+  }
+
+  private startTurn(session: SessionRecord, input: NativeInput): void {
+    const owner: ActiveTurn = {
+      controller: new AbortController(),
+      documentReview: Boolean(input.documentReview),
+      work: {
+        kind: "primaryTurn",
+        foregroundExecutionId: `turn_${createUuid()}`,
+        sourceCommandId: input.commandId,
+        startedAt: Date.now(),
+      },
+    };
+    session.activeTurn = owner;
+    void this.runTurn(session, input, owner).finally(() => input.writer?.close());
+  }
+
+  private maybeStartFollowUp(session: SessionRecord): void {
+    if (this.runtime.sessions.get(session.sessionId) !== session || session.activeTurn) return;
+    const index = session.queuedInputs.findIndex(({ item }) => item.delivery.admitted === "queue");
+    if (index < 0) return;
+    const [next] = session.queuedInputs.splice(index, 1);
+    this.startTurn(session, this.queuedInput(next!));
+  }
+
+  private parseConversationInput(
+    text: string,
+    skills: readonly SkillSummary[],
+    discussionSkills: readonly SkillSummary[] = [],
+  ): ParsedInput {
+    const trimmed = text.trim();
+    if (!trimmed.startsWith("/")) return { kind: "text" };
+    const token = /^\S+/u.exec(trimmed)![0];
+    const name = token.slice(1);
+    const args = trimmed.slice(token.length).trim();
+    const builtin = BUILTIN_COMMANDS.find((command) => command.name === name);
+    if (builtin) return { kind: "builtin", name: builtin.name, args };
+    if (name.startsWith("skill:")) {
+      const skillName = name.slice("skill:".length);
+      if (discussionSkills.some((entry) => entry.name === skillName))
+        return { kind: "text", context: { nativeSkillName: skillName, args } };
+      const skill = skills.find((entry) => entry.name === skillName);
+      if (skill) return { kind: "text", context: { skill, args } };
+      return { kind: "rejected", message: "此会话未启用该技能。" };
+    }
+    return { kind: "rejected", message: "当前服务不支持此命令。" };
+  }
+
+  private handleBuiltinCommand(
+    session: SessionRecord,
+    envelope: CommandEnvelope,
+    command: Extract<ParsedInput, { kind: "builtin" }>,
+  ): CommandAck {
+    const { name, args } = command;
+    if (name === "session" && (args === "" || args === "info")) {
+      return this.ackAccepted(envelope, {
+        type: "localCommand",
+        name,
+        output: `会话：${session.meta.title || "未命名会话"}\n会话 ID：${session.sessionId}\n模型：${session.config.model}\n状态：${session.phase}`,
+      });
+    }
+    if (name === "rename" && args && !/[\r\n]/.test(args)) {
+      this.business?.assertNativeWritable(session.sessionId);
+      this.renameSession(session, args);
+      return this.ackAccepted(envelope, {
+        type: "localCommand",
+        name,
+        output: `会话已重命名为「${args}」。`,
+      });
+    }
+    return this.reject(
+      envelope,
+      session,
+      "fault.command.invalidArguments",
+      name === "rename" ? "用法：/rename <title>。" : "用法：/session 或 /session info。",
+    );
+  }
+
+  private renameSession(session: SessionRecord, title: string): void {
+    session.meta = { title, titleSource: "custom" };
+    this.patchState(session, { meta: session.meta });
+  }
+
+  private initialConfig(): SessionRecord["config"] {
+    return {
+      provider: "",
+      model: "",
+      thought: "default",
+      thoughtLevels: [],
+      followupMode: "queue",
+      mode: "build",
+    };
+  }
+
+  private createSessionInternal(
+    envelope: CommandEnvelope,
+    directory?: string,
+    directorySkills?: SkillSummary[],
+  ): CommandAck {
+    const payload = envelope.payload as WebCreateSessionPayload;
+    const selection = payload.config?.modelSelection;
+    const globalDefault = this.production.engine.config()?.modelSelection;
+    const selectedExplicitly =
+      selection !== undefined &&
+      (selection.providerId !== globalDefault?.providerId ||
+        selection.modelId !== globalDefault?.modelId ||
+        (selection.options?.reasoningLevel ?? "default") !==
+          (globalDefault?.options?.reasoningLevel ?? "default"));
+    const chatConfig = this.standalone
+      ? this.production.engine.config(selectedExplicitly ? selection : undefined, directory)
+      : null;
+    if (this.standalone && !chatConfig && payload.config?.modelSelection)
+      return this.rejectUnsupported(envelope, null);
+    if (
+      payload.config?.roleModels &&
+      (!this.standalone ||
+        !this.production.engine.supportsRoleModels(payload.config.roleModels, directory))
+    )
+      return this.rejectUnsupported(envelope, null);
+    if (!envelope.workspace) throw new Error("创建会话缺少请求工作区。");
+    // 对客户端保留它选择的路径，规范身份由已校验的真实目录生成，不回传真实宿主路径。
+    const sessionRef =
+      directory === undefined
+        ? workspaceRefOf(envelope.workspace)
+        : {
+            workspacePath: envelope.workspace.workspacePath,
+            workspaceIdentity: workspaceKeyOf({ workspacePath: directory }),
+          };
+    const sessionId = payload.sessionId ?? this.runtime.newSessionId();
+    if (sessionId.startsWith("tui-")) return this.rejectUnsupported(envelope, null);
+    const actor = this.business?.actorKey();
+    const existing = this.runtime.sessions.get(sessionId);
+    // 刷新/重复准备不能用新 createSession 覆盖已接纳 rows；首发重放由 commandId 收据对账。
+    if (existing) {
+      if (
+        existing.workspaceKey !== workspaceKeyOf(sessionRef) ||
+        existing.workspaceRef.workspacePath !== sessionRef.workspacePath ||
+        (existing.tuiSource && !this.standalone?.tuiHistory?.owns(existing.tuiSource)) ||
+        (existing.draftCreatorActor && existing.draftCreatorActor !== actor)
+      )
+        throw this.sessionUnavailable();
+      if (payload.firstInput)
+        throw new Error("此会话已存在，请通过原消息编号查询接纳结果或使用 sendText。");
+      return this.ackAccepted(envelope, {
+        type: "createSession",
+        sessionId,
+        workspace: existing.workspaceRef,
+      });
+    }
+    const skills = directorySkills ?? this.readEnabledSkills(sessionRef.workspacePath);
+    const firstInput = payload.firstInput;
+    const parsed = firstInput ? this.parseConversationInput(firstInput.text, skills) : undefined;
+    if (parsed?.kind === "rejected")
+      return this.reject(envelope, null, "fault.command.unsupportedSlashCommand", parsed.message);
+    if (parsed?.kind === "builtin")
+      return this.reject(envelope, null, "guard.command.sessionRequired", "此命令需要已有会话。");
+    if (firstInput && !firstInput.attachments?.length && !firstInput.text.trim())
+      return this.reject(envelope, null, "fault.command.emptyInput", "请输入要发送的消息。");
+    const now = Date.now();
+    const session: SessionRecord = {
+      sessionId,
+      workspaceKey: workspaceKeyOf(sessionRef),
+      workspaceRef: {
+        workspacePath: sessionRef.workspacePath,
+        ...(sessionRef.workspaceIdentity
+          ? { workspaceIdentity: sessionRef.workspaceIdentity }
+          : {}),
+      },
+      ...(actor ? { draftCreatorActor: actor } : {}),
+      ...(directory ? { chatDirectory: directory } : {}),
+      ...(this.standalone?.tuiHistory && { tuiSource: { root: this.standalone.tuiHistory.root } }),
+      skills,
+      logEpoch: this.runtime.newLogEpoch(),
+      seq: 0,
+      revision: 0,
+      phase: payload.firstInput ? "prewarming" : "draft",
+      createdAt: now,
+      lastActivityAt: now,
+      meta: { title: "", titleSource: "default" },
+      rows: [],
+      usage: {
+        contextWindow: null,
+        cumulative: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      },
+      plan: null,
+      queuedInputs: [],
+      nextAdmissionSeq: 1,
+      activeTurn: null,
+      config: this.initialConfig(),
+    };
+    const config = payload.config;
+    if (config) {
+      const { provider, model, thought, followupMode, modelSelection } = config;
+      if (provider !== undefined) session.config.provider = provider;
+      if (model !== undefined) session.config.model = model;
+      if (thought !== undefined) session.config.thought = thought;
+      if (followupMode !== undefined) session.config.followupMode = followupMode;
+      if (modelSelection !== undefined) session.config.modelSelection = modelSelection;
+      if (config.roleModels !== undefined) session.config.roleModels = config.roleModels;
+    }
+    if (chatConfig) Object.assign(session.config, chatConfig);
+    if (this.standalone) session.explicitModelSelection = selectedExplicitly;
+    this.validateInputAttachments(session, firstInput?.attachments ?? []);
+    const input = firstInput
+      ? this.makeInput(envelope, firstInput, parsed?.kind === "text" ? parsed.context : undefined)
+      : undefined;
+    if (input) {
+      this.applyNativeBinding(session);
+      input.skillDesignActor = this.business?.prepareNativeInput(sessionId);
+    }
+    this.business?.registerNativeDraft(
+      sessionId,
+      session.workspaceRef,
+      () =>
+        this.runtime.sessions.get(sessionId) === session &&
+        session.phase === "draft" &&
+        session.rows.length === 0 &&
+        session.queuedInputs.length === 0 &&
+        session.activeTurn === null,
+      () => this.runtime.sessions.get(sessionId) === session,
+    );
+    this.storeNewSession(session);
+    if (input) {
+      this.startSubmittedTurn(session, input);
+      return this.ackAccepted(envelope, {
+        type: "createSession",
+        sessionId,
+        workspace: session.workspaceRef,
+        input: { delivery: "startNow", inputId: `input_${createUuid()}` },
+      });
+    }
+    return this.ackAccepted(envelope, {
+      type: "createSession",
+      sessionId,
+      workspace: session.workspaceRef,
+    });
+  }
+
+  private validateInputAttachments(
+    session: SessionRecord,
+    attachments: QueueItem["attachments"],
+  ): void {
+    const actor = this.actorKey();
+    if (attachments.length > 8) throw new Error("最多接纳八个附件。");
+    for (const attachment of attachments) {
+      const value = this.attachments.get(attachment.ref);
+      if (
+        !value ||
+        value.actor !== actor ||
+        value.sessionId !== session.sessionId ||
+        value.workspaceKey !== session.workspaceKey ||
+        attachment.bytes !== value.bytes.length ||
+        attachment.mime !== value.mime ||
+        attachment.fileName !== value.fileName
+      )
+        throw new Error("附件不属于当前原生输入范围或元数据不符。");
+    }
+  }
+
+  private allowsWebInput(payload: TextSubmission): boolean {
+    return (
+      (!this.standalone || !payload.attachments?.length) &&
+      !payload.conversationQuotes?.some(({ comment }) => comment !== undefined) &&
+      Object.entries(payload).every(
+        ([key, value]) =>
+          value === undefined ||
+          key === "text" ||
+          key === "attachments" ||
+          key === "streamingBehavior" ||
+          key === "expectedForegroundExecutionId" ||
+          (key === "conversationQuotes" && this.business !== undefined),
+      )
+    );
+  }
+
+  private allowsWebPayload(envelope: CommandEnvelope): boolean {
+    if (envelope.type === "sendText")
+      return this.allowsWebInput(envelope.payload as TextSubmission);
+    if (envelope.type !== "createSession") return true;
+
+    const payload = envelope.payload as WebCreateSessionPayload;
+    const config = payload.config;
+    return (
+      payload.additionalDirectories === undefined &&
+      payload.cwd === undefined &&
+      payload.worktreeCreation === undefined &&
+      payload.permissionScope === undefined &&
+      payload.mcpServers === undefined &&
+      payload.offPeakToolEnabled === undefined &&
+      config?.mode === undefined &&
+      config?.planEnabled === undefined &&
+      (!payload.firstInput || this.allowsWebInput(payload.firstInput))
+    );
+  }
+
+  private sendTextInternal(
+    session: SessionRecord,
+    envelope: CommandEnvelope,
+    writer?: TuiWrite,
+    discussionSkills?: readonly SkillSummary[],
+  ): CommandAck {
+    if (session.activeTurn?.controller.signal.aborted)
+      return this.reject(envelope, session, "guard.session.busy", "当前执行正在停止，草稿已保留。");
+    const payload = envelope.payload as TextSubmission;
+    if (
+      payload.expectedForegroundExecutionId &&
+      payload.expectedForegroundExecutionId !== session.activeTurn?.work.foregroundExecutionId
+    )
+      return this.reject(
+        envelope,
+        session,
+        "guard.chat.executionChanged",
+        "当前执行已结束或变化，草稿已保留。",
+      );
+    const parsed = this.parseConversationInput(payload.text, session.skills, discussionSkills);
+    if (parsed.kind === "rejected")
+      return this.reject(
+        envelope,
+        session,
+        "fault.command.unsupportedSlashCommand",
+        parsed.message,
+      );
+    if (parsed.kind === "builtin") {
+      if (payload.attachments?.length) return this.rejectUnsupported(envelope, session);
+      return this.handleBuiltinCommand(session, envelope, parsed);
+    }
+    if (!payload.text.trim() && !payload.attachments?.length)
+      return this.reject(envelope, session, "fault.command.emptyInput", "请输入要发送的消息。");
+    // 两个浏览器都可能按空闲状态发出输入；独立聊天把后到输入交给现有跟进队列。
+    if (session.activeTurn && !payload.streamingBehavior && !this.standalone)
+      return this.reject(
+        envelope,
+        session,
+        "guard.command.streamingBehaviorRequired",
+        "请选择引导当前执行或随后运行。",
+      );
+    this.validateInputAttachments(session, payload.attachments ?? []);
+    return this.admitText(session, envelope, payload, parsed.context, writer);
+  }
+
+  private admitText(
+    session: SessionRecord,
+    envelope: CommandEnvelope,
+    payload: TextSubmission,
+    context?: InputContext,
+    writer?: TuiWrite,
+  ): CommandAck {
+    const input = this.makeInput(envelope, payload, context);
+    // 评审使用冻结快照，期间未交付的引导输入在评审结束后退回草稿。
+    const delivery = payload.streamingBehavior === "steer" ? "guide" : "queue";
+    const queued = session.activeTurn ? this.createQueueItem(session, input, delivery) : undefined;
+    if (queued && this.exceedsPendingInputBudget(session, queued))
+      return this.reject(
+        envelope,
+        session,
+        "guard.chat.queueFull",
+        "待发送的消息过多，请等当前回合处理完成。",
+      );
+    this.applyNativeBinding(session);
+    input.skillDesignActor = this.business?.prepareNativeInput(session.sessionId);
+    if (queued) {
+      session.nextAdmissionSeq += 1;
+      session.queuedInputs.push({
+        item: queued,
+        context,
+        actor: this.actorKey(),
+        skillDesignActor: input.skillDesignActor,
+      });
+      this.patchQueue(session);
+      if (delivery === "guide") this.storage.afterCommit(() => this.guideDispatch.get(session)?.());
+      return this.ackAccepted(envelope, {
+        type: "inputAccepted",
+        delivery,
+        inputId: queued.queueItemId,
+      });
+    }
+    if (writer) {
+      input.writer = writer.manager;
+      writer.taken = true;
+    }
+    this.startSubmittedTurn(session, input);
+    return this.ackAccepted(envelope, {
+      type: "inputAccepted",
+      delivery: "startNow",
+      inputId: `input_${createUuid()}`,
+    });
+  }
+
+  private makeInput(
+    envelope: CommandEnvelope,
+    payload: TextSubmission,
+    context?: InputContext,
+  ): NativeInput {
+    return {
+      commandId: envelope.commandId,
+      clientId: envelope.clientId,
+      text: payload.text,
+      attachments: payload.attachments,
+      conversationQuotes: payload.conversationQuotes,
+      context,
+    };
+  }
+
+  private startSubmittedTurn(session: SessionRecord, input: NativeInput): void {
+    if (this.standalone && session.meta.titleSource === "default")
+      session.meta = { title: textToTitle(input.text), titleSource: "generated" };
+    this.startTurn(session, input);
+  }
+
+  private handleEnvelope(
+    envelope: CommandEnvelope,
+    directory?: string,
+    directorySkills?: SkillSummary[],
+    writer?: TuiWrite,
+    discussionSkills?: readonly SkillSummary[],
+  ): CommandAck {
+    if (envelope.type === "createSession") {
+      return this.createSessionInternal(envelope, directory, directorySkills);
+    }
+    // 会话范围、产品能力和载荷已在收据入口检查；退役命令不能借归属检查补建会话。
+    const session = this.ensureSession({
+      sessionId: envelope.sessionId!,
+      workspace: envelope.workspace,
+      allowSeed:
+        envelope.type !== "switchModelConfig" &&
+        envelope.type !== "switchRoleModels" &&
+        envelope.type !== "acknowledgeReturnedInputs",
+    });
+    if (
+      (envelope.type === "switchModelConfig" || envelope.type === "switchRoleModels") &&
+      envelope.baseRevision !== session.revision
+    ) {
+      return {
+        commandId: envelope.commandId,
+        status: "rejected",
+        reasonCode: "proto.staleRevision",
+        revisionAtDecision: session.revision,
+      };
+    }
+    // 校验目标会话；私有 Skill 设计仍要求原操作者。
+    if (envelope.type === "stop" || envelope.type === "renameSession")
+      this.business?.assertNativeWritable(session.sessionId);
+    switch (envelope.type) {
+      case "sendText":
+        return this.sendTextInternal(session, envelope, writer, discussionSkills);
+      case "acknowledgeReturnedInputs": {
+        const actor = this.actorKey();
+        const returned = session.returnedInputs?.get(actor);
+        if (!returned?.length) return this.ackNoop(envelope, session);
+        const ids = new Set(
+          (envelope.payload as CommandPayloadMap["acknowledgeReturnedInputs"]).commandIds,
+        );
+        const remaining = returned.filter(({ sourceCommandId }) => !ids.has(sourceCommandId));
+        if (remaining.length === returned.length) return this.ackNoop(envelope, session);
+        if (remaining.length) session.returnedInputs?.set(actor, remaining);
+        else session.returnedInputs?.delete(actor);
+        this.patchQueue(session);
+        return this.ackAccepted(envelope);
+      }
+      case "stop": {
+        const active = session.activeTurn;
+        if (!active) return this.ackNoop(envelope, session);
+        const { expectedForegroundExecutionId } = envelope.payload as CommandPayloadMap["stop"];
+        if (expectedForegroundExecutionId !== active.work.foregroundExecutionId)
+          return this.reject(
+            envelope,
+            session,
+            "guard.stop.foregroundChanged",
+            "当前执行已变化，未中断其他执行。",
+          );
+        this.storage.afterCommit(() => {
+          if (session.activeTurn !== active || active.controller.signal.aborted) return;
+          active.controller.abort();
+          if (session.activeTurn === active) this.patchExecution(session);
+        });
+        return this.ackAccepted(envelope);
+      }
+      case "renameSession": {
+        const payload = envelope.payload as { title: string };
+        this.renameSession(session, payload.title);
+        return this.ackAccepted(envelope);
+      }
+      case "switchRoleModels": {
+        this.business?.assertNativeWritable(session.sessionId);
+        if (session.activeTurn)
+          return this.reject(
+            envelope,
+            session,
+            "guard.session.busy",
+            "当前回合结束后可配置角色模型。",
+          );
+        const { roleModels } = envelope.payload as CommandPayloadMap["switchRoleModels"];
+        if (!this.production.engine.supportsRoleModels(roleModels, session.chatDirectory))
+          return this.rejectUnsupported(envelope, session);
+        session.config = { ...session.config, roleModels };
+        this.patchState(session, { config: session.config });
+        return this.ackAccepted(envelope);
+      }
+      case "switchModelConfig": {
+        if (!this.supportsModelSwitch(session)) return this.rejectUnsupported(envelope, session);
+        this.business?.assertNativeWritable(session.sessionId);
+        const payload = envelope.payload as CommandPayloadMap["switchModelConfig"];
+        const selected = {
+          providerId: payload.provider,
+          modelId: payload.model,
+          options: { reasoningLevel: payload.thought },
+        };
+        const chatConfig = this.production.engine.config(selected);
+        if (!chatConfig) return this.rejectUnsupported(envelope, session);
+        if (session.activeTurn)
+          return this.reject(envelope, session, "guard.session.busy", "当前回合结束后可切换模型。");
+        this.business?.prepareNativeInput(session.sessionId);
+        this.applyNativeBinding(session);
+        const previous = session.config;
+        session.config = { ...session.config, ...chatConfig };
+        session.explicitModelSelection = true;
+        const { contextWindow } = session.usage;
+        const modelChanged =
+          previous.provider !== chatConfig.provider || previous.model !== chatConfig.model;
+        const thoughtChanged = previous.thought !== chatConfig.thought;
+        session.usage = {
+          ...session.usage,
+          activeModel: modelChanged ? undefined : session.usage.activeModel,
+          effectiveThinkingLevel:
+            modelChanged || thoughtChanged ? undefined : session.usage.effectiveThinkingLevel,
+          contextWindow: modelChanged
+            ? contextWindow?.cache
+              ? {
+                  usedTokens: null,
+                  maxTokens: null,
+                  autoCompactThresholdTokens: null,
+                  cache: contextWindow.cache,
+                }
+              : null
+            : contextWindow,
+        };
+        this.patchState(session, { config: { ...session.config }, usage: session.usage });
+        // 重选同一配置以前也会追加边界；只记录实际变化，档位变化必须有真实来源。
+        if (!modelChanged && !thoughtChanged) return this.ackAccepted(envelope);
+        this.appendRow(session, {
+          kind: "timelineMarker",
+          rowId: this.nextRowId(session),
+          turnId: `turn_${createUuid()}`,
+          createdAt: Date.now(),
+          createdAtSeq: session.seq,
+          lane: "lightBoundary",
+          marker: {
+            type: "modelChange",
+            fromProvider: previous.provider,
+            fromModel: previous.model,
+            ...(thoughtChanged ? { fromThought: previous.thought } : {}),
+            toProvider: chatConfig.provider,
+            toModel: chatConfig.model,
+            toThought: chatConfig.thought,
+          },
+        });
+        return this.ackAccepted(envelope);
+      }
+      default:
+        throw new Error("未装配已公开的 Web 会话命令。");
+    }
+  }
+
+  // ── v4 握手与订阅 ──
+
+  async helloConversationV4(): Promise<HelloMessage> {
+    return {
+      kind: "hello",
+      protocolVersion: 3,
+      connectionId: `omp-conn-${createUuid()}`,
+      clientMode: "web-remote-replayable",
+      deliveryProfile: "replayable",
+      serverTime: Date.now(),
+      capabilities: {
+        nativeDialogs: false,
+        localTerminal: false,
+        binaryFrames: true,
+        compression: "none",
+      },
+      auth: {},
+    };
+  }
+
+  async initializeConversationV4(_clientHello: ClientHello): Promise<void> {}
+
+  private supportsModelSwitch(session: SessionRecord): boolean {
+    return !this.business || this.business.isPublishedNativeSession(session.sessionId);
+  }
+
+  private applyNativeBinding(session: SessionRecord): void {
+    // 工作流绑定提供初始模型，不能在续聊、重订时覆盖原生会话已提交的选择。
+    if (!this.business || session.nativeBindingApplied || session.explicitModelSelection) return;
+    const binding = this.business.getNativeBinding(session.sessionId);
+    if (binding) {
+      session.nativeBindingApplied = true;
+      session.config = {
+        ...session.config,
+        provider: binding.providerId,
+        model: binding.modelId,
+        thought: binding.reasoning,
+        thoughtLevels: ["default", "low", "medium", "high"],
+        modelSelection: {
+          providerId: binding.providerId,
+          modelId: binding.modelId,
+          options: { reasoningLevel: binding.reasoning },
+        },
+      };
+    }
+  }
+
+  async subscribeConversationV4(params: P<WebAIReqAgent["subscribeConversationV4"]>) {
+    // 必须先验证原始入参，不能在预热／订阅之前只挑已知字段导致额外键被吞掉。
+    conversationSubscribeInputSchema.parse(params);
+    await this.openTuiChat(params);
+    const workspaceKey = workspaceKeyOf(params);
+    const session = this.ensureOrSeedDraftSession(params, workspaceKey);
+    this.applyNativeBinding(session);
+    const subscriptionId = `sub-${createUuid()}`;
+    const canRead = this.business?.captureNativeReadPermission(session.sessionId);
+    if (canRead?.() === false) throw this.sessionUnavailable();
+    this.conversationSubs.set(subscriptionId, {
+      sessionId: session.sessionId,
+      ordinal: 0,
+      actor: this.actorKey(),
+      canRead,
+    });
+    try {
+      const snapshot = buildConversationSnapshot(session, this.supportsModelSwitch(session));
+      this.emitConversationFrame(
+        session,
+        { kind: "snapshot", snapshot },
+        "initial",
+        subscriptionId,
+      );
+    } catch (error) {
+      await this.unsubscribeConversationV4({ ...session.workspaceRef, subscriptionId });
+      throw error;
+    }
+    return { ack: { subscriptionId, mode: "snapshot" as const, logEpoch: session.logEpoch } };
+  }
+
+  /** 订阅时目标会话可能尚未创建（draft 预热窗口）；按 workspace 种子一个空会话。 */
+  private ensureOrSeedDraftSession(
+    params: { sessionId: string; workspacePath: string; workspaceIdentity?: string },
+    workspaceKey: string,
+  ): SessionRecord {
+    if (this.standalone)
+      return this.ensureSession({ sessionId: params.sessionId, workspace: params });
+    const existing = this.runtime.sessions.get(params.sessionId);
+    if (existing) {
+      if (
+        existing.workspaceKey !== workspaceKey ||
+        existing.workspaceRef.workspacePath !== params.workspacePath ||
+        (existing.draftCreatorActor &&
+          existing.draftCreatorActor !== this.business?.actorKey() &&
+          !this.business?.isPublishedNativeSession(existing.sessionId))
+      ) {
+        // 会话 id 属于另一个工作区时等价于不存在，避免跨工作区读取会话状态。
+        throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
+      }
+      return existing;
+    }
+    if (this.business && !this.business.getNativeBinding(params.sessionId))
+      throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
+    const now = Date.now();
+    const session: SessionRecord = {
+      sessionId: params.sessionId,
+      workspaceKey,
+      workspaceRef: workspaceRefOf(params),
+      skills: this.readEnabledSkills(params.workspacePath),
+      logEpoch: this.runtime.newLogEpoch(),
+      seq: 0,
+      revision: 0,
+      phase: "draft",
+      createdAt: now,
+      lastActivityAt: now,
+      meta: { title: "", titleSource: "default" },
+      rows: [],
+      usage: {
+        contextWindow: null,
+        cumulative: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      },
+      plan: null,
+      queuedInputs: [],
+      nextAdmissionSeq: 1,
+      activeTurn: null,
+      config: this.initialConfig(),
+    };
+    this.storeNewSession(session);
+    return session;
+  }
+
+  private storeNewSession(session: SessionRecord): void {
+    const install = () => {
+      this.runtime.sessions.set(session.sessionId, session);
+      this.storage.onRollback(() => {
+        this.runtime.sessions.delete(session.sessionId);
+        const turn = session.activeTurn;
+        session.activeTurn = null;
+        turn?.controller.abort();
+      });
+      this.storage.saveSession(session);
+    };
+    this.storage.transaction(install);
+  }
+
+  clearDiscussionHistory(sessionId: string, logEpoch: string, seq: number): void {
+    if (!this.business?.isPublishedNativeSession(sessionId)) throw this.sessionUnavailable();
+    this.business.assertNativeWritable(sessionId);
+    const session = this.ensureSession({ sessionId, allowSeed: false });
+    if (session.logEpoch !== logEpoch || session.seq !== seq)
+      throw businessRule("讨论记录已更新，请重新确认是否清空。");
+    const busy = () => businessRule("请等待当前讨论和子代理结束后再清空聊天记录。");
+    if (session.activeTurn || session.queuedInputs.length) throw busy();
+    if (!session.rows.length) return;
+
+    this.storage.transaction(() => {
+      const releaseJournal = this.production.engine.resetDiscussionJournal(sessionId);
+      if (!releaseJournal) throw busy();
+      const reset: SessionRecord = {
+        ...session,
+        logEpoch: this.runtime.newLogEpoch(),
+        historyReset: true,
+        seq: session.seq + 1,
+        revision: session.revision + 1,
+        phase: "draft",
+        meta: { title: "", titleSource: "default" },
+        rows: [],
+        usage: {
+          contextWindow: null,
+          cumulative: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        },
+        plan: null,
+        lastError: undefined,
+        composerPrediction: undefined,
+      };
+      this.storage.saveSession(reset);
+      this.storage.afterCommit(() => {
+        this.runtime.sessions.set(sessionId, reset);
+        releaseJournal();
+        this.emitConversationFrame(
+          reset,
+          { kind: "snapshot", snapshot: buildConversationSnapshot(reset) },
+          "online",
+        );
+      });
+    });
+  }
+
+  async resyncConversationV4(params: P<WebAIReqAgent["resyncConversationV4"]>) {
+    const sub = this.conversationSubs.get(params.subscriptionId);
+    const session = sub ? this.runtime.sessions.get(sub.sessionId) : undefined;
+    if (!sub || !session || sub.canRead?.() === false) {
+      throw new Error("fault.subscription.unknownSubscription");
+    }
+    this.ensureSession({ sessionId: session.sessionId, workspace: params, allowSeed: false });
+    await this.openTuiChat({ ...session.workspaceRef, sessionId: session.sessionId });
+    const snapshot = buildConversationSnapshot(session, this.supportsModelSwitch(session));
+    this.emitConversationFrame(
+      session,
+      { kind: "snapshot", snapshot },
+      "recovery",
+      params.subscriptionId,
+    );
+    return {
+      ack: {
+        subscriptionId: params.subscriptionId,
+        mode: "snapshot" as const,
+        logEpoch: session.logEpoch,
+      },
+    };
+  }
+
+  private hasParentSubscription(sessionId: string): boolean {
+    for (const sub of this.conversationSubs.values()) {
+      if (sub.sessionId === sessionId) return true;
+    }
+    return false;
+  }
+
+  async unsubscribeConversationV4(
+    params: P<IZCodeAgentService["unsubscribeConversationV4"]>,
+  ): Promise<void> {
+    const sub = this.conversationSubs.get(params.subscriptionId);
+    if (!sub) return;
+    this.conversationSubs.delete(params.subscriptionId);
+    const engine = this.production.engine;
+    if (!this.hasParentSubscription(sub.sessionId)) {
+      await engine.releaseUnusedParent(this.standalone ? "chat" : "aireq", sub.sessionId);
+    }
+  }
+
+  async conversationRowsRangeV4(params: P<WebAIReqAgent["conversationRowsRangeV4"]>) {
+    conversationRowsRangeInputSchema.parse(params);
+    // 原因：ensureSession 会补建有业务引用的缺失会话；只读驻留查询必须先拒绝，不能产生历史。
+    if (params.residency === "resident-only" && !this.runtime.sessions.has(params.sessionId)) {
+      throw new Error("proto.sessionNotResident");
+    }
+    await this.openTuiChat(params);
+    const session = this.ensureSession({ sessionId: params.sessionId, workspace: params });
+    const rows = session?.rows ?? [];
+    const page = conversationRowsPage(
+      rows,
+      params.beforeRowId,
+      params.limit,
+      this.standalone ? CHAT_QUEUE_MAX_BYTES : undefined,
+    );
+    return {
+      ...page,
+      atRevision: session?.revision ?? 0,
+      atLogEpoch: session?.logEpoch ?? "unknown",
+    };
+  }
+
+  private async readSubagentParent(params: ZCodeAgentSessionTarget): Promise<SessionRecord> {
+    await this.openTuiChat(params);
+    const session = this.ensureSession({
+      sessionId: params.sessionId,
+      workspace: params,
+      allowSeed: false,
+    });
+    this.business?.getNativeBinding(session.sessionId);
+    return session;
+  }
+
+  private async assignedSubagents(session: SessionRecord): Promise<Map<string, AssignedSubagent>> {
+    const scope = this.standalone ? "chat" : "aireq";
+    const assignments = new Map<string, AssignedSubagent>();
+    const add = (
+      turnId: string,
+      name: string,
+      status: SubagentRow["status"],
+      agentId: string,
+      toolCallId?: string,
+      journal?: OmpJournal,
+      scout = false,
+    ) => {
+      const assignmentKey = toolCallId ?? ["review", turnId];
+      const id = createHash("sha256")
+        .update(
+          JSON.stringify([scope, session.workspaceKey, session.sessionId, assignmentKey, agentId]),
+        )
+        .digest("hex");
+      if (assignments.has(id)) return;
+      assignments.set(id, {
+        summary: { id, name, status },
+        agentId,
+        parentToolCallId: toolCallId,
+        turnId,
+        journal,
+        scout,
+      });
+    };
+    const engine = this.production.engine;
+    for (const row of session.rows) {
+      if (row.kind === "toolCall") {
+        if (scope === "aireq" && row.toolName === "vibe_spawn" && row.status === "success") {
+          const scout = engine.scoutAssignment(session.sessionId, row.turnId, row.toolCallId);
+          const journal = engine.transcriptJournal(scope, session.sessionId, row.turnId);
+          if (scout && journal?.nativeId === scout.nativeId)
+            add(
+              row.turnId,
+              scout.agent ?? DEFAULT_RESEARCH_AGENT,
+              scout.status,
+              scout.agentId,
+              row.toolCallId,
+              journal,
+              true,
+            );
+        }
+      } else if (
+        scope === "chat" &&
+        row.kind === "subagent" &&
+        row.agentId &&
+        row.parentToolCallId
+      ) {
+        add(row.turnId, row.subagentType, row.status, row.agentId, row.parentToolCallId);
+      } else if (
+        scope === "aireq" &&
+        row.kind === "subagent" &&
+        row.agentId &&
+        !row.parentToolCallId
+      ) {
+        const review = engine.reviewChild(session.sessionId, row.turnId);
+        if (review?.agentId === row.agentId)
+          add(row.turnId, row.subagentType, row.status, row.agentId);
+      }
+    }
+    return assignments;
+  }
+
+  private nativeSubagentTarget(
+    engine: OmpEngine,
+    session: SessionRecord,
+    assignment: AssignedSubagent,
+    assignments: ReadonlyMap<string, AssignedSubagent>,
+  ): OmpSubagentTarget | undefined {
+    const scope = this.standalone ? "chat" : "aireq";
+    const source = session.tuiSource;
+    const journalFor = (child: AssignedSubagent) =>
+      child.journal ??
+      (source?.file
+        ? { file: source.file, nativeId: source.nativeId }
+        : engine.transcriptJournal(scope, session.sessionId, child.turnId));
+    const journal = journalFor(assignment);
+    const { agentId, parentToolCallId } = assignment;
+    if (!journal || !parentToolCallId) return;
+    const agentKey = agentId.toLowerCase();
+    let ambiguous = false;
+    for (const candidate of assignments.values()) {
+      if (
+        candidate === assignment ||
+        !candidate.parentToolCallId ||
+        candidate.agentId.toLowerCase() !== agentKey
+      )
+        continue;
+      const other = journalFor(candidate);
+      if (
+        other &&
+        (!relative(other.file, journal.file) ||
+          (other.nativeId && other.nativeId === journal.nativeId))
+      ) {
+        ambiguous = true;
+        break;
+      }
+    }
+    return {
+      scope,
+      sessionId: session.sessionId,
+      journal,
+      tui: Boolean(source),
+      agentId,
+      parentToolCallId,
+      ambiguous,
+      scout: assignment.scout,
+    };
+  }
+
+  async listConversationSubagentsV4(
+    params: ZCodeAgentSessionTarget,
+  ): Promise<ZCodeAgentSubagentSummary[]> {
+    subagentTargetInputSchema.parse(params);
+    const session = await this.readSubagentParent(params);
+    const logEpoch = session.logEpoch;
+    const assignments = await this.assignedSubagents(session);
+    this.assertSubagentParentCurrent(session, params, logEpoch);
+    if (!assignments.size) return [];
+    const engine = this.production.engine;
+    const roster = await Promise.all(
+      [...assignments.values()].map(async (assignment): Promise<ZCodeAgentSubagentSummary> => {
+        const target = this.nativeSubagentTarget(engine, session, assignment, assignments);
+        const capability = target ? await engine.subagentCapability(target) : undefined;
+        return {
+          ...assignment.summary,
+          status: capability?.status ?? assignment.summary.status,
+          canSend: capability?.canSend ?? false,
+          ...((assignment.scout || !assignment.parentToolCallId) &&
+            !capability?.canSend && { sendDisabledReason: "nativeUnavailable" as const }),
+        };
+      }),
+    );
+    this.assertSubagentParentCurrent(session, params, logEpoch);
+    return roster;
+  }
+
+  async conversationSubagentRowsRangeV4(
+    params: ZCodeAgentSubagentRowsRangeParams,
+  ): Promise<ZCodeAgentSubagentRowsRangeResult | null> {
+    subagentRangeInputSchema.parse(params);
+    const session = await this.readSubagentParent(params);
+    const logEpoch = session.logEpoch;
+    const assignments = await this.assignedSubagents(session);
+    this.assertSubagentParentCurrent(session, params, logEpoch);
+    const assignment = assignments.get(params.agentId);
+    if (!assignment) throw this.sessionUnavailable();
+    const engine = this.production.engine;
+    const target = this.nativeSubagentTarget(engine, session, assignment, assignments);
+    const transcript = target
+      ? await engine.readSubagentTranscript(target)
+      : !assignment.parentToolCallId
+        ? await engine.readReviewChildTranscript(
+            session.sessionId,
+            assignment.turnId,
+            assignment.agentId,
+          )
+        : null;
+    this.assertSubagentParentCurrent(session, params, logEpoch);
+    if (!transcript?.rows.length) return null;
+    const capability = target ? await engine.subagentCapability(target) : undefined;
+    this.assertSubagentParentCurrent(session, params, logEpoch);
+    const childEpoch = createHash("sha256")
+      .update(assignment.summary.id)
+      .update("\0")
+      .update(transcript.nativeId)
+      .digest("hex");
+    const page = conversationRowsPage(
+      transcript.rows,
+      params.beforeRowId,
+      params.limit,
+      CHAT_QUEUE_MAX_BYTES,
+    );
+    return {
+      ...page,
+      rows: page.rows.map((row) => conversationRowSchema.parse(row)),
+      atRevision: transcript.revision,
+      atLogEpoch: childEpoch,
+      // 读取快照之后子代理才结算时，保留这次读取的运行态，让浏览器继续读取终态正文。
+      status:
+        target && "live" in transcript && transcript.live
+          ? "running"
+          : (capability?.status ?? assignment.summary.status),
+    };
+  }
+
+  private assertSubagentParentCurrent(
+    session: SessionRecord,
+    params: ZCodeAgentSessionTarget,
+    logEpoch: string,
+  ): void {
+    const current = this.ensureSession({
+      sessionId: params.sessionId,
+      workspace: params,
+      allowSeed: false,
+    });
+    if (current !== session || current.logEpoch !== logEpoch) throw this.sessionUnavailable();
+    this.business?.getNativeBinding(session.sessionId);
+  }
+
+  async sendConversationSubagentTextV4(
+    params: ZCodeAgentSendSubagentTextParams,
+  ): Promise<WebCommandAck> {
+    subagentSendInputSchema.parse(params);
+    const decision = (reasonCode: string, message: string, revisionAtDecision = 0): CommandAck => ({
+      commandId: params.commandId,
+      status: "rejected",
+      reasonCode,
+      message,
+      revisionAtDecision,
+    });
+    const unavailable = () => decision(SUBAGENT_UNAVAILABLE, "子对话不存在或当前无法访问。");
+    const actor = this.actorKey();
+    let session: SessionRecord;
+    try {
+      session = await this.readSubagentParent(params);
+    } catch (error) {
+      if (isBusinessRule(error)) return unavailable();
+      throw error;
+    }
+    const serialized = JSON.stringify([
+      params.workspacePath,
+      params.workspaceIdentity,
+      params.sessionId,
+      params.agentId,
+      params.commandId,
+      params.text,
+    ]);
+    const digest = SUBAGENT_RECEIPT_PREFIX + createHash("sha256").update(serialized).digest("hex");
+    const key = this.receiptKey(actor, params, params);
+    const prior = this.commandResults.get(key);
+    const pending = this.subagentDecisions.get(key);
+    if (
+      this.renames.has(key) ||
+      (prior && prior.digest !== digest) ||
+      (pending && pending.digest !== digest)
+    )
+      throw businessRule("原生消息编号不能用于不同输入。");
+    if (pending) return pending.result;
+    if (prior) return projectWebCommandAck(prior.ack);
+    if (Buffer.byteLength(serialized) > CHAT_COMMAND_MAX_BYTES)
+      return this.rememberReceipt(
+        key,
+        digest,
+        decision("fault.chat.inputTooLarge", "消息过长，请分段发送。"),
+      );
+
+    const logEpoch = session.logEpoch;
+    const result = this.assignedSubagents(session).then((assignments) => {
+      // 原生派发前复核父会话仍为已选目标，不另加写权限。
+      const assertCurrent = () => {
+        try {
+          this.assertSubagentParentCurrent(session, params, logEpoch);
+        } catch (error) {
+          if (isBusinessRule(error)) throw new OmpSubagentUnavailable();
+          throw error;
+        }
+      };
+      const nativeUnavailable = () =>
+        decision(SUBAGENT_UNAVAILABLE, "当前无法向此子对话发送消息。", session.revision);
+      this.assertSubagentParentCurrent(session, params, logEpoch);
+      const assignment = assignments.get(params.agentId);
+      if (!assignment) return unavailable();
+      const engine = this.production.engine;
+      const target = this.nativeSubagentTarget(engine, session, assignment, assignments);
+      if (!target) return this.rememberReceipt(key, digest, nativeUnavailable());
+
+      // 先保存待定回执，避免进程在派发和 SDK 确认之间退出后，同一编号再次进入 SDK。
+      const unknown: CommandAck = {
+        commandId: params.commandId,
+        status: "failed",
+        reasonCode: COMMAND_QUERY_UNAVAILABLE_REASON,
+        message: "暂时无法确认子对话消息是否送达。",
+        revisionAtDecision: session.revision,
+      };
+      this.rememberReceipt(key, digest, unknown);
+      return new Promise<CommandAck>((resolve, reject) => {
+        let settled = false;
+        const finish = (ack: CommandAck) => {
+          if (settled) return;
+          settled = true;
+          try {
+            resolve(ack === unknown ? unknown : this.rememberReceipt(key, digest, ack));
+          } catch (error) {
+            reject(error);
+          }
+        };
+        const admitted = (result?: Extract<CommandAck["result"], { type: "localCommand" }>) =>
+          finish({
+            commandId: params.commandId,
+            status: "accepted",
+            revisionAtDecision: session.revision,
+            ...(result && { result }),
+          });
+        const undelivered = () =>
+          finish(decision(SUBAGENT_UNDELIVERED, "消息未进入子对话。", session.revision));
+        const changed = () => {
+          if (
+            this.runtime.sessions.get(session.sessionId) === session &&
+            session.logEpoch === logEpoch
+          )
+            this.patchState(session, {});
+        };
+        void engine
+          .sendSubagentText(target, params.text, {
+            assertWritable: assertCurrent,
+            onAdmitted: admitted,
+            onUndelivered: undelivered,
+            onChanged: changed,
+          })
+          .then(
+            () => finish(unknown),
+            (error: unknown) => {
+              if (settled) return;
+              if (error instanceof OmpSubagentUnavailable) finish(nativeUnavailable());
+              else {
+                ompLog.warn(undefined, "Could not confirm OMP subagent input delivery", {
+                  kind: error instanceof Error ? error.name : "UnknownError",
+                });
+                finish(unknown);
+              }
+            },
+          );
+      });
+    });
+    this.subagentDecisions.set(key, { digest, result });
+    try {
+      return projectWebCommandAck(await result);
+    } finally {
+      this.subagentDecisions.delete(key);
+    }
+  }
+
+  private async resolveNewChatDirectory(
+    standalone: StandaloneChat,
+    path: string,
+    historyProjectSessionId?: string,
+  ) {
+    try {
+      return await standalone.resolveDirectory(path);
+    } catch (error) {
+      const history = standalone.tuiHistory;
+      if (!history || !historyProjectSessionId) throw error;
+
+      // 根外只允许从已列出的本机原生项目新建；不能用会话标识替换为另一个目录。
+      const indexed = this.tuiChatIndex.get(historyProjectSessionId);
+      const existing = this.runtime.sessions.get(historyProjectSessionId);
+      const source = existing?.tuiSource;
+      const target =
+        indexed?.directory === path
+          ? indexed
+          : existing?.chatDirectory === path && source?.file && history.owns(source)
+            ? { file: source.file, nativeId: source.nativeId }
+            : undefined;
+      if (!target) throw error;
+      const opened = await history
+        .open(target, path, historyProjectSessionId, false)
+        .catch(() => undefined);
+      if (!opened?.snapshot) throw error;
+      return path;
+    }
+  }
+
+  async resolveChatMentionDirectory(
+    workspace: { workspacePath: string; workspaceIdentity?: string },
+    sessionId?: string,
+    historyProjectSessionId?: string,
+  ): Promise<string> {
+    if (!this.standalone) throw this.sessionUnavailable();
+    if (!sessionId) {
+      return this.resolveNewChatDirectory(
+        this.standalone,
+        workspace.workspacePath,
+        historyProjectSessionId,
+      );
+    }
+    const session = this.ensureSession({ workspace, sessionId, allowSeed: false });
+    if (!session.chatDirectory) throw this.sessionUnavailable();
+    return session.chatDirectory;
+  }
+
+  async sendConversationCommandV4(
+    params: P<IZCodeAgentService["sendConversationCommandV4"]>,
+  ): Promise<CommandAck> {
+    const parsed = commandEnvelopeSchema.safeParse(params.envelope);
+    if (!parsed.success) {
+      return {
+        commandId: params.envelope.commandId,
+        status: "rejected",
+        reasonCode: "fault.command.invalidEnvelope",
+        revisionAtDecision: 0,
+      };
+    }
+    const supported = (this.standalone ? CHAT_COMMANDS : AIREQ_COMMANDS).has(parsed.data.type);
+    const payloadSchema =
+      parsed.data.type === "createSession"
+        ? webCreateSessionPayloadSchema
+        : commandPayloadSchemas[parsed.data.type];
+    const payload = supported ? payloadSchema.safeParse(parsed.data.payload) : undefined;
+    const envelope = payload?.success ? { ...parsed.data, payload: payload.data } : parsed.data;
+    // 执行与查询使用同一可信 actor 和请求工作区。
+    const requestWorkspace = {
+      workspacePath: params.workspacePath,
+      workspaceIdentity: params.workspaceIdentity,
+    };
+    const actor = this.actorKey();
+    const key = this.receiptKey(actor, requestWorkspace, envelope);
+    const serialized = JSON.stringify(envelope);
+    const digest = createHash("sha256").update(serialized).digest("hex");
+    const replay = () => {
+      const prior = this.commandResults.get(key);
+      if (this.subagentDecisions.has(key)) throw businessRule("原生消息编号不能用于不同输入。");
+      if (prior && prior.digest !== digest) throw new Error("原生消息编号不能用于不同输入。");
+      return prior?.ack;
+    };
+    const prior = replay();
+    if (prior) return prior;
+    const remember = (decision: CommandAck) => this.rememberReceipt(key, digest, decision);
+    let ack: CommandAck;
+    if (!supported) {
+      ack = this.rejectUnsupported(envelope, null);
+    } else if (this.standalone && Buffer.byteLength(serialized) > CHAT_COMMAND_MAX_BYTES) {
+      ack = this.reject(envelope, null, "fault.chat.inputTooLarge", "消息过长，请分段发送。");
+    } else if (
+      !payload?.success ||
+      (envelope.type === "createSession") !== (envelope.sessionId === null) ||
+      (COMMANDS_REQUIRING_BASE_REVISION.has(envelope.type) && envelope.baseRevision === undefined)
+    ) {
+      ack = this.reject(envelope, null, "fault.command.invalidEnvelope", "命令信封无效。");
+    } else if (
+      !this.allowsWebPayload(envelope) ||
+      (!this.standalone &&
+        envelope.type === "createSession" &&
+        (envelope.payload as WebCreateSessionPayload).historyProjectSessionId !== undefined)
+    ) {
+      ack = this.rejectUnsupported(envelope, null);
+    } else {
+      const directory =
+        this.standalone && envelope.type === "createSession"
+          ? await this.resolveNewChatDirectory(
+              this.standalone,
+              params.workspacePath,
+              (envelope.payload as WebCreateSessionPayload).historyProjectSessionId,
+            )
+          : undefined;
+      const directorySkills = directory
+        ? await this.production.engine.skills(directory)
+        : undefined;
+      let discussionSkills: readonly SkillSummary[] | undefined;
+      if (
+        this.business &&
+        envelope.sessionId &&
+        envelope.type === "sendText" &&
+        this.runtime.sessions.has(envelope.sessionId) &&
+        (envelope.payload as TextSubmission).text.trimStart().startsWith("/skill:")
+      ) {
+        const session = this.ensureSession({
+          sessionId: envelope.sessionId,
+          workspace: requestWorkspace,
+          allowSeed: false,
+        });
+        discussionSkills = await this.readDiscussionCommandSkills(session.sessionId);
+      }
+      let renamed:
+        | { session: SessionRecord; before: TuiChatSource | undefined; after: TuiChatSource }
+        | undefined;
+      if (envelope.sessionId && !directory) {
+        const title =
+          envelope.type === "renameSession"
+            ? (envelope.payload as CommandPayloadMap["renameSession"]).title
+            : envelope.type === "sendText" &&
+                !(envelope.payload as TextSubmission).attachments?.length
+              ? /^\/rename\s+([^\r\n]+)$/
+                  .exec((envelope.payload as TextSubmission).text.trim())?.[1]
+                  ?.trim()
+              : undefined;
+        if (title) {
+          const session = this.ensureSession({
+            sessionId: envelope.sessionId,
+            workspace: requestWorkspace,
+          });
+          this.business?.assertNativeWritable(session.sessionId);
+          const pending = this.renames.get(key);
+          if (pending && pending.digest !== digest)
+            throw businessRule("原生消息编号不能用于不同输入。");
+          const rename = pending ?? {
+            digest,
+            source: session.tuiSource,
+            result: this.production.engine.rename(
+              JSON.stringify([this.standalone ? "chat" : "aireq", session.sessionId, null]),
+              title,
+              session.tuiSource && session.chatDirectory
+                ? {
+                    source: session.tuiSource,
+                    directory: session.chatDirectory,
+                    sessionId: session.sessionId,
+                  }
+                : undefined,
+            ),
+          };
+          this.renames.set(key, rename);
+          try {
+            const after = await rename.result;
+            if (after) renamed = { session, before: rename.source, after };
+          } catch (error) {
+            if (error instanceof TuiChatConflict)
+              return (
+                replay() ??
+                remember(this.reject(envelope, session, "guard.session.busy", error.message))
+              );
+            throw error;
+          } finally {
+            if (this.renames.get(key) === rename) this.renames.delete(key);
+          }
+        }
+      }
+      let writer: TuiWrite | undefined;
+      try {
+        if (envelope.sessionId)
+          writer = await this.prepareTuiWrite(envelope.sessionId, requestWorkspace, envelope);
+        const concurrent = replay();
+        if (concurrent) return concurrent;
+        const decide = () => {
+          const existing = envelope.sessionId && this.runtime.sessions.get(envelope.sessionId);
+          if (existing) this.storage.checkpoint(existing);
+          // Commit the writer's exact journal version with the title, without discarding Web row identities.
+          if (renamed && existing === renamed.session && existing.tuiSource === renamed.before)
+            existing.tuiSource = renamed.after;
+          return remember(
+            this.handleEnvelope(
+              {
+                ...envelope,
+                workspace: { ...requestWorkspace, workspaceKey: workspaceKeyOf(requestWorkspace) },
+              },
+              directory,
+              directorySkills,
+              writer,
+              discussionSkills,
+            ),
+          );
+        };
+        return this.storage.transaction(decide);
+      } catch (error) {
+        if (!(error instanceof TuiChatConflict)) throw error;
+        const session = envelope.sessionId
+          ? this.runtime.sessions.get(envelope.sessionId)
+          : undefined;
+        return (
+          replay() ??
+          remember(this.reject(envelope, session ?? null, "guard.session.busy", error.message))
+        );
+      } finally {
+        if (writer && !writer.taken) await writer.manager.close();
+      }
+    }
+    return remember(ack);
+  }
+
+  private rememberReceipt(key: string, digest: string, ack: CommandAck): CommandAck {
+    const value = { digest, ack };
+    this.storage.saveReceipt(key, value);
+    this.storage.afterCommit(() => this.commandResults.set(key, value));
+    return ack;
+  }
+
+  private receiptKey(
+    actor: string,
+    workspace: { workspacePath: string; workspaceIdentity?: string },
+    key: { sessionId: string | null; commandId: string },
+  ): string {
+    return JSON.stringify([
+      actor,
+      workspace.workspacePath,
+      workspaceKeyOf(workspace),
+      key.sessionId,
+      key.commandId,
+    ]);
+  }
+
+  async queryConversationCommandsV4(
+    params: P<WebAIReqAgent["queryConversationCommandsV4"]>,
+  ): Promise<WebCommandsQueryResult> {
+    const { commands } = commandsQueryParamsSchema.parse({ commands: params.commands });
+    const actor = this.actorKey();
+    return {
+      results: commands.map((key) => {
+        const source = key.sessionId && this.runtime.sessions.get(key.sessionId)?.tuiSource;
+        if (source && !this.standalone?.tuiHistory?.owns(source)) return { key, result: "unknown" };
+        const prior = this.commandResults.get(this.receiptKey(actor, params, key));
+        if (!prior) return { key, result: "unknown" };
+        if (prior.digest.startsWith(SUBAGENT_RECEIPT_PREFIX)) {
+          if (!key.sessionId || prior.ack.reasonCode === COMMAND_QUERY_UNAVAILABLE_REASON)
+            return { key, result: "unknown" };
+          try {
+            this.ensureSession({ sessionId: key.sessionId, workspace: params, allowSeed: false });
+            this.business?.getNativeBinding(key.sessionId);
+          } catch (error) {
+            if (isBusinessRule(error)) return { key, result: "unknown" };
+            throw error;
+          }
+        }
+        return { key, result: projectWebCommandAck(prior.ack) };
+      }),
+    };
+  }
+
+  onDynamicConversationFrame(
+    _params: P<IZCodeAgentService["onDynamicConversationFrame"]>,
+  ): ReturnType<IZCodeAgentService["onDynamicConversationFrame"]> {
+    return this.conversationFrameEmitter.event as unknown as ReturnType<
+      IZCodeAgentService["onDynamicConversationFrame"]
+    >;
+  }
+
+  // ── 附件 ──
+
+  async attachmentBeginV4(params: P<WebAIReqAgent["attachmentBeginV4"]>) {
+    const actor = this.actorKey();
+    // 未知会话不能取得上传归属；合法业务 provisional 仍走现有会话 owner。
+    const session = this.ensureSession({ sessionId: params.sessionId, workspace: params });
+    if (
+      typeof params.uploadId !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(params.uploadId) ||
+      !params.fileName ||
+      params.fileName.length > 255 ||
+      params.fileName.includes("\0") ||
+      params.fileName.includes("\r") ||
+      params.fileName.includes("\n") ||
+      !/^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/.test(params.mime) ||
+      !Number.isSafeInteger(params.totalBytes) ||
+      params.totalBytes < 0 ||
+      params.totalBytes > 20 * 1024 * 1024 ||
+      !Number.isSafeInteger(params.totalChunks) ||
+      params.totalChunks < 0 ||
+      params.totalChunks > 4096 ||
+      (params.totalBytes === 0) !== (params.totalChunks === 0) ||
+      !/^sha256:[a-f0-9]{64}$/.test(params.checksum)
+    )
+      throw new Error("附件元数据无效。");
+    const key = `${actor}:${params.uploadId}`;
+    const existing = this.uploads.get(key);
+    if (
+      existing &&
+      (existing.sessionId !== params.sessionId ||
+        existing.workspaceKey !== session.workspaceKey ||
+        existing.checksum !== params.checksum ||
+        existing.fileName !== params.fileName ||
+        existing.totalBytes !== params.totalBytes ||
+        existing.totalChunks !== params.totalChunks ||
+        existing.mime !== params.mime)
+    )
+      throw new Error("上传编号已用于其他文件。");
+    const upload = existing ?? {
+      actor,
+      workspaceKey: session.workspaceKey,
+      sessionId: params.sessionId,
+      fileName: params.fileName,
+      mime: params.mime,
+      totalBytes: params.totalBytes,
+      totalChunks: params.totalChunks,
+      checksum: params.checksum,
+      chunks: [],
+    };
+    if (!existing) this.storage.saveUpload(key, upload);
+    this.uploads.set(key, upload);
+    return upload.ref
+      ? {
+          state: "committed" as const,
+          ref: upload.ref,
+        }
+      : {
+          state: "staging" as const,
+          nextChunkIndex: upload.chunks.length,
+        };
+  }
+  private attachmentUpload(params: { uploadId: string; sessionId: string }) {
+    const actor = this.actorKey();
+    this.ensureSession({ sessionId: params.sessionId });
+    const upload = this.uploads.get(`${actor}:${params.uploadId}`);
+    if (!upload || upload.sessionId !== params.sessionId)
+      throw new Error("附件上传不存在或归属不符。");
+    return upload;
+  }
+  async attachmentChunkV4(params: P<WebAIReqAgent["attachmentChunkV4"]>) {
+    const upload = this.attachmentUpload(params);
+    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(params.dataBase64))
+      throw new Error("附件块不是有效 base64。");
+    const chunk = Buffer.from(params.dataBase64, "base64");
+    if (
+      chunk.length > 512 * 1024 ||
+      !Number.isSafeInteger(params.chunkIndex) ||
+      params.chunkIndex < 0 ||
+      params.chunkIndex >= upload.totalChunks
+    )
+      throw new Error("附件块无效或过大。");
+    if (params.chunkIndex < upload.chunks.length) {
+      if (!upload.chunks[params.chunkIndex]!.equals(chunk)) throw new Error("已接纳块不能改写。");
+    } else {
+      if (
+        params.chunkIndex !== upload.chunks.length ||
+        upload.ref ||
+        upload.chunks.reduce((total, item) => total + item.length, 0) + chunk.length >
+          upload.totalBytes
+      )
+        throw new Error("附件块顺序或大小不符。");
+      this.storage.saveChunk(`${upload.actor}:${params.uploadId}`, params.chunkIndex, chunk);
+      upload.chunks.push(chunk);
+    }
+    return { nextChunkIndex: upload.chunks.length };
+  }
+  async attachmentCommitV4(params: P<WebAIReqAgent["attachmentCommitV4"]>) {
+    const upload = this.attachmentUpload(params);
+    if (upload.ref) return { ref: upload.ref };
+    if (upload.chunks.length !== upload.totalChunks) throw new Error("附件块尚未上传完整。");
+    const bytes = Buffer.concat(upload.chunks);
+    if (
+      bytes.length !== upload.totalBytes ||
+      `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== upload.checksum
+    )
+      throw new Error("附件大小或 SHA-256 校验失败。");
+    const ref = `att_${createUuid()}`;
+    const value = {
+      actor: upload.actor,
+      sessionId: upload.sessionId,
+      workspaceKey: upload.workspaceKey,
+      bytes,
+      mime: upload.mime,
+      fileName: upload.fileName,
+    };
+    this.storage.transaction(() => {
+      this.storage.saveAttachment(ref, value);
+      this.storage.saveUpload(`${upload.actor}:${params.uploadId}`, { ...upload, ref });
+    });
+    this.attachments.set(ref, value);
+    upload.ref = ref;
+    return { ref };
+  }
+  async attachmentAbortV4(params: P<WebAIReqAgent["attachmentAbortV4"]>): Promise<void> {
+    const actor = this.actorKey();
+    const value = this.uploads.get(`${actor}:${params.uploadId}`);
+    if (value && value.sessionId !== params.sessionId) throw new Error("上传归属不符。");
+    const mayDropAttachment = Boolean(
+      value?.ref &&
+      !this.attachments.get(value.ref)?.returnedToDraft &&
+      ![...this.runtime.sessions.values()].some(
+        (session) =>
+          // ACK 后草稿 abort 只能移除暂存句柄，已接纳输入仍持有真实字节。
+          session.queuedInputs.some(({ item }) =>
+            item.attachments.some((attachment) => attachment.ref === value.ref),
+          ) ||
+          session.rows.some(
+            (row) =>
+              row.kind === "userInput" &&
+              row.attachments?.some((attachment) => attachment.ref === value.ref),
+          ),
+      ),
+    );
+    this.storage.transaction(() => {
+      this.storage.remove("upload", `${actor}:${params.uploadId}`);
+      if (mayDropAttachment && value?.ref) this.storage.remove("attachment", value.ref);
+    });
+    if (mayDropAttachment && value?.ref) this.attachments.delete(value.ref);
+    this.uploads.delete(`${actor}:${params.uploadId}`);
+  }
+  private attachmentFor(params: {
+    sessionId: string;
+    ref: string;
+    target?: { rowId: number; entityId: string };
+    attachmentIndex?: number;
+    workspacePath: string;
+    workspaceIdentity?: string;
+  }) {
+    const value = this.attachments.get(params.ref);
+    if (!value) throw new Error("附件不存在。");
+    // 原因：历史附件可能在会话移除后才读取，不能通过 ensureSession 重建空会话。
+    if (!this.runtime.sessions.has(params.sessionId)) {
+      throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
+    }
+    const session = this.ensureSession({ sessionId: params.sessionId, workspace: params });
+    const own = value.actor === this.actorKey();
+    if (value.sessionId !== session.sessionId || value.workspaceKey !== session.workspaceKey)
+      throw new Error("附件不属于当前会话投影。");
+    const adopted = session.rows.some(
+      (row) =>
+        row.kind === "userInput" &&
+        (!params.target ||
+          (row.rowId === params.target.rowId && row.entityId === params.target.entityId)) &&
+        (params.attachmentIndex === undefined
+          ? row.attachments?.some((item) => item.ref === params.ref)
+          : row.attachments?.[params.attachmentIndex]?.ref === params.ref),
+    );
+    // 旧校验把上传 actor 当成永久读者；跨 actor 只共享已发布会话中真实采用的行附件。
+    if (!own) {
+      if (!adopted || !this.business?.isPublishedNativeSession(session.sessionId))
+        throw new Error("附件不属于当前会话投影。");
+      return value;
+    }
+    // 已接纳但尚未生成行的输入同样拥有附件；不能依赖已释放的上传暂存。
+    const queued =
+      !params.target &&
+      session.queuedInputs.some(({ item }) =>
+        item.attachments.some((attachment) => attachment.ref === params.ref),
+      );
+    const draft =
+      !params.target &&
+      [...this.uploads.values()].some(
+        (upload) =>
+          upload.sessionId === params.sessionId &&
+          upload.ref === params.ref &&
+          upload.actor === this.actorKey(),
+      );
+    if (!adopted && !queued && !draft && !(value.returnedToDraft && !params.target))
+      throw new Error("附件不属于当前会话投影。");
+    return value;
+  }
+  async attachmentReadV4(params: P<WebAIReqAgent["attachmentReadV4"]>) {
+    const value = this.attachmentFor(params);
+    if (
+      !Number.isSafeInteger(params.offset) ||
+      params.offset < 0 ||
+      !Number.isSafeInteger(params.limit) ||
+      params.limit < 1 ||
+      params.limit > 512 * 1024
+    )
+      throw new Error("附件读取范围无效。");
+    const bytes = value.bytes.subarray(params.offset, params.offset + params.limit);
+    return {
+      dataBase64: bytes.toString("base64"),
+      mediaType: value.mime,
+      totalBytes: value.bytes.length,
+    };
+  }
+
+  // ── 当前产品保留的 Skill 与命令目录 ──
+
+  private readEnabledSkills(workspacePath: string): SkillSummary[] {
+    return this.standalone
+      ? []
+      : readSkills(workspacePath).filter((skill) => skill.enabled && skill.body.trim().length > 0);
+  }
+
+  private skillReferences(
+    skills: readonly SkillSummary[],
+  ): AR<IZCodeAgentService["getSkillReferenceCatalog"]>["skills"] {
+    return skills.map(({ id, name, description, path, scope, pluginName }) => ({
+      id,
+      name,
+      description,
+      path,
+      scope,
+      ...(pluginName ? { pluginName } : {}),
+    }));
+  }
+
+  async getSkillReferenceCatalog(
+    params: P<WebAIReqAgent["getSkillReferenceCatalog"]>,
+  ): Promise<AR<IZCodeAgentService["getSkillReferenceCatalog"]>> {
+    conversationCatalogInputSchema.parse(params);
+    if (params.sessionId === undefined)
+      return {
+        authority: "workspace",
+        skills: this.skillReferences(await this.workspaceSkills(params.workspacePath)),
+      };
+    // 目录必须属于已驻留且可访问的会话；补建或回退 workspace 会让新技能进入旧对话。
+    const session = this.ensureSession({
+      sessionId: params.sessionId,
+      workspace: params,
+      allowSeed: false,
+    });
+    // Skill 设计等私有业务会话的归属仍由业务 owner 校验，不能只核对 workspace。
+    this.business?.getNativeBinding(session.sessionId);
+    return { authority: "session", skills: this.skillReferences(session.skills) };
+  }
+
+  async getConversationCommandCatalog(
+    params: P<WebAIReqAgent["getConversationCommandCatalog"]>,
+  ): Promise<{ commands: ConversationCommandCatalogEntry[] }> {
+    const inputSchema =
+      this.standalone && params.sessionId === undefined
+        ? chatDraftCommandCatalogInputSchema
+        : conversationCatalogInputSchema;
+    inputSchema.parse(params);
+    if (params.sessionId !== undefined) {
+      await this.openTuiChat({ ...params, sessionId: params.sessionId });
+      const session = this.ensureSession({
+        sessionId: params.sessionId,
+        workspace: params,
+        allowSeed: false,
+      });
+      this.business?.getNativeBinding(session.sessionId);
+      let { skills } = session;
+      if (this.standalone && session.chatDirectory && skills.length) {
+        const available = await this.production.engine.skills(session.chatDirectory);
+        const names = new Set(available.map(({ name }) => name));
+        skills = skills.filter(({ name }) => names.has(name));
+      }
+      if (this.business) {
+        const nativeSkills = await this.readDiscussionCommandSkills(session.sessionId);
+        if (!this.business.captureNativeReadPermission(session.sessionId)())
+          throw this.sessionUnavailable();
+        // 保留已发布技能的冻结快照；同名候选优先匹配实际 OMP 会话。
+        skills = [...nativeSkills, ...skills];
+      }
+      return { commands: [...BUILTIN_COMMANDS, ...this.skillCommands(skills)] };
+    }
+    // 历史项目的根外草稿与首发共用目录验证；普通路径不能借读取目录绕过限制。
+    const skills = await this.workspaceSkills(params.workspacePath, params.historyProjectSessionId);
+    return { commands: this.skillCommands(skills) };
+  }
+
+  private async readDiscussionCommandSkills(sessionId: string): Promise<SkillSummary[]> {
+    const directory = this.business?.getDiscussionSkillDirectory(sessionId);
+    if (!directory) return [];
+    try {
+      return await this.production.engine.skills(directory);
+    } catch {
+      // OMP 技能探测失败不影响无需 OMP 回合的内置命令。
+      ompLog.warn(undefined, "AIReq discussion OMP skill discovery unavailable");
+      return [];
+    }
+  }
+
+  private async workspaceSkills(
+    workspacePath: string,
+    historyProjectSessionId?: string,
+  ): Promise<SkillSummary[]> {
+    if (this.standalone) {
+      const directory = await this.resolveNewChatDirectory(
+        this.standalone,
+        workspacePath,
+        historyProjectSessionId,
+      );
+      return this.production.engine.skills(directory);
+    }
+    return this.readEnabledSkills(workspacePath);
+  }
+
+  private skillCommands(skills: readonly SkillSummary[]): ConversationCommandCatalogEntry[] {
+    const byName = new Map<string, ConversationCommandCatalogEntry>();
+    for (const { name, description } of skills) {
+      const command = `skill:${name}`;
+      if (!byName.has(command))
+        byName.set(command, { name: command, description, source: "skill" });
+    }
+    return [...byName.values()];
+  }
+}
+
+function conversationRowsPage(
+  rows: readonly WireConversationRow[],
+  beforeRowId: number | undefined,
+  limit: number,
+  byteLimit?: number,
+) {
+  let end = rows.length;
+  if (beforeRowId !== undefined) {
+    let low = 0;
+    while (low < end) {
+      const middle = low + Math.floor((end - low) / 2);
+      if (rows[middle]!.rowId < beforeRowId) low = middle + 1;
+      else end = middle;
+    }
+  }
+  let start = Math.max(0, end - Math.ceil(limit));
+  if (byteLimit !== undefined) {
+    let bytes = 0;
+    let cursor = end;
+    while (cursor > start) {
+      bytes += jsonByteLength(rows[cursor - 1]!) + 1;
+      if (bytes > byteLimit) break;
+      cursor -= 1;
+    }
+    start = cursor;
+  }
+  return { rows: rows.slice(start, end), hasMore: start > 0 };
+}
+
+function jsonByteLength(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+function fitSnapshotTail(frame: ConversationTopicFrame): ConversationTopicFrame {
+  if (frame.payload.kind !== "snapshot") return frame;
+  const { snapshot } = frame.payload;
+  const { rows } = snapshot;
+  if (rows.window.length === 0) return frame;
+  const emptyTail: typeof rows = { ...rows, window: [] };
+  const emptyFrame: ConversationTopicFrame = {
+    ...frame,
+    payload: { kind: "snapshot", snapshot: { ...snapshot, rows: emptyTail } },
+  };
+  // 保留可分页的权威总量与首行；仅缩小从末行连续向前的快照窗口。
+  let bytes = jsonByteLength(emptyFrame);
+  let start = rows.window.length;
+  while (start > 0) {
+    const separator = start === rows.window.length ? 0 : 1;
+    const nextBytes = jsonByteLength(rows.window[start - 1]!) + separator;
+    if (bytes + nextBytes > PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes) break;
+    bytes += nextBytes;
+    start -= 1;
+  }
+  if (start === 0) return frame;
+  emptyTail.window = rows.window.slice(start);
+  return emptyFrame;
+}
+
+function textToTitle(text: string): string {
+  const firstLine = text.trim().slice(0, 24).split("\n", 1)[0];
+  return firstLine || "新任务";
+}

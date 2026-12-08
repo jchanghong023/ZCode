@@ -1,0 +1,405 @@
+version: 1
+
+# 原因：只登记当前真实存在的路径；有源码的受管模块补齐真实治理产物，
+# 不降低 managed 状态、不以空壳产物消账。
+modules:
+  - id: rpc
+    roots: [packages/rpc/src]
+    managed: false
+  - id: shared
+    roots: [packages/shared/src]
+    managed: false
+  - id: model-option-map
+    roots: [packages/model-option-map/src]
+    managed: false
+  - id: provider
+    roots: [packages/provider/src]
+    managed: false
+  - id: services
+    roots: [packages/services/src]
+    managed: false
+  - id: session
+    roots: [packages/services/src/session]
+    managed: false
+    requires: [shared]
+    publicEntrypoints: []
+    owner: conversation
+  - id: client
+    roots: [packages/client/src]
+    managed: false
+  - id: server
+    roots: [packages/server/src]
+    managed: false
+  - id: document-highlighting
+    roots: [packages/ui/src/document-highlighting]
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/ui/src/document-highlighting/index.ts
+      - packages/ui/src/document-highlighting/contract.ts
+      - packages/ui/src/document-highlighting/bundle.ts
+    layers: { app: . }
+    owner: requirements
+  - id: ui
+    roots: [packages/ui/src]
+    managed: false
+  - id: web
+    roots: [packages/web/src]
+    managed: false
+  - id: conversation-telemetry-engine
+    roots: [packages/shared/src/conversation-telemetry]
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - packages/shared/src/conversation-telemetry/index.ts
+      - packages/shared/src/conversation-telemetry/contract.ts
+      - packages/shared/src/conversation-telemetry/messageTelemetry.ts
+      - packages/shared/src/conversation-telemetry/providerTelemetryIdentity.ts
+      - packages/shared/src/conversation-telemetry/remoteTelemetryEvent.ts
+    layers: { app: "." }
+    owner: conversation
+  - id: project-storage
+    roots: [packages/services/src/project-storage]
+    managed: true
+    requires:
+      - shared
+      - services
+      - session
+      - task-groups
+    publicEntrypoints: [packages/services/src/project-storage/repository-contract.ts]
+    layers:
+      adapters: .
+    owner: conversation
+  - id: project
+    roots:
+      - packages/services/src/project
+    managed: true
+    requires: [project-storage, services, shared]
+    publicEntrypoints: [packages/services/src/project/contract.ts]
+    layers:
+      adapters: .
+    owner: conversation
+  - id: gen-ui-protocol
+    roots: [packages/shared/src/gen-ui]
+    managed: true
+    requires: []
+    publicEntrypoints: [packages/shared/src/gen-ui/index.ts, packages/shared/src/gen-ui/contract.ts]
+    layers: { domain: "." }
+    owner: conversation
+  - id: gen-ui
+    roots: [packages/ui/src/gen-ui]
+    managed: true
+    requires: [ui, gen-ui-protocol]
+    publicEntrypoints:
+      - packages/ui/src/gen-ui/contract.ts
+    layers: { domain: "." }
+    owner: conversation
+
+  # remote-input-prediction：仅保留 v4 输入预测 schema；无服务侧开关或当前 RPC 能力承诺。
+  - id: remote-input-prediction
+    roots: [packages/shared/src/zcode-protocol-v4/input-prediction]
+    managed: true
+    requires: [shared]
+    publicEntrypoints: [packages/shared/src/zcode-protocol-v4/input-prediction/contract.ts]
+    layers: { app: . }
+    owner: remote
+  # context-composition：保留 context 组成的纯 v4 线格式。
+  - id: context-composition
+    roots: [packages/shared/src/zcode-protocol-v4/context-composition]
+    managed: true
+    requires: [shared]
+    publicEntrypoints: [packages/shared/src/zcode-protocol-v4/context-composition/contract.ts]
+    layers: { app: . }
+    owner: agent
+  - id: plugin-host-queries
+    roots:
+      - packages/shared/src/zcode-protocol/plugin-host-queries
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - packages/shared/src/zcode-protocol/plugin-host-queries/contract.ts
+    layers: { app: . }
+    owner: plugin
+  # node-repl-call-ledger：node_repl 结果里可信事实的唯一来源
+  # topic-resource-tool：ReadSessionContext(topic, attachment) 拆出的话题资源工具（会话工具设计 0.8）。
+  # composer-toolbar-layout：登记既有 DOM 布局入口，不改调用路径。
+  - id: composer-toolbar-layout
+    roots:
+      [
+        packages/ui/src/composer-toolbar-layout,
+        packages/ui/src/prompt-editor/useComposerToolbarFit.ts,
+      ]
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/ui/src/prompt-editor/useComposerToolbarFit.ts
+      - packages/ui/src/composer-toolbar-layout/contract.ts
+    layers: { ui: . }
+    owner: conversation
+
+  - id: task-groups
+    roots:
+      - packages/services/src/task-groups
+    managed: true
+    requires:
+      - shared
+    publicEntrypoints: [packages/services/src/task-groups/contract.ts]
+    layers:
+      adapters: .
+    owner: conversation
+
+  # office-runtime：内置文档插件查看面板的共享运行时
+
+  # voice-input：Composer 语音输入按钮、状态机与麦克风采集
+  - id: local-ttft-contract
+    roots:
+      - packages/shared/src/local-ttft
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/shared/src/local-ttft/contract.ts
+    layers:
+      contract: .
+  # zcode-site-panel：zcode-site 插件自带的 Sites 面板（MCP server + 页面）
+
+  - id: ui-file-menu
+    roots:
+      - packages/ui/src/file-menu
+    managed: true
+    requires:
+      - shared
+      - ui
+    publicEntrypoints:
+      - packages/ui/src/file-menu/index.ts
+      - packages/ui/src/file-menu/contract.ts
+    layers:
+      ui: .
+    owner: file-preview
+
+  - id: web-platform
+    roots:
+      - packages/web/src/platform
+    managed: true
+    requires:
+      - shared
+      - ui
+      - web
+    publicEntrypoints:
+      - packages/web/src/platform/index.ts
+      - packages/web/src/platform/contract.ts
+    layers:
+      adapters: .
+    owner: web
+
+  - id: image-preview-editor
+    roots:
+      - packages/ui/src/image-preview-editor
+      - packages/ui/src/hooks/useImageFilePreview.ts
+      - packages/ui/src/lib/copyPreviewImage.ts
+      - packages/ui/src/lib/imagePreviewDownload.ts
+      - packages/ui/src/v4/ConversationImageFileMention.tsx
+    managed: true
+    requires: [ui, shared, ui-file-menu]
+    publicEntrypoints:
+      - packages/ui/src/image-preview-editor/index.ts
+      - packages/ui/src/image-preview-editor/contract.ts
+      - packages/ui/src/hooks/useImageFilePreview.ts
+      - packages/ui/src/lib/copyPreviewImage.ts
+      - packages/ui/src/lib/imagePreviewDownload.ts
+      - packages/ui/src/v4/ConversationImageFileMention.tsx
+    layers:
+      ui: .
+    owner: conversation
+  # 用户消息正文组合；保留现有 v4 入口，以精确 root 登记展示层归属。
+  - id: conversation-user-input-presentation
+    roots:
+      - packages/ui/src/conversation-user-input-presentation
+      - packages/ui/src/v4/ConversationUserInputBubble.tsx
+    managed: true
+    requires: [ui, shared, image-preview-editor]
+    publicEntrypoints:
+      - packages/ui/src/conversation-user-input-presentation/contract.ts
+      - packages/ui/src/v4/ConversationUserInputBubble.tsx
+    layers:
+      ui: .
+    owner: conversation
+
+  - id: protocol-session-data
+    roots:
+      - packages/shared/src/zcode-protocol-v4/session-data
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/shared/src/zcode-protocol-v4/session-data/index.ts
+      - packages/shared/src/zcode-protocol-v4/session-data/contract.ts
+    layers:
+      domain: .
+
+  - id: composer-edit-mode
+    roots:
+      - packages/ui/src/composer-edit-mode
+    managed: true
+    requires: [shared, ui]
+    publicEntrypoints:
+      - packages/ui/src/composer-edit-mode/index.ts
+      - packages/ui/src/composer-edit-mode/contract.ts
+    layers:
+      contract: contract.ts
+      ui: .
+    owner: conversation
+  # managed-worktree-tasks：只管理通用 worktree 展示所需 DTO，不提供服务或 descriptor。
+  - id: managed-worktree-tasks
+    roots: [packages/services/src/managed-worktree-tasks]
+    managed: true
+    requires: [shared]
+    publicEntrypoints: [packages/services/src/managed-worktree-tasks/contract.ts]
+    layers: { app: . }
+    owner: conversation
+  - id: managed-worktree-ui
+    roots:
+      - packages/ui/src/managed-worktrees
+    managed: true
+    requires:
+      - services
+      - shared
+      - ui
+      - conversation-user-input-presentation
+    publicEntrypoints:
+      - packages/ui/src/managed-worktrees/index.ts
+      - packages/ui/src/managed-worktrees/contract.ts
+    layers:
+      contract: contract.ts
+      ui: .
+    owner: conversation
+
+  - id: session-tool-presentation
+    roots: [packages/ui/src/ToolCallBlocks/session]
+    managed: true
+    requires: [ui]
+    publicEntrypoints: [packages/ui/src/ToolCallBlocks/session/contract.ts]
+    layers: { ui: "." }
+    owner: conversation
+  # 选区引用和已有批注的编号标记；引用数据仍归 ui lib。
+  - id: selection-comment
+    roots:
+      - packages/ui/src/selection-comment
+    managed: true
+    requires:
+      - ui
+    publicEntrypoints:
+      - packages/ui/src/selection-comment/index.ts
+      - packages/ui/src/selection-comment/contract.ts
+    layers:
+      ui: .
+    owner: conversation
+
+  # browser-employee-entry：唯一 owner 为浏览器标签页。
+  - id: browser-employee-entry
+    roots:
+      - packages/web/src/auth
+    managed: true
+    requires:
+      - ui
+    publicEntrypoints:
+      - packages/web/src/auth/index.ts
+      - packages/web/src/auth/contract.ts
+    layers:
+      app: .
+    owner: identity
+
+  - id: settings-search
+    roots:
+      - packages/ui/src/settings-search
+    managed: true
+    requires:
+      - ui
+    publicEntrypoints:
+      - packages/ui/src/settings-search/index.ts
+      - packages/ui/src/settings-search/contract.ts
+    layers:
+      ui: .
+    owner: settings
+  - id: mobile-ui
+    roots: [packages/ui/src/components/mobile-ui]
+    managed: true
+    requires: [ui]
+    publicEntrypoints:
+      - packages/ui/src/components/mobile-ui/index.ts
+      - packages/ui/src/components/mobile-ui/contract.ts
+    layers: { ui: . }
+    owner: ui
+  - id: aireq-contract
+    roots:
+      - packages/services/src/aireq
+    managed: true
+    requires: [services, shared, rpc]
+    publicEntrypoints:
+      - packages/services/src/aireq/index.ts
+      - packages/services/src/aireq/contract.ts
+    layers:
+      app: .
+    owner: requirements
+  - id: aireq-service
+    roots:
+      - packages/server/src/aireq
+    managed: true
+    requires: [aireq-contract, services, shared, rpc]
+    publicEntrypoints:
+      - packages/server/src/aireq/contract.ts
+    layers:
+      adapters: .
+    owner: requirements
+  - id: aireq-ui
+    roots:
+      - packages/ui/src/aireq
+    managed: true
+    requires: [aireq-contract, services, shared, ui, settings-search]
+    publicEntrypoints:
+      - packages/ui/src/aireq/index.ts
+      - packages/ui/src/aireq/contract.ts
+    layers:
+      contract: contract.ts
+      ui: .
+    owner: requirements
+
+  - id: web-agent-chat
+    roots: [packages/web/src/chat]
+    managed: true
+    requires: [client, shared, ui, web-platform]
+    publicEntrypoints: [packages/web/src/chat/main.tsx]
+    layers: { app: . }
+    owner: conversation
+
+global:
+  maxFileLines: 800
+  maxContractLines: 300
+  maxPublicMethods: 12
+  forbidCycles: true
+  forbidDeepImports: true
+  managedOnly: true
+  # 浏览器公共面包含每个包的全部安全子入口；Node 专用入口显式排除。
+  browserScopes: [packages/ui/src, packages/web/src, packages/client/src]
+  browserPackages:
+    - "@zcode/ui"
+    - "@zcode/client"
+    - "@zcode/shared"
+    - "@zcode/services"
+    - "@zcode/rpc"
+    - "@zcode/provider"
+    - "@zcode/model-option-map"
+    - "@zcode/session-control"
+  nativePackages: ["@napi-rs/keyring"]
+
+exceptions:
+  - id: conversation-telemetry-existing-state-machine-size
+    rule: max-file-lines
+    paths:
+      - packages/shared/src/conversation-telemetry/conversationTelemetryEngine.ts
+      - packages/shared/src/conversation-telemetry/messageTelemetry.ts
+    reason: Relocate the existing renderer state machine and builders unchanged so rendering and execution share token/step semantics; retain one lifecycle owner instead of splitting state to meet line counts.
+  - id: conversation-telemetry-existing-state-machine-lint
+    rule: disable-count
+    paths:
+      - packages/shared/src/conversation-telemetry/conversationTelemetryEngine.ts
+      - packages/shared/src/conversation-telemetry/messageTelemetry.ts
+    reason: Preserve the two original file-length annotations while relocating the existing implementation.

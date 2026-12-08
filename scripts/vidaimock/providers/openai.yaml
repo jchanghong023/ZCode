@@ -1,0 +1,93 @@
+name: openai
+matcher: "^/v1/chat/completions$"
+response_template: response.j2
+request_mapping:
+  browser_observable: >-
+    {%- import "00-wire.j2" as wire -%}
+    {%- if json.stream | default(value=false) and json.messages | length > 0 -%}
+      {%- set aireq_discussion = wire::document_ir(messages=json.messages) != "" -%}
+      {%- set last = json.messages | last -%}
+      {%- set content = last.content | default(value="") -%}
+      {%- if last.role == "user" -%}
+        {%- set prompt = wire::user_text(content=content) -%}
+        {%- if (json.model == "zcode-chat" or json.model == "zcode-tools") and prompt == "Chat E2E controls selected model" -%}
+          chat-model
+        {%- elif json.model == "zcode-chat" and not aireq_discussion and prompt is not containing('"reviewId"') -%}
+          {%- if prompt == "Chat E2E controls slow turn" -%}chat-slow
+          {%- elif prompt == "Chat E2E Android layout slow turn" -%}chat-layout-slow
+          {%- elif prompt == "Chat E2E controls finite stream" -%}chat-finite-stream
+          {%- elif prompt == "Chat E2E later receipt slow turn" -%}chat-receipt-slow
+          {%- elif prompt == "Chat E2E controls queue" -%}chat-queue
+          {%- elif prompt == "Chat E2E controls steer" -%}chat-steer
+          {%- elif prompt in [
+            "Chat E2E shared history original",
+            "Chat E2E shared history from first browser",
+            "Chat E2E shared history from second browser",
+            "Chat E2E shared history separate conversation"
+          ] -%}chat-shared-history
+          {%- endif -%}
+        {%- elif aireq_discussion or prompt is containing('"reviewId"') -%}
+          {%- set encoded_prompt = prompt | json_encode() -%}
+          {%- set_global can_write = false -%}
+          {%- for tool in json.tools | default(value=[]) -%}
+            {%- if tool.type == "function" and tool.function.name == "write" -%}
+              {%- set_global can_write = true -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- if prompt == "AIReq E2E 停止前的进行中回合" -%}aireq-slow
+          {%- elif prompt == "AIReq E2E 需要保留的引导输入" or encoded_prompt is starting_with('"AIReq E2E 需要保留的引导输入\n\n停止前继续编辑的草稿') -%}aireq-resend
+          {%- elif prompt == "AIReq E2E 再确认一次范围" -%}aireq-follow-up
+          {%- elif can_write and prompt == "AIReq E2E 写入导航验收正文" -%}aireq-navigation
+          {%- elif can_write and prompt == "请保存第一版需求。 E2E material review-v1" -%}aireq-review-v1
+          {%- elif can_write and prompt == "请按工艺角更新已定版需求。 E2E material review-v2" -%}aireq-review-v2
+          {%- elif can_write and prompt == "请补充零违例工艺角的展示。 E2E material review-v2-edit" -%}aireq-review-edit
+          {%- elif can_write and prompt == "请保存可分条发送的验收说明。 E2E material comment-long" -%}aireq-comment-long
+          {%- elif prompt is starting_with('{"projectId":"gmockdev01","irId":"IR20990101000005","version":') and prompt is containing('"files":[{"path":"docs/areq/IR20990101000005/requirements.md","content":"# ') -%}
+            {%- if prompt is containing('"content":"# 按工艺角汇总时序违例\n') -%}aireq-report-v2
+            {%- elif prompt is containing('"content":"# 列出零违例工艺角\n') -%}aireq-report-edit
+            {%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- elif last.role == "tool" and aireq_discussion -%}
+        {%- set result = wire::user_text(content=content) | replace(from="\\", to="/") -%}
+        {%- set ir = wire::document_ir(messages=json.messages) -%}
+        {%- set id = last.tool_call_id | default(value="") -%}
+        {# The native write receipt is the final line after any hashline header. #}
+        {%- if ir is matching("^IR[0-9]{14}$") -%}
+          {%- set receipt = "(?m:^)Successfully wrote [0-9]+ bytes to ([^[:cntrl:]]*/)?docs/areq/" ~ ir ~ "/requirements[.]md$" -%}
+          {%- if result is matching(receipt) -%}
+            {%- if id is matching("^e2e-aireq-navigation(_dup[0-9]+)?$") -%}aireq-navigation-saved
+            {%- elif id is matching("^e2e-aireq-(review-v1|review-v2|review-edit|comment-long)(_dup[0-9]+)?$") -%}aireq-material-saved
+            {%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endif -%}
+scenarios:
+  dir: openai
+  key: >-
+    {%- import "response.j2" as response -%}
+    {%- if browser_observable | default(value="") != "" -%}
+      browser-observables
+    {%- elif json.stream | default(value=false) -%}
+      {%- set stage = response::stage(req=json) -%}
+      {%- if stage in ["child-second-done", "child-second-await-stop"] -%}
+        second-child-running
+      {%- elif stage in ["scout-volume-read-a", "scout-volume-read-b", "scout-volume-report"] -%}
+        scout-volume
+      {%- elif stage in ["native-aireq-todo-init", "native-aireq-todo-done", "native-chat-todo-done", "child-followup", "child-detached-done", "delivery-code", "delivery-hold-finish", "delivery-red-hold-finish", "scout-inspected", "scout-inspected-second", "scout-inspected-finished-follow-up"] or stage is starting_with("delivery-report-") -%}
+        held-completion
+      {%- elif stage is starting_with("unexpected") -%}
+        unexpected
+      {%- endif -%}
+    {%- endif -%}
+stream:
+  enabled: true
+  frame_format: raw
+  lifecycle:
+    on_start:
+      template_path: start.j2
+    on_chunk:
+      template_path: delta.j2
+    on_stop:
+      template_path: stop.j2

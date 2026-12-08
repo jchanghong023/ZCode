@@ -1,0 +1,1894 @@
+import { copyFile, mkdtemp, readdir, readFile, realpath, rename } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { basename, join, relative, toNamespacedPath } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { connectWebChatAgent, type WebChatAgent } from "@zcode/client/agent";
+import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
+import {
+  conversationTopicWireFrameSchema,
+  webCommandAckSchema,
+  webCommandsQueryResultSchema,
+  type SessionUsageState,
+  type WebCommandAck,
+  type WebCommandsQueryResult,
+} from "@zcode/shared/zcode-protocol-v4";
+import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
+import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
+import {
+  activate,
+  chooseWorkspace,
+  closeRecent,
+  newChatContext,
+  openRecent,
+  revealByTouch,
+  selectModel,
+} from "./chat-browser.ts";
+import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
+import { expectSessionStatus, sessionStatusTrigger } from "./session-status-browser.ts";
+
+const defaultModel = "zcode-chat";
+const model = "zcode-agent";
+const childModel = "zcode-child";
+const child = "task";
+const parentPrompt = "E2E delegate to child.";
+const parentReply = "VidaiMock E2E agent finished.";
+const parentReasoning = "I will read the parent fixture before writing and delegating.";
+const parentDraft = "Unsent parent draft stays with the main agent.";
+const childReply = "VidaiMock E2E child finished.";
+const childReasoning = "I will read the child fixture before replying.";
+const secondReply = "VidaiMock E2E second child finished.";
+const secondReasoning = "I will use the separate second child fixture.";
+const followupPrompt = "E2E follow up with child.";
+const followupReply = "VidaiMock E2E child follow-up.";
+const secondAssignment = "E2E second child assignment.";
+const failedAssignment = "E2E failed child assignment.";
+const cancelledAssignment = "E2E cancelled child assignment.";
+const outcomesPrompt = "E2E recover child outcomes.";
+const outcomesReply = "VidaiMock E2E child outcomes verified.";
+
+type JournalMessage = { role: string; text: string };
+type JournalEntry = {
+  type: string;
+  id?: string;
+  cwd?: string;
+  thinkingLevel?: string;
+  message?: {
+    role: string;
+    attribution?: string;
+    stopReason?: string;
+    model?: string;
+    toolCallId?: string;
+    details?: { results?: { id: string }[] };
+    content: string | { type: string; text?: string }[];
+  };
+};
+
+async function journalEntries(file: string): Promise<JournalEntry[]> {
+  const text = await readFile(toNamespacedPath(file), "utf8");
+  return text
+    .trimEnd()
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line) as JournalEntry);
+}
+
+function assistantModels(entries: readonly JournalEntry[]) {
+  return new Set(
+    entries.flatMap(({ message }) => (message?.role === "assistant" ? [message.model] : [])),
+  );
+}
+
+function journalText(content: NonNullable<JournalEntry["message"]>["content"]) {
+  return typeof content === "string"
+    ? content
+    : content
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join("");
+}
+
+async function journalMessages(file: string): Promise<JournalMessage[]> {
+  const messages: JournalMessage[] = [];
+  for (const { type, message } of await journalEntries(file)) {
+    if (type !== "message" || !message || !["user", "assistant"].includes(message.role)) continue;
+    messages.push({ role: message.role, text: journalText(message.content) });
+  }
+  return messages;
+}
+
+function childAssignment(timeline: Locator, assignment: string) {
+  return timeline
+    .locator("[data-v4-user-input-bubble]")
+    .getByText(`Complete assignment thoroughly: ${assignment}`, { exact: true });
+}
+
+function childJournalDirectory(parentJournal: string) {
+  return parentJournal.slice(0, -".jsonl".length);
+}
+
+async function childJournalForResult(parentJournal: string, toolCallId: string) {
+  const result = (await journalEntries(parentJournal)).find(
+    ({ message }) => message?.role === "toolResult" && message.toolCallId === toolCallId,
+  )?.message?.details?.results;
+  expect(result, `Expected a single native child result for ${toolCallId}`).toEqual([
+    expect.objectContaining({ id: expect.any(String) }),
+  ]);
+  return join(childJournalDirectory(parentJournal), `${result![0]!.id}.jsonl`);
+}
+
+async function childJournalForAssignment(parentJournal: string, assignment: string) {
+  const directory = childJournalDirectory(parentJournal);
+  const matches: string[] = [];
+  await expect
+    .poll(
+      async () => {
+        matches.length = 0;
+        const entries = await readdir(toNamespacedPath(directory), { withFileTypes: true }).catch(
+          (error: unknown) => {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
+            throw error;
+          },
+        );
+        for (const entry of entries) {
+          if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+          const file = join(directory, entry.name);
+          const firstUserMessage = (await journalMessages(file)).find(
+            ({ role }) => role === "user",
+          );
+          if (firstUserMessage?.text.endsWith(assignment)) matches.push(file);
+        }
+        return matches.length;
+      },
+      { message: `Expected one native child journal for ${assignment}` },
+    )
+    .toBe(1);
+  return matches[0]!;
+}
+
+async function findParentJournal(sessions: string, workspace: string, prompt?: string) {
+  const files: string[] = [];
+  for (const bucket of await readdir(toNamespacedPath(sessions), { withFileTypes: true })) {
+    if (!bucket.isDirectory()) continue;
+    const dir = join(sessions, bucket.name);
+    for (const entry of await readdir(toNamespacedPath(dir), { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+      const file = join(dir, entry.name);
+      const entries = await journalEntries(file);
+      const matchesTurn =
+        !prompt ||
+        entries.some(
+          ({ message }) =>
+            message?.role === "user" &&
+            (typeof message.content === "string"
+              ? message.content === prompt
+              : message.content.some(({ type, text }) => type === "text" && text === prompt)),
+        );
+      if (
+        matchesTurn &&
+        entries.some(({ type, cwd }) => type === "session" && cwd && !relative(workspace, cwd))
+      ) {
+        files.push(file);
+      }
+    }
+  }
+  expect(files, `Expected one native parent journal for ${workspace}`).toHaveLength(1);
+  return files[0]!;
+}
+
+async function createTaskWorkspace(root: string) {
+  const workspace = await realpath(await mkdtemp(join(root, "task-")));
+  await Promise.all(
+    ["parent-tool.txt", "child-tool.txt", "child-second-tool.txt"].map((file) =>
+      copyFile(join(root, file), join(workspace, file)),
+    ),
+  );
+  return workspace;
+}
+
+async function seedPagedTask(workspace: string, lastPrompt: string) {
+  const { configRoot, home } = e2ePaths("yellow");
+  // The SDK snapshots its directory resolver on first import, including in other specs.
+  const script = fileURLToPath(new URL("./chat-paged-task-seed.ts", import.meta.url));
+  const child = Bun.spawn(
+    [process.execPath, "--no-env-file", script, workspace, parentPrompt, lastPrompt],
+    {
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        APPDATA: join(home, "AppData", "Roaming"),
+        LOCALAPPDATA: join(home, "AppData", "Local"),
+        OMP_CONFIG_ROOT: configRoot,
+      },
+      signal: AbortSignal.timeout(45_000),
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "inherit",
+    },
+  );
+  const exitCode = await child.exited;
+  if (exitCode !== 0) throw new Error(`原生 Task 历史种子进程失败（退出码 ${exitCode}）。`);
+}
+
+async function expectTaskOutputs(workspace: string) {
+  for (const [file, contents] of [
+    ["parent-agent-output.txt", "E2E_PARENT_AGENT_WROTE\n"],
+    ["child-agent-output.txt", "E2E_FIRST_CHILD_WROTE\n"],
+    ["child-second-agent-output.txt", "E2E_SECOND_CHILD_WROTE\n"],
+  ] as const) {
+    expect(await readFile(join(workspace, file), "utf8"), file).toBe(contents);
+  }
+}
+
+function recentWorkspace(page: Page, workspace: string) {
+  const heading = page.getByRole("heading", {
+    name: workspace,
+    level: 3,
+    exact: true,
+    includeHidden: true,
+  });
+  return page
+    .getByRole("navigation", { name: "最近会话", exact: true, includeHidden: true })
+    .locator("section")
+    .filter({ has: heading });
+}
+
+function recentConversation(page: Page, workspace: string, title: string) {
+  return recentWorkspace(page, workspace).getByRole("button", {
+    name: title,
+    exact: true,
+    includeHidden: true,
+  });
+}
+
+async function activateInScroll(
+  container: Locator,
+  control: Locator,
+  isMobile: boolean,
+  axis?: "vertical" | "horizontal",
+) {
+  if (isMobile) await revealByTouch(container, control, axis);
+  await activate(control, isMobile);
+}
+
+function activateRecent(page: Page, control: Locator, isMobile: boolean) {
+  return activateInScroll(
+    page.getByRole("navigation", { name: "最近会话", exact: true }),
+    control,
+    isMobile,
+  );
+}
+
+function taskChat(page: Page, isMobile: boolean, workspace: string) {
+  const main = page.getByRole("main");
+  const timeline = main.getByTestId("v4-timeline");
+  const agents = main.getByRole("group", { name: "代理对话", exact: true });
+  return {
+    main,
+    timeline,
+    agents,
+    agent: (name: string) => agents.getByRole("button", { name, exact: true }),
+    line: (text: string) => timeline.getByText(text, { exact: true }),
+    parentInput: main.getByRole("textbox", { name: "消息内容", exact: true }),
+    childInput: main.getByRole("textbox", { name: "发给：task", exact: true }),
+    sendChild: main.getByRole("button", { name: "发送给task", exact: true }),
+    stop: main.getByRole("button", { name: "停止当前任务", exact: true }),
+    async sendParent(text: string) {
+      await main.getByRole("textbox", { name: "消息内容", exact: true }).fill(text);
+      await activate(main.getByRole("button", { name: "发送消息", exact: true }), isMobile);
+    },
+    async reopen(title: string) {
+      await openRecent(page, isMobile);
+      await activateRecent(page, recentConversation(page, workspace, title), isMobile);
+    },
+  };
+}
+
+type ChildInput = Parameters<WebChatAgent["sendConversationSubagentTextV4"]>[0];
+type ReceiptQuery = Parameters<WebChatAgent["queryConversationCommandsV4"]>[0];
+
+function rpcFrame(message: string | Buffer) {
+  if (
+    typeof message === "string" ||
+    message.length <= HEADER_SIZE ||
+    message[0] !== ProtocolMessageType.Regular ||
+    message.readUInt32BE(9) !== message.length - HEADER_SIZE
+  )
+    return;
+  const reader = new BufferReader(VSBuffer.wrap(message.subarray(HEADER_SIZE)));
+  const [tag, id, , method] = deserialize(reader) as [number, number, string?, string?];
+  return { tag, id, method, reader };
+}
+
+async function openTaskProtocol(
+  clientId: string,
+  signal: AbortSignal,
+  entry: "chat" | "aireq" = "chat",
+) {
+  const url = new URL(entry === "chat" ? "/ws/chat" : "/ws", e2eWebOrigin("yellow"));
+  url.protocol = "ws:";
+  url.searchParams.set("clientId", clientId);
+  if (entry === "aireq") url.searchParams.set("employeeId", "a00000001");
+  const { agent } = await connectWebChatAgent(url.toString(), { signal });
+  const hello = await agent.helloConversationV4();
+  await agent.initializeConversationV4({
+    kind: "clientHello",
+    protocolVersion: hello.protocolVersion,
+    clientId,
+  });
+  return agent;
+}
+
+async function expectUsableTouchTarget(control: Locator) {
+  await expect(control).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      control.evaluate((element) => {
+        const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
+        return {
+          scale: visualViewport?.scale,
+          wide: width >= 48,
+          tall: height >= 48,
+          hit: [
+            [(left + right) / 2, (top + bottom) / 2],
+            [left + 4, top + 4],
+            [right - 4, top + 4],
+            [left + 4, bottom - 4],
+            [right - 4, bottom - 4],
+          ].every(([x, y]) => element.contains(document.elementFromPoint(x!, y!))),
+        };
+      }),
+    )
+    .toEqual({ scale: 1, wide: true, tall: true, hit: true });
+}
+
+async function scrollAgentStrip(page: Page, strip: Locator, isMobile: boolean, overflow: number) {
+  if (!isMobile) {
+    await strip.hover();
+    await page.mouse.wheel(overflow, 0);
+    return;
+  }
+  const box = await strip.boundingBox();
+  if (!box) throw new Error("No visible strip for the horizontal touch gesture.");
+  const x = box.x + box.width - 8;
+  const y = box.y + box.height / 2;
+  const travel = box.width - 16;
+  const before = await strip.evaluate((element) => element.scrollLeft);
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    // Verify the pan with the finger down, then release after a slow final movement.
+    // A fling can consume the immediately following tap instead of activating the chip.
+    const startedAt = Date.now() / 1000 - 0.5;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      timestamp: startedAt,
+      touchPoints: [{ x, y, id: 0 }],
+    });
+    for (let step = 1; step <= 5; step++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        timestamp: startedAt + step * 0.025,
+        touchPoints: [{ x: x - Math.round(((travel - 1) * step) / 5), y, id: 0 }],
+      });
+    }
+    await expect
+      .poll(() => strip.evaluate((element) => element.scrollLeft))
+      .toBeGreaterThan(before);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      timestamp: startedAt + 0.325,
+      touchPoints: [{ x: x - travel, y, id: 0 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      timestamp: startedAt + 0.425,
+      touchPoints: [],
+    });
+  } finally {
+    await cdp.detach();
+  }
+}
+
+test("主代理与两个真实子代理独立执行、实时切换并在已完成子对话中追问", async ({
+  page,
+  isMobile,
+  viewport,
+}) => {
+  test.setTimeout(90_000);
+  const paths = e2ePaths("yellow");
+  const workspace = await createTaskWorkspace(paths.workspace);
+  if (!viewport) throw new Error("The Chat project must provide its initial viewport.");
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+
+  const chat = page.getByRole("main");
+  const timeline = chat.getByTestId("v4-timeline");
+  const line = (text: string) => timeline.getByText(text, { exact: true });
+  const followupRow = timeline
+    .locator("[data-v4-user-input-bubble]")
+    .getByText(followupPrompt, { exact: true });
+  const parentComposer = chat.getByRole("textbox", { name: "消息内容", exact: true });
+  const agentStrip = chat.getByRole("group", { name: "代理对话", exact: true });
+  const parentAgent = agentStrip.getByRole("button", { name: "主代理", exact: true });
+  const firstChildDone = agentStrip.getByRole("button", {
+    name: `${child} 1 · 已执行`,
+    exact: true,
+  });
+  const secondChildRunning = agentStrip.getByRole("button", {
+    name: `${child} 2 · 执行中`,
+    exact: true,
+  });
+  const secondChildDone = agentStrip.getByRole("button", {
+    name: `${child} 2 · 已执行`,
+    exact: true,
+  });
+  const stripButtons = agentStrip.getByRole("button");
+  const work = timeline.getByRole("button", { name: /^工作过程(?: · |$)/ });
+  const thought = timeline.getByRole("button", { name: /^思考 持续了/ });
+  const expectToolRecords = async (
+    readStage: string,
+    writeStage: string,
+    paths?: { read?: string; write?: string },
+  ) => {
+    const block = (stage: string) => timeline.getByTestId(`chat-tool-call-block-e2e-${stage}`);
+    const read = block(readStage);
+    const write = block(writeStage);
+    // 原生文件路径存在时显示文件名；「read」只用于没有路径的回退状态。
+    await expect(read.getByText(paths?.read ?? "read", { exact: true })).toBeVisible();
+    // The status labels collapse at narrow widths, but the write disclosure stays usable.
+    await expect(write.getByRole("button", { name: /^(?:展开|收起)工具详情$/ })).toBeVisible();
+    if (paths?.write) await expect(write.getByText(paths.write, { exact: true })).toBeVisible();
+    const readStatus = expect(read.getByText("已读取", { exact: true }));
+    const writeStatus = expect(write.getByText("已写入", { exact: true }));
+    if (isMobile) {
+      await readStatus.toBeAttached();
+      await writeStatus.toBeAttached();
+    } else {
+      await readStatus.toBeVisible();
+      await writeStatus.toBeVisible();
+    }
+  };
+  const openDisclosure = async (trigger: Locator) => {
+    await activateInScroll(timeline, trigger, isMobile);
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    if (!isMobile) return;
+    // 外层展开动画会触发时间线贴底；相邻两帧坐标短暂相同并不代表下一次触点稳定。
+    await trigger.evaluate(async (trigger) => {
+      const content = document.getElementById(trigger.getAttribute("aria-controls")!);
+      await Promise.allSettled(content!.getAnimations().map((animation) => animation.finished));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    });
+  };
+  const openToolGroup = () =>
+    openDisclosure(timeline.getByRole("button", { name: /^(?:已)?查阅 [12] 项(?:，|$)/ }));
+  const childComposer = chat.getByRole("textbox", { name: `发给：${child}`, exact: true });
+
+  await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await expect(agentStrip).toHaveCount(0);
+  const modelPicker = chat.getByRole("button", { name: /^选择模型(?: |$)/ });
+  await expect(modelPicker).toContainText(defaultModel);
+  const configureRoles = chat.getByRole("button", { name: "配置角色模型", exact: true });
+  const roleDialog = page.getByRole("dialog", { name: "配置角色模型" });
+  await activate(configureRoles, isMobile);
+  await roleDialog
+    .getByRole("combobox", { name: "批量选择" })
+    .selectOption("vidaimock-e2e/zcode-child", { timeout: 5_000 });
+  await expect(roleDialog.getByRole("combobox", { name: "TASK", exact: true })).toHaveValue(
+    "vidaimock-e2e/zcode-child",
+  );
+  await activate(roleDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
+  await expect(roleDialog).toBeHidden();
+
+  await parentComposer.fill(parentPrompt);
+  await activate(chat.getByRole("button", { name: "发送消息", exact: true }), isMobile);
+  await expect(line(parentPrompt)).toBeVisible();
+  // A later real assignment must move ahead of its earlier, already completed sibling.
+  await expect(secondChildRunning).toBeVisible({ timeout: 45_000 });
+  await expect(stripButtons).toHaveCount(3);
+  await expect(stripButtons.nth(0)).toHaveAccessibleName("主代理");
+  await expect(stripButtons.nth(1)).toHaveAccessibleName(`${child} 2 · 执行中`);
+  await expect(stripButtons.nth(2)).toHaveAccessibleName(`${child} 1 · 已执行`);
+  await expect(parentAgent).toHaveAttribute("aria-pressed", "true");
+  const composerShell = chat.locator("[data-composer-shell]:visible");
+  const runningParentHeight = (await composerShell.boundingBox())!.height;
+  await parentComposer.fill(parentDraft);
+
+  await activate(secondChildRunning, isMobile);
+  await expect(secondChildRunning).toHaveAttribute("aria-pressed", "true");
+  await expect(childComposer).toBeEditable();
+  await expect(chat.getByText(`发给：${child}`, { exact: true })).toBeHidden();
+  await expect
+    .poll(async () => (await composerShell.boundingBox())?.height)
+    .toBe(runningParentHeight);
+  await openToolGroup();
+  await activateInScroll(timeline, thought, isMobile);
+  await expect(thought).toHaveAttribute("aria-expanded", "true");
+  await expect(line(secondReasoning)).toBeVisible();
+  await expectToolRecords("child-second-read", "child-second-write", {
+    read: "child-second-tool.txt",
+  });
+  // The provider controls the active interval; a UI that only loads completed child logs fails here.
+  await expect(secondChildRunning).toHaveAttribute("aria-pressed", "true");
+  await expect(line(secondReply)).toBeHidden();
+  await expect(line(parentPrompt)).toBeHidden();
+  await expect(line(childReply)).toBeHidden();
+
+  await expect(line(secondReply)).toBeVisible({ timeout: 30_000 });
+  await expect(secondChildDone).toHaveAttribute("aria-pressed", "true");
+  await expect(stripButtons.nth(1)).toHaveAccessibleName(`${child} 1 · 已执行`);
+  await expect(stripButtons.nth(2)).toHaveAccessibleName(`${child} 2 · 已执行`);
+
+  await activate(parentAgent, isMobile);
+  await expect(line(parentReply)).toBeVisible({ timeout: 30_000 });
+  await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
+  await expect(parentComposer).toHaveText(parentDraft);
+  await activate(configureRoles, isMobile);
+  await expect(roleDialog.getByRole("combobox", { name: "TASK", exact: true })).toHaveValue(
+    "vidaimock-e2e/zcode-child",
+  );
+  await roleDialog
+    .getByRole("combobox", { name: "ADVISOR", exact: true })
+    .selectOption("vidaimock-e2e/zcode-tools", { timeout: 5_000 });
+  await activate(roleDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
+  await expect(roleDialog).toBeHidden();
+  await expectSessionStatus(page, chat, isMobile, { model: defaultModel, context: "known" });
+  await openDisclosure(work);
+  await openToolGroup();
+  await activateInScroll(timeline, thought, isMobile);
+  await expect(thought).toHaveAttribute("aria-expanded", "true");
+  await expect(line(parentReasoning)).toBeVisible();
+  await expectToolRecords("agent-read", "agent-write", {
+    read: "parent-tool.txt",
+    write: "parent-agent-output.txt",
+  });
+  await expect(
+    timeline
+      .getByTestId(/^chat-tool-call-block-/)
+      .filter({ has: page.getByText("Task", { exact: true }) }),
+  ).toHaveCount(2);
+
+  // Replies require actual tool results; verify the actual writes independently of the UI and provider.
+  await expectTaskOutputs(workspace);
+
+  await activate(firstChildDone, isMobile);
+  await expect(firstChildDone).toHaveAttribute("aria-pressed", "true");
+  await expect(line(childReply)).toBeVisible();
+  // Child transcripts have their own model messages, but no independent live usage snapshot.
+  await expectSessionStatus(page, chat, isMobile, { context: "absent" });
+  await expect(line(secondReply)).toBeHidden();
+  await openDisclosure(work);
+  await openToolGroup();
+  await activateInScroll(timeline, thought, isMobile);
+  await expect(thought).toHaveAttribute("aria-expanded", "true");
+  await expect(line(childReasoning)).toBeVisible();
+  await expectToolRecords("child-read", "child-write", {
+    read: "child-tool.txt",
+  });
+  await expect(line(parentReply)).toBeHidden();
+
+  const parentJournal = await findParentJournal(paths.agentSessions, workspace);
+  const originalParentInput = (await journalMessages(parentJournal)).filter(
+    ({ role }) => role === "user",
+  );
+  expect(originalParentInput).toEqual([{ role: "user", text: parentPrompt }]);
+  const childJournalDir = childJournalDirectory(parentJournal);
+  const childJournals = await Promise.all(
+    (await readdir(toNamespacedPath(childJournalDir), { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"))
+      .map(async (entry) => {
+        const file = join(childJournalDir, entry.name);
+        return { file, messages: await journalMessages(file) };
+      }),
+  );
+  // VidaiMock's stream splitter can leave trailing whitespace in the raw native reply.
+  const firstJournal = childJournals.find(({ messages }) =>
+    messages.some(({ role, text }) => role === "assistant" && text.trimEnd() === childReply),
+  );
+  const secondJournal = childJournals.find(({ messages }) =>
+    messages.some(({ role, text }) => role === "assistant" && text.trimEnd() === secondReply),
+  );
+  if (!firstJournal || !secondJournal || firstJournal.file === secondJournal.file)
+    throw new Error("Expected distinct native journals with the original child replies");
+  expect(assistantModels(await journalEntries(parentJournal))).toEqual(new Set([defaultModel]));
+  expect(assistantModels(await journalEntries(firstJournal.file))).toEqual(new Set([childModel]));
+
+  await expect(
+    childComposer,
+    "真实 OMP 必须通过 session.promptSubagent 允许向已完成的原子对话发送追问。",
+  ).toBeEditable();
+  await childComposer.fill(followupPrompt);
+  await activate(parentAgent, isMobile);
+  await expect(parentComposer).toHaveText(parentDraft);
+  await activate(secondChildDone, isMobile);
+  await expect(line(secondReply)).toBeVisible();
+  await expect(childComposer).toHaveText("");
+  await activate(firstChildDone, isMobile);
+  await expect(childComposer).toHaveText(followupPrompt);
+  await expect(followupRow).toBeHidden();
+  await activate(chat.getByRole("button", { name: `发送给${child}`, exact: true }), isMobile);
+  await expect(followupRow).toBeVisible();
+  await expect(line(followupReply)).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(async () =>
+      (await journalMessages(firstJournal.file))
+        .filter(({ text }) => text.trim())
+        .slice(-2)
+        .map(({ role, text }) => ({
+          role,
+          text: role === "assistant" ? text.trimEnd() : text,
+        })),
+    )
+    .toEqual([
+      { role: "user", text: followupPrompt },
+      { role: "assistant", text: followupReply },
+    ]);
+  // Native callbacks may enrich the parent log, but the child's input must stay in its own turn.
+  expect((await journalMessages(parentJournal)).filter(({ role }) => role === "user")).toEqual(
+    originalParentInput,
+  );
+  expect(await journalMessages(secondJournal.file)).toEqual(secondJournal.messages);
+
+  await activate(parentAgent, isMobile);
+  await expect(parentAgent).toHaveAttribute("aria-pressed", "true");
+  await expect(parentComposer).toHaveText(parentDraft);
+  await expect(childComposer).toBeHidden();
+  await expect(line(parentPrompt)).toBeVisible();
+  await expect(line(parentReply)).toBeVisible();
+  await expect(followupRow).toBeHidden();
+  await expect(line(followupReply)).toBeHidden();
+  await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
+  await expectSessionStatus(page, chat, isMobile, { model: defaultModel, context: "known" });
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(agentStrip).toBeVisible();
+  await activate(secondChildDone, isMobile);
+  await expect(line(secondReply)).toBeVisible();
+  await expect(line(followupReply)).toBeHidden();
+  await activate(parentAgent, isMobile);
+  await expect(parentComposer).toHaveText(parentDraft);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(320);
+
+  // The real three-item bar overflows at this width without adding fake assignments.
+  await page.setViewportSize({ width: 160, height: 640 });
+  const stripLayout = await agentStrip.evaluate((el) => ({
+    overflow: el.scrollWidth - el.clientWidth,
+    buttonTops: Array.from(
+      el.querySelectorAll("button"),
+      (button) => button.getBoundingClientRect().top,
+    ),
+  }));
+  expect(stripLayout.overflow).toBeGreaterThan(0);
+  expect(new Set(stripLayout.buttonTops).size).toBe(1);
+  await scrollAgentStrip(page, agentStrip, isMobile, stripLayout.overflow);
+  await expect.poll(() => agentStrip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  // Allow a one-pixel edge clip at this deliberately tiny viewport; the helper still verifies the touch hit target.
+  await activate(secondChildDone, isMobile, 0, 0.99);
+  await expect(secondChildDone).toHaveAttribute("aria-pressed", "true");
+  await expect(line(secondReply)).toBeVisible();
+
+  await page.setViewportSize(viewport);
+  let reopenedUsage: SessionUsageState | undefined;
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws/chat",
+    (socket) => {
+      const server = socket.connectToServer();
+      let parentTopic: string | undefined;
+      server.onMessage((message) => {
+        const rpc = rpcFrame(message);
+        if (rpc?.tag === ResponseType.EventFire) {
+          const wire = conversationTopicWireFrameSchema.safeParse(deserialize(rpc.reader));
+          if (wire.success && wire.data.kind === "complete") {
+            const {
+              topic,
+              frame: { payload },
+            } = wire.data;
+            if (payload.kind === "snapshot" && payload.snapshot.meta.title === parentPrompt) {
+              parentTopic = topic;
+              reopenedUsage = payload.snapshot.usage;
+            } else if (topic === parentTopic && payload.kind === "deltas") {
+              for (const delta of payload.deltas) {
+                if (delta.op === "state.updated" && delta.patch.usage)
+                  reopenedUsage = delta.patch.usage;
+              }
+            }
+          }
+        }
+        socket.send(message);
+      });
+    },
+  );
+  await page.reload();
+  await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  const advisorRole = roleDialog.getByRole("combobox", { name: "ADVISOR", exact: true });
+  await activate(configureRoles, isMobile);
+  await expect(advisorRole).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await openRecent(page, isMobile);
+  const original = recentConversation(page, workspace, parentPrompt);
+  await activateRecent(page, original, isMobile);
+  await expect(original).toHaveAttribute("aria-current", "true");
+  await expect(parentAgent).toHaveAttribute("aria-pressed", "true");
+  await expect(line(parentReply)).toBeVisible();
+  await expect(line(followupReply)).toBeHidden();
+  await activate(configureRoles, isMobile);
+  await expect(advisorRole).toHaveValue("vidaimock-e2e/zcode-tools");
+  await activate(roleDialog.getByRole("button", { name: "恢复继承", exact: true }), isMobile);
+  await activate(roleDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
+  await expect(roleDialog).toBeHidden();
+  await activate(configureRoles, isMobile);
+  await expect(advisorRole).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => reopenedUsage, { message: "Reopened parent usage snapshot" })
+    .toBeDefined();
+  const contextWindow = reopenedUsage!.contextWindow;
+  await expectSessionStatus(page, chat, isMobile, {
+    model: defaultModel,
+    context:
+      contextWindow?.usedTokens != null && contextWindow.maxTokens != null ? "known" : "unknown",
+  });
+  await activate(firstChildDone, isMobile);
+  await expect(line(childReply)).toBeVisible();
+  await expectSessionStatus(page, chat, isMobile, { context: "absent" });
+  await expect(followupRow).toBeVisible();
+  await expect(line(followupReply)).toBeVisible();
+  await expect(line(parentReply)).toBeHidden();
+  await activate(secondChildDone, isMobile);
+  await expect(line(secondReply)).toBeVisible();
+  await expect(line(followupReply)).toBeHidden();
+});
+
+test("真实失败、停止、完成和执行中的子代理按分配稳定排序，重开时 Task 与子摘要仍配对", async ({
+  page,
+  browser,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const paths = e2ePaths("yellow");
+  const workspace = await createTaskWorkspace(paths.workspace);
+  const prompt = "E2E mix child outcomes.";
+  const reply = "VidaiMock E2E mixed child outcomes verified.";
+  const active = "task 4 · 执行中";
+  const settled = ["task 1 · 执行失败", "task 2 · 已停止", "task 3 · 已执行", "task 4 · 已执行"];
+  const main = page.getByRole("main");
+  const chat = main.getByTestId("v4-timeline");
+  const agents = main.getByRole("group", { name: "代理对话", exact: true });
+  const agent = (name: string) => agents.getByRole("button", { name, exact: true });
+  const expectOrder = async (names: string[]) => {
+    const buttons = agents.getByRole("button");
+    await expect(buttons).toHaveCount(names.length);
+    for (const [index, name] of names.entries()) {
+      await expect(buttons.nth(index)).toHaveAccessibleName(name);
+    }
+  };
+
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  await selectModel(page, isMobile, model);
+  await main.getByRole("textbox", { name: "消息内容", exact: true }).fill(prompt);
+  await activate(main.getByRole("button", { name: "发送消息", exact: true }), isMobile);
+  await expect(agent(active)).toBeVisible({ timeout: 45_000 });
+  await expectOrder(["主代理", active, ...settled.slice(0, 3)]);
+  await activate(agent(active), isMobile);
+  await expect(childAssignment(chat, secondAssignment)).toBeVisible();
+  await expect(chat.getByText(secondReply, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(agent(settled[3]!)).toHaveAttribute("aria-pressed", "true");
+  await expectOrder(["主代理", ...settled]);
+  await activateInScroll(agents, agent("主代理"), isMobile, "horizontal");
+  await expect(chat.getByText(reply, { exact: true })).toBeVisible();
+
+  const independent = await newChatContext(browser, testInfo);
+  try {
+    const alternate = await independent.newPage();
+    await alternate.goto("/chat");
+    await openRecent(alternate, isMobile);
+    await activateRecent(alternate, recentConversation(alternate, workspace, prompt), isMobile);
+    const restored = alternate.getByTestId("v4-timeline");
+    await expect(restored.getByText(reply, { exact: true })).toBeVisible();
+    await activateInScroll(
+      restored,
+      restored.getByRole("button", { name: /^工作过程(?: · |$)/ }),
+      isMobile,
+    );
+    const task = (stage: string) =>
+      restored.getByTestId(`chat-tool-call-block-e2e-${stage}`).locator("..");
+    for (const [stage, summary] of [
+      ["agent-recover-failed-task", /^task · 执行失败\b|^task · 执行失败(?: — .*)?$/],
+      ["agent-recover-cancelled-task", /^task · 已停止(?: — .*)?$/],
+      ["agent-task", `task · 已执行 — ${childReply}`],
+      ["agent-second-task", `task · 已执行 — ${secondReply}`],
+    ] as const) {
+      const paired = task(stage);
+      await expect(paired.getByText("Task", { exact: true })).toBeVisible();
+      await expect(paired.getByText(summary, { exact: true })).toHaveCount(1);
+    }
+  } finally {
+    await independent.close();
+  }
+
+  const parent = await findParentJournal(paths.agentSessions, workspace);
+  const stoppedJournal = await childJournalForResult(parent, "e2e-agent-recover-cancelled-task");
+  const unloaded = `${stoppedJournal}.offline`;
+  const stopped = agent(settled[1]!);
+  await activateInScroll(agents, stopped, isMobile, "horizontal");
+  await expect(stopped).toHaveAttribute("aria-pressed", "true");
+  await expect(childAssignment(chat, cancelledAssignment)).toBeVisible();
+  // The last Task yield stopped; the live native child still accepts input.
+  await expect(main.getByRole("textbox", { name: "发给：task", exact: true })).toBeEditable();
+
+  // Keep the original parent's subscription alive; the independent browser reads a fresh roster.
+  const unavailableContext = await newChatContext(browser, testInfo);
+  try {
+    const alternate = await unavailableContext.newPage();
+    const reopened = taskChat(alternate, isMobile, workspace);
+    await rename(toNamespacedPath(stoppedJournal), toNamespacedPath(unloaded));
+    try {
+      await alternate.goto("/chat");
+      await reopened.reopen(prompt);
+      await expect(reopened.line(reply)).toBeVisible();
+      const unavailable = reopened.agent(settled[1]!);
+      await activateInScroll(reopened.agents, unavailable, isMobile, "horizontal");
+      await expect(unavailable).toHaveAttribute("aria-pressed", "true");
+      await expect(reopened.line("此子代理的对话记录不可用。")).toBeVisible();
+      await expect(childAssignment(reopened.timeline, cancelledAssignment)).toBeHidden();
+      await expect(reopened.childInput).toBeVisible();
+      await expect(reopened.childInput).not.toBeEditable();
+      await expect(reopened.sendChild).toBeDisabled();
+    } finally {
+      await rename(toNamespacedPath(unloaded), toNamespacedPath(stoppedJournal));
+    }
+  } finally {
+    await unavailableContext.close();
+  }
+});
+
+test("真实子代理失败和取消的终态、原对话刷新后仍可恢复", async ({ page, isMobile }) => {
+  test.setTimeout(90_000);
+  const workspace = await realpath(
+    await mkdtemp(join(e2ePaths("yellow").workspace, "task-outcomes-")),
+  );
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  const chat = page.getByRole("main");
+  const timeline = chat.getByTestId("v4-timeline");
+  const group = chat.getByRole("group", { name: "代理对话", exact: true });
+  const main = group.getByRole("button", { name: "主代理", exact: true });
+  const failed = group.getByRole("button", { name: `${child} 1 · 执行失败`, exact: true });
+  const cancelled = group.getByRole("button", { name: `${child} 2 · 已停止`, exact: true });
+  const failedInput = childAssignment(timeline, failedAssignment);
+  const cancelledInput = childAssignment(timeline, cancelledAssignment);
+  const verified = timeline.getByText(outcomesReply, { exact: true });
+
+  await selectModel(page, isMobile, model);
+  await expect(chat.getByRole("button", { name: /^选择模型(?: |$)/ })).toContainText(model);
+  await chat.getByRole("textbox", { name: "消息内容", exact: true }).fill(outcomesPrompt);
+  await activate(chat.getByRole("button", { name: "发送消息", exact: true }), isMobile);
+  // The provider only sends this parent reply after receiving both native Task results.
+  await expect(verified).toBeVisible({ timeout: 60_000 });
+  await expect(failed).toBeVisible();
+  await expect(cancelled).toBeVisible();
+  await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
+
+  await page.reload();
+  await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await openRecent(page, isMobile);
+  // 最近列表使用 OMP 的会话标题；未命名会话的标题可能是截断的首条消息。
+  const original = recentWorkspace(page, workspace).getByRole("list").getByRole("button");
+  await expect(original).toHaveCount(1);
+  await activateRecent(page, original, isMobile);
+  await expect(timeline.getByText(outcomesPrompt, { exact: true })).toBeVisible();
+  await expect(verified).toBeVisible();
+  await expect(main).toHaveAttribute("aria-pressed", "true");
+  await activate(failed, isMobile);
+  await expect(failed).toHaveAttribute("aria-pressed", "true");
+  await expect(failedInput).toBeVisible();
+  await expect(cancelledInput).toBeHidden();
+  await activate(cancelled, isMobile);
+  await expect(cancelled).toHaveAttribute("aria-pressed", "true");
+  await expect(cancelledInput).toBeVisible();
+  await expect(failedInput).toBeHidden();
+  await expect(verified).toBeHidden();
+});
+
+test("独立浏览器续写原生子对话；回执丢失后仅查询，不重复发送或泄露给其他父会话和入口", async ({
+  page,
+  browser,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const paths = e2ePaths("yellow");
+  const workspace = await createTaskWorkspace(paths.workspace);
+  const original = taskChat(page, isMobile, workspace);
+  const otherPrompt = "Chat E2E restore anonymous conversation 01";
+  const otherReply = "VidaiMock E2E response.";
+  let lateTopic: string | undefined;
+  let lateSnapshot: { release(): void; model?: string; cacheRead: number } | undefined;
+  const taskCallId = "e2e-agent-task";
+  let omitted: { subscriptionId: string; toSeq: number } | undefined;
+  let sawHigherWatermark = false;
+  let recoveredTask = false;
+  let recoverRequest: Parameters<WebChatAgent["resyncConversationV4"]>[0] | undefined;
+  let creates = 0;
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws/chat",
+    (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => {
+        const rpc = rpcFrame(message);
+        if (rpc?.tag === RequestType.Promise) {
+          if (rpc.method === "resyncConversationV4") {
+            const [params] = deserialize(rpc.reader) as [NonNullable<typeof recoverRequest>];
+            if (params.subscriptionId === omitted?.subscriptionId) recoverRequest = params;
+          } else if (rpc.method === "sendConversationCommandV4") {
+            const [request] = deserialize(rpc.reader) as [{ envelope: { type: string } }];
+            if (request.envelope.type === "createSession") creates++;
+          }
+        }
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        const rpc = rpcFrame(message);
+        if (rpc?.tag === ResponseType.EventFire) {
+          const wire = conversationTopicWireFrameSchema.safeParse(deserialize(rpc.reader));
+          if (wire.success && wire.data.kind === "complete") {
+            const {
+              frame: { payload, fromSeq, toSeq },
+              subscriptionId,
+              deliveryKind,
+              topic,
+            } = wire.data;
+            if (payload.kind === "deltas" && deliveryKind === "online") {
+              if (
+                !omitted &&
+                payload.deltas.some(
+                  (delta) =>
+                    (delta.op === "row.appended" || delta.op === "row.upserted") &&
+                    delta.row.kind === "toolCall" &&
+                    delta.row.toolCallId === taskCallId &&
+                    delta.row.status === "success",
+                )
+              ) {
+                // Omit exactly one genuine Task completion frame from the active subscription.
+                omitted = { subscriptionId, toSeq };
+                return;
+              }
+              if (omitted?.subscriptionId === subscriptionId && fromSeq >= omitted.toSeq)
+                sawHigherWatermark = true;
+            }
+            if (payload.kind === "snapshot") {
+              if (deliveryKind === "recovery" && subscriptionId === omitted?.subscriptionId) {
+                recoveredTask ||= payload.snapshot.rows.window.some(
+                  (row) =>
+                    row.kind === "toolCall" &&
+                    row.toolCallId === taskCallId &&
+                    row.status === "success",
+                );
+              }
+              if (topic === lateTopic) {
+                // Hold the real old-session event only; other traffic travels normally.
+                lateSnapshot = {
+                  release: () => socket.send(message),
+                  model: payload.snapshot.usage.activeModel?.modelId,
+                  cacheRead: payload.snapshot.usage.cumulative.cacheReadTokens,
+                };
+                lateTopic = undefined;
+                return;
+              }
+            }
+          }
+        }
+        socket.send(message);
+      });
+    },
+  );
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  await original.sendParent(parentPrompt);
+  await expect(original.line(parentReply)).toBeVisible({ timeout: 45_000 });
+  expect(omitted).toBeDefined();
+  expect(sawHigherWatermark).toBe(true);
+  expect(recoverRequest).toMatchObject({
+    subscriptionId: omitted!.subscriptionId,
+    base: null,
+    forceSnapshot: true,
+  });
+  expect(recoveredTask).toBe(true);
+  expect(creates).toBe(1);
+  await activateInScroll(
+    original.timeline,
+    original.timeline.getByRole("button", { name: /^工作过程(?: · |$)/ }),
+    isMobile,
+  );
+  const recovered = original.timeline
+    .getByTestId(`chat-tool-call-block-${taskCallId}`)
+    .locator("..");
+  await expect(recovered.getByText("Task", { exact: true })).toBeVisible();
+  await expect(recovered.getByText(`task · 已执行 — ${childReply}`, { exact: true })).toHaveCount(
+    1,
+  );
+  const parentJournal = await findParentJournal(paths.agentSessions, workspace, parentPrompt);
+  const childJournal = await childJournalForResult(parentJournal, taskCallId);
+  const siblingJournal = await childJournalForResult(parentJournal, "e2e-agent-second-task");
+  const originalSibling = await journalMessages(siblingJournal);
+  const originalFirst = original.agent("task 1 · 已执行");
+  await activate(originalFirst, isMobile);
+  await expect(original.line(childReply)).toBeVisible();
+  await expect(sessionStatusTrigger(original.main)).toBeHidden();
+  const unsent = "This unsent draft belongs to the first browser only.";
+  await original.childInput.fill(unsent, { timeout: 5_000 });
+
+  const independent = await newChatContext(browser, testInfo);
+  const lifetime = new AbortController();
+  const reconnect = Promise.withResolvers<void>();
+  const sent: ChildInput[] = [];
+  const lookups: { request: ReceiptQuery; reconnected: boolean }[] = [];
+  let lookupReply: WebCommandsQueryResult | undefined;
+  const rejectedDraft = "This child draft is rejected before native delivery.";
+  let rejectedReply: WebCommandAck | undefined;
+  const missingJournal = `${childJournal}.offline`;
+  let injectMissingJournal = false;
+  let journalMove: Promise<void> | undefined;
+  let lost: WebCommandAck | undefined;
+  let clientId = "";
+  try {
+    const alternate = await independent.newPage();
+    const second = taskChat(alternate, isMobile, workspace);
+    await alternate.routeWebSocket(
+      (url) => url.pathname === "/ws/chat",
+      async (socket) => {
+        clientId = new URL(socket.url()).searchParams.get("clientId")!;
+        const reconnected = lost !== undefined;
+        if (reconnected) await reconnect.promise;
+        const server = socket.connectToServer();
+        let submitId: number | undefined;
+        let rejectedId: number | undefined;
+        let lookupId: number | undefined;
+        socket.onMessage(async (message) => {
+          const frame = rpcFrame(message);
+          if (frame?.tag === RequestType.Promise) {
+            if (frame.method === "sendConversationSubagentTextV4") {
+              const [request] = deserialize(frame.reader) as [ChildInput];
+              if (request.text === rejectedDraft && injectMissingJournal && !journalMove) {
+                rejectedId = frame.id;
+                journalMove = rename(
+                  toNamespacedPath(childJournal),
+                  toNamespacedPath(missingJournal),
+                );
+                // The test awaits this same move to surface any filesystem error.
+                if (
+                  !(await journalMove.then(
+                    () => true,
+                    () => false,
+                  ))
+                )
+                  return;
+              } else {
+                submitId = frame.id;
+                sent.push(request);
+              }
+            } else if (frame.method === "queryConversationCommandsV4") {
+              const [request] = deserialize(frame.reader) as [ReceiptQuery];
+              lookupId = frame.id;
+              lookups.push({ request, reconnected });
+            }
+          }
+          server.send(message);
+        });
+        server.onMessage((message) => {
+          const frame = rpcFrame(message);
+          if (frame?.tag === ResponseType.PromiseSuccess) {
+            if (frame.id === rejectedId) {
+              rejectedReply = webCommandAckSchema.parse(deserialize(frame.reader));
+            } else if (frame.id === lookupId) {
+              lookupReply = webCommandsQueryResultSchema.parse(deserialize(frame.reader));
+            } else if (!lost && frame.id === submitId) {
+              const ack = webCommandAckSchema.parse(deserialize(frame.reader));
+              if (ack.status === "accepted") {
+                lost = ack;
+                void socket.close();
+                void server.close();
+                return;
+              }
+            }
+          }
+          socket.send(message);
+        });
+      },
+    );
+    await alternate.goto("/chat");
+    await second.reopen(parentPrompt);
+    await expectSessionStatus(alternate, second.main, isMobile, {
+      context: "known",
+      model: defaultModel,
+    });
+    const secondFirst = second.agent("task 1 · 已执行");
+    await activate(secondFirst, isMobile);
+    await expect(second.line(childReply)).toBeVisible();
+    await expect(second.childInput).toBeEmpty();
+    await expect(second.childInput).toBeEditable();
+    await second.childInput.fill(rejectedDraft, { timeout: 5_000 });
+    await expect(second.sendChild).toBeEnabled();
+    // Remove the journal only when the real request is about to reach the server.
+    injectMissingJournal = true;
+    try {
+      await activate(second.sendChild, isMobile);
+      await expect
+        .poll(
+          async () => {
+            await journalMove;
+            return rejectedReply;
+          },
+          { timeout: 5_000, message: "Expected a real rejection for the missing child journal" },
+        )
+        .toMatchObject({
+          status: "rejected",
+          reasonCode: "fault.conversation.subagentUnavailable",
+        });
+      await expect(
+        second.main.getByText("消息未发送，草稿已保留。", { exact: true }),
+      ).toBeVisible();
+      await expect(second.childInput).toHaveText(rejectedDraft);
+      await expect(second.childInput).toBeEditable();
+      const rejectedRow = second.timeline
+        .locator("[data-v4-turn-unit] [data-v4-user-input-bubble]")
+        .getByText(rejectedDraft, { exact: true });
+      await expect(rejectedRow).toHaveCount(0);
+    } finally {
+      injectMissingJournal = false;
+      if (
+        await journalMove?.then(
+          () => true,
+          () => false,
+        )
+      ) {
+        await rename(toNamespacedPath(missingJournal), toNamespacedPath(childJournal));
+      }
+    }
+    await activate(second.agent("主代理"), isMobile);
+    await activate(secondFirst, isMobile);
+    await expect(second.line(childReply)).toBeVisible();
+    await expect(second.childInput).toBeEditable();
+    await second.childInput.fill(followupPrompt, { timeout: 5_000 });
+    await activate(second.sendChild, isMobile);
+    await expect.poll(() => lost?.status).toBe("accepted");
+    await expect(
+      second.main.getByText("发送结果待确认，草稿已保留。", { exact: true }),
+    ).toBeVisible();
+    await expect(second.childInput).toHaveText(followupPrompt);
+    const check = second.main.getByRole("button", { name: "核对发送回执", exact: true });
+    await expect(check).toBeDisabled();
+    await expect(second.sendChild).toBeHidden();
+    await expect(sessionStatusTrigger(second.main)).toBeHidden();
+    expect(sent).toHaveLength(1);
+    reconnect.resolve();
+    await expect(check).toBeEnabled({ timeout: 10_000 });
+    expect(sent).toHaveLength(1);
+    expect(lookups).toHaveLength(0);
+    const input = sent[0]!;
+    const { workspacePath, workspaceIdentity, sessionId, agentId, commandId } = input;
+    const target = { workspacePath, workspaceIdentity, sessionId };
+    const key = { sessionId, commandId };
+    await activate(check, isMobile);
+    await expect(second.childInput).toBeEmpty({ timeout: 5_000 });
+    expect(lookups).toEqual([
+      { request: { workspacePath, workspaceIdentity, commands: [key] }, reconnected: true },
+    ]);
+    expect(lookupReply).toEqual({ results: [{ key, result: lost }] });
+    await expect(second.line(followupReply)).toBeVisible({ timeout: 20_000 });
+    await expect(second.line(followupPrompt)).toHaveCount(1);
+    await expect(sessionStatusTrigger(second.main)).toBeHidden();
+    expect(await readFile(join(workspace, "child-followup-agent-output.txt"), "utf8")).toBe(
+      "E2E_CHILD_FOLLOWUP_WROTE\n",
+    );
+    expect(sent).toHaveLength(1);
+    await activate(second.agent("主代理"), isMobile);
+    await expect(second.line(parentReply)).toBeVisible();
+    await expect(second.line(followupPrompt)).toBeHidden();
+    await expectSessionStatus(alternate, second.main, isMobile, {
+      context: "known",
+      model: defaultModel,
+    });
+    // A keeps the native parent alive through B's reconnect and receipt lookup.
+    await openRecent(page, isMobile);
+    await activate(page.getByRole("button", { name: "新建会话", exact: true }), isMobile);
+    await chooseWorkspace(page, isMobile, workspace);
+    await original.sendParent(otherPrompt);
+    await expect(original.line(otherReply)).toBeVisible();
+    await expect(original.line(otherPrompt)).toBeVisible();
+    await expect(original.agents).toBeHidden();
+    await expect(original.line(followupReply)).toBeHidden();
+
+    const protocol = await openTaskProtocol(clientId, lifetime.signal);
+    // Repeating the actual authenticated command identity returns the same decision, not a new SDK prompt.
+    const duplicate = await protocol.sendConversationSubagentTextV4(input);
+    expect(duplicate).toEqual(lost);
+    const roster = await protocol.listConversationSubagentsV4(target);
+    expect(roster).toHaveLength(2);
+    expect(roster.find(({ id }) => id === agentId)).toMatchObject({
+      name: child,
+      status: "success",
+    });
+
+    const reader = await openTaskProtocol(randomUUID(), lifetime.signal);
+    await expect(
+      reader.queryConversationCommandsV4({
+        workspacePath,
+        workspaceIdentity,
+        commands: [key],
+      }),
+    ).resolves.toEqual({ results: [{ key, result: "unknown" }] });
+    const recent = (await reader.listRecentChatSessions!()).flatMap(({ sessions }) => sessions);
+    const other = recent.find(
+      (session) => session.title === otherPrompt && !relative(workspace, session.workspacePath),
+    );
+    expect(other, "The separate conversation must exist in the same workspace").toBeDefined();
+
+    lateTopic = `conversation/${sessionId}`;
+    await original.reopen(parentPrompt);
+    await expect
+      .poll(() => lateSnapshot && [lateSnapshot.model, lateSnapshot.cacheRead])
+      .toEqual([defaultModel, 0]);
+    await original.reopen(otherPrompt);
+    await expect(original.line(otherReply)).toBeVisible();
+    lateSnapshot!.release();
+    await expectSessionStatus(page, original.main, isMobile, {
+      context: "known",
+      model: defaultModel,
+      cache: "5.26%",
+    });
+    await expect(original.line(parentReply)).toBeHidden();
+    await expect(original.agents).toBeHidden();
+    const wrongParent = { ...target, sessionId: other!.sessionId };
+    const wrong = {
+      agentId,
+      text: "This message must not enter any native child.",
+      commandId: randomUUID(),
+    };
+    const wrongEntry = await openTaskProtocol(randomUUID(), lifetime.signal, "aireq");
+    for (const [connection, scope] of [
+      [reader, wrongParent],
+      [wrongEntry, target],
+    ] as const) {
+      await expect(
+        connection.conversationSubagentRowsRangeV4({ ...scope, agentId, limit: 5 }),
+      ).rejects.toThrow(/会话不存在或当前无法访问/);
+      await expect(
+        connection.sendConversationSubagentTextV4({ ...scope, ...wrong }),
+      ).resolves.toMatchObject({
+        status: "rejected",
+        reasonCode: "fault.conversation.subagentUnavailable",
+      });
+    }
+
+    // OMP journals can put format metadata before the session header.
+    const nativeChildSessionId = (await journalEntries(childJournal)).find(
+      (entry) => entry.type === "session",
+    )?.id;
+    const transcript = await protocol.conversationSubagentRowsRangeV4({
+      ...target,
+      agentId,
+      limit: 60,
+    });
+    expect(nativeChildSessionId).toEqual(expect.any(String));
+    const publicData = JSON.stringify({ roster, transcript, duplicate });
+    expect(publicData).not.toContain(nativeChildSessionId!);
+    expect(publicData).not.toContain(basename(childJournal));
+    expect(publicData).not.toMatch(/sessionFile|rootSessionId|permissions?Token/i);
+    expect(
+      (await journalMessages(childJournal)).filter(
+        ({ role, text }) => role === "user" && text === followupPrompt,
+      ),
+    ).toHaveLength(1);
+    expect((await journalMessages(childJournal)).some(({ text }) => text === rejectedDraft)).toBe(
+      false,
+    );
+    expect((await journalMessages(childJournal)).some(({ text }) => text === wrong.text)).toBe(
+      false,
+    );
+
+    // Use the same public cursor as the UI with small windows so the real short fixture crosses a page.
+    const tail = await protocol.conversationSubagentRowsRangeV4({ ...target, agentId, limit: 3 });
+    expect(tail).toMatchObject({ hasMore: true, rows: expect.any(Array) });
+    const older = await protocol.conversationSubagentRowsRangeV4({
+      ...target,
+      agentId,
+      limit: 60,
+      beforeRowId: tail!.rows[0]!.rowId,
+    });
+    expect(older).toMatchObject({ atLogEpoch: tail!.atLogEpoch, hasMore: false });
+    expect([...older!.rows, ...tail!.rows]).toEqual(transcript!.rows);
+    expect(older!.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "userInput",
+          text: expect.stringContaining("E2E child assignment."),
+        }),
+      ]),
+    );
+
+    const parentTail = await protocol.conversationRowsRangeV4({ ...target, limit: 3 });
+    const parentOlder = await protocol.conversationRowsRangeV4({
+      ...target,
+      limit: 60,
+      beforeRowId: parentTail.rows[0]!.rowId,
+    });
+    const parentRows = [...parentOlder.rows, ...parentTail.rows];
+    expect(parentTail.hasMore).toBe(true);
+    expect(parentOlder).toMatchObject({ atLogEpoch: parentTail.atLogEpoch, hasMore: false });
+    expect(parentRows.filter((row) => row.kind === "subagent")).toEqual([
+      expect.objectContaining({
+        parentToolCallId: "e2e-agent-task",
+        status: "success",
+        summaryText: childReply,
+      }),
+      expect.objectContaining({
+        parentToolCallId: "e2e-agent-second-task",
+        status: "success",
+        summaryText: secondReply,
+      }),
+    ]);
+    for (const id of ["e2e-agent-task", "e2e-agent-second-task"]) {
+      const tool = parentRows.findIndex((row) => row.kind === "toolCall" && row.toolCallId === id);
+      const summary = parentRows.findIndex(
+        (row) => row.kind === "subagent" && row.parentToolCallId === id,
+      );
+      expect(tool).toBeGreaterThanOrEqual(0);
+      expect(summary).toBeGreaterThan(tool);
+    }
+    expect((await journalMessages(parentJournal)).filter(({ role }) => role === "user")).toEqual([
+      { role: "user", text: parentPrompt },
+    ]);
+    expect(await journalMessages(siblingJournal)).toEqual(originalSibling);
+
+    await original.reopen(parentPrompt);
+    await activate(originalFirst, isMobile);
+    await expect(sessionStatusTrigger(original.main)).toBeHidden();
+    await expect(original.line(childReply)).toBeVisible();
+    await expect(original.line(followupReply)).toBeVisible();
+    await expect(original.childInput).toHaveText(unsent);
+    await activate(original.agent("主代理"), isMobile);
+    await expectSessionStatus(page, original.main, isMobile, {
+      context: "known",
+      model: defaultModel,
+    });
+    await expect(original.line(parentReply)).toBeVisible();
+    await expect(original.line(followupPrompt)).toBeHidden();
+    await expect(original.line(followupReply)).toBeHidden();
+    await expect(original.stop).toBeHidden();
+    await original.sendParent("E2E delegate to another child.");
+    await expect(original.line("VidaiMock E2E next agent turn finished.")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(original.agent("task 3 · 已执行")).toBeVisible();
+    expect(await readFile(join(workspace, "child-next-agent-output.txt"), "utf8")).toBe(
+      "E2E_NEXT_CHILD_WROTE\n",
+    );
+    expect(await readFile(join(workspace, "parent-agent-output.txt"), "utf8")).toBe(
+      "E2E_PARENT_AGENT_NEXT_WROTE\n",
+    );
+    await activateInScroll(
+      original.agents,
+      original.agent("task 3 · 已执行"),
+      isMobile,
+      "horizontal",
+    );
+    await expect(original.line("VidaiMock E2E next child finished.")).toBeVisible();
+    await expect(original.line(followupReply)).toBeHidden();
+  } finally {
+    reconnect.resolve();
+    lifetime.abort();
+    await independent.close();
+  }
+});
+
+test("长原生日志向上翻页后保留首轮 Task、配对结果和独立子对话", async ({ page, isMobile }) => {
+  test.setTimeout(75_000);
+  const workspace = await createTaskWorkspace(e2ePaths("yellow").workspace);
+  const tail = "Last saved native journal input.";
+  await seedPagedTask(workspace, tail);
+  await expectTaskOutputs(workspace);
+  const chat = taskChat(page, isMobile, workspace);
+  const cursors: number[] = [];
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws/chat",
+    (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => {
+        const frame = rpcFrame(message);
+        if (frame?.tag === RequestType.Promise && frame.method === "conversationRowsRangeV4") {
+          const [request] = deserialize(frame.reader) as [{ beforeRowId?: number }];
+          if (request.beforeRowId !== undefined) cursors.push(request.beforeRowId);
+        }
+        server.send(message);
+      });
+    },
+  );
+  await page.goto("/chat");
+  await chat.reopen(parentPrompt);
+  await expect(chat.line(tail)).toBeInViewport();
+  const count = async () => Number(await chat.timeline.getAttribute("data-window-row-count"));
+  const tailCount = await count();
+  await expect(chat.line(parentPrompt)).toBeHidden();
+  expect(cursors).toHaveLength(0);
+
+  const box = await chat.timeline.boundingBox();
+  if (!box) throw new Error("The native history is not visible.");
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + box.height / 4);
+  const distance = Math.floor(box.height / 2);
+  const top = () => chat.timeline.evaluate((element) => element.scrollTop);
+  const cdp = isMobile ? await page.context().newCDPSession(page) : undefined;
+  const scrollUpUntil = async (done: () => boolean) => {
+    for (let gesture = 0; gesture < 64 && !done(); gesture++) {
+      const previous = await top();
+      if (previous < 2) return;
+      if (cdp) {
+        // Wait for the recent-session drawer to stop covering the swipe origin.
+        await expect
+          .poll(() =>
+            chat.timeline.evaluate(
+              (element, { x, y }) => element.contains(document.elementFromPoint(x, y)),
+              { x, y },
+            ),
+          )
+          .toBe(true);
+        const began = Date.now() / 1000 - 1;
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          timestamp: began,
+          touchPoints: [{ x, y }],
+        });
+        try {
+          for (let step = 1; step <= 5; step++) {
+            await cdp.send("Input.dispatchTouchEvent", {
+              type: "touchMove",
+              timestamp: began + step * 0.05,
+              touchPoints: [{ x, y: y + (distance * step) / 5 }],
+            });
+          }
+        } finally {
+          await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchEnd",
+            timestamp: began + 0.45,
+            touchPoints: [],
+          });
+        }
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.wheel(0, -distance);
+      }
+      await expect.poll(async () => done() || (await top()) < previous).toBe(true);
+    }
+  };
+  try {
+    await scrollUpUntil(() => cursors.length > 0);
+    await expect.poll(() => cursors.length).toBe(1);
+    await expect.poll(count).toBeGreaterThan(tailCount);
+    await expect(chat.timeline).toHaveAttribute("data-loading-older", "false");
+    // Prepending preserves the current reading position rather than jumping to the new head.
+    await expect(chat.line(parentPrompt)).not.toBeInViewport();
+    await scrollUpUntil(() => false);
+  } finally {
+    await cdp?.detach();
+  }
+  await expect(chat.line(parentPrompt)).toBeInViewport();
+  await expect(chat.line(parentReply)).toBeVisible();
+  expect(cursors).toHaveLength(1);
+  expect(
+    await chat.timeline
+      .getByText(/^E2E delegate to child\.$|^VidaiMock E2E agent finished\.$/)
+      .allTextContents(),
+  ).toEqual([parentPrompt, parentReply]);
+  await activateInScroll(
+    chat.timeline,
+    chat.timeline.getByRole("button", { name: /^工作过程(?: · |$)/ }),
+    isMobile,
+  );
+  const task = chat.timeline.getByTestId("chat-tool-call-block-e2e-agent-task").locator("..");
+  await expect(task.getByText("Task", { exact: true })).toBeVisible();
+  await expect(task.getByText(`task · 已执行 — ${childReply}`, { exact: true })).toHaveCount(1);
+  const composerShell = chat.main.locator("[data-composer-shell]:visible");
+  const parentHeight = (await composerShell.boundingBox())!.height;
+  await activate(chat.agent("task 1 · 已执行"), isMobile);
+  await expect(chat.line(childReply)).toBeVisible();
+  await expect(chat.line(parentReply)).toBeHidden();
+  await expect(chat.childInput).not.toBeEditable();
+  await expect(
+    chat.main.getByText("此子代理当前不接收消息，仍可查看对话。", { exact: true }),
+  ).toBeVisible();
+  await expect.poll(async () => (await composerShell.boundingBox())?.height).toBe(parentHeight);
+});
+
+test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，重开保留停止与续写记录", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  const paths = e2ePaths("yellow");
+  const workspace = await createTaskWorkspace(paths.workspace);
+  const chat = taskChat(page, isMobile, workspace);
+  const stopPrompt = "E2E delegate to child and stop.";
+  const stopAssignment = `${secondAssignment} Wait for the operator to stop the parent.`;
+  const queued = "E2E child input drained after parent stop.";
+  const continuedReply = "VidaiMock E2E stopped-child steer processed.";
+  const historyLine = (text: string) =>
+    chat.timeline.locator("[data-v4-turn-unit]").getByText(text, { exact: true });
+  let submissions = 0;
+  let request: ChildInput | undefined;
+  let receipt: WebCommandAck | undefined;
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws/chat",
+    (socket) => {
+      const server = socket.connectToServer();
+      let submitId: number | undefined;
+      socket.onMessage((message) => {
+        const frame = rpcFrame(message);
+        if (
+          frame?.tag === RequestType.Promise &&
+          frame.method === "sendConversationSubagentTextV4"
+        ) {
+          submissions++;
+          submitId = frame.id;
+          [request] = deserialize(frame.reader) as [ChildInput];
+        }
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        const frame = rpcFrame(message);
+        if (frame?.tag === ResponseType.PromiseSuccess && frame.id === submitId)
+          receipt = webCommandAckSchema.parse(deserialize(frame.reader));
+        socket.send(message);
+      });
+    },
+  );
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  await chat.sendParent(stopPrompt);
+  const parent = chat.agent("主代理");
+  const running = chat.agent("task 2 · 执行中");
+  const second = chat.agents.getByRole("button", { name: /^task 2 · /u });
+  const first = chat.agent("task 1 · 已执行");
+  const stoppedTask = chat.timeline
+    .getByTestId("chat-tool-call-block-e2e-agent-second-task")
+    .locator("..");
+  const pairedStop = stoppedTask.getByText(/^task · 已停止(?: — .*)?$/u);
+  await expect(running).toBeVisible({ timeout: 35_000 });
+  const parentJournal = await findParentJournal(paths.agentSessions, workspace, stopPrompt);
+  const thinking = (await journalEntries(parentJournal)).findLast(
+    ({ type }) => type === "thinking_level_change",
+  )?.thinkingLevel;
+  expect(thinking).toBe("high");
+  const ring = sessionStatusTrigger(chat.main);
+  await expect(ring).toHaveAccessibleName(/^当前会话状态：上下文已用 [1-9][\d,]* \/ 总量 32,768$/);
+  if (isMobile) await ring.tap();
+  else await ring.hover();
+  const panel = page.locator('[data-slot="hover-card-content"]').filter({
+    has: page.getByText("上下文容量", { exact: true }),
+  });
+  const detail = (name: string) =>
+    panel.getByText(name, { exact: true }).locator("xpath=following-sibling::*[1]");
+  await expect(detail("模型")).toHaveText(defaultModel);
+  await expect(detail("思考档位")).toHaveText("高");
+  await expect(detail("运行中的子代理")).toHaveText("1");
+  await expect(panel.getByText("工作模式", { exact: true })).toBeHidden();
+  await expect(panel.getByText("缓存命中率", { exact: true })).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  const secondJournal = await childJournalForAssignment(parentJournal, stopAssignment);
+  const firstJournal = await childJournalForResult(parentJournal, "e2e-agent-task");
+  // Once the final read settles, the provider holds the last chunk. No early tool boundary
+  // can consume the input while the operator switches back to the parent to stop the Task.
+  await expect
+    .poll(async () =>
+      (await journalEntries(secondJournal)).some(
+        ({ message }) =>
+          message?.role === "toolResult" && message.toolCallId === "e2e-child-second-verify",
+      ),
+    )
+    .toBe(true);
+  await chat.parentInput.fill(parentDraft);
+  await activate(running, isMobile);
+  await expect(childAssignment(chat.timeline, stopAssignment)).toBeVisible();
+  await expect(chat.childInput).toBeEditable();
+  await chat.childInput.fill(queued);
+  await activate(chat.sendChild, isMobile);
+  await expect.poll(() => request?.text).toBe(queued);
+  await expect(chat.main.getByRole("status").getByText("正在发送…", { exact: true })).toBeVisible();
+  await expect(historyLine(queued)).toHaveCount(0);
+  expect(receipt).toBeUndefined();
+  expect(submissions).toBe(1);
+  expect((await readFile(toNamespacedPath(secondJournal))).includes(queued)).toBe(false);
+  await activate(parent, isMobile);
+  await expect(chat.parentInput).toHaveText(parentDraft);
+  await chat.parentInput.press("ControlOrMeta+a");
+  await chat.parentInput.press("Backspace");
+  await expect(chat.parentInput).toHaveText("");
+  await activate(chat.stop, isMobile);
+  await expect(chat.stop).toBeHidden();
+  await expect(first).toBeVisible();
+  await expect(pairedStop).toBeVisible();
+  await expect(chat.parentInput).toBeEmpty();
+  await expect(historyLine(queued)).toHaveCount(0);
+  await expect(historyLine(continuedReply)).toHaveCount(0);
+  await expect
+    .poll(() => receipt)
+    .toMatchObject({
+      commandId: request!.commandId,
+      status: "accepted",
+    });
+  await activate(second, isMobile);
+  await expect(chat.childInput).toBeEmpty();
+  await expect(
+    chat.main.getByRole("status").getByText("消息未发送，草稿已保留。", { exact: true }),
+  ).toHaveCount(0);
+  await expect(chat.main.getByRole("button", { name: "核对发送回执", exact: true })).toBeHidden();
+  await expect(historyLine(queued)).toBeVisible();
+  await expect(historyLine(queued)).toHaveCount(1);
+  await expect(historyLine(continuedReply)).toBeVisible({ timeout: 15_000 });
+  await expect(historyLine(secondReply)).toBeHidden();
+  await expect(second).toHaveAccessibleName("task 2 · 已停止");
+  await activate(parent, isMobile);
+  await expect(chat.parentInput).toBeEmpty();
+  if (isMobile) await ring.tap();
+  else await ring.hover();
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText("运行中的子代理", { exact: true })).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await activate(first, isMobile);
+  await expect(historyLine(childReply)).toBeVisible();
+  await expect(historyLine(queued)).toHaveCount(0);
+  await expect(historyLine(continuedReply)).toHaveCount(0);
+  await expect(chat.childInput).toBeEmpty();
+
+  await page.reload();
+  await chat.reopen(stopPrompt);
+  await expect(first).toBeVisible();
+  await expect(second).toHaveAccessibleName("task 2 · 已停止");
+  await expect(chat.timeline.getByRole("button", { name: "已停止", exact: true })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await expect(stoppedTask.getByText("已停止", { exact: true })).toBeVisible();
+  await expect(pairedStop).toHaveCount(1);
+  await activate(second, isMobile);
+  await expect(childAssignment(chat.timeline, stopAssignment)).toBeVisible();
+  await expect(historyLine(queued)).toBeVisible();
+  await expect(historyLine(queued)).toHaveCount(1);
+  await expect(historyLine(continuedReply)).toBeVisible();
+  await expect(chat.childInput).toBeEmpty();
+  const nativeEntries = await journalEntries(secondJournal);
+  const aborted = nativeEntries.findIndex(
+    ({ message }) => message?.role === "assistant" && message.stopReason === "aborted",
+  );
+  const deliveries = nativeEntries.filter(
+    ({ message }) => message?.role === "user" && journalText(message.content) === queued,
+  );
+  expect(aborted).toBeGreaterThanOrEqual(0);
+  expect(deliveries).toHaveLength(1);
+  expect(deliveries[0]!.message?.attribution).toBe("user");
+  const delivered = nativeEntries.indexOf(deliveries[0]!);
+  expect(delivered).toBeGreaterThan(aborted);
+  const finalEntry = nativeEntries.findLast(({ message }) => message?.role === "assistant");
+  expect(finalEntry?.message?.stopReason).toBe("stop");
+  expect(journalText(finalEntry!.message!.content).trimEnd()).toBe(continuedReply);
+  for (const file of [parentJournal, firstJournal]) {
+    const text = await readFile(toNamespacedPath(file), "utf8");
+    expect(text).not.toContain(queued);
+    expect(text).not.toContain(continuedReply);
+  }
+  expect(submissions).toBe(1);
+});
+
+test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重开恢复唯一终态", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  const paths = e2ePaths("yellow");
+  const workspace = await realpath(join(paths.workspace, "background-task"));
+  const prompt = `E2E delegate to background child. ${randomUUID().slice(0, 8)}`;
+  const dispatched = "VidaiMock E2E background Task dispatched.";
+  const acknowledged = "VidaiMock E2E background Task result received.";
+  const childReply = "VidaiMock E2E detached child finished.";
+  const assignment = "E2E detached background assignment.";
+  const completed = "task · 已执行";
+  const running = "task · 执行中";
+  const chat = taskChat(page, isMobile, workspace);
+
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  await chat.sendParent(prompt);
+  await expect(chat.line(dispatched)).toBeVisible({ timeout: 20_000 });
+  await expect(chat.stop).toBeHidden();
+  await expect(chat.agent(running)).toBeVisible();
+  await expect(chat.agents.getByText("1 个子代理在后台运行", { exact: true })).toBeVisible();
+  const journal = await findParentJournal(paths.agentSessions, workspace, prompt);
+
+  // 最后一个浏览器订阅消失时，父回合已结束，但真实后台子任务尚未交付。
+  await page.reload();
+  await page.close();
+  const receivedResults = async () =>
+    (await journalMessages(journal)).filter(
+      ({ role, text }) => role === "assistant" && text.trim() === acknowledged,
+    ).length;
+  expect(await receivedResults()).toBe(0);
+  await expect.poll(receivedResults, { timeout: 30_000 }).toBe(1);
+
+  const reopenedPage = await context.newPage();
+  await reopenedPage.goto("/chat");
+  const reopened = taskChat(reopenedPage, isMobile, workspace);
+  await reopened.reopen(prompt);
+  await expect(reopened.line(dispatched)).toHaveCount(1);
+  await expect(reopened.line(acknowledged)).toBeVisible();
+  await expect(reopened.line(acknowledged)).toHaveCount(1);
+  await expect(reopened.agents.getByRole("button")).toHaveCount(2);
+  await expect(reopened.agent(running)).toHaveCount(0);
+  await expect(reopened.agent(completed)).toBeVisible();
+  await expect(reopened.agents.getByText("1 个子代理在后台运行", { exact: true })).toHaveCount(0);
+  await activateInScroll(
+    reopened.timeline,
+    reopened.timeline.getByRole("button", { name: /^工作过程(?: · |$)/ }).first(),
+    isMobile,
+  );
+  const task = reopened.timeline.getByTestId("chat-tool-call-block-e2e-agent-detached-task");
+  await expect(task).toBeVisible();
+  await expect(task.locator("..").getByText(/^task · 已执行(?: — .*)?$/u)).toHaveCount(1);
+
+  await activate(reopened.agent(completed), isMobile);
+  await expect(childAssignment(reopened.timeline, assignment)).toBeVisible();
+  await expect(reopened.line(childReply)).toBeVisible();
+  await expect(reopened.line(childReply)).toHaveCount(1);
+  await expect(reopened.line(dispatched)).toHaveCount(0);
+  await expect(reopened.line(acknowledged)).toHaveCount(0);
+});
+
+test("手机输入区上方只有普通聊天或真实代理栏，桌面新会话保留项目选择", async ({
+  page,
+  isMobile,
+  viewport,
+}) => {
+  test.setTimeout(75_000);
+  const workspace = await createTaskWorkspace(e2ePaths("yellow").workspace);
+  if (!viewport) throw new Error("The Chat project must provide its initial viewport.");
+  await page.goto("/chat");
+
+  const chat = page.getByRole("main");
+  const newChat = chat.getByRole("heading", { name: "新会话", exact: true });
+  const modelPicker = chat.getByRole("button", { name: /^选择模型(?: |$)/ });
+  const send = chat.getByRole("button", { name: "发送消息", exact: true });
+  const stop = chat.getByRole("button", { name: "停止当前任务", exact: true });
+  const dock = chat.locator("[data-v4-composer-dock]");
+  const composer = dock.getByRole("textbox", { name: "消息内容", exact: true });
+  const timeline = chat.getByTestId("v4-timeline");
+  const checkSend = async () => {
+    if (!isMobile) return;
+    await expect(composer).toBeInViewport({ ratio: 1 });
+    await expect(send).toBeInViewport({ ratio: 1 });
+  };
+  const line = (text: string) => timeline.getByText(text, { exact: true });
+  const projectPicker = { name: /^选择项目(?:：|$)/, includeHidden: true };
+  const strip = chat.getByRole("group", { name: "代理对话", exact: true, includeHidden: true });
+  const parent = strip.getByRole("button", { name: "主代理", exact: true });
+  const first = strip.getByRole("button", { name: `${child} 1 · 已执行`, exact: true });
+  const second = strip.getByRole("button", { name: `${child} 2 · 已执行`, exact: true });
+  const expectNoChatProjectPicker = async () => {
+    await expect(dock.getByRole("button", projectPicker)).toHaveCount(0);
+    await expect(chat.getByRole("button", projectPicker)).toHaveCount(0);
+  };
+  const controlsAboveComposer = async () => {
+    const editor = await composer.boundingBox();
+    if (!editor) throw new Error("The Chat composer is not visible.");
+    return dock.getByRole("button").evaluateAll(
+      (buttons, top) =>
+        buttons
+          .filter((button) => {
+            const rect = button.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && rect.bottom <= top;
+          })
+          .map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim()),
+      editor.y,
+    );
+  };
+
+  await expect(newChat).toBeVisible();
+  await expect(modelPicker).toContainText(defaultModel);
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  await expect(strip).toHaveCount(0);
+  if (isMobile) {
+    await expectNoChatProjectPicker();
+    await expect.poll(controlsAboveComposer).toEqual([]);
+
+    const sidebar = page.getByRole("complementary", { name: "会话列表", exact: true });
+    await openRecent(page, isMobile);
+    await expect(sidebar.getByRole("button", { name: "选择项目", exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await closeRecent(page, isMobile);
+
+    const plainPrompt = "Phone layout: ordinary chat before delegation.";
+    const plainReply = "VidaiMock E2E response.";
+    await activate(composer, isMobile);
+    await composer.fill(plainPrompt);
+    await checkSend();
+    await activate(send, isMobile);
+    await expect(line(plainPrompt)).toBeInViewport({ ratio: 1 });
+    await expect(line(plainReply)).toBeInViewport({ ratio: 1, timeout: 30_000 });
+    await expect(stop).toBeHidden();
+    await expectNoChatProjectPicker();
+    await expect(strip).toHaveCount(0);
+    await expect.poll(controlsAboveComposer).toEqual([]);
+
+    await openRecent(page, isMobile);
+    await activate(sidebar.getByRole("button", { name: "新建会话", exact: true }), isMobile);
+    await expect(newChat).toBeVisible();
+    await expect(modelPicker).toContainText(defaultModel);
+    await expect(line(plainReply)).toBeHidden();
+    await expectNoChatProjectPicker();
+    await expect(strip).toHaveCount(0);
+  } else {
+    await expect(dock.getByRole("button", { name: "选择项目", exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+  }
+  await chooseWorkspace(page, isMobile, workspace);
+  if (isMobile) {
+    await expectNoChatProjectPicker();
+  } else {
+    await expect(
+      dock.getByRole("button", { name: `选择项目：${workspace}`, exact: true }),
+    ).toBeVisible();
+  }
+
+  await activate(composer, isMobile);
+  await composer.fill(parentPrompt);
+  await checkSend();
+  await activate(send, isMobile);
+  await expect(line(parentReply)).toBeVisible({ timeout: 45_000 });
+  await expect(stop).toBeHidden();
+  await expectTaskOutputs(workspace);
+
+  await expect(strip.getByRole("button")).toHaveCount(3);
+  await expect(strip.getByRole("button").first()).toHaveAccessibleName("主代理");
+  await expect(parent).toHaveAttribute("aria-pressed", "true");
+  for (const button of [parent, first, second]) {
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+  const stripBox = await strip.boundingBox();
+  const composerBox = await composer.boundingBox();
+  expect(stripBox).not.toBeNull();
+  expect(composerBox).not.toBeNull();
+  expect(stripBox!.y + stripBox!.height).toBeLessThanOrEqual(composerBox!.y);
+  await expectNoChatProjectPicker();
+  if (isMobile) {
+    await expect
+      .poll(controlsAboveComposer)
+      .toEqual(["主代理", `${child} 1 · 已执行`, `${child} 2 · 已执行`]);
+  }
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(viewport.width);
+
+  for (const [button, reply] of [
+    [first, childReply],
+    [second, secondReply],
+  ] as const) {
+    if (isMobile) await expectUsableTouchTarget(button);
+    await activate(button, isMobile);
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(line(reply)).toBeVisible();
+    await expect(line(parentReply)).toBeHidden();
+  }
+  if (isMobile) await expectUsableTouchTarget(parent);
+  await activate(parent, isMobile);
+  await expect(parent).toHaveAttribute("aria-pressed", "true");
+  await expect(line(parentReply)).toBeVisible();
+  await expect(line(childReply)).toBeHidden();
+  await expect(line(secondReply)).toBeHidden();
+});

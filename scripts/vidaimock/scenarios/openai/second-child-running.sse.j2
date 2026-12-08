@@ -1,0 +1,19 @@
+{% import "response.j2" as response -%}
+{% import "agent-scenario.j2" as agent -%}
+{% set stage = agent::stage(req=json) -%}
+{% set text = agent::text(stage=stage) -%}
+{% set reasoning = agent::reasoning(stage=stage) -%}
+{% set id = "chatcmpl-" ~ uuid -%}
+{%- set delay = 8000 -%}
+{# Keep the real model response open past the Stop case's 60s deadline. #}
+{%- if stage == "child-second-await-stop" -%}{%- set delay = 90000 -%}{%- endif -%}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"role":"assistant"{% if reasoning != "" %},"reasoning_content":{{ reasoning | json_encode() }}{% endif %}},"finish_reason":null}]}
+
+:vidai-delay {{ delay }}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"content":{{ text | json_encode() }}},"finish_reason":null}]}
+
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {{ response::chunk_header(id=id, model=json.model) }}[],"usage":{{ response::usage() }}}
+
+data: [DONE]

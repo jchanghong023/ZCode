@@ -1,0 +1,582 @@
+@import "@zcode/ui/styles.css";
+@source "./**/*.{ts,tsx}";
+
+:root {
+  color-scheme: dark;
+  --background: #161616;
+  --panel: #202020;
+  --sidebar: #191919;
+  --foreground: #ededed;
+  --subtle: #a8a8a8;
+  --line: #343434;
+  --hover: #252525;
+  --selected: #303030;
+  --focus: #88b8fa;
+  --success: #76c4a4;
+  --error: #f5a8a8;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-family:
+    Inter,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+  font-size: 16px;
+  background: var(--background);
+  color: var(--foreground);
+  scrollbar-color: #515151 transparent;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-size: 0.875rem;
+}
+.chat-sidebar button,
+.request-error button {
+  color: inherit;
+  font: inherit;
+}
+.chat-sidebar button,
+.request-error button {
+  cursor: pointer;
+}
+.chat-sidebar :focus-visible,
+.request-error button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.chat-sidebar svg,
+.conversation-header svg,
+.request-error svg {
+  flex: none;
+}
+
+.chat-shell {
+  display: grid;
+  grid-template-columns: clamp(13rem, 21vw, 16rem) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 0;
+}
+
+.mobile-chat-navigation,
+.chat-shell .mobile-nav-button {
+  display: none;
+}
+
+.chat-sidebar {
+  display: grid;
+  /* 选中的绝对路径可以很长，不能用其固有宽度撑开整个历史列表。 */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+}
+
+.sidebar-top {
+  padding: 22px 16px 15px;
+}
+.app-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 4px;
+  font-weight: 650;
+}
+.new-chat {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 38px;
+  margin-top: 22px;
+  padding: 7px 10px;
+  border: 1px solid #404040;
+  border-radius: 7px;
+  background: var(--panel);
+  font-weight: 550;
+}
+.new-chat:hover {
+  background: var(--selected);
+}
+.recent-sessions {
+  overflow: auto;
+  padding: 3px 12px 20px;
+}
+.recent-sessions h2 {
+  margin: 8px 8px 15px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--subtle);
+}
+.sidebar-notice {
+  color: var(--subtle);
+  margin: 0 8px;
+  font-size: 0.8125rem;
+  line-height: 1.65;
+}
+.sidebar-notice button,
+.connection-status button,
+.request-error button {
+  border: 0;
+  background: none;
+  padding: 3px 5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.directory-group + .directory-group {
+  margin-top: 14px;
+}
+.directory-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 5px 8px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--subtle);
+}
+.directory-group h3 svg,
+.directory-group li button svg {
+  color: var(--subtle);
+}
+.directory-group span,
+.conversation-title,
+.workspace-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.directory-group ul {
+  padding: 0;
+  margin: 3px 0 0;
+  list-style: none;
+}
+.directory-group li button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  /* 项目标题加入操作后，历史条目的样式仍须使用窄屏触控高度。 */
+  min-height: var(--chat-touch-target, 32px);
+  padding: 5px 8px 5px 22px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+}
+.directory-group li button:hover {
+  background: var(--hover);
+}
+.directory-group li button[aria-current] {
+  background: var(--selected);
+  border-color: var(--line);
+}
+.connection-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 0 20px;
+  border-top: 1px solid var(--line);
+  color: var(--subtle);
+  font-size: 0.8125rem;
+}
+.status-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--subtle);
+}
+.status-dot.connected {
+  background: var(--success);
+}
+.status-dot.offline {
+  background: var(--error);
+}
+
+.chat-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.chat-draft-empty {
+  width: 100%;
+}
+.chat-main [data-v4-timeline-scroll] {
+  container-type: size;
+}
+/* 新草稿保留原本居中的自然位置；只有输入坞原本会越过视口底边时才贴底。 */
+.chat-main [data-v4-timeline-scroll] > :has(.chat-draft-empty) > [data-v4-composer-dock] {
+  position: sticky;
+  bottom: 0;
+}
+/* 即使已经贴底，输入坞高于时间线时发送操作仍会溢出。由实际滚动视口限制总高，
+   空间不足只收缩可滚动的提示和正文编辑区，不挤走目录或收发操作。 */
+.chat-main [data-v4-back-to-bottom-anchor="composer-dock"] {
+  display: flex;
+  flex-direction: column;
+  max-height: 100cqh;
+}
+.composer-notices {
+  max-height: calc(var(--chat-viewport-height, 100dvh) * 0.2);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.conversation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  min-height: 60px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.conversation-title {
+  min-width: 0;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+.workspace-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 45%;
+  color: var(--subtle);
+  font: 0.8125rem var(--font-mono);
+}
+.chat-composer-frame,
+.chat-composer-frame > form,
+.composer,
+.composer [data-composer-shell],
+/* 编辑区外壳的自动最小高度会把长草稿的高度传给操作行，导致发送按钮在输入坞底部被裁切。 */
+.composer [data-composer-shell] > div:has([contenteditable]),
+.composer div:has(> div > [contenteditable]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.composer div:has(> [contenteditable]) {
+  display: grid;
+  grid-template-rows: minmax(0, auto);
+  min-height: 0;
+}
+.composer [data-composer-shell] > div:has(> [data-composer-trailing-actions]) {
+  flex: none;
+}
+.composer [data-composer-trailing-actions] {
+  flex-shrink: 1;
+}
+.composer [data-composer-trailing-actions] > button {
+  /* 模型名可收缩，发送和停止不得被工具栏内容挤出视口。 */
+  flex: none;
+}
+.composer-model {
+  min-width: 0;
+}
+.composer-model .chat-model-trigger {
+  max-width: 100%;
+}
+.chat-dock-notice {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: 0.8125rem;
+}
+.local-command-output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.request-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: var(--error);
+}
+
+@media (max-width: 767px) {
+  :root {
+    --chat-touch-target: 48px;
+  }
+
+  .chat-shell {
+    position: fixed;
+    inset-inline: 0;
+    top: var(--chat-viewport-top, 0px);
+    height: var(--chat-viewport-height, 100dvh);
+    grid-template-columns: minmax(0, 1fr);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+    container: chat-shell / size;
+    overflow: hidden;
+  }
+
+  .chat-shell[data-mobile-view="chat"] .chat-sidebar,
+  .chat-shell[data-mobile-view="sessions"] .chat-main,
+  .desktop-app-icon,
+  .mobile-connection-status:empty {
+    display: none;
+  }
+
+  .chat-sidebar {
+    border-right: 0;
+  }
+
+  .sidebar-top {
+    padding: 8px 16px 12px;
+  }
+
+  .app-name {
+    padding: 0;
+    font-size: 1rem;
+  }
+
+  .new-chat {
+    margin-top: 12px;
+  }
+
+  .recent-sessions h2 {
+    font-size: 1rem;
+    color: var(--foreground);
+  }
+
+  .recent-sessions:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .directory-group li button {
+    font-size: 0.9375rem;
+  }
+
+  .mobile-chat-navigation {
+    display: contents;
+  }
+
+  .chat-shell .mobile-nav-button {
+    display: inline-flex;
+    width: var(--chat-touch-target);
+    height: var(--chat-touch-target);
+  }
+
+  .conversation-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 8px;
+    min-height: 0;
+    padding: 4px 12px;
+  }
+
+  .conversation-title {
+    grid-column: 2;
+    font-size: 1rem;
+  }
+
+  .workspace-chip {
+    grid-column: 3;
+    max-width: min(25vw, 10rem);
+  }
+
+  .mobile-connection-status {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    padding-bottom: 4px;
+    color: var(--subtle);
+    font-size: 0.8125rem;
+  }
+
+  .conversation-header > .composer-notices {
+    grid-column: 2 / -1;
+    grid-row: 3;
+    min-width: 0;
+    overscroll-behavior-y: contain;
+  }
+
+  .conversation-header > .composer-notices:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .chat-main :has(> .chat-draft-empty) {
+    display: flex;
+    align-items: center;
+  }
+
+  .chat-main [data-v4-composer-dock-content] {
+    background: var(--background);
+  }
+
+  .request-error button {
+    flex: none;
+  }
+
+  .request-error button,
+  .composer [data-composer-trailing-actions] > button,
+  .composer-model .chat-model-trigger,
+  .chat-agent-strip button,
+  .chat-project-trigger,
+  .chat-project-popover :is(button, input),
+  .new-chat,
+  .directory-group button,
+  .sidebar-notice button,
+  .connection-status button {
+    min-inline-size: var(--chat-touch-target);
+    min-block-size: var(--chat-touch-target);
+  }
+
+  .chat-main [data-v4-back-to-bottom-anchor="composer-dock"] {
+    --chat-compact-text-min: 2.5rem;
+    --chat-compact-agent-strip-size: 0px;
+    --chat-compact-controls-size: calc(
+      var(--chat-touch-target) + var(--chat-compact-agent-strip-size) + 1px
+    );
+    /* 在保留编辑区和操作目标后，尽量给历史留出一个完整触控行。 */
+    --chat-compact-history-size: clamp(
+      0px,
+      100cqh - var(--chat-compact-controls-size) - var(--chat-compact-text-min),
+      var(--chat-touch-target)
+    );
+    --chat-compact-dock-size: calc(100cqh - var(--chat-compact-history-size));
+    --chat-compact-input-room: calc(
+      var(--chat-compact-dock-size) - var(--chat-compact-controls-size)
+    );
+    /* 先收紧上下内边距和编辑区与操作行之间的间距，再让长草稿在编辑区内滚动。 */
+    --chat-compact-composer-space: clamp(
+      0px,
+      calc((var(--chat-compact-input-room) - var(--chat-compact-text-min)) / 3),
+      0.75rem
+    );
+    --chat-compact-text-room: calc(
+      var(--chat-compact-input-room) - 3 * var(--chat-compact-composer-space)
+    );
+    max-height: var(--chat-compact-dock-size);
+  }
+
+  .chat-main [data-v4-back-to-bottom-anchor="composer-dock"]:has(> .chat-agent-strip) {
+    --chat-compact-agent-strip-size: var(--chat-touch-target);
+  }
+
+  .composer [data-composer-shell] {
+    padding-block: var(--chat-compact-composer-space);
+    row-gap: var(--chat-compact-composer-space);
+  }
+
+  .composer [contenteditable] {
+    font-size: 1rem;
+    min-height: var(--chat-compact-text-min);
+  }
+
+  .composer [contenteditable] {
+    max-height: clamp(
+      var(--chat-compact-text-min),
+      var(--chat-compact-text-room),
+      calc(var(--chat-viewport-height, 100dvh) * 0.25)
+    );
+  }
+
+  .composer-model {
+    min-width: var(--chat-touch-target);
+  }
+
+  .composer
+    [data-composer-trailing-actions]
+    > button:not(.chat-receipt-action, [data-subagent-receipt-action]) {
+    width: var(--chat-touch-target);
+  }
+
+  @container (max-height: 240px) {
+    .chat-main [data-v4-back-to-bottom-anchor="composer-dock"] {
+      --chat-compact-text-min: 1.5rem;
+    }
+  }
+
+  @container chat-shell (max-height: 280px) {
+    .chat-main :has(> [data-v4-timeline-scroll]) {
+      padding-block-end: 0;
+    }
+
+    .conversation-header {
+      padding-block: 0;
+    }
+
+    /* 反馈仍可看到和滚动，但不占用输入坞或再增加一整行。 */
+    .conversation-header:has(> .composer-notices) {
+      grid-template-columns: auto repeat(2, minmax(0, 1fr));
+    }
+
+    .conversation-header:has(> .composer-notices) > .workspace-chip {
+      grid-column: 2;
+      grid-row: 1;
+      align-self: end;
+      max-width: 100%;
+    }
+
+    .conversation-header:has(> .composer-notices, > .workspace-chip)
+      :is(.conversation-title, .mobile-nav-button) {
+      grid-row: 1;
+    }
+
+    .conversation-header:has(> .composer-notices):has(> .workspace-chip) > .conversation-title {
+      align-self: start;
+    }
+
+    .conversation-header > .composer-notices {
+      grid-column: 3;
+      grid-row: 1;
+      max-height: var(--chat-touch-target);
+    }
+
+    .conversation-header .chat-dock-notice {
+      padding: 4px 6px;
+    }
+
+    .conversation-header .request-error {
+      align-items: start;
+      gap: 4px;
+    }
+  }
+
+  /* 超矮视口中，最后一轮的底部留白和透明操作栏会占掉输入区上方整条历史，
+     吸底后只看得到空白。收起轮尾间距，保留回复和原操作。 */
+  @container (height < calc(2 * 48px + 2.5rem + 3 * 0.75rem + 1px)) {
+    .chat-main [data-v4-live-tail] > [data-turn-key] {
+      padding-block-end: 0;
+    }
+
+    .chat-main [data-v4-live-tail] > [data-turn-key] > :has([data-conversation-selectable]) {
+      row-gap: 0;
+    }
+  }
+
+  @container chat-shell (max-height: 360px) {
+    /* 顶部操作和连接状态不能挤没列表；矮屏改由侧栏统一滚动。 */
+    .chat-sidebar {
+      grid-template-rows: none;
+      grid-auto-rows: max-content;
+      overflow-y: auto;
+    }
+
+    .recent-sessions {
+      overflow: visible;
+    }
+
+    .chat-draft-empty [data-v4-draft-logo] {
+      display: none;
+    }
+  }
+}

@@ -1,0 +1,86 @@
+{% import "response.j2" as response -%}
+{% import "00-wire.j2" as wire -%}
+{% macro material_args(stage) -%}
+{# Tera 不支持在字符串拼接表达式中直接调用宏。 #}
+{%- set ir = wire::document_ir(messages=json.messages) -%}
+{%- set path = "docs/areq/" ~ ir ~ "/requirements.md" -%}
+{"path":{{ path | json_encode() }},"content":"
+{%- if stage == "aireq-navigation" -%}
+# 导航验收业务需求\n\n筛选后的列表位置必须在关闭文档后保留。
+{%- elif stage == "aireq-review-v1" -%}
+# 时序违例汇总初版\n\n## 目标与范围\n\n汇总 STA 报告中的端点和违例。\n\n## 业务验收标准\n\n按端点列出违例及裕量。\n
+{%- elif stage == "aireq-review-v2" -%}
+# 按工艺角汇总时序违例\n\n## 目标与范围\n\n在 STA 汇总中标识用于对比的工艺角。\n\n## 业务验收标准\n\n每个工艺角单独展示违例及裕量。\n
+{%- elif stage == "aireq-review-edit" -%}
+# 列出零违例工艺角\n\n## 目标与范围\n\n汇总输入报告中的所有工艺角。\n\n## 业务验收标准\n\n保留零违例的工艺角并显示数量为零。\n
+{%- elif stage == "aireq-comment-long" -%}
+# 工艺角报告逐条验收\n\n## 目标与范围\n\n第一段{%- for n in range(end=5500) -%}甲{%- endfor -%}\n\n## 业务验收标准\n\n第二段{%- for n in range(end=5500) -%}乙{%- endfor -%}\n
+{%- endif -%}
+"}
+{%- endmacro %}
+{%- set stage = browser_observable -%}
+{%- set id = "chatcmpl-" ~ uuid -%}
+{%- set call = "" -%}
+{%- set terminal = "" -%}
+{%- set delay = 15000 -%}
+{%- if stage == "chat-model" -%}
+  {%- set text = "Chat controls selected model: " ~ json.model ~ "." -%}
+{%- elif stage in ["chat-slow", "chat-finite-stream", "chat-receipt-slow", "chat-layout-slow"] -%}
+  {%- if stage == "chat-finite-stream" -%}{%- set delay = 6000 -%}
+  {%- elif stage == "chat-receipt-slow" -%}{%- set delay = 25000 -%}
+  {%- elif stage == "chat-layout-slow" -%}{%- set delay = 60000 -%}
+  {%- endif -%}
+  {# Keep the opening paragraph observable before the pinned SDK's streaming redactor releases its tail. #}
+  {%- set text = "Chat controls partial reply.
+
+The fixture is still in progress. Wait for the terminal reply, or stop this turn to keep queued input in the draft.
+
+" -%}
+  {%- set terminal = "Chat controls terminal reply." -%}
+{%- elif stage == "chat-queue" -%}
+  {%- set text = "Chat controls queued reply." -%}
+{%- elif stage == "chat-steer" -%}
+  {%- set text = "Chat controls steered reply." -%}
+{%- elif stage == "chat-shared-history" -%}
+  {%- set text = "VidaiMock E2E response." -%}
+{%- elif stage == "aireq-slow" -%}
+  {%- set text = "正在核对需求边界。" -%}
+  {%- set terminal = "需求边界核对完毕。" -%}
+{%- elif stage == "aireq-resend" -%}
+  {%- set text = "已收到保留的引导输入。" -%}
+{%- elif stage == "aireq-follow-up" -%}
+  {%- set text = "请继续核对需求范围。" -%}
+{%- elif stage == "aireq-navigation-saved" -%}
+  {%- set text = "导航验收正文已写入。" -%}
+{%- elif stage == "aireq-material-saved" -%}
+  {%- set text = "已写入 E2E 需求正文。" -%}
+{%- elif stage == "aireq-report-v2" -%}
+  {%- set text = "评审 V2：需说明工艺角的显示顺序。" -%}
+{%- elif stage == "aireq-report-edit" -%}
+  {%- set text = "评审 V2：零违例工艺角应保持可见。" -%}
+{%- elif stage in ["aireq-navigation", "aireq-review-v1", "aireq-review-v2", "aireq-review-edit", "aireq-comment-long"] -%}
+  {%- set call = "write" -%}
+  {%- set args = self::material_args(stage=stage) -%}
+  {%- set call_id = "e2e-" ~ stage -%}
+{%- else -%}
+  {%- set text = "Unexpected VidaiMock browser observable request." -%}
+{%- endif -%}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+{% if call != "" %}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"tool_calls":[{"index":0,"id":{{ call_id | json_encode() }},"type":"function","function":{"name":{{ call | json_encode() }},"arguments":{{ args | json_encode() }}}}]},"finish_reason":null}]}
+
+{% else %}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"content":{{ text | json_encode() }}},"finish_reason":null}]}
+
+{% if terminal != "" %}
+:vidai-delay {{ delay }}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"content":{{ terminal | json_encode() }}},"finish_reason":null}]}
+
+{% endif %}
+{% endif %}
+data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{},"finish_reason":{{ response::finish(name=call) | json_encode() }}}]}
+
+data: {{ response::chunk_header(id=id, model=json.model) }}[],"usage":{{ response::usage() }}}
+
+data: [DONE]

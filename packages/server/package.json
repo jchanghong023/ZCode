@@ -1,0 +1,25 @@
+{
+  "name": "@zcode/server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun build --target=bun --outfile=dist/production.js ./src/production/entry.ts",
+    "lint": "bun --bun run oxlint",
+    "lint:fix": "bun --bun run oxlint --fix"
+  },
+  "dependencies": {
+    "@zcode/rpc": "workspace:*",
+    "@zcode/services": "workspace:*",
+    "@zcode/shared": "workspace:*",
+    "hono": "^4.12.9",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "@types/node": "^25.5.0",
+    "typescript": "^6.0.2"
+  }
+}

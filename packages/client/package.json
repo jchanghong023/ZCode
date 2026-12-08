@@ -1,0 +1,20 @@
+{
+  "name": "@zcode/client",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./agent": "./src/agent.ts"
+  },
+  "scripts": {
+    "lint": "bun --bun run oxlint",
+    "lint:fix": "bun --bun run oxlint --fix"
+  },
+  "dependencies": {
+    "@zcode/rpc": "workspace:*",
+    "@zcode/services": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
+  }
+}

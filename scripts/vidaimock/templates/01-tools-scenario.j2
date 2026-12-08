@@ -1,0 +1,102 @@
+{% import "00-wire.j2" as wire -%}
+
+{% macro read_tag(messages, id, path) -%}
+  {%- for message in messages | reverse -%}
+    {%- if message.role == "tool" and message.tool_call_id == id -%}
+      {%- set marker = path ~ "#" -%}
+      {%- set content = message.content | default(value="") | json_encode() -%}
+      {%- if content is containing(marker) -%}
+        {{- content | split(pat=marker) | last | split(pat="]") | first -}}
+      {%- endif -%}
+      {%- break -%}
+    {%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro stage(req) -%}
+  {%- set messages = req.messages | default(value=[]) -%}
+  {%- if messages | length == 0 -%}unexpected
+  {%- else -%}
+    {%- set last = messages | last -%}
+    {%- set content = last.content | default(value="") | json_encode() -%}
+    {%- set next_tool = "" -%}
+    {%- if last.role == "user" and wire::user_text(content=last.content | default(value="")) == "E2E read with parent tool." -%}
+      {%- set next_tool = "read" -%}
+    {%- elif last.role == "user" and wire::user_text(content=last.content | default(value="")) == "E2E show Bash outputs." -%}
+      {%- set next_tool = "bash" -%}
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-read" and content is containing("E2E_PARENT_TOOL_PROOF") -%}
+      {%- set next_tool = "write" -%}
+    {%- endif -%}
+    {%- if next_tool != "" -%}
+      {%- set_global tool_available = false -%}
+      {%- for tool in req.tools | default(value=[]) -%}
+        {%- if tool.type == "function" and tool.function.name == next_tool -%}
+          {%- set_global tool_available = true -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {%- if tool_available -%}parent-{{ next_tool }}{%- else -%}unexpected{%- endif -%}
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-write" and content is matching("Successfully wrote [0-9]+ bytes to ") and content is containing("parent-tools-output.txt") -%}
+      parent-read-written
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-read-written" -%}
+      {%- set seed_tag = self::read_tag(messages=messages, id="e2e-parent-read", path="parent-tool.txt") -%}
+      {%- set output_tag = self::read_tag(messages=messages, id="e2e-parent-read-written", path="parent-tools-output.txt") -%}
+      {%- if seed_tag is matching("^[0-9A-F]{4}$") and output_tag is matching("^[0-9A-F]{4}$") -%}parent-edit{%- else -%}unexpected{%- endif -%}
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-edit" -%}
+      parent-done
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-bash" -%}
+      parent-bash-failed
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-bash-failed" -%}
+      parent-bash-done
+    {%- else -%}unexpected
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_name(stage) -%}
+  {%- if stage in ["parent-read", "parent-read-written"] -%}read
+  {%- elif stage == "parent-write" -%}write
+  {%- elif stage == "parent-edit" -%}edit
+  {%- elif stage in ["parent-bash", "parent-bash-failed"] -%}bash
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tool_args(stage, messages) -%}
+  {%- if stage == "parent-read" -%}{"path":"parent-tool.txt"}
+  {%- elif stage == "parent-write" -%}{"path":"parent-tools-output.txt","content":"E2E_PARENT_TOOLS_WROTE\n"}
+  {%- elif stage == "parent-read-written" -%}{"path":"parent-tools-output.txt"}
+  {%- elif stage == "parent-bash" -%}{"command":"cat bash-stdout.txt","description":"Read the Bash stdout fixture"}
+  {%- elif stage == "parent-bash-failed" -%}{"command":"cat bash-stderr.txt >&2; exit 7","description":"Read the Bash stderr fixture and return a failure"}
+  {%- elif stage == "parent-edit" -%}
+    {%- set seed_tag = self::read_tag(messages=messages, id="e2e-parent-read", path="parent-tool.txt") -%}
+    {%- set output_tag = self::read_tag(messages=messages, id="e2e-parent-read-written", path="parent-tools-output.txt") -%}
+    {"input":"*** Begin Patch\n[parent-tool.txt#{{ seed_tag }}]\nPUT 1.=1:\n+E2E_PARENT_TOOLS_EDITED_SEED\n[parent-tools-output.txt#{{ output_tag }}]\nPUT 1.=1:\n+E2E_PARENT_TOOLS_EDITED_OUTPUT\n*** End Patch"}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro text(stage, messages) -%}
+  {%- if stage == "parent-done" -%}
+    {%- set marker = "E2E_PARENT_TOOL_PROOF_" -%}
+    {%- set_global proof = "" -%}
+    {%- for message in messages | reverse -%}
+      {%- if message.role == "tool" and message.tool_call_id == "e2e-parent-read" -%}
+        {%- set result = message.content | default(value="") | json_encode() -%}
+        {%- if result is containing(marker) -%}
+          {%- set nonce = result | split(pat=marker) | last | truncate(length=32, end="") -%}
+          {%- if nonce is matching("^[0-9a-f]{32}$") -%}
+            {%- set_global proof = marker ~ nonce -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- break -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {%- if proof != "" -%}VidaiMock E2E tool finished. {{ proof }}
+    {%- else -%}VidaiMock E2E native read did not return the proof token.
+    {%- endif -%}
+  {%- elif stage == "parent-bash-done" -%}Both Bash commands returned.
+  {%- elif stage == "unexpected" -%}Unexpected VidaiMock E2E parent tool request.
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro reasoning(stage) -%}
+  {%- if stage == "parent-read" -%}I will read the fixture before writing the tool proof.{%- endif -%}
+{%- endmacro %}
