@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
 import type { ChatMentionSources } from "@zcode/client/agent";
-import { ChatPromptEditor, type LexicalChatInputHandle } from "@zcode/ui/web-chat-view";
+import {
+  ChatPromptEditor,
+  type LexicalChatInputHandle,
+  type SessionOpenTarget,
+} from "@zcode/ui/web-chat-view";
 
 import type { ChatDraft } from "./useChatInput.js";
 
@@ -25,6 +29,7 @@ export function ChatComposer({
   conversationCommands,
   stopButton,
   submitControl,
+  onOpenSession,
 }: {
   directory?: string;
   projectPicker?: ReactNode;
@@ -44,6 +49,8 @@ export function ChatComposer({
   conversationCommands: readonly ConversationCommandCatalogEntry[];
   stopButton?: ReactNode;
   submitControl?: ReactNode;
+  /** 仅独立 /chat 的 `#` 会话候选使用，走已有会话选择。 */
+  onOpenSession?: (target: SessionOpenTarget) => void;
 }) {
   const editor = useRef<LexicalChatInputHandle>(null);
   const editorText = useRef("");
@@ -86,6 +93,7 @@ export function ChatComposer({
       placeholder="给 Agent 发消息…"
       inputTestId="web-chat-input"
       inputApiRef={editor}
+      onOpenSession={onOpenSession}
       promptHistory={promptHistory}
       enableMentionPanel={Boolean(mentionSources)}
       mentionSources={mentionSources}

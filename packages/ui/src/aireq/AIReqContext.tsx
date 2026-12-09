@@ -574,7 +574,8 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         // An operation completing in the background must not navigate a different view.
         if (selectionRef.current !== target) return result;
         commandError.current = false;
-        await refresh();
+        // 已接纳回执先结算；投影重读按失效路径独立进行，不阻塞提交者。
+        void refresh();
         setError(undefined);
         return result;
       } catch (cause) {

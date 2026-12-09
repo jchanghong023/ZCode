@@ -1,9 +1,20 @@
 import { createBundledHighlighter, createSingletonShorthands } from "shiki/core";
-import { createOnigurumaEngine } from "shiki/engine/oniguruma";
+import type { RegexEngine } from "shiki/core";
+import { createOnigurumaEngine as createShikiOnigurumaEngine } from "shiki/engine/oniguruma";
+import { prepareOnigurumaWasm } from "./oniguruma-wasm.js";
 
 export * from "shiki/core";
-export { createOnigurumaEngine } from "shiki/engine/oniguruma";
 export { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+
+// 保留 Shiki 的 createOnigurumaEngine 名称与参数。第一方与 @pierre/diffs 都经此共享入口：
+// 先把同源带哈希 WASM 的 fetch/预编译做成可重试，再交给 Shiki 的一次性 loadWasm，
+// 避免任一调用方先把永久缓存毒化为拒绝。
+export async function createOnigurumaEngine(
+  loadWasm?: Parameters<typeof createShikiOnigurumaEngine>[0],
+): Promise<RegexEngine> {
+  await prepareOnigurumaWasm();
+  return createShikiOnigurumaEngine(loadWasm ?? import("shiki/wasm"));
+}
 
 // 第三方 diff 库也从 shiki 根入口读取注册表；构建统一指向此受限 bundle，
 // 避免仅限制 UI 选项却仍把全部语法和主题打包。保留 WASM，不改回 JS 正则引擎。

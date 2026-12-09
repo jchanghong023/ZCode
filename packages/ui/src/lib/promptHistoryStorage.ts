@@ -58,8 +58,12 @@ export function persistPromptHistoryEntries(
 ) {
   const normalizedEntries = normalizePromptHistoryEntries(entries);
 
-  // 之前聊天输入历史只挂在 ChatView 内存里，刷新页面或重启窗口后就会整段丢失，
-  // 用户按上键也拿不到刚发过的消息。这里改成按 workspace 写入 localStorage，
-  // 既保留重开后的历史，又避免不同项目之间把提示词历史串在一起。
-  storage?.setItem(getPromptHistoryStorageKey(workspacePath), JSON.stringify(normalizedEntries));
+  // 根因：历史上把 localStorage.setItem 直接放在 composer 的发送链路上，配额满或
+  // 隐私模式拒绝写入时会同步抛错，连带中断本次真实发送。历史只服务本机回填，
+  // 写入失败仅影响这一条历史，不能冒充发送失败，也不在此捕获任何业务发送错误。
+  try {
+    storage?.setItem(getPromptHistoryStorageKey(workspacePath), JSON.stringify(normalizedEntries));
+  } catch {
+    // 存储边界内吞掉：调用方继续完成发送，只是该条输入不再出现在历史回填里。
+  }
 }

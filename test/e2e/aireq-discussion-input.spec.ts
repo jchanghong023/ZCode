@@ -1,6 +1,8 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
+import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
 import {
   discussionWorkDirectory,
   openDiscussion,
@@ -31,6 +33,102 @@ async function imageBytes(locator: Locator) {
     if (!response.ok) throw new Error(`Cannot open image: ${response.status}`);
     return [...new Uint8Array(await response.arrayBuffer())];
   });
+}
+
+const rpcHeaderLength = 13;
+function readRegularRpcFrame(message: string | Buffer) {
+  if (
+    typeof message === "string" ||
+    message.length <= rpcHeaderLength ||
+    message[0] !== ProtocolMessageType.Regular ||
+    message.readUInt32BE(9) !== message.length - rpcHeaderLength
+  )
+    return;
+  return new BufferReader(VSBuffer.wrap(message.subarray(rpcHeaderLength)));
+}
+
+// 本轮独占传输：只在显式布防后让一条真实 attachmentReadV4 所在连接断开；帧内容原样转发。
+async function disconnectOneAttachmentRead(page: Page) {
+  type ReadRequest = { sessionId?: string; ref?: string };
+  const reconnected = Promise.withResolvers<void>();
+  const resubscribed = Promise.withResolvers<void>();
+  let armed = false;
+  let faulted = false;
+  let faultedRequest: ReadRequest | undefined;
+  const oldRefs = new Set<string>();
+  let oldSessionId: string | undefined;
+  const retriedRequests: ReadRequest[] = [];
+  const closeReason = { code: 1011, reason: "E2E attachment read disconnect" };
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws",
+    (browser) => {
+      const server = browser.connectToServer();
+      if (faulted) reconnected.resolve();
+      // 显式 close 监听会关掉 Playwright 的自动联动关闭；两端由本例自己收口。
+      browser.onClose(() => {});
+      server.onClose(() => {});
+      let disconnecting = false;
+      let subscribeId: number | undefined;
+      browser.onMessage((message) => {
+        const frameReader = readRegularRpcFrame(message);
+        if (frameReader) {
+          const header = deserialize(frameReader) as [number, number, string?, string?];
+          if (header[0] === RequestType.Promise && header[3] === "attachmentReadV4") {
+            const [params] = deserialize(frameReader) as [ReadRequest?];
+            const request = { sessionId: params?.sessionId, ref: params?.ref };
+            if (!armed) {
+              if (request.ref) oldRefs.add(request.ref);
+              if (request.sessionId) oldSessionId = request.sessionId;
+            } else if (faulted) {
+              retriedRequests.push(request);
+            } else if (
+              request.ref &&
+              !oldRefs.has(request.ref) &&
+              (!oldSessionId || request.sessionId === oldSessionId)
+            ) {
+              faulted = true;
+              faultedRequest = request;
+              disconnecting = true;
+              void Promise.allSettled([browser.close(closeReason), server.close(closeReason)]);
+              return;
+            }
+          }
+          if (
+            faulted &&
+            header[0] === RequestType.Promise &&
+            header[3] === "subscribeConversationV4"
+          ) {
+            const [params] = deserialize(frameReader) as [{ sessionId?: string }?];
+            if (params?.sessionId === faultedRequest?.sessionId) subscribeId = header[1];
+          }
+        }
+        if (!disconnecting) server.send(message);
+      });
+      server.onMessage((message) => {
+        const frameReader = readRegularRpcFrame(message);
+        if (frameReader && subscribeId !== undefined) {
+          const header = deserialize(frameReader) as [number, number];
+          if (header[0] === ResponseType.PromiseSuccess && header[1] === subscribeId) {
+            // 新 socket 已建立不等于 reader 可用；同会话真实 resubscribe ACK 才算恢复。
+            subscribeId = undefined;
+            resubscribed.resolve();
+          }
+        }
+        browser.send(message);
+      });
+    },
+  );
+  return {
+    reconnected: reconnected.promise,
+    resubscribed: resubscribed.promise,
+    arm: () => {
+      armed = true;
+    },
+    oldRefs: () => oldRefs,
+    faultedRequest: () => faultedRequest,
+    retriedRequests,
+    oldSessionId: () => oldSessionId,
+  };
 }
 
 for (const [zone, agent, reader] of [
@@ -363,6 +461,8 @@ for (const [zone, agent, reader] of [
     const peer = await browser.newContext({ locale: "zh-CN" });
     try {
       const otherPage = await peer.newPage();
+      const { reconnected, resubscribed, arm, faultedRequest, retriedRequests, oldRefs, oldSessionId } =
+        await disconnectOneAttachmentRead(otherPage);
       await otherPage.goto(e2eWebOrigin(zone));
       await signIn(otherPage, reader);
       await openProject(otherPage, project);
@@ -396,6 +496,48 @@ for (const [zone, agent, reader] of [
         await otherPage.keyboard.press("Escape");
         await expect(preview).toBeHidden();
       }
+
+      // 单附件真实断链：只让目标 ref 的读取失败，正常重连后必须显式点击同一引用才重试。
+      arm();
+      const retryName = "retry-browser.png";
+      const retryPrompt = "AIReq E2E PNG retry proof";
+      await chat.workspace.getByRole("button", { name: "添加", exact: true }).click();
+      const [retryChooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        page.getByRole("button", { name: "添加附件", exact: true }).press("Enter"),
+      ]);
+      await retryChooser.setFiles({ name: retryName, mimeType: "image/png", buffer: png });
+      await chat.composer.fill(retryPrompt);
+      await chat.send.click();
+      const retryRow = other.timeline.locator("[data-row-id]").filter({
+        has: otherPage
+          .locator("[data-v4-user-input-bubble]")
+          .getByText(retryPrompt, { exact: true }),
+      });
+      await expect(retryRow).toHaveCount(1);
+      await reconnected;
+      // 新 socket 还不等于应用会话恢复；等同一会话的真实 resubscribe ACK。
+      await resubscribed;
+      const fault = faultedRequest();
+      expect(fault?.ref).toBeTruthy();
+      expect(fault?.sessionId).toBe(oldSessionId());
+      expect(oldRefs().has(fault!.ref!)).toBe(false);
+      const sameTarget = (request: { sessionId?: string; ref?: string }) =>
+        request.ref === fault!.ref && request.sessionId === fault!.sessionId;
+      const unavailable = retryRow.locator(
+        '[title="这张图片已无法预览。"][role="button"][aria-label="打开图片预览"]',
+      );
+      await expect(unavailable).toHaveCount(1);
+      await expect(unavailable).toBeVisible();
+      expect(retriedRequests.filter(sameTarget)).toHaveLength(0);
+      await unavailable.click();
+      await expect.poll(() => retriedRequests.some(sameTarget)).toBe(true);
+      const preview = otherPage.getByRole("dialog", { name: retryName, exact: true });
+      expect(await imageBytes(preview.getByRole("img", { name: retryName, exact: true }))).toEqual([
+        ...png,
+      ]);
+      await otherPage.keyboard.press("Escape");
+      await expect(unavailable).toHaveCount(0);
     } finally {
       await peer.close();
     }

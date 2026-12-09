@@ -16,6 +16,7 @@ export { createTopicWireDecoder } from "./topicWireDecoder.js";
 export { projectPendingGuideQueue } from "./pendingGuideProjection.js";
 export { LexicalChatInput, type LexicalChatInputHandle } from "../LexicalChatInput.js";
 export { ChatPromptEditor } from "../prompt-editor/ChatPromptEditor.js";
+export type { SessionOpenTarget } from "../mentions/mentionTypes.js";
 export { appendPromptHistoryEntry } from "../lib/promptHistory.js";
 export {
   persistPromptHistoryEntries,

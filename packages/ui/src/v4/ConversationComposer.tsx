@@ -504,6 +504,8 @@ export interface ConversationComposerProps {
    */
   externalTextInsertRequest?: ExternalTextInsertRequest | null;
   onExternalTextInsertApplied?: (requestId: number) => void;
+  /** 同一 requestId 已应用但确认未到达时递增：只补确认，不再次写入正文。 */
+  externalTextInsertRetry?: number;
   /**
    * composer 编辑态：草稿切到 edit scope，原草稿留在原 scope；
    * 退出编辑态只需切回，即可完整恢复原草稿。缺省 = sessionId 对应的普通 scope。
@@ -604,6 +606,7 @@ function ConversationComposerImpl({
   listenAddToChatEvents = true,
   externalTextInsertRequest = null,
   onExternalTextInsertApplied,
+  externalTextInsertRetry = 0,
   draftScopeId: draftScopeIdProp,
   editBar,
   editFocusRequest = 0,
@@ -1304,7 +1307,14 @@ function ConversationComposerImpl({
   useEffect(() => {
     if (!externalTextInsertRequest || disabled || pending) return;
     if (externalInsertTargetRef.current?.scopeToken !== composerDraftScopeToken) return;
-    if (appliedExternalTextInsertRequestRef.current === externalTextInsertRequest.requestId) return;
+    if (appliedExternalTextInsertRequestRef.current === externalTextInsertRequest.requestId) {
+      // 原作用域已写入但确认被打断：按新的重试序号补确认原事务，不重复插入。
+      if (externalTextInsertRetry > 0) {
+        draftCommandsRef.current.persistDraftNow(draftScopeId);
+        draftCommandsRef.current.onExternalTextInsertApplied?.(externalTextInsertRequest.requestId);
+      }
+      return;
+    }
     let confirmationFrame: number | null = null;
     const applyRequest = () => {
       const api = inputApiRef.current;
@@ -1355,6 +1365,7 @@ function ConversationComposerImpl({
     pending,
     draftScopeId,
     requestComposerFocus,
+    externalTextInsertRetry,
   ]);
 
   // 新建任务（含已在草稿态重复 Cmd/Ctrl+N，scope 未变）：startDraft 递增 nonce 即重新聚焦。

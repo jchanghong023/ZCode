@@ -230,6 +230,26 @@ export function readProjectDocuments(
   const srs: SystemRequirement[] = [];
   if (!path) return { materials, srs };
   let requirementUpdatedAt: string | undefined;
+  function badMaterial(
+    path: string,
+    kind: AIReqMaterialView["kind"],
+    srId: string | undefined,
+    reason: string,
+    bytes?: Buffer,
+  ): void {
+    // 根因：单份材料异常曾整批抛错；按路径返回无效条目，让预检逐文件拦截。
+    materials.push({
+      projectId,
+      irId,
+      path,
+      kind,
+      ...(srId === undefined ? {} : { srId }),
+      valid: false,
+      sha256: bytes ? createHash("sha256").update(bytes).digest("hex") : "",
+      size: bytes?.byteLength ?? 0,
+      error: `无法读取材料 ${path}：${reason}`,
+    });
+  }
   function readMaterial(
     root: string,
     name: string,
@@ -237,13 +257,35 @@ export function readProjectDocuments(
     srId?: string,
   ): string | undefined {
     const file = join(root, name);
-    const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (!stat) return;
     const path = aireqMaterialPath(irId, name, srId);
-    if (!stat.isFile()) throw businessRule(`无法读取材料 ${path}。`);
+    let stat;
+    try {
+      stat = lstatSync(file, { throwIfNoEntry: false });
+    } catch {
+      // 单条路径元数据 I/O 失败也按该文件报告，缺失（ENOENT）仍保持原语义。
+      badMaterial(path, kind, srId, "无法读取文件元数据。");
+      return;
+    }
+    if (!stat) return;
+    if (!stat.isFile()) {
+      badMaterial(path, kind, srId, "不是普通文件。");
+      return;
+    }
     if (kind === "ir") requirementUpdatedAt = stat.mtime.toISOString();
-    const bytes = readFileSync(file);
-    const content = utf8.decode(bytes);
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(file);
+    } catch {
+      badMaterial(path, kind, srId, "文件不可读。");
+      return;
+    }
+    let content: string;
+    try {
+      content = utf8.decode(bytes);
+    } catch {
+      badMaterial(path, kind, srId, "不是有效的 UTF-8 文本。", bytes);
+      return;
+    }
     materials.push({
       projectId,
       irId,

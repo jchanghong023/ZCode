@@ -24,6 +24,7 @@ interface WorkflowOwner {
   install(next: WorkflowState): void;
   queueShared(store: ProductionStore, next: WorkflowState, row: RequirementGroup): void;
   notify(store: ProductionStore): void;
+  restore(store: ProductionStore): void;
 }
 
 export function createRedZoneReceiver(owner: WorkflowOwner) {
@@ -109,6 +110,8 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
       // 网络挂载的原子替换未必产生本机文件事件，按状态轮询观察最终文件。
       watchFile(path, { persistent: false, interval: 1000 }, receive);
       receive();
+      // 先恢复接纳来源再投递；投递方只在写盘成功后清队列。
+      owner.restore(store);
       return () => unwatchFile(path, receive);
     },
     async read(store: ProductionStore, explicitRefresh: boolean): Promise<AIReqCatalogue> {

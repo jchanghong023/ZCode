@@ -283,3 +283,13 @@ export function getAgentPrompt(toolCall: AgentToolCall) {
 
   return undefined;
 }
+
+export function canExpandAgentBlock(
+  activityContent: string | undefined,
+  prompt: string | undefined,
+  childToolCallCount: number,
+): boolean {
+  // 活动正文为空但仍有 Prompt 或子工具调用时，展开区依然有内容可读；
+  // summaryAction 是否独占摘要入口由卡片单独裁决，不在这里改变。
+  return Boolean(activityContent || prompt || childToolCallCount > 0);
+}

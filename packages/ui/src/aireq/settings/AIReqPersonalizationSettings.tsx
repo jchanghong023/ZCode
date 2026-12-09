@@ -99,13 +99,50 @@ function PersonalizationContent({
       setSelected(firstOversizedAgent);
     }
   };
+  const [rereadRequired, setRereadRequired] = useState(false);
+  const [rereadPending, setRereadPending] = useState(false);
+  const rereadPendingRef = useRef(false);
   const canSave = dirtyCount > 0 && oversized.length === 0;
   const dirty = dirtyCount > 0;
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const draftActions = useRef<AIReqSettingsDraftActions | null>(null);
+  // 版本冲突或保存后重读失败时只重建已保存基线；未保存草稿留给显式重试，不盲重放。
+  const rereadSaved = async () => {
+    if (rereadPendingRef.current) return zh ? "正在重读，请稍候。" : "Reload in progress.";
+    rereadPendingRef.current = true;
+    setRereadPending(true);
+    const previous = saved;
+    try {
+      await source.refreshIdentity?.();
+    } catch (cause) {
+      // 重读失败：旧基线与草稿都不动，显式重读入口保留到真正读到新基线为止。
+      return formatUserFacingError(
+        cause,
+        zh ? "重新读取失败，请重试。" : "Could not reload saved instructions.",
+      );
+    } finally {
+      rereadPendingRef.current = false;
+      setRereadPending(false);
+    }
+    const fresh = source.prompts!.read();
+    // 以发起时的旧基线为准，用函数式最新草稿判断真正改过的角色（含显式空），再叠到新整表。
+    setDraft((current) => {
+      const edited = agents
+        .filter((agent) => current[agent.id] !== previous[agent.id])
+        .map((agent) => agent.id);
+      return {
+        ...fresh.saved,
+        ...Object.fromEntries(edited.map((id) => [id, current[id] ?? ""])),
+      };
+    });
+    setSaved({ ...fresh.saved });
+    setSavedRevision(fresh.revision);
+    setRereadRequired(false);
+    return undefined;
+  };
   const save = async () => {
-    if (!canSave || savingRef.current) return false;
+    if (!canSave || savingRef.current || rereadPendingRef.current || rereadRequired) return false;
     savingRef.current = true;
     setSaving(true);
     setMessage(null);
@@ -113,18 +150,30 @@ function PersonalizationContent({
       await source.prompts!.save(draft, savedRevision);
       setSaved({ ...source.prompts!.read().saved });
       setSavedRevision(source.prompts!.read().revision);
+      setRereadRequired(false);
       setMessage({
         kind: "success",
         text: zh ? "追加指令已保存。" : "Appended instructions saved.",
       });
       return true;
     } catch (cause) {
+      const failure = formatUserFacingError(
+        cause,
+        zh ? "指令保存失败，请重试。" : "Could not save instructions. Please retry.",
+      );
+      // 冲突或已保存但回读失败都先建基线；草稿仍在本页，重读完成前不得用旧 revision 再提交。
+      setRereadRequired(true);
+      const rereadFailure =
+        failure === "追加指令版本已变化，请重新读取。" ? await rereadSaved() : undefined;
       setMessage({
         kind: "error",
-        text: formatUserFacingError(
-          cause,
-          zh ? "指令保存失败，请重试。" : "Could not save instructions. Please retry.",
-        ),
+        text: rereadFailure
+          ? `${failure}${zh ? "；重读失败：" : "; reload failed: "}${rereadFailure}`
+          : failure === "追加指令版本已变化，请重新读取。"
+            ? zh
+              ? "追加指令版本已变化，已重读已保存内容；本次修改仍保留，请重试保存。"
+              : "Instructions changed on the server. Saved content was reloaded; your edits are kept for retry."
+            : failure,
       });
       return false;
     } finally {
@@ -133,8 +182,8 @@ function PersonalizationContent({
     }
   };
   draftActions.current = {
-    canSave: canSave && !saving,
-    canDiscard: !saving,
+    canSave: canSave && !saving && !rereadPending && !rereadRequired,
+    canDiscard: !saving && !rereadPending,
     save,
     discard: () => {
       setDraft({ ...saved });
@@ -144,17 +193,17 @@ function PersonalizationContent({
   useEffect(() => {
     onDraftActionsChange?.(
       // 保存中的旧快照不能与继续编辑、丢弃离开并发，否则会丢失未接纳输入。
-      dirty || saving
+      dirty || saving || rereadRequired
         ? {
-            canSave: canSave && !saving,
-            canDiscard: !saving,
+            canSave: canSave && !saving && !rereadPending && !rereadRequired,
+            canDiscard: !saving && !rereadPending,
             saveBlockedReason,
             save: () => draftActions.current?.save() ?? false,
             discard: () => draftActions.current?.discard(),
           }
         : null,
     );
-  }, [dirty, canSave, saving, saveBlockedReason, onDraftActionsChange]);
+  }, [dirty, canSave, saving, rereadPending, rereadRequired, saveBlockedReason, onDraftActionsChange]);
   useEffect(() => () => onDraftActionsChange?.(null), [onDraftActionsChange]);
   if (!agents.length)
     return (
@@ -277,12 +326,12 @@ function PersonalizationContent({
             ) : null
           }
         >
-          <Button size="lg" disabled={!canSave || saving} onClick={save}>
+          <Button size="lg" disabled={!canSave || saving || rereadPending || rereadRequired} onClick={save}>
             {saving ? (zh ? "保存中…" : "Saving…") : zh ? "保存" : "Save"}
           </Button>
           <AIReqDiscardDraftButton
             size="lg"
-            disabled={!dirtyCount || saving}
+            disabled={!dirtyCount || saving || rereadPending}
             description={
               zh
                 ? "当前修改过的所有 Agent 指令都会恢复为已保存内容。"
@@ -300,6 +349,42 @@ function PersonalizationContent({
             {message.kind === "error" && (zh ? "保存失败：" : "Save failed: ")}
             {message.text}
           </p>
+        )}
+        {(rereadRequired || rereadPending) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p
+              role={rereadRequired ? "alert" : "status"}
+              className={`text-ui-sm ${rereadRequired ? "text-destructive" : "text-foreground-subtle"}`}
+            >
+              {rereadPending
+                ? zh
+                  ? "正在重读已保存指令…"
+                  : "Reloading saved instructions…"
+                : zh
+                  ? "已保存指令可能与当前基线不同，请先重读再保存。"
+                  : "Saved instructions may differ; reload before saving."}
+            </p>
+            <Button
+              variant="link"
+              disabled={rereadPending || saving}
+              onClick={() => {
+                void rereadSaved().then((failure) =>
+                  setMessage(
+                    failure
+                      ? { kind: "error", text: failure }
+                      : {
+                          kind: "success",
+                          text: zh
+                            ? "已重读已保存指令；未保存修改仍保留。"
+                            : "Saved instructions reloaded; unsaved edits kept.",
+                        },
+                  ),
+                );
+              }}
+            >
+              {zh ? "重读已保存指令" : "Reload saved instructions"}
+            </Button>
+          </div>
         )}
       </div>
     </div>

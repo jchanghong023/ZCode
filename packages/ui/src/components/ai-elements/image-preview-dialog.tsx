@@ -48,7 +48,6 @@ export function ImagePreviewDialog({
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const [isDownloading, setIsDownloading] = useState(false);
   const [videoState, setVideoState] = useState<"loading" | "ready" | "unsupported">("loading");
-  const previewVideoRef = useRef<HTMLVideoElement>(null);
   const activeItem = items[activeIndex];
   const activeItemIsVideo = activeItem?.mediaType?.startsWith("video/") === true;
   const hasMultiple = items.length > 1;
@@ -57,19 +56,26 @@ export function ImagePreviewDialog({
   const registerGuard = useCallback((guard: ((proceed: () => void) => void) | null) => {
     guardRef.current = guard;
   }, []);
-  const requestTransition = (proceed: () => void) => {
+  const requestTransition = useCallback((proceed: () => void) => {
     if (guardRef.current) guardRef.current(proceed);
     else proceed();
-  };
+  }, []);
   const requestClose = () => requestTransition(() => onOpenChange(false));
-  const navigate = (direction: -1 | 1) => {
-    if (items.length <= 1) return;
-    const next = (activeIndex + direction + items.length) % items.length;
-    requestTransition(() => {
-      setActiveIndex(next);
-      onActiveIndexChange?.(next);
-    });
-  };
+  const onActiveIndexChangeRef = useRef(onActiveIndexChange);
+  useEffect(() => {
+    onActiveIndexChangeRef.current = onActiveIndexChange;
+  }, [onActiveIndexChange]);
+  const navigate = useCallback(
+    (direction: -1 | 1) => {
+      if (items.length <= 1) return;
+      const next = (activeIndex + direction + items.length) % items.length;
+      requestTransition(() => {
+        setActiveIndex(next);
+        onActiveIndexChangeRef.current?.(next);
+      });
+    },
+    [activeIndex, items.length, requestTransition],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -80,13 +86,11 @@ export function ImagePreviewDialog({
     setVideoState("loading");
   }, [activeIndex, activeItem?.src, open]);
 
-  useEffect(() => {
-    return () => {
-      // 媒体 gallery 切离 video 时旧播放器可能继续解码或发声；显式暂停，
-      // 让图片/视频混合导航只保留当前项的播放生命周期。
-      previewVideoRef.current?.pause();
-    };
-  }, [activeIndex, open]);
+  // 播放器只在拿到 src 后挂载，ref 回调持有真实节点，卸载/解绑即暂停，避开父层 effect 捕获 null 的窗口。
+  const bindPreviewVideo = useCallback((node: HTMLVideoElement | null) => {
+    if (!node) return;
+    return () => node.pause();
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -102,7 +106,7 @@ export function ImagePreviewDialog({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeIndex, items.length, open]);
+  }, [navigate, open]);
 
   const downloadActiveImage = async (): Promise<void> => {
     if (!activeItem?.src || activeItemIsVideo || isDownloading) return;
@@ -215,6 +219,7 @@ export function ImagePreviewDialog({
                     {/* 可发送的 video MIME 不保证当前 Chromium 能解码其容器或 codec；
                 解码失败只收口当前 gallery item，不能关闭预览或影响相邻媒体。 */}
                     <video
+                      key={activeIndex}
                       controls
                       playsInline
                       className={cn(
@@ -223,7 +228,7 @@ export function ImagePreviewDialog({
                       )}
                       onError={() => setVideoState("unsupported")}
                       onLoadedMetadata={() => setVideoState("ready")}
-                      ref={previewVideoRef}
+                      ref={open ? bindPreviewVideo : undefined}
                       src={activeItem.src}
                     />
                   </>

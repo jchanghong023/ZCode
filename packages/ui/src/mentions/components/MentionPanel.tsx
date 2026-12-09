@@ -1,5 +1,13 @@
 /* oxlint-disable eslint(max-lines) -- 提示面板集中承载虚拟列表和 E2E 定位属性，暂不为少量测试属性拆组件。 */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   TID_PROMPT_SUGGESTION_OPTION,
@@ -27,6 +35,12 @@ export interface MentionPanelOption {
   disabled?: boolean;
   /** 禁选原因；无自定义 content 时展示在描述位。 */
   disabledReason?: string;
+  /** 候选行内与插入并列的显式动作；仅调用方提供时出现。 */
+  action?: {
+    label: string;
+    keyshortcuts?: string;
+    onAction: () => void;
+  };
 }
 
 export interface MentionPanelSection {
@@ -442,59 +456,113 @@ function OptionRow({
 }) {
   const { option, flatOptionIndex } = row;
   const isDisabled = option.disabled === true;
+  const stateClass = isDisabled
+    ? "cursor-not-allowed opacity-50"
+    : isSelected
+      ? "bg-selected"
+      : isHovered
+        ? "bg-hover"
+        : "hover:bg-hover";
+  const rowDataProps = {
+    role: "option" as const,
+    "aria-selected": isSelected,
+    "aria-disabled": isDisabled,
+    "data-testid": testId(TID_PROMPT_SUGGESTION_OPTION, option.id),
+    "data-section-id": row.sectionId,
+    "data-option-id": option.id,
+    "data-option-index": flatOptionIndex,
+    "data-selected": isSelected ? "true" : "false",
+    "data-disabled": isDisabled ? "true" : "false",
+  };
+  const handleRowMouseDown = (event: ReactMouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    // 禁选项不触发选择。
+    if (isDisabled) {
+      return;
+    }
+    onSelect(flatOptionIndex);
+  };
+  const handleRowMouseEnter = () => onHover(isDisabled ? null : flatOptionIndex);
+  const body = option.content ? (
+    <>{option.content}</>
+  ) : (
+    <span className="min-w-0 flex-1 flex">
+      <span className="flex items-center gap-2 flex-auto">
+        <span className="truncate text-ui-base font-medium text-foreground">{option.label}</span>
+        {option.meta ? (
+          <span className="shrink-0 text-ui-xs text-foreground-subtlest">{option.meta}</span>
+        ) : null}
+      </span>
+      <span className="mt-1 block truncate text-ui-xs text-foreground-subtlest">
+        {isDisabled && option.disabledReason ? option.disabledReason : option.description}
+      </span>
+    </span>
+  );
 
+  if (!option.action) {
+    return (
+      <div className="py-px w-full">
+        <button
+          type="button"
+          disabled={isDisabled}
+          {...rowDataProps}
+          className={cn(
+            "flex h-8 w-full items-center gap-3 rounded-xl px-3 text-left transition-colors",
+            stateClass,
+          )}
+          onMouseDown={handleRowMouseDown}
+          onMouseEnter={handleRowMouseEnter}
+        >
+          {body}
+        </button>
+      </div>
+    );
+  }
+
+  // 根因：# 会话候选点选/Enter 只能插入引用，旧 TUI 会话还需要独立的打开动作。
+  // 同一行并列两个按钮：打开动作不继承插入行的 mousedown，既不插入也不发送。
   return (
     <div className="py-px w-full">
-      <button
-        type="button"
-        role="option"
-        aria-selected={isSelected}
-        aria-disabled={isDisabled}
-        disabled={isDisabled}
-        data-testid={testId(TID_PROMPT_SUGGESTION_OPTION, option.id)}
-        data-section-id={row.sectionId}
-        data-option-id={option.id}
-        data-option-index={flatOptionIndex}
-        data-selected={isSelected ? "true" : "false"}
-        data-disabled={isDisabled ? "true" : "false"}
+      <div
+        {...rowDataProps}
         className={cn(
-          "flex h-8 w-full items-center gap-3 rounded-xl px-3 text-left transition-colors",
-          isDisabled
-            ? "cursor-not-allowed opacity-50"
-            : isSelected
-              ? "bg-selected"
-              : isHovered
-                ? "bg-hover"
-                : "hover:bg-hover",
+          "flex h-8 w-full items-center rounded-xl pr-2 text-left transition-colors",
+          stateClass,
         )}
-        onMouseDown={(event) => {
-          event.preventDefault();
-          // 禁选项不触发选择。
-          if (isDisabled) {
-            return;
-          }
-          onSelect(flatOptionIndex);
-        }}
-        onMouseEnter={() => onHover(isDisabled ? null : flatOptionIndex)}
+        onMouseDown={handleRowMouseDown}
+        onMouseEnter={handleRowMouseEnter}
       >
-        {option.content ? (
-          <>{option.content}</>
-        ) : (
-          <span className="min-w-0 flex-1 flex">
-            <span className="flex items-center gap-2 flex-auto">
-              <span className="truncate text-ui-base font-medium text-foreground">
-                {option.label}
-              </span>
-              {option.meta ? (
-                <span className="shrink-0 text-ui-xs text-foreground-subtlest">{option.meta}</span>
-              ) : null}
-            </span>
-            <span className="mt-1 block truncate text-ui-xs text-foreground-subtlest">
-              {isDisabled && option.disabledReason ? option.disabledReason : option.description}
-            </span>
-          </span>
-        )}
-      </button>
+        <button
+          type="button"
+          disabled={isDisabled}
+          className="flex h-full min-w-0 flex-1 items-center gap-3 pl-3 text-left"
+        >
+          {body}
+        </button>
+        <button
+          type="button"
+          disabled={isDisabled}
+          aria-label={`${option.action.label}：${option.label}`}
+          aria-keyshortcuts={option.action.keyshortcuts}
+          title={
+            option.action.keyshortcuts
+              ? `${option.action.label}（${option.action.keyshortcuts}）`
+              : option.action.label
+          }
+          className="shrink-0 rounded-md px-2 py-1 text-ui-xs text-foreground-subtle hover:text-foreground"
+          onMouseDown={(event) => {
+            // 阻止冒泡到候选行，避免打开会话时插入引用。
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            option.action?.onAction();
+          }}
+        >
+          {option.action.label}
+        </button>
+      </div>
     </div>
   );
 }

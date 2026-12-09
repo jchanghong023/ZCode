@@ -56,6 +56,15 @@ export interface PendingCommandEntry {
   clientContext?: PendingCommandClientContext;
   recovery?: PendingCommandRecoveryReason;
   recoveryDismissed?: boolean;
+  /** 由手工重发登记的新命令：明确未接纳时保留载荷，而不是直接清账。 */
+  replayRetry?: boolean;
+}
+
+export interface PendingCommandReplayReservation {
+  sessionId: string | null;
+  commandId: string;
+  /** 预约时账本中的同一条目对象，只用于核对来源；不进入协议或持久化。 */
+  source: PendingCommandEntry;
 }
 
 export interface PendingCommandReplayRequest {
@@ -64,6 +73,7 @@ export interface PendingCommandReplayRequest {
   sessionId: string | null;
   baseRevision?: number;
   clientContext?: PendingCommandClientContext;
+  reservation: PendingCommandReplayReservation;
 }
 
 export interface PendingCommandRegistryOptions {
@@ -108,6 +118,17 @@ function isRuntimeLocalDiscard(ack: CommandAck): boolean {
     ack.reasonCode === "fault.command.inputDiscardedOnRestart" &&
     ack.result?.type === "inputDisposition" &&
     (ack.result.delivery === "queue" || ack.result.delivery === "guide")
+  );
+}
+
+/**
+ * 只有肯定未接纳才允许恢复与再次重发：普通 rejected 和协议明确的重启丢弃。
+ * failed（含 queryUnavailable）只说明无法确认执行，不能据此清理或开放新入口。
+ */
+function isExplicitNonAdmission(status: CommandAck["status"], reasonCode?: string): boolean {
+  return (
+    status === "rejected" ||
+    (status === "failed" && reasonCode === "fault.command.inputDiscardedOnRestart")
   );
 }
 
@@ -157,8 +178,11 @@ export class PendingCommandRegistry {
     envelope: CommandEnvelope,
     clientContext?: PendingCommandClientContext,
     resolveGrant?: () => Promise<FullAccessRecentReceipt>,
+    replayTransferFrom?: PendingCommandReplayReservation,
   ): PendingCommandEntry | null {
     this.pruneExpired();
+    // 预约与登记之间来源可能已被迟到 ACK／权威投影收口或过期；此时不能登记新命令上行。
+    if (replayTransferFrom) this.assertReplayReservation(replayTransferFrom);
     const replay = pendingCommandReplayFor(envelope);
     if (!replay) return null;
     const key = keyOf(envelope.sessionId, envelope.commandId);
@@ -173,6 +197,7 @@ export class PendingCommandRegistry {
       expiresAt: this.now() + PENDING_COMMAND_TTL_MS,
       replay,
       ...(clientContext ? { clientContext } : {}),
+      ...(replayTransferFrom ? { replayRetry: true } : {}),
     };
     this.entries.set(key, entry);
     const composer = clientContext?.composer;
@@ -212,6 +237,9 @@ export class PendingCommandRegistry {
         .finally(() => this.preparingGrant.delete(entry));
       this.preparingGrant.set(entry, ready);
     }
+    // 根因（r.md #48）：旧恢复记录不能在 dispatch 前被结算。只有新命令已成功
+    // 进入回执账本，才把用户确认重发的旧线索收口；record 抛错时旧载荷仍在。
+    if (replayTransferFrom) this.transferReplayRecord(replayTransferFrom);
     return entry;
   }
 
@@ -260,6 +288,15 @@ export class PendingCommandRegistry {
     this.commit();
   }
 
+  /** 重试未形成新回执跟踪时，把预留的旧恢复线索重新展示，载荷始终没有离开账本。 */
+  restoreReplayRecovery(key: { sessionId: string | null; commandId: string }): void {
+    const entryKey = keyOf(key.sessionId, key.commandId);
+    const entry = this.entries.get(entryKey);
+    if (!entry?.recovery || !entry.recoveryDismissed) return;
+    this.entries.set(entryKey, { ...entry, recoveryDismissed: false });
+    this.commit();
+  }
+
   applyAck(envelope: CommandEnvelope, ack: CommandAck): void {
     let entry = this.entries.get(keyOf(envelope.sessionId, envelope.commandId));
     if (!entry) return;
@@ -271,26 +308,36 @@ export class PendingCommandRegistry {
     if (ack.status === "accepted" || ack.status === "duplicate") {
       if (!this.acceptComposer(entry)) return;
       this.clearRecovery(entry);
+      this.clearReplayRetry(entry);
       this.notifyResolution(entry.commandId, ack.status);
       if (entry.clientContext?.settleOnAdmission || ack.result?.type === "localCommand") {
         this.settle(entry.sessionId, entry.commandId);
       }
       return;
     }
-    if (ack.status === "failed" && ack.reasonCode === "fault.command.inputDiscardedOnRestart") {
+    if (isExplicitNonAdmission(ack.status, ack.reasonCode)) {
       this.rejectComposer(entry);
-      if (isRuntimeLocalDiscard(ack)) {
+      if (ack.status === "failed" && isRuntimeLocalDiscard(ack)) {
         this.notifyResolution(entry.commandId, "discarded");
         this.settle(entry.sessionId, entry.commandId);
         return;
       }
       this.notifyResolution(entry.commandId, "failed");
-      this.markRecovery(entry, "discarded");
+      if (
+        (ack.status === "failed" &&
+          ack.reasonCode === "fault.command.inputDiscardedOnRestart") ||
+        (entry.replayRetry && entry.replay.kind === "input")
+      ) {
+        // 明确的 restart 未交付与已重发命令的普通 rejected 才保留可操作载荷；
+        // 首次发送与查询同一回执都走 markRecovery，不因缺少 replayRetry 而清账。
+        this.markRecovery(entry, "discarded");
+        return;
+      }
+      this.settle(entry.sessionId, entry.commandId);
       return;
     }
-    this.rejectComposer(entry);
-    this.notifyResolution(entry.commandId, "failed");
-    this.settle(entry.sessionId, entry.commandId);
+    // 其他 failed 只表示无法确认执行：保留 ID 与载荷，只核对，不释放草稿、不开放重发。
+    if (ack.status === "failed") return;
   }
 
   applyQuery(result: CommandsQueryResult): void {
@@ -330,15 +377,21 @@ export class PendingCommandRegistry {
       if (item.result.status === "accepted" || item.result.status === "duplicate") {
         if (!this.acceptComposer(entry)) continue;
         this.clearRecovery(entry);
+        this.clearReplayRetry(entry);
         this.notifyResolution(entry.commandId, item.result.status);
         if (entry.clientContext?.settleOnAdmission || item.result.result?.type === "localCommand") {
           this.settle(entry.sessionId, entry.commandId);
         }
-      } else {
+      } else if (isExplicitNonAdmission(item.result.status, item.result.reasonCode)) {
         this.rejectComposer(entry);
         this.notifyResolution(entry.commandId, "failed");
+        if (entry.replayRetry && entry.replay.kind === "input") {
+          this.markRecovery(entry, "discarded");
+          continue;
+        }
         this.settle(entry.sessionId, entry.commandId);
       }
+      // 其他 failed（含 queryUnavailable）只核对：保留 ID 与载荷，不释放草稿、不开放重发。
     }
   }
 
@@ -467,6 +520,36 @@ export class PendingCommandRegistry {
       releasePendingTaskDraftCommand(composer.scope, composer.draftId, entry.commandId);
   }
 
+  private assertReplayReservation(reservation: PendingCommandReplayReservation): void {
+    const current = this.entries.get(keyOf(reservation.sessionId, reservation.commandId));
+    if (
+      current !== reservation.source ||
+      current?.recovery !== "discarded" ||
+      !current.recoveryDismissed ||
+      current.replay.kind !== "input"
+    ) {
+      // 来源已失效：保持原载荷不动，禁止把无依据的新命令送上行。
+      throw new Error("fault.command.replaySourceUnavailable");
+    }
+  }
+
+  private clearReplayRetry(entry: PendingCommandEntry): void {
+    const key = keyOf(entry.sessionId, entry.commandId);
+    const current = this.entries.get(key);
+    if (!current?.replayRetry) return;
+    const { replayRetry: _replayRetry, ...settled } = current;
+    this.entries.set(key, settled);
+    this.commit();
+  }
+
+  private transferReplayRecord(reservation: PendingCommandReplayReservation): void {
+    // 转移前再次核对同一预约来源；中途被结算或改写时由调用方保留原载荷。
+    this.assertReplayReservation(reservation);
+    const source = reservation.source;
+    this.rejectComposer(source);
+    this.settle(source.sessionId, source.commandId);
+  }
+
   reconcileSession(
     sessionId: string | null,
     query: QueryCommands,
@@ -491,9 +574,17 @@ export class PendingCommandRegistry {
     sessionId: string | null;
     commandId: string;
   }): PendingCommandReplayRequest | null {
-    const entry = this.entries.get(keyOf(key.sessionId, key.commandId));
-    if (!entry || entry.replay.kind !== "input") return null;
-    const request: PendingCommandReplayRequest = {
+    const entryKey = keyOf(key.sessionId, key.commandId);
+    const entry = this.entries.get(entryKey);
+    // 已确认或已预留的线索不再提供第二次重发；unknown 仍按原记录保留，不在此重放。
+    if (
+      !entry ||
+      entry.replay.kind !== "input" ||
+      entry.recovery !== "discarded" ||
+      entry.recoveryDismissed
+    )
+      return null;
+    const request: Omit<PendingCommandReplayRequest, "reservation"> = {
       type: entry.replay.type,
       payload: clonePayload(entry.replay.payload),
       sessionId: entry.sessionId,
@@ -509,10 +600,16 @@ export class PendingCommandRegistry {
       // 旧记录的 workspaceId 仅供本地定位，不再进入新的 Web 创建请求。
       delete request.payload.workspaceId;
     }
-    // 用户已确认以新 commandId 重发，旧 discarded 线索在本地完成收口。
     this.rejectComposer(entry);
-    this.settle(entry.sessionId, entry.commandId);
-    return request;
+    // 根因：过去这里直接 settle 旧记录，dispatch 在 record 前失败时载荷永久丢失。
+    // 现在只预留并隐藏横幅，待新 commandId 的 record 成功后再由账本转移收口。
+    const reserved: PendingCommandEntry = { ...entry, recoveryDismissed: true };
+    this.entries.set(entryKey, reserved);
+    this.commit();
+    return {
+      ...request,
+      reservation: { sessionId: key.sessionId, commandId: key.commandId, source: reserved },
+    };
   }
 
   private async runReconcile(

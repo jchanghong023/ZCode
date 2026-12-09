@@ -7,13 +7,46 @@ import {
   type TestInfo,
 } from "@playwright/test";
 
+/** CSSOM 的 clientWidth 末端取整，仅差亚像素却仍完整可操作的目标会被误判为未露出。 */
+async function fullyVisibleToDevicePixel(control: Locator): Promise<boolean> {
+  return control.evaluate(
+    (element) =>
+      new Promise<boolean>((resolve) => {
+        const observer = new IntersectionObserver(([entry]) => {
+          observer.disconnect();
+          const hit = entry!;
+          const box = hit.boundingClientRect;
+          const visible = hit.intersectionRect;
+          const dpr = window.devicePixelRatio;
+          const px = (edge: number) => Math.round(edge * dpr);
+          resolve(
+            hit.isIntersecting &&
+              px(box.left) === px(visible.left) &&
+              px(box.right) === px(visible.right) &&
+              px(box.top) === px(visible.top) &&
+              px(box.bottom) === px(visible.bottom),
+          );
+        });
+        observer.observe(element);
+      }),
+  );
+}
+
 /** Return a stable, unobstructed touch point without letting Playwright scroll to it. */
 export async function expectTouchTarget(
   control: Locator,
   minSize = 0,
   viewportRatio = 1,
 ): Promise<{ x: number; y: number }> {
-  await expect(control).toBeInViewport({ ratio: viewportRatio });
+  if (viewportRatio === 1) {
+    await expect
+      .poll(() => fullyVisibleToDevicePixel(control), {
+        message: "The control is fully visible to the device pixel",
+      })
+      .toBe(true);
+  } else {
+    await expect(control).toBeInViewport({ ratio: viewportRatio });
+  }
   let point: { x: number; y: number } | null = null;
   await expect
     .poll(
@@ -123,6 +156,7 @@ export async function revealByTouch(
           observer.observe(element);
         }),
     );
+
   let cdp: Awaited<ReturnType<ReturnType<Page["context"]>["newCDPSession"]>> | undefined;
   try {
     for (let gesture = 0; gesture < 24; gesture++) {
@@ -134,7 +168,7 @@ export async function revealByTouch(
       const upper = vertical ? region.bottom : region.right;
       const start = vertical ? item.y : item.x;
       const end = start + (vertical ? item.height : item.width);
-      if (start >= lower && end <= upper) return;
+      if ((start >= lower && end <= upper) || (await fullyVisibleToDevicePixel(target))) return;
       if (end - start > upper - lower)
         throw new Error("The list cannot expose a full touch target.");
       const forward = end > upper;

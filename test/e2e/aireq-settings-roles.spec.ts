@@ -10,6 +10,8 @@ import {
 import { e2eRoot, e2eWebOrigin } from "./runtime.ts";
 import { USER_INSTRUCTIONS_MAX_BYTES } from "@zcode/shared";
 
+import { holdAIReqReply } from "./aireq-navigation-transport.ts";
+
 const project = "协作平台开发";
 const administrator = "y00000000";
 const member = "a00000273";
@@ -375,7 +377,77 @@ test("Agent 指令跨角色保留独立草稿，键盘校验和放弃确认不�
   }
 });
 
+test("Agent 指令版本冲突后重读新基线并保留草稿，显式重试才保存", async ({ page }) => {
+  await signIn(page);
+  const openInstructions = (target: Page) => openSettings(target, "AI 配置");
+  const instructions = (target: Page) => target.getByRole("textbox", exact("追加指令"));
+  const agent = (target: Page) => target.getByRole("combobox", exact("选择 Agent"));
+  await openInstructions(page);
+  const originalFirst = await instructions(page).inputValue();
+  await selectOption(page, agent(page), "方案 Agent");
+  const originalSecond = await instructions(page).inputValue();
+  await selectOption(page, agent(page), "需求评审 Agent");
+  const originalThird = await instructions(page).inputValue();
+  await selectOption(page, agent(page), "需求 Agent");
+
+  const firstDraft = "需求 Agent 的本地草稿。";
+  const thirdDraft = "需求评审 Agent 的本地草稿。";
+  const secondByOther = "另一实例修改的方案 Agent 指令。";
+  const other = await page.context().newPage();
+  try {
+    await signIn(other);
+    await openInstructions(other);
+    // 两页挂载时读到同一 revision；另一页只改本页未编辑的角色。
+    await selectOption(other, agent(other), "方案 Agent");
+    await instructions(other).fill(secondByOther);
+    await saveAndExpectReceipt(other, "保存", "追加指令已保存。");
+
+    await instructions(page).fill(firstDraft);
+    await selectOption(page, agent(page), "需求评审 Agent");
+    await instructions(page).fill(thirdDraft);
+    await page.getByRole("button", exact("保存")).click();
+    await expect(page.getByRole("alert")).toContainText("追加指令版本已变化");
+
+    // 重读只叠回本页真正编辑过的角色；他人改过的非编辑角色取远端值。
+    await expect(instructions(page)).toHaveValue(thirdDraft);
+    await selectOption(page, agent(page), "需求 Agent · 未保存");
+    await expect(instructions(page)).toHaveValue(firstDraft);
+    await selectOption(page, agent(page), "方案 Agent");
+    await expect(instructions(page)).toHaveValue(secondByOther);
+    // 自动重读成功后旧基线入口应消失，显式重试可保存。
+    await expect(page.getByRole("button", exact("重读已保存指令"))).toHaveCount(0);
+    await saveAndExpectReceipt(page, "保存", "追加指令已保存。");
+
+    await page.reload();
+    await openInstructions(page);
+    await expect(instructions(page)).toHaveValue(firstDraft);
+    await selectOption(page, agent(page), "方案 Agent");
+    await expect(instructions(page)).toHaveValue(secondByOther);
+    await selectOption(page, agent(page), "需求评审 Agent");
+    await expect(instructions(page)).toHaveValue(thirdDraft);
+  } finally {
+    await withFreshAdmin(page, async (fresh) => {
+      await openInstructions(fresh);
+      const field = instructions(fresh);
+      const roleField = agent(fresh);
+      for (const [name, value] of [
+        ["需求 Agent", originalFirst],
+        ["方案 Agent", originalSecond],
+        ["需求评审 Agent", originalThird],
+      ] as const) {
+        await selectOption(fresh, roleField, name);
+        await field.fill(value);
+      }
+      const save = fresh.getByRole("button", exact("保存"));
+      if (await save.isEnabled()) await saveAndExpectReceipt(fresh, "保存", "追加指令已保存。");
+    });
+    await other.close();
+  }
+});
+
 test("管理员添加和删除开发成员，普通成员看到本人角色且名单操作只读", async ({ page }) => {
+  // 只暂扣一条真实的 bootstrap 回读；不断连接、不造错误回包。
+  const transport = await holdAIReqReply(page);
   await signIn(page);
   await openRoles(page);
   await expect(roleSummary(page)).toContainText("我的项目角色：管理员（拥有开发与测试权限）");
@@ -383,7 +455,13 @@ test("管理员添加和删除开发成员，普通成员看到本人角色且�
   try {
     await addDeveloper(page).click();
     await developerList(page).getByRole("textbox", exact("成员工号")).fill(member);
+    const heldBootstrap = transport("bootstrap");
     await developerList(page).getByRole("button", exact("确认添加")).click();
+    const bootstrap = await heldBootstrap;
+    // 命令真实回执已交付，原表单按成功收起且无提交失败提示。
+    await expect(developerList(page).getByRole("textbox", exact("成员工号"))).toHaveCount(0);
+    await expect(page.locator("#role-member-error")).toHaveCount(0);
+    bootstrap.release();
     await expect(memberRow(page)).toBeVisible();
 
     await signIn(memberPage, member);

@@ -1860,6 +1860,11 @@ test("列配置保存真实断线保留本次编辑，手动重试后新浏览�
     // 列配置弹窗打开时顶栏不在可访问树中；先确认原浏览器已经重连，再让同工号的另一实例上线。
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    // 表格只按上次已提交配置显示；本次编辑留在弹层供显式重试。
+    const tableHeaders = page
+      .getByRole("region", { name: "需求表格", exact: true })
+      .getByRole("columnheader");
+    await expect(tableHeaders.filter({ hasText: "创建时间" })).toHaveCount(0);
     const presence = page.getByRole("button", { name: /^在线人数\s*\d+ 人$/ });
     await expect(presence).toBeVisible({ timeout: 15_000 });
     await presence.click();
@@ -1879,14 +1884,28 @@ test("列配置保存真实断线保留本次编辑，手动重试后新浏览�
     await expect(selectedField(page)).toBeChecked();
     const retried = transport(write);
     await dialog.getByRole("button", { name: "重试", exact: true }).click();
-    const receipt = await retried;
+    const receiptA = await retried;
+    // A 的真实回执仍挂起时先登记 B，再安排 B 写前断线。
+    const interruptedB = transport.interruptBefore(write);
+    await selectedField(page).uncheck();
     try {
       await expect(dialog.getByText("正在保存列配置…", { exact: true })).toBeVisible();
     } finally {
-      receipt.release();
+      receiptA.release();
     }
-    await expect(dialog.getByRole("alert")).toHaveCount(0);
-    await expect(dialog.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+    const restoreB = await interruptedB;
+    try {
+      await expect(dialog.getByRole("alert")).toContainText(/列配置尚未保存|连接已中断/);
+      await expect(dialog.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+      await expect(selectedField(page)).not.toBeChecked();
+    } finally {
+      restoreB();
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(tableHeaders.filter({ hasText: "创建时间" })).toBeVisible();
+    await columnConfig(page).click();
+    await expect(selectedField(page)).not.toBeChecked();
     await other.reload();
     await expect(other.getByTestId("aireq-project-progress")).toBeVisible();
     await openProjectRequirements(other, lander);

@@ -89,6 +89,7 @@ AIReq 事件和 bootstrap 不提供全局事件水位，不承诺持久重放或
 - `clearDiscussionHistory` 使用当前讨论的 `logEpoch` 与 `seq`，只清空确认时的记录。服务端提交后通知订阅者，客户端重连只重读。
 
 原生命令先解析 envelope、核对身份和请求工作区，再按 actor/session/commandId 查决定。相同完整请求返回原 ACK，不因首次成功后的 revision 变化重复执行；同 ID 不同输入拒绝。新命令才校验 `COMMANDS_REQUIRING_BASE_REVISION`。Web 不接纳定位行命令或信封字段 `baseLogEpoch`；订阅恢复仍使用 `logEpoch`。陈旧请求不改变事实、队列或水位。两个入口都可查询同一接纳归属下的决定，不从回执读取回合状态；当前执行事实由会话投影提供。首发使用空会话键。
+只有明确未交付的输入可由用户手工重发；重放记录在新命令登记后才消费，查询结果为 unknown 时不触发重放。
 
 accepted 表示已接纳命令，后台执行结果由会话投影提供。无需变化为 noop，未实现为 rejected 与明确 reasonCode。业务命令的重启与去重规则见[服务端契约](../../../packages/server/src/aireq/CONTRACT.md#调用与回执)。
 
@@ -99,6 +100,7 @@ accepted 表示已接纳命令，后台执行结果由会话投影提供。无�
 `createRemoteAIReqDataSource` 先订阅 onDidChange，再读 bootstrap 和项目 workspace。读取捕获失效代次，期间有事件则丢弃并补读；初始化失败释放订阅。后续 metadata 刷新单 flight，读取期间再失效则继续补读。
 
 事件只失效投影；错误可见，后续读取可修复。刷新不抢占导航、不覆盖 dirty prompt，保存不能清掉保存期间的新编辑。dispose 与读取代次使迟到响应失效。
+通用 command 的已接纳业务回执先返回，不被元数据重读失败改写为失败；刷新失败只标记投影失效，不自动重试提交。
 
 `projects.refreshSnapshot` 只在完整云龙目录读取成功时替换该页快照；在途普通读取与失败后的读取仍使用旧快照。首次普通读取可以取得部分成功结果，所选失败项目若没有可用数据则报错。其他页面与自动同步不改变已绑定的快照。`retrySession` 按 `readWorkflow` 同源的页面目录和当前工作流校验目标。空参数 `proposals.syncToRedZone` 在接纳时固定当前页已加载的云龙目录，无目录则拒绝；提交给传输端口时才取当前需求材料。同页在途请求可复用结果，不承诺永久去重或 exactly-once。
 
@@ -109,7 +111,7 @@ accepted 表示已接纳命令，后台执行结果由会话投影提供。无�
 - conversation 的 seq/logEpoch 属于 SessionRecord。
 - 快照 fromSeq=0、toSeq=当前水位，不推进；增量 `(fromSeq,toSeq]` 每条发布推进一次，同 topic 订阅者使用相同区间。
 - conversation 随投影推进，即使暂无订阅者。
-- 每次订阅生成新 subscriptionId；`createZCodeAgentConnectionScope` 只路由本连接所属帧。重连重新订阅，不复用旧 ID。
+- 每次订阅生成新 subscriptionId；`createZCodeAgentConnectionScope` 只路由本连接所属帧。同一连接对同一目标的新订阅在确认后替换投影并释放不同 ID 的旧订阅，不等待旧订阅退订才交付新首帧；同一 ID 不退订。重连重新订阅，不复用旧 ID。
 - 跨连接 resync 为 `fault.subscription.notOwned`，未知订阅为 `fault.subscription.unknownSubscription`；非本连接 unsubscribe 幂等忽略，不删除他人订阅。
 - conversation 按会话及 workspace 隔离。服务端释放工作区后，迟到 turn 不重新创建会话或启动下一队列项；Web 不提供会话删除命令。
 

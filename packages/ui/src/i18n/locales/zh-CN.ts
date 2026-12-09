@@ -5208,6 +5208,7 @@ const zhCN: Record<string, string> = {
   "chat.mention.sessions.title": "会话",
   "chat.mention.sessions.empty": "没有匹配的近期会话",
   "chat.mention.sessions.searchHint": "输入内容以搜索近期会话",
+  "chat.mention.sessions.openSession": "打开会话",
   "chat.slash.title": "命令与能力",
   "chat.slash.searchHint": "搜索命令或技能",
   "chat.slash.commands.title": "命令",

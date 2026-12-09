@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -10,6 +11,7 @@ import {
   openProject,
   redAdministrator,
   signIn,
+  startDiscussionProject,
   type DiscussionIR,
 } from "./aireq-discussion-browser.ts";
 import { e2ePaths, e2eRoot } from "./runtime.ts";
@@ -447,4 +449,80 @@ test("没有可读需求正文时说明原因且不提交空评论", async ({ pa
   await expect(post).toBeDisabled();
   await page.keyboard.press("Escape");
   expect(await readIrComments(noDocumentIr.id, "gmockdev02", "900004")).toEqual(before);
+});
+
+test("红区单份坏 UTF-8 材料按路径报错、同 IR 好材料仍可读且不误定版", async ({ page }) => {
+  test.setTimeout(90_000);
+  const workDirectory = join(e2ePaths("red").workspace, "aireq-invalid-material");
+  const irRoot = join(workDirectory, "docs", "areq", noDocumentIr.id);
+  const badPath = join(irRoot, "requirements.md");
+  const srRoot = join(irRoot, "SR-001");
+  const goodBody = "# SR 需求正文\n\nE2E invalid-material readable file\n";
+  const otherMaterials = ["proposal.md", "design.md", "tasks.md", "test-plan.md"];
+  const dependencyPath = join(irRoot, "sr-dependencies.json");
+  await mkdir(srRoot, { recursive: true });
+  await writeFile(badPath, Buffer.from([0xff, 0xfe, 0xfd, 0x80]));
+  await writeFile(dependencyPath, '{"SR-001":[]}');
+  await writeFile(join(srRoot, "spec.md"), goodBody);
+  for (const name of otherMaterials)
+    await writeFile(join(srRoot, name), `# ${name}\n\nE2E 完整方案材料。\n`);
+  try {
+    await startDiscussionProject(page, "red", workbenchProject, workDirectory);
+    await openDiscussion(page, "方案", noDocumentIr);
+    const docs = documentPane(page);
+    const reader = docs.getByTestId("material");
+    const directory = docs.getByRole("combobox", { name: "文档目录", exact: true });
+
+    await directory.click();
+    await page.getByRole("option", { name: "业务需求", exact: true }).click();
+    await expect(reader).toHaveAttribute(
+      "data-material-path",
+      `docs/areq/${noDocumentIr.id}/requirements.md`,
+      { timeout: 30_000 },
+    );
+    await expect(reader).toHaveAttribute("data-material-valid", "false");
+    await expect(reader.getByRole("alert")).toContainText("无法读取材料", { timeout: 30_000 });
+    await expect(reader.getByRole("alert")).toContainText("UTF-8");
+
+    await directory.click();
+    await page.getByRole("option", { name: "SR 需求", exact: true }).click();
+    await expect(reader).toHaveAttribute("data-material-valid", "true");
+    await expect(reader).toContainText("E2E invalid-material readable file");
+    await expect(reader.getByRole("alert")).toHaveCount(0);
+
+    const preview = versionCheck(page);
+    await preview.getByRole("button", { name: "检查定版条件", exact: true }).click();
+    const issues = preview.getByTestId("document-validation-issues");
+    await expect(issues).toBeVisible();
+    await expect(issues).toContainText("不合法的文件 · 1");
+    await expect(issues).toContainText("业务需求");
+    await expect(issues).toContainText("无法读取材料");
+    await expect(issues.getByText(/缺失文件/)).toHaveCount(0);
+    await expect(preview.getByRole("button", { name: /确认方案 V\d+ 定版/ })).toHaveCount(0);
+
+    // 恢复同一路径后先用材料区的真实重读刷新投影，再重查确认按钮。
+    await writeFile(badPath, "# 已恢复业务需求\n\nE2E invalid-material restored file\n");
+    await directory.click();
+    await page.getByRole("option", { name: "业务需求", exact: true }).click();
+    await expect(reader).toHaveAttribute(
+      "data-material-path",
+      `docs/areq/${noDocumentIr.id}/requirements.md`,
+    );
+    const retry = docs.getByTestId("material-retry");
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(reader).toHaveAttribute("data-material-valid", "true", { timeout: 30_000 });
+    await expect(reader).toContainText("E2E invalid-material restored file");
+    await expect(reader.getByRole("alert")).toHaveCount(0);
+    await preview.getByRole("button", { name: "重新检查", exact: true }).click();
+    await expect(preview.getByTestId("document-validation-issues")).toHaveCount(0);
+    await expect(preview.getByRole("button", { name: /确认方案 V\d+ 定版/ })).toHaveCount(1);
+  } finally {
+    await Promise.all([
+      ...otherMaterials.map((name) => rm(join(srRoot, name), { force: true })),
+      rm(join(srRoot, "spec.md"), { force: true }),
+      rm(dependencyPath, { force: true }),
+      rm(badPath, { force: true }),
+    ]);
+  }
 });

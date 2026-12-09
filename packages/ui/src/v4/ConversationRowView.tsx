@@ -381,7 +381,31 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   const videoPreviewRequestRef = useRef(0);
   const videoPreviewAbortRef = useRef<AbortController | null>(null);
   const thumbnailUrlsRef = useRef<Map<string, string>>(new Map());
-  const thumbnailObjectUrlsRef = useRef<Set<string>>(new Set());
+  // 预取与显式重读共用同一份 URL／在途读取 owner，换 reader 时整组换代，不留第二份资源。
+  const thumbnailObjectUrlsRef = useRef<Map<string, string>>(new Map());
+  const thumbnailControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const failedRefsRef = useRef<ReadonlySet<string>>(failedRefs);
+
+  const setFailedRef = useCallback((ref: string, failed: boolean) => {
+    const current = failedRefsRef.current;
+    if (current.has(ref) === failed) return;
+    const next = new Set(current);
+    if (failed) next.add(ref);
+    else next.delete(ref);
+    failedRefsRef.current = next;
+    setFailedRefs(next);
+  }, []);
+
+  const releaseThumbnailResources = useCallback(() => {
+    for (const controller of thumbnailControllersRef.current.values()) controller.abort();
+    thumbnailControllersRef.current.clear();
+    for (const url of thumbnailObjectUrlsRef.current.values()) URL.revokeObjectURL(url);
+    thumbnailObjectUrlsRef.current.clear();
+    thumbnailUrlsRef.current.clear();
+    setThumbnailUrls(new Map());
+  }, []);
+
+  useEffect(() => () => releaseThumbnailResources(), [releaseThumbnailResources]);
   const previewOpenLabel = intl.formatMessage({
     id: "chat.attachments.preview.open",
   });
@@ -394,29 +418,73 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   const previewUnavailableLabel = intl.formatMessage({
     id: "chat.attachments.preview.unavailable",
   });
+  // 用户显式打开失败附件时重读同一 ref；成功才清标记，没有定时器或自动重试。
+  const retryThumbnail = useCallback(
+    async (ref: string): Promise<boolean> => {
+      if (!sessionId || !readAttachment || thumbnailControllersRef.current.has(ref)) {
+        return false;
+      }
+      const controller = new AbortController();
+      thumbnailControllersRef.current.set(ref, controller);
+      try {
+        const result = await readAttachment({ sessionId, ref, signal: controller.signal });
+        if (controller.signal.aborted) return false;
+        const isLocalUrl = "url" in result;
+        const previousUrl = thumbnailObjectUrlsRef.current.get(ref);
+        if (!isLocalUrl && previousUrl) {
+          URL.revokeObjectURL(previousUrl);
+          thumbnailObjectUrlsRef.current.delete(ref);
+        }
+        const url = isLocalUrl
+          ? result.url
+          : URL.createObjectURL(
+              new Blob([Uint8Array.from(result.bytes)], { type: result.mediaType }),
+            );
+        if (!isLocalUrl) thumbnailObjectUrlsRef.current.set(ref, url);
+        thumbnailUrlsRef.current.set(ref, url);
+        setThumbnailUrls(new Map(thumbnailUrlsRef.current));
+        setFailedRef(ref, false);
+        return true;
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setFailedRef(ref, true);
+          logger.warn(`[v4-attachment-preview] failed to retry thumbnail: ${ref}`, error);
+        }
+        return false;
+      } finally {
+        if (thumbnailControllersRef.current.get(ref) === controller) {
+          thumbnailControllersRef.current.delete(ref);
+        }
+      }
+    },
+    [readAttachment, sessionId, setFailedRef],
+  );
 
   useEffect(() => {
     if (attachmentKind === "file" || !attachments || !sessionId || !readAttachment) {
       return;
     }
     let cancelled = false;
-    // 只丢弃读取结果不会停止底层分块传输，消息行卸载后仍可能拉取完整视频。
-    // 预取生命周期必须通过 AbortSignal 贯穿 transport，及时释放文件 IO 与 IPC 资源。
-    const controller = new AbortController();
-    const thumbnailObjectUrls = thumbnailObjectUrlsRef.current;
-    const thumbnailUrls = thumbnailUrlsRef.current;
-    const mediaAttachments = attachments.flatMap((attachment, index) =>
-      attachment.mime.startsWith("image/") || attachment.mime.startsWith("video/")
-        ? [{ attachment, index }]
-        : [],
-    );
+    // 换 reader 时先整体释放上一作用域的 URL／在途读取；已失败的 ref 不自动重读。
+    releaseThumbnailResources();
+    const currentUrls = thumbnailUrlsRef.current;
+    const currentObjectUrls = thumbnailObjectUrlsRef.current;
+    const controllers = thumbnailControllersRef.current;
+    const mediaAttachments = attachments.flatMap((attachment, index) => {
+      if (!(attachment.mime.startsWith("image/") || attachment.mime.startsWith("video/"))) {
+        return [];
+      }
+      const ref = attachment.previewRef ?? attachment.ref;
+      return failedRefsRef.current.has(ref) ? [] : [{ attachment, index, ref }];
+    });
 
-    // V4 虚拟列表只挂载可见行，避免扫描整段历史。视频仍使用稳定 row target，
-    // 保证同一路径多次发送时缩略图来自当前消息的 durable artifact。
+    // V4 虚拟列表只挂载可见行；视频仍用稳定 row target，缩略图来自本消息的 durable artifact。
     void Promise.all(
-      mediaAttachments.map(async ({ attachment, index }) => {
-        const ref = attachment.previewRef ?? attachment.ref;
+      mediaAttachments.map(async ({ attachment, index, ref }) => {
         const isVideo = attachment.mime.startsWith("video/");
+        if (controllers.has(ref)) return;
+        const controller = new AbortController();
+        controllers.set(ref, controller);
         try {
           const result = await readAttachment({
             sessionId,
@@ -430,46 +498,54 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
                 }
               : {}),
           });
-          if (cancelled) return;
+          if (cancelled || controller.signal.aborted) return;
           const isLocalUrl = "url" in result;
-          const url = isLocalUrl
-            ? result.url
-            : URL.createObjectURL(
-                new Blob([Uint8Array.from(result.bytes)], {
-                  type: result.mediaType,
-                }),
-              );
-          if (!isLocalUrl) thumbnailObjectUrls.add(url);
-          if (cancelled) {
-            if (!isLocalUrl) {
-              thumbnailObjectUrls.delete(url);
-              URL.revokeObjectURL(url);
+          let url: string;
+          if (isLocalUrl) {
+            url = result.url;
+          } else {
+            const previousUrl = currentObjectUrls.get(ref);
+            if (previousUrl) {
+              URL.revokeObjectURL(previousUrl);
+              currentObjectUrls.delete(ref);
             }
-            return;
+            url = URL.createObjectURL(
+              new Blob([Uint8Array.from(result.bytes)], { type: result.mediaType }),
+            );
+            currentObjectUrls.set(ref, url);
           }
-          thumbnailUrls.set(ref, url);
-          setThumbnailUrls(new Map(thumbnailUrls));
+          currentUrls.set(ref, url);
+          setThumbnailUrls(new Map(currentUrls));
         } catch (error) {
           if (cancelled || controller.signal.aborted) return;
-          if (!isVideo) setFailedRefs((current) => new Set(current).add(ref));
+          if (!isVideo) setFailedRef(ref, true);
           logger.warn(
             `[v4-attachment-preview] failed to read sent ${isVideo ? "video" : "image"} thumbnail`,
             error,
           );
+        } finally {
+          if (controllers.get(ref) === controller) controllers.delete(ref);
         }
       }),
     );
 
     return () => {
-      controller.abort();
       cancelled = true;
-      // Desktop local video 返回自定义协议 URL，不是 renderer 创建的 Blob；
-      // 只释放本 effect 创建的 object URL，避免把本地媒体 URL 当成 Blob 生命周期管理。
-      for (const url of thumbnailObjectUrls) URL.revokeObjectURL(url);
-      thumbnailObjectUrls.clear();
-      thumbnailUrls.clear();
+      // 只停本作用域的在途读取；URL 与 Blob 由统一 owner 在换代／卸载时释放。
+      for (const controller of controllers.values()) controller.abort();
+      controllers.clear();
     };
-  }, [attachmentIndices, attachmentKind, attachments, entityId, readAttachment, rowId, sessionId]);
+  }, [
+    attachmentIndices,
+    attachmentKind,
+    attachments,
+    entityId,
+    readAttachment,
+    releaseThumbnailResources,
+    rowId,
+    sessionId,
+    setFailedRef,
+  ]);
 
   // ── sent video 预览读取：staging 语义原样保留 ──
   const releaseVideoPreviewUrl = useCallback(() => {
@@ -668,34 +744,51 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     const isImage = attachment.mime.startsWith("image/");
     const isVideo = attachment.mime.startsWith("video/");
     if (!isImage && !isVideo) return [];
-    const ref = attachment.previewRef ?? attachment.ref;
-    const src = thumbnailUrls.get(ref);
-    if (isImage && !src) return [];
     return [
       {
         attachment,
         index,
+        ref: attachment.previewRef ?? attachment.ref,
         persistedAttachmentIndex: attachmentIndices?.[index] ?? index,
       },
     ];
   });
-  const previewItems = previewEntries.map(({ attachment }) => {
-    const ref = attachment.previewRef ?? attachment.ref;
+  // 所有媒体一直占稳定槽位，并行读取完成顺序不会改变用户选中的原附件下标。
+  const previewItems = previewEntries.map(({ attachment, ref }) => {
     const isVideo = attachment.mime.startsWith("video/");
+    const isImage = attachment.mime.startsWith("image/");
+    const src = thumbnailUrls.get(ref);
     return {
       alt: attachment.fileName,
       filename: attachment.fileName,
       mediaType: attachment.mime,
-      src: isVideo && videoPreviewRef === ref ? videoPreview?.url : thumbnailUrls.get(ref),
-      loading: isVideo && videoPreviewRef === ref && videoPreviewLoading,
-      error: isVideo && videoPreviewRef === ref && videoPreviewError,
+      src: isVideo && videoPreviewRef === ref ? videoPreview?.url : src,
+      loading:
+        (isVideo && videoPreviewRef === ref && videoPreviewLoading) ||
+        (isImage && !src && !failedRefs.has(ref)),
+      error:
+        (isVideo && videoPreviewRef === ref && videoPreviewError) ||
+        (isImage && !src && failedRefs.has(ref)),
     };
   });
   const selectPreviewItem = (galleryIndex: number) => {
     const entry = previewEntries[galleryIndex];
     if (!entry) return;
+    setPreviewIndex(galleryIndex);
     if (entry.attachment.mime.startsWith("video/")) {
       void openVideoPreview(entry.attachment, entry.persistedAttachmentIndex, galleryIndex);
+      return;
+    }
+    if (
+      entry.attachment.mime.startsWith("image/") &&
+      failedRefs.has(entry.ref) &&
+      !thumbnailUrls.get(entry.ref)
+    ) {
+      // reader 撤掉时不发空请求；只有当前作用域可读才开放同 ref 的显式重读。
+      if (!sessionId || !readAttachment) return;
+      // 成功才解除失败标记，失败仍显示不可预览，不自动重试。
+      setPreviewOpen(true);
+      void retryThumbnail(entry.ref);
       return;
     }
     cancelVideoPreviewRead();
@@ -704,7 +797,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     setVideoPreviewRef(null);
     setVideoPreviewLoading(false);
     setVideoPreviewError(false);
-    setPreviewIndex(galleryIndex);
     setPreviewOpen(true);
   };
   const items = visibleAttachments.map(({ attachment, index }) => {
@@ -724,7 +816,10 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     // 图片与视频共用当前消息的媒体 gallery；video 首次成为 active item 时再读取。
     const canOpen =
       (isTextMaterial && Boolean(sessionId && readAttachment)) ||
-      (isImage && !isUnavailable && previewItemIndex >= 0) ||
+      // 稳定槽位保留，但无 URL 且 reader 撤掉时不开放空入口；已失败项只在可重读时开放。
+      (isImage &&
+        previewItemIndex >= 0 &&
+        (Boolean(thumbnailUrl) || (isUnavailable && Boolean(sessionId && readAttachment)))) ||
       (isVideo && Boolean(sessionId && readAttachment)) ||
       (isPdf && Boolean(sessionId && (readAttachment || readAttachmentRange)));
     return (

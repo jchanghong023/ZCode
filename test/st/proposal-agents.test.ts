@@ -45,6 +45,22 @@ describe("co-creation agents through the public API", () => {
         });
         expect(sibling.irId).not.toBe(target.irId);
         expect(getProposal(sibling.remote, sibling).releaseId).toBe(target.releaseId);
+        // 仅这套已存在的离线种子 IR11/IR12（gmocklander/Release 301）能复用已部署写场景：
+        // 实测中文 prompt 在 managed 隔离下只得到 plain-reply，红区无 design.md，:154 的
+        // documentVersion 为 undefined。默认 VidaiMock 中写 SR-001/design.md 的精确 prompt
+        // 「AIReq E2E sync write red files」只 gate IR11（03-delivery-scenario.j2:38-42,108-110），
+        // 已在 test/e2e/aireq-sync.spec.ts:252 的真实 SDK 场景验证；黄区正文用动态
+        // 「AIReq E2E review Write and Edit. [yellow] …」按当前 IR 写 requirements.md
+        // （aireq-requirements-scenario.j2:48-54,85-90），已由
+        // test/e2e/aireq-requirements-mode.spec.ts:262 验证。外部 ST 的两轮独立业务夹具
+        // 不是这套 ID，仍用原有中文 prompt，不把通用场景绑死到固定 mock ID。
+        const usesOfflineWriteSeed =
+          target.projectId === "gmocklander" &&
+          target.irId === "IR20990101000011" &&
+          target.releaseId === "301" &&
+          sibling.projectId === target.projectId &&
+          sibling.irId === "IR20990101000012" &&
+          sibling.releaseId === target.releaseId;
         // 另一项目只做错配读取，不占用其 IR，也不修改其配置。
         const hasOtherFixture = config.fixtures.projects?.some(
           ({ projectId }) => projectId !== target.projectId,
@@ -89,6 +105,21 @@ describe("co-creation agents through the public API", () => {
             operationId: unique("st-red-save-repository"),
           });
         }
+        // managed 隔离黄区的新项目没有工作目录，而本例黄区两次 Write/Edit 必须落盘到真实目录；
+        // 仍走公开配置 helper，只为本轮已声明的专用项目建独占目录，不改共享配置或通用外部夹具。
+        const yellowProject = requireConfig(
+          (await business.read()).view.projects.find(({ id }) => id === target.projectId),
+          "黄区项目",
+        );
+        if (usesOfflineWriteSeed && !yellowProject.workDirectory) {
+          await setFreshTestProjectRepository(business, target.projectId, {
+            repositoryUrl: config.repositoryUrl,
+            defaultBranch: config.branch,
+            workDirectory: join(config.workDirectoryRoot, unique("st-yellow-project")),
+            expectedRevision: yellowProject.revision,
+            operationId: unique("st-yellow-save-repository"),
+          });
+        }
         const initial = await business.read(requirements);
         const irSession = requireConfig(initial.session, "需求讨论会话");
         expect(irSession.phase).toBe("requirements");
@@ -118,11 +149,17 @@ describe("co-creation agents through the public API", () => {
         expect((await redBusiness.read(solution)).session).toEqual(srSession);
         expect((await tester.read({ ...solution, projectId: other.id })).session).toBeUndefined();
 
-        const reqText = unique("请补充登录前不可导出的验收条件");
-        const solutionText = unique(
-          `请在 docs/areq/${target.irId}/SR-001/design.md 写入方案，说明服务端测试数据隔离`,
-        );
-        const siblingText = unique("请补充审计追踪的验收条件");
+        const reqText = usesOfflineWriteSeed
+          ? unique("AIReq E2E review Write and Edit. [yellow] 登录前验收条件")
+          : unique("请补充登录前不可导出的验收条件");
+        const solutionText = usesOfflineWriteSeed
+          ? "AIReq E2E sync write red files"
+          : unique(
+              `请在 docs/areq/${target.irId}/SR-001/design.md 写入方案，说明服务端测试数据隔离`,
+            );
+        const siblingText = usesOfflineWriteSeed
+          ? unique("AIReq E2E review Write and Edit. [yellow] 旁路需求")
+          : unique("请补充审计追踪的验收条件");
         const redSiblingBefore = await tester.read(sibling.selection);
         await discuss(redBusiness, target, solutionText, "solution");
         const solutionFirst = await tester.read(solution);

@@ -96,7 +96,7 @@ onProductionOpen((store) => {
     store.set("workflow", saved);
   }
   state = saved;
-  publishQueuedRedInputs(store);
+  // 投递留到接收端启动后：先恢复已接纳来源，再消费待投递队列。
 });
 
 /** 同一个业务 owner 的事务入口；失败或未产生变更时保留原工作流。 */
@@ -177,6 +177,7 @@ const redZone = createRedZoneReceiver({
     state = next;
   },
   queueShared: queueSharedPublication,
+  restore: publishQueuedRedInputs,
   notify: (store) => {
     publishQueuedRedInputs(store);
     workflowChanges.fire();
@@ -343,11 +344,12 @@ function publishQueuedRedInputs(store: ProductionStore) {
   for (const [key, target] of store.entries<AIReqObjectRef>(sharedPublicationPrefix)) {
     try {
       const directory = configuredStorageDirectory(target.projectId);
-      if (directory) {
-        const content = redZone.readImportedRequirement(target.projectId, target.irId);
-        if (content !== undefined)
-          publishImportedRequirement(projectDocumentDirectory(directory), target.irId, content);
-      }
+      // 根因：目录未配置、来源暂不可读或写入失败时原删除会让待投递正文永久丢失。
+      if (!directory) continue;
+      const content = redZone.readImportedRequirement(target.projectId, target.irId);
+      if (content === undefined) continue;
+      publishImportedRequirement(projectDocumentDirectory(directory), target.irId, content);
+      // 写盘成功后才清原队列项；失败或中断保留记录，沿原重试路径补投。
       store.db.query("DELETE FROM records WHERE name=?").run(sharedPublicationPrefix + key);
     } catch (error) {
       exchangeLog.warn(undefined, "需求正文投递等待重试。", {

@@ -290,3 +290,43 @@ for (const [zone, agent, employee] of [
     }
   });
 }
+
+// #57：只让本浏览器上下文对本条正文的提示历史写盘抛配额错误，不改产品接口、不伪造回执。
+// 计数证明本次历史写确实遇故障；同一轮的用户消息和真实回复证明发送未被中断。
+test("需求讨论：本条历史写遇配额故障时仍完成真实发送并收到回复", async ({ page }) => {
+  test.setTimeout(90_000);
+  const historyPrompt = "AIReq E2E 再确认一次范围";
+  const historyReply = "请继续核对需求范围。";
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await startDiscussionProject(page, "yellow", project);
+  const chat = await openDiscussion(page, "需求", original);
+  await page.evaluate((text) => {
+    const write = Storage.prototype.setItem;
+    const scope = globalThis as typeof globalThis & { historyQuotaWrites?: number };
+    scope.historyQuotaWrites = 0;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("zcode-chat-prompt-history:") && String(value).includes(text)) {
+        scope.historyQuotaWrites += 1;
+        throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      }
+      return write.call(this, key, value);
+    };
+  }, historyPrompt);
+
+  await chat.composer.fill(historyPrompt);
+  await chat.send.click();
+  const turn = chat.timeline.locator("[data-v4-turn-unit]").filter({ hasText: historyPrompt });
+  await expect(turn).toHaveCount(1);
+  await expect(
+    turn.locator("[data-v4-user-input-bubble]").filter({ hasText: historyPrompt }),
+  ).toHaveCount(1);
+  await expect(turn.getByText(historyReply, { exact: true })).toHaveCount(1);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (globalThis as typeof globalThis & { historyQuotaWrites?: number }).historyQuotaWrites ?? 0,
+      ),
+    )
+    .toBe(1);
+  await expect(chat.stop).toBeHidden();
+});

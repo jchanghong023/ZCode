@@ -43,8 +43,8 @@ export function AIReqProposalTable() {
   const sortSummaryId = useId();
   const toolbarRef = useAIReqSplitToolbar("proposals");
   const columnConfig = useProposalTablePreferences(zh);
-  const { preferences } = columnConfig;
-  const { columns: configuredColumns, sort } = preferences;
+  const { committed } = columnConfig;
+  const { columns: configuredColumns, sort } = committed;
   const collator = useMemo(() => new Intl.Collator(locale, { numeric: true }), [locale]);
   const { proposalQuery } = ai;
   const { query, filters } = proposalQuery;
@@ -58,10 +58,10 @@ export function AIReqProposalTable() {
       hasStart: false,
       hasEnd: false,
     });
-  const autoFit = preferences.autoFit === true;
+  const autoFit = committed.autoFit === true;
   const actionsWidth = configuredColumns.includes("title") ? 152 : 184;
   const availableActions = reservedActions || actionsWidth;
-  const fitted = visibleProposalColumns(preferences, tableViewportWidth, availableActions);
+  const fitted = visibleProposalColumns(committed, tableViewportWidth, availableActions);
   // 固定操作列随面板切换宽度；按实际占用折叠身份字段，避免遮住文档版本入口。
   const neededWidth = fitted.reduce(
     (width, column) => width + proposalColumns[column].width,
@@ -175,8 +175,10 @@ export function AIReqProposalTable() {
     if (next.sort !== sort) setPage(0);
   }
   function sortBy(column: ProposalColumn) {
+    // 有未保存的列草稿时排序提交会覆盖草稿与重试入口，先禁用排序。
+    if (columnConfig.hasUnsavedDraft) return;
     updatePreferences({
-      ...preferences,
+      ...committed,
       sort: {
         column,
         direction:
@@ -195,7 +197,7 @@ export function AIReqProposalTable() {
     return (
       <button
         type="button"
-        disabled={!columnConfig.ready}
+        disabled={!columnConfig.ready || columnConfig.hasUnsavedDraft}
         onClick={() => sortBy(column)}
         aria-describedby={direction ? sortSummaryId : undefined}
         data-sorted={direction ? true : undefined}
@@ -304,10 +306,10 @@ export function AIReqProposalTable() {
               onClear={clearFilters}
             >
               <AIReqProposalColumnConfig
-                columns={configuredColumns}
+                columns={columnConfig.preferences.columns}
                 visibleColumns={columns}
                 mergedColumns={mergedColumns}
-                autoFit={autoFit}
+                autoFit={columnConfig.preferences.autoFit === true}
                 disabled={!columnConfig.ready}
                 saving={columnConfig.saving}
                 error={columnConfig.error}

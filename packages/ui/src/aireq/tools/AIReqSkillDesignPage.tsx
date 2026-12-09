@@ -187,6 +187,8 @@ function ReadySkillDesignEditor({
   const [briefOpen, setBriefOpen] = useState(true);
   const [composerInputPreview, setComposerInputPreview] = useState<ComposerInputPreview>();
   const [insertRequest, setInsertRequest] = useState<ExternalTextInsertRequest | null>(null);
+  const [insertRetry, setInsertRetry] = useState(0);
+  const [insertTimedOut, setInsertTimedOut] = useState(false);
   const requestId = useRef(0);
   const pendingInsert = useRef<(ExternalTextInsertRequest & { summary: string }) | null>(null);
   const lastFilledText = useRef<string | undefined>(undefined);
@@ -302,8 +304,6 @@ function ReadySkillDesignEditor({
           setSavedReceipt(undefined);
           setNotice("");
           setFillError("");
-          pendingInsert.current = null;
-          setInsertRequest(null);
         }
         previewRevision.current = next?.revision;
         setPreview(next);
@@ -332,19 +332,30 @@ function ReadySkillDesignEditor({
     };
   }, [design, sessionId, refreshAttempt]);
   const handleInsertApplied = useCallback((appliedId: number) => {
+    // 切页后旧会话的迟到 ACK 不得改写其他草稿的替换基线。
+    if (!active.current) return;
     const pending = pendingInsert.current;
     if (pending?.requestId !== appliedId) return;
+    // 只有匹配的实际应用 ACK 才推进下一次填入的替换基线。
     lastFilledText.current = pending.text;
     // 摘要只能跟随原生 editor 已提交且落入原 scope 的 ACK，不能把待处理请求当作正文事实。
     setComposerInputPreview({ text: pending.text, summary: pending.summary });
     pendingInsert.current = null;
+    setInsertTimedOut(false);
     setFillError("");
     setInsertRequest(null);
     setNotice("已准备好，尚未发送。请到右侧核对后发送。");
   }, []);
   const fillComposer = async () => {
     setTab("chat");
-    if (pendingInsert.current || filling || !draft) return;
+    // 未结算的请求继续按原 requestId 等待实际应用 ACK；只有结算后才生成另一请求和新基线。
+    if (pendingInsert.current) {
+      setFillError("");
+      setNotice("上一次填入尚未确认，正在等待确认；确认后可再次准备。");
+      setInsertRetry((value) => value + 1);
+      return;
+    }
+    if (filling || !draft) return;
     setNotice("");
     setFillError("");
     setFilling(true);
@@ -373,8 +384,8 @@ function ReadySkillDesignEditor({
     if (!insertRequest) return;
     const timer = window.setTimeout(() => {
       if (pendingInsert.current?.requestId !== insertRequest.requestId) return;
-      pendingInsert.current = null;
-      setInsertRequest(null);
+      // 超时不是明确失败：原请求按同一 requestId 继续等 ACK，只把按钮切成可重试状态。
+      setInsertTimedOut(true);
       setNotice("");
       setFillError("聊天输入框尚未就绪，未确认填入成功。请稍后重试；表单内容已保留。");
     }, 8000);
@@ -523,7 +534,7 @@ function ReadySkillDesignEditor({
             briefOpen={briefOpen}
             temporaryDirectory={temporaryDirectory}
             fillError={fillError}
-            insertPending={Boolean(insertRequest)}
+            insertPending={Boolean(insertRequest) && !insertTimedOut}
             notice={notice}
             filling={filling}
             updateDraft={updateDraft}
@@ -612,6 +623,7 @@ function ReadySkillDesignEditor({
                     composerAriaLabel="技能设计对话输入"
                     composerInputPreview={composerInputPreview}
                     externalTextInsertRequest={insertRequest}
+                    externalTextInsertRetry={insertRetry}
                     onExternalTextInsertApplied={handleInsertApplied}
                   />
                 </V4PaneConversationProvider>

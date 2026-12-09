@@ -452,6 +452,7 @@ function ChatPane({
                       : undefined
                   }
                   mentionSources={mentionSources}
+                  onOpenSession={(target) => input.select(target)}
                   sessionStatus={
                     conversation.statusSnapshot ? (
                       <OmpSessionStatus

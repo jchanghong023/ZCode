@@ -12,11 +12,14 @@ import {
 export function useProposalTablePreferences(zh: boolean) {
   const source = useAIReqDataSource();
   const legacyKey = `aireq.proposal-columns:${JSON.stringify([source.backend?.id, getEmployeeId()])}`;
-  const [preferences, setPreferences] = useState<ProposalTablePreferences>();
+  // 表格渲染只认已提交配置；弹层草稿单独保留，保存失败仍可显式重试。
+  const [committed, setCommitted] = useState<ProposalTablePreferences>();
+  const [draft, setDraft] = useState<ProposalTablePreferences>();
   const [error, setError] = useState<{ cause: unknown; operation: "read" | "save" }>();
   const [saving, setSaving] = useState(false);
   const [loadingAttempt, setLoadingAttempt] = useState(0);
   const saveSequence = useRef(0);
+  const committedSequence = useRef(0);
   const hasUnsavedEdit = useRef(false);
 
   useEffect(() => {
@@ -37,7 +40,9 @@ export function useProposalTablePreferences(zh: boolean) {
       })
       .then((saved) => {
         if (isCurrent() && saved) {
-          setPreferences(migrateCompactPreferences(saved));
+          const migrated = migrateCompactPreferences(saved);
+          setCommitted(migrated);
+          setDraft(migrated);
           setError(undefined);
         }
       })
@@ -52,17 +57,29 @@ export function useProposalTablePreferences(zh: boolean) {
   function save(next: ProposalTablePreferences) {
     const request = ++saveSequence.current;
     hasUnsavedEdit.current = true;
-    setPreferences(next);
+    setDraft(next);
     setError(undefined);
     setSaving(true);
     void source
       .saveProposalTablePreferences(next)
       .then(
         () => {
-          if (request === saveSequence.current) hasUnsavedEdit.current = false;
+          // 每个成功请求按自身序号推进最近已接纳配置；后发失败不能让表格退回更早的值。
+          if (request > committedSequence.current) {
+            committedSequence.current = request;
+            setCommitted(next);
+          }
+          if (request === saveSequence.current) {
+            hasUnsavedEdit.current = false;
+            setDraft(next);
+          }
         },
         (cause: unknown) => {
-          if (request === saveSequence.current) setError({ cause, operation: "save" });
+          if (request === saveSequence.current) {
+            // 表格回到上次已提交配置；本次编辑留在弹层供显式重试。
+            setDraft(next);
+            setError({ cause, operation: "save" });
+          }
         },
       )
       .finally(() => {
@@ -71,8 +88,14 @@ export function useProposalTablePreferences(zh: boolean) {
   }
 
   return {
-    preferences: preferences ?? defaultProposalPreferences,
-    ready: preferences !== undefined,
+    // 弹层与重试用编辑草稿，表格渲染用已提交配置。
+    preferences: draft ?? defaultProposalPreferences,
+    committed: committed ?? defaultProposalPreferences,
+    ready: committed !== undefined,
+    hasUnsavedDraft:
+      committed !== undefined &&
+      draft !== undefined &&
+      JSON.stringify(draft) !== JSON.stringify(committed),
     saving,
     error:
       error &&
@@ -88,7 +111,7 @@ export function useProposalTablePreferences(zh: boolean) {
       ),
     save,
     retry() {
-      if (error?.operation === "save" && preferences) save(preferences);
+      if (error?.operation === "save" && draft) save(draft);
       else {
         setError(undefined);
         setLoadingAttempt((attempt) => attempt + 1);

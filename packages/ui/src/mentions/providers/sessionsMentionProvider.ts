@@ -3,7 +3,7 @@ import type { WebProjectService, WebProjectTree } from "@zcode/services";
 import type { ZCodeProvider } from "@zcode/shared";
 import { buildSessionMentionMarkdown } from "@/mentions/mentionMarkdown.js";
 import { filterMentionItemsWithOptions } from "@/mentions/mentionSearch.js";
-import type { MentionCategoryResult, MentionItem } from "@/mentions/mentionTypes.js";
+import type { MentionCategoryResult, MentionItem, SessionOpenTarget } from "@/mentions/mentionTypes.js";
 import type { SessionMentionWorkspaceScope } from "@/mentions/mentionPanelRouting.js";
 import { getWorkspaceKey } from "@/lib/workspaceKey.js";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
@@ -13,6 +13,8 @@ type SessionMentionTask = Omit<WebProjectTree["tasks"][number], "projectId">;
 interface SessionMentionItem extends MentionItem {
   /** 只在候选聚合阶段分桶，不写入 Lexical node 或 canonical mention。 */
   workspaceKey: string;
+  /** 根因：最近 5×5 不覆盖较旧 TUI 会话；显式打开动作按候选原工作区定位，不写进 mention。 */
+  openSessionTarget: SessionOpenTarget;
 }
 
 function compareSessionTasks(
@@ -56,6 +58,11 @@ function mapTaskToMentionItem(
     markdown: buildSessionMentionMarkdown(sessionId, getSessionLabel(task)),
     keywords: [task.title, task.taskId, task.workspacePath, task.workspaceIdentity ?? "", provider],
     workspaceKey: getWorkspaceKey(task.workspacePath, task.workspaceIdentity),
+    openSessionTarget: {
+      sessionId,
+      workspacePath: task.workspacePath,
+      workspaceIdentity: task.workspaceIdentity,
+    },
   };
 }
 

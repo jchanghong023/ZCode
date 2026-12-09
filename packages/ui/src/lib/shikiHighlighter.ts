@@ -20,7 +20,9 @@ export function shouldUseSyntaxHighlighting(language: string): boolean {
 }
 
 const highlighterCache = new Map<string, ReturnType<typeof createHighlighter>>();
-const tokensCache = new Map<string, TokenizedCode>();
+// 缓存键只覆盖语言/主题/长度/首尾片段，可能碰撞；条目另存完整正文，
+// 命中时逐字核对，不能把可碰撞的键或 hash 单独当成内容相同的证据。
+const tokensCache = new Map<string, { code: string; tokenized: TokenizedCode }>();
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
 // 内存诊断计数器：tokensCache 目前无淘汰，是审计里
 // renderer 最可疑的增长点，先把条数落到日志里。
@@ -58,6 +60,13 @@ const getHighlighter = (
   });
 
   highlighterCache.set(cacheKey, highlighterPromise);
+  // WASM 初始化拒绝后若继续保留同一个已拒绝的 Promise，该语言/主题将永久无法高亮。
+  // 只摘除自己这一枚：并发重试写入的新 Promise 不能被旧失败误删；不新增定时重试。
+  void highlighterPromise.catch(() => {
+    if (highlighterCache.get(cacheKey) === highlighterPromise) {
+      highlighterCache.delete(cacheKey);
+    }
+  });
   return highlighterPromise;
 };
 
@@ -94,23 +103,25 @@ export const highlightCode = (
 
   const resolvedTheme = getResolvedCodeTheme(theme);
   const tokensCacheKey = getCodeTokensCacheKey(code, resolvedLanguage, resolvedTheme);
+  // 订阅按完整正文区分：首尾和长度相同但中间不同的流式代码不能收到对方 token。
+  const subscriberKey = `${tokensCacheKey}:${code}`;
 
   const cached = tokensCache.get(tokensCacheKey);
-  if (cached) {
+  if (cached && cached.code === code) {
     // 缓存命中时也需要通知 effect，但不能同步触发 setState。
     // 历史消息恢复时大量代码块会在同一次提交后挂载；同步 callback 会把 cache-hit 变成嵌套更新，
     // 和 Streamdown 的重渲染叠在一起时容易触发 React #185。推迟到微任务后再交给幂等 setter。
     if (callback) {
-      queueMicrotask(() => callback(cached));
+      queueMicrotask(() => callback(cached.tokenized));
     }
-    return cached;
+    return cached.tokenized;
   }
 
   if (callback) {
-    if (!subscribers.has(tokensCacheKey)) {
-      subscribers.set(tokensCacheKey, new Set());
+    if (!subscribers.has(subscriberKey)) {
+      subscribers.set(subscriberKey, new Set());
     }
-    subscribers.get(tokensCacheKey)?.add(callback);
+    subscribers.get(subscriberKey)?.add(callback);
   }
 
   getHighlighter(resolvedLanguage, resolvedTheme)
@@ -130,15 +141,15 @@ export const highlightCode = (
         tokens: result.tokens,
       };
 
-      tokensCache.set(tokensCacheKey, tokenized);
+      tokensCache.set(tokensCacheKey, { code, tokenized });
 
-      const subs = subscribers.get(tokensCacheKey);
+      const subs = subscribers.get(subscriberKey);
       if (subs) {
         for (const sub of subs) {
           sub(tokenized);
         }
       }
-      subscribers.delete(tokensCacheKey);
+      subscribers.delete(subscriberKey);
     })
     // oxlint-disable-next-line eslint-plugin-promise(prefer-await-to-then), eslint-plugin-promise(prefer-await-to-callbacks)
     .catch((error) => {
@@ -147,7 +158,7 @@ export const highlightCode = (
         `[ShikiHighlighter] 代码高亮失败: language=${resolvedLanguage}, theme=${resolvedTheme}`,
         error,
       );
-      subscribers.delete(tokensCacheKey);
+      subscribers.delete(subscriberKey);
     });
 
   return null;

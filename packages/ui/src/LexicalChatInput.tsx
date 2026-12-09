@@ -50,7 +50,7 @@ import {
   type LexicalEditor,
 } from "lexical";
 import { SlashCommandPlugin } from "./SlashCommandPlugin.js";
-import type { PromptMentionSources } from "@/mentions/mentionTypes.js";
+import type { PromptMentionSources, SessionOpenTarget } from "@/mentions/mentionTypes.js";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
 import { MentionPlugin } from "./mentions/MentionPlugin.js";
 import { useConversationActiveTaskProvider } from "@/v4/activeTaskProvider.js";
@@ -1348,6 +1348,8 @@ interface LexicalChatInputProps {
   mentionSources?: PromptMentionSources;
   /** 调用方额外挂在同一个 LexicalComposer 里的插件（如设计模式元素 token 同步） */
   extraPlugins?: React.ReactNode;
+  /** 独立 /chat 显式打开会话候选的回调；不传时候选只插入。 */
+  onOpenSession?: (target: SessionOpenTarget) => void;
 }
 
 const EDITOR_THEME = {
@@ -1386,6 +1388,7 @@ export function LexicalChatInput({
   enableAtMentionPanel,
   enableSlashCommandPanel = true,
   mentionSources,
+  onOpenSession,
 }: LexicalChatInputProps) {
   const inputMountedAtRef = useRef(Date.now());
   const lastReadyLogKeyRef = useRef<string | null>(null);
@@ -1545,6 +1548,7 @@ export function LexicalChatInput({
             enableAtTrigger={enableAtMentionPanel}
             container={triggerPanelContainer}
             disabled={disabled}
+            onOpenSession={onOpenSession}
           />
         ) : null}
         {extraPlugins}

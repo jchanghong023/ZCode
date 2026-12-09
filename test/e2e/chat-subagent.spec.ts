@@ -884,11 +884,11 @@ test("真实子代理失败和取消的终态、原对话刷新后仍可恢复",
   await expect(timeline.getByText(outcomesPrompt, { exact: true })).toBeVisible();
   await expect(verified).toBeVisible();
   await expect(main).toHaveAttribute("aria-pressed", "true");
-  await activate(failed, isMobile);
+  await activateInScroll(group, failed, isMobile, "horizontal");
   await expect(failed).toHaveAttribute("aria-pressed", "true");
   await expect(failedInput).toBeVisible();
   await expect(cancelledInput).toBeHidden();
-  await activate(cancelled, isMobile);
+  await activateInScroll(group, cancelled, isMobile, "horizontal");
   await expect(cancelled).toHaveAttribute("aria-pressed", "true");
   await expect(cancelledInput).toBeVisible();
   await expect(failedInput).toBeHidden();

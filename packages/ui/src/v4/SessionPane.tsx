@@ -157,7 +157,11 @@ import { ConversationRoleModels } from "@/v4/ConversationRoleModels.js";
 import { ChatModelPicker } from "@/v4/ChatModelPicker.js";
 import { TID_V4_COMPOSER_INPUT } from "@zcode/shared/test-ids";
 import { createConfigCommandBarrier } from "@/v4/configCommandBarrier.js";
-import { pendingCommandRegistry, pagePendingCommandRegistry } from "@/v4/pendingCommandRegistry.js";
+import {
+  pagePendingCommandRegistry,
+  pendingCommandRegistry,
+  type PendingCommandReplayReservation,
+} from "@/v4/pendingCommandRegistry.js";
 import type { ConversationFindMatchState } from "@/v4/useConversationTimelineFind.js";
 import type { SessionLease } from "@/v4/sessionDataLayer.js";
 import { V4InteractionDialogs } from "@/v4/V4InteractionDialogs.js";
@@ -222,6 +226,7 @@ export interface SessionPaneProps {
   showOmpSessionStatus?: boolean;
   composerSketch?: ConversationComposerProps["composerSketch"];
   onExternalTextInsertApplied?: ConversationComposerProps["onExternalTextInsertApplied"];
+  externalTextInsertRetry?: ConversationComposerProps["externalTextInsertRetry"];
   /** Supplying a service catalog opts into session-bound input. */
   loadConversationCommands?: () =>
     | Promise<{ commands: readonly ConversationCommandCatalogEntry[] }>
@@ -499,6 +504,7 @@ export function SessionPane({
   composerSketch,
   externalTextInsertRequest,
   onExternalTextInsertApplied,
+  externalTextInsertRetry,
   loadConversationCommands,
   onOpenModelSettings,
   onBeforeReconnect,
@@ -1154,6 +1160,7 @@ export function SessionPane({
       sessionCreateSource?: SessionCreateSource,
       recentSubmissionOverride?: ComposerSubmissionConfig | null,
       submittedDraftText?: string,
+      replayTransferFrom?: PendingCommandReplayReservation,
     ): Promise<CommandAck> => {
       // 离线点击/快捷键不得进入 accepted 命令恢复账本，更不能在重连后自动发送。
       if (!commandBinding.active || !commandBinding.writable)
@@ -1252,6 +1259,8 @@ export function SessionPane({
                 workspace: { workspacePath, ...(workspaceIdentity ? { workspaceIdentity } : {}) },
                 ...(sessionBoundInput && type === "sendText" ? { settleOnAdmission: true } : {}),
               },
+        undefined,
+        replayTransferFrom,
       );
       // 首发等待预热时，闭包里的页面 lease 可能仍为空；按命令目标取得同一个投影 owner，
       // 避免漏记待投影输入造成 placeholder 闪回，也避免切页后把命令状态写进另一会话。
@@ -3551,6 +3560,9 @@ export function SessionPane({
       undefined,
       replay.clientContext?.projectId,
       replay.clientContext?.sessionCreateSource,
+      undefined,
+      undefined,
+      replay.reservation,
     )
       .then((ack) => {
         if (
@@ -3577,7 +3589,8 @@ export function SessionPane({
         }
       })
       .catch((error) => {
-        // 新 command 已先写入 registry；本次 transport 失败仍可在下次连接继续对账。
+        // 未形成新回执跟踪或来源已失效时恢复预约的合法载荷；已转移的记录不在此复活。
+        commandRegistry.restoreReplayRecovery(replay.reservation);
         logger.warn("[v4-pending-command] 用户确认重发失败", error);
       });
   }, [
@@ -3815,6 +3828,7 @@ export function SessionPane({
           ? (externalTextInsertRequest ?? (sessionId === null ? composerTextInsertRequest : null))
           : null
       }
+      externalTextInsertRetry={externalTextInsertRetry}
       onExternalTextInsertApplied={
         externalTextInsertRequest ? onExternalTextInsertApplied : handleExternalTextInsertApplied
       }

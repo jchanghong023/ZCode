@@ -413,12 +413,18 @@ export function createZCodeAgentConnectionScope(
     `${kind}\0${workspaceKey(target)}\0${topic}`;
   const routedEventKey = (kind: SubscriptionKind, target: ZCodeAgentWorkspaceTarget) =>
     `${kind}\0${workspaceKey(target)}`;
-  const remember = (subscriptionId: string, entry: OwnedSubscription): void => {
+  const remember = (
+    subscriptionId: string,
+    entry: OwnedSubscription,
+  ): OwnedSubscription | null => {
     const key = routeKey(entry.kind, entry.target, entry.topic, subscriptionId, entry.connectionId);
     const previous = routeKeyByOwnership.get(entry.ownershipKey);
+    const previousEntry = previous ? owned.get(previous) ?? null : null;
     if (previous) owned.delete(previous);
     routeKeyByOwnership.set(entry.ownershipKey, key);
     owned.set(key, entry);
+    // 同 id 表示基座把两次订阅视作同一份；退订会连刚登记的 owner 一起取消。
+    return previousEntry && previousEntry.subscriptionId !== subscriptionId ? previousEntry : null;
   };
   const findBySubscription = (
     kind: SubscriptionKind,
@@ -611,7 +617,12 @@ export function createZCodeAgentConnectionScope(
       await unsubscribeBase(complete).catch(() => {});
       throw new Error(reason);
     }
-    remember(subscriptionId, complete);
+    const displaced = remember(subscriptionId, complete);
+    // 根因：旧实现只从 owned 删掉被替换 entry，基座那份订阅仍在；dispose 只遍历
+    // 当前 owned，旧 id 又因 findBySubscription 查不到被静默忽略。新 owner 必须先
+    // 登记——首帧 staging 只把本次 ACK 的 subscriptionId 释放给订阅者；清旧不能挡
+    // 在这条首帧通道上，因此只发起退订，不等它完成。
+    if (displaced) void Promise.resolve().then(() => unsubscribeBase(displaced)).catch(() => {});
     const route = routedFrameEvents.get(routedEventKey(entry.kind, entry.target));
     if (!route) return;
     // CLI notification 可能先于 RPC subscribe response 抵达 host。旧实现

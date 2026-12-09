@@ -179,6 +179,7 @@ export async function createRemoteAIReqDataSource(
     async readWorkflow(target) {
       for (;;) {
         if (projectRefreshFlight) await projectRefreshFlight;
+        else if (refreshFlight) await refreshFlight;
         else if (metadataRefreshRequired) await refreshMetadata();
         else break;
       }
@@ -252,7 +253,9 @@ export async function createRemoteAIReqDataSource(
         },
         expectedRevision ?? revision,
       ]);
-      await refreshMetadata();
+      // 先登记失效再启动单飞回读；紧随回执的普通读取会等待这次回读，不越过它。
+      metadataRefreshRequired = "failed";
+      void refreshMetadata().catch(() => undefined);
       return result;
     },
     resolveSession: (view, target) => resolveSnapshot(view, target)?.session,

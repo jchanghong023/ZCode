@@ -114,6 +114,8 @@ type TuiSnapshot = NonNullable<
 type NativeInput = {
   commandId: string;
   clientId: string;
+  /** 接纳时的发送者身份（AIReq 为工号:clientId），退回草稿必须按此键归位。 */
+  actor: string;
   text: string;
   attachments?: QueueItem["attachments"];
   conversationQuotes?: QueueItem["conversationQuotes"];
@@ -451,7 +453,14 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       else directories.set(directory, { sessions: [candidate] });
       if (source) index.set(entry.sessionId, source);
     }
-    if (limit === RECENT_CHAT_LIMIT) this.tuiChatIndex = index;
+    // 根因：完整提及列表（limit=Infinity）构造的索引此前只在局部保留，侧栏最近列表
+    // 又以 5×5 覆盖同一索引，未在 /chat 打开过的较旧 TUI 会话既无运行时记录也无
+    // 索引目标，订阅时只能报「会话不存在」。全量列表刷新索引，最近列表只补充命中项。
+    if (limit === RECENT_CHAT_LIMIT) {
+      for (const [sessionId, source] of index) this.tuiChatIndex.set(sessionId, source);
+    } else {
+      this.tuiChatIndex = index;
+    }
     return [...directories.values()];
   }
 
@@ -780,8 +789,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     session.phase = "running";
     delete session.lastError;
     session.composerPrediction = { turnId, choices: [] };
-    this.patchExecution(session);
 
+    // 根因：回合初始化原先在主 try 之外，patchExecution/appendRow 抛错时 activeTurn
+    // 仍指向本回合，后续输入永久排队且 stop 无引擎可中止。初始化已移入下方同一
+    // try/catch，失败统一走回合结算，释放 activeTurn 并让队列可继续。
     const turnHeader: Extract<WireConversationRow, { kind: "turnHeader" }> = {
       kind: "turnHeader",
       rowId: this.nextRowId(session),
@@ -795,7 +806,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       state: "running",
       startedAt,
     };
-    this.appendRow(session, turnHeader);
+    let initCompleted = false;
     const enter = (submitted: NativeInput, fromPendingGuide = false) => {
       this.appendRow(
         session,
@@ -816,9 +827,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         },
         fromPendingGuide ? { queue: projectSessionQueue(session) } : undefined,
       );
+
     };
 
-    let undeliveredSkill = Boolean(this.standalone && input.context);
+    const skillRequested = Boolean(this.standalone && input.context);
+    let undeliveredSkill = skillRequested;
     const onSkillDelivered = undeliveredSkill
       ? () => {
           undeliveredSkill = false;
@@ -826,26 +839,23 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         }
       : undefined;
 
+    // 先落地回合头行再做状态补丁：结算时 upsert 的必须是已存在的同一行，
+    // 失败提示行也才不会与它共用 rowId。
     try {
+      this.appendRow(session, turnHeader);
+      this.patchExecution(session);
       if (!undeliveredSkill) enter(input);
+      initCompleted = true;
       await this.runOmpTurn(session, input, owner, enter, onSkillDelivered);
       signal.throwIfAborted();
       this.returnPendingInputs(session, false);
       this.finalizeTurn(session, turnHeader, owner, startedAt);
     } catch (error) {
-      if (undeliveredSkill && session.activeTurn === owner) {
-        this.returnDraftInput(session, input.clientId, {
-          sourceCommandId: input.commandId,
-          text: input.text,
-          attachments: [],
-        });
-      }
-      if (signal.aborted && session.activeTurn === owner) {
-        if (documentReview) documentReview.settle("failed", `${documentReview.title}已停止。`);
-        this.interruptTurn(session, turnHeader, owner);
-        return;
-      }
-      if (signal.aborted || session.activeTurn !== owner) return;
+      // 根因：失败提示行与回合初始化共用写入路径，同一 I/O 故障会让它二次抛出；
+      // 旧代码先写提示再 interruptTurn，activeTurn 永久占用且启动 Promise 无拒绝处理。
+      // 现在先按 owner 收口，投影写入各自隔离；未交付输入按原发送者退回，不新增 owner 或状态。
+      if (session.activeTurn !== owner) return;
+      const aborted = signal.aborted;
       const publicOmpError =
         error instanceof Error && "publicMessage" in error && error.publicMessage === true
           ? error.message
@@ -853,20 +863,79 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       ompLog.warn(undefined, "OMP turn failed", {
         kind: error instanceof Error ? error.name : "UnknownError",
       });
-      const message = documentReview?.settle("failed", publicOmpError) ?? publicOmpError;
-      this.appendRow(session, {
-        kind: "assistantText",
-        rowId: this.nextRowId(session),
-        turnId,
-        entityId: `entity_${createUuid()}`,
-        createdAt: Date.now(),
-        createdAtSeq: session.seq,
-        assistantResponseId: responseId,
-        text: message,
-        state: "failed",
-        model,
-      });
-      this.interruptTurn(session, turnHeader, owner, message, !undeliveredSkill);
+      // documentReview 的系统正文沿既有失败结算，不写入聊天草稿。
+      if (!documentReview && (undeliveredSkill || (!initCompleted && !skillRequested))) {
+        // 初始化失败时用户输入尚未落为 userInput 行：沿用原发送者退回路径，
+        // 避免后续队列摘牌后既无正文又无草稿而丢失。
+        try {
+          this.returnDraftInput(session, input.actor, {
+            sourceCommandId: input.commandId,
+            text: input.text,
+            attachments: input.attachments ?? [],
+            conversationQuotes: input.conversationQuotes,
+          });
+        } catch (draftError) {
+          ompLog.warn(undefined, "OMP draft return failed", {
+            kind: draftError instanceof Error ? draftError.name : "UnknownError",
+          });
+        }
+      }
+      if (aborted) {
+        // 停止未交付 Skill 保持原有语义：全部待发输入退回草稿，不继续调度。
+        if (documentReview) {
+          try {
+            documentReview.settle("failed", `${documentReview.title}已停止。`);
+          } catch (reviewError) {
+            ompLog.warn(undefined, "OMP review settlement failed", {
+              kind: reviewError instanceof Error ? reviewError.name : "UnknownError",
+            });
+          }
+        }
+        try {
+          this.interruptTurn(session, turnHeader, owner);
+        } catch (settlementError) {
+          ompLog.warn(undefined, "OMP turn settlement projection failed", {
+            kind: settlementError instanceof Error ? settlementError.name : "UnknownError",
+          });
+        }
+        return;
+      }
+      let message = publicOmpError;
+      if (documentReview) {
+        try {
+          message = documentReview.settle("failed", publicOmpError) ?? publicOmpError;
+        } catch (reviewError) {
+          ompLog.warn(undefined, "OMP review settlement failed", {
+            kind: reviewError instanceof Error ? reviewError.name : "UnknownError",
+          });
+        }
+      }
+      try {
+        // interruptTurn 先按 owner 清空 activeTurn，再做投影写入；二次故障不会留下悬挂回合。
+        this.interruptTurn(session, turnHeader, owner, message, !undeliveredSkill);
+      } catch (settlementError) {
+        ompLog.warn(undefined, "OMP turn settlement projection failed", {
+          kind: settlementError instanceof Error ? settlementError.name : "UnknownError",
+        });
+      }
+      try {
+        this.appendRow(session, {
+          kind: "assistantText",
+          rowId: this.nextRowId(session),
+          turnId,
+          entityId: `entity_${createUuid()}`,
+          createdAt: Date.now(),
+          createdAtSeq: session.seq,
+          assistantResponseId: responseId,
+          text: message,
+          state: "failed",
+          model,
+        });
+      } catch (hintError) {
+        ompLog.warn(undefined, "OMP failure hint write failed", {
+          kind: hintError instanceof Error ? hintError.name : "UnknownError",
+        });
+      }
       if (undeliveredSkill) this.maybeStartFollowUp(session);
     }
   }
@@ -1276,17 +1345,24 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     actor: string,
     { sourceCommandId, text, attachments, conversationQuotes }: ReturnedConversationInput,
   ): void {
-    for (const { ref } of attachments) {
-      const attachment = this.attachments.get(ref);
-      if (attachment) {
-        attachment.returnedToDraft = true;
-        this.storage.returnAttachment(ref);
-      }
-    }
+    // 先登记正文与引用：附件状态写入故障不得吞掉已接纳输入的退回内容。
     const returned = (session.returnedInputs ??= new Map());
     const inputs = returned.get(actor) ?? [];
     inputs.push({ sourceCommandId, text, attachments, conversationQuotes });
     returned.set(actor, inputs);
+    for (const { ref } of attachments) {
+      const attachment = this.attachments.get(ref);
+      if (attachment) {
+        attachment.returnedToDraft = true;
+        try {
+          this.storage.returnAttachment(ref);
+        } catch (error) {
+          ompLog.warn(undefined, "OMP attachment return failed", {
+            kind: error instanceof Error ? error.name : "UnknownError",
+          });
+        }
+      }
+    }
   }
 
   private patchExecution(session: SessionRecord): void {
@@ -1438,11 +1514,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     item,
     context,
     documentReview,
+    actor,
     skillDesignActor,
   }: QueuedInput): NativeInput {
     return {
       commandId: item.sourceCommandId,
       clientId: item.clientId,
+      actor,
       text: item.text,
       attachments: item.attachments,
       conversationQuotes: item.conversationQuotes,
@@ -1459,6 +1537,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const input: NativeInput = {
       commandId: documentReview.id,
       clientId: documentReview.clientId,
+      actor: this.actorKey(),
       text: `已发起${documentReview.title} · V${documentReview.version}`,
       documentReview,
     };
@@ -1499,7 +1578,19 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       },
     };
     session.activeTurn = owner;
-    void this.runTurn(session, input, owner).finally(() => input.writer?.close());
+    void this.runTurn(session, input, owner)
+      .catch((error: unknown) => {
+        ompLog.warn(undefined, "OMP turn rejected outside settlement", {
+          kind: error instanceof Error ? error.name : "UnknownError",
+        });
+      })
+      .finally(async () => {
+        try {
+          await input.writer?.close();
+        } catch {
+          // 关闭失败不改变已结算的回合。
+        }
+      });
   }
 
   private maybeStartFollowUp(session: SessionRecord): void {
@@ -1881,6 +1972,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     return {
       commandId: envelope.commandId,
       clientId: envelope.clientId,
+      actor: this.actorKey(),
       text: payload.text,
       attachments: payload.attachments,
       conversationQuotes: payload.conversationQuotes,

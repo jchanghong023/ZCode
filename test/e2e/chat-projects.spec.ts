@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, toNamespacedPath } from "node:path";
@@ -225,7 +226,11 @@ test("最近会话按活动只展示五个项目及每项目五条会话，较�
   await Promise.all(paths.map((path) => mkdir(path)));
   const primary = paths[0]!;
   const empty = paths[6]!;
-  const primaryPrompts = Array.from({ length: 6 }, (_, index) => `Chat cap primary ${index + 1}`);
+  // 根因：`#` 查询解析不接受空白；仅给最旧种子追加无空格唯一标记，历史定位仍用完整标题。
+  const oldestMarker = `ChatCap${randomUUID().replaceAll("-", "")}`;
+  const primaryPrompts = Array.from({ length: 6 }, (_, index) =>
+    index === 0 ? `Chat cap primary ${index + 1} ${oldestMarker}` : `Chat cap primary ${index + 1}`,
+  );
   const savedConfig = process.env.OMP_CONFIG_ROOT;
   process.env.OMP_CONFIG_ROOT = configRoot;
   try {
@@ -343,6 +348,28 @@ test("最近会话按活动只展示五个项目及每项目五条会话，较�
   await expect(timeline.getByText(replyText, { exact: true })).toBeVisible();
   await openRecent(page, isMobile);
   await expect(sessions).toHaveText([firstTaskMessage, resumed, ...sessionOrder.slice(0, -2)]);
+
+  await test.step("不在最近 5×5 的旧 # 候选可显式打开并看到原日志正文", async () => {
+    expect(sessionOrder).not.toContain(primaryPrompts[0]);
+    // 移动端侧栏打开时主区被隐藏，先关闭再操作提及输入框。
+    await closeRecent(page, isMobile);
+    await composer.fill("");
+    // 裸 # 的第七项在手机可视区外；无空格唯一标记让旧候选成为唯一高亮项。
+    await page.keyboard.insertText(`#${oldestMarker}`);
+    const panel = chat.locator('[data-trigger="#"]');
+    const oldOption = panel.getByRole("option").filter({ hasText: primaryPrompts[0] });
+    // 候选项来自真实 project.readTree 全量提及列表，而不是最近 5×5。
+    await expect(oldOption).toBeVisible();
+    if (isMobile) {
+      await activate(oldOption.getByRole("button", { name: /打开会话/ }), isMobile);
+    } else {
+      // 桌面走显式键盘动作；Enter/Tab 只插入的既有行为已有真实覆盖，不在此重复。
+      await page.keyboard.press("Alt+Enter");
+    }
+    await expect(chat.locator(":scope > header").getByText(primary, { exact: true })).toBeVisible();
+    const timeline = chat.getByTestId("v4-timeline");
+    await expect(timeline.getByText(primaryPrompts[0], { exact: true })).toBeVisible();
+  });
 });
 
 test("两个项目并发首发时可读取原生 Skill 目录，回复、子代理和重开历史独立", async ({

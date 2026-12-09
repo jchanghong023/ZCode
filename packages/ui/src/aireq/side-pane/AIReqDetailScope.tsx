@@ -42,7 +42,7 @@ export function AIReqDetailScope({
   const [read, setRead] = useState<ReadProjection>({});
   const currentRead = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<AIReqWorkflowView | undefined> => {
     const request = ++currentRead.current;
     try {
       // 项目投影已含材料；传 IR 会提前锁定需求讨论的模型配置。
@@ -56,6 +56,7 @@ export function AIReqDetailScope({
           ? { view }
           : { error: zh ? "这条需求已不可用。" : "This requirement is no longer available." },
       );
+      return group ? view : undefined;
     } catch (cause) {
       if (request !== currentRead.current) return;
       const error = formatUserFacingError(
@@ -63,6 +64,7 @@ export function AIReqDetailScope({
         zh ? "文档读取失败，请重试。" : "Could not load documents. Try again.",
       );
       setRead((previous) => ({ ...previous, error }));
+      return undefined;
     }
   }, [irId, projectId, releaseId, source, zh]);
 
@@ -100,6 +102,21 @@ export function AIReqDetailScope({
   const retryMaterial = async (request: AIReqMaterialReadRequest) => {
     if (request.projectId !== projectId || request.irId !== irId || request.releaseId !== releaseId)
       return false;
+    // 无摘要材料没有内容摘要：本次同项目／IR／Release／路径读到有效正文才算恢复。
+    if (!request.sha256) {
+      const view = await refresh();
+      return Boolean(
+        view?.materials.some(
+          (file) =>
+            file.projectId === projectId &&
+            file.irId === irId &&
+            file.path === request.path &&
+            file.valid &&
+            !file.error &&
+            file.content?.trim(),
+        ),
+      );
+    }
     try {
       return await source.retryMaterial(request);
     } catch {

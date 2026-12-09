@@ -181,6 +181,19 @@ describe("composer draft persistence", () => {
     expect(readPromptHistoryEntries(otherKey)).toEqual(["乙会话中的指令"]);
   });
 
+  it("a full history storage cannot interrupt the next send", () => {
+    const key = composerDraftScopeKey(identity, "history-failure", scope.clientNamespace);
+    persistPromptHistoryEntries(key, ["甲会话中的指令"], storage);
+    storage.failWrites = true;
+    expect(() =>
+      persistPromptHistoryEntries(key, ["甲会话中的指令", "乙会话中的指令"], storage),
+    ).not.toThrow();
+    expect(readPromptHistoryEntries(key, storage)).toEqual(["甲会话中的指令"]);
+    storage.failWrites = false;
+    persistPromptHistoryEntries(key, ["甲会话中的指令", "乙会话中的指令"], storage);
+    expect(readPromptHistoryEntries(key, storage)).toEqual(["甲会话中的指令", "乙会话中的指令"]);
+  });
+
   it("isolates session drafts by workspace identity and session, even when paths are equal", () => {
     persistV4ComposerDraft(path, identity, "session-a", { text: "会话 A" }, scope);
     persistV4ComposerDraft(path, identity, "session-b", { text: "会话 B" }, scope);

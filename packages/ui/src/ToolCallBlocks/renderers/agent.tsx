@@ -18,6 +18,7 @@ import {
   getAgentKindLabel,
   getAgentActivityContent,
   getAgentPrimaryText,
+  canExpandAgentBlock,
   getAgentPrompt,
   readBackgroundAgentInfo,
 } from "./agentHelpers.js";
@@ -378,7 +379,10 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
         toolId={toolCall.toolId}
         icon={null}
         showIcon={false}
-        canToggle={!summaryAction && Boolean(activityContent)}
+        // summaryAction 仍独占摘要入口；活动、Prompt 与子工具共用既有展开区。
+        canToggle={
+          !summaryAction && canExpandAgentBlock(activityContent, prompt, childToolCalls.length)
+        }
         forceOpen={false}
         summaryAction={summaryAction}
         // 有子会话下钻动作时，原生摘要继续打开该会话。只有会话内结果的调用需要

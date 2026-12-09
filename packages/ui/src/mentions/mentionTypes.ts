@@ -4,6 +4,12 @@ export interface PromptMentionSources {
   searchWorkspaceFiles: WebFileService["searchWorkspaceFiles"];
   readSessionTree: WebProjectService["readTree"];
 }
+/** 独立 /chat 的 `#` 会话候选显式打开原日志时使用的服务端公开标识。 */
+export interface SessionOpenTarget {
+  sessionId: string;
+  workspacePath: string;
+  workspaceIdentity?: string;
+}
 
 export type MentionCategory =
   | "files"
@@ -44,6 +50,11 @@ export interface MentionItem {
   disabled?: boolean;
   /** 禁选原因，展示在候选行右侧弱信息位。 */
   disabledReason?: string;
+  /**
+   * 仅 `#` 会话候选携带：显式「打开会话」按候选服务端标识打开原日志。
+   * 与插入用的 canonical mention 分离，不写入 Lexical node。
+   */
+  openSessionTarget?: SessionOpenTarget;
 }
 
 export interface MentionCategoryResult {

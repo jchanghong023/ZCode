@@ -184,7 +184,9 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     add("retrySession", async (selection: AIReqWorkflowTarget, sessionId: string) => {
       const { session } = this.workflow(selection, await this.catalogueForPage());
       if (session?.sessionId !== sessionId) throw businessRule("会话已切换或不存在。");
-      this.getNativeBinding(sessionId);
+      // 根因：绑定缺失时 getNativeBinding 返回 undefined，丢弃它会把不可重试会话误报成功。
+      if (!this.getNativeBinding(sessionId))
+        throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
     });
     add(
       "clearDiscussionHistory",

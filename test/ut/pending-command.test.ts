@@ -317,4 +317,204 @@ describe("frontend pending message recovery", () => {
       )?.text,
     ).toBe("另一份尚未发送的草稿");
   });
+
+  function discardedAck(envelope: CommandEnvelope): CommandAck {
+    return {
+      ...ack(envelope, "failed"),
+      reasonCode: "fault.command.inputDiscardedOnRestart",
+    };
+  }
+
+  it("holds an explicit discard payload until the retried command is recorded", () => {
+    const registry = new PendingCommandRegistry({ storage });
+    const original = command();
+    registry.record(original, { workspace });
+    registry.applyAck(original, discardedAck(original));
+    const source = { sessionId: original.sessionId, commandId: original.commandId };
+    expect(registry.listRecoverable("session-a")).toHaveLength(1);
+
+    const replay = registry.consumeReplay(source);
+    expect(replay).toMatchObject({
+      type: "sendText",
+      payload: { text: "请补充验收标准" },
+      sessionId: "session-a",
+      baseRevision: 4,
+    });
+    // 旧线索只消费一次；连点不产生第二条命令，未知回执仍不重放。
+    expect(registry.consumeReplay(source)).toBeNull();
+    expect(registry.listRecoverable("session-a")).toEqual([]);
+    expect(registry.list("session-a")).toMatchObject([
+      { commandId: "message-a", replay: { payload: { text: "请补充验收标准" } } },
+    ]);
+
+    registry.record(command("message-b"), { workspace }, undefined, replay!.reservation);
+    expect(registry.list("session-a").map((entry) => entry.commandId)).toEqual(["message-b"]);
+    expect(registry.listRecoverable("session-a")).toEqual([]);
+  });
+
+  it("keeps the original payload when the retried command cannot be recorded", () => {
+    const failing = new MemoryStorage();
+    failing.setItem = () => {
+      throw new Error("Storage quota exhausted");
+    };
+    const registry = new PendingCommandRegistry({ storage: failing });
+    const original = command();
+    registry.record(original, { workspace });
+    registry.applyAck(original, discardedAck(original));
+    const source = { sessionId: original.sessionId, commandId: original.commandId };
+    const replay = registry.consumeReplay(source);
+    expect(replay).toMatchObject({
+      payload: { text: "请补充验收标准" },
+    });
+
+    expect(() =>
+      registry.record(
+        command("message-b"),
+        {
+          workspace,
+          composer: {
+            scope,
+            draftId: "draft-a",
+            submittedText: "请补充验收标准",
+            order: 2,
+            selection: {
+              modelSelection: { providerId: "provider-a", modelId: "model-a" },
+              mode: "build",
+            },
+          },
+        },
+        undefined,
+        replay!.reservation,
+      ),
+    ).toThrow("composer.draft-storage-unavailable");
+    expect(registry.list("session-a")).toMatchObject([
+      { commandId: "message-a", replay: { payload: { text: "请补充验收标准" } } },
+    ]);
+    registry.restoreReplayRecovery(source);
+    expect(registry.listRecoverable("session-a")).toHaveLength(1);
+  });
+
+  it("keeps an explicit rejection of the retried command under the new identity", () => {
+    const registry = new PendingCommandRegistry({ storage });
+    const original = command();
+    registry.record(original, { workspace });
+    registry.applyAck(original, discardedAck(original));
+    const reservation = registry.consumeReplay({
+      sessionId: original.sessionId,
+      commandId: original.commandId,
+    })!.reservation;
+    const retry = command("message-b");
+    registry.record(retry, { workspace }, undefined, reservation);
+    expect(registry.findCommand("message-a")).toBeUndefined();
+
+    // 别的参与者先启动本会话时只收到普通 rejected：正文必须留在新命令的可重试线索里。
+    registry.applyAck(retry, ack(retry, "rejected"));
+    expect(registry.list("session-a").map((entry) => entry.commandId)).toEqual(["message-b"]);
+    expect(registry.listRecoverable("session-a")).toMatchObject([
+      { commandId: "message-b", replay: { payload: { text: "请补充验收标准" } } },
+    ]);
+    expect(registry.findCommand("message-a")).toBeUndefined();
+  });
+
+  it("does not register or send a resend after its reserved source is settled", () => {
+    const registry = new PendingCommandRegistry({ storage });
+    const original = command();
+    registry.record(original, { workspace });
+    registry.applyAck(original, discardedAck(original));
+    const reservation = registry.consumeReplay({
+      sessionId: original.sessionId,
+      commandId: original.commandId,
+    })!.reservation;
+    // 迟到权威 ACK 先收口旧命令：预约对象不再等于账本里的来源。
+    registry.applyAck(original, ack(original, "accepted"));
+    expect(() =>
+      registry.record(command("message-b"), { workspace }, undefined, reservation),
+    ).toThrow("fault.command.replaySourceUnavailable");
+    expect(registry.findCommand("message-b")).toBeUndefined();
+    expect(registry.list("session-a")).toMatchObject([
+      { commandId: "message-a", replay: { payload: { text: "请补充验收标准" } } },
+    ]);
+
+    // 未进入明确未交付状态的记录本身也不可预约。
+    expect(
+      registry.consumeReplay({ sessionId: original.sessionId, commandId: original.commandId }),
+    ).toBeNull();
+  });
+
+  it("a reservation crossing TTL cannot register or send the retry", () => {
+    let now = 10_000;
+    const registry = new PendingCommandRegistry({ storage, now: () => now });
+    const original = command();
+    registry.record(original, { workspace });
+    registry.applyAck(original, discardedAck(original));
+    const reservation = registry.consumeReplay({
+      sessionId: original.sessionId,
+      commandId: original.commandId,
+    })!.reservation;
+
+    now += PENDING_COMMAND_TTL_MS;
+    expect(() =>
+      registry.record(command("message-b"), { workspace }, undefined, reservation),
+    ).toThrow("fault.command.replaySourceUnavailable");
+    expect(registry.findCommand("message-b")).toBeUndefined();
+    expect(registry.list("session-a")).toEqual([]);
+  });
+
+  it("ambiguous ACK failures keep the new identity; a late acceptance settles it", () => {
+    const registry = new PendingCommandRegistry({ storage });
+    const original = command();
+    registry.record(original, { workspace });
+    registry.applyAck(original, discardedAck(original));
+    const reservation = registry.consumeReplay({
+      sessionId: original.sessionId,
+      commandId: original.commandId,
+    })!.reservation;
+    const retry = command("message-b");
+    registry.record(retry, { workspace }, undefined, reservation);
+
+    registry.applyAck(retry, {
+      ...ack(retry, "failed"),
+      reasonCode: "fault.command.queryUnavailable",
+    });
+    registry.applyAck(retry, ack(retry, "failed"));
+    expect(registry.list("session-a")).toMatchObject([
+      { commandId: "message-b", replay: { payload: { text: "请补充验收标准" } } },
+    ]);
+    expect(registry.listRecoverable("session-a")).toEqual([]);
+    expect(registry.list("session-a")[0]!.replayRetry).toBe(true);
+
+    registry.applyAck(retry, ack(retry, "accepted"));
+    expect(registry.listRecoverable("session-a")).toEqual([]);
+    expect(registry.list("session-a")[0]!.recovery).toBeUndefined();
+    expect(registry.list("session-a")[0]!.replayRetry).toBeUndefined();
+  });
+
+  it("ambiguous query results never open a retry; explicit discard and late acceptance do", () => {
+    const registry = new PendingCommandRegistry({ storage });
+    const original = command();
+    registry.record(original, { workspace });
+    registry.applyAck(original, discardedAck(original));
+    const reservation = registry.consumeReplay({
+      sessionId: original.sessionId,
+      commandId: original.commandId,
+    })!.reservation;
+    const retry = command("message-b");
+    registry.record(retry, { workspace }, undefined, reservation);
+    const key = { sessionId: retry.sessionId, commandId: retry.commandId };
+
+    registry.applyQuery({
+      results: [
+        { key, result: { ...ack(retry, "failed"), reasonCode: "fault.command.queryUnavailable" } },
+      ],
+    });
+    registry.applyQuery({ results: [{ key, result: ack(retry, "failed") }] });
+    expect(registry.list("session-a").map((entry) => entry.commandId)).toEqual(["message-b"]);
+    expect(registry.listRecoverable("session-a")).toEqual([]);
+
+    registry.applyQuery({ results: [{ key, result: discardedAck(retry) }] });
+    expect(registry.listRecoverable("session-a")).toMatchObject([{ commandId: "message-b" }]);
+    registry.applyQuery({ results: [{ key, result: ack(retry, "accepted") }] });
+    expect(registry.listRecoverable("session-a")).toEqual([]);
+    expect(registry.list("session-a")[0]!.replayRetry).toBeUndefined();
+  });
 });

@@ -449,6 +449,52 @@ describe("AIReq frontend data source", () => {
       await source.dispose();
     }
   });
+  it("returns an accepted command receipt when metadata reread fails and keeps the invalidation for later reads", async () => {
+    const remote = serviceDouble();
+    const receipt: AIReqWorkflowResult = {
+      projectId: "project-a",
+      receipt: {
+        operationId: "add-testing-member-metadata-failure",
+        actorEmployeeId: admin.employeeId,
+        type: "addProjectRoleMember",
+        status: "completed",
+        startedAt: "2026-11-17T00:00:00Z",
+        revision: 8,
+      },
+    };
+    const metadataStarted = deferred<void>();
+    const metadataRead = deferred<AIReqRemoteBootstrap>();
+    remote.call.mockImplementation(async (_identity, path, args) =>
+      path === "command" ? receipt : requestedWorkflow(args),
+    );
+    const source = await createRemoteAIReqDataSource(remote.services, admin);
+    try {
+      remote.readBootstrap.mockImplementationOnce(() => {
+        metadataStarted.resolve();
+        return metadataRead.promise;
+      });
+      const command = source.command(addTestingMember("project-a"), { projectId: "project-a" }, 7);
+      await metadataStarted.promise;
+      // 回读仍挂起时回执已结算，不等待 bootstrap，也不补发命令。
+      await expect(command).resolves.toEqual(receipt);
+      expect(remote.call.mock.calls.filter(([, path]) => path === "command")).toHaveLength(1);
+
+      // 紧随回执的读取等待这次单飞回读，不越过它发布旧投影；失败后该次读取不发布。
+      const waiting = source.readWorkflow({ projectId: "project-a" });
+      expect(remote.call.mock.calls.filter(([, path]) => path === "readWorkflow")).toHaveLength(0);
+      metadataRead.reject(new Error("bootstrap unavailable"));
+      await expect(waiting).rejects.toThrow("bootstrap unavailable");
+      expect(remote.call.mock.calls.filter(([, path]) => path === "readWorkflow")).toHaveLength(0);
+
+      // 下一次读取重建基线并成功，且不再提交命令。
+      const read = await source.readWorkflow({ projectId: "project-a" });
+      expect(read.revision).toBe(1);
+      expect(remote.call.mock.calls.filter(([, path]) => path === "command")).toHaveLength(1);
+      expect(remote.readBootstrap).toHaveBeenCalledTimes(3);
+    } finally {
+      await source.dispose();
+    }
+  });
 
   it("assigns an operation identity and current revision to a new user action without mutating it", async () => {
     const remote = serviceDouble();
