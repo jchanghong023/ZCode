@@ -44,6 +44,7 @@ async function launch(args: string[]) {
     ZCODE_SERVER_HOST: options.host,
     ZCODE_ZONE: options.zone,
     ZCODE_CLOUDDRAGON_MODE: options.cloud,
+    ZCODE_INTERNAL_WEB_PROXY_TOKEN: randomBytes(32).toString("hex"),
   };
   if (localDev) await prepareDevelopment(env, options);
   const bun = localDev ? "bun --no-env-file" : "bun";

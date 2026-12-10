@@ -23,6 +23,8 @@ export async function startProduction(options: {
   }
   // 横幅要记录真正生效的 profile：未传 -P 时可能是环境值或 OMP 默认值。
   const ompProfile = config.profile ?? process.env["OMP_PROFILE"] ?? "default";
+  const webProxyToken = process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
+  delete process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
   if (config.profile !== undefined) process.env["OMP_PROFILE"] = config.profile;
   process.env["ZCODE_CLOUDDRAGON_MODE"] = config.cloud;
   if (config.zone === "yellow" && config.cloud === "mock") {
@@ -68,6 +70,7 @@ export async function startProduction(options: {
     webPort: config.webPort,
     publicOrigin: config.publicOrigin,
     trustedProxyIPs: config.trustedProxyIPs,
+    webProxyToken,
     chatServices: createWebChatServices(
       config.workspace,
       { engine, store },

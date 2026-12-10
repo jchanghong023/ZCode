@@ -45,6 +45,7 @@ export default defineConfig(({ mode }) => {
     bindAddress === "0.0.0.0" ? "127.0.0.1" : bindAddress === "::" ? "::1" : bindAddress;
   const backendAuthority = `${proxyAddress.includes(":") ? `[${proxyAddress}]` : proxyAddress}:${backendPort}`;
   const webPort = Number(env.ZCODE_WEB_PORT || 5175);
+  const webProxyToken = process.env.ZCODE_INTERNAL_WEB_PROXY_TOKEN;
 
   return {
     cacheDir: resolve(HERE, "node_modules", `.vite-${webPort}`),
@@ -108,7 +109,22 @@ export default defineConfig(({ mode }) => {
       port: webPort,
       strictPort: true,
       proxy: {
-        "/ws": { target: `ws://${backendAuthority}`, ws: true },
+        "/ws": {
+          target: `ws://${backendAuthority}`,
+          ws: true,
+          configure(proxy) {
+            proxy.on("proxyReqWs", (outgoing, request) => {
+              // 后端看到的是 Vite 的地址，必须转发 Vite 从套接字取得的对端。
+              outgoing.removeHeader("x-zcode-proxy-peer");
+              outgoing.removeHeader("x-zcode-proxy-token");
+              const peer = request.socket.remoteAddress;
+              if (webProxyToken && peer) {
+                outgoing.setHeader("x-zcode-proxy-peer", peer);
+                outgoing.setHeader("x-zcode-proxy-token", webProxyToken);
+              }
+            });
+          },
+        },
         "/api": { target: `http://${backendAuthority}` },
       },
     },

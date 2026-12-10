@@ -1,5 +1,7 @@
 // 黄区和红区实例共用 HTTP、WebSocket 二进制 RPC 和静态资源托管。
+import { timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
+import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import localAppConfig from "../../../config/default.json" with { type: "json" };
 import * as nodePath from "node:path";
@@ -273,6 +275,8 @@ export interface HttpServerOptions {
   chatServices: ServiceCollection;
   /** Exact proxy IPs allowed to supply X-Forwarded-For; empty means direct peers only. */
   trustedProxyIPs?: readonly string[];
+  /** 启动时颁发给同实例 Vite 的转发凭据，仅用于在线名单 IP。 */
+  webProxyToken?: string;
   /** 生产模式：托管 packages/web 构建产物并开启 SPA fallback。 */
   staticRoot?: string;
   spaFallback?: boolean;
@@ -476,6 +480,9 @@ function negotiateStaticEncoding(
 
 export function createHttpServer(services: ServiceCollection, options: HttpServerOptions) {
   const access = httpAccess(options);
+  const expectedWebProxyToken = options.webProxyToken
+    ? Buffer.from(options.webProxyToken)
+    : undefined;
   const app = new Hono<{ Bindings: { server: Bun.Server<ConnectionData> } }>();
   app.onError((error, c) => {
     logger.error(undefined, "HTTP request failed", error);
@@ -540,11 +547,17 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
         { error: { code: "NOT_ALLOWLISTED", message: "当前账号未加入系统白名单。" } },
         403,
       );
-    const ip = presenceIP(
-      c.env.server.requestIP(c.req.raw)?.address,
-      c.req.header("x-forwarded-for"),
-      options.trustedProxyIPs ?? [],
-    );
+    let peer = c.env.server.requestIP(c.req.raw)?.address;
+    const proxyPeer = c.req.header("x-zcode-proxy-peer");
+    if (expectedWebProxyToken && proxyPeer && isIP(proxyPeer)) {
+      const token = Buffer.from(c.req.header("x-zcode-proxy-token") ?? "");
+      if (
+        token.length === expectedWebProxyToken.length &&
+        timingSafeEqual(token, expectedWebProxyToken)
+      )
+        peer = proxyPeer;
+    }
+    const ip = presenceIP(peer, c.req.header("x-forwarded-for"), options.trustedProxyIPs ?? []);
     if (
       c.env.server.upgrade(c.req.raw, {
         data: {
