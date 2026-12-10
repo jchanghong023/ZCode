@@ -1,6 +1,7 @@
 import { Emitter } from "@zcode/rpc";
 import {
   AIREQ_EMPLOYEE_ACCOUNT_PATTERN,
+  AIREQ_EMPLOYEE_NUMBER_PATTERN,
   AIREQ_ROLE_ADMINISTRATOR,
   type AIReqAllowlist,
   type AIReqAllowlistMember,
@@ -196,11 +197,14 @@ async function readWorkbook(bytes: Uint8Array): Promise<AIReqAllowlistMember[]> 
     sheet.eachRow((row, index) => {
       if (index === 1) return;
       const cells = columns.map(([, header]) => row.getCell(headers.get(header)!));
-      if (cells.every((cell) => cellText(cell) === "")) return;
+      const values = cells.map(cellText);
+      const [rawAccount, rawEmployee, nameZh, nameEn, nickname, department] = values;
+      // 没填部门的群成员不进入名单，也不参与格式检查和查重。
+      if (department === "") return;
       const where = `第 ${sheet.id} 个工作表第 ${index} 行`;
-      const [rawAccount, rawEmployee, nameZh, nameEn, nickname, department] = cells.map(cellText);
-      if (cells.some((cell) => cellText(cell) === undefined))
+      if (values.includes(undefined))
         throw businessRule(`${where}有不支持的单元格，请使用文本或数字。`);
+      // 数字单元格会丢失前导零，只有这种单元格需要补齐；wx 工号按文本保留。
       const employeeNumber =
         typeof cells[1]!.value === "number" ? rawEmployee?.padStart(8, "0") : rawEmployee;
       const account = rawAccount?.toLowerCase();
@@ -208,9 +212,9 @@ async function readWorkbook(bytes: Uint8Array): Promise<AIReqAllowlistMember[]> 
         !account ||
         !AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(account) ||
         !employeeNumber ||
-        !/^\d{8}$/.test(employeeNumber)
+        !AIREQ_EMPLOYEE_NUMBER_PATTERN.test(employeeNumber)
       )
-        throw businessRule(`${where}需要账号和八位数字工号。`);
+        throw businessRule(`${where}需要有效的账号和工号，工号须为 8 位数字或 wx 加 7 位数字。`);
       if (account === AIREQ_ROLE_ADMINISTRATOR || employeeNumber === "00000000")
         throw businessRule(`${where}使用了内置管理员保留的账号或工号。`);
       if ([nameZh, nameEn, nickname, department].some((value) => (value?.length ?? 0) > 512))

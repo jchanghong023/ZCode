@@ -3,10 +3,14 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { expect, test, type Page } from "@playwright/test";
 import { openProjectRoles, redAdministrator, signIn } from "./aireq-discussion-browser.ts";
+import { employeeAvatarOrigin, stubEmployeeAvatars } from "./employee-avatar-fixture.ts";
 
 const exact = (name: string) => ({ name, exact: true });
 const account = "100001002";
 const personName = "演示成员甲";
+const prefixedAccount = "cwx0000427";
+const prefixedNumber = "wx0000427";
+const prefixedName = "演示前缀成员";
 const denied = "当前账号未加入系统白名单，请联系管理员，或在此输入其他账号。";
 
 async function openAllowlist(page: Page) {
@@ -21,17 +25,18 @@ async function workbook({
 }: {
   duplicate?: boolean;
   incomplete?: boolean;
-  members?: [string | number, number, string][];
+  members?: [string | number, string | number, string, string?][];
 } = {}) {
   const book = new ExcelJS.Workbook();
   const sheet = book.addWorksheet("虚构公司成员表");
   sheet.addRow(["群组", "账号", "工号", "中文名", "英文名", "昵称", "部门"]);
-  for (const [login, number, name] of members)
-    sheet.addRow(["演示群组", login, number, name, "Demo Member", "", "虚构部门"]);
+  for (const [login, number, name, department = "虚构部门"] of members)
+    sheet.addRow(["演示群组", login, number, name, "Demo Member", "", department]);
   if (incomplete) {
     book.addWorksheet("缺列成员").addRow(["账号", "工号", "中文名", "英文名", "部门"]);
   }
-  if (duplicate) sheet.addRow(["演示群组", "t00001002", "00001002", "演示成员乙", "", "", ""]);
+  if (duplicate)
+    sheet.addRow(["演示群组", "t00001002", "00001002", "演示成员乙", "", "", "虚构部门"]);
   return Buffer.from(await book.xlsx.writeBuffer());
 }
 
@@ -82,6 +87,7 @@ test("白名单拒绝后可直接修改刚提交或缓存的账号", async ({ pa
 
 test("系统白名单导入导出、人员查询和准入使用同一份名单", async ({ page, browser, baseURL }) => {
   test.setTimeout(60_000);
+  await stubEmployeeAvatars(page);
   await page.goto("/");
   await signIn(page, redAdministrator);
   await expect(page.getByRole("button", exact("工号与界面菜单，管理员 00000000"))).toHaveText(
@@ -90,6 +96,7 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
   await openAllowlist(page);
   const baseline = await download(page);
   const memberContext = await browser.newContext({ baseURL, locale: "zh-CN" });
+  await stubEmployeeAvatars(memberContext);
   const member = await memberContext.newPage();
   try {
     await member.goto("/");
@@ -107,6 +114,14 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await expect(incomplete.getByRole("alert")).toContainText("缺列成员」缺少必需列：昵称");
     await incomplete.getByRole("button", exact("取消")).click();
 
+    const withoutDepartment = await importFile(
+      page,
+      await workbook({ members: [["t60000099", 60000099, "演示无部门成员", ""]] }),
+      true,
+    );
+    await expect(withoutDepartment.getByRole("alert")).toContainText("表格没有可导入的成员。");
+    await withoutDepartment.getByRole("button", exact("取消")).click();
+
     const zip = await JSZip.loadAsync(await workbook());
     zip.file("xl/media/oversized.txt", "x".repeat(49 * 1024 * 1024));
     const oversized = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
@@ -114,7 +129,19 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await expect(limited.getByRole("alert")).toContainText("解压大小或文件项数量超过限制");
     await limited.getByRole("button", exact("取消")).click();
 
-    await importFile(page, await workbook());
+    await importFile(
+      page,
+      await workbook({
+        members: [
+          [Number(account), 1002, personName],
+          ["t60000042", 60000042, "演示数字成员甲"],
+          ["300000042", 30000042, "演示数字成员乙"],
+          [prefixedAccount, prefixedNumber, prefixedName],
+          ["t60000099", 60000099, "演示无部门成员", ""],
+          ["无效账号", "无效工号", "演示空白部门成员", "  "],
+        ],
+      }),
+    );
     const personRow = page.getByRole("row").filter({ hasText: personName });
     await expect(personRow).toContainText("00001002");
     await expect(personRow).not.toContainText(account);
@@ -131,6 +158,43 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     ]);
     const imported = sheet.getColumn(1).values.indexOf(account);
     expect(sheet.getCell(imported, 2).value).toBe("00001002");
+    expect(sheet.getCell(sheet.getColumn(1).values.indexOf("t60000042"), 2).value).toBe("60000042");
+    expect(sheet.getCell(sheet.getColumn(1).values.indexOf("300000042"), 2).value).toBe("30000042");
+    expect(sheet.getColumn(1).values).not.toContain("t60000099");
+    expect(sheet.getColumn(3).values).not.toContain("演示空白部门成员");
+    const prefixed = sheet.getColumn(1).values.indexOf(prefixedAccount);
+    expect(sheet.getCell(prefixed, 2).value).toBe(prefixedNumber);
+    await page.getByRole("textbox", exact("搜索白名单")).fill(prefixedNumber);
+    const prefixedRow = page.getByRole("row").filter({ hasText: prefixedName });
+    await expect(prefixedRow).toContainText(prefixedNumber);
+    const avatarSrc = `${employeeAvatarOrigin}/${prefixedNumber}/120`;
+    const allowlistAvatar = prefixedRow.locator('[data-slot="avatar-image"]');
+    await expect(allowlistAvatar).toHaveAttribute("src", avatarSrc);
+    await expect(allowlistAvatar).toBeVisible();
+
+    const prefixedMember = await memberContext.newPage();
+    await prefixedMember.goto("/");
+    await signIn(prefixedMember, prefixedAccount);
+    const prefixedMenu = prefixedMember.getByRole(
+      "button",
+      exact(`工号与界面菜单，${prefixedName} ${prefixedNumber}`),
+    );
+    await expect(prefixedMenu).toBeVisible();
+    const profileAvatar = prefixedMenu.locator('[data-slot="avatar-image"]');
+    await expect(profileAvatar).toHaveAttribute("src", avatarSrc);
+    await expect(profileAvatar).toBeVisible();
+    await prefixedMember.route(avatarSrc, (route) => route.fulfill({ status: 404 }));
+    const failedAvatar = prefixedMember.waitForResponse(avatarSrc);
+    await prefixedMember.reload();
+    expect((await failedAvatar).status()).toBe(404);
+    await expect(prefixedMenu.locator('[data-slot="avatar-fallback"]')).toBeVisible();
+    await expect(profileAvatar).toBeHidden();
+    await prefixedMember.getByRole("button", { name: /^在线人数/ }).click();
+    const prefixedRoster = prefixedMember.getByRole("dialog", { name: /^当前在线/ });
+    await expect(prefixedRoster.getByRole("row").filter({ hasText: prefixedName })).toContainText(
+      prefixedNumber,
+    );
+    await prefixedMember.close();
 
     await member.getByRole("button", exact("重新连接")).click();
     await expect(
@@ -160,9 +224,11 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await page.getByRole("option").filter({ hasText: personName }).click();
     await page.getByRole("button", exact("确认添加")).click();
     const roleTable = page.getByRole("table", exact("开发名单"));
-    await expect(roleTable.getByRole("row").filter({ hasText: "00001002" })).toContainText(
-      personName,
-    );
+    const roleRow = roleTable.getByRole("row").filter({ hasText: "00001002" });
+    await expect(roleRow).toContainText(personName);
+    const roleAvatar = roleRow.locator('[data-slot="avatar-image"]');
+    await expect(roleAvatar).toHaveAttribute("src", `${employeeAvatarOrigin}/00001002/120`);
+    await expect(roleAvatar).toBeVisible();
     await openProjectRoles(member);
     const summary = member.getByRole("status").filter({ hasText: "我的项目角色：" });
     await expect(summary.getByText("我的项目角色：开发", { exact: true })).toBeVisible();

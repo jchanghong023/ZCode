@@ -19,6 +19,7 @@ import { displayEmployeeNumber, setEmployeeId } from "../identity.js";
 import type { AIReqApplicationProps } from "../contract.js";
 import { AIReqDataSourceProvider } from "../data-source.js";
 import { AIReqProvider } from "../AIReqContext.js";
+import { EmployeeAvatarTemplate } from "../AIReqEmployeeAvatar.js";
 import { createRemoteAIReqDataSource } from "./remote-data-source.js";
 import { AIReqShell } from "./AIReqShell.js";
 
@@ -100,7 +101,11 @@ export function AIReqApplication(props: AIReqApplicationProps) {
                               available: props.connected && binding.services === props.services,
                             }}
                           >
-                            <AIReqShell onLogout={props.operator.leave} />
+                            <EmployeeAvatarTemplate.Provider
+                              value={props.employeeAvatarUrlTemplate}
+                            >
+                              <AIReqShell onLogout={props.operator.leave} />
+                            </EmployeeAvatarTemplate.Provider>
                           </V4BaseConnectionContext.Provider>
                         </AIReqProvider>
                       </AIReqDataSourceProvider>

@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { employeeAvatarOrigin } from "./test/e2e/employee-avatar-fixture.ts";
 import {
   e2eOriginalImageOrigin,
   e2ePorts,
@@ -20,6 +21,7 @@ function zoneServer(zone: E2EZone) {
       ZCODE_SERVER_HOST: host,
       ZCODE_DEV_ROOT: e2eRoot(),
       ZCODE_CLOUDDRAGON_IMAGE_ORIGIN: e2eOriginalImageOrigin(),
+      VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE: `${employeeAvatarOrigin}/{工号}/120`,
     },
   };
 }

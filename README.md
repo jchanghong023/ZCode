@@ -64,6 +64,8 @@ bun run dev --zone yellow --use-clouddragon   # 黄区，已能独立认证的�
 
 开发默认监听本机所有接口，Vite 同时输出 `http://localhost:9332/` 与含本机真实 IPv4 的 Network 地址（形如 `http://192.168.1.10:9332/`），API 端口为 `9334`，黄红区相同；真实 IP 与 `127.0.0.1` 访问页面、API 和 WebSocket 得到完全相同的内容。`bun run prod` 与开发一样默认监听本机所有接口，Vite 输出含真实 IPv4 的 Network 地址（端口 9335/9336），真实 IP 与 `127.0.0.1` 访问内容相同。用 `ZCODE_SERVER_HOST` 可指定其它监听地址。同时运行两区时，必须为其中一个实例通过 `--webPort` 和 `--apiPort` 指定另一对空闲端口（例如 `bun run dev --zone red --webPort 9433 --apiPort 9434`）。同区并行运行时，除不同的 Web/API 端口外，也必须为每个实例使用不同的 `ZCODE_DEV_ROOT`，避免共享可变开发数据。
 
+在仓库根目录的 `.env.local` 设置 `VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE` 可启用人员头像。值使用部署提供的 HTTPS 图片地址模板，工号位置写 `{工号}`。配置后重启 `bun run prod` 或 `bun run dev`。离线包在构建 Web 产物时读取同一配置。未配置或浏览器无法加载照片时显示通用头像。
+
 开发启动使用同一后端、真实 OMP SDK 和 [VidaiMock v0.4.0](docs/testing/unit-test-quality.md#不调用真实模型的后端联调)，不读取常用 OMP 配置或真实模型凭据。`127.0.0.1:9337` 专供整台机器共用的 VidaiMock，不用作 Web/API 端口。`bun run dev` 可启动或复用该回环模型服务，黄红区开发实例与 E2E 不各自启动模型副本。后台模型进程在开发实例退出后仍继续运行，直到手动停止；修改模型服务配置后，需要手动停止并重新启动该模型实例，重启应用本身不会重新加载模型配置。
 
 首次启动模型时，优先使用 `VIDAIMOCK_BIN` 指定的本地官方可执行文件；未指定时使用 `.zcode-runtime/vidaimock/vidaimock.exe`（Windows）或 `.zcode-runtime/vidaimock/vidaimock`（Linux）。文件缺失或 `--version` 不符时启动失败，不自动下载。

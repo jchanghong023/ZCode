@@ -134,6 +134,7 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
         platform={platform}
         clientId={webClientId}
         connected={connected}
+        employeeAvatarUrlTemplate={import.meta.env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE}
         operator={{
           employeeNumber,
           leave: () => employeeEntry.leave(),

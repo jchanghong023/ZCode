@@ -25,6 +25,7 @@ interface WorkspaceSidebarFooterProps {
   className?: string;
   customMenuContent: ReactNode;
   profileLabel: ReactNode;
+  profileAvatar?: ReactNode;
   profileDescription?: ReactNode;
   profileAriaLabel: string;
   compact?: boolean;
@@ -72,6 +73,7 @@ export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterCompon
   className,
   customMenuContent,
   profileLabel,
+  profileAvatar,
   profileDescription,
   profileAriaLabel,
   compact = false,
@@ -79,11 +81,13 @@ export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterCompon
   const { intl } = useZCodeIntl();
   const profileContent = (
     <>
-      <Avatar size="default">
-        <AvatarFallback className="bg-background text-foreground">
-          <User className="size-4" />
-        </AvatarFallback>
-      </Avatar>
+      {profileAvatar ?? (
+        <Avatar size="default">
+          <AvatarFallback className="bg-background text-foreground">
+            <User className="size-4" />
+          </AvatarFallback>
+        </Avatar>
+      )}
       <div className={cn("min-w-0 flex-1 overflow-hidden text-left", compact && "sr-only")}>
         <div className="flex min-w-0 items-center gap-1.5">
           <span

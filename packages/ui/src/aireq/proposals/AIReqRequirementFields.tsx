@@ -40,7 +40,7 @@ const peopleFields = new Set([
 ]);
 
 function displayPersonnelField(value: string): string {
-  return value.replace(/\b(?:[a-z][0-9]{8}|[0-9]{9})\b/g, displayEmployeeNumber);
+  return value.replace(/\b[a-z0-9]+\b/g, displayEmployeeNumber);
 }
 
 // 业务栏按字段语义展示；原始字段仍保留云龙返回的完整值。

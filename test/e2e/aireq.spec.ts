@@ -425,10 +425,12 @@ test("工号入口在失焦或粘贴后提示格式，修正后可回车进入�
   const enter = page.getByRole("button", { name: "进入工作台", exact: true });
   const formatError = page
     .getByRole("alert")
-    .filter({ hasText: "请输入 1 个小写字母加 8 位数字，或 9 位数字账号。" });
+    .filter({ hasText: "请输入 1 个小写字母加 8 位数字、9 位数字或 cwx 加 7 位数字。" });
 
   await expect(field).toBeFocused();
-  await expect(field).toHaveAccessibleDescription("1 个小写字母加 8 位数字，或 9 位数字账号。");
+  await expect(field).toHaveAccessibleDescription(
+    "1 个小写字母加 8 位数字、9 位数字或 cwx 加 7 位数字。",
+  );
   await expect(enter).toBeDisabled();
   await field.press("x");
   await expect(enter).toBeDisabled();

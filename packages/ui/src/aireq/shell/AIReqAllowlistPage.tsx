@@ -23,6 +23,7 @@ import {
 } from "../contract.js";
 import { useAIReqDataSource } from "../data-source.js";
 import { getEmployeeId } from "../identity.js";
+import { AIReqEmployeeAvatar } from "../AIReqEmployeeAvatar.js";
 import { AIREQ_PAGE_CONTENT_CLASSNAME, AIREQ_PAGE_TITLE_CLASSNAME } from "./pageLayout.js";
 
 const headers = [
@@ -184,8 +185,8 @@ export function AIReqAllowlistPage() {
                     <DialogTitle>{importLabel}</DialogTitle>
                     <DialogDescription>
                       {zh
-                        ? "使用公司的成员表或导出的白名单。按工号添加成员或更新资料。"
-                        : "Use the company spreadsheet or an exported allowlist. Employee IDs identify records to add or update."}
+                        ? "按工号添加成员或更新资料。部门为空的行会跳过。"
+                        : "Employee IDs identify records to add or update. Rows without a department are skipped."}
                     </DialogDescription>
                   </DialogHeader>
                   <form className="space-y-4" onSubmit={(event) => void importFile(event)}>
@@ -322,16 +323,16 @@ export function AIReqAllowlistPage() {
                     <tbody>
                       {visible.map(({ employeeNumber, nameZh, nameEn, nickname, department }) => (
                         <tr key={employeeNumber} className="border-t border-border hover:bg-hover">
-                          {[employeeNumber, nameZh, nameEn, nickname, department].map(
-                            (value, index) => (
-                              <td
-                                key={headers[index]![0]}
-                                className={`wrap-anywhere px-3 py-2 ${index === 0 ? "font-mono" : ""}`}
-                              >
-                                {value || "—"}
-                              </td>
-                            ),
-                          )}
+                          <td className="wrap-anywhere px-3 py-2 font-mono">{employeeNumber}</td>
+                          <td className="wrap-anywhere px-3 py-2">
+                            <span className="flex items-center gap-2">
+                              <AIReqEmployeeAvatar employeeNumber={employeeNumber} />
+                              <span>{nameZh || "—"}</span>
+                            </span>
+                          </td>
+                          <td className="wrap-anywhere px-3 py-2">{nameEn || "—"}</td>
+                          <td className="wrap-anywhere px-3 py-2">{nickname || "—"}</td>
+                          <td className="wrap-anywhere px-3 py-2">{department || "—"}</td>
                         </tr>
                       ))}
                       {!visible.length && (

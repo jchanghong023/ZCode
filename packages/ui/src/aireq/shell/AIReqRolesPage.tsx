@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useAIReq } from "../AIReqContext.js";
+import { AIReqEmployeeAvatar } from "../AIReqEmployeeAvatar.js";
 import { hasProjectRole, type AIReqProjectRole } from "../contract.js";
 import { displayEmployeeNumber, getEmployeeId } from "../identity.js";
 import { AIREQ_PAGE_CONTENT_CLASSNAME, AIREQ_PAGE_TITLE_CLASSNAME } from "./pageLayout.js";
@@ -299,12 +300,17 @@ export function AIReqRolesPage() {
                         }) => (
                           <tr key={employeeId} className="hover:bg-surface-hover">
                             <td className="wrap-anywhere px-4 py-3 text-foreground">
-                              {name?.[zh ? "zh" : "en"] || "—"}
-                              {employeeId === currentEmployee && (
-                                <span className="ml-2 text-ui-sm text-foreground-subtle">
-                                  {zh ? "本人" : "You"}
+                              <span className="flex items-center gap-2">
+                                <AIReqEmployeeAvatar employeeNumber={employeeNumber} />
+                                <span>
+                                  {name?.[zh ? "zh" : "en"] || "—"}
+                                  {employeeId === currentEmployee && (
+                                    <span className="ml-2 text-ui-sm text-foreground-subtle">
+                                      {zh ? "本人" : "You"}
+                                    </span>
+                                  )}
                                 </span>
-                              )}
+                              </span>
                             </td>
                             <td className="px-4 py-2">
                               <div className="flex items-center justify-between gap-2">

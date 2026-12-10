@@ -13,7 +13,8 @@ export interface AIReqObjectRef {
   irId: string;
 }
 export const AIREQ_ALLOWLIST_UPLOAD_LIMIT = 4 * 1024 * 1024;
-export const AIREQ_EMPLOYEE_ACCOUNT_PATTERN = /^(?:[a-z][0-9]{8}|[0-9]{9})$/;
+export const AIREQ_EMPLOYEE_ACCOUNT_PATTERN = /^(?:[a-z][0-9]{8}|[0-9]{9}|cwx[0-9]{7})$/;
+export const AIREQ_EMPLOYEE_NUMBER_PATTERN = /^(?:[0-9]{8}|wx[0-9]{7})$/;
 export interface AIReqDirectoryPerson {
   account: string;
   employeeNumber: string;

@@ -51,6 +51,7 @@ export type {
 export {
   AIREQ_ALLOWLIST_UPLOAD_LIMIT,
   AIREQ_EMPLOYEE_ACCOUNT_PATTERN,
+  AIREQ_EMPLOYEE_NUMBER_PATTERN,
   AIREQ_ROLE_ADMINISTRATOR,
   AIREQ_CONTRACT_VERSION,
   AIREQ_AGENT_DETAILS,
@@ -82,6 +83,7 @@ export interface AIReqApplicationProps {
   platform: IPlatformService;
   clientId: string;
   connected: boolean;
+  employeeAvatarUrlTemplate?: string;
   operator: { employeeNumber: string; leave(): void };
 }
 export type AIReqMainView =

@@ -245,12 +245,12 @@ function EmployeeLoginScreen({
                 />
                 {canEdit && (
                   <p id="employee-id-help" className="text-ui-caption text-foreground-subtle">
-                    1 个小写字母加 8 位数字，或 9 位数字账号。
+                    1 个小写字母加 8 位数字、9 位数字或 cwx 加 7 位数字。
                   </p>
                 )}
                 {formatError && (
                   <EntryError id="employee-id-error">
-                    请输入 1 个小写字母加 8 位数字，或 9 位数字账号。
+                    请输入 1 个小写字母加 8 位数字、9 位数字或 cwx 加 7 位数字。
                   </EntryError>
                 )}
               </div>

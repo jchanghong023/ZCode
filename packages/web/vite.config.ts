@@ -134,6 +134,9 @@ export default defineConfig(({ mode }) => {
       "import.meta.env.VITE_ZCODE_BASE_URL": JSON.stringify(zcodeEndpointOrigin),
       // 兼容旧 Web runtime 读取名；新代码统一读 VITE_ZCODE_BASE_URL。
       "import.meta.env.VITE_ZCODE_ENDPOINT_ORIGIN": JSON.stringify(zcodeEndpointOrigin),
+      "import.meta.env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE": JSON.stringify(
+        env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE?.trim() ?? "",
+      ),
     },
     build: {
       rolldownOptions: {

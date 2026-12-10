@@ -12,6 +12,7 @@ import {
   invalidateYunlongProjectRequirements,
 } from "./yunlong-edge-fixture.ts";
 import { holdAIReqReply } from "./aireq-navigation-transport.ts";
+import { employeeAvatarOrigin, stubEmployeeAvatars } from "./employee-avatar-fixture.ts";
 
 const lander = "Lander开发";
 const release2 = "2026release2";
@@ -2059,6 +2060,51 @@ test("未分配数为零的总览只给出全部需求入口，进入后仍在�
     await expect(total(page, "共 2 条需求")).toBeVisible();
     for (const row of rows) await expect(requirement(page, row.title)).toBeVisible();
   });
+});
+
+test("项目总览当前责任人与 IR 创建人按各自工号显示头像", async ({ page }) => {
+  test.setTimeout(45_000);
+  await stubEmployeeAvatars(page);
+  await enterWorkbench(page);
+  const title = "头像验收需求";
+  await withSourceProject(
+    "头像验收",
+    [
+      {
+        title,
+        original: "虚构头像验收需求。",
+        release: { id: "99006", name: "头像验收版本" },
+        fields: {
+          createDate: daysAgo(3),
+          turnAnalysisTime: daysAgo(35),
+          delivererOwner: "演示责任人 00001234",
+          creator: "演示创建人 cwx0000427",
+        },
+      },
+    ],
+    async (project) => {
+      await refreshToInclude(page, project.name);
+      await chooseProject(page, project.name);
+      const stay = page.locator("[data-aireq-overview-entry]").filter({ hasText: title });
+      const owner = stay.locator('[data-slot="avatar-image"]');
+      await expect(stay).toContainText("演示责任人 00001234");
+      await expect(owner).toHaveAttribute("src", `${employeeAvatarOrigin}/00001234/120`);
+      await expect(owner).toBeVisible();
+
+      await page.getByRole("button", { name: "查看本版本的 1 条需求", exact: true }).click();
+      await page.getByRole("button", { name: "列配置", exact: true }).click();
+      const columns = page.getByRole("dialog", { name: "列配置", exact: true });
+      await columns.getByRole("searchbox", { name: "搜索字段" }).fill("创建人");
+      await columns.getByRole("checkbox", { name: "创建人", exact: true }).check();
+      await expect(columns.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+      await page.keyboard.press("Escape");
+      const creatorCell = page.getByRole("cell", { name: "演示创建人 wx0000427", exact: true });
+      await creatorCell.scrollIntoViewIfNeeded();
+      const creator = creatorCell.locator('[data-slot="avatar-image"]');
+      await expect(creator).toHaveAttribute("src", `${employeeAvatarOrigin}/wx0000427/120`);
+      await expect(creator).toBeVisible();
+    },
+  );
 });
 
 test("停留与文档更新列表在宽窄桌面按上限显示并可展开，更新入口打开对应 IR 文档", async ({

@@ -88,6 +88,7 @@ async function prepareDevelopment(env: Record<string, string>, options: Deployme
     "VIDAIMOCK_BIN",
     "ZCODE_PUBLIC_ORIGIN",
     "ZCODE_CLOUDDRAGON_IMAGE_ORIGIN",
+    "VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE",
     "ZCODE_TRUSTED_PROXY_IPS",
   ]);
   // concurrently 会继承父进程环境；开发分支只保留平台变量和明确支持的启动输入。

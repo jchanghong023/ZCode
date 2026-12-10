@@ -1,4 +1,5 @@
-import { displayEmployeeNumber, getEmployeeId } from "../identity.js";
+import { getEmployeeId } from "../identity.js";
+import { AIReqPersonLabel } from "../AIReqEmployeeAvatar.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   CircleCheck,
@@ -296,7 +297,7 @@ export function AIReqProposalRow({
                     "owner",
                     <>
                       {zh ? "当前责任人" : "Current owner"} ·{" "}
-                      {displayEmployeeNumber(proposalPerson(item, "owner") || "—")}
+                      <AIReqPersonLabel value={proposalPerson(item, "owner")} />
                     </>,
                   )}
                 </div>
@@ -565,16 +566,10 @@ function RequirementCell({
     case "requester":
     case "designOwner":
     case "developmentOwner":
-    case "testingOwner": {
-      const person = displayEmployeeNumber(proposalPerson(item, column) ?? "");
-      return (
-        <span title={person} className="block truncate">
-          {person || "—"}
-        </span>
-      );
-    }
+    case "testingOwner":
+      return <AIReqPersonLabel value={proposalPerson(item, column)} />;
     case "submitter":
-      return <span className="font-mono">{displayEmployeeNumber(item.submittedBy || "—")}</span>;
+      return <AIReqPersonLabel value={item.submittedBy} />;
     case "date":
       return <ProposalDateCell value={item.createdAt} zh={zh} locale={locale} />;
     case "estimatedWorkloadManday": {
@@ -595,9 +590,20 @@ function RequirementCell({
       if (value === undefined) return "—";
       if (proposalColumns[column].group === "date")
         return <ProposalDateCell value={value} zh={zh} locale={locale} />;
-      const person = proposalColumns[column].group === "people";
+      if (proposalColumns[column].group === "people") {
+        if (Array.isArray(value)) {
+          return (
+            <span className="flex flex-col items-start gap-1">
+              {value.map((entry, index) => (
+                <AIReqPersonLabel key={index} value={entry} />
+              ))}
+            </span>
+          );
+        }
+        return <AIReqPersonLabel value={String(value)} />;
+      }
       const text = Array.isArray(value)
-        ? value.map((entry) => (person ? displayEmployeeNumber(entry) : entry)).join("、")
+        ? value.join("、")
         : typeof value === "boolean"
           ? value
             ? zh
@@ -606,9 +612,7 @@ function RequirementCell({
             : zh
               ? "否"
               : "No"
-          : person
-            ? displayEmployeeNumber(String(value))
-            : String(value);
+          : String(value);
       return (
         <span title={text} className="line-clamp-2">
           {text}

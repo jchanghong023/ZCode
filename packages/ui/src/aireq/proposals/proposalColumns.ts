@@ -35,7 +35,7 @@ export const proposalColumns = {
   iterateId: { zh: "迭代", en: "Iteration", width: 128, group: "basic" },
   subType: { zh: "需求类型", en: "Requirement type", width: 120, group: "basic" },
   baseline: { zh: "基线状态", en: "Baseline status", width: 120, group: "basic" },
-  creator: { zh: "创建人", en: "Creator", width: 112, group: "people" },
+  creator: { zh: "创建人", en: "Creator", width: 156, group: "people" },
   relatedOwner: { zh: "关联责任人", en: "Related owner", width: 120, group: "people" },
   modifiedBy: { zh: "需求更新人", en: "Updated by", width: 120, group: "people" },
   developEndTime: {

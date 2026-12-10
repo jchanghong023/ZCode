@@ -10,6 +10,7 @@ import { useZCodeStore } from "@/store/StoreProvider.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { displayEmployeeNumber, getEmployeeId } from "../identity.js";
 import { useAIReq } from "../AIReqContext.js";
+import { AIReqEmployeeAvatar } from "../AIReqEmployeeAvatar.js";
 
 export function AIReqWorkspaceFooter({
   onOpenSettings,
@@ -72,6 +73,7 @@ export function AIReqWorkspaceFooter({
       <WorkspaceSidebarFooter
         className="border-l border-border py-0 pr-0 pl-3"
         onSettingsButtonClick={onOpenSettings}
+        profileAvatar={<AIReqEmployeeAvatar employeeNumber={view?.employeeNumber} size="default" />}
         profileAriaLabel={
           zh ? `工号与界面菜单，${profile}` : `Employee and interface menu, ${profile}`
         }
