@@ -27,7 +27,7 @@ describe("co-creation agents through the public API", () => {
         connectST(config.testerEmployeeId),
         connectRedST(config.testerEmployeeId),
         connectRedST(),
-        connectRedST("y00000000"),
+        connectRedST("g00000000"),
       ]);
       let revoke: (() => Promise<void>) | undefined;
       try {
@@ -289,7 +289,7 @@ describe("co-creation agents through the public API", () => {
         connectST(),
         connectRedST(),
         connectRedST(config.otherEmployeeId),
-        connectRedST("y00000000"),
+        connectRedST("g00000000"),
       ]);
       let revoke: (() => Promise<void>) | undefined;
       try {

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  AIREQ_ALLOWLIST_UPLOAD_LIMIT,
+  AIREQ_EMPLOYEE_ACCOUNT_PATTERN,
   AIREQ_PROPOSAL_COLUMNS,
   AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH,
 } from "@zcode/services/aireq";
@@ -42,7 +44,7 @@ const actionSchema = z.union([
     type: z.enum(["addProjectRoleMember", "removeProjectRoleMember"]),
     operationId: id,
     projectId: id,
-    employeeId: z.string().regex(/^[a-z][0-9]{8}$/),
+    employeeId: z.string().regex(AIREQ_EMPLOYEE_ACCOUNT_PATTERN),
     role: z.enum(["development", "testing"]),
   }),
   z.strictObject({
@@ -72,6 +74,16 @@ const draftFields = z
 
 /** 精确白名单拒绝退役路径；配置读取统一经 bootstrap，不为本地读取端口保留 RPC。 */
 export const argumentSchemas = {
+  "allowlist.read": z.tuple([]),
+  "allowlist.import": z.tuple([
+    z
+      .instanceof(Uint8Array)
+      .refine(({ byteLength }) => byteLength > 0 && byteLength <= AIREQ_ALLOWLIST_UPLOAD_LIMIT),
+    z.boolean(),
+    revision,
+  ]),
+  "allowlist.export": z.tuple([]),
+  "directory.searchPeople": z.tuple([z.string().max(100)]),
   readPresence: z.tuple([]),
   validateDocumentVersion: z.tuple([target]),
   readWorkflow: z.tuple([workflowTargetSchema]),

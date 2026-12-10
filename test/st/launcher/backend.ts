@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { developmentPaths } from "../../../scripts/start-production.ts";
 import { prepareVidaiMockOmpProfile } from "../../../scripts/vidaimock.ts";
+import { seedAnonymousAllowlist } from "../../anonymous-allowlist.ts";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const host = "127.0.0.1";
@@ -135,6 +136,7 @@ async function prepareZone(
     prepareVidaiMockOmpProfile(configRoot),
   ]);
   for (const result of prepared) if (result.status === "rejected") throw result.reason;
+  seedAnonymousAllowlist(data);
   // 文件必须实际存在，才能验证拒绝的是普通文件而非不存在的路径。
   if (zone === "yellow") await writeFile(join(workspace, "package.json"), "{}\n", { flag: "wx" });
   return {

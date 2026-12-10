@@ -1,3 +1,4 @@
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { e2eWebOrigin } from "./runtime.ts";
 
@@ -15,7 +16,7 @@ function newContext(browser: Browser, headers?: Record<string, string>) {
 
 async function signIn(page: Page) {
   await page.goto("/");
-  await page.getByRole("textbox", { name: "工号", exact: true }).fill(employee);
+  await page.getByRole("textbox", { name: "账号", exact: true }).fill(employee);
   await page.getByRole("button", { name: "进入工作台", exact: true }).click();
   await expect(page.getByTestId("aireq-project-progress")).toBeVisible();
 }
@@ -44,7 +45,7 @@ test("伪造的 X-Forwarded-For 不影响在线名单访问 IP", async ({ browse
     const cells = roster(page)
       .getByRole("row")
       .filter({
-        has: page.getByRole("cell", { name: employee, exact: true }),
+        has: page.getByRole("cell", { name: fixtureEmployeeNumber(employee), exact: true }),
       })
       .getByRole("cell");
     await expect(cells).toHaveCount(2);
@@ -65,7 +66,7 @@ test("深浅主题下在线名单可打开并读出工号与直连 IP", async ({
   const light = roster(page)
     .getByRole("row")
     .filter({
-      has: page.getByRole("cell", { name: employee, exact: true }),
+      has: page.getByRole("cell", { name: fixtureEmployeeNumber(employee), exact: true }),
     });
   await expect(light.getByRole("cell").nth(1)).toHaveText("127.0.0.1");
   await page.keyboard.press("Escape");
@@ -79,7 +80,7 @@ test("深浅主题下在线名单可打开并读出工号与直连 IP", async ({
   const dark = roster(page)
     .getByRole("row")
     .filter({
-      has: page.getByRole("cell", { name: employee, exact: true }),
+      has: page.getByRole("cell", { name: fixtureEmployeeNumber(employee), exact: true }),
     });
   await expect(dark.getByRole("cell").nth(1)).toHaveText("127.0.0.1");
   await expect(roster(page).getByRole("columnheader")).toHaveText(["工号", "访问 IP"]);

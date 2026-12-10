@@ -111,7 +111,7 @@ test("默认需求列表与近期版本卡片不展示云龙内部 ID，业务�
   const fixture = addFixture("标识展示", title, release);
   try {
     await page.goto("/");
-    await page.getByRole("textbox", { name: "工号", exact: true }).fill(employee);
+    await page.getByRole("textbox", { name: "账号", exact: true }).fill(employee);
     await page.getByRole("button", { name: "进入工作台", exact: true }).click();
     await refreshToInclude(page, fixture.project.name);
     await chooseProject(page, fixture.project.name);

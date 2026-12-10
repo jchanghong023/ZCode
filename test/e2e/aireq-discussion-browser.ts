@@ -1,16 +1,17 @@
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { e2eRoot, e2eWebOrigin, type E2EZone } from "./runtime.ts";
 
 export const yellowEmployee = "a00000001";
-export const redAdministrator = "y00000000";
+export const redAdministrator = "g00000000";
 export const requirementsModelId = "zcode-chat";
 
 export type DiscussionAgent = "需求" | "方案";
 export type DiscussionIR = { id: string; title: string };
 
 export async function signIn(page: Page, employee: string) {
-  await page.getByRole("textbox", { name: "工号", exact: true }).fill(employee);
+  await page.getByRole("textbox", { name: "账号", exact: true }).fill(employee);
   await page.getByRole("button", { name: "进入工作台", exact: true }).click();
 }
 
@@ -61,6 +62,20 @@ export async function openProject(page: Page, project: string) {
   await page.getByRole("combobox", { name: "项目", exact: true }).click();
   await page.getByRole("option", { name: project, exact: true }).click();
   await projectRequirementsEntry(page).click();
+}
+
+export async function openProjectRoles(page: Page) {
+  await page.getByRole("button", { name: "权限管理", exact: true }).click();
+  await page.getByRole("menuitem", { name: "项目角色", exact: true }).click();
+}
+
+export async function pickDirectoryPerson(page: Page, trigger: Locator, account: string) {
+  await trigger.click();
+  await page.getByRole("combobox", { name: "搜索人员", exact: true }).fill(account);
+  await page
+    .getByRole("option")
+    .filter({ has: page.getByText(fixtureEmployeeNumber(account), { exact: true }) })
+    .click();
 }
 
 export async function startDiscussionProject(

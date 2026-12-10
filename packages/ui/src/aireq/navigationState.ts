@@ -26,7 +26,7 @@ export function restoreNavigationOverlay(saved: unknown): NavigationOverlay {
 
 export function restoreMainView(saved: unknown): AIReqMainView {
   return (
-    (["chat", "projectProgress", "proposals", "roles", "skillDesign"] as const).find(
+    (["chat", "projectProgress", "proposals", "roles", "allowlist", "skillDesign"] as const).find(
       (view) => view === saved,
     ) ?? "projectProgress"
   );

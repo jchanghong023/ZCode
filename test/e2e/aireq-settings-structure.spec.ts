@@ -1,11 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const exact = (name: string) => ({ name, exact: true });
-const administrator = "y00000000";
+const administrator = "g00000000";
 
 async function signIn(page: Page) {
   await page.goto("/");
-  await page.getByRole("textbox", exact("工号")).fill(administrator);
+  await page.getByRole("textbox", exact("账号")).fill(administrator);
   await page.getByRole("button", exact("进入工作台")).click();
 }
 

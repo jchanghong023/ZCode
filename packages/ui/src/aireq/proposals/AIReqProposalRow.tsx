@@ -1,3 +1,4 @@
+import { displayEmployeeNumber } from "../identity.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   CircleCheck,
@@ -290,7 +291,8 @@ export function AIReqProposalRow({
                   {cellEditor(
                     "owner",
                     <>
-                      {zh ? "当前责任人" : "Current owner"} · {proposalPerson(item, "owner") || "—"}
+                      {zh ? "当前责任人" : "Current owner"} ·{" "}
+                      {displayEmployeeNumber(proposalPerson(item, "owner") || "—")}
                     </>,
                   )}
                 </div>
@@ -560,7 +562,7 @@ function RequirementCell({
     case "designOwner":
     case "developmentOwner":
     case "testingOwner": {
-      const person = proposalPerson(item, column);
+      const person = displayEmployeeNumber(proposalPerson(item, column) ?? "");
       return (
         <span title={person} className="block truncate">
           {person || "—"}
@@ -568,7 +570,7 @@ function RequirementCell({
       );
     }
     case "submitter":
-      return <span className="font-mono">{item.submittedBy || "—"}</span>;
+      return <span className="font-mono">{displayEmployeeNumber(item.submittedBy || "—")}</span>;
     case "date":
       return <ProposalDateCell value={item.createdAt} zh={zh} locale={locale} />;
     case "estimatedWorkloadManday": {
@@ -589,8 +591,9 @@ function RequirementCell({
       if (value === undefined) return "—";
       if (proposalColumns[column].group === "date")
         return <ProposalDateCell value={value} zh={zh} locale={locale} />;
+      const person = proposalColumns[column].group === "people";
       const text = Array.isArray(value)
-        ? value.join("、")
+        ? value.map((entry) => (person ? displayEmployeeNumber(entry) : entry)).join("、")
         : typeof value === "boolean"
           ? value
             ? zh
@@ -599,7 +602,9 @@ function RequirementCell({
             : zh
               ? "否"
               : "No"
-          : String(value);
+          : person
+            ? displayEmployeeNumber(String(value))
+            : String(value);
       return (
         <span title={text} className="line-clamp-2">
           {text}

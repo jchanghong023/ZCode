@@ -9,6 +9,7 @@ import type { AIReqRequirementListSyncReceipt } from "@zcode/services/aireq";
 import { openProduction } from "../../packages/server/src/aireq/production-store.js";
 import type { RequirementListSnapshot } from "../../packages/server/src/aireq/requirement-list-transfer.js";
 import { AIReqService } from "../../packages/server/src/aireq/service.js";
+import { seedAnonymousAllowlist } from "../anonymous-allowlist.js";
 
 it("项目交接真实排队：固定受理目录，在前一轮传输完成后读取最新正文", async () => {
   const root = await mkdtemp(join(tmpdir(), "aireq-handoff-"));
@@ -16,6 +17,7 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
   vi.stubEnv("ZCODE_CLOUDDRAGON_MODE", "mock");
   vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_DB", cloudDragonDb);
   vi.stubEnv("ZCODE_EMBEDDED_CLOUDDRAGON", "0");
+  seedAnonymousAllowlist(join(root, "yellow"));
   const store = openProduction("yellow", join(root, "yellow"), join(root, "exchange"));
   const firstTransfer = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();

@@ -1,3 +1,8 @@
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
+import {
+  openProjectRoles as openRolesNavigation,
+  pickDirectoryPerson,
+} from "./aireq-discussion-browser.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,13 +18,13 @@ import { USER_INSTRUCTIONS_MAX_BYTES } from "@zcode/shared";
 import { holdAIReqReply } from "./aireq-navigation-transport.ts";
 
 const project = "协作平台开发";
-const administrator = "y00000000";
+const administrator = "g00000000";
 const member = "a00000273";
 const exact = (name: string) => ({ name, exact: true });
 
 async function signIn(page: Page, employee = administrator, url = "/") {
   await page.goto(url);
-  await page.getByRole("textbox", exact("工号")).fill(employee);
+  await page.getByRole("textbox", exact("账号")).fill(employee);
   await page.getByRole("button", exact("进入工作台")).click();
 }
 
@@ -54,14 +59,17 @@ async function chooseProject(page: Page) {
 }
 
 async function openRoles(page: Page) {
-  await page.getByRole("button", exact("角色管理")).click();
+  await openRolesNavigation(page);
   await chooseProject(page);
 }
 
 const developerList = (page: Page) => page.getByRole("table", exact("开发名单"));
-const memberRow = (page: Page) => developerList(page).getByRole("row").filter({ hasText: member });
+const memberRow = (page: Page) =>
+  developerList(page)
+    .getByRole("row")
+    .filter({ hasText: fixtureEmployeeNumber(member) });
 const removeMember = (page: Page) =>
-  memberRow(page).getByRole("button", exact(`从开发名单删除 ${member}`));
+  memberRow(page).getByRole("button", exact(`从开发名单删除 ${fixtureEmployeeNumber(member)}`));
 const addDeveloper = (page: Page) => page.getByRole("button", exact("添加开发成员"));
 const roleSummary = (page: Page) => page.getByRole("status").filter({ hasText: "我的项目角色：" });
 
@@ -454,15 +462,24 @@ test("管理员添加和删除开发成员，普通成员看到本人角色且�
   const memberPage = await page.context().newPage();
   try {
     await addDeveloper(page).click();
-    await developerList(page).getByRole("textbox", exact("成员工号")).fill(member);
+    await pickDirectoryPerson(
+      page,
+      developerList(page).getByRole("button", exact("选择成员")),
+      member,
+    );
     const heldBootstrap = transport("bootstrap");
     await developerList(page).getByRole("button", exact("确认添加")).click();
     const bootstrap = await heldBootstrap;
     // 命令真实回执已交付，原表单按成功收起且无提交失败提示。
-    await expect(developerList(page).getByRole("textbox", exact("成员工号"))).toHaveCount(0);
+    await expect(developerList(page).getByRole("button", exact("选择成员"))).toHaveCount(0);
     await expect(page.locator("#role-member-error")).toHaveCount(0);
     bootstrap.release();
     await expect(memberRow(page)).toBeVisible();
+    await expect(developerList(page).getByRole("columnheader")).toHaveText(["名称", "工号"]);
+    await expect(memberRow(page).getByRole("cell").first()).toHaveText("测试成员 31");
+    await expect(memberRow(page).getByRole("cell").nth(1)).toContainText(
+      fixtureEmployeeNumber(member),
+    );
 
     await signIn(memberPage, member);
     await openRoles(memberPage);
@@ -535,7 +552,7 @@ test("红区角色名单实时更新，方案讨论不受项目角色变更影�
   await expect(page.getByText(/^已提交交接：/)).toBeVisible();
   const red = e2eWebOrigin("red");
   await signIn(page, administrator, red);
-  await page.getByRole("button", exact("角色管理")).click();
+  await openRolesNavigation(page);
   const picker = (target: Page) => target.getByRole("combobox", exact("项目"));
   await selectOption(page, picker(page), otherProject);
 
@@ -543,23 +560,28 @@ test("红区角色名单实时更新，方案讨论不受项目角色变更影�
   const applicant = await applicantContext.newPage();
   const table = (target: Page, role: string) => target.getByRole("table", exact(`${role}名单`));
   const row = (target: Page, role: string) =>
-    table(target, role).getByRole("row").filter({ hasText: actor });
+    table(target, role)
+      .getByRole("row")
+      .filter({ hasText: fixtureEmployeeNumber(actor) });
   const add = (target: Page, role: string) => target.getByRole("button", exact(`添加${role}成员`));
   const remove = (target: Page, role: string) =>
-    row(target, role).getByRole("button", exact(`从${role}名单删除 ${actor}`));
+    row(target, role).getByRole(
+      "button",
+      exact(`从${role}名单删除 ${fixtureEmployeeNumber(actor)}`),
+    );
   const openEntry = (target: Page) => target.getByRole("button", exact(`讨论方案 · ${title}`));
   const summary = (role: string) =>
     roleSummary(applicant).getByText(`我的项目角色：${role}`, { exact: true });
   const openLists = async () => {
-    await applicant.getByRole("button", exact("角色管理")).click();
+    await openRolesNavigation(applicant);
     await selectOption(applicant, picker(applicant), otherProject);
   };
   async function addActor(role: string) {
     await add(page, role).click();
-    const field = table(page, role).getByRole("textbox", exact("成员工号"));
+    const field = table(page, role).getByRole("button", exact("选择成员"));
     await expect(field).toBeFocused();
-    await field.fill(actor);
-    await field.press("Enter");
+    await pickDirectoryPerson(page, field, actor);
+    await table(page, role).getByRole("button", exact("确认添加")).click();
     return field;
   }
   async function deleteActor(role: string) {
@@ -580,13 +602,18 @@ test("红区角色名单实时更新，方案讨论不受项目角色变更影�
 
     await addActor("测试");
     await expect(summary("测试")).toBeVisible();
+    await expect(table(page, "测试").getByRole("columnheader")).toHaveText(["名称", "工号"]);
+    await expect(row(page, "测试").getByRole("cell").first()).toHaveText("测试成员 32");
+    await expect(row(page, "测试").getByRole("cell").nth(1)).toContainText(
+      fixtureEmployeeNumber(actor),
+    );
     await expect(row(applicant, "测试").getByText("本人", { exact: true })).toBeVisible();
     await expect(remove(applicant, "测试")).toBeDisabled();
     await expect(row(applicant, "开发")).toHaveCount(0);
     await expect(add(page, "测试")).toBeFocused();
     const duplicate = await addActor("测试");
     await expect(table(page, "测试").getByRole("alert")).toHaveText("该工号已在当前角色名单中。");
-    await expect(duplicate).toHaveValue(actor);
+    await expect(duplicate).not.toHaveText("选择人员");
     // The inline edit's draft is not a list member.
     await table(page, "测试").getByRole("button", exact("取消")).click();
     await expect(row(page, "测试")).toHaveCount(1);

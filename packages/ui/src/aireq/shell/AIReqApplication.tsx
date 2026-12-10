@@ -15,7 +15,7 @@ import { ConfirmDialogHost } from "@/ConfirmDialog.js";
 import { AlertDialogHost } from "@/AlertDialogHost.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { V4BaseConnectionContext } from "@/v4/V4ConversationContext.js";
-import { setEmployeeId } from "../identity.js";
+import { displayEmployeeNumber, setEmployeeId } from "../identity.js";
 import type { AIReqApplicationProps } from "../contract.js";
 import { AIReqDataSourceProvider } from "../data-source.js";
 import { AIReqProvider } from "../AIReqContext.js";
@@ -76,7 +76,7 @@ export function AIReqApplication(props: AIReqApplicationProps) {
                   initialUser={{
                     id: identity.employeeId,
                     username: identity.employeeId,
-                    displayName: identity.employeeId,
+                    displayName: displayEmployeeNumber(identity.employeeId),
                   }}
                 >
                   <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-ui-base text-foreground">

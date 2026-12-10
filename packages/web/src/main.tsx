@@ -189,6 +189,17 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
     }, delay);
   };
 
+  const denyAdmission = () => {
+    currentServices = undefined;
+    application = null;
+    connectionNotice = null;
+    renderWebEntryConnection({
+      status: "failed",
+      message: "当前账号未加入系统白名单，请联系管理员或切换账号。",
+      retry: () => void connect(),
+    });
+  };
+
   const connect = async (): Promise<void> => {
     if (disposed || !isCurrentEntry() || connecting || activeSocket !== null) {
       return;
@@ -200,11 +211,12 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
     const attempt = ++attemptGeneration;
     let retry = false;
     let attemptClosed = false;
+    let admissionDenied = false;
+    const nativeUrl = new URL(bootstrap.wsUrl);
+    nativeUrl.searchParams.set("employeeId", employeeNumber);
+    nativeUrl.searchParams.set("clientId", webClientId);
+    nativeUrl.searchParams.set("pageId", pageId);
     try {
-      const nativeUrl = new URL(bootstrap.wsUrl);
-      nativeUrl.searchParams.set("employeeId", employeeNumber);
-      nativeUrl.searchParams.set("clientId", webClientId);
-      nativeUrl.searchParams.set("pageId", pageId);
       const services = await connectViaWebSocket(nativeUrl.toString(), {
         signal: connectionLifetime.signal,
         onOpenSocket: (ws) => {
@@ -222,6 +234,11 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
           attemptClosed = true;
           activeSocket = null;
           closed = true;
+          if (event.code === 4003) {
+            admissionDenied = true;
+            if (!connecting) denyAdmission();
+            return;
+          }
           // 原因：刷新时的正常关闭/端点离开不是传输异常；保留生命周期日志、断线提示与重连。
           const message = `[web] RPC transport closed (code=${event.code}, reason=${event.reason || "none"})`;
           if (event.code === 1000 || event.code === 1001) logger.info(message);
@@ -247,6 +264,23 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
       attemptGeneration += 1;
       closeActiveSocket();
       closed = true;
+      // 浏览器不公开升级失败的 HTTP 状态，从同一个入口读取白名单拒绝原因。
+      if (!admissionDenied) {
+        nativeUrl.protocol = nativeUrl.protocol === "wss:" ? "https:" : "http:";
+        const response = await fetch(nativeUrl, {
+          cache: "no-store",
+          signal: AbortSignal.any([connectionLifetime.signal, AbortSignal.timeout(2000)]),
+        }).catch(() => undefined);
+        if (disposed || !isCurrentEntry()) return;
+        admissionDenied =
+          response?.status === 403 &&
+          (await response.json().catch(() => undefined))?.error?.code === "NOT_ALLOWLISTED";
+      }
+      if (disposed || !isCurrentEntry()) return;
+      if (admissionDenied) {
+        denyAdmission();
+        return;
+      }
       if (!currentServices) {
         logger.warn("[web] Initial connection failed", error);
         renderWebEntryConnection({

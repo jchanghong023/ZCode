@@ -1,3 +1,4 @@
+import { displayEmployeeNumber } from "../identity.js";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Clock3, FileText, Maximize2, MessageSquareText, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
@@ -585,7 +586,9 @@ function RequirementComments({
                 <TextSection
                   label={label}
                   body={text}
-                  meta={[author, createdAt].filter(Boolean).join(" · ")}
+                  meta={[author && displayEmployeeNumber(author), createdAt]
+                    .filter(Boolean)
+                    .join(" · ")}
                   zh={zh}
                   action={
                     id && (

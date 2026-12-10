@@ -5,7 +5,7 @@ import type {
   AIReqWorkflowView,
 } from "./types.js";
 
-export const AIREQ_ROLE_ADMINISTRATOR = "y00000000";
+export const AIREQ_ROLE_ADMINISTRATOR = "g00000000";
 
 export function hasProjectRole(
   view: Pick<AIReqWorkflowView, "projectRoleMembers"> | undefined,

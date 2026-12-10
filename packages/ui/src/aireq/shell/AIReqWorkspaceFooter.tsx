@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button.js";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { getEmployeeId } from "../identity.js";
+import { displayEmployeeNumber, getEmployeeId } from "../identity.js";
+import { useAIReq } from "../AIReqContext.js";
 
 export function AIReqWorkspaceFooter({
   onOpenSettings,
@@ -23,7 +24,10 @@ export function AIReqWorkspaceFooter({
   const zh = locale === "zh-CN";
   const motionTheme = useZCodeStore((state) => state.theme === "zai-motion");
   const setTheme = useZCodeStore((state) => state.setTheme);
-  const employeeId = getEmployeeId();
+  const view = useAIReq()?.view;
+  const employeeNumber = view?.employeeNumber ?? displayEmployeeNumber(getEmployeeId());
+  const employeeName = view?.employeeName?.[zh ? "zh" : "en"];
+  const profile = employeeName ? `${employeeName} ${employeeNumber}` : employeeNumber;
   const nextTheme = motionTheme ? DEFAULT_AIREQ_THEME : "zai-motion";
   const ThemeIcon = motionTheme ? Moon : Sun;
 
@@ -69,16 +73,23 @@ export function AIReqWorkspaceFooter({
         className="border-l border-border py-0 pr-0 pl-3"
         onSettingsButtonClick={onOpenSettings}
         profileAriaLabel={
-          zh
-            ? `工号与界面菜单，当前工号 ${employeeId}`
-            : `Employee and interface menu, ${employeeId}`
+          zh ? `工号与界面菜单，${profile}` : `Employee and interface menu, ${profile}`
         }
-        profileLabel={<span title={employeeId}>{employeeId}</span>}
+        profileLabel={
+          <span className="inline-flex items-baseline gap-1 whitespace-nowrap" title={profile}>
+            {employeeName && (
+              <>
+                <span className="max-w-16 truncate xl:max-w-28">{employeeName}</span>{" "}
+              </>
+            )}
+            <span className="shrink-0">{employeeNumber}</span>
+          </span>
+        }
         customMenuContent={
           <>
             <DropdownMenuItem onSelect={onLogout}>
               <LogOut className="size-4" />
-              {zh ? "切换工号" : "Switch employee"}
+              {zh ? "切换账号" : "Switch employee"}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>

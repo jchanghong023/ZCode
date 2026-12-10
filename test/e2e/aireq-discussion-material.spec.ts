@@ -1,3 +1,8 @@
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
+import {
+  openProjectRoles as openRolesNavigation,
+  pickDirectoryPerson,
+} from "./aireq-discussion-browser.ts";
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -249,7 +254,10 @@ test("红区方案讨论：原生写入后撤销作者测试角色，原回合�
     .getByRole("table", { name: "测试名单", exact: true })
     .getByRole("row")
     .filter({ hasText: employee });
-  const remove = page.getByRole("button", { name: `从测试名单删除 ${employee}`, exact: true });
+  const remove = page.getByRole("button", {
+    name: `从测试名单删除 ${fixtureEmployeeNumber(employee)}`,
+    exact: true,
+  });
   const confirm = page
     .getByRole("dialog", { name: "删除角色成员", exact: true })
     .getByRole("button", { name: "确认删除", exact: true });
@@ -261,12 +269,16 @@ test("红区方案讨论：原生写入后撤销作者测试角色，原回合�
   }
 
   try {
-    await page.getByRole("button", { name: "角色管理", exact: true }).click();
+    await openRolesNavigation(page);
     await page.getByRole("combobox", { name: "项目", exact: true }).click();
     await page.getByRole("option", { name: project, exact: true }).click();
     await expect(member).toHaveCount(0);
     await page.getByRole("button", { name: "添加测试成员", exact: true }).click();
-    await page.getByRole("textbox", { name: "成员工号", exact: true }).fill(employee);
+    await pickDirectoryPerson(
+      page,
+      page.getByRole("button", { name: "选择成员", exact: true }),
+      employee,
+    );
     await page.getByRole("button", { name: "确认添加", exact: true }).click();
     await expect(member).toBeVisible();
 

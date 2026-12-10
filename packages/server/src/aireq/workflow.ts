@@ -1,6 +1,7 @@
 import {
   AIREQ_ROLE_ADMINISTRATOR,
   hasProjectRole,
+  type AIReqAllowlist,
   type AIReqCommand,
   type AIReqCommandTarget,
   type AIReqDiscussionAgent,
@@ -40,6 +41,12 @@ import {
   syncProjectNames,
 } from "./project-settings.js";
 import { mergeSourceRequirement, type AIReqCatalogue } from "./catalogue-source.js";
+import {
+  assertDirectoryAccount,
+  readDirectoryAccount,
+  readDirectoryEmployeeNumber,
+  readEmployeeName,
+} from "./system-allowlist.js";
 import { readOmpDefaultModel } from "./agent-models.js";
 import { readAgentPrompt } from "./personalization.js";
 import {
@@ -78,20 +85,36 @@ export const workflowChanges = createEventEmitter<void>();
 const exchangeLog = createServiceLogger("aireq.exchange");
 
 onProductionOpen((store) => {
-  const persisted = store.get<WorkflowState>("workflow");
+  type StoredRoleMember = WorkflowState["projectRoleMembers"][number];
+  type LegacyRoleMember = Omit<StoredRoleMember, "employeeNumber"> & { employeeId: string };
+  const persisted = store.get<
+    Omit<WorkflowState, "projectRoleMembers"> & {
+      projectRoleMembers: (StoredRoleMember | LegacyRoleMember)[];
+    }
+  >("workflow");
   if (!persisted) return;
-  const { revision, projects, projectRoleMembers, requirements } = persisted;
-  const saved = { revision, projects, projectRoleMembers, requirements };
-  let interrupted = false;
+  let needsSave = false;
+  const allowlist = store.get<AIReqAllowlist>("systemAllowlist");
+  const existingAccounts = new Map(
+    allowlist?.members.map(({ account, employeeNumber }) => [account, employeeNumber]),
+  );
+  const projectRoleMembers = persisted.projectRoleMembers.flatMap((entry) => {
+    if ("employeeNumber" in entry) return [entry];
+    // 旧授权只有账号。首次迁移时只绑定现有白名单已知人员，避免以后误授给复用账号。
+    needsSave = true;
+    const employeeNumber = existingAccounts.get(entry.employeeId);
+    return employeeNumber ? [{ projectId: entry.projectId, role: entry.role, employeeNumber }] : [];
+  });
+  const saved: WorkflowState = { ...persisted, projectRoleMembers };
   for (const requirement of saved.requirements) {
     for (const review of requirement.documentReviews) {
       if (review.status !== "running") continue;
       review.status = "failed";
       review.report = "服务重启中断了本次评审，请重新发起。";
-      interrupted = true;
+      needsSave = true;
     }
   }
-  if (interrupted) {
+  if (needsSave) {
     saved.revision += 1;
     store.set("workflow", saved);
   }
@@ -420,10 +443,19 @@ export function notifyProjectSettingsChanged(): void {
   publishQueuedRedInputs(productionStore());
 }
 
+function activeProjectRoleMembers(source: WorkflowState) {
+  return source.projectRoleMembers.flatMap(({ employeeNumber, projectId, role }) => {
+    const employeeId = readDirectoryAccount(employeeNumber);
+    return employeeId ? [{ projectId, employeeId, employeeNumber, role }] : [];
+  });
+}
+
 export function canAccessSolution(projectId: string): boolean {
+  const view = { projectRoleMembers: activeProjectRoleMembers(state) };
+  const account = getEmployeeId();
   return (
-    hasProjectRole(state, projectId, getEmployeeId(), "development") ||
-    hasProjectRole(state, projectId, getEmployeeId(), "testing")
+    hasProjectRole(view, projectId, account, "development") ||
+    hasProjectRole(view, projectId, account, "testing")
   );
 }
 
@@ -509,7 +541,12 @@ export function readWorkflowState(
   const view: AIReqWorkflowView = {
     revision: source.revision,
     roleAdministrator: getEmployeeId() === AIREQ_ROLE_ADMINISTRATOR,
-    projectRoleMembers: source.projectRoleMembers,
+    employeeName: readEmployeeName(getEmployeeId()),
+    employeeNumber: readDirectoryEmployeeNumber(getEmployeeId()),
+    projectRoleMembers: activeProjectRoleMembers(source).map((member) => ({
+      ...member,
+      name: readEmployeeName(member.employeeId),
+    })),
     projects: source.projects.map(projectSummary),
     ...summaries,
     ...(catalogue?.failures.length ? { releaseReadFailures: catalogue.failures } : {}),
@@ -569,6 +606,7 @@ export function applyWorkflowAction(
   commitReceipt?: (result: AIReqWorkflowResult) => void,
 ): { result: AIReqWorkflowResult; review?: DocumentReviewRun } {
   const targetProjectId = action.projectId ?? selection.projectId ?? "";
+  let roleEmployeeNumber: string | undefined;
   if (action.type === "addProjectRoleMember" || action.type === "removeProjectRoleMember") {
     if (getEmployeeId() !== AIREQ_ROLE_ADMINISTRATOR)
       throw businessRule("只有管理员可以修改项目角色名单。");
@@ -576,10 +614,11 @@ export function applyWorkflowAction(
       throw businessRule("请选择已有项目并输入有效工号。");
     if (action.employeeId === AIREQ_ROLE_ADMINISTRATOR)
       throw businessRule("管理员已拥有所有项目的开发和测试权限。");
+    roleEmployeeNumber = assertDirectoryAccount(action.employeeId);
     const exists = state.projectRoleMembers.some(
       (entry) =>
         entry.projectId === action.projectId &&
-        entry.employeeId === action.employeeId &&
+        entry.employeeNumber === roleEmployeeNumber &&
         entry.role === action.role,
     );
     if (action.type === "addProjectRoleMember" && exists)
@@ -675,7 +714,7 @@ export function applyWorkflowAction(
         } else if (recordConfirmedVersion(current, snapshot, getEmployeeId(), operation.startedAt))
           refreshReviewStaleness(current, snapshot);
       } else {
-        applyProposalMutation(next, action, targetProjectId);
+        applyProposalMutation(next, action, targetProjectId, roleEmployeeNumber!);
       }
       return true;
     },

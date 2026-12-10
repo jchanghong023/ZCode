@@ -9,7 +9,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog.js";
-import { Input } from "@/components/ui/input.js";
 import { Label } from "@/components/ui/label.js";
 import {
   Select,
@@ -21,13 +20,19 @@ import {
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useAIReq } from "../AIReqContext.js";
 import { hasProjectRole, type AIReqProjectRole } from "../contract.js";
-import { getEmployeeId } from "../identity.js";
+import { displayEmployeeNumber, getEmployeeId } from "../identity.js";
 import { AIREQ_PAGE_CONTENT_CLASSNAME, AIREQ_PAGE_TITLE_CLASSNAME } from "./pageLayout.js";
+import { AIReqPersonPicker } from "./AIReqPersonPicker.js";
 
 const roles = ["development", "testing"] as const;
 type RoleEdit =
   | { type: "addProjectRoleMember"; role: AIReqProjectRole }
-  | { type: "removeProjectRoleMember"; role: AIReqProjectRole; employeeId: string };
+  | {
+      type: "removeProjectRoleMember";
+      role: AIReqProjectRole;
+      employeeId: string;
+      employeeNumber: string;
+    };
 
 export function AIReqRolesPage() {
   const ai = useAIReq()!;
@@ -79,7 +84,7 @@ export function AIReqRolesPage() {
   }
 
   useEffect(() => {
-    if (!restoreFocusWhenReady.current || edit || busy) return;
+    if (!restoreFocusWhenReady.current || edit || !canEdit) return;
     restoreFocusWhenReady.current = false;
     const target = returnFocus.current;
     returnFocus.current = null;
@@ -88,7 +93,7 @@ export function AIReqRolesPage() {
       const { trigger, role } = target;
       (trigger.isConnected && !trigger.disabled ? trigger : addButtons.current[role])?.focus();
     });
-  }, [busy, edit]);
+  }, [canEdit, edit]);
 
   function closeAdd() {
     setEdit(undefined);
@@ -99,12 +104,8 @@ export function AIReqRolesPage() {
     event.preventDefault();
     if (!edit || !project || !canEdit || submitting.current) return;
     const employeeId = deleting?.employeeId ?? employee.trim();
-    if (!/^[a-z][0-9]{8}$/.test(employeeId)) {
-      setError(
-        zh
-          ? "请输入一个小写字母和八位数字组成的工号。"
-          : "Enter one lowercase letter followed by eight digits.",
-      );
+    if (!employeeId) {
+      setError(zh ? "请从系统白名单选择人员。" : "Select a person from the system allowlist.");
       setRequestFailed(false);
       return;
     }
@@ -120,11 +121,10 @@ export function AIReqRolesPage() {
         employeeId,
       });
       if (result) {
-      if (deleting) {
-        restoreFocusWhenReady.current = true;
-        setEdit(undefined);
-      }
-        else closeAdd();
+        if (deleting) {
+          restoreFocusWhenReady.current = true;
+          setEdit(undefined);
+        } else closeAdd();
       } else setRequestFailed(true);
     } finally {
       submitting.current = false;
@@ -137,7 +137,7 @@ export function AIReqRolesPage() {
       <div className={`${AIREQ_PAGE_CONTENT_CLASSNAME} space-y-7`}>
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0 space-y-1.5">
-            <h1 className={AIREQ_PAGE_TITLE_CLASSNAME}>{zh ? "角色管理" : "Role management"}</h1>
+            <h1 className={AIREQ_PAGE_TITLE_CLASSNAME}>{zh ? "项目角色" : "Project roles"}</h1>
             {!administrator && (
               <p className="text-ui-sm text-foreground-subtle">
                 {zh
@@ -235,10 +235,10 @@ export function AIReqRolesPage() {
                     <thead className="border-b border-border bg-card text-ui-sm text-foreground">
                       <tr>
                         <th scope="col" className="px-4 py-3 font-medium">
-                          {zh ? "工号" : "Employee ID"}
+                          {zh ? "名称" : "Name"}
                         </th>
-                        <th scope="col" className="px-4 py-3 text-right font-medium">
-                          {zh ? "操作" : "Actions"}
+                        <th scope="col" className="px-4 py-3 font-medium">
+                          {zh ? "工号" : "Employee ID"}
                         </th>
                       </tr>
                     </thead>
@@ -248,23 +248,17 @@ export function AIReqRolesPage() {
                           <td colSpan={2} className="px-4 py-3">
                             <form onSubmit={(event) => void submit(event)} className="space-y-2">
                               <div className="flex flex-wrap items-center gap-2">
-                                <Input
+                                <AIReqPersonPicker
                                   autoFocus
-                                  aria-label={zh ? "成员工号" : "Member employee ID"}
-                                  aria-invalid={Boolean(errorMessage)}
-                                  aria-describedby={errorMessage ? "role-member-error" : undefined}
-                                  value={employee}
-                                  onChange={(event) => {
-                                    setEmployee(event.target.value);
+                                  zh={zh}
+                                  label={zh ? "选择成员" : "Select member"}
+                                  selected={employee ? [employee] : []}
+                                  onChange={([account]) => {
+                                    setEmployee(account ?? "");
                                     setError("");
                                     setRequestFailed(false);
                                   }}
-                                  readOnly={busy}
-                                  placeholder={zh ? "输入工号" : "Enter employee ID"}
-                                  autoCapitalize="none"
-                                  autoComplete="off"
-                                  spellCheck={false}
-                                  className="min-w-28 flex-1 font-mono"
+                                  disabled={busy}
                                 />
                                 <Button
                                   type="button"
@@ -297,38 +291,52 @@ export function AIReqRolesPage() {
                           </td>
                         </tr>
                       )}
-                      {members.map(({ employeeId }) => (
-                        <tr key={employeeId} className="hover:bg-surface-hover">
-                          <td className="px-4 py-3 text-foreground">
-                            <span className="font-mono">{employeeId}</span>
-                            {employeeId === currentEmployee && (
-                              <span className="ml-2 text-ui-sm text-foreground-subtle">
-                                {zh ? "本人" : "You"}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-2 py-2 text-right">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={!canEdit}
-                              aria-label={
-                                zh
-                                  ? `从${title}删除 ${employeeId}`
-                                  : `Remove ${employeeId} from ${title.toLowerCase()}`
-                              }
-                              onClick={(event) =>
-                                startEdit(
-                                  { type: "removeProjectRoleMember", role, employeeId },
-                                  event.currentTarget,
-                                )
-                              }
-                            >
-                              {zh ? "删除" : "Remove"}
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
+                      {members.map(
+                        ({
+                          employeeId,
+                          employeeNumber = displayEmployeeNumber(employeeId),
+                          name,
+                        }) => (
+                          <tr key={employeeId} className="hover:bg-surface-hover">
+                            <td className="wrap-anywhere px-4 py-3 text-foreground">
+                              {name?.[zh ? "zh" : "en"] || "—"}
+                              {employeeId === currentEmployee && (
+                                <span className="ml-2 text-ui-sm text-foreground-subtle">
+                                  {zh ? "本人" : "You"}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono">{employeeNumber}</span>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={!canEdit}
+                                  aria-label={
+                                    zh
+                                      ? `从${title}删除 ${employeeNumber}`
+                                      : `Remove ${employeeNumber} from ${title.toLowerCase()}`
+                                  }
+                                  onClick={(event) =>
+                                    startEdit(
+                                      {
+                                        type: "removeProjectRoleMember",
+                                        role,
+                                        employeeId,
+                                        employeeNumber,
+                                      },
+                                      event.currentTarget,
+                                    )
+                                  }
+                                >
+                                  {zh ? "删除" : "Remove"}
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        ),
+                      )}
                       {!members.length && !adding && (
                         <tr>
                           <td
@@ -380,8 +388,8 @@ export function AIReqRolesPage() {
                 <DialogTitle>{zh ? "删除角色成员" : "Remove role member"}</DialogTitle>
                 <DialogDescription>
                   {zh
-                    ? `从「${project?.name}」的${roleTitle(deleting.role)}删除 ${deleting.employeeId}？`
-                    : `Remove ${deleting.employeeId} from the ${roleTitle(deleting.role).toLowerCase()} list in ${project?.name}?`}
+                    ? `从「${project?.name}」的${roleTitle(deleting.role)}删除 ${deleting.employeeNumber}？`
+                    : `Remove ${deleting.employeeNumber} from the ${roleTitle(deleting.role).toLowerCase()} list in ${project?.name}?`}
                 </DialogDescription>
               </DialogHeader>
               {errorMessage && (

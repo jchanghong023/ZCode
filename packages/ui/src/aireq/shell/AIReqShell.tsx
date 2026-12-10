@@ -27,6 +27,7 @@ import { AIReqTopNavigation } from "./AIReqTopNavigation.js";
 import { useRecentReleaseOverview } from "../projects/useRecentReleaseOverview.js";
 import { ScopedPageTitle } from "./ScopedPageTitle.js";
 import { AIReqRolesPage } from "./AIReqRolesPage.js";
+import { AIReqAllowlistPage } from "./AIReqAllowlistPage.js";
 import { AIReqMotion } from "./AIReqMotion.js";
 import { AIReqProposalWorkspace } from "./AIReqProposalWorkspace.js";
 import { AIReqWorkspaceActiveContext } from "./AIReqWorkspaceActiveContext.js";
@@ -217,6 +218,7 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
   if (ai.mainView === "projectProgress")
     content = <AIReqProjectDocumentsPage overview={overview} />;
   else if (ai.mainView === "roles") content = <AIReqRolesPage />;
+  else if (ai.mainView === "allowlist") content = <AIReqAllowlistPage />;
   else if (!project && ai.view && ai.selectionReady)
     content = (
       <div className="m-auto space-y-3 p-6 text-foreground-subtle">

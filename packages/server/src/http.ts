@@ -50,12 +50,24 @@ import {
 } from "./aireq/contract.js";
 import type { AIReqIdentity } from "@zcode/services/aireq";
 import { bindWebChatConnection } from "./chat/service.js";
+import {
+  isAIReqEmployeeAllowed,
+  onSystemAllowlistChanged,
+  readDirectoryEmployeeNumber,
+} from "./aireq/system-allowlist.js";
 
 type ConnectionData = (
-  | { kind: "aireq"; identity: AIReqIdentity; ip: string | null; pageId?: string }
+  | {
+      kind: "aireq";
+      identity: AIReqIdentity;
+      ip: string | null;
+      pageId?: string;
+      employeeNumber?: string;
+    }
   | { kind: "chat"; clientId: string }
 ) & {
   leavePresence?: () => void;
+  leaveAllowlist?: () => void;
   transport?: ReturnType<typeof wrapWebSocket>;
 };
 
@@ -518,10 +530,16 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
       });
     } catch {
       return c.json(
-        { error: { code: "INVALID_IDENTITY", message: "工号或客户端身份无效。" } },
+        { error: { code: "INVALID_IDENTITY", message: "账号或客户端身份无效。" } },
         400,
       );
     }
+    c.header("Cache-Control", "no-store");
+    if (!isAIReqEmployeeAllowed(identity.employeeId))
+      return c.json(
+        { error: { code: "NOT_ALLOWLISTED", message: "当前账号未加入系统白名单。" } },
+        403,
+      );
     const ip = presenceIP(
       c.env.server.requestIP(c.req.raw)?.address,
       c.req.header("x-forwarded-for"),
@@ -529,7 +547,13 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
     );
     if (
       c.env.server.upgrade(c.req.raw, {
-        data: { kind: "aireq", identity, ip, pageId },
+        data: {
+          kind: "aireq",
+          identity,
+          ip,
+          pageId,
+          employeeNumber: readDirectoryEmployeeNumber(identity.employeeId),
+        },
         headers: c.res.headers,
       })
     ) {
@@ -627,8 +651,21 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
             ]);
             setupChannelServer(transport.socket, options.chatServices, overrides, chatExposure);
           } else {
-            ws.data.leavePresence = registerAIReqConnection(services, ws.data.identity, ws.data.ip);
-            setupAIReqChannelServer(transport.socket, services, ws.data.identity, ws.data.pageId);
+            const { identity, ip, pageId, employeeNumber } = ws.data;
+            const checkAdmission = () => {
+              if (
+                isAIReqEmployeeAllowed(identity.employeeId) &&
+                readDirectoryEmployeeNumber(identity.employeeId) === employeeNumber
+              )
+                return true;
+              ws.close(4003, "AIReq allowlist");
+              return false;
+            };
+            if (!checkAdmission()) return;
+            const listener = onSystemAllowlistChanged(checkAdmission);
+            ws.data.leaveAllowlist = () => listener.dispose();
+            ws.data.leavePresence = registerAIReqConnection(services, identity, ip);
+            setupAIReqChannelServer(transport.socket, services, identity, pageId);
           }
         } catch (error) {
           ws.data.leavePresence?.();
@@ -648,6 +685,7 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
         try {
           ws.data.transport?.close();
         } finally {
+          ws.data.leaveAllowlist?.();
           ws.data.leavePresence?.();
         }
       },

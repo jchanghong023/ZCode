@@ -69,7 +69,7 @@ const total = (page: Page, text: string) =>
 
 async function enterWorkbench(page: Page, identity = employee) {
   await page.goto("/");
-  await page.getByRole("textbox", { name: "工号", exact: true }).fill(identity);
+  await page.getByRole("textbox", { name: "账号", exact: true }).fill(identity);
   await page.getByRole("button", { name: "进入工作台", exact: true }).click();
   await expect(page.getByTestId("aireq-project-progress")).toBeVisible();
   await expect(projectPicker(page)).toBeEnabled();
@@ -438,7 +438,7 @@ test.describe("1100 × 700 文档键盘阅读", () => {
       await expect(selectedRow.getByText(records[0].businessNo, { exact: true })).toBeInViewport({
         ratio: 1,
       });
-      await expect(selectedRow.getByText(new RegExp(`${employee}$`))).toBeInViewport({ ratio: 1 });
+      await expect(selectedRow.getByText(new RegExp(`${employee.slice(-8)}$`))).toBeInViewport({ ratio: 1 });
       await expect(draft).toBeInViewport({ ratio: 1 });
       await expect(
         materials.getByRole("heading", { name: "导航验收业务需求", exact: true }),
@@ -489,7 +489,7 @@ const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISO
 
 test("总览原位切换版本并更新四项指标，历史版本和未分配仍可进入", async ({ page }) => {
   test.setTimeout(90_000);
-  await enterWorkbench(page, "y00000000");
+  await enterWorkbench(page, "g00000000");
   const recent = { id: "99001", name: "近期验证" };
   const next = { id: "99002", name: "交付验证" };
   const historic = { id: "99003", name: "历史验证" };
@@ -573,7 +573,7 @@ test("总览原位切换版本并更新四项指标，历史版本和未分配�
     await expect(metric("已有正式定版文档")).toHaveText("0");
     await expect(metric("停留 ≥30 天")).toHaveText("1");
     const stayEntry = overview.locator(`[data-aireq-overview-entry="${records[0].businessNo}"]`);
-    await expect(stayEntry).toHaveAccessibleName(/分析.*a00000001.*\d+ 天/);
+    await expect(stayEntry).toHaveAccessibleName(/分析.*00000001.*\d+ 天/);
     await expect(overview.getByRole("button", { name: /补录日期/ })).toHaveAccessibleName(
       /当前责任人\s*—.*停留时间\s*—/,
     );
@@ -609,12 +609,14 @@ test("总览原位切换版本并更新四项指标，历史版本和未分配�
         if (isDark) await theme.press("Enter");
         await expect(done.locator("span").first()).toHaveText("33.3%");
         await expect(done.locator("span").last()).toHaveText("1 条");
-        await expect.poll(async () => {
-          const color = await aged.evaluate((el) => getComputedStyle(el).color);
-          const warning = await agedRow.evaluate((el) => getComputedStyle(el).color);
-          const ordinary = await metric("需求总数").evaluate((el) => getComputedStyle(el).color);
-          return color === warning && color !== ordinary;
-        }).toBe(true);
+        await expect
+          .poll(async () => {
+            const color = await aged.evaluate((el) => getComputedStyle(el).color);
+            const warning = await agedRow.evaluate((el) => getComputedStyle(el).color);
+            const ordinary = await metric("需求总数").evaluate((el) => getComputedStyle(el).color);
+            return color === warning && color !== ordinary;
+          })
+          .toBe(true);
         if (isDark) {
           const expectContrast = async () => {
             await expect.poll(() => textContrast(recentDate)).toBeGreaterThanOrEqual(4.5);
@@ -626,7 +628,9 @@ test("总览原位切换版本并更新四项指标，历史版本和未分配�
           await theme.hover();
           await page.keyboard.press("Tab");
           await recentChoice.focus();
-          await expect.poll(() => recentChoice.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
+          await expect
+            .poll(() => recentChoice.evaluate((el) => el.matches(":focus-visible")))
+            .toBe(true);
           await expectContrast();
           await theme.press("Enter");
         }
@@ -647,7 +651,7 @@ test("总览原位切换版本并更新四项指标，历史版本和未分配�
     await materials
       .getByRole("button", { name: "确认需求 V1 定版（1 个文件）", exact: true })
       .click();
-    await expect(materials.getByText("确认人 y00000000", { exact: true })).toBeVisible();
+    await expect(materials.getByText("确认人 00000000", { exact: true })).toBeVisible();
     await sideWorkspace(page).getByRole("button", { name: "收起文档", exact: true }).click();
     await page.getByRole("button", { name: "项目总览", exact: true }).press("Enter");
     await expect(stayEntry).toBeFocused();
@@ -737,7 +741,10 @@ test("总览查看全部未完成需求时，滚轮只滚动需求行，到底�
       expect(await top(heading)).toBe(headingTop);
       expect(await top(header)).toBe(headerTop);
 
-      const scrollArea = section.getByRole("region", { name: await heading.innerText(), exact: true });
+      const scrollArea = section.getByRole("region", {
+        name: await heading.innerText(),
+        exact: true,
+      });
       await scrollArea.hover();
       await page.mouse.wheel(0, 2500);
       await expect
@@ -780,7 +787,9 @@ test("没有 Release 的项目仍可从总览和未分配入口读取全部 IR",
       for (const viewport of overviewViewports) {
         await page.setViewportSize(viewport);
         const empty = page.getByRole("region", { name: "暂无近期版本", exact: true });
-        await expect(empty.getByText("近 12 个月没有版本新增需求。", { exact: true })).toBeVisible();
+        await expect(
+          empty.getByText("近 12 个月没有版本新增需求。", { exact: true }),
+        ).toBeVisible();
         await expect(page.locator("[data-aireq-release-summary]")).toHaveCount(0);
         const all = empty.getByRole("button", { name: "查看项目全部需求", exact: true });
         await expect(all).toBeInViewport({ ratio: 1 });
@@ -788,7 +797,10 @@ test("没有 Release 的项目仍可从总览和未分配入口读取全部 IR",
         await expect(total(page, "共 1 条需求")).toBeVisible();
         await expect(requirement(page, title)).toBeVisible();
         await page.goBack();
-        const unassigned = page.getByRole("button", { name: "未分配到版本 · 1 条需求", exact: true });
+        const unassigned = page.getByRole("button", {
+          name: "未分配到版本 · 1 条需求",
+          exact: true,
+        });
         await expect(unassigned).toBeInViewport({ ratio: 1 });
         await unassigned.press("Enter");
         await expect(total(page, "匹配 1 条 · 当前范围共 1 条")).toBeVisible();
@@ -830,7 +842,7 @@ for (const viewport of [
       .not.toBe(unfocusedShadow);
     await page.keyboard.press("Enter");
     const employeeMenu = page.getByRole("menu").filter({
-      has: page.getByRole("menuitem", { name: "切换工号", exact: true }),
+      has: page.getByRole("menuitem", { name: "切换账号", exact: true }),
     });
     await expect(employeeMenu).toBeVisible();
     await expect(page.getByTestId("login-trigger")).toHaveAttribute("aria-expanded", "true");
@@ -928,7 +940,9 @@ test("跳过链接、帮助、列表与会话之间恢复键盘焦点", async ({
           await expect(discuss.locator("svg.lucide-messages-square")).toBeVisible();
         }
         await discuss.press("Enter");
-        await expect(page.getByRole("heading", { name: title, level: 1, exact: true })).toBeFocused();
+        await expect(
+          page.getByRole("heading", { name: title, level: 1, exact: true }),
+        ).toBeFocused();
         await page.getByRole("button", { name: "返回需求共创", exact: true }).press("Enter");
         await expect(discuss).toBeFocused();
       }
@@ -1526,7 +1540,9 @@ test("需求共创显示当前排序与精简列状态，深色无匹配时筛�
   for (const viewport of overviewViewports) {
     await page.setViewportSize(viewport);
     await search(page).focus();
-    await expect.poll(() => textContrast(search(page), "::placeholder")).toBeGreaterThanOrEqual(4.5);
+    await expect
+      .poll(() => textContrast(search(page), "::placeholder"))
+      .toBeGreaterThanOrEqual(4.5);
     const keyword = list
       .getByRole("button", { name: "编辑关键词", exact: true })
       .getByText("关键词：", { exact: true });
@@ -1539,7 +1555,9 @@ test("需求共创显示当前排序与精简列状态，深色无匹配时筛�
     await list.getByRole("button", { name: "列配置", exact: true }).click();
     const fields = page.getByRole("list", { name: "已选字段顺序", exact: true });
     await expect(fields.getByRole("listitem").filter({ hasText: "标题" })).toContainText("独立列");
-    await expect(fields.getByRole("listitem").filter({ hasText: "测试责任人" })).toContainText("宽度足够时显示");
+    await expect(fields.getByRole("listitem").filter({ hasText: "测试责任人" })).toContainText(
+      "宽度足够时显示",
+    );
     await page.keyboard.press("Escape");
   }
 });
@@ -1598,15 +1616,23 @@ test("两条 IR 独立文档、真实分栏拖动、滚动和路径经标签切�
         if (narrow) await expect(discuss.locator("svg.lucide-messages-square")).toBeVisible();
         else await expect(discuss.getByText("讨论需求", { exact: true })).toBeVisible();
         await expect(divider).toHaveCSS("cursor", "col-resize");
-        await expect.poll(() => divider.evaluate((el) => getComputedStyle(el, "::before").height)).toBe("32px");
+        await expect
+          .poll(() => divider.evaluate((el) => getComputedStyle(el, "::before").height))
+          .toBe("32px");
         const start = Number(await divider.getAttribute("aria-valuenow"));
         await divider.press("ArrowLeft");
-        await expect.poll(async () => Number(await divider.getAttribute("aria-valuenow"))).toBeLessThan(start);
+        await expect
+          .poll(async () => Number(await divider.getAttribute("aria-valuenow")))
+          .toBeLessThan(start);
         await divider.press("ArrowRight");
-        await expect.poll(async () => Number(await divider.getAttribute("aria-valuenow"))).toBeCloseTo(start, 1);
+        await expect
+          .poll(async () => Number(await divider.getAttribute("aria-valuenow")))
+          .toBeCloseTo(start, 1);
         await page.getByRole("button", { name: "列配置", exact: true }).click();
         const fields = page.getByRole("list", { name: "已选字段顺序", exact: true });
-        await expect(fields.getByRole("listitem").filter({ hasText: "需求编号" })).toContainText(narrow ? "并入标题" : "独立列");
+        await expect(fields.getByRole("listitem").filter({ hasText: "需求编号" })).toContainText(
+          narrow ? "并入标题" : "独立列",
+        );
         await page.keyboard.press("Escape");
         if (narrow) {
           const idSort = table.getByRole("button", { name: "需求编号", exact: true });

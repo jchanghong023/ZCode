@@ -2,6 +2,8 @@ import type { OriginalImage } from "@zcode/shared/aireq-original";
 import type { AIReqPresenceSnapshot } from "./presence.js";
 import type { AIReqBackendView, AIReqDataSource } from "./data-source.js";
 import type {
+  AIReqAllowlist,
+  AIReqDirectoryPerson,
   AIReqCommand,
   AIReqNativeSessionRef,
   AIReqMaterialReadRequest,
@@ -26,7 +28,7 @@ import type {
   AIReqRequirementListSyncReceipt,
 } from "./types.js";
 /** Typed operations on the existing binary Channel RPC. */
-export const AIREQ_CONTRACT_VERSION = 46;
+export const AIREQ_CONTRACT_VERSION = 47;
 export type AIReqCommandTarget = Pick<AIReqWorkflowTarget, "projectId" | "irId">;
 export interface AIReqRemoteWorkflow {
   view: AIReqWorkflowView;
@@ -44,6 +46,13 @@ interface Operation<A extends unknown[], R> {
 
 /** 仅保留实际 RPC；提示词读取由 bootstrap 提供，本地读取端口不是远程操作。 */
 export interface AIReqRemoteOperations {
+  "allowlist.read": Operation<[], AIReqAllowlist>;
+  "allowlist.import": Operation<
+    [bytes: Uint8Array, replace: boolean, revision: number],
+    AIReqAllowlist
+  >;
+  "allowlist.export": Operation<[], Uint8Array>;
+  "directory.searchPeople": Operation<[query: string], AIReqDirectoryPerson[]>;
   readPresence: Operation<[], AIReqPresenceSnapshot>;
   readWorkflow: Operation<[target: AIReqWorkflowTarget], AIReqRemoteWorkflow>;
   "projects.refreshSnapshot": Operation<[target: AIReqWorkflowTarget], AIReqRemoteWorkflow>;

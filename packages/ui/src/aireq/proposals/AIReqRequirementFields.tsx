@@ -1,3 +1,4 @@
+import { displayEmployeeNumber } from "../identity.js";
 import { ChevronRight } from "lucide-react";
 import { AIREQ_CLOUD_PROPOSAL_COLUMNS, type AIReqRequirementDetails } from "../contract.js";
 import { proposalColumns } from "./proposalColumns.js";
@@ -26,9 +27,26 @@ const fieldLabels: Record<string, readonly [zh: string, en: string]> = {
   attachment: ["附件", "Attachments"],
 };
 
+const peopleFields = new Set([
+  "submitter",
+  "delivererOwner",
+  "owner",
+  "seId",
+  "de",
+  "te",
+  "creator",
+  "modifiedBy",
+  "relatedOwner",
+]);
+
+function displayPersonnelField(value: string): string {
+  return value.replace(/\b(?:[a-z][0-9]{8}|[0-9]{9})\b/g, displayEmployeeNumber);
+}
+
 // 业务栏按字段语义展示；原始字段仍保留云龙返回的完整值。
 function businessFieldValue(name: string, raw: string | undefined, zh: boolean): string {
   if (!raw?.trim() || raw === "null") return "—";
+  if (peopleFields.has(name)) return displayPersonnelField(raw);
   if (
     Object.hasOwn(proposalColumns, name) &&
     proposalColumns[name as keyof typeof proposalColumns].group === "option"
@@ -118,7 +136,13 @@ export function AIReqRequirementFields({
           {fields.map(({ name, value }) => (
             <div key={name} className="space-y-0.5 py-2 wrap-anywhere">
               <dt className="font-mono text-ui-caption text-foreground-subtle">{name}</dt>
-              <dd className="whitespace-pre-wrap">{value === "" ? '""' : value}</dd>
+              <dd className="whitespace-pre-wrap">
+                {value === ""
+                  ? '""'
+                  : peopleFields.has(name)
+                    ? displayPersonnelField(value)
+                    : value}
+              </dd>
             </div>
           ))}
         </dl>

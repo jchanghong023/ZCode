@@ -1,3 +1,4 @@
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { holdAIReqReply } from "./aireq-navigation-transport.ts";
 import { e2eWebOrigin } from "./runtime.ts";
@@ -6,7 +7,7 @@ const first = "a00000461";
 const second = "a00000462";
 const third = "a00000463";
 const origin = e2eWebOrigin("yellow");
-const employeeField = (page: Page) => page.getByRole("textbox", { name: "工号", exact: true });
+const employeeField = (page: Page) => page.getByRole("textbox", { name: "账号", exact: true });
 const count = (page: Page, people: number) =>
   page.getByRole("button", { name: new RegExp(`^在线人数\\s*${people} 人$`) });
 const roster = (page: Page) => page.getByRole("dialog", { name: /^当前在线/ });
@@ -14,7 +15,7 @@ const row = (page: Page, employee: string) =>
   roster(page)
     .getByRole("row")
     .filter({
-      has: page.getByRole("cell", { name: employee, exact: true }),
+      has: page.getByRole("cell", { name: fixtureEmployeeNumber(employee), exact: true }),
     });
 
 function newContext(browser: Browser) {
@@ -76,8 +77,12 @@ test("匿名页面不计入在线，在线名单跨浏览器实时去重且最�
     await expect(count(duplicate, 2)).toBeVisible();
     await expect(row(a, second)).toHaveCount(1);
 
-    await duplicate.getByRole("button", { name: `工号与界面菜单，当前工号 ${second}` }).click();
-    await duplicate.getByRole("menuitem", { name: "切换工号", exact: true }).click();
+    await duplicate
+      .getByRole("button", {
+        name: new RegExp(`^工号与界面菜单，.*${fixtureEmployeeNumber(second)}$`),
+      })
+      .click();
+    await duplicate.getByRole("menuitem", { name: "切换账号", exact: true }).click();
     await expect(employeeField(duplicate)).toBeVisible();
     await expect(roster(a)).toHaveAccessibleName(/1 人/);
     await expect(row(a, second)).toHaveCount(0);

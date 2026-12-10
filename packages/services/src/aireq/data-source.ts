@@ -1,6 +1,8 @@
 import type { OriginalImage } from "@zcode/shared/aireq-original";
 import type { AIReqPresenceSnapshot } from "./presence.js";
 import type {
+  AIReqAllowlist,
+  AIReqDirectoryPerson,
   AIReqAction,
   AIReqWorkflowTarget,
   AIReqWorkflowView,
@@ -59,6 +61,14 @@ export interface AIReqSkillDesignServices {
   ): Promise<AIReqSkillSaveReceipt>;
 }
 export interface AIReqDataSource {
+  readSystemAllowlist(): Promise<AIReqAllowlist>;
+  importSystemAllowlist(
+    bytes: Uint8Array,
+    replace: boolean,
+    revision: number,
+  ): Promise<AIReqAllowlist>;
+  exportSystemAllowlist(): Promise<Uint8Array>;
+  searchDirectoryPeople(query: string): Promise<AIReqDirectoryPerson[]>;
   presence?: {
     read(): Promise<AIReqPresenceSnapshot>;
     subscribe(listener: (snapshot: AIReqPresenceSnapshot) => void): () => void;

@@ -1,3 +1,4 @@
+import { displayEmployeeNumber } from "../identity.js";
 import { useMemo } from "react";
 import { UsersRound } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
@@ -103,7 +104,9 @@ export function AIReqOnlinePresence() {
               <tbody className="divide-y divide-card-border bg-card">
                 {snapshot.rows.map((row) => (
                   <tr key={JSON.stringify([row.employeeId, row.ip])}>
-                    <td className="px-4 py-3 align-top font-mono tabular-nums">{row.employeeId}</td>
+                    <td className="px-4 py-3 align-top font-mono tabular-nums">
+                      {row.employeeNumber ?? displayEmployeeNumber(row.employeeId)}
+                    </td>
                     <td className="break-all px-4 py-3 align-top font-mono tabular-nums">
                       {row.ip ?? (zh ? "未知" : "Unknown")}
                     </td>

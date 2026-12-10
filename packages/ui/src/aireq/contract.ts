@@ -5,6 +5,8 @@ import type { AIReqWorkflowTarget } from "@zcode/services/aireq";
 // 本模块 UI 的具名业务 port；类型与纯派生仍由 services 公共契约唯一维护。
 export type { IServiceAccessor } from "@zcode/services";
 export type {
+  AIReqAllowlist,
+  AIReqDirectoryPerson,
   AIReqAction,
   AIReqPresenceSnapshot,
   AIReqDataSource,
@@ -46,6 +48,9 @@ export type {
   AIReqWorkflowView,
 } from "@zcode/services/aireq";
 export {
+  AIREQ_ALLOWLIST_UPLOAD_LIMIT,
+  AIREQ_EMPLOYEE_ACCOUNT_PATTERN,
+  AIREQ_ROLE_ADMINISTRATOR,
   AIREQ_CONTRACT_VERSION,
   AIREQ_AGENT_DETAILS,
   AIREQ_AGENT_ROLES,
@@ -76,7 +81,13 @@ export interface AIReqApplicationProps {
   connected: boolean;
   operator: { employeeNumber: string; leave(): void };
 }
-export type AIReqMainView = "chat" | "projectProgress" | "proposals" | "roles" | "skillDesign";
+export type AIReqMainView =
+  | "chat"
+  | "projectProgress"
+  | "proposals"
+  | "roles"
+  | "allowlist"
+  | "skillDesign";
 
 /** Shared draft commands; the Settings page remains the only pending-navigation owner. */
 export interface AIReqSettingsDraftActions {

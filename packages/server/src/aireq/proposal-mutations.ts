@@ -11,12 +11,13 @@ export function applyProposalMutation(
     }
   >,
   projectId: string,
+  employeeNumber: string,
 ): void {
   switch (action.type) {
     case "addProjectRoleMember":
       state.projectRoleMembers.push({
         projectId,
-        employeeId: action.employeeId,
+        employeeNumber,
         role: action.role,
       });
       break;
@@ -24,7 +25,7 @@ export function applyProposalMutation(
       state.projectRoleMembers = state.projectRoleMembers.filter(
         (entry) =>
           entry.projectId !== projectId ||
-          entry.employeeId !== action.employeeId ||
+          entry.employeeNumber !== employeeNumber ||
           entry.role !== action.role,
       );
       break;

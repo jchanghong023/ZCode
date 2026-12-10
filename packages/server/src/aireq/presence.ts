@@ -46,7 +46,7 @@ export class AIReqPresence {
 
   read(): AIReqPresenceSnapshot {
     const rows = [...this.rows.values()]
-      .map(({ employeeId, ip }) => ({ employeeId, ip }))
+      .map(({ employeeId, employeeNumber, ip }) => ({ employeeId, employeeNumber, ip }))
       .sort(
         (a, b) =>
           a.employeeId.localeCompare(b.employeeId) || (a.ip ?? "").localeCompare(b.ip ?? ""),
@@ -57,12 +57,12 @@ export class AIReqPresence {
     };
   }
 
-  connect(employeeId: string, ip: string | null): () => void {
+  connect(employeeId: string, ip: string | null, employeeNumber?: string): () => void {
     const key = JSON.stringify([employeeId, ip]);
     const existing = this.rows.get(key);
     if (existing) existing.connections += 1;
     else {
-      this.rows.set(key, { employeeId, ip, connections: 1 });
+      this.rows.set(key, { employeeId, employeeNumber, ip, connections: 1 });
       this.publish();
     }
     let connected = true;

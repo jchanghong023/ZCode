@@ -1,3 +1,8 @@
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
+import {
+  openProjectRoles as openRolesNavigation,
+  pickDirectoryPerson,
+} from "./aireq-discussion-browser.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
@@ -47,21 +52,23 @@ async function saveSetting(page: Page, name: string, receipt: string) {
 }
 
 async function openProjectRoles(page: Page) {
-  await button(page, "角色管理").click();
+  await openRolesNavigation(page);
   await page.getByRole("combobox", exact("项目")).click();
   await page.getByRole("option", exact(project)).click();
 }
 
 async function role(page: Page, member: string, name: "开发" | "测试", add: boolean) {
   const table = page.getByRole("table", exact(`${name}名单`));
-  const row = table.getByRole("row").filter({ hasText: member });
+  const row = table.getByRole("row").filter({ hasText: fixtureEmployeeNumber(member) });
   if (add) {
     await button(page, `添加${name}成员`).click();
-    await table.getByRole("textbox", exact("成员工号")).fill(member);
+    await pickDirectoryPerson(page, table.getByRole("button", exact("选择成员")), member);
     await table.getByRole("button", exact("确认添加")).click();
     await expect(row).toBeVisible();
   } else {
-    await row.getByRole("button", exact(`从${name}名单删除 ${member}`)).click();
+    await row
+      .getByRole("button", exact(`从${name}名单删除 ${fixtureEmployeeNumber(member)}`))
+      .click();
     await page
       .getByRole("dialog", exact("删除角色成员"))
       .getByRole("button", exact("确认删除"))
@@ -123,7 +130,7 @@ async function confirmAs(
   await confirm(page, scope, version, files).click();
   const record = docs(page)
     .getByRole("status")
-    .filter({ hasText: `确认人 ${employee}` });
+    .filter({ hasText: `确认人 ${employee.slice(-8)}` });
   await expect(record).toBeVisible();
   const signedVersion = docs(page).locator("[data-aireq-version-status]");
   await expect(signedVersion).toHaveText(`V${version} · 已定版`);

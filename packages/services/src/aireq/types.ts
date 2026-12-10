@@ -12,6 +12,22 @@ export interface AIReqObjectRef {
   projectId: string;
   irId: string;
 }
+export const AIREQ_ALLOWLIST_UPLOAD_LIMIT = 4 * 1024 * 1024;
+export const AIREQ_EMPLOYEE_ACCOUNT_PATTERN = /^(?:[a-z][0-9]{8}|[0-9]{9})$/;
+export interface AIReqDirectoryPerson {
+  account: string;
+  employeeNumber: string;
+  nameZh: string;
+  nameEn: string;
+  nickname: string;
+}
+export interface AIReqAllowlistMember extends AIReqDirectoryPerson {
+  department: string;
+}
+export interface AIReqAllowlist {
+  revision: number;
+  members: AIReqAllowlistMember[];
+}
 export const AIREQ_CLOUD_PROPOSAL_COLUMNS = [
   "domain",
   "iterateId",
@@ -215,6 +231,10 @@ export interface AIReqProjectRoleMember {
   employeeId: string;
   role: AIReqProjectRole;
 }
+export interface AIReqEmployeeName {
+  zh: string;
+  en: string;
+}
 export interface AIReqRequirementPersonnel {
   delivererOwner?: string;
   owner?: string;
@@ -275,7 +295,12 @@ export interface AIReqMaterialReadRequest extends Pick<
   releaseId: string;
 }
 export interface AIReqWorkflowView {
-  projectRoleMembers: AIReqProjectRoleMember[];
+  projectRoleMembers: (AIReqProjectRoleMember & {
+    name?: AIReqEmployeeName;
+    employeeNumber?: string;
+  })[];
+  employeeNumber?: string;
+  employeeName?: AIReqEmployeeName;
   roleAdministrator?: boolean;
   revision: number;
   projects: AIReqProject[];

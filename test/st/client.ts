@@ -230,7 +230,17 @@ async function connectSTTransport<T extends object>(
   return { guardedServices, services, close, rpc, probeRpc, isClosing: () => closing };
 }
 
-export function connectChatST(clientId = crypto.randomUUID()) {
+type ChatAgentConnection = Awaited<ReturnType<typeof connectWebChatAgent>>;
+interface ChatSTClient {
+  services: {
+    zcodeAgentService: ChatAgentConnection["agent"];
+    modelSelectionService: { getView: ChatAgentConnection["getModelCatalog"] };
+  };
+  close(): Promise<void>;
+  clientId: string;
+  probeRpc: RpcProbe;
+}
+export function connectChatST(clientId: string = crypto.randomUUID()): Promise<ChatSTClient> {
   const url = new URL("/ws/chat", config.baseUrl);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("clientId", clientId);

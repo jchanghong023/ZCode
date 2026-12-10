@@ -15,6 +15,7 @@ import { createServiceLogger } from "@zcode/services/logger";
 import { z } from "zod";
 import { businessRule } from "./errors.js";
 import { getEmployeeId } from "./identity.js";
+import { assertDirectoryAccount } from "./system-allowlist.js";
 
 const logger = createServiceLogger("clouddragon");
 const projectId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
@@ -376,6 +377,31 @@ export async function editCloudDragonRequirement(
   )
     throw businessRule("该字段为必填项。");
   if (isDeepStrictEqual(current, requested)) return { ir: await read(), status: "confirmed" };
+  if (
+    ["owner", "seId", "de", "te", "delivererOwner"].includes(field) &&
+    requested !== null &&
+    requested !== ""
+  )
+    assertDirectoryAccount(requested);
+  if (field === "relatedOwner" && requested !== null) {
+    const next = Array.isArray(requested)
+      ? requested
+      : typeof requested === "string"
+        ? requested.split(";").filter(Boolean)
+        : [requested];
+    const prior = Array.isArray(current)
+      ? current
+      : typeof current === "string"
+        ? current.split(";")
+        : [];
+    // 允许原样保留门户返回的结构化人员。匹配后消耗旧项，防止通过重复旧值新增条目。
+    const remaining = [...prior];
+    for (const account of next) {
+      const index = remaining.findIndex((entry) => isDeepStrictEqual(entry, account));
+      if (index < 0) assertDirectoryAccount(account);
+      else remaining.splice(index, 1);
+    }
+  }
   let args = [format === "json" ? "--field-json" : "--field", `${field}=${value}`];
   if (field === "process") {
     if (

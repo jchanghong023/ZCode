@@ -2,6 +2,8 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { E2EPorts } from "./runtime.ts";
+import { developmentPaths } from "../../scripts/start-production.ts";
+import { seedAnonymousAllowlist } from "../anonymous-allowlist.ts";
 
 // Do not pass developer model credentials, OMP profiles, or application overrides to the E2E services.
 const forwarded = new Set([
@@ -69,6 +71,8 @@ function allocatePorts(): E2EPorts {
 
 const root = await mkdtemp(join(resolve(tmpdir()), "aireq-e2e-"));
 try {
+  seedAnonymousAllowlist(developmentPaths(root, "yellow").data);
+  seedAnonymousAllowlist(developmentPaths(root, "red").data);
   const runner = Bun.spawn(
     [
       process.execPath,

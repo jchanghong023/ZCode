@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { loadPerformanceMode, logger } from "@zcode/ui";
+import {
+  AIREQ_EMPLOYEE_ACCOUNT_PATTERN as EMPLOYEE_ID,
+  loadPerformanceMode,
+  logger,
+} from "@zcode/ui";
 import { Button } from "@zcode/ui/button";
 import { Input } from "@zcode/ui/input";
 import { Label } from "@zcode/ui/label";
@@ -10,7 +14,6 @@ import { TriangleAlertIcon } from "lucide-react";
 import type { EmployeeEntryContract } from "./contract.js";
 
 const STORAGE_KEY = "zcode:employee-number";
-const EMPLOYEE_ID = /^[a-z][0-9]{8}$/;
 
 export type EmployeeEntryConnection =
   | { status: "connecting" }
@@ -40,7 +43,7 @@ export function createEmployeeEntry(): EmployeeEntryContract {
     ])
       localStorage.removeItem(key);
   } catch {
-    persistenceError = "浏览器存储不可用，本次工号不能在刷新后恢复。";
+    persistenceError = "浏览器存储不可用，本次账号不能在刷新后恢复。";
   }
   const publish = () => listeners.forEach((listener) => listener());
   return {
@@ -56,7 +59,7 @@ export function createEmployeeEntry(): EmployeeEntryContract {
       try {
         sessionStorage.setItem(STORAGE_KEY, next);
       } catch {
-        persistenceError = "浏览器存储不可用，本次工号不能在刷新后恢复。";
+        persistenceError = "浏览器存储不可用，本次账号不能在刷新后恢复。";
       }
       employeeNumber = next;
       publish();
@@ -65,7 +68,7 @@ export function createEmployeeEntry(): EmployeeEntryContract {
       try {
         sessionStorage.removeItem(STORAGE_KEY);
       } catch {
-        persistenceError = "无法清除浏览器保存的工号，请在浏览器设置中清除本站会话存储。";
+        persistenceError = "无法清除浏览器保存的账号，请在浏览器设置中清除本站会话存储。";
       }
       employeeNumber = null;
       publish();
@@ -134,7 +137,7 @@ function EmployeeLoginScreen({
   const validEmployeeId = EMPLOYEE_ID.test(trimmedValue);
   const formatError = !connection && showFormatError && trimmedValue !== "" && !validEmployeeId;
   useEffect(() => {
-    // 首次失败时入口仍挂载。显式聚焦恢复动作，切换工号则回到可编辑输入。
+    // 首次失败时入口仍挂载。显式聚焦恢复动作，切换账号则回到可编辑输入。
     if (connectionStatus === "failed") submitRef.current?.focus();
     else if (!connectionStatus) inputRef.current?.focus();
   }, [connectionStatus]);
@@ -193,7 +196,7 @@ function EmployeeLoginScreen({
             >
               <div className="space-y-2">
                 <Label htmlFor="aireq-employee-id" className="text-ui-base font-medium">
-                  工号
+                  账号
                 </Label>
                 <Input
                   id="aireq-employee-id"
@@ -221,21 +224,21 @@ function EmployeeLoginScreen({
                     // 非空不代表格式合法；粘贴后立即反馈，逐字输入时等用户离开字段再校验。
                     const inputEvent = event.nativeEvent;
                     setShowFormatError(
-                      inputEvent instanceof InputEvent && inputEvent.inputType === "insertFromPaste",
+                      inputEvent instanceof InputEvent &&
+                        inputEvent.inputType === "insertFromPaste",
                     );
                     setError("");
                   }}
                 />
                 {!connection && (
-                  <p
-                    id="employee-id-help"
-                    className="text-ui-caption text-foreground-subtle"
-                  >
-                    1 个小写字母 + 8 位数字，无需密码。
+                  <p id="employee-id-help" className="text-ui-caption text-foreground-subtle">
+                    1 个小写字母加 8 位数字，或 9 位数字账号。
                   </p>
                 )}
                 {formatError && (
-                  <EntryError id="employee-id-error">请输入 1 个小写字母和 8 位数字。</EntryError>
+                  <EntryError id="employee-id-error">
+                    请输入 1 个小写字母加 8 位数字，或 9 位数字账号。
+                  </EntryError>
                 )}
               </div>
               {error && <EntryError>{error}</EntryError>}
@@ -263,7 +266,7 @@ function EmployeeLoginScreen({
                     className="w-full"
                     onClick={() => owner.leave()}
                   >
-                    切换工号
+                    切换账号
                   </Button>
                 )}
               </div>

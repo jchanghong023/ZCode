@@ -3,7 +3,12 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { holdAIReqReply } from "./aireq-delivery-transport.ts";
-import { openProject, redAdministrator, signIn } from "./aireq-discussion-browser.ts";
+import {
+  openProject,
+  pickDirectoryPerson,
+  redAdministrator,
+  signIn,
+} from "./aireq-discussion-browser.ts";
 import { invalidateYunlongComments } from "./yunlong-edge-fixture.ts";
 import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
 
@@ -16,7 +21,7 @@ const analysisTitle = "明确需求延期的通知范围";
 async function openProjectRequirements(page: Page, { signIn = true } = {}) {
   if (signIn) {
     await page.goto("/");
-    await page.getByRole("textbox", { name: "工号", exact: true }).fill("a00000001");
+    await page.getByRole("textbox", { name: "账号", exact: true }).fill("a00000001");
     await page.getByRole("button", { name: "进入工作台", exact: true }).click();
   }
   await openProject(page, projectName);
@@ -49,7 +54,9 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
   const status = row.getByRole("combobox", { name: "编辑进展", exact: true });
   const rowMenu = row.getByRole("button", { name: `更多操作 · ${developmentTitle}`, exact: true });
   const instantSaveHint = "选择后立即保存到云龙";
+  const existingRelatedPerson = { account: "a00000005", name: "演示关联人员" };
   try {
+    updateOutsidePage("--field-json", `relatedOwner=${JSON.stringify([existingRelatedPerson])}`);
     await expect(status).toHaveText("开发");
     await expect(status).toHaveAccessibleDescription(instantSaveHint);
     await status.press("Enter");
@@ -88,10 +95,14 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     const ownerCell = row.getByRole("button", { name: "编辑当前责任人", exact: true });
     await ownerCell.click();
     const ownerEditor = page.getByRole("dialog", { name: "编辑当前责任人", exact: true });
-    await ownerEditor.getByRole("textbox", { name: "当前责任人", exact: true }).fill("a00000008");
+    await pickDirectoryPerson(
+      page,
+      ownerEditor.getByRole("button", { name: "当前责任人", exact: true }),
+      "a00000008",
+    );
     await ownerEditor.getByRole("button", { name: "保存", exact: true }).click();
     await expect(ownerEditor).toBeHidden();
-    await expect(ownerCell).toHaveText("a00000008");
+    await expect(ownerCell).toHaveText("00000008");
 
     await rowMenu.click();
     await page.getByRole("button", { name: "编辑字段", exact: true }).click();
@@ -148,7 +159,24 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await detailEditor.getByRole("button", { name: "放弃草稿", exact: true }).click();
     await expect(
       detailEditor.getByRole("button", { name: "编辑当前责任人", exact: true }),
-    ).toHaveText("a00000008");
+    ).toHaveText("00000008");
+    await detailEditor.getByRole("textbox", { name: "搜索字段" }).fill("关联责任人");
+    const related = detailEditor.getByRole("button", { name: "编辑关联责任人", exact: true });
+    await related.click();
+    const peoplePicker = detailEditor.getByRole("button", { name: "关联责任人", exact: true });
+    await pickDirectoryPerson(page, peoplePicker, "a00000008");
+    await page.keyboard.press("Escape");
+    await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(related).toHaveText(
+      JSON.stringify([{ ...existingRelatedPerson, account: "00000005" }, "00000008"]),
+    );
+    await related.click();
+    await peoplePicker.click();
+    await page.getByRole("option").filter({ hasText: "演示关联人员" }).click();
+    await page.keyboard.press("Escape");
+    await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(related).toHaveText('["00000008"]');
+    await detailEditor.getByRole("textbox", { name: "搜索字段" }).fill("");
     await detailEditor.getByRole("button", { name: "编辑微服务", exact: true }).click();
     const serviceValue = detailEditor.getByRole("textbox", { name: "微服务", exact: true });
     await expect(serviceValue).toHaveValue("待保存微服务");
@@ -209,6 +237,8 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
       "高",
       "--field-json",
       "serviceName=null",
+      "--field-json",
+      "relatedOwner=null",
       "--field",
       "delivererOwner=a00000003",
       "--field",
@@ -241,14 +271,14 @@ test("红区 IR 字段从交接读取，详情和表格均无编辑入口", asyn
 test("工号入口在失焦或粘贴后提示格式，修正后可回车进入工作台", async ({ page, context }) => {
   await page.setViewportSize({ width: 1100, height: 700 });
   await page.goto("/");
-  const field = page.getByRole("textbox", { name: "工号", exact: true });
+  const field = page.getByRole("textbox", { name: "账号", exact: true });
   const enter = page.getByRole("button", { name: "进入工作台", exact: true });
   const formatError = page
     .getByRole("alert")
-    .filter({ hasText: "请输入 1 个小写字母和 8 位数字。" });
+    .filter({ hasText: "请输入 1 个小写字母加 8 位数字，或 9 位数字账号。" });
 
   await expect(field).toBeFocused();
-  await expect(field).toHaveAccessibleDescription("1 个小写字母 + 8 位数字，无需密码。");
+  await expect(field).toHaveAccessibleDescription("1 个小写字母加 8 位数字，或 9 位数字账号。");
   await expect(enter).toBeDisabled();
   await field.press("x");
   await expect(enter).toBeDisabled();

@@ -1,3 +1,4 @@
+import { displayEmployeeNumber } from "../identity.js";
 import { readSafeLocalStorage } from "@/lib/browserEnvironment.js";
 import {
   AIREQ_PROPOSAL_COLUMNS,
@@ -460,6 +461,6 @@ export function proposalFilterLabel(
         if (value === "true") return zh ? "是" : "Yes";
         if (value === "false") return zh ? "否" : "No";
       }
-      return value;
+      return proposalColumns[column].group === "people" ? displayEmployeeNumber(value) : value;
   }
 }

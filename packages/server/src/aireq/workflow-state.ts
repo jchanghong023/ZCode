@@ -65,6 +65,6 @@ export interface BusinessOmpTurn extends BusinessOmpContext {
 export interface WorkflowState {
   revision: number;
   projects: Project[];
-  projectRoleMembers: AIReqProjectRoleMember[];
+  projectRoleMembers: (Omit<AIReqProjectRoleMember, "employeeId"> & { employeeNumber: string })[];
   requirements: RequirementGroup[];
 }

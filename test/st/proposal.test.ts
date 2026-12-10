@@ -82,9 +82,9 @@ describe("co-creation document versions through the public API", () => {
               track(connectRedST(config.otherEmployeeId)),
               track(connectRedST(config.testerEmployeeId)),
               track(connectRedST()),
-              track(connectRedST("y00000000")),
+              track(connectRedST("g00000000")),
               track(connectST(config.testerEmployeeId)),
-              track(connectST("y00000000")),
+              track(connectST("g00000000")),
             ]);
           const ordinaryActors = new Set(
             [business, developer, tester].map(({ identity }) => identity.employeeId),
@@ -361,8 +361,8 @@ describe("co-creation document versions through the public API", () => {
         const target = await takeRequirement(client, { projectId: project.id });
         const selection = proposalSelection(target);
         const [admin, redAdmin] = await Promise.all([
-          connectST("y00000000"),
-          connectRedST("y00000000"),
+          connectST("g00000000"),
+          connectRedST("g00000000"),
         ]);
         try {
           await withProjectRepository(client, target.projectId, async (configured) => {

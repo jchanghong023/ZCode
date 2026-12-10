@@ -1,9 +1,16 @@
-import { Folders, MessagesSquare, Users } from "lucide-react";
+import { ChevronDown, Folders, MessagesSquare, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu.js";
 import aireqMarkUrl from "@/assets/aireq-mark.png";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useAIReq } from "../AIReqContext.js";
-import type { AIReqMainView } from "../contract.js";
+import { AIREQ_ROLE_ADMINISTRATOR, type AIReqMainView } from "../contract.js";
+import { getEmployeeId } from "../identity.js";
 import { AIReqRecentDiscussions } from "./AIReqRecentDiscussions.js";
 
 export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: string }) {
@@ -53,7 +60,38 @@ export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: 
       {page("proposals", zh ? "需求共创" : "Co-creation", MessagesSquare)}
       <AIReqRecentDiscussions />
       <div className="ml-auto shrink-0 border-r border-border pr-1 xl:pr-2">
-        {page("roles", zh ? "角色管理" : "Roles", Users)}
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              size="lg"
+              variant="ghost"
+              data-aireq-motion-nav=""
+              aria-current={selected === "roles" || selected === "allowlist" ? "page" : undefined}
+              className="h-9 gap-1.5 px-2 text-foreground-subtle aria-[current=page]:bg-selected aria-[current=page]:text-foreground"
+            >
+              <ShieldCheck aria-hidden="true" className="size-4" />
+              <span data-aireq-motion-label="">{zh ? "权限管理" : "Permissions"}</span>
+              <ChevronDown aria-hidden="true" className="size-3.5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" aria-label={zh ? "权限管理" : "Permissions"}>
+            <DropdownMenuItem
+              onSelect={() => go("roles")}
+              aria-current={selected === "roles" ? "page" : undefined}
+            >
+              {zh ? "项目角色" : "Project roles"}
+            </DropdownMenuItem>
+            {getEmployeeId() === AIREQ_ROLE_ADMINISTRATOR && (
+              <DropdownMenuItem
+                onSelect={() => go("allowlist")}
+                aria-current={selected === "allowlist" ? "page" : undefined}
+              >
+                {zh ? "系统白名单" : "System allowlist"}
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </>
   );

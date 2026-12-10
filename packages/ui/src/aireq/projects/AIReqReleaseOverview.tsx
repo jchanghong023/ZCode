@@ -1,3 +1,4 @@
+import { displayEmployeeNumber } from "../identity.js";
 import { useId, useState } from "react";
 import { ArrowRight, ChevronRight, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
@@ -195,7 +196,7 @@ export function AIReqReleaseOverview({
                         </span>
                         <span className="min-w-0 wrap-anywhere text-ui-caption text-foreground-subtle">
                           <span className="sr-only">{zh ? "当前责任人 " : "Current owner "}</span>
-                          {proposalPerson(ir, "owner") || "—"}
+                          {displayEmployeeNumber(proposalPerson(ir, "owner") || "—")}
                         </span>
                         <span
                           data-stay-band={band}

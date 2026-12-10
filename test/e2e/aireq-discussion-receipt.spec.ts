@@ -173,7 +173,7 @@ for (const [zone, agent] of [
 
 for (const [zone, agent, employee] of [
   ["yellow", "需求", "a00000001"],
-  ["red", "方案", "y00000000"],
+  ["red", "方案", "g00000000"],
 ] as const) {
   test(`${zone} ${agent}讨论：普通消息回执丢失时当前页保留正文，刷新只恢复已发送历史`, async ({
     page,

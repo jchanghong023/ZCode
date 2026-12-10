@@ -60,6 +60,15 @@ import {
 } from "./clouddragon.js";
 import { installCloudRequirement } from "./catalogue-source.js";
 import { validateAIReqRemoteCall } from "./validation.js";
+import {
+  assertAIReqEmployeeAllowed,
+  readDirectoryEmployeeNumber,
+  exportSystemAllowlist,
+  importSystemAllowlist,
+  onSystemAllowlistChanged,
+  readSystemAllowlist,
+  searchDirectoryPeople,
+} from "./system-allowlist.js";
 import { createProposalTablePreferencesStore } from "./proposal-table-preferences.js";
 import type { RequirementListTransfer } from "./requirement-list-transfer.js";
 import type { AIReqNativeReviewWork, DocumentReviewRun } from "./document-review.js";
@@ -135,10 +144,15 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       }, AIREQ_FULL_SYNC_INTERVAL_MINUTES * 60_000).unref();
     remoteOwners.set(this.remote, this);
     workflowChanges.event(() => this.changed.fire({ type: "workflow" }));
+    onSystemAllowlistChanged(() => this.changed.fire({ type: "workflow" }));
     skills.onSkillDesignSupplement((sessionId) => this.changed.fire({ type: "skills", sessionId }));
     const add = (path: string, fn: (...args: never[]) => unknown) =>
       this.methods.set(path, (...args) => Reflect.apply(fn, undefined, args));
     add("readPresence", () => this.presence.read());
+    add("allowlist.read", readSystemAllowlist);
+    add("allowlist.import", importSystemAllowlist);
+    add("allowlist.export", exportSystemAllowlist);
+    add("directory.searchPeople", searchDirectoryPeople);
     add("readRequirementDetails", async (target: AIReqObjectRef) =>
       readIRRequirementDetails(target, await this.catalogueForPage()),
     );
@@ -432,6 +446,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
   }
   async bootstrap(identity: AIReqIdentity, page = this.defaultPage): Promise<AIReqRemoteBootstrap> {
     return withAIReqIdentity(identity, async () => {
+      assertAIReqEmployeeAllowed(identity.employeeId);
       const catalogue = await this.catalogueForPage(false, page);
       return {
         contractVersion: AIREQ_CONTRACT_VERSION,
@@ -460,6 +475,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
   ): Promise<AIReqRemoteResult<P>> {
     return withAIReqIdentity(identity, () =>
       this.currentPage.run(page, async () => {
+        assertAIReqEmployeeAllowed(identity.employeeId);
         validateAIReqRemoteCall(path, args);
         if (path.startsWith("skillDesign.") && path !== "skillDesign.session")
           skills.assertSkillSession(String(args[0]));
@@ -503,6 +519,7 @@ export function getConnectionServices(
       if (typeof value !== "function" || String(key).startsWith("on")) return value;
       return (...args: unknown[]) =>
         withAIReqIdentity(fixed, () => {
+          assertAIReqEmployeeAllowed(fixed.employeeId);
           const request = args[0];
           // 握手由客户端自报；原生命令还须匹配 HTTP 连接固定身份，避免换握手冒用另一 clientId。
           if (
@@ -576,5 +593,9 @@ export function registerAIReqConnection(
   const fixed = validateAIReqIdentity(identity);
   const owner = remoteOwners.get(services.get(AIReqDescriptor));
   if (!owner) throw new Error("AIReq连接owner尚未装配。");
-  return owner.presence.connect(fixed.employeeId, ip);
+  return owner.presence.connect(
+    fixed.employeeId,
+    ip,
+    readDirectoryEmployeeNumber(fixed.employeeId),
+  );
 }

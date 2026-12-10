@@ -1,3 +1,4 @@
+import { displayEmployeeNumber } from "../identity.js";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
@@ -9,7 +10,8 @@ import {
   SelectValue,
 } from "@/components/ui/select.js";
 import { Textarea } from "@/components/ui/textarea.js";
-import type { AIReqEditableRequirementField } from "../contract.js";
+import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN, type AIReqEditableRequirementField } from "../contract.js";
+import { AIReqPersonPicker } from "../shell/AIReqPersonPicker.js";
 
 export interface IRFieldDraft {
   value: string;
@@ -24,6 +26,12 @@ const structured = new Set(["labels", "relatedOwner", "board"]);
 
 export function displayIRFieldValue(field: AIReqEditableRequirementField, zh: boolean): string {
   const raw = field.value;
+  if (people.has(field.field) && typeof raw === "string")
+    return displayEmployeeNumber(field.currentLabel ?? raw);
+  if (field.field === "relatedOwner" && Array.isArray(raw))
+    return JSON.stringify(raw, (_key, entry: unknown) =>
+      typeof entry === "string" ? displayEmployeeNumber(entry) : entry,
+    );
   return (
     field.currentLabel ??
     field.options.find(({ value }) => value === raw)?.label ??
@@ -51,6 +59,16 @@ function isBoolean(field: AIReqEditableRequirementField) {
 }
 
 export function initialIRDraft(field: AIReqEditableRequirementField): IRFieldDraft {
+  if (field.field === "relatedOwner") {
+    const selected = Array.isArray(field.value)
+      ? field.value
+      : typeof field.value === "string"
+        ? field.value.split(";").filter(Boolean)
+        : [];
+    return { json: true, value: JSON.stringify(selected), expected: field.value };
+  }
+  if (people.has(field.field))
+    return { json: false, value: String(field.value ?? ""), expected: field.value };
   const json =
     isNumeric(field) ||
     isBoolean(field) ||
@@ -98,7 +116,8 @@ export function AIReqIRFieldForm({
   const { value, json, review } = draft;
   const numeric = isNumeric(field);
   const boolean = isBoolean(field);
-  const isPerson = people.has(field.field) && !field.options.length;
+  const multiplePeople = field.field === "relatedOwner";
+  const isPerson = multiplePeople || people.has(field.field);
   const choices = boolean
     ? [
         { value: "true", label: zh ? "是" : "Yes" },
@@ -111,6 +130,31 @@ export function AIReqIRFieldForm({
     !numeric && !boolean && field.field !== "process" && !field.options.length && !isPerson;
   const current = displayIRFieldValue(field, zh);
   const parsed = draftValue(draft);
+  // 门户的人员条目也可能是对象。提供下拉选择键，但提交时必须保留原始值。
+  const relatedPeople = new Map<string, unknown>();
+  const preservedOptions = new Map<string, string>();
+  if (multiplePeople && Array.isArray(parsed)) {
+    parsed.forEach((entry: unknown, index) => {
+      if (
+        typeof entry === "string" &&
+        AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(entry) &&
+        !relatedPeople.has(entry)
+      ) {
+        relatedPeople.set(entry, entry);
+      } else {
+        const key = `legacy:${index}`;
+        relatedPeople.set(key, entry);
+        preservedOptions.set(
+          key,
+          typeof entry === "string"
+            ? displayEmployeeNumber(entry)
+            : JSON.stringify(entry, (_key, item: unknown) =>
+                typeof item === "string" ? displayEmployeeNumber(item) : item,
+              ),
+        );
+      }
+    });
+  }
   const proposed = typeof parsed === "string" ? parsed : value;
   const original = initialIRDraft(field);
   const unchanged = JSON.stringify(parsed) === JSON.stringify(draftValue(original));
@@ -151,7 +195,7 @@ export function AIReqIRFieldForm({
     }
   }
 
-  const describedBy = error ? id + "-error" : isPerson ? id + "-help" : undefined;
+  const describedBy = error ? id + "-error" : undefined;
   return (
     <form className="space-y-2.5" onSubmit={submit}>
       {review && (
@@ -177,7 +221,29 @@ export function AIReqIRFieldForm({
         <label htmlFor={id} className="sr-only">
           {field.label}
         </label>
-        {choices.length ? (
+        {isPerson ? (
+          <AIReqPersonPicker
+            id={id}
+            label={field.label}
+            zh={zh}
+            multiple={multiplePeople}
+            clearable={!field.required}
+            disabled={saving}
+            selected={multiplePeople ? [...relatedPeople.keys()] : value ? [value] : []}
+            preservedOptions={multiplePeople ? preservedOptions : undefined}
+            onChange={(selected) =>
+              change(
+                multiplePeople
+                  ? JSON.stringify(
+                      selected.map((key) =>
+                        relatedPeople.has(key) ? relatedPeople.get(key) : key,
+                      ),
+                    )
+                  : (selected[0] ?? ""),
+              )
+            }
+          />
+        ) : choices.length ? (
           <Select
             value={choices.some((choice) => choice.value === value) ? value : ""}
             onValueChange={change}
@@ -222,13 +288,6 @@ export function AIReqIRFieldForm({
             aria-describedby={describedBy}
           />
         )}
-        {isPerson && (
-          <p id={id + "-help"} className="mt-1 text-ui-caption text-foreground-subtle">
-            {zh
-              ? "输入云龙工号，例如 00908672。"
-              : "Enter a CloudDragon employee ID, for example 00908672."}
-          </p>
-        )}
       </div>
       {error && (
         <p id={id + "-error"} role="alert" className="text-destructive">
@@ -251,7 +310,7 @@ export function AIReqIRFieldForm({
         </details>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {!field.required && (
+        {!field.required && !isPerson && (
           <Button
             type="button"
             size="sm"

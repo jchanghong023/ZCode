@@ -18,7 +18,10 @@ export function useAIReqNavigationActions({
   const setMainView = useCallback(
     (mainView: AIReqMainView) => {
       if (mainView === navigationRef.current.mainView) return;
-      const projectId = mainView === "roles" ? undefined : selectionRef.current.projectId;
+      const projectId =
+        mainView === "roles" || mainView === "allowlist"
+          ? undefined
+          : selectionRef.current.projectId;
       const releaseId =
         projectId && mainView !== "projectProgress" ? selectionRef.current.releaseId : undefined;
       select({ projectId, releaseId }, true, mainView);

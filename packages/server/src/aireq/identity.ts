@@ -1,9 +1,9 @@
 import { businessRule } from "./errors.js";
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { AIReqIdentity } from "@zcode/services/aireq";
+import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN, type AIReqIdentity } from "@zcode/services/aireq";
 const requests = new AsyncLocalStorage<AIReqIdentity>();
 export function isEmployeeId(value: unknown): value is string {
-  return typeof value === "string" && /^[a-z][0-9]{8}$/.test(value);
+  return typeof value === "string" && AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(value);
 }
 export function validateAIReqIdentity(value: AIReqIdentity): AIReqIdentity {
   if (!value || !isEmployeeId(value.employeeId)) throw businessRule("请输入有效工号。");

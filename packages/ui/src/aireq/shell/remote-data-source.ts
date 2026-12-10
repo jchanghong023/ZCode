@@ -155,6 +155,11 @@ export async function createRemoteAIReqDataSource(
     throw cause;
   }
   const source: AIReqDataSource = {
+    readSystemAllowlist: () => call("allowlist.read", []),
+    importSystemAllowlist: (bytes, replace, revision) =>
+      call("allowlist.import", [bytes, replace, revision]),
+    exportSystemAllowlist: () => call("allowlist.export", []),
+    searchDirectoryPeople: (query) => call("directory.searchPeople", [query]),
     presence: {
       read: () => call("readPresence", []),
       subscribe(listener) {
