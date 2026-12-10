@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog.js";
+import { Input } from "@/components/ui/input.js";
 import { Label } from "@/components/ui/label.js";
 import {
   Select,
@@ -46,7 +47,12 @@ export function AIReqRolesPage() {
   const [error, setError] = useState("");
   const [requestFailed, setRequestFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState<Record<AIReqProjectRole, string>>({
+    development: "",
+    testing: "",
+  });
   const submitting = useRef(false);
+  const listScroll = useRef<Partial<Record<AIReqProjectRole, HTMLDivElement>>>({});
   const addButtons = useRef<Partial<Record<AIReqProjectRole, HTMLButtonElement>>>({});
   const returnFocus = useRef<{ role: AIReqProjectRole; trigger: HTMLButtonElement } | null>(null);
   const restoreFocusWhenReady = useRef(false);
@@ -155,6 +161,8 @@ export function AIReqRolesPage() {
               disabled={busy || !projects.length}
               onValueChange={(value) => {
                 setChosenProject(value);
+                setSearch({ development: "", testing: "" });
+                for (const list of Object.values(listScroll.current)) list.scrollTop = 0;
                 setEdit(undefined);
                 setError("");
                 setRequestFailed(false);
@@ -202,9 +210,21 @@ export function AIReqRolesPage() {
             const title = roleTitle(role);
             const heading = `role-list-${role}`;
             const adding = edit?.type === "addProjectRoleMember" && edit.role === role;
+            const term = search[role].trim().toLowerCase();
             const members =
               ai.view?.projectRoleMembers
-                .filter((member) => member.projectId === project?.id && member.role === role)
+                .filter(({ projectId, role: memberRole, employeeId, employeeNumber, name }) => {
+                  if (projectId !== project?.id || memberRole !== role) return false;
+                  return (
+                    !term ||
+                    [
+                      employeeId,
+                      employeeNumber ?? displayEmployeeNumber(employeeId),
+                      name?.zh,
+                      name?.en,
+                    ].some((value) => value?.toLowerCase().includes(term))
+                  );
+                })
                 .sort((a, b) => a.employeeId.localeCompare(b.employeeId)) ?? [];
             return (
               <section
@@ -248,7 +268,24 @@ export function AIReqRolesPage() {
                     </Button>
                   </div>
                 </div>
+                <Input
+                  type="search"
+                  aria-label={zh ? `搜索${title}` : `Search ${title.toLowerCase()}`}
+                  placeholder={zh ? "搜索姓名、工号或账号" : "Search name, employee ID or account"}
+                  value={search[role]}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setSearch((current) => ({ ...current, [role]: value }));
+                    const list = listScroll.current[role];
+                    if (list) list.scrollTop = 0;
+                  }}
+                  className="shrink-0"
+                />
                 <div
+                  ref={(list) => {
+                    if (list) listScroll.current[role] = list;
+                    else delete listScroll.current[role];
+                  }}
                   role="region"
                   aria-label={zh ? `${title}成员` : `${title} list`}
                   tabIndex={0}
@@ -373,8 +410,12 @@ export function AIReqRolesPage() {
                           >
                             {project
                               ? zh
-                                ? "暂无成员"
-                                : "No members"
+                                ? term
+                                  ? "没有匹配的成员。"
+                                  : "暂无成员"
+                                : term
+                                  ? "No matching members."
+                                  : "No members"
                               : ai.pending
                                 ? zh
                                   ? "正在读取项目…"

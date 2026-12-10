@@ -94,6 +94,8 @@ test("项目角色按白名单 XLSX 批量导入，分名单去重，并拒绝�
   await openProjectRoles(page);
   const developers = page.getByRole("table", exact("开发名单"));
   const testers = page.getByRole("table", exact("测试名单"));
+  const developerSearch = page.getByRole("searchbox", exact("搜索开发名单"));
+  const testerSearch = page.getByRole("searchbox", exact("搜索测试名单"));
   const developer = developers.getByRole("button", exact(`从开发名单删除 ${firstNumber}`));
   const secondDeveloper = developers.getByRole("button", exact(`从开发名单删除 ${secondNumber}`));
   const tester = testers.getByRole("button", exact(`从测试名单删除 ${firstNumber}`));
@@ -122,7 +124,29 @@ test("项目角色按白名单 XLSX 批量导入，分名单去重，并拒绝�
     await expect(testers.getByRole("button", exact(`从测试名单删除 ${secondNumber}`))).toHaveCount(
       0,
     );
+
+    await developerSearch.fill(`测试成员 ${Number(secondNumber)}`);
+    await expect(secondDeveloper).toBeVisible();
+    await expect(developer).toHaveCount(0);
+    await expect(tester).toBeVisible();
+
+    await testerSearch.fill("虚构无匹配成员");
+    await expect(testers.getByText("没有匹配的成员。")).toBeVisible();
+    await expect(secondDeveloper).toBeVisible();
+    await developerSearch.fill(` ${first.toUpperCase()} `);
+    await expect(developer).toBeVisible();
+    await expect(secondDeveloper).toHaveCount(0);
+    await expect(tester).toHaveCount(0);
+
+    await testerSearch.fill(firstNumber);
+    await expect(tester).toBeVisible();
+    await expect(developer).toBeVisible();
+    await developerSearch.clear();
+    await expect(secondDeveloper).toBeVisible();
+    await expect(testerSearch).toHaveValue(firstNumber);
   } finally {
+    await developerSearch.clear();
+    await testerSearch.clear();
     for (const remove of [developer, secondDeveloper, tester]) {
       if (!(await remove.count())) continue;
       await remove.click();
@@ -202,6 +226,8 @@ test("项目角色长名单独立滚动且保留项目选择器、添加入口�
       page.getByRole("combobox", exact("项目")),
       page.getByRole("status").filter({ hasText: "我的项目角色" }),
       add,
+      page.getByRole("searchbox", exact("搜索开发名单")),
+      page.getByRole("searchbox", exact("搜索测试名单")),
       developers.getByRole("columnheader", exact("工号")),
       testers.getByRole("columnheader", exact("工号")),
     ];
