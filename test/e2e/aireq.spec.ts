@@ -1,3 +1,4 @@
+import { confirmRedZoneSync } from "./aireq-discussion-browser.ts";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -5,10 +6,12 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { holdAIReqReply } from "./aireq-delivery-transport.ts";
 import {
   openProject,
+  openProjectRoles,
   pickDirectoryPerson,
   redAdministrator,
   signIn,
 } from "./aireq-discussion-browser.ts";
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
 import { invalidateYunlongComments } from "./yunlong-edge-fixture.ts";
 import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
 
@@ -40,21 +43,52 @@ async function openRequirementDetails(page: Page) {
   return details;
 }
 
-test("IR 字段可从表格和详情编辑并回读，外部变更与未确认均如实显示", async ({ page }) => {
-  test.setTimeout(60_000);
+test("IR 字段可从表格和详情编辑并回读，外部变更与未确认均如实显示", async ({ page, context }) => {
+  test.setTimeout(90_000);
+  const tester = "a00000009";
   const cli = fileURLToPath(new URL("../../scripts/mock-clouddragon/cli.mjs", import.meta.url));
   const updateOutsidePage = (...args: string[]) =>
     execFileSync(process.execPath, [cli, "ir", "update", developmentId, ...args], {
       env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: e2ePaths("yellow").cloudDragonDb },
     });
   await page.goto("/");
-  await signIn(page, "a00000009");
+  await signIn(page, tester);
   await openProjectRequirements(page, { signIn: false });
   const row = page.getByRole("row").filter({ has: requirementButton(page, developmentTitle) });
   const status = row.getByRole("combobox", { name: "编辑进展", exact: true });
   const rowMenu = row.getByRole("button", { name: `更多操作 · ${developmentTitle}`, exact: true });
   const instantSaveHint = "选择后立即保存到云龙";
   const existingRelatedPerson = { account: "a00000005", name: "演示关联人员" };
+  const readonlyDetails = await openRequirementDetails(page);
+  await expect(readonlyDetails.getByRole("button", { name: "编辑字段", exact: true })).toHaveCount(
+    0,
+  );
+  await expect(readonlyDetails.getByRole("complementary", { name: "需求信息" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(status).toHaveCount(0);
+  await rowMenu.click();
+  await expect(page.getByRole("button", { name: "编辑字段", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  const administrator = await context.newPage();
+  await administrator.goto("/");
+  await signIn(administrator, redAdministrator);
+  await openProjectRoles(administrator);
+  await administrator.getByRole("combobox", { name: "项目", exact: true }).click();
+  await administrator.getByRole("option", { name: projectName, exact: true }).click();
+  const testing = administrator.getByRole("table", { name: "测试名单", exact: true });
+  await administrator.getByRole("button", { name: "添加测试成员", exact: true }).click();
+  await pickDirectoryPerson(
+    administrator,
+    testing.getByRole("button", { name: "选择成员", exact: true }),
+    tester,
+  );
+  await testing.getByRole("button", { name: "确认添加", exact: true }).click();
+  const removeTester = testing.getByRole("button", {
+    name: `从测试名单删除 ${fixtureEmployeeNumber(tester)}`,
+    exact: true,
+  });
+
   try {
     updateOutsidePage("--field-json", `relatedOwner=${JSON.stringify([existingRelatedPerson])}`);
     await expect(status).toHaveText("开发");
@@ -231,6 +265,13 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     const persisted = await openRequirementDetails(page);
     await expect(persisted.getByRole("complementary", { name: "需求信息" })).toContainText("中");
   } finally {
+    await removeTester.click();
+    await administrator
+      .getByRole("dialog", { name: "删除角色成员", exact: true })
+      .getByRole("button", { name: "确认删除", exact: true })
+      .click();
+    await expect(removeTester).toHaveCount(0);
+    await administrator.close();
     updateOutsidePage("--process", "开发");
     updateOutsidePage(
       "--priority",
@@ -248,9 +289,12 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
 });
 
 test("红区 IR 字段从交接读取，详情和表格均无编辑入口", async ({ page, context }) => {
-  await openProjectRequirements(page);
+  await page.goto("/");
+  await signIn(page, redAdministrator);
+  await openProjectRequirements(page, { signIn: false });
   await page.getByRole("button", { name: "项目交接", exact: true }).click();
   await page.getByRole("menuitem", { name: "同步全部项目到红区", exact: true }).click();
+  await confirmRedZoneSync(page);
   await expect(page.getByText(/^已提交交接：/)).toBeVisible();
 
   const red = await context.newPage();
@@ -383,12 +427,16 @@ test("发表评论后刷新并重新打开同一 IR，评论仍只显示一次",
 });
 
 test("普通评论禁止空白，限制一万字符，取消或确认删除分别保留或移除原评论", async ({ page }) => {
+  test.setTimeout(60_000);
   await openProjectRequirements(page);
   const details = await openRequirementDetails(page);
   const comments = details.getByRole("region", { name: "评论", exact: true });
   const composer = comments.getByRole("textbox", { name: "评论内容", exact: true });
   const publish = comments.getByRole("button", { name: "发表评论", exact: true });
-  await expect(comments.getByRole("button", { name: "将本需求正文发到云龙评论" })).toBeEnabled();
+  await expect(comments.getByRole("button", { name: "将本需求正文发到云龙评论" })).toBeDisabled();
+  await expect(
+    comments.getByText("只有本项目开发成员可以发送需求正文。", { exact: true }),
+  ).toBeVisible();
   await composer.fill(" \n   ");
   await expect(publish).toBeDisabled();
 
@@ -420,7 +468,7 @@ test("普通评论禁止空白，限制一万字符，取消或确认删除分�
   await openProjectRequirements(page, { signIn: false });
   const reopened = await openRequirementDetails(page);
   const reread = reopened.getByRole("region", { name: "评论", exact: true });
-  await expect(reread.getByRole("button", { name: "将本需求正文发到云龙评论" })).toBeEnabled();
+  await expect(reread.getByRole("button", { name: "将本需求正文发到云龙评论" })).toBeDisabled();
   await expect(reread.getByText(unique, { exact: true })).toHaveCount(0);
 });
 
@@ -470,12 +518,12 @@ for (const operation of ["add", "delete"] as const) {
       await expect(a.getByRole("alert")).toBeHidden();
       await expect(a.getByRole("textbox", composer)).toHaveValue(aText);
     }
-    await expect(a.getByRole("button", documentAction)).toBeEnabled();
+    await expect(a.getByRole("button", documentAction)).toBeDisabled();
     await a.getByRole("button", publish).click();
     if (operation === "delete") {
       const posted = a.getByRole("listitem").filter({ hasText: aText });
       await expect(posted).toBeVisible();
-      await expect(a.getByRole("button", documentAction)).toBeEnabled();
+      await expect(a.getByRole("button", documentAction)).toBeDisabled();
       await posted.getByRole("button", { name: /^删除评论 \d+$/ }).click();
       await page
         .getByRole("alertdialog", { name: "删除评论？", exact: true })
@@ -505,7 +553,7 @@ for (const operation of ["add", "delete"] as const) {
       const b = page
         .getByRole("dialog", { name: otherTitle, exact: true })
         .getByRole("region", commentRegion);
-      await expect(b.getByRole("button", documentAction)).toBeEnabled();
+      await expect(b.getByRole("button", documentAction)).toBeDisabled();
       await b.getByRole("textbox", composer).fill(bText);
       await expect(b.getByText(aText, { exact: true })).toHaveCount(0);
       gate.release();
@@ -518,7 +566,7 @@ for (const operation of ["add", "delete"] as const) {
       if (operation === "delete") await chooseProject(projectName);
 
       const rereadA = (await openRequirementDetails(page)).getByRole("region", commentRegion);
-      await expect(rereadA.getByRole("button", documentAction)).toBeEnabled();
+      await expect(rereadA.getByRole("button", documentAction)).toBeDisabled();
       await expect(rereadA.getByText(aText, { exact: true })).toHaveCount(
         operation === "add" ? 1 : 0,
       );

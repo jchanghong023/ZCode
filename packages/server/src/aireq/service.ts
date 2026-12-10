@@ -30,6 +30,8 @@ import { withAIReqIdentity, validateAIReqIdentity, currentIdentity } from "./ide
 import { AIREQ_BACKEND } from "./backend.js";
 import {
   readWorkflowState,
+  requireDevelopmentAccess,
+  requireSolutionAccess,
   readIRRequirementDetails,
   requireCatalogueRequirement,
   readCatalogue,
@@ -158,6 +160,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     );
     const editTarget = async (target: AIReqObjectRef, page: CataloguePage) => {
       if (this.store.zone !== "yellow") throw businessRule("红区 IR 字段来自交接，只能查看。");
+      requireSolutionAccess(target.projectId);
       const { domain } = requireCatalogueRequirement(
         target,
         await this.catalogueForPage(false, page),
@@ -227,10 +230,16 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     add("requirementComments.add", async (target: AIReqObjectRef, body: string) =>
       addCloudDragonComment(await commentTarget(target), body),
     );
+    add("requirementComments.addDocumentPart", async (target: AIReqObjectRef, body: string) => {
+      const scope = await commentTarget(target);
+      requireDevelopmentAccess(scope.projectId);
+      return addCloudDragonComment(scope, body);
+    });
     add("requirementComments.delete", async (target: AIReqObjectRef, commentId: string) =>
       deleteCloudDragonComment(await commentTarget(target), commentId),
     );
     add("proposals.syncToRedZone", () => {
+      requireDevelopmentAccess();
       const page = this.currentPage.getStore() ?? this.defaultPage;
       const pending = syncing.get(page);
       if (pending) return pending;

@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   configureDiscussionWorkspace,
   discussionControls,
+  discussionWorkDirectory,
   openDiscussion,
   openProject,
   redAdministrator,
@@ -31,6 +32,16 @@ const commentTitle = "工艺角报告逐条验收";
 const longBody = `# ${commentTitle}\n\n## 目标与范围\n\n第一段${"甲".repeat(5500)}\n\n## 业务验收标准\n\n第二段${"乙".repeat(5500)}\n`;
 const sendDocument = "将本需求正文发到云龙评论";
 const execute = promisify(execFile);
+
+function documentSendConfirmation(page: Page) {
+  return page.getByRole("alertdialog", { name: "将需求正文发到云龙评论？", exact: true });
+}
+
+async function confirmDocumentSend(page: Page) {
+  await documentSendConfirmation(page)
+    .getByRole("button", { name: "确认发送", exact: true })
+    .click();
+}
 
 async function signInAsAdministrator(page: Page) {
   await page.goto("/");
@@ -82,9 +93,7 @@ async function checkVersion(page: Page, version: number) {
 }
 
 async function verifyConfirmedByAdministrator(page: Page) {
-  await expect(
-    documentPane(page).getByText(`确认人 ${redAdministrator}`, { exact: true }),
-  ).toBeVisible();
+  await expect(documentPane(page).getByText("确认人 00000000", { exact: true })).toBeVisible();
 }
 
 test("阅读历史版时评审使用最新材料，同版再编辑使报告和定版预览过期", async ({ page }) => {
@@ -231,6 +240,17 @@ async function openComments(page: Page) {
     .getByRole("region", { name: "评论", exact: true });
 }
 
+async function openCommentsWithSavedDocument(page: Page) {
+  const workspace = discussionWorkDirectory("yellow", collaborativeProject);
+  const directory = join(workspace, "docs", "areq", commentIr.id);
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, "requirements.md"), longBody);
+  await signInAsAdministrator(page);
+  await configureDiscussionWorkspace(page, "yellow", collaborativeProject, workspace);
+  await openProject(page, collaborativeProject);
+  return openComments(page);
+}
+
 function verifyDeliveredBatch(comments: string[], state?: "草稿" | "已确认") {
   expect(comments).toHaveLength(2);
   const [first, second] = comments.map((comment) => comment.split("\n\n", 1)[0]!);
@@ -248,12 +268,28 @@ function verifyDeliveredBatch(comments: string[], state?: "草稿" | "已确认"
 test("长正文定版前后写入真实云龙；已确认批次部分失败后仅补发剩余原文", async ({ page }) => {
   test.setTimeout(90_000);
   const previous = await readDeliveredComments();
-  await openRequirementsDiscussion(page, commentIr);
-  await saveDocument(page, "请保存可分条发送的验收说明。 E2E material comment-long", commentTitle);
+  let comments = await openCommentsWithSavedDocument(page);
   expect(await readDeliveredComments()).toEqual(previous);
-  await discussionControls(page, "需求").back.click();
-  let comments = await openComments(page);
-  await comments.getByRole("button", { name: sendDocument, exact: true }).click();
+  const send = comments.getByRole("button", { name: sendDocument, exact: true });
+  const confirmation = documentSendConfirmation(page);
+  const cancel = confirmation.getByRole("button", { name: "取消", exact: true });
+
+  await send.click();
+  await expect(cancel).toBeFocused();
+  expect(await readDeliveredComments()).toEqual(previous);
+  await cancel.click();
+  await expect(confirmation).toBeHidden();
+  await expect(send).toBeFocused();
+  expect(await readDeliveredComments()).toEqual(previous);
+
+  await send.click();
+  await expect(confirmation).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirmation).toBeHidden();
+  expect(await readDeliveredComments()).toEqual(previous);
+
+  await send.click();
+  await confirmDocumentSend(page);
   await expect(
     comments.getByText("需求文档 V1 已发送，共 2 条评论。", { exact: true }),
   ).toBeVisible();
@@ -286,6 +322,7 @@ test("长正文定版前后写入真实云龙；已确认批次部分失败后�
   const restoreWrites = rejectYunlongCommentAddsAfter(target, 1);
   try {
     await comments.getByRole("button", { name: sendDocument, exact: true }).click();
+    await confirmDocumentSend(page);
     await expect(comments.getByRole("alert")).toHaveText("V1 已发送 1/2 条，剩余部分等待补发。");
   } finally {
     restoreWrites();
@@ -336,14 +373,15 @@ test("云龙分条回执丢失且原写入迟到：同页重连空回读不补�
   page,
 }) => {
   test.setTimeout(90_000);
-  const transport = await delayAIReqRequestAcrossDisconnect(page, "requirementComments.add");
+  const transport = await delayAIReqRequestAcrossDisconnect(
+    page,
+    "requirementComments.addDocumentPart",
+  );
   const previous = await readDeliveredComments();
-  await openRequirementsDiscussion(page, commentIr);
-  await saveDocument(page, "请保存可分条发送的验收说明。 E2E material comment-long", commentTitle);
-  await discussionControls(page, "需求").back.click();
-  const comments = await openComments(page);
+  const comments = await openCommentsWithSavedDocument(page);
   const send = comments.getByRole("button", { name: sendDocument, exact: true });
   await send.click();
+  await confirmDocumentSend(page);
   const deliver = await transport.captured;
   const reload = comments.getByRole("button", { name: "重新加载评论", exact: true });
   const unconfirmed = comments
@@ -441,6 +479,7 @@ test("没有可读需求正文时说明原因且不提交空评论", async ({ pa
   await expect(send).toBeEnabled();
   await expect(comments.getByText("暂无评论", { exact: true })).toBeVisible();
   await send.click();
+  await confirmDocumentSend(page);
   await expect(
     comments.getByRole("alert").filter({ hasText: "此 IR 尚无可发送的需求文档正文。" }),
   ).toHaveText("此 IR 尚无可发送的需求文档正文。", { timeout: 30_000 });

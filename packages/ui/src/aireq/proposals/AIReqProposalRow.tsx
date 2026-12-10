@@ -1,4 +1,4 @@
-import { displayEmployeeNumber } from "../identity.js";
+import { displayEmployeeNumber, getEmployeeId } from "../identity.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   CircleCheck,
@@ -13,7 +13,7 @@ import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@/components/ui/button.js";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
 import { useAIReq } from "../AIReqContext.js";
-import type { AIReqRequirementGroup } from "../contract.js";
+import { hasDevelopmentOrTestingRole, type AIReqRequirementGroup } from "../contract.js";
 import { primaryDiscussionAgent } from "../proposalRoutes.js";
 import { useAIReqSidePane } from "../side-pane/AIReqSidePaneContext.js";
 import { AIReqCopyDocumentLinkButton } from "./AIReqCopyDocumentLinkButton.js";
@@ -109,10 +109,14 @@ export function AIReqProposalRow({
   const detailsLabel = zh ? "查看需求详情" : "View requirement details";
   const moreLabel = zh ? "更多操作" : "More actions";
   const editLabel = zh ? "编辑字段" : "Edit fields";
-  const canEdit = source.capabilities.canEditCloudRequirements;
+  const canEdit =
+    source.capabilities.canEditCloudRequirements &&
+    hasDevelopmentOrTestingRole(ai.view, item.projectId, getEmployeeId());
   const metadataKey = JSON.stringify([item.projectId, item.id, item.cloudFields?.domain]);
   const editable =
-    metadata?.source === source && metadata.key === metadataKey ? metadata.editable : undefined;
+    canEdit && metadata?.source === source && metadata.key === metadataKey
+      ? metadata.editable
+      : undefined;
   useEffect(() => {
     const row = rowRef.current;
     if (!canEdit || !row) return;

@@ -1,10 +1,12 @@
 import { Database } from "bun:sqlite";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
   configureDiscussionWorkspace,
+  confirmRedZoneSync,
   discussionControls,
+  discussionWorkDirectory,
   openProject,
   redAdministrator,
   signIn,
@@ -24,13 +26,11 @@ const syncIr = { id: "IR20990101000011", title: `${syncRelease} · ${syncTitle}`
 const irRoot = `docs/areq/${syncIr.id}`;
 const syncSrId = "SR-001";
 const first = {
-  prompt: "请保存第一版需求。 E2E material review-v1",
   title: "时序违例汇总初版",
   scope: "汇总 STA 报告中的端点和违例。",
   acceptance: "按端点列出违例及裕量。",
 };
 const updated = {
-  prompt: "请按工艺角更新已定版需求。 E2E material review-v2",
   title: "按工艺角汇总时序违例",
   scope: "在 STA 汇总中标识用于对比的工艺角。",
   acceptance: "每个工艺角单独展示违例及裕量。",
@@ -103,6 +103,7 @@ async function expectRedFiles(page: Page) {
 async function submitHandoff(page: Page) {
   await handoff(page).click();
   await send(page).click();
+  await confirmRedZoneSync(page);
 }
 
 type Source = { businessNo: string; pi: string | null; description: string };
@@ -138,6 +139,39 @@ function catalogue(): Catalogue {
   }
 }
 
+test("手动交接只允许开发成员执行，取消确认不会提交", async ({ page, context }) => {
+  await page.goto("/");
+  await signIn(page, yellowEmployee);
+  await openProject(page, collaborative);
+  await handoff(page).click();
+  await expect(send(page)).toBeDisabled();
+  await expect(page.getByText("只有开发成员可以手动同步。", { exact: true })).toBeVisible();
+
+  const administrator = await context.newPage();
+  const rpc = await holdAIReqReply(administrator, "proposals.syncToRedZone");
+  await administrator.goto("/");
+  await signIn(administrator, redAdministrator);
+  await openProject(administrator, collaborative);
+  await handoff(administrator).click();
+  await send(administrator).click();
+  const confirmation = administrator.getByRole("alertdialog", exact("同步全部项目到红区？"));
+  const cancel = confirmation.getByRole("button", exact("取消"));
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(confirmation).toBeHidden();
+  await expect(handoff(administrator)).toBeFocused();
+  expect(rpc.requests()).toBe(0);
+
+  await submitHandoff(administrator);
+  await rpc.captured;
+  expect(rpc.requests()).toBe(1);
+  rpc.release();
+  await expect(
+    administrator.getByRole("status").filter({ hasText: /^已提交交接：/ }),
+  ).toBeVisible();
+  await administrator.close();
+});
+
 test("从指定 Release 交接全项目及未分配 IR；切换范围保持待定、拒绝重复并保留失败，不新增评论", async ({
   page,
   context,
@@ -145,16 +179,14 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   test.setTimeout(90_000);
   const reply = await holdAIReqReply(page, "proposals.syncToRedZone");
   await page.goto("/");
-  await signIn(page, yellowEmployee);
+  await signIn(page, redAdministrator);
+  const yellowDirectory = join(discussionWorkDirectory("yellow", lander), irRoot);
+  await mkdir(yellowDirectory, { recursive: true });
+  const sourceDocument = join(yellowDirectory, "requirements.md");
+  await writeFile(sourceDocument, markdown(first));
   await configureDiscussionWorkspace(page, "yellow", lander);
   await openProject(page, lander);
   const yellowChat = await openSyncDiscussion(page, "需求");
-  await yellowChat.composer.fill(first.prompt);
-  await yellowChat.send.click();
-  await expect(documents(page).getByRole("heading", exact(first.title))).toBeVisible({
-    timeout: 20_000,
-  });
-  await expect(yellowChat.stop).toBeHidden();
   await expectRequirementDocument(page, first);
   await yellowChat.back.click();
   await chooseProject(page, collaborative);
@@ -247,26 +279,19 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   await expect(requirement(red, "展示最近访问的项目")).toBeVisible();
   await chooseProject(red, lander);
   await configureDiscussionWorkspace(red, "red", lander);
-  const redChat = await openSyncDiscussion(red, "方案");
-  await expectRequirementDocument(red, first);
-  await redChat.composer.fill("AIReq E2E sync write red files");
-  await redChat.send.click();
-  await expect(redChat.timeline.getByText("红区同步验收材料已写入。", { exact: true })).toBeVisible(
-    { timeout: 20_000 },
-  );
-  await expect(redChat.stop).toBeHidden();
+  const redDirectory = join(discussionWorkDirectory("red", lander), irRoot, syncSrId);
+  await mkdir(redDirectory, { recursive: true });
+  for (const [, file, title, text] of redFiles)
+    await writeFile(join(redDirectory, file), `# ${title}\n\n${text}\n`);
+  await openSyncDiscussion(red, "方案");
+  await expectRequirementDocument(red, first, 1 + redFiles.length);
   await expectRedFiles(red);
 
   // Change the original requirements.md before resubmitting; a stale/no-op import
   // must not pass the preservation assertions just by keeping the old red projection.
   await chooseProject(page, lander);
+  await writeFile(sourceDocument, markdown(updated));
   await openSyncDiscussion(page, "需求");
-  await yellowChat.composer.fill(updated.prompt);
-  await yellowChat.send.click();
-  await expect(documents(page).getByRole("heading", exact(updated.title))).toBeVisible({
-    timeout: 20_000,
-  });
-  await expect(yellowChat.stop).toBeHidden();
   await expectRequirementDocument(page, updated);
   await yellowChat.back.click();
   await chooseProject(page, collaborative);

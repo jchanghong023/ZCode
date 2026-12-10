@@ -72,6 +72,14 @@ const draftFields = z
   })
   .strict();
 
+const requirementCommentArgs = z.tuple([
+  target,
+  z
+    .string()
+    .max(AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH)
+    .refine((body) => Boolean(body.trim()) && !body.includes("\0")),
+]);
+
 /** 精确白名单拒绝退役路径；配置读取统一经 bootstrap，不为本地读取端口保留 RPC。 */
 export const argumentSchemas = {
   "allowlist.read": z.tuple([]),
@@ -104,13 +112,8 @@ export const argumentSchemas = {
   ]),
   readRequirementImage: z.tuple([target, z.string().min(1).max(4096)]),
   "requirementComments.list": z.tuple([target]),
-  "requirementComments.add": z.tuple([
-    target,
-    z
-      .string()
-      .max(AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH)
-      .refine((body) => Boolean(body.trim()) && !body.includes("\0")),
-  ]),
+  "requirementComments.add": requirementCommentArgs,
+  "requirementComments.addDocumentPart": requirementCommentArgs,
   "requirementComments.delete": z.tuple([target, z.string().min(1).max(36)]),
   "proposals.syncToRedZone": z.tuple([]),
   "proposalTable.readPreferences": z.tuple([]),

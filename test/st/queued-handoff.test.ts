@@ -5,7 +5,10 @@ import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
-import type { AIReqRequirementListSyncReceipt } from "@zcode/services/aireq";
+import {
+  AIREQ_ROLE_ADMINISTRATOR,
+  type AIReqRequirementListSyncReceipt,
+} from "@zcode/services/aireq";
 import { openProduction } from "../../packages/server/src/aireq/production-store.js";
 import type { RequirementListSnapshot } from "../../packages/server/src/aireq/requirement-list-transfer.js";
 import { AIReqService } from "../../packages/server/src/aireq/service.js";
@@ -72,6 +75,81 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       ],
       queuedPage,
     );
+    const administrator = { ...identity, employeeId: AIREQ_ROLE_ADMINISTRATOR };
+    async function addRole(role: "testing" | "development") {
+      const { view } = await service.call(administrator, "readWorkflow", [target], queuedPage);
+      await service.call(
+        administrator,
+        "command",
+        [
+          {
+            type: "addProjectRoleMember",
+            projectId: target.projectId,
+            employeeId: identity.employeeId,
+            role,
+            operationId: `grant-handoff-${role}`,
+          },
+          {},
+          view.revision,
+        ],
+        queuedPage,
+      );
+    }
+    const edit = { field: "name", value: "测试成员更新需求标题", format: "text" } as const;
+    const denied = "此操作需要当前项目的开发或测试角色。";
+    await expect(
+      service.call(identity, "requirements.editableFields", [target], queuedPage),
+    ).rejects.toThrow(denied);
+    await expect(
+      service.call(
+        identity,
+        "requirements.editField",
+        [target, { ...edit, expected: null }],
+        queuedPage,
+      ),
+    ).rejects.toThrow(denied);
+    await addRole("testing");
+    const fields = await service.call(
+      identity,
+      "requirements.editableFields",
+      [target],
+      queuedPage,
+    );
+    const name = fields.find(({ field }) => field === "name");
+    expect(name).toBeDefined();
+    const edited = await service.call(
+      identity,
+      "requirements.editField",
+      [target, { ...edit, expected: name?.value }],
+      queuedPage,
+    );
+    expect(edited.status).toBe("confirmed");
+    await expect(
+      service.call(
+        identity,
+        "requirements.editField",
+        [
+          { projectId: "gmockdev01", irId: "IR20990101000001" },
+          { ...edit, expected: null },
+        ],
+        queuedPage,
+      ),
+    ).rejects.toThrow(denied);
+    const permissionError = "只有开发成员可以执行此操作。";
+    await expect(service.call(identity, "proposals.syncToRedZone", [], queuedPage)).rejects.toThrow(
+      permissionError,
+    );
+    await expect(
+      service.call(
+        identity,
+        "requirementComments.addDocumentPart",
+        [target, "不应发送"],
+        queuedPage,
+      ),
+    ).rejects.toThrow(permissionError);
+    expect(published).toHaveLength(0);
+    await addRole("development");
+
     await mkdir(dirname(documentPath), { recursive: true });
     await writeFile(documentPath, earlierBody);
 

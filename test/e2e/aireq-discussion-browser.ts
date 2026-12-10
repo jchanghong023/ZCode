@@ -78,6 +78,13 @@ export async function pickDirectoryPerson(page: Page, trigger: Locator, account:
     .click();
 }
 
+export async function confirmRedZoneSync(page: Page) {
+  await page
+    .getByRole("alertdialog", { name: "同步全部项目到红区？", exact: true })
+    .getByRole("button", { name: "确认同步", exact: true })
+    .click();
+}
+
 export async function startDiscussionProject(
   page: Page,
   zone: E2EZone,
@@ -85,11 +92,12 @@ export async function startDiscussionProject(
   workDirectory?: string,
 ) {
   await page.goto("/");
-  await signIn(page, yellowEmployee);
+  await signIn(page, zone === "red" ? redAdministrator : yellowEmployee);
   if (zone === "red") {
     await openProject(page, project);
     await page.getByRole("button", { name: "项目交接", exact: true }).click();
     await page.getByRole("menuitem", { name: "同步全部项目到红区", exact: true }).click();
+    await confirmRedZoneSync(page);
     await expect(page.getByText(/^已提交交接：/)).toBeVisible();
     await page.goto(e2eWebOrigin(zone));
     await signIn(page, redAdministrator);

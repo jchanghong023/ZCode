@@ -1,16 +1,19 @@
-import { displayEmployeeNumber } from "../identity.js";
+import { useAIReq } from "../AIReqContext.js";
+import { displayEmployeeNumber, getEmployeeId } from "../identity.js";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Clock3, FileText, Maximize2, MessageSquareText, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog.js";
 import {
   Dialog,
@@ -23,6 +26,8 @@ import {
 import { formatUserFacingError } from "@/lib/errorMessage.js";
 import {
   AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH,
+  hasDevelopmentAccess,
+  hasDevelopmentOrTestingRole,
   type AIReqDataSource,
   type AIReqDiscussionAgent,
   type AIReqRequirementComment,
@@ -92,14 +97,14 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
   const editorId = useId();
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<ReadResult>();
-  const [editingFields, setEditingFields] = useState(false);
+  const [editorOpen, setEditingFields] = useState(false);
+  const permitted = hasDevelopmentOrTestingRole(useAIReq()?.view, projectId, getEmployeeId());
+  const canEdit = source.capabilities.canEditCloudRequirements && permitted;
+  const editingFields = editorOpen && canEdit;
   const result = read?.source === source && read.attempt === attempt ? read : undefined;
   const detail = result?.detail;
-  const retry = () => setAttempt((previous) => previous + 1);
-  const retryLabel = zh ? "重试" : "Retry";
   const descriptionLabel = zh ? "描述" : "Description";
   const commentsLabel = zh ? "评论" : "Comments";
-
   useEffect(() => {
     if (!active) return;
     let live = true;
@@ -125,7 +130,7 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
   const header = item && (
     <DetailHeader item={item} zh={zh}>
       <div className="flex flex-wrap items-center gap-2">
-        {detail && source.capabilities.canEditCloudRequirements && (
+        {detail && canEdit && (
           <Button
             ref={editTrigger}
             type="button"
@@ -185,8 +190,8 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
                   zh ? "需求详情加载失败。" : "Could not load requirement details.",
                 )}
               </p>
-              <Button variant="outline" onClick={retry}>
-                {retryLabel}
+              <Button variant="outline" onClick={() => setAttempt((previous) => previous + 1)}>
+                {zh ? "重试" : "Retry"}
               </Button>
             </>
           )}
@@ -239,7 +244,7 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
             )}
           </div>
         </div>
-        {editingFields && source.capabilities.canEditCloudRequirements ? (
+        {editingFields ? (
           <aside
             id={editorId}
             aria-label={editLabel}
@@ -340,6 +345,8 @@ function RequirementComments({
     failure?: { cause: unknown };
     pending: boolean;
   }>({ pending: true });
+  const canSendDocument = hasDevelopmentAccess(useAIReq()?.view, getEmployeeId(), projectId);
+  const permissionHintId = useId();
   const [body, setBody] = useState("");
   const [writing, setWriting] = useState<CommentWrite>();
   const [feedback, setFeedback] = useState<CommentFeedback>();
@@ -512,22 +519,60 @@ function RequirementComments({
             )}
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {read.items && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={writeBlocked || document.phase === "unknown"}
-                onClick={() => void delivery.send(source)}
-              >
-                {document.phase === "remaining"
-                  ? zh
-                    ? `补发剩余 ${document.total - document.sent} 条`
-                    : `Send remaining ${document.total - document.sent}`
-                  : zh
-                    ? "将本需求正文发到云龙评论"
-                    : "Post requirements document to CloudDragon"}
-              </Button>
+            {read.items && !canSendDocument && (
+              <p id={permissionHintId} className="text-ui-caption text-foreground-subtle">
+                {zh ? "只有本项目开发成员可以发送需求正文。" : "Only project developers can post."}
+              </p>
             )}
+            {read.items &&
+              (document.phase === "remaining" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={writeBlocked || !canSendDocument}
+                  aria-describedby={!canSendDocument ? permissionHintId : undefined}
+                  onClick={() => void delivery.send(source)}
+                >
+                  {zh
+                    ? `补发剩余 ${document.total - document.sent} 条`
+                    : `Send remaining ${document.total - document.sent}`}
+                </Button>
+              ) : (
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      aria-describedby={!canSendDocument ? permissionHintId : undefined}
+                      disabled={writeBlocked || !canSendDocument || document.phase === "unknown"}
+                    >
+                      {zh ? "将本需求正文发到云龙评论" : "Post document to CloudDragon"}
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent overlayClassName="z-[70]" className="z-[70]">
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>
+                        {zh ? "将需求正文发到云龙评论？" : "Post to CloudDragon?"}
+                      </AlertDialogTitle>
+                      <AlertDialogDescription>
+                        {zh
+                          ? "将本需求最新已保存的正文全文发送为云龙评论，草稿也会发送。"
+                          : "Posts the full saved document, including drafts."}
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>{zh ? "取消" : "Cancel"}</AlertDialogCancel>
+                      <AlertDialogAction
+                        type="button"
+                        disabled={writeBlocked || !canSendDocument || document.phase === "unknown"}
+                        onClick={() => void delivery.send(source)}
+                      >
+                        {zh ? "确认发送" : "Confirm and post"}
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              ))}
             <Button type="submit" disabled={writeBlocked || !body.trim()}>
               {writing === "add" ? (zh ? "发布中…" : "Posting…") : zh ? "发表评论" : "Post comment"}
             </Button>

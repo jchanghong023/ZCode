@@ -59,7 +59,7 @@ type Progress = {
   commentsRevision: number;
 };
 
-type DeliverySource = Pick<AIReqDataSource, "readWorkflow" | "addRequirementComment">;
+type DeliverySource = Pick<AIReqDataSource, "readWorkflow" | "addRequirementDocumentComment">;
 export class DocumentCommentDelivery {
   private parts: string[] = [];
   private progress: Progress = { phase: "idle", sent: 0, total: 0, commentsRevision: 0 };
@@ -139,7 +139,7 @@ export class DocumentCommentDelivery {
     const revision = this.progress.commentsRevision + 1;
     try {
       for (let index = this.progress.sent; index < this.parts.length; index++) {
-        await source.addRequirementComment(this.target, this.parts[index]!);
+        await source.addRequirementDocumentComment(this.target, this.parts[index]!);
         this.update({ sent: index + 1 });
       }
     } catch (failure) {

@@ -1,5 +1,6 @@
+import { AIREQ_ROLE_ADMINISTRATOR } from "@zcode/services/aireq";
 import { expect } from "vitest";
-import { waitUntil, type STClient } from "./client.js";
+import { connectST, waitUntil, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import {
   getMaterials,
@@ -7,6 +8,16 @@ import {
   proposalSelection,
   type ProposalTarget,
 } from "./proposal-flow.js";
+
+export async function submitSTHandoff() {
+  const administrator = await connectST(AIREQ_ROLE_ADMINISTRATOR);
+  try {
+    await administrator.bootstrap();
+    return await administrator.call("proposals.syncToRedZone", []);
+  } finally {
+    await administrator.close();
+  }
+}
 
 export async function syncRequirementToRed(
   yellow: STClient,
@@ -23,7 +34,7 @@ export async function syncRequirementToRed(
   const document = getMaterials(source, target).find(
     ({ path }) => path === requirement.documentPath,
   );
-  const receipt = await yellow.call("proposals.syncToRedZone", []);
+  const receipt = await submitSTHandoff();
   expect(receipt.status).toBe("completed");
   return waitUntil(
     `Red accepts the handoff for ${target.projectId}/${target.irId}`,

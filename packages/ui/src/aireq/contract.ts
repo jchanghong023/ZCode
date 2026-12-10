@@ -61,6 +61,8 @@ export {
   fileVersions,
   MATERIAL_KIND_LABELS,
   hasProjectRole,
+  hasDevelopmentOrTestingRole,
+  hasDevelopmentAccess,
   readSrDependencies,
   requirementMaterialName,
 } from "@zcode/services/aireq";

@@ -1,3 +1,4 @@
+import { confirmRedZoneSync } from "./aireq-discussion-browser.ts";
 import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
 import {
   openProjectRoles as openRolesNavigation,
@@ -344,6 +345,7 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await discussionControls(yellow, "需求").back.click();
     await button(yellow, "项目交接").click();
     await yellow.getByRole("menuitem", exact("同步全部项目到红区")).click();
+    await confirmRedZoneSync(yellow);
     await expect(yellow.getByRole("status").filter({ hasText: /^已提交交接：/ })).toBeVisible();
 
     const page = await signedInPage(yellow.context(), "red", redAdministrator);

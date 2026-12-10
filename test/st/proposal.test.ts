@@ -21,7 +21,7 @@ import {
   proposalSelection,
   type ProposalTarget,
 } from "./proposal-flow.js";
-import { syncRequirementToRed } from "./zone-transfer.js";
+import { submitSTHandoff, syncRequirementToRed } from "./zone-transfer.js";
 
 async function withClient(run: (client: STClient) => Promise<void>) {
   const client = await connectST();
@@ -32,10 +32,10 @@ async function withClient(run: (client: STClient) => Promise<void>) {
   }
 }
 
-async function configureRedStorage(yellow: STClient, red: STClient, target: ProposalTarget) {
+async function configureRedStorage(red: STClient, target: ProposalTarget) {
   const selection = proposalSelection(target);
   // 交接先让红区从公开目录获得项目上下文；只验收公开回执，不等待磁盘材料。
-  const handoff = await yellow.call("proposals.syncToRedZone", []);
+  const handoff = await submitSTHandoff();
   expect(handoff.status).toBe("completed");
   const catalogue = await waitUntil(
     "Red receives the project catalogue",
@@ -94,7 +94,7 @@ describe("co-creation document versions through the public API", () => {
           const selection = proposalSelection(target);
           const requirementsPath = aireqMaterialPath(target.irId, "requirements.md");
           const dependencyPath = aireqMaterialPath(target.irId, "sr-dependencies.json");
-          await configureRedStorage(business, redAdmin, target);
+          await configureRedStorage(redAdmin, target);
           const redEmpty = await syncRequirementToRed(business, tester, target);
           for (const baseline of [target.remote, redEmpty]) {
             expect(
@@ -380,7 +380,7 @@ describe("co-creation document versions through the public API", () => {
                 (relativeWorkDirectory.startsWith("/") || relativeWorkDirectory.startsWith("\\")),
               "缺失与无效材料验收只能在隔离测试工作目录内移除文件",
             ).toBe(true);
-            await configureRedStorage(client, redAdmin, target);
+            await configureRedStorage(redAdmin, target);
             const removeRequirementsFile = async (documentPath: string) => {
               const expectedPath = aireqMaterialPath(target.irId, "requirements.md");
               expect(documentPath, "缺失与无效材料验收只移除当前 IR 的需求正文").toBe(expectedPath);

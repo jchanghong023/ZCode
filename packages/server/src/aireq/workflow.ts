@@ -1,6 +1,7 @@
 import {
   AIREQ_ROLE_ADMINISTRATOR,
-  hasProjectRole,
+  hasDevelopmentOrTestingRole,
+  hasDevelopmentAccess,
   type AIReqAllowlist,
   type AIReqCommand,
   type AIReqCommandTarget,
@@ -450,12 +451,22 @@ function activeProjectRoleMembers(source: WorkflowState) {
   });
 }
 
+export function requireDevelopmentAccess(projectId?: string): void {
+  if (
+    !hasDevelopmentAccess(
+      { projectRoleMembers: activeProjectRoleMembers(state) },
+      getEmployeeId(),
+      projectId,
+    )
+  )
+    throw businessRule("只有开发成员可以执行此操作。");
+}
+
 export function canAccessSolution(projectId: string): boolean {
-  const view = { projectRoleMembers: activeProjectRoleMembers(state) };
-  const account = getEmployeeId();
-  return (
-    hasProjectRole(view, projectId, account, "development") ||
-    hasProjectRole(view, projectId, account, "testing")
+  return hasDevelopmentOrTestingRole(
+    { projectRoleMembers: activeProjectRoleMembers(state) },
+    projectId,
+    getEmployeeId(),
   );
 }
 

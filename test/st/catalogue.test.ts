@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH,
+  AIREQ_ROLE_ADMINISTRATOR,
   type AIReqProposalTablePreferences,
   type AIReqRequirementGroup,
   type AIReqWorkflowView,
@@ -276,7 +277,7 @@ describe("ST public AIReq catalogue", () => {
       );
       const clientId = unique("red-zone");
       const pageId = crypto.randomUUID();
-      const page = await connectST(config.employeeId, clientId, pageId);
+      const page = await connectST(AIREQ_ROLE_ADMINISTRATOR, clientId, pageId);
       let reconnected: Awaited<ReturnType<typeof connectST>> | undefined;
       let receiver: Awaited<ReturnType<typeof connectRedST>> | undefined;
       try {
@@ -334,7 +335,7 @@ describe("ST public AIReq catalogue", () => {
         });
         await page.close();
 
-        const otherPage = await connectST(config.employeeId, clientId);
+        const otherPage = await connectST(AIREQ_ROLE_ADMINISTRATOR, clientId);
         try {
           await expect(otherPage.call("proposals.syncToRedZone", [])).rejects.toThrow(
             "当前页面尚未加载云龙目录，请刷新项目后重试全量同步。",
@@ -343,7 +344,7 @@ describe("ST public AIReq catalogue", () => {
           await otherPage.close();
         }
         // 同页恢复不先读目录；成功回执证明不是在另一个页面重新载入相同数据。
-        reconnected = await connectST(config.employeeId, clientId, pageId);
+        reconnected = await connectST(AIREQ_ROLE_ADMINISTRATOR, clientId, pageId);
         const receipt = await reconnected.call("proposals.syncToRedZone", []);
         // 模拟实现的回执不能通过跨区验收。
         expect(receipt).toEqual({

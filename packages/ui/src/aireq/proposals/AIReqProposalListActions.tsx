@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef, useState } from "react";
 import { ChevronDown, LoaderCircle, RefreshCw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -8,10 +8,21 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog.js";
+import { getEmployeeId } from "../identity.js";
 import { formatUserFacingError } from "@/lib/errorMessage.js";
 import { useAIReq, useAIReqProposalPageActions } from "../AIReqContext.js";
 import { useAIReqDataSource } from "../data-source.js";
-import { AIREQ_FULL_SYNC_INTERVAL_MINUTES } from "../contract.js";
+import { AIREQ_FULL_SYNC_INTERVAL_MINUTES, hasDevelopmentAccess } from "../contract.js";
 
 export function AIReqProposalListActions({ zh }: { zh: boolean }) {
   const ai = useAIReq()!;
@@ -20,6 +31,10 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
   const refreshing = projectRefresh?.status === "pending";
   const syncing = redSync?.status === "pending";
   const syncDescriptionId = useId();
+  const handoffTrigger = useRef<HTMLButtonElement>(null);
+  const [confirmSync, setConfirmSync] = useState(false);
+  const canSync = hasDevelopmentAccess(ai.view, getEmployeeId());
+  const syncDisabled = !canSync || refreshing || syncing;
   const syncLabel = zh ? "同步全部项目到红区" : "Sync to red zone (all projects)";
 
   const refreshError =
@@ -54,7 +69,13 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
         {capabilities.canSendToRedZone && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="lg" aria-busy={syncing}>
+              <Button
+                ref={handoffTrigger}
+                type="button"
+                variant="ghost"
+                size="lg"
+                aria-busy={syncing}
+              >
                 {syncing && (
                   <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />
                 )}
@@ -62,11 +83,17 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
                 <ChevronDown aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-72">
+            <DropdownMenuContent
+              align="end"
+              className="w-72"
+              onCloseAutoFocus={(event) => {
+                if (confirmSync) event.preventDefault();
+              }}
+            >
               <DropdownMenuItem
                 aria-describedby={syncDescriptionId}
-                disabled={refreshing || syncing}
-                onSelect={() => void syncRequirementList()}
+                disabled={syncDisabled}
+                onSelect={() => setConfirmSync(true)}
               >
                 <Send aria-hidden="true" />
                 {syncLabel}
@@ -78,11 +105,45 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
                 {zh
                   ? `交接全部项目的 IR、描述和需求文档，每 ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} 分钟自动同步一次。`
                   : `IRs, descriptions and requirements documents from all projects sync automatically every ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} minutes.`}
+                {!canSync && (
+                  <span className="mt-1 block">
+                    {zh ? "只有开发成员可以手动同步。" : "Only developers can sync manually."}
+                  </span>
+                )}
               </DropdownMenuLabel>
             </DropdownMenuContent>
           </DropdownMenu>
         )}
       </div>
+      <AlertDialog open={confirmSync} onOpenChange={setConfirmSync}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            handoffTrigger.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {zh ? "同步全部项目到红区？" : "Sync all projects to the red zone?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {zh
+                ? "这次同步将交接全部项目的 IR、描述和已保存的需求文档。"
+                : "This sync sends all projects’ IRs, descriptions and saved requirements documents."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{zh ? "取消" : "Cancel"}</AlertDialogCancel>
+            <AlertDialogAction
+              type="button"
+              disabled={syncDisabled}
+              onClick={() => void syncRequirementList()}
+            >
+              {zh ? "确认同步" : "Confirm sync"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {refreshError ? (
         <p role="alert" className="text-ui-caption text-destructive">
           {refreshError}

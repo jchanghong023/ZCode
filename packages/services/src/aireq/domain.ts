@@ -24,6 +24,35 @@ export function hasProjectRole(
   );
 }
 
+export function hasDevelopmentOrTestingRole(
+  view: Pick<AIReqWorkflowView, "projectRoleMembers"> | undefined,
+  projectId: string,
+  employeeId: string,
+): boolean {
+  return (
+    hasProjectRole(view, projectId, employeeId, "development") ||
+    hasProjectRole(view, projectId, employeeId, "testing")
+  );
+}
+
+export function hasDevelopmentAccess(
+  view: Pick<AIReqWorkflowView, "projectRoleMembers"> | undefined,
+  employeeId: string,
+  projectId?: string,
+): boolean {
+  return (
+    employeeId === AIREQ_ROLE_ADMINISTRATOR ||
+    Boolean(
+      view?.projectRoleMembers.some(
+        (entry) =>
+          entry.employeeId === employeeId &&
+          entry.role === "development" &&
+          (projectId === undefined || entry.projectId === projectId),
+      ),
+    )
+  );
+}
+
 export const MATERIAL_KIND_LABELS = {
   ir: "IR 原始需求",
   sr: "SR 规格",

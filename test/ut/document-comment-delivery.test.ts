@@ -70,7 +70,7 @@ describe("IR 文档评论同步", () => {
       const readWorkflow = vi.fn().mockResolvedValue(snapshot(body));
       let fail = true;
       let lateComment: AIReqRequirementComment | undefined;
-      const addRequirementComment = vi.fn(async (scope, text: string) => {
+      const addRequirementDocumentComment = vi.fn(async (scope, text: string) => {
         expect(scope).toEqual(target);
         const item = { id: String(comments.length + 1), body: text };
         if (comments.length === 1 && fail) {
@@ -87,23 +87,23 @@ describe("IR 文档评论同步", () => {
         comments.push(item);
         return item;
       });
-      const source = { readWorkflow, addRequirementComment };
+      const source = { readWorkflow, addRequirementDocumentComment };
       const delivery = new DocumentCommentDelivery(target);
       await delivery.send(source);
       const failed = delivery.snapshot();
       expect(failed).toMatchObject({ phase: "unknown", sent: 1 });
       await delivery.send(source);
-      expect(addRequirementComment).toHaveBeenCalledTimes(2);
+      expect(addRequirementDocumentComment).toHaveBeenCalledTimes(2);
       delivery.observeComments(comments, failed.commentsRevision);
       if (lateComment) {
         expect(delivery.snapshot()).toMatchObject({ phase: "unknown", sent: 1 });
         await delivery.send(source);
-        expect(addRequirementComment).toHaveBeenCalledTimes(2);
+        expect(addRequirementDocumentComment).toHaveBeenCalledTimes(2);
         comments.push(lateComment);
         delivery.observeComments(comments, failed.commentsRevision);
       }
       expect(delivery.snapshot()).toMatchObject({ phase: "remaining", sent: accepted ? 2 : 1 });
-      expect(addRequirementComment).toHaveBeenCalledTimes(2);
+      expect(addRequirementDocumentComment).toHaveBeenCalledTimes(2);
       readWorkflow.mockResolvedValue(snapshot("更新后的正文"));
       await delivery.send(source);
       expect(delivery.snapshot().phase).toBe("done");

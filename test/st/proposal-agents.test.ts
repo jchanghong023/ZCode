@@ -16,7 +16,7 @@ import {
   reviewDocuments,
 } from "./proposal-flow.js";
 
-import { syncRequirementToRed } from "./zone-transfer.js";
+import { submitSTHandoff, syncRequirementToRed } from "./zone-transfer.js";
 
 describe("co-creation agents through the public API", () => {
   it(
@@ -301,7 +301,7 @@ describe("co-creation agents through the public API", () => {
         const withRequirements = await completeBusinessMaterial(business, target);
         // 交接先只投递公开目录；红区配置好工作目录后再等待正文材料，
         // 否则材料等待会因为红区没有可写入仓库而一直挂住。
-        const handoff = await business.call("proposals.syncToRedZone", []);
+        const handoff = await submitSTHandoff();
         expect(handoff.status).toBe("completed");
         const catalogue = await waitUntil(
           "Red receives the project catalogue",

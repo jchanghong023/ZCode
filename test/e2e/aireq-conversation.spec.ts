@@ -1,3 +1,4 @@
+import { confirmRedZoneSync } from "./aireq-discussion-browser.ts";
 import { expect, test, type Locator } from "@playwright/test";
 import {
   configureDiscussionWorkspace,
@@ -143,11 +144,12 @@ for (const [zone, agent, employee, reader] of [
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
       origin: new URL(page.url()).origin,
     });
-    await signIn(page, yellowEmployee);
+    await signIn(page, zone === "red" ? redAdministrator : yellowEmployee);
     if (zone === "red") {
       await openProject(page, project);
       await page.getByRole("button", { name: "项目交接", exact: true }).click();
       await page.getByRole("menuitem", { name: "同步全部项目到红区", exact: true }).click();
+      await confirmRedZoneSync(page);
       await expect(page.getByText(/^已提交交接：/)).toBeVisible();
       await page.goto(e2eWebOrigin(zone));
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {

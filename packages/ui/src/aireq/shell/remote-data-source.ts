@@ -250,6 +250,8 @@ export async function createRemoteAIReqDataSource(
       call("requirementComments.list", [{ projectId, irId }]),
     addRequirementComment: ({ projectId, irId }, body) =>
       call("requirementComments.add", [{ projectId, irId }, body]),
+    addRequirementDocumentComment: (target, body) =>
+      call("requirementComments.addDocumentPart", [target, body]),
     deleteRequirementComment: ({ projectId, irId }, commentId) =>
       call("requirementComments.delete", [{ projectId, irId }, commentId]),
     syncRequirementList: () => call("proposals.syncToRedZone", []),

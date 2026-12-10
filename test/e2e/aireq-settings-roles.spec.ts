@@ -1,3 +1,4 @@
+import { confirmRedZoneSync } from "./aireq-discussion-browser.ts";
 import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
 import {
   openProjectRoles as openRolesNavigation,
@@ -99,6 +100,7 @@ test("红区项目配置拒绝无效分支，确认丢弃后恢复原配置", as
   await openProject(page, project);
   await page.getByRole("button", exact("项目交接")).click();
   await page.getByRole("menuitem", exact("同步全部项目到红区")).click();
+  await confirmRedZoneSync(page);
   await expect(page.getByText(/^已提交交接：/)).toBeVisible();
   await signIn(page, administrator, e2eWebOrigin("red"));
   await openSettings(page, "项目配置");
@@ -549,6 +551,7 @@ test("红区角色名单实时更新，方案讨论不受项目角色变更影�
   await openProject(page, project);
   await page.getByRole("button", exact("项目交接")).click();
   await page.getByRole("menuitem", exact("同步全部项目到红区")).click();
+  await confirmRedZoneSync(page);
   await expect(page.getByText(/^已提交交接：/)).toBeVisible();
   const red = e2eWebOrigin("red");
   await signIn(page, administrator, red);

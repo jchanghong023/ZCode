@@ -28,7 +28,7 @@ import type {
   AIReqRequirementListSyncReceipt,
 } from "./types.js";
 /** Typed operations on the existing binary Channel RPC. */
-export const AIREQ_CONTRACT_VERSION = 47;
+export const AIREQ_CONTRACT_VERSION = 48;
 export type AIReqCommandTarget = Pick<AIReqWorkflowTarget, "projectId" | "irId">;
 export interface AIReqRemoteWorkflow {
   view: AIReqWorkflowView;
@@ -68,6 +68,10 @@ export interface AIReqRemoteOperations {
   readRequirementImage: Operation<[target: AIReqObjectRef, source: string], OriginalImage>;
   "requirementComments.list": Operation<[target: AIReqObjectRef], AIReqRequirementComment[]>;
   "requirementComments.add": Operation<
+    [target: AIReqObjectRef, body: string],
+    AIReqRequirementComment
+  >;
+  "requirementComments.addDocumentPart": Operation<
     [target: AIReqObjectRef, body: string],
     AIReqRequirementComment
   >;
