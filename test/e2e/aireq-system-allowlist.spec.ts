@@ -7,7 +7,7 @@ import { openProjectRoles, redAdministrator, signIn } from "./aireq-discussion-b
 const exact = (name: string) => ({ name, exact: true });
 const account = "100001002";
 const personName = "演示成员甲";
-const denied = "当前账号未加入系统白名单，请联系管理员或切换账号。";
+const denied = "当前账号未加入系统白名单，请联系管理员，或在此输入其他账号。";
 
 async function openAllowlist(page: Page) {
   await page.getByRole("button", exact("权限管理")).click();
@@ -55,6 +55,30 @@ async function download(page: Page) {
   expect(file.suggestedFilename()).toBe("system-allowlist.xlsx");
   return readFile(await file.path());
 }
+
+test("白名单拒绝后可直接修改刚提交或缓存的账号", async ({ page }) => {
+  const unlistedAccount = "q99999999";
+  const input = page.getByRole("textbox", exact("账号"));
+  await page.goto("/");
+  await signIn(page, unlistedAccount);
+  await expect(page.getByRole("alert")).toContainText(denied);
+  await expect(input).toBeEditable();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(unlistedAccount);
+
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText(denied);
+  await expect(input).toBeEditable();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(unlistedAccount);
+  await input.press("ControlOrMeta+a");
+  await input.pressSequentially(redAdministrator);
+  await expect(input).toHaveValue(redAdministrator);
+  await expect(page.getByRole("button", exact("进入工作台"))).toBeEnabled();
+  await expect(page.getByText(denied, { exact: true })).toHaveCount(0);
+  await input.press("Enter");
+  await expect(page.getByRole("button", exact("工号与界面菜单，管理员 00000000"))).toBeVisible();
+});
 
 test("系统白名单导入导出、人员查询和准入使用同一份名单", async ({ page, browser, baseURL }) => {
   test.setTimeout(60_000);
@@ -112,6 +136,16 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await expect(
       member.getByRole("button", exact(`工号与界面菜单，${personName} 00001002`)),
     ).toHaveText(`${personName} 00001002`);
+    await member.getByRole("button", { name: /^在线人数/ }).click();
+    const roster = member.getByRole("dialog", { name: /^当前在线/ });
+    await expect(roster.getByRole("cell", exact(personName))).toBeVisible();
+    const renamed = "演示成员丁";
+    await importFile(page, await workbook({ members: [[Number(account), 1002, renamed]] }));
+    await expect(roster.getByRole("cell", exact(renamed))).toBeVisible();
+    await expect(roster.getByRole("cell", exact(personName))).toHaveCount(0);
+    await importFile(page, await workbook());
+    await expect(roster.getByRole("cell", exact(personName))).toBeVisible();
+    await member.keyboard.press("Escape");
     await member.getByRole("button", exact("权限管理")).click();
     await expect(member.getByRole("menuitem", exact("系统白名单"))).toHaveCount(0);
     await member.keyboard.press("Escape");

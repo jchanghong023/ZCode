@@ -1,5 +1,9 @@
 import { isIP } from "node:net";
-import type { AIReqPresenceRow, AIReqPresenceSnapshot } from "@zcode/services/aireq";
+import type {
+  AIReqEmployeeName,
+  AIReqPresenceRow,
+  AIReqPresenceSnapshot,
+} from "@zcode/services/aireq";
 
 function normalizeIP(value: string): string {
   const trimmed = value.trim();
@@ -42,11 +46,21 @@ export class AIReqPresence {
   private revision = 0;
   private readonly rows = new Map<string, AIReqPresenceRow & { connections: number }>();
 
-  constructor(private readonly changed: (snapshot: AIReqPresenceSnapshot) => void) {}
+  constructor(
+    private readonly changed: (snapshot: AIReqPresenceSnapshot) => void,
+    private readonly readEmployeeName: (employeeId: string) => AIReqEmployeeName | undefined,
+  ) {}
+
+  refreshEmployeeNames(): void {
+    if (this.rows.size) this.publish();
+  }
 
   read(): AIReqPresenceSnapshot {
     const rows = [...this.rows.values()]
-      .map(({ employeeId, employeeNumber, ip }) => ({ employeeId, employeeNumber, ip }))
+      .map(({ employeeId, employeeNumber, ip }) => {
+        const employeeName = this.readEmployeeName(employeeId);
+        return { employeeId, employeeNumber, ip, ...(employeeName ? { employeeName } : {}) };
+      })
       .sort(
         (a, b) =>
           a.employeeId.localeCompare(b.employeeId) || (a.ip ?? "").localeCompare(b.ip ?? ""),

@@ -67,8 +67,8 @@ export function AIReqOnlinePresence() {
           </DialogTitle>
           <DialogDescription className="sr-only">
             {zh
-              ? "全系统当前连接的工号及访问 IP，人数按工号去重。"
-              : "Connected employees and source IPs across the system. People are counted by unique employee number."}
+              ? "全系统当前连接人员的姓名、工号及访问 IP，人数按工号去重。"
+              : "Names, employee numbers, and source IPs for current connections. People are counted by unique employee number."}
           </DialogDescription>
         </DialogHeader>
         {error ? (
@@ -88,13 +88,17 @@ export function AIReqOnlinePresence() {
           >
             <table className="w-full table-fixed text-left text-ui-base">
               <colgroup>
-                <col className="w-40" />
+                <col className="w-[34%]" />
+                <col className="w-[23%]" />
                 <col />
               </colgroup>
               <thead className="sticky top-0 bg-card text-ui-sm text-foreground">
                 <tr className="border-b border-card-border">
                   <th className="px-4 py-3 font-medium" scope="col">
-                    {zh ? "工号" : "Employee"}
+                    {zh ? "姓名" : "Name"}
+                  </th>
+                  <th className="px-4 py-3 font-medium" scope="col">
+                    {zh ? "工号" : "Employee no."}
                   </th>
                   <th className="px-4 py-3 font-medium" scope="col">
                     {zh ? "访问 IP" : "Source IP"}
@@ -104,6 +108,9 @@ export function AIReqOnlinePresence() {
               <tbody className="divide-y divide-card-border bg-card">
                 {snapshot.rows.map((row) => (
                   <tr key={JSON.stringify([row.employeeId, row.ip])}>
+                    <td className="wrap-anywhere px-4 py-3 align-top">
+                      {row.employeeName?.[zh ? "zh" : "en"] ?? "—"}
+                    </td>
                     <td className="px-4 py-3 align-top font-mono tabular-nums">
                       {row.employeeNumber ?? displayEmployeeNumber(row.employeeId)}
                     </td>
@@ -114,7 +121,7 @@ export function AIReqOnlinePresence() {
                 ))}
                 {snapshot.rows.length === 0 && (
                   <tr>
-                    <td colSpan={2} className="px-4 py-6 text-center text-foreground-subtle">
+                    <td colSpan={3} className="px-4 py-6 text-center text-foreground-subtle">
                       {zh ? "暂无在线人员。" : "No one is online."}
                     </td>
                   </tr>

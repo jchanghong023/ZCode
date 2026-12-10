@@ -27,7 +27,7 @@ const roster = (page: Page) => page.getByRole("dialog", { name: /^当前在线/ 
 async function openRoster(page: Page) {
   await presence(page).press("Enter");
   await expect(roster(page)).toBeVisible();
-  await expect(roster(page).getByRole("columnheader")).toHaveText(["工号", "访问 IP"]);
+  await expect(roster(page).getByRole("columnheader")).toHaveText(["姓名", "工号", "访问 IP"]);
 }
 
 async function closeContext(context: BrowserContext | undefined) {
@@ -48,9 +48,9 @@ test("伪造的 X-Forwarded-For 不影响在线名单访问 IP", async ({ browse
         has: page.getByRole("cell", { name: fixtureEmployeeNumber(employee), exact: true }),
       })
       .getByRole("cell");
-    await expect(cells).toHaveCount(2);
-    await expect(cells.nth(1)).toHaveText("127.0.0.1");
-    await expect(cells.nth(1)).not.toHaveText("203.0.113.77");
+    await expect(cells).toHaveCount(3);
+    await expect(cells.last()).toHaveText("127.0.0.1");
+    await expect(cells.last()).not.toHaveText("203.0.113.77");
   } finally {
     await closeContext(context);
   }
@@ -68,7 +68,7 @@ test("深浅主题下在线名单可打开并读出工号与直连 IP", async ({
     .filter({
       has: page.getByRole("cell", { name: fixtureEmployeeNumber(employee), exact: true }),
     });
-  await expect(light.getByRole("cell").nth(1)).toHaveText("127.0.0.1");
+  await expect(light.getByRole("cell").last()).toHaveText("127.0.0.1");
   await page.keyboard.press("Escape");
   await expect(roster(page)).toBeHidden();
   await expect(presence(page)).toBeFocused();
@@ -82,8 +82,8 @@ test("深浅主题下在线名单可打开并读出工号与直连 IP", async ({
     .filter({
       has: page.getByRole("cell", { name: fixtureEmployeeNumber(employee), exact: true }),
     });
-  await expect(dark.getByRole("cell").nth(1)).toHaveText("127.0.0.1");
-  await expect(roster(page).getByRole("columnheader")).toHaveText(["工号", "访问 IP"]);
+  await expect(dark.getByRole("cell").last()).toHaveText("127.0.0.1");
+  await expect(roster(page).getByRole("columnheader")).toHaveText(["姓名", "工号", "访问 IP"]);
   await page.keyboard.press("Escape");
   await expect(roster(page)).toBeHidden();
   await expect(presence(page)).toBeFocused();

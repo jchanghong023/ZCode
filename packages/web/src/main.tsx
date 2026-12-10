@@ -195,7 +195,8 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
     connectionNotice = null;
     renderWebEntryConnection({
       status: "failed",
-      message: "当前账号未加入系统白名单，请联系管理员或切换账号。",
+      admissionDenied: true,
+      message: "当前账号未加入系统白名单，请联系管理员，或在此输入其他账号。",
       retry: () => void connect(),
     });
   };
@@ -301,6 +302,7 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
   };
 
   function handleOnline() {
+    if (entryConnection?.status === "failed" && entryConnection.admissionDenied) return;
     if (!disposed && closed && reconnectTimer === null && !connecting) {
       reconnectAttempt = 0;
       void connect();

@@ -1,6 +1,6 @@
 # AIReq shared contract
 
-在线人员遵循 `docs/specs/aireq/section-navigation.md` 的全系统在线人员规则：服务端连接 owner 唯一持有工号／IP 引用计数，readPresence 读取带 revision 的快照，presence 事件推送相同投影；客户端只读并忽略旧版本，不新增认证、工作流或 v4 状态。
+在线人员遵循 `docs/specs/aireq/section-navigation.md` 的全系统在线人员规则：服务端连接 owner 唯一持有工号／IP 引用计数，readPresence 读取带 revision 的快照，presence 事件推送相同投影。每行可附带目录中的中英文姓名，白名单变更触发在线投影更新；客户端只读并忽略旧版本，不新增认证、工作流或 v4 状态。
 
 Browser-safe public entry: `@zcode/services/aireq`. No React, Node, transport implementation or mutable business store lives here. Domain functions inspect supplied snapshots only. Product behavior is requirement and solution discussions, optional reviews, and version confirmation.
 

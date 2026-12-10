@@ -17,7 +17,7 @@ const STORAGE_KEY = "zcode:employee-number";
 
 export type EmployeeEntryConnection =
   | { status: "connecting" }
-  | { status: "failed"; message: string; retry(): void };
+  | { status: "failed"; admissionDenied?: true; message: string; retry(): void };
 
 export function createEmployeeEntry(): EmployeeEntryContract {
   let employeeNumber: string | null = null;
@@ -123,7 +123,7 @@ function EmployeeLoginScreen({
   employeeNumber: string | null;
   connection: EmployeeEntryConnection | null;
 }) {
-  const [value, setValue] = useState("");
+  const [draft, setDraft] = useState<string | null>(null);
   const [showFormatError, setShowFormatError] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -133,14 +133,23 @@ function EmployeeLoginScreen({
   const submitRef = useRef<HTMLButtonElement>(null);
   const connectionStatus = connection?.status;
   const connecting = connectionStatus === "connecting";
+  const failure = connection?.status === "failed" ? connection : undefined;
+  const canEdit = !connection || failure?.admissionDenied === true;
+  const value = (canEdit ? draft : null) ?? employeeNumber ?? "";
   const trimmedValue = value.trim();
   const validEmployeeId = EMPLOYEE_ID.test(trimmedValue);
-  const formatError = !connection && showFormatError && trimmedValue !== "" && !validEmployeeId;
+  const formatError = canEdit && showFormatError && trimmedValue !== "" && !validEmployeeId;
+  const retry =
+    failure && (!canEdit || trimmedValue === employeeNumber) ? failure.retry : undefined;
+  const connectionError = retry ? failure?.message : undefined;
+
   useEffect(() => {
-    // 首次失败时入口仍挂载。显式聚焦恢复动作，切换账号则回到可编辑输入。
-    if (connectionStatus === "failed") submitRef.current?.focus();
-    else if (!connectionStatus) inputRef.current?.focus();
-  }, [connectionStatus]);
+    // 白名单拒绝后仍停留在同一入口，账号必须能直接改写并重新提交。
+    if (canEdit) {
+      inputRef.current?.focus();
+      if (connectionStatus === "failed") inputRef.current?.select();
+    } else if (connectionStatus === "failed") submitRef.current?.focus();
+  }, [canEdit, connectionStatus]);
   // 原版入口为居中标题、448px 卡片及独立页脚；不能用左对齐的512px表单替代。
   return (
     <main
@@ -172,8 +181,8 @@ function EmployeeLoginScreen({
               onSubmit={async (event) => {
                 event.preventDefault();
                 if (submitting || connecting) return;
-                if (connection?.status === "failed") {
-                  connection.retry();
+                if (retry) {
+                  retry();
                   return;
                 }
                 if (!validEmployeeId) {
@@ -184,7 +193,7 @@ function EmployeeLoginScreen({
                 setError("");
                 try {
                   owner.enter(value);
-                  setValue("");
+                  setDraft(null);
                   setShowFormatError(false);
                 } catch (cause) {
                   logger.warn("[web] Employee entry failed", cause);
@@ -207,20 +216,24 @@ function EmployeeLoginScreen({
                   autoCapitalize="none"
                   spellCheck={false}
                   maxLength={32}
-                  placeholder="例如 j00808874"
+                  placeholder="例如 a00000001"
                   aria-describedby={
-                    connection
-                      ? undefined
-                      : formatError
-                        ? "employee-id-help employee-id-error"
-                        : "employee-id-help"
+                    canEdit
+                      ? [
+                          "employee-id-help",
+                          formatError && "employee-id-error",
+                          connectionError && "employee-id-connection-error",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")
+                      : undefined
                   }
                   aria-invalid={formatError}
-                  value={connection ? (employeeNumber ?? "") : value}
-                  readOnly={Boolean(connection) || submitting}
+                  value={value}
+                  readOnly={!canEdit || submitting}
                   onBlur={() => setShowFormatError(true)}
                   onChange={(event) => {
-                    setValue(event.target.value);
+                    setDraft(event.target.value);
                     // 非空不代表格式合法；粘贴后立即反馈，逐字输入时等用户离开字段再校验。
                     const inputEvent = event.nativeEvent;
                     setShowFormatError(
@@ -230,7 +243,7 @@ function EmployeeLoginScreen({
                     setError("");
                   }}
                 />
-                {!connection && (
+                {canEdit && (
                   <p id="employee-id-help" className="text-ui-caption text-foreground-subtle">
                     1 个小写字母加 8 位数字，或 9 位数字账号。
                   </p>
@@ -242,7 +255,9 @@ function EmployeeLoginScreen({
                 )}
               </div>
               {error && <EntryError>{error}</EntryError>}
-              {connection?.status === "failed" && <EntryError>{connection.message}</EntryError>}
+              {connectionError && (
+                <EntryError id="employee-id-connection-error">{connectionError}</EntryError>
+              )}
               {owner.persistenceError && <EntryError>{owner.persistenceError}</EntryError>}
               <div className="flex flex-col items-center gap-2">
                 <span role="status" className="sr-only">
@@ -253,10 +268,10 @@ function EmployeeLoginScreen({
                   type="submit"
                   size="lg"
                   className="h-10 w-full px-6 text-ui-base font-medium aria-disabled:pointer-events-none aria-disabled:opacity-50"
-                  disabled={!connection && (!validEmployeeId || submitting)}
+                  disabled={canEdit && (!validEmployeeId || submitting)}
                   aria-disabled={connecting || undefined}
                 >
-                  {connecting ? "正在连接…" : connection ? "重新连接" : "进入工作台"}
+                  {connecting ? "正在连接…" : retry ? "重新连接" : "进入工作台"}
                 </Button>
                 {connection && (
                   <Button
@@ -264,7 +279,12 @@ function EmployeeLoginScreen({
                     variant="outline"
                     size="lg"
                     className="w-full"
-                    onClick={() => owner.leave()}
+                    onClick={() => {
+                      setDraft(null);
+                      setShowFormatError(false);
+                      setError("");
+                      owner.leave();
+                    }}
                   >
                     切换账号
                   </Button>

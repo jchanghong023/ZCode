@@ -66,6 +66,7 @@ import { validateAIReqRemoteCall } from "./validation.js";
 import {
   assertAIReqEmployeeAllowed,
   readDirectoryEmployeeNumber,
+  readEmployeeName,
   exportSystemAllowlist,
   importSystemAllowlist,
   onSystemAllowlistChanged,
@@ -96,8 +97,9 @@ const RECONNECT_GRACE_MS = 30 * 60_000;
 export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
   private readonly changed = new Emitter<AIReqRemoteEvent>();
   readonly onDidChange = this.changed.event;
-  readonly presence = new AIReqPresence((snapshot) =>
-    this.changed.fire({ type: "presence", snapshot }),
+  readonly presence = new AIReqPresence(
+    (snapshot) => this.changed.fire({ type: "presence", snapshot }),
+    readEmployeeName,
   );
   readonly remote: IAIReqService = {
     bootstrap: (identity) => this.bootstrap(identity),
@@ -147,7 +149,10 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       }, AIREQ_FULL_SYNC_INTERVAL_MINUTES * 60_000).unref();
     remoteOwners.set(this.remote, this);
     workflowChanges.event(() => this.changed.fire({ type: "workflow" }));
-    onSystemAllowlistChanged(() => this.changed.fire({ type: "workflow" }));
+    onSystemAllowlistChanged(() => {
+      this.changed.fire({ type: "workflow" });
+      this.presence.refreshEmployeeNames();
+    });
     skills.onSkillDesignSupplement((sessionId) => this.changed.fire({ type: "skills", sessionId }));
     const add = (path: string, fn: (...args: never[]) => unknown) =>
       this.methods.set(path, (...args) => Reflect.apply(fn, undefined, args));

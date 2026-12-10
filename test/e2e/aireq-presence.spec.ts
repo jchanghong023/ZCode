@@ -35,7 +35,7 @@ async function signIn(page: Page, employee: string) {
 async function openRoster(page: Page, people: number) {
   await count(page, people).press("Enter");
   await expect(roster(page)).toBeVisible();
-  await expect(roster(page).getByRole("columnheader")).toHaveText(["工号", "访问 IP"]);
+  await expect(roster(page).getByRole("columnheader")).toHaveText(["姓名", "工号", "访问 IP"]);
 }
 
 test("匿名页面不计入在线，在线名单跨浏览器实时去重且最后一个同工号标签才下线", async ({
@@ -53,12 +53,18 @@ test("匿名页面不计入在线，在线名单跨浏览器实时去重且最�
     await signIn(a, first);
     await openRoster(a, 1);
     await expect(row(a, first)).toHaveCount(1);
-    await expect(row(a, first).getByRole("cell").nth(1)).not.toHaveText("未知");
+    await expect(row(a, first).getByRole("cell").first()).toHaveText(
+      `测试成员 ${Number(fixtureEmployeeNumber(first))}`,
+    );
+    await expect(row(a, first).getByRole("cell").last()).not.toHaveText("未知");
     await expect(roster(a).getByRole("row")).toHaveCount(2);
 
     await signIn(b, second);
     await expect(roster(a)).toHaveAccessibleName(/2 人/);
     await expect(row(a, second)).toHaveCount(1);
+    await expect(row(a, second).getByRole("cell").first()).toHaveText(
+      `测试成员 ${Number(fixtureEmployeeNumber(second))}`,
+    );
     await openRoster(b, 2);
     await expect(row(b, first)).toHaveCount(1);
     await expect(row(b, second)).toHaveCount(1);
