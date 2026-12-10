@@ -1,8 +1,8 @@
 /** 只转换人员字段中符合账号格式的值，保留来源提供的姓名。 */
 export function displayEmployeeNumber(value: string): string {
-  if (!AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(value)) return value;
-  // cwx 账号只去掉账号前缀 c，保留工号的 wx 前缀。
-  return value.startsWith("cwx") ? value.slice(1) : value.slice(-8);
+  const account = value.toLowerCase();
+  // 去掉账号的首字母或数字前缀，完整保留后面的工号。
+  return AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(account) ? account.slice(1) : value;
 }
 
 let employeeId: string | undefined;

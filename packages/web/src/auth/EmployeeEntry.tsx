@@ -14,6 +14,8 @@ import { TriangleAlertIcon } from "lucide-react";
 import type { EmployeeEntryContract } from "./contract.js";
 
 const STORAGE_KEY = "zcode:employee-number";
+const ACCOUNT_FORMAT =
+  "账号为 1 个英文字母加工号，或 9 位纯数字。工号为 8 位数字或 wx 加 7 位数字。";
 
 export type EmployeeEntryConnection =
   | { status: "connecting" }
@@ -24,7 +26,7 @@ export function createEmployeeEntry(): EmployeeEntryContract {
   let persistenceError: string | null = null;
   const listeners = new Set<() => void>();
   try {
-    const cached = sessionStorage.getItem(STORAGE_KEY)?.trim() ?? "";
+    const cached = sessionStorage.getItem(STORAGE_KEY)?.trim().toLowerCase() ?? "";
     // 缓存与新输入必须使用同一格式规则，旧的非空脏值不能绕过登录门禁。
     employeeNumber = EMPLOYEE_ID.test(cached) ? cached : null;
     if (cached && !employeeNumber) sessionStorage.removeItem(STORAGE_KEY);
@@ -54,7 +56,7 @@ export function createEmployeeEntry(): EmployeeEntryContract {
       return persistenceError;
     },
     enter(value) {
-      const next = value.trim();
+      const next = value.trim().toLowerCase();
       if (!EMPLOYEE_ID.test(next)) return;
       try {
         sessionStorage.setItem(STORAGE_KEY, next);
@@ -136,11 +138,11 @@ function EmployeeLoginScreen({
   const failure = connection?.status === "failed" ? connection : undefined;
   const canEdit = !connection || failure?.admissionDenied === true;
   const value = (canEdit ? draft : null) ?? employeeNumber ?? "";
-  const trimmedValue = value.trim();
-  const validEmployeeId = EMPLOYEE_ID.test(trimmedValue);
-  const formatError = canEdit && showFormatError && trimmedValue !== "" && !validEmployeeId;
+  const normalizedAccount = value.trim().toLowerCase();
+  const validEmployeeId = EMPLOYEE_ID.test(normalizedAccount);
+  const formatError = canEdit && showFormatError && normalizedAccount !== "" && !validEmployeeId;
   const retry =
-    failure && (!canEdit || trimmedValue === employeeNumber) ? failure.retry : undefined;
+    failure && (!canEdit || normalizedAccount === employeeNumber) ? failure.retry : undefined;
   const connectionError = retry ? failure?.message : undefined;
 
   useEffect(() => {
@@ -245,13 +247,11 @@ function EmployeeLoginScreen({
                 />
                 {canEdit && (
                   <p id="employee-id-help" className="text-ui-caption text-foreground-subtle">
-                    1 个小写字母加 8 位数字、9 位数字或 cwx 加 7 位数字。
+                    {ACCOUNT_FORMAT}
                   </p>
                 )}
                 {formatError && (
-                  <EntryError id="employee-id-error">
-                    请输入 1 个小写字母加 8 位数字、9 位数字或 cwx 加 7 位数字。
-                  </EntryError>
+                  <EntryError id="employee-id-error">账号格式不正确。{ACCOUNT_FORMAT}</EntryError>
                 )}
               </div>
               {error && <EntryError>{error}</EntryError>}

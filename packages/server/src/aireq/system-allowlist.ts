@@ -208,13 +208,10 @@ async function readWorkbook(bytes: Uint8Array): Promise<AIReqAllowlistMember[]> 
       const employeeNumber =
         typeof cells[1]!.value === "number" ? rawEmployee?.padStart(8, "0") : rawEmployee;
       const account = rawAccount?.toLowerCase();
-      if (
-        !account ||
-        !AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(account) ||
-        !employeeNumber ||
-        !AIREQ_EMPLOYEE_NUMBER_PATTERN.test(employeeNumber)
-      )
-        throw businessRule(`${where}需要有效的账号和工号，工号须为 8 位数字或 wx 加 7 位数字。`);
+      if (!account || !AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(account))
+        throw businessRule(`${where}账号格式不正确，须为 1 个英文字母加完整工号，或 9 位纯数字。`);
+      if (!employeeNumber || !AIREQ_EMPLOYEE_NUMBER_PATTERN.test(employeeNumber))
+        throw businessRule(`${where}工号格式不正确，须为 8 位数字或 wx 加 7 位数字。`);
       if (account === AIREQ_ROLE_ADMINISTRATOR || employeeNumber === "00000000")
         throw businessRule(`${where}使用了内置管理员保留的账号或工号。`);
       if ([nameZh, nameEn, nickname, department].some((value) => (value?.length ?? 0) > 512))

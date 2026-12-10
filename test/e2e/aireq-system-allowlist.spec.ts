@@ -8,7 +8,7 @@ import { employeeAvatarOrigin, stubEmployeeAvatars } from "./employee-avatar-fix
 const exact = (name: string) => ({ name, exact: true });
 const account = "100001002";
 const personName = "演示成员甲";
-const prefixedAccount = "cwx0000427";
+const prefixedAccount = "hwx0000427";
 const prefixedNumber = "wx0000427";
 const prefixedName = "演示前缀成员";
 const denied = "当前账号未加入系统白名单，请联系管理员，或在此输入其他账号。";
@@ -122,6 +122,19 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await expect(withoutDepartment.getByRole("alert")).toContainText("表格没有可导入的成员。");
     await withoutDepartment.getByRole("button", exact("取消")).click();
 
+    const invalidAccount = await importFile(
+      page,
+      await workbook({ members: [["abwx0000427", prefixedNumber, prefixedName]] }),
+    );
+    await expect(invalidAccount.getByRole("alert")).toContainText("第 2 行账号格式不正确");
+    await invalidAccount.getByRole("button", exact("取消")).click();
+    const invalidNumber = await importFile(
+      page,
+      await workbook({ members: [[prefixedAccount, "wx000042", prefixedName]] }),
+    );
+    await expect(invalidNumber.getByRole("alert")).toContainText("第 2 行工号格式不正确");
+    await invalidNumber.getByRole("button", exact("取消")).click();
+
     const zip = await JSZip.loadAsync(await workbook());
     zip.file("xl/media/oversized.txt", "x".repeat(49 * 1024 * 1024));
     const oversized = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
@@ -136,7 +149,8 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
           [Number(account), 1002, personName],
           ["t60000042", 60000042, "演示数字成员甲"],
           ["300000042", 30000042, "演示数字成员乙"],
-          [prefixedAccount, prefixedNumber, prefixedName],
+          [prefixedAccount.toUpperCase(), prefixedNumber, prefixedName],
+          ["cwx0000429", "wx0000429", "演示前缀成员乙"],
           ["t60000099", 60000099, "演示无部门成员", ""],
           ["无效账号", "无效工号", "演示空白部门成员", "  "],
         ],
@@ -164,6 +178,9 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     expect(sheet.getColumn(3).values).not.toContain("演示空白部门成员");
     const prefixed = sheet.getColumn(1).values.indexOf(prefixedAccount);
     expect(sheet.getCell(prefixed, 2).value).toBe(prefixedNumber);
+    expect(sheet.getCell(sheet.getColumn(1).values.indexOf("cwx0000429"), 2).value).toBe(
+      "wx0000429",
+    );
     await page.getByRole("textbox", exact("搜索白名单")).fill(prefixedNumber);
     const prefixedRow = page.getByRole("row").filter({ hasText: prefixedName });
     await expect(prefixedRow).toContainText(prefixedNumber);
@@ -174,7 +191,7 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
 
     const prefixedMember = await memberContext.newPage();
     await prefixedMember.goto("/");
-    await signIn(prefixedMember, prefixedAccount);
+    await signIn(prefixedMember, prefixedAccount.toUpperCase());
     const prefixedMenu = prefixedMember.getByRole(
       "button",
       exact(`工号与界面菜单，${prefixedName} ${prefixedNumber}`),

@@ -423,13 +423,14 @@ test("工号入口在失焦或粘贴后提示格式，修正后可回车进入�
   await page.goto("/");
   const field = page.getByRole("textbox", { name: "账号", exact: true });
   const enter = page.getByRole("button", { name: "进入工作台", exact: true });
-  const formatError = page
-    .getByRole("alert")
-    .filter({ hasText: "请输入 1 个小写字母加 8 位数字、9 位数字或 cwx 加 7 位数字。" });
+  const formatError = page.getByRole("alert").filter({
+    hasText:
+      "账号格式不正确。账号为 1 个英文字母加工号，或 9 位纯数字。工号为 8 位数字或 wx 加 7 位数字。",
+  });
 
   await expect(field).toBeFocused();
   await expect(field).toHaveAccessibleDescription(
-    "1 个小写字母加 8 位数字、9 位数字或 cwx 加 7 位数字。",
+    "账号为 1 个英文字母加工号，或 9 位纯数字。工号为 8 位数字或 wx 加 7 位数字。",
   );
   await expect(enter).toBeDisabled();
   await field.press("x");
@@ -442,14 +443,14 @@ test("工号入口在失焦或粘贴后提示格式，修正后可回车进入�
   await field.clear();
   await expect(formatError).toHaveCount(0);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.evaluate(() => navigator.clipboard.writeText("A00000001"));
+  await page.evaluate(() => navigator.clipboard.writeText("AA00000001"));
   await field.press("ControlOrMeta+v");
-  await expect(field).toHaveValue("A00000001");
+  await expect(field).toHaveValue("AA00000001");
   await expect(field).toBeFocused();
   await expect(formatError).toBeVisible();
   await expect(enter).toBeDisabled();
 
-  await field.fill(" a00000001 ");
+  await field.fill(" A00000001 ");
   await expect(formatError).toHaveCount(0);
   await expect(field).toHaveAttribute("aria-invalid", "false");
   await expect(enter).toBeEnabled();

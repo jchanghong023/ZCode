@@ -2081,7 +2081,7 @@ test("项目总览及 IR 列表显示头像，宽表格的责任人姓名和工�
           createDate: daysAgo(3),
           turnAnalysisTime: daysAgo(35),
           delivererOwner: "演示责任人 00001234",
-          creator: "演示创建人 cwx0000427",
+          creator: "演示创建人 HWX0000427",
           de: "演示甲 00001235",
           te: "演示乙 wx0000428",
         },

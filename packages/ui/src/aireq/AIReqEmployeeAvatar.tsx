@@ -56,7 +56,7 @@ export function AIReqPersonLabel({ value }: { value?: string }) {
   const text = value?.trim();
   if (!text || text === "—") return "—";
   // 云龙人员字段可能同时含姓名和账号，头像只使用可识别的尾部工号。
-  const suffix = /(?:^|\s)([a-z0-9]+)$/.exec(text)?.[1];
+  const suffix = /(?:^|\s)([a-z0-9]+)$/i.exec(text)?.[1];
   const employeeNumber = suffix && displayEmployeeNumber(suffix);
   const label = suffix && employeeNumber ? text.slice(0, -suffix.length) + employeeNumber : text;
   return (
