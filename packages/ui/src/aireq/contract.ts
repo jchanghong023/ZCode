@@ -34,6 +34,7 @@ export type {
   AIReqRequirementListSyncReceipt,
   AIReqRequirementComment,
   AIReqRequirementDetails,
+  AIReqRequirementOperation,
   AIReqObjectRef,
   AIReqEditableRequirementField,
   AIReqRequirementFieldEdit,

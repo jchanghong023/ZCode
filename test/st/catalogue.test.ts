@@ -75,7 +75,11 @@ describe("ST public AIReq catalogue", () => {
         const irId = requirement.id;
         const selection = { projectId, irId };
         const details = await c.call("readRequirementDetails", [selection]);
-        expect(details).toEqual({ description: expect.any(String), fields: expect.any(Array) });
+        expect(details).toEqual({
+          description: expect.any(String),
+          fields: expect.any(Array),
+          operationHistory: expect.any(Array),
+        });
         for (const field of details.fields) {
           expect(field).toEqual({ name: expect.stringMatching(/\S/), value: expect.any(String) });
         }

@@ -133,7 +133,7 @@ AIReq bootstrap 业务契约版本为 `48`，预检返回签字范围及对应�
 
 `projects.refreshSnapshot` 以 `[workflowTarget]` 请求更新当前页面的云龙快照，并按当前目标返回与 `readWorkflow` 相同的投影。普通工作流读取、详情读取和通知造成的重读复用该页旧目录，叠加当前本地业务状态，不因刷新在途而切换。只有项目目录及其全部项目的 IR 均读取成功，刷新才替换该页快照；失败拒绝请求并保留原快照。首次普通读取可展示部分成功的目录和项目，所选项目读取失败且没有可用数据时返回错误。云龙读取共享并发请求及完成后 3 秒结果缓存，但各页面独立采纳版本。WebSocket 的可选 `pageId` 与重连保留窗口见[连接身份](connection-identity.md#1-身份来源)。
 
-`readRequirementDetails` 按项目组 ID 和 IR 业务号返回页面快照中的原始描述、字段名和可读值。数组和对象以 JSON 字符串返回。同一项目的 `ir list --all` 可返回多个需求域，目录保留每条 IR 自己的需求域。评论使用独立的 `requirementComments.list`、`requirementComments.add` 和 `requirementComments.delete`；服务端按当前页快照校验项目与 IR 归属并取得该 IR 的需求域，再调用云龙。评论列表按云龙返回顺序投影，缺少有效 ID 的条目以 `id: null` 返回。评论新增和删除只由用户显式操作发起。
+`readRequirementDetails` 按项目组 ID 和 IR 业务号返回页面快照中的原始描述、字段名和可读值。数组和对象以 JSON 字符串返回。详情及字段编辑回执的 `detail.operationHistory` 按时间倒序返回本区平台操作，包含操作类型、实际操作者账号、可用的姓名与工号和时间，以及字段变更列表或需求文档版本号。新写入的属性编辑及定版快照保存操作当时的姓名和工号，旧记录在详情投影时使用平台目录补齐。目录快照仅用于校验 IR 归属和读取详情字段，历史由服务端读取平台持久化记录。属性编辑使用云龙本次写入回执的 `before` 和 `changed`，需求文档定版复用黄区确认快照。历史不会随黄区到红区交接。同一项目的 `ir list --all` 可返回多个需求域，目录保留每条 IR 自己的需求域。评论使用独立的 `requirementComments.list`、`requirementComments.add` 和 `requirementComments.delete`；服务端按当前页快照校验项目与 IR 归属并取得该 IR 的需求域，再调用云龙。评论列表按云龙返回顺序投影，缺少有效 ID 的条目以 `id: null` 返回。评论新增和删除只由用户显式操作发起。
 
 `requirementComments.addDocumentPart` 接收目标 IR 和正文分条，使用与普通评论相同的写入回执。服务端仅接受该项目的开发成员调用。
 
@@ -141,7 +141,7 @@ AIReq bootstrap 业务契约版本为 `48`，预检返回签字范围及对应�
 
 `requirementComments.add` 的业务错误仅在服务端确认该次未写入时带 `retryable: true`。缺失或未知的写入回执只能通过读到对应评论来确认写入，不能用空回读证明未写入。
 
-`requirements.editableFields` 使用云龙 `ir fields` 的 `data.fields` 投影可编辑系统字段，把 `current` 转为业务接口的 `value`，并校验 `business_no` 和 `domain.id`。浏览器在表格行进入视口后按 IR 读取可编辑字段，单个连接最多并行四次元数据读取。`requirements.editField` 接受 IR 目标和 `{field, value, format, expected}`，只允许黄区写入已绑定页面目录内的 IR。读取可编辑字段和提交编辑都要求目标项目的开发或测试角色，内置管理员可执行。服务端同一时刻只接纳该 IR 的一次编辑，回读元数据验证字段和当前值。当前值仍等于 `expected` 时，进展使用 `ir update --process` 单独提交，其他字段按格式使用 `--field` 或 `--field-json`。返回 `{status, detail, target}`，状态为 `confirmed`、`conflict` 或 `unconfirmed`。详情为经定位校验后回读的云龙 IR，换域后目标以 CLI 的新业务号为准。没有可用回读时请求失败。页面提交回读快照后刷新工作流投影。
+`requirements.editableFields` 使用云龙 `ir fields` 的 `data.fields` 投影可编辑系统字段，把 `current` 转为业务接口的 `value`，并校验 `business_no` 和 `domain.id`。浏览器在表格行进入视口后按 IR 读取可编辑字段，单个连接最多并行四次元数据读取。`requirements.editField` 接受 IR 目标和 `{field, value, format, expected}`，只允许黄区写入已绑定页面目录内的 IR。读取可编辑字段和提交编辑都要求目标项目的开发或测试角色，内置管理员可执行。服务端同一时刻只接纳该 IR 的一次编辑，回读元数据验证字段和当前值。当前值仍等于 `expected` 时，进展使用 `ir update --process` 单独提交，其他字段按格式使用 `--field` 或 `--field-json`。返回 `{status, detail, target}`，状态为 `confirmed`、`conflict` 或 `unconfirmed`。详情为经定位校验后回读的云龙 IR，换域后目标以 CLI 的新业务号为准。没有可用回读时请求失败。写入结果未知后只读回核对；单人字段的门户回读可用白名单工号匹配「姓名 工号」。页面提交回读快照后刷新工作流投影。
 
 AIReq 工作区 `kind` 仅为 `proposal`（已登记项目）或 `unavailable`。切换对象需匹配新目标的读取结果；对象未就绪不借前一个对象的工作区。历史文档通过工作流的已确认快照读取。AIReq 不自建原生 UI 状态或输入预测帧；现用原生会话仍走 Protocol v4。
 

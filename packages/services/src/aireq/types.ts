@@ -110,9 +110,28 @@ export interface AIReqRequirementListSyncReceipt {
   count: number;
   documentCount: number;
 }
+export interface AIReqRequirementFieldChange {
+  field: string;
+  label: string;
+  before: string | null;
+  after: string | null;
+}
+export interface AIReqOperationEmployee {
+  employeeId: string;
+  employeeName?: AIReqEmployeeName;
+  employeeNumber?: string;
+}
+export type AIReqRequirementOperation = AIReqOperationEmployee & {
+  id: string;
+  occurredAt: string;
+} & (
+    | { type: "editFields"; changes: AIReqRequirementFieldChange[] }
+    | { type: "confirmRequirements"; version: number }
+  );
 export interface AIReqRequirementDetails {
   description: string;
   fields: { name: string; value: string }[];
+  operationHistory: AIReqRequirementOperation[];
 }
 
 export interface AIReqEditableRequirementField {
@@ -195,8 +214,7 @@ export interface AIReqRequirementCounts {
 
 export interface AIReqReleaseSummary extends AIReqRelease, AIReqRequirementCounts {}
 
-export interface AIReqDocumentConfirmation {
-  employeeId: string;
+export interface AIReqDocumentConfirmation extends AIReqOperationEmployee {
   confirmedAt: string;
 }
 export interface AIReqDocumentVersion {

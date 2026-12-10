@@ -33,6 +33,7 @@ import {
   requireDevelopmentAccess,
   requireSolutionAccess,
   readIRRequirementDetails,
+  projectIRRequirementDetails,
   requireCatalogueRequirement,
   readCatalogue,
   invalidateCloudCatalogueAfterEdit,
@@ -54,12 +55,12 @@ import * as skills from "./skill-design.js";
 import { saveProjectRepository } from "./project-settings.js";
 import {
   addCloudDragonComment,
-  cloudDragonRequirementDetails,
   deleteCloudDragonComment,
   editCloudDragonRequirement,
   readCloudDragonComments,
   readCloudDragonEditableFields,
 } from "./clouddragon.js";
+import { moveRequirementEditHistory, recordRequirementEdit } from "./requirement-operations.js";
 import { installCloudRequirement } from "./catalogue-source.js";
 import { validateAIReqRemoteCall } from "./validation.js";
 import {
@@ -182,7 +183,8 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
         editingRequirements.add(key);
         try {
           const scope = await editTarget(target, page);
-          const { ir, status } = await editCloudDragonRequirement(scope, edit);
+          const { ir, status, changes } = await editCloudDragonRequirement(scope, edit);
+          if (changes) recordRequirementEdit(target, changes);
           await invalidateCloudCatalogueAfterEdit();
           let projectId = target.projectId;
           if (ir.domain !== scope.domain || ir.businessNo !== scope.irId) {
@@ -204,10 +206,12 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
           } else if (page.catalogue) {
             page.catalogue = installCloudRequirement(page.catalogue, projectId, ir);
           }
+          const destination = { projectId, irId: ir.businessNo };
+          moveRequirementEditHistory(target, destination);
           return {
             status,
-            target: { projectId, irId: ir.businessNo },
-            detail: cloudDragonRequirementDetails(ir),
+            target: destination,
+            detail: projectIRRequirementDetails(destination, ir),
           };
         } finally {
           editingRequirements.delete(key);

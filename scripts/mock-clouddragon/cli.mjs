@@ -4,7 +4,12 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { addReleaseProjects, initialCatalogue, nextIssueIdentity } from "./catalogue.mjs";
+import {
+  addReleaseProjects,
+  domainWithoutPaginationTotal,
+  initialCatalogue,
+  nextIssueIdentity,
+} from "./catalogue.mjs";
 import {
   applyFieldUpdates,
   CliError,
@@ -17,6 +22,13 @@ import {
   unconfirmedFields,
 } from "./ir-fields.mjs";
 
+const personnelFields = {
+  owner: "owner",
+  "current-owner": "delivererOwner",
+  developer: "de",
+  designer: "seId",
+  tester: "te",
+};
 const globalFlags = ["project", "timeout", "compact", "debug", "help", "version"];
 const commands = {
   "project list": { args: [], flags: ["name"] },
@@ -26,7 +38,14 @@ const commands = {
   "ir fields": { args: ["IR"], flags: ["domain"] },
   "ir create": {
     args: [],
-    flags: ["domain", "name", "description", "priority", "owner", "expected-date"],
+    flags: [
+      "domain",
+      "name",
+      "description",
+      "priority",
+      ...Object.keys(personnelFields),
+      "expected-date",
+    ],
   },
   "ir update": {
     args: ["IR"],
@@ -35,7 +54,7 @@ const commands = {
       "name",
       "description",
       "priority",
-      "owner",
+      ...Object.keys(personnelFields),
       "expected-date",
       "process",
       "field",
@@ -152,6 +171,7 @@ function domainsFor(project, selections) {
   return project.domains.filter((domain) => ids.has(domain.id));
 }
 function listDomain(domain, issues, values) {
+  const reportsTotal = domain.id !== domainWithoutPaginationTotal;
   const rows = issues
     .map((issue) => issue.record)
     .filter(
@@ -162,15 +182,18 @@ function listDomain(domain, issues, values) {
   const page = Number(values.page ?? 1);
   const size = Number(values["page-size"] ?? 200);
   const offset = (page - 1) * size;
-  const items = values.all ? rows : rows.slice(offset, offset + size);
+  const items = values.all
+    ? [...new Map(rows.map((row) => [row.id, row])).values()]
+    : rows.slice(offset, offset + size);
+  const hasNextPage = reportsTotal ? offset + size < rows.length : items.length > 0;
   return {
     ...domain,
     items,
     count: items.length,
     page: values.all ? null : page,
     page_size: size,
-    total: values.all ? null : rows.length,
-    next_page: !values.all && offset + size < rows.length ? page + 1 : null,
+    total: values.all || !reportsTotal ? null : rows.length,
+    next_page: !values.all && hasNextPage ? page + 1 : null,
   };
 }
 function changesFor(values) {
@@ -178,7 +201,7 @@ function changesFor(values) {
     name: "name",
     description: "description",
     priority: "priorityLevel",
-    owner: "owner",
+    ...personnelFields,
     "expected-date": "expectedImplementationDate",
     process: "process",
   };
@@ -246,6 +269,8 @@ function execute(catalogue, { key, args, projectId, values, fieldOptions }) {
         updates.set("domain", domainsFor(project, [updates.get("domain")])[0].id);
       }
       const { changed, before } = applyFieldUpdates(ir, updates);
+      // 联动只反映在回读的 IR 中，真实回执是否含联动字段尚待验证。
+      if (changed.de && !updates.has("delivererOwner")) ir.delivererOwner = changed.de;
       if (Object.hasOwn(changed, "pi")) {
         ir.piName =
           issues.find((other) => other !== issue && other.record.pi === ir.pi)?.record.piName ??

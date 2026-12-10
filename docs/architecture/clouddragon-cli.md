@@ -44,7 +44,7 @@ $env:password = [System.Net.NetworkCredential]::new('', (Read-Host '云龙密码
 clouddragon project list --name 开发
 ```
 
-CLI 使用内置默认项目和 API 入口，HTTP 请求默认超时 20 秒。登录成功后，门户下发的 `prod_cftk` 会话 cookie 按账号缓存在 `~/.clouddragon/session.json`。后续命令复用缓存，会话失效时自动重新登录一次。CLI 当前使用 `verify=False` 关闭 TLS 证书校验，真实凭据应在可信内网使用。门户改版或企业 SSO 策略变化时，可能需要调整 CLI 的 `client.py`。
+CLI 使用内置默认项目和 API 入口，HTTP 请求默认超时 20 秒。登录成功后，门户下发的 `prod_cftk` 会话 cookie 按账号缓存在 `~/.clouddragon/session.json`。后续命令复用缓存。会话失效时按[重登和重试](#重登和重试)处理。CLI 当前使用 `verify=False` 关闭 TLS 证书校验，真实凭据应在可信内网使用。门户改版或企业 SSO 策略变化时，可能需要调整 CLI 的 `client.py`。
 
 ## 查项目和需求域
 
@@ -55,7 +55,7 @@ clouddragon project list --name 开发
 clouddragon domain list --project gexample0001
 ```
 
-- `project list` 在 `data.items` 返回当前账号可访问的项目。`--name` 按项目名做大小写不敏感的包含匹配。项目项的 `id` 是 `--project` 所需的项目组 ID，`current` 表示本次选中的项目。
+- `project list` 在 `data.items` 返回当前账号可访问的项目。`--name` 按项目名做大小写不敏感的包含匹配。项目项的 `id` 是 `--project` 所需的项目组 ID，`current` 表示本次选中的项目。上游缺少总数时继续翻页，遇到空页或重复页停止。
 - `domain list` 在 `data.items` 返回所选项目的需求域。`--domain` 接受需求域的 `id` 或名称。
 - 项目或需求域缺少可用标识时，该项的 `id` 为 `null`。
 
@@ -86,7 +86,7 @@ clouddragon ir show IR20990101000001 --project gexample0001 --domain 900001
 
 `ir list` 默认取每个选中需求域的第一页，每页 200 条。`--domain` 可重复，省略时查询项目内所有需求域。`--page` 和 `--page-size` 接受从 1 开始的整数。`--all` 自动翻页并按各域内的 IR `id` 去重，与 `--page` 互斥。
 
-每个 `data.domains[]` 条目包含 `id`、`name`、`items`、`count`、`page`、`page_size`、`total` 和 `next_page`。`page_size` 是请求的页大小，`count` 是实际返回条数，`total` 是服务端报告的跨页总数。按域把 `next_page` 传给 `--page`，直到它为 `null`。最后一次请求可能返回空页。使用 `--all` 时，`page`、`total` 和 `next_page` 均为 `null`。
+每个 `data.domains[]` 条目包含 `id`、`name`、`items`、`count`、`page`、`page_size`、`total` 和 `next_page`。`page_size` 是请求的页大小，`count` 是实际返回条数，`total` 是服务端报告的跨页总数，上游未报告时为 `null`。按域把 `next_page` 传给 `--page`，直到它为 `null`。上游缺少总数时，非空页仍给出下一页，翻到空页为止。使用 `--all` 时由 CLI 翻页并按域内 IR 的 `id` 去重，结果的 `page`、`total` 和 `next_page` 均为 `null`。AIReq 读取项目和全量 IR 时使用紧凑 JSON，完整目录成功后才替换页面快照。
 
 以下是 `--page-size 1` 的响应示例，IR 对象节选了用于定位需求和统计 Release 的字段。
 
@@ -121,7 +121,7 @@ clouddragon ir show IR20990101000001 --project gexample0001 --domain 900001
 }
 ```
 
-`--process` 在服务端按进展筛选，可选 `初始`、`分析`、`开发`、`测试`、`完成`。只需统计各域的完成数时，可用每页 1 条的请求读取 `total`。
+`--process` 在服务端按进展筛选，可选 `初始`、`分析`、`开发`、`测试`、`完成`。只需统计各域的完成数时，可用每页 1 条的请求读取 `total`。如果 `total` 为 `null`，使用 `--all` 后读取各域的 `count`。
 
 ```bash
 clouddragon ir list --project gexample0001 --process 完成 --page-size 1 |
@@ -278,26 +278,35 @@ clouddragon ir list --project gexample0001 --all --compact |
 clouddragon ir create --project gexample0001 --domain "示例需求域" --name "新需求" --priority 高
 clouddragon ir fields IR20990101000001 --project gexample0001 --domain "示例需求域"
 clouddragon ir update IR20990101000001 --project gexample0001 --process 完成
+clouddragon ir update IR20990101000001 --project gexample0001 --developer a00000007
 clouddragon ir update IR20990101000001 --project gexample0001 --description "<p>更新后的示例描述</p>"
 clouddragon ir update IR20990101000001 --project gexample0001 --field health_degree=风险 --field serviceName=CloudDragon
 clouddragon ir update IR20990101000001 --project gexample0001 --field-json 'labels=[{"id":"900001","title":"需求","category":"domain"}]'
 ```
 
-| 选项                         | 说明                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------ |
-| `--domain VALUE`             | 需求域 ID 或名称。创建时必填，查询字段和更新时可用于缩小查找范围。       |
-| `--name TEXT`                | IR 名称，创建时必填。                                                    |
-| `--description HTML`         | 富文本描述，创建时默认使用需求模板。                                     |
-| `--priority VALUE`           | 可选 `高`、`中`、`低`，创建时默认 `中`。                                 |
-| `--owner USER`               | 需求提出人账号（`owner`），创建时默认当前账号。                          |
-| `--expected-date YYYY-MM-DD` | 期望实现日期，更新时可传空字符串清除。                                   |
-| `--process STATE`            | 更新时设置目标进展，取值与 `ir list --process` 相同。                    |
-| `--field KEY=VALUE`          | 按字段键更新，可重复传入。多选自定义字段可用分号分隔各值。               |
-| `--field-json KEY=JSON`      | 按字段键更新 JSON 值，可重复传入。适用于标签、数组、对象、布尔值和数字。 |
+| 选项                         | 说明                                                                       |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| `--domain VALUE`             | 需求域 ID 或名称。创建时必填，查询字段和更新时可用于缩小查找范围。         |
+| `--name TEXT`                | IR 名称，创建时必填。                                                      |
+| `--description HTML`         | 富文本描述，创建时默认使用需求模板。                                       |
+| `--priority VALUE`           | 可选 `高`、`中`、`低`，创建时默认 `中`。                                   |
+| `--owner USER`               | 需求提出人账号（`owner`），创建时默认当前账号。                            |
+| `--current-owner USER`       | 当前责任人（`delivererOwner`）。                                           |
+| `--developer USER`           | 开发责任人（`de`）。                                                       |
+| `--designer USER`            | 设计责任人（`seId`）。                                                     |
+| `--tester USER`              | 测试责任人（`te`）。                                                       |
+| `--expected-date YYYY-MM-DD` | 用户期望交付时间（`expectedImplementationDate`），更新时可传空字符串清除。 |
+| `--process STATE`            | 更新时设置目标进展，取值与 `ir list --process` 相同。                      |
+| `--field KEY=VALUE`          | 按字段键更新，可重复传入。多选自定义字段可用分号分隔各值。                 |
+| `--field-json KEY=JSON`      | 按字段键更新 JSON 值，可重复传入。适用于标签、数组、对象、布尔值和数字。   |
 
 `ir create` 返回 `domain`、`id`、`business_no` 和 `ir`。创建已返回内部 ID，但回查失败或暂时找不到 IR 时，命令仍成功退出，`business_no` 为 `null`，原因见 `data.ir.warning`。保留内部 `id`，稍后用 `ir list` 获取对应的 `businessNo`。
 
 `ir update` 至少需要一个更新字段。进展和详情字段需分开提交。结果包含 `business_no`、`item_id`、`changed`、`before` 和服务端回读的 `ir`。`changed` 和 `before` 分别给出变化字段的新值和原值。详情字段使用门户字段名，例如 `priorityLevel` 和 `expectedImplementationDate`。
+
+真实云龙接受工号或登录名，人员字段回读可能返回「姓名 工号」。修改责任人可能联动当前责任人，已知例子是修改 `de` 时，`delivererOwner` 随之变更。用 `ir show` 核对当前责任人，必要时通过 `--current-owner` 单独调整。**待验证**：真实云龙的 `before`／`changed` 是否包含联动字段。AIReq 操作历史继续以本次写入回执为依据。
+
+离线 CLI 支持上述人员快捷参数。已有 IR 的开发责任人改为非空值时，离线回读会显示更新后的当前责任人。若同一提交显式设置当前责任人，则保留显式值。离线模拟把联动值放在回读的 `ir` 中，`before`／`changed` 仅报告显式提交的变更。这是离线约定。人员值使用虚构账号，保存传入的字符串。
 
 收到 `UpdateUnconfirmedError` 表示门户已接受更新，但回读失败或回读值与请求不同。先用 `ir show` 查询当前状态，再决定是否重试。
 
@@ -319,9 +328,17 @@ AIReq 会显式传入 IR 所属的 `--domain`。服务端新增评论使用 `com
 
 `comment list` 在 `data.items` 返回评论，`comment add` 在 `data.comment` 返回新增评论。删除命令接收对应的 `data.items[].id` 或 `data.comment.id` 作为评论 UUID。列表中缺少 UUID 的条目返回 `id: null`。省略 `--type` 时，CLI 从评论列表查询类型，找不到该 ID 时返回 `NotFoundError`。删除不可撤销，执行前先用 `comment list` 核对评论 ID。
 
+## 重登和重试
+
+- 真实 CLI 收到 HTTP 401、403 或 CSRF 校验失败时，按请求尚未处理对待，重新登录后重试一次。
+- 响应无法判断是否已执行时，例如返回成功状态却收到 HTML 登录页，真实 CLI 只自动重试查询、IR 更新（含进展）和删除评论。
+- 同样的结果未知情形下，创建 IR 和添加评论由 CLI 返回退出码 1 和 `ApiError`，消息含 `not replaying a write`。先分别用需求列表或评论列表核对结果，再决定是否重试。
+- 真实 CLI 接受 2xx（含 201、204）。创建仍需返回内部 ID。AIReq 由 CLI 处理 HTTP 级重试。IR 更新未确认时，AIReq 只读回核对，人员值可按白名单工号与门户回读值匹配。只读回的结果或空变更回执均不足以生成属性编辑历史。添加评论结果未知时继续通过回读核对，只有能证明未写入时才允许补发。
+- 离线 CLI 直接访问 SQLite，已知总数的域返回实际总数，「时序分析」示例域用于核对缺少总数时翻到空页的结果。离线进程使用本地事务，无门户登录或 HTTP 重试。
+
 ## CLI 开发与离线测试
 
-在 `clouddragon-cli` 源码目录运行以下命令。测试使用模拟客户端或 `httpx.MockTransport`，无需访问内网或提供真实凭据。
+在 `clouddragon-cli` 源码目录运行以下命令。测试使用模拟客户端或 `httpx.MockTransport`，无需访问内网或提供真实凭据。AIReq 的离线 CLI 回归覆盖已知和未知总数的分页、全量结果与分页合并一致、责任人快捷参数及联动回读。
 
 ```bash
 pip install -e . pytest

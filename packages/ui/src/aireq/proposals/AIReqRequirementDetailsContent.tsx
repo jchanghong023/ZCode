@@ -1,7 +1,15 @@
 import { useAIReq } from "../AIReqContext.js";
 import { displayEmployeeNumber, getEmployeeId } from "../identity.js";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Clock3, FileText, Maximize2, MessageSquareText, Pencil, Trash2 } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { FileText, History, Maximize2, MessageSquareText, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import {
@@ -37,13 +45,10 @@ import {
 import { primaryDiscussionAgent } from "../proposalRoutes.js";
 import { useAIReqDataSource, useDocumentCommentDelivery } from "../data-source.js";
 import { AIReqMarkdownDocument } from "./AIReqMarkdownDocument.js";
-import {
-  formatProposalDwellTime,
-  proposalDwellTime,
-  proposalProcessLabel,
-} from "./proposalColumns.js";
 import { AIReqRequirementFields } from "./AIReqRequirementFields.js";
 import { AIReqIRFieldEditor } from "./AIReqIRFieldEditor.js";
+import { AIReqOperationHistory } from "./AIReqOperationHistory.js";
+import { AIReqRequirementDetailsHeader } from "./AIReqRequirementDetailsHeader.js";
 
 type ReadResult = { source: AIReqDataSource; attempt: number } & (
   | { detail: AIReqRequirementDetails; error?: never }
@@ -89,22 +94,35 @@ export function AIReqRequirementDetailsContent(
   );
 }
 
+function focusDetailSection(element: HTMLElement) {
+  element.scrollIntoView({ block: "start" });
+  element.focus({ preventScroll: true });
+}
+
 function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscuss }: DetailsProps) {
   const source = useAIReqDataSource();
   const description = useRef<HTMLElement>(null);
   const commentList = useRef<HTMLElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
+  const pendingDetailSection = useRef<HTMLElement | null>(null);
+  const historyPanelId = useId();
   const editorId = useId();
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<ReadResult>();
   const [editorOpen, setEditingFields] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const permitted = hasDevelopmentOrTestingRole(useAIReq()?.view, projectId, getEmployeeId());
   const canEdit = source.capabilities.canEditCloudRequirements && permitted;
   const editingFields = editorOpen && canEdit;
   const result = read?.source === source && read.attempt === attempt ? read : undefined;
   const detail = result?.detail;
+  useLayoutEffect(() => {
+    const section = pendingDetailSection.current;
+    if (showHistory || !section) return;
+    pendingDetailSection.current = null;
+    focusDetailSection(section);
+  }, [showHistory]);
   const descriptionLabel = zh ? "描述" : "Description";
-  const commentsLabel = zh ? "评论" : "Comments";
   useEffect(() => {
     if (!active) return;
     let live = true;
@@ -122,13 +140,15 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
   }, [source, projectId, irId, attempt, active]);
 
   function jumpTo(element: HTMLElement | null) {
-    element?.scrollIntoView({ block: "start" });
-    element?.focus({ preventScroll: true });
+    if (showHistory) {
+      pendingDetailSection.current = element;
+      setShowHistory(false);
+    } else if (element) focusDetailSection(element);
   }
   const agent = item && primaryDiscussionAgent(item);
   const editLabel = zh ? "编辑字段" : "Edit fields";
   const header = item && (
-    <DetailHeader item={item} zh={zh}>
+    <AIReqRequirementDetailsHeader item={item} zh={zh}>
       <div className="flex flex-wrap items-center gap-2">
         {detail && canEdit && (
           <Button
@@ -139,6 +159,7 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
             aria-controls={editingFields ? editorId : undefined}
             onClick={() => {
               if (editingFields) editTrigger.current?.focus({ preventScroll: true });
+              setShowHistory(false);
               setEditingFields((open) => !open);
             }}
           >
@@ -147,7 +168,7 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
           </Button>
         )}
         {detail && source.capabilities.canAccessCloudComments && (
-          <nav aria-label={zh ? "详情导航" : "Details navigation"} className="flex shrink-0 gap-1">
+          <nav aria-label={zh ? "详情导航" : "Details navigation"} className="flex flex-wrap gap-1">
             <Button variant="ghost" onClick={() => jumpTo(description.current)}>
               <FileText aria-hidden="true" />
               {zh ? "跳至描述" : "Go to description"}
@@ -157,6 +178,19 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
               {zh ? "跳至评论" : "Go to comments"}
             </Button>
           </nav>
+        )}
+        {detail && (
+          <Button
+            type="button"
+            variant="ghost"
+            aria-pressed={showHistory}
+            aria-controls={showHistory ? historyPanelId : undefined}
+            className="aria-pressed:bg-selected"
+            onClick={() => setShowHistory((open) => !open)}
+          >
+            <History aria-hidden="true" />
+            {zh ? "操作历史" : "Operation history"}
+          </Button>
         )}
         {agent && onDiscuss && (
           <DialogClose asChild>
@@ -172,7 +206,7 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
           </DialogClose>
         )}
       </div>
-    </DetailHeader>
+    </AIReqRequirementDetailsHeader>
   );
 
   if (!detail) {
@@ -219,103 +253,69 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
   return (
     <>
       {header}
-      <div
-        className={`grid min-h-0 flex-auto ${editingFields ? "grid-cols-[minmax(0,1fr)_clamp(18rem,36%,26rem)]" : "grid-cols-[minmax(0,1fr)_clamp(16rem,27%,21rem)]"}`}
-      >
+      <div className="relative flex min-h-0 flex-auto flex-col">
         <div
-          role="region"
-          aria-label={zh ? "描述和评论" : "Description and comments"}
-          tabIndex={0}
-          className={`${scrollRegion} scroll-pt-5 bg-card px-6 py-5 lg:px-8`}
+          inert={showHistory}
+          className={`grid min-h-0 flex-auto ${showHistory ? "invisible" : ""} ${editingFields ? "grid-cols-[minmax(0,1fr)_clamp(18rem,36%,26rem)]" : "grid-cols-[minmax(0,1fr)_clamp(16rem,27%,21rem)]"}`}
         >
-          <div className="max-w-[50rem] space-y-6">
-            <section ref={description} tabIndex={-1} aria-label={descriptionLabel}>
-              <TextSection label={descriptionLabel} body={detail.description} zh={zh} description />
-            </section>
-            {source.capabilities.canAccessCloudComments && (
-              <section
-                ref={commentList}
-                tabIndex={-1}
-                aria-label={commentsLabel}
-                className="space-y-3 border-t border-border pt-5"
-              >
-                <RequirementComments projectId={projectId} irId={irId} zh={zh} />
-              </section>
-            )}
-          </div>
-        </div>
-        {editingFields ? (
-          <aside
-            id={editorId}
-            aria-label={editLabel}
-            className="flex min-h-0 min-w-0 flex-col gap-3 border-l border-border bg-surface px-4 py-5 lg:px-6"
+          <div
+            role="region"
+            aria-label={zh ? "描述和评论" : "Description and comments"}
+            tabIndex={0}
+            className={`${scrollRegion} scroll-pt-5 bg-card px-6 py-5 lg:px-8`}
           >
-            <h2 className="text-ui-lg font-semibold">{editLabel}</h2>
-            <AIReqIRFieldEditor
-              target={{ projectId, irId }}
-              zh={zh}
-              readonlyWorkload={
-                detail.fields.find(({ name }) => name === "sumWorkloadManday")?.value
-              }
-              onReceipt={({ detail, target }) => {
-                if (target.irId !== irId || target.projectId !== projectId) {
-                  setEditingFields(false);
-                  return;
+            <div className="max-w-[50rem] space-y-6">
+              <section ref={description} tabIndex={-1} aria-label={descriptionLabel}>
+                <TextSection
+                  label={descriptionLabel}
+                  body={detail.description}
+                  zh={zh}
+                  description
+                />
+              </section>
+              {source.capabilities.canAccessCloudComments && (
+                <section
+                  ref={commentList}
+                  tabIndex={-1}
+                  aria-label={zh ? "评论" : "Comments"}
+                  className="space-y-3 border-t border-border pt-5"
+                >
+                  <RequirementComments projectId={projectId} irId={irId} zh={zh} />
+                </section>
+              )}
+            </div>
+          </div>
+          {editingFields ? (
+            <aside
+              id={editorId}
+              aria-label={editLabel}
+              className="flex min-h-0 min-w-0 flex-col gap-3 border-l border-border bg-surface px-4 py-5 lg:px-6"
+            >
+              <h2 className="text-ui-lg font-semibold">{editLabel}</h2>
+              <AIReqIRFieldEditor
+                target={{ projectId, irId }}
+                zh={zh}
+                readonlyWorkload={
+                  detail.fields.find(({ name }) => name === "sumWorkloadManday")?.value
                 }
-                setRead({ source, attempt, detail });
-              }}
-            />
-          </aside>
-        ) : (
-          <AIReqRequirementFields fields={detail.fields} zh={zh} />
+                onReceipt={({ detail, target }) => {
+                  if (target.irId !== irId || target.projectId !== projectId) {
+                    setEditingFields(false);
+                    return;
+                  }
+                  setRead({ source, attempt, detail });
+                }}
+              />
+            </aside>
+          ) : (
+            <AIReqRequirementFields fields={detail.fields} zh={zh} />
+          )}
+        </div>
+        {showHistory && (
+          <AIReqOperationHistory id={historyPanelId} operations={detail.operationHistory} zh={zh} />
         )}
       </div>
     </>
-  );
-}
-
-function DetailHeader({
-  item,
-  zh,
-  children,
-}: {
-  item: AIReqRequirementGroup;
-  zh: boolean;
-  children: ReactNode;
-}) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const elapsed = proposalDwellTime(item, now);
-  return (
-    <DialogHeader className="shrink-0 gap-3 border-b border-border bg-card px-6 py-4 pr-16 lg:px-8 lg:pr-16">
-      <DialogTitle
-        className="line-clamp-2 wrap-anywhere text-ui-settings-title! leading-tight font-semibold"
-        title={item.title}
-      >
-        {item.title}
-      </DialogTitle>
-      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-caption text-foreground-subtle">
-          <span className="font-mono">{item.id}</span>
-          {item.process && (
-            <span data-aireq-theme-stage={item.process}>
-              {proposalProcessLabel(item.process, zh)}
-            </span>
-          )}
-          <span className="inline-flex items-center gap-1.5">
-            <Clock3 aria-hidden="true" className="size-3.5" />
-            {zh ? "停留时间" : "Time in status"}{" "}
-            <strong className="font-semibold tabular-nums text-foreground">
-              {elapsed === undefined ? "—" : formatProposalDwellTime(elapsed, zh)}
-            </strong>
-          </span>
-        </div>
-        {children}
-      </div>
-    </DialogHeader>
   );
 }
 

@@ -8,6 +8,7 @@ import { businessRule } from "./errors.js";
 import { projectDocumentDirectory, readProjectDocuments } from "./project-files.js";
 import { readProjectSetting } from "./project-settings.js";
 import { productionStore } from "./production-store.js";
+import { readOperationEmployee } from "./system-allowlist.js";
 import type { RequirementGroup, SystemRequirement } from "./workflow-state.js";
 
 /** 一次读取得到的真实文件视图；校验、定版和评审共用同一份，不落草稿。 */
@@ -70,7 +71,7 @@ export function recordConfirmedVersion(
   if (version.confirmation) return false;
   requirement.documentHistory.push({
     number: version.number,
-    confirmation: { employeeId, confirmedAt },
+    confirmation: { ...readOperationEmployee({ employeeId }), confirmedAt },
     materials: snapshot.materials,
     srs: snapshot.srs,
   });

@@ -9,6 +9,7 @@ import {
   type AIReqRequirementDetails,
   type AIReqEditableRequirementField,
   type AIReqRequirementFieldEdit,
+  type AIReqRequirementFieldChange,
   type AIReqRequirementEditReceipt,
 } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
@@ -59,9 +60,14 @@ const requirementResponse = z.object({
   ),
 });
 const irResponse = z.object({ project: projectId.optional(), ir: requirement });
+const editResponse = irResponse.extend({
+  before: z.record(z.string(), z.json()).optional(),
+  changed: z.record(z.string(), z.json()).optional(),
+});
 const fieldRow = z.object({
   field: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,127}$/),
   source: z.string().optional(),
+  portal_field: z.string().optional(),
   label: z.string(),
   type: z.string(),
   required: z.boolean(),
@@ -204,7 +210,7 @@ function runCloudDragon<T extends { project?: string | undefined }>(
 export async function readCloudDragonProjects(): Promise<CloudDragonProject[]> {
   const nameFilter = "开发";
   const { items } = await runCloudDragon(
-    ["project", "list", "--name", nameFilter],
+    ["project", "list", "--name", nameFilter, "--compact"],
     projectResponse,
   );
   const visible = items.filter(
@@ -222,7 +228,11 @@ export async function readCloudDragonRequirements(project: string): Promise<{
   items: CloudDragonRequirement[];
   domainNames: ReadonlyMap<string, string | undefined>;
 }> {
-  const { domains } = await runCloudDragon(["ir", "list", "--all"], requirementResponse, project);
+  const { domains } = await runCloudDragon(
+    ["ir", "list", "--all", "--compact"],
+    requirementResponse,
+    project,
+  );
   const items: CloudDragonRequirement[] = [];
   const domainNames = new Map<string, string | undefined>();
   const businessNumbers = new Set<string>();
@@ -278,7 +288,9 @@ export function cloudDragonProposalFields(
   return fields;
 }
 
-export function cloudDragonRequirementDetails(ir: CloudDragonRequirement): AIReqRequirementDetails {
+export function cloudDragonRequirementDetails(
+  ir: CloudDragonRequirement,
+): Omit<AIReqRequirementDetails, "operationHistory"> {
   const { description, comments: _comments, ...fields } = ir;
   return {
     description: description == null ? "" : displayField(description),
@@ -297,11 +309,7 @@ function canonicalEditField(field: string) {
   return field;
 }
 
-export async function readCloudDragonEditableFields({
-  projectId,
-  irId,
-  domain,
-}: CloudIrTarget): Promise<AIReqEditableRequirementField[]> {
+async function readCloudDragonFieldMetadata({ projectId, irId, domain }: CloudIrTarget) {
   const response = await runCloudDragon(
     ["ir", "fields", irId, "--domain", domain],
     irFieldsResponse,
@@ -344,18 +352,25 @@ export async function readCloudDragonEditableFields({
       currentLabel,
     });
   }
-  return [...fields.values()];
+  return { fields: [...fields.values()], rows: response.fields };
+}
+
+export async function readCloudDragonEditableFields(target: CloudIrTarget) {
+  return (await readCloudDragonFieldMetadata(target)).fields;
 }
 
 export async function editCloudDragonRequirement(
   target: CloudIrTarget,
   edit: AIReqRequirementFieldEdit,
-): Promise<{ ir: CloudDragonRequirement; status: AIReqRequirementEditReceipt["status"] }> {
+): Promise<{
+  ir: CloudDragonRequirement;
+  status: AIReqRequirementEditReceipt["status"];
+  changes?: AIReqRequirementFieldChange[];
+}> {
   const { projectId, irId, domain } = target;
   const { field, value, format, expected } = edit;
-  const description = (await readCloudDragonEditableFields(target)).find(
-    (row) => row.field === field,
-  );
+  const { fields, rows } = await readCloudDragonFieldMetadata(target);
+  const description = fields.find((row) => row.field === field);
   if (!description) throw businessRule("云龙未将该字段标为可编辑。");
   const read = async () => {
     const { ir } = await runCloudDragon(
@@ -377,12 +392,12 @@ export async function editCloudDragonRequirement(
   )
     throw businessRule("该字段为必填项。");
   if (isDeepStrictEqual(current, requested)) return { ir: await read(), status: "confirmed" };
-  if (
+  const requestedEmployeeNumber =
     ["owner", "seId", "de", "te", "delivererOwner"].includes(field) &&
     requested !== null &&
     requested !== ""
-  )
-    assertDirectoryAccount(requested);
+      ? assertDirectoryAccount(requested)
+      : undefined;
   if (field === "relatedOwner" && requested !== null) {
     const next = Array.isArray(requested)
       ? requested
@@ -412,14 +427,28 @@ export async function editCloudDragonRequirement(
     args = ["--process", requested];
   }
   try {
-    const { ir } = await runCloudDragon(
+    const { ir, changed, before } = await runCloudDragon(
       ["ir", "update", irId, "--domain", domain, ...args],
-      irResponse,
+      editResponse,
       projectId,
     );
     if (field !== "domain" && (ir.businessNo !== irId || ir.domain !== domain))
       throw businessRule("云龙返回的 IR 与当前需求不匹配。");
-    return { ir, status: "confirmed" };
+    const changes = Object.entries(changed ?? {}).flatMap(([field, after]) => {
+      if (!before || !Object.hasOwn(before, field) || isDeepStrictEqual(before[field], after))
+        return [];
+      const previous = before[field];
+      const label = rows.find((row) => row.field === field || row.portal_field === field)?.label;
+      return [
+        {
+          field,
+          label: label?.trim() || field,
+          before: previous == null || previous === "" ? null : displayField(previous),
+          after: after === null || after === "" ? null : displayField(after),
+        },
+      ];
+    });
+    return { ir, status: "confirmed", changes };
   } catch {
     const ir = await read().catch(() => {
       throw businessRule("云龙更新结果未确认，请刷新项目核对。");
@@ -440,13 +469,17 @@ export async function editCloudDragonRequirement(
       storedCustom && typeof storedCustom === "object" && !Array.isArray(storedCustom)
         ? storedCustom["value"]
         : undefined;
+    // 回读只能确认当前值，无法归因到本次提交，因此不返回用于历史的变更。
     const valueToConfirm = custom && Array.isArray(requested) ? requested.join(";") : requested;
-    return {
-      ir,
-      status: isDeepStrictEqual(ir[field] ?? fallback ?? null, valueToConfirm)
-        ? "confirmed"
-        : "unconfirmed",
-    };
+    const observed = ir[field] ?? fallback ?? null;
+    const observedEmployeeNumber =
+      requestedEmployeeNumber && typeof observed === "string"
+        ? observed.trim().split(/\s+/).at(-1)
+        : undefined;
+    const confirmed =
+      isDeepStrictEqual(observed, valueToConfirm) ||
+      (observedEmployeeNumber !== undefined && observedEmployeeNumber === requestedEmployeeNumber);
+    return { ir, status: confirmed ? "confirmed" : "unconfirmed" };
   }
 }
 

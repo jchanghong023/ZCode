@@ -195,6 +195,17 @@ test("阅读历史版时评审使用最新材料，同版再编辑使报告和�
   await confirmButton(page, 2).click();
   await verifyConfirmedByAdministrator(page);
   await expect(version).toHaveText("V2 · 已定版");
+
+  await chat.back.click();
+  await page.getByRole("button", { name: `${reviewIr.title} · 查看需求详情`, exact: true }).click();
+  const details = page.getByRole("dialog", { name: reviewIr.title, exact: true });
+  await details.getByRole("button", { name: "操作历史", exact: true }).click();
+  const history = details.getByRole("region", { name: "操作历史", exact: true });
+  const operations = history.locator("ol > li");
+  await expect(operations).toHaveCount(2);
+  await expect(operations.first().getByRole("heading")).toHaveText("需求文档定版 · V2");
+  await expect(operations.first()).toContainText("管理员 00000000");
+  await expect(operations.last().getByRole("heading")).toHaveText("需求文档定版 · V1");
 });
 
 async function readDeliveredComments() {

@@ -64,6 +64,48 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     0,
   );
   await expect(readonlyDetails.getByRole("complementary", { name: "需求信息" })).toBeVisible();
+  const history = page.getByRole("region", { name: "操作历史", exact: true });
+  const historyButton = page.getByRole("button", { name: "操作历史", exact: true });
+  await expect(page.getByRole("tab", { name: "操作历史", exact: true })).toHaveCount(0);
+  await expect(history).toHaveCount(0);
+  const descriptionScroller = readonlyDetails.getByRole("region", {
+    name: "描述和评论",
+    exact: true,
+  });
+  const initialScroll = await descriptionScroller.evaluate((element) => {
+    element.scrollTop = 180;
+    return element.scrollTop;
+  });
+  expect(initialScroll).toBeGreaterThan(0);
+  const dialogBounds = await readonlyDetails.boundingBox();
+  const header = readonlyDetails.locator('[data-slot="dialog-header"]');
+  const headerBounds = await header.boundingBox();
+  await historyButton.press("Enter");
+  await expect(historyButton).toBeFocused();
+  await expect(historyButton).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    readonlyDetails.getByRole("heading", { name: developmentTitle, exact: true }),
+  ).toBeVisible();
+  await expect(readonlyDetails.getByRole("button", { name: "关闭", exact: true })).toBeVisible();
+  await expect(
+    readonlyDetails.getByRole("button", { name: "返回需求详情", exact: true }),
+  ).toHaveCount(0);
+  await expect.poll(() => readonlyDetails.boundingBox()).toEqual(dialogBounds);
+  await expect.poll(() => header.boundingBox()).toEqual(headerBounds);
+  await expect(history.getByText("暂无平台操作记录", { exact: true })).toBeVisible();
+  await expect(descriptionScroller).toHaveCount(0);
+  await expect(
+    readonlyDetails.getByRole("complementary", { name: "需求信息", exact: true }),
+  ).toHaveCount(0);
+  await historyButton.click();
+  await expect(historyButton).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(() => descriptionScroller.evaluate((element) => element.scrollTop))
+    .toBe(initialScroll);
+  await historyButton.click();
+  await readonlyDetails.getByRole("button", { name: "跳至描述", exact: true }).click();
+  await expect(history).toHaveCount(0);
+  await expect(readonlyDetails.getByRole("region", { name: "描述", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(status).toHaveCount(0);
   await rowMenu.click();
@@ -165,6 +207,18 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await expect(rowMenu).toBeFocused();
 
     const detail = await openRequirementDetails(page);
+    const operations = history.locator("ol > li");
+    await historyButton.press("Enter");
+    await expect(historyButton).toBeFocused();
+    await expect(operations).toHaveCount(3);
+    const statusOperation = operations.last();
+    await expect(statusOperation).toContainText("属性编辑");
+    await expect(statusOperation).toContainText(`测试成员 9 ${fixtureEmployeeNumber(tester)}`);
+    await expect(statusOperation).toContainText("开发 → 测试");
+    await expect(statusOperation.locator("time")).toHaveAttribute("datetime", /^\d{4}-/);
+    await expect(history).not.toContainText("演示关联人员");
+    await historyButton.click();
+    await expect(historyButton).toHaveAttribute("aria-pressed", "false");
     await detail.getByRole("button", { name: "编辑字段", exact: true }).press("Enter");
     const detailEditor = detail.getByRole("complementary", { name: "编辑字段", exact: true });
     await expect(detailEditor.getByRole("textbox", { name: "搜索字段" })).toBeFocused();
@@ -221,6 +275,11 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await expect(comparison).toContainText("云龙当前值另一处的修改");
     await expect(comparison).toContainText("你填写的值待保存微服务");
     await expect(serviceValue).toHaveValue("待保存微服务");
+    await historyButton.click();
+    await expect(operations).toHaveCount(5);
+    await expect(history).not.toContainText("另一处的修改");
+    await historyButton.click();
+    await expect(serviceValue).toHaveValue("待保存微服务");
     await detailEditor.getByRole("button", { name: "重试保存", exact: true }).click();
     await expect(detailEditor.getByRole("button", { name: "编辑微服务", exact: true })).toHaveText(
       "待保存微服务",
@@ -235,6 +294,10 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
       "云龙未确认本次修改，已保留你的草稿。",
     );
     await expect(comparison).toContainText("你填写的值开发中");
+    await historyButton.click();
+    await expect(operations).toHaveCount(6);
+    await expect(operations.first()).toContainText("另一处的修改 → 待保存微服务");
+    await historyButton.click();
     await detailEditor.getByRole("button", { name: "采用当前值", exact: true }).click();
 
     await detail.getByRole("button", { name: "返回需求信息", exact: true }).click();
@@ -264,6 +327,45 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await expect(priority).toHaveText("中");
     const persisted = await openRequirementDetails(page);
     await expect(persisted.getByRole("complementary", { name: "需求信息" })).toContainText("中");
+    await historyButton.click();
+    await expect(operations).toHaveCount(8);
+    await expect(operations.nth(1)).toContainText("低 → 中");
+    await historyButton.click();
+    await page.setViewportSize({ width: 1100, height: 700 });
+    const longValue = "演示微服务负责把虚构的需求状态和交付检查结果汇总到同一份摘要。".repeat(5);
+    await persisted.getByRole("button", { name: "编辑字段", exact: true }).click();
+    const persistedEditor = persisted.getByRole("complementary", { name: "编辑字段", exact: true });
+    await persistedEditor.getByRole("textbox", { name: "搜索字段" }).fill("微服务");
+    await persistedEditor.getByRole("button", { name: "编辑微服务", exact: true }).click();
+    await persistedEditor.getByRole("textbox", { name: "微服务", exact: true }).fill(longValue);
+    await persistedEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(
+      persistedEditor.getByRole("button", { name: "编辑微服务", exact: true }),
+    ).toHaveText(longValue);
+    await persisted.getByRole("button", { name: "返回需求信息", exact: true }).click();
+    await historyButton.press("Enter");
+    await expect(historyButton).toBeFocused();
+    await expect(operations).toHaveCount(9);
+    const change = operations.first();
+    await expect(change.getByText("修改前", { exact: true })).toBeVisible();
+    await expect(change.getByText("修改后", { exact: true })).toBeVisible();
+    await expect(change.getByText("待保存微服务", { exact: true })).toBeVisible();
+    const text = change.getByText(longValue, { exact: true });
+    const toggle = change.getByRole("button", { name: "展开全文（微服务）", exact: true });
+    await expect(text).toHaveCSS("-webkit-line-clamp", "2");
+    await toggle.press("Enter");
+    const collapse = change.getByRole("button", { name: "收起全文（微服务）", exact: true });
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await expect(text).toHaveCSS("-webkit-line-clamp", "none");
+    await collapse.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(text).toHaveCSS("-webkit-line-clamp", "2");
+
+    await page.keyboard.press("Escape");
+    await expect(requirementButton(page, developmentTitle)).toBeFocused();
+    await requirementButton(page, completedTitle).click();
+    await historyButton.click();
+    await expect(history.getByText("暂无平台操作记录", { exact: true })).toBeVisible();
   } finally {
     await removeTester.click();
     await administrator
@@ -308,6 +410,10 @@ test("红区 IR 字段从交接读取，详情和表格均无编辑入口", asyn
   await expect(red.getByRole("button", { name: "编辑字段", exact: true })).toHaveCount(0);
   await red.keyboard.press("Escape");
   const details = await openRequirementDetails(red);
+  await details.getByRole("button", { name: "操作历史", exact: true }).click();
+  const history = details.getByRole("region", { name: "操作历史", exact: true });
+  await expect(history.getByText("暂无平台操作记录", { exact: true })).toBeVisible();
+  await details.getByRole("button", { name: "操作历史", exact: true }).click();
   await expect(details.getByRole("button", { name: "编辑字段", exact: true })).toHaveCount(0);
   await expect(details.getByRole("complementary", { name: "需求信息" })).toBeVisible();
 });

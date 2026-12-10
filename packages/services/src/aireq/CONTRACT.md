@@ -34,7 +34,7 @@ For `requirementComments.add`, a public business error with `retryable: true` co
 
 AIReq-specific automation operations and their native manifest are retired; generic automation controls remain outside this contract. Skill entrypoints remain hidden from main navigation, settings and search. Its retained implementation preserves exact employee/client session isolation, attachments, preview, save receipts and the unsaved-draft guard without exposing product entrypoints.
 
-Public command receipts record the admitting employee as `actorEmployeeId`, not the full identity or client ID. The server's deduplication records are not a public operation history.
+Public command receipts record the admitting employee as `actorEmployeeId`, not the full identity or client ID. IR details and field edit receipts include the local platform operation history in `operationHistory`, ordered newest first. Each entry carries an employee account and timestamp along with the confirmed field differences or requirement document version. Deduplication records are internal.
 
 ## Document versions and reviews
 

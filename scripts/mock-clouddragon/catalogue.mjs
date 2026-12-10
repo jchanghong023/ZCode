@@ -1,10 +1,12 @@
+export const domainWithoutPaginationTotal = "900003";
+
 const projects = [
   {
     id: "gmockdev01",
     name: "协作平台开发",
     domains: [
       { id: "900001", name: "协作平台开发" },
-      { id: "900003", name: "时序分析" },
+      { id: domainWithoutPaginationTotal, name: "时序分析" },
     ],
   },
   {

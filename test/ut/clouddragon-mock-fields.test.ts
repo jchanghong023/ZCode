@@ -17,13 +17,17 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-function command(action: string, ...args: string[]) {
-  const result = spawnSync(process.execPath, [cli, "ir", action, ir, "--compact", ...args], {
+function invoke(...args: string[]) {
+  const result = spawnSync(process.execPath, [cli, "--compact", ...args], {
     encoding: "utf8",
     env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: join(directory, "clouddragon.sqlite") },
   });
   if (result.error) throw result.error;
   return result;
+}
+
+function command(action: string, ...args: string[]) {
+  return invoke("ir", action, ir, ...args);
 }
 
 function read(action: string, ...args: string[]) {
@@ -227,4 +231,66 @@ test("换域通过原域定位，通过目标域回读", () => {
     businessNo: original.businessNo,
     domain: "900003",
   });
+});
+
+test("人员快捷参数可创建或更新 IR，开发责任人联动在独立进程回读", () => {
+  const result = invoke(
+    "ir",
+    "create",
+    "--domain",
+    "900001",
+    "--name",
+    "演示需求",
+    "--owner",
+    "a00000001",
+    "--current-owner",
+    "a00000002",
+    "--developer",
+    "a00000003",
+    "--designer",
+    "a00000004",
+    "--tester",
+    "a00000005",
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).data.ir).toMatchObject({
+    owner: "a00000001",
+    delivererOwner: "a00000002",
+    de: "a00000003",
+    seId: "a00000004",
+    te: "a00000005",
+  });
+
+  const updated = read("update", "--developer", "a00000007", "--tester", "a00000008");
+  expect(updated.changed).toEqual({ de: "a00000007", te: "a00000008" });
+  expect(read("show").ir).toMatchObject({ de: "a00000007", delivererOwner: "a00000007" });
+
+  const explicit = read("update", "--developer", "a00000009", "--current-owner", "a00000006");
+  expect(explicit.ir).toMatchObject({ de: "a00000009", delivererOwner: "a00000006" });
+});
+
+test("分页缺少总数时继续到空页，按页读取与全量一致", () => {
+  const list = (domain: string, ...args: string[]) => {
+    const result = invoke("ir", "list", "--domain", domain, "--page-size", "1", ...args);
+    expect(result.status, result.stderr).toBe(0);
+    return JSON.parse(result.stdout).data.domains[0];
+  };
+  const reported = list("900001");
+  expect(reported).toMatchObject({ total: expect.any(Number), next_page: 2, count: 1 });
+  const all = list("900003", "--all");
+  expect(all).toMatchObject({ total: null, next_page: null, page: null });
+  expect(all.count).toBeGreaterThan(0);
+  const paged = [];
+  let page = 1;
+  for (; page <= all.count; page += 1) {
+    const result = list("900003", "--page", String(page));
+    expect(result).toMatchObject({ total: null, next_page: page + 1, count: 1 });
+    paged.push(...result.items);
+  }
+  expect(list("900003", "--page", String(page))).toMatchObject({
+    total: null,
+    next_page: null,
+    count: 0,
+  });
+  expect(paged).toEqual(all.items);
 });

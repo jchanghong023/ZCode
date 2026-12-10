@@ -5,6 +5,7 @@ import {
   type AIReqAllowlist,
   type AIReqAllowlistMember,
   type AIReqEmployeeName,
+  type AIReqOperationEmployee,
 } from "@zcode/services/aireq";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
@@ -69,6 +70,18 @@ export function readEmployeeName(employeeId: string): AIReqEmployeeName | undefi
   const { nameZh, nameEn, nickname } = member;
   const zh = nameZh || nameEn || nickname;
   if (zh) return { zh, en: nameEn || nameZh || nickname };
+}
+
+export function readOperationEmployee({
+  employeeId,
+  employeeName,
+  employeeNumber,
+}: AIReqOperationEmployee): AIReqOperationEmployee {
+  return {
+    employeeId,
+    employeeName: employeeName ?? readEmployeeName(employeeId),
+    employeeNumber: employeeNumber ?? readDirectoryEmployeeNumber(employeeId),
+  };
 }
 
 export function assertAIReqEmployeeAllowed(employeeId: string) {

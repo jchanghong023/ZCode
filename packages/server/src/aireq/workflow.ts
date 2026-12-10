@@ -10,6 +10,7 @@ import {
   type AIReqMaterialView,
   type AIReqObjectRef,
   type AIReqOperationReceipt,
+  type AIReqRequirementOperation,
   type AIReqRemoteWorkflow,
   type AIReqWorkflowResult,
   type AIReqWorkflowTarget,
@@ -47,6 +48,7 @@ import {
   readDirectoryAccount,
   readDirectoryEmployeeNumber,
   readEmployeeName,
+  readOperationEmployee,
 } from "./system-allowlist.js";
 import { readOmpDefaultModel } from "./agent-models.js";
 import { readAgentPrompt } from "./personalization.js";
@@ -56,6 +58,7 @@ import {
   type CloudDragonRequirement,
   readCloudDragonRequirements,
 } from "./clouddragon.js";
+import { readRequirementEdits } from "./requirement-operations.js";
 import { applyProposalMutation } from "./proposal-mutations.js";
 import {
   liveMaterialDigest,
@@ -301,8 +304,31 @@ export function requireCatalogueRequirement(
   return item;
 }
 
+export function projectIRRequirementDetails(target: AIReqObjectRef, ir: CloudDragonRequirement) {
+  const operationHistory: AIReqRequirementOperation[] = readRequirementEdits(target).map(
+    (operation) => ({ ...operation, ...readOperationEmployee(operation) }),
+  );
+  if (productionStore().zone === "yellow") {
+    const requirement = state.requirements.find(
+      (row) => row.projectId === target.projectId && row.id === target.irId,
+    );
+    for (const { number, confirmation } of requirement?.documentHistory ?? []) {
+      if (!confirmation) continue;
+      operationHistory.push({
+        type: "confirmRequirements",
+        id: `confirm-requirements:${number}`,
+        ...readOperationEmployee(confirmation),
+        occurredAt: confirmation.confirmedAt,
+        version: number,
+      });
+    }
+  }
+  operationHistory.sort((first, second) => second.occurredAt.localeCompare(first.occurredAt));
+  return { ...cloudDragonRequirementDetails(ir), operationHistory };
+}
+
 export function readIRRequirementDetails(target: AIReqObjectRef, catalogue: AIReqCatalogue) {
-  return cloudDragonRequirementDetails(requireCatalogueRequirement(target, catalogue));
+  return projectIRRequirementDetails(target, requireCatalogueRequirement(target, catalogue));
 }
 
 export function captureRequirementList(catalogue: AIReqCatalogue): RequirementListSnapshot {
