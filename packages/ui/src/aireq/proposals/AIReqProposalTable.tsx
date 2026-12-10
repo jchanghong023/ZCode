@@ -223,10 +223,15 @@ export function AIReqProposalTable() {
     ai.updateProposalQuery(() => EMPTY_PROPOSAL_QUERY);
   }
   const tableWidth = columns.reduce((width, column) => width + proposalColumns[column].width, 0);
-  // 保留所有可见字段与操作列的空间，余量优先供阅读需求标题。
+  const spareWidth = Math.max(0, tableViewportWidth - availableActions - tableWidth);
+  const peopleColumnCount = columns.filter(
+    (column) => proposalColumns[column].group === "people",
+  ).length;
+  // 先让姓名和工号使用表格余量，再扩展标题，避免人员换行时操作列前仍留着空白。
+  const peopleColumnExtra = Math.min(56, Math.floor(spareWidth / Math.max(1, peopleColumnCount)));
   const titleWidth = Math.min(
     320,
-    proposalColumns.title.width + Math.max(0, tableViewportWidth - availableActions - tableWidth),
+    proposalColumns.title.width + spareWidth - peopleColumnCount * peopleColumnExtra,
   );
   const previousLabel = zh ? "上一页" : "Previous page";
   const nextLabel = zh ? "下一页" : "Next page";
@@ -371,11 +376,15 @@ export function AIReqProposalTable() {
                   <col
                     key={column}
                     style={{
-                      width: column === "title" ? titleWidth : proposalColumns[column].width,
+                      width:
+                        column === "title"
+                          ? titleWidth
+                          : proposalColumns[column].width +
+                            (proposalColumns[column].group === "people" ? peopleColumnExtra : 0),
                     }}
                   />
                 ))}
-                {/* 标题达到阅读宽度上限后，其余空间留在固定操作列前。 */}
+                {/* 人员与标题列分配后的余量留在固定操作列前。 */}
                 <col />
                 <col className="w-(--actions-width)" />
               </colgroup>

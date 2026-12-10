@@ -214,6 +214,8 @@ type CatalogueIssue = {
     submitter: string;
     createDate: string;
     delivererOwner?: string;
+    de?: string;
+    te?: string;
     turnAnalysisTime?: string;
     labels?: { name: string }[];
     priority?: string;
@@ -2062,8 +2064,9 @@ test("未分配数为零的总览只给出全部需求入口，进入后仍在�
   });
 });
 
-test("项目总览当前责任人与 IR 创建人按各自工号显示头像", async ({ page }) => {
+test("项目总览及 IR 列表显示头像，宽表格的责任人姓名和工号同排", async ({ page }) => {
   test.setTimeout(45_000);
+  await page.setViewportSize({ width: 1920, height: 900 });
   await stubEmployeeAvatars(page);
   await enterWorkbench(page);
   const title = "头像验收需求";
@@ -2079,6 +2082,8 @@ test("项目总览当前责任人与 IR 创建人按各自工号显示头像", a
           turnAnalysisTime: daysAgo(35),
           delivererOwner: "演示责任人 00001234",
           creator: "演示创建人 cwx0000427",
+          de: "演示甲 00001235",
+          te: "演示乙 wx0000428",
         },
       },
     ],
@@ -2103,6 +2108,17 @@ test("项目总览当前责任人与 IR 创建人按各自工号显示头像", a
       const creator = creatorCell.locator('[data-slot="avatar-image"]');
       await expect(creator).toHaveAttribute("src", `${employeeAvatarOrigin}/wx0000427/120`);
       await expect(creator).toBeVisible();
+      for (const label of ["演示甲 00001235", "演示乙 wx0000428"]) {
+        const person = page.getByText(label, { exact: true });
+        await expect(person).toBeInViewport({ ratio: 1 });
+        expect(
+          await person.evaluate((element) => {
+            const text = document.createRange();
+            text.selectNodeContents(element);
+            return text.getClientRects().length;
+          }),
+        ).toBe(1);
+      }
     },
   );
 });
