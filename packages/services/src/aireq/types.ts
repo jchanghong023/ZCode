@@ -248,6 +248,10 @@ export interface AIReqSystemRequirement {
   documentPath: string;
 }
 export type AIReqProjectRole = "development" | "testing";
+export interface AIReqProjectRoleImportResult {
+  added: number;
+  skipped: number;
+}
 export interface AIReqProjectRoleMember {
   projectId: string;
   employeeId: string;

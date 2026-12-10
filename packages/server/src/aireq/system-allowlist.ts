@@ -160,7 +160,7 @@ async function validateArchive(bytes: ArrayBuffer) {
   }
 }
 
-async function readWorkbook(bytes: Uint8Array): Promise<AIReqAllowlistMember[]> {
+async function readWorkbook(bytes: Uint8Array) {
   const workbook = new ExcelJS.Workbook();
   const archive = Uint8Array.from(bytes).buffer;
   try {
@@ -175,7 +175,7 @@ async function readWorkbook(bytes: Uint8Array): Promise<AIReqAllowlistMember[]> 
     throw businessRule("无法读取此 XLSX，请用 Excel 另存为 .xlsx 后重试。");
   }
 
-  const members = new Map<string, AIReqAllowlistMember>();
+  const members = new Map<string, { member: AIReqAllowlistMember; where: string }>();
   const importedAccounts = new Set<string>();
   let foundTable = false;
   for (const sheet of workbook.worksheets) {
@@ -220,12 +220,15 @@ async function readWorkbook(bytes: Uint8Array): Promise<AIReqAllowlistMember[]> 
       if (importedAccounts.has(account)) throw businessRule(`${where}的账号在导入文件中重复。`);
       importedAccounts.add(account);
       members.set(employeeNumber, {
-        account,
-        employeeNumber,
-        nameZh: nameZh ?? "",
-        nameEn: nameEn ?? "",
-        nickname: nickname ?? "",
-        department: department ?? "",
+        where,
+        member: {
+          account,
+          employeeNumber,
+          nameZh: nameZh ?? "",
+          nameEn: nameEn ?? "",
+          nickname: nickname ?? "",
+          department: department ?? "",
+        },
       });
       if (members.size > memberLimit) throw businessRule(`系统白名单最多支持 ${memberLimit} 人。`);
     });
@@ -235,22 +238,26 @@ async function readWorkbook(bytes: Uint8Array): Promise<AIReqAllowlistMember[]> 
   return [...members.values()];
 }
 
-export async function importSystemAllowlist(bytes: Uint8Array, replace: boolean, revision: number) {
+export async function readAllowlistWorkbook(bytes: Uint8Array) {
   assertAdministrator();
-  if (revision !== snapshot.revision) throw businessRule("名单已更新，请重新读取后再导入。");
   if (parsingWorkbook) throw businessRule("正在处理另一次名单导入，请稍后重试。");
   parsingWorkbook = true;
-  let imported: AIReqAllowlistMember[];
   try {
-    imported = await readWorkbook(bytes);
+    return await readWorkbook(bytes);
   } finally {
     parsingWorkbook = false;
   }
+}
+
+export async function importSystemAllowlist(bytes: Uint8Array, replace: boolean, revision: number) {
+  assertAdministrator();
+  if (revision !== snapshot.revision) throw businessRule("名单已更新，请重新读取后再导入。");
+  const imported = await readAllowlistWorkbook(bytes);
   if (revision !== snapshot.revision) throw businessRule("名单已更新，请重新读取后再导入。");
   const members = new Map(
     (replace ? [] : snapshot.members).map((member) => [member.employeeNumber, member]),
   );
-  for (const member of imported) members.set(member.employeeNumber, member);
+  for (const { member } of imported) members.set(member.employeeNumber, member);
   if (new Set([...members.values()].map(({ account }) => account)).size !== members.size)
     throw businessRule("同一账号对应多个工号，请修正表格后重试。");
   if (members.size > memberLimit) throw businessRule(`系统白名单最多支持 ${memberLimit} 人。`);

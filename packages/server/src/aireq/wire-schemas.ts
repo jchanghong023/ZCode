@@ -10,6 +10,10 @@ import type { AIReqRemotePath } from "@zcode/services/aireq";
 const id = z.string().min(1);
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const text = z.string();
+const projectRole = z.enum(["development", "testing"]);
+const memberWorkbook = z
+  .instanceof(Uint8Array)
+  .refine(({ byteLength }) => byteLength > 0 && byteLength <= AIREQ_ALLOWLIST_UPLOAD_LIMIT);
 const commandTargetSchema = z
   .object({
     projectId: id.optional(),
@@ -45,7 +49,7 @@ const actionSchema = z.union([
     operationId: id,
     projectId: id,
     employeeId: z.string().regex(AIREQ_EMPLOYEE_ACCOUNT_PATTERN),
-    role: z.enum(["development", "testing"]),
+    role: projectRole,
   }),
   z.strictObject({
     ...target.shape,
@@ -83,14 +87,9 @@ const requirementCommentArgs = z.tuple([
 /** 精确白名单拒绝退役路径；配置读取统一经 bootstrap，不为本地读取端口保留 RPC。 */
 export const argumentSchemas = {
   "allowlist.read": z.tuple([]),
-  "allowlist.import": z.tuple([
-    z
-      .instanceof(Uint8Array)
-      .refine(({ byteLength }) => byteLength > 0 && byteLength <= AIREQ_ALLOWLIST_UPLOAD_LIMIT),
-    z.boolean(),
-    revision,
-  ]),
+  "allowlist.import": z.tuple([memberWorkbook, z.boolean(), revision]),
   "allowlist.export": z.tuple([]),
+  "projectRoles.import": z.tuple([id, projectRole, memberWorkbook]),
   "directory.searchPeople": z.tuple([z.string().max(100)]),
   readPresence: z.tuple([]),
   validateDocumentVersion: z.tuple([target]),

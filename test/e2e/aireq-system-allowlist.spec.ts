@@ -67,6 +67,74 @@ async function download(page: Page) {
   return readFile(await file.path());
 }
 
+async function importRoleFile(page: Page, title: string, buffer: Buffer) {
+  await page.getByRole("button", exact(`导入${title}`)).click();
+  const dialog = page.getByRole("dialog", exact(`导入${title}`));
+  await dialog.getByLabel("成员表文件").setInputFiles({
+    name: "虚构成员表.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer,
+  });
+  await dialog.getByRole("button", exact("确认导入")).click();
+  return dialog;
+}
+
+test("项目角色按白名单 XLSX 批量导入，分名单去重，并拒绝账号与工号不匹配的整批文件", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const first = "a00000480";
+  const second = "a00000481";
+  const firstNumber = fixtureEmployeeNumber(first);
+  const secondNumber = fixtureEmployeeNumber(second);
+  const firstMember = [first.toUpperCase(), Number(firstNumber), "演示项目成员甲"] as const;
+  const secondMember = [second, secondNumber, "演示项目成员乙"] as const;
+  await page.goto("/");
+  await signIn(page, redAdministrator);
+  await openProjectRoles(page);
+  const developers = page.getByRole("table", exact("开发名单"));
+  const testers = page.getByRole("table", exact("测试名单"));
+  const developer = developers.getByRole("button", exact(`从开发名单删除 ${firstNumber}`));
+  const secondDeveloper = developers.getByRole("button", exact(`从开发名单删除 ${secondNumber}`));
+  const tester = testers.getByRole("button", exact(`从测试名单删除 ${firstNumber}`));
+  try {
+    const invalid = await importRoleFile(
+      page,
+      "开发名单",
+      await workbook({ members: [[...firstMember], ["q99999999", secondNumber, "演示不匹配"]] }),
+    );
+    await expect(invalid.getByRole("alert")).toContainText("第 3 行的账号和工号与系统白名单不匹配");
+    await invalid.getByRole("button", exact("取消")).click();
+    await expect(developer).toHaveCount(0);
+
+    const development = await workbook({ members: [[...firstMember], [...secondMember]] });
+    await importRoleFile(page, "开发名单", development);
+    await expect(developer).toBeVisible();
+    await expect(secondDeveloper).toBeVisible();
+    await expect(tester).toHaveCount(0);
+    await importRoleFile(page, "开发名单", development);
+    await expect(page.getByText("开发名单已新增 0 人，跳过已在名单中的 2 人。")).toBeVisible();
+    await expect(developer).toHaveCount(1);
+
+    await importRoleFile(page, "测试名单", await workbook({ members: [[...firstMember]] }));
+    await expect(tester).toBeVisible();
+    await expect(developer).toBeVisible();
+    await expect(testers.getByRole("button", exact(`从测试名单删除 ${secondNumber}`))).toHaveCount(
+      0,
+    );
+  } finally {
+    for (const remove of [developer, secondDeveloper, tester]) {
+      if (!(await remove.count())) continue;
+      await remove.click();
+      await page
+        .getByRole("dialog", exact("删除角色成员"))
+        .getByRole("button", exact("确认删除"))
+        .click();
+      await expect(remove).toHaveCount(0);
+    }
+  }
+});
+
 async function verticalPositions(elements: Locator[]) {
   return Promise.all(
     elements.map(async (element) => {
@@ -342,6 +410,8 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await expect(roleAvatar).toHaveAttribute("src", `${employeeAvatarOrigin}/00001002/120`);
     await expect(roleAvatar).toBeVisible();
     await openProjectRoles(member);
+    await expect(member.getByRole("button", exact("导入开发名单"))).toBeDisabled();
+    await expect(member.getByRole("button", exact("导入测试名单"))).toBeDisabled();
     const summary = member.getByRole("status").filter({ hasText: "我的项目角色：" });
     await expect(summary.getByText("我的项目角色：开发", { exact: true })).toBeVisible();
 

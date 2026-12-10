@@ -4,6 +4,8 @@ import type { AIReqBackendView, AIReqDataSource } from "./data-source.js";
 import type {
   AIReqAllowlist,
   AIReqDirectoryPerson,
+  AIReqProjectRole,
+  AIReqProjectRoleImportResult,
   AIReqCommand,
   AIReqNativeSessionRef,
   AIReqMaterialReadRequest,
@@ -28,7 +30,7 @@ import type {
   AIReqRequirementListSyncReceipt,
 } from "./types.js";
 /** Typed operations on the existing binary Channel RPC. */
-export const AIREQ_CONTRACT_VERSION = 48;
+export const AIREQ_CONTRACT_VERSION = 49;
 export type AIReqCommandTarget = Pick<AIReqWorkflowTarget, "projectId" | "irId">;
 export interface AIReqRemoteWorkflow {
   view: AIReqWorkflowView;
@@ -52,6 +54,10 @@ export interface AIReqRemoteOperations {
     AIReqAllowlist
   >;
   "allowlist.export": Operation<[], Uint8Array>;
+  "projectRoles.import": Operation<
+    [projectId: string, role: AIReqProjectRole, bytes: Uint8Array],
+    AIReqProjectRoleImportResult
+  >;
   "directory.searchPeople": Operation<[query: string], AIReqDirectoryPerson[]>;
   readPresence: Operation<[], AIReqPresenceSnapshot>;
   readWorkflow: Operation<[target: AIReqWorkflowTarget], AIReqRemoteWorkflow>;

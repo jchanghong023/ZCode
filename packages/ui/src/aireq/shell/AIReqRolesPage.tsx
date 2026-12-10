@@ -24,6 +24,7 @@ import { hasProjectRole, type AIReqProjectRole } from "../contract.js";
 import { displayEmployeeNumber, getEmployeeId } from "../identity.js";
 import { AIREQ_PAGE_CONTENT_CLASSNAME, AIREQ_PAGE_TITLE_CLASSNAME } from "./pageLayout.js";
 import { AIReqPersonPicker } from "./AIReqPersonPicker.js";
+import { AIReqRoleImportDialog } from "./AIReqRoleImportDialog.js";
 
 const roles = ["development", "testing"] as const;
 type RoleEdit =
@@ -215,25 +216,37 @@ export function AIReqRolesPage() {
                   <h2 id={heading} className="text-ui-lg font-semibold">
                     {title}
                   </h2>
-                  <Button
-                    ref={(button) => {
-                      if (button) addButtons.current[role] = button;
-                      else delete addButtons.current[role];
-                    }}
-                    variant="outline"
-                    disabled={!canEdit || adding}
-                    aria-label={
-                      zh
-                        ? `添加${role === "development" ? "开发" : "测试"}成员`
-                        : `Add a member to ${title.toLowerCase()}`
-                    }
-                    onClick={(event) =>
-                      startEdit({ type: "addProjectRoleMember", role }, event.currentTarget)
-                    }
-                  >
-                    <Plus aria-hidden="true" className="size-4" />
-                    {zh ? "添加" : "Add"}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <AIReqRoleImportDialog
+                      projectId={project?.id}
+                      projectName={project?.name}
+                      role={role}
+                      title={title}
+                      zh={zh}
+                      disabled={!canEdit || Boolean(edit)}
+                      busy={busy}
+                      onBusyChange={setBusy}
+                    />
+                    <Button
+                      ref={(button) => {
+                        if (button) addButtons.current[role] = button;
+                        else delete addButtons.current[role];
+                      }}
+                      variant="outline"
+                      disabled={!canEdit || adding}
+                      aria-label={
+                        zh
+                          ? `添加${role === "development" ? "开发" : "测试"}成员`
+                          : `Add a member to ${title.toLowerCase()}`
+                      }
+                      onClick={(event) =>
+                        startEdit({ type: "addProjectRoleMember", role }, event.currentTarget)
+                      }
+                    >
+                      <Plus aria-hidden="true" className="size-4" />
+                      {zh ? "添加" : "Add"}
+                    </Button>
+                  </div>
                 </div>
                 <div
                   role="region"

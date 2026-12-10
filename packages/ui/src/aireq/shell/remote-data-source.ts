@@ -159,6 +159,8 @@ export async function createRemoteAIReqDataSource(
     importSystemAllowlist: (bytes, replace, revision) =>
       call("allowlist.import", [bytes, replace, revision]),
     exportSystemAllowlist: () => call("allowlist.export", []),
+    importProjectRoleMembers: (projectId, role, bytes) =>
+      call("projectRoles.import", [projectId, role, bytes]),
     searchDirectoryPeople: (query) => call("directory.searchPeople", [query]),
     presence: {
       read: () => call("readPresence", []),

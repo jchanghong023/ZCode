@@ -3,6 +3,8 @@ import type { AIReqPresenceSnapshot } from "./presence.js";
 import type {
   AIReqAllowlist,
   AIReqDirectoryPerson,
+  AIReqProjectRole,
+  AIReqProjectRoleImportResult,
   AIReqAction,
   AIReqWorkflowTarget,
   AIReqWorkflowView,
@@ -68,6 +70,11 @@ export interface AIReqDataSource {
     revision: number,
   ): Promise<AIReqAllowlist>;
   exportSystemAllowlist(): Promise<Uint8Array>;
+  importProjectRoleMembers(
+    projectId: string,
+    role: AIReqProjectRole,
+    bytes: Uint8Array,
+  ): Promise<AIReqProjectRoleImportResult>;
   searchDirectoryPeople(query: string): Promise<AIReqDirectoryPerson[]>;
   presence?: {
     read(): Promise<AIReqPresenceSnapshot>;

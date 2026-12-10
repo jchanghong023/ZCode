@@ -10,6 +10,8 @@ import {
   type AIReqMaterialView,
   type AIReqObjectRef,
   type AIReqOperationReceipt,
+  type AIReqProjectRole,
+  type AIReqProjectRoleImportResult,
   type AIReqRequirementOperation,
   type AIReqRemoteWorkflow,
   type AIReqWorkflowResult,
@@ -45,6 +47,7 @@ import {
 import { mergeSourceRequirement, type AIReqCatalogue } from "./catalogue-source.js";
 import {
   assertDirectoryAccount,
+  readAllowlistWorkbook,
   readDirectoryAccount,
   readDirectoryEmployeeNumber,
   readEmployeeName,
@@ -475,6 +478,36 @@ function activeProjectRoleMembers(source: WorkflowState) {
     const employeeId = readDirectoryAccount(employeeNumber);
     return employeeId ? [{ projectId, employeeId, employeeNumber, role }] : [];
   });
+}
+
+export async function importProjectRoleMembers(
+  projectId: string,
+  role: AIReqProjectRole,
+  bytes: Uint8Array,
+): Promise<AIReqProjectRoleImportResult> {
+  if (getEmployeeId() !== AIREQ_ROLE_ADMINISTRATOR)
+    throw businessRule("只有管理员可以修改项目角色名单。");
+  if (!readProjectSetting(projectId)) throw businessRule("请选择已有项目。");
+  const rows = await readAllowlistWorkbook(bytes);
+  // 文件解析期间项目和白名单都可能变化，核对后直接进入同一个工作流事务。
+  if (!readProjectSetting(projectId)) throw businessRule("当前项目不存在，请重新选择。");
+  const existing = new Set(
+    state.projectRoleMembers
+      .filter((entry) => entry.projectId === projectId && entry.role === role)
+      .map(({ employeeNumber }) => employeeNumber),
+  );
+  const additions = rows.flatMap(({ member: { account, employeeNumber }, where }) => {
+    if (readDirectoryAccount(employeeNumber) !== account)
+      throw businessRule(`${where}的账号和工号与系统白名单不匹配，请核对后重新导入。`);
+    return existing.has(employeeNumber) ? [] : [{ projectId, role, employeeNumber }];
+  });
+  if (additions.length) {
+    mutateWorkflowState((next) => {
+      next.projectRoleMembers.push(...additions);
+      return true;
+    });
+  }
+  return { added: additions.length, skipped: rows.length - additions.length };
 }
 
 export function requireDevelopmentAccess(projectId?: string): void {

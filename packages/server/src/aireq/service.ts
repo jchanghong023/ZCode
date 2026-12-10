@@ -44,6 +44,7 @@ import {
   readWorkflowRevision,
   validateCurrentDocumentVersion,
   applyWorkflowAction,
+  importProjectRoleMembers,
   workflowChanges,
   settleDocumentReview,
   notifyProjectSettingsChanged,
@@ -160,6 +161,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     add("allowlist.read", readSystemAllowlist);
     add("allowlist.import", importSystemAllowlist);
     add("allowlist.export", exportSystemAllowlist);
+    add("projectRoles.import", importProjectRoleMembers);
     add("directory.searchPeople", searchDirectoryPeople);
     add("readRequirementDetails", async (target: AIReqObjectRef) =>
       readIRRequirementDetails(target, await this.catalogueForPage()),
