@@ -216,6 +216,8 @@ type CatalogueIssue = {
     delivererOwner?: string;
     de?: string;
     te?: string;
+    iterateId?: string;
+    iterateName?: string;
     turnAnalysisTime?: string;
     labels?: { name: string }[];
     priority?: string;
@@ -441,7 +443,9 @@ test.describe("1100 × 700 文档键盘阅读", () => {
       await expect(selectedRow.getByText(records[0].businessNo, { exact: true })).toBeInViewport({
         ratio: 1,
       });
-      await expect(selectedRow.getByText(new RegExp(`${employee.slice(-8)}$`))).toBeInViewport({ ratio: 1 });
+      await expect(selectedRow.getByText(new RegExp(`${employee.slice(-8)}$`))).toBeInViewport({
+        ratio: 1,
+      });
       await expect(draft).toBeInViewport({ ratio: 1 });
       await expect(
         materials.getByRole("heading", { name: "导航验收业务需求", exact: true }),
@@ -2062,6 +2066,149 @@ test("未分配数为零的总览只给出全部需求入口，进入后仍在�
     await expect(total(page, "共 2 条需求")).toBeVisible();
     for (const row of rows) await expect(requirement(page, row.title)).toBeVisible();
   });
+});
+
+test("IR 字段使用同步后的 PI 和迭代选项，并可编辑健康状态、日期和富文本", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await enterWorkbench(page, "g00000000");
+  const title = "演示控件验收";
+  await withSourceProject(
+    "编辑控件",
+    [
+      {
+        title,
+        original: [
+          "## 虚构描述",
+          "演示正文",
+          ...Array(18).fill("用于验证编辑空间的虚构长段落。"),
+        ].join("\n\n"),
+        release: { id: "99021", name: "演示 PI 甲" },
+        fields: { iterateId: "99101", iterateName: "演示迭代甲" },
+      },
+      {
+        title: "演示参考需求",
+        original: "虚构资料",
+        release: { id: "99022", name: "演示 PI 乙" },
+        fields: { iterateId: "99102", iterateName: "演示迭代乙" },
+      },
+    ],
+    async (project) => {
+      await refreshToInclude(page, project.name);
+      await openProjectRequirements(page, project.name);
+      await requirement(page, title).click();
+      const details = page.getByRole("dialog", { name: title, exact: true });
+      await details.getByRole("button", { name: "编辑字段", exact: true }).click();
+      const editor = details.getByRole("complementary", { name: "编辑字段", exact: true });
+      const field = (name: string) =>
+        editor.getByRole("button", { name: `编辑${name}`, exact: true });
+      const control = (name: string) => editor.getByRole("combobox", { name, exact: true });
+      const save = () => editor.getByRole("button", { name: "保存", exact: true }).click();
+      const fieldSearch = editor.getByRole("textbox", { name: "搜索字段", exact: true });
+
+      await fieldSearch.fill("版本");
+      await field("PI").click();
+      await control("PI").click();
+      await page.getByRole("option", { name: "演示 PI 乙", exact: true }).click();
+      await save();
+      await expect(field("PI")).toHaveText("演示 PI 乙");
+      await fieldSearch.clear();
+
+      await field("迭代").click();
+      await expect(editor.getByText("原迭代不在当前 PI 的选项中，请重新选择。")).toBeVisible();
+      await control("迭代").click();
+      await expect(page.getByRole("option", { name: "演示迭代甲", exact: true })).toHaveCount(0);
+      await page.getByRole("option", { name: "演示迭代乙", exact: true }).click();
+      await save();
+      await expect(field("迭代")).toHaveText("演示迭代乙");
+
+      await field("健康状态").click();
+      await control("健康状态").click();
+      await page.getByRole("option", { name: "风险", exact: true }).click();
+      await save();
+      await expect(field("健康状态")).toHaveText("风险");
+
+      await field("是否需要代码开发").click();
+      await expect(control("是否需要代码开发")).toBeVisible();
+      await field("用户期望交付时间").click();
+      await editor.locator('input[type="date"]').fill("2099-03-12");
+      await save();
+      await expect(field("用户期望交付时间")).toHaveText("2099-03-12");
+
+      await fieldSearch.fill("无此字段");
+      await editor.getByRole("button", { name: "清空搜索", exact: true }).click();
+      await expect(fieldSearch).toBeFocused();
+      await fieldSearch.fill("描述");
+      await field("描述").click();
+      const description = editor.getByRole("textbox", { name: "描述", exact: true });
+      await expect(description.getByRole("heading", { name: "虚构描述" })).toBeVisible();
+      const paragraph = description.getByRole("paragraph").first();
+      await description.focus();
+      const selectParagraph = () =>
+        paragraph.evaluate((element) => {
+          const text = document.createRange();
+          text.selectNodeContents(element);
+          document.getSelection()?.removeAllRanges();
+          document.getSelection()?.addRange(text);
+        });
+      await selectParagraph();
+      await page.keyboard.insertText("演示富文本");
+      await expect(paragraph).toHaveText("演示富文本");
+      await selectParagraph();
+      await editor.getByRole("button", { name: "加粗", exact: true }).click();
+      await expect(description.locator("b, strong")).toHaveText("演示富文本");
+      await expect(editor.getByRole("button", { name: "保存", exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+      await description.press("ControlOrMeta+End");
+      await expect(editor.getByRole("button", { name: "保存", exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+      await editor.getByRole("button", { name: "返回字段", exact: true }).click();
+      await expect(field("描述")).toBeFocused();
+      await expect(editor.getByText("草稿保留在当前页面，刷新会清除。")).toBeVisible();
+      await field("描述").click();
+      await expect(description.locator("b, strong")).toHaveText("演示富文本");
+      await save();
+      await expect(field("描述")).toContainText("演示富文本");
+    },
+  );
+});
+
+test("列表快改遇到外部冲突时保留选择，核对后由用户重试", async ({ page }) => {
+  await enterWorkbench(page, "g00000000");
+  const title = "虚构快改冲突验收";
+  await withSourceProject(
+    "快改核对",
+    [{ title, original: "演示原文" }],
+    async (project, [record]) => {
+      await refreshToInclude(page, project.name);
+      await openProjectRequirements(page, project.name);
+      const row = page.getByRole("row").filter({ has: requirement(page, title) });
+      const progress = row.getByRole("combobox", { name: "编辑进展", exact: true });
+      await expect(progress).toHaveText("分析");
+
+      updateCatalogue((state) => {
+        const issue = state.issues.find(
+          ({ projectId, record: item }) =>
+            projectId === project.id && item.businessNo === record!.businessNo,
+        );
+        issue!.record.process = "开发";
+      });
+      await progress.click();
+      await page.getByRole("option", { name: "测试", exact: true }).click();
+      await row.getByRole("button", { name: "核对进展", exact: true }).click();
+      const review = page.getByRole("dialog", { name: "核对进展", exact: true });
+      const comparison = review.locator('dl[aria-label="比较云龙值与草稿"]');
+      await expect(comparison).toContainText("云龙当前值开发");
+      await expect(comparison).toContainText("你填写的值测试");
+      await expect(progress).toHaveText("开发");
+      await review.getByRole("button", { name: "重试保存", exact: true }).click();
+      await expect(review).toBeHidden();
+      await expect(progress).toHaveText("测试");
+      await expect(row.getByRole("button", { name: "核对进展", exact: true })).toHaveCount(0);
+    },
+  );
 });
 
 test("项目总览及 IR 列表显示头像，宽表格的责任人姓名和工号同排", async ({ page }) => {

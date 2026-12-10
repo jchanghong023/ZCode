@@ -197,15 +197,15 @@ test("只读键、无效 JSON、混合进展更新均在写入前拒绝", () => 
 
 test("忽略的字段报告未确认，同批可写字段仍持久化", () => {
   const original = read("show").ir;
-  const ignored = [
-    "businessCode",
-    "correspondingCategory",
-    "trustCategory",
-    "verificationPolicy",
-    "implTracingState",
-    "pmsRRNumber",
-    "industry",
-  ];
+  const ignored = {
+    businessCode: "被忽略",
+    correspondingCategory: "软件",
+    trustCategory: "被忽略",
+    verificationPolicy: "被忽略",
+    implTracingState: "开发进行中",
+    pmsRRNumber: "被忽略",
+    industry: "被忽略",
+  };
   expect(
     expectError(
       1,
@@ -213,12 +213,12 @@ test("忽略的字段报告未确认，同批可写字段仍持久化", () => {
       "update",
       "--field",
       "serviceName=已写入",
-      ...ignored.flatMap((field) => ["--field", `${field}=被忽略`]),
+      ...Object.entries(ignored).flatMap(([field, value]) => ["--field", `${field}=${value}`]),
     ),
   ).toContain(`CloudDragon accepted the update for '${ir}', but the read-back did not confirm:`);
   const current = read("show").ir;
   expect(current.serviceName).toBe("已写入");
-  for (const field of ignored) expect(current[field]).toEqual(original[field]);
+  for (const field of Object.keys(ignored)) expect(current[field]).toEqual(original[field]);
 });
 
 test("换域通过原域定位，通过目标域回读", () => {

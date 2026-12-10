@@ -38,6 +38,7 @@
   "dependencies": {
     "@zcode/model-option-map": "workspace:*",
     "@zcode/session-control": "workspace:*",
+    "hast-util-to-html": "9.0.5",
     "rehype-raw": "7.0.0",
     "rehype-remark": "10.0.1",
     "rehype-sanitize": "6.0.0",

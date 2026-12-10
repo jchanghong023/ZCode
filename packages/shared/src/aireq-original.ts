@@ -10,6 +10,14 @@ import { PROTOCOL_V4_LIMITS } from "./zcode-protocol-v4/core.js";
 
 export type OriginalImage = [mediaType: string, extension: string, bytes: Uint8Array<ArrayBuffer>];
 
+const originalMarkdown = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+
+export function originalDescriptionHtml(description: string): string {
+  if (/<\/?[a-z][a-z0-9-]*(?:\s[^>]*|\/?)>/i.test(description)) return description;
+  const tree = originalMarkdown.runSync(originalMarkdown.parse(description));
+  return toHtml(tree as Parameters<typeof toHtml>[0]);
+}
+
 export function parseOriginal(description: string) {
   const images = new Set<string>();
   let invalidImages = 0;
@@ -87,3 +95,4 @@ export async function readOriginalImage(response: Response): Promise<OriginalIma
   if (!format) throw new Error("Unsupported raster image");
   return [...format, bytes];
 }
+import { toHtml } from "hast-util-to-html";

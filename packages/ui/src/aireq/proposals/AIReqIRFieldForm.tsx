@@ -12,6 +12,8 @@ import {
 import { Textarea } from "@/components/ui/textarea.js";
 import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN, type AIReqEditableRequirementField } from "../contract.js";
 import { AIReqPersonPicker } from "../shell/AIReqPersonPicker.js";
+import { AIReqIRChoicePicker } from "./AIReqIRChoicePicker.js";
+import { AIReqIRDescriptionEditor } from "./AIReqIRDescriptionEditor.js";
 
 export interface IRFieldDraft {
   value: string;
@@ -23,6 +25,20 @@ export interface IRFieldDraft {
 const people = new Set(["owner", "seId", "de", "te", "delivererOwner"]);
 const numbers = new Set(["estimatedWorkloadManday", "pmsWorkloadKloc"]);
 const structured = new Set(["labels", "relatedOwner", "board"]);
+const booleanFields = new Set(["needBreak", "needDevelop"]);
+const dateFields = new Set(["developEndTime", "testingEndTime", "expectedImplementationDate"]);
+const searchableChoices = new Set(["domain", "pi", "iterateId", "serviceName"]);
+const closedChoices = new Set([
+  "process",
+  "priorityLevel",
+  "health_degree",
+  "implTracingState",
+  "pmsNetworkSecurityIdentity",
+  "correspondingCategory",
+  "domain",
+  "pi",
+  "iterateId",
+]);
 
 export function displayIRFieldValue(field: AIReqEditableRequirementField, zh: boolean): string {
   const raw = field.value;
@@ -34,7 +50,8 @@ export function displayIRFieldValue(field: AIReqEditableRequirementField, zh: bo
     );
   return (
     field.currentLabel ??
-    field.options.find(({ value }) => value === raw)?.label ??
+    field.options.find(({ value }) => value === (typeof raw === "number" ? String(raw) : raw))
+      ?.label ??
     (typeof raw === "boolean"
       ? raw
         ? zh
@@ -55,7 +72,9 @@ function isNumeric(field: AIReqEditableRequirementField) {
   return numbers.has(field.field) || field.type === "number" || typeof field.value === "number";
 }
 function isBoolean(field: AIReqEditableRequirementField) {
-  return field.type === "boolean" || typeof field.value === "boolean";
+  return (
+    booleanFields.has(field.field) || field.type === "boolean" || typeof field.value === "boolean"
+  );
 }
 
 export function initialIRDraft(field: AIReqEditableRequirementField): IRFieldDraft {
@@ -68,6 +87,8 @@ export function initialIRDraft(field: AIReqEditableRequirementField): IRFieldDra
     return { json: true, value: JSON.stringify(selected), expected: field.value };
   }
   if (people.has(field.field))
+    return { json: false, value: String(field.value ?? ""), expected: field.value };
+  if (dateFields.has(field.field) || field.field === "description")
     return { json: false, value: String(field.value ?? ""), expected: field.value };
   const json =
     isNumeric(field) ||
@@ -96,6 +117,7 @@ export function AIReqIRFieldForm({
   draft,
   zh,
   saving,
+  expanded = false,
   onChange,
   onSave,
   onDiscard,
@@ -105,6 +127,7 @@ export function AIReqIRFieldForm({
   draft: IRFieldDraft;
   zh: boolean;
   saving: boolean;
+  expanded?: boolean;
   onChange: (draft: IRFieldDraft) => void;
   onSave: () => void;
   onDiscard: () => void;
@@ -118,16 +141,25 @@ export function AIReqIRFieldForm({
   const boolean = isBoolean(field);
   const multiplePeople = field.field === "relatedOwner";
   const isPerson = multiplePeople || people.has(field.field);
+  const date = dateFields.has(field.field);
+  const description = field.field === "description";
+  const multipleServices =
+    field.field === "serviceName" && (field.type === "array" || Array.isArray(field.value));
+  const hasStructuredServices =
+    multipleServices &&
+    Array.isArray(field.value) &&
+    field.value.some((item) => typeof item !== "string");
   const choices = boolean
     ? [
         { value: "true", label: zh ? "是" : "Yes" },
         { value: "false", label: zh ? "否" : "No" },
       ]
-    : json
+    : hasStructuredServices
       ? []
       : field.options;
+  const unavailable = closedChoices.has(field.field) && !choices.length;
   const allowJson =
-    !numeric && !boolean && field.field !== "process" && !field.options.length && !isPerson;
+    !numeric && !boolean && !date && !description && !unavailable && !choices.length && !isPerson;
   const current = displayIRFieldValue(field, zh);
   const parsed = draftValue(draft);
   // 门户的人员条目也可能是对象。提供下拉选择键，但提交时必须保留原始值。
@@ -156,16 +188,41 @@ export function AIReqIRFieldForm({
     });
   }
   const proposed = typeof parsed === "string" ? parsed : value;
+  const selectedChoice = parsed == null || typeof parsed === "object" ? "" : String(parsed);
+  const selectedChoices =
+    multipleServices && Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : selectedChoice
+        ? [selectedChoice]
+        : [];
+  const existingIterationUnavailable =
+    field.field === "iterateId" &&
+    selectedChoice &&
+    !choices.some(({ value }) => value === selectedChoice);
+  const enteredDate = /^\d{4}-\d{2}-\d{2}/.exec(value)?.[0] ?? "";
   const original = initialIRDraft(field);
   const unchanged = JSON.stringify(parsed) === JSON.stringify(draftValue(original));
 
   useEffect(() => {
-    control.current?.querySelector<HTMLElement>("input, textarea, button")?.focus();
+    (
+      control.current?.querySelector<HTMLElement>("[contenteditable]") ??
+      control.current?.querySelector<HTMLElement>("input, textarea, button")
+    )?.focus();
   }, []);
 
   function change(next: string) {
     setError(undefined);
     onChange({ ...draft, value: next });
+  }
+
+  function choose(next: string[]) {
+    if (multipleServices) {
+      setError(undefined);
+      onChange({ ...draft, json: true, value: JSON.stringify(next) });
+    } else {
+      const chosen = next[0] ?? "";
+      change(json && !boolean ? JSON.stringify(numeric ? Number(chosen) : chosen) : chosen);
+    }
   }
 
   function switchFormat() {
@@ -179,7 +236,7 @@ export function AIReqIRFieldForm({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving || review === "read-required") return;
+    if (saving || unavailable || existingIterationUnavailable || review === "read-required") return;
     if (numeric && parsed !== null && (typeof parsed !== "number" || !Number.isFinite(parsed))) {
       setError(zh ? "请输入数字，例如 2.5。" : "Enter a number, for example 2.5.");
     } else if (parsed === undefined) {
@@ -197,7 +254,10 @@ export function AIReqIRFieldForm({
 
   const describedBy = error ? id + "-error" : undefined;
   return (
-    <form className="space-y-2.5" onSubmit={submit}>
+    <form
+      className={expanded ? "flex min-h-0 flex-1 flex-col gap-2.5" : "space-y-2.5"}
+      onSubmit={submit}
+    >
       {review && (
         <dl
           aria-label={zh ? "比较云龙值与草稿" : "Compare CloudDragon and draft"}
@@ -207,17 +267,21 @@ export function AIReqIRFieldForm({
             <dt className="text-foreground-subtle">
               {zh ? "云龙当前值" : "Current CloudDragon value"}
             </dt>
-            <dd className="wrap-anywhere">
+            <dd className={`wrap-anywhere ${expanded ? "max-h-20 overflow-auto" : ""}`}>
               {review === "read-required" ? (zh ? "待回读" : "Awaiting read-back") : current || "—"}
             </dd>
           </div>
           <div className="min-w-0">
             <dt className="text-foreground-subtle">{zh ? "你填写的值" : "Your draft"}</dt>
-            <dd className="wrap-anywhere whitespace-pre-wrap">{proposed || "—"}</dd>
+            <dd
+              className={`wrap-anywhere whitespace-pre-wrap ${expanded ? "max-h-20 overflow-auto" : ""}`}
+            >
+              {proposed || "—"}
+            </dd>
           </div>
         </dl>
       )}
-      <div ref={control}>
+      <div ref={control} className={expanded ? "flex min-h-0 flex-1 flex-col" : undefined}>
         <label htmlFor={id} className="sr-only">
           {field.label}
         </label>
@@ -243,10 +307,26 @@ export function AIReqIRFieldForm({
               )
             }
           />
+        ) : unavailable ? (
+          <p className="text-ui-caption text-foreground-subtle">
+            {current && <span className="block wrap-anywhere text-foreground">{current}</span>}
+            {zh ? "当前没有可用选项。" : "No options are available."}
+          </p>
+        ) : choices.length && searchableChoices.has(field.field) ? (
+          <AIReqIRChoicePicker
+            id={id}
+            label={field.label}
+            options={choices}
+            selected={selectedChoices}
+            multiple={multipleServices}
+            disabled={saving}
+            zh={zh}
+            onChange={choose}
+          />
         ) : choices.length ? (
           <Select
-            value={choices.some((choice) => choice.value === value) ? value : ""}
-            onValueChange={change}
+            value={choices.some((choice) => choice.value === selectedChoice) ? selectedChoice : ""}
+            onValueChange={(value) => choose([value])}
             disabled={saving}
           >
             <SelectTrigger
@@ -255,7 +335,7 @@ export function AIReqIRFieldForm({
               aria-describedby={describedBy}
               aria-invalid={error ? true : undefined}
             >
-              <SelectValue placeholder={field.currentLabel || (zh ? "请选择" : "Select")} />
+              <SelectValue placeholder={current || (zh ? "请选择" : "Select")} />
             </SelectTrigger>
             <SelectContent position="popper" align="start" className="z-[90]">
               {choices.map(({ value, label }) => (
@@ -265,7 +345,31 @@ export function AIReqIRFieldForm({
               ))}
             </SelectContent>
           </Select>
-        ) : (json && !numeric) || field.field === "description" ? (
+        ) : date ? (
+          <Input
+            id={id}
+            type="date"
+            value={enteredDate}
+            onChange={(event) => {
+              const next = event.currentTarget.value;
+              change(next && enteredDate ? next + value.slice(10) : next);
+            }}
+            readOnly={saving}
+            required={field.required}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={describedBy}
+          />
+        ) : description ? (
+          <AIReqIRDescriptionEditor
+            id={id}
+            label={field.label}
+            value={value}
+            expanded={expanded}
+            disabled={saving}
+            zh={zh}
+            onChange={change}
+          />
+        ) : json && !numeric ? (
           <Textarea
             id={id}
             value={value}
@@ -274,21 +378,39 @@ export function AIReqIRFieldForm({
             required={field.required}
             aria-invalid={error ? true : undefined}
             aria-describedby={describedBy}
-            className={json ? "min-h-20 font-mono" : "min-h-24"}
+            className="min-h-20 font-mono"
           />
         ) : (
-          <Input
-            id={id}
-            inputMode={numeric ? "decimal" : undefined}
-            value={numeric && value === "null" ? "" : value}
-            onChange={(event) => change(event.currentTarget.value || (numeric ? "null" : ""))}
-            readOnly={saving}
-            required={field.required}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={describedBy}
-          />
+          <div className="flex items-center gap-2">
+            <Input
+              id={id}
+              inputMode={numeric ? "decimal" : undefined}
+              value={numeric && value === "null" ? "" : value}
+              onChange={(event) => change(event.currentTarget.value || (numeric ? "null" : ""))}
+              readOnly={saving}
+              required={field.required}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={
+                field.field === "estimatedWorkloadManday"
+                  ? [describedBy, `${id}-unit`].filter(Boolean).join(" ")
+                  : describedBy
+              }
+            />
+            {field.field === "estimatedWorkloadManday" && (
+              <span id={`${id}-unit`} className="shrink-0 text-ui-caption text-foreground-subtle">
+                {zh ? "人天" : "person-days"}
+              </span>
+            )}
+          </div>
         )}
       </div>
+      {existingIterationUnavailable && !unavailable && (
+        <p className="text-ui-caption text-foreground-subtle">
+          {zh
+            ? "原迭代不在当前 PI 的选项中，请重新选择。"
+            : "Select an iteration available for the current PI."}
+        </p>
+      )}
       {error && (
         <p id={id + "-error"} role="alert" className="text-destructive">
           {error}
@@ -309,15 +431,20 @@ export function AIReqIRFieldForm({
           </Button>
         </details>
       )}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {!field.required && !isPerson && (
+      <div
+        className={`flex shrink-0 flex-wrap items-center justify-end gap-2 ${expanded ? "border-t border-border pt-2.5" : ""}`}
+      >
+        {!field.required && !isPerson && !unavailable && (
           <Button
             type="button"
             size="sm"
             variant="ghost"
             className="mr-auto"
             disabled={saving || value === (json ? "null" : "")}
-            onClick={() => change(json ? "null" : "")}
+            onClick={() => {
+              if (multipleServices && choices.length) choose([]);
+              else change(json ? "null" : "");
+            }}
           >
             {zh ? "清空" : "Clear"}
           </Button>
@@ -340,7 +467,11 @@ export function AIReqIRFieldForm({
             {zh ? "重新读取当前值" : "Reload current value"}
           </Button>
         ) : (
-          <Button type="submit" size="sm" disabled={saving || unchanged}>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={saving || unchanged || unavailable || Boolean(existingIterationUnavailable)}
+          >
             {saving
               ? zh
                 ? "保存中…"

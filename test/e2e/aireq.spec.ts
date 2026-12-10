@@ -286,14 +286,13 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     );
 
     await detailEditor.getByRole("button", { name: "编辑需求开发跟踪状态", exact: true }).click();
-    await detailEditor
-      .getByRole("textbox", { name: "需求开发跟踪状态", exact: true })
-      .fill("开发中");
+    await detailEditor.getByRole("combobox", { name: "需求开发跟踪状态", exact: true }).click();
+    await page.getByRole("option", { name: "开发进行中", exact: true }).click();
     await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
     await expect(detailEditor.getByRole("alert")).toHaveText(
       "云龙未确认本次修改，已保留你的草稿。",
     );
-    await expect(comparison).toContainText("你填写的值开发中");
+    await expect(comparison).toContainText("你填写的值开发进行中");
     await historyButton.click();
     await expect(operations).toHaveCount(6);
     await expect(operations.first()).toContainText("另一处的修改 → 待保存微服务");
@@ -312,7 +311,7 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await detailEditor.getByRole("combobox", { name: "优先级", exact: true }).click();
     await page.getByRole("option", { name: "中", exact: true }).click();
     await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
-    await expect(detailEditor.getByText("已保存到云龙。", { exact: true })).toBeVisible();
+    await expect(detailEditor.getByText("优先级已保存到云龙。", { exact: true })).toBeVisible();
 
     await detailEditor.getByRole("button", { name: "编辑需求空间", exact: true }).click();
     await detailEditor.getByRole("combobox", { name: "需求空间", exact: true }).click();

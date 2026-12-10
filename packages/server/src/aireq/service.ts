@@ -176,11 +176,14 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       return { ...target, domain };
     };
     const editingRequirements = new Set<string>();
-    add("requirements.editableFields", async (target: AIReqObjectRef) =>
-      readCloudDragonEditableFields(
-        await editTarget(target, this.currentPage.getStore() ?? this.defaultPage),
-      ),
-    );
+    add("requirements.editableFields", async (target: AIReqObjectRef) => {
+      const page = this.currentPage.getStore() ?? this.defaultPage;
+      const scope = await editTarget(target, page);
+      return readCloudDragonEditableFields(
+        scope,
+        (page.catalogue?.synchronizedDetails ?? page.catalogue?.details)?.get(target.projectId),
+      );
+    });
     add(
       "requirements.editField",
       async (target: AIReqObjectRef, edit: AIReqRequirementFieldEdit) => {

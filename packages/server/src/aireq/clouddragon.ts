@@ -355,8 +355,65 @@ async function readCloudDragonFieldMetadata({ projectId, irId, domain }: CloudIr
   return { fields: [...fields.values()], rows: response.fields };
 }
 
-export async function readCloudDragonEditableFields(target: CloudIrTarget) {
-  return (await readCloudDragonFieldMetadata(target)).fields;
+type PlanningOptions = {
+  releases: Map<string, string>;
+  iterations: Map<string, Map<string, string>>;
+};
+const planningOptions = new WeakMap<
+  ReadonlyMap<string, CloudDragonRequirement>,
+  Map<string, PlanningOptions>
+>();
+
+function cataloguePlanningOptions(items: ReadonlyMap<string, CloudDragonRequirement>) {
+  const existing = planningOptions.get(items);
+  if (existing) return existing;
+  const byDomain = new Map<string, PlanningOptions>();
+  for (const item of items.values()) {
+    let domain = byDomain.get(item.domain);
+    if (!domain) {
+      domain = { releases: new Map(), iterations: new Map() };
+      byDomain.set(item.domain, domain);
+    }
+    const pi = item.pi ?? "";
+    if (pi) domain.releases.set(pi, item.piName?.trim() || domain.releases.get(pi) || pi);
+    const id = item["iterateId"];
+    const name = item["iterateName"];
+    if ((typeof id === "string" && id.trim()) || typeof id === "number") {
+      const choices = domain.iterations.get(pi) ?? new Map<string, string>();
+      choices.set(
+        String(id),
+        typeof name === "string" && name.trim() ? name : (choices.get(String(id)) ?? String(id)),
+      );
+      domain.iterations.set(pi, choices);
+    }
+  }
+  planningOptions.set(items, byDomain);
+  return byDomain;
+}
+
+export async function readCloudDragonEditableFields(
+  target: CloudIrTarget,
+  catalogueItems?: ReadonlyMap<string, CloudDragonRequirement>,
+) {
+  const { fields } = await readCloudDragonFieldMetadata(target);
+  const pi = fields.find(({ field }) => field === "pi")?.value;
+  const planning = catalogueItems && cataloguePlanningOptions(catalogueItems).get(target.domain);
+  return fields.map((field) => {
+    if (field.field === "pi" || field.field === "iterateId") {
+      const candidates = new Map(
+        field.field === "pi" ? planning?.releases : planning?.iterations.get(String(pi ?? "")),
+      );
+      // 字段元数据可补充尚无 IR 使用的已配置选项，同时保留同步目录观察到的值。
+      for (const { value, label } of field.options) candidates.set(value, label);
+      return { ...field, options: [...candidates].map(([value, label]) => ({ value, label })) };
+    }
+    if (field.field === "health_degree" && !field.options.length)
+      return {
+        ...field,
+        options: ["正常", "风险", "阻塞"].map((value) => ({ value, label: value })),
+      };
+    return field;
+  });
 }
 
 export async function editCloudDragonRequirement(

@@ -178,6 +178,9 @@ importers:
       '@zcode/session-control':
         specifier: workspace:*
         version: link:../session-control
+      hast-util-to-html:
+        specifier: 9.0.5
+        version: 9.0.5
       rehype-raw:
         specifier: 7.0.0
         version: 7.0.0

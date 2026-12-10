@@ -256,7 +256,7 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
       <div className="relative flex min-h-0 flex-auto flex-col">
         <div
           inert={showHistory}
-          className={`grid min-h-0 flex-auto ${showHistory ? "invisible" : ""} ${editingFields ? "grid-cols-[minmax(0,1fr)_clamp(18rem,36%,26rem)]" : "grid-cols-[minmax(0,1fr)_clamp(16rem,27%,21rem)]"}`}
+          className={`grid min-h-0 flex-auto ${showHistory ? "invisible" : ""} ${editingFields ? "grid-cols-[minmax(0,1fr)_clamp(18rem,36%,26rem)] has-data-[aireq-description-editing]:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]" : "grid-cols-[minmax(0,1fr)_clamp(16rem,27%,21rem)]"}`}
         >
           <div
             role="region"

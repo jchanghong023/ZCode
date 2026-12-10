@@ -10,6 +10,7 @@ export interface AIReqCatalogue {
   projects: Project[];
   requirements: RequirementGroup[];
   details: ReadonlyMap<string, ReadonlyMap<string, CloudDragonRequirement>>;
+  synchronizedDetails?: AIReqCatalogue["details"];
   failures: string[];
 }
 
@@ -22,6 +23,8 @@ export function installCloudRequirement(
   if (!projectDetails?.has(item.businessNo)) return catalogue;
   return {
     ...catalogue,
+    // PI 保存可能暂时保留旧迭代；选项继续以完整同步时观察到的关系为依据。
+    synchronizedDetails: catalogue.synchronizedDetails ?? catalogue.details,
     details: new Map(catalogue.details).set(
       projectId,
       new Map(projectDetails).set(item.businessNo, item),

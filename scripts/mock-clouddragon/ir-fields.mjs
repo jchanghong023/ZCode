@@ -28,7 +28,7 @@ const fields = new Map([
   ["priorityLevel", { label: "优先级", type: "string", options: priorities }],
   ["estimatedWorkloadManday", { label: "预估工作量", type: "number" }],
   ["pmsWorkloadKloc", { label: "预估代码行(KLOC)", type: "number" }],
-  ["health_degree", { label: "健康状态", type: "string" }],
+  ["health_degree", { label: "健康状态", type: "string", options: ["正常", "风险", "阻塞"] }],
   ["serviceName", { label: "微服务", type: "string" }],
   ["businessCode", { label: "业务编码", type: "string" }],
   ["noBreakReason", { label: "无需分解原因", type: "string" }],
@@ -51,7 +51,10 @@ const fields = new Map([
   ["subType", { label: "需求类型", type: "string" }],
   ["labels", { label: "标签", type: "array" }],
   ["pmsRRNumber", { label: "下游RR编号", type: "string" }],
-  ["correspondingCategory", { label: "所属领域", type: "json" }],
+  [
+    "correspondingCategory",
+    { label: "所属领域", type: "json", options: ["硬件", "软件", "软硬件", "其他"] },
+  ],
   ["isRelatedMicroService", { label: "是否需要关联微服务", type: "boolean" }],
   ["isRelatedDoc", { label: "是否需要关联文档", type: "boolean" }],
   ["isRelatedArc", { label: "是否需要关联架构元素", type: "boolean" }],
@@ -59,8 +62,29 @@ const fields = new Map([
   ["trustCategory", { label: "需求分类", type: "json" }],
   ["verificationPolicy", { label: "验证策略", type: "json" }],
   ["verificationPolicyDesc", { label: "验证策略描述", type: "string" }],
-  ["pmsNetworkSecurityIdentity", { label: "网络安全标识", type: "json" }],
-  ["implTracingState", { label: "需求开发跟踪状态", type: "json" }],
+  [
+    "pmsNetworkSecurityIdentity",
+    {
+      label: "网络安全标识",
+      type: "json",
+      options: [
+        "网络安全受控特性",
+        "网络安全必备特性",
+        "网络安全价值特性",
+        "违反网络安全红线",
+        "网络安全其他需求",
+        "不涉及",
+      ],
+    },
+  ],
+  [
+    "implTracingState",
+    {
+      label: "需求开发跟踪状态",
+      type: "json",
+      options: ["开发初始", "开发进行中", "开发等待/挂起", "开发完成"],
+    },
+  ],
 ]);
 
 const readonlyFields = new Set([
