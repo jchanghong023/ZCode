@@ -41,6 +41,7 @@ function bootstrap(revision = 1): AIReqRemoteBootstrap {
       workflowCommands: ["addProjectRoleMember"],
       canSendToRedZone: true,
       canAccessCloudComments: true,
+      canEditCloudRequirements: true,
       canConfigureProjectRepository: false,
     },
     initialProjectId: "project-a",

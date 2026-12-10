@@ -171,6 +171,12 @@ let catalogueRead: Promise<AIReqCatalogue> | undefined;
 let catalogueCompletedAt: number | undefined;
 let previousCatalogue: AIReqCatalogue | undefined;
 
+export async function invalidateCloudCatalogueAfterEdit() {
+  // 已在途的项目列表读取可能早于云龙提交，不能供下一次刷新或新页面复用。
+  await catalogueRead?.catch(() => undefined);
+  catalogueRead = undefined;
+}
+
 const redZone = createRedZoneReceiver({
   current: () => state,
   install: (next) => {

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Clock3, FileText, Maximize2, MessageSquareText, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Clock3, FileText, Maximize2, MessageSquareText, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import {
@@ -37,6 +37,7 @@ import {
   proposalProcessLabel,
 } from "./proposalColumns.js";
 import { AIReqRequirementFields } from "./AIReqRequirementFields.js";
+import { AIReqIRFieldEditor } from "./AIReqIRFieldEditor.js";
 
 type ReadResult = { source: AIReqDataSource; attempt: number } & (
   | { detail: AIReqRequirementDetails; error?: never }
@@ -86,8 +87,11 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
   const source = useAIReqDataSource();
   const description = useRef<HTMLElement>(null);
   const commentList = useRef<HTMLElement>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const editorId = useId();
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<ReadResult>();
+  const [editingFields, setEditingFields] = useState(false);
   const result = read?.source === source && read.attempt === attempt ? read : undefined;
   const detail = result?.detail;
   const retry = () => setAttempt((previous) => previous + 1);
@@ -116,9 +120,26 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
     element?.focus({ preventScroll: true });
   }
   const agent = item && primaryDiscussionAgent(item);
+  const editLabel = zh ? "编辑字段" : "Edit fields";
   const header = item && (
     <DetailHeader item={item} zh={zh}>
       <div className="flex flex-wrap items-center gap-2">
+        {detail && source.capabilities.canEditCloudRequirements && (
+          <Button
+            ref={editTrigger}
+            type="button"
+            variant="outline"
+            aria-expanded={editingFields}
+            aria-controls={editingFields ? editorId : undefined}
+            onClick={() => {
+              if (editingFields) editTrigger.current?.focus({ preventScroll: true });
+              setEditingFields((open) => !open);
+            }}
+          >
+            <Pencil aria-hidden="true" />
+            {editingFields ? (zh ? "返回需求信息" : "Back to requirement information") : editLabel}
+          </Button>
+        )}
         {detail && source.capabilities.canAccessCloudComments && (
           <nav aria-label={zh ? "详情导航" : "Details navigation"} className="flex shrink-0 gap-1">
             <Button variant="ghost" onClick={() => jumpTo(description.current)}>
@@ -192,7 +213,9 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
   return (
     <>
       {header}
-      <div className="grid min-h-0 flex-auto grid-cols-[minmax(0,1fr)_clamp(16rem,27%,21rem)]">
+      <div
+        className={`grid min-h-0 flex-auto ${editingFields ? "grid-cols-[minmax(0,1fr)_clamp(18rem,36%,26rem)]" : "grid-cols-[minmax(0,1fr)_clamp(16rem,27%,21rem)]"}`}
+      >
         <div
           role="region"
           aria-label={zh ? "描述和评论" : "Description and comments"}
@@ -215,7 +238,31 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
             )}
           </div>
         </div>
-        <AIReqRequirementFields fields={detail.fields} zh={zh} />
+        {editingFields && source.capabilities.canEditCloudRequirements ? (
+          <aside
+            id={editorId}
+            aria-label={editLabel}
+            className="flex min-h-0 min-w-0 flex-col gap-3 border-l border-border bg-surface px-4 py-5 lg:px-6"
+          >
+            <h2 className="text-ui-lg font-semibold">{editLabel}</h2>
+            <AIReqIRFieldEditor
+              target={{ projectId, irId }}
+              zh={zh}
+              readonlyWorkload={
+                detail.fields.find(({ name }) => name === "sumWorkloadManday")?.value
+              }
+              onReceipt={({ detail, target }) => {
+                if (target.irId !== irId || target.projectId !== projectId) {
+                  setEditingFields(false);
+                  return;
+                }
+                setRead({ source, attempt, detail });
+              }}
+            />
+          </aside>
+        ) : (
+          <AIReqRequirementFields fields={detail.fields} zh={zh} />
+        )}
       </div>
     </>
   );

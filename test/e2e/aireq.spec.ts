@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { holdAIReqReply } from "./aireq-delivery-transport.ts";
-import { openProject } from "./aireq-discussion-browser.ts";
+import { openProject, redAdministrator, signIn } from "./aireq-discussion-browser.ts";
 import { invalidateYunlongComments } from "./yunlong-edge-fixture.ts";
+import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
 
 const projectName = "协作平台开发";
 const developmentId = "IR20990101000001";
@@ -32,12 +35,217 @@ async function openRequirementDetails(page: Page) {
   return details;
 }
 
+test("IR 字段可从表格和详情编辑并回读，外部变更与未确认均如实显示", async ({ page }) => {
+  test.setTimeout(60_000);
+  const cli = fileURLToPath(new URL("../../scripts/mock-clouddragon/cli.mjs", import.meta.url));
+  const updateOutsidePage = (...args: string[]) =>
+    execFileSync(process.execPath, [cli, "ir", "update", developmentId, ...args], {
+      env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: e2ePaths("yellow").cloudDragonDb },
+    });
+  await page.goto("/");
+  await signIn(page, "a00000009");
+  await openProjectRequirements(page, { signIn: false });
+  const row = page.getByRole("row").filter({ has: requirementButton(page, developmentTitle) });
+  const status = row.getByRole("combobox", { name: "编辑进展", exact: true });
+  const rowMenu = row.getByRole("button", { name: `更多操作 · ${developmentTitle}`, exact: true });
+  const instantSaveHint = "选择后立即保存到云龙";
+  try {
+    await expect(status).toHaveText("开发");
+    await expect(status).toHaveAccessibleDescription(instantSaveHint);
+    await status.press("Enter");
+    await expect(
+      page.getByRole("listbox").getByText(instantSaveHint, { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("option", { name: "完成", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(status).toBeFocused();
+    await expect(status).toHaveText("开发");
+    await status.click();
+    await page.getByRole("option", { name: "测试", exact: true }).click();
+    await expect(page.getByText("已将进展保存为「测试」", { exact: true })).toBeVisible();
+    await expect(status).toHaveText("测试");
+
+    await page.getByRole("button", { name: "列配置", exact: true }).click();
+    const columnDialog = page.getByRole("dialog", { name: "列配置", exact: true });
+    await columnDialog.getByRole("searchbox", { name: "搜索字段", exact: true }).fill("优先级");
+    await columnDialog.getByRole("checkbox", { name: "优先级", exact: true }).check();
+    await columnDialog.getByRole("searchbox", { name: "搜索字段", exact: true }).fill("分解状态");
+    await columnDialog.getByRole("checkbox", { name: "分解状态", exact: true }).check();
+    await expect(columnDialog.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+    await page.keyboard.press("Escape");
+    const priority = row.getByRole("combobox", { name: "编辑优先级", exact: true });
+    await expect(priority).toHaveText("高");
+    await expect(page.getByRole("columnheader").filter({ hasText: "分解状态" })).toHaveCount(1);
+    await expect(row.getByRole("button", { name: "编辑分解状态", exact: true })).toHaveCount(0);
+    await priority.click();
+    await expect(
+      page.getByRole("listbox").getByText(instantSaveHint, { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("option", { name: "低", exact: true }).click();
+    await expect(page.getByText("已将优先级保存为「低」", { exact: true })).toBeVisible();
+    await expect(priority).toHaveText("低");
+
+    const ownerCell = row.getByRole("button", { name: "编辑当前责任人", exact: true });
+    await ownerCell.click();
+    const ownerEditor = page.getByRole("dialog", { name: "编辑当前责任人", exact: true });
+    await ownerEditor.getByRole("textbox", { name: "当前责任人", exact: true }).fill("a00000008");
+    await ownerEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(ownerEditor).toBeHidden();
+    await expect(ownerCell).toHaveText("a00000008");
+
+    await rowMenu.click();
+    await page.getByRole("button", { name: "编辑字段", exact: true }).click();
+    const tableEditor = page.getByRole("region", {
+      name: `编辑字段 · ${developmentTitle}`,
+      exact: true,
+    });
+    const fieldSearch = tableEditor.getByRole("textbox", { name: "搜索字段" });
+    await fieldSearch.fill("mkscustfield1");
+    await expect(tableEditor.getByText("没有匹配字段。")).toBeVisible();
+    await fieldSearch.fill("微服务");
+    const serviceDraft = tableEditor.getByRole("textbox", { name: "微服务", exact: true });
+    await tableEditor.getByRole("button", { name: "编辑微服务", exact: true }).click();
+    await serviceDraft.fill("待保存微服务");
+    await tableEditor.getByText("高级格式", { exact: true }).click();
+    await tableEditor.getByRole("button", { name: "JSON", exact: true }).click();
+    await expect(serviceDraft).toHaveValue('"待保存微服务"');
+    await tableEditor.getByRole("button", { name: "JSON", exact: true }).click();
+    await expect(serviceDraft).toHaveValue("待保存微服务");
+    await fieldSearch.fill("PI");
+    await tableEditor.getByRole("button", { name: "编辑PI", exact: true }).click();
+    await fieldSearch.fill("微服务");
+    await tableEditor.getByRole("button", { name: "编辑微服务", exact: true }).click();
+    await expect(serviceDraft).toHaveValue("待保存微服务");
+    await tableEditor.getByRole("button", { name: "收起字段编辑", exact: true }).click();
+    await expect(rowMenu).toBeFocused();
+
+    const detail = await openRequirementDetails(page);
+    await detail.getByRole("button", { name: "编辑字段", exact: true }).press("Enter");
+    const detailEditor = detail.getByRole("complementary", { name: "编辑字段", exact: true });
+    await expect(detailEditor.getByRole("textbox", { name: "搜索字段" })).toBeFocused();
+    await expect(
+      detailEditor.getByRole("heading", { name: "责任分工", exact: true }),
+    ).toBeVisible();
+    await expect(detailEditor.locator("dt")).toContainText([
+      "需求空间",
+      "PI",
+      "迭代",
+      "预估工作量",
+      "卷积工作量",
+      "进展",
+      "优先级",
+    ]);
+    await expect(
+      detailEditor.getByRole("button", { name: "编辑卷积工作量", exact: true }),
+    ).toHaveCount(0);
+    await expect(detailEditor.getByRole("button", { name: "编辑进展", exact: true })).toHaveText(
+      "测试",
+    );
+    await detailEditor.getByRole("button", { name: "编辑预估工作量", exact: true }).click();
+    await detailEditor.getByRole("textbox", { name: "预估工作量", exact: true }).fill("[]");
+    await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(detailEditor.getByRole("alert")).toHaveText("请输入数字，例如 2.5。");
+    await detailEditor.getByRole("button", { name: "放弃草稿", exact: true }).click();
+    await expect(
+      detailEditor.getByRole("button", { name: "编辑当前责任人", exact: true }),
+    ).toHaveText("a00000008");
+    await detailEditor.getByRole("button", { name: "编辑微服务", exact: true }).click();
+    const serviceValue = detailEditor.getByRole("textbox", { name: "微服务", exact: true });
+    await expect(serviceValue).toHaveValue("待保存微服务");
+    updateOutsidePage("--field", "serviceName=另一处的修改");
+    await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(detailEditor.getByRole("alert")).toHaveText("云龙中的值已变化，已保留你的草稿。");
+    const comparison = detailEditor.locator('dl[aria-label="比较云龙值与草稿"]');
+    await expect(comparison).toContainText("云龙当前值另一处的修改");
+    await expect(comparison).toContainText("你填写的值待保存微服务");
+    await expect(serviceValue).toHaveValue("待保存微服务");
+    await detailEditor.getByRole("button", { name: "重试保存", exact: true }).click();
+    await expect(detailEditor.getByRole("button", { name: "编辑微服务", exact: true })).toHaveText(
+      "待保存微服务",
+    );
+
+    await detailEditor.getByRole("button", { name: "编辑需求开发跟踪状态", exact: true }).click();
+    await detailEditor
+      .getByRole("textbox", { name: "需求开发跟踪状态", exact: true })
+      .fill("开发中");
+    await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(detailEditor.getByRole("alert")).toHaveText(
+      "云龙未确认本次修改，已保留你的草稿。",
+    );
+    await expect(comparison).toContainText("你填写的值开发中");
+    await detailEditor.getByRole("button", { name: "采用当前值", exact: true }).click();
+
+    await detail.getByRole("button", { name: "返回需求信息", exact: true }).click();
+    const editDetails = detail.getByRole("button", { name: "编辑字段", exact: true });
+    await expect(editDetails).toBeFocused();
+    await editDetails.click();
+
+    await detailEditor.getByRole("button", { name: "编辑优先级", exact: true }).click();
+    await expect(detailEditor.getByRole("combobox", { name: "优先级", exact: true })).toHaveText(
+      "低",
+    );
+    await detailEditor.getByRole("combobox", { name: "优先级", exact: true }).click();
+    await page.getByRole("option", { name: "中", exact: true }).click();
+    await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(detailEditor.getByText("已保存到云龙。", { exact: true })).toBeVisible();
+
+    await detailEditor.getByRole("button", { name: "编辑需求空间", exact: true }).click();
+    await detailEditor.getByRole("combobox", { name: "需求空间", exact: true }).click();
+    await page.getByRole("option", { name: "时序分析", exact: true }).click();
+    await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(
+      detailEditor.getByRole("button", { name: "编辑需求空间", exact: true }),
+    ).toHaveText("时序分析");
+    await page.reload();
+    await openProjectRequirements(page, { signIn: false });
+    await expect(status).toHaveText("测试");
+    await expect(priority).toHaveText("中");
+    const persisted = await openRequirementDetails(page);
+    await expect(persisted.getByRole("complementary", { name: "需求信息" })).toContainText("中");
+  } finally {
+    updateOutsidePage("--process", "开发");
+    updateOutsidePage(
+      "--priority",
+      "高",
+      "--field-json",
+      "serviceName=null",
+      "--field",
+      "delivererOwner=a00000003",
+      "--field",
+      "domain=900001",
+    );
+  }
+});
+
+test("红区 IR 字段从交接读取，详情和表格均无编辑入口", async ({ page, context }) => {
+  await openProjectRequirements(page);
+  await page.getByRole("button", { name: "项目交接", exact: true }).click();
+  await page.getByRole("menuitem", { name: "同步全部项目到红区", exact: true }).click();
+  await expect(page.getByText(/^已提交交接：/)).toBeVisible();
+
+  const red = await context.newPage();
+  await red.goto(e2eWebOrigin("red"));
+  await signIn(red, redAdministrator);
+  await openProjectRequirements(red, { signIn: false });
+  const row = red.getByRole("row").filter({ has: requirementButton(red, developmentTitle) });
+  await expect(row.getByRole("combobox", { name: "编辑进展", exact: true })).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "编辑当前责任人", exact: true })).toHaveCount(0);
+  await row.getByRole("button", { name: `更多操作 · ${developmentTitle}`, exact: true }).click();
+  await expect(red.getByRole("button", { name: "编辑字段", exact: true })).toHaveCount(0);
+  await red.keyboard.press("Escape");
+  const details = await openRequirementDetails(red);
+  await expect(details.getByRole("button", { name: "编辑字段", exact: true })).toHaveCount(0);
+  await expect(details.getByRole("complementary", { name: "需求信息" })).toBeVisible();
+});
+
 test("工号入口在失焦或粘贴后提示格式，修正后可回车进入工作台", async ({ page, context }) => {
   await page.setViewportSize({ width: 1100, height: 700 });
   await page.goto("/");
   const field = page.getByRole("textbox", { name: "工号", exact: true });
   const enter = page.getByRole("button", { name: "进入工作台", exact: true });
-  const formatError = page.getByRole("alert").filter({ hasText: "请输入 1 个小写字母和 8 位数字。" });
+  const formatError = page
+    .getByRole("alert")
+    .filter({ hasText: "请输入 1 个小写字母和 8 位数字。" });
 
   await expect(field).toBeFocused();
   await expect(field).toHaveAccessibleDescription("1 个小写字母 + 8 位数字，无需密码。");

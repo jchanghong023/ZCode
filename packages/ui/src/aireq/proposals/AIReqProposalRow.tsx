@@ -1,5 +1,13 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { CircleCheck, Ellipsis, FileSearch, FileText, MessagesSquare } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  CircleCheck,
+  Ellipsis,
+  FileSearch,
+  FileText,
+  MessagesSquare,
+  Pencil,
+  X,
+} from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@/components/ui/button.js";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
@@ -9,6 +17,8 @@ import { primaryDiscussionAgent } from "../proposalRoutes.js";
 import { useAIReqSidePane } from "../side-pane/AIReqSidePaneContext.js";
 import { AIReqCopyDocumentLinkButton } from "./AIReqCopyDocumentLinkButton.js";
 import { AIReqProposalDetails, AIReqProposalText } from "./AIReqProposalText.js";
+import { AIReqIRCellEdit, AIReqIRFieldEditor, AIReqIRQuickEdit } from "./AIReqIRFieldEditor.js";
+import { useAIReqDataSource } from "../data-source.js";
 import {
   formatProposalDwellTime,
   proposalColumns,
@@ -25,6 +35,15 @@ const pinnedSurface =
 const pinnedIdentity =
   "first:@min-[760px]/conversation:sticky first:@min-[760px]/conversation:left-0 first:@min-[760px]/conversation:z-10 first:@min-[760px]/conversation:bg-card first:@min-[760px]/conversation:[background-image:linear-gradient(var(--pinned-tint,transparent),var(--pinned-tint,transparent))]";
 
+const sourceFieldByColumn: Partial<Record<ProposalColumn, string>> = {
+  title: "name",
+  release: "pi",
+  owner: "delivererOwner",
+  requester: "owner",
+  designOwner: "seId",
+  developmentOwner: "de",
+  testingOwner: "te",
+};
 export function AIReqProposalRow({
   item,
   columns,
@@ -51,6 +70,7 @@ export function AIReqProposalRow({
   zh: boolean;
 }) {
   const ai = useAIReq()!;
+  const source = useAIReqDataSource();
   const { open, isOpen, activeTab } = useAIReqSidePane();
   const selection = { projectId: item.projectId, irId: item.id };
   const documentsOpen =
@@ -59,10 +79,18 @@ export function AIReqProposalRow({
     activeTab.selection.irId === item.id &&
     activeTab.releaseId === item.releaseId;
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [metadata, setMetadata] = useState<{
+    source: typeof source;
+    key: string;
+    editable: Set<string>;
+  }>();
+  const editorId = useId();
   const rowRef = useRef<HTMLTableRowElement>(null);
   const focusDocuments = useRef(false);
   const actionTrigger = useRef<HTMLButtonElement>(null);
   const openingDocumentsFromMenu = useRef(false);
+  const openingEditorFromMenu = useRef(false);
   useLayoutEffect(() => {
     if (!documentsOpen || !activeTab || !focusDocuments.current) return;
     focusDocuments.current = false;
@@ -79,6 +107,37 @@ export function AIReqProposalRow({
   const documentsLabel = zh ? "查看文档" : "View documents";
   const detailsLabel = zh ? "查看需求详情" : "View requirement details";
   const moreLabel = zh ? "更多操作" : "More actions";
+  const editLabel = zh ? "编辑字段" : "Edit fields";
+  const canEdit = source.capabilities.canEditCloudRequirements;
+  const metadataKey = JSON.stringify([item.projectId, item.id, item.cloudFields?.domain]);
+  const editable =
+    metadata?.source === source && metadata.key === metadataKey ? metadata.editable : undefined;
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!canEdit || !row) return;
+    let live = true;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
+      observer.disconnect();
+      void source.readRequirementEditFields({ projectId: item.projectId, irId: item.id }).then(
+        (fields) => {
+          if (live)
+            setMetadata({
+              source,
+              key: metadataKey,
+              editable: new Set(fields.map(({ field }) => field)),
+            });
+        },
+        () => undefined,
+      );
+    });
+    observer.observe(row);
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [canEdit, item.id, item.projectId, metadataKey, source]);
+  const totalWorkload = item.cloudFields?.sumWorkloadManday;
   const locale = zh ? "zh-CN" : "en-US";
   const elapsed = dwellPlacement && proposalDwellTime(item, now);
   const longest = elapsed !== undefined && item.process !== "完成" && elapsed === longestDwell;
@@ -103,7 +162,9 @@ export function AIReqProposalRow({
       {elapsed === undefined ? "—" : formatProposalDwellTime(elapsed, zh)}
     </span>
   );
-  const stage = item.process ? (
+  const stage = editable?.has("process") ? (
+    <AIReqIRQuickEdit target={selection} field="process" value={item.process} zh={zh} />
+  ) : item.process ? (
     <span data-aireq-theme-stage={item.process}>{proposalProcessLabel(item.process, zh)}</span>
   ) : (
     "—"
@@ -115,6 +176,25 @@ export function AIReqProposalRow({
     trigger.focus({ preventScroll: true });
     focusDocuments.current = true;
     open({ selection, releaseId: item.releaseId, title: item.title, initialVersion });
+  }
+  function closeEditor() {
+    setEditorOpen(false);
+    actionTrigger.current?.focus({ preventScroll: true });
+  }
+  function cellEditor(column: ProposalColumn, display?: ReactNode) {
+    const field = sourceFieldByColumn[column] ?? column;
+    if (!editable?.has(field)) return display;
+    const label =
+      column === "estimatedWorkloadManday"
+        ? zh
+          ? "预估工作量"
+          : "Estimated workload"
+        : proposalColumns[column][zh ? "zh" : "en"];
+    return (
+      <AIReqIRCellEdit target={selection} field={field} label={label} zh={zh}>
+        {display}
+      </AIReqIRCellEdit>
+    );
   }
   function renderCell(column: Exclude<ProposalColumn, "title">) {
     switch (column) {
@@ -129,7 +209,20 @@ export function AIReqProposalRow({
         return dwell;
       case "version":
         return <DocumentVersion item={item} zh={zh} onOpen={openDocuments} />;
-      default:
+      case "priorityLevel":
+        if (editable?.has("priorityLevel")) {
+          const priority = item.cloudFields?.priorityLevel;
+          return (
+            <AIReqIRQuickEdit
+              target={selection}
+              field="priorityLevel"
+              value={
+                typeof priority === "string" || typeof priority === "number" ? priority : undefined
+              }
+              zh={zh}
+            />
+          );
+        }
         return (
           <RequirementCell
             column={column}
@@ -139,208 +232,300 @@ export function AIReqProposalRow({
             locale={locale}
           />
         );
+      default:
+        return cellEditor(
+          column,
+          <RequirementCell
+            column={column}
+            item={item}
+            releaseTitle={releaseTitle}
+            zh={zh}
+            locale={locale}
+          />,
+        );
     }
   }
   return (
-    <tr
-      ref={rowRef}
-      role="row"
-      aria-current={documentsOpen || undefined}
-      data-aireq-motion-row=""
-      className="group/row border-b border-border/60 last:border-b-0 hover:bg-hover hover:[--pinned-tint:var(--color-hover)] focus-within:bg-hover focus-within:[--pinned-tint:var(--color-hover)] aria-[current=true]:bg-selected aria-[current=true]:[--pinned-tint:var(--color-selected)]"
-    >
-      {columns.map((column) =>
-        column === "title" ? (
-          <th
-            key={column}
-            scope="row"
-            data-aireq-motion-cell=""
-            data-pinned={columns[0] === column ? "start" : undefined}
-            className={`min-w-0 px-3 py-2.5 font-normal first:pl-4 ${pinnedIdentity}`}
-          >
-            <AIReqProposalText
-              item={item}
-              search={search}
-              scopeTitle={ai.selection.releaseId ? releaseTitle : undefined}
-              zh={zh}
-            />
-            {dwellPlacement === "title" && (
-              <span className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-ui-caption text-foreground-subtle">
-                {showProcessInTitle && stage}
-                {dwell}
-              </span>
-            )}
-            {showIdInTitle && (
-              <p className="mt-1 wrap-anywhere font-mono text-ui-sm text-foreground-subtle">
-                {item.id}
-              </p>
-            )}
-            {showOwnerInTitle && (
-              <p className="mt-1 wrap-anywhere text-ui-sm text-foreground-subtle">
-                {zh ? "当前责任人" : "Current owner"} · {proposalPerson(item, "owner") || "—"}
-              </p>
-            )}
-          </th>
-        ) : (
-          <td
-            key={column}
-            data-pinned={column === "id" && columns[0] === column ? "start" : undefined}
-            className={`min-w-0 px-3 py-2.5 text-ui-caption wrap-anywhere text-foreground-subtle first:pl-4 group-hover/row:text-foreground group-aria-[current=true]/row:text-foreground ${column === "id" ? pinnedIdentity : ""} ${proposalColumns[column].group === "number" ? "text-right tabular-nums" : ""}`}
-          >
-            {renderCell(column)}
-          </td>
-        ),
-      )}
-      <td role="presentation" aria-hidden="true" />
-      <td
-        data-pinned="end"
-        className={`sticky right-0 z-10 border-l border-border/60 px-3 py-2 @max-[620px]/conversation:px-0 ${pinnedSurface}`}
+    <>
+      <tr
+        ref={rowRef}
+        role="row"
+        aria-current={documentsOpen || undefined}
+        data-aireq-motion-row=""
+        className="group/row border-b border-border/60 last:border-b-0 hover:bg-hover hover:[--pinned-tint:var(--color-hover)] focus-within:bg-hover focus-within:[--pinned-tint:var(--color-hover)] aria-[current=true]:bg-selected aria-[current=true]:[--pinned-tint:var(--color-selected)]"
       >
-        <div className="flex items-center justify-end gap-1 @max-[620px]/conversation:justify-center @max-[620px]/conversation:gap-0">
-          {!columns.includes("title") && (
-            <AIReqProposalDetails item={item} zh={zh}>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className="@max-[620px]/conversation:hidden"
-                title={detailsLabel}
-                aria-label={`${detailsLabel} · ${item.title}`}
-              >
-                <FileSearch aria-hidden="true" />
-              </Button>
-            </AIReqProposalDetails>
-          )}
-          {primaryAgent && (
-            <ControlHintTooltip title={primaryLabel}>
-              <Button
-                type="button"
-                variant="ghost"
-                data-aireq-proposal-entry={item.id}
-                data-aireq-theme-discuss
-                data-aireq-agent={primaryAgent}
-                aria-label={`${primaryLabel} · ${item.title}`}
-                className="font-medium group-hover/row:bg-secondary group-focus-within/row:bg-secondary @max-[620px]/conversation:w-6 @max-[620px]/conversation:px-0"
-                onClick={discussPrimary}
-              >
-                <MessagesSquare
-                  aria-hidden="true"
-                  className="hidden size-4 @max-[620px]/conversation:block"
-                />
-                <span className="@max-[620px]/conversation:hidden">
-                  {zh ? primaryLabel : "Discuss"}
+        {columns.map((column) =>
+          column === "title" ? (
+            <th
+              key={column}
+              scope="row"
+              data-aireq-motion-cell=""
+              data-pinned={columns[0] === column ? "start" : undefined}
+              className={`min-w-0 px-3 py-2.5 font-normal first:pl-4 ${pinnedIdentity}`}
+            >
+              <div className="flex min-w-0 items-start gap-1">
+                <div className="min-w-0 flex-1">
+                  <AIReqProposalText
+                    item={item}
+                    search={search}
+                    scopeTitle={ai.selection.releaseId ? releaseTitle : undefined}
+                    zh={zh}
+                  />
+                </div>
+                {cellEditor("title")}
+              </div>
+              {dwellPlacement === "title" && (
+                <span className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-ui-caption text-foreground-subtle">
+                  {showProcessInTitle && stage}
+                  {dwell}
                 </span>
-              </Button>
-            </ControlHintTooltip>
-          )}
-          <ControlHintTooltip title={documentsLabel}>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label={`${documentsLabel} · ${item.title}`}
-              aria-controls="aireq-document-workspace"
-              aria-expanded={documentsOpen}
-              className="@max-[620px]/conversation:w-6 @max-[520px]/conversation:hidden"
-              onClick={(event) => openDocuments(event.currentTarget)}
-            >
-              <FileText aria-hidden="true" />
-            </Button>
-          </ControlHintTooltip>
-          <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                ref={actionTrigger}
-                type="button"
-                size="icon"
-                variant="ghost"
-                data-aireq-proposal-entry={item.id}
-                data-aireq-agent={hasAlternateSolution ? "solution" : primaryAgent}
-                aria-label={`${moreLabel} · ${item.title}`}
-                title={moreLabel}
-                className="@max-[620px]/conversation:w-6"
-              >
-                <Ellipsis aria-hidden="true" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              aria-label={moreLabel}
-              className="w-60 gap-0.5 p-1.5"
-              onCloseAutoFocus={(event) => {
-                if (!openingDocumentsFromMenu.current) return;
-                openingDocumentsFromMenu.current = false;
-                event.preventDefault();
-                if (actionTrigger.current) openDocuments(actionTrigger.current);
-              }}
-            >
-              {hasAlternateSolution && (
-                <Button
-                  type="button"
-                  size="lg"
-                  variant="ghost"
-                  aria-label={`${solutionLabel} · ${item.title}`}
-                  className="w-full justify-start gap-2"
-                  onClick={() => {
-                    setActionsOpen(false);
-                    ai.select({ ...selection, discussionPhase: "solution" });
-                  }}
-                >
-                  <MessagesSquare aria-hidden="true" />
-                  {solutionLabel}
-                </Button>
               )}
-              {primaryAgent && (
-                <Button
-                  type="button"
-                  size="lg"
-                  variant="ghost"
-                  className="w-full justify-start gap-2"
-                  onClick={() => {
-                    setActionsOpen(false);
-                    discussPrimary();
-                  }}
-                >
-                  <MessagesSquare aria-hidden="true" />
-                  {primaryLabel}
-                </Button>
+              {showIdInTitle && (
+                <p className="mt-1 wrap-anywhere font-mono text-ui-sm text-foreground-subtle">
+                  {item.id}
+                </p>
               )}
-              <Button
-                type="button"
-                size="lg"
-                variant="ghost"
-                className="w-full justify-start gap-2"
-                onClick={() => {
-                  openingDocumentsFromMenu.current = true;
-                  setActionsOpen(false);
-                }}
-              >
-                <FileText aria-hidden="true" />
-                {documentsLabel}
-              </Button>
+              {showOwnerInTitle && (
+                <div className="mt-1 wrap-anywhere text-ui-sm text-foreground-subtle">
+                  {cellEditor(
+                    "owner",
+                    <>
+                      {zh ? "当前责任人" : "Current owner"} · {proposalPerson(item, "owner") || "—"}
+                    </>,
+                  )}
+                </div>
+              )}
+            </th>
+          ) : (
+            <td
+              key={column}
+              data-pinned={column === "id" && columns[0] === column ? "start" : undefined}
+              className={`min-w-0 px-3 py-2.5 text-ui-caption wrap-anywhere text-foreground-subtle first:pl-4 group-hover/row:text-foreground group-aria-[current=true]/row:text-foreground ${column === "id" ? pinnedIdentity : ""} ${proposalColumns[column].group === "number" ? "text-right tabular-nums" : ""}`}
+            >
+              {renderCell(column)}
+            </td>
+          ),
+        )}
+        <td role="presentation" aria-hidden="true" />
+        <td
+          data-pinned="end"
+          className={`sticky right-0 z-10 border-l border-border/60 px-3 py-2 @max-[620px]/conversation:px-0 ${pinnedSurface}`}
+        >
+          <div className="flex items-center justify-end gap-1 @max-[620px]/conversation:justify-center @max-[620px]/conversation:gap-0">
+            {!columns.includes("title") && (
               <AIReqProposalDetails item={item} zh={zh}>
                 <Button
                   type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="@max-[620px]/conversation:hidden"
+                  title={detailsLabel}
+                  aria-label={`${detailsLabel} · ${item.title}`}
+                >
+                  <FileSearch aria-hidden="true" />
+                </Button>
+              </AIReqProposalDetails>
+            )}
+            {primaryAgent && (
+              <ControlHintTooltip title={primaryLabel}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  data-aireq-proposal-entry={item.id}
+                  data-aireq-theme-discuss
+                  data-aireq-agent={primaryAgent}
+                  aria-label={`${primaryLabel} · ${item.title}`}
+                  className="font-medium group-hover/row:bg-secondary group-focus-within/row:bg-secondary @max-[620px]/conversation:w-6 @max-[620px]/conversation:px-0"
+                  onClick={discussPrimary}
+                >
+                  <MessagesSquare
+                    aria-hidden="true"
+                    className="hidden size-4 @max-[620px]/conversation:block"
+                  />
+                  <span className="@max-[620px]/conversation:hidden">
+                    {zh ? primaryLabel : "Discuss"}
+                  </span>
+                </Button>
+              </ControlHintTooltip>
+            )}
+            <ControlHintTooltip title={documentsLabel}>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label={`${documentsLabel} · ${item.title}`}
+                aria-controls="aireq-document-workspace"
+                aria-expanded={documentsOpen}
+                className="@max-[620px]/conversation:w-6 @max-[520px]/conversation:hidden"
+                onClick={(event) => openDocuments(event.currentTarget)}
+              >
+                <FileText aria-hidden="true" />
+              </Button>
+            </ControlHintTooltip>
+            <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  ref={actionTrigger}
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  data-aireq-proposal-entry={item.id}
+                  data-aireq-agent={hasAlternateSolution ? "solution" : primaryAgent}
+                  aria-label={`${moreLabel} · ${item.title}`}
+                  title={moreLabel}
+                  className="@max-[620px]/conversation:w-6"
+                >
+                  <Ellipsis aria-hidden="true" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                aria-label={moreLabel}
+                className="w-60 gap-0.5 p-1.5"
+                onCloseAutoFocus={(event) => {
+                  if (openingEditorFromMenu.current) {
+                    openingEditorFromMenu.current = false;
+                    event.preventDefault();
+                    return;
+                  }
+                  if (!openingDocumentsFromMenu.current) return;
+                  openingDocumentsFromMenu.current = false;
+                  event.preventDefault();
+                  if (actionTrigger.current) openDocuments(actionTrigger.current);
+                }}
+              >
+                {canEdit && (
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant="ghost"
+                    className="w-full justify-start gap-2"
+                    onClick={() => {
+                      openingEditorFromMenu.current = !editorOpen;
+                      setActionsOpen(false);
+                      setEditorOpen((open) => !open);
+                    }}
+                    aria-expanded={editorOpen}
+                    aria-controls={editorOpen ? editorId : undefined}
+                  >
+                    <Pencil aria-hidden="true" />
+                    {editorOpen ? (zh ? "收起字段编辑" : "Collapse field editor") : editLabel}
+                  </Button>
+                )}
+                {hasAlternateSolution && (
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant="ghost"
+                    aria-label={`${solutionLabel} · ${item.title}`}
+                    className="w-full justify-start gap-2"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      ai.select({ ...selection, discussionPhase: "solution" });
+                    }}
+                  >
+                    <MessagesSquare aria-hidden="true" />
+                    {solutionLabel}
+                  </Button>
+                )}
+                {primaryAgent && (
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant="ghost"
+                    className="w-full justify-start gap-2"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      discussPrimary();
+                    }}
+                  >
+                    <MessagesSquare aria-hidden="true" />
+                    {primaryLabel}
+                  </Button>
+                )}
+                <Button
+                  type="button"
                   size="lg"
                   variant="ghost"
                   className="w-full justify-start gap-2"
+                  onClick={() => {
+                    openingDocumentsFromMenu.current = true;
+                    setActionsOpen(false);
+                  }}
                 >
-                  <FileSearch aria-hidden="true" />
-                  {detailsLabel}
+                  <FileText aria-hidden="true" />
+                  {documentsLabel}
                 </Button>
-              </AIReqProposalDetails>
-              <AIReqCopyDocumentLinkButton
-                workDirectory={
-                  ai.view?.projects.find((project) => project.id === item.projectId)?.workDirectory
-                }
-                title={item.title}
+                <AIReqProposalDetails item={item} zh={zh}>
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant="ghost"
+                    className="w-full justify-start gap-2"
+                  >
+                    <FileSearch aria-hidden="true" />
+                    {detailsLabel}
+                  </Button>
+                </AIReqProposalDetails>
+                <AIReqCopyDocumentLinkButton
+                  workDirectory={
+                    ai.view?.projects.find((project) => project.id === item.projectId)
+                      ?.workDirectory
+                  }
+                  title={item.title}
+                  zh={zh}
+                />
+              </PopoverContent>
+            </Popover>
+          </div>
+        </td>
+      </tr>
+      {canEdit && editorOpen && (
+        <tr className="border-b border-border bg-surface">
+          <td colSpan={columns.length + 2} className="p-0">
+            <section
+              id={editorId}
+              aria-label={`${editLabel} · ${item.title}`}
+              className="sticky left-0 flex max-h-[min(28rem,55dvh)] w-full max-w-xl flex-col gap-3 px-4 py-3"
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !event.defaultPrevented) closeEditor();
+              }}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="min-w-0 truncate text-ui-base font-semibold">
+                  {editLabel} · {item.id}
+                </h2>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={zh ? "收起字段编辑" : "Collapse field editor"}
+                  onClick={closeEditor}
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </div>
+              <AIReqIRFieldEditor
+                target={selection}
                 zh={zh}
+                readonlyWorkload={
+                  typeof totalWorkload === "string" || typeof totalWorkload === "number"
+                    ? totalWorkload
+                    : undefined
+                }
+                onReceipt={(receipt) => {
+                  if (
+                    receipt.target.irId !== item.id ||
+                    receipt.target.projectId !== item.projectId
+                  )
+                    closeEditor();
+                }}
               />
-            </PopoverContent>
-          </Popover>
-        </div>
-      </td>
-    </tr>
+            </section>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 

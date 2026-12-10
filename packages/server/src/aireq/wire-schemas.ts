@@ -77,6 +77,19 @@ export const argumentSchemas = {
   readWorkflow: z.tuple([workflowTargetSchema]),
   "projects.refreshSnapshot": z.tuple([workflowTargetSchema]),
   readRequirementDetails: z.tuple([target]),
+  "requirements.editableFields": z.tuple([target]),
+  "requirements.editField": z.tuple([
+    target,
+    z.strictObject({
+      field: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,127}$/),
+      value: z
+        .string()
+        .max(64_000)
+        .refine((value) => !value.includes("\0")),
+      format: z.enum(["text", "json"]),
+      expected: z.json(),
+    }),
+  ]),
   readRequirementImage: z.tuple([target, z.string().min(1).max(4096)]),
   "requirementComments.list": z.tuple([target]),
   "requirementComments.add": z.tuple([

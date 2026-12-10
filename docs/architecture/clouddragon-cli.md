@@ -6,7 +6,7 @@
 
 ### 家庭开发机
 
-在仓库根目录运行 `bun run clouddragon --help` 查看离线 CLI。后续示例中的 `clouddragon` 可替换为 `bun run clouddragon`。离线端覆盖本参考的九个子命令、全局选项和成功／失败输出。它独立维护本地模拟项目、需求域、IR 和评论；单独运行 CLI 默认使用 `.zcode-runtime/clouddragon.sqlite`。如需访问某个隔离黄区实例的离线数据，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向该实例的 `clouddragon.sqlite`。AIReq 自身的讨论与文档仍由工作流持有。
+在仓库根目录运行 `bun run clouddragon --help` 查看离线 CLI。后续示例中的 `clouddragon` 可替换为 `bun run clouddragon`。离线端独立维护本地模拟项目、需求域、IR 和评论；单独运行 CLI 默认使用 `.zcode-runtime/clouddragon.sqlite`。如需访问某个隔离黄区实例的离线数据，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向该实例的 `clouddragon.sqlite`。AIReq 自身的讨论与文档仍由工作流持有。
 
 验收时在同一项目按域、PI 和进展读取多条 IR，分页与全量结果应一致。在独立进程创建和更新 IR、添加和删除评论，再从另一进程回读。未知参数返回退出码 2，找不到项目、需求或评论返回退出码 1。离线操作只使用本地模拟数据。
 
@@ -276,25 +276,36 @@ clouddragon ir list --project gexample0001 --all --compact |
 
 ```bash
 clouddragon ir create --project gexample0001 --domain "示例需求域" --name "新需求" --priority 高
+clouddragon ir fields IR20990101000001 --project gexample0001 --domain "示例需求域"
 clouddragon ir update IR20990101000001 --project gexample0001 --process 完成
 clouddragon ir update IR20990101000001 --project gexample0001 --description "<p>更新后的示例描述</p>"
+clouddragon ir update IR20990101000001 --project gexample0001 --field health_degree=风险 --field serviceName=CloudDragon
+clouddragon ir update IR20990101000001 --project gexample0001 --field-json 'labels=[{"id":"900001","title":"需求","category":"domain"}]'
 ```
 
-| 选项                         | 说明                                                     |
-| ---------------------------- | -------------------------------------------------------- |
-| `--domain VALUE`             | 需求域 ID 或名称。创建时必填，更新时可用于缩小查找范围。 |
-| `--name TEXT`                | IR 名称，创建时必填。                                    |
-| `--description HTML`         | 富文本描述，创建时默认使用需求模板。                     |
-| `--priority VALUE`           | 可选 `高`、`中`、`低`，创建时默认 `中`。                 |
-| `--owner USER`               | 需求提出人账号（`owner`），创建时默认当前账号。          |
-| `--expected-date YYYY-MM-DD` | 期望实现日期，更新时可传空字符串清除。                   |
-| `--process STATE`            | 更新时设置目标进展，取值与 `ir list --process` 相同。    |
+| 选项                         | 说明                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------ |
+| `--domain VALUE`             | 需求域 ID 或名称。创建时必填，查询字段和更新时可用于缩小查找范围。       |
+| `--name TEXT`                | IR 名称，创建时必填。                                                    |
+| `--description HTML`         | 富文本描述，创建时默认使用需求模板。                                     |
+| `--priority VALUE`           | 可选 `高`、`中`、`低`，创建时默认 `中`。                                 |
+| `--owner USER`               | 需求提出人账号（`owner`），创建时默认当前账号。                          |
+| `--expected-date YYYY-MM-DD` | 期望实现日期，更新时可传空字符串清除。                                   |
+| `--process STATE`            | 更新时设置目标进展，取值与 `ir list --process` 相同。                    |
+| `--field KEY=VALUE`          | 按字段键更新，可重复传入。多选自定义字段可用分号分隔各值。               |
+| `--field-json KEY=JSON`      | 按字段键更新 JSON 值，可重复传入。适用于标签、数组、对象、布尔值和数字。 |
 
 `ir create` 返回 `domain`、`id`、`business_no` 和 `ir`。创建已返回内部 ID，但回查失败或暂时找不到 IR 时，命令仍成功退出，`business_no` 为 `null`，原因见 `data.ir.warning`。保留内部 `id`，稍后用 `ir list` 获取对应的 `businessNo`。
 
 `ir update` 至少需要一个更新字段。进展和详情字段需分开提交。结果包含 `business_no`、`item_id`、`changed`、`before` 和服务端回读的 `ir`。`changed` 和 `before` 分别给出变化字段的新值和原值。详情字段使用门户字段名，例如 `priorityLevel` 和 `expectedImplementationDate`。
 
 收到 `UpdateUnconfirmedError` 表示门户已接受更新，但回读失败或回读值与请求不同。先用 `ir show` 查询当前状态，再决定是否重试。
+
+`ir fields` 返回 `business_no`、`item_id`、需求域对象 `domain: {id, name}`、可编辑字段数 `count`、只读属性数 `read_only_count` 以及对应的 `fields` 和 `read_only` 数组。可编辑字段包含 `field`、`portal_field`、`label`、`source`、`type`、`required`、`options` 和 `current`，更新时使用 `field`。只读项包含 `field` 和 `value`。离线 CLI 采用相同的响应结构，字段范围和选项由离线目录及当前 IR 决定。
+
+更新接受 `title` 和 `deil`，分别映射到 `name` 和 `description`。`mkscustfield<number>` 的值同时存入 IR 顶层和 `customProps`，已有其他自定义属性保留。自定义多选的 JSON 字符串数组按门户约定以分号连接，回执及回读返回连接后的字符串。值一致时返回空的 `changed` 和 `before`，不发起写入。只读字段（如 `id`、`businessNo`、`creator`、`modifiedDate`、`baseline`、`sumWorkloadManday`）在写入前以退出码 1 和 `CloudDragonError` 拒绝。`--field process=阶段` 必须单独使用，混用或无效进展返回退出码 2 和 `ArgumentError`。离线换域使用同项目内的目标域 ID 或名称，模拟 IR 保留业务号。
+
+用独立数据库验证多个进程间的写入与 `ir show` 回读，以及参数错误时的整批拒绝。离线 CLI 模拟门户忽略 `businessCode`、`correspondingCategory`、`trustCategory`、`verificationPolicy`、`implTracingState`、`pmsRRNumber` 和 `industry` 的行为。混合更新时，可写字段仍可回读，未确认字段返回 `UpdateUnconfirmedError`。
 
 ## CLI 评论操作
 

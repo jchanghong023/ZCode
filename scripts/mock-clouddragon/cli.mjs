@@ -5,6 +5,17 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { addReleaseProjects, initialCatalogue, nextIssueIdentity } from "./catalogue.mjs";
+import {
+  applyFieldUpdates,
+  CliError,
+  describeIrFields,
+  invalid,
+  invalidStage,
+  parseFieldUpdates,
+  priorities,
+  stages,
+  unconfirmedFields,
+} from "./ir-fields.mjs";
 
 const globalFlags = ["project", "timeout", "compact", "debug", "help", "version"];
 const commands = {
@@ -12,13 +23,24 @@ const commands = {
   "domain list": { args: [], flags: [] },
   "ir list": { args: [], flags: ["domain", "process", "page", "page-size", "all"] },
   "ir show": { args: ["IR"], flags: ["domain"] },
+  "ir fields": { args: ["IR"], flags: ["domain"] },
   "ir create": {
     args: [],
     flags: ["domain", "name", "description", "priority", "owner", "expected-date"],
   },
   "ir update": {
     args: ["IR"],
-    flags: ["domain", "name", "description", "priority", "owner", "expected-date", "process"],
+    flags: [
+      "domain",
+      "name",
+      "description",
+      "priority",
+      "owner",
+      "expected-date",
+      "process",
+      "field",
+      "field-json",
+    ],
   },
   "comment list": { args: ["IR"], flags: ["domain"] },
   "comment add": { args: ["IR", "正文"], flags: ["domain"] },
@@ -28,23 +50,16 @@ const booleanFlags = new Set(["compact", "debug", "help", "version", "all"]);
 const options = Object.fromEntries(
   [...new Set([...globalFlags, ...Object.values(commands).flatMap((c) => c.flags)])].map((flag) => [
     flag,
-    { type: booleanFlags.has(flag) ? "boolean" : "string", multiple: flag === "domain" },
+    {
+      type: booleanFlags.has(flag) ? "boolean" : "string",
+      multiple: ["domain", "field", "field-json"].includes(flag),
+    },
   ]),
 );
 options.help.short = "h";
-const stages = ["初始", "分析", "开发", "测试", "完成"];
 const defaultProject = "gmockdev01";
 const version = "clouddragon (offline mock) 1.0";
 
-class CliError extends Error {
-  constructor(type, message) {
-    super(message);
-    this.name = type;
-  }
-}
-function invalid(message) {
-  throw new CliError("ArgumentError", message);
-}
 function missing(message) {
   throw new CliError("NotFoundError", message);
 }
@@ -87,7 +102,7 @@ function usage(resource, action) {
     "全局选项  --project ID或URL  --timeout SECONDS  --compact  --debug  --help  --version",
   ].join("\n");
 }
-function checkedCommand(values, positionals) {
+function checkedCommand(values, positionals, tokens) {
   const [resource, action, ...args] = positionals;
   const key = `${resource} ${action}`;
   if (!Object.hasOwn(commands, key)) invalid("未知或缺少命令。使用 --help 查看用法。");
@@ -98,8 +113,9 @@ function checkedCommand(values, positionals) {
       invalid(`${key} 不接受 --${flag}。`);
   }
   if (key !== "ir list" && values.domain?.length > 1) invalid("此命令只能指定一个需求域。");
-  if (values.process !== undefined && !stages.includes(values.process)) invalid("未知进展。");
-  if (values.priority !== undefined && !["高", "中", "低"].includes(values.priority))
+  if (values.process !== undefined && !stages.includes(values.process))
+    invalidStage(values.process);
+  if (values.priority !== undefined && !priorities.includes(values.priority))
     invalid("未知优先级。");
   if (values.name !== undefined && key.startsWith("ir ") && !values.name.trim())
     invalid("IR 名称不能为空。");
@@ -119,7 +135,10 @@ function checkedCommand(values, positionals) {
   if (values["page-size"] !== undefined) positiveInt(values["page-size"], "page-size");
   if (args.length && !/^IR\d+$/.test(args[0])) invalid("IR 业务号无效。");
   if (key === "comment add" && !args[1].trim()) invalid("评论正文不能为空。");
-  return { key, args, projectId: projectKey(values.project), values };
+  const fieldOptions = tokens.filter(
+    (token) => token.kind === "option" && ["field", "field-json"].includes(token.name),
+  );
+  return { key, args, projectId: projectKey(values.project), values, fieldOptions };
 }
 function domainsFor(project, selections) {
   if (!selections) return project.domains;
@@ -169,7 +188,7 @@ function changesFor(values) {
       .map(([flag, field]) => [field, values[flag]]),
   );
 }
-function execute(catalogue, { key, args, projectId, values }) {
+function execute(catalogue, { key, args, projectId, values, fieldOptions }) {
   const project = catalogue.projects.find((p) => p.id === projectId);
   if (!project) missing(`找不到项目 ${projectId}。`);
   if (key === "project list") {
@@ -214,19 +233,25 @@ function execute(catalogue, { key, args, projectId, values }) {
   switch (key) {
     case "ir show":
       return { ...location, ir };
+    case "ir fields":
+      return {
+        business_no: ir.businessNo,
+        item_id: ir.id,
+        domain: selected.find(({ id }) => id === ir.domain),
+        ...describeIrFields(ir, project.domains),
+      };
     case "ir update": {
-      const updates = Object.entries(changesFor(values));
-      if (!updates.length) invalid("至少需要一个更新字段。");
-      if (values.process !== undefined && updates.length !== 1)
-        invalid("进展和详情字段需分开更新。");
-      const changed = {},
-        before = {};
-      for (const [field, value] of updates) {
-        if (ir[field] === value) continue;
-        before[field] = ir[field] ?? null;
-        ir[field] = value;
-        changed[field] = value;
+      const updates = parseFieldUpdates(fieldOptions, changesFor(values), ir);
+      if (updates.has("domain")) {
+        updates.set("domain", domainsFor(project, [updates.get("domain")])[0].id);
       }
+      const { changed, before } = applyFieldUpdates(ir, updates);
+      if (Object.hasOwn(changed, "pi")) {
+        ir.piName =
+          issues.find((other) => other !== issue && other.record.pi === ir.pi)?.record.piName ??
+          null;
+      }
+      if (Object.keys(changed).length) ir.modifiedDate = new Date().toISOString();
       if (changed.process) {
         const field = {
           分析: "turnAnalysisTime",
@@ -234,9 +259,9 @@ function execute(catalogue, { key, args, projectId, values }) {
           测试: "turnTestTime",
           完成: "completedDate",
         }[ir.process];
-        if (field) ir[field] = new Date().toISOString();
+        if (field) ir[field] = ir.modifiedDate;
       }
-      return { ...location, item_id: ir.id, changed, before, ir };
+      return { data: { business_no: ir.businessNo, item_id: ir.id, changed, before }, updates };
     }
     case "comment list":
       return { ...location, items: issue.comments };
@@ -275,15 +300,17 @@ function run(command, timeout) {
     db.exec(`PRAGMA busy_timeout = ${Math.min(2147483647, Math.ceil(timeout * 1000))}`);
     db.exec("CREATE TABLE IF NOT EXISTS catalogue (id INTEGER PRIMARY KEY, data TEXT NOT NULL)");
     // 每次 CLI 调用都是独立进程，读写同一事务可避免并发评论或 IR 更新互相覆盖。
-    return db
+    const result = db
       .transaction(() => {
         const stored = db.query("SELECT data FROM catalogue WHERE id = 1").get();
         const catalogue = stored ? JSON.parse(stored.data) : initialCatalogue();
         const seeded = !stored || addReleaseProjects(catalogue);
         const data = execute(catalogue, command);
+        const changed = command.key === "ir update" && Object.keys(data.data.changed).length > 0;
         if (
           seeded ||
-          ["ir create", "ir update", "comment add", "comment delete"].includes(command.key)
+          changed ||
+          ["ir create", "comment add", "comment delete"].includes(command.key)
         ) {
           try {
             db.query("INSERT OR REPLACE INTO catalogue(id, data) VALUES (1, ?)").run(
@@ -296,9 +323,26 @@ function run(command, timeout) {
             throw error;
           }
         }
-        return data;
+        if (command.key !== "ir update") return { data };
+
+        // 门户忽略字段时，已接受的字段仍会写入。事务内回读快照，提交后再报告差异。
+        const saved = JSON.parse(db.query("SELECT data FROM catalogue WHERE id = 1").get().data);
+        const ir = saved.issues.find(
+          (issue) => issue.projectId === command.projectId && issue.record.id === data.data.item_id,
+        )?.record;
+        return {
+          data: { ...data.data, ir },
+          unconfirmed: ir ? unconfirmedFields(ir, data.updates) : [...data.updates.keys()],
+        };
       })
       .immediate();
+    if (result.unconfirmed?.length) {
+      throw new CliError(
+        "UpdateUnconfirmedError",
+        `CloudDragon accepted the update for '${command.args[0]}', but the read-back did not confirm: ${result.unconfirmed.join(", ")}.`,
+      );
+    }
+    return result.data;
   } finally {
     db.close();
   }
@@ -308,16 +352,21 @@ let debug = false;
 try {
   let parsed;
   try {
-    parsed = parseArgs({ args: process.argv.slice(2), options, allowPositionals: true });
+    parsed = parseArgs({
+      args: process.argv.slice(2),
+      options,
+      allowPositionals: true,
+      tokens: true,
+    });
   } catch (error) {
     invalid(error.message);
   }
-  const { values, positionals } = parsed;
+  const { values, positionals, tokens } = parsed;
   debug = values.debug === true;
   if (values.help || values.version) {
     process.stdout.write((values.version ? version : usage(...positionals)) + "\n");
   } else {
-    const command = checkedCommand(values, positionals);
+    const command = checkedCommand(values, positionals, tokens);
     const timeout = Number(values.timeout ?? 20);
     if (!Number.isFinite(timeout) || timeout <= 0) invalid("--timeout 需要正数。");
     const data = run(command, timeout);

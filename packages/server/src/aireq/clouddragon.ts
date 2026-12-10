@@ -1,11 +1,15 @@
 import { execFile } from "node:child_process";
 import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   AIREQ_CLOUD_PROPOSAL_COLUMNS,
   type AIReqCloudProposalFields,
   type AIReqRequirementComment,
   type AIReqObjectRef,
   type AIReqRequirementDetails,
+  type AIReqEditableRequirementField,
+  type AIReqRequirementFieldEdit,
+  type AIReqRequirementEditReceipt,
 } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
 import { z } from "zod";
@@ -52,6 +56,22 @@ const requirementResponse = z.object({
       items: z.array(requirement),
     }),
   ),
+});
+const irResponse = z.object({ project: projectId.optional(), ir: requirement });
+const fieldRow = z.object({
+  field: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,127}$/),
+  source: z.string().optional(),
+  label: z.string(),
+  type: z.string(),
+  required: z.boolean(),
+  options: z.array(z.json()),
+  current: z.json(),
+});
+const irFieldsResponse = z.object({
+  project: projectId.optional(),
+  business_no: businessNo,
+  domain: z.object({ id: domainId, name: z.string().nullish() }),
+  fields: z.array(fieldRow),
 });
 const cloudComment = z.record(z.string(), z.json());
 const commentListResponse = z.object({
@@ -101,6 +121,7 @@ function runCloudDragon<T extends { project?: string | undefined }>(
   }
   const response = z.object({ ok: z.literal(true), data });
   const writingComment = args[0] === "comment" && args[1] !== "list";
+  const editingIr = args[0] === "ir" && args[1] === "update";
   const projectArgs = selectedProjectId ? ["--project", selectedProjectId] : [];
   const mock = process.env["ZCODE_CLOUDDRAGON_MODE"] === "mock";
   const mockCommand =
@@ -140,7 +161,9 @@ function runCloudDragon<T extends { project?: string | undefined }>(
                 ? "云龙鉴权失败，请检查服务端的云龙登录状态。"
                 : writingComment
                   ? "云龙评论操作未确认，请先重新读取评论。"
-                  : "云龙读取失败，请检查 clouddragon 后重试。";
+                  : editingIr
+                    ? "云龙字段更新未确认。"
+                    : "云龙读取失败，请检查 clouddragon 后重试。";
           logger.warn(undefined, message, {
             command: args[0],
             exitCode: typeof error.code === "number" ? error.code : undefined,
@@ -264,7 +287,142 @@ export function cloudDragonRequirementDetails(ir: CloudDragonRequirement): AIReq
   };
 }
 
-type CommentTarget = AIReqObjectRef & { domain: string };
+type CloudIrTarget = AIReqObjectRef & { domain: string };
+type CommentTarget = CloudIrTarget;
+
+function canonicalEditField(field: string) {
+  if (field === "title") return "name";
+  if (field === "deil") return "description";
+  return field;
+}
+
+export async function readCloudDragonEditableFields({
+  projectId,
+  irId,
+  domain,
+}: CloudIrTarget): Promise<AIReqEditableRequirementField[]> {
+  const response = await runCloudDragon(
+    ["ir", "fields", irId, "--domain", domain],
+    irFieldsResponse,
+    projectId,
+  );
+  if (response.business_no !== irId || response.domain.id !== domain) {
+    throw businessRule("云龙返回的字段与当前需求不匹配。");
+  }
+  const fields = new Map<string, AIReqEditableRequirementField>();
+  for (const row of response.fields) {
+    if (row.source === "CUSTOM" || /^mkscustfield\d+$/.test(row.field)) continue;
+    const field = canonicalEditField(row.field);
+    const options = new Map<string, string>();
+    for (const option of row.options) {
+      if (typeof option === "string" && option) options.set(option, option);
+      else if (option && typeof option === "object" && !Array.isArray(option)) {
+        const value = option["value"] ?? option["id"] ?? option["key"];
+        const label = option["label"] ?? option["name"] ?? option["title"] ?? value;
+        if (
+          (typeof value === "string" || typeof value === "number") &&
+          value !== "" &&
+          typeof label === "string"
+        ) {
+          options.set(String(value), label);
+        }
+      }
+    }
+    const currentLabel =
+      field === "domain" && row.current === response.domain.id
+        ? (response.domain.name ?? undefined)
+        : undefined;
+    if (currentLabel && options.delete(currentLabel)) options.set(response.domain.id, currentLabel);
+    fields.set(field, {
+      field,
+      label: row.label.trim() || field,
+      type: row.type.trim() || null,
+      required: row.required,
+      options: [...options].map(([value, label]) => ({ value, label })),
+      value: row.current,
+      currentLabel,
+    });
+  }
+  return [...fields.values()];
+}
+
+export async function editCloudDragonRequirement(
+  target: CloudIrTarget,
+  edit: AIReqRequirementFieldEdit,
+): Promise<{ ir: CloudDragonRequirement; status: AIReqRequirementEditReceipt["status"] }> {
+  const { projectId, irId, domain } = target;
+  const { field, value, format, expected } = edit;
+  const description = (await readCloudDragonEditableFields(target)).find(
+    (row) => row.field === field,
+  );
+  if (!description) throw businessRule("云龙未将该字段标为可编辑。");
+  const read = async () => {
+    const { ir } = await runCloudDragon(
+      ["ir", "show", irId, "--domain", domain],
+      irResponse,
+      projectId,
+    );
+    if (ir.businessNo !== irId || ir.domain !== domain)
+      throw businessRule("云龙返回的 IR 与当前需求不匹配。");
+    return ir;
+  };
+  const current = description.value;
+  if (!isDeepStrictEqual(current, expected)) return { ir: await read(), status: "conflict" };
+  const requested = format === "json" ? parseJson(value) : value;
+  if (requested === undefined) throw businessRule("请输入有效的 JSON 值。");
+  if (
+    description.required &&
+    (requested === null || (typeof requested === "string" && !requested.trim()))
+  )
+    throw businessRule("该字段为必填项。");
+  if (isDeepStrictEqual(current, requested)) return { ir: await read(), status: "confirmed" };
+  let args = [format === "json" ? "--field-json" : "--field", `${field}=${value}`];
+  if (field === "process") {
+    if (
+      typeof requested !== "string" ||
+      !["初始", "分析", "开发", "测试", "完成"].includes(requested)
+    )
+      throw businessRule("请选择有效的需求进展。");
+    args = ["--process", requested];
+  }
+  try {
+    const { ir } = await runCloudDragon(
+      ["ir", "update", irId, "--domain", domain, ...args],
+      irResponse,
+      projectId,
+    );
+    if (field !== "domain" && (ir.businessNo !== irId || ir.domain !== domain))
+      throw businessRule("云龙返回的 IR 与当前需求不匹配。");
+    return { ir, status: "confirmed" };
+  } catch {
+    const ir = await read().catch(() => {
+      throw businessRule("云龙更新结果未确认，请刷新项目核对。");
+    });
+    // 自定义多选由云龙序列化为分号值；旧 IR 可能只在 customProps 中保留同一字段。
+    const custom = /^mkscustfield\d+$/.test(field);
+    const storedCustom =
+      custom && Array.isArray(ir["customProps"])
+        ? ir["customProps"].find(
+            (entry) =>
+              entry &&
+              typeof entry === "object" &&
+              !Array.isArray(entry) &&
+              entry["name"] === field,
+          )
+        : undefined;
+    const fallback =
+      storedCustom && typeof storedCustom === "object" && !Array.isArray(storedCustom)
+        ? storedCustom["value"]
+        : undefined;
+    const valueToConfirm = custom && Array.isArray(requested) ? requested.join(";") : requested;
+    return {
+      ir,
+      status: isDeepStrictEqual(ir[field] ?? fallback ?? null, valueToConfirm)
+        ? "confirmed"
+        : "unconfirmed",
+    };
+  }
+}
 
 const commentIdentifier = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i;
 const pendingCommentLists = new Map<string, Promise<AIReqRequirementComment[]>>();

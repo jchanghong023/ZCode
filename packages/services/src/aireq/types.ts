@@ -98,6 +98,29 @@ export interface AIReqRequirementDetails {
   description: string;
   fields: { name: string; value: string }[];
 }
+
+export interface AIReqEditableRequirementField {
+  field: string;
+  label: string;
+  type: string | null;
+  required: boolean;
+  options: { value: string; label: string }[];
+  value: unknown;
+  currentLabel?: string;
+}
+
+export interface AIReqRequirementFieldEdit {
+  field: string;
+  value: string;
+  format: "text" | "json";
+  expected: unknown;
+}
+
+export interface AIReqRequirementEditReceipt {
+  status: "confirmed" | "conflict" | "unconfirmed";
+  target: AIReqObjectRef;
+  detail: AIReqRequirementDetails;
+}
 export const AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH = 10_000;
 export interface AIReqRequirementComment {
   id: string | null;

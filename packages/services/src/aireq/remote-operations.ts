@@ -18,12 +18,15 @@ import type {
   AIReqRemoteRepositoryInput,
   AIReqObjectRef,
   AIReqRequirementDetails,
+  AIReqEditableRequirementField,
+  AIReqRequirementFieldEdit,
+  AIReqRequirementEditReceipt,
   AIReqRequirementComment,
   AIReqProposalTablePreferences,
   AIReqRequirementListSyncReceipt,
 } from "./types.js";
 /** Typed operations on the existing binary Channel RPC. */
-export const AIREQ_CONTRACT_VERSION = 45;
+export const AIREQ_CONTRACT_VERSION = 46;
 export type AIReqCommandTarget = Pick<AIReqWorkflowTarget, "projectId" | "irId">;
 export interface AIReqRemoteWorkflow {
   view: AIReqWorkflowView;
@@ -45,6 +48,14 @@ export interface AIReqRemoteOperations {
   readWorkflow: Operation<[target: AIReqWorkflowTarget], AIReqRemoteWorkflow>;
   "projects.refreshSnapshot": Operation<[target: AIReqWorkflowTarget], AIReqRemoteWorkflow>;
   readRequirementDetails: Operation<[target: AIReqObjectRef], AIReqRequirementDetails>;
+  "requirements.editableFields": Operation<
+    [target: AIReqObjectRef],
+    AIReqEditableRequirementField[]
+  >;
+  "requirements.editField": Operation<
+    [target: AIReqObjectRef, edit: AIReqRequirementFieldEdit],
+    AIReqRequirementEditReceipt
+  >;
   readRequirementImage: Operation<[target: AIReqObjectRef, source: string], OriginalImage>;
   "requirementComments.list": Operation<[target: AIReqObjectRef], AIReqRequirementComment[]>;
   "requirementComments.add": Operation<

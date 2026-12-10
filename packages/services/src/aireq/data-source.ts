@@ -18,6 +18,9 @@ import type {
   AIReqDocumentValidation,
   AIReqObjectRef,
   AIReqRequirementDetails,
+  AIReqEditableRequirementField,
+  AIReqRequirementFieldEdit,
+  AIReqRequirementEditReceipt,
   AIReqRequirementComment,
   AIReqProposalTablePreferences,
   AIReqRequirementListSyncReceipt,
@@ -65,6 +68,7 @@ export interface AIReqDataSource {
   capabilities: {
     canSendToRedZone: boolean;
     canAccessCloudComments: boolean;
+    canEditCloudRequirements: boolean;
     canConfigureProjectRepository: boolean;
     workflowCommands: readonly AIReqAction["type"][];
   };
@@ -74,6 +78,11 @@ export interface AIReqDataSource {
   listRecentDiscussions(): Promise<AIReqRecentDiscussion[]>;
   refreshProjects(target: AIReqWorkflowTarget): Promise<AIReqWorkflowView>;
   readRequirementDetails(target: AIReqObjectRef): Promise<AIReqRequirementDetails>;
+  readRequirementEditFields(target: AIReqObjectRef): Promise<AIReqEditableRequirementField[]>;
+  editRequirementField(
+    target: AIReqObjectRef,
+    edit: AIReqRequirementFieldEdit,
+  ): Promise<AIReqRequirementEditReceipt>;
   readRequirementImage(target: AIReqObjectRef, source: string): Promise<OriginalImage>;
   readRequirementComments(target: AIReqObjectRef): Promise<AIReqRequirementComment[]>;
   addRequirementComment(target: AIReqObjectRef, body: string): Promise<AIReqRequirementComment>;

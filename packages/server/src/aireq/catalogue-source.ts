@@ -13,6 +13,32 @@ export interface AIReqCatalogue {
   failures: string[];
 }
 
+export function installCloudRequirement(
+  catalogue: AIReqCatalogue,
+  projectId: string,
+  item: CloudDragonRequirement,
+): AIReqCatalogue {
+  const projectDetails = catalogue.details.get(projectId);
+  if (!projectDetails?.has(item.businessNo)) return catalogue;
+  return {
+    ...catalogue,
+    details: new Map(catalogue.details).set(
+      projectId,
+      new Map(projectDetails).set(item.businessNo, item),
+    ),
+    requirements: catalogue.requirements.map((row) => {
+      if (row.projectId !== projectId || row.id !== item.businessNo) return row;
+      const domainName = row.cloudFields?.domain;
+      return mergeSourceRequirement(
+        projectId,
+        item,
+        typeof domainName === "string" ? domainName : undefined,
+        row,
+      );
+    }),
+  };
+}
+
 export function mergeSourceRequirement(
   projectId: string,
   item: CloudDragonRequirement,

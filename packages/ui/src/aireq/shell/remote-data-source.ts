@@ -47,6 +47,9 @@ export async function createRemoteAIReqDataSource(
   let projectRefreshFlight: Promise<void> | undefined;
   let invalidationGeneration = 0;
   let initializing = true;
+  // 每行只在进入可见区域后读取字段，限制同时运行的云龙 CLI 数量。
+  const fieldReadLanes = Array.from({ length: 4 }, () => Promise.resolve());
+  let nextFieldLane = 0;
   let promptDraftRevision = 0;
   let preferenceWrite = Promise.resolve();
   const emit = (listeners: Set<() => void>) => {
@@ -217,6 +220,25 @@ export async function createRemoteAIReqDataSource(
     listRecentDiscussions: () => services.zcodeAgentService.listRecentAIReqDiscussions(),
     readRequirementDetails: ({ projectId, irId }) =>
       call("readRequirementDetails", [{ projectId, irId }]),
+    readRequirementEditFields({ projectId, irId }) {
+      const lane = nextFieldLane++ % fieldReadLanes.length;
+      const read = fieldReadLanes[lane]!.then(() =>
+        call("requirements.editableFields", [{ projectId, irId }]),
+      );
+      fieldReadLanes[lane] = read.then(
+        () => undefined,
+        () => undefined,
+      );
+      return read;
+    },
+    async editRequirementField({ projectId, irId }, edit) {
+      try {
+        return await call("requirements.editField", [{ projectId, irId }, edit]);
+      } finally {
+        // 未确认回执也可能已经提交同页回读，订阅重读只读取实际状态。
+        if (!disposed) emit(workflowListeners);
+      }
+    },
     readRequirementImage: ({ projectId, irId }, source) =>
       call("readRequirementImage", [{ projectId, irId }, source]),
     readRequirementComments: ({ projectId, irId }) =>

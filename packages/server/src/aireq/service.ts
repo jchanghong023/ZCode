@@ -23,6 +23,7 @@ import {
   type AIReqCommandTarget,
   type AIReqWorkflowResult,
   type AIReqObjectRef,
+  type AIReqRequirementFieldEdit,
 } from "@zcode/services/aireq";
 import { AIReqNativeBusiness } from "./native-business.js";
 import { withAIReqIdentity, validateAIReqIdentity, currentIdentity } from "./identity.js";
@@ -32,6 +33,7 @@ import {
   readIRRequirementDetails,
   requireCatalogueRequirement,
   readCatalogue,
+  invalidateCloudCatalogueAfterEdit,
   type AIReqCatalogue,
   retryWorkflowMaterial,
   readAIReqProjectWorkspace,
@@ -50,9 +52,13 @@ import * as skills from "./skill-design.js";
 import { saveProjectRepository } from "./project-settings.js";
 import {
   addCloudDragonComment,
+  cloudDragonRequirementDetails,
   deleteCloudDragonComment,
+  editCloudDragonRequirement,
   readCloudDragonComments,
+  readCloudDragonEditableFields,
 } from "./clouddragon.js";
+import { installCloudRequirement } from "./catalogue-source.js";
 import { validateAIReqRemoteCall } from "./validation.js";
 import { createProposalTablePreferencesStore } from "./proposal-table-preferences.js";
 import type { RequirementListTransfer } from "./requirement-list-transfer.js";
@@ -135,6 +141,61 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     add("readPresence", () => this.presence.read());
     add("readRequirementDetails", async (target: AIReqObjectRef) =>
       readIRRequirementDetails(target, await this.catalogueForPage()),
+    );
+    const editTarget = async (target: AIReqObjectRef, page: CataloguePage) => {
+      if (this.store.zone !== "yellow") throw businessRule("红区 IR 字段来自交接，只能查看。");
+      const { domain } = requireCatalogueRequirement(
+        target,
+        await this.catalogueForPage(false, page),
+      );
+      return { ...target, domain };
+    };
+    const editingRequirements = new Set<string>();
+    add("requirements.editableFields", async (target: AIReqObjectRef) =>
+      readCloudDragonEditableFields(
+        await editTarget(target, this.currentPage.getStore() ?? this.defaultPage),
+      ),
+    );
+    add(
+      "requirements.editField",
+      async (target: AIReqObjectRef, edit: AIReqRequirementFieldEdit) => {
+        const page = this.currentPage.getStore() ?? this.defaultPage;
+        const key = JSON.stringify([target.projectId, target.irId]);
+        if (editingRequirements.has(key)) throw businessRule("此需求正在保存，请稍后操作。");
+        editingRequirements.add(key);
+        try {
+          const scope = await editTarget(target, page);
+          const { ir, status } = await editCloudDragonRequirement(scope, edit);
+          await invalidateCloudCatalogueAfterEdit();
+          let projectId = target.projectId;
+          if (ir.domain !== scope.domain || ir.businessNo !== scope.irId) {
+            // 换域可能跨项目或重编号，按云龙目录重新定位，保留原业务号上的本地文档。
+            const refreshed = await readCatalogue(true).catch(() => undefined);
+            if (!refreshed || refreshed.failures.length)
+              throw businessRule("云龙已更新需求空间，项目目录未能回读，请刷新项目核对。");
+            const matches = [...refreshed.details].filter(([, issues]) => {
+              const candidate = issues.get(ir.businessNo);
+              return candidate?.domain === ir.domain && candidate["id"] === ir["id"];
+            });
+            page.catalogue = refreshed;
+            const destination =
+              matches.find(([id]) => id === projectId) ??
+              (matches.length === 1 ? matches[0] : undefined);
+            if (!destination)
+              throw businessRule("当前云龙目录未找到移域后的需求，请刷新项目核对。");
+            projectId = destination[0];
+          } else if (page.catalogue) {
+            page.catalogue = installCloudRequirement(page.catalogue, projectId, ir);
+          }
+          return {
+            status,
+            target: { projectId, irId: ir.businessNo },
+            detail: cloudDragonRequirementDetails(ir),
+          };
+        } finally {
+          editingRequirements.delete(key);
+        }
+      },
     );
     add("readRequirementImage", async (target: AIReqObjectRef, source: string) => {
       if (this.store.zone !== "yellow") throw businessRule("红区不连接云龙。");
@@ -250,7 +311,9 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
   private reviewRuntime?: (work: AIReqNativeReviewWork) => void;
   private clearDiscussionHistory?: (sessionId: string, logEpoch: string, seq: number) => void;
 
-  bindDiscussionHistoryRuntime(clear: (sessionId: string, logEpoch: string, seq: number) => void): void {
+  bindDiscussionHistoryRuntime(
+    clear: (sessionId: string, logEpoch: string, seq: number) => void,
+  ): void {
     if (this.clearDiscussionHistory) throw new Error("讨论原生运行时已装配。");
     this.clearDiscussionHistory = clear;
   }
@@ -319,10 +382,12 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     page = this.currentPage.getStore() ?? this.defaultPage,
   ): Promise<AIReqCatalogue> {
     if (!refresh && page.catalogue && this.store.zone === "yellow") return page.catalogue;
+    const previous = page.catalogue;
     // 云龙端口共享在途读取；首次普通读取可以接纳部分结果，显式刷新则必须完整成功。
     const catalogue = await readCatalogue(refresh);
     if (refresh && catalogue.failures.length)
       throw businessRule("部分云龙项目读取失败，请重试刷新项目。");
+    if (page.catalogue && page.catalogue !== previous) return page.catalogue;
     page.catalogue = catalogue;
     return catalogue;
   }
@@ -375,6 +440,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
           workflowCommands: [...commands],
           canSendToRedZone: this.store.zone === "yellow",
           canAccessCloudComments: this.store.zone === "yellow",
+          canEditCloudRequirements: this.store.zone === "yellow",
           canConfigureProjectRepository: this.store.zone === "red",
         },
         prompts: prompts.readAgentPrompts(),
