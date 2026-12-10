@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Download, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Checkbox } from "@/components/ui/checkbox.js";
@@ -55,6 +55,7 @@ export function AIReqAllowlistPage() {
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  const listScroll = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!admin) return;
@@ -150,10 +151,15 @@ export function AIReqAllowlistPage() {
   const currentPage = Math.min(page, lastPage);
   const visible = filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   const importLabel = zh ? "导入 XLSX" : "Import XLSX";
+  useLayoutEffect(() => {
+    // 分页行共用同一个滚动容器，换页时应从新页首行开始。
+    if (listScroll.current) listScroll.current.scrollTop = 0;
+  }, [currentPage, query, snapshot?.revision]);
+
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-      <div className={`${AIREQ_PAGE_CONTENT_CLASSNAME} space-y-5`}>
-        <header className="flex flex-wrap items-end justify-between gap-4">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className={`${AIREQ_PAGE_CONTENT_CLASSNAME} flex min-h-0 flex-1 flex-col gap-5`}>
+        <header className="flex shrink-0 flex-wrap items-end justify-between gap-4">
           <div className="space-y-1.5">
             <h1 className={AIREQ_PAGE_TITLE_CLASSNAME}>{title}</h1>
             <p className="text-ui-caption text-foreground-subtle">
@@ -290,9 +296,9 @@ export function AIReqAllowlistPage() {
             {snapshot && (
               <section
                 aria-label={title}
-                className="overflow-hidden rounded-xl border border-border bg-card"
+                className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card"
               >
-                <div className="flex items-center justify-between gap-3 border-b border-border p-3">
+                <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border p-3">
                   <Input
                     aria-label={zh ? "搜索白名单" : "Search allowlist"}
                     placeholder={
@@ -309,9 +315,15 @@ export function AIReqAllowlistPage() {
                     {zh ? `${filtered.length} 人` : `${filtered.length} people`}
                   </span>
                 </div>
-                <div className="overflow-x-auto">
+                <div
+                  ref={listScroll}
+                  role="region"
+                  aria-label={zh ? "白名单成员" : "Allowlist members"}
+                  tabIndex={0}
+                  className="min-h-0 flex-1 overflow-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-input-border-focused [scrollbar-gutter:stable]"
+                >
                   <table className="w-full min-w-[42rem] text-left text-ui-caption">
-                    <thead className="bg-surface">
+                    <thead className="sticky top-0 z-10 bg-surface shadow-[0_1px_0_var(--color-border)]">
                       <tr>
                         {headers.map(([cn, en]) => (
                           <th key={cn} scope="col" className="px-3 py-2 font-medium">
@@ -355,7 +367,10 @@ export function AIReqAllowlistPage() {
                   </table>
                 </div>
                 {lastPage > 0 && (
-                  <div className="flex items-center justify-end gap-2 border-t border-border p-2">
+                  <nav
+                    aria-label={zh ? "白名单分页" : "Allowlist pagination"}
+                    className="flex shrink-0 items-center justify-end gap-2 border-t border-border p-2"
+                  >
                     <Button
                       variant="ghost"
                       disabled={currentPage === 0}
@@ -363,7 +378,7 @@ export function AIReqAllowlistPage() {
                     >
                       {zh ? "上一页" : "Previous"}
                     </Button>
-                    <span className="text-ui-caption">
+                    <span aria-live="polite" className="text-ui-caption">
                       {currentPage + 1} / {lastPage + 1}
                     </span>
                     <Button
@@ -373,7 +388,7 @@ export function AIReqAllowlistPage() {
                     >
                       {zh ? "下一页" : "Next"}
                     </Button>
-                  </div>
+                  </nav>
                 )}
               </section>
             )}

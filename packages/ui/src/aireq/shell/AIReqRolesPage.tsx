@@ -134,9 +134,9 @@ export function AIReqRolesPage() {
   }
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-      <div className={`${AIREQ_PAGE_CONTENT_CLASSNAME} space-y-7`}>
-        <header className="flex flex-wrap items-end justify-between gap-4">
+    <main className="flex min-h-0 flex-1 flex-col">
+      <div className={`${AIREQ_PAGE_CONTENT_CLASSNAME} flex min-h-0 flex-1 flex-col gap-7`}>
+        <header className="flex shrink-0 flex-wrap items-end justify-between gap-4">
           <div className="min-w-0 space-y-1.5">
             <h1 className={AIREQ_PAGE_TITLE_CLASSNAME}>{zh ? "项目角色" : "Project roles"}</h1>
             {!administrator && (
@@ -175,7 +175,7 @@ export function AIReqRolesPage() {
         </header>
 
         {project && (
-          <div role="status" className="space-y-1 border-y border-border py-3">
+          <div role="status" className="shrink-0 space-y-1 border-y border-border py-3">
             <p className="font-medium">
               {zh ? `我的项目角色：${roleSummary}` : `My project role: ${roleSummary}`}
             </p>
@@ -196,7 +196,7 @@ export function AIReqRolesPage() {
           </div>
         )}
 
-        <div className="grid min-w-0 items-start gap-6 @min-[640px]/conversation:grid-cols-2">
+        <div className="grid min-h-0 min-w-0 flex-1 grid-rows-2 gap-6 @min-[640px]/conversation:grid-cols-2 @min-[640px]/conversation:grid-rows-1">
           {roles.map((role) => {
             const title = roleTitle(role);
             const heading = `role-list-${role}`;
@@ -206,8 +206,12 @@ export function AIReqRolesPage() {
                 .filter((member) => member.projectId === project?.id && member.role === role)
                 .sort((a, b) => a.employeeId.localeCompare(b.employeeId)) ?? [];
             return (
-              <section key={role} className="min-w-0 space-y-3" aria-labelledby={heading}>
-                <div className="flex items-center justify-between gap-3">
+              <section
+                key={role}
+                className="flex min-h-0 min-w-0 flex-col gap-3"
+                aria-labelledby={heading}
+              >
+                <div className="flex shrink-0 items-center justify-between gap-3">
                   <h2 id={heading} className="text-ui-lg font-semibold">
                     {title}
                   </h2>
@@ -231,9 +235,14 @@ export function AIReqRolesPage() {
                     {zh ? "添加" : "Add"}
                   </Button>
                 </div>
-                <div className="overflow-x-auto rounded-xl border border-card-border bg-card">
+                <div
+                  role="region"
+                  aria-label={zh ? `${title}成员` : `${title} list`}
+                  tabIndex={0}
+                  className="min-h-0 overflow-auto overscroll-contain rounded-xl border border-card-border bg-card focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-input-border-focused [scrollbar-gutter:stable]"
+                >
                   <table aria-labelledby={heading} className="w-full text-left text-ui-base">
-                    <thead className="border-b border-border bg-card text-ui-sm text-foreground">
+                    <thead className="sticky top-0 z-10 bg-card text-ui-sm text-foreground shadow-[0_1px_0_var(--color-border)]">
                       <tr>
                         <th scope="col" className="px-4 py-3 font-medium">
                           {zh ? "名称" : "Name"}

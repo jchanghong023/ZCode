@@ -1,8 +1,14 @@
 import { readFile } from "node:fs/promises";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
-import { expect, test, type Page } from "@playwright/test";
-import { openProjectRoles, redAdministrator, signIn } from "./aireq-discussion-browser.ts";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
+import {
+  openProjectRoles,
+  pickDirectoryPerson,
+  redAdministrator,
+  signIn,
+} from "./aireq-discussion-browser.ts";
 import { employeeAvatarOrigin, stubEmployeeAvatars } from "./employee-avatar-fixture.ts";
 
 const exact = (name: string) => ({ name, exact: true });
@@ -60,6 +66,95 @@ async function download(page: Page) {
   expect(file.suggestedFilename()).toBe("system-allowlist.xlsx");
   return readFile(await file.path());
 }
+
+async function verticalPositions(elements: Locator[]) {
+  return Promise.all(
+    elements.map(async (element) => {
+      await expect(element).toBeInViewport();
+      return (await element.boundingBox())!.y;
+    }),
+  );
+}
+
+test("长白名单滚动和翻页时保持页头、搜索、表头和分页位置", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await page.goto("/");
+  await signIn(page, redAdministrator);
+  await openAllowlist(page);
+
+  const members = page.getByRole("region", exact("白名单成员"));
+  const pagination = page.getByRole("navigation", exact("白名单分页"));
+  const firstRow = members.getByRole("row").nth(1);
+  const firstEmployee = await firstRow.getByRole("cell").first().innerText();
+  const fixed = [
+    page.getByRole("heading", exact("系统白名单")),
+    page.getByRole("button", exact("导入 XLSX")),
+    page.getByRole("textbox", exact("搜索白名单")),
+    members.getByRole("columnheader", exact("工号")),
+    pagination.getByRole("button", exact("下一页")),
+  ];
+  const positions = await verticalPositions(fixed);
+  const scrollTop = () => members.evaluate((element) => element.scrollTop);
+  await members.press("End");
+  await expect.poll(scrollTop).toBeGreaterThan(100);
+  expect(await verticalPositions(fixed)).toEqual(positions);
+
+  await pagination.getByRole("button", exact("下一页")).click();
+  await expect(pagination).toContainText(/2\s*\/\s*2/);
+  await expect.poll(scrollTop).toBe(0);
+  await expect(firstRow.getByRole("cell").first()).not.toHaveText(firstEmployee);
+  expect(await verticalPositions(fixed)).toEqual(positions);
+});
+
+test("项目角色长名单独立滚动且保留项目选择器、添加入口和表头", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1100, height: 600 });
+  await page.goto("/");
+  await signIn(page, redAdministrator);
+  await openProjectRoles(page);
+
+  const developers = page.getByRole("region", exact("开发名单成员"));
+  const testers = page.getByRole("region", exact("测试名单成员"));
+  const add = page.getByRole("button", exact("添加开发成员"));
+  const added: string[] = [];
+  try {
+    for (let index = 470; index < 480; index += 1) {
+      const candidate = `a${String(index).padStart(8, "0")}`;
+      const number = fixtureEmployeeNumber(candidate);
+      const cell = developers.getByRole("cell", { name: number, exact: false });
+      if (await cell.count()) continue;
+      await add.click();
+      await pickDirectoryPerson(page, page.getByRole("button", exact("选择成员")), candidate);
+      await page.getByRole("button", exact("确认添加")).click();
+      await expect(cell).toBeAttached();
+      added.push(number);
+    }
+    const fixed = [
+      page.getByRole("heading", exact("项目角色")),
+      page.getByRole("combobox", exact("项目")),
+      page.getByRole("status").filter({ hasText: "我的项目角色" }),
+      add,
+      developers.getByRole("columnheader", exact("工号")),
+      testers.getByRole("columnheader", exact("工号")),
+    ];
+    const positions = await verticalPositions(fixed);
+    const scrollTop = () => developers.evaluate((element) => element.scrollTop);
+    await developers.press("End");
+    await expect.poll(scrollTop).toBeGreaterThan(100);
+    expect(await verticalPositions(fixed)).toEqual(positions);
+    expect(await testers.evaluate((element) => element.scrollTop)).toBe(0);
+  } finally {
+    for (const number of added) {
+      const remove = developers.getByRole("button", exact(`从开发名单删除 ${number}`));
+      await remove.click();
+      await page
+        .getByRole("dialog", exact("删除角色成员"))
+        .getByRole("button", exact("确认删除"))
+        .click();
+      await expect(remove).toHaveCount(0);
+    }
+  }
+});
 
 test("白名单拒绝后可直接修改刚提交或缓存的账号", async ({ page }) => {
   const unlistedAccount = "q99999999";
