@@ -58,6 +58,7 @@ export function AIReqProposalTable() {
       hasStart: false,
       hasEnd: false,
     });
+  const tableReady = tableViewportWidth > 0 && columnConfig.ready;
   const autoFit = committed.autoFit === true;
   const actionsWidth = configuredColumns.includes("title") ? 152 : 184;
   const availableActions = reservedActions || actionsWidth;
@@ -242,6 +243,8 @@ export function AIReqProposalTable() {
     // 同时监听外部面板尺寸与表格列宽。横滚只在越过固定列边界时更新显示。
     const measure = () => {
       const width = viewport.clientWidth;
+      // 导航切页会隐藏列表。保留上次有效尺寸，避免把隐藏状态的零宽当成可见布局。
+      if (!width) return;
       const reservedActions = parseFloat(
         getComputedStyle(viewport).getPropertyValue("--actions-width"),
       );
@@ -331,6 +334,7 @@ export function AIReqProposalTable() {
               />
             </AIReqProposalFilters>
             <p
+              hidden={!tableReady}
               id={sortSummaryId}
               aria-live="polite"
               className="mt-1.5 text-ui-caption text-foreground-subtle"
@@ -350,15 +354,20 @@ export function AIReqProposalTable() {
               </div>
             )}
           </div>
+          {!tableReady && !columnConfig.error && (
+            <p role="status" className="px-4 py-5 text-foreground-subtle">
+              {zh ? "正在准备需求表格…" : "Preparing the requirements table…"}
+            </p>
+          )}
           {/* 滚动区作为行内 sr-only 文本的定位容器，避免其撑高外层面板并将表头滚出视野。 */}
           <div
             ref={tableScroll}
             role="region"
             aria-label={zh ? "需求表格" : "Requirements table"}
-            tabIndex={0}
+            tabIndex={tableReady ? 0 : undefined}
             data-scrolled-start={hasStart || undefined}
             data-scrolled-end={hasEnd || undefined}
-            className="relative min-h-0 overflow-auto scroll-pr-(--actions-width) outline-none [--actions-width:var(--wide-actions-width)] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-input-border-focused data-[scrolled-end=true]:[&_[data-pinned=end]]:shadow-[-4px_0_8px_-5px_var(--color-foreground-subtle)] @min-[520px]/conversation:@max-[620px]/conversation:[--actions-width:72px] @max-[520px]/conversation:[--actions-width:56px] @min-[760px]/conversation:scroll-pl-(--identity-width) @min-[760px]/conversation:data-[scrolled-start=true]:[&_[data-pinned=start]]:shadow-[4px_0_8px_-5px_var(--color-foreground-subtle)]"
+            className="relative min-h-0 overflow-auto scroll-pr-(--actions-width) [scrollbar-gutter:stable] outline-none [--actions-width:var(--wide-actions-width)] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-input-border-focused data-[scrolled-end=true]:[&_[data-pinned=end]]:shadow-[-4px_0_8px_-5px_var(--color-foreground-subtle)] @min-[520px]/conversation:@max-[620px]/conversation:[--actions-width:72px] @max-[520px]/conversation:[--actions-width:56px] @min-[760px]/conversation:scroll-pl-(--identity-width) @min-[760px]/conversation:data-[scrolled-start=true]:[&_[data-pinned=start]]:shadow-[4px_0_8px_-5px_var(--color-foreground-subtle)]"
             style={
               {
                 "--wide-actions-width": `${actionsWidth}px`,
@@ -367,6 +376,7 @@ export function AIReqProposalTable() {
             }
           >
             <table
+              hidden={!tableReady}
               role="table"
               className="w-full table-fixed text-left text-ui-base"
               style={{ minWidth: `calc(${tableWidth}px + var(--actions-width))` }}
@@ -457,7 +467,7 @@ export function AIReqProposalTable() {
               </tbody>
             </table>
           </div>
-          {!filtered.length && (
+          {tableReady && !filtered.length && (
             <div className="border-t border-border/60 px-4 py-8 text-center text-ui-base">
               <p className="font-medium">
                 {scopedGroups.length && hasFilters
@@ -487,7 +497,10 @@ export function AIReqProposalTable() {
               )}
             </div>
           )}
-          <footer className="group-data-[aireq-split]/panes:mt-auto flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5 @min-[760px]/conversation:px-4">
+          <footer
+            hidden={!tableReady}
+            className="group-data-[aireq-split]/panes:mt-auto flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5 @min-[760px]/conversation:px-4"
+          >
             <span className="text-ui-sm tabular-nums text-foreground-subtle" role="status">
               {countText}
               {pageCount > 1 && (

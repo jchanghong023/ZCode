@@ -168,12 +168,21 @@ export function AIReqProposalRow({
       {elapsed === undefined ? "—" : formatProposalDwellTime(elapsed, zh)}
     </span>
   );
-  const stage = editable?.has("process") ? (
-    <AIReqIRQuickEdit target={selection} field="process" value={item.process} zh={zh} />
-  ) : item.process ? (
+  const stageValue = item.process ? (
     <span data-aireq-theme-stage={item.process}>{proposalProcessLabel(item.process, zh)}</span>
   ) : (
     "—"
+  );
+  const stage = canEdit ? (
+    <AIReqIRQuickEdit
+      target={selection}
+      field="process"
+      value={item.process}
+      zh={zh}
+      readOnly={editable?.has("process") ? undefined : stageValue}
+    />
+  ) : (
+    stageValue
   );
   function discussPrimary() {
     if (primaryAgent) ai.select({ ...selection, discussionPhase: primaryAgent });
@@ -189,7 +198,7 @@ export function AIReqProposalRow({
   }
   function cellEditor(column: ProposalColumn, display?: ReactNode) {
     const field = sourceFieldByColumn[column] ?? column;
-    if (!editable?.has(field)) return display;
+    if (!canEdit) return display;
     const label =
       column === "estimatedWorkloadManday"
         ? zh
@@ -197,7 +206,13 @@ export function AIReqProposalRow({
           : "Estimated workload"
         : proposalColumns[column][zh ? "zh" : "en"];
     return (
-      <AIReqIRCellEdit target={selection} field={field} label={label} zh={zh}>
+      <AIReqIRCellEdit
+        target={selection}
+        field={field}
+        label={label}
+        zh={zh}
+        enabled={editable?.has(field) === true}
+      >
         {display}
       </AIReqIRCellEdit>
     );
@@ -215,21 +230,8 @@ export function AIReqProposalRow({
         return dwell;
       case "version":
         return <DocumentVersion item={item} zh={zh} onOpen={openDocuments} />;
-      case "priorityLevel":
-        if (editable?.has("priorityLevel")) {
-          const priority = item.cloudFields?.priorityLevel;
-          return (
-            <AIReqIRQuickEdit
-              target={selection}
-              field="priorityLevel"
-              value={
-                typeof priority === "string" || typeof priority === "number" ? priority : undefined
-              }
-              zh={zh}
-            />
-          );
-        }
-        return (
+      case "priorityLevel": {
+        const display = (
           <RequirementCell
             column={column}
             item={item}
@@ -238,6 +240,21 @@ export function AIReqProposalRow({
             locale={locale}
           />
         );
+        const priority = item.cloudFields?.priorityLevel;
+        return canEdit ? (
+          <AIReqIRQuickEdit
+            target={selection}
+            field="priorityLevel"
+            value={
+              typeof priority === "string" || typeof priority === "number" ? priority : undefined
+            }
+            zh={zh}
+            readOnly={editable?.has("priorityLevel") ? undefined : display}
+          />
+        ) : (
+          display
+        );
+      }
       default:
         return cellEditor(
           column,
@@ -281,7 +298,7 @@ export function AIReqProposalRow({
                 {cellEditor("title")}
               </div>
               {dwellPlacement === "title" && (
-                <span className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-ui-caption text-foreground-subtle">
+                <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-caption text-foreground-subtle">
                   {showProcessInTitle && stage}
                   {dwell}
                 </span>

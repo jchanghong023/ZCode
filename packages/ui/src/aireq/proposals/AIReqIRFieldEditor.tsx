@@ -491,16 +491,21 @@ export function AIReqIRCellEdit({
   field,
   label,
   zh,
+  enabled,
   children,
 }: {
   target: AIReqObjectRef;
   field: string;
   label: string;
   zh: boolean;
+  enabled: boolean;
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const name = zh ? `编辑${label}` : `Edit ${label}`;
+  const slot = `relative flex min-h-6 min-w-0 items-center ${children ? "w-full" : "w-6 shrink-0 justify-center"}`;
+  const display = children && <span className="min-w-0 w-full">{children}</span>;
+  if (!enabled) return <span className={slot}>{display}</span>;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -508,9 +513,9 @@ export function AIReqIRCellEdit({
           type="button"
           aria-label={name}
           title={name}
-          className={`relative flex min-h-6 min-w-0 cursor-pointer items-center rounded-sm text-left outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-input-border-focused ${children ? "w-full" : "shrink-0 px-1.5"}`}
+          className={`${slot} cursor-pointer rounded-sm [text-align:inherit] outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-input-border-focused`}
         >
-          {children && <span className="min-w-0">{children}</span>}
+          {display}
           <Pencil
             aria-hidden="true"
             className={`size-3 shrink-0 text-foreground-subtle ${children ? "pointer-events-none absolute -right-3 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100" : ""}`}
@@ -562,11 +567,13 @@ export function AIReqIRQuickEdit({
   field,
   value,
   zh,
+  readOnly,
 }: {
   target: AIReqObjectRef;
   field: keyof typeof quickOptions;
   value?: string | number;
   zh: boolean;
+  readOnly?: ReactNode;
 }) {
   const source = useAIReqDataSource();
   const [saving, setSaving] = useState(false);
@@ -663,8 +670,16 @@ export function AIReqIRQuickEdit({
   }
   const shown = value === undefined ? "" : String(value);
   const placeholder = shown ? renderValue(shown) : "—";
+  const slot = "inline-flex min-h-7 w-16 max-w-full flex-wrap items-center gap-1";
+  if (readOnly !== undefined) {
+    return (
+      <span className={slot}>
+        <span className="max-w-full truncate">{readOnly}</span>
+      </span>
+    );
+  }
   return (
-    <div className="inline-flex min-w-0 flex-wrap items-center gap-1">
+    <span className={slot}>
       <Select
         open={open}
         onOpenChange={(next) => {
@@ -681,7 +696,7 @@ export function AIReqIRQuickEdit({
           aria-disabled={saving || undefined}
           size="sm"
           variant="outline"
-          className="min-h-7 min-w-14 gap-1 px-1.5 text-ui-caption"
+          className="min-h-7 w-16 max-w-full gap-1 px-1.5 text-ui-caption"
           indicator={
             saving ? (
               <LoaderCircle
@@ -751,6 +766,6 @@ export function AIReqIRQuickEdit({
           </PopoverContent>
         </Popover>
       )}
-    </div>
+    </span>
   );
 }

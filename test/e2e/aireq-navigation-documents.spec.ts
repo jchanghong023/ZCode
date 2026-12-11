@@ -2175,6 +2175,80 @@ test("IR 字段使用同步后的 PI 和迭代选项，并可编辑健康状态�
   );
 });
 
+test("窄桌面列表等列就绪再显示，字段目录返回前后保持布局且可快改", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const hold = await holdAIReqReply(page);
+  await enterWorkbench(page, "g00000000");
+  const title = "虚构长需求标题用于检验编辑入口出现前后的标题宽度与换行保持稳定";
+  await withSourceProject("布局稳定", [{ title, original: "虚构需求正文" }], async (project) => {
+    await refreshToInclude(page, project.name);
+    const preferences = hold("proposalTable.readPreferences");
+    await openProjectRequirements(page, project.name);
+    const heldPreferences = await preferences;
+    const list = page.getByRole("region", { name: "需求列表", exact: true });
+    const table = list.getByRole("table");
+    await expect(list.getByText("正在准备需求表格…", { exact: true })).toBeVisible();
+    await expect(table).toBeHidden();
+
+    const firstVisibleHeaders = list.evaluate(
+      (element) =>
+        new Promise<string[]>((resolve) => {
+          function measure() {
+            const table = element.querySelector("table");
+            if (table?.getBoundingClientRect().width) {
+              resolve(
+                [...table.querySelectorAll("thead th")].map(
+                  (cell) => cell.textContent?.trim() ?? "",
+                ),
+              );
+            } else requestAnimationFrame(measure);
+          }
+          requestAnimationFrame(measure);
+        }),
+    );
+    const fields = hold("requirements.editableFields");
+    heldPreferences.release();
+    const heldFields = await fields;
+    const row = table.getByRole("row").filter({ has: requirement(page, title) });
+    const progress = row.getByRole("combobox", { name: "编辑进展", exact: true });
+    const geometry = () =>
+      row.evaluate((element) => {
+        const dimensions = (node: Element) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return [x, y, width, height];
+        };
+        return [
+          dimensions(element),
+          ...Array.from(element.children, dimensions),
+          dimensions(element.querySelector("[data-aireq-control-label]")!),
+        ];
+      });
+    let before: number[][];
+    try {
+      expect(await firstVisibleHeaders).toEqual(
+        expect.arrayContaining(["进展", "停留时间", "预估|卷积工作量"]),
+      );
+      await expect(progress).toHaveCount(0);
+      before = await geometry();
+    } finally {
+      heldFields.release();
+    }
+    await expect(progress).toHaveText("分析");
+    await expect(row.getByRole("button", { name: "编辑标题", exact: true })).toBeVisible();
+    expect(await geometry()).toEqual(before);
+    const developerColumn = table.getByRole("columnheader", { name: /开发责任人/ });
+    await expect(developerColumn).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(developerColumn).toBeVisible();
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await expect(developerColumn).toHaveCount(0);
+    await progress.click();
+    await page.getByRole("option", { name: "开发", exact: true }).click();
+    await expect(progress).toHaveText("开发");
+  });
+});
+
 test("列表快改遇到外部冲突时保留选择，核对后由用户重试", async ({ page }) => {
   await enterWorkbench(page, "g00000000");
   const title = "虚构快改冲突验收";
