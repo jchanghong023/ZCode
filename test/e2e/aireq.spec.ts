@@ -207,9 +207,20 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await expect(rowMenu).toBeFocused();
 
     const detail = await openRequirementDetails(page);
+    const fieldsPanel = detail.getByRole("complementary", { name: "需求信息", exact: true });
+    const editDetails = fieldsPanel.getByRole("button", { name: "编辑字段", exact: true });
+    await expect(editDetails).toBeVisible();
+    await expect(
+      detail.locator('[data-slot="dialog-header"]').getByRole("button", { name: "编辑字段" }),
+    ).toHaveCount(0);
+    const descriptionPanel = detail.getByRole("region", { name: "描述和评论", exact: true });
+    expect((await fieldsPanel.boundingBox())!.x).toBeGreaterThan(
+      (await descriptionPanel.boundingBox())!.x,
+    );
     const operations = history.locator("ol > li");
     await historyButton.press("Enter");
     await expect(historyButton).toBeFocused();
+    await expect(editDetails).toBeHidden();
     await expect(operations).toHaveCount(3);
     const statusOperation = operations.last();
     await expect(statusOperation).toContainText("属性编辑");
@@ -219,7 +230,7 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await expect(history).not.toContainText("演示关联人员");
     await historyButton.click();
     await expect(historyButton).toHaveAttribute("aria-pressed", "false");
-    await detail.getByRole("button", { name: "编辑字段", exact: true }).press("Enter");
+    await editDetails.press("Enter");
     const detailEditor = detail.getByRole("complementary", { name: "编辑字段", exact: true });
     await expect(detailEditor.getByRole("textbox", { name: "搜索字段" })).toBeFocused();
     await expect(
@@ -299,8 +310,7 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await historyButton.click();
     await detailEditor.getByRole("button", { name: "采用当前值", exact: true }).click();
 
-    await detail.getByRole("button", { name: "返回需求信息", exact: true }).click();
-    const editDetails = detail.getByRole("button", { name: "编辑字段", exact: true });
+    await detailEditor.getByRole("button", { name: "返回需求信息", exact: true }).click();
     await expect(editDetails).toBeFocused();
     await editDetails.click();
 

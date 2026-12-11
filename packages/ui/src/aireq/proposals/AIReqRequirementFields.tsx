@@ -1,5 +1,7 @@
+import type { ReactNode } from "react";
+import { ChevronRight, Pencil } from "lucide-react";
+import { Button } from "@/components/ui/button.js";
 import { displayEmployeeNumber } from "../identity.js";
-import { ChevronRight } from "lucide-react";
 import { AIREQ_CLOUD_PROPOSAL_COLUMNS, type AIReqRequirementDetails } from "../contract.js";
 import { proposalColumns } from "./proposalColumns.js";
 
@@ -82,6 +84,60 @@ const disclosureClass =
 const chevronClass = "size-3.5 shrink-0 text-foreground-subtle group-open:rotate-90";
 
 export function AIReqRequirementFields({
+  panelId,
+  onToggleEdit,
+  editor,
+  fields,
+  zh,
+}: {
+  panelId: string;
+  onToggleEdit?: () => void;
+  editor?: ReactNode;
+  fields: AIReqRequirementDetails["fields"];
+  zh: boolean;
+}) {
+  const editLabel = zh ? "编辑字段" : "Edit fields";
+  const label = editor ? editLabel : zh ? "需求信息" : "Requirement information";
+  return (
+    <aside
+      aria-label={label}
+      className="flex min-h-0 min-w-0 flex-col gap-3 border-l border-border bg-surface px-4 py-5 lg:px-6"
+    >
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <h2 className="text-ui-lg font-semibold">{label}</h2>
+        {onToggleEdit && (
+          <Button
+            type="button"
+            size="sm"
+            variant={editor ? "ghost" : "outline"}
+            aria-expanded={Boolean(editor)}
+            aria-controls={panelId}
+            onClick={(event) => {
+              if (editor) event.currentTarget.focus({ preventScroll: true });
+              onToggleEdit();
+            }}
+          >
+            {!editor && <Pencil aria-hidden="true" />}
+            {editor ? (zh ? "返回需求信息" : "Back to requirement information") : editLabel}
+          </Button>
+        )}
+      </div>
+      <div
+        id={panelId}
+        tabIndex={editor ? undefined : 0}
+        className={
+          editor
+            ? "flex min-h-0 flex-1 flex-col"
+            : "min-h-0 overflow-auto overscroll-contain rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-input-border-focused"
+        }
+      >
+        {editor || <RequirementFieldValues fields={fields} zh={zh} />}
+      </div>
+    </aside>
+  );
+}
+
+function RequirementFieldValues({
   fields,
   zh,
 }: {
@@ -93,8 +149,6 @@ export function AIReqRequirementFields({
   const other = Object.keys(fieldLabels).filter(
     (key) => !overview.includes(key) && values.has(key),
   );
-  const label = zh ? "需求信息" : "Requirement information";
-
   function fieldRow(name: string) {
     return (
       <div
@@ -111,12 +165,7 @@ export function AIReqRequirementFields({
     );
   }
   return (
-    <aside
-      aria-label={label}
-      tabIndex={0}
-      className="min-h-0 min-w-0 overflow-auto overscroll-contain border-l border-border bg-surface px-5 py-5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-input-border-focused lg:px-6"
-    >
-      <h2 className="mb-3 text-ui-lg font-semibold">{label}</h2>
+    <>
       <dl className="mb-4 divide-y divide-border">{overview.map(fieldRow)}</dl>
       {other.length > 0 && (
         <details className="group border-t border-border">
@@ -147,6 +196,6 @@ export function AIReqRequirementFields({
           ))}
         </dl>
       </details>
-    </aside>
+    </>
   );
 }

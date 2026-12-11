@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { FileText, History, Maximize2, MessageSquareText, Pencil, Trash2 } from "lucide-react";
+import { FileText, History, Maximize2, MessageSquareText, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import {
@@ -103,7 +103,6 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
   const source = useAIReqDataSource();
   const description = useRef<HTMLElement>(null);
   const commentList = useRef<HTMLElement>(null);
-  const editTrigger = useRef<HTMLButtonElement>(null);
   const pendingDetailSection = useRef<HTMLElement | null>(null);
   const historyPanelId = useId();
   const editorId = useId();
@@ -146,27 +145,9 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
     } else if (element) focusDetailSection(element);
   }
   const agent = item && primaryDiscussionAgent(item);
-  const editLabel = zh ? "编辑字段" : "Edit fields";
   const header = item && (
     <AIReqRequirementDetailsHeader item={item} zh={zh}>
       <div className="flex flex-wrap items-center gap-2">
-        {detail && canEdit && (
-          <Button
-            ref={editTrigger}
-            type="button"
-            variant="outline"
-            aria-expanded={editingFields}
-            aria-controls={editingFields ? editorId : undefined}
-            onClick={() => {
-              if (editingFields) editTrigger.current?.focus({ preventScroll: true });
-              setShowHistory(false);
-              setEditingFields((open) => !open);
-            }}
-          >
-            <Pencil aria-hidden="true" />
-            {editingFields ? (zh ? "返回需求信息" : "Back to requirement information") : editLabel}
-          </Button>
-        )}
         {detail && source.capabilities.canAccessCloudComments && (
           <nav aria-label={zh ? "详情导航" : "Details navigation"} className="flex flex-wrap gap-1">
             <Button variant="ghost" onClick={() => jumpTo(description.current)}>
@@ -285,31 +266,30 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
               )}
             </div>
           </div>
-          {editingFields ? (
-            <aside
-              id={editorId}
-              aria-label={editLabel}
-              className="flex min-h-0 min-w-0 flex-col gap-3 border-l border-border bg-surface px-4 py-5 lg:px-6"
-            >
-              <h2 className="text-ui-lg font-semibold">{editLabel}</h2>
-              <AIReqIRFieldEditor
-                target={{ projectId, irId }}
-                zh={zh}
-                readonlyWorkload={
-                  detail.fields.find(({ name }) => name === "sumWorkloadManday")?.value
-                }
-                onReceipt={({ detail, target }) => {
-                  if (target.irId !== irId || target.projectId !== projectId) {
-                    setEditingFields(false);
-                    return;
+          <AIReqRequirementFields
+            panelId={editorId}
+            fields={detail.fields}
+            zh={zh}
+            onToggleEdit={canEdit ? () => setEditingFields((open) => !open) : undefined}
+            editor={
+              editingFields && (
+                <AIReqIRFieldEditor
+                  target={{ projectId, irId }}
+                  zh={zh}
+                  readonlyWorkload={
+                    detail.fields.find(({ name }) => name === "sumWorkloadManday")?.value
                   }
-                  setRead({ source, attempt, detail });
-                }}
-              />
-            </aside>
-          ) : (
-            <AIReqRequirementFields fields={detail.fields} zh={zh} />
-          )}
+                  onReceipt={({ detail, target }) => {
+                    if (target.irId !== irId || target.projectId !== projectId) {
+                      setEditingFields(false);
+                      return;
+                    }
+                    setRead({ source, attempt, detail });
+                  }}
+                />
+              )
+            }
+          />
         </div>
         {showHistory && (
           <AIReqOperationHistory id={historyPanelId} operations={detail.operationHistory} zh={zh} />
