@@ -304,6 +304,10 @@ clouddragon ir update IR20990101000001 --project gexample0001 --field-json 'labe
 
 `ir update` 至少需要一个更新字段。进展和详情字段需分开提交。结果包含 `business_no`、`item_id`、`changed`、`before` 和服务端回读的 `ir`。`changed` 和 `before` 分别给出变化字段的新值和原值。详情字段使用门户字段名，例如 `priorityLevel` 和 `expectedImplementationDate`。
 
+- 判断是否需要写入及确认回读时，字符串忽略首尾空白。如果所有字段都等价，命令不发起写入，成功返回 `changed: {}` 和 `before: {}`。AIReq 接受该回执且不新增操作历史。
+- 计划开发结束时间、计划测试结束时间和用户期望交付时间可按日期提交。回读可能使用同一天的 ISO UTC 零点，例如 `2099-03-01T00:00:00.000Z`，CLI 将其与 `2099-03-01` 视为等价。AIReq 在 CLI 出错后自行回读时仍按现有的原值比较规则核对。
+- 即使 IR 或字段元数据省略了 `labels`，也可用 `--field-json 'labels=[…]'` 设置标签，或用 `--field-json 'labels=[]'` 清空。标签缺失或已为空时，清空会成功返回空变更。AIReq 编辑入口仍以 `ir fields` 为准，真实 CLI 是否会在缺失时返回 `labels` 字段行待验证。
+
 真实云龙接受工号或登录名，人员字段回读可能返回「姓名 工号」。修改责任人可能联动当前责任人，已知例子是修改 `de` 时，`delivererOwner` 随之变更。用 `ir show` 核对当前责任人，必要时通过 `--current-owner` 单独调整。**待验证**：真实云龙的 `before`／`changed` 是否包含联动字段。AIReq 操作历史继续以本次写入回执为依据。
 
 离线 CLI 支持上述人员快捷参数。已有 IR 的开发责任人改为非空值时，离线回读会显示更新后的当前责任人。若同一提交显式设置当前责任人，则保留显式值。离线模拟把联动值放在回读的 `ir` 中，`before`／`changed` 仅报告显式提交的变更。这是离线约定。人员值使用虚构账号，保存传入的字符串。
@@ -312,9 +316,9 @@ clouddragon ir update IR20990101000001 --project gexample0001 --field-json 'labe
 
 `ir fields` 返回 `business_no`、`item_id`、需求域对象 `domain: {id, name}`、可编辑字段数 `count`、只读属性数 `read_only_count` 以及对应的 `fields` 和 `read_only` 数组。可编辑字段包含 `field`、`portal_field`、`label`、`source`、`type`、`required`、`options` 和 `current`，更新时使用 `field`。只读项包含 `field` 和 `value`。离线 CLI 采用相同的响应结构，字段范围和选项由离线目录及当前 IR 决定。
 
-更新接受 `title` 和 `deil`，分别映射到 `name` 和 `description`。`mkscustfield<number>` 的值同时存入 IR 顶层和 `customProps`，已有其他自定义属性保留。自定义多选的 JSON 字符串数组按门户约定以分号连接，回执及回读返回连接后的字符串。值一致时返回空的 `changed` 和 `before`，不发起写入。只读字段（如 `id`、`businessNo`、`creator`、`modifiedDate`、`baseline`、`sumWorkloadManday`）在写入前以退出码 1 和 `CloudDragonError` 拒绝。`--field process=阶段` 必须单独使用，混用或无效进展返回退出码 2 和 `ArgumentError`。离线换域使用同项目内的目标域 ID 或名称，模拟 IR 保留业务号。
+更新接受 `title` 和 `deil`，分别映射到 `name` 和 `description`。`mkscustfield<number>` 的值同时存入 IR 顶层和 `customProps`，已有其他自定义属性保留。自定义多选的 JSON 字符串数组按门户约定以分号连接，回执及回读返回连接后的字符串。只读字段（如 `id`、`businessNo`、`creator`、`modifiedDate`、`baseline`、`sumWorkloadManday`）在写入前以退出码 1 和 `CloudDragonError` 拒绝。`--field process=阶段` 必须单独使用，混用或无效进展返回退出码 2 和 `ArgumentError`。离线换域使用同项目内的目标域 ID 或名称，模拟 IR 保留业务号。
 
-用独立数据库验证多个进程间的写入与 `ir show` 回读，以及参数错误时的整批拒绝。离线 CLI 模拟门户忽略 `businessCode`、`correspondingCategory`、`trustCategory`、`verificationPolicy`、`implTracingState`、`pmsRRNumber` 和 `industry` 的行为。混合更新时，可写字段仍可回读，未确认字段返回 `UpdateUnconfirmedError`。
+用独立数据库验证多个进程间的写入与 `ir show` 回读，以及参数错误时的整批拒绝。离线 CLI 将原本按 ISO UTC 零点保存的字段继续存为 ISO UTC 零点，并按等价规则核对回读。新建且未设置标签的离线 IR 模拟数据和字段目录都缺少 `labels` 的情形。离线 CLI 模拟门户忽略 `businessCode`、`correspondingCategory`、`trustCategory`、`verificationPolicy`、`implTracingState`、`pmsRRNumber` 和 `industry` 的行为。混合更新时，可写字段仍可回读，未确认字段返回 `UpdateUnconfirmedError`。
 
 ## CLI 评论操作
 
@@ -344,3 +348,5 @@ AIReq 会显式传入 IR 所属的 `--domain`。服务端新增评论使用 `com
 pip install -e . pytest
 pytest
 ```
+
+在 ZCode 仓库运行 `bun test test/ut/clouddragon-mock-fields.test.ts` 可验证离线 CLI 的空变更回执、ISO 日期回读及标签缺失场景。

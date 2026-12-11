@@ -43,9 +43,9 @@ const fields = new Map([
   ["relatedOwner", { label: "关联责任人", type: "array", split: true }],
   ["te", { label: "测试责任人", type: "string" }],
   ["delivererOwner", { label: "当前责任人", type: "string" }],
-  ["developEndTime", { label: "计划开发结束时间", type: "string" }],
-  ["testingEndTime", { label: "计划测试结束时间", type: "string" }],
-  ["expectedImplementationDate", { label: "用户期望交付时间", type: "string" }],
+  ["developEndTime", { label: "计划开发结束时间", type: "string", date: true }],
+  ["testingEndTime", { label: "计划测试结束时间", type: "string", date: true }],
+  ["expectedImplementationDate", { label: "用户期望交付时间", type: "string", date: true }],
   ["demandSource", { label: "需求来源", type: "string" }],
   ["netype", { label: "架构元素", type: "json" }],
   ["subType", { label: "需求类型", type: "string" }],
@@ -138,6 +138,20 @@ function currentValue(ir, field) {
   return isCustomField(field) ? (customProperty(ir, field)?.value ?? null) : null;
 }
 
+const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+const isoMidnight = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0{1,3})?Z$/;
+
+function comparableValue(field, value) {
+  if (field === "labels" && (value == null || (Array.isArray(value) && !value.length))) return null;
+  if (typeof value !== "string") return value;
+  const text = value.trim();
+  return fields.get(field)?.date ? (isoMidnight.exec(text)?.[1] ?? text) : text;
+}
+
+function sameFieldValue(field, previous, next) {
+  return isDeepStrictEqual(comparableValue(field, previous), comparableValue(field, next));
+}
+
 export function describeIrFields(ir, domains) {
   const customFields = [
     ...new Set([
@@ -148,16 +162,18 @@ export function describeIrFields(ir, domains) {
         .filter(isCustomField),
     ]),
   ];
-  const editable = [...fields].map(([field, spec]) => ({
-    field,
-    portal_field: { name: "title", description: "deil" }[field] ?? field,
-    label: spec.label,
-    source: "SYSTEM",
-    type: "",
-    required: spec.required ?? false,
-    options: field === "domain" ? domains.map(({ name }) => name) : (spec.options ?? []),
-    current: currentValue(ir, field),
-  }));
+  const editable = [...fields]
+    .filter(([field]) => field !== "labels" || Object.hasOwn(ir, field))
+    .map(([field, spec]) => ({
+      field,
+      portal_field: { name: "title", description: "deil" }[field] ?? field,
+      label: spec.label,
+      source: "SYSTEM",
+      type: "",
+      required: spec.required ?? false,
+      options: field === "domain" ? domains.map(({ name }) => name) : (spec.options ?? []),
+      current: currentValue(ir, field),
+    }));
   editable.push(
     ...customFields.map((field) => {
       const current = currentValue(ir, field);
@@ -268,14 +284,23 @@ export function applyFieldUpdates(ir, updates) {
     const custom = isCustomField(field);
     const property = custom ? customProperty(ir, field) : undefined;
     if (
-      isDeepStrictEqual(previous, value) &&
+      sameFieldValue(field, previous, value) &&
       (!custom ||
-        (Object.hasOwn(ir, field) && property && isDeepStrictEqual(property.value, value)))
+        (Object.hasOwn(ir, field) && property && sameFieldValue(field, property.value, value)))
     )
       continue;
+    // 已按 ISO 零点存储的日期沿用原格式，回读时可与提交的纯日期核对。
+    const saved =
+      fields.get(field)?.date &&
+      typeof previous === "string" &&
+      isoMidnight.test(previous.trim()) &&
+      typeof value === "string" &&
+      dateOnly.test(value.trim())
+        ? `${value.trim()}T00:00:00.000Z`
+        : value;
     before[field] = previous;
-    ir[field] = value;
-    changed[field] = value;
+    ir[field] = saved;
+    changed[field] = saved;
     if (custom) {
       if (property) property.value = value;
       else ir.customProps = [...customProperties(ir), { name: field, value }];
@@ -288,8 +313,8 @@ export function unconfirmedFields(ir, updates) {
   return [...updates]
     .filter(
       ([field, value]) =>
-        !isDeepStrictEqual(currentValue(ir, field), value) ||
-        (isCustomField(field) && !isDeepStrictEqual(customProperty(ir, field)?.value, value)),
+        !sameFieldValue(field, currentValue(ir, field), value) ||
+        (isCustomField(field) && !sameFieldValue(field, customProperty(ir, field)?.value, value)),
     )
     .map(([field]) => field);
 }

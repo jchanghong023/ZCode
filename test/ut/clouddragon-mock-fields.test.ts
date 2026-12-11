@@ -30,10 +30,14 @@ function command(action: string, ...args: string[]) {
   return invoke("ir", action, ir, ...args);
 }
 
-function read(action: string, ...args: string[]) {
-  const result = command(action, ...args);
+function readCommand(...args: string[]) {
+  const result = invoke(...args);
   expect(result.status, result.stderr).toBe(0);
   return JSON.parse(result.stdout).data;
+}
+
+function read(action: string, ...args: string[]) {
+  return readCommand("ir", action, ir, ...args);
 }
 
 function expectError(status: number, type: string, action: string, ...args: string[]) {
@@ -193,6 +197,71 @@ test("只读键、无效 JSON、混合进展更新均在写入前拒绝", () => 
   expect(next.changed).toEqual({ process: "测试" });
   expect(read("show").ir).toMatchObject({ process: "测试", turnTestTime: next.ir.modifiedDate });
   expect(read("update", "--process", "完成").changed).toEqual({ process: "完成" });
+});
+
+test("只差首尾空白的更新返回空回执并保留已存 IR", () => {
+  const stored = read("update", "--field", "title=  虚构需求标题  ").ir;
+  expect(stored.name).toBe("  虚构需求标题  ");
+  const receipt = read("update", "--field", "title=虚构需求标题");
+  expect(receipt).toMatchObject({ ir: stored });
+  expect(receipt.changed).toEqual({});
+  expect(receipt.before).toEqual({});
+  expect(read("show").ir).toEqual(stored);
+});
+
+test("日期写入以 ISO UTC 零点回读，同日保持不变", () => {
+  const dates = ["developEndTime", "testingEndTime", "expectedImplementationDate"];
+  read("update", ...dates.flatMap((field) => ["--field", `${field}=2099-03-01T00:00:00.000Z`]));
+  const update = read("update", ...dates.flatMap((field) => ["--field", `${field}=2099-03-02`]));
+  const storedDates = Object.fromEntries(dates.map((field) => [field, "2099-03-02T00:00:00.000Z"]));
+  expect(update.changed).toEqual(storedDates);
+  const stored = read("show").ir;
+  expect(stored).toMatchObject(storedDates);
+  expect(update.ir).toEqual(stored);
+
+  const receipt = read("update", ...dates.flatMap((field) => ["--field", `${field}=2099-03-02`]));
+  expect(receipt.changed).toEqual({});
+  expect(receipt.before).toEqual({});
+  expect(receipt.ir).toEqual(stored);
+});
+
+test("IR 和字段目录缺少 labels 时仍可通过 CLI 设置和清空标签", () => {
+  const { business_no: created } = readCommand(
+    "ir",
+    "create",
+    "--domain",
+    "900001",
+    "--name",
+    "虚构标签需求",
+  );
+  const query = (action: string, ...args: string[]) => readCommand("ir", action, created, ...args);
+  const initial = query("show").ir;
+  const metadata = query("fields");
+  expect(initial).not.toHaveProperty("labels");
+  expect([...metadata.fields, ...metadata.read_only].map(({ field }) => field)).not.toContain(
+    "labels",
+  );
+
+  const clearMissing = query("update", "--field-json", "labels=[]");
+  expect(clearMissing.changed).toEqual({});
+  expect(clearMissing.before).toEqual({});
+  expect(clearMissing.ir).toEqual(initial);
+
+  const labels = [{ id: "990099", title: "虚构标签", category: "domain" }];
+  expect(query("update", "--field-json", `labels=${JSON.stringify(labels)}`).changed).toEqual({
+    labels,
+  });
+  expect(query("show").ir.labels).toEqual(labels);
+  expect(query("fields").fields).toContainEqual(
+    expect.objectContaining({ field: "labels", current: labels }),
+  );
+  expect(query("update", "--field-json", "labels=[]").changed).toEqual({ labels: [] });
+  const empty = query("show").ir;
+  expect(empty.labels).toEqual([]);
+  const clearEmpty = query("update", "--field-json", "labels=[]");
+  expect(clearEmpty.changed).toEqual({});
+  expect(clearEmpty.before).toEqual({});
+  expect(clearEmpty.ir).toEqual(empty);
 });
 
 test("忽略的字段报告未确认，同批可写字段仍持久化", () => {
