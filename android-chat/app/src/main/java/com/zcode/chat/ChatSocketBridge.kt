@@ -2,8 +2,8 @@ package com.zcode.chat
 
 import android.os.Handler
 import android.os.Looper
-import androidx.webkit.JavaScriptReplyProxy
-import androidx.webkit.WebMessageCompat
+import android.util.Base64
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -13,32 +13,48 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONException
 import org.json.JSONObject
+import java.net.InetAddress
+import java.net.Proxy
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
-internal class ChatSocketBridge {
+internal class ChatSocketReply(val text: (String) -> Unit, val frame: (ByteArray) -> Unit)
+
+internal class ChatSocketBridge(private val lan: LanDiscovery) {
     private val main = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .build()
     private val sockets = mutableMapOf<UInt, WebSocket>()
+    private val discoveries = mutableMapOf<UInt, Future<*>>()
+    private val discoveryWorker = Executors.newFixedThreadPool(2)
 
-    fun receive(message: WebMessageCompat, reply: JavaScriptReplyProxy) {
-        when (message.type) {
-            WebMessageCompat.TYPE_STRING -> control(message.data ?: return, reply)
-            WebMessageCompat.TYPE_ARRAY_BUFFER -> {
-                val bytes = message.arrayBuffer
-                if (bytes.size < ID_BYTES) return
-                val id = ByteBuffer.wrap(bytes).int.toUInt()
-                val socket = sockets[id] ?: return
-                if (!socket.send(bytes.toByteString(ID_BYTES, bytes.size - ID_BYTES))) {
-                    sockets.remove(id)
-                    socket.cancel()
-                    reply.event(id, "error") { put("message", "无法向服务器发送消息。") }
-                }
-            }
+    fun receiveText(message: String, reply: ChatSocketReply) {
+        if (!message.startsWith(TEXT_FRAME_PREFIX)) {
+            control(message, reply)
+            return
+        }
+        val frame = try {
+            Base64.decode(message.substring(1), Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            return
+        }
+        receiveFrame(frame, reply)
+    }
+
+    fun receiveFrame(bytes: ByteArray, reply: ChatSocketReply) {
+        if (bytes.size < ID_BYTES) return
+        val id = ByteBuffer.wrap(bytes).int.toUInt()
+        val socket = sockets[id] ?: return
+        if (!socket.send(bytes.toByteString(ID_BYTES, bytes.size - ID_BYTES))) {
+            sockets.remove(id)
+            socket.cancel()
+            reply.event(id, "error") { put("message", "无法向服务器发送消息。") }
         }
     }
 
@@ -46,15 +62,18 @@ internal class ChatSocketBridge {
         val active = sockets.values.toList()
         sockets.clear()
         active.forEach(WebSocket::cancel)
+        discoveries.values.forEach { it.cancel(true) }
+        discoveries.clear()
     }
 
     fun dispose() {
         closeConnections()
+        discoveryWorker.shutdownNow()
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()
     }
 
-    private fun control(json: String, reply: JavaScriptReplyProxy) {
+    private fun control(json: String, reply: ChatSocketReply) {
         val message = try {
             JSONObject(json)
         } catch (_: JSONException) {
@@ -66,6 +85,8 @@ internal class ChatSocketBridge {
 
         when (message.optString("type")) {
             "close" -> sockets.remove(id)?.cancel()
+            "cancel-discovery" -> discoveries.remove(id)?.cancel(true)
+            "discover" -> discover(id, reply)
             "connect" -> {
                 val url = message.optString("url")
                 val request = try {
@@ -75,13 +96,55 @@ internal class ChatSocketBridge {
                     reply.event(id, "error") { put("message", "服务器地址无效。") }
                     return
                 }
+                val connector = if (message.optBoolean("directLan")) {
+                    val network = lan.network()
+                    if (network == null) {
+                        reply.event(id, "error") { put("message", NO_DIRECT_LAN) }
+                        return
+                    }
+                    client.newBuilder()
+                        .socketFactory(network.socketFactory)
+                        .dns(object : Dns {
+                            override fun lookup(hostname: String): List<InetAddress> =
+                                network.getAllByName(hostname).toList()
+                        })
+                        .proxy(Proxy.NO_PROXY)
+                        .pingInterval(15, TimeUnit.SECONDS)
+                        .build()
+                } else {
+                    client
+                }
                 sockets.remove(id)?.cancel()
-                sockets[id] = client.newWebSocket(request, listener(id, reply))
+                sockets[id] = connector.newWebSocket(request, listener(id, reply))
             }
         }
     }
 
-    private fun listener(id: UInt, reply: JavaScriptReplyProxy) = object : WebSocketListener() {
+    private fun discover(id: UInt, reply: ChatSocketReply) {
+        discoveries.remove(id)?.cancel(true)
+        val network = lan.network()
+        if (network == null) {
+            reply.event(id, "error") { put("message", NO_DIRECT_LAN) }
+            return
+        }
+        lateinit var task: Future<*>
+        task = discoveryWorker.submit {
+            val result = runCatching { lan.search(network) }.getOrNull()
+            main.post {
+                if (discoveries[id] === task) {
+                    discoveries.remove(id)
+                    if (result == null) {
+                        reply.event(id, "error") { put("message", "局域网发现不可用，可以手动填写地址。") }
+                    } else {
+                        reply.event(id, "discovered") { put("servers", result) }
+                    }
+                }
+            }
+        }
+        discoveries[id] = task
+    }
+
+    private fun listener(id: UInt, reply: ChatSocketReply) = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             onCurrent(id, webSocket) { reply.event(id, "open") }
         }
@@ -90,7 +153,7 @@ internal class ChatSocketBridge {
             onCurrent(id, webSocket) {
                 val frame = ByteBuffer.allocate(ID_BYTES + bytes.size).putInt(id.toInt())
                 frame.put(bytes.asByteBuffer())
-                reply.postMessage(frame.array())
+                reply.frame(frame.array())
             }
         }
 
@@ -140,15 +203,20 @@ internal class ChatSocketBridge {
         }
     }
 
-    private fun JavaScriptReplyProxy.event(
+    private fun ChatSocketReply.event(
         id: UInt,
         type: String,
         append: JSONObject.() -> Unit = {},
     ) {
-        postMessage(JSONObject().put("id", id.toLong()).put("type", type).apply(append).toString())
+        text(JSONObject().put("id", id.toLong()).put("type", type).apply(append).toString())
     }
 
-    private companion object {
-        const val ID_BYTES = 4
+    companion object {
+        const val TEXT_FRAME_PREFIX = "~"
+        private const val NO_DIRECT_LAN = "没有可直连的 Wi-Fi 或以太网，请检查网络与 VPN 设置。"
+        fun encodeTextFrame(bytes: ByteArray): String =
+            TEXT_FRAME_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+        private const val ID_BYTES = 4
     }
 }

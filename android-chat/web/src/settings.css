@@ -84,6 +84,62 @@
   color: var(--foreground);
 }
 
+.android-chat-discovery {
+  display: grid;
+  gap: 6px;
+}
+
+.android-chat-discovery-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.android-chat-discovery-header button {
+  min-height: 48px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--focus);
+  cursor: pointer;
+}
+
+.android-chat-discovery p {
+  margin: 0;
+  color: var(--subtle);
+}
+
+.android-chat-found-server {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  text-align: start;
+  cursor: pointer;
+}
+
+.android-chat-found-server[aria-pressed="true"] {
+  border-color: var(--focus);
+  background: var(--selected);
+}
+
+.android-chat-found-server strong {
+  overflow-wrap: anywhere;
+}
+
+.android-chat-found-server span {
+  flex: none;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+
 .android-chat-address-field {
   display: grid;
   gap: 6px;

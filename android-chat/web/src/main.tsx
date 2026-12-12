@@ -1,5 +1,6 @@
+import "./webview-abort-compat.js";
 import { createRoot } from "react-dom/client";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Settings, X } from "lucide-react";
 import { createWebChatAgent } from "@zcode/client/agent";
 import {
@@ -8,7 +9,12 @@ import {
   initializeChatConnection,
   type ChatConnectionFactory,
 } from "@zcode/web/chat";
-import { connectNativeChannel, NativeConnectionError } from "./native-channel.js";
+import {
+  connectNativeChannel,
+  discoverLanServers,
+  NativeConnectionError,
+  type LanServer,
+} from "./native-channel.js";
 import { chatSocketUrl, normalizeChatAddress } from "./server-address.js";
 import "./settings.css";
 
@@ -18,7 +24,11 @@ const profiles = [
   { id: "relay", label: "Relay", example: "https://relay.example.com/chat" },
 ] as const;
 type Profile = (typeof profiles)[number]["id"];
-type Preferences = { active: Profile; addresses: Partial<Record<Profile, string>> };
+type Preferences = {
+  active: Profile;
+  addresses: Partial<Record<Profile, string>>;
+  lanId?: string;
+};
 
 function readPreferences(): Preferences {
   const initial = { active: "lan", addresses: {} } as const;
@@ -29,6 +39,7 @@ function readPreferences(): Preferences {
     if (!saved || (saved.active !== "lan" && saved.active !== "relay")) return initial;
     return {
       active: saved.active,
+      lanId: typeof saved.lanId === "string" ? saved.lanId : undefined,
       addresses: {
         lan: typeof saved.addresses?.lan === "string" ? saved.addresses.lan : undefined,
         relay: typeof saved.addresses?.relay === "string" ? saved.addresses.relay : undefined,
@@ -41,36 +52,98 @@ function readPreferences(): Preferences {
 
 async function connectChat(
   address: string,
+  directLan: boolean,
   { clientId, signal, onClose }: Parameters<ChatConnectionFactory>[0],
 ) {
-  const channel = await connectNativeChannel(chatSocketUrl(address, clientId), signal, onClose);
+  const channel = await connectNativeChannel(chatSocketUrl(address, clientId), directLan, signal, onClose);
   return initializeChatConnection(clientId, createWebChatAgent(channel));
+}
+
+async function findLanAddress(id: string, signal: AbortSignal) {
+  const servers = await discoverLanServers(signal);
+  const server = servers.find((entry) => entry.id === id);
+  if (!server) throw new NativeConnectionError("未发现已保存的电脑，请确认服务正在同一局域网运行。");
+  return server.address;
 }
 
 function AndroidChat() {
   const [saved, setSaved] = useState(readPreferences);
   const [profile, setProfile] = useState(saved.active);
   const [address, setAddress] = useState(saved.addresses[saved.active] ?? "");
+  const [lanId, setLanId] = useState(saved.lanId);
+  const [lanServers, setLanServers] = useState<LanServer[]>([]);
+  const [discoveryStatus, setDiscoveryStatus] = useState("");
+  const [discovering, setDiscovering] = useState(false);
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const check = useRef<AbortController | null>(null);
+  const discovery = useRef<AbortController | null>(null);
   const activeAddress = saved.addresses[saved.active];
+  const directLan = saved.active === "lan";
+  const activeLanId = directLan ? saved.lanId : undefined;
+  const chatScope = activeLanId ? "lan:" + activeLanId : activeAddress;
   const connect = useMemo<ChatConnectionFactory | null>(
-    () => (activeAddress ? (options) => connectChat(activeAddress, options) : null),
-    [activeAddress],
+    () => {
+      if (!activeAddress) return null;
+      return async (options) => {
+        const endpoint = activeLanId
+          ? await findLanAddress(activeLanId, options.signal)
+          : activeAddress;
+        return connectChat(endpoint, directLan, options);
+      };
+    },
+    [activeAddress, activeLanId, directLan],
   );
 
-  useEffect(() => {
-    if (!activeAddress) dialog.current?.showModal();
-  }, [activeAddress]);
+  const searchLan = useCallback(() => {
+    discovery.current?.abort();
+    const attempt = new AbortController();
+    discovery.current = attempt;
+    setDiscovering(true);
+    setLanServers([]);
+    setDiscoveryStatus("正在查找电脑…");
+    void discoverLanServers(attempt.signal).then(
+      (servers) => {
+        if (attempt.signal.aborted) return;
+        setLanServers(servers);
+        setDiscoveryStatus(servers.length ? "" : "没找到电脑，可以手动填写地址。");
+        setDiscovering(false);
+      },
+      (failure) => {
+        if (attempt.signal.aborted) return;
+        setDiscoveryStatus(
+          failure instanceof NativeConnectionError
+            ? failure.message
+            : "局域网发现不可用，可以手动填写地址。",
+        );
+        setDiscovering(false);
+      },
+    );
+  }, []);
 
-  useEffect(() => () => check.current?.abort(), []);
+  useEffect(() => {
+    if (!activeAddress) {
+      dialog.current?.showModal();
+      if (directLan) searchLan();
+    }
+  }, [activeAddress, directLan, searchLan]);
+
+  useEffect(
+    () => () => {
+      check.current?.abort();
+      discovery.current?.abort();
+    },
+    [],
+  );
 
   function selectProfile(next: Profile) {
     setProfile(next);
     setAddress(saved.addresses[next] ?? "");
+    setLanId(next === "lan" ? saved.lanId : undefined);
     setError("");
+    if (next === "lan") searchLan();
+    else discovery.current?.abort();
   }
 
   function openSettings() {
@@ -78,14 +151,15 @@ function AndroidChat() {
     dialog.current?.showModal();
   }
 
-  function stopChecking() {
+  function stopSettingsOperations() {
+    discovery.current?.abort();
     check.current?.abort();
     check.current = null;
     setChecking(false);
   }
 
   function closeSettings() {
-    stopChecking();
+    stopSettingsOperations();
     dialog.current?.close();
   }
 
@@ -107,13 +181,23 @@ function AndroidChat() {
     setError("");
     setChecking(true);
     try {
-      await connectChat(normalized, {
+      const lanSignal = AbortSignal.any([attempt.signal, deadline]);
+      const selectedLan = profile === "lan" ? lanId : undefined;
+      const endpoint = selectedLan
+        ? (lanServers.find((server) => server.id === selectedLan)?.address ??
+          (await findLanAddress(selectedLan, lanSignal)))
+        : normalized;
+      await connectChat(endpoint, profile === "lan", {
         clientId: getWebChatClientId(),
-        signal: AbortSignal.any([attempt.signal, deadline]),
+        signal: lanSignal,
         onClose() {},
       });
       if (attempt.signal.aborted || deadline.aborted) return;
-      const next = { active: profile, addresses: { ...saved.addresses, [profile]: normalized } };
+      const next: Preferences = {
+        active: profile,
+        addresses: { ...saved.addresses, [profile]: endpoint },
+        lanId: profile === "lan" ? selectedLan : saved.lanId,
+      };
       try {
         localStorage.setItem(preferencesKey, JSON.stringify(next));
       } catch {
@@ -121,6 +205,7 @@ function AndroidChat() {
         return;
       }
       setSaved(next);
+      discovery.current?.abort();
       dialog.current?.close();
     } catch (failure) {
       if (attempt.signal.aborted) return;
@@ -145,9 +230,9 @@ function AndroidChat() {
   return (
     <>
       <WebChat
-        key={activeAddress ?? ""}
+        key={chatScope ?? ""}
         connect={connect}
-        draftScope={activeAddress}
+        draftScope={chatScope}
         headerActions={
           <button
             type="button"
@@ -164,7 +249,7 @@ function AndroidChat() {
         ref={dialog}
         className="android-chat-settings"
         aria-labelledby="server-settings-title"
-        onCancel={stopChecking}
+        onCancel={stopSettingsOperations}
       >
         <form className="android-chat-settings-form" onSubmit={saveAddress} noValidate>
           <div className="android-chat-settings-header">
@@ -191,6 +276,34 @@ function AndroidChat() {
               </button>
             ))}
           </div>
+          {profile === "lan" && (
+            <div className="android-chat-discovery">
+              <div className="android-chat-discovery-header">
+                <span>局域网电脑</span>
+                <button type="button" onClick={searchLan} disabled={checking || discovering}>
+                  重新查找
+                </button>
+              </div>
+              {discoveryStatus && <p role="status">{discoveryStatus}</p>}
+              {lanServers.map((server) => (
+                <button
+                  key={server.id}
+                  type="button"
+                  className="android-chat-found-server"
+                  aria-pressed={lanId === server.id}
+                  disabled={checking}
+                  onClick={() => {
+                    setLanId(server.id);
+                    setAddress(server.address);
+                    setError("");
+                  }}
+                >
+                  <strong>{server.name}</strong>
+                  <span>{new URL(server.address).host}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="android-chat-address-field">
             <label htmlFor="server-address">服务器地址</label>
             <input
@@ -207,6 +320,7 @@ function AndroidChat() {
               aria-describedby={error ? "server-address-error" : undefined}
               onChange={(event) => {
                 setAddress(event.target.value);
+                setLanId(undefined);
                 setError("");
               }}
             />

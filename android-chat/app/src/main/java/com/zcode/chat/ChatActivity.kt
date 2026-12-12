@@ -5,22 +5,25 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.ConnectivityManager
 import android.os.Bundle
-import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.WebMessageCompat
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 
 class ChatActivity : Activity() {
     private var webView: WebView? = null
@@ -46,22 +49,13 @@ class ChatActivity : Activity() {
         }
         setContentView(frame)
 
-        if (
-            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
-            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
-        ) {
-            frame.addView(TextView(this).apply {
-                text = getString(R.string.webview_update_required, getString(R.string.app_name))
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-            }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            return
-        }
+        val binaryMessages = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
 
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
-        val bridge = ChatSocketBridge()
+        val bridge = ChatSocketBridge(LanDiscovery(getSystemService(ConnectivityManager::class.java)))
         socketBridge = bridge
 
         val browser = WebView(this).apply {
@@ -77,13 +71,28 @@ class ChatActivity : Activity() {
                 override fun shouldInterceptRequest(
                     view: WebView,
                     request: WebResourceRequest,
-                ): WebResourceResponse? = loader.shouldInterceptRequest(request.url)
+                ): WebResourceResponse? {
+                    val local = loader.shouldInterceptRequest(request.url)
+                    if (local != null) {
+                        if (!binaryMessages && request.isForMainFrame) {
+                            // 旧桥接会注入子帧，只让 APK 自带的脚本在无子帧的文档中运行。
+                            local.responseHeaders = local.responseHeaders.orEmpty() +
+                                ("Content-Security-Policy" to LEGACY_DOCUMENT_POLICY)
+                        }
+                        return local
+                    }
+                    if (request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN) return null
+                    return WebResourceResponse(
+                        "text/plain", "UTF-8", 404, "Not Found", emptyMap(),
+                        ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
 
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest,
                 ): Boolean {
-                    if (!request.isForMainFrame) return false
+                    if (!request.isForMainFrame) return !binaryMessages
                     val url = request.url
                     if (url.scheme == "https" && url.host == WebViewAssetLoader.DEFAULT_DOMAIN) return false
                     if (url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto") {
@@ -102,25 +111,66 @@ class ChatActivity : Activity() {
             }
         }
         webView = browser
-        WebViewCompat.addWebMessageListener(
-            browser,
-            "zcodeAndroid",
-            setOf(BUNDLE_ORIGIN),
-        ) { _, message, _, isMainFrame, reply ->
-            if (isMainFrame) bridge.receive(message, reply)
+        if (binaryMessages) {
+            WebViewCompat.addWebMessageListener(
+                browser,
+                "zcodeAndroid",
+                setOf(BUNDLE_ORIGIN),
+            ) { _, message, _, isMainFrame, response ->
+                if (isMainFrame) {
+                    val reply = ChatSocketReply(response::postMessage, response::postMessage)
+                    when (message.type) {
+                        WebMessageCompat.TYPE_STRING -> message.data?.let { bridge.receiveText(it, reply) }
+                        WebMessageCompat.TYPE_ARRAY_BUFFER -> bridge.receiveFrame(message.arrayBuffer, reply)
+                    }
+                }
+            }
+        } else {
+            // 卓易通等运行环境可能没有 AndroidX 二进制桥接，仍可用标准 WebView 文本接口。
+            val reply = ChatSocketReply(
+                text = { sendLegacyMessage(browser, it) },
+                frame = { sendLegacyMessage(browser, ChatSocketBridge.encodeTextFrame(it)) },
+            )
+            browser.addJavascriptInterface(LegacyChatBridge { message ->
+                browser.post {
+                    if (isBundledChat(browser)) bridge.receiveText(message, reply)
+                }
+            }, "zcodeAndroidText")
         }
         frame.addView(browser, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        browser.loadUrl(BUNDLE_ORIGIN + "/index.html")
+        browser.loadUrl(BUNDLE_ENTRY)
+    }
+
+    private fun isBundledChat(browser: WebView): Boolean =
+        webView === browser && browser.url?.substringBefore('#') == BUNDLE_ENTRY
+
+    private fun sendLegacyMessage(browser: WebView, message: String) {
+        if (isBundledChat(browser)) {
+            browser.evaluateJavascript(
+                "window.zcodeAndroidReceive && window.zcodeAndroidReceive(${JSONObject.quote(message)})",
+                null,
+            )
+        }
     }
 
     override fun onDestroy() {
         socketBridge?.dispose()
-        webView?.destroy()
+        val browser = webView
+        webView = null
+        browser?.destroy()
         super.onDestroy()
     }
 
     private companion object {
         val BACKGROUND = Color.rgb(22, 22, 22)
         const val BUNDLE_ORIGIN = "https://" + WebViewAssetLoader.DEFAULT_DOMAIN
+        const val BUNDLE_ENTRY = "$BUNDLE_ORIGIN/index.html"
+        const val LEGACY_DOCUMENT_POLICY =
+            "script-src 'self' 'wasm-unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'"
     }
+}
+
+internal class LegacyChatBridge(private val receive: (String) -> Unit) {
+    @JavascriptInterface
+    fun postMessage(message: String) = receive(message)
 }

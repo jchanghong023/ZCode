@@ -3,49 +3,119 @@ import { ChannelClient, Emitter, SocketProtocol, VSBuffer } from "@zcode/rpc";
 type NativeEvent =
   | { id: number; type: "open" }
   | { id: number; type: "error"; message: string }
-  | { id: number; type: "close"; reason: string };
+  | { id: number; type: "close"; reason: string }
+  | { id: number; type: "discovered"; servers: LanServer[] };
+
+export interface LanServer {
+  id: string;
+  name: string;
+  address: string;
+}
 
 interface AndroidBridge {
   postMessage(data: string | ArrayBuffer): void;
   onmessage: ((event: MessageEvent<string | ArrayBuffer>) => void) | null;
 }
 
-const sockets = new Map<number, (event: NativeEvent | Uint8Array) => void>();
+interface AndroidWindow extends Window {
+  zcodeAndroid?: AndroidBridge;
+  zcodeAndroidText?: { postMessage(data: string): void };
+  zcodeAndroidReceive?: (data: string) => void;
+}
+
+const receivers = new Map<number, (event: NativeEvent | Uint8Array) => void>();
 const frameHeaderBytes = 4;
+const textFramePrefix = "~";
 let nextId = 1;
-let activeBridge: AndroidBridge | undefined;
+let sendNativeMessage: ((data: string | ArrayBuffer) => void) | undefined;
 
 // 只有原生网络层整理过的诊断可以原样显示；WebSocket close reason 可能是服务端原文。
 export class NativeConnectionError extends Error {}
 
-function getBridge(): AndroidBridge {
-  const bridge = (window as Window & { zcodeAndroid?: AndroidBridge }).zcodeAndroid;
-  if (!bridge) throw new Error("Android WebSocket bridge is unavailable");
-  if (bridge === activeBridge) return bridge;
-
-  bridge.onmessage = ({ data }) => {
-    if (data instanceof ArrayBuffer && data.byteLength >= frameHeaderBytes) {
-      const id = new DataView(data).getUint32(0);
-      sockets.get(id)?.(new Uint8Array(data, frameHeaderBytes));
+function receiveNativeMessage(data: string | ArrayBuffer) {
+  if (typeof data === "string") {
+    if (!data.startsWith(textFramePrefix)) {
+      const event = JSON.parse(data) as NativeEvent;
+      receivers.get(event.id)?.(event);
       return;
     }
-    if (typeof data === "string") {
-      const event = JSON.parse(data) as NativeEvent;
-      sockets.get(event.id)?.(event);
+    data = Uint8Array.from(atob(data.slice(1)), (character) => character.charCodeAt(0)).buffer;
+  }
+  if (data.byteLength >= frameHeaderBytes) {
+    const id = new DataView(data).getUint32(0);
+    receivers.get(id)?.(new Uint8Array(data, frameHeaderBytes));
+  }
+}
+
+function encodeTextFrame(data: ArrayBuffer): string {
+  const bytes = new Uint8Array(data);
+  let binary = "";
+  const chunkSize = 8192;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return textFramePrefix + btoa(binary);
+}
+
+function getMessageSender() {
+  if (sendNativeMessage) return sendNativeMessage;
+  const host = window as AndroidWindow;
+  const bridge = host.zcodeAndroid;
+  const textBridge = host.zcodeAndroidText;
+  if (bridge) {
+    bridge.onmessage = ({ data }) => receiveNativeMessage(data);
+    sendNativeMessage = (data) => bridge.postMessage(data);
+  } else if (textBridge) {
+    host.zcodeAndroidReceive = receiveNativeMessage;
+    sendNativeMessage = (data) =>
+      textBridge.postMessage(typeof data === "string" ? data : encodeTextFrame(data));
+  } else {
+    throw new Error("Android WebSocket bridge is unavailable");
+  }
+  return sendNativeMessage;
+}
+
+export async function discoverLanServers(signal: AbortSignal): Promise<LanServer[]> {
+  const lifetime = AbortSignal.any([signal, AbortSignal.timeout(4_000)]);
+  lifetime.throwIfAborted();
+  const send = getMessageSender();
+  const id = nextId++ >>> 0;
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      receivers.delete(id);
+      lifetime.removeEventListener("abort", abort);
     }
-  };
-  activeBridge = bridge;
-  return bridge;
+    function abort() {
+      cleanup();
+      send(JSON.stringify({ type: "cancel-discovery", id }));
+      reject(lifetime.reason);
+    }
+    receivers.set(id, (event) => {
+      if (event instanceof Uint8Array) return;
+      cleanup();
+      if (event.type === "discovered") resolve(event.servers);
+      else if (event.type === "error") reject(new NativeConnectionError(event.message));
+      else reject(new Error("Unexpected discovery message"));
+    });
+    lifetime.addEventListener("abort", abort, { once: true });
+    try {
+      send(JSON.stringify({ type: "discover", id }));
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
 }
 
 export function connectNativeChannel(
   url: string,
+  directLan: boolean,
   signal: AbortSignal,
   onDisconnect?: () => void,
 ): Promise<ChannelClient> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    const bridge = getBridge();
+    const send = getMessageSender();
     const id = nextId++ >>> 0;
     const data = new Emitter<VSBuffer>();
     const closed = new Emitter<void>();
@@ -56,9 +126,9 @@ export function connectNativeChannel(
     function finish(error: Error, cancelNative: boolean) {
       if (finished) return;
       finished = true;
-      sockets.delete(id);
+      receivers.delete(id);
       signal.removeEventListener("abort", abort);
-      if (cancelNative) bridge.postMessage(JSON.stringify({ type: "close", id }));
+      if (cancelNative) send(JSON.stringify({ type: "close", id }));
       closed.fire();
       protocol?.dispose();
       data.dispose();
@@ -80,14 +150,14 @@ export function connectNativeChannel(
         const frame = new ArrayBuffer(frameHeaderBytes + buffer.byteLength);
         new DataView(frame).setUint32(0, id);
         new Uint8Array(frame, frameHeaderBytes).set(buffer.buffer);
-        bridge.postMessage(frame);
+        send(frame);
       },
       end: abort,
       dispose: abort,
       drain: () => Promise.resolve(),
     };
 
-    sockets.set(id, (event) => {
+    receivers.set(id, (event) => {
       if (event instanceof Uint8Array) {
         data.fire(VSBuffer.wrap(event));
       } else if (event.type === "open") {
@@ -98,13 +168,13 @@ export function connectNativeChannel(
         client.onDidInitialize(() => resolve(client));
       } else if (event.type === "error") {
         finish(new NativeConnectionError(event.message), false);
-      } else {
+      } else if (event.type === "close") {
         finish(new Error(event.reason || "Chat connection closed"), false);
       }
     });
     signal.addEventListener("abort", abort, { once: true });
     try {
-      bridge.postMessage(JSON.stringify({ type: "connect", id, url }));
+      send(JSON.stringify({ type: "connect", id, url, directLan }));
     } catch {
       finish(new Error("Android WebSocket bridge could not connect"), false);
     }

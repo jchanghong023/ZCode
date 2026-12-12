@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">omp</string>
-    <string name="webview_update_required">请更新 Android System WebView 后重新打开 %1$s。</string>
 </resources>

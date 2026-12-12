@@ -8,6 +8,7 @@ import {
 import { IAIReqService } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
 import { deploymentOptions, productionHelp } from "./options.js";
+import { startChatDiscovery } from "./chat-discovery.js";
 import type { SdkModules } from "./omp.js";
 
 const logger = createServiceLogger("production");
@@ -75,6 +76,10 @@ export async function startProduction(options: {
     ),
     ...(staticRoot && { staticRoot, spaFallback: true }),
   });
+  const stopChatDiscovery =
+    config.zone === "yellow"
+      ? startChatDiscovery(config.host, webProxyToken ? config.webPort : server.port!, config.root)
+      : undefined;
   // 绑定完成后一次给出本实例的完整启动事实，避免只按端口/默认值推断区和模型来源。
   logger.info(undefined, "Web 服务已启动", {
     zone: config.zone,
@@ -87,6 +92,7 @@ export async function startProduction(options: {
   return {
     async stop() {
       // 持久库由进程独占；先停止监听，再释放导入任务和数据库锁。
+      stopChatDiscovery?.();
       await server.stop(true);
       process.off("exit", closeStore);
       closeStore();
