@@ -1,5 +1,7 @@
 import type { ChatTurnState } from "@zcode/client/agent";
-import { ChannelClient, Emitter, SocketProtocol, VSBuffer } from "@zcode/rpc";
+import {
+  BufferReader, BufferWriter, ChannelClient, deserialize, Emitter, serialize, SocketProtocol, VSBuffer,
+} from "@zcode/rpc";
 
 type NativeEvent =
   | { id: number; type: "open" }
@@ -82,6 +84,8 @@ function getMessageSender() {
 }
 
 export function reportTurnState(value: ChatTurnState | null, newlyCreated = false) {
+  // 正常回合由原生层直接接收。解锁后不能把 WebView 积压的 busy/completed 再播放一遍。
+  if (value && !(newlyCreated && value.state === "completed")) return;
   getMessageSender()(JSON.stringify({ id: 0, type: "turn-state", newlyCreated, ...value }));
 }
 
@@ -155,6 +159,7 @@ export function connectNativeChannel(
     const data = new Emitter<VSBuffer>();
     const closed = new Emitter<void>();
     let protocol: SocketProtocol | undefined;
+    let turnListener: number | undefined;
     let opened = false;
     let finished = false;
 
@@ -182,6 +187,19 @@ export function connectNativeChannel(
       onEnd: closed.event,
       write(buffer: VSBuffer) {
         if (!opened || finished) throw new Error("Android WebSocket is not open");
+        // SocketProtocol 的 13 字节头之后是 Channel RPC 头；只登记当前回合的 EventFire，
+        // 不透传会话正文，也不另外创建连接。事件编号由真实 ChannelClient 分配。
+        const [kind, requestId, channel, event] = deserialize(new BufferReader(buffer.slice(13)));
+        if (kind === 102 && channel === "zcode-agent" && event === "onDynamicChatTurnState") {
+          turnListener = requestId;
+          const writer = new BufferWriter();
+          serialize(writer, [204, requestId]);
+          const header = Array.from(writer.buffer.buffer);
+          send(JSON.stringify({ id, type: "turn-listen", header }));
+        } else if (kind === 103 && requestId === turnListener) {
+          turnListener = undefined;
+          send(JSON.stringify({ id, type: "turn-dispose" }));
+        }
         const frame = new ArrayBuffer(frameHeaderBytes + buffer.byteLength);
         new DataView(frame).setUint32(0, id);
         new Uint8Array(frame, frameHeaderBytes).set(buffer.buffer);

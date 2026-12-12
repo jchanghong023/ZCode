@@ -76,7 +76,7 @@ class ChatActivity : Activity() {
         reminder = ChatReminder(this)
         val bridge = ChatSocketBridge(
             LanDiscovery(getSystemService(ConnectivityManager::class.java)),
-            reminder::update,
+            reminder,
         ) { text ->
             getSystemService(ClipboardManager::class.java)
                 .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))

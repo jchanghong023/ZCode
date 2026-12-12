@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -22,6 +23,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.FrameLayout
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
 private const val CHANNEL = "chat_turn"
@@ -39,12 +41,46 @@ private fun Context.notification(title: String) =
             PendingIntent.FLAG_IMMUTABLE,
         ))
 
+private fun Context.completion(id: String): android.app.Notification {
+    val cancel = PendingIntent.getBroadcast(
+        this, 0, Intent(STOP).setPackage(packageName).putExtra("turn", id),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    return notification("会话已完成")
+        .setDeleteIntent(cancel)
+        .addAction(R.drawable.ic_chat, "停止提醒", cancel)
+        .build()
+}
+
 class ChatMessageService : Service() {
+    private val wake by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "omp:chat-turn")
+    }
+
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(WAITING, notification("正在接收会话消息").setOngoing(true).build())
+        val turn = intent?.getStringExtra("turn")
+        if (turn == null) {
+            ServiceCompat.startForeground(
+                this, WAITING, notification("正在接收会话消息").setOngoing(true).build(),
+                if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0,
+            )
+        } else {
+            ServiceCompat.startForeground(
+                this, COMPLETE, completion(turn),
+                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
+            )
+        }
+        // 前台通知本身不保持 CPU 运行。只在有连接的等待期和播放期持有，断开或停止即释放。
+        if (!wake.isHeld) wake.acquire()
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        if (wake.isHeld) wake.release()
+        super.onDestroy()
     }
 }
 
@@ -53,6 +89,8 @@ internal class ChatReminder(private val activity: ChatActivity) {
     private val audio = activity.getSystemService(AudioManager::class.java)
     private val service = Intent(activity, ChatMessageService::class.java)
     private var waiting: String? = null
+    private var connected = false
+    private var playing = false
     private var alerting: String? = null
     private var player: MediaPlayer? = null
     private val attributes = AudioAttributes.Builder()
@@ -90,47 +128,64 @@ internal class ChatReminder(private val activity: ChatActivity) {
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    private fun syncService() {
+        val intent = Intent(service)
+        if (playing) intent.putExtra("turn", alerting)
+        else if (!connected || waiting == null) {
+            activity.stopService(service)
+            return
+        }
+        try {
+            ContextCompat.startForegroundService(activity, intent)
+        } catch (_: IllegalStateException) {
+            // 系统限制后台启动时仍保留可手动停止的通知。
+            alerting?.let { manager.notify(COMPLETE, activity.completion(it)) }
+        }
+    }
+
+    fun disconnect() {
+        connected = false
+        if (!playing) syncService()
+    }
+
     fun update(id: String, state: String, newlyCreated: Boolean) {
+        connected = true
         if (state == "busy" && id.isNotEmpty()) {
-            if (waiting == id) return
             waiting = id
-            try {
-                ContextCompat.startForegroundService(activity, service)
-            } catch (_: IllegalStateException) {
-                // 已退到后台时系统可能禁止新建前台服务；仍接收现有连接上的完成事件。
-            }
+            syncService()
             return
         }
         val completed = (waiting == id || newlyCreated) && state == "completed"
-        if (waiting != null) activity.stopService(service)
         waiting = null
-        if (!completed || !manager.areNotificationsEnabled()) return
-        if (Build.VERSION.SDK_INT >= 26 &&
-            manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
-        ) return
+        if (!completed || !manager.areNotificationsEnabled() ||
+            (Build.VERSION.SDK_INT >= 26 &&
+                manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE)
+        ) {
+            syncService()
+            return
+        }
 
         stop()
         alerting = id
         stopButton.visibility = View.VISIBLE
-        val cancel = PendingIntent.getBroadcast(
-            activity, 0, Intent(STOP).setPackage(activity.packageName).putExtra("turn", id),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        manager.notify(COMPLETE, activity.notification("会话已完成")
-            .setDeleteIntent(cancel)
-            .addAction(R.drawable.ic_chat, "停止提醒", cancel)
-            .build())
-        if (manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return
-        when (audio.ringerMode) {
+        val mode = audio.ringerMode
+        playing = manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
+            (mode == AudioManager.RINGER_MODE_VIBRATE ||
+                (mode == AudioManager.RINGER_MODE_NORMAL && audio.getStreamVolume(AudioManager.STREAM_RING) > 0))
+        // 等待直接切换到播放，避免在锁屏时先退出前台、再被系统禁止启动。
+        syncService()
+        if (!playing) {
+            manager.notify(COMPLETE, activity.completion(id))
+            return
+        }
+        when (mode) {
             AudioManager.RINGER_MODE_VIBRATE -> vibrate()
             AudioManager.RINGER_MODE_NORMAL -> {
-                if (audio.getStreamVolume(AudioManager.STREAM_RING) == 0) return
                 val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 val sound = MediaPlayer()
                 player = sound
                 runCatching {
                     sound.setAudioAttributes(attributes)
-                    sound.setWakeMode(activity, PowerManager.PARTIAL_WAKE_LOCK)
                     sound.setDataSource(activity, uri)
                     sound.isLooping = true
                     sound.setOnPreparedListener { if (player === it) it.start() }
@@ -159,6 +214,11 @@ internal class ChatReminder(private val activity: ChatActivity) {
         player?.release()
         player = null
         vibrator.cancel()
+        if (playing) {
+            playing = false
+            syncService()
+            alerting?.let { manager.notify(COMPLETE, activity.completion(it)) }
+        }
     }
 
     private fun stop() {
@@ -170,6 +230,7 @@ internal class ChatReminder(private val activity: ChatActivity) {
     }
 
     fun dispose() {
+        connected = false
         activity.unregisterReceiver(receiver)
         activity.stopService(service)
         stop()

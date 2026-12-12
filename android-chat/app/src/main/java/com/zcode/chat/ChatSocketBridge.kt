@@ -27,7 +27,7 @@ internal class ChatSocketReply(val text: (String) -> Unit, val frame: (ByteArray
 
 internal class ChatSocketBridge(
     private val lan: LanDiscovery,
-    private val turnState: (String, String, Boolean) -> Unit,
+    private val reminder: ChatReminder,
     private val copyText: (String) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -35,6 +35,8 @@ internal class ChatSocketBridge(
         .followRedirects(false)
         .build()
     private val sockets = mutableMapOf<UInt, WebSocket>()
+    private var turnSocket: UInt? = null
+    private var turnHeader: ByteString? = null
     private val discoveries = mutableMapOf<UInt, Future<*>>()
     private val discoveryWorker = Executors.newFixedThreadPool(2)
 
@@ -56,13 +58,26 @@ internal class ChatSocketBridge(
         val id = ByteBuffer.wrap(bytes).int.toUInt()
         val socket = sockets[id] ?: return
         if (!socket.send(bytes.toByteString(ID_BYTES, bytes.size - ID_BYTES))) {
-            sockets.remove(id)
+            dropSocket(id)
             socket.cancel()
             reply.event(id, "error") { put("message", "无法向服务器发送消息。") }
         }
     }
 
+    private fun detachTurn(id: UInt) {
+        if (turnSocket != id) return
+        turnSocket = null
+        turnHeader = null
+        reminder.disconnect()
+    }
+
+    private fun dropSocket(id: UInt): WebSocket? {
+        detachTurn(id)
+        return sockets.remove(id)
+    }
+
     fun closeConnections() {
+        turnSocket?.let(::detachTurn)
         val active = sockets.values.toList()
         sockets.clear()
         active.forEach(WebSocket::cancel)
@@ -88,7 +103,14 @@ internal class ChatSocketBridge(
         val id = value.toUInt()
 
         when (message.optString("type")) {
-            "turn-state" -> turnState(
+            "turn-listen" -> {
+                if (id !in sockets) return
+                val header = message.optJSONArray("header") ?: return
+                turnHeader = ByteArray(header.length()) { header.optInt(it).toByte() }.toByteString()
+                turnSocket = id
+            }
+            "turn-dispose" -> detachTurn(id)
+            "turn-state" -> reminder.update(
                 message.optString("turnId"), message.optString("state"), message.optBoolean("newlyCreated"),
             )
             "copy" -> {
@@ -99,7 +121,7 @@ internal class ChatSocketBridge(
                     reply.event(id, "error") { put("message", "无法写入系统剪贴板。") }
                 }
             }
-            "close" -> sockets.remove(id)?.cancel()
+            "close" -> dropSocket(id)?.cancel()
             "cancel-discovery" -> discoveries.remove(id)?.cancel(true)
             "discover" -> discover(id, reply)
             "connect" -> {
@@ -129,7 +151,7 @@ internal class ChatSocketBridge(
                 } else {
                     client
                 }
-                sockets.remove(id)?.cancel()
+                dropSocket(id)?.cancel()
                 sockets[id] = connector.newWebSocket(request, listener(id, reply))
             }
         }
@@ -159,6 +181,31 @@ internal class ChatSocketBridge(
         discoveries[id] = task
     }
 
+    // 锁屏可能冻结 WebView 的脚本。每次服务端 socket.write 对应一条二进制消息，
+    // 只读取已登记的 EventFire；普通会话帧仍原样交给 WebView。
+    private fun receiveTurn(id: UInt, bytes: ByteString) {
+        val header = turnHeader ?: return
+        val body = SOCKET_HEADER + header.size
+        if (id != turnSocket || bytes.size <= body + 2 || bytes[0].toInt() != 1 ||
+            !bytes.rangeEquals(SOCKET_HEADER, header, 0, header.size) ||
+            bytes.asByteBuffer().getInt(9) != bytes.size - SOCKET_HEADER ||
+            bytes[body].toInt() != 5
+        ) return
+        // ChatTurnState 是短 JSON 对象，长度为 RPC 的 VQL 编码。
+        val size = bytes[body + 1].toInt()
+        if (size <= 0 || bytes.size != body + 2 + size) return
+        val json = bytes.substring(body + 2).utf8()
+        if (json == "null") {
+            reminder.update("", "", false)
+            return
+        }
+        val event = try { JSONObject(json) } catch (_: JSONException) { return }
+        val turnId = event.opt("turnId") as? String ?: return
+        val state = event.optString("state")
+        if (turnId.isNotEmpty() && state in listOf("busy", "completed", "interrupted"))
+            reminder.update(turnId, state, false)
+    }
+
     private fun listener(id: UInt, reply: ChatSocketReply) = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             onCurrent(id, webSocket) { reply.event(id, "open") }
@@ -166,6 +213,7 @@ internal class ChatSocketBridge(
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
             onCurrent(id, webSocket) {
+                receiveTurn(id, bytes)
                 val frame = ByteBuffer.allocate(ID_BYTES + bytes.size).putInt(id.toInt())
                 frame.put(bytes.asByteBuffer())
                 reply.frame(frame.array())
@@ -174,7 +222,7 @@ internal class ChatSocketBridge(
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             onCurrent(id, webSocket) {
-                sockets.remove(id)
+                dropSocket(id)
                 webSocket.close(1003, null)
                 reply.event(id, "error") { put("message", "服务器返回了非二进制聊天消息。") }
             }
@@ -186,7 +234,7 @@ internal class ChatSocketBridge(
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             onCurrent(id, webSocket) {
-                sockets.remove(id)
+                dropSocket(id)
                 reply.event(id, "close") {
                     put("code", code)
                     put("reason", reason)
@@ -197,7 +245,7 @@ internal class ChatSocketBridge(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             onCurrent(id, webSocket) {
-                sockets.remove(id)
+                dropSocket(id)
                 reply.event(id, "error") {
                     put("message", when {
                         response != null -> "服务器未接受 WebSocket 连接（HTTP " + response.code + "）。"
@@ -232,6 +280,7 @@ internal class ChatSocketBridge(
         fun encodeTextFrame(bytes: ByteArray): String =
             TEXT_FRAME_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
 
+        private const val SOCKET_HEADER = 13
         private const val ID_BYTES = 4
     }
 }

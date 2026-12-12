@@ -274,12 +274,18 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
         .toBeVisible({ timeout: 20_000 });
       await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
       expect(hasCompletion()).toBe(false);
+      // 仅熄屏时模拟器仍可能调度 WebView，暂停脚本才能验证提醒不依赖页面回调。
+      const debuggerSession = await page.context().newCDPSession(page);
+      await debuggerSession.send("Debugger.enable");
       adb("shell", "input", "keyevent", "KEYCODE_HOME");
       adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
       try {
+        await debuggerSession.send("Debugger.pause");
         await expect.poll(hasCompletion, { timeout: 30_000 }).toBe(true);
         await expect.poll(ringing).toBe(true);
       } finally {
+        await debuggerSession.send("Debugger.disable");
+        await debuggerSession.detach();
         adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
         adb("shell", "wm", "dismiss-keyguard");
       }
