@@ -38,7 +38,7 @@ Windows x64 和 Linux x64 的离线发布物为 `aireq-<版本>-win32-x64.zip` �
 | `stop`      | 只请求指定区停止，关闭监听并释放本区持久存储，保留开机自启。                                                                                                                                                        |
 | `uninstall` | 停止并移除指定区系统服务，取消开机自启，保留安装文件和持久数据。                                                                                                                                                    |
 
-`--zone` 选中 `yellow`（默认）或 `red`。两区使用独立服务名、数据目录和端口。安装指定的端口、监听地址和身份在手工启动及开机启动时一致；不从执行 `start` 的终端继承临时配置。Windows 使用 SCM，Linux 需要 systemd；是否安装、是否自启以及运行状态以系统服务管理器为准，不使用 PID 文件。Windows 的日志写入本区数据目录，Linux 使用该服务的 journal。管理命令不新增浏览器/RPC 接口。
+`--zone` 选中 `yellow`（默认）或 `red`。两区使用独立服务名、数据目录和端口。离线包前台启动和 `install` 都只用 `--apiPort` 指定网页、HTTP API 与 WebSocket 的同源监听端口；未指定时读取 `PORT`，默认 `9336`。`--webPort` 和 `ZCODE_WEB_PORT` 只用于仓库根目录的双端口启动。安装指定的端口、监听地址和身份在手工启动及开机启动时一致；不从执行 `start` 的终端继承临时配置。旧版服务注册不必重装，仍按原 API 端口启动并可正常管理。Windows 使用 SCM，Linux 需要 systemd；是否安装、是否自启以及运行状态以系统服务管理器为准，不使用 PID 文件。Windows 的日志写入本区数据目录，Linux 使用该服务的 journal。管理命令不新增浏览器/RPC 接口。
 
 ```mermaid
 sequenceDiagram

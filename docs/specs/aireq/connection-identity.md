@@ -149,7 +149,7 @@ v4 hello/initialize 后订阅 conversation，ACK 与 owned notification 分离�
 
 ## 9. 附件传输
 
-附件通过 begin/chunk/commit/abort/read，不经宿主路径转移。begin 绑定 actor、session、workspace、文件名、MIME、总字节／块数及 SHA-256；当前上限 20 MiB、4096 块，每块不超过 512 KiB。块按序提交，相同已接纳块可复用但不可改写；commit 校验完整大小与 `sha256:<hex>` 后返回 ref。
+附件通过 begin/chunk/commit/abort/read，不经宿主路径转移。begin 绑定 actor、session、workspace、文件名、MIME、总字节／块数及 SHA-256；协议和原生会话服务统一限制为每个附件最多 20 MiB、4096 块，每块不超过 512 KiB。其余元数据有效时，声明 4096 块可开始上传，4097 块须在开始时拒绝。块按序提交，相同已接纳块可复用但不可改写；commit 校验完整大小与 `sha256:<hex>` 后返回 ref。
 
 发送采用同一真实字节。abort 不删除已被行、队列或提升项采用的字节；读取核实 workspace／会话／采用行和可见性。其他操作者只可读取已发布共享会话真实采用的附件，不可读取私人暂存。`attachmentReadV4` 的 `offset` 非负、`limit` 为 1—512 KiB，返回 `dataBase64`、`mediaType` 和 `totalBytes`。请求偏移加分片解码后的字节数小于总字节数时继续读取；到达或超过末尾则没有下一片。会话已删除不能因读取重建。
 

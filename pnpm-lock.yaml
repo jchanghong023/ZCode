@@ -79,12 +79,6 @@ importers:
         specifier: ^6.0.2
         version: 6.0.2
 
-  packages/model-option-map:
-    devDependencies:
-      typescript:
-        specifier: ^6.0.2
-        version: 6.0.2
-
   packages/rpc:
     devDependencies:
       typescript:
@@ -149,9 +143,6 @@ importers:
 
   packages/shared:
     dependencies:
-      '@zcode/model-option-map':
-        specifier: workspace:*
-        version: link:../model-option-map
       hast-util-to-html:
         specifier: 9.0.5
         version: 9.0.5

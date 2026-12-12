@@ -9,9 +9,6 @@ modules:
   - id: shared
     roots: [packages/shared/src]
     managed: false
-  - id: model-option-map
-    roots: [packages/model-option-map/src]
-    managed: false
   - id: services
     roots: [packages/services/src]
     managed: false
@@ -96,15 +93,6 @@ modules:
     publicEntrypoints: [packages/shared/src/zcode-protocol-v4/context-composition/contract.ts]
     layers: { app: . }
     owner: agent
-  - id: plugin-host-queries
-    roots:
-      - packages/shared/src/zcode-protocol/plugin-host-queries
-    managed: true
-    requires: [shared]
-    publicEntrypoints:
-      - packages/shared/src/zcode-protocol/plugin-host-queries/contract.ts
-    layers: { app: . }
-    owner: plugin
   # composer-toolbar-layout：登记既有 DOM 布局入口，不改调用路径。
   - id: composer-toolbar-layout
     roots:
@@ -352,7 +340,6 @@ global:
     - "@zcode/shared"
     - "@zcode/services"
     - "@zcode/rpc"
-    - "@zcode/model-option-map"
   nativePackages: ["@napi-rs/keyring"]
 
 exceptions:

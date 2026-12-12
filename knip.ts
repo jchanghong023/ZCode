@@ -46,6 +46,7 @@ const opaqueAsset = () => "";
 
 export default {
   tags: ["-lintignore"],
+  ignore: ["android-chat/**/build/**"],
   compilers: {
     css: compileCss,
     html: compileHtml,
@@ -56,7 +57,14 @@ export default {
   },
   workspaces: {
     ".": {
-      entry: ["scripts/licenses.mjs"],
+      // Playwright 配置在加载时校验本轮隔离端口；扫描只跟踪入口，不能执行该配置。
+      playwright: false,
+      entry: [
+        "scripts/licenses.mjs",
+        "playwright.config.ts",
+        "test/e2e/**/*.spec.ts",
+        "test/e2e/timings-reporter.ts",
+      ],
       ignoreDependencies: ["concurrently", "oxfmt", "oxlint"],
     },
     "packages/server": {

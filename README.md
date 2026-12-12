@@ -102,7 +102,7 @@ bun run build:prod <omp-sdk.zip> <sha256> [output.zip] [--web-dist <前端构建
 
 默认生成 `dist/aireq-<版本>-win32-x64.zip` 或 `dist/aireq-<版本>-linux-x64.zip`。可先执行一次 `bun run build:web`，将同一份 `packages/web/dist` 作为两次打包的 `--web-dist` 输入。解压后是 `aireq.exe` 或 `aireq`、`web/` 与 `LICENSES.txt`；Windows 还包含 `aireq-service.exe`，仅由 SCM 调用。程序使用内置的 Bun 与 OMP SDK，从同级 `web/` 提供 `/` 和 `/chat`。
 
-如需前台启动，设置 `ZCODE_DATA_DIR` 指向本区持久目录，再运行 `.\aireq.exe --zone yellow`（Windows）或 `./aireq --zone red`（Linux）。黄区默认使用离线云龙，可追加 `--use-clouddragon` 切换为已安装的公司 CLI。红区从文件接收数据。
+如需前台启动，设置 `ZCODE_DATA_DIR` 指向本区持久目录，再运行 `.\aireq.exe --zone yellow`（Windows）或 `./aireq --zone red`（Linux）。网页、HTTP API 和 WebSocket 共用 `--apiPort` 指定的监听端口（未指定时取 `PORT`，默认 `9336`）；离线包不接受 `--webPort`。黄区默认使用离线云龙，可追加 `--use-clouddragon` 切换为已安装的公司 CLI。红区从文件接收数据。
 
 使用 `aireq.exe clouddragon project list` 或 `./aireq clouddragon project list` 可直接操作包内的离线云龙。与黄区服务使用相同的 `ZCODE_DATA_DIR` 和可选的 `ZCODE_CLOUDDRAGON_MOCK_DB`，即可读写同一模拟库。`--version` 显示应用与 SDK 版本。
 
@@ -126,7 +126,7 @@ sudo ./aireq start --zone red
 ./aireq status --zone red
 ```
 
-`install` 注册自启但不立即启动；`start` 等待服务就绪。手动执行 `stop --zone <区>` 不取消自启；`uninstall --zone <区>` 停止服务并取消注册和自启，不删除数据。日志位置见 `status`。同时部署两区时，分别指定数据目录和 `--apiPort`，避免两区端口冲突。无反向代理要求时可先用示例中的回环地址；默认监听 `0.0.0.0`，可达范围仍由防火墙和部署路由控制。
+`install` 注册自启但不立即启动；`start` 等待服务就绪。手动执行 `stop --zone <区>` 不取消自启；`uninstall --zone <区>` 停止服务并取消注册和自启，不删除数据。日志位置见 `status`。与前台启动相同，`install` 用 `--apiPort` 配置唯一监听端口，不接受 `--webPort`。旧版注册的服务仍使用原 API 端口，无需重装。同时部署两区时，分别指定数据目录和 `--apiPort`，避免两区端口冲突。无反向代理要求时可先用示例中的回环地址；默认监听 `0.0.0.0`，可达范围仍由防火墙和部署路由控制。
 
 后台实例使用服务账号的 OMP 配置，不使用执行 `start` 的用户配置；必要时在安装时加 `--omp-config-root <绝对路径>`。红区 Git／MCP 及黄区公司 CLI 也须在服务账号下可访问。完整命令行为和双平台重启验收见[服务端部署说明](docs/architecture/backend-topology.md#离线包与系统服务)。
 
@@ -134,7 +134,7 @@ sudo ./aireq start --zone red
 
 Bun 和 Vite 直接消费 workspace 源码。跨包导入使用包 manifest 的公开 `exports`，类型检查使用 `tsc -b`。升级补丁依赖时，同时核对根 manifest 的 `pnpm.patchedDependencies`、[补丁](patches)和[锁文件](pnpm-lock.yaml)。
 
-`bun run knip` 扫描所有工作区的 JS／TS 和应用静态资源（CSS、HTML、PNG、SVG、MP3、SQL），默认包含测试，不含 Git 忽略的构建产物和依赖。`bun run knip --files` 只看整文件候选。[Knip 配置](knip.ts)按实际启动、构建、公开包入口和工具调用确定入口；保留组件仍可出现在报告中，但不得据此删除。删除前还须核对动态路径、构建扫描、测试和公开契约。Markdown 文档和其他不参与模块引用图的文件不由 Knip 判定。包入口与浏览器边界由 `bun run architecture:check` 校验。
+`bun run knip` 扫描所有工作区的 JS／TS 和应用静态资源（CSS、HTML、PNG、SVG、MP3、SQL），默认包含测试，不含 Git 忽略的构建产物和依赖。`bun run knip --files` 只看整文件候选。静态扫描不需要启动浏览器测试或设置测试端口。[Knip 配置](knip.ts)按实际启动、构建、公开包入口和工具调用确定入口；保留组件仍可出现在报告中，但不得据此删除。删除前还须核对动态路径、构建扫描、测试和公开契约。Markdown 文档和其他不参与模块引用图的文件不由 Knip 判定。包入口与浏览器边界由 `bun run architecture:check` 校验。
 
 `bun run clean` 清理根目录与各包的 `dist`、`*.tsbuildinfo`；`bun run clean:deps` 额外清除对应的 `node_modules`。
 

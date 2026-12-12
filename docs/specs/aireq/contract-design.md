@@ -57,7 +57,7 @@ AIReq 与 `/chat` 的 `getConversationCommandCatalog` 按已选连接定位目�
 
 单个会话的实时事件为 `onDynamicConversationFrame`。AIReq 与 `/chat` 的 Web 监听只接收 `workspacePath` 和可选的 `workspaceIdentity`；`remoteSessionId` 等额外字段在建立帧监听前拒绝。帧仍按当前连接、工作区、topic 和 `subscriptionId` 校验归属，帧格式和释放语义不变。Web 仅通过连接、订阅、快照和 `logEpoch` 恢复单个会话；最近列表失效通知不承载 Agent 运行时事件或会话数据。
 
-AIReq Web 的 `getSkillReferenceCatalog` 只返回 `{ skills }`，条目没有 `enabled` 字段。带 `sessionId` 时投影该会话的 OMP 目录，否则投影当前工作区的 OMP 目录；Web 不另行冻结目录或裁决技能是否可用。
+AIReq Web 的 `getSkillReferenceCatalog` 只返回 `{ skills }`，不回显本次查询取自会话还是工作区。每条技能提供 `id`、`name`、`description`、`path`、`scope` 和可选的 `pluginName`，用于生成引用、区分同名技能及展示来源，不包含 `enabled`、正文或管理配置。带 `sessionId` 时投影该会话的 OMP 目录，否则投影当前工作区的 OMP 目录；Web 不另行冻结目录或裁决技能是否可用。
 
 `getSkillReferenceCatalog` 按已选连接定位目录。请求对象只接收 `workspacePath`、可选的 `workspaceIdentity` 和可选的 `sessionId`；`remoteSessionId` 等额外字段在读取目录前拒绝。前端的连接作用域隔离不变。
 
@@ -262,6 +262,8 @@ Agent 回合由 OMP 保存项目文件。预览和评审读取实际文件，评
 
 `projects.saveRepository` 校验服务端绝对路径 `workDirectory`、项目归属及独立的配置 revision。保存串行处理；同一身份、同一操作编号及同一配置的显式重试复用成功结果，比较内容时不含 `expectedRevision`，同编号不同配置则拒绝。准备共享目录期间继续读取既有配置。项目摘要返回 `workDirectory`，客户端由此生成项目级链接。两区 OMP 都在该目录写文件；最新版直接从目录读取，已定版的历史从数据库快照读取。
 
+黄区保存工作目录不登记红区正文投递，也不迁移或删除既有记录；已保存需求仍通过手动或自动全量交接送往红区。红区首次配置或切换实际工作目录时，在同一保存事务中登记已接纳正文的投递；成功写入后才移除对应待投递项，失败保留供重试。
+
 ## 6. 拒绝、文件与设置
 
 未知 path/action、额外封闭字段、非法 tuple／身份／归属／版本在 owner 执行前拒绝；不返回占位成功。请求失败通过原 RPC 的 Promise 错误语义返回，不走 `onDidChange`，不新增统一结果 envelope，也不依赖 Error 自定义属性必定跨 RPC 保留。只有显式安全业务说明对用户保留，未知异常留服务端诊断，不下发内部堆栈。
@@ -317,6 +319,8 @@ Web 的 `broadcast.send` 只接收一个含 `channel` 和 `payload` 的对象，
 ## 发布边界
 
 服务按 Windows x64、Linux x64 分别发布离线 ZIP，在对应平台用同版本 OMP SDK 和 Bun 编译。解压目录包含宿主程序、Web 构建和许可证。宿主按同源 HTTP 提供两个 Web 入口，独立于解压目录保存各区的持久数据。
+
+离线包前台启动和 `install` 都用 `--apiPort` 指定网页、HTTP API 和 WebSocket 共用的监听端口（默认取 `PORT`，未设置时为 `9336`）；不接受 `--webPort`，也不读取 `ZCODE_WEB_PORT`。受管服务使用安装时保存的端口；旧版注册无需重装即可管理和启动，旧 Web 端口不影响实际监听。仓库根目录的双端口启动方式不变。
 
 Web 两个入口均不装配桌面 `browser-use` 浏览器操作服务、`extension-host` 扩展宿主、`gen-ui` 交互页面宿主或 `local-ttft` 本机首字耗时链路。保留的共享类型、schema 和展示投影不构成可调用的宿主能力。其中 Gen UI 的文件引用可用于现有只读展示，不提供沙箱或交互执行。
 
