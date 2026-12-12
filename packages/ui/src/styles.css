@@ -890,6 +890,15 @@ body {
   height: 14px;
 }
 
+/* 系统横向滚动条会在代理栏和输入框之间挤出一行；隐藏滚动条但保留滚动。 */
+.conversation-agent-scroll {
+  scrollbar-width: none;
+}
+
+.conversation-agent-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 *::-webkit-scrollbar-track {
   background: transparent;
 }

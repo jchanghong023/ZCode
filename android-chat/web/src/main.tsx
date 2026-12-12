@@ -1,4 +1,5 @@
 import "./webview-abort-compat.js";
+import "./back-navigation.js";
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Settings, X } from "lucide-react";
@@ -14,6 +15,7 @@ import {
   discoverLanServers,
   NativeConnectionError,
   type LanServer,
+  writeNativeClipboard,
 } from "./native-channel.js";
 import { chatSocketUrl, normalizeChatAddress } from "./server-address.js";
 import "./settings.css";
@@ -74,7 +76,7 @@ function AndroidChat() {
   const [lanServers, setLanServers] = useState<LanServer[]>([]);
   const [discoveryStatus, setDiscoveryStatus] = useState("");
   const [discovering, setDiscovering] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ kind: "address" | "connection"; message: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const check = useRef<AbortController | null>(null);
@@ -141,7 +143,7 @@ function AndroidChat() {
     setProfile(next);
     setAddress(saved.addresses[next] ?? "");
     setLanId(next === "lan" ? saved.lanId : undefined);
-    setError("");
+    setError(null);
     if (next === "lan") searchLan();
     else discovery.current?.abort();
   }
@@ -171,14 +173,14 @@ function AndroidChat() {
     try {
       normalized = normalizeChatAddress(address);
     } catch {
-      setError("请输入 Chat 网页地址、IP 或 IP:端口。");
+      setError({ kind: "address", message: "请输入 Chat 网页地址、IP 或 IP:端口。" });
       return;
     }
 
     const attempt = new AbortController();
     const deadline = AbortSignal.timeout(10_000);
     check.current = attempt;
-    setError("");
+    setError(null);
     setChecking(true);
     try {
       const lanSignal = AbortSignal.any([attempt.signal, deadline]);
@@ -201,7 +203,7 @@ function AndroidChat() {
       try {
         localStorage.setItem(preferencesKey, JSON.stringify(next));
       } catch {
-        setError("无法将服务器地址保存到此设备。");
+        setError({ kind: "connection", message: "无法将服务器地址保存到此设备。" });
         return;
       }
       setSaved(next);
@@ -209,15 +211,12 @@ function AndroidChat() {
       dialog.current?.close();
     } catch (failure) {
       if (attempt.signal.aborted) return;
-      if (deadline.aborted) {
-        setError("连接超时，请检查网络和服务器地址。");
-      } else {
-        setError(
-          failure instanceof NativeConnectionError
-            ? failure.message
-            : "无法完成 Chat 握手，请检查地址和服务器状态。",
-        );
-      }
+      const message = deadline.aborted
+        ? "连接超时，请检查网络和服务器地址。"
+        : failure instanceof NativeConnectionError
+          ? failure.message
+          : "无法连接 Chat，请检查地址和电脑上的服务是否已启动。";
+      setError({ kind: "connection", message });
     } finally {
       attempt.abort();
       if (check.current === attempt) {
@@ -233,6 +232,8 @@ function AndroidChat() {
         key={chatScope ?? ""}
         connect={connect}
         draftScope={chatScope}
+        writeClipboardText={writeNativeClipboard}
+        onConfigureConnection={openSettings}
         headerActions={
           <button
             type="button"
@@ -295,7 +296,7 @@ function AndroidChat() {
                   onClick={() => {
                     setLanId(server.id);
                     setAddress(server.address);
-                    setError("");
+                    setError(null);
                   }}
                 >
                   <strong>{server.name}</strong>
@@ -315,21 +316,34 @@ function AndroidChat() {
               spellCheck={false}
               placeholder={profiles.find(({ id }) => id === profile)?.example}
               value={address}
-              disabled={checking}
-              aria-invalid={Boolean(error)}
-              aria-describedby={error ? "server-address-error" : undefined}
+              readOnly={checking}
+              aria-invalid={error?.kind === "address" || undefined}
+              aria-describedby={[
+                profile === "lan" && !lanServers.length ? "server-address-hint" : null,
+                error?.kind === "address" ? "server-address-error" : null,
+              ].filter(Boolean).join(" ") || undefined}
               onChange={(event) => {
                 setAddress(event.target.value);
                 setLanId(undefined);
-                setError("");
+                setError(null);
               }}
             />
-            {error && (
+            {profile === "lan" && !lanServers.length && (
+              <p id="server-address-hint" className="android-chat-address-hint">
+                手机和电脑连同一 Wi-Fi，打开电脑上的 Chat，粘贴浏览器地址（含端口）。
+              </p>
+            )}
+            {error?.kind === "address" && (
               <p id="server-address-error" role="alert">
-                {error}
+                {error.message}
               </p>
             )}
           </div>
+          {error?.kind === "connection" && (
+            <p className="android-chat-connection-error" role="alert">
+              {error.message}{activeAddress ? " 原连接设置已保留。" : ""}
+            </p>
+          )}
           <button type="submit" className="android-chat-save" disabled={checking}>
             {checking ? "正在连接…" : "连接并保存"}
           </button>

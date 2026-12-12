@@ -40,12 +40,8 @@ import {
 } from "@/chat-input-toolbar/modelSelection.js";
 import { resolveV4ModelTriggerDisplay } from "@/v4/composer/modelTriggerDisplay.js";
 import type { WebModelSelectionView } from "@zcode/services";
-import type {
-  ModelSelectionState,
-  ModelSelectionRefreshResult,
-} from "@/hooks/useModelSelectionView.js";
-import { useComposerConnectionSwitch } from "@/hooks/useComposerConnectionSwitch.js";
-import { buildComposerPlanGroups, chooseConnectionModel } from "@/lib/composerPlanGroups.js";
+import type { ModelSelectionState } from "@/hooks/useModelSelectionView.js";
+import { buildComposerPlanGroups } from "@/lib/composerPlanGroups.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useShortcutCommandLabel } from "@/shortcuts/useShortcutBindings.js";
 import { logger } from "@/logger.js";
@@ -79,7 +75,6 @@ export interface V4ComposerToolbarProps {
   modelSelectionState?: ModelSelectionState;
   modelSelectionReload?: () => void;
   onOpenModelSettings?: () => void;
-  modelSelectionRefresh?: () => Promise<ModelSelectionRefreshResult>;
   sessionId: string | null;
   phase: SessionPhase | null;
   provider?: ZCodeProvider;
@@ -91,7 +86,6 @@ export interface V4ComposerToolbarProps {
   usage: SessionUsageState | null;
   disabled: boolean;
   modelSelectionPending?: boolean;
-  onConnectionPendingChange?: (pending: boolean) => void;
   /** 运行中锁定本轮模型，禁止通过选择器或快捷键切换。 */
   modelLocked?: boolean;
   /** 单个 composer 内的配置 picker 排他 owner；只属于 renderer-local presentation。 */
@@ -121,7 +115,6 @@ function V4ComposerModelControlsImpl({
   modelSelectionState = MODEL_SELECTION_LOADING_STATE,
   modelSelectionReload,
   onOpenModelSettings,
-  modelSelectionRefresh,
   sessionId,
   provider,
   draftMode = false,
@@ -129,7 +122,6 @@ function V4ComposerModelControlsImpl({
   usage,
   disabled,
   modelSelectionPending = false,
-  onConnectionPendingChange,
   modelLocked = false,
   activeConfigPicker,
   onConfigPickerOpenChange,
@@ -330,22 +322,6 @@ function V4ComposerModelControlsImpl({
       ),
     [modelSelectGroups],
   );
-  const connectionSwitch = useComposerConnectionSwitch({
-    scopeId: sessionId ?? undefined,
-    onPendingChange: onConnectionPendingChange,
-    workspacePath,
-    workspaceIdentity,
-    agentProvider: displayProvider,
-    normalizedValue: normalizedModelValue,
-    onSelectModel: handleModelValueChange,
-    refreshPresentation: modelSelectionRefresh,
-    presentationStatus: modelSelectionState.status,
-    presentationRevision: modelSelectionView?.revision,
-    presentationErrorRevision:
-      modelSelectionState.status === "ready"
-        ? modelSelectionState.refreshError?.revision
-        : undefined,
-  });
   const selectedProviderId = decodeCustomModelValue(normalizedModelValue)?.providerId;
   const selectedPlanGroup = planGroups.find(
     (group) =>
@@ -353,15 +329,13 @@ function V4ComposerModelControlsImpl({
       group.connection !== undefined &&
       group.connection.selection?.kind !== "team-coding-plan",
   );
-  const selectedPlanKey = connectionSwitch.pending
-    ? connectionSwitch.previousKey
-    : (selectedPlanGroup?.key ??
+  const selectedPlanKey = selectedPlanGroup?.key ??
       // 团队共用模型 value；当前过期行隐藏后，不能误选另一团队并阻止用户点击它。
       planGroups.find(
         (group) =>
           group.connection?.selection?.kind !== "team-coding-plan" &&
           group.items.some((item) => item.value === normalizedModelValue),
-      )?.key);
+      )?.key;
 
   const draftModelThoughtOption = useMemo(
     () =>
@@ -432,29 +406,13 @@ function V4ComposerModelControlsImpl({
   // 改绑后按钮提示即时跟随（不能用硬编码文案）。
   const modelShortcutLabel = useShortcutCommandLabel("openModelMenu");
   const thoughtShortcutLabel = useShortcutCommandLabel("cycleThoughtLevel");
-  const selectConnection = connectionSwitch.select;
   // 原因：内联对象会在无关渲染时使 memo 选择器失效；按展示事实和回调缓存选项。
   const composerOptions = useMemo<ComposerModelOptions>(
     () => ({
       providerMenu: {
         groups: planGroups,
         selectedKey: selectedPlanKey,
-        pending: connectionSwitch.pending || modelSelectionPending,
-        // 团队目录查询不是用户的连接切换操作，不能把登录错误挂到 API 菜单。
-        error: connectionSwitch.error,
-        onSelect: (group) => {
-          // 展示失败后允许重选；账号身份切换不能降级为普通目录选模。
-          if (group.key === selectedPlanKey && !connectionSwitch.error) return;
-          if (group.connection?.selection || group.connection?.disabled) return;
-          const model = chooseConnectionModel(
-            group.items,
-            decodeCustomModelValue(normalizedModelValue)?.modelName,
-          );
-          const providerId =
-            group.connection?.providerId ?? decodeCustomModelValue(model?.value ?? "")?.providerId;
-          // 普通目录选模也进入同一个 pending 和展示回执流程。
-          if (providerId) void selectConnection(providerId, selectedPlanKey);
-        },
+        pending: modelSelectionPending,
       },
       providerLabel: intl.formatMessage({ id: "chat.toolbar.combined.provider" }),
       modelsLabel: intl.formatMessage({ id: "chat.toolbar.combined.models" }),
@@ -472,11 +430,7 @@ function V4ComposerModelControlsImpl({
     [
       planGroups,
       selectedPlanKey,
-      connectionSwitch.pending,
       modelSelectionPending,
-      connectionSwitch.error,
-      selectConnection,
-      normalizedModelValue,
       intl,
       thoughtShortcutLabel,
       thoughtOption,
@@ -495,11 +449,10 @@ function V4ComposerModelControlsImpl({
   const sessionConfigPending = sessionId !== null && draftConfig?.mode === undefined;
   useToolbarShortcutBindings({
     hasAnyOption: Boolean(modelOption) || Boolean(thoughtOption),
-    toolbarDisabled: disabled || connectionSwitch.pending || modelSelectionPending,
+    toolbarDisabled: disabled || modelSelectionPending,
     modelMenuDisabled:
       disabled ||
       modelLocked ||
-      connectionSwitch.pending ||
       modelSelectionPending ||
       !modelMenuVisible,
     modelOption,
@@ -563,7 +516,7 @@ function V4ComposerModelControlsImpl({
           })}
           isItemLocked={isModelOptionLocked}
           onValueChange={handleModelValueChange}
-          pending={modelSelectionPending || connectionSwitch.pending}
+          pending={modelSelectionPending}
           disabled={
             disabled ||
             modelSelectionPending ||

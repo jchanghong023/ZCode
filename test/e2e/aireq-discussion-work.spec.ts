@@ -171,11 +171,24 @@ for (const [zone, agent] of [
     const activeTodos = summary.locator('[data-plan-status="inProgress"]');
     await expect(activeTodos.getByText(item, { exact: true })).toBeVisible();
     await expect(summary.getByText("0/1", { exact: true })).toBeVisible();
+    await summary.getByRole("button", { name: "收起为胶囊", exact: true }).press("Escape");
+    await expect(summary).toHaveAttribute("data-state", "collapsed");
+    await expect(expand).toBeFocused();
+    await expect(chat.stop).toBeVisible();
+    await expand.click();
     holdOldUsage = true;
     await expectSummaryAboveHistory();
     await expect(chat.stop).toBeVisible();
     await expect(turn.getByText(reply, { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(chat.stop).toBeHidden();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: new URL(page.url()).origin,
+    });
+    await turn.getByRole("button", { name: "复制", exact: true }).last().click();
+    await expect(turn.getByRole("status").filter({ hasText: "已复制" })).toHaveText("已复制");
+    await expect
+      .poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim()))
+      .toBe(reply);
     await expect.poll(() => releaseOldUsage).toBeDefined();
     if (await foldedWork.isVisible()) await foldedWork.click();
     // Completion may replace the streaming summary with a collapsed finished row.

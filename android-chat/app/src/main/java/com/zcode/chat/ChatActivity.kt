@@ -2,10 +2,13 @@ package com.zcode.chat
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.JavascriptInterface
@@ -15,6 +18,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -28,6 +33,8 @@ import java.io.ByteArrayInputStream
 class ChatActivity : Activity() {
     private var webView: WebView? = null
     private var socketBridge: ChatSocketBridge? = null
+    private var unregisterBack: (() -> Unit)? = null
+    private var checkingBack = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,7 +62,10 @@ class ChatActivity : Activity() {
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
-        val bridge = ChatSocketBridge(LanDiscovery(getSystemService(ConnectivityManager::class.java)))
+        val bridge = ChatSocketBridge(LanDiscovery(getSystemService(ConnectivityManager::class.java))) { text ->
+            getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
+        }
         socketBridge = bridge
 
         val browser = WebView(this).apply {
@@ -139,6 +149,14 @@ class ChatActivity : Activity() {
         }
         frame.addView(browser, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         browser.loadUrl(BUNDLE_ENTRY)
+        if (Build.VERSION.SDK_INT >= 33) {
+            val callback = OnBackInvokedCallback(::closeSurfaceOrGoBack)
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                callback,
+            )
+            unregisterBack = { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+        }
     }
 
     private fun isBundledChat(browser: WebView): Boolean =
@@ -153,7 +171,38 @@ class ChatActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // 安卓 12 及以下仍经 Activity 旧入口回传返回键。
+    override fun onBackPressed() = closeSurfaceOrGoBack()
+
+    private fun closeSurfaceOrGoBack() {
+        if (checkingBack) return
+        val browser = webView
+        if (browser == null || !isBundledChat(browser)) {
+            leaveActivity()
+            return
+        }
+        // 有些 WebView 的输入法不会独占返回回调；先收键盘，不把同一次返回送给页面。
+        if (ViewCompat.getRootWindowInsets(browser)?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+            WindowCompat.getInsetsController(window, browser).hide(WindowInsetsCompat.Type.ime())
+            return
+        }
+        checkingBack = true
+        // 先交给页面的 Esc 关闭弹层或会话列表；WebView 没有为这些 UI 创建浏览历史。
+        browser.evaluateJavascript("window.zcodeAndroidBack && window.zcodeAndroidBack()") { handled ->
+            checkingBack = false
+            if (webView === browser && handled != "true") {
+                if (browser.canGoBack()) browser.goBack() else leaveActivity()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun leaveActivity() {
+        super.onBackPressed()
+    }
+
     override fun onDestroy() {
+        unregisterBack?.invoke()
         socketBridge?.dispose()
         val browser = webView
         webView = null

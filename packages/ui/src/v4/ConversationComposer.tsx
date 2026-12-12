@@ -122,10 +122,7 @@ import {
   readPromptHistoryEntries,
 } from "@/lib/promptHistoryStorage.js";
 import type { WebModelSelectionView } from "@zcode/services";
-import type {
-  ModelSelectionState,
-  ModelSelectionRefreshResult,
-} from "@/hooks/useModelSelectionView.js";
+import type { ModelSelectionState } from "@/hooks/useModelSelectionView.js";
 import type { ZCodeUiError } from "@/lib/zcodeUiError.js";
 import {
   resolveComposerAutoFocus,
@@ -451,7 +448,6 @@ export interface ConversationComposerProps {
   modelSelectionState?: ModelSelectionState;
   /** Model Selection 首次读取失败后的显式重试入口。 */
   modelSelectionReload?: () => void;
-  modelSelectionRefresh?: () => Promise<ModelSelectionRefreshResult>;
   /** 草稿态使用预热 session 作附件 transaction 载体。 */
   attachmentSessionId?: string | null;
   attachmentPut: AttachmentPutFn;
@@ -582,7 +578,6 @@ function ConversationComposerImpl({
   modelSelectionView = null,
   modelSelectionState = MODEL_SELECTION_LOADING_STATE,
   modelSelectionReload,
-  modelSelectionRefresh,
   attachmentSessionId = null,
   attachmentPut,
   onConnectionReplaced,
@@ -1471,14 +1466,7 @@ function ConversationComposerImpl({
     draftMode ||
     (snapshot !== null && mode !== "reject" && (!sessionBoundInput || mode !== "choice"));
   const attachmentsReady = !attachmentsApi.hasUnreadyAttachments;
-  const connectionPendingRef = useRef(false);
-  const [connectionPending, setConnectionPending] = useState(false);
-  const handleConnectionPendingChange = useCallback((pending: boolean) => {
-    connectionPendingRef.current = pending;
-    setConnectionPending(pending);
-  }, []);
   const canSend =
-    !connectionPending &&
     !disabled &&
     !pending &&
     hasDraftToSubmit &&
@@ -1501,9 +1489,6 @@ function ConversationComposerImpl({
       requestedDelivery?: "startNow" | "queue" | "guide",
       streamingBehavior?: ConversationComposerSendOptions["streamingBehavior"],
     ) => {
-      // 连接 pending 同步进入 ref，覆盖菜单点击后 React 尚未提交的一帧及快捷键提交。
-      // 只阻止新输入，不取消正在执行或已排队消息，也不清空草稿。
-      if (connectionPendingRef.current) return;
       const execution = snapshotRef.current;
       const activeWebInput =
         sessionBoundInput && execution?.inputRouting.mode === "streamingChoice";
@@ -2505,7 +2490,6 @@ function ConversationComposerImpl({
               modelSelectionView={modelSelectionView}
               modelSelectionState={modelSelectionState}
               modelSelectionReload={modelSelectionReload}
-              modelSelectionRefresh={modelSelectionRefresh}
               sessionId={sessionId ?? null}
               phase={composerPhase}
               provider={provider}
@@ -2514,7 +2498,6 @@ function ConversationComposerImpl({
               usage={composerUsage}
               disabled={disabled || runtimeBlocked}
               modelSelectionPending={modelSelectionPending}
-              onConnectionPendingChange={handleConnectionPendingChange}
               activeConfigPicker={activeConfigPicker}
               onConfigPickerOpenChange={handleConfigPickerOpenChange}
               onSelectModel={handleSelectModel}
@@ -2620,7 +2603,6 @@ function ConversationComposerImpl({
       roleModelControl,
       disabled,
       modelSelectionPending,
-      handleConnectionPendingChange,
       runtimeBlocked,
       draftConfig,
       draftMode,
@@ -2629,7 +2611,6 @@ function ConversationComposerImpl({
       handleConfigPickerOpenChange,
       handleSelectModel,
       modelSelectionReload,
-      modelSelectionRefresh,
       modelSelectionState,
       modelSelectionView,
       onSelectThought,
@@ -2857,7 +2838,6 @@ function ConversationComposerImpl({
             submitting={pending}
             submitDisabled={
               pending ||
-              connectionPending ||
               offerFollowUp ||
               runtimeBlocked ||
               !routingAllowsSend ||
@@ -2894,7 +2874,6 @@ function ConversationComposerImpl({
               !runtimeBlocked &&
               !pending &&
               !inputPending &&
-              !connectionPending &&
               submissionReady
                 ? snapshot.composerPredictions
                 : undefined

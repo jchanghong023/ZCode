@@ -8,6 +8,7 @@ const vidaimockHost = "127.0.0.1";
 const vidaimockPort = 9337;
 const baseUrl = `http://${vidaimockHost}:${vidaimockPort}/v1`;
 const provider = "vidaimock-e2e";
+const alternateProvider = "vidaimock-e2e-alternate";
 const defaultModel = "zcode-chat";
 const childModel = "zcode-child";
 const models = [
@@ -39,10 +40,17 @@ export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<vo
           }),
         })),
       },
+      // 第二个目录分组走相同的隔离模型端点，用于证明浏览分组不提交选择。
+      [alternateProvider]: {
+        api: "openai-completions",
+        baseUrl,
+        apiKey: `${alternateProvider}-not-a-secret`,
+        models: [{ id: "zcode-tools", name: "VidaiMock E2E Tools", contextWindow: 32_768, maxTokens: 4_096 }],
+      },
     },
   };
   const settings = {
-    enabledModels: models.map(({ id }) => selector(id)),
+    enabledModels: [...models.map(({ id }) => selector(id)), `${alternateProvider}/zcode-tools`],
     disabledProviders: [
       "alibaba-token-plan",
       "apple",

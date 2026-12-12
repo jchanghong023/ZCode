@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { selectRoleModel } from "./chat-browser.ts";
 import { connectWebChatAgent } from "@zcode/client/agent";
 import {
   BufferReader,
@@ -278,12 +279,12 @@ for (const [zone, agent] of [
     });
     const roleDialog = page.getByRole("dialog", { name: "配置角色模型" });
     await configureRoles.click();
-    const smolRole = roleDialog.getByRole("combobox", { name: "SMOL", exact: true });
-    await smolRole.selectOption("vidaimock-e2e/zcode-child", { timeout: 5_000 });
+    const smolRole = roleDialog.getByRole("button", { name: "SMOL", exact: true });
+    await selectRoleModel(smolRole, false, "zcode-child");
     await roleDialog.getByRole("button", { name: "应用", exact: true }).click();
     await expect(roleDialog).toBeHidden();
     await configureRoles.click();
-    await expect(smolRole).toHaveValue("vidaimock-e2e/zcode-child");
+    await expect(smolRole).toContainText("zcode-child");
     await page.keyboard.press("Escape");
     const strip = chat.workspace.getByRole("group", { name: "代理对话", exact: true });
     const chip = (name: string) => strip.getByRole("button", { name, exact: true });
@@ -370,6 +371,7 @@ for (const [zone, agent] of [
     await chat.composer.fill(prompt);
     await chat.send.click();
     await expect(secondRunning).toBeVisible({ timeout: 45_000 });
+    await expect(strip).toHaveCSS("scrollbar-width", "none");
     await expect
       .poll(async () => {
         const [history, agents] = await Promise.all([
@@ -499,7 +501,7 @@ for (const [zone, agent] of [
     await expect(chat.composer).toBeEmpty();
     await chat.composer.fill(draft);
     await configureRoles.click();
-    await expect(smolRole).toHaveValue("vidaimock-e2e/zcode-child");
+    await expect(smolRole).toContainText("zcode-child");
     await page.keyboard.press("Escape");
     await first.click();
     await expectChildInput(1);
@@ -568,7 +570,7 @@ for (const [zone, agent] of [
     const other = await openDiscussion(page, agent, otherIR);
     watchOther = false;
     await other.workspace.getByRole("button", { name: "配置角色模型", exact: true }).click();
-    await expect(smolRole).toHaveValue("");
+    await expect(smolRole).toContainText("沿用 OMP 配置");
     await page.keyboard.press("Escape");
     await expect(strip).toHaveCount(0);
     await expect(other.timeline.getByText(runningReport, { exact: true })).toHaveCount(0);

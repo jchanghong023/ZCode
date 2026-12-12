@@ -18,11 +18,11 @@ import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 import {
   activate,
   chooseWorkspace,
-  closeRecent,
   newChatContext,
   openRecent,
   revealByTouch,
   selectModel,
+  selectRoleModel,
 } from "./chat-browser.ts";
 import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
 import { expectSessionStatus, sessionStatusTrigger } from "./session-status-browser.ts";
@@ -320,29 +320,6 @@ async function openTaskProtocol(
   return agent;
 }
 
-async function expectUsableTouchTarget(control: Locator) {
-  await expect(control).toBeInViewport({ ratio: 1 });
-  await expect
-    .poll(() =>
-      control.evaluate((element) => {
-        const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
-        return {
-          scale: visualViewport?.scale,
-          wide: width >= 48,
-          tall: height >= 48,
-          hit: [
-            [(left + right) / 2, (top + bottom) / 2],
-            [left + 4, top + 4],
-            [right - 4, top + 4],
-            [left + 4, bottom - 4],
-            [right - 4, bottom - 4],
-          ].every(([x, y]) => element.contains(document.elementFromPoint(x!, y!))),
-        };
-      }),
-    )
-    .toEqual({ scale: 1, wide: true, tall: true, hit: true });
-}
-
 async function scrollAgentStrip(page: Page, strip: Locator, isMobile: boolean, overflow: number) {
   if (!isMobile) {
     await strip.hover();
@@ -410,6 +387,10 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
     .getByText(followupPrompt, { exact: true });
   const parentComposer = chat.getByRole("textbox", { name: "消息内容", exact: true });
   const agentStrip = chat.getByRole("group", { name: "代理对话", exact: true });
+  const selectAgent = async (button: Locator) => {
+    if (isMobile) await revealByTouch(agentStrip, button, "horizontal");
+    await activate(button, isMobile);
+  };
   const parentAgent = agentStrip.getByRole("button", { name: "主代理", exact: true });
   const firstChildDone = agentStrip.getByRole("button", {
     name: `${child} 1 · 已执行`,
@@ -473,12 +454,16 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   const configureRoles = chat.getByRole("button", { name: "配置角色模型", exact: true });
   const roleDialog = page.getByRole("dialog", { name: "配置角色模型" });
   await activate(configureRoles, isMobile);
-  await roleDialog
-    .getByRole("combobox", { name: "批量选择" })
-    .selectOption("vidaimock-e2e/zcode-child", { timeout: 5_000 });
-  await expect(roleDialog.getByRole("combobox", { name: "TASK", exact: true })).toHaveValue(
-    "vidaimock-e2e/zcode-child",
-  );
+  const taskRole = roleDialog.getByRole("button", { name: "TASK", exact: true });
+  const batch = roleDialog.getByRole("button", { name: "批量选择", exact: true });
+  await activate(batch, isMobile);
+  await activate(page.getByRole("menuitem", { name: /^供应商:/ }), isMobile, 0, 0.999);
+  await activate(page.getByRole("menuitemradio", { name: "vidaimock-e2e", exact: true }), isMobile);
+  await page.keyboard.press("Escape");
+  await expect(roleDialog).toBeVisible();
+  await expect(taskRole).toContainText("沿用 OMP 配置");
+  await selectRoleModel(batch, isMobile, "zcode-child");
+  await expect(taskRole).toContainText("zcode-child");
   await activate(roleDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
   await expect(roleDialog).toBeHidden();
 
@@ -496,7 +481,7 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   const runningParentHeight = (await composerShell.boundingBox())!.height;
   await parentComposer.fill(parentDraft);
 
-  await activate(secondChildRunning, isMobile);
+  await selectAgent(secondChildRunning);
   await expect(secondChildRunning).toHaveAttribute("aria-pressed", "true");
   await expect(childComposer).toBeEditable();
   await expect(chat.getByText(`发给：${child}`, { exact: true })).toBeHidden();
@@ -521,17 +506,14 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   await expect(stripButtons.nth(1)).toHaveAccessibleName(`${child} 1 · 已执行`);
   await expect(stripButtons.nth(2)).toHaveAccessibleName(`${child} 2 · 已执行`);
 
-  await activate(parentAgent, isMobile);
+  await selectAgent(parentAgent);
   await expect(line(parentReply)).toBeVisible({ timeout: 30_000 });
   await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
   await expect(parentComposer).toHaveText(parentDraft);
   await activate(configureRoles, isMobile);
-  await expect(roleDialog.getByRole("combobox", { name: "TASK", exact: true })).toHaveValue(
-    "vidaimock-e2e/zcode-child",
-  );
-  await roleDialog
-    .getByRole("combobox", { name: "ADVISOR", exact: true })
-    .selectOption("vidaimock-e2e/zcode-tools", { timeout: 5_000 });
+  await expect(taskRole).toContainText("zcode-child");
+  const advisorRole = roleDialog.getByRole("button", { name: "ADVISOR", exact: true });
+  await selectRoleModel(advisorRole, isMobile, "zcode-tools");
   await activate(roleDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
   await expect(roleDialog).toBeHidden();
   await expectSessionStatus(page, chat, isMobile, { model: defaultModel, context: "known" });
@@ -553,7 +535,7 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   // Replies require actual tool results; verify the actual writes independently of the UI and provider.
   await expectTaskOutputs(workspace);
 
-  await activate(firstChildDone, isMobile);
+  await selectAgent(firstChildDone);
   await expect(firstChildDone).toHaveAttribute("aria-pressed", "true");
   await expect(line(childReply)).toBeVisible();
   // Child transcripts have their own model messages, but no independent live usage snapshot.
@@ -600,12 +582,12 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
     "真实 OMP 必须通过 session.promptSubagent 允许向已完成的原子对话发送追问。",
   ).toBeEditable();
   await childComposer.fill(followupPrompt);
-  await activate(parentAgent, isMobile);
+  await selectAgent(parentAgent);
   await expect(parentComposer).toHaveText(parentDraft);
-  await activate(secondChildDone, isMobile);
+  await selectAgent(secondChildDone);
   await expect(line(secondReply)).toBeVisible();
   await expect(childComposer).toHaveText("");
-  await activate(firstChildDone, isMobile);
+  await selectAgent(firstChildDone);
   await expect(childComposer).toHaveText(followupPrompt);
   await expect(followupRow).toBeHidden();
   await activate(chat.getByRole("button", { name: `发送给${child}`, exact: true }), isMobile);
@@ -631,7 +613,7 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   );
   expect(await journalMessages(secondJournal.file)).toEqual(secondJournal.messages);
 
-  await activate(parentAgent, isMobile);
+  await selectAgent(parentAgent);
   await expect(parentAgent).toHaveAttribute("aria-pressed", "true");
   await expect(parentComposer).toHaveText(parentDraft);
   await expect(childComposer).toBeHidden();
@@ -644,10 +626,11 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
 
   await page.setViewportSize({ width: 320, height: 640 });
   await expect(agentStrip).toBeVisible();
-  await activate(secondChildDone, isMobile);
+  await expect(agentStrip).toHaveCSS("scrollbar-width", "none");
+  await selectAgent(secondChildDone);
   await expect(line(secondReply)).toBeVisible();
   await expect(line(followupReply)).toBeHidden();
-  await activate(parentAgent, isMobile);
+  await selectAgent(parentAgent);
   await expect(parentComposer).toHaveText(parentDraft);
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
@@ -666,8 +649,7 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   expect(new Set(stripLayout.buttonTops).size).toBe(1);
   await scrollAgentStrip(page, agentStrip, isMobile, stripLayout.overflow);
   await expect.poll(() => agentStrip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
-  // Allow a one-pixel edge clip at this deliberately tiny viewport; the helper still verifies the touch hit target.
-  await activate(secondChildDone, isMobile, 0, 0.99);
+  await selectAgent(secondChildDone);
   await expect(secondChildDone).toHaveAttribute("aria-pressed", "true");
   await expect(line(secondReply)).toBeVisible();
 
@@ -704,9 +686,8 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   );
   await page.reload();
   await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
-  const advisorRole = roleDialog.getByRole("combobox", { name: "ADVISOR", exact: true });
   await activate(configureRoles, isMobile);
-  await expect(advisorRole).toHaveValue("");
+  await expect(advisorRole).toContainText("沿用 OMP 配置");
   await page.keyboard.press("Escape");
   await openRecent(page, isMobile);
   const original = recentConversation(page, workspace, parentPrompt);
@@ -716,12 +697,12 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   await expect(line(parentReply)).toBeVisible();
   await expect(line(followupReply)).toBeHidden();
   await activate(configureRoles, isMobile);
-  await expect(advisorRole).toHaveValue("vidaimock-e2e/zcode-tools");
+  await expect(advisorRole).toContainText("zcode-tools");
   await activate(roleDialog.getByRole("button", { name: "恢复继承", exact: true }), isMobile);
   await activate(roleDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
   await expect(roleDialog).toBeHidden();
   await activate(configureRoles, isMobile);
-  await expect(advisorRole).toHaveValue("");
+  await expect(advisorRole).toContainText("沿用 OMP 配置");
   await page.keyboard.press("Escape");
   await expect
     .poll(() => reopenedUsage, { message: "Reopened parent usage snapshot" })
@@ -732,13 +713,13 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
     context:
       contextWindow?.usedTokens != null && contextWindow.maxTokens != null ? "known" : "unknown",
   });
-  await activate(firstChildDone, isMobile);
+  await selectAgent(firstChildDone);
   await expect(line(childReply)).toBeVisible();
   await expectSessionStatus(page, chat, isMobile, { context: "absent" });
   await expect(followupRow).toBeVisible();
   await expect(line(followupReply)).toBeVisible();
   await expect(line(parentReply)).toBeHidden();
-  await activate(secondChildDone, isMobile);
+  await selectAgent(secondChildDone);
   await expect(line(secondReply)).toBeVisible();
   await expect(line(followupReply)).toBeHidden();
 });
@@ -1806,11 +1787,15 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
     await expect.poll(controlsAboveComposer).toEqual([]);
 
     const sidebar = page.getByRole("complementary", { name: "会话列表", exact: true });
+    const draftBeforeBack = "这条草稿留在聊天里。";
+    await composer.fill(draftBeforeBack);
     await openRecent(page, isMobile);
     await expect(sidebar.getByRole("button", { name: "选择项目", exact: true })).toBeInViewport({
       ratio: 1,
     });
-    await closeRecent(page, isMobile);
+    await page.keyboard.press("Escape");
+    await expect(sidebar).toBeHidden();
+    await expect(composer).toHaveText(draftBeforeBack);
 
     const plainPrompt = "Phone layout: ordinary chat before delegation.";
     const plainReply = "VidaiMock E2E response.";
@@ -1857,7 +1842,7 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
   await expect(strip.getByRole("button")).toHaveCount(3);
   await expect(strip.getByRole("button").first()).toHaveAccessibleName("主代理");
   await expect(parent).toHaveAttribute("aria-pressed", "true");
-  for (const button of [parent, first, second]) {
+  for (const button of isMobile ? [parent] : [parent, first, second]) {
     await expect(button).toBeInViewport({ ratio: 1 });
   }
   const stripBox = await strip.boundingBox();
@@ -1867,6 +1852,14 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
   expect(stripBox!.y + stripBox!.height).toBeLessThanOrEqual(composerBox!.y);
   await expectNoChatProjectPicker();
   if (isMobile) {
+    expect(await page.evaluate(() => visualViewport?.scale)).toBe(1);
+    await expect
+      .poll(async () => {
+        const row = await strip.boundingBox();
+        const input = await dock.locator("[data-composer-shell]").boundingBox();
+        return row && input ? input.y - row.y - row.height : Infinity;
+      })
+      .toBeLessThanOrEqual(1);
     await expect
       .poll(controlsAboveComposer)
       .toEqual(["主代理", `${child} 1 · 已执行`, `${child} 2 · 已执行`]);
@@ -1879,14 +1872,18 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
     [first, childReply],
     [second, secondReply],
   ] as const) {
-    if (isMobile) await expectUsableTouchTarget(button);
-    await activate(button, isMobile);
+    if (isMobile) {
+      await revealByTouch(strip, button, "horizontal");
+    }
+    await activate(button, isMobile, 48);
     await expect(button).toHaveAttribute("aria-pressed", "true");
     await expect(line(reply)).toBeVisible();
     await expect(line(parentReply)).toBeHidden();
   }
-  if (isMobile) await expectUsableTouchTarget(parent);
-  await activate(parent, isMobile);
+  if (isMobile) {
+    await revealByTouch(strip, parent, "horizontal");
+  }
+  await activate(parent, isMobile, 48);
   await expect(parent).toHaveAttribute("aria-pressed", "true");
   await expect(line(parentReply)).toBeVisible();
   await expect(line(childReply)).toBeHidden();

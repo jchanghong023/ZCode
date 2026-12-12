@@ -173,7 +173,7 @@ export function ConversationAgentStrip({
         ref={viewportRef}
         role="group"
         aria-label={zh ? "代理对话" : "Agent conversations"}
-        className="min-w-0 flex-1 overflow-x-auto overscroll-x-contain"
+        className="conversation-agent-scroll min-w-0 flex-1 overflow-x-auto overscroll-x-contain"
         onScroll={({ currentTarget }) =>
           setAtEnd(
             currentTarget.scrollLeft + currentTarget.clientWidth >= currentTarget.scrollWidth - 1,

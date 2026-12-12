@@ -1,10 +1,12 @@
 import { mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { decodeCustomModelValue } from "@zcode/shared";
 import {
   openDiscussion,
   startDiscussionProject,
 } from "./aireq-discussion-browser.ts";
+import { selectRoleModel } from "./chat-browser.ts";
 import { e2ePaths, type E2EZone } from "./runtime.ts";
 
 const project = "工作台开发";
@@ -75,16 +77,16 @@ for (const [zone, agent, action, filename] of [
           exact: true,
         });
         const dialog = page.getByRole("dialog", { name: "配置角色模型" });
-        const slow = dialog.getByRole("combobox", { name: "SLOW", exact: true });
+        const slow = dialog.getByRole("button", { name: "SLOW", exact: true });
         const apply = dialog.getByRole("button", { name: "应用", exact: true });
         await openRoles.click();
-        const original = await slow.inputValue();
-        await slow.selectOption("vidaimock-e2e/zcode-tools");
+        const original = decodeCustomModelValue((await slow.getAttribute("data-model-current-value")) ?? "");
+        await selectRoleModel(slow, false, "zcode-tools");
         await apply.click();
         await expect(dialog).toBeHidden();
         restoreRole = async () => {
           await openRoles.click();
-          await slow.selectOption(original);
+          await selectRoleModel(slow, false, original?.modelName, original?.providerId);
           await apply.click();
           await expect(dialog).toBeHidden();
         };

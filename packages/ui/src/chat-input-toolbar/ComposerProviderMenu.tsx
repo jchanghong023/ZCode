@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, LoaderCircle } from "lucide-react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { ModelSelectGroup } from "@/ModelConfigSelect.js";
@@ -47,7 +47,6 @@ export function ComposerProviderMenu({
   providerFooter,
   onSelect,
   children,
-  error,
 }: {
   groups: readonly ModelSelectGroup[];
   disabled?: boolean;
@@ -59,24 +58,30 @@ export function ComposerProviderMenu({
   providerFooter?: ReactNode;
   onSelect: (group: ModelSelectGroup) => void;
   children: ReactNode;
-  error?: string | null;
 }) {
   const { intl } = useZCodeIntl();
   const narrow = useSyncExternalStore(subscribe, snapshot, () => false);
   const [open, setOpen] = useState(false);
-  // 切换失败后回到对应操作区域，避免错误藏在已关闭的 Provider 子菜单。
-  useEffect(() => {
-    if (error) setOpen(true);
-  }, [error]);
   const triggerRef = useRef<HTMLDivElement>(null);
+  const returnToModels = useCallback(() => {
+    setOpen(false);
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  }, []);
+  useEffect(() => {
+    if (!narrow || !open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // 窄屏供应商是模型菜单内页，须先于 Radix 的 document 捕获监听处理返回。
+      event.preventDefault();
+      event.stopPropagation();
+      returnToModels();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [narrow, open, returnToModels]);
   const [offset, setOffset] = useState({ side: 9, align: -5 });
   const contents = (
     <>
-      {error ? (
-        <div role="alert" className="px-2 py-1 text-ui-sm text-destructive">
-          {error}
-        </div>
-      ) : null}
       <DropdownMenuRadioGroup
         value={group?.key}
         data-composer-provider-list
@@ -94,7 +99,7 @@ export function ComposerProviderMenu({
               aria-label={[candidate.label, candidate.labelBadge].filter(Boolean).join(" ")}
               data-testid={testId(TID_CHAT_MODEL_SELECT_GROUP, candidate.key)}
               data-model-provider-key={candidate.key}
-              className="min-h-8 gap-2 pl-2 pr-8"
+              className="min-h-8 gap-2 pl-2 pr-8 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
               onSelect={(event) => {
                 event.preventDefault();
                 onSelect(candidate);
@@ -140,17 +145,17 @@ export function ComposerProviderMenu({
     disabled: disabled || loading || (!group && !providerFooter),
     "aria-busy": loading || undefined,
     className:
-      "min-h-8 gap-3 data-[highlighted]:bg-menu-hover/50 data-[state=open]:bg-menu-hover/50",
+      "min-h-8 gap-3 pointer-coarse:min-h-12 pointer-coarse:min-w-12 data-[highlighted]:bg-menu-hover/50 data-[state=open]:bg-menu-hover/50",
   };
   if (narrow)
     return open ? (
       <>
         <DropdownMenuItem
           data-testid="composer-provider-back"
-          className="shrink-0"
+          className="shrink-0 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
           onSelect={(event) => {
             event.preventDefault();
-            setOpen(false);
+            returnToModels();
           }}
         >
           <ChevronLeftIcon />
@@ -163,6 +168,7 @@ export function ComposerProviderMenu({
       <>
         <DropdownMenuItem
           {...triggerProps}
+          ref={triggerRef}
           onSelect={(event) => {
             event.preventDefault();
             setOpen(true);

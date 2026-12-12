@@ -52,6 +52,12 @@ test("匿名发送聊天消息，刷新后从最近会话恢复同一轮消息",
   await expect(prompt).toBeVisible();
   await expect(reply).toBeVisible({ timeout: 30_000 });
   await expect(stop).toBeHidden();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await activate(timeline.getByRole("button", { name: "复制", exact: true }).last(), isMobile, 48);
+  await expect(timeline.getByRole("status").filter({ hasText: "已复制" })).toHaveText("已复制");
+  await expect
+    .poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim()))
+    .toBe(assistantMessage);
   await expect(modelPicker).toBeEnabled();
   await expectSessionStatus(page, toolbar, isMobile, status, send);
   await openRecent(page, isMobile);

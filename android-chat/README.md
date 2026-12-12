@@ -21,3 +21,14 @@ WebView 不提供二进制消息接口时，App 使用兼容文本桥接，服�
 打开「局域网」设置也会自动查找同网段的新版黄区服务。选中电脑并连接保存后，电脑 IP 变化时 App 会重新查找同一实例。发现需要允许局域网 UDP 39635；找不到时仍可手动填写。手机端发现和聊天都使用非 VPN 的 Wi-Fi 或以太网。
 
 「Relay」项保存转发原有 Chat WebSocket 的 HTTP(S) 地址，不另启用中继协议。首轮只验证局域网。
+
+## 模拟器端到端测试
+
+先在 `android-chat/` 运行 `./gradlew :app:assembleE2e`（Windows 用 `.\gradlew.bat :app:assembleE2e`），并启动 Android SDK 模拟器。在仓库根目录运行（示例为 PowerShell，序列号以 `adb devices` 为准）：
+
+```powershell
+$env:OMP_ANDROID_E2E_SERIAL = 'emulator-5554'
+bun run test:e2e -- --config android-chat/e2e/playwright.config.ts
+```
+
+测试 APK 与 `omp.apk` 复用原生代码和打包资源，独立包名不影响正常安装。测试通过隔离黄区连接真实 OMP SDK 与本地 VidaiMock，覆盖首次局域网配置、输入法和弹层的系统返回、发送前确认目录、待办和系统剪贴板。共用的聊天行为同时由仓库浏览器 E2E 覆盖，不连接 Relay。

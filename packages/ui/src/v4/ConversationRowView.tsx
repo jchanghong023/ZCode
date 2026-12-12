@@ -3,6 +3,7 @@ import { ConversationUserInputBubble } from "@/v4/ConversationUserInputBubble.js
 import { expandTopicInputMessages } from "@/v4/topicInputMessages.js";
 /* oxlint-disable eslint(max-lines) -- v4 逐行 row 渲染分发集中收口（每种 row 一个 memo 叶子 + timelineMarker 分隔线），拆分会打散行类型对照。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
+import { toast } from "@/components/ui/toast.js";
 import {
   type ComponentProps,
   type ReactNode,
@@ -219,24 +220,46 @@ const CopyRowAction = memo(function CopyRowAction({
   tooltip?: string;
 }) {
   const { writeClipboardText } = usePlatform();
-  const [copied, setCopied] = useState(false);
+  const { intl } = useZCodeIntl();
+  const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copiedText = intl.formatMessage({ id: "chat.message.copy.copied" });
+  const failedText = intl.formatMessage({ id: "chat.toolCall.fallback.copyFailed" });
   const handleCopy = useCallback(async () => {
     if (!text) return;
-    await writeClipboardText(text);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1200);
-  }, [text, writeClipboardText]);
+    // 只在宿主确认成功后打勾；之前拒绝 Promise 会导致无反馈。
+    try {
+      await writeClipboardText(text);
+      setFeedback("copied");
+    } catch {
+      setFeedback("failed");
+      toast(failedText, { variant: "warning" });
+    }
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setFeedback(null), 1500);
+  }, [failedText, text, writeClipboardText]);
   return (
-    <MessageAction
-      aria-label={label}
-      label={label}
-      tooltip={tooltip}
-      data-testid={`v4-copy-${rowId}`}
-      disabled={text.length === 0}
-      onClick={() => void handleCopy()}
-    >
-      {copied ? <CheckIcon className="size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}
-    </MessageAction>
+    <>
+      <MessageAction
+        aria-label={label}
+        label={label}
+        tooltip={tooltip}
+        data-testid={`v4-copy-${rowId}`}
+        className="pointer-coarse:size-12"
+        disabled={text.length === 0}
+        onClick={() => void handleCopy()}
+      >
+        {feedback === "copied" ? (
+          <CheckIcon className="size-3.5 text-success" />
+        ) : (
+          <CopyIcon className="size-3.5" />
+        )}
+      </MessageAction>
+      <span role="status" className="sr-only">
+        {feedback === "copied" ? copiedText : feedback === "failed" ? failedText : ""}
+      </span>
+    </>
   );
 });
 

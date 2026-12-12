@@ -10,10 +10,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentPropsWithoutRef,
   type MouseEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
   ActivityIcon,
@@ -28,7 +30,6 @@ import {
   FileDiffIcon,
   GoalIcon,
   ListChecksIcon,
-  Maximize2Icon,
   Minimize2Icon,
   PauseIcon,
   PlayIcon,
@@ -1539,14 +1540,10 @@ function EndedDirectoryRow({
 
 function StatusSummaryMetric({ children, icon }: { children: ReactNode; icon: ReactNode }) {
   return (
-    <div className="flex h-8 w-max max-w-full min-w-0 items-center gap-1.5 pl-2 pr-3 text-ui-base text-[var(--color-foreground)]">
-      <span className="relative size-4 shrink-0">
-        <span className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
-          {icon}
-        </span>
-        <Maximize2Icon className="absolute inset-0 size-4 text-[var(--color-foreground)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
-      </span>
+    <div className="flex h-8 w-max max-w-full min-w-0 items-center gap-1.5 pl-2 pr-3 text-ui-base text-[var(--color-foreground)] pointer-coarse:h-12">
+      <span className="size-4 shrink-0">{icon}</span>
       {children}
+      <ChevronDownIcon className="size-3.5 shrink-0 text-foreground-subtle" aria-hidden="true" />
     </div>
   );
 }
@@ -1614,6 +1611,7 @@ function StatusSummaryRow({
   model,
   onOpenWorkflowSection,
   onVariantChange,
+  expandRef,
 }: {
   /** 已结束 run 的目录计数；宿主给 0 表示目录入口不可渲染（缺会话或缺回调）。 */
   endedWorkflowRunCount: number;
@@ -1622,6 +1620,7 @@ function StatusSummaryRow({
   /** 胶囊显示着工作流时，点击展开要同时打开的「工作流」分区。 */
   onOpenWorkflowSection?: () => void;
   onVariantChange?: (variant: ConversationStatusPanelVariant | null) => void;
+  expandRef: Ref<HTMLButtonElement>;
 }) {
   const { intl } = useZCodeIntl();
   const expandLabel = intl.formatMessage({ id: "chat.summaryPanel.showPanel" });
@@ -1737,6 +1736,7 @@ function StatusSummaryRow({
   return (
     <ControlHintTooltip title={expandLabel} sideOffset={4} side="left">
       <button
+        ref={expandRef}
         type="button"
         aria-label={expandLabel}
         className="group inline-flex w-max max-w-full cursor-pointer flex-col items-stretch text-left text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-menu-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]"
@@ -1857,9 +1857,26 @@ function ConversationStatusPanelImpl({
   const handleOpenWorkflowSection = useCallback(() => {
     onWorkflowSectionOpenChange?.(true);
   }, [onWorkflowSectionOpenChange]);
+  const expandRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const handleCollapseToMini = useCallback(() => {
     onVariantChange?.("mini");
+    requestAnimationFrame(() => expandRef.current?.focus());
   }, [onVariantChange]);
+  useEffect(() => {
+    if (!onVariantChange || variant === "mini") return;
+    const handlePanelEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented ||
+        !(event.target instanceof Node) || !panelRef.current?.contains(event.target) ||
+        event.target === expandRef.current) return;
+      // 面板内的 Esc 优先于按钮提示和停止执行；真正的子菜单通过 Portal 自己接管。
+      event.preventDefault();
+      event.stopPropagation();
+      handleCollapseToMini();
+    };
+    window.addEventListener("keydown", handlePanelEscape, true);
+    return () => window.removeEventListener("keydown", handlePanelEscape, true);
+  }, [handleCollapseToMini, onVariantChange, variant]);
 
   // `model.hasContent` 只认**活的**内容（模型手上的投影都是活状态），所以「只剩历史」的
   // 会话会连整个胶囊一起消失——而那正是重启后打开一条旧对话的样子，run 目录的入口于是又没了。
@@ -1885,6 +1902,7 @@ function ConversationStatusPanelImpl({
       {/* Bugfix: 状态面板恢复旧 ChatView 的同 shell 收起/展开模型。
           之前 v4 用固定展开卡片替代 summary panel，窄屏会遮挡聊天正文，也丢失用户 override。 */}
       <aside
+        ref={panelRef}
         aria-label={intl.formatMessage({ id: "chat.summaryPanel.title" })}
         data-testid={TID_CHAT_SUMMARY_PANEL}
         data-state={variant === "mini" ? "collapsed" : "expanded"}
@@ -1907,16 +1925,16 @@ function ConversationStatusPanelImpl({
           // 而 shell 早已不过渡宽度），测量值会比内容晚一次渲染、上限又按窗口宽度（100vw）算——
           // 两者都能让文字落到胶囊外面。
           variant === "mini"
-            ? "inline-flex max-h-8.5 w-max max-w-[min(20rem,calc(100cqw-2rem))] flex-col"
+            ? "inline-flex max-h-8.5 w-max max-w-[min(20rem,calc(100cqw-2rem))] flex-col pointer-coarse:max-h-[50px]"
             : variant === "panel"
               ? "flex max-h-[min(64dvh,32rem)] w-80 max-w-[calc(100cqw-2rem)] flex-col"
-              : "inline-flex max-h-8.5 w-max max-w-[min(20rem,calc(100cqw-2rem))] flex-col @min-[1280px]/conversation:max-h-[min(64dvh,32rem)] @min-[1280px]/conversation:w-80",
+              : "inline-flex max-h-8.5 w-max max-w-[min(20rem,calc(100cqw-2rem))] flex-col pointer-coarse:max-h-[50px] @min-[1280px]/conversation:max-h-[min(64dvh,32rem)] @min-[1280px]/conversation:w-80",
         )}
       >
         {variant !== "mini" ? (
           <div
             className={cn(
-              "absolute right-3 top-3 z-10 items-center gap-1",
+              "absolute right-3 top-3 z-10 items-center gap-1 pointer-coarse:right-1 pointer-coarse:top-0",
               variant === "auto" ? "hidden @min-[1280px]/conversation:flex" : "flex",
             )}
           >
@@ -1955,7 +1973,8 @@ function ConversationStatusPanelImpl({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="size-6"
+                className="size-6 pointer-coarse:size-12"
+                data-status-panel-collapse
                 aria-label={intl.formatMessage({
                   id: "chat.summaryPanel.showMini",
                 })}
@@ -2067,6 +2086,7 @@ function ConversationStatusPanelImpl({
           )}
         >
           <StatusSummaryRow
+            expandRef={expandRef}
             model={model}
             // 与页脚同一道门（canRenderEndedWorkflows）：缺会话或缺回调时目录打不开，
             // 胶囊也就不该报一个点了没反应的数。

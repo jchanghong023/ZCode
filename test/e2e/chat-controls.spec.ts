@@ -1,6 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { WebModelSelectionView } from "@zcode/client/agent";
 import { IModelSelectionService } from "@zcode/services/model-selection";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
@@ -11,6 +11,7 @@ import {
   chooseWorkspace,
   closeRecent,
   newChatContext,
+  openModelProvider,
   openRecent,
   selectModel,
 } from "./chat-browser.ts";
@@ -404,7 +405,14 @@ test("真实开发模型目录缺省 API 元数据时仍可首发，并可切换
   expect(provider!.config).not.toHaveProperty("api");
   await send(chat, prompt);
   await waitForReply(chat, prompt, initialReply);
+  await activate(chat.model, isMobile);
+  await openModelProvider(page, isMobile, "vidaimock-e2e-alternate");
+  await expect(page.getByRole("menuitemradio", { name: nextModel })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(chat.model).toContainText(defaultModel);
+  await expect(chat.timeline.getByText(/模型已切换/)).toHaveCount(0);
   await chooseModel(chat, nextModel);
+  await expect(chat.timeline.getByText(/模型已切换 .*zcode-tools/)).toHaveCount(1);
   await send(chat, prompt);
   await waitForReply(chat, prompt, nextReply);
   await expect(chat.turn(prompt)).toHaveText([
@@ -468,6 +476,17 @@ test("Shift+Enter 换行；无效目录拒绝首发，改正后原样发送多�
   await expect(chat.composer).toHaveJSProperty("innerText", text);
   await expect(chat.turns).toHaveCount(0);
   await chooseWorkspace(page, isMobile, workspace);
+  if (isMobile) {
+    const directory = chat.main.getByRole("button", { name: "查看工作目录" });
+    await expect(directory).toHaveText(basename(workspace));
+    await activate(directory, true, 48);
+    const current = page.getByRole("dialog", { name: "当前工作目录" });
+    await expect(current).toHaveText(workspace);
+    await page.keyboard.press("Escape");
+    await expect(current).toBeHidden();
+  } else {
+    await expect(chat.main.getByRole("button", { name: `选择项目：${workspace}` })).toBeVisible();
+  }
   await expect(chat.composer).toHaveJSProperty("innerText", text);
   await activate(chat.send, isMobile);
   await expect(chat.turns.getByText(defaultReply, { exact: true })).toBeVisible();
@@ -558,9 +577,49 @@ test("原生 Todo 从执行中更新到完成，聊天时间线保留两次工�
   await expect(chat.stop).toBeEnabled();
   await expect(turn.getByText(result, { exact: true })).toHaveCount(0);
   await waitForReply(chat, prompt, result);
+  const summary = chat.main.getByTestId("chat-summary-panel");
+  const expand = summary.getByRole("button", { name: "展开状态", exact: true });
+  await activate(expand, isMobile, 48);
+  await expect(summary).toHaveAttribute("data-state", "expanded");
+  await expect(summary.getByText(task, { exact: true }).filter({ visible: true })).toBeVisible();
+  const collapse = summary.getByRole("button", { name: "收起为胶囊", exact: true });
+  if (isMobile) await activate(collapse, true, 48);
+  else await collapse.press("Escape");
+  await expect(summary).toHaveAttribute("data-state", "collapsed");
+  await expect(expand).toBeFocused();
   const work = turn.getByRole("button", { name: /^工作过程(?: · .+)?$/ });
   await expect(work).toBeVisible();
   if ((await work.getAttribute("aria-expanded")) === "false") await activate(work, isMobile);
   await expect(todoCards.getByText(/1\/1/)).toBeVisible();
   await expect(todoCards.getByText(/0\/1/)).toBeVisible();
+  const completedTodo = todoCards.filter({ hasText: /1\/1/ });
+  await activate(completedTodo.getByRole("button", { name: "展开工具详情", exact: true }), isMobile);
+  await expect(completedTodo.getByRole("button", { name: "收起工具详情", exact: true })).toBeVisible();
+  await expect(completedTodo.getByText(task, { exact: true }).last()).toBeVisible();
+});
+
+test("连接不可用时可以在当前界面重试，草稿不会丢失", async ({ page, isMobile }) => {
+  let interrupted = false;
+  let transport: WebSocketRoute | undefined;
+  await page.routeWebSocket(/\/ws\/chat\?/, (route) => {
+    if (interrupted) {
+      void route.close({ code: 1013 });
+      return;
+    }
+    transport = route;
+    route.connectToServer();
+  });
+  const chat = await startChat(page, isMobile);
+  const draft = "Chat E2E keeps draft during manual reconnect";
+  await chat.composer.fill(draft);
+  interrupted = true;
+  await transport!.close({ code: 1013 });
+  const surface = isMobile ? chat.main : chat.drawer;
+  const retry = surface.getByRole("button", { name: "重试", exact: true });
+  await expect(retry).toBeVisible({ timeout: 24_000 });
+  interrupted = false;
+  await activate(retry, isMobile);
+  await expect(retry).toBeHidden();
+  await expect(chat.send).toBeEnabled();
+  await expect(chat.composer).toHaveText(draft);
 });

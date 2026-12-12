@@ -1,7 +1,11 @@
 import { SlidersHorizontal } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import type { WebModelSelectionView } from "@zcode/services";
 import { TEXT_MODEL_ROLES, type RoleModels } from "@zcode/shared/zcode-protocol-v4";
+import { ModelConfigSelect, type ModelSelectGroup } from "@/ModelConfigSelect.js";
 import { Button } from "@/components/ui/button.js";
+import { buildRegistryModelSelectGroups } from "@/lib/modelSelectionGroups.js";
+import { decodeCustomModelValue, encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
 import {
   Dialog,
   DialogContent,
@@ -13,20 +17,82 @@ import {
 } from "@/components/ui/dialog.js";
 
 interface RoleModelsProps {
-  catalog?: {
-    readonly providers: readonly {
-      readonly providerId: string;
-      readonly models: readonly { readonly modelId: string }[];
-    }[];
-  } | null;
+  catalog?: WebModelSelectionView | null;
   value?: RoleModels;
   revision?: number;
   disabled?: boolean;
   onApply: (roles: RoleModels, revision: number | undefined) => Promise<void>;
 }
 
-const selectClass =
-  "min-w-0 w-full rounded-md border border-input-border bg-input px-2 py-1.5 text-ui-base text-foreground focus-visible:border-input-border-focused max-sm:min-h-12";
+const inheritItems = [{ key: "inherit", value: "", name: "沿用 OMP 配置" }];
+const modelOnlyOptions = {
+  modelOnly: true,
+  providerLabel: "供应商",
+  modelsLabel: "模型",
+  selectModelLabel: "选择模型",
+  effortLabel: "",
+  levels: [],
+  value: "",
+  onValueChange() {},
+};
+const isItemLocked = () => false;
+
+function RoleModelPicker({
+  groups,
+  label,
+  batch = false,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  groups: readonly ModelSelectGroup[];
+  label: string;
+  batch?: boolean;
+  selected?: string;
+  disabled: boolean;
+  onSelect: (model: string | undefined) => void;
+}) {
+  const split = selected?.indexOf("/") ?? -1;
+  const normalizedValue =
+    selected && split > 0
+      ? encodeCustomModelValue(selected.slice(0, split), selected.slice(split + 1))
+      : "";
+  const selectedItem = groups
+    .find((group) => group.items.some((item) => item.value === normalizedValue))
+    ?.items.find((item) => item.value === normalizedValue);
+  const triggerLabel = batch
+    ? "为所有角色选择同一模型"
+    : (selectedItem?.name ?? (selected ? selected + "（不可用）" : "沿用 OMP 配置"));
+  return (
+    <div className="grid min-w-0 gap-1 text-ui-caption">
+      <span>{label}</span>
+      <ModelConfigSelect
+        composerOptions={modelOnlyOptions}
+        modelGroups={groups}
+        normalizedValue={normalizedValue}
+        triggerLabel={triggerLabel}
+        accessibleLabel={label}
+        triggerTestId={"role-model-" + label}
+        triggerClassName="min-w-0 w-full rounded-md border border-input-border bg-input px-2 text-foreground focus-visible:border-input-border-focused max-sm:min-h-12"
+        triggerLabelClassName="min-w-0 truncate text-left"
+        leadingItems={batch ? undefined : inheritItems}
+        contentAlign="start"
+        showManageModelsAction={false}
+        isItemLocked={isItemLocked}
+        lockReasonMessage=""
+        disabled={disabled}
+        onValueChange={(value) => {
+          if (!value) {
+            onSelect(undefined);
+            return;
+          }
+          const model = decodeCustomModelValue(value);
+          if (model?.modelName) onSelect(model.providerId + "/" + model.modelName);
+        }}
+      />
+    </div>
+  );
+}
 
 export function ConversationRoleModels({
   catalog,
@@ -38,10 +104,11 @@ export function ConversationRoleModels({
   const [edit, setEdit] = useState<{ roles: RoleModels; revision?: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const models =
-    catalog?.providers.flatMap(({ providerId, models }) =>
-      models.map(({ modelId }) => `${providerId}/${modelId}`),
-    ) ?? [];
+  const groups = useMemo(
+    () =>
+      catalog ? buildRegistryModelSelectGroups("glm", catalog).filter(({ items }) => items.length) : [],
+    [catalog],
+  );
 
   async function apply() {
     if (!edit || saving || disabled) return;
@@ -73,7 +140,7 @@ export function ConversationRoleModels({
           size="icon-md"
           aria-label="配置角色模型"
           title="配置角色模型"
-          disabled={disabled || models.length === 0}
+          disabled={disabled || groups.length === 0}
         >
           <SlidersHorizontal aria-hidden="true" />
         </Button>
@@ -84,65 +151,37 @@ export function ConversationRoleModels({
             <DialogTitle>配置角色模型</DialogTitle>
             <DialogDescription>仅影响此会话的后续回合，不改变主模型。</DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 space-y-3 overflow-y-auto p-px">
-            <label className="grid gap-1 text-ui-caption">
-              批量选择
-              <select
-                className={selectClass}
-                value=""
-                disabled={saving}
-                onChange={({ currentTarget }) => {
-                  const model = currentTarget.value;
+          <div data-role-model-fields className="min-h-0 space-y-3 overflow-y-auto p-px">
+            <RoleModelPicker
+              groups={groups}
+              label="批量选择"
+              batch
+              disabled={saving}
+              onSelect={(model) => {
+                if (model) {
                   setEdit({
                     ...edit,
-                    roles: model
-                      ? Object.fromEntries(TEXT_MODEL_ROLES.map((role) => [role, model]))
-                      : {},
+                    roles: Object.fromEntries(TEXT_MODEL_ROLES.map((role) => [role, model])),
                   });
-                }}
-              >
-                <option value="" disabled>
-                  为所有角色选择同一模型
-                </option>
-                {models.map((model) => (
-                  <option key={model} value={model}>
-                    {model}
-                  </option>
-                ))}
-              </select>
-            </label>
+                }
+              }}
+            />
             <div className="grid gap-2 sm:grid-cols-2">
-              {TEXT_MODEL_ROLES.map((role) => {
-                const selected = edit.roles[role];
-                return (
-                  <label key={role} className="grid min-w-0 gap-1 text-ui-caption">
-                    {role.toUpperCase()}
-                    <select
-                      className={selectClass}
-                      value={selected ?? ""}
-                      disabled={saving}
-                      onChange={({ currentTarget }) => {
-                        const roles = { ...edit.roles };
-                        if (currentTarget.value) roles[role] = currentTarget.value;
-                        else delete roles[role];
-                        setEdit({ ...edit, roles });
-                      }}
-                    >
-                      <option value="">沿用 OMP 配置</option>
-                      {selected && !models.includes(selected) ? (
-                        <option value={selected} disabled>
-                          {selected}（不可用）
-                        </option>
-                      ) : null}
-                      {models.map((model) => (
-                        <option key={model} value={model}>
-                          {model}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                );
-              })}
+              {TEXT_MODEL_ROLES.map((role) => (
+                <RoleModelPicker
+                  key={role}
+                  groups={groups}
+                  label={role.toUpperCase()}
+                  selected={edit.roles[role]}
+                  disabled={saving}
+                  onSelect={(model) => {
+                    const roles = { ...edit.roles };
+                    if (model) roles[role] = model;
+                    else delete roles[role];
+                    setEdit({ ...edit, roles });
+                  }}
+                />
+              ))}
             </div>
           </div>
           {error ? (

@@ -193,12 +193,17 @@ for (const [zone, agent, reader] of [
       }
       await expect(picker).toHaveAccessibleName(defaultModel);
       await picker.hover();
-      await expect(page.getByRole("tooltip")).toContainText(requirementsModelId);
+      await expect(page.getByRole("tooltip", { name: /^选择模型/ })).toContainText(requirementsModelId);
       await chat.composer.hover();
     }
     await configureRoles.click();
     const roles = page.getByRole("dialog", { name: "配置角色模型", exact: true });
-    await expect(roles.getByRole("combobox", { name: "批量选择", exact: true })).toBeVisible();
+    await roles.getByRole("button", { name: "批量选择", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^供应商:/ }).click();
+    await page.getByRole("menuitemradio", { name: "vidaimock-e2e", exact: true }).click();
+    await expect(page.getByRole("menuitemradio", { name: nextModel, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(roles).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(roles).toBeHidden();
     await chat.composer.fill("AIReq E2E 停止前的进行中回合");
@@ -208,6 +213,14 @@ for (const [zone, agent, reader] of [
     await expectSingleModelControls();
     await chat.stop.click();
     await expect(chat.stop).toBeHidden();
+
+    await picker.click();
+    await page.getByRole("menuitem", { name: /^供应商:/ }).click();
+    await page.getByRole("menuitemradio", { name: "vidaimock-e2e-alternate", exact: true }).click();
+    await expect(page.getByRole("menuitemradio", { name: nextModel })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(picker).toContainText(requirementsModelId);
+    await expect(chat.timeline.getByText(/模型已切换/)).toHaveCount(0);
 
     await chooseModel(nextModel);
     const modelMarker = chat.timeline.getByText(/模型已切换 .*zcode-tools/);

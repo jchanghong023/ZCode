@@ -406,12 +406,31 @@ body {
     max-width: min(25vw, 10rem);
   }
 
+  .draft-workspace-chip {
+    min-height: var(--chat-touch-target);
+    min-width: var(--chat-touch-target);
+    padding-inline: 4px;
+  }
+
+  .draft-workspace-chip svg {
+    flex: none;
+  }
+
   .mobile-connection-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     grid-column: 2 / -1;
     grid-row: 2;
     padding-bottom: 4px;
     color: var(--subtle);
     font-size: 0.8125rem;
+  }
+
+  .mobile-connection-status button {
+    min-height: var(--chat-touch-target);
+    min-width: var(--chat-touch-target);
+    color: var(--focus);
   }
 
   .conversation-header > .composer-notices {

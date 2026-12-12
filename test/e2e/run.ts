@@ -26,6 +26,7 @@ const forwarded = new Set([
   "OMP_SDK_ZIP",
   "OMP_SDK_SHA256",
   "VIDAIMOCK_BIN",
+  "OMP_ANDROID_E2E_SERIAL",
 ]);
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => forwarded.has(key.toUpperCase())),
@@ -73,15 +74,16 @@ const root = await mkdtemp(join(resolve(tmpdir()), "aireq-e2e-"));
 try {
   seedAnonymousAllowlist(developmentPaths(root, "yellow").data);
   seedAnonymousAllowlist(developmentPaths(root, "red").data);
+  const args = process.argv.slice(2);
+  const hasConfig = args.some((arg) => /^(?:-c|--config)(?:=|$)/.test(arg));
   const runner = Bun.spawn(
     [
       process.execPath,
       "--no-env-file",
       "node_modules/@playwright/test/cli.js",
       "test",
-      "--config",
-      "playwright.config.ts",
-      ...process.argv.slice(2),
+      ...(hasConfig ? [] : ["--config", "playwright.config.ts"]),
+      ...args,
     ],
     {
       env: {

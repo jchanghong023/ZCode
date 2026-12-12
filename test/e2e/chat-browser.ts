@@ -279,16 +279,39 @@ export async function selectModel(
     page.getByRole("main").getByRole("button", { name: /^选择模型(?: |$)/ }),
     isMobile,
   );
-  const providerMenu = page.getByRole("menuitem", { name: /^供应商:/ });
-  // A narrow viewport uses an in-menu provider page instead of a desktop submenu.
-  // Mobile viewport math can clip this pinned menu item by a fractional CSS pixel.
-  await activate(providerMenu, isMobile, 0, 0.999);
-  await activate(page.getByRole("menuitemradio", { name: provider, exact: true }), isMobile);
+  await openModelProvider(page, isMobile, provider);
   await activate(
     page.getByRole("menuitemradio").filter({ has: page.getByText(model, { exact: true }) }),
     isMobile,
   );
   await page.keyboard.press("Escape");
+}
+
+export async function openModelProvider(page: Page, isMobile: boolean, provider: string) {
+  const providerMenu = page.getByRole("menuitem", { name: /^供应商:/ });
+  // A narrow viewport uses an in-menu provider page instead of a desktop submenu.
+  // Mobile viewport math can clip this pinned menu item by a fractional CSS pixel.
+  await activate(providerMenu, isMobile, 0, 0.999);
+  await activate(page.getByRole("menuitemradio", { name: provider, exact: true }), isMobile);
+}
+
+export async function selectRoleModel(
+  trigger: Locator,
+  isMobile: boolean,
+  model?: string,
+  provider = "vidaimock-e2e",
+): Promise<void> {
+  const page = trigger.page();
+  if (isMobile) {
+    await revealByTouch(page.getByRole("dialog", { name: "配置角色模型" }).locator("[data-role-model-fields]"), trigger);
+  }
+  await activate(trigger, isMobile);
+  if (!model) {
+    await activate(page.getByRole("menuitemradio", { name: "沿用 OMP 配置", exact: true }), isMobile);
+    return;
+  }
+  await openModelProvider(page, isMobile, provider);
+  await activate(page.getByRole("menuitemradio", { name: model, exact: true }), isMobile);
 }
 
 export function newChatContext(

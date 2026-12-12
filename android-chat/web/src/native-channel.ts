@@ -2,6 +2,7 @@ import { ChannelClient, Emitter, SocketProtocol, VSBuffer } from "@zcode/rpc";
 
 type NativeEvent =
   | { id: number; type: "open" }
+  | { id: number; type: "copied" }
   | { id: number; type: "error"; message: string }
   | { id: number; type: "close"; reason: string }
   | { id: number; type: "discovered"; servers: LanServer[] };
@@ -73,6 +74,31 @@ function getMessageSender() {
     throw new Error("Android WebSocket bridge is unavailable");
   }
   return sendNativeMessage;
+}
+
+export async function writeNativeClipboard(text: string): Promise<void> {
+  const send = getMessageSender();
+  const id = nextId++ >>> 0;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      receivers.delete(id);
+      reject(new NativeConnectionError("未收到剪贴板写入结果。"));
+    }, 4_000);
+    receivers.set(id, (event) => {
+      if (event instanceof Uint8Array) return;
+      clearTimeout(timer);
+      receivers.delete(id);
+      if (event.type === "copied") resolve();
+      else reject(new NativeConnectionError("无法写入系统剪贴板。"));
+    });
+    try {
+      send(JSON.stringify({ type: "copy", id, text }));
+    } catch (error) {
+      clearTimeout(timer);
+      receivers.delete(id);
+      reject(error);
+    }
+  });
 }
 
 export async function discoverLanServers(signal: AbortSignal): Promise<LanServer[]> {

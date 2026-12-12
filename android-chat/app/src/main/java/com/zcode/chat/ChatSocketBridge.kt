@@ -25,7 +25,10 @@ import javax.net.ssl.SSLException
 
 internal class ChatSocketReply(val text: (String) -> Unit, val frame: (ByteArray) -> Unit)
 
-internal class ChatSocketBridge(private val lan: LanDiscovery) {
+internal class ChatSocketBridge(
+    private val lan: LanDiscovery,
+    private val copyText: (String) -> Unit,
+) {
     private val main = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
@@ -84,6 +87,14 @@ internal class ChatSocketBridge(private val lan: LanDiscovery) {
         val id = value.toUInt()
 
         when (message.optString("type")) {
+            "copy" -> {
+                val text = message.opt("text") as? String ?: return
+                if (runCatching { copyText(text) }.isSuccess) {
+                    reply.event(id, "copied")
+                } else {
+                    reply.event(id, "error") { put("message", "无法写入系统剪贴板。") }
+                }
+            }
             "close" -> sockets.remove(id)?.cancel()
             "cancel-discovery" -> discoveries.remove(id)?.cancel(true)
             "discover" -> discover(id, reply)

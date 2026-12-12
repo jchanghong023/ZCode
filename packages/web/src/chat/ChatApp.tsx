@@ -36,6 +36,7 @@ import {
   type ConversationRowRenderContext,
 } from "@zcode/ui/web-chat-view";
 import { ChatComposer } from "./ChatComposer.js";
+import { ChatDraftDirectory } from "./ChatDraftDirectory.js";
 import { ChatProjectPicker } from "./ChatProjectPicker.js";
 import {
   useAgentConnection,
@@ -52,6 +53,7 @@ const connectionLabels = {
   connected: "已连接",
   reconnecting: "正在重新连接",
   offline: "连接暂不可用",
+  unconfigured: "未设置服务器",
 };
 
 function useRecentSessions(connection: AgentConnection | null) {
@@ -108,6 +110,7 @@ function ChatPane({
   headerActions?: ReactNode;
 }) {
   const { target, directory, draft, draftModel, setDraftModel } = input;
+  const [statusPanelVariant, setStatusPanelVariant] = useState<"panel" | "mini" | null>(null);
   const conversation = useConversation(connection, target);
   const agentView = useConversationAgentView(
     connection?.agent ?? null,
@@ -345,12 +348,14 @@ function ChatPane({
         <h1 className="conversation-title" title={conversation.title}>
           {target ? conversation.title || "会话" : "新会话"}
         </h1>
-        {target && (
+        {target ? (
           <div className="workspace-chip" title={target.workspacePath}>
             <Folder size={15} aria-hidden="true" />
             <span>{target.workspacePath}</span>
           </div>
-        )}
+        ) : compact ? (
+          <ChatDraftDirectory directory={directory} />
+        ) : null}
         {compact && composerNotices}
         {headerActions && <div className="chat-header-actions">{headerActions}</div>}
       </header>
@@ -361,6 +366,9 @@ function ChatPane({
             workspaceIdentity={workspaceIdentity}
             plan={conversation.plan}
             layoutMode="auto"
+            // 共享面板受控；未接回调时，点击 Todo 摘要不会改变胶囊状态。
+            summaryPanelVariantOverride={statusPanelVariant}
+            onVariantChange={setStatusPanelVariant}
           />
         )}
         <ConversationTimeline
@@ -415,6 +423,7 @@ function ChatPane({
                 <div className="chat-agent-strip min-w-0 shrink-0">
                   <ConversationAgentStrip
                     agents={agentView.agents}
+                    manageOverflow={!compact}
                     parentRows={conversation.rows}
                     foregroundRunning={connection !== null && phase === "running"}
                     runningSubagents={agentView.runningSubagentCount}
@@ -569,11 +578,12 @@ export interface ChatAppProps {
   /** 默认使用浏览器同源连接；null 表示宿主尚未提供连接。 */
   connect?: ChatConnectionFactory | null;
   headerActions?: ReactNode;
+  onConfigureConnection?: () => void;
   /** 用独立范围装配不同服务端的草稿和提示历史。 */
   draftScope?: string;
 }
 
-export function ChatApp({ connect, headerActions, draftScope }: ChatAppProps) {
+export function ChatApp({ connect, headerActions, onConfigureConnection, draftScope }: ChatAppProps) {
   const { clientId, connection, status, reconnect } = useAgentConnection(connect);
   const recent = useRecentSessions(connection);
   const draftClient = draftScope ? JSON.stringify([clientId, draftScope]) : clientId;
@@ -585,6 +595,12 @@ export function ChatApp({ connect, headerActions, draftScope }: ChatAppProps) {
   const openSessionsButton = useRef<HTMLButtonElement>(null);
   const closeSessionsButton = useRef<HTMLButtonElement>(null);
   const sessionsWereVisible = useRef(false);
+  const connectionAction = status === "unconfigured" && onConfigureConnection ? (
+    <button type="button" onClick={onConfigureConnection}>连接电脑</button>
+  ) : status === "offline" ? (
+    <button type="button" onClick={reconnect}>重试</button>
+  ) : null;
+  const showMobileConnectionLabel = status !== "connected" && !(status === "unconfigured" && connectionAction);
 
   useLayoutEffect(() => {
     if (compact && showSessions) {
@@ -614,6 +630,7 @@ export function ChatApp({ connect, headerActions, draftScope }: ChatAppProps) {
           ) {
             return;
           }
+          event.preventDefault();
           setShowSessions(false);
         }}
       >
@@ -727,11 +744,7 @@ export function ChatApp({ connect, headerActions, draftScope }: ChatAppProps) {
         <div className="connection-status" role="status">
           <span className={`status-dot ${status}`} aria-hidden="true" />
           {connectionLabels[status]}
-          {status === "offline" && (
-            <button type="button" onClick={reconnect}>
-              重试
-            </button>
-          )}
+          {connectionAction}
         </div>
       </aside>
       <ChatPane
@@ -759,7 +772,8 @@ export function ChatApp({ connect, headerActions, draftScope }: ChatAppProps) {
               <List size={20} aria-hidden="true" />
             </Button>
             <span role="status" className="mobile-connection-status">
-              {status !== "connected" && connectionLabels[status]}
+              {showMobileConnectionLabel && connectionLabels[status]}
+              {connectionAction}
             </span>
           </div>
         }

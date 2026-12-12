@@ -36,13 +36,12 @@ const HIGHSPEED_BUBBLES = Array.from({ length: 32 }, (_, index) => ({
 }));
 
 export interface ComposerModelOptions {
+  modelOnly?: boolean;
   keepThoughtLabel?: boolean;
   providerMenu?: {
     groups: readonly ComposerPlanGroup[];
     selectedKey?: string;
     pending: boolean;
-    error: string | null;
-    onSelect: (group: ComposerPlanGroup) => void;
   };
   providerLabel: string;
   modelsLabel: string;
@@ -114,8 +113,6 @@ export function ComposerModelMenu({
   renderItems,
   renderConnection,
   providerFooter,
-  isItemLocked,
-  onSelectModel,
 }: {
   groups: readonly ModelSelectGroup[];
   normalizedValue: string;
@@ -123,8 +120,6 @@ export function ComposerModelMenu({
   renderItems: (items: ModelSelectGroup["items"]) => ReactNode;
   renderConnection: (group: ModelSelectGroup) => ReactNode;
   providerFooter?: ReactNode;
-  isItemLocked: (value: string) => boolean;
-  onSelectModel: (value: string) => void;
 }) {
   // 无可用模型的分组仍可浏览配置；实际选择始终由 Composer owner 回传。
   const [browse, setBrowse] = useState<{ key: string; selection: string } | null>(null);
@@ -146,7 +141,7 @@ export function ComposerModelMenu({
   const { label } = getComposerThoughtDisplay(options);
   const sliderRef = useRef<HTMLInputElement>(null);
   const catalogPending = groups.length === 0 && Boolean(normalizedValue);
-  const showEffort = options.levels.length > 0 || catalogPending;
+  const showEffort = !options.modelOnly && (options.levels.length > 0 || catalogPending);
   const [hoveredStop, setHoveredStop] = useState<string | null>(null);
   const sliderDisabled =
     Boolean(options.providerMenu?.pending) || !currentGroupSelected || options.levels.length < 2;
@@ -165,7 +160,6 @@ export function ComposerModelMenu({
     <>
       <ComposerProviderMenu
         groups={menuGroups}
-        error={options.providerMenu?.error}
         disabled={options.providerMenu?.pending}
         loading={options.providerMenu?.pending}
         isDisabled={(candidate) => Boolean((candidate as ComposerPlanGroup).connection?.disabled)}
@@ -180,19 +174,8 @@ export function ComposerModelMenu({
         group={group}
         label={options.providerLabel}
         providerFooter={providerFooter}
-        onSelect={(candidate) => {
-          if (options.providerMenu) {
-            options.providerMenu.onSelect(candidate as ComposerPlanGroup);
-            return;
-          }
-          setBrowse({ key: candidate.key, selection: normalizedValue });
-          // 复用唯一选择链路，供应商页只负责导航，不缓存模型状态。
-          const model =
-            candidate.items.find(
-              (item) => item.value === normalizedValue && !isItemLocked(item.value),
-            ) ?? candidate.items.find((item) => !isItemLocked(item.value));
-          if (model && model.value !== normalizedValue) onSelectModel(model.value);
-        }}
+        // 浏览供应商不应触发会话写入，否则尚未挑模型就会切到该组第一项。
+        onSelect={(candidate) => setBrowse({ key: candidate.key, selection: normalizedValue })}
       >
         <DropdownMenuSeparator className="bg-border/50" />
         <DropdownMenuLabel className="text-ui-sm text-foreground-subtle">

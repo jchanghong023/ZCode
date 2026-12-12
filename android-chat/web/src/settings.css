@@ -164,9 +164,15 @@
   border-color: var(--error);
 }
 
-.android-chat-address-field p {
+.android-chat-address-field p,
+.android-chat-connection-error {
   margin: 0;
   color: var(--error);
+}
+
+.android-chat-address-field .android-chat-address-hint {
+  color: var(--subtle);
+  font-size: 0.875rem;
 }
 
 .android-chat-save {

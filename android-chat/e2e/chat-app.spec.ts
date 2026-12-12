@@ -1,0 +1,196 @@
+import { chromium, expect, test, type Browser } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, realpathSync } from "node:fs";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { e2ePaths, e2ePorts } from "../../test/e2e/runtime.ts";
+import { selectModel } from "../../test/e2e/chat-browser.ts";
+
+const appId = "com.zcode.chat.e2e";
+const apk = fileURLToPath(new URL("../app/build/outputs/apk/e2e/app-e2e.apk", import.meta.url));
+
+test("安卓 APK：首次连接、分层返回、项目确认、待办和系统复制", async () => {
+  const serial = process.env.OMP_ANDROID_E2E_SERIAL;
+  if (!serial || !/^emulator-\d+$/.test(serial)) {
+    throw new Error("请设置 OMP_ANDROID_E2E_SERIAL 为测试模拟器的序列号（不使用真机）。");
+  }
+  if (!existsSync(apk)) throw new Error("请先在 android-chat 运行 :app:assembleE2e。");
+
+  function adb(...args: string[]) {
+    try {
+      return execFileSync("adb", ["-s", serial!, ...args], { encoding: "utf8", timeout: 30_000 })
+        .trim();
+    } catch (error) {
+      const output = (error as { stdout?: string }).stdout?.trim();
+      throw new Error(`adb ${args.join(" ")}: ${String(error)}${output ? "\n" + output : ""}`, {
+        cause: error,
+      });
+    }
+  }
+
+  let port: string | undefined;
+  let browser: Browser | undefined;
+  const keyboardSetting = "show_ime_with_hard_keyboard";
+  const originalKeyboardSetting = adb("shell", "settings", "get", "secure", keyboardSetting);
+  const originalIme = adb("shell", "settings", "get", "secure", "default_input_method");
+  const latinIme = adb("shell", "ime", "list", "-s").split(/\r?\n/)
+    .find((ime) => ime.endsWith(".LatinIME"));
+  // 只操作专用包名；上次中断留下的测试设置不可污染此次首次启动验收。
+  if (adb("shell", "pm", "list", "packages", appId).split(/\r?\n/).includes(`package:${appId}`)) {
+    adb("uninstall", appId);
+  }
+  adb("install", apk);
+  try {
+    adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
+    const pid = adb("shell", "pidof", appId);
+    port = adb("forward", "tcp:0", `localabstract:webview_devtools_remote_${pid}`);
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, {
+      noDefaults: true,
+      timeout: 15_000,
+    });
+    const page = browser.contexts()[0]!.pages()[0]!;
+    const chat = page.getByRole("main");
+    const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
+    const send = chat.getByRole("button", { name: "发送消息", exact: true });
+    const settings = page.getByRole("dialog", { name: "服务器设置" });
+    const back = () => adb("shell", "input", "keyevent", "KEYCODE_BACK");
+
+    await test.step("首次退出设置有恢复入口，输入法和连接错误不关闭设置", async () => {
+      await settings.getByRole("button", { name: "关闭设置" }).click();
+      await expect(settings).toBeHidden();
+      await chat.getByRole("button", { name: "连接电脑", exact: true }).click();
+      const address = settings.getByRole("textbox", { name: "服务器地址" });
+      const save = settings.getByRole("button", { name: "连接并保存" });
+      await expect(address).toHaveAccessibleDescription(/同一 Wi-Fi.*含端口/);
+
+      const box = (await address.boundingBox())!;
+      const scale = await page.evaluate(() => devicePixelRatio);
+      const fullViewportHeight = await page.evaluate(() => visualViewport!.height);
+      const top = Number(adb("shell", "dumpsys", "window", "displays")
+        .match(/type=statusBars frame=\[0,0\]\[\d+,(\d+)\]/)?.[1]);
+      expect(Number.isFinite(top)).toBe(true);
+      // 模拟器接有物理键盘时，输入法可报告已启动却没有显示软键盘窗口。
+      adb("shell", "settings", "put", "secure", keyboardSetting, "1");
+      try {
+        // 第三方键盘可能尚未完成首次设置；使用模拟器已启用的系统键盘验证真实窗口。
+        if (latinIme && latinIme !== originalIme) adb("shell", "ime", "set", latinIme);
+        adb("shell", "input", "tap", String(Math.round((box.x + box.width / 2) * scale)),
+          String(Math.round((box.y + box.height / 2) * scale + top)));
+        const viewportHeight = () => page.evaluate(() => visualViewport!.height);
+        await expect.poll(viewportHeight).toBeLessThan(fullViewportHeight - 100);
+        back();
+        await expect.poll(viewportHeight).toBeGreaterThan(fullViewportHeight - 100);
+        await expect(settings).toBeVisible();
+      } finally {
+        if (latinIme && latinIme !== originalIme && originalIme !== "null") {
+          adb("shell", "ime", "set", originalIme);
+        }
+        if (originalKeyboardSetting === "null") adb("shell", "settings", "delete", "secure", keyboardSetting);
+        else adb("shell", "settings", "put", "secure", keyboardSetting, originalKeyboardSetting);
+      }
+
+      await address.fill("http://invalid:abc/chat");
+      await save.click();
+      await expect(address).toHaveAttribute("aria-invalid", "true");
+      await expect(settings.getByRole("alert")).toContainText("请输入 Chat 网页地址");
+      await address.fill("10.0.2.2:1/chat");
+      await save.click();
+      await expect(settings.getByRole("alert")).toContainText("无法连接服务器");
+      await expect(address).not.toHaveAttribute("aria-invalid", "true");
+      await address.fill(`10.0.2.2:${e2ePorts("yellow").web}`);
+      await save.click();
+      await expect(settings).toBeHidden();
+      await expect(chat.getByRole("button", { name: "连接电脑", exact: true })).toBeHidden();
+    });
+    await selectModel(page, false, "zcode-chat");
+
+    await test.step("系统返回键逐层关闭模型菜单和角色模型弹窗", async () => {
+      const configure = chat.getByRole("button", { name: "配置角色模型", exact: true });
+      await configure.click();
+      const roles = page.getByRole("dialog", { name: "配置角色模型" });
+      await roles.getByRole("button", { name: "批量选择", exact: true }).click();
+      const menu = page.getByRole("menu");
+      const provider = menu.getByRole("menuitem", { name: /^供应商:/ });
+      await provider.click();
+      const providerPageBack = menu.getByTestId("composer-provider-back");
+      await expect(providerPageBack).toBeVisible();
+      const providerItem = menu.getByRole("menuitemradio", { name: "vidaimock-e2e", exact: true });
+      await expect(providerItem).toBeVisible();
+      expect((await providerItem.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+      back();
+      await expect(providerPageBack).toBeHidden();
+      await expect(provider).toBeVisible();
+      back();
+      await expect(menu).toBeHidden();
+      await expect(roles).toBeVisible();
+      back();
+      await expect(roles).toBeHidden();
+      await expect(configure).toBeVisible();
+    });
+
+    await test.step("从最近会话按系统返回，仍在聊天且保留草稿", async () => {
+      const draft = "Android E2E keeps the draft";
+      await composer.fill(draft);
+      const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
+      await chat.getByRole("button", { name: "打开会话列表", exact: true }).click();
+      await expect(recent).toBeVisible();
+      const folder = realpathSync(mkdtempSync(join(e2ePaths("yellow").workspace, "android-project-")));
+      await page.getByRole("button", { name: "选择项目", exact: true }).click();
+      const project = page.getByRole("dialog", { name: "选择项目", exact: true });
+      await project.getByRole("button", { name: "选择其他目录…", exact: true }).click();
+      await project.getByRole("textbox", { name: "工作目录路径", exact: true }).fill(folder);
+      await project.getByRole("button", { name: "应用", exact: true }).click();
+      await expect(project).toBeHidden();
+      await expect(page.getByRole("button", { name: `选择项目：${folder}`, exact: true })).toBeFocused();
+      back();
+      await expect(recent).toBeHidden();
+      await expect(composer).toHaveText(draft);
+      const directory = chat.getByRole("button", { name: "查看工作目录" });
+      await expect(directory).toHaveText(basename(folder));
+      await directory.click();
+      const details = page.getByRole("dialog", { name: "当前工作目录" });
+      await expect(details).toHaveText(folder);
+      back();
+      await expect(details).toBeHidden();
+      await expect(composer).toHaveText(draft);
+    });
+
+    await test.step("复制回复并由 Android 系统粘贴", async () => {
+      const reply = "VidaiMock E2E response.";
+      const timeline = chat.getByTestId("v4-timeline");
+      await composer.fill("Chat E2E restore anonymous conversation 01");
+      await send.click();
+      await expect(timeline.getByText(reply, { exact: true })).toBeVisible({ timeout: 30_000 });
+      const copy = timeline.getByRole("button", { name: "复制", exact: true }).last();
+      expect((await copy.boundingBox())!.width).toBeGreaterThanOrEqual(48);
+      await copy.click();
+      await expect(timeline.getByRole("status").filter({ hasText: "已复制" })).toHaveText("已复制");
+      await composer.click();
+      adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_V");
+      await expect(composer).toHaveText(reply);
+    });
+
+    await test.step("Android 返回收起待办，不退出聊天", async () => {
+      await composer.fill("Chat E2E native Todo updates");
+      await send.click();
+      await expect(chat.getByText("Chat Todo verification finished.", { exact: true })).toBeVisible({ timeout: 30_000 });
+      const summary = chat.getByTestId("chat-summary-panel");
+      const expand = summary.getByRole("button", { name: "展开状态", exact: true });
+      const collapse = summary.getByRole("button", { name: "收起为胶囊", exact: true });
+      expect((await expand.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+      await expand.click();
+      await expect(collapse).toBeVisible();
+      expect((await collapse.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+      back();
+      await expect(expand).toBeVisible();
+      await expect(chat).toBeVisible();
+    });
+  } finally {
+    try {
+      await browser?.close();
+      if (port) adb("forward", "--remove", `tcp:${port}`);
+    } finally {
+      adb("uninstall", appId);
+    }
+  }
+});

@@ -8,7 +8,7 @@ import {
   type E2EZone,
 } from "./test/e2e/runtime.ts";
 
-function zoneServer(zone: E2EZone) {
+export function zoneServer(zone: E2EZone) {
   const { host, backend, web } = e2ePorts(zone);
   return {
     name: `bun run dev（${zone === "yellow" ? "黄区" : "红区"}）`,

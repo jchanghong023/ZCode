@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import type { IPlatformService } from "@zcode/shared";
 import {
   PlatformProvider,
   ServiceProvider,
@@ -16,13 +18,19 @@ export {
   type ChatConnectionFactory,
 } from "./useAgentConnection.js";
 
-export type { ChatAppProps as WebChatProps } from "./ChatApp.js";
+export interface WebChatProps extends ChatAppProps {
+  writeClipboardText?: IPlatformService["writeClipboardText"];
+}
 
 const webPlatform = createWebPlatform();
 
-export function WebChat(props: ChatAppProps) {
+export function WebChat({ writeClipboardText, ...props }: WebChatProps) {
+  const platform = useMemo(
+    () => (writeClipboardText ? { ...webPlatform, writeClipboardText } : webPlatform),
+    [writeClipboardText],
+  );
   return (
-    <PlatformProvider platform={webPlatform}>
+    <PlatformProvider platform={platform}>
       <ZCodeIntlProvider>
         {/* 独立页未提供的原生宿主能力保留断开的服务端口。 */}
         <ServiceProvider services={getDisconnectedRemoteServices()}>

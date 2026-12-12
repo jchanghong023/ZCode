@@ -112,7 +112,7 @@ export function useAgentConnection(connect: ChatConnectionFactory | null = conne
   }, [clientId, connect, retry]);
 
   return {
-    ...(connect ? view : { connection: null, status: "offline" as const }),
+    ...(connect ? view : { connection: null, status: "unconfigured" as const }),
     clientId,
     reconnect: () => {
       setView({ connection: null, status: "reconnecting" });

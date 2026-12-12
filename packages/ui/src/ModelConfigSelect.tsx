@@ -159,6 +159,7 @@ interface ModelConfigSelectProps {
   onConnectionValueChange?: (option: ModelSelectConnectionOption) => void;
   disabled?: boolean;
   tooltipTitle?: string;
+  accessibleLabel?: string;
   showCurrentModelInHint?: boolean;
   guideTooltipTitle?: ReactNode;
   guideTooltipOpen?: boolean;
@@ -213,6 +214,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   onConnectionValueChange,
   disabled,
   tooltipTitle,
+  accessibleLabel,
   showCurrentModelInHint = false,
   guideTooltipTitle,
   guideTooltipOpen = false,
@@ -270,7 +272,9 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [expandedWidth, setExpandedWidth] = useState<number | null>(null);
   const hasSelectedModel = Boolean(normalizedValue.trim());
-  const showSelectionLabel = Boolean(composerOptions && open && hasSelectedModel);
+  const showSelectionLabel = Boolean(
+    composerOptions && !composerOptions.modelOnly && open && hasSelectedModel,
+  );
   // 未选模型不代表缺失思考档位；空态不应显示横线、绿条或 Tooltip 的伪档位。
   const selectedThoughtLabel = hasSelectedModel
     ? composerOptions?.levels.find((level) => level.value === composerOptions.value)?.label
@@ -298,7 +302,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
     (nextOpen: boolean) => {
       setHoverTooltipOpen(false);
       // 打开前测量真实按钮，不能在替换文案后反过来测量占位内容。
-      if (nextOpen && composerOptions && buttonRef.current)
+      if (nextOpen && composerOptions && !composerOptions.modelOnly && buttonRef.current)
         setExpandedWidth(buttonRef.current.getBoundingClientRect().width);
       else if (!nextOpen) setExpandedWidth(null);
       if (controlledOpen === undefined) {
@@ -414,11 +418,11 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           key={itemKey}
           {...commonProps}
           value={item.value}
-          className="min-h-8 gap-2 pl-2 pr-8 text-ui-base"
+          className="min-h-8 gap-2 pl-2 pr-8 text-ui-base pointer-coarse:min-h-12 pointer-coarse:min-w-12"
           onSelect={(event) => {
             handleModelValueChange(item.value);
             // 合并菜单选模型后还可继续调档，阻止菜单项默认关闭；外侧点击仍走原关闭链路。
-            if (composerOptions) event.preventDefault();
+            if (composerOptions && !composerOptions.modelOnly) event.preventDefault();
             else handlePopoverOpenChange(false);
           }}
         >
@@ -586,7 +590,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           value={pending ? undefined : triggerLabelValue}
         />
       </span>
-      {composerOptions && hasSelectedModel ? (
+      {composerOptions && !composerOptions.modelOnly && hasSelectedModel ? (
         <ComposerThoughtIndicator options={composerOptions} highspeed={highspeed} />
       ) : null}
       {triggerBadge}
@@ -625,11 +629,25 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
         data-testid={triggerTestId}
         data-model-current-value={normalizedValue}
         aria-label={
-          selectedThoughtLabel ? `${triggerAriaLabel} ${selectedThoughtLabel}` : triggerAriaLabel
+          accessibleLabel ??
+          (selectedThoughtLabel ? `${triggerAriaLabel} ${selectedThoughtLabel}` : triggerAriaLabel)
         }
         data-composer-combined-model={composerOptions ? "true" : undefined}
         data-composer-collapse-priority={composerOptions ? "3" : undefined}
-        onClick={guideTooltipOpen ? onGuideTooltipDismiss : undefined}
+        onPointerDown={(event) => {
+          // 角色选择位于可滚动表单；触屏按下可能只是滑动，不能提前打开菜单抢走手势。
+          if (composerOptions?.modelOnly && event.pointerType === "touch") event.preventDefault();
+        }}
+        onClick={(event) => {
+          if (
+            composerOptions?.modelOnly &&
+            "pointerType" in event.nativeEvent &&
+            event.nativeEvent.pointerType === "touch"
+          ) {
+            handlePopoverOpenChange(!open);
+          }
+          if (guideTooltipOpen) onGuideTooltipDismiss?.();
+        }}
         className={cn(
           "w-fit justify-between gap-1 rounded-lg pl-2 pr-1.5 text-ui-base whitespace-nowrap",
           triggerClassName,
@@ -729,8 +747,6 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
               groups={modelGroups}
               normalizedValue={normalizedValue}
               options={composerOptions}
-              isItemLocked={isItemLocked}
-              onSelectModel={handleModelValueChange}
               renderItems={renderModelItems}
               renderConnection={renderProviderConnectionHeader}
               providerFooter={
