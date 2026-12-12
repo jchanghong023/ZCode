@@ -62,9 +62,11 @@ class ChatMessageService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val turn = intent?.getStringExtra("turn")
+        val offline = intent?.getBooleanExtra("offline", false) == true
         if (turn == null) {
             ServiceCompat.startForeground(
-                this, WAITING, notification("正在接收会话消息").setOngoing(true).build(),
+                this, WAITING, notification(if (offline) "等待局域网恢复" else "正在接收会话消息")
+                    .setOngoing(true).build(),
                 if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0,
             )
         } else {
@@ -73,8 +75,10 @@ class ChatMessageService : Service() {
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
             )
         }
-        // 前台通知本身不保持 CPU 运行。只在有连接的等待期和播放期持有，断开或停止即释放。
-        if (!wake.isHeld) wake.acquire()
+        // 前台通知本身不保持 CPU 运行。只在接收、恢复连接及播放期间持有，重连失败或停止即释放。
+        if (offline) {
+            if (wake.isHeld) wake.release()
+        } else if (!wake.isHeld) wake.acquire()
         return START_NOT_STICKY
     }
 
@@ -84,11 +88,12 @@ class ChatMessageService : Service() {
     }
 }
 
-internal class ChatReminder(private val activity: ChatActivity) {
-    private val manager = activity.getSystemService(NotificationManager::class.java)
-    private val audio = activity.getSystemService(AudioManager::class.java)
-    private val service = Intent(activity, ChatMessageService::class.java)
+internal class ChatReminder(private val app: ChatApplication) {
+    private val manager = app.getSystemService(NotificationManager::class.java)
+    private val audio = app.getSystemService(AudioManager::class.java)
+    private val service = Intent(app, ChatMessageService::class.java)
     private var waiting: String? = null
+    val awaitingCompletion: Boolean get() = waiting != null
     private var connected = false
     private var playing = false
     private var alerting: String? = null
@@ -98,9 +103,12 @@ internal class ChatReminder(private val activity: ChatActivity) {
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
 
-    val stopButton = Button(activity).apply {
+    private var stopButton: Button? = null
+
+    fun attach(activity: ChatActivity) = Button(activity).apply {
+        stopButton = this
         text = "停止提醒"
-        visibility = View.GONE
+        visibility = if (alerting == null) View.GONE else View.VISIBLE
         layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
         setOnClickListener { stop() }
     }
@@ -121,25 +129,29 @@ internal class ChatReminder(private val activity: ChatActivity) {
                 CHANNEL, "会话消息与完成提醒", NotificationManager.IMPORTANCE_LOW,
             ).apply { setSound(null, null) })
         }
-        ContextCompat.registerReceiver(activity, receiver, IntentFilter().apply {
+        ContextCompat.registerReceiver(app, receiver, IntentFilter().apply {
             addAction(STOP)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    private fun syncService() {
-        val intent = Intent(service)
+    fun waitForLan(offline: Boolean) {
+        if (waiting != null && !playing) syncService(offline)
+    }
+
+    private fun syncService(offline: Boolean = false) {
+        val intent = Intent(service).putExtra("offline", offline)
         if (playing) intent.putExtra("turn", alerting)
         else if (!connected || waiting == null) {
-            activity.stopService(service)
+            app.stopService(service)
             return
         }
         try {
-            ContextCompat.startForegroundService(activity, intent)
+            ContextCompat.startForegroundService(app, intent)
         } catch (_: IllegalStateException) {
             // 系统限制后台启动时仍保留可手动停止的通知。
-            alerting?.let { manager.notify(COMPLETE, activity.completion(it)) }
+            alerting?.let { manager.notify(COMPLETE, app.completion(it)) }
         }
     }
 
@@ -167,7 +179,7 @@ internal class ChatReminder(private val activity: ChatActivity) {
 
         stop()
         alerting = id
-        stopButton.visibility = View.VISIBLE
+        stopButton?.visibility = View.VISIBLE
         val mode = audio.ringerMode
         playing = manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
             (mode == AudioManager.RINGER_MODE_VIBRATE ||
@@ -175,7 +187,7 @@ internal class ChatReminder(private val activity: ChatActivity) {
         // 等待直接切换到播放，避免在锁屏时先退出前台、再被系统禁止启动。
         syncService()
         if (!playing) {
-            manager.notify(COMPLETE, activity.completion(id))
+            manager.notify(COMPLETE, app.completion(id))
             return
         }
         when (mode) {
@@ -186,7 +198,7 @@ internal class ChatReminder(private val activity: ChatActivity) {
                 player = sound
                 runCatching {
                     sound.setAudioAttributes(attributes)
-                    sound.setDataSource(activity, uri)
+                    sound.setDataSource(app, uri)
                     sound.isLooping = true
                     sound.setOnPreparedListener { if (player === it) it.start() }
                     sound.setOnErrorListener { failed, _, _ ->
@@ -200,7 +212,7 @@ internal class ChatReminder(private val activity: ChatActivity) {
     }
 
     @Suppress("DEPRECATION")
-    private val vibrator = activity.getSystemService(Vibrator::class.java)
+    private val vibrator = app.getSystemService(Vibrator::class.java)
 
     @Suppress("DEPRECATION")
     private fun vibrate() {
@@ -217,7 +229,7 @@ internal class ChatReminder(private val activity: ChatActivity) {
         if (playing) {
             playing = false
             syncService()
-            alerting?.let { manager.notify(COMPLETE, activity.completion(it)) }
+            alerting?.let { manager.notify(COMPLETE, app.completion(it)) }
         }
     }
 
@@ -225,14 +237,11 @@ internal class ChatReminder(private val activity: ChatActivity) {
         if (alerting == null) return
         alerting = null
         silence()
-        stopButton.visibility = View.GONE
+        stopButton?.visibility = View.GONE
         manager.cancel(COMPLETE)
     }
 
-    fun dispose() {
-        connected = false
-        activity.unregisterReceiver(receiver)
-        activity.stopService(service)
-        stop()
+    fun detach(activity: ChatActivity) {
+        if (stopButton?.context === activity) stopButton = null
     }
 }

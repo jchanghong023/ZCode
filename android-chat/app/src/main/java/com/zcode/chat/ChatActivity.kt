@@ -1,6 +1,7 @@
 package com.zcode.chat
 
 import android.app.Activity
+import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -37,10 +38,20 @@ import androidx.webkit.WebMessageCompat
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
+// 后台回收 Activity 只应销毁页面，不能连带释放仍由前台服务维持的提醒。
+class ChatApplication : Application() {
+    internal val reminder by lazy { ChatReminder(this) }
+    internal val bridge by lazy {
+        ChatSocketBridge(LanDiscovery(getSystemService(ConnectivityManager::class.java)), reminder) { text ->
+            getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
+        }
+    }
+}
+
 class ChatActivity : Activity() {
-    private lateinit var reminder: ChatReminder
+    private val chat get() = application as ChatApplication
     private var webView: WebView? = null
-    private var socketBridge: ChatSocketBridge? = null
     private var unregisterBack: (() -> Unit)? = null
     private var checkingBack = false
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -73,15 +84,7 @@ class ChatActivity : Activity() {
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
-        reminder = ChatReminder(this)
-        val bridge = ChatSocketBridge(
-            LanDiscovery(getSystemService(ConnectivityManager::class.java)),
-            reminder,
-        ) { text ->
-            getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
-        }
-        socketBridge = bridge
+        val bridge = chat.bridge
 
         val browser = WebView(this).apply {
             setBackgroundColor(BACKGROUND)
@@ -209,7 +212,7 @@ class ChatActivity : Activity() {
             }, "zcodeAndroidText")
         }
         frame.addView(browser, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        frame.addView(reminder.stopButton)
+        frame.addView(chat.reminder.attach(this))
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED && savedInstanceState == null
@@ -295,8 +298,8 @@ class ChatActivity : Activity() {
         fileCallback?.onReceiveValue(null)
         captures.forEach { it.delete() }
         unregisterBack?.invoke()
-        reminder.dispose()
-        socketBridge?.dispose()
+        chat.reminder.detach(this)
+        chat.bridge.closeConnections()
         val browser = webView
         webView = null
         browser?.destroy()

@@ -3,6 +3,7 @@ package com.zcode.chat
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONException
@@ -27,6 +28,19 @@ internal class LanDiscovery(private val connectivity: ConnectivityManager) {
                 (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                     capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
         }
+    }
+
+    fun watchAvailability(available: () -> Unit): () -> Unit {
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = available()
+        }
+        connectivity.registerNetworkCallback(request, callback)
+        return { connectivity.unregisterNetworkCallback(callback) }
     }
 
     fun search(network: Network): JSONArray {

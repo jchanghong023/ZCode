@@ -55,7 +55,8 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
   const setMode = (mode: string) => adb("shell", "cmd", "audio", "set-ringer-mode", mode);
   adb("install", "-g", apk);
   try {
-    adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
+    // 仅本次启动使用 NO_HISTORY，退到桌面时由 Android 销毁页面，不修改模拟器全局设置。
+    adb("shell", "am", "start", "-W", "--activity-no-history", "-n", `${appId}/com.zcode.chat.ChatActivity`);
     const pid = adb("shell", "pidof", appId);
     const ringing = () => adb("shell", "dumpsys", "audio").split("\n").some((line) =>
       line.includes("AudioPlaybackConfiguration") && line.includes(`/${pid} state:started`) &&
@@ -274,18 +275,30 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
         .toBeVisible({ timeout: 20_000 });
       await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
       expect(hasCompletion()).toBe(false);
-      // 仅熄屏时模拟器仍可能调度 WebView，暂停脚本才能验证提醒不依赖页面回调。
-      const debuggerSession = await page.context().newCDPSession(page);
-      await debuggerSession.send("Debugger.enable");
       adb("shell", "input", "keyevent", "KEYCODE_HOME");
-      adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
+      await expect.poll(() => page.isClosed()).toBe(true);
       try {
-        await debuggerSession.send("Debugger.pause");
+        adb("shell", "svc", "wifi", "disable");
+        try {
+          await expect.poll(() => adb("shell", "cmd", "wifi", "status")).toContain("Wifi is disabled");
+          await expect.poll(() => /PARTIAL_WAKE_LOCK\s+'omp:chat-turn'/.test(adb("shell", "dumpsys", "power"))).toBe(false);
+          expect(adb("shell", "cmd", "notification", "list")).toContain(`|${appId}|41|`);
+        } finally {
+          adb("shell", "svc", "wifi", "enable");
+        }
+        // 开启 Wi-Fi 开关不等于网络已恢复；模拟器在深度休眠时可能直到亮屏才扫描接入点。
+        await expect.poll(() => adb("shell", "cmd", "wifi", "status").includes("Wifi is connected"),
+          { timeout: 20_000 }).toBe(true);
+        expect(hasCompletion()).toBe(false);
+        adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
+        adb("shell", "dumpsys", "battery", "unplug");
+        adb("shell", "cmd", "deviceidle", "force-idle");
+        expect(adb("shell", "cmd", "deviceidle", "get", "deep")).toBe("IDLE");
         await expect.poll(hasCompletion, { timeout: 30_000 }).toBe(true);
         await expect.poll(ringing).toBe(true);
       } finally {
-        await debuggerSession.send("Debugger.disable");
-        await debuggerSession.detach();
+        adb("shell", "cmd", "deviceidle", "unforce");
+        adb("shell", "dumpsys", "battery", "reset");
         adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
         adb("shell", "wm", "dismiss-keyguard");
       }

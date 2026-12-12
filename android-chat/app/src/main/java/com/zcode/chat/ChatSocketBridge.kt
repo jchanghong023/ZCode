@@ -33,10 +33,12 @@ internal class ChatSocketBridge(
     private val main = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
+        .pingInterval(15, TimeUnit.SECONDS)
         .build()
     private val sockets = mutableMapOf<UInt, WebSocket>()
     private var turnSocket: UInt? = null
     private var turnHeader: ByteString? = null
+    private var recovery: TurnRecovery? = null
     private val discoveries = mutableMapOf<UInt, Future<*>>()
     private val discoveryWorker = Executors.newFixedThreadPool(2)
 
@@ -58,38 +60,41 @@ internal class ChatSocketBridge(
         val id = ByteBuffer.wrap(bytes).int.toUInt()
         val socket = sockets[id] ?: return
         if (!socket.send(bytes.toByteString(ID_BYTES, bytes.size - ID_BYTES))) {
-            dropSocket(id)
+            connectionLost(id)
             socket.cancel()
             reply.event(id, "error") { put("message", "无法向服务器发送消息。") }
         }
     }
 
-    private fun detachTurn(id: UInt) {
-        if (turnSocket != id) return
+    private fun detachTurn() {
+        recovery?.close()
+        recovery = null
         turnSocket = null
         turnHeader = null
         reminder.disconnect()
     }
 
+    private fun connectionLost(id: UInt) {
+        sockets.remove(id)
+        if (id != turnSocket) return
+        // 不能等网页重新获得焦点才恢复提醒。断线只恢复握手及当前回合监听，不恢复写命令。
+        turnSocket = null
+        if (reminder.awaitingCompletion) recovery?.retry() else detachTurn()
+    }
+
     private fun dropSocket(id: UInt): WebSocket? {
-        detachTurn(id)
+        if (turnSocket == id) detachTurn()
         return sockets.remove(id)
     }
 
     fun closeConnections() {
-        turnSocket?.let(::detachTurn)
+        // 页面销毁时丢弃所有 WebView 回调；只读监听与 UI socket 分开，避免重建后复用旧连接编号。
         val active = sockets.values.toList()
+        turnSocket?.let(::connectionLost)
         sockets.clear()
         active.forEach(WebSocket::cancel)
         discoveries.values.forEach { it.cancel(true) }
         discoveries.clear()
-    }
-
-    fun dispose() {
-        closeConnections()
-        discoveryWorker.shutdownNow()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
     }
 
     private fun control(json: String, reply: ChatSocketReply) {
@@ -104,15 +109,21 @@ internal class ChatSocketBridge(
 
         when (message.optString("type")) {
             "turn-listen" -> {
-                if (id !in sockets) return
+                val socket = sockets[id] ?: return
                 val header = message.optJSONArray("header") ?: return
-                turnHeader = ByteArray(header.length()) { header.optInt(it).toByte() }.toByteString()
+                recovery?.close()
+                turnHeader = header.toBytes()
                 turnSocket = id
+                recovery = TurnRecovery(socket.request(), message)
             }
-            "turn-dispose" -> detachTurn(id)
-            "turn-state" -> reminder.update(
-                message.optString("turnId"), message.optString("state"), message.optBoolean("newlyCreated"),
-            )
+            "turn-dispose" -> if (turnSocket == id) detachTurn()
+            "turn-state" -> {
+                // 新页面初始没有选中会话，不能清掉上一页仍在等待的回合。
+                if (message.optString("turnId").isEmpty() && turnSocket == null) return
+                reminder.update(
+                    message.optString("turnId"), message.optString("state"), message.optBoolean("newlyCreated"),
+                )
+            }
             "copy" -> {
                 val text = message.opt("text") as? String ?: return
                 if (runCatching { copyText(text) }.isSuccess) {
@@ -133,27 +144,109 @@ internal class ChatSocketBridge(
                     reply.event(id, "error") { put("message", "服务器地址无效。") }
                     return
                 }
-                val connector = if (message.optBoolean("directLan")) {
-                    val network = lan.network()
-                    if (network == null) {
-                        reply.event(id, "error") { put("message", NO_DIRECT_LAN) }
-                        return
-                    }
-                    client.newBuilder()
-                        .socketFactory(network.socketFactory)
-                        .dns(object : Dns {
-                            override fun lookup(hostname: String): List<InetAddress> =
-                                network.getAllByName(hostname).toList()
-                        })
-                        .proxy(Proxy.NO_PROXY)
-                        .pingInterval(15, TimeUnit.SECONDS)
-                        .build()
-                } else {
-                    client
+                val connector = connector(message.optBoolean("directLan"))
+                if (connector == null) {
+                    reply.event(id, "error") { put("message", NO_DIRECT_LAN) }
+                    return
                 }
                 dropSocket(id)?.cancel()
                 sockets[id] = connector.newWebSocket(request, listener(id, reply))
             }
+        }
+    }
+
+    private fun connector(directLan: Boolean): OkHttpClient? {
+        if (!directLan) return client
+        // 重连时重新选网；息屏后重新连上的 Wi-Fi 不再是原来的 Network。
+        val network = lan.network() ?: return null
+        return client.newBuilder()
+            .socketFactory(network.socketFactory)
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    network.getAllByName(hostname).toList()
+            })
+            .proxy(Proxy.NO_PROXY)
+            .build()
+    }
+
+    private fun org.json.JSONArray.toBytes(): ByteString =
+        ByteArray(length()) { optInt(it).toByte() }.toByteString()
+
+    private inner class TurnRecovery(
+        val request: Request,
+        val registration: JSONObject,
+    ) : WebSocketListener() {
+        private val steps = registration.getJSONArray("handshake")
+        private val delays = longArrayOf(500, 1000, 2000, 4000, 8000)
+        private var attempt = 0
+        private var step = 0
+        private var socket: WebSocket? = null
+        private var unwatch: (() -> Unit)? = null
+
+        fun close() {
+            unwatch?.invoke()
+            unwatch = null
+            socket?.cancel()
+            socket = null
+        }
+
+        fun retry() {
+            close()
+            if (attempt == delays.size || steps.length() != 2) {
+                detachTurn()
+                return
+            }
+            main.postDelayed({
+                if (recovery !== this) return@postDelayed
+                val network = connector(registration.optBoolean("directLan"))
+                step = 0
+                if (network != null) {
+                    socket = network.newWebSocket(request, this)
+                    return@postDelayed
+                }
+                // 断网不等于服务器拒绝连接。仅等系统报告新的局域网，避免在后台用完重试次数。
+                attempt--
+                reminder.waitForLan(true)
+                unwatch = lan.watchAvailability {
+                    main.post {
+                        if (recovery === this && unwatch != null) {
+                            reminder.waitForLan(false)
+                            retry()
+                        }
+                    }
+                }
+            }, delays[attempt++])
+        }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            main.post {
+                if (socket !== webSocket || recovery !== this) return@post
+                if (step > steps.length()) {
+                    receiveTurn(bytes)
+                    if (!reminder.awaitingCompletion) detachTurn() else attempt = 0
+                    return@post
+                }
+                // 服务端先发 Initialize；之后每次只在上一条握手成功时发送下一帧。
+                if (step > 0) {
+                    val expected = steps.getJSONObject(step - 1).getJSONArray("success").toBytes()
+                    if (!bytes.rangeEquals(SOCKET_HEADER, expected, 0, expected.size)) {
+                        detachTurn()
+                        return@post
+                    }
+                }
+                val next = if (step < steps.length()) steps.getJSONObject(step).getJSONArray("request")
+                    else registration.getJSONArray("listen")
+                step++
+                if (!webSocket.send(next.toBytes())) retry()
+            }
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            main.post { if (socket === webSocket) retry() }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            main.post { if (socket === webSocket) retry() }
         }
     }
 
@@ -183,10 +276,10 @@ internal class ChatSocketBridge(
 
     // 锁屏可能冻结 WebView 的脚本。每次服务端 socket.write 对应一条二进制消息，
     // 只读取已登记的 EventFire；普通会话帧仍原样交给 WebView。
-    private fun receiveTurn(id: UInt, bytes: ByteString) {
+    private fun receiveTurn(bytes: ByteString) {
         val header = turnHeader ?: return
         val body = SOCKET_HEADER + header.size
-        if (id != turnSocket || bytes.size <= body + 2 || bytes[0].toInt() != 1 ||
+        if (bytes.size <= body + 2 || bytes[0].toInt() != 1 ||
             !bytes.rangeEquals(SOCKET_HEADER, header, 0, header.size) ||
             bytes.asByteBuffer().getInt(9) != bytes.size - SOCKET_HEADER ||
             bytes[body].toInt() != 5
@@ -213,7 +306,7 @@ internal class ChatSocketBridge(
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
             onCurrent(id, webSocket) {
-                receiveTurn(id, bytes)
+                if (id == turnSocket) receiveTurn(bytes)
                 val frame = ByteBuffer.allocate(ID_BYTES + bytes.size).putInt(id.toInt())
                 frame.put(bytes.asByteBuffer())
                 reply.frame(frame.array())
@@ -234,7 +327,7 @@ internal class ChatSocketBridge(
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             onCurrent(id, webSocket) {
-                dropSocket(id)
+                connectionLost(id)
                 reply.event(id, "close") {
                     put("code", code)
                     put("reason", reason)
@@ -245,7 +338,7 @@ internal class ChatSocketBridge(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             onCurrent(id, webSocket) {
-                dropSocket(id)
+                connectionLost(id)
                 reply.event(id, "error") {
                     put("message", when {
                         response != null -> "服务器未接受 WebSocket 连接（HTTP " + response.code + "）。"
