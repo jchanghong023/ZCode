@@ -126,13 +126,13 @@ async function confirmAs(
   scope: "需求" | "方案",
   version: number,
   files: number,
-  employee: string,
+  employeeNumber: string,
 ) {
   const before = Date.now();
   await confirm(page, scope, version, files).click();
   const record = docs(page)
     .getByRole("status")
-    .filter({ hasText: `确认人 ${employee.slice(-8)}` });
+    .filter({ hasText: `确认人 ${employeeNumber}` });
   await expect(record).toBeVisible();
   const signedVersion = docs(page).locator("[data-aireq-version-status]");
   await expect(signedVersion).toHaveText(`V${version} · 已定版`);
@@ -142,6 +142,22 @@ async function confirmAs(
   const signedAt = Date.parse((await time.getAttribute("datetime")) ?? "");
   expect(signedAt).toBeGreaterThanOrEqual(before);
   expect(signedAt).toBeLessThanOrEqual(Date.now());
+}
+
+async function expectPeerConfirmation(peer: Page, signer: Page, employeeNumber: string) {
+  const panel = check(peer);
+  const signed = panel.getByRole("status");
+  await expect(signed.getByText("V1 · 已定版", exactOptions)).toBeVisible();
+  await expect(signed.getByText(`确认人 ${employeeNumber}`, exactOptions)).toBeVisible();
+  const signedTime = docs(signer).locator("time[datetime]");
+  const recordTime = signed.locator("time");
+  await expect(recordTime).toHaveAttribute(
+    "datetime",
+    (await signedTime.getAttribute("datetime")) ?? "",
+  );
+  await expect(recordTime).toHaveText(await signedTime.innerText());
+  await expect(panel.getByRole("alert")).toBeHidden();
+  await expect(panel.getByRole("button", exact("重新检查"))).toBeHidden();
 }
 
 async function readManifestFile(page: Page, path: string) {
@@ -326,21 +342,8 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await expect(docs(signer).getByRole("article")).toContainText("每个工艺角单独展示违例及裕量。");
     await preview(member, "需求 V1 · 1 个文件");
     await expect(confirm(member, "需求", 1, 1)).toBeEnabled();
-    await confirmAs(signer, "需求", 1, 1, tester);
-    const signed = devCheck.getByRole("status");
-    await expect(signed.getByText("V1 · 已定版", exactOptions)).toBeVisible();
-    await expect(
-      signed.getByText(`确认人 ${fixtureEmployeeNumber(tester)}`, exactOptions),
-    ).toBeVisible();
-    const signedTime = docs(signer).locator("time[datetime]");
-    const recordTime = signed.locator("time");
-    await expect(recordTime).toHaveAttribute(
-      "datetime",
-      (await signedTime.getAttribute("datetime")) ?? "",
-    );
-    await expect(recordTime).toHaveText(await signedTime.innerText());
-    await expect(devCheck.getByRole("alert")).toBeHidden();
-    await expect(devCheck.getByRole("button", exact("重新检查"))).toBeHidden();
+    await confirmAs(signer, "需求", 1, 1, fixtureEmployeeNumber(tester));
+    await expectPeerConfirmation(member, signer, fixtureEmployeeNumber(tester));
     await expect(confirm(member, "需求", 1, 1)).toBeHidden();
     await devCheck.getByRole("button", exact("关闭")).click();
     await expect(devCheck).toBeHidden();
@@ -349,7 +352,7 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await deliver(yellow, "需求", "yellow valid");
     await expect(heading(yellow, "时序审查需求")).toBeVisible();
     await preview(member, "需求 V2 · 1 个文件");
-    await confirmAs(member, "需求", 2, 1, developer);
+    await confirmAs(member, "需求", 2, 1, fixtureEmployeeNumber(developer));
     // Confirmation snapshots the same files; it must not rewrite the disk copy.
     const onDisk = join(
       discussionWorkDirectory("yellow", project),
@@ -472,7 +475,7 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await openProject(editor, project);
     await openDiscussion(editor, "方案", ir);
     await preview(editor, "方案 V1 · 12 个文件");
-    await confirmAs(editor, "方案", 1, 12, redAdministrator);
+    await confirmAs(editor, "方案", 1, 12, "00000000");
 
     await test.step("定版并评审后清空原讨论，不发送普通消息即可再次评审", async () => {
       const chat = discussionControls(editor, "方案");
@@ -529,9 +532,11 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
       }
     });
 
-    await expect(redCheck.getByRole("alert")).toHaveText("文档已变化，请重新检查。");
+    // 同一方案已由另一个窗口定版，应显示实际回执，而不是要求重新检查。
+    await expectPeerConfirmation(page, editor, "00000000");
     await expect(confirm(page, "方案", 1, 12)).toBeHidden();
-    await redCheck.getByRole("button", exact("取消")).click();
+    await redCheck.getByRole("button", exact("关闭")).click();
+    await expect(redCheck).toBeHidden();
     await reviewLatestFromHistory(page, editor);
   } finally {
     await Promise.all([others.close(), guest.close(), testingContext.close()]);

@@ -160,7 +160,9 @@ export function AIReqDocumentConfirmation({
             <p role="status" className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <span>{`V${checkedVersion} · ${zh ? "已定版" : "Confirmed"}`}</span>
               <span>
-                {zh ? "确认人" : "Confirmed by"} {displayEmployeeNumber(confirmation.employeeId)}
+                {zh ? "确认人" : "Confirmed by"}{" "}
+                {/* 账号尾号不一定是工号，核对区和版本记录都以定版时的工号为准。 */}
+                {confirmation.employeeNumber ?? displayEmployeeNumber(confirmation.employeeId)}
               </span>
               <time dateTime={confirmation.confirmedAt} title={zh ? "北京时间" : "Beijing time"}>
                 {new Date(confirmation.confirmedAt).toLocaleString(locale, {

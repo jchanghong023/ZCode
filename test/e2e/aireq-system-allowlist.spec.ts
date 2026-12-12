@@ -297,6 +297,32 @@ test("白名单拒绝后可直接修改刚提交或缓存的账号", async ({ pa
   await expect(page.getByRole("button", exact("工号与界面菜单，管理员 00000000"))).toBeVisible();
 });
 
+test("白名单并发冲突时保留表格和替换选项，重新读取后须再次确认", async ({ page }) => {
+  const other = await page.context().newPage();
+  for (const tab of [page, other]) {
+    await tab.goto("/");
+    await signIn(tab, redAdministrator);
+    await openAllowlist(tab);
+    await expect(tab.getByRole("button", exact("导入 XLSX"))).toBeEnabled();
+  }
+  const original = await download(page);
+  await expect(await importFile(other, await workbook())).toBeHidden();
+  const dialog = await importFile(page, original, true);
+  await expect(dialog.getByRole("alert")).toContainText("名单已更新");
+  await dialog.getByRole("button", exact("重新读取名单")).click();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByRole("checkbox")).toBeChecked();
+  await expect(dialog.getByLabel("成员表文件")).toHaveValue(/虚构成员表\.xlsx$/);
+  await other.reload();
+  await openAllowlist(other);
+  await other.getByRole("textbox", exact("搜索白名单")).fill(personName);
+  await expect(other.getByRole("row").filter({ hasText: personName })).toBeVisible();
+  await dialog.getByRole("button", exact("确认替换")).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("textbox", exact("搜索白名单")).fill(personName);
+  await expect(page.getByText("没有匹配人员。")).toBeVisible();
+});
+
 test("系统白名单导入导出、人员查询和准入使用同一份名单", async ({ page, browser, baseURL }) => {
   test.setTimeout(60_000);
   await stubEmployeeAvatars(page);

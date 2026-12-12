@@ -48,6 +48,7 @@ export function AIReqAllowlistPage() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [importError, setImportError] = useState("");
+  const [reloading, setReloading] = useState(false);
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File>();
   const [replace, setReplace] = useState(false);
@@ -62,7 +63,7 @@ export function AIReqAllowlistPage() {
     let active = true;
     void source.readSystemAllowlist().then(
       (value) => {
-        if (active) setSnapshot(value);
+        if (active) setSnapshot((prev) => (prev && prev.revision > value.revision ? prev : value));
       },
       (cause: unknown) => {
         if (active)
@@ -83,6 +84,25 @@ export function AIReqAllowlistPage() {
       setFile(undefined);
       setReplace(false);
       setImportError("");
+    }
+  }
+
+  async function reloadAllowlist() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setReloading(true);
+    try {
+      // 保留选择的表格和替换意图，只更新版本基线，不能自动重放导入。
+      setSnapshot(await source.readSystemAllowlist());
+      setImportError("");
+      setPage(0);
+    } catch (cause) {
+      setImportError(
+        formatUserFacingError(cause, zh ? "名单读取失败。" : "Could not load the allowlist."),
+      );
+    } finally {
+      inFlight.current = false;
+      setReloading(false);
     }
   }
 
@@ -202,7 +222,7 @@ export function AIReqAllowlistPage() {
                         id={dialogId}
                         type="file"
                         accept=".xlsx"
-                        disabled={busy}
+                        disabled={busy || reloading}
                         onChange={(event) => {
                           setFile(event.currentTarget.files?.[0]);
                           setImportError("");
@@ -214,7 +234,7 @@ export function AIReqAllowlistPage() {
                         id={dialogId + "-replace"}
                         checked={replace}
                         onCheckedChange={(value) => setReplace(value === true)}
-                        disabled={busy}
+                        disabled={busy || reloading}
                       />
                       <div className="space-y-1">
                         <Label htmlFor={dialogId + "-replace"}>
@@ -228,20 +248,30 @@ export function AIReqAllowlistPage() {
                       </div>
                     </div>
                     {importError && (
-                      <p role="alert" className="text-destructive">
-                        {importError}
-                      </p>
+                      <div className="space-y-2">
+                        <p role="alert" className="text-destructive">
+                          {importError}
+                        </p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={reloading}
+                          onClick={() => void reloadAllowlist()}
+                        >
+                          {zh ? "重新读取名单" : "Reload allowlist"}
+                        </Button>
+                      </div>
                     )}
                     <DialogFooter>
                       <Button
                         type="button"
                         variant="outline"
-                        disabled={busy}
+                        disabled={busy || reloading}
                         onClick={() => changeOpen(false)}
                       >
                         {zh ? "取消" : "Cancel"}
                       </Button>
-                      <Button type="submit" disabled={!file || busy}>
+                      <Button type="submit" disabled={!file || busy || reloading}>
                         {busy
                           ? zh
                             ? "正在导入…"

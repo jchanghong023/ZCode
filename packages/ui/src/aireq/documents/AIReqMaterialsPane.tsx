@@ -281,7 +281,8 @@ export function AIReqMaterialsPane({
                 className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-ui-sm text-foreground-subtle"
               >
                 <span>
-                  {zh ? "确认人" : "Confirmed by"} {displayEmployeeNumber(confirmation.employeeId)}
+                  {zh ? "确认人" : "Confirmed by"}{" "}
+                  {confirmation.employeeNumber ?? displayEmployeeNumber(confirmation.employeeId)}
                 </span>
                 <time dateTime={confirmation.confirmedAt} title={zh ? "北京时间" : "Beijing time"}>
                   {new Date(confirmation.confirmedAt).toLocaleString(locale, {

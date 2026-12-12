@@ -103,7 +103,8 @@ export function AIReqRolesPage() {
     });
   }, [canEdit, edit]);
 
-  function closeAdd() {
+  // 删除弹窗禁用了默认回焦；取消、Esc 和提交都要等列表可用再还原焦点。
+  function closeEdit() {
     setEdit(undefined);
     restoreFocusWhenReady.current = true;
   }
@@ -128,12 +129,8 @@ export function AIReqRolesPage() {
         role: edit.role,
         employeeId,
       });
-      if (result) {
-        if (deleting) {
-          restoreFocusWhenReady.current = true;
-          setEdit(undefined);
-        } else closeAdd();
-      } else setRequestFailed(true);
+      if (result) closeEdit();
+      else setRequestFailed(true);
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -324,7 +321,7 @@ export function AIReqRolesPage() {
                                   type="button"
                                   variant="ghost"
                                   disabled={busy}
-                                  onClick={closeAdd}
+                                  onClick={closeEdit}
                                 >
                                   {zh ? "取消" : "Cancel"}
                                 </Button>
@@ -438,10 +435,7 @@ export function AIReqRolesPage() {
       <Dialog
         open={Boolean(deleting)}
         onOpenChange={(open) => {
-          if (!open && !submitting.current) {
-            restoreFocusWhenReady.current = true;
-            setEdit(undefined);
-          }
+          if (!open && !submitting.current) closeEdit();
         }}
       >
         {deleting && (
@@ -471,7 +465,7 @@ export function AIReqRolesPage() {
                   type="button"
                   variant="outline"
                   disabled={busy}
-                  onClick={() => setEdit(undefined)}
+                  onClick={closeEdit}
                 >
                   {zh ? "取消" : "Cancel"}
                 </Button>

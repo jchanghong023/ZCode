@@ -197,6 +197,14 @@ test("设置键盘入口使工作台 inert，历史取消保留草稿，保存�
   const edited = "先说明验收范围，再写用例。";
   try {
     await editor.fill(edited);
+    const help = settings.getByRole("button", exact("帮助"));
+    await help.press("Enter");
+    await expect(page.getByRole("dialog", exact("业务流程帮助"))).toBeVisible();
+    await expect(page.getByRole("dialog", exact("保存更改？"))).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(help).toBeFocused();
+    await expect(editor).toHaveValue(edited);
+    await editor.focus();
     const beforeUnload = page.waitForEvent("dialog");
     await page.close({ runBeforeUnload: true });
     const native = await beforeUnload;
@@ -492,7 +500,17 @@ test("管理员添加和删除开发成员，普通成员看到本人角色且�
     await expect(addDeveloper(memberPage)).toBeDisabled();
     await expect(removeMember(memberPage)).toBeDisabled();
 
+    const remove = removeMember(page);
+    const dialog = page.getByRole("dialog", exact("删除角色成员"));
+    await remove.press("Enter");
+    await dialog.getByRole("button", exact("取消")).click();
+    await expect(remove).toBeFocused();
+    await remove.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(remove).toBeFocused();
     await deleteDeveloper(page);
+    await expect(addDeveloper(page)).toBeFocused();
     await memberPage.reload();
     await openRoles(memberPage);
     await expect(roleSummary(memberPage)).toContainText("我的项目角色：未加入开发或测试名单");

@@ -167,11 +167,11 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
     },
     [ai, commitSettingsSection],
   );
-  const openHelp = (returnFocusTo?: HTMLButtonElement | null) =>
-    ai.navigate(() => {
-      helpReturnFocus.current = returnFocusTo ?? null;
-      setHelp(true);
-    });
+  const openHelp = (returnFocusTo?: HTMLButtonElement | null) => {
+    // 帮助只覆盖当前页面，不应触发离开设置时的草稿确认。
+    helpReturnFocus.current = returnFocusTo ?? null;
+    setHelp(true);
+  };
   const project = ai.view?.projects.find((item) => item.id === ai.selection.projectId);
   // 切项目后的旧投影不包含目标列表，不能先展示零条和空态。
   const listLoading = !ai.selectionReady && ai.mainView === "proposals";
