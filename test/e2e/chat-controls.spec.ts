@@ -157,6 +157,76 @@ async function reopenConversation(chat: Chat, title: string) {
   await expect(chat.model).toBeEnabled();
 }
 
+test("长回合翻页加载的回合头在实时结算后停止计时", async ({
+  page,
+  browser,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  // 复用 VidaiMock 的两批原生 read 和分段报告，让回合头落在实时尾页之外。
+  const workspace = await mkdtemp(join(e2ePaths("yellow").workspace, "chat-turn-pages-"));
+  await Promise.all(
+    ["a", "b"].flatMap((batch) =>
+      Array.from({ length: 32 }, (_, index) =>
+        writeFile(
+          join(workspace, `scout-volume-${batch}-${index}.txt`),
+          "AIREQ_SCOUT_INITIAL_PROOF\n",
+        ),
+      ),
+    ),
+  );
+  const prompt = "AIReq E2E long Scout assignment";
+  const title = `Paged OMP turn ${testInfo.project.name}`;
+  const replyStart = "Scout 长报告开始";
+  const replyEnd = "Scout 长报告结束";
+  const chat = await startChat(page, isMobile);
+  await chooseWorkspace(page, isMobile, workspace);
+  await send(chat, title);
+  await waitForReply(chat, title);
+  await chooseModel(chat, "zcode-child");
+
+  const observer = await newChatContext(browser, testInfo);
+  try {
+    const observerPage = await observer.newPage();
+    let requestedOlder = false;
+    observerPage.on("websocket", (socket) => {
+      socket.on("framesent", ({ payload }) => {
+        const { header } = rpcFrame(payload) ?? {};
+        if (header?.[0] === RequestType.Promise && header[3] === "conversationRowsRangeV4")
+          requestedOlder = true;
+      });
+    });
+    await observerPage.goto("/chat");
+    const view = controls(observerPage, isMobile);
+    await openRecent(observerPage, isMobile);
+    const recent = view.recent.getByRole("button", { name: title, exact: true });
+    await expect(recent).toBeVisible();
+    await send(chat, prompt);
+    await expect(chat.timeline.getByText(replyStart, { exact: true })).toBeVisible({
+      timeout: 20_000,
+    });
+    await activate(recent, isMobile);
+    if (isMobile) await expect(view.drawer).toBeHidden();
+    await expect(view.timeline.getByText(replyStart, { exact: true })).toBeVisible();
+
+    await view.timeline.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    const turn = view.turn(prompt);
+    await expect(turn).toBeVisible();
+    expect(requestedOlder).toBe(true);
+    await expect(turn.getByTestId("chat-loading")).toBeVisible();
+    await expect(view.timeline.getByText(replyEnd, { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(view.stop).toBeHidden();
+    await expect(turn.getByTestId("chat-loading")).toHaveCount(0);
+    await expect(turn.getByRole("button", { name: /^工作过程 · / })).toBeVisible();
+  } finally {
+    await observer.close();
+  }
+});
+
 async function waitForStream(chat: Chat, prompt: string) {
   // The live renderer may expose only a prefix of the first SSE chunk until more text arrives.
   await expect(chat.turn(prompt).getByText(partialReplyPrefix)).toBeVisible({

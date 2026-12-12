@@ -16,30 +16,10 @@ interface View {
   snapshot: ConversationSnapshot;
   connection: AgentConnection;
   target: ZCodeAgentSessionTarget;
-  older: ConversationRow[];
   subagentDirectoryRevision: number;
 }
 
 const emptyRows: ConversationRow[] = [];
-
-function keepContiguousOlder(previous: View | null, next: ConversationSnapshot): ConversationRow[] {
-  if (
-    !previous ||
-    previous.snapshot.logEpoch !== next.logEpoch ||
-    previous.snapshot.rows.firstRowId !== next.rows.firstRowId
-  )
-    return [];
-  const first = next.rows.window[0]?.rowId;
-  if (first === undefined) return [];
-  if (previous.snapshot.rows.window[0]?.rowId === first) return previous.older;
-  const olderIndex = previous.older.findIndex((row) => row.rowId === first);
-  if (olderIndex >= 0) return previous.older.slice(0, olderIndex);
-  const windowIndex = previous.snapshot.rows.window.findIndex((row) => row.rowId === first);
-  // 无重叠时不能保留一段隔着缺口的旧分页；从新尾窗重新向前读取。
-  return windowIndex < 0
-    ? []
-    : [...previous.older, ...previous.snapshot.rows.window.slice(0, windowIndex)];
-}
 
 export function useConversation(
   connection: AgentConnection | null,
@@ -52,14 +32,14 @@ export function useConversation(
 
   useEffect(() => {
     if (!connection || !target) return;
+    const subscribedConnection = connection;
     const subscribedTarget = target;
     const { agent } = connection;
     const { workspacePath, workspaceIdentity, sessionId } = subscribedTarget;
     const workspace = { workspacePath, workspaceIdentity };
     let active = true;
     let subscriptionId: string | undefined;
-    let snapshot: ConversationSnapshot | undefined;
-    let seq = 0;
+    let seq: number | undefined;
     let recovering = false;
     const pending: TopicWireAssemblyEvent<ConversationTopicFrame>[] = [];
     const topic = `conversation/${sessionId}`;
@@ -83,22 +63,20 @@ export function useConversation(
 
     function applyFrame(frame: ConversationTopicFrame) {
       if (frame.subscriptionId !== subscriptionId) return;
-      if (frame.payload.kind === "snapshot") {
-        if (frame.payload.snapshot.sessionId !== sessionId) return;
-        snapshot = frame.payload.snapshot;
+      const { payload } = frame;
+      if (payload.kind === "snapshot") {
+        if (payload.snapshot.sessionId !== sessionId) return;
       } else {
-        if (frame.toSeq <= seq) return;
-        if (!snapshot || frame.fromSeq !== seq) {
+        if (seq !== undefined && frame.toSeq <= seq) return;
+        if (frame.fromSeq !== seq) {
           void recover();
           return;
         }
-        snapshot = applyConversationDeltas(snapshot, frame.payload.deltas);
       }
       seq = frame.toSeq;
-      const next = snapshot;
       const recheckSubagents =
-        frame.payload.kind === "snapshot" ||
-        frame.payload.deltas.some(
+        payload.kind === "snapshot" ||
+        payload.deltas.some(
           (delta) =>
             delta.op === "row.removed" ||
             ((delta.op === "row.appended" || delta.op === "row.upserted") &&
@@ -107,14 +85,26 @@ export function useConversation(
             (delta.op === "state.updated" && Object.keys(delta.patch).length === 1),
         );
       setError("");
-      setView((previous) => ({
-        connection: connection!,
-        target: subscribedTarget,
-        snapshot: next,
-        older: keepContiguousOlder(previous?.target === subscribedTarget ? previous : null, next),
-        subagentDirectoryRevision:
-          (previous?.subagentDirectoryRevision ?? 0) + Number(recheckSubagents),
-      }));
+      setView((previous) => {
+        const current =
+          previous?.connection === subscribedConnection && previous.target === subscribedTarget
+            ? previous
+            : null;
+        // 长回合的回合头可能来自向上分页；只归约尾页会丢掉该行的终态增量。
+        // 重同步快照则替换整个窗口，不能沿用可能漏掉过增量的缓存页。
+        const next =
+          payload.kind === "snapshot"
+            ? payload.snapshot
+            : current && applyConversationDeltas(current.snapshot, payload.deltas);
+        if (!next) return previous;
+        return {
+          connection: subscribedConnection,
+          target: subscribedTarget,
+          snapshot: { ...next, seq: frame.toSeq },
+          subagentDirectoryRevision:
+            (current?.subagentDirectoryRevision ?? 0) + Number(recheckSubagents),
+        };
+      });
     }
 
     function applyEvent(event: TopicWireAssemblyEvent<ConversationTopicFrame>) {
@@ -164,15 +154,13 @@ export function useConversation(
     };
   }, [connection, target, retry]);
 
-  const window = view?.snapshot.rows.window ?? emptyRows;
-  const older = view?.older;
-  const rows = useMemo(() => (older?.length ? [...older, ...window] : window), [older, window]);
+  const rows = view?.snapshot.rows.window ?? emptyRows;
   const queue = view?.snapshot.queue;
   const pendingGuides = useMemo(
     () => (queue ? projectPendingGuideQueue(queue).pendingGuides : undefined),
     [queue],
   );
-  const beforeRowId = older?.[0]?.rowId ?? window[0]?.rowId;
+  const beforeRowId = rows[0]?.rowId;
   const hasOlder = beforeRowId !== undefined && beforeRowId !== view?.snapshot.rows.firstRowId;
   const ready =
     connection !== null && view?.connection === connection && view.target === target && !error;
@@ -194,10 +182,18 @@ export function useConversation(
           current?.connection !== connection ||
           current.target !== target ||
           current.snapshot.logEpoch !== result.atLogEpoch ||
-          (current.older[0]?.rowId ?? current.snapshot.rows.window[0]?.rowId) !== beforeRowId
+          current.snapshot.revision > result.atRevision ||
+          current.snapshot.rows.window[0]?.rowId !== beforeRowId
         )
           return current;
-        return { ...current, older: [...result.rows, ...current.older] };
+        const { snapshot } = current;
+        return {
+          ...current,
+          snapshot: {
+            ...snapshot,
+            rows: { ...snapshot.rows, window: [...result.rows, ...snapshot.rows.window] },
+          },
+        };
       });
     } catch {
       setError("无法读取更早的消息，请重新加载历史。");
