@@ -19,8 +19,6 @@ export async function runManagedService(
     ZCODE_SERVER_WORKSPACE: config.workspace,
     ZCODE_EXCHANGE_DIR: config.exchangeDir,
     ZCODE_SERVER_HOST: config.host,
-    ZCODE_PUBLIC_ORIGIN: config.publicOrigin,
-    ZCODE_TRUSTED_PROXY_IPS: config.trustedProxyIPs,
     ZCODE_CLOUDDRAGON_MODE: config.useClouddragon ? "real" : undefined,
   };
   for (const [key, value] of Object.entries(env)) {

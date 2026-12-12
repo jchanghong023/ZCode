@@ -67,9 +67,6 @@ export async function startProduction(options: {
   const server = createHttpServer(services, {
     port: config.port,
     host: config.host,
-    webPort: config.webPort,
-    publicOrigin: config.publicOrigin,
-    trustedProxyIPs: config.trustedProxyIPs,
     webProxyToken,
     chatServices: createWebChatServices(
       config.workspace,

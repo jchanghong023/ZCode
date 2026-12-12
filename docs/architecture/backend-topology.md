@@ -14,7 +14,7 @@ web/main.tsx → @zcode/client → 同源 /ws 二进制 Channel RPC
   → 模型目录、文件与应用设置等辅助服务
 ```
 
-服务使用 `createHttpServer`，按 Host 配置绑定并按同源 Origin 提供 HTTP 与 WebSocket，不校验部署令牌。每条 WebSocket 独占 socket、协议、ChannelServer、固定身份 facade 和 agent connection scope；关闭只释放连接资源和订阅，不销毁共享业务 owner。HTTP 层不复制业务或重放账本；server 返回可由调用者 `stop()` 的 Bun server。
+服务使用 `createHttpServer`，按监听地址配置绑定；HTTP 与 WebSocket 不校验请求的 `Host`、`Origin` 或部署令牌。每条 WebSocket 独占 socket、协议、ChannelServer、固定身份 facade 和 agent connection scope；关闭只释放连接资源和订阅，不销毁共享业务 owner。HTTP 层不复制业务或重放账本；server 返回可由调用者 `stop()` 的 Bun server。
 
 AIReq 页面使用 `/ws` 和工号身份。独立聊天页面 `/chat` 使用 `/ws/chat` 和匿名客户端身份，单独装配 Agent 与模型目录，不访问 AIReq 公开频道。
 
@@ -116,12 +116,10 @@ Skill 主入口隐藏，但私有会话、附件、预览、保存和草稿门�
 | `PORT`                      | HTTP 监听端口；开发入口见[启动说明](../../README.md#开发与产品入口) |
 | `ZCODE_SERVER_HOST`／`HOST` | 控制监听接口，前者优先；根启动命令默认 `0.0.0.0`（所有接口）        |
 | `ZCODE_WEB_STATIC_ROOT`     | 静态目录，设置后启用 SPA fallback                                   |
-| `ZCODE_PUBLIC_ORIGIN`       | 可选的公开来源；浏览器仍通过同源页面访问 HTTP/API 与 WebSocket      |
-| `ZCODE_TRUSTED_PROXY_IPS`   | 逗号分隔的受信反向代理 IP；只沿受信代理链解析访问者 IP                |
 
-任何能经网络路由访问监听地址的机器都可访问页面、HTTP/API 与 WebSocket；实际可达性由部署路由与防火墙约束。浏览器请求携带 `Origin` 时，只接受本实例同源来源或 `ZCODE_PUBLIC_ORIGIN` 配置的来源。该来源配置不提供认证或访问凭据。详情见[连接身份](../specs/aireq/connection-identity.md#1-身份来源)及[发布边界](../specs/aireq/contract-design.md#发布边界)。
+页面、HTTP/API 与 WebSocket 的网络可达性由部署路由与防火墙约束。静态资源宿主与 Vite 入口均不限制请求 Host；服务端不因 Origin 拒绝请求。浏览器端仍按同源连接，AIReq 继续执行工号白名单和业务权限检查。详情见[连接身份](../specs/aireq/connection-identity.md#1-身份来源)及[发布边界](../specs/aireq/contract-design.md#发布边界)。
 
-根启动命令为 Vite 与后端生成同实例的临时转发凭据。Vite 在 WebSocket 转发时用套接字对端覆盖内部地址头，后端验证该凭据后再采用此地址。只有对端或转发链中的代理 IP 已显式受信时才使用其 `X-Forwarded-For`。内部凭据仅校验地址来源，不参与用户登录或本机 TUI 历史范围判断。
+在线名单记录接入进程看到的实际 TCP 对端。根启动命令为 Vite 与后端生成同实例的临时转发凭据；Vite 用套接字对端覆盖内部地址头，后端验证该凭据后再采用此地址。外部反代接入时显示代理地址；不读 `X-Forwarded-For`。内部凭据仅校验地址来源，不参与用户登录或本机 TUI 历史范围判断。
 
 ## 5. 数据隔离与联调
 

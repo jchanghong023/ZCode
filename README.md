@@ -50,7 +50,7 @@ bun x --bun --package pnpm@10.33.2 pnpm install
 
 业务会话和评审的原生日志保存在本区数据目录的 `omp-sessions/aireq/`；不与 TUI 共用的个人 Chat 日志在 `omp-sessions/chat/`。备份时停服并同时保存 SQLite 和这些日志目录。
 
-黄区未配置对外来源或受信反代时，Web Chat 与同一用户的 OMP TUI 共用个人会话日志，不受监听地址影响。启动本机黄区时和 TUI 使用同一个 `OMP_CONFIG_ROOT`（未设置时默认 `~/.omp`）。任一端可新建会话，另一端可恢复并继续；要先结束另一端对该会话的占用。同一会话不会为续聊创建副本。共用会话的备份另包含 OMP 的会话目录。
+黄区 Web Chat 与同一用户的 OMP TUI 共用个人会话日志，不受监听地址、访问地址或反向代理影响。启动本机黄区时和 TUI 使用同一个 `OMP_CONFIG_ROOT`（未设置时默认 `~/.omp`）。任一端可新建会话，另一端可恢复并继续；要先结束另一端对该会话的占用。同一会话不会为续聊创建副本。共用会话的备份另包含 OMP 的会话目录。
 
 ### 开发联调
 
@@ -88,7 +88,7 @@ bun run build
 
 Web 生产构建按依赖和页面模块分包，保持 Vite 默认的 500 kB JavaScript 分包告警阈值。代码高亮首次使用时从同源加载带内容哈希的 Oniguruma `.wasm`，与其他 `dist/assets/` 资源一同部署。验收以实际构建输出无分包体积告警、两个浏览器入口均可用且代码预览能加载高亮为准。
 
-PowerShell 先设置 `$env:ZCODE_WEB_STATIC_ROOT = (Resolve-Path packages/web/dist).Path`，再运行后端产物。`PORT` 控制后端端口，`ZCODE_SERVER_HOST` 控制监听地址（默认 `0.0.0.0`，与 `bun run dev`、`bun run prod` 相同）；可通过 `ZCODE_PUBLIC_ORIGIN` 配置浏览器公开来源。产品页面、HTTP/API 和 WebSocket 不要求登录或部署令牌，网络可达性由部署路由与防火墙约束，详见[服务端部署说明](docs/architecture/backend-topology.md)。
+PowerShell 先设置 `$env:ZCODE_WEB_STATIC_ROOT = (Resolve-Path packages/web/dist).Path`，再运行后端产物。`PORT` 控制后端端口，`ZCODE_SERVER_HOST` 控制监听地址（默认 `0.0.0.0`，与 `bun run dev`、`bun run prod` 相同）。产品页面、HTTP/API 和 WebSocket 不检查请求 `Host` 或 `Origin`，网络可达性由部署路由与防火墙约束。详见[服务端部署说明](docs/architecture/backend-topology.md)。
 
 ### 服务离线 ZIP
 

@@ -8,7 +8,7 @@ import type {
 function normalizeIP(value: string): string {
   const trimmed = value.trim();
   if (isIP(trimmed) !== 6) return trimmed;
-  // IPv6 的展开／压缩写法与 IPv4-mapped 地址应归为同一个来源，避免重复行及代理匹配遗漏。
+  // IPv6 的展开／压缩写法与 IPv4-mapped 地址应归为同一个来源，避免重复行。
   let normalized = trimmed.toLowerCase();
   try {
     normalized = new URL(`http://[${trimmed}]/`).hostname.slice(1, -1);
@@ -22,23 +22,9 @@ function normalizeIP(value: string): string {
   return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 }
 
-/** Forwarded headers only become evidence when the immediate peer is explicitly trusted. */
-export function presenceIP(
-  peer: string | undefined,
-  forwarded: string | undefined,
-  trustedProxies: readonly string[],
-): string | null {
-  const direct = normalizeIP(peer ?? "");
-  if (!isIP(direct)) return null;
-  const trusted = new Set(trustedProxies.map(normalizeIP));
-  if (!trusted.has(direct) || !forwarded) return direct;
-  const chain = forwarded.split(",").map(normalizeIP);
-  if (chain.some((ip) => !isIP(ip))) return direct;
-  let source = direct;
-  for (let index = chain.length - 1; index >= 0 && trusted.has(source); index -= 1) {
-    source = chain[index]!;
-  }
-  return source;
+export function presenceIP(peer: string | undefined): string | null {
+  const address = normalizeIP(peer ?? "");
+  return isIP(address) ? address : null;
 }
 
 /** One process owner; connection disposal never removes another tab's presence. */

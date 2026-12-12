@@ -30,11 +30,6 @@ export function deploymentOptions(args: string[], { env = process.env, developme
   if (zone === "red" && values["use-clouddragon"]) throw new Error("红区只通过文件导入目录。");
   const local = zone === "yellow";
   const host = env["ZCODE_SERVER_HOST"]?.trim() || "0.0.0.0";
-  const publicOrigin = env["ZCODE_PUBLIC_ORIGIN"]?.trim() || undefined;
-  const trustedProxyIPs = (env["ZCODE_TRUSTED_PROXY_IPS"] ?? "")
-    .split(",")
-    .map((ip) => ip.trim())
-    .filter(Boolean);
   const root = resolve(env["ZCODE_DATA_DIR"] || `.zcode-runtime/${zone}`);
   const port = Number(values.apiPort ?? env["PORT"] ?? (development ? 9334 : 9336));
   const webPort = Number(values.webPort ?? env["ZCODE_WEB_PORT"] ?? (development ? 9332 : 9335));
@@ -50,9 +45,7 @@ export function deploymentOptions(args: string[], { env = process.env, developme
     help: values.help,
     profile: values.profile,
     host,
-    publicOrigin,
-    trustedProxyIPs,
-    localTuiHistory: local && !publicOrigin && trustedProxyIPs.length === 0,
+    localTuiHistory: local,
     exchange: resolve(env["ZCODE_EXCHANGE_DIR"] || resolve(root, local ? "outbox" : "inbox")),
     workspace: resolve(env["ZCODE_SERVER_WORKSPACE"] || process.cwd()),
     cloud:

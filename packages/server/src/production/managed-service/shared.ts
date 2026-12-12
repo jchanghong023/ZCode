@@ -28,6 +28,7 @@ const configSchema = z.strictObject({
   useClouddragon: z.boolean(),
   ompConfigRoot: absolutePath.optional(),
   exchangeDir: absolutePath.optional(),
+  // 仅允许读取含这些旧字段的已注册服务；不再使用或写入这两个字段。
   publicOrigin: text.optional(),
   trustedProxyIPs: text.optional(),
 });

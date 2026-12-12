@@ -93,6 +93,7 @@ it.each(["127.0.0.1", "127.0.0.2", "::1", "::", "192.168.1.2"])(
 it.each([
   { ZCODE_SERVER_HOST: "127.0.0.1", ZCODE_PUBLIC_ORIGIN: "https://example.invalid" },
   { ZCODE_SERVER_HOST: "::1", ZCODE_TRUSTED_PROXY_IPS: "127.0.0.1" },
-])("does not expose TUI history on shared deployment %j", (env) => {
-  expect(deploymentOptions([], { env }).localTuiHistory).toBe(false);
+])("does not use legacy proxy or public origin settings to limit TUI history: %j", (env) => {
+  expect(deploymentOptions([], { env }).localTuiHistory).toBe(true);
+  expect(deploymentOptions(["--zone", "red"], { env }).localTuiHistory).toBe(false);
 });

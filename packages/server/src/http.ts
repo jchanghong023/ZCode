@@ -2,7 +2,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isIP } from "node:net";
-import { networkInterfaces } from "node:os";
 import localAppConfig from "../../../config/default.json" with { type: "json" };
 import * as nodePath from "node:path";
 import { extname, resolve } from "node:path";
@@ -273,72 +272,11 @@ export interface HttpServerOptions {
   host?: string;
   port?: number;
   chatServices: ServiceCollection;
-  /** Exact proxy IPs allowed to supply X-Forwarded-For; empty means direct peers only. */
-  trustedProxyIPs?: readonly string[];
   /** 启动时颁发给同实例 Vite 的转发凭据，仅用于在线名单 IP。 */
   webProxyToken?: string;
   /** 生产模式：托管 packages/web 构建产物并开启 SPA fallback。 */
   staticRoot?: string;
   spaFallback?: boolean;
-  /** 同实例 Vite 开发前端的端口。 */
-  webPort?: number;
-  /** 经反向代理对外提供的精确 HTTP(S) 来源。 */
-  publicOrigin?: string;
-}
-
-const loopbackHosts = ["localhost", "127.0.0.1", "::1"];
-function httpAccess(options: HttpServerOptions) {
-  const host = options.host?.trim() || "127.0.0.1";
-  const external = options.publicOrigin ? new URL(options.publicOrigin) : undefined;
-  if (
-    external &&
-    (!["http:", "https:"].includes(external.protocol) ||
-      external.username ||
-      external.password ||
-      external.search ||
-      external.hash ||
-      external.pathname !== "/")
-  )
-    throw new Error("ZCODE_PUBLIC_ORIGIN 应为完整的 HTTP(S) 来源。");
-  const hosts = new Set(loopbackHosts);
-  if (host === "0.0.0.0" || host === "::") {
-    for (const rows of Object.values(networkInterfaces()))
-      for (const row of rows ?? []) if (!row.address.includes("%")) hosts.add(row.address);
-  } else hosts.add(host.replace(/^\[|\]$/g, "").toLowerCase());
-
-  return {
-    host,
-    allows(request: Request, port: number) {
-      // Host 和 Origin 分开核验，DNS 重绑定及跨站页面都不能借本机浏览器访问 OMP。
-      // Vite 默认沿用浏览器的 Host；反向代理可保留外部 Host 或改成监听地址。
-      const authority = request.headers.get("host")?.toLowerCase();
-      if (!authority || /[\s@/?#\\]/.test(authority)) return false;
-      let target: URL;
-      try {
-        target = new URL("http://" + authority);
-      } catch {
-        return false;
-      }
-      const isLocalAuthority = (url: URL) =>
-        hosts.has(url.hostname.replace(/^\[|\]$/g, "")) &&
-        [port, options.webPort].includes(Number(url.port || 80));
-      if (!isLocalAuthority(target) && authority !== external?.host) return false;
-      const origin = request.headers.get("origin");
-      if (origin === null || origin === external?.origin) return true;
-      let browser: URL;
-      try {
-        browser = new URL(origin);
-      } catch {
-        return false;
-      }
-      return (
-        browser.origin === origin &&
-        browser.protocol === "http:" &&
-        browser.host === target.host &&
-        isLocalAuthority(browser)
-      );
-    },
-  };
 }
 
 function isServicePath(pathname: string): boolean {
@@ -479,7 +417,7 @@ function negotiateStaticEncoding(
 }
 
 export function createHttpServer(services: ServiceCollection, options: HttpServerOptions) {
-  const access = httpAccess(options);
+  const host = options.host?.trim() || "127.0.0.1";
   const expectedWebProxyToken = options.webProxyToken
     ? Buffer.from(options.webProxyToken)
     : undefined;
@@ -494,7 +432,6 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
 
   app.use("*", async (c, next) => {
     c.header("Referrer-Policy", "no-referrer");
-    if (!access.allows(c.req.raw, c.env.server.port!)) return c.json({ error: "Forbidden" }, 403);
     await next();
   });
 
@@ -557,7 +494,7 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
       )
         peer = proxyPeer;
     }
-    const ip = presenceIP(peer, c.req.header("x-forwarded-for"), options.trustedProxyIPs ?? []);
+    const ip = presenceIP(peer);
     if (
       c.env.server.upgrade(c.req.raw, {
         data: {
@@ -634,7 +571,7 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
 
   const server = Bun.serve<ConnectionData>({
     port: options.port ?? 3031,
-    hostname: access.host,
+    hostname: host,
     fetch(request, server) {
       return app.fetch(request, { server });
     },
@@ -705,7 +642,7 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
     },
   });
   logger.info(undefined, "Listening", {
-    host: access.host,
+    host,
     port: server.port,
   });
 

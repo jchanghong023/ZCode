@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { stFetch, unique, wsUrl } from "./client.js";
 import { config } from "./config.js";
 
+const alternateHeaders = {
+  Host: "chat-endpoint.example.invalid:9443",
+  Origin: "https://chat-client.example.invalid:8443",
+};
+// ST 由 Bun 执行；DOM 类型只声明浏览器的 WebSocket 构造参数。
+const BunWebSocket = WebSocket as typeof WebSocket & {
+  new (url: URL, options: Bun.WebSocketOptions): WebSocket;
+};
+
 function expectSafeError(body: string): void {
   expect(body).not.toMatch(/\bat\s+\S+\s*\([^\n]+:\d+:\d+\)|"stack"\s*:/u);
   expect(body).not.toContain("node_modules/");
@@ -9,9 +18,9 @@ function expectSafeError(body: string): void {
 
 describe("ST public HTTP contract", () => {
   it(
-    "serves structured non-cacheable configs rather than an HTML fallback",
+    "serves structured non-cacheable configs with a different Host and Origin",
     async () => {
-      const response = await stFetch("/api/v1/client/configs");
+      const response = await stFetch("/api/v1/client/configs", { headers: alternateHeaders });
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("application/json");
       expect(response.headers.get("cache-control")).toContain("no-store");
@@ -99,12 +108,16 @@ describe("ST public HTTP contract", () => {
     config.timeoutMs,
   );
 
-  it(
-    "closes a valid WebSocket with 1003 when a client sends a text frame",
-    async () => {
-      const url = wsUrl({ employeeId: config.employeeId, clientId: unique("text-frame") });
+  it.each(["/ws", "/ws/chat"] as const)(
+    "%s accepts a different Host and Origin but still closes text frames with 1003",
+    async (path) => {
+      const url = new URL(wsUrl({ employeeId: config.employeeId, clientId: unique("text-frame") }));
+      if (path === "/ws/chat") {
+        url.pathname = path;
+        url.search = new URLSearchParams({ clientId: crypto.randomUUID() }).toString();
+      }
       const code = await new Promise<number>((resolve, reject) => {
-        const socket = new WebSocket(url);
+        const socket = new BunWebSocket(url, { headers: alternateHeaders });
         const timer = setTimeout(
           () => {
             socket.close();

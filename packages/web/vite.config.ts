@@ -106,6 +106,7 @@ export default defineConfig(({ mode }) => {
     // 局域网机器必须能直接通过 HTTP IP 访问，不能只绑定 loopback。
     server: {
       host: env.ZCODE_WEB_HOST || "0.0.0.0",
+      allowedHosts: true,
       port: webPort,
       strictPort: true,
       proxy: {

@@ -2,24 +2,15 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { request } from "node:http";
 import type { Duplex } from "node:stream";
 import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { e2ePorts, e2eWebOrigin } from "./runtime.ts";
 
 const origin = e2eWebOrigin("yellow");
 const employee = "a00000471";
 const remoteEmployee = "a00000472";
 
-function newContext(browser: Browser, headers?: Record<string, string>) {
-  return browser.newContext({
-    baseURL: origin,
-    locale: "zh-CN",
-    viewport: { width: 1440, height: 900 },
-    ...(headers ? { extraHTTPHeaders: headers } : {}),
-  });
-}
-
-async function signIn(page: Page) {
-  await page.goto("/");
+async function signIn(page: Page, webOrigin = origin) {
+  await page.goto(webOrigin);
   await page.getByRole("textbox", { name: "账号", exact: true }).fill(employee);
   await page.getByRole("button", { name: "进入工作台", exact: true }).click();
   await expect(page.getByTestId("aireq-project-progress")).toBeVisible();
@@ -34,12 +25,8 @@ async function openRoster(page: Page) {
   await expect(roster(page).getByRole("columnheader")).toHaveText(["姓名", "工号", "访问 IP"]);
 }
 
-async function closeContext(context: BrowserContext | undefined) {
-  await context?.close();
-}
-
-function connectFrom(sourceIP: string) {
-  const endpoint = new URL("/ws", origin);
+function connectFrom(sourceIP: string, webOrigin = origin) {
+  const endpoint = new URL("/ws", webOrigin);
   endpoint.searchParams.set("employeeId", remoteEmployee);
   endpoint.searchParams.set("clientId", randomUUID());
   return new Promise<Duplex>((resolve, reject) => {
@@ -47,7 +34,7 @@ function connectFrom(sourceIP: string) {
     const connection = request(endpoint, {
       localAddress: sourceIP,
       headers: {
-        Origin: origin,
+        Origin: webOrigin,
         Connection: "Upgrade",
         Upgrade: "websocket",
         "Sec-WebSocket-Version": "13",
@@ -92,25 +79,23 @@ test("Vite 转发保留连接的对端 IP，在线名单区分不同来源", asy
   }
 });
 
-test("伪造的 X-Forwarded-For 不影响在线名单访问 IP", async ({ browser }) => {
+test("红区在线名单不采用 X-Forwarded-For", async ({ page }) => {
   test.setTimeout(45_000);
-  let context: BrowserContext | undefined;
+  const webOrigin = e2eWebOrigin("red");
+  const sourceIP = e2ePorts("red").host;
+  await signIn(page, webOrigin);
+  await openRoster(page);
+  const socket = await connectFrom(sourceIP, webOrigin);
   try {
-    context = await newContext(browser, { "x-forwarded-for": "203.0.113.77" });
-    const page = await context.newPage();
-    await signIn(page);
-    await openRoster(page);
-    const cells = roster(page)
+    await expect(roster(page)).toHaveAccessibleName(/2 人/);
+    const row = roster(page)
       .getByRole("row")
       .filter({
-        has: page.getByRole("cell", { name: fixtureEmployeeNumber(employee), exact: true }),
-      })
-      .getByRole("cell");
-    await expect(cells).toHaveCount(3);
-    await expect(cells.last()).toHaveText("127.0.0.1");
-    await expect(cells.last()).not.toHaveText("203.0.113.77");
+        has: page.getByRole("cell", { name: fixtureEmployeeNumber(remoteEmployee), exact: true }),
+      });
+    await expect(row.getByRole("cell").last()).toHaveText(sourceIP);
   } finally {
-    await closeContext(context);
+    socket.destroy();
   }
 });
 

@@ -100,8 +100,6 @@ export async function runServiceCommand(args: string[], executable: string): Pro
       useClouddragon: deployment.cloud === "real",
       ompConfigRoot: (values["omp-config-root"] ?? env.OMP_CONFIG_ROOT) || undefined,
       exchangeDir: (values["exchange-dir"] ?? env.ZCODE_EXCHANGE_DIR) || undefined,
-      publicOrigin: deployment.publicOrigin,
-      trustedProxyIPs: deployment.trustedProxyIPs.join(",") || undefined,
     });
     config.dataDir = await directory(config.dataDir);
     config.workspace = await directory(config.workspace);
