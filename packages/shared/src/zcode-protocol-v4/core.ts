@@ -93,7 +93,8 @@ export const PROTOCOL_V4_LIMITS = {
   attachmentPreviewMaxChunks: VIDEO_INPUT_MAX_BYTES / (512 * 1024),
   attachmentReadCacheMaxBytes: VIDEO_INPUT_MAX_BYTES,
   attachmentReadCacheTtlMs: 30_000,
-  attachmentUploadMaxChunks: 64,
+  // 块数是上传事务上限；小块上传不能按默认分片大小推导上限。
+  attachmentUploadMaxChunks: 4096,
   attachmentUploadMaxConcurrent: 16,
   attachmentUploadMaxStagedBytes: 64 * 1024 * 1024,
   attachmentUploadTtlMs: 5 * 60_000,

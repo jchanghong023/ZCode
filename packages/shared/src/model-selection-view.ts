@@ -1,5 +1,3 @@
-import type { z } from "zod";
-import type { completeModelConfigDataSchema } from "./model-config.js";
 import type { EffectiveModelSelectionResult, ModelSelection } from "./model-selection.js";
 
 export interface ProviderConfigObject {
@@ -48,7 +46,10 @@ export interface ModelSelectionView extends Partial<EffectiveModelSelectionResul
     readonly config: ProviderConfigObject;
     readonly models: readonly {
       readonly modelId: string;
-      readonly config: z.infer<typeof completeModelConfigDataSchema>;
+      readonly config: {
+        readonly properties: { readonly inputFormat: { supportsImage: boolean } };
+        readonly optionSpecs: { readonly reasoningLevel: { values: readonly string[] } };
+      };
     }[];
   }[];
   readonly preferredSelection?: ModelSelection;

@@ -32,7 +32,7 @@ import {
 import {
   zcodeBrowserAmbientContextSchema,
   zcodeProtocolMcpServerSchema,
-} from "../zcode-protocol/index.js";
+} from "./command-runtime-context.js";
 import { highspeedMessageMetaSchema } from "../highspeed.js";
 import { sharedContextRefSchema } from "./shared-context-ref.js";
 import { conversationInputSourceSchema } from "./input-intent.js";

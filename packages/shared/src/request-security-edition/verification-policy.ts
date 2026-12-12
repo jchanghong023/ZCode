@@ -6,6 +6,7 @@ export type RequestVerificationReason = (typeof requestVerificationReasons)[numb
 export const requestVerificationTimeoutMessage =
   "Provider runtime headers request timed out. Please send your message again.";
 export const REQUEST_VERIFICATION_REQUIRED = "request_verification_unavailable";
+export const REQUEST_VERIFICATION_CONFIG_NETWORK = "request_verification_config_network";
 export function readRequestVerificationConfig(
   _configs: RequestVerificationClientConfig | null | undefined,
 ): RequestVerificationConfig | null {

@@ -1,4 +1,31 @@
+import { z } from "zod";
+
 export type SkillScope = "workspace" | "user" | "plugin";
+
+const nonEmptyString = z.string().trim().min(1);
+
+// 引用目录只暴露投影字段，不包含 Skill 正文或管理配置。
+const zcodeSkillReferenceCatalogEntrySchema = z
+  .object({
+    id: nonEmptyString,
+    name: nonEmptyString,
+    description: z.string(),
+    path: nonEmptyString,
+    scope: z.enum(["workspace", "user", "plugin"]),
+    pluginName: nonEmptyString.optional(),
+  })
+  .strict();
+export type ZCodeSkillReferenceCatalogEntry = z.infer<typeof zcodeSkillReferenceCatalogEntrySchema>;
+
+export const zcodeSkillsReferenceCatalogResultSchema = z
+  .object({
+    authority: z.enum(["session", "workspace"]),
+    skills: z.array(zcodeSkillReferenceCatalogEntrySchema),
+  })
+  .strict();
+export type ZCodeSkillsReferenceCatalogResult = z.infer<
+  typeof zcodeSkillsReferenceCatalogResultSchema
+>;
 
 export interface SkillMetadata {
   slug?: string;

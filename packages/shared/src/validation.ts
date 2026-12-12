@@ -81,7 +81,7 @@ import {
   zcodeMcpTelemetryEventSchema,
   zcodeProcessResourceSampleSchema,
   zcodeToolExecResourceSchema,
-} from "./zcode-protocol/index.js";
+} from "./zcode-protocol/resource-telemetry.js";
 import { zcodeTaskModeSchema } from "./zcode-task-mode-schema.js";
 
 export {

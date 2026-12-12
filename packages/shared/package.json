@@ -14,14 +14,11 @@
     "./process-diagnostic": "./src/process-diagnostic.ts",
     "./model-selection": "./src/model-selection.ts",
     "./account-provider-state": "./src/account-provider-state.ts",
-    "./model-config": "./src/model-config.ts",
-    "./config-schema": "./src/config-schema.ts",
     "./sqlite-migrations": "./src/sqlite-migrations/contract.ts",
     "./zcodeEndpoint": "./src/zcodeEndpoint.ts",
     "./workspaceFileSearch": "./src/workspaceFileSearch.ts",
     "./aireq-original": "./src/aireq-original.ts",
     "./zcode-protocol-v4": "./src/zcode-protocol-v4/index.ts",
-    "./workspace-hooks": "./src/workspace-hooks/contract.ts",
     "./gen-ui": "./src/gen-ui/index.ts"
   },
   "scripts": {
@@ -29,7 +26,6 @@
     "lint:fix": "bun --bun run oxlint --fix"
   },
   "dependencies": {
-    "@zcode/model-option-map": "workspace:*",
     "hast-util-to-html": "9.0.5",
     "rehype-raw": "7.0.0",
     "rehype-remark": "10.0.1",

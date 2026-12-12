@@ -30,9 +30,6 @@ const browserViewportInputSchema = browserViewportSizeSchema.extend({
     .max(BROWSER_VIEWPORT_LIMITS.maxHeight),
 });
 
-/** 客户端模式；决定桌面 continuous 与手机 replayable 的边界处理。 */
-export const browserClientModeSchema = z.enum(["desktop-continuous", "web-remote-replayable"]);
-
 /** 结构化错误码：不静默兜底，明确失败原因给模型。 */
 const browserErrorCodeSchema = z.enum([
   "backend_unavailable",
@@ -617,52 +614,6 @@ export const browserCommandSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("list") }).strict(),
 ]);
 
-/**
- * Browser backend family。Playwright 是 Tab 上的能力层，不是 backend。
- */
-const browserBackendTypeSchema = z.enum(["iab", "extension", "cdp"]);
-
-/** 单项 browser/tab capability 的稳定描述。 */
-const browserCapabilityDescriptorSchema = z
-  .object({
-    id: z.string().trim().min(1),
-    description: z.string().trim().min(1),
-  })
-  .strict();
-
-/**
- * 可达 browser backend 的运行时描述。
- *
- * id 是 connection identity，同一 type 可以同时存在多个实例；只有完成握手并真实可用的
- * backend 才能出现在 discovery 结果中。
- */
-const browserBackendDescriptorSchema = z
-  .object({
-    id: z.string().trim().min(1),
-    /** 同一 runtime id 的连接代次；旧代次对象不得自动漂移到新连接。 */
-    generation: z.number().int().nonnegative().default(0),
-    type: browserBackendTypeSchema,
-    name: z.string().trim().min(1),
-    capabilities: z
-      .object({
-        browser: z.array(browserCapabilityDescriptorSchema).optional(),
-        tab: z.array(browserCapabilityDescriptorSchema).optional(),
-      })
-      .strict(),
-    apiSupportOverrides: z.record(z.string(), z.boolean()).optional(),
-    /** metadata 只允许非敏感字符串，禁止把 credential 混入 discovery。 */
-    metadata: z.record(z.string(), z.string()).optional(),
-  })
-  .strict();
-
-/** backend request 使用实时 session，或使用已缓存的 session context。 */
-export const browserSessionContextKindSchema = z.enum(["live", "cached"]);
-
-/** ZCode Protocol 的 discovery result 包装；port 层会解包并直接返回 browsers。 */
-export const browserBackendListResultSchema = z
-  .object({ browsers: z.array(browserBackendDescriptorSchema) })
-  .strict();
-
 const browserElementRectSchema = z
   .object({
     x: z.number(),
@@ -773,6 +724,8 @@ const browserDialogSchema = z
     defaultPrompt: z.string().optional(),
   })
   .strict();
+
+const browserBackendTypeSchema = z.enum(["iab", "extension", "cdp"]);
 
 /** browser command 的 UI/客户端元数据；不会自动变成模型 image block。 */
 const browserResponseMetaSchema = z
