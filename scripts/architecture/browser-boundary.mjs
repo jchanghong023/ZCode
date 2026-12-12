@@ -103,6 +103,11 @@ export function browserBoundaryViolations({ cwd, policy, workspace, files, decla
   const reverseRuntime = new Map();
   const nodeOnly = new Set(nodeEntrypointFiles);
   for (const file of files) {
+    // 相对路径也能进入不引用 Node 的服务端叶子文件，须按解析后的源码归属判断。
+    if (config.nodeScopes.some((root) => file.startsWith(`${root}${path.sep}`))) {
+      nodeOnly.add(file);
+      nodeEntrypointFiles.add(file);
+    }
     const imports = (declarationsByFile.get(file) ?? []).map((declaration) => ({
       ...declaration,
       target: resolve(file, declaration.specifier),
@@ -163,7 +168,7 @@ export function browserBoundaryViolations({ cwd, policy, workspace, files, decla
         "browser-node-entrypoint",
         file,
         posix(path.relative(cwd, file)),
-        "浏览器依赖了 Node 专用入口文件",
+        "浏览器依赖了服务端专用文件",
       );
   }
   return issues;

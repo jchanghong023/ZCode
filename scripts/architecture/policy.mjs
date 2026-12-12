@@ -72,6 +72,7 @@ function validatePolicy(raw, cwd) {
     browserScopes: raw.global?.browserScopes ?? [],
     browserPackages: raw.global?.browserPackages ?? [],
     nodeEntrypoints: raw.global?.nodeEntrypoints ?? [],
+    nodeScopes: (raw.global?.nodeScopes ?? []).map((root) => path.resolve(cwd, root)),
     nativePackages: raw.global?.nativePackages ?? [],
   };
   const exceptions = (raw.exceptions ?? []).map((exception) => ({

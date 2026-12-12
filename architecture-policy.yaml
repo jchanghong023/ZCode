@@ -22,7 +22,7 @@ modules:
     roots: [packages/client/src]
     managed: false
   - id: server
-    roots: [packages/server/src]
+    roots: &serverSources [packages/server/src]
     managed: false
   - id: document-highlighting
     roots: [packages/ui/src/document-highlighting]
@@ -334,6 +334,7 @@ global:
   managedOnly: true
   # 浏览器公共面包含每个包的全部安全子入口；Node 专用入口显式排除。
   browserScopes: [packages/ui/src, packages/web/src, packages/client/src]
+  nodeScopes: *serverSources
   browserPackages:
     - "@zcode/ui"
     - "@zcode/client"

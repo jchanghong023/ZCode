@@ -55,6 +55,41 @@ function check(cwd: string) {
   return result;
 }
 
+test("浏览器禁止相对路径引用服务端纯叶子和类型，允许共享契约", async () => {
+  const { cwd } = await fixture();
+  try {
+    await writeFile(
+      join(cwd, "architecture-policy.yaml"),
+      `version: 1
+modules:
+  - id: browser
+    roots: [primary]
+  - id: server
+    roots: &server [secondary]
+global:
+  browserScopes: [primary]
+  nodeScopes: *server
+`,
+    );
+    await writeFile(join(cwd, "secondary", "leaf.ts"), "export const value = 1;");
+    await writeFile(join(cwd, "secondary", "type.ts"), "export type Id = string;");
+    await writeFile(join(cwd, "primary", "shared.ts"), "export type Shared = number;");
+    await writeFile(
+      join(cwd, "primary", "index.ts"),
+      `export { value } from "../secondary/leaf.js";
+import type { Id } from "../secondary/type.js";
+export type { Shared } from "./shared.js";`,
+    );
+    const result = check(cwd);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stdout).toContain("browser-node-entrypoint secondary/leaf.ts:");
+    expect(result.stdout).toContain("browser-node-contract primary/index.ts:");
+    expect(result.stdout).not.toContain("shared.js");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("incremental architecture check reports the deleted module definition in its original root", async () => {
   const { cwd } = await fixture();
   try {
