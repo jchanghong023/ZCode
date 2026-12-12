@@ -61,6 +61,12 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await chat.getByRole("button", { name: "连接电脑", exact: true }).click();
       const address = settings.getByRole("textbox", { name: "服务器地址" });
       const save = settings.getByRole("button", { name: "连接并保存" });
+      await expect(address).toHaveValue("");
+      await settings.getByRole("button", { name: "Relay", exact: true }).click();
+      await expect(address).toHaveValue("http://8.137.101.112:443");
+      await expect(save).toHaveText("连接并保存");
+      await settings.getByRole("button", { name: "局域网", exact: true }).click();
+      await expect(address).toHaveValue("");
       await expect(address).toHaveAccessibleDescription(/同一 Wi-Fi.*含端口/);
 
       const box = (await address.boundingBox())!;

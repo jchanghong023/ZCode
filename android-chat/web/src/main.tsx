@@ -21,9 +21,10 @@ import { chatSocketUrl, normalizeChatAddress } from "./server-address.js";
 import "./settings.css";
 
 const preferencesKey = "zcode-android-chat-addresses";
+const defaultRelayAddress = "http://8.137.101.112:443";
 const profiles = [
   { id: "lan", label: "局域网", example: "192.168.1.20:9335" },
-  { id: "relay", label: "Relay", example: "https://relay.example.com/chat" },
+  { id: "relay", label: "Relay", example: defaultRelayAddress },
 ] as const;
 type Profile = (typeof profiles)[number]["id"];
 type Preferences = {
@@ -31,6 +32,11 @@ type Preferences = {
   addresses: Partial<Record<Profile, string>>;
   lanId?: string;
 };
+
+function addressDraft(saved: Preferences, profile: Profile): string {
+  // 默认值只预填到设置表单；连接仍只读取用户确认后保存的地址。
+  return saved.addresses[profile] ?? (profile === "relay" ? defaultRelayAddress : "");
+}
 
 function readPreferences(): Preferences {
   const initial = { active: "lan", addresses: {} } as const;
@@ -71,7 +77,7 @@ async function findLanAddress(id: string, signal: AbortSignal) {
 function AndroidChat() {
   const [saved, setSaved] = useState(readPreferences);
   const [profile, setProfile] = useState(saved.active);
-  const [address, setAddress] = useState(saved.addresses[saved.active] ?? "");
+  const [address, setAddress] = useState(() => addressDraft(saved, saved.active));
   const [lanId, setLanId] = useState(saved.lanId);
   const [lanServers, setLanServers] = useState<LanServer[]>([]);
   const [discoveryStatus, setDiscoveryStatus] = useState("");
@@ -141,7 +147,7 @@ function AndroidChat() {
 
   function selectProfile(next: Profile) {
     setProfile(next);
-    setAddress(saved.addresses[next] ?? "");
+    setAddress(addressDraft(saved, next));
     setLanId(next === "lan" ? saved.lanId : undefined);
     setError(null);
     if (next === "lan") searchLan();
