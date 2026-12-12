@@ -30,12 +30,15 @@ type StreamingOptions = Pick<
 
 export type ChatAttachment = File | AttachmentRef;
 
+type LocalCommandResult = Extract<CommandAck["result"], { type: "localCommand" }>;
+const renameNoticeDurationMs = 5_000;
+
 export interface ChatDraft {
   files?: ChatAttachment[];
   text: string;
   receipt?: "sending" | "checking" | "unknown";
   error?: string;
-  localResult?: { name: string; output: string };
+  localResult?: LocalCommandResult;
 }
 
 const emptyDraft: ChatDraft = { text: "" };
@@ -152,8 +155,25 @@ export function useChatInput(
   const [pending] = useState(() => new Map<string, PendingSend>());
   const [pendingReleases] = useState(() => new Set<PendingSend>());
   const latestConnection = useRef<AgentConnection | null>(null);
+  const renameNoticeTimers = useRef<Set<number> | null>(null);
+  useEffect(() => {
+    const timers = new Set<number>();
+    renameNoticeTimers.current = timers;
+    return () => {
+      renameNoticeTimers.current = null;
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, []);
   const key = draftKeyOf(state.target);
   const draft = state.drafts[key] ?? emptyDraft;
+  const dismissLocalResult = useCallback((resultKey: string, result: LocalCommandResult) => {
+    // 关闭或到期只清理这一条结果，不影响迟到的新回执和错误。
+    setState((current) =>
+      updateDraft(current, resultKey, (previous) =>
+        previous.localResult === result ? { ...previous, localResult: undefined } : previous,
+      ),
+    );
+  }, []);
   const [promptHistories, setPromptHistories] = useState<Record<string, readonly string[]>>({});
   const savedPromptHistory = useMemo(
     () => (key ? readPromptHistoryEntries(promptHistoryKeyOf(clientId, key)) : emptyPromptHistory),
@@ -278,9 +298,25 @@ export function useChatInput(
             }
           : next;
       });
+      const timers = renameNoticeTimers.current;
+      if (localResult?.name === "rename" && timers) {
+        const resultKey = send.key;
+        const timer = window.setTimeout(() => {
+          timers.delete(timer);
+          dismissLocalResult(resultKey, localResult);
+        }, renameNoticeDurationMs);
+        timers.add(timer);
+      }
       if (accepted) onActivity(created?.sessionId);
     },
-    [onActivity, pending, recordAcceptedPrompt, releaseRejectedUploads, updateReceipt],
+    [
+      dismissLocalResult,
+      onActivity,
+      pending,
+      recordAcceptedPrompt,
+      releaseRejectedUploads,
+      updateReceipt,
+    ],
   );
 
   const checkReceipt = useCallback(
@@ -372,6 +408,8 @@ export function useChatInput(
         text,
         receipt: "sending",
         error: undefined,
+        // 查询结果属于上一次操作；新提交即收起，不等发送成功。
+        localResult: previous.localResult?.name === "session" ? undefined : previous.localResult,
       })),
     );
     try {
@@ -432,6 +470,9 @@ export function useChatInput(
     target: state.target,
     draftKey: key,
     draft,
+    dismissLocalResult: () => {
+      if (draft.localResult) dismissLocalResult(key, draft.localResult);
+    },
     promptHistory: promptHistories[key] ?? savedPromptHistory,
     restoreReturnedInputs,
     directory: state.directory,
@@ -444,6 +485,7 @@ export function useChatInput(
       setState((current) => {
         if (draftKeyOf(current.target) === draftKeyOf(target)) return current;
         const firstDraft = current.drafts[""];
+        // 只有空草稿才继承当前目录；顶部入口不继承项目旁「新建任务」的根外授权。
         const inherited =
           !target && !firstDraft?.text && !firstDraft?.files?.length && !firstDraft?.receipt
             ? current.target

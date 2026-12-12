@@ -640,6 +640,11 @@ button.workspace-chip:focus-visible,
     outline-offset: -2px;
   }
 
+  .chat-local-command-dismiss {
+    min-inline-size: var(--chat-touch-target);
+    min-block-size: var(--chat-touch-target);
+  }
+
   .chat-main [data-v4-turn-unit][data-index="0"] {
     padding-top: 20px;
   }
@@ -882,6 +887,11 @@ button.workspace-chip:focus-visible,
 
     .conversation-header .chat-dock-notice {
       padding: 4px 6px;
+    }
+
+    .chat-local-command-dismiss {
+      /* 反馈滚动区只有一行高，关闭按钮不能被上下留白裁掉。 */
+      min-block-size: calc(var(--chat-touch-target) - 10px);
     }
 
     .conversation-header .request-error {

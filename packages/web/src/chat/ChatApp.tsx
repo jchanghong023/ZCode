@@ -29,6 +29,7 @@ import {
 } from "@zcode/ui/web-chat-view";
 import { ChatComposer, ChatRoleModels, DeleteChatButton } from "./ChatComposer.js";
 import { ChatDirectory } from "./ChatDirectory.js";
+import { ChatLocalResult } from "./ChatLocalResult.js";
 import { ChatProjectPicker } from "./ChatProjectPicker.js";
 import { ChatRecentSessionGroups } from "./ChatRecentSessionGroups.js";
 import {
@@ -51,6 +52,7 @@ const connectionLabels = {
 };
 
 const ChildComposer = memo(ConversationAgentComposer);
+const chatInputSelector = '[data-testid="web-chat-input"]';
 
 function ChatPane({
   input,
@@ -386,7 +388,7 @@ function ChatPane({
             selection={selectedModel}
             pending={switchingModel}
             disabled={busy || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)}
-            focusSelectorOnClose='[data-testid="web-chat-input"]'
+            focusSelectorOnClose={chatInputSelector}
             onSelect={selectModel}
           />
         )
@@ -409,10 +411,11 @@ function ChatPane({
         tabIndex={compact ? 0 : undefined}
       >
         {draft.localResult && (
-          <div className="chat-dock-notice" role="status">
-            <strong>/{draft.localResult.name}</strong>
-            <div className="local-command-output">{draft.localResult.output}</div>
-          </div>
+          <ChatLocalResult
+            result={draft.localResult}
+            focusSelectorOnDismiss={chatInputSelector}
+            onDismiss={input.dismissLocalResult}
+          />
         )}
         {draft.receipt && (
           <div className="chat-dock-notice" role="status">
