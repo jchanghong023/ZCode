@@ -97,7 +97,7 @@ AIReq 的 `attachmentReadV4` 在读取前拒绝 `remoteSessionId`，按当前连
 
 AIReq 与 `/chat` 的发送、停止和状态使用 [OMP 对齐的聊天语义](conversation.md#聊天命令和会话配置)。`/chat` 白名单包含 `queryConversationCommandsV4`，回执与会话同受匿名归属约束。现有二进制传输、时间线行和其他 Agent 消费者的契约保持不变。
 
-AIReq 会话命令接纳创建、发送、目标停止、确认退回输入和会话标题更新。`/chat` 通过 OMP 拼写 `/rename <title>` 更新标题。个人 Chat 和 AIReq 需求／方案讨论都支持既有 `switchModelConfig` 和[会话级角色模型覆盖](conversation.md#聊天命令和会话配置)，不属于桌面运行时设置同步。会话队列投影的 `returnedInputs` 只发给原提交者，重订可恢复尚未确认的原文、附件与引用。客户端应用草稿后通过 `acknowledgeReturnedInputs` 提交已回填的原命令编号，服务端只移除当前可信提交身份的对应记录。不向两端暴露旧 Plan 目录、子代理目录与控制、选区批注或桌面运行时设置同步。移除队列编辑与提升、单条选模、协作模式、分叉、文件回滚、后台任务恢复、回复反馈、会话删除及原生工具交互裁决。手写已移除的 RPC/命令不可执行；不删通用消费者需要的共享类型、组件及协议值。
+AIReq 会话命令接纳创建、发送、目标停止、确认退回输入和会话标题更新。`/chat` 通过 OMP 拼写 `/rename <title>` 更新标题。`deleteSession` 仅用于[个人 Chat 主会话](../web-agent-chat.md#装配接口与状态)，不适用于 AIReq 讨论或子对话。个人 Chat 和 AIReq 需求／方案讨论都支持既有 `switchModelConfig` 和[会话级角色模型覆盖](conversation.md#聊天命令和会话配置)，不属于桌面运行时设置同步。会话队列投影的 `returnedInputs` 只发给原提交者，重订可恢复尚未确认的原文、附件与引用。客户端应用草稿后通过 `acknowledgeReturnedInputs` 提交已回填的原命令编号，服务端只移除当前可信提交身份的对应记录。不向两端暴露旧 Plan 目录、子代理目录与控制、选区批注或桌面运行时设置同步。移除队列编辑与提升、单条选模、协作模式、分叉、文件回滚、后台任务恢复、回复反馈及原生工具交互裁决。手写已移除的 RPC/命令不可执行；不删通用消费者需要的共享类型、组件及协议值。
 
 ## 3. AIReq 服务入口
 

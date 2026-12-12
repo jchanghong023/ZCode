@@ -38,7 +38,7 @@ VidaiMock 和可选的离线云龙 CLI 仅替代各自的外部依赖，不承�
 
 ## 检查范围
 
-- 浏览器依赖检查覆盖策略中的浏览器源码目录和包入口，检查 Node 内置模块、原生包和服务端专属入口。`@zcode/server` 导出 HTTP 服务实现，不是浏览器契约；浏览器代码不得直接或经再导出、相对路径进入 `packages/server/src` 的服务实现，类型也从 `@zcode/services` 或 `@zcode/shared` 的公开契约取得。
+- 浏览器依赖检查覆盖策略中的浏览器源码目录和包入口，检查 Node 内置模块、原生包、服务端专属入口和服务端源码范围。`@zcode/server` 导出 HTTP 服务实现，不是浏览器契约；浏览器代码不得直接或经再导出、相对路径进入 `packages/server/src` 的服务实现，即使目标文件不依赖 Node。类型也从 `@zcode/services` 或 `@zcode/shared` 的公开契约取得。
 - 包入口检查核对 workspace 的 `exports`、`imports` 和资源路径。策略引用的根与入口也必须存在。
 - 受管模块按登记检查跨模块导入、允许依赖、层级、循环和文件规模。模块以 `module.ts` 声明依赖，策略中的 `publicEntrypoints` 指向实际接口文件，`CONTRACT.md` 记录约束。
 
