@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type {
-  IServiceAccessor,
-  ModelSelectionViewInput,
-  WebModelSelectionView,
-} from "@zcode/services";
+import type { IServiceAccessor, WebModelSelectionView } from "@zcode/services";
+import type { ModelSelectionViewInput } from "@zcode/shared";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
 import { logger } from "@/logger.js";
 

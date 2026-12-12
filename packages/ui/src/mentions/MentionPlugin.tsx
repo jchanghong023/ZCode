@@ -583,6 +583,10 @@ export function MentionPlugin({
           closePanelAfterOpen();
           return true;
         }
+        // 与斜杠面板一致：输入法确认与修饰键换行不能被当成选中，否则会吞掉换行/组字确认。
+        if (event?.isComposing || event?.shiftKey || event?.ctrlKey || event?.metaKey) {
+          return false;
+        }
         if (!selectOption(selectedIndex)) {
           return false;
         }

@@ -12,9 +12,6 @@ modules:
   - id: model-option-map
     roots: [packages/model-option-map/src]
     managed: false
-  - id: provider
-    roots: [packages/provider/src]
-    managed: false
   - id: services
     roots: [packages/services/src]
     managed: false
@@ -46,18 +43,6 @@ modules:
   - id: web
     roots: [packages/web/src]
     managed: false
-  - id: conversation-telemetry-engine
-    roots: [packages/shared/src/conversation-telemetry]
-    managed: true
-    requires: [shared]
-    publicEntrypoints:
-      - packages/shared/src/conversation-telemetry/index.ts
-      - packages/shared/src/conversation-telemetry/contract.ts
-      - packages/shared/src/conversation-telemetry/messageTelemetry.ts
-      - packages/shared/src/conversation-telemetry/providerTelemetryIdentity.ts
-      - packages/shared/src/conversation-telemetry/remoteTelemetryEvent.ts
-    layers: { app: "." }
-    owner: conversation
   - id: project-storage
     roots: [packages/services/src/project-storage]
     managed: true
@@ -235,18 +220,6 @@ modules:
     layers:
       domain: .
 
-  - id: composer-edit-mode
-    roots:
-      - packages/ui/src/composer-edit-mode
-    managed: true
-    requires: [shared, ui]
-    publicEntrypoints:
-      - packages/ui/src/composer-edit-mode/index.ts
-      - packages/ui/src/composer-edit-mode/contract.ts
-    layers:
-      contract: contract.ts
-      ui: .
-    owner: conversation
   # managed-worktree-tasks：只管理通用 worktree 展示所需 DTO，不提供服务或 descriptor。
   - id: managed-worktree-tasks
     roots: [packages/services/src/managed-worktree-tasks]
@@ -385,21 +358,7 @@ global:
     - "@zcode/shared"
     - "@zcode/services"
     - "@zcode/rpc"
-    - "@zcode/provider"
     - "@zcode/model-option-map"
-    - "@zcode/session-control"
   nativePackages: ["@napi-rs/keyring"]
 
 exceptions:
-  - id: conversation-telemetry-existing-state-machine-size
-    rule: max-file-lines
-    paths:
-      - packages/shared/src/conversation-telemetry/conversationTelemetryEngine.ts
-      - packages/shared/src/conversation-telemetry/messageTelemetry.ts
-    reason: Relocate the existing renderer state machine and builders unchanged so rendering and execution share token/step semantics; retain one lifecycle owner instead of splitting state to meet line counts.
-  - id: conversation-telemetry-existing-state-machine-lint
-    rule: disable-count
-    paths:
-      - packages/shared/src/conversation-telemetry/conversationTelemetryEngine.ts
-      - packages/shared/src/conversation-telemetry/messageTelemetry.ts
-    reason: Preserve the two original file-length annotations while relocating the existing implementation.

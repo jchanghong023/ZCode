@@ -188,6 +188,8 @@ function PersonalizationContent({
     discard: () => {
       setDraft({ ...saved });
       setMessage(null);
+      // 丢弃草稿后没有未保存内容，继续阻塞保存会让唯一可走的“放弃”变成死胡同。
+      setRereadRequired(false);
     },
   };
   useEffect(() => {

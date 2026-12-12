@@ -7,14 +7,12 @@
 // 写入 localStorage；附件 File 与预览仅归原生上传 owner 的浏览器内存。
 import { logger } from "@/logger.js";
 import {
-  createUuid,
   modelSelectionSchema,
   remoteHostIdFromWorkspaceIdentity,
   type ModelSelection,
 } from "@zcode/shared";
 import { submissionModeSchema, type SubmissionMode } from "@zcode/shared/zcode-protocol-v4";
 import type { ComposerMentionPrefill } from "@/store/zcodeSessionStoreTypes.js";
-import { composerEditSessionKey, isComposerEditScopeId } from "@/composer-edit-mode/contract.js";
 
 export interface V4ComposerDraft {
   text: string;
@@ -46,6 +44,10 @@ export function composerScopeKey(scope: ComposerScope): string {
   return JSON.stringify([scope.clientNamespace, scope.hostId, scope.projectId]);
 }
 
+export function composerEditSessionKey(workspaceKey: string, sessionId: string): string {
+  return `${workspaceKey}\0${sessionId}`;
+}
+
 /** Browser editor state uses the actor and workspace as well as the native session or draft. */
 export function composerDraftScopeKey(
   workspaceKey: string,
@@ -55,71 +57,6 @@ export function composerDraftScopeKey(
   return clientNamespace === "desktop"
     ? composerEditSessionKey(workspaceKey, scopeId)
     : JSON.stringify([clientNamespace, workspaceKey, scopeId]);
-}
-
-export interface PendingTaskDraft {
-  draftId: string;
-  workspacePath?: string;
-  commandId?: string;
-  sessionId?: string | null;
-}
-
-function pendingTaskKey(scope: ComposerScope): string {
-  return `zcode-pending-task-draft:v1:${composerScopeKey(scope)}`;
-}
-export function readPendingTaskDraft(scope: ComposerScope): PendingTaskDraft | null {
-  try {
-    const raw = getStorage()?.getItem(pendingTaskKey(scope));
-    const value = raw ? JSON.parse(raw) : null;
-    return value &&
-      typeof value.draftId === "string" &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.draftId) &&
-      (value.workspacePath === undefined || typeof value.workspacePath === "string") &&
-      (value.commandId === undefined || typeof value.commandId === "string") &&
-      (value.sessionId == null || typeof value.sessionId === "string")
-      ? value
-      : null;
-  } catch {
-    return null;
-  }
-}
-function writePendingTaskDraft(scope: ComposerScope, value: PendingTaskDraft | null): void {
-  const storage = getStorage();
-  // 未保存身份时不得先分配目录，否则刷新又会失去草稿入口。
-  if (!storage) throw new Error("composer.draft-storage-unavailable");
-  if (value) storage.setItem(pendingTaskKey(scope), JSON.stringify(value));
-  else storage.removeItem(pendingTaskKey(scope));
-}
-export function ensurePendingTaskDraft(scope: ComposerScope): PendingTaskDraft {
-  const current = readPendingTaskDraft(scope);
-  if (current) return current;
-  const next = { draftId: createUuid() };
-  writePendingTaskDraft(scope, next);
-  return next;
-}
-export function completePendingTaskDraft(scope: ComposerScope, draftId: string): void {
-  if (readPendingTaskDraft(scope)?.draftId === draftId) writePendingTaskDraft(scope, null);
-}
-export function markPendingTaskDraftCommand(
-  scope: ComposerScope,
-  draftId: string,
-  commandId: string,
-  sessionId: string | null,
-): void {
-  const current = readPendingTaskDraft(scope);
-  if (current?.draftId !== draftId) return;
-  if (current.commandId && current.commandId !== commandId)
-    throw new Error("composer.draft-submission-pending");
-  writePendingTaskDraft(scope, { ...current, commandId, sessionId });
-}
-export function releasePendingTaskDraftCommand(
-  scope: ComposerScope,
-  draftId: string,
-  commandId: string,
-): void {
-  const current = readPendingTaskDraft(scope);
-  if (current?.draftId !== draftId || current.commandId !== commandId) return;
-  writePendingTaskDraft(scope, { draftId, workspacePath: current.workspacePath });
 }
 
 export function resolveComposerScope(
@@ -281,7 +218,7 @@ function writeDraftFile(key: string, file: V4DraftFile) {
   }
 }
 
-// 编辑态与普通 AIReq 讨论的输入只留在当前页面。
+// 普通 AIReq 讨论的输入只留在当前页面。
 const pageDrafts = new Map<string, V4ComposerDraft>();
 
 function pageDraftKey(storageKey: string, scopeId: string): string {
@@ -296,7 +233,7 @@ export function readV4ComposerDraft(
   pageOnly = false,
 ): V4ComposerDraft | null {
   const key = draftStorageKey(workspacePath, workspaceIdentity, scopeId, scope);
-  if (pageOnly || isComposerEditScopeId(scopeId)) {
+  if (pageOnly) {
     return pageDrafts.get(pageDraftKey(key, scopeId)) ?? null;
   }
   const file = readDraftFile(key);
@@ -327,7 +264,7 @@ export function persistV4ComposerDraft(
   pageOnly = false,
 ) {
   const key = draftStorageKey(workspacePath, workspaceIdentity, scopeId, scope);
-  if (pageOnly || isComposerEditScopeId(scopeId)) {
+  if (pageOnly) {
     const { projectId: _projectId, ...content } = draft;
     pageDrafts.set(pageDraftKey(key, scopeId), { ...content, updatedAt: Date.now() });
     return true;
@@ -371,10 +308,6 @@ export function clearV4ComposerDraft(
   scope?: ComposerScope,
 ) {
   const key = draftStorageKey(workspacePath, workspaceIdentity, scopeId, scope);
-  if (isComposerEditScopeId(scopeId)) {
-    pageDrafts.delete(pageDraftKey(key, scopeId));
-    return true;
-  }
   const file = readDraftFile(key);
   const hadDraft = Boolean(file.scopes[scopeId]);
   delete file.scopes[scopeId];

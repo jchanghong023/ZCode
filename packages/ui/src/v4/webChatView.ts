@@ -28,6 +28,16 @@ export { ChatModelPicker } from "./ChatModelPicker.js";
 export { TooltipProvider } from "../components/ui/tooltip.js";
 export { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
 export { PlatformProvider } from "../hooks/usePlatform.js";
+export {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "../components/ui/alert-dialog.js";
 export { ServiceProvider } from "../hooks/useServices.js";
 export { getDisconnectedRemoteServices } from "../hooks/useWorkspaceServices.js";
 export { ZCodeIntlProvider } from "../i18n/IntlProvider.js";

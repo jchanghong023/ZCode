@@ -11,6 +11,7 @@
         android:usesCleartextTraffic="true">
         <activity
             android:name=".ChatActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

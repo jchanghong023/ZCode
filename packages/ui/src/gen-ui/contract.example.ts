@@ -1,5 +1,5 @@
-import { collectGenUiSourcePaths, matchesGenUiSourcePath } from "@/gen-ui/contract.js";
-export const sourceFileExample = matchesGenUiSourcePath(
-  "/work/demo.html",
-  collectGenUiSourcePaths('::visualize{"path":"/work/demo.html"}'),
+import { stripAssistantGenUiDirectives } from "@/gen-ui/contract.js";
+
+export const bodyProjectionExample = stripAssistantGenUiDirectives(
+  '查看：::visualize{"path":"/work/demo.html","title":"Demo"}',
 );

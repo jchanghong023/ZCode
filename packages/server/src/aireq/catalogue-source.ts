@@ -1,4 +1,5 @@
 import { aireqMaterialPath } from "@zcode/services/aireq";
+import { decodeHTMLStrict } from "entities";
 import { cloudDragonProposalFields, type CloudDragonRequirement } from "./clouddragon.js";
 import { sessionRef } from "./session-refs.js";
 import { projectSettingsForSource } from "./project-settings.js";
@@ -50,11 +51,14 @@ export function mergeSourceRequirement(
 ): RequirementGroup {
   // 业务号仅用于关联；云龙标题缺失时不将其伪装成需求名称。
   const title = item.name?.trim() ?? "";
+  // 先剥掉真正的标签再解码实体，避免 &lt;name&gt; 等本来要展示的文字被当成标签丢掉。
   const originalText =
-    item.description
-      .replace(/<br\s*\/?\s*>|<\/(?:p|div|li)>/gi, "\n")
-      .replace(/<\/?[a-z][^>]*>/gi, "")
-      .replace(/&nbsp;/gi, " ")
+    decodeHTMLStrict(
+      item.description
+        .replace(/<br\s*\/?\s*>|<\/(?:p|div|li)>/gi, "\n")
+        .replace(/<\/?[a-z][^>]*>/gi, ""),
+    )
+      .replaceAll("\u00a0", " ")
       .trim() || title;
   const submittedBy = item.submitter.trim() || item.creator.trim();
   const personnel = {

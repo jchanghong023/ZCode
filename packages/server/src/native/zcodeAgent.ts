@@ -159,6 +159,7 @@ const AIREQ_COMMANDS: ReadonlySet<CommandType> = new Set([
   "acknowledgeReturnedInputs",
 ]);
 const CHAT_COMMANDS: ReadonlySet<CommandType> = new Set([
+  "deleteSession",
   "createSession",
   "sendText",
   "stop",
@@ -241,6 +242,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       result: Promise<TuiChatSource | undefined>;
     }
   >();
+  private readonly deletingChats = new Set<string>();
   private tuiChatIndex = new Map<string, TuiChatSummary>();
   private readonly openingTuiChats = new Map<string, Promise<void>>();
   private readonly conversationFrameEmitter = new Emitter<ConversationTopicWireFrame>();
@@ -473,6 +475,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const source = this.tuiChatIndex.get(params.sessionId);
     const engine = this.production.engine;
     const existing = this.runtime.sessions.get(params.sessionId);
+    if (this.deletingChats.has(params.sessionId)) throw this.sessionUnavailable();
     if (!history || existing?.activeTurn || (existing && !existing.tuiSource)) return;
     if (existing?.tuiSource && !history.owns(existing.tuiSource)) return;
     const target =
@@ -1414,7 +1417,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         { ...params.workspace, sessionId: params.sessionId },
         workspaceKeyOf(params.workspace),
       );
-    if (!session) throw this.sessionUnavailable();
+    if (!session || this.deletingChats.has(params.sessionId)) throw this.sessionUnavailable();
     if (session.tuiSource && !this.standalone?.tuiHistory?.owns(session.tuiSource))
       throw this.sessionUnavailable();
     if (this.business?.captureNativeReadPermission(session.sessionId)() === false)
@@ -2841,6 +2844,47 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         (envelope.payload as WebCreateSessionPayload).historyProjectSessionId !== undefined)
     ) {
       ack = this.rejectUnsupported(envelope, null);
+    } else if (envelope.type === "deleteSession" && envelope.sessionId) {
+      const sessionId = envelope.sessionId;
+      const session = this.ensureSession({
+        sessionId,
+        workspace: requestWorkspace,
+        allowSeed: false,
+      });
+      if (!session.chatDirectory || session.activeTurn || this.openingTuiChats.has(sessionId))
+        return remember(this.reject(envelope, session, "guard.session.busy", "会话正在使用中。"));
+      if (session.revision !== envelope.baseRevision)
+        return remember(
+          this.reject(envelope, session, "proto.staleRevision", "会话已变化，请重新确认删除。"),
+        );
+      this.deletingChats.add(sessionId);
+      try {
+        await this.production.engine.deleteChat(
+          sessionId,
+          session.chatDirectory,
+          session.tuiSource,
+        );
+        return this.storage.transaction(() => {
+          this.storage.deleteSession(sessionId);
+          const accepted = remember(this.ackAccepted(envelope));
+          this.storage.afterCommit(() => {
+            this.runtime.sessions.delete(sessionId);
+            this.tuiChatIndex.delete(sessionId);
+          });
+          return accepted;
+        });
+      } catch (error) {
+        return remember(
+          this.reject(
+            envelope,
+            session,
+            "guard.session.busy",
+            error instanceof TuiChatConflict ? error.message : "无法删除会话，请刷新后核对。",
+          ),
+        );
+      } finally {
+        this.deletingChats.delete(sessionId);
+      }
     } else {
       const directory =
         this.standalone && envelope.type === "createSession"

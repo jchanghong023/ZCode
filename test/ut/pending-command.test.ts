@@ -9,14 +9,6 @@ import {
 } from "../../packages/ui/src/v4/pendingCommandRegistry.js";
 import { pendingCommandReplayFor } from "../../packages/ui/src/v4/pendingCommandReplay.js";
 import { isPendingCommandForWorkspace } from "../../packages/ui/src/v4/pendingCommandWorkspace.js";
-import {
-  ensurePendingTaskDraft,
-  persistV4ComposerDraft,
-  readPendingTaskDraft,
-  readV4ComposerDraft,
-  V4_DRAFT_SCOPE_ROOT,
-  type ComposerScope,
-} from "../../packages/ui/src/v4/composer/composerDraftStore.js";
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
@@ -31,11 +23,6 @@ class MemoryStorage {
   }
 }
 
-const scope: ComposerScope = {
-  clientNamespace: "employee-a:browser-a",
-  hostId: "host-a",
-  projectId: "project-a",
-};
 const workspace = { workspacePath: "/requirements", workspaceIdentity: "workspace-a" };
 function command(commandId = "message-a", sessionId = "session-a"): CommandEnvelope {
   return {
@@ -162,27 +149,6 @@ describe("frontend pending message recovery", () => {
     },
   );
 
-  it("keeps the original expiry after reload and repeated reconciliation", async () => {
-    let now = 10_000;
-    const envelope = command();
-    const first = new PendingCommandRegistry({ storage, now: () => now });
-    first.record(envelope, { workspace });
-    now += PENDING_COMMAND_TTL_MS - 1;
-    const reloaded = new PendingCommandRegistry({ storage, now: () => now });
-    await reloaded.reconcileSession("session-a", async () => ({
-      results: [
-        {
-          key: { sessionId: "session-a", commandId: "message-a" },
-          result: "unknown",
-        },
-      ],
-    }));
-    expect(reloaded.list("session-a").map((entry) => entry.commandId)).toEqual(["message-a"]);
-    now++;
-    expect(reloaded.list("session-a")).toEqual([]);
-    expect(new PendingCommandRegistry({ storage, now: () => now }).list("session-a")).toEqual([]);
-  });
-
   it("reconciles only commands belonging to the requested workspace", async () => {
     const registry = new PendingCommandRegistry({ storage });
     registry.record(command("a"), { workspace });
@@ -204,119 +170,6 @@ describe("frontend pending message recovery", () => {
     expect(registry.list("session-a").map((entry) => entry.commandId)).toEqual(["a", "b"]);
   });
 
-  function recordDraft(registry: PendingCommandRegistry, envelope: CommandEnvelope) {
-    const pending = ensurePendingTaskDraft(scope);
-    persistV4ComposerDraft(
-      workspace.workspacePath,
-      workspace.workspaceIdentity,
-      V4_DRAFT_SCOPE_ROOT,
-      { text: "请补充验收标准" },
-      scope,
-    );
-    registry.record(envelope, {
-      workspace,
-      composer: {
-        scope,
-        draftId: pending.draftId,
-        submittedText: "请补充验收标准",
-        order: 1,
-        selection: {
-          modelSelection: { providerId: "provider-a", modelId: "model-a" },
-          mode: "build",
-        },
-      },
-    });
-    return pending;
-  }
-
-  it("a rejected submission preserves its input and releases it for explicit retry", () => {
-    const registry = new PendingCommandRegistry({ storage });
-    const envelope = command();
-    const pending = recordDraft(registry, envelope);
-    const resolution = vi.fn();
-    registry.subscribeResolution(envelope.commandId, resolution);
-    registry.applyAck(envelope, ack(envelope, "rejected"));
-    expect(
-      readV4ComposerDraft(
-        workspace.workspacePath,
-        workspace.workspaceIdentity,
-        V4_DRAFT_SCOPE_ROOT,
-        scope,
-      )?.text,
-    ).toBe("请补充验收标准");
-    expect(readPendingTaskDraft(scope)).toEqual({ draftId: pending.draftId });
-    expect(registry.list("session-a")).toEqual([]);
-    expect(resolution).toHaveBeenCalledExactlyOnceWith("failed");
-  });
-
-  it("an accepted submission clears its matching original input", () => {
-    const registry = new PendingCommandRegistry({ storage });
-    const envelope = command();
-    recordDraft(registry, envelope);
-    registry.applyAck(envelope, ack(envelope, "accepted"));
-    expect(
-      readV4ComposerDraft(
-        workspace.workspacePath,
-        workspace.workspaceIdentity,
-        V4_DRAFT_SCOPE_ROOT,
-        scope,
-      ),
-    ).toBeNull();
-    expect(readPendingTaskDraft(scope)).toBeNull();
-    expect(registry.listRecoverable("session-a")).toEqual([]);
-  });
-
-  it("a delayed accepted receipt preserves text edited after submission", () => {
-    const registry = new PendingCommandRegistry({ storage });
-    const envelope = command();
-    recordDraft(registry, envelope);
-    persistV4ComposerDraft(
-      workspace.workspacePath,
-      workspace.workspaceIdentity,
-      V4_DRAFT_SCOPE_ROOT,
-      { text: "用户随后输入的新问题" },
-      scope,
-    );
-    registry.applyAck(envelope, ack(envelope, "accepted"));
-    expect(
-      readV4ComposerDraft(workspace.workspacePath, workspace.workspaceIdentity, "session-a", scope)
-        ?.text,
-    ).toBe("用户随后输入的新问题");
-    expect(
-      readV4ComposerDraft(
-        workspace.workspacePath,
-        workspace.workspaceIdentity,
-        V4_DRAFT_SCOPE_ROOT,
-        scope,
-      ),
-    ).toBeNull();
-  });
-
-  it("a delayed receipt for an older draft cannot clear a replacement draft", () => {
-    const registry = new PendingCommandRegistry({ storage });
-    const envelope = command();
-    recordDraft(registry, envelope);
-    // The original pending task is completed through its public lifecycle before a new draft starts.
-    registry.applyAck(envelope, ack(envelope, "accepted"));
-    const replacement = ensurePendingTaskDraft(scope);
-    persistV4ComposerDraft(
-      workspace.workspacePath,
-      workspace.workspaceIdentity,
-      V4_DRAFT_SCOPE_ROOT,
-      { text: "另一份尚未发送的草稿" },
-      scope,
-    );
-    registry.applyAck(envelope, ack(envelope, "duplicate"));
-    expect(readPendingTaskDraft(scope)?.draftId).toBe(replacement.draftId);
-    expect(
-      readV4ComposerDraft(
-        workspace.workspacePath,
-        workspace.workspaceIdentity,
-        V4_DRAFT_SCOPE_ROOT,
-        scope,
-      )?.text,
-    ).toBe("另一份尚未发送的草稿");
-  });
 
   function discardedAck(envelope: CommandEnvelope): CommandAck {
     return {
@@ -350,48 +203,6 @@ describe("frontend pending message recovery", () => {
     registry.record(command("message-b"), { workspace }, undefined, replay!.reservation);
     expect(registry.list("session-a").map((entry) => entry.commandId)).toEqual(["message-b"]);
     expect(registry.listRecoverable("session-a")).toEqual([]);
-  });
-
-  it("keeps the original payload when the retried command cannot be recorded", () => {
-    const failing = new MemoryStorage();
-    failing.setItem = () => {
-      throw new Error("Storage quota exhausted");
-    };
-    const registry = new PendingCommandRegistry({ storage: failing });
-    const original = command();
-    registry.record(original, { workspace });
-    registry.applyAck(original, discardedAck(original));
-    const source = { sessionId: original.sessionId, commandId: original.commandId };
-    const replay = registry.consumeReplay(source);
-    expect(replay).toMatchObject({
-      payload: { text: "请补充验收标准" },
-    });
-
-    expect(() =>
-      registry.record(
-        command("message-b"),
-        {
-          workspace,
-          composer: {
-            scope,
-            draftId: "draft-a",
-            submittedText: "请补充验收标准",
-            order: 2,
-            selection: {
-              modelSelection: { providerId: "provider-a", modelId: "model-a" },
-              mode: "build",
-            },
-          },
-        },
-        undefined,
-        replay!.reservation,
-      ),
-    ).toThrow("composer.draft-storage-unavailable");
-    expect(registry.list("session-a")).toMatchObject([
-      { commandId: "message-a", replay: { payload: { text: "请补充验收标准" } } },
-    ]);
-    registry.restoreReplayRecovery(source);
-    expect(registry.listRecoverable("session-a")).toHaveLength(1);
   });
 
   it("keeps an explicit rejection of the retried command under the new identity", () => {

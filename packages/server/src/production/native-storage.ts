@@ -147,6 +147,10 @@ export class NativeStorage {
       }
     });
   }
+  deleteSession(id: string) {
+    this.store.db.query("DELETE FROM native_rows WHERE scope=? AND session=?").run(this.scope, id);
+    this.store.db.query("DELETE FROM records WHERE name=?").run(this.prefix + "session:" + id);
+  }
   private saveRow(id: string, row: WireConversationRow) {
     this.store.db
       .query("INSERT OR REPLACE INTO native_rows(scope,session,id,row) VALUES (?,?,?,?)")

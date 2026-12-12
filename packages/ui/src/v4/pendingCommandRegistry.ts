@@ -16,16 +16,6 @@ import {
 import { pendingCommandReplayFor, type PendingCommandReplay } from "@/v4/pendingCommandReplay.js";
 import { logger } from "@/logger.js";
 import { acceptComposerRecentReceipt, type FullAccessRecentReceipt } from "@/lib/composerRecent.js";
-import {
-  completePendingTaskDraft,
-  markPendingTaskDraftCommand,
-  releasePendingTaskDraftCommand,
-  readPendingTaskDraft,
-  readV4ComposerDraft,
-  persistV4ComposerDraft,
-  clearV4ComposerDraft,
-  V4_DRAFT_SCOPE_ROOT,
-} from "@/v4/composer/composerDraftStore.js";
 export type { PendingCommandReplay } from "@/v4/pendingCommandReplay.js";
 
 export type PendingCommandResolution =
@@ -200,25 +190,6 @@ export class PendingCommandRegistry {
       ...(replayTransferFrom ? { replayRetry: true } : {}),
     };
     this.entries.set(key, entry);
-    const composer = clientContext?.composer;
-    // 首发恢复线索必须先持久化；失败时拒绝上行，不能留下无法查询的待发送身份。
-    if (!this.commit() && composer?.draftId) {
-      this.entries.delete(key);
-      throw new Error("composer.draft-storage-unavailable");
-    }
-    try {
-      if (composer?.draftId)
-        markPendingTaskDraftCommand(
-          composer.scope,
-          composer.draftId,
-          envelope.commandId,
-          envelope.sessionId,
-        );
-    } catch (error) {
-      this.entries.delete(key);
-      this.commit();
-      throw error;
-    }
     if (resolveGrant) {
       // 先登记命令，再并行查询归属。慢查询只影响偏好，不推迟工具审批或错误提示。
       const ready = Promise.resolve()
@@ -275,8 +246,6 @@ export class PendingCommandRegistry {
   }
 
   rejectCommand(sessionId: string | null, commandId: string): void {
-    const entry = this.entries.get(keyOf(sessionId, commandId));
-    if (entry) this.rejectComposer(entry);
     this.settle(sessionId, commandId);
   }
 
@@ -316,7 +285,6 @@ export class PendingCommandRegistry {
       return;
     }
     if (isExplicitNonAdmission(ack.status, ack.reasonCode)) {
-      this.rejectComposer(entry);
       if (ack.status === "failed" && isRuntimeLocalDiscard(ack)) {
         this.notifyResolution(entry.commandId, "discarded");
         this.settle(entry.sessionId, entry.commandId);
@@ -359,7 +327,6 @@ export class PendingCommandRegistry {
         item.result.status === "failed" &&
         item.result.reasonCode === "fault.command.inputDiscardedOnRestart"
       ) {
-        this.rejectComposer(entry);
         if (isRuntimeLocalDiscard(item.result)) {
           this.notifyResolution(entry.commandId, "discarded");
           this.settle(entry.sessionId, entry.commandId);
@@ -383,7 +350,6 @@ export class PendingCommandRegistry {
           this.settle(entry.sessionId, entry.commandId);
         }
       } else if (isExplicitNonAdmission(item.result.status, item.result.reasonCode)) {
-        this.rejectComposer(entry);
         this.notifyResolution(entry.commandId, "failed");
         if (entry.replayRetry && entry.replay.kind === "input") {
           this.markRecovery(entry, "discarded");
@@ -459,66 +425,9 @@ export class PendingCommandRegistry {
   private acceptComposer(entry: PendingCommandEntry): boolean {
     const composer = entry.clientContext?.composer;
     if (!composer) return true;
-    if (!acceptComposerRecentReceipt(composer, this.storage)) return false;
-    try {
-      if (composer.draftId && this.ownsPendingDraft(entry)) {
-        const workspace = entry.clientContext?.workspace;
-        if (!workspace || !entry.sessionId) return false;
-        const draft = readV4ComposerDraft(
-          workspace.workspacePath,
-          workspace.workspaceIdentity,
-          V4_DRAFT_SCOPE_ROOT,
-          composer.scope,
-        );
-        // 首发期间可能已经切走；下一条输入仍归该 session，不能遗留给下一份任务目录。
-        // 传输失败恢复的原文已被权威接纳，应清除而不是再次放入正式会话输入框。
-        if (draft && entry.replay.kind === "input") {
-          const payload = entry.replay.payload;
-          const sentText =
-            composer.submittedText ??
-            (entry.replay.type === "createSession"
-              ? (payload.firstInput as { text?: string } | undefined)?.text
-              : (payload.displayText ?? payload.text));
-          if (
-            draft.text !== sentText &&
-            !readV4ComposerDraft(
-              workspace.workspacePath,
-              workspace.workspaceIdentity,
-              entry.sessionId,
-              composer.scope,
-            ) &&
-            !persistV4ComposerDraft(
-              workspace.workspacePath,
-              workspace.workspaceIdentity,
-              entry.sessionId,
-              draft,
-              composer.scope,
-            )
-          )
-            return false;
-        }
-        if (
-          !clearV4ComposerDraft(
-            workspace.workspacePath,
-            workspace.workspaceIdentity,
-            V4_DRAFT_SCOPE_ROOT,
-            composer.scope,
-          )
-        )
-          return false;
-        completePendingTaskDraft(composer.scope, composer.draftId);
-      }
-      return true;
-    } catch {
-      return false;
-    }
+    return acceptComposerRecentReceipt(composer, this.storage);
   }
 
-  private rejectComposer(entry: PendingCommandEntry): void {
-    const composer = entry.clientContext?.composer;
-    if (composer?.draftId)
-      releasePendingTaskDraftCommand(composer.scope, composer.draftId, entry.commandId);
-  }
 
   private assertReplayReservation(reservation: PendingCommandReplayReservation): void {
     const current = this.entries.get(keyOf(reservation.sessionId, reservation.commandId));
@@ -546,7 +455,6 @@ export class PendingCommandRegistry {
     // 转移前再次核对同一预约来源；中途被结算或改写时由调用方保留原载荷。
     this.assertReplayReservation(reservation);
     const source = reservation.source;
-    this.rejectComposer(source);
     this.settle(source.sessionId, source.commandId);
   }
 
@@ -600,7 +508,6 @@ export class PendingCommandRegistry {
       // 旧记录的 workspaceId 仅供本地定位，不再进入新的 Web 创建请求。
       delete request.payload.workspaceId;
     }
-    this.rejectComposer(entry);
     // 根因：过去这里直接 settle 旧记录，dispatch 在 record 前失败时载荷永久丢失。
     // 现在只预留并隐藏横幅，待新 commandId 的 record 成功后再由账本转移收口。
     const reserved: PendingCommandEntry = { ...entry, recoveryDismissed: true };
@@ -691,18 +598,11 @@ export class PendingCommandRegistry {
     }
   }
 
-  private ownsPendingDraft(entry: PendingCommandEntry): boolean {
-    const composer = entry.clientContext?.composer;
-    return Boolean(
-      composer?.draftId && readPendingTaskDraft(composer.scope)?.draftId === composer.draftId,
-    );
-  }
-
   private pruneExpired(): void {
     const now = this.now();
     let changed = false;
     for (const [key, entry] of this.entries) {
-      if (entry.expiresAt <= now && !this.ownsPendingDraft(entry)) {
+      if (entry.expiresAt <= now) {
         this.entries.delete(key);
         changed = true;
       }

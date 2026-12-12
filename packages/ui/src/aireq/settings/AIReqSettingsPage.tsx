@@ -28,6 +28,7 @@ import { AIREQ_PAGE_TITLE_CLASSNAME } from "../shell/pageLayout.js";
 import { AIReqPersonalizationSettings } from "./AIReqPersonalizationSettings.js";
 import { useAIReqDataSource } from "../data-source.js";
 import { AIReqProjectSettings } from "./AIReqProjectSettings.js";
+import { AIReqSettingsTarget } from "./AIReqSettingsTarget.js";
 import type { AIReqSettingsDraftActions } from "../contract.js";
 
 export const AIREQ_SETTINGS_MAIN_ID = "aireq-settings-main";
@@ -379,7 +380,12 @@ export function AIReqSettingsPage({
                 {section === "appearance" ? (
                   <Appearance />
                 ) : (
-                  <AIReqProjectSettings guard={guard} onDraftActionsChange={onDraftActionsChange} />
+                  <AIReqSettingsTarget id="aireq.projects" className="space-y-8">
+                    <AIReqProjectSettings
+                      guard={guard}
+                      onDraftActionsChange={onDraftActionsChange}
+                    />
+                  </AIReqSettingsTarget>
                 )}
               </div>
             )}

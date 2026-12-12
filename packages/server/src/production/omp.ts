@@ -44,7 +44,7 @@ import {
   type OmpSkillSdk,
 } from "./omp-skill-command.js";
 import { liveOmpMode, projectOmpUsage, type OmpTokenStatistics } from "./omp-usage.js";
-import { renameSharedJournal, trackSharedProjection } from "./shared-chat-journal.js";
+import { deleteChatJournal, renameSharedJournal, trackSharedProjection } from "./shared-chat-journal.js";
 import {
   TuiChatHistory,
   TuiChatConflict,
@@ -54,11 +54,7 @@ import {
   type TuiChatSource,
 } from "./tui-chat-history.js";
 
-export {
-  OmpSubagentUnavailable,
-  type OmpJournal,
-  type OmpSubagentTarget,
-} from "./omp-subagents.js";
+export { OmpSubagentUnavailable, type OmpJournal, type OmpSubagentTarget } from "./omp-subagents.js";
 
 interface Model {
   provider: string;
@@ -88,6 +84,7 @@ export interface OmpSessionManager extends DocumentSessionManager {
   getUsageStatistics(): OmpTokenStatistics;
   setSessionName(title: string, source: "user"): Promise<unknown>;
   isOwnedElsewhere(): boolean;
+  dropSession(sessionPath: string): Promise<void>;
   ensureOnDisk(): Promise<void>;
   flush(): Promise<void>;
   close(): Promise<void>;
@@ -417,6 +414,9 @@ export class OmpEngine implements WebModelSelectionService {
     const active = this.live.get(key);
     if (!active) throw new Error("OMP 会话尚未进入可引导状态。");
     await active.input.steer(input, () => this.live.get(key) === active, onDelivered);
+  }
+  deleteChat(sessionId: string, directory: string, source?: TuiChatSource) {
+    return deleteChatJournal(this.sdk, this.store, this.subagents, sessionId, directory, source);
   }
   async rename(
     key: string,

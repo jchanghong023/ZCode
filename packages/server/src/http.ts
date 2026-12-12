@@ -335,7 +335,14 @@ async function resolveStaticFile(
   if (isServicePath(pathname)) return null;
   const root = resolve(staticRoot);
   const normalizedPathname = pathname === "/" ? "/index.html" : pathname;
-  const relativePath = decodeURIComponent(normalizedPathname).replace(/^\/+/, "");
+  let relativePath: string;
+  try {
+    relativePath = decodeURIComponent(normalizedPathname).replace(/^\/+/, "");
+  } catch (error) {
+    // 畸形百分号或 UTF-8 转义不是服务异常，也不能误命中 SPA 首页。
+    if (error instanceof URIError) return null;
+    throw error;
+  }
   // 发布目录可能残留开发产物；不能通过静态入口公开源码映射。
   if (relativePath.toLowerCase().endsWith(".map")) return null;
   // 盘符路径必须在 resolve 之前拦截（含 %3A 解码后的形式），否则 Windows 上会解析到

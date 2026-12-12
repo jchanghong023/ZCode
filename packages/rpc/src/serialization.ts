@@ -33,10 +33,16 @@ export class BufferReader implements IReader {
 
   constructor(private buffer: VSBuffer) {}
 
+  get remaining(): number {
+    return this.buffer.byteLength - this.pos;
+  }
+
   read(bytes: number): VSBuffer {
-    const result = this.buffer.slice(this.pos, this.pos + bytes);
-    this.pos += result.byteLength;
-    return result;
+    // slice 会静默截断，缺失的字节原来也会被 VQL 当成零；坏帧必须向上传递解码错误。
+    if (bytes < 0 || bytes > this.remaining) throw new RangeError("Truncated RPC data");
+    const start = this.pos;
+    this.pos += bytes;
+    return this.buffer.slice(start, this.pos);
   }
 }
 
@@ -67,9 +73,11 @@ export class BufferWriter implements IWriter {
 function readIntVQL(reader: IReader): number {
   let value = 0;
   for (let n = 0; ; n += 7) {
-    const next = reader.read(1);
-    value |= (next.buffer[0] & 0b01111111) << n;
-    if (!(next.buffer[0] & 0b10000000)) {
+    const next = reader.read(1).readUInt8(0);
+    // VQL 只承载 32 位，超过后位移会回绕并把坏长度误解成合法值。
+    if (n === 28 && next > 0x0f) throw new RangeError("Invalid RPC VQL value");
+    value |= (next & 0b01111111) << n;
+    if (!(next & 0b10000000)) {
       return value;
     }
   }
@@ -204,6 +212,7 @@ export function deserialize(reader: IReader): any {
       return reader.read(readIntVQL(reader));
     case DataType.Array: {
       const length = readIntVQL(reader);
+      if (length < 0) throw new RangeError("Invalid RPC array length");
       const result: any[] = [];
       for (let i = 0; i < length; i++) {
         result.push(deserialize(reader));
@@ -214,6 +223,8 @@ export function deserialize(reader: IReader): any {
       return JSON.parse(reader.read(readIntVQL(reader)).toString(), decodeRpcJsonValue);
     case DataType.Int:
       return readIntVQL(reader);
+    default:
+      throw new Error("Unknown RPC data type");
   }
 }
 

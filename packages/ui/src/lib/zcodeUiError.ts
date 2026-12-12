@@ -215,6 +215,19 @@ export function normalizeZCodeUiError(
     ["data", "error", "context", "providerCode"],
     ["context", "providerCode"],
   ]);
+  // data.details 可能是对象，也可能是 JSON 字符串；两种形态都要能取到业务码，
+  // 否则额度/套餐提示会因外层泛化 code 而丢失。
+  const parsedError = typeof error === "string" ? tryParseJsonString(error) : undefined;
+  const detailsRaw = isObjectRecord(error)
+    ? readValueByPath(error, ["data", "details"])
+    : isObjectRecord(parsedError)
+      ? readValueByPath(parsedError, ["data", "details"])
+      : undefined;
+  const detailsRecord =
+    typeof detailsRaw === "string" ? tryParseJsonString(detailsRaw) : detailsRaw;
+  const codeFromDetails = isObjectRecord(detailsRecord)
+    ? readFirstStringFromPaths(detailsRecord, [["code"], ["providerCode"]])
+    : undefined;
   const detailFromError = readFirstStringFromPaths(error, [
     ["detail"],
     ["data", "detail"],
@@ -259,6 +272,7 @@ export function normalizeZCodeUiError(
     code:
       verificationRejectedCode ??
       providerCodeFromDetail ??
+      codeFromDetails ??
       codeFromError ??
       options.fallbackCode ??
       "UNKNOWN",

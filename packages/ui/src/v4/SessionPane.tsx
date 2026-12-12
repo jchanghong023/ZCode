@@ -1,5 +1,4 @@
-import { completeNewModelSelection } from "@zcode/provider";
-import { isRequestVerificationConfigNetworkError } from "@/request-security-edition/errors.js";
+import { completeNewModelSelection } from "@/lib/modelSelection/index.js";
 import { useShallow } from "zustand/react/shallow";
 import { useRemoteConversationAvailable } from "@/v4/RemoteConversationAvailability.js";
 import {
@@ -31,7 +30,6 @@ import type {
   ZCodeTaskChangeSummary,
 } from "@zcode/shared";
 import type {
-  AttachmentRef,
   CommandAck,
   CommandEnvelope,
   CommandType,
@@ -41,7 +39,6 @@ import type {
   SessionErrorInfo,
   SessionModelTransition,
 } from "@zcode/shared/zcode-protocol-v4";
-import { submissionModeSchema } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
 import { toast } from "@/components/ui/toast.js";
 import { Button } from "@/components/ui/button.js";
@@ -58,8 +55,6 @@ import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { prepareComposerRecentReceipt } from "@/lib/composerRecent.js";
 import { useComposerClientNamespace } from "@/hooks/useServices.js";
 import {
-  composerDraftScopeKey,
-  readPendingTaskDraft,
   resolveComposerScope,
   composerScopeKey,
 } from "@/v4/composer/composerDraftStore.js";
@@ -95,15 +90,6 @@ import {
   type ConversationDropTargetController,
 } from "@/v4/composer/conversationDropTarget.js";
 import { shouldIgnoreEscapeForStopGeneration } from "@/v4/composer/escapeStop.js";
-import {
-  ComposerEditBar,
-  getComposerEditSession,
-  useComposerEditMode,
-  useComposerEditStore,
-  type ComposerEditSession,
-  useQueueConfigApplyPrompt,
-} from "@/composer-edit-mode/index.js";
-import { ConversationEditConflictDialog } from "@/v4/ConversationEditConflictDialog.js";
 import { ConversationDraftEmptyState } from "@/v4/ConversationDraftEmptyState.js";
 import { ConversationHeader, type PaneWorkspaceBadge } from "@/v4/ConversationHeader.js";
 import { ConversationQueuePanel } from "@/v4/ConversationQueuePanel.js";
@@ -412,20 +398,6 @@ function isConversationFileDrag(dataTransfer: DataTransfer): boolean {
   );
 }
 
-/**
- * 编辑排队消息时 kind 不变：goal 项必须保留 /goal，
- * 普通项不能改成 /goal 命令，否则 CLI 原地替换后消费语义与用户看到的文字不一致。
- */
-export function composerEditQueueKindMismatch(
-  inputKind: ComposerEditSession["inputKind"],
-  text: string,
-): "goal" | "text" | null {
-  const isGoal = parseV4VisibleSlashCommand(text.trim())?.kind === "sendGoalCommand";
-  if (inputKind === "sendGoalCommand" && !isGoal) return "goal";
-  if (inputKind === "sendText" && isGoal) return "text";
-  return null;
-}
-
 interface SessionPaneLeaseBinding {
   sessionId: string | null;
   layer: object;
@@ -460,20 +432,6 @@ function createSubmissionConfigReader(
   modelSelectionView: Parameters<typeof createComposerSubmissionConfig>[1],
 ) {
   return () => createComposerSubmissionConfig(draftConfigRef.current, modelSelectionView);
-}
-
-function createDraftConfigReader(
-  draftConfigRef: ReturnType<typeof useDraftConfigControl>["draftConfigRef"],
-) {
-  return () => {
-    const config = draftConfigRef.current;
-    const mode = submissionModeSchema.safeParse(config.mode);
-    return {
-      ...(mode.success ? { mode: mode.data } : {}),
-      planEnabled: config.planEnabled ?? false,
-      ...(config.modelSelection ? { modelSelection: config.modelSelection } : {}),
-    };
-  };
 }
 
 /**
@@ -629,23 +587,6 @@ export function SessionPane({
     () => resolveComposerScope(composerProjectId, workspaceIdentity, composerClientNamespace),
     [composerProjectId, workspaceIdentity, composerClientNamespace],
   );
-  const composerDraftGeneration = useZCodeSessionStore(
-    (store) => store.getWorkspaceState(workspacePath, workspaceIdentity).draftFocusVersion,
-  );
-  // draftFocusVersion 是外部 pending-draft 账本的失效信号；同 scope 新建草稿也必须重读。
-  const { pending: pendingAtEntry } = useMemo(() => {
-    const pending =
-      sessionId === null && newTaskComposerScope.projectId === null
-        ? readPendingTaskDraft(newTaskComposerScope)
-        : null;
-    return {
-      generation: composerDraftGeneration,
-      pending: pending?.workspacePath === workspacePath && pending.commandId ? pending : null,
-    };
-  }, [sessionId, workspacePath, newTaskComposerScope, composerDraftGeneration]);
-  const [resolvedDraftCommand, setResolvedDraftCommand] = useState<string | null>(null);
-  const recoveringDraft =
-    pendingAtEntry?.commandId !== resolvedDraftCommand ? pendingAtEntry : null;
   const transcriptAgent = remoteAvailable ? (conversationAgentView?.agent ?? null) : null;
   const agentView = useConversationAgentView(
     transcriptAgent,
@@ -799,11 +740,6 @@ export function SessionPane({
     },
     [onAutoOpenAssistantPptx],
   );
-  const composerDraftStateRef = useRef({ hasContent: false, busy: false });
-  // composer 编辑态下用于判断「是否已改动」：只在切换编辑目标时读取。
-  const composerTextRef = useRef("");
-  const composerEditWorkspaceModeRef = useRef<"preserve" | "rewind">("preserve");
-  const [composerEditSubmitRequest, setComposerEditSubmitRequest] = useState(0);
   const timelineScrollToBottomRef = useRef<(() => void) | null>(null);
   const timelineScrollToQueryRef = useRef<
     ((target: { unitIndex: number; rowId: number }) => void) | null
@@ -924,7 +860,6 @@ export function SessionPane({
     : (snapshot?.pendingInteractions.find(
         (interaction) => interaction.payload.kind !== "workspaceHookReview",
       )?.interactionId ?? null);
-  const isRunning = Boolean(snapshot?.control.canStop);
   const timelineScrollMemoryKey = buildChatSessionScrollMemoryKey({
     workspacePath,
     workspaceIdentity,
@@ -956,14 +891,6 @@ export function SessionPane({
   const draftAgentStartupAllowed =
     providerAgentStartupAllowed && remoteAvailable && draftProjectReady;
 
-  // composer 编辑态：草稿切到 edit scope，原草稿留在原 scope。
-  const composerEditKey =
-    sessionId && !sessionBoundInput
-      ? composerDraftScopeKey(workspaceKey, sessionId, composerClientNamespace)
-      : null;
-  const composerEditScopeId = useComposerEditStore((store) =>
-    composerEditKey ? store.sessions[composerEditKey]?.scopeId : undefined,
-  );
   // Composer 保存下一次 Submission 的 renderer intent；prewarm session 仅承载草稿预热。
   const {
     composerDraft,
@@ -984,14 +911,12 @@ export function SessionPane({
     captureComposerSubmissionDraftTransaction,
     updateComposerContent,
     persistComposerContent,
-    keepEditConfigOnExit,
   } = useDraftConfigControl({
     workspacePath,
     workspaceIdentity,
     sessionId,
     sessionConfig: runtimeReady && snapshot?.sessionId === sessionId ? snapshot.config : null,
     modelSelectionService,
-    editScopeId: composerEditScopeId ?? null,
     pageOnly: pageOnlyInput,
   });
   const modelSelectionView =
@@ -1183,10 +1108,6 @@ export function SessionPane({
         if (!commandBinding.active) throw createRemoteWorkspaceDisconnectedError();
       }
       if (recentReceipt) recentReceipt.scope = recentScope;
-      const pendingDraft =
-        sessionId === null && recentScope.projectId === null
-          ? readPendingTaskDraft(recentScope)
-          : null;
       const acceptSelection =
         submission && (sessionId === null || targetSessionId === sessionId)
           ? captureAcceptedModelSelection(submission.modelSelection)
@@ -1221,9 +1142,6 @@ export function SessionPane({
                     composer: {
                       ...recentReceipt,
                       submittedText: submittedDraftText,
-                      ...(pendingDraft?.workspacePath === workspacePath
-                        ? { draftId: pendingDraft.draftId }
-                        : {}),
                     },
                   }
                 : {}),
@@ -1249,9 +1167,6 @@ export function SessionPane({
                 composer: {
                   ...recentReceipt,
                   submittedText: submittedDraftText,
-                  ...(pendingDraft?.workspacePath === workspacePath
-                    ? { draftId: pendingDraft.draftId }
-                    : {}),
                 },
               }
             : {
@@ -1289,22 +1204,16 @@ export function SessionPane({
           throw error;
         }
         commandRegistry.applyAck(envelope, ack);
-        const editBlocked =
-          ack.result?.type === "editUserQuery" && ack.result.disposition === "blocked";
         const localCommand = ack.result?.type === "localCommand";
         if (ack.status === "accepted") {
           acceptSelection?.();
         }
         if (
           commandLease &&
-          !editBlocked &&
           !localCommand &&
           requiresAcceptedInputProjection(type) &&
           (ack.status === "accepted" || ack.status === "duplicate")
         ) {
-          // Bug 根因：editUserQuery 会先发布 branch cut；若 replacement user row 的 topic
-          // 投影静默，UI 只剩截断结果。ACK 后必须和 sendText 一样等待权威输入投影；
-          // watchdog 只重订阅，不伪造消息、不恢复旧分支，也不重放命令。
           commandLease.store.expectAcceptedInputProjection(envelope.commandId);
         }
         if (shouldResyncForStaleAuthority(ack)) {
@@ -1313,17 +1222,17 @@ export function SessionPane({
           commandLease?.store?.recoverFromStaleAuthority();
         }
         // rejected/stale/failed 时若不 settle，optimistic overlay 会永久残留。
+        // 已接纳的非输入命令同样要在此收口：服务端 pendingCommands 恒为空，
+        // 这类命令没有可等待的权威投影，不收口会永久显示忙碌。
         if (
           commandLease &&
-          (editBlocked || localCommand || (ack.status !== "accepted" && ack.status !== "duplicate"))
+          (localCommand ||
+            (ack.status !== "accepted" && ack.status !== "duplicate") ||
+            !requiresAcceptedInputProjection(type))
         ) {
           commandLease.store.settleCommand(envelope.commandId);
         }
         showLocalCommandResult(ack);
-        if (commandLease && type === "editUserQuery") {
-          // ACK 早于 replacement 时仍保留行内编辑器，避免其先收起导致额外高度变化。
-          await commandLease.store.waitForEditPresentation(envelope.commandId);
-        }
         return ack;
       } finally {
         commandLease?.release();
@@ -1716,7 +1625,7 @@ export function SessionPane({
     prewarmBindingRef.current?.workspaceKey === workspaceKey;
   const { binding: prewarmBinding, waitForSession: waitForDraftSession } = useDraftSessionPrewarm({
     enabled:
-      sessionId === null && (draftAgentStartupAllowed || keepBrowserPrewarm) && !recoveringDraft,
+      sessionId === null && (draftAgentStartupAllowed || keepBrowserPrewarm),
     workspaceKey,
     paneId,
     invalidationVersion: draftRuntimeInvalidationVersion,
@@ -1741,7 +1650,7 @@ export function SessionPane({
   const ensureDraftPrewarmConfigBeforeSendRef = useRef<(targetSessionId: string) => Promise<void>>(
     async () => undefined,
   );
-  const effectiveSessionId = sessionId ?? recoveringDraft?.sessionId ?? prewarmSessionId;
+  const effectiveSessionId = sessionId ?? prewarmSessionId;
   const effectiveSessionRuntimeReady = Boolean(
     effectiveSessionId &&
     lease?.sessionId === effectiveSessionId &&
@@ -1765,56 +1674,6 @@ export function SessionPane({
     observeDraftPermissionGrant,
   ]);
 
-  useEffect(() => {
-    if (!recoveringDraft?.commandId || !remoteAvailable) return;
-    let current = true;
-    const commandId = recoveringDraft.commandId;
-    const off = commandRegistry.subscribeResolution(commandId, (resolution) => {
-      if (!current) return;
-      if (
-        resolution === "accepted" ||
-        resolution === "duplicate" ||
-        resolution === "authoritative"
-      ) {
-        const entry = commandRegistry.findCommand(commandId);
-        const recoveredSessionId = entry?.sessionId ?? recoveringDraft.sessionId;
-        if (recoveredSessionId)
-          void handleDraftSessionCreated(
-            recoveredSessionId,
-            entry?.clientContext?.sessionCreateSource,
-            commandId,
-          );
-      } else if (resolution === "failed" || resolution === "discarded") {
-        setResolvedDraftCommand(commandId);
-      }
-    });
-    void commandRegistry
-      .reconcileSession(
-        commandRegistry.findCommand(commandId)?.sessionId ??
-          recoveringDraft.sessionId ??
-          null,
-        (params) => layer.queryCommands(params),
-        workspaceIdentity?.trim() || workspacePath,
-        composerClientNamespace,
-      )
-      .catch((error) => {
-        logger.warn("[v4-composer] 首发结果恢复查询失败，保留草稿身份", error);
-      });
-    return () => {
-      current = false;
-      off();
-    };
-  }, [
-    commandRegistry,
-    composerClientNamespace,
-    recoveringDraft,
-    remoteAvailable,
-    layer,
-    handleDraftSessionCreated,
-    newTaskComposerScope,
-    workspacePath,
-    workspaceIdentity,
-  ]);
   const showModelChangeNotice = useCallback(
     (sourceModel: ModelSelectionSource | null, targetModel: ModelSelectionSource) => {
       // Bug 原因：草稿尚未形成实际会话，模型选择本身已经在 composer 中可见；
@@ -2298,213 +2157,6 @@ export function SessionPane({
     [dispatchSendText, focusTimelineToLatest, intl, sessionId],
   );
 
-  const handleComposerDraftStateChange = useCallback(
-    (state: { hasContent: boolean; busy: boolean }) => {
-      composerDraftStateRef.current = state;
-    },
-    [],
-  );
-  const handleComposerTextChange = useCallback((text: string) => {
-    composerTextRef.current = text;
-  }, []);
-  const handleEdit = useCallback(
-    async (
-      target: ConversationRowTarget,
-      newText: string,
-      attachments?: readonly AttachmentRef[],
-      workspaceMode: "preserve" | "rewind" = "preserve",
-      conversationQuotes?: import("@zcode/shared").ConversationSelectionText[],
-      submission?: ComposerSubmissionConfig | null,
-    ) => {
-      const current = snapshotRef.current;
-      if (!sessionId || current === null) return false;
-      if (
-        !newText.trim() &&
-        (!attachments || attachments.length === 0) &&
-        !conversationQuotes?.length
-      ) {
-        logger.warn("[v4-pane] edit 跳过：编辑内容为空且无附件");
-        return false;
-      }
-      const latest = snapshotRef.current;
-      if (!latest || latest.sessionId !== sessionId) {
-        logger.warn("[v4-pane] edit 跳过：session 已切换");
-        return false;
-      }
-      const ack = await dispatchCommand(
-        "editUserQuery",
-        {
-          target,
-          newText,
-          workspaceMode,
-          conversationQuotes,
-          // editUserQuery 的 attachments 缺省表示保留 canonical 原附件；
-          // 只有显式透传 []，CLI 才能区分“用户删除全部”与“调用方未修改附件”。
-          ...(attachments ? { attachments: [...attachments] } : {}),
-          // composer 编辑态复用普通发送的工具栏：本次重跑使用编辑时的模型/模式/Plan。
-          ...(submission
-            ? {
-                modelSelection: submission.modelSelection,
-                mode: submission.mode,
-                planEnabled: submission.planEnabled,
-              }
-            : {}),
-        },
-        sessionId,
-        latest.revision,
-      );
-      if (ack.status !== "accepted" && ack.status !== "duplicate") {
-        logger.warn(`[v4-pane] edit 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
-        return false;
-      }
-      // fork ACK 只做旧协议解码兼容；新 edit 永不导航 child。blocked 由行内冲突弹窗处理。
-      return ack;
-    },
-    [dispatchCommand, sessionId],
-  );
-
-  const readComposerDraftConfig = useMemo(
-    () => createDraftConfigReader(draftConfigRef),
-    [draftConfigRef],
-  );
-  const dispatchComposerEditCommand = useCallback(
-    (
-      type: "lockQueueItemEdit" | "releaseQueueItemEdit",
-      payload: Record<string, unknown>,
-      targetSessionId: string,
-    ) => dispatchCommand(type, payload, targetSessionId),
-    [dispatchCommand],
-  );
-  const composerEdit = useComposerEditMode({
-    clientNamespace: composerClientNamespace,
-    enabled:
-      !sessionBoundInput && !readOnly && runtimeReady && interactionEnabled && remoteAvailable,
-    sessionId,
-    workspacePath,
-    workspaceIdentity,
-    workspaceKey,
-    remoteSessionId: remoteSessionId ?? undefined,
-    snapshot,
-    snapshotRef,
-    composerDraftStateRef,
-    composerTextRef,
-    readCurrentDraftConfig: readComposerDraftConfig,
-    readAttachment: runtimeReady ? attachmentRead : undefined,
-    dispatchCommand: dispatchComposerEditCommand,
-    intl,
-  });
-  const composerEditInvalidReasonRef = useRef(composerEdit.invalidReason);
-  composerEditInvalidReasonRef.current = composerEdit.invalidReason;
-  const { finishEdit: finishComposerEdit, editorId: composerEditorId } = composerEdit;
-  const readQueueItems = useCallback(
-    () => (snapshotRef.current?.sessionId === sessionId ? snapshotRef.current.queue.items : null),
-    [sessionId],
-  );
-  const promptApplyEditConfigToQueue = useQueueConfigApplyPrompt({
-    sessionId,
-    readQueueItems,
-    dispatchCommand,
-  });
-
-  /**
-   * composer 编辑态的发送路由：发送按钮与 Enter 不变，
-   * 只把提交改投 editUserQuery / editQueueItem。返回 blocked 让 composer 保留编辑内容。
-   */
-  const submitComposerEdit = useCallback(
-    async (
-      editSession: ComposerEditSession,
-      text: string,
-      options?: ConversationComposerSendOptions,
-    ): Promise<ConversationComposerSendResult> => {
-      const workspaceMode = composerEditWorkspaceModeRef.current;
-      composerEditWorkspaceModeRef.current = "preserve";
-      const current = snapshotRef.current;
-      if (!sessionId || !composerEditKey || current === null) return "blocked";
-      const submission =
-        options?.submission === undefined ? createSubmissionFromComposer() : options.submission;
-      // composer 展示的就是完整附件列表：显式提交完整数组，[] 表示用户删除了全部附件。
-      const attachments = options?.attachments ?? [];
-      const editKey = composerEditKey;
-      if (editSession.target.kind === "userQuery") {
-        const result = await handleEdit(
-          { rowId: editSession.target.rowId, entityId: editSession.target.entityId },
-          text,
-          attachments,
-          workspaceMode,
-          // 引用缺省会让 CLI 回退到原消息的引用；编辑态展示的是完整列表，必须显式提交。
-          options?.conversationQuotes ?? [],
-          submission,
-        );
-        if (result === false) {
-          toast(intl.formatMessage({ id: "chat.composerEdit.saveFailed" }));
-          return "blocked";
-        }
-        if (
-          result.result?.type === "editUserQuery" &&
-          result.result.disposition === "blocked" &&
-          result.result.preview
-        ) {
-          // 「对话 + 文件重置」遇到文件冲突：保持编辑态，由冲突对话框决定是否只重置对话。
-          useComposerEditStore
-            .getState()
-            .update(editKey, { conflictPreview: result.result.preview });
-          return "blocked";
-        }
-        // 编辑态在 composer 结算（附件 adopt）后由 onSubmissionSettled 退出。
-        focusTimelineToLatest();
-        if (submission) promptApplyEditConfigToQueue(submission);
-        return "sent";
-      }
-      const kindMismatch = composerEditQueueKindMismatch(editSession.inputKind, text);
-      if (kindMismatch) {
-        toast(intl.formatMessage({ id: `chat.composerEdit.kindMismatch.${kindMismatch}` }));
-        return "blocked";
-      }
-      const ack = await dispatchCommand(
-        "editQueueItem",
-        {
-          queueItemId: editSession.target.queueItemId,
-          newText: text,
-          editorId: composerEditorId,
-          attachments: [...attachments],
-          // composer 展示的是完整引用列表：显式提交，[] 表示用户移除了全部会话引用。
-          conversationQuotes: options?.conversationQuotes ?? [],
-          ...(submission
-            ? {
-                modelSelection: submission.modelSelection,
-                mode: submission.mode,
-                planEnabled: submission.planEnabled,
-              }
-            : {}),
-        },
-        // Bug 根因：曾按 CAS 携带 baseRevision；运行中 revision 持续递增，提交被 staleRevision
-        // 拒绝后编辑态无法退出（goal 队列 E2E 并发跑时复现）。并发保护改由 CLI 编辑锁承担。
-        sessionId,
-      );
-      if (ack.status === "accepted" || ack.status === "duplicate") {
-        if (submission) promptApplyEditConfigToQueue(submission, editSession.target.queueItemId);
-        return "sent";
-      }
-      logger.warn(`[v4-pane] editQueueItem 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
-      // noop / lockLost 由投影驱动状态条进入失效态；其余失败提示重试，编辑内容都保留。
-      if (ack.status !== "noop" && ack.reasonCode !== "guard.queueEditLockLost") {
-        toast(intl.formatMessage({ id: "chat.composerEdit.saveFailed" }));
-      }
-      return "blocked";
-    },
-    [
-      composerEditKey,
-      composerEditorId,
-      createSubmissionFromComposer,
-      dispatchCommand,
-      focusTimelineToLatest,
-      handleEdit,
-      intl,
-      promptApplyEditConfigToQueue,
-      sessionId,
-    ],
-  );
-
   const handleSendText = useCallback(
     async (
       text: string,
@@ -2617,12 +2269,6 @@ export function SessionPane({
           throw error;
         }
       }
-      const editSession =
-        !sessionBoundInput && composerEditKey ? getComposerEditSession(composerEditKey) : undefined;
-      if (editSession && composerEditInvalidReasonRef.current === null) {
-        return submitComposerEdit(editSession, text, options);
-      }
-      // 失效态的发送是普通新消息；结算后同样由 onSubmissionSettled 退出编辑态并恢复原草稿。
       return sendComposerText(text, options);
     },
     [
@@ -2631,50 +2277,19 @@ export function SessionPane({
       sessionBoundInput,
       sessionId,
       intl,
-      submitComposerEdit,
-      composerEditKey,
       conversationExtension,
       dispatchCommand,
       waitForDraftSession,
     ],
   );
-  const handleComposerSubmissionSettled = useCallback(
-    (scopeId: string, commandId?: string | null) => {
-      const accepted = firstSendAcceptedRef.current;
-      // 旧 scope 的附件可能晚到；只能消费同一命令的首发回调，不能提升新草稿。
-      if (accepted && accepted.commandId === commandId) {
-        firstSendAcceptedRef.current = null;
-        accepted.settle();
-      }
-      if (!composerEditKey) return;
-      const editSession = getComposerEditSession(composerEditKey);
-      // 只结束本次提交所属的编辑；提交期间已切换到另一编辑目标时保持新编辑态。
-      if (editSession?.scopeId !== scopeId) return;
-      // 提交成功：回到原草稿时保留编辑态的模型与 mode。
-      keepEditConfigOnExit(scopeId);
-      finishComposerEdit();
-    },
-    [composerEditKey, finishComposerEdit, keepEditConfigOnExit],
-  );
-
-  const handleComposerEditRewindWorkspace = useCallback(() => {
-    composerEditWorkspaceModeRef.current = "rewind";
-    setComposerEditSubmitRequest((request) => request + 1);
-  }, []);
-  const handleComposerEditConflictConversationOnly = useCallback(() => {
-    if (composerEditKey) {
-      useComposerEditStore.getState().update(composerEditKey, { conflictPreview: undefined });
+  const handleComposerSubmissionSettled = useCallback((commandId?: string | null) => {
+    const accepted = firstSendAcceptedRef.current;
+    // 旧 scope 的附件可能晚到；只能消费同一命令的首发回调，不能提升新草稿。
+    if (accepted && accepted.commandId === commandId) {
+      firstSendAcceptedRef.current = null;
+      accepted.settle();
     }
-    composerEditWorkspaceModeRef.current = "preserve";
-    setComposerEditSubmitRequest((request) => request + 1);
-  }, [composerEditKey]);
-  const handleComposerEditConflictOpenChange = useCallback(
-    (open: boolean) => {
-      if (open || !composerEditKey) return;
-      useComposerEditStore.getState().update(composerEditKey, { conflictPreview: undefined });
-    },
-    [composerEditKey],
-  );
+  }, []);
 
   const dispatchRetryTurn = useCallback(
     async (target: ConversationRowTarget): Promise<CommandAck> => {
@@ -2703,6 +2318,22 @@ export function SessionPane({
         });
     },
     [dispatchRetryTurn],
+  );
+
+  const handleReleaseQueueItemEditLock = useCallback(
+    (queueItemId: string) => {
+      if (!sessionId) return;
+      void dispatchCommand("releaseQueueItemEdit", { queueItemId }, sessionId)
+        .then((ack) => {
+          if (ack.status !== "accepted" && ack.status !== "noop") {
+            logger.warn(`[v4-pane] 释放队列编辑锁失败: ${ack.status} ${ack.reasonCode ?? ""}`);
+          }
+        })
+        .catch((error: unknown) => {
+          logger.warn("[v4-pane] 释放队列编辑锁失败", error);
+        });
+    },
+    [dispatchCommand, sessionId],
   );
 
   const handleDeleteQueueItem = useCallback(
@@ -3279,9 +2910,6 @@ export function SessionPane({
   // 完全读取 row.actions.canRetry，禁止再用 pane phase 形成第二套 guard。
   const retryActionsEnabled = !sessionBoundInput && runtimeReady && !readOnly && Boolean(sessionId);
 
-  // editUserQuery 已由 command 层防御 latest real user query，并在 running
-  // 提交时先 stop barrier 再 rewind/rerun；UI 不应再用 completed gate 把入口整轮隐藏。
-  const editActionsEnabled = !sessionBoundInput && runtimeReady && !readOnly && Boolean(sessionId);
   const isDraft = sessionId === null;
   // 滚动恢复必须使用与 sessionId 匹配的 lease projection。切换 session 的 render 与
   // passive effect 不在同一时刻，旧 lease 的 rows 若提前交给 timeline，会让新记忆按旧
@@ -3290,11 +2918,8 @@ export function SessionPane({
     !isDraft && (lease === null || sessionLeaseReady) && snapshot?.sessionId === sessionId
       ? snapshot
       : null;
-  const timelineRows = timelineSnapshot
-    ? (state.editPresentation?.rows ?? timelineSnapshot.rows)
-    : null;
+  const timelineRows = timelineSnapshot?.rows ?? null;
   const initialDraftConfigForDiagnostics = isDraft ? resolveInitialDraftConfig() : undefined;
-  const telemetryDraftConfig = draftConfig;
   // CLI V4 projection 是 running/count/manifest 的唯一权威；renderer 不再在 spawn
   // 事件后另发查询拼接第二份状态，避免并发 child 的 in-flight refresh 丢更新。
   const subagents = snapshot?.subagents ?? EMPTY_SUBAGENT_PROJECTION;
@@ -3487,40 +3112,6 @@ export function SessionPane({
     sessionModelUnavailable,
   ]);
   const composerError = composerBanner?.error ?? null;
-  const retryConfigReadRow = snapshot?.rows.window.findLast(
-    (row) => row.kind === "userInput" && row.origin === "realUser",
-  );
-  const retryConfigReadEnabled =
-    retryActionsEnabled &&
-    !isRunning &&
-    isRequestVerificationConfigNetworkError(composerError) &&
-    retryConfigReadRow?.actions?.canEdit === true &&
-    Boolean(retryConfigReadRow.entityId);
-  const handleRetryConfigRead = useCallback(() => {
-    const current = snapshotRef.current;
-    if (
-      !retryActionsEnabled ||
-      !current ||
-      current.control.canStop ||
-      !isRequestVerificationConfigNetworkError(current.control.lastError)
-    )
-      return;
-    const row = current.rows.window.findLast(
-      (item) => item.kind === "userInput" && item.origin === "realUser",
-    );
-    if (!row || row.kind !== "userInput" || !row.actions?.canEdit || !row.entityId) return;
-    // 配置失败时没有 assistant 行；复用权威 edit 命令重跑原输入，保留附件且不追加第二条消息。
-    const text = row.epilogueStart === undefined ? row.text : row.text.slice(0, row.epilogueStart);
-    void handleEdit(
-      { rowId: row.rowId, entityId: row.entityId },
-      text,
-      row.attachments,
-      "preserve",
-      row.conversationQuotes,
-    ).catch((error: unknown) => {
-      logger.warn("[v4-pane] 配置读取失败后重试原消息失败", { error });
-    });
-  }, [handleEdit, retryActionsEnabled]);
   useEffect(() => {
     setSendSubmissionError(null);
     setDismissedModelUnavailableKey(null);
@@ -3806,7 +3397,6 @@ export function SessionPane({
           ? Boolean(snapshot?.config.modelSelection) && !pendingSend
           : composerSubmissionReady) &&
         runtimeReady &&
-        !recoveringDraft &&
         !modelSelectionPending
       }
       stageComposerContent={stageComposerContent}
@@ -3816,7 +3406,6 @@ export function SessionPane({
       persistComposerContent={persistComposerContent}
       commandRegistry={commandRegistry}
       createSubmissionFromComposer={sessionBoundInput ? undefined : createSubmissionFromComposer}
-      telemetryDraftConfig={telemetryDraftConfig}
       contextHeader={isDraft ? draftComposerHeader : undefined}
       centered={isDraft && !embedded}
       blockingRequestId={blockingInteractionId}
@@ -3839,8 +3428,7 @@ export function SessionPane({
         connecting ||
         (sessionBoundInput && !runtimeReady) ||
         errored ||
-        draftRuntimeRebuilding ||
-        (!sessionBoundInput && composerEdit.pendingLockQueueItemId !== null)
+        draftRuntimeRebuilding
       }
       workspacePath={workspacePath}
       workspaceIdentity={workspaceIdentity}
@@ -3853,26 +3441,7 @@ export function SessionPane({
       onConnectionReplaced={sessionBoundInput ? undefined : onConnectionReplaced}
       provider={provider}
       onSendText={handleSendText}
-      onDraftStateChange={handleComposerDraftStateChange}
-      onTextChange={handleComposerTextChange}
       onSubmissionSettled={handleComposerSubmissionSettled}
-      draftScopeId={sessionBoundInput ? undefined : composerEditScopeId}
-      editFocusRequest={sessionBoundInput ? 0 : (composerEdit.editSession?.focusRequest ?? 0)}
-      editSubmitRequest={sessionBoundInput ? 0 : composerEditSubmitRequest}
-      editBar={
-        !sessionBoundInput && composerEdit.editSession ? (
-          <ComposerEditBar
-            target={composerEdit.editSession.target}
-            invalidReason={composerEdit.invalidReason}
-            workspaceRewind={composerEdit.editSession.workspaceRewind}
-            submitting={state.optimisticCommands.some(
-              (command) => command.type === "editUserQuery" || command.type === "editQueueItem",
-            )}
-            onRewindWorkspace={handleComposerEditRewindWorkspace}
-            onCancel={composerEdit.cancelEdit}
-          />
-        ) : undefined
-      }
       onStop={handleStopFromButton}
       onSelectModel={handleSelectModel}
       onSelectThought={handleSelectThought}
@@ -3889,7 +3458,6 @@ export function SessionPane({
       error={composerError}
       onDismissError={handleDismissComposerError}
       onRetryInitialization={readOnly ? undefined : handleRetrySubscribe}
-      onRetryError={!readOnly && retryConfigReadEnabled ? handleRetryConfigRead : undefined}
       onOpenModelSettings={onOpenModelSettings}
       modelConfigTarget={modelConfigTarget}
       onOpenCodeViewer={onOpenCodeViewer}
@@ -3965,17 +3533,7 @@ export function SessionPane({
           key="conversation-queue"
           queue={pendingGuideProjection?.visibleQueue ?? snapshot.queue}
           onDeleteItem={handleDeleteQueueItem}
-          onEditItem={composerEdit.beginQueueItemEdit}
-          pendingEditQueueItemId={composerEdit.pendingLockQueueItemId}
-          editorId={composerEdit.editorId}
-          activeEditQueueItemId={
-            composerEdit.editSession?.target.kind === "queueItem"
-              ? composerEdit.editSession.target.queueItemId
-              : null
-          }
-          activeEditLockConfirmed={composerEdit.editSession?.lockConfirmed ?? false}
-          onReleaseEditLock={composerEdit.releaseQueueItemEditLock}
-          onFocusEditInComposer={composerEdit.requestEditFocus}
+          onReleaseEditLock={handleReleaseQueueItemEditLock}
           onSendNow={handleSendQueuedNow}
           onMoveItem={handleReorderQueueItem}
           onResume={handleResumeQueue}
@@ -3998,6 +3556,7 @@ export function SessionPane({
           remoteSessionId={remoteSessionId ?? undefined}
           provider={provider}
           snapshot={snapshot}
+          commandRegistry={commandRegistry}
         />
       ) : null}
       {agentView.agents.length > 0 ? (
@@ -4044,13 +3603,6 @@ export function SessionPane({
       ) : (
         composerNode
       )}
-      {!viewingSubagent && !sessionBoundInput && composerEdit.editSession?.conflictPreview ? (
-        <ConversationEditConflictDialog
-          onOpenChange={handleComposerEditConflictOpenChange}
-          preview={composerEdit.editSession.conflictPreview}
-          onConversationOnly={handleComposerEditConflictConversationOnly}
-        />
-      ) : null}
     </>
   );
   // 分享浮窗不再替换输入区，保持 Composer 与对话滚动位置稳定。
@@ -4214,21 +3766,16 @@ export function SessionPane({
             scrollMemoryKey={viewingSubagent ? null : timelineScrollMemoryKey}
             rowContext={subagentRowContext ?? rowContext}
             onRetry={!viewingSubagent && retryActionsEnabled ? handleRetry : undefined}
-            onEdit={
-              !viewingSubagent && editActionsEnabled ? composerEdit.beginUserQueryEdit : undefined
-            }
             canLoadOlder={
               viewingSubagent
                 ? !subagentNeedsStatus && agentView.hasOlder
-                : !state.editPresentation && !!timelineSnapshot && hasOlderRows(timelineSnapshot)
+                : !!timelineSnapshot && hasOlderRows(timelineSnapshot)
             }
             loadingOlder={
               viewingSubagent ? agentView.loading : !!timelineSnapshot && state.loadingOlder
             }
             onLoadOlder={viewingSubagent ? agentView.loadOlder : handleLoadOlder}
-            onLoadAllOlder={
-              viewingSubagent || state.editPresentation ? undefined : handleLoadAllOlder
-            }
+            onLoadAllOlder={viewingSubagent ? undefined : handleLoadAllOlder}
             turnNavigatorDirectoryRevision={
               viewingSubagent ? undefined : state.turnNavigatorDirectoryRevision
             }

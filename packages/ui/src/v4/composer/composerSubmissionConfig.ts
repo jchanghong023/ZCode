@@ -1,8 +1,8 @@
 import { resolveExecutionState, type ModelSelection } from "@zcode/shared";
 import { submissionModeSchema, type SubmissionMode } from "@zcode/shared/zcode-protocol-v4";
 import type { WebModelSelectionView } from "@zcode/services";
-import { validateModelSelectionOptions } from "@zcode/provider";
 import type { ModelSelectionState } from "@/hooks/useModelSelectionView.js";
+import { validateModelSelectionOptions } from "@/lib/modelSelection/index.js";
 import type { ZCodeUiError } from "@/lib/zcodeUiError.js";
 
 export interface ComposerSubmissionConfig {
@@ -48,6 +48,14 @@ export function createComposerSubmissionConfig(
 /** 与 CLI 旧协议拒绝、restoreWarning 共用的稳定 code；ChatErrorBanner 按它本地化。 */
 export const SESSION_MODEL_UNAVAILABLE_ERROR_CODE = "ZCODE_RUNTIME_MODEL_UNAVAILABLE";
 
+/** 思考档位失效与「模型不可用」是两种可操作事件：动作指向档位选择，而非重选模型。 */
+export const SESSION_REASONING_UNAVAILABLE_ERROR_CODE = "ZCODE_RUNTIME_REASONING_UNAVAILABLE";
+
+const SESSION_REASONING_UNAVAILABLE_ISSUES = new Set<WebModelSelectionView["selectionIssue"]>([
+  "reasoning-level-missing",
+  "reasoning-level-not-supported",
+]);
+
 /** 会话原选择在当前 Registry 视图里解析不出可执行模型的三种原因；档位问题不属于「模型不可用」。 */
 const SESSION_MODEL_UNAVAILABLE_ISSUES = new Set<WebModelSelectionView["selectionIssue"]>([
   "provider-not-found",
@@ -86,12 +94,18 @@ export function resolveSessionModelUnavailable(params: {
   const { sessionId, modelSelection, modelSelectionState } = params;
   if (!sessionId || !modelSelection || modelSelectionState.status !== "ready") return null;
   const issue = modelSelectionState.view.selectionIssue;
-  if (!issue || !SESSION_MODEL_UNAVAILABLE_ISSUES.has(issue)) return null;
+  if (!issue) return null;
+  const reasoningIssue = SESSION_REASONING_UNAVAILABLE_ISSUES.has(issue);
+  if (!reasoningIssue && !SESSION_MODEL_UNAVAILABLE_ISSUES.has(issue)) return null;
   return {
     key: `${issue}:${modelSelection.providerId}/${modelSelection.modelId}`,
     error: {
-      code: SESSION_MODEL_UNAVAILABLE_ERROR_CODE,
-      message: `The session model selection is unavailable in the current model registry (${issue}).`,
+      code: reasoningIssue
+        ? SESSION_REASONING_UNAVAILABLE_ERROR_CODE
+        : SESSION_MODEL_UNAVAILABLE_ERROR_CODE,
+      message: reasoningIssue
+        ? `The session reasoning level is unavailable for the current model (${issue}).`
+        : `The session model selection is unavailable in the current model registry (${issue}).`,
     },
   };
 }

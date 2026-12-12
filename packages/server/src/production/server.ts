@@ -31,6 +31,8 @@ export async function startProduction(options: {
   if (config.zone === "yellow" && config.cloud === "mock") {
     process.env["ZCODE_CLOUDDRAGON_MOCK_DB"] ||= resolve(config.root, "clouddragon.sqlite");
   }
+  // 准备 SDK 可能阻塞在安装或跨实例锁上，需在监听前先反馈启动阶段。
+  logger.info(undefined, "正在准备 OMP SDK");
   const sdk = await options.sdk();
   const { openProduction, fileTransfer, startRedZoneImport, AIReqService } =
     await import("../aireq/contract.js");

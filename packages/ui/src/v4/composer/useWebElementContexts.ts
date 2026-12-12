@@ -3,7 +3,6 @@ import {
   getWebElementContextWorkspaceKey,
   type WebElementContextComposerAttachment,
 } from "@/lib/webElementContext.js";
-import { isComposerEditScopeId } from "@/composer-edit-mode/contract.js";
 
 export interface UseWebElementContextsOptions {
   workspacePath: string;
@@ -19,26 +18,11 @@ export interface UseWebElementContextsResult {
   removeSentContexts: (ids: string[]) => void;
 }
 
-// 按 composer 草稿 scope 缓存未发送的网页元素上下文；切任务或进入/退出编辑态后切回原样恢复。
+// 按 composer 草稿 scope 缓存未发送的网页元素上下文；切回任务时恢复。
 const scopedWebElementContexts = new Map<string, readonly WebElementContextComposerAttachment[]>();
 
 function webElementScopeKey(workspaceKey: string, scopeId: string | null) {
   return `${workspaceKey}\0${scopeId ?? ""}`;
-}
-
-/** 进入编辑态前为 edit scope 预置待编辑消息的网页元素上下文。 */
-export function seedWebElementContextsForScope(
-  workspacePath: string,
-  workspaceIdentity: string | undefined,
-  scopeId: string,
-  contexts: readonly WebElementContextComposerAttachment[],
-) {
-  const key = webElementScopeKey(
-    getWebElementContextWorkspaceKey(workspacePath, workspaceIdentity),
-    scopeId,
-  );
-  if (contexts.length > 0) scopedWebElementContexts.set(key, [...contexts]);
-  else scopedWebElementContexts.delete(key);
 }
 
 export function useWebElementContexts({
@@ -57,8 +41,7 @@ export function useWebElementContexts({
     const previousKey = scopeKeyRef.current;
     if (previousKey === scopeKey) return;
     if (previousKey !== null) {
-      // composer 编辑态的 edit scope 用完即弃，不缓存。
-      if (contextsRef.current.length > 0 && !isComposerEditScopeId(previousKey))
+      if (contextsRef.current.length > 0)
         scopedWebElementContexts.set(previousKey, contextsRef.current);
       else scopedWebElementContexts.delete(previousKey);
     }
@@ -71,7 +54,7 @@ export function useWebElementContexts({
     () => () => {
       // composer 卸载（关闭分屏等）时保留当前 scope 的未发送上下文。
       const key = scopeKeyRef.current;
-      if (key !== null && contextsRef.current.length > 0 && !isComposerEditScopeId(key))
+      if (key !== null && contextsRef.current.length > 0)
         scopedWebElementContexts.set(key, contextsRef.current);
     },
     [],

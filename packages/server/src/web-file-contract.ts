@@ -1,9 +1,11 @@
+import { WORKSPACE_FILE_SEARCH_DISPLAY_CAP } from "@zcode/shared/workspaceFileSearch";
 import { z } from "zod";
 
 export const workspaceFileSearchInputSchema = z.strictObject({
   rootPath: z.string(),
   query: z.string(),
-  limit: z.number().optional(),
+  // 两个搜索入口必须在遍历前拒绝小数和超限值，不能由实现各自截断。
+  limit: z.int().min(0).max(WORKSPACE_FILE_SEARCH_DISPLAY_CAP).optional(),
 });
 export const filePathInputSchema = z.strictObject({ path: z.string() });
 export const existingFilesInputSchema = z.strictObject({ paths: z.array(z.string()) });

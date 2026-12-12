@@ -62,10 +62,7 @@ import { ConversationWorkflowDigests } from "@/v4/ConversationWorkflowDigests.js
 import { ConversationWorkflowCompletion } from "@/v4/ConversationWorkflowCompletion.js";
 import { resolveWorkflowTurnDigests } from "@/v4/workflowTurnDigests.js";
 import { resolveWorkflowTurnCompletion } from "@/v4/workflowTurnCompletion.js";
-import {
-  ConversationAssistantTextActions,
-  type UserInputEditHandler,
-} from "@/v4/ConversationRowView.js";
+import { ConversationAssistantTextActions } from "@/v4/ConversationRowView.js";
 import { type ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import type {
   AssistantWorkRow,
@@ -83,7 +80,6 @@ interface ConversationTurnGroupProps {
   apiRetry?: ApiRetryState | null;
   context: ConversationRowRenderContext;
   onRetry?: (target: ConversationRowTarget) => void;
-  onEdit?: UserInputEditHandler;
   showPairedSubagentSummary?: boolean;
   /** 会话首轮：顶部留白由 Timeline 的状态胶囊 inset 提供，本轮不再留顶部 padding。 */
   topClearedByTimeline?: boolean;
@@ -464,7 +460,9 @@ function AssistantHistoryStatus({
     locale,
   );
   const label =
-    segment.workStatus?.state === "interrupted"
+    segment.workStatus?.state === "failed"
+      ? intl.formatMessage({ id: "chat.history.failed" })
+      : segment.workStatus?.state === "interrupted"
       ? intl.formatMessage({
           id: "chat.history.stopped",
         })
@@ -547,7 +545,6 @@ function ConversationWorkSegmentFlow({
   turnRunning,
   context,
   onRetry,
-  onEdit,
   assistantCopyText,
   assistantPreviewCards,
   assistantPreviewCardsAutoOpenKey,
@@ -558,7 +555,6 @@ function ConversationWorkSegmentFlow({
   turnRunning: boolean;
   context: ConversationRowRenderContext;
   onRetry?: (target: ConversationRowTarget) => void;
-  onEdit?: ConversationTurnGroupProps["onEdit"];
   assistantCopyText?: string;
   assistantPreviewCards: AssistantPreviewCard[];
   assistantPreviewCardsAutoOpenKey?: string;
@@ -604,7 +600,6 @@ function ConversationWorkSegmentFlow({
             <ConversationTurnRow
               row={item.row}
               context={context}
-              onEdit={item.row.actions?.canEdit === true ? onEdit : undefined}
             />
           );
           content = userRow;
@@ -664,7 +659,6 @@ function ConversationTurnFlow({
   apiRetry,
   context,
   onRetry,
-  onEdit,
   assistantCopyText,
   assistantPreviewCardsAutoOpenKey,
   showPairedSubagentSummary,
@@ -673,7 +667,6 @@ function ConversationTurnFlow({
   apiRetry: ApiRetryState | null;
   context: ConversationRowRenderContext;
   onRetry?: (target: ConversationRowTarget) => void;
-  onEdit?: ConversationTurnGroupProps["onEdit"];
   assistantCopyText?: string;
   assistantPreviewCardsAutoOpenKey?: string;
   showPairedSubagentSummary?: boolean;
@@ -758,7 +751,6 @@ function ConversationTurnFlow({
           turnRunning={unit.isRunning}
           context={context}
           onRetry={onRetry}
-          onEdit={onEdit}
           assistantCopyText={assistantCopyText}
           assistantPreviewCards={assistantPreviewCards}
           assistantPreviewCardsAutoOpenKey={assistantPreviewCardsAutoOpenKey}
@@ -1000,7 +992,6 @@ function ConversationTurnGroupImpl({
   apiRetry = null,
   context,
   onRetry,
-  onEdit,
   topClearedByTimeline = false,
   showPairedSubagentSummary,
 }: ConversationTurnGroupProps) {
@@ -1027,7 +1018,9 @@ function ConversationTurnGroupImpl({
   // 判据用 latestAssistantTextRow.state 而不是 unit.isRunning：回合可能还在跑
   // （模型说完一段正在调工具），但最新文本行已经终态，那时 copyText 仍须可用。
   const assistantTextTerminal =
-    latestAssistantTextRow?.state === "complete" || latestAssistantTextRow?.state === "interrupted";
+    latestAssistantTextRow?.state === "complete" ||
+    latestAssistantTextRow?.state === "interrupted" ||
+    latestAssistantTextRow?.state === "failed";
   const assistantCopyText = useMemo(
     () =>
       assistantTextTerminal
@@ -1104,7 +1097,9 @@ function ConversationTurnGroupImpl({
   );
   const canRenderAssistantActions =
     !unit.timelineOnly &&
-    latestAssistantTextRow?.state === "complete" &&
+    (latestAssistantTextRow?.state === "complete" ||
+      latestAssistantTextRow?.state === "interrupted" ||
+      latestAssistantTextRow?.state === "failed") &&
     assistantCopyText !== undefined;
   const hasHookActions =
     // Hook action 与 copy/feedback/fork 共用 turn eligibility；
@@ -1182,7 +1177,6 @@ function ConversationTurnGroupImpl({
                     key={`${row.rowId}:${row.entityId ?? ""}`}
                     row={row}
                     context={context}
-                    onEdit={row.actions?.canEdit === true ? onEdit : undefined}
                   />
                 ))}
                 <ConversationBackgroundResultWork
@@ -1207,7 +1201,6 @@ function ConversationTurnGroupImpl({
                 context={assistantRowContext}
                 showPairedSubagentSummary={showPairedSubagentSummary}
                 onRetry={onRetry}
-                onEdit={onEdit}
                 assistantCopyText={assistantCopyText}
                 assistantPreviewCardsAutoOpenKey={
                   assistantPreviewPptxAutoOpenTarget?.turnId === unit.turnId
@@ -1267,7 +1260,17 @@ function ConversationTurnGroupImpl({
                 text={assistantCopyText}
                 createdAt={latestAssistantTextRow.createdAt}
                 compactForRemoteControl={context.compactForRemoteControl}
-                onRetry={canRetryLatestAssistant ? onRetry : undefined}
+                retryTarget={
+                  canRetryLatestAssistant && onRetry && latestAssistantTextRow.entityId
+                    ? {
+                        target: {
+                          rowId: latestAssistantTextRow.rowId,
+                          entityId: latestAssistantTextRow.entityId,
+                        },
+                        onRetry,
+                      }
+                    : undefined
+                }
                 hookInvocations={unit.hookInvocations}
                 turnId={unit.turnId}
                 className={cn(
@@ -1307,7 +1310,6 @@ function ConversationTurnGroupImpl({
             apiRetry={apiRetry}
             context={assistantRowContext}
             showPairedSubagentSummary={showPairedSubagentSummary}
-            onEdit={onEdit}
             assistantCopyText={assistantCopyText}
           />
         )}

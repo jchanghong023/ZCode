@@ -1,6 +1,14 @@
 import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
-import type { OmpSessionManager } from "./omp.js";
-import { tuiChatFileVersion, type TuiChatSource } from "./tui-chat-history.js";
+import type { ProductionStore } from "../aireq/contract.js";
+import { ompHasPendingWork } from "./omp-native-events.js";
+import type { OmpSubagents } from "./omp-subagents.js";
+import type { OmpSessionManager, SdkModules } from "./omp.js";
+import {
+  TuiChatHistory,
+  TuiChatConflict,
+  tuiChatFileVersion,
+  type TuiChatSource,
+} from "./tui-chat-history.js";
 
 // SDK disposal writes its exit breadcrumb before manager.close() releases the
 // native writer. Stamp the existing Web projection at that boundary, not after
@@ -115,4 +123,35 @@ export async function renameSharedJournal(
     version,
     ...(source.statusVersion === before && { statusVersion: version }),
   };
+}
+
+export async function deleteChatJournal(
+  sdk: SdkModules,
+  store: ProductionStore,
+  subagents: OmpSubagents,
+  sessionId: string,
+  directory: string,
+  source?: TuiChatSource,
+) {
+  const key = JSON.stringify(["chat", sessionId, null]);
+  const file = source ? source.file : store.get<string>("omp-file:" + key);
+  if (!file) throw new TuiChatConflict("没有可删除的 OMP 会话文件。");
+  const owner = subagents.getOwner(key);
+  if (owner) {
+    if (owner.active || owner.pendingChildren.size || ompHasPendingWork(owner.session))
+      throw new TuiChatConflict("会话仍有任务在运行。");
+    await subagents.disposeOwner(key, owner);
+  }
+  // 与 TUI /delete 共用 SDK 的日志及关联文件删除操作，路径只取自服务端绑定。
+  const manager = source
+    ? (await new TuiChatHistory(sdk).open({ ...source, file }, directory, sessionId, true))?.manager
+    : await sdk.SessionManager.open(file, undefined, undefined, { throwIfMissing: true });
+  if (!manager) throw new TuiChatConflict("无法打开原 OMP 会话。");
+  try {
+    if (manager.isOwnedElsewhere()) throw new TuiChatConflict("OMP 会话当前不可写。");
+    await manager.dropSession(file);
+  } finally {
+    await manager.close();
+  }
+  if (!source) store.set("omp-file:" + key, null);
 }

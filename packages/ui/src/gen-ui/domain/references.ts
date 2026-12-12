@@ -20,6 +20,16 @@ const jsonString = String.raw`"(?:[^"\\\r\n]|\\.)*"`;
 const jsonParameterPrefix = new RegExp(
   String.raw`^\s*(?:${jsonString}\s*:\s*${jsonString}\s*,\s*)*(?:${jsonString}(?:\s*:\s*(?:${jsonString})?)?)?\s*$`,
 );
+/**
+ * 正文投影：Web 不装配 gen-ui 卡片宿主，指令不能作为字面标记上屏；
+ * 只保留普通文本片段，代码区内的同名文本由解析器原样保留。
+ */
+export function stripAssistantGenUiDirectives(text: string, completed = true): string {
+  return projectGenUiReferences(text, completed)
+    .map((part) => (part.kind === "text" ? part.text : ""))
+    .join("");
+}
+
 export function projectGenUiReferences(text: string, completed: boolean): GenUiPart[] {
   const ranges = findMarkdownCodeRanges(text);
   const parts: GenUiPart[] = [];

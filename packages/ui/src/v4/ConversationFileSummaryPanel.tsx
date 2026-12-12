@@ -17,7 +17,6 @@ import { toWorkspaceRelativePath } from "@/lib/taskChangeSummary.js";
 import { buildChangeSummaryFilePreviewSource } from "@/messageChangeSummaryPreview.js";
 import { OpenSplitButton } from "@/OpenSplitButton.js";
 import { EditInlineDiffContent } from "@/ToolCallBlocks/renderers/EditInlineDiffContent.js";
-import { collectGenUiSourcePaths, matchesGenUiSourcePath } from "@/gen-ui/contract.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 
 type FileChangeItem = V4ConversationFileChangesResult["items"][number];
@@ -68,19 +67,15 @@ function openDiff(
 export function ConversationFileSummaryPanel({
   header,
   context,
-  assistantText = "",
   details,
   readOnlyPatches,
   showTotals = true,
 }: ConversationFileSummaryPanelProps) {
   const { intl } = useZCodeIntl();
-  const genUiSources = useMemo(() => collectGenUiSourcePaths(assistantText), [assistantText]);
   const [open, setOpen] = useState(false);
   const [reviewPath, setReviewPath] = useState<string>();
-  const items = useMemo(
-    () => details?.items.filter((item) => !matchesGenUiSourcePath(item.path, genUiSources)) ?? [],
-    [details, genUiSources],
-  );
+  // 正文不渲染 gen-ui 卡片，文件必须按普通文件留在摘要里，不能按“正文已展示”过滤。
+  const items = useMemo(() => details?.items ?? [], [details]);
   const summary =
     details && items.length !== details.items.length && header.fileChanges
       ? {

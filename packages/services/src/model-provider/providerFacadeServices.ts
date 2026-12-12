@@ -1,8 +1,6 @@
 import { ServiceChannels } from "@zcode/shared/channels";
-import type { ModelSelectionView, ModelSelectionViewInput } from "@zcode/provider";
+import type { ModelSelectionView, ModelSelectionViewInput } from "@zcode/shared";
 import { createServiceDescriptor } from "../descriptors.js";
-
-export type { ModelSelectionView, ModelSelectionViewInput } from "@zcode/provider";
 
 type ModelSelectionProvider = ModelSelectionView["providers"][number];
 type ModelSelectionModel = ModelSelectionProvider["models"][number];

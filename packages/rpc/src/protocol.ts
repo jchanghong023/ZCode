@@ -30,6 +30,8 @@ export interface IMessagePassingProtocol {
    * 内存队列等无连接语义的实现可缺省，上层按“永不关闭”处理。
    */
   readonly onClose?: Event<void>;
+  /** 协议错误需要终止实际传输；没有连接的内存协议无需实现。 */
+  disconnect?(): void;
   drain?(): Promise<void>;
 }
 
@@ -100,6 +102,11 @@ export class ChunkStream {
   acceptChunk(chunk: VSBuffer): void {
     this.chunks.push(chunk);
     this.totalLength += chunk.byteLength;
+  }
+
+  clear(): void {
+    this.chunks.length = 0;
+    this.totalLength = 0;
   }
 
   /**
@@ -254,6 +261,7 @@ export class SocketProtocol implements IMessagePassingProtocol {
   constructor(private socket: ISocket) {
     this.disposables.add(
       socket.onData((data) => {
+        if (this.closed) return;
         this.chunkStream.acceptChunk(data);
         this.readMessages();
       }),
@@ -269,6 +277,7 @@ export class SocketProtocol implements IMessagePassingProtocol {
       return;
     }
     this.closed = true;
+    this.chunkStream.clear();
     this._onClose.fire();
   }
 
@@ -284,7 +293,8 @@ export class SocketProtocol implements IMessagePassingProtocol {
   }
 
   private readMessages(): void {
-    while (true) {
+    // 收帧回调可能因协议错误主动断开；同一批缓冲中的后续帧不得再读。
+    while (!this.closed) {
       const header = this.chunkStream.peek(HEADER_SIZE);
       if (!header) {
         break;
@@ -324,6 +334,11 @@ export class SocketProtocol implements IMessagePassingProtocol {
 
   async drain(): Promise<void> {
     return this.socket.drain();
+  }
+
+  disconnect(): void {
+    this.dispose();
+    this.socket.dispose();
   }
 
   dispose(): void {

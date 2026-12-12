@@ -13,8 +13,7 @@
       "@zcode/services/aireq": ["../../packages/services/src/aireq/index.ts"],
       "@zcode/shared": ["../../packages/shared/src/index.ts"],
       "@zcode/shared/zcode-protocol-v4": ["../../packages/shared/src/zcode-protocol-v4/index.ts"],
-      "@zcode/rpc": ["../../packages/rpc/src/index.ts"],
-      "@zcode/provider": ["../../packages/provider/src/index.ts"]
+      "@zcode/rpc": ["../../packages/rpc/src/index.ts"]
     },
     "types": ["node", "bun"]
   },
@@ -34,9 +33,6 @@
     },
     {
       "path": "../../packages/client"
-    },
-    {
-      "path": "../../packages/provider"
     },
     {
       "path": "../../packages/server"

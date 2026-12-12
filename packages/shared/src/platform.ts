@@ -6,7 +6,7 @@ import type {
   WSLConnectOptions,
 } from "./remoteTarget.js";
 import type { ArmsCustomEventPayload, RendererTelemetryEventPayload } from "./telemetry.js";
-import type { BrowserViewportSize } from "./browser-use/command-metadata.js";
+import type { BrowserViewportSize } from "./zcode-protocol/browser.js";
 export interface AppNavigationTarget {
   workspacePath: string;
   workspaceIdentity?: string;

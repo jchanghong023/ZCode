@@ -7,9 +7,8 @@ import {
   isPptxElementReferenceAddToChatEvent,
   type PptxElementReference,
 } from "@/lib/pptxElementReference.js";
-import { isComposerEditScopeId } from "@/composer-edit-mode/contract.js";
 
-// 按 composer 草稿 scope 缓存未发送的 PPTX 元素引用；切任务或进入/退出编辑态后切回原样恢复。
+// 按 composer 草稿 scope 缓存未发送的 PPTX 元素引用；切回任务时恢复。
 const scopedPptxElementReferences = new Map<string, readonly PptxElementReference[]>();
 
 function pptxScopeKey(
@@ -18,21 +17,6 @@ function pptxScopeKey(
   scopeId: string | null,
 ) {
   return `${workspaceKey}\0${remoteSessionId ?? ""}\0${scopeId ?? ""}`;
-}
-
-/** 进入编辑态前为 edit scope 预置待编辑消息的 PPTX 元素引用。 */
-export function seedPptxElementReferencesForScope(
-  options: { workspacePath: string; workspaceIdentity?: string; remoteSessionId?: string },
-  scopeId: string,
-  references: readonly PptxElementReference[],
-) {
-  const key = pptxScopeKey(
-    getPptxElementReferenceWorkspaceKey(options.workspacePath, options.workspaceIdentity),
-    options.remoteSessionId,
-    scopeId,
-  );
-  if (references.length > 0) scopedPptxElementReferences.set(key, [...references]);
-  else scopedPptxElementReferences.delete(key);
 }
 
 export function usePptxElementReferences(options: {
@@ -60,8 +44,7 @@ export function usePptxElementReferences(options: {
     const previousKey = scopeKeyRef.current;
     if (previousKey === scopeKey) return;
     if (previousKey !== null) {
-      // composer 编辑态的 edit scope 用完即弃，不缓存。
-      if (referencesRef.current.length > 0 && !isComposerEditScopeId(previousKey))
+      if (referencesRef.current.length > 0)
         scopedPptxElementReferences.set(previousKey, referencesRef.current);
       else scopedPptxElementReferences.delete(previousKey);
     }
@@ -73,7 +56,7 @@ export function usePptxElementReferences(options: {
   useEffect(
     () => () => {
       const key = scopeKeyRef.current;
-      if (key !== null && referencesRef.current.length > 0 && !isComposerEditScopeId(key))
+      if (key !== null && referencesRef.current.length > 0)
         scopedPptxElementReferences.set(key, referencesRef.current);
     },
     [],

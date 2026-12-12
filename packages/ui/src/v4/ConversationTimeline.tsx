@@ -32,7 +32,6 @@ import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { ScopedErrorBoundary } from "@/ErrorBoundary.js";
-import type { UserInputEditHandler } from "@/v4/ConversationRowView.js";
 import { ConversationTurnNavigator } from "@/v4/ConversationTurnNavigator.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import { splitConversationTimelineLiveTail } from "@/v4/conversationTimelineLiveTail.js";
@@ -286,7 +285,6 @@ export interface ConversationTimelineProps {
   /** 行渲染上下文（theme/codePreviewSettings/workspacePath）；宿主保证引用稳定。 */
   rowContext: ConversationRowRenderContext;
   onRetry?: (target: ConversationRowTarget) => void;
-  onEdit?: UserInputEditHandler;
   /** 还有更早历史可拉（窗口首行 > 全序首行）。 */
   canLoadOlder?: boolean;
   /** loadOlder 在途，抑制重复触发。 */
@@ -361,7 +359,6 @@ function ConversationTimelineImpl({
   scrollMemoryKey = null,
   rowContext,
   onRetry,
-  onEdit,
   canLoadOlder = false,
   loadingOlder = false,
   onLoadOlder,
@@ -1749,7 +1746,7 @@ function ConversationTimelineImpl({
     turnNavigatorQueryRowIds,
   ]);
 
-  // 行清空（如 editUserQuery 大范围 rewind）：重置为跟随并收起按钮，
+  // 行清空时重置为跟随并收起按钮，
   // 后续重新出现的行走上面的锚定 effect 贴底。
   useEffect(() => {
     if (rowCount === 0) {
@@ -1982,7 +1979,6 @@ function ConversationTimelineImpl({
                           context={rowContext}
                           showPairedSubagentSummary={showPairedSubagentSummary}
                           onRetry={onRetry}
-                          onEdit={onEdit}
                           topClearedByTimeline={clearsStatusPanel}
                         />
                       </TimelineContent>
@@ -2016,7 +2012,6 @@ function ConversationTimelineImpl({
                       context={rowContext}
                       showPairedSubagentSummary={showPairedSubagentSummary}
                       onRetry={onRetry}
-                      onEdit={onEdit}
                       topClearedByTimeline={sessionStartAtTop && liveUnitIndex === 0}
                     />
                   </TimelineContent>

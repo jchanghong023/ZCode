@@ -113,7 +113,7 @@ readonly onDidChange: Event<AIReqRemoteEvent>;
 
 `bootstrap` 无业务创建副作用，返回 `contractVersion`、opaque `backend.id`、`capabilities.workflowCommands`、可选 `initialProjectId`、提示词 `saved/revision`、`projects.workspaces` 和可选 Skill 存储目标。`projects.workspaces` 以项目 ID 为键，与同项目的 `readWorkflow.workspace` 同源，包含 `identity`、`kind` 及可选 `path`、`error`。初始化和元数据失效只读一次 bootstrap；浏览器不拼接身份、不用旧值覆盖不可用结果，也不猜测省略的默认项目。显式分享链接优先。响应不返回导航、私人草稿、服务注册清单或后端配置；刷新不覆盖未保存的提示词草稿。
 
-AIReq bootstrap 业务契约版本为 `48`，预检返回签字范围及对应文件清单。bootstrap 能力中的 `canSendToRedZone`、`canAccessCloudComments` 和 `canEditCloudRequirements` 分别决定全量交接、云龙评论和 IR 字段编辑入口。`canConfigureProjectRepository` 仅在红区为 true，决定项目设置中的仓库字段。共享类型、浏览器调用与服务端 wire 校验同批切换，不接受历史参数作为兼容格式。该版本与原生 Agent 的 Protocol v4 独立。工作流修订号用于适用 CAS 的写入，文档版本号由该需求的材料与确认事实决定。
+AIReq bootstrap 业务契约版本为 `49`，预检返回签字范围及对应文件清单。bootstrap 能力中的 `canSendToRedZone`、`canAccessCloudComments` 和 `canEditCloudRequirements` 分别决定全量交接、云龙评论和 IR 字段编辑入口。`canConfigureProjectRepository` 仅在红区为 true，决定项目设置中的仓库字段。浏览器要求服务端返回相同的契约版本。该版本与原生 Agent 的 Protocol v4 独立。工作流修订号用于适用 CAS 的写入，文档版本号由该需求的材料与确认事实决定。
 
 追加指令使用共享的工作流角色清单，包含 `requirements`、`requirements-review`、`solution` 和 `solution-review`。
 
@@ -167,6 +167,11 @@ AIReq 工作区 `kind` 仅为 `proposal`（已登记项目）或 `unavailable`�
 
 | path                          | args                                                                                   | result                                    |
 | ----------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
+| allowlist.read                | `[]`                                                                                   | `AIReqAllowlist`                          |
+| allowlist.import              | `[bytes: Uint8Array, replace: boolean, revision: number]`                               | `AIReqAllowlist`                          |
+| allowlist.export              | `[]`                                                                                   | `Uint8Array`                              |
+| projectRoles.import           | `[projectId: string, role: AIReqProjectRole, bytes: Uint8Array]`                         | `AIReqProjectRoleImportResult`            |
+| directory.searchPeople        | `[query: string]`                                                                      | `AIReqDirectoryPerson[]`                 |
 | readPresence                  | `[]`                                                                                   | `AIReqPresenceSnapshot`                   |
 | readWorkflow                  | `[workflowTarget]`                                                                     | `AIReqRemoteWorkflow`                     |
 | proposals.syncToRedZone       | `[]`                                                                                   | `AIReqRequirementListSyncReceipt`         |
@@ -309,6 +314,12 @@ Web 的 `broadcast.send` 只接收一个含 `channel` 和 `payload` 的对象，
 ## 发布边界
 
 服务按 Windows x64、Linux x64 分别发布离线 ZIP，在对应平台用同版本 OMP SDK 和 Bun 编译。解压目录包含宿主程序、Web 构建和许可证。宿主按同源 HTTP 提供两个 Web 入口，独立于解压目录保存各区的持久数据。
+
+Web 两个入口均不装配桌面 `browser-use` 浏览器操作服务、`extension-host` 扩展宿主、`gen-ui` 交互页面宿主或 `local-ttft` 本机首字耗时链路。保留的共享类型、schema 和展示投影不构成可调用的宿主能力。其中 Gen UI 的文件引用可用于现有只读展示，不提供沙箱或交互执行。
+
+共享 v4 传输契约定义 `conversation`、`sessions-index`、`workspace-config` 三个 topic。Web 不装配桌面的三 topic 宿主，只订阅 `conversation`；会话列表和配置目录通过公开读取方法取得，不订阅 `sessions-index` 或 `workspace-config`。
+
+`conversation` 的发射端严格校验逻辑帧信封和物理帧，防止实现内部的额外字段意外成为公开契约。接收端在路由阶段容忍候选物理帧的未知键，以便先按 topic 和订阅归属分流，让本订阅的坏帧产生明确故障而非静默丢弃。归属确认后，组装器仍拒绝物理信封的未知键；逻辑帧信封则忽略未知键，让新增且客户端尚不理解的元数据不阻断已有会话。已知字段仍按 schema 校验，水位、归属和分片完整性检查不放宽。
 
 只提供黄区与红区后端，两区分别持有自己的 SQLite、工作目录与会话。根启动命令 `bun run dev` 和 `bun run prod` 均接受 `--webPort`、`--apiPort` 和 `--zone yellow|red`；默认黄区，开发默认 9332/9334，`bun run prod` 默认 9335/9336（Web/API）。两个启动入口都默认监听本机所有接口，Vite 输出含本机真实 IPv4 的 Network 地址，真实 IP 与回环地址访问同一实例得到相同内容；黄区 Chat 的本机 TUI 历史也不因访问地址或代理方式而改变。指定监听 IP 时，Vite 的 HTTP 和 WebSocket 代理都连到该监听地址。开发启动或复用本机回环 9337 的同一个 VidaiMock，开发实例退出不停止模型服务；`bun run prod` 不管理该服务。E2E 与 ST 分别使用独立的 Web/API 端口和业务数据，不占用手动启动端口。发布包由后端同源提供两个 Web 入口。工号用于业务操作留痕和项目角色判断；Chat 使用客户端 ID。黄区可选择真实云龙 CLI 或独立的离线 mock CLI，红区只导入文件交接包。两区均在事务提交后通知浏览器，接收端保留本区材料和确认记录。后端绑定完成后输出的「Web 服务已启动」记录本次实际生效的区、监听地址、API 与 Web 端口、OMP profile（未指定 `-P` 时为环境值或默认 profile）和云龙模式；`Listening` 只表示 HTTP 已绑定，两条记录都不代表部署路由可达。
 

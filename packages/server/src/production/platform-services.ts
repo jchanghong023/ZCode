@@ -139,7 +139,7 @@ export class PublishedFileService implements WebFileService {
     if (!root || (await this.lookup(root, mounts))?.type !== "directory") throw notFound();
     const result: WebWorkspaceFileEntry[] = [],
       needle = query.trim().toLowerCase();
-    if (!needle || limit <= 0) return result;
+    if (!needle || limit === 0) return result;
     const visit = async (directory: string): Promise<void> => {
       for (const name of await this.children(directory, mounts)) {
         const child = posix.join(directory, name);

@@ -26,8 +26,6 @@ export interface V4VisibleSlashCommandParseOptions {
   contextAttachmentCount?: number;
 }
 
-const GOAL_COMMAND_RE = /^\/(?:goal|target)(?:\s|$)/i;
-
 export function parseV4VisibleSlashCommand(
   content: string,
   attachments: readonly unknown[] = [],
@@ -62,9 +60,3 @@ export function parseV4VisibleSlashCommand(
   return { kind: "sendGoalCommand", objective, displayText };
 }
 
-export function v4QueuedCommandText(kind: "sendText" | "sendGoalCommand", text: string): string {
-  if (kind !== "sendGoalCommand") return text;
-  const trimmed = text.trim();
-  if (!trimmed) return text;
-  return GOAL_COMMAND_RE.test(trimmed) ? text : `/goal ${trimmed}`;
-}

@@ -161,20 +161,25 @@ function runCloudDragon<T extends { project?: string | undefined }>(
             (error.code === "ENOENT" ||
               (error.code === 2 && failureType === "ArgumentError") ||
               (mock && error.code === 1 && failureType === "CommentNotWritten"));
-          const message =
-            error.code === "ENOENT"
+          // execFile 会在超时或输出超过上限时杀进程；超时不等于 CLI 未安装或写入未发生。
+          const timedOut = error.killed === true && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+          const message = timedOut
+            ? `云龙操作超过 60 秒，已超时。${writingComment ? "评论操作未确认，请先重新读取评论。" : editingIr ? "字段更新未确认，请先重新读取需求。" : ""}`
+            : error.code === "ENOENT"
               ? "服务端找不到 clouddragon，请检查安装和 PATH。"
-              : failureType === "AuthenticationError"
-                ? "云龙鉴权失败，请检查服务端的云龙登录状态。"
-                : writingComment
-                  ? "云龙评论操作未确认，请先重新读取评论。"
-                  : editingIr
-                    ? "云龙字段更新未确认。"
-                    : "云龙读取失败，请检查 clouddragon 后重试。";
+              : error.code === "EACCES" || error.code === "EPERM"
+                ? "服务端无法执行 clouddragon，请检查 CLI 执行权限。"
+                : failureType === "AuthenticationError"
+                  ? "云龙鉴权失败，请检查服务端的云龙登录状态。"
+                  : writingComment
+                    ? "云龙评论操作未确认，请先重新读取评论。"
+                    : editingIr
+                      ? "云龙字段更新未确认。"
+                      : "云龙读取失败，请检查 clouddragon 后重试。";
           logger.warn(undefined, message, {
             command: args[0],
             exitCode: typeof error.code === "number" ? error.code : undefined,
-            timedOutOrKilled: error.killed === true,
+            timedOut,
           });
           const rejection = businessRule(message);
           reject(commentNotWritten ? Object.assign(rejection, { retryable: true }) : rejection);

@@ -1,5 +1,4 @@
 import { telemetryUiModeSchema } from "./telemetry.js";
-import { remoteConversationTelemetryEventSchema } from "./conversation-telemetry/remoteTelemetryEvent.js";
 import { databaseStartupControlSchema, databaseStartupStateSchema } from "./database-startup.js";
 import { mcpAppInstanceSchema } from "./mcp-apps/instance.js";
 import { automationSessionCreateTelemetrySchema } from "./sessionCreateTelemetry.js";
@@ -52,8 +51,7 @@ export type CredentialCipherRequest = z.infer<typeof credentialCipherRequestSche
 export type CredentialCipherReply = z.infer<typeof credentialCipherReplySchema>;
 
 import { networkCaptureControlSchema, networkCaptureBatchSchema } from "./networkCapture.js";
-import { browserCommandSchema } from "./browser-use/commands.js";
-import { browserCommandResultSchema } from "./browser-use/result.js";
+import { browserCommandResultSchema, browserCommandSchema } from "./zcode-protocol/browser.js";
 import { modelSelectionSchema } from "./model-selection.js";
 import { localeSchema } from "./validationAppSettings.js";
 import { zcodeProcessDiagnosticSchema } from "./process-diagnostic.js";
@@ -994,16 +992,6 @@ export const hostPluginTelemetryResponseSchema = z
   .strict();
 export type HostPluginTelemetryResponse = z.infer<typeof hostPluginTelemetryResponseSchema>;
 
-export const hostRemoteConversationTelemetryResponseSchema = z
-  .object({
-    type: z.literal("remote-conversation-telemetry"),
-    event: remoteConversationTelemetryEventSchema,
-  })
-  .strict();
-export type HostRemoteConversationTelemetryResponse = z.infer<
-  typeof hostRemoteConversationTelemetryResponseSchema
->;
-
 export const hostSessionCreateTelemetryResponseSchema = z
   .object({
     type: z.literal("session-create-telemetry"),
@@ -1318,7 +1306,6 @@ export const hostResponseMessageSchema = z.discriminatedUnion("type", [
   hostMcpResourceSamplesResponseSchema,
   hostToolExecResourceResponseSchema,
   hostSessionCreateTelemetryResponseSchema,
-  hostRemoteConversationTelemetryResponseSchema,
   hostPluginTelemetryResponseSchema,
   hostAgentRunningTaskCountChangedResponseSchema,
   hostQuitBlockersChangedResponseSchema,

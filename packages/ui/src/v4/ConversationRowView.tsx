@@ -18,24 +18,21 @@ import {
   CheckIcon,
   Clock,
   CopyIcon,
+  RotateCcwIcon,
   FileIcon,
   ArchiveIcon,
   ArrowRightLeftIcon,
   GitBranchIcon,
   GoalIcon,
   InfoIcon,
-  PencilIcon,
-  XIcon,
 } from "lucide-react";
 import { parseAutomationRunId } from "@zcode/shared";
 import type { WebModelSelectionView } from "@zcode/services";
 import { resolveProviderLabel } from "@/lib/registryProviderView.js";
+import { stripAssistantGenUiDirectives } from "@/gen-ui/contract.js";
 import { formatModelChangeLabel } from "@/v4/composer/modelTriggerDisplay.js";
 import { thoughtLevelLabelId } from "@/chat-input-toolbar/thoughtLevelLabels.js";
 import {
-  TID_V4_EDIT,
-  TID_V4_EDIT_ATTACHMENT_REMOVE,
-  TID_V4_EDIT_IN_COMPOSER_HINT,
   TID_V4_ROW,
   TID_V4_ROW_ATTACHMENTS,
   testId,
@@ -56,12 +53,7 @@ import type {
   UserInputRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import { AssistantPreviewCards } from "@/AssistantPreviewCards.js";
-import {
-  Attachment,
-  AttachmentPreview,
-  AttachmentRemove,
-  Attachments,
-} from "@/components/ai-elements/attachments.js";
+import { Attachment, AttachmentPreview } from "@/components/ai-elements/attachments.js";
 import { ImagePreviewDialog } from "@/components/ai-elements/image-preview-dialog.js";
 import {
   ChatMediaAttachmentPreviewDialog,
@@ -74,7 +66,6 @@ import {
   ReasoningTrigger,
 } from "@/components/ai-elements/reasoning.js";
 import { cn } from "@/components/lib/utils.js";
-import { composerEditSessionKey, useComposerEditStore } from "@/composer-edit-mode/index.js";
 import { WorkflowToolSummary } from "@/v4/WorkflowToolSummary.js";
 import {
   readWorkflowName,
@@ -94,11 +85,7 @@ import { UNKNOWN_SUBAGENT_STATUS_LABEL } from "@/v4/ConversationAgentStrip.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { logger } from "@/logger.js";
 import type { AssistantPreviewCard } from "@/lib/assistantPreviewCards.js";
-import {
-  FileDisplayIcon,
-  FileDisplayInline,
-  resolveFileDisplayDescriptor,
-} from "@/lib/fileDisplay.js";
+import { FileDisplayInline } from "@/lib/fileDisplay.js";
 import { resolveToolCallIdentity } from "@/lib/toolIdentity.js";
 import {
   isConversationReasoningRowVisible,
@@ -263,32 +250,12 @@ const CopyRowAction = memo(function CopyRowAction({
   );
 });
 
-/** 请求在底部 composer 编辑该 user 行；提交由 composer 完成。 */
-export type UserInputEditHandler = (target: ConversationRowTarget) => Promise<void> | void;
-
-function getAttachmentTypeLabel(filename: string, mimeType: string): string {
-  const leaf = filename.split(/[\\/]/u).at(-1) ?? filename;
-  const dotIndex = leaf.lastIndexOf(".");
-  if (dotIndex > 0 && dotIndex < leaf.length - 1) {
-    return leaf.slice(dotIndex + 1).toUpperCase();
-  }
-  return (mimeType.split("/").at(-1) ?? mimeType).toUpperCase();
-}
-
-export interface EditWorkspaceRewindAvailability {
-  enabled: boolean;
-  reason: "available" | "noFiles" | "reverted" | "running" | "unavailable";
-}
-
 export interface ConversationRowViewProps {
   row: ConversationRow;
   /** 渲染上下文（theme/codePreviewSettings/workspacePath）；宿主保证引用稳定。 */
   context: ConversationRowRenderContext;
-  /** 协议兼容：上层仍可提供 retryTurn capability，但产品 UI 不渲染普通重试入口。 */
+  /** 失败/中断轮的轮尾重试入口；是否可重试由 row.actions.canRetry 裁决。 */
   onRetry?: (target: ConversationRowTarget) => void;
-  /** user 行的 edit 入口：进入底部 composer 编辑态，提交走 editUserQuery。 */
-  onEdit?: UserInputEditHandler;
-  editWorkspaceRewindAvailability?: EditWorkspaceRewindAvailability;
   /** 嵌套在工具 Group 内时去掉 Reasoning 内容的重复左导线与缩进。 */
   reasoningContentVariant?: "default" | "nested";
   /** renderer-only 提交状态；不写入协议 row，也不冒充已 drain 的历史事实。 */
@@ -318,23 +285,16 @@ export interface ConversationRowViewProps {
  */
 const UserInputAttachmentList = memo(function UserInputAttachmentList({
   attachments,
-  attachmentIndices,
   entityId,
-  attachmentKind = "all",
-  directItems = false,
-  onRemove,
+  attachmentKind,
   rowId,
   sessionId,
   readAttachment,
   readAttachmentRange,
 }: {
   attachments: readonly AttachmentRef[] | undefined;
-  /** 编辑态删除附件后仍保留其在持久 FilePart 列表中的原序号。 */
-  attachmentIndices?: readonly number[];
   entityId?: string;
-  attachmentKind?: "all" | "media" | "file";
-  directItems?: boolean;
-  onRemove?: (index: number) => void;
+  attachmentKind: "media" | "file";
   rowId: number;
   sessionId?: string;
   readAttachment?: NonNullable<ConversationRowRenderContext["readAttachment"]>;
@@ -517,7 +477,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
             ...(isVideo && entityId
               ? {
                   target: { rowId, entityId },
-                  attachmentIndex: attachmentIndices?.[index] ?? index,
+                  attachmentIndex: index,
                 }
               : {}),
           });
@@ -559,7 +519,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
       controllers.clear();
     };
   }, [
-    attachmentIndices,
     attachmentKind,
     attachments,
     entityId,
@@ -748,20 +707,9 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   const visibleAttachments = (attachments ?? [])
     .map((attachment, index) => ({ attachment, index }))
     .filter(({ attachment }) => {
-      if (attachmentKind === "all") return true;
       const isMedia = attachment.mime.startsWith("image/") || attachment.mime.startsWith("video/");
       return attachmentKind === "media" ? isMedia : !isMedia;
     });
-  if (attachmentKind === "all") {
-    // 行内编辑器过去直接沿用只读消息的通用附件列表，既没有按输入框的
-    // “媒体 → 文件”视觉顺序排列，也误用了已发送消息的 pill。排序只改变渲染顺序，
-    // index 仍指向原数组，避免删除后提交错误的附件。
-    visibleAttachments.sort(
-      ({ attachment: left }, { attachment: right }) =>
-        Number(right.mime.startsWith("image/") || right.mime.startsWith("video/")) -
-        Number(left.mime.startsWith("image/") || left.mime.startsWith("video/")),
-    );
-  }
   if (visibleAttachments.length === 0) return null;
   const previewEntries = (attachments ?? []).flatMap((attachment, index) => {
     const isImage = attachment.mime.startsWith("image/");
@@ -772,7 +720,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
         attachment,
         index,
         ref: attachment.previewRef ?? attachment.ref,
-        persistedAttachmentIndex: attachmentIndices?.[index] ?? index,
       },
     ];
   });
@@ -799,7 +746,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     if (!entry) return;
     setPreviewIndex(galleryIndex);
     if (entry.attachment.mime.startsWith("video/")) {
-      void openVideoPreview(entry.attachment, entry.persistedAttachmentIndex, galleryIndex);
+      void openVideoPreview(entry.attachment, entry.index, galleryIndex);
       return;
     }
     if (
@@ -829,10 +776,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     const isImage = attachment.mime.startsWith("image/");
     const isVideo = attachment.mime.startsWith("video/");
     const isPdf = attachment.mime.split(";", 1)[0]?.trim().toLowerCase() === "application/pdf";
-    const isMedia = isImage || isVideo;
-    const isEditingAttachment = attachmentKind === "all";
-    const isThumbnail = attachmentKind === "media" || (isEditingAttachment && isMedia);
-    const fileDisplayDescriptor = resolveFileDisplayDescriptor(attachment.fileName);
+    const isThumbnail = attachmentKind === "media";
     const isUnavailable = failedRefs.has(ref);
     const thumbnailUrl = thumbnailUrls.get(ref) ?? "";
     const previewItemIndex = previewEntries.findIndex((entry) => entry.index === index);
@@ -849,37 +793,20 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
       <Attachment
         key={`${attachment.ref}-${index}`}
         variant={isThumbnail ? "grid" : "inline"}
-        data-v4-user-edit-attachment-kind={
-          isEditingAttachment
-            ? isImage
-              ? "image"
-              : isVideo
-                ? "video"
-                : isPdf
-                  ? "pdf"
-                  : "file"
-            : undefined
-        }
         data-v4-user-input-attachment-pill={isThumbnail ? undefined : "true"}
         data-v4-user-input-media-attachment={isThumbnail ? "true" : undefined}
-        className={cn(
-          isThumbnail &&
-            (isEditingAttachment
-              ? "relative size-12 overflow-hidden rounded-lg bg-surface p-0 after:pointer-events-none after:absolute after:inset-0 after:rounded-lg after:border after:border-border after:content-[''] hover:bg-surface-hover"
-              : "relative size-20 overflow-hidden rounded-xl bg-surface p-0 after:pointer-events-none after:absolute after:inset-0 after:rounded-xl after:border after:border-border after:content-[''] hover:bg-surface-hover"),
-          !isThumbnail &&
-            (isEditingAttachment
-              ? "h-12 w-fit max-w-full min-w-0 gap-2 rounded-lg border border-border bg-surface p-1.5 pr-6 [--attachment-bg:var(--color-surface)] hover:bg-surface-hover"
-              : "rounded-full border-0 bg-surface px-3 py-1.5 hover:bg-surface-hover"),
-        )}
-        onRemove={onRemove ? () => onRemove(index) : undefined}
+        className={
+          isThumbnail
+            ? "relative size-20 overflow-hidden rounded-xl bg-surface p-0 after:pointer-events-none after:absolute after:inset-0 after:rounded-xl after:border after:border-border after:content-[''] hover:bg-surface-hover"
+            : "rounded-full border-0 bg-surface px-3 py-1.5 hover:bg-surface-hover"
+        }
         onOpen={
           canOpen
             ? () =>
                 isTextMaterial
-                  ? void openTextPreview(attachment, attachmentIndices?.[index] ?? index)
+                  ? void openTextPreview(attachment, index)
                   : isPdf
-                    ? void openPdfPreview(attachment, attachmentIndices?.[index] ?? index)
+                    ? void openPdfPreview(attachment, index)
                     : selectPreviewItem(previewItemIndex)
             : undefined
         }
@@ -907,27 +834,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
           <div className="relative size-full">
             <AttachmentPreview className="size-full rounded-none" />
           </div>
-        ) : isEditingAttachment ? (
-          <>
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-background">
-              <FileDisplayIcon
-                src={fileDisplayDescriptor.fileIconSrc}
-                size={16}
-                className="size-4 shrink-0"
-              />
-            </div>
-            <div className="min-w-0 max-w-40 flex-1">
-              <span
-                className="block truncate text-ui-base font-medium text-foreground"
-                title={attachment.fileName}
-              >
-                {attachment.fileName}
-              </span>
-              <span className="block truncate text-ui-sm font-normal text-foreground-subtle">
-                {getAttachmentTypeLabel(attachment.fileName, attachment.mime)}
-              </span>
-            </div>
-          </>
         ) : attachment.sourceKind === "topic-history" ? (
           <span className="truncate text-ui-base font-medium text-foreground">
             {intl.formatMessage(
@@ -945,35 +851,12 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
             }}
           />
         )}
-        {onRemove && isEditingAttachment ? (
-          <AttachmentRemove
-            placement="corner"
-            size="icon"
-            variant="default"
-            aria-label={intl.formatMessage({ id: "chat.attachments.remove" })}
-            label={intl.formatMessage({ id: "chat.attachments.remove" })}
-            data-testid={testId(TID_V4_EDIT_ATTACHMENT_REMOVE, `${rowId}-${index}`)}
-            className="absolute top-0.5 right-0.5 z-10 size-3.5 rounded-full p-0 text-primary-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-          >
-            <XIcon className="size-2.5" />
-          </AttachmentRemove>
-        ) : null}
       </Attachment>
     );
   });
   return (
     <>
-      {directItems ? (
-        items
-      ) : (
-        <Attachments
-          variant="inline"
-          data-testid={testId(TID_V4_ROW_ATTACHMENTS, String(rowId))}
-          className="max-w-full gap-2"
-        >
-          {items}
-        </Attachments>
-      )}
+      {items}
       <ChatMediaAttachmentPreviewDialog
         attachment={textPreview}
         open={textPreview !== null}
@@ -1013,14 +896,10 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
 const SingleUserInputRowView = memo(function SingleUserInputRowView({
   row,
   context,
-  onEdit,
-  editWorkspaceRewindAvailability,
   status,
 }: {
   row: UserInputRow;
   context: ConversationRowRenderContext;
-  onEdit?: UserInputEditHandler;
-  editWorkspaceRewindAvailability?: EditWorkspaceRewindAvailability;
   status?: string;
 }) {
   const { intl } = useZCodeIntl();
@@ -1037,33 +916,6 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
     }),
     [context.workspaceIdentity, context.workspacePath, bodyText, row.conversationQuotes],
   );
-  // 只用于把历史消息里的 share URL 尾块从可见正文里剥掉。
-  // 该块已不再产出（见 ConversationComposer 的 promptText 注释）；这里保留解析，是为了让
-  // 接线修复到本次删除之间发出的消息不至于把裸 markup 当正文显示出来。
-  const editSessionKey = context.sessionId
-    ? composerEditSessionKey(
-        context.workspaceIdentity?.trim() || context.workspacePath,
-        context.sessionId,
-      )
-    : null;
-  // 只订阅本行是否为编辑目标，避免编辑态变化让整条时间线重渲染。
-  const editingInComposer = useComposerEditStore((state) => {
-    const target = editSessionKey ? state.sessions[editSessionKey]?.target : undefined;
-    return target?.kind === "userQuery" && target.rowId === row.rowId;
-  });
-  useEffect(() => {
-    if (!editingInComposer || !editSessionKey || !editWorkspaceRewindAvailability) return;
-    // 「对话 + 文件重置」的可用性只有本行知道；编辑期间同步给 composer 状态条。
-    useComposerEditStore.getState().update(editSessionKey, {
-      workspaceRewind: {
-        enabled: editWorkspaceRewindAvailability.enabled,
-        reason: editWorkspaceRewindAvailability.reason,
-      },
-    });
-  }, [editSessionKey, editWorkspaceRewindAvailability, editingInComposer]);
-  const handleFocusComposerEdit = useCallback(() => {
-    if (editSessionKey) useComposerEditStore.getState().requestFocus(editSessionKey);
-  }, [editSessionKey]);
   const visibleText = parsedPrompt.visibleContent;
   const codeCommentContexts = parsedPrompt.codeComments;
   // 设计稿元素在正文里已经画成 token，卡片只给普通网页「选择元素」的引用
@@ -1108,11 +960,6 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
     onOpenCodeViewer: context.onOpenCodeViewer,
   });
 
-  const handleOpenEdit = useCallback(() => {
-    if (!onEdit || !row.entityId) return;
-    void onEdit({ rowId: row.rowId, entityId: row.entityId });
-  }, [onEdit, row.entityId, row.rowId]);
-
   return (
     <RowShell rowId={row.rowId} className="group/user-row flex flex-col items-end">
       {isScheduledAutomationPrompt ? (
@@ -1154,7 +1001,6 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
                 attachments={row.attachments}
                 entityId={row.entityId}
                 attachmentKind="media"
-                directItems
                 rowId={row.rowId}
                 sessionId={context.sessionId ?? undefined}
                 readAttachment={context.readAttachment}
@@ -1174,7 +1020,6 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
                   attachments={row.attachments}
                   entityId={row.entityId}
                   attachmentKind="file"
-                  directItems
                   rowId={row.rowId}
                   sessionId={context.sessionId ?? undefined}
                   readAttachment={context.readAttachment}
@@ -1231,7 +1076,7 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
         </div>
       ) : null}
       {/* Bugfix：手机远控没有 hover，v4 迁移时漏掉了旧 UserMessage 的常显分支，
-          导致复制和编辑入口不可发现；远控直接显示，桌面端继续通过 hover/focus 降噪。 */}
+          导致复制入口不可发现；远控直接显示，桌面端继续通过 hover/focus 降噪。 */}
       <MessageActions
         data-v4-message-actions="user"
         className={cn(
@@ -1246,28 +1091,7 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
           rowId={row.rowId}
           label={intl.formatMessage({ id: "chat.message.copy" })}
         />
-        {onEdit && row.entityId && !editingInComposer ? (
-          <MessageAction
-            label={intl.formatMessage({ id: "chat.message.edit" })}
-            tooltip={intl.formatMessage({ id: "chat.message.edit" })}
-            data-testid={testId(TID_V4_EDIT, String(row.rowId))}
-            onClick={handleOpenEdit}
-          >
-            <PencilIcon className="size-3.5" />
-          </MessageAction>
-        ) : null}
       </MessageActions>
-      {editingInComposer ? (
-        <button
-          type="button"
-          data-testid={testId(TID_V4_EDIT_IN_COMPOSER_HINT, String(row.rowId))}
-          className="mt-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-sm text-foreground-subtle hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
-          onClick={handleFocusComposerEdit}
-        >
-          <PencilIcon className="size-3.5" aria-hidden />
-          {intl.formatMessage({ id: "chat.composerEdit.inComposerHint" })}
-        </button>
-      ) : null}
     </RowShell>
   );
 });
@@ -1284,8 +1108,7 @@ const UserInputRowView = memo(function UserInputRowView(
           key={row.botGroupSource!.messageId}
           data-topic-message-id={row.botGroupSource!.messageId}
         >
-          {/* 多条原文共用一个已接收输入，不能把局部编辑误当作替换整批。 */}
-          <SingleUserInputRowView {...props} row={row} onEdit={undefined} />
+          <SingleUserInputRowView {...props} row={row} />
         </div>
       ))}
     </div>
@@ -1299,6 +1122,7 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   compactForRemoteControl = false,
   hookInvocations,
   turnId,
+  retryTarget,
   className,
 }: {
   rowId: number;
@@ -1307,11 +1131,12 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   compactForRemoteControl?: boolean;
   hookInvocations?: readonly HookInvocationRow[];
   turnId?: string;
-  onRetry?: (target: ConversationRowTarget) => void;
+  retryTarget?: { target: ConversationRowTarget; onRetry: (target: ConversationRowTarget) => void };
   className?: string;
 }) {
   const { intl, locale } = useZCodeIntl();
   const copyLabel = intl.formatMessage({ id: "chat.message.copy" });
+  const retryLabel = intl.formatMessage({ id: "chat.message.retry" });
   const timeLabel = formatMessageTimeLabel(createdAt, locale, intl);
   return (
     <MessageActions data-v4-message-actions="assistant" className={className}>
@@ -1321,6 +1146,17 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
         label={copyLabel}
         tooltip={compactForRemoteControl ? undefined : copyLabel}
       />
+      {retryTarget ? (
+        <MessageAction
+          aria-label={retryLabel}
+          label={retryLabel}
+          tooltip={compactForRemoteControl ? undefined : retryLabel}
+          data-testid={`v4-retry-${rowId}`}
+          onClick={() => retryTarget.onRetry(retryTarget.target)}
+        >
+          <RotateCcwIcon className="size-3.5" />
+        </MessageAction>
+      ) : null}
       {turnId && hookInvocations ? (
         <ConversationHookDetailsAction rows={hookInvocations} turnId={turnId} />
       ) : null}
@@ -1378,7 +1214,7 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
           sessionId={context.sessionId ?? undefined}
           readAttachment={context.readAttachment}
         >
-          {row.text}
+          {stripAssistantGenUiDirectives(row.text, row.state !== "streaming")}
         </MessageResponse>
       </div>
       {visiblePreviewCards ? (
@@ -1396,16 +1232,20 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
           />
         </div>
       ) : null}
-      {/* 完成态操作栏在悬停时显示。
+      {/* 终态操作栏在悬停时显示；失败/中断轮必须能重试，不能只在 complete 时挂载。
           一轮对用户是一个回复：action 只在轮尾段（hideActions 由 TurnGroup 裁决），
           复制内容 = 整轮全部 text 段合并（copyText 覆盖）。 */}
-      {row.state === "complete" && !hideActions && !deferActions ? (
+      {row.state !== "streaming" && !hideActions && !deferActions ? (
         <ConversationAssistantTextActions
           rowId={row.rowId}
           text={copyText ?? row.text}
           createdAt={row.createdAt}
           compactForRemoteControl={context.compactForRemoteControl}
-          onRetry={onRetry}
+          retryTarget={
+            onRetry && row.entityId
+              ? { target: { rowId: row.rowId, entityId: row.entityId }, onRetry }
+              : undefined
+          }
           className={cn(
             "mt-1",
             context.compactForRemoteControl
@@ -1994,14 +1834,12 @@ const SubagentRowView = memo(function SubagentRowView({ row }: { row: SubagentRo
 
 /**
  * v4 row 渲染分发。memo：虚拟列表逐行渲染，父投影变化时只有 props 真正变化的行才重渲染
- * （前提是 onRetry/onEdit 与 context 保持引用稳定，见 SessionPane 的 useCallback/useMemo）。
+ * （前提是 onRetry 与 context 保持引用稳定，见 SessionPane 的 useCallback/useMemo）。
  */
 function ConversationRowViewImpl({
   row,
   context,
   onRetry,
-  onEdit,
-  editWorkspaceRewindAvailability,
   hideAssistantActions,
   deferAssistantActions,
   assistantCopyText,
@@ -2013,13 +1851,7 @@ function ConversationRowViewImpl({
   switch (row.kind) {
     case "userInput":
       return (
-        <UserInputRowView
-          row={row}
-          context={context}
-          onEdit={onEdit}
-          editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
-          status={userInputStatus}
-        />
+        <UserInputRowView row={row} context={context} status={userInputStatus} />
       );
     case "assistantText":
       return (

@@ -31,7 +31,6 @@
     "@streamdown/mermaid": "^1.0.2",
     "@uiw/react-markdown-preview": "5.2.1",
     "@xyflow/react": "^12.10.1",
-    "@zcode/provider": "workspace:*",
     "@zcode/rpc": "workspace:*",
     "@zcode/services": "workspace:*",
     "@zcode/shared": "workspace:*",

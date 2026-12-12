@@ -3,6 +3,11 @@ import { cp, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import {
+  OPTIONAL_SDK_MODULE_ID,
+  SDK_MODULE_SPECS,
+  optionalSdkModuleAvailable,
+} from "../packages/server/src/production/sdk-modules.js";
 
 const root = resolve(import.meta.dir, "..");
 const { positionals: args, values } = parseArgs({
@@ -103,14 +108,43 @@ try {
   ).replaceAll("\\", "/");
   const offlineCli = join(root, "scripts/mock-clouddragon/cli.mjs").replaceAll("\\", "/");
   const releaseVersion = `aireq/${version} omp-sdk/${sdk.version}`;
+  const sdkBindings = join(root, "packages/server/src/production/sdk-modules.ts").replaceAll(
+    "\\",
+    "/",
+  );
+  const checkEmbeddedSdk = "--check-embedded-sdk";
+  // Bun 编译要求字面量 import；用源码启动共用的清单生成，不再手写另一份装载器。
+  // 尚未执行归档安装，选配入口从 SDK 自己的 package.json 解析。
+  const includePrediction = optionalSdkModuleAvailable(join(sdkRoot, "packages/coding-agent"));
+  const sdkImports = Array.from(
+    new Set(Object.values(SDK_MODULE_SPECS).map(({ id }) => id)),
+    (id) =>
+      `    case ${JSON.stringify(id)}: return ${
+        id === OPTIONAL_SDK_MODULE_ID && !includePrediction
+          ? "Promise.resolve(undefined)"
+          : `import(${JSON.stringify(id)})`
+      };`,
+  ).join("\n");
   await Bun.write(join(release, "LICENSES.txt"), notices.join("\n\n"));
   await Bun.write(
     entrypoint,
     `
 import { dirname, resolve } from "node:path";
+import { assertSdkModuleNames, loadSdkModules } from ${JSON.stringify(sdkBindings)};
 const installDir = dirname(process.execPath);
 const args = process.argv.slice(2);
-if (args[0] === "clouddragon") {
+function loadEmbeddedSdk(profile: string | undefined) {
+  return loadSdkModules((id) => {
+    switch (id) {
+${sdkImports}
+      default: throw new Error("Missing embedded OMP SDK module: " + id);
+    }
+  }, profile);
+}
+if (args[0] === ${JSON.stringify(checkEmbeddedSdk)}) {
+  assertSdkModuleNames(await loadEmbeddedSdk(undefined));
+  process.exit(0);
+} else if (args[0] === "clouddragon") {
   process.argv.splice(2, 1);
   process.env.ZCODE_CLOUDDRAGON_MOCK_DB ??= resolve(process.env.ZCODE_DATA_DIR || ".zcode-runtime/yellow", "clouddragon.sqlite");
   await import(${JSON.stringify(offlineCli)});
@@ -125,29 +159,7 @@ if (args[0] === "clouddragon") {
     process.env.ZCODE_EMBEDDED_CLOUDDRAGON = "1";
     const {startProduction} = await import(${JSON.stringify(productionServer)});
     const start = (args: string[]) => startProduction({
-      async sdk() {
-        const {getSessionsDir, normalizeProfileName} = await import("@oh-my-pi/pi-utils/dirs");
-        if (process.env.OMP_PROFILE !== undefined) normalizeProfileName(process.env.OMP_PROFILE);
-        const {createAgentSession, AgentRegistry} = await import("@oh-my-pi/pi-coding-agent/sdk");
-        const {SessionManager} = await import("@oh-my-pi/pi-coding-agent/session/session-manager");
-        const {runSubprocess} = await import("@oh-my-pi/pi-coding-agent/task/executor");
-        const {createPersistedSubagentReviverFactory} = await import("@oh-my-pi/pi-coding-agent/task/persisted-revive");
-        const {vibeParentSession} = await import("@oh-my-pi/pi-coding-agent/vibe/mode");
-        const {VibeSessionRegistry} = await import("@oh-my-pi/pi-coding-agent/vibe/runtime");
-        const {parseWorkModeId} = await import("@oh-my-pi/pi-coding-agent/work-modes/definitions");
-        const {Settings} = await import("@oh-my-pi/pi-coding-agent/config/settings");
-        const {EventBus} = await import("@oh-my-pi/pi-coding-agent/utils/event-bus");
-        const {calculateTokensPerSecond} = await import("@oh-my-pi/pi-coding-agent/utils/token-rate");
-        const {getSupportedEfforts} = await import("@oh-my-pi/pi-catalog/model-thinking");
-        return {
-          createAgentSession, AgentRegistry, SessionManager,
-          getSupportedEfforts, getSessionsDir, runSubprocess, EventBus,
-          createPersistedSubagentReviverFactory, vibeParentSession, VibeSessionRegistry,
-          parseWorkModeId,
-          calculateTokensPerSecond,
-          isolatedSettings: (overrides) => Settings.isolated(overrides),
-        };
-      },
+      sdk: () => loadEmbeddedSdk(process.env.OMP_PROFILE),
       staticRoot: resolve(installDir, "web"),
       args,
     });
@@ -197,6 +209,8 @@ Add-Type -Path $env:AIREQ_HOST_SOURCE -OutputAssembly $env:AIREQ_HOST_OUTPUT -Ou
     entrypoint,
     executable,
   );
+  // 校验已编译装载器实际返回的符号及 SDK 导出，再发布 ZIP。
+  await run(stage, executable, checkEmbeddedSdk);
   const zip = join(stage, "release.zip");
   if (windows) await run(release, "tar.exe", "-a", "-cf", zip, ".");
   else await run(release, "zip", "-q", "-r", zip, ".");

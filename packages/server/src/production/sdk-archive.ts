@@ -4,8 +4,11 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { createServiceLogger } from "@zcode/services/logger";
 
 const execute = promisify(execFile);
+const logger = createServiceLogger("sdk-archive");
+const progressIntervalMs = 15_000;
 
 async function assertSdk(root: string): Promise<void> {
   const manifest = await Bun.file(join(root, "omp-sdk.json")).json();
@@ -92,6 +95,22 @@ export async function prepareOmpSdkArchive(): Promise<string> {
   if (!zip.toLowerCase().endsWith(".zip") || !(await stat(zip).catch(() => undefined))?.isFile()) {
     throw new Error(`找不到 OMP SDK ZIP：${zip}。请通过 OMP_SDK_ZIP 指定本平台的归档。`);
   }
+  logger.info(undefined, "开始准备 OMP SDK 归档", { archive: zip });
+  // 等锁、解包及安装均可能长时间无输出；只记录进度，不改变等待上限。
+  const startedAt = performance.now();
+  const progress = setInterval(() => {
+    logger.info(undefined, "OMP SDK 归档仍在准备", {
+      elapsedSeconds: Math.floor((performance.now() - startedAt) / 1000),
+    });
+  }, progressIntervalMs);
+  try {
+    return await prepareArchive(zip, cache);
+  } finally {
+    clearInterval(progress);
+  }
+}
+
+async function prepareArchive(zip: string, cache: string): Promise<string> {
   // 同一份字节用于计算缓存键和解包，归档在启动期间被替换也不会混用两个版本。
   const bytes = await readFile(zip);
   const digest = createHash("sha256").update(bytes).digest("hex");
@@ -106,12 +125,17 @@ export async function prepareOmpSdkArchive(): Promise<string> {
     // Bun 在 Windows 创建指向绝对路径的 workspace 联接，安装后移动目录会破坏这些联接。
     // 在最终路径安装，以 SQLite 提交作为整套 SDK 可见的时刻；进程退出时系统自动释放锁。
     lock.exec("PRAGMA busy_timeout=200");
+    let waitingForOtherInstance = false;
     for (;;) {
       try {
         lock.exec("BEGIN IMMEDIATE");
         break;
       } catch (error) {
         if ((error as { code?: string }).code !== "SQLITE_BUSY") throw error;
+        if (!waitingForOtherInstance) {
+          waitingForOtherInstance = true;
+          logger.info(undefined, "正在等待另一实例准备 OMP SDK");
+        }
         await Bun.sleep(100);
       }
     }

@@ -3,6 +3,7 @@ import {
   useEffect,
   useLayoutEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   type PointerEvent,
@@ -52,6 +53,18 @@ export function ImagePreviewSurface({
   onNavigationGuardChange,
 }: ImagePreviewSurfaceProps) {
   const { intl } = useZCodeIntl();
+  // 画布导出要求图片 CORS 可用；跨域图片即使能显示也无法合成标注，提前给出原因而不是事后失败。
+  const crossOriginBlocked = useMemo(() => {
+    try {
+      const url = new URL(src, window.location.href);
+      return (
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        url.origin !== window.location.origin
+      );
+    } catch {
+      return false;
+    }
+  }, [src]);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const actionPending = useRef(false);
   const [actionBusy, setActionBusy] = useState(false);
@@ -398,9 +411,9 @@ export function ImagePreviewSurface({
   }, [dirty, pendingExit, onNavigationGuardChange]);
   const save = async () => {
     if (savePending.current || !imageRef.current || !overlayRef.current) return;
-    const target = captureImageComposerTarget();
-    if (!target) {
-      toast(intl.formatMessage({ id: "imageEditor.noComposer" }));
+    if (crossOriginBlocked) {
+      // 远端图片没有 CORS 授权时画布会被污染，导出必然失败；在入口处说明原因，不让人反复重试。
+      toast(intl.formatMessage({ id: "imageEditor.crossOriginBlocked" }));
       return;
     }
     savePending.current = true;
@@ -412,15 +425,37 @@ export function ImagePreviewSurface({
         filename || alt,
       );
       if (!alive.current) return;
-      if (!target.append(file)) throw new Error("Composer rejected the image");
-      toast(intl.formatMessage({ id: "imageEditor.addedToChat" }));
-      onSaved();
+      const target = captureImageComposerTarget();
+      if (target) {
+        if (!target.append(file)) throw new Error("Composer rejected the image");
+        toast(intl.formatMessage({ id: "imageEditor.addedToChat" }));
+        onSaved();
+      } else {
+        // 没有可接收的输入框时，标注结果不能白做：直接交给浏览器下载。
+        const url = URL.createObjectURL(file);
+        try {
+          const anchor = document.createElement("a");
+          anchor.href = url;
+          anchor.download = file.name || `${filename || alt || "image"}.png`;
+          anchor.click();
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        }
+        toast(intl.formatMessage({ id: "imageEditor.downloaded" }));
+      }
     } catch (error) {
       if (!alive.current) return;
       logger.warn("[ImagePreviewDialog] 标注图片保存失败", {
         error: error instanceof Error ? error.message : String(error),
       });
-      toast(intl.formatMessage({ id: "imageEditor.saveFailed" }));
+      toast(
+        intl.formatMessage({
+          id:
+            error instanceof Error && error.name === "SecurityError"
+              ? "imageEditor.crossOriginBlocked"
+              : "imageEditor.saveFailed",
+        }),
+      );
     } finally {
       savePending.current = false;
       if (alive.current) setSaving(false);
@@ -632,7 +667,10 @@ export function ImagePreviewSurface({
             variant="outline"
             size="lg"
             className="h-9 gap-2 whitespace-nowrap rounded-lg border-popover-border bg-popover px-4 text-ui-base font-medium text-foreground shadow-md hover:bg-menu-hover"
-            disabled={actionBusy || saving}
+            disabled={actionBusy || saving || crossOriginBlocked}
+            title={
+              crossOriginBlocked ? intl.formatMessage({ id: "imageEditor.crossOriginBlocked" }) : undefined
+            }
             onClick={() => void save()}
           >
             <MessageSquarePlus className="size-4" />

@@ -61,7 +61,9 @@ export function toFileUrl(path: string): string {
   }
 
   if (UNC_PATH_RE.test(path)) {
-    return `file:${encodeUriPathForFileUrl(normalizedPath)}`;
+    // UNC 的主机名与共享名之间只能有一个斜杠：file://server/share/file。
+    // 直接拼 `file:` + `//server/...` 会得到 file:////server/...，下游解析把前两段当空主机。
+    return `file://${encodeUriPathForFileUrl(normalizedPath.replace(/^\/+/, "").replace(/\/{2,}/g, "/"))}`;
   }
 
   return encodeUriPathForFileUrl(normalizedPath);

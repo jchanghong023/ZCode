@@ -17,7 +17,6 @@ import {
 } from "@/lib/assistantFileReferences.js";
 import { decodeFilePathUriEscapes, getPathLeaf, toFileUrl } from "@/lib/path.js";
 import type { CodeViewerSource } from "@/lib/codeViewer.js";
-import { collectGenUiSourcePaths, matchesGenUiSourcePath } from "@/gen-ui/contract.js";
 
 export {
   extractAssistantFileReferences,
@@ -267,7 +266,6 @@ export function buildAssistantPreviewCardsFromReferences(
   if (!content.trim()) return [];
 
   const changedFilePaths = options.changedFilePaths ?? [];
-  const genUiSources = collectGenUiSourcePaths(content);
   const positionedCards: PositionedCard[] = [];
   let hasLocalHttpPreview = false;
 
@@ -277,7 +275,6 @@ export function buildAssistantPreviewCardsFromReferences(
     // Web 远控没有本地端口转发或 HTML 运行环境；在候选上限前过滤，避免隐藏卡片占位。
     if (options.suppressWebRemoteCards) continue;
     const filePath = resolveLocalhostHtmlChangedPath(url, workspacePath, changedFilePaths);
-    if (filePath && matchesGenUiSourcePath(filePath, genUiSources)) continue;
     hasLocalHttpPreview = true;
     positionedCards.push({
       position: match.index ?? 0,
@@ -306,8 +303,6 @@ export function buildAssistantPreviewCardsFromReferences(
       if (!changedPath) continue;
       resolvedReference = { ...reference, path: changedPath };
     }
-    // 可视化已在正文展示；通用文件引用识别会再次命中其 HTML 路径，需在候选限额前去重。
-    if (matchesGenUiSourcePath(resolvedReference.path, genUiSources)) continue;
     fileReferences.push(resolvedReference);
   }
 

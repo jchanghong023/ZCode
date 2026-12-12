@@ -11,9 +11,6 @@
     "./uuid": "./src/uuid.ts",
     "./runtime-env": "./src/runtimeEnv.ts",
     "./test-ids": "./src/test-ids.ts",
-    "./mcp": "./src/mcp.ts",
-    "./runtime-tool-runtime": "./src/runtime-tool-runtime.ts",
-    "./node-repl-browser-broker": "./src/browser-use/nodeReplBroker.ts",
     "./process-diagnostic": "./src/process-diagnostic.ts",
     "./model-selection": "./src/model-selection.ts",
     "./account-provider-state": "./src/account-provider-state.ts",
@@ -25,11 +22,7 @@
     "./aireq-original": "./src/aireq-original.ts",
     "./zcode-protocol-v4": "./src/zcode-protocol-v4/index.ts",
     "./workspace-hooks": "./src/workspace-hooks/contract.ts",
-    "./workspace-hook-review-monotonicity": "./src/workspace-hook-review-monotonicity.ts",
-    "./gen-ui": "./src/gen-ui/index.ts",
-    "./conversation-telemetry": "./src/conversation-telemetry/index.ts",
-    "./conversation-telemetry/messageTelemetry": "./src/conversation-telemetry/messageTelemetry.ts",
-    "./conversation-telemetry/providerTelemetryIdentity": "./src/conversation-telemetry/providerTelemetryIdentity.ts"
+    "./gen-ui": "./src/gen-ui/index.ts"
   },
   "scripts": {
     "lint": "bun --bun run oxlint",
@@ -37,7 +30,6 @@
   },
   "dependencies": {
     "@zcode/model-option-map": "workspace:*",
-    "@zcode/session-control": "workspace:*",
     "hast-util-to-html": "9.0.5",
     "rehype-raw": "7.0.0",
     "rehype-remark": "10.0.1",

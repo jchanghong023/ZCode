@@ -1,13 +1,23 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationCommandCatalogEntry, RoleModels } from "@zcode/shared/zcode-protocol-v4";
-import type { ChatMentionSources } from "@zcode/client/agent";
+import type { ChatMentionSources, ZCodeAgentSessionTarget } from "@zcode/client/agent";
 import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
   ChatPromptEditor,
   ConversationRoleModels,
   type LexicalChatInputHandle,
   type SessionOpenTarget,
 } from "@zcode/ui/web-chat-view";
 
+import { Trash2 } from "lucide-react";
+import { Button } from "@zcode/ui/button";
 import type { AgentConnection } from "./useAgentConnection.js";
 import {
   conversationCommand,
@@ -34,6 +44,7 @@ export function ChatComposer({
   sessionStatus,
   send,
   conversationCommands,
+  deleteButton,
   stopButton,
   submitControl,
   onOpenSession,
@@ -54,6 +65,7 @@ export function ChatComposer({
   sessionStatus?: ReactNode;
   send: (text: string) => void;
   conversationCommands: readonly ConversationCommandCatalogEntry[];
+  deleteButton?: ReactNode;
   stopButton?: ReactNode;
   submitControl?: ReactNode;
   /** 仅独立 /chat 的 `#` 会话候选使用，走已有会话选择。 */
@@ -117,6 +129,7 @@ export function ChatComposer({
           {modelPicker && <div className="composer-model">{modelPicker}</div>}
           {sessionStatus}
           {showStop && submitControl}
+          {deleteButton}
         </>
       }
       onChange={onChange}
@@ -190,5 +203,94 @@ export function ChatRoleModels({
         }
       }}
     />
+  );
+}
+
+export function DeleteChatButton({
+  connection,
+  target,
+  revision,
+  disabled,
+  setError,
+  onDeleted,
+}: {
+  connection: AgentConnection;
+  target: ZCodeAgentSessionTarget;
+  revision?: number;
+  disabled: boolean;
+  setError: (message: string) => void;
+  onDeleted: () => void;
+}) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const { workspacePath, workspaceIdentity } = target;
+  const deleteDisabled = disabled || deleting;
+  async function deleteSession() {
+    if (deleteDisabled) return;
+    setDeleting(true);
+    setError("");
+    try {
+      const request = conversationCommand(
+        connection,
+        { workspacePath, workspaceIdentity },
+        target.sessionId,
+        "deleteSession",
+        {},
+        revision,
+      );
+      const ack = await submitConversationCommand(connection, request);
+      if (ack.status === "accepted" || ack.status === "duplicate") {
+        onDeleted();
+      } else {
+        setError(ack.message ?? "无法删除会话。");
+      }
+    } catch {
+      setError("暂时无法确认删除结果，请刷新后核对。");
+    } finally {
+      setDeleting(false);
+      setConfirmDelete(false);
+    }
+  }
+
+  return (
+    <AlertDialog
+      open={confirmDelete}
+      onOpenChange={(open) => {
+        if (!deleting) setConfirmDelete(open);
+      }}
+    >
+      <AlertDialogTrigger asChild>
+        <Button
+          type="button"
+          size="icon-md"
+          variant="ghost"
+          className="text-foreground-subtle hover:text-destructive"
+          disabled={deleteDisabled}
+          aria-label="删除会话"
+          title="删除会话"
+        >
+          <Trash2 className="size-4" aria-hidden="true" />
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>删除当前会话？</AlertDialogTitle>
+          <AlertDialogDescription>
+            将永久删除此会话的 OMP 原始记录和关联文件，无法撤销。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+          <Button
+            variant="destructive"
+            disabled={deleteDisabled}
+            onClick={() => void deleteSession()}
+          >
+            {deleting ? "删除中…" : "确认删除"}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

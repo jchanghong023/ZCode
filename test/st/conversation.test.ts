@@ -9,6 +9,7 @@ import { connectST, expectRetiredAgentRpc, unique, waitUntil } from "./client.js
 import { takeRequirement } from "./business.js";
 import { getProposal } from "./proposal-flow.js";
 import {
+  expectCapabilityRejected,
   expectNativeLocalCommands,
   expectNativeSkillInput,
   expectNativeTurnWork,
@@ -204,7 +205,9 @@ it("rejects retired RPC members and commands without changing the business conve
     native = await openNative(c, (await takeRequirement(c)).remote);
     await expectRetiredAgentRpc(c.probeRpc, { ...native.workspace, sessionId: native.sessionId });
     requireAccepted(await native.send("sendText", { text: "请整理当前需求目标与验收标准。" }));
-    await expectRetiredConversationCommands(native, await native.waitIdle());
+    const before = await native.waitIdle();
+    expectCapabilityRejected(await native.send("deleteSession", {}, { baseRevision: before.revision }));
+    await expectRetiredConversationCommands(native, before);
   } finally {
     try {
       await native?.close();

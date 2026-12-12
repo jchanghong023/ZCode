@@ -1,8 +1,7 @@
 import type { ConversationRow, ConversationRowTarget } from "@zcode/shared/zcode-protocol-v4";
 import type { AssistantPreviewCard } from "@/lib/assistantPreviewCards.js";
 import { extractPlanToolCallContent } from "@/lib/planToolCall.js";
-import { ConversationRowView, type UserInputEditHandler } from "@/v4/ConversationRowView.js";
-import type { EditWorkspaceRewindAvailability } from "@/v4/ConversationRowView.js";
+import { ConversationRowView } from "@/v4/ConversationRowView.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import type { ConversationTurnRenderUnit } from "@/v4/conversationTurnRenderUnits.js";
 import { toolCallRowToToolCallTreeNode } from "@/v4/toolCallRowAdapter.js";
@@ -11,8 +10,6 @@ interface ConversationTurnRowProps {
   row: ConversationRow;
   context: ConversationRowRenderContext;
   onRetry?: (target: ConversationRowTarget) => void;
-  onEdit?: UserInputEditHandler;
-  editWorkspaceRewindAvailability?: EditWorkspaceRewindAvailability;
   hideAssistantActions?: boolean;
   deferAssistantActions?: boolean;
   assistantCopyText?: string;
@@ -26,8 +23,6 @@ export function ConversationTurnRow({
   row,
   context,
   onRetry,
-  onEdit,
-  editWorkspaceRewindAvailability,
   hideAssistantActions,
   deferAssistantActions,
   assistantCopyText,
@@ -41,8 +36,6 @@ export function ConversationTurnRow({
       row={row}
       context={context}
       onRetry={onRetry}
-      onEdit={onEdit}
-      editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
       hideAssistantActions={hideAssistantActions}
       deferAssistantActions={deferAssistantActions}
       assistantCopyText={assistantCopyText}

@@ -343,7 +343,6 @@ export async function expectRetiredConversationCommands(
   const options = { baseRevision: before.revision };
   const queueItemId = unique("retired-queue-item");
   const retired = [
-    ["deleteSession", {}],
     ["setAssistantFeedback", { target, feedback: "like" }],
     ["resolveInteraction", { interactionId: unique("interaction"), answer: { action: "accept" } }],
     ["switchCollaborationMode", { mode: "plan" }],

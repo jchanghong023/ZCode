@@ -36,7 +36,7 @@ export class ChannelClient implements IChannelClient, IDisposable {
   readonly onDidInitialize = this._onDidInitialize.event;
 
   private readonly _onDidClose = new Emitter<Error>();
-  /** 连接终结（传输关闭、Initialize 超时或本地 dispose）通知，携带 fail-closed 原因。 */
+  /** 连接终结（协议错误、传输关闭、Initialize 超时或本地 dispose）通知。 */
   readonly onDidClose = this._onDidClose.event;
 
   constructor(private protocol: IMessagePassingProtocol) {
@@ -106,8 +106,6 @@ export class ChannelClient implements IChannelClient, IDisposable {
               resolve(response.data);
               return;
             case ResponseType.PromiseError: {
-              this.handlers.delete(id);
-              this.pendingRejections.delete(id);
               const error = new Error(response.data.message) as Error & Record<string, unknown>;
               error.name = response.data.name;
               if (response.data.stack) {
@@ -132,6 +130,9 @@ export class ChannelClient implements IChannelClient, IDisposable {
                   error[key] = value;
                 }
               }
+              // 错误响应无法解析时，仍要由连接终结路径拒绝这个请求。
+              this.handlers.delete(id);
+              this.pendingRejections.delete(id);
               reject(error);
               return;
             }
@@ -273,28 +274,64 @@ export class ChannelClient implements IChannelClient, IDisposable {
   }
 
   private onBuffer(message: VSBuffer): void {
-    // 修复原因：同一 protocol 上还有反向 ChannelServer（host ↔ 远端 WebSocket 两端都是），对方发来的
-    // 请求也会到这里。原来先解码消息体再判断类型，每条请求都被完整解码两次，大请求（例如数据同步的
-    // 归档）白白多花一倍 CPU。修法：先读消息头，只解码属于本端的响应体。
-    const reader = new BufferReader(message);
-    const header = deserialize(reader);
-    const type = header[0] as ResponseType;
+    try {
+      // 双向共用 transport：先读消息头，本端不重复解码反向 ChannelServer 的请求体。
+      const reader = new BufferReader(message);
+      const header = deserialize(reader);
+      if (!Array.isArray(header)) throw new Error("Invalid RPC header");
+      const [type, id] = header;
+      if (type !== ResponseType.Initialize && (!Number.isSafeInteger(id) || id < 0))
+        throw new Error("Invalid RPC message id");
 
-    switch (type) {
-      case ResponseType.Initialize:
-        this.onResponse({ type: ResponseType.Initialize });
-        return;
-      case ResponseType.PromiseSuccess:
-      case ResponseType.PromiseError:
-      case ResponseType.EventFire:
-      case ResponseType.EventError:
-      case ResponseType.PromiseErrorObj:
-        this.onResponse({
-          type,
-          id: header[1],
-          data: deserialize(reader),
-        } as IRawResponse);
-        return;
+      switch (type) {
+        case RequestType.Promise:
+        case RequestType.EventListen:
+          if (header.length !== 4 || typeof header[2] !== "string" || typeof header[3] !== "string")
+            throw new Error("Invalid RPC request header");
+          return;
+        case RequestType.PromiseCancel:
+        case RequestType.EventDispose:
+          if (header.length !== 2) throw new Error("Invalid RPC cancellation header");
+          return;
+        case ResponseType.Initialize:
+          if (header.length !== 1 || deserialize(reader) !== undefined || reader.remaining !== 0)
+            throw new Error("Invalid RPC Initialize response");
+          this.onResponse({ type });
+          return;
+        case ResponseType.PromiseSuccess:
+        case ResponseType.PromiseError:
+        case ResponseType.EventFire:
+        case ResponseType.EventError:
+        case ResponseType.PromiseErrorObj: {
+          if (header.length !== 2) throw new Error("Invalid RPC response header");
+          const data = deserialize(reader);
+          if (reader.remaining !== 0) throw new Error("Trailing bytes in RPC response");
+          if (
+            (type === ResponseType.PromiseError || type === ResponseType.EventError) &&
+            (data == null ||
+              typeof data.message !== "string" ||
+              typeof data.name !== "string" ||
+              (data.stack !== undefined &&
+                (!Array.isArray(data.stack) ||
+                  data.stack.some((entry: unknown) => typeof entry !== "string"))))
+          )
+            throw new Error("Invalid RPC error response");
+          this.onResponse({ type, id, data });
+          return;
+        }
+        default:
+          throw new Error("Unknown RPC message type");
+      }
+    } catch (cause) {
+      // 解码异常若逃到 Emitter 会被吞掉，已发及排队请求都可能永远等待。
+      // 先以协议错误终结客户端，再关传输，避免同步 close 把原因改成普通断线。
+      const error = new Error("Invalid RPC frame", { cause });
+      error.name = "ProtocolError";
+      try {
+        this.dispose(error);
+      } finally {
+        this.protocol.disconnect?.();
+      }
     }
   }
 

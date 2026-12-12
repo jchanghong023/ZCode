@@ -1,1 +1,1 @@
-export * from "./contract.js";
+export { genUiReferenceSchema, type GenUiReference } from "./contract.js";

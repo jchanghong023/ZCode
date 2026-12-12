@@ -9,11 +9,18 @@ export async function readCloudDragonImage(
   source: string,
 ): Promise<OriginalImage> {
   const url = URL.parse(source);
-  const allowedOrigin = process.env["ZCODE_CLOUDDRAGON_IMAGE_ORIGIN"]?.trim() || imageOrigin;
+  // origin 不包含根路径斜杠；先解析配置，防止带尾斜杠的合法地址拒绝全部图片。
+  const allowed = URL.parse(process.env["ZCODE_CLOUDDRAGON_IMAGE_ORIGIN"]?.trim() || imageOrigin);
   if (
     !url ||
     (url.protocol !== "https:" && url.protocol !== "http:") ||
-    url.origin !== allowedOrigin ||
+    !allowed ||
+    allowed.pathname !== "/" ||
+    allowed.search ||
+    allowed.hash ||
+    allowed.username ||
+    allowed.password ||
+    url.origin !== allowed.origin ||
     url.username ||
     url.password ||
     !imagePath.test(url.pathname) ||

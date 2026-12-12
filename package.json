@@ -13,7 +13,7 @@
     "build:server": "bun run --cwd packages/server build",
     "build:web": "bun run --cwd packages/web build",
     "build:prod": "bun scripts/build-production.ts",
-    "typecheck": "bun --bun run tsc -b packages/shared/tsconfig.testing.json packages/rpc packages/provider packages/model-option-map packages/session-control packages/shared packages/services packages/client packages/server packages/ui packages/web",
+    "typecheck": "bun --bun run tsc -b packages/shared/tsconfig.testing.json packages/rpc packages/model-option-map packages/shared packages/services packages/client packages/server packages/ui packages/web",
     "lint": "bun --bun run oxlint",
     "lint:fix": "bun --bun run oxlint --fix --fix-suggestions",
     "fmt": "bun --bun run oxfmt",

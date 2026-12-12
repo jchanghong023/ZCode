@@ -19,7 +19,6 @@ export default defineConfig({
         "@zcode/services": "packages/services/src/index.ts",
         "@zcode/shared": "packages/shared/src/index.ts",
         "@zcode/rpc": "packages/rpc/src/index.ts",
-        "@zcode/provider": "packages/provider/src/index.ts",
       }).map(([name, path]) => ({
         find: new RegExp(`^${name}$`),
         replacement: resolve(__dirname, path),

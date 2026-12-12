@@ -12,7 +12,6 @@ import {
   type WebProjectService,
   type WebWorkspaceFileEntry,
 } from "@zcode/services";
-import { WORKSPACE_FILE_SEARCH_DISPLAY_CAP } from "@zcode/shared/workspaceFileSearch";
 import { requireSingleFileRequest, workspaceFileSearchInputSchema } from "../web-file-contract.js";
 import { SessionRuntime } from "../native/runtime.js";
 import { NativeZCodeAgentService, type ProductionNativeOptions } from "../native/zcodeAgent.js";
@@ -71,7 +70,6 @@ function chatFiles(agent: NativeZCodeAgentService): Pick<WebFileService, "search
       );
 
       const needle = query.trim().toLowerCase();
-      const cap = Math.min(Math.trunc(limit), WORKSPACE_FILE_SEARCH_DISPLAY_CAP);
       const results: WebWorkspaceFileEntry[] = [];
       async function visit(folder: string): Promise<void> {
         for (const entry of await readdir(folder, { withFileTypes: true })) {
@@ -83,10 +81,10 @@ function chatFiles(agent: NativeZCodeAgentService): Pick<WebFileService, "search
               results.push({ path: relativePath, relativePath });
             }
           }
-          if (results.length >= cap) return;
+          if (results.length >= limit) return;
         }
       }
-      if (cap > 0) await visit(directory);
+      if (limit > 0) await visit(directory);
       return results;
     },
   };

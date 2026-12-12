@@ -1,10 +1,9 @@
 // ZCode Protocol v4 —— 数据模型草稿。
 //
-// 本包纪律：只放 schema 类型 + 纯函数
-// （coalesce/conflation/apply），运行时（通道层缓冲、订阅注册表、调度）一律不进本包。
+// 本包纪律：只放 schema 类型 + 纯函数，运行时（通道层缓冲、订阅注册表、调度）一律不进本包。
 // 与旧 packages/shared/src/zcode-protocol 并存。
 export * from "./core.js";
-export * from "../background-bash-output.js";
+
 export * from "./rows.js";
 export * from "./toolDisplay.js";
 export * from "./create-workflow-display.js";
@@ -28,15 +27,12 @@ export * from "./workflow-workspace.js";
 export * from "./attachment-ref.js";
 export * from "./attachment-faults.js";
 export * from "./delta.js";
-export * from "./coalesce.js";
-export * from "./profiles.js";
 export * from "./apply.js";
 export * from "./transport.js";
 export * from "./input-prediction/contract.js";
 export * from "./session-data/index.js";
 export * from "./wire.js";
 export * from "./wire-codec.js";
-export * from "./wire-reassembly.js";
 export * from "./wire-assembler.js";
 export * from "./wire-fault.js";
 export * from "./sessions-index.js";
@@ -51,7 +47,6 @@ export * from "./submission.js";
 export * from "./fork.js";
 export * from "./telemetry.js";
 export * from "./context-composition/contract.js";
-export * from "./controller.js";
 export * from "./workspace-hook-review.js";
 export * from "./cuaPermission.js";
 

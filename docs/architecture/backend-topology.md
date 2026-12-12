@@ -114,7 +114,7 @@ Skill 主入口隐藏，但私有会话、附件、预览、保存和草稿门�
 | --------------------------- | ------------------------------------------------------------------- |
 | `ZCODE_SERVER_WORKSPACE`    | 默认进程当前目录，不是产品本机目录入口                              |
 | `PORT`                      | HTTP 监听端口；开发入口见[启动说明](../../README.md#开发与产品入口) |
-| `ZCODE_SERVER_HOST`／`HOST` | 控制监听接口，前者优先；根启动命令默认 `0.0.0.0`（所有接口）        |
+| `ZCODE_SERVER_HOST`         | 控制监听接口；根启动命令默认 `0.0.0.0`（所有接口）                  |
 | `ZCODE_WEB_STATIC_ROOT`     | 静态目录，设置后启用 SPA fallback                                   |
 
 页面、HTTP/API 与 WebSocket 的网络可达性由部署路由与防火墙约束。静态资源宿主与 Vite 入口均不限制请求 Host；服务端不因 Origin 拒绝请求。浏览器端仍按同源连接，AIReq 继续执行工号白名单和业务权限检查。详情见[连接身份](../specs/aireq/connection-identity.md#1-身份来源)及[发布边界](../specs/aireq/contract-design.md#发布边界)。

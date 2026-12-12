@@ -2410,3 +2410,15 @@ body {
   [data-markdown-image-trigger]:not([data-markdown-image-gallery] *) {
   width: 50%;
 }
+
+/* 键盘焦点不能只靠主题色差：非钴蓝主题没有补丁时，输入类控件的焦点会隐身。
+ * 用一条与主题无关的 outline 作为形状线索，颜色仍取当前主题的 focused 边框色。 */
+:where(
+  [data-slot="input"],
+  [data-slot="select-trigger"],
+  [role="combobox"],
+  textarea
+):focus-visible {
+  outline: 2px solid var(--color-input-border-focused);
+  outline-offset: 2px;
+}

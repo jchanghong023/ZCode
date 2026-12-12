@@ -1,7 +1,6 @@
 import { requestVerificationReasons } from "../request-security-edition/verification-policy.js";
 import { zcodeProtocolTraceSchema } from "./trace.js";
-export * from "../app-control/contract.js";
-import { appControlProtocol, appControlCancelMethod } from "../app-control/contract.js";
+
 // Bot 反向回复的名字解析/待澄清结果与 App、CLI 使用同一严格 schema。
 export { channelReplyRequestSchema, channelReplyResultSchema } from "../channel-mention.js";
 export { zcodeProtocolTraceSchema, type ZCodeProtocolTrace } from "./trace.js";
@@ -43,13 +42,13 @@ import { executionOutputPreviewSchema } from "../execution-output-preview.js";
 import { completeModelPropertiesDataSchema } from "../model-config.js";
 import { modelExecutionSchema } from "../model-execution.js";
 export type { ModelExecutionSelectionFallback } from "../model-execution.js";
-export * from "../off-peak-execution.js";
+
 import { modelSelectionSchema } from "../model-selection.js";
 import { APP_USAGE_RANGES, appUsageSnapshotSchema } from "../usage-stats.js";
 import { errorAttributionSchema } from "../zcode-protocol-v4/snapshot.js";
 import { workflowLaunchMetaSchema } from "../zcode-protocol-v4/workflow-row-meta.js";
-// 后台详情共享精简的只读响应 schema，不携带命令或计时元数据。
-export * from "../background-bash-output.js";
+
+
 export * from "../process-diagnostic.js";
 export { attachmentSourceKindSchema, type AttachmentSourceKind } from "../attachment-source.js";
 import { PROTOCOL_V4_LIMITS } from "../zcode-protocol-v4/core.js";
@@ -79,13 +78,13 @@ export const zcodeTopicResourceCancelResultSchema = z.object({ cancelled: z.bool
 export type ZCodeTopicResourceReadParams = z.infer<typeof zcodeTopicResourceReadParamsSchema>;
 export type ZCodeTopicResourceReadResult = z.infer<typeof zcodeTopicResourceReadResultSchema>;
 export { activeWorkSummarySchema, type ActiveWorkSummary } from "../zcode-protocol-v4/snapshot.js";
-// browser-use 命令/结果契约单一来源：agent 构造、协议校验和 main executor 共用同一 schema。
 import {
   browserBackendListResultSchema,
+  browserClientModeSchema,
+  browserCommandResultSchema,
+  browserCommandSchema,
   browserSessionContextKindSchema,
-} from "../browser-use/backend.js";
-import { browserClientModeSchema, browserCommandSchema } from "../browser-use/commands.js";
-import { browserCommandResultSchema } from "../browser-use/result.js";
+} from "./browser.js";
 import { appToolSearchModeSchema } from "../app-runtime-preferences.js";
 import { integratedTerminalShellSelectionSchema } from "../validationAppSettings.js";
 import { zcodeTaskModeSchema } from "../zcode-task-mode-schema.js";
@@ -2632,7 +2631,7 @@ export const zcodeProviderUpdateAccountConfigParamsSchema = z
   .object({
     revision: nonEmptyString,
     basedOnZCodeBuiltinRevision: nonEmptyString,
-    // Provider Config 的字段校验由 @zcode/provider 负责；协议层只约束可传输信封。
+    // Provider Config 的字段校验由服务端模型目录负责；协议层只约束可传输信封。
     providers: z.record(z.string(), z.unknown()),
     // 账号状态与 Overlay 必须一起传递，否则 Worker 会丢失非当前套餐的执行门禁。
     states: z.record(
@@ -3682,19 +3681,6 @@ export type SessionLifecycleFailure = z.infer<typeof sessionLifecycleFailureSche
 export type SessionLifecycleSnapshot = z.infer<typeof sessionLifecycleSnapshotSchema>;
 
 export const zcodeProtocolMethods = {
-  appControlListProjects: appControlProtocol.listProjects.method,
-  appControlListSessions: appControlProtocol.listSessions.method,
-  appControlReadSession: appControlProtocol.readSession.method,
-  appControlCreateSession: appControlProtocol.createSession.method,
-  appControlForkSession: appControlProtocol.forkSession.method,
-  appControlSendToSession: appControlProtocol.sendToSession.method,
-  appControlWaitSessions: appControlProtocol.waitSessions.method,
-  appControlInterruptSession: appControlProtocol.interruptSession.method,
-  appControlRenameSession: appControlProtocol.renameSession.method,
-  appControlOpenSession: appControlProtocol.openSession.method,
-  appControlSetSessionArchived: appControlProtocol.setSessionArchived.method,
-  appControlSetSessionPinned: appControlProtocol.setSessionPinned.method,
-  appControlCancel: appControlCancelMethod,
   sessionLifecycleChanged: "session/lifecycle/changed",
   sessionLifecycleGetState: "session/lifecycle/getState",
   sessionLifecycleEnsureReady: "session/lifecycle/ensureReady",

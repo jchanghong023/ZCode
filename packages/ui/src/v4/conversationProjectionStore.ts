@@ -34,10 +34,9 @@ import { uiMemoryDiagnosticsRegistry } from "@/lib/memoryDiagnostics.js";
  * 延迟，又能尽快从“CLI 继续工作、订阅完全静默”的半开通道自愈。超时只恢复订阅，不重放命令。
  */
 export const ACCEPTED_INPUT_PROJECTION_GRACE_MS = 2_000;
-const ACCEPTED_INPUT_COMMAND_TYPES = new Set(["sendText", "editUserQuery"]);
 
 export function requiresAcceptedInputProjection(type: string): boolean {
-  return ACCEPTED_INPUT_COMMAND_TYPES.has(type);
+  return type === "sendText";
 }
 
 /** recovery flight 的起因。只由调用点显式给出，不从状态反推，否则日志会把两种原因混成一个。 */
@@ -101,13 +100,6 @@ export interface ConversationStoreState {
   /** Renderer 首帧 timing；与 snapshot 一起通知，避免 UI 读取到半更新的诊断状态。 */
   rendererTiming?: SessionOpenRendererTiming;
   optimisticCommands: readonly OptimisticCommand[];
-  /** 编辑重发期间仅供显示的旧 rows；不参与权威 snapshot、命令或恢复裁决。 */
-  editPresentation: {
-    commandId: string;
-    logEpoch: string;
-    rows: ConversationSnapshot["rows"];
-    errorAt: number | null;
-  } | null;
   /** loadOlder 在途标记（自动预取防重入）。 */
   loadingOlder: boolean;
   /**
@@ -136,7 +128,6 @@ const INITIAL_STATE: ConversationStoreState = {
   lastError: null,
   rendererTiming: undefined,
   optimisticCommands: [],
-  editPresentation: null,
   loadingOlder: false,
   turnNavigatorDirectoryRevision: 0,
   subagentDirectoryRevision: 0,
@@ -440,24 +431,7 @@ export class ConversationProjectionStore {
   }
 
   private setState(patch: Partial<ConversationStoreState>): void {
-    const next = { ...this.state, ...patch };
-    const edit = next.editPresentation;
-    if (
-      edit &&
-      (next.status === "error" ||
-        next.status === "closed" ||
-        next.snapshot?.logEpoch !== edit.logEpoch ||
-        !next.optimisticCommands.some((command) => command.commandId === edit.commandId) ||
-        hasAcceptedInputProjection(next.snapshot, edit.commandId) ||
-        (next.snapshot.control.lastError !== null &&
-          next.snapshot.control.lastError.at !== edit.errorAt))
-    ) {
-      // Bug 根因：branch cut 和 replacement 分帧到达时，立即显示截断会先缩再撑。
-      // 权威 snapshot 仍即时推进；只在同 commandId 输入或明确失败/换代时交接显示，
-      // 并在同一次通知中释放旧 rows，不能靠 ACK 或定时器猜测 replacement 已到达。
-      next.editPresentation = null;
-    }
-    this.state = next;
+    this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
 
@@ -1253,31 +1227,8 @@ export class ConversationProjectionStore {
   /** 命令上行前登记 overlay（pending/stopping 展示用）。 */
   markCommandPending(command: OptimisticCommand): void {
     if (this.closed) return;
-    const snapshot = this.state.snapshot;
     this.setState({
       optimisticCommands: [...this.state.optimisticCommands, command],
-      ...(command.type === "editUserQuery" && snapshot
-        ? {
-            editPresentation: {
-              commandId: command.commandId,
-              logEpoch: snapshot.logEpoch,
-              rows: snapshot.rows,
-              errorAt: snapshot.control.lastError?.at ?? null,
-            },
-          }
-        : {}),
-    });
-  }
-
-  /** ACK 不结束行内提交态；由权威输入交接、失败或 store 关闭唤醒，无时间兜底。 */
-  waitForEditPresentation(commandId: string): Promise<void> {
-    if (this.state.editPresentation?.commandId !== commandId) return Promise.resolve();
-    return new Promise((resolve) => {
-      const unsubscribe = this.subscribe(() => {
-        if (this.state.editPresentation?.commandId === commandId) return;
-        unsubscribe();
-        resolve();
-      });
     });
   }
 

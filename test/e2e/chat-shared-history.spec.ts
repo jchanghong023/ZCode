@@ -79,6 +79,35 @@ function chatPage(page: Page, isMobile: boolean, workspace: string) {
   };
 }
 
+test("删除会话可取消，确认后删除 OMP 日志并返回新会话", async ({ page, isMobile }) => {
+  const { workspace, agentSessions } = e2ePaths("yellow");
+  const directory = await realpath(await mkdtemp(join(workspace, "delete-chat-")));
+  const chat = chatPage(page, isMobile, directory);
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, directory);
+  const remove = page.getByRole("button", { name: "删除会话", exact: true });
+  await expect(remove).toHaveCount(0);
+  await chat.send(original);
+  await chat.expectTurn(original, 1);
+  const journals = await readNativeJournals(agentSessions, [directory]);
+  expect(journals).toHaveLength(1);
+  await activate(remove, isMobile);
+  await activate(page.getByRole("button", { name: "取消", exact: true }), isMobile);
+  await expect(chat.message(original)).toBeVisible();
+  await activate(remove, isMobile);
+  await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
+  await expect(page.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  await expect(stat(toNamespacedPath(journals[0]!.file))).rejects.toMatchObject({ code: "ENOENT" });
+  await page.reload();
+  await openRecent(page, isMobile);
+  await expect(
+    page
+      .getByRole("navigation", { name: "最近会话" })
+      .getByRole("heading", { name: directory, exact: true }),
+  ).toHaveCount(0);
+});
+
 test("两个独立浏览器共享会话历史和实时消息，不串入另一会话", async ({
   page,
   browser,
@@ -292,6 +321,10 @@ test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可
     await expect(web.message(tuiPrompt)).toBeVisible();
     await expect(web.message(tuiReply)).toBeVisible();
     const beforeRejection = await readFile(toNamespacedPath(original.file));
+    await activate(page.getByRole("button", { name: "删除会话", exact: true }), isMobile);
+    await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("OMP TUI 正占用此会话");
+    await expect(web.message(tuiPrompt)).toBeVisible();
     await web.send(manualRetry);
     const main = page.getByRole("main");
     await expect(main.getByRole("alert")).toHaveText(

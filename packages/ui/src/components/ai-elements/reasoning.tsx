@@ -327,13 +327,9 @@ export const ReasoningTrigger = memo(
           {intl.formatMessage({ id: "chat.reasoning.thinking" })}
         </span>
       ) : duration === undefined ? (
-        <span className="inline-flex items-center gap-2">
-          <span className={thoughtLabelClassName}>
-            {intl.formatMessage({ id: "chat.reasoning.thought" })}
-          </span>
-          <span className="font-normal text-foreground-subtle">
-            {intl.formatMessage({ id: "chat.reasoning.durationFewSeconds" })}
-          </span>
+        // 没有真实耗时时只显示“思考”，不能编造“几秒”，否则空/失败的思考行会被当成完成。
+        <span className={thoughtLabelClassName}>
+          {intl.formatMessage({ id: "chat.reasoning.thought" })}
         </span>
       ) : (
         <span className="inline-flex items-center gap-2">

@@ -77,7 +77,7 @@ export interface ComposerAttachmentsApi {
   retryAttachment: (id: string) => void;
   /**
    * 发送成功只清冻结的附件 id；不传表示用户主动清空整个附件区。targetScopeKey 用于提交期间
-   * scope 已切走（composer 编辑态结束）时仍结算提交时的 scope。
+   * scope 已切走时仍结算提交时的 scope。
    */
   clearAttachments: (attachmentIds?: readonly string[], targetScopeKey?: string) => void;
   /** 草稿跨工作区时重新准备附件，不能继承旧 session 的上传引用。 */
@@ -126,7 +126,7 @@ export function buildScopeKey(
   );
 }
 
-/** queue / 已发送消息中的 AttachmentRef 已由 session 接管：恢复为 ready chip，不重复上传。 */
+/** 队列中的 AttachmentRef 已由 session 接管：恢复为 ready chip，不重复上传。 */
 function createSessionOwnedAttachmentItems(
   attachmentRefs: readonly AttachmentRef[],
 ): ComposerAttachmentUploadItem[] {
@@ -150,45 +150,6 @@ function createSessionOwnedAttachmentItems(
       localZeroCopy: false,
     };
   });
-}
-
-/**
- * composer 编辑态：进入前把待编辑消息的附件预置到 edit scope，
- * 退出后清空该 scope。附件 store 按 scope 隔离，原草稿的附件留在原 scope 不受影响。
- */
-export function replaceComposerAttachmentsForScope(
-  workspacePath: string,
-  workspaceIdentity: string | undefined,
-  scopeId: string,
-  attachmentRefs: readonly AttachmentRef[],
-  clientNamespace?: string,
-): readonly ComposerAttachmentUploadItem[] {
-  const items = createSessionOwnedAttachmentItems(attachmentRefs);
-  updateComposerAttachmentScope(
-    buildScopeKey(workspacePath, workspaceIdentity, scopeId, clientNamespace),
-    () => items,
-  );
-  return items;
-}
-
-/**
- * session-owned 媒体没有本地文件，读回后补上预览 URL，composer 卡片才有缩略图与 gallery 入口。
- * 条目已被删除或 scope 已退出时返回 false，由调用方回收自己创建的 Blob URL。
- */
-export function setComposerAttachmentPreviewUrlForScope(
-  workspacePath: string,
-  workspaceIdentity: string | undefined,
-  scopeId: string,
-  attachmentId: string,
-  objectUrl: string,
-  clientNamespace?: string,
-): boolean {
-  const scopeKey = buildScopeKey(workspacePath, workspaceIdentity, scopeId, clientNamespace);
-  if (!readComposerAttachmentScope(scopeKey).some((item) => item.id === attachmentId)) return false;
-  updateComposerAttachmentScope(scopeKey, (current) =>
-    current.map((item) => (item.id === attachmentId ? { ...item, objectUrl } : item)),
-  );
-  return true;
 }
 
 function isAbortError(error: unknown): boolean {

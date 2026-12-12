@@ -1,0 +1,157 @@
+import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
+import type { SdkModules } from "./omp.js";
+
+const dirsId = "@oh-my-pi/pi-utils/dirs";
+const sdkId = "@oh-my-pi/pi-coding-agent/sdk";
+const settingsId = "@oh-my-pi/pi-coding-agent/config/settings";
+export const OPTIONAL_SDK_MODULE_ID =
+  "@oh-my-pi/pi-coding-agent/modes/controllers/composer-prediction-controller";
+
+export function optionalSdkModuleAvailable(from: string): boolean {
+  try {
+    Bun.resolveSync(OPTIONAL_SDK_MODULE_ID, from);
+    return true;
+  } catch {
+    // 该功能不属于旧 SDK 的核心会话接口。
+    return false;
+  }
+}
+
+type SdkNamespace = Record<string, any>;
+type Binding = { id: string; read: (namespace: SdkNamespace | undefined) => unknown };
+
+function checkedFunction(namespace: SdkNamespace | undefined, name: string) {
+  const entry = namespace?.[name];
+  if (typeof entry !== "function") {
+    throw new Error(`OMP SDK 的公开接口与此版本的服务不兼容：${name}。`);
+  }
+  return entry;
+}
+
+function exportedFunction(id: string, name: string): Binding {
+  return { id, read: (namespace) => checkedFunction(namespace, name) };
+}
+
+function exportedWithMethods(id: string, name: string, ...methods: string[]): Binding {
+  return {
+    id,
+    read(namespace) {
+      const entry = namespace?.[name];
+      for (const method of methods) checkedFunction(entry, method);
+      return entry;
+    },
+  };
+}
+
+// 源码启动和离线包原先各自映射 SDK，后者漏掉了会话和评审所需接口。
+// 每条同时声明模块入口、装载后返回的符号以及运行时校验；类型检查覆盖 SdkModules 的全部键。
+export const SDK_MODULE_SPECS = {
+  createAgentSession: exportedFunction(sdkId, "createAgentSession"),
+  resolveModelOverride: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/config/model-resolver",
+    "resolveModelOverride",
+  ),
+  discoverContextFiles: exportedFunction(sdkId, "discoverContextFiles"),
+  ComposerPredictionController: {
+    id: OPTIONAL_SDK_MODULE_ID,
+    read: (namespace) => namespace && checkedFunction(namespace, "ComposerPredictionController"),
+  },
+  AgentRegistry: {
+    id: sdkId,
+    read(namespace) {
+      const registry = namespace?.AgentRegistry;
+      if (registry !== undefined) checkedFunction(registry, "global");
+      return registry;
+    },
+  },
+  runSubprocess: exportedFunction("@oh-my-pi/pi-coding-agent/task/executor", "runSubprocess"),
+  isolatedSettings: {
+    id: settingsId,
+    read(namespace) {
+      const settings = namespace?.Settings;
+      checkedFunction(settings, "isolated");
+      return (overrides: Record<string, unknown>) => settings.isolated(overrides);
+    },
+  },
+  loadSessionSettings: {
+    id: settingsId,
+    read(namespace) {
+      const settings = namespace?.Settings;
+      checkedFunction(settings, "loadIsolated");
+      checkedFunction(settings?.prototype, "overrideModelRolesWhole");
+      return async (cwd: string, roles?: RoleModels) => {
+        const scoped = await settings.loadIsolated({ cwd });
+        // 浏览器只覆写路由，不得向 OMP 申请额外的模型授权。
+        if (roles) scoped.overrideModelRolesWhole(roles, { untrusted: true });
+        return scoped;
+      };
+    },
+  },
+  EventBus: exportedFunction("@oh-my-pi/pi-coding-agent/utils/event-bus", "EventBus"),
+  vibeParentSession: exportedFunction("@oh-my-pi/pi-coding-agent/vibe/mode", "vibeParentSession"),
+  VibeSessionRegistry: exportedWithMethods(
+    "@oh-my-pi/pi-coding-agent/vibe/runtime",
+    "VibeSessionRegistry",
+    "global",
+  ),
+  parseWorkModeId: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/work-modes/definitions",
+    "parseWorkModeId",
+  ),
+  createPersistedSubagentReviverFactory: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/task/persisted-revive",
+    "createPersistedSubagentReviverFactory",
+  ),
+  getSessionsDir: exportedFunction(dirsId, "getSessionsDir"),
+  SessionManager: exportedWithMethods(
+    "@oh-my-pi/pi-coding-agent/session/session-manager",
+    "SessionManager",
+    "create",
+    "listAll",
+    "open",
+    "inMemory",
+  ),
+  getSupportedEfforts: exportedFunction("@oh-my-pi/pi-catalog/model-thinking", "getSupportedEfforts"),
+  calculateTokensPerSecond: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/utils/token-rate",
+    "calculateTokensPerSecond",
+  ),
+  buildSkillCommandPrompt: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/modes/skill-command",
+    "buildSkillCommandPrompt",
+  ),
+} satisfies Record<keyof SdkModules, Binding>;
+
+export async function loadSdkModules(
+  load: (id: string) => Promise<SdkNamespace | undefined>,
+  profile: string | undefined,
+): Promise<SdkModules> {
+  const dirs = await load(dirsId);
+  // SDK 导入时会把无效环境值当成默认 profile；显式配置错误必须在启动时失败。
+  if (profile !== undefined) checkedFunction(dirs, "normalizeProfileName")(profile);
+  const namespaces = new Map<string, Promise<SdkNamespace | undefined>>([
+    [dirsId, Promise.resolve(dirs)],
+  ]);
+  return Object.fromEntries(
+    await Promise.all(
+      Object.entries(SDK_MODULE_SPECS).map(async ([name, spec]) => {
+        let namespace = namespaces.get(spec.id);
+        if (!namespace) {
+          namespace = load(spec.id);
+          namespaces.set(spec.id, namespace);
+        }
+        return [name, spec.read(await namespace)] as const;
+      }),
+    ),
+  ) as unknown as SdkModules;
+}
+
+export function assertSdkModuleNames(modules: SdkModules): void {
+  const names = Object.keys(modules);
+  if (
+    names.length !== Object.keys(SDK_MODULE_SPECS).length ||
+    names.some((name) => !Object.hasOwn(SDK_MODULE_SPECS, name))
+  ) {
+    throw new Error("离线包的 OMP SDK 装载符号与 SdkModules 校验清单不一致。");
+  }
+}

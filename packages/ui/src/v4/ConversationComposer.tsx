@@ -1,5 +1,3 @@
-import { StoreContext } from "@/store/StoreProvider.js";
-import { toTelemetryUiMode } from "@/lib/appTelemetry.js";
 /* oxlint-disable eslint(max-lines) -- composer 集中收口输入区 wiring（附件/草稿/历史/mention），拆分会打散收口粒度。 */
 import { useRemoteConversationAvailable } from "@/v4/RemoteConversationAvailability.js";
 /**
@@ -21,7 +19,6 @@ import {
   createContext,
   memo,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -31,7 +28,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 import { cn } from "@/components/lib/utils.js";
 import { type ZCodeProvider } from "@zcode/shared";
 import {
@@ -152,7 +148,6 @@ import {
   consumeV4ComposerDraftWorkspaceTransferRequest,
 } from "@/v4/composer/composerDraftWorkspaceTransfer.js";
 import { useComposerAttachments } from "@/v4/composer/useComposerAttachments.js";
-import { isComposerEditScopeId } from "@/composer-edit-mode/contract.js";
 import {
   type RegisterConversationDropTarget,
   type ConversationDropTargetController,
@@ -192,12 +187,11 @@ import { WebElementContextAttachmentChip } from "@/v4/composer/WebElementContext
 import { ElementMentionSyncPlugin } from "@/v4/composer/ElementMentionSyncPlugin.js";
 import { ConversationSelectionReferenceChip } from "@/v4/composer/ConversationSelectionReferenceChip.js";
 import type { AttachmentPutFn } from "@/v4/composer/attachmentUpload.js";
-import type { ConversationPromptTelemetrySeed } from "@zcode/shared/conversation-telemetry";
 import type { ComposerSubmissionConfig } from "@/v4/composer/composerSubmissionConfig.js";
-import { buildV4ConversationPromptTelemetryExtraDetail } from "@/v4/telemetry/conversationPromptTelemetry.js";
 import { pendingCommandRegistry, type PendingCommandRegistry } from "@/v4/pendingCommandRegistry.js";
 import { useReturnedConversationInputs } from "@/v4/useReturnedConversationInputs.js";
 import {
+  remapUnsettledComposerSubmission,
   subscribeComposerSubmissionSettled,
   trackUnsettledComposerSubmission,
 } from "@/v4/composer/composerSubmissionSettlement.js";
@@ -219,8 +213,6 @@ export interface ConversationComposerSendOptions {
   /** Prompt 文本内携带的上下文附件数量；用于阻止 /goal 等本地命令误消费。 */
   contextAttachmentCount?: number;
   conversationQuotes?: import("@zcode/shared").ConversationSelectionText[];
-  /** renderer-only：ACK accepted 后由 SessionPane 绑定真实 commandId/sessionId。 */
-  telemetrySeed?: ConversationPromptTelemetrySeed;
   /** 本次 busy input 的一次性投递覆盖，不改 session 偏好。 */
   requestedDelivery?: "startNow" | "queue" | "guide";
   streamingBehavior?: "steer" | "followUp";
@@ -236,7 +228,6 @@ export type ConversationComposerSendResult = "sent" | "blocked" | "confirmationR
 type ComposerSubmit = (
   heldQueueDisposition?: "clearQueueAndSend" | "keepQueueAndSend",
   expectedHeldQueueItemIds?: readonly string[],
-  existingTelemetrySeed?: ConversationPromptTelemetrySeed,
   requestedDelivery?: "startNow" | "queue" | "guide",
   streamingBehavior?: ConversationComposerSendOptions["streamingBehavior"],
 ) => Promise<void>;
@@ -413,8 +404,6 @@ export interface ConversationComposerProps {
   /** 当前 Composer 是否能构造完整 Submission；空模型或空 Reasoning 时为 false。 */
   submissionReady?: boolean;
   createSubmissionFromComposer?: () => ComposerSubmissionConfig | null;
-  /** 仅供发送埋点冻结模型维度；包含草稿初始化 config 与显式 intent 的合并值。 */
-  telemetryDraftConfig?: Partial<SessionConfigState>;
   /**
    * 空态 contextHeader（m5-composer-parity）：workspace 切换菜单 + Git 分支
    * 切换器，渲染在编辑器上方（旧 ChatViewComposer contextHeaderContent 同位）。
@@ -433,7 +422,6 @@ export interface ConversationComposerProps {
   showInteractionStatus?: boolean;
   modelSelectionPending?: boolean;
   onRetryInitialization?: () => void;
-  onRetryError?: () => void;
   /**
    * 是否在新建任务 / 切换会话 / 挂载后自动把光标聚焦到输入框（默认开）。
    * 竖切多 pane 时由宿主传入 SessionPane.focused，仅焦点 pane 聚焦、后台 pane 不抢焦点。
@@ -457,10 +445,6 @@ export interface ConversationComposerProps {
     text: string,
     options?: ConversationComposerSendOptions,
   ) => Promise<ConversationComposerSendResult | void>;
-  /** 把当前输入文本上抛给父组件（editUserQuery 用 composer 文本作 newText）。 */
-  onTextChange?: (text: string) => void;
-  /** queue 撤回 admission 读取的完整 composer 占用态；附件包含上传中状态。 */
-  onDraftStateChange?: (state: { hasContent: boolean; busy: boolean }) => void;
   onStop: () => void;
   /** 目录选中模型（providerId/modelId）；thought/revision 由宿主从最新投影补齐。 */
   onSelectModel: (
@@ -502,22 +486,8 @@ export interface ConversationComposerProps {
   onExternalTextInsertApplied?: (requestId: number) => void;
   /** 同一 requestId 已应用但确认未到达时递增：只补确认，不再次写入正文。 */
   externalTextInsertRetry?: number;
-  /**
-   * composer 编辑态：草稿切到 edit scope，原草稿留在原 scope；
-   * 退出编辑态只需切回，即可完整恢复原草稿。缺省 = sessionId 对应的普通 scope。
-   */
-  draftScopeId?: string;
-  /** 编辑态状态条，渲染在输入框卡片内顶部。 */
-  editBar?: ReactNode;
-  /** 点击原消息位置的「正在下方编辑」占位时递增：只聚焦输入框，不滚动。 */
-  editFocusRequest?: number;
-  /** 状态条的「对话 + 文件重置」等编辑态动作递增：按当前内容走同一提交流程。 */
-  editSubmitRequest?: number;
-  /**
-   * 一次提交已被接纳且附件已移交、草稿已结算后回调（scopeId = 提交时的草稿 scope）。
-   * composer 编辑态据此退出：必须晚于附件 adopt，否则切回原 scope 会把新附件当未发送清理。
-   */
-  onSubmissionSettled?: (scopeId: string, commandId?: string | null) => void;
+  /** 一次提交已被接纳且附件已移交、草稿已结算后回调。 */
+  onSubmissionSettled?: (commandId?: string | null) => void;
   conversationCommands?: readonly ConversationCommandCatalogEntry[];
   enableSlashAndAtPanels?: boolean;
   /** 把 composer 的 drop 路由暴露给整个对话 pane / 桌面草稿标题栏。 */
@@ -548,7 +518,6 @@ function ConversationComposerImpl({
   replaceComposerDraft,
   submissionReady = true,
   createSubmissionFromComposer,
-  telemetryDraftConfig,
   contextHeader,
   composerPlaceholder,
   commandRegistry = pendingCommandRegistry,
@@ -570,7 +539,6 @@ function ConversationComposerImpl({
   showInteractionStatus = false,
   modelSelectionPending = false,
   onRetryInitialization,
-  onRetryError,
   autoFocusEnabled = true,
   workspacePath,
   workspaceIdentity,
@@ -583,8 +551,6 @@ function ConversationComposerImpl({
   onConnectionReplaced,
   provider,
   onSendText,
-  onTextChange,
-  onDraftStateChange,
   onStop,
   onSelectModel,
   onSelectThought,
@@ -602,10 +568,6 @@ function ConversationComposerImpl({
   externalTextInsertRequest = null,
   onExternalTextInsertApplied,
   externalTextInsertRetry = 0,
-  draftScopeId: draftScopeIdProp,
-  editBar,
-  editFocusRequest = 0,
-  editSubmitRequest = 0,
   onSubmissionSettled,
   conversationCommands,
   enableSlashAndAtPanels = true,
@@ -628,7 +590,6 @@ function ConversationComposerImpl({
   const { intl, locale } = useZCodeIntl();
   const services = useOptionalServices();
   const draftScopeId =
-    draftScopeIdProp ??
     sessionId ??
     (rootDraftScopeKey ? `${V4_DRAFT_SCOPE_ROOT}:${rootDraftScopeKey}` : V4_DRAFT_SCOPE_ROOT);
   const workspaceKey = workspaceIdentity?.trim() || workspacePath;
@@ -687,7 +648,6 @@ function ConversationComposerImpl({
   );
   const [heldQueueConfirmation, setHeldQueueConfirmation] = useState<{
     queueItemIds: readonly string[];
-    telemetrySeed: ConversationPromptTelemetrySeed;
     requestedDelivery?: "startNow" | "queue" | "guide";
   } | null>(null);
   const [actionTooltipOpen, setActionTooltipOpen] = useState(false);
@@ -695,7 +655,6 @@ function ConversationComposerImpl({
   const textRef = useRef("");
   const contentRevisionRef = useRef(0);
   const pendingRef = useRef(false);
-  const uiStore = useContext(StoreContext);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const inputApiRef = useRef<LexicalChatInputHandle | null>(null);
@@ -724,11 +683,10 @@ function ConversationComposerImpl({
         textPresenceRef.current = nextPresence;
         setTextPresence(nextPresence);
       }
-      onTextChange?.(next);
       onInputPreview?.({ text: next });
       if (composerInputPreview) setPreviewText(next);
     },
-    [onTextChange, onInputPreview, composerInputPreview, workspaceIdentity, workspacePath],
+    [onInputPreview, composerInputPreview, workspaceIdentity, workspacePath],
   );
   useEffect(() => {
     setPreviewText(textRef.current);
@@ -851,11 +809,10 @@ function ConversationComposerImpl({
     removeReference: removeConversationSelectionReference,
     clearReferences: clearConversationSelectionReferences,
   } = useConversationSelectionReferences({
-    // 编辑态的会话引用属于 edit scope，不能与原草稿共用同一份。
-    sessionId: draftScopeIdProp ?? sessionId,
+    sessionId,
     workspaceKey,
     draftScopeKey: rootDraftScopeKey,
-    liveSourceRows: draftScopeIdProp ? null : snapshot?.rows,
+    liveSourceRows: snapshot?.rows,
   });
   const hasConversationSelectionReferences = conversationSelectionReferences.length > 0;
 
@@ -1026,29 +983,6 @@ function ConversationComposerImpl({
     scopeKey: `${workspaceKey}\0${draftScopeId}`,
   });
 
-  // 离开 composer 编辑态的 edit scope 时（取消、切换目标）丢弃其中未提交的附件；
-  // 已提交的附件在结算时已 adopt 并移除，这里只剩需要按未发送规则清理的部分。
-  const attachmentScopeKey = attachmentsApi.scopeKey;
-  const previousAttachmentScopeRef = useRef({ draftScopeId, attachmentScopeKey });
-  useEffect(() => {
-    const previous = previousAttachmentScopeRef.current;
-    previousAttachmentScopeRef.current = { draftScopeId, attachmentScopeKey };
-    if (
-      previous.attachmentScopeKey === attachmentScopeKey ||
-      !isComposerEditScopeId(previous.draftScopeId)
-    )
-      return;
-    attachmentsApi.clearAttachments(undefined, previous.attachmentScopeKey);
-  }, [attachmentScopeKey, attachmentsApi, draftScopeId]);
-
-  const lastEditFocusRequestRef = useRef(editFocusRequest);
-  useEffect(() => {
-    if (lastEditFocusRequestRef.current === editFocusRequest) return;
-    lastEditFocusRequestRef.current = editFocusRequest;
-    // 占位点击是用户显式意图：直接聚焦，不受自动聚焦策略限制，也不滚动时间线。
-    inputApiRef.current?.focus();
-  }, [editFocusRequest]);
-
   // 根因：摘要／父级回调换引用曾重新安排旧草稿恢复，在外部填入 ACK 后清空正文。
   // 恢复只跟随原生 owner 的 scope；命令读取最新实现，不把展示层身份当作恢复信号。
   const draftCommandsRef = useRef({
@@ -1070,8 +1004,6 @@ function ConversationComposerImpl({
     clearAttachments: attachmentsApi.clearAttachments,
   };
 
-  // 最近一次已把草稿载入 Lexical 的 edit scope；只用于编辑态顶部内容的显示时机。
-  const [appliedDraftScopeId, setAppliedDraftScopeId] = useState<string | null>(null);
   const [loadedDraftToken, setLoadedDraftToken] = useState<symbol>();
   const [composing, setComposing] = useState(false);
   // scope 切换：先落旧 scope 草稿，再恢复新 scope（editorStateJson 优先，退纯文本）。
@@ -1149,11 +1081,6 @@ function ConversationComposerImpl({
         restoreDraftInto(api);
         if (sessionBoundInput) setLoadedDraftToken(composerDraftScopeToken);
       }
-      // 与草稿正文同一帧显示编辑态顶部内容（见 editPresentationReady）；输入框未就绪时
-      // 没有正文可等，也必须放行，否则编辑态状态条（含「取消」）不会出现。
-      if (isComposerEditScopeId(draftScopeId)) {
-        flushSync(() => setAppliedDraftScopeId(draftScopeId));
-      }
       if (!api) return;
       // Bug 根因（R3A-B-07）：ACK 丢失时传输先 reject，提交正文被恢复回草稿；随即断连让
       // SessionPane 连同本组件卸载，闭包里的结算订阅一起消失。重连重挂后正文从草稿回填，
@@ -1209,6 +1136,14 @@ function ConversationComposerImpl({
     workspaceKey,
     workspacePath,
   ]);
+
+  // 草稿首发晋升会话时 scope key 会变；把仍待结算的提交迁到新键，避免回执到达后无人认领。
+  const previousComposerScopeKeyRef = useRef(configPickerScopeKey);
+  useEffect(() => {
+    if (previousComposerScopeKeyRef.current === configPickerScopeKey) return;
+    remapUnsettledComposerSubmission(previousComposerScopeKeyRef.current, configPickerScopeKey);
+    previousComposerScopeKeyRef.current = configPickerScopeKey;
+  }, [configPickerScopeKey]);
 
   const restoreReturnedInputs = useCallback(
     (inputs: readonly ReturnedConversationInput[]) => {
@@ -1453,12 +1388,6 @@ function ConversationComposerImpl({
     hasWebElementContexts ||
     hasPptxElementReferences ||
     hasConversationSelectionReferences;
-  useEffect(() => {
-    onDraftStateChange?.({
-      hasContent: hasComposerDraftContent,
-      busy: pending,
-    });
-  }, [hasComposerDraftContent, onDraftStateChange, pending]);
   // choice 保留正常发送按钮；提交后由 SessionPane 按 slash 语义决定是否弹确认框。
   // V4 重构时把 guide 当成“不可提交”状态，导致按钮和 Enter 同时失效；
   // guide 是 CLI 已授权的 busy 输入路由，是否最终 steer 或回退 queue 由命令层裁决。
@@ -1485,7 +1414,6 @@ function ConversationComposerImpl({
     async (
       heldQueueDisposition?: "clearQueueAndSend" | "keepQueueAndSend",
       expectedHeldQueueItemIds?: readonly string[],
-      existingTelemetrySeed?: ConversationPromptTelemetrySeed,
       requestedDelivery?: "startNow" | "queue" | "guide",
       streamingBehavior?: ConversationComposerSendOptions["streamingBehavior"],
     ) => {
@@ -1542,26 +1470,6 @@ function ConversationComposerImpl({
       }
       pendingRef.current = true;
       setPending(true);
-      // Bug 根因：草稿 intent 只保存用户显式改动，正常继承模型位于冻结初始化 config。
-      // prewarm snapshot 尚未到达时若只读 draftConfig，send_btn 会错误落成空模型/glm。
-      const telemetryConfig = telemetryDraftConfig ?? snapshotRef.current?.config ?? draftConfig;
-      let telemetrySeed: ConversationPromptTelemetrySeed;
-      if (existingTelemetrySeed) {
-        // 队列二次确认复用首次发送的遥测种子。
-        telemetrySeed = existingTelemetrySeed;
-      } else {
-        telemetrySeed = {
-          sendTime: Date.now(),
-          extraDetail: buildV4ConversationPromptTelemetryExtraDetail({
-            // 与首次发送 seed 一起冻结，排队确认和执行中切换界面都不能改写本轮归属。
-            uiMode: toTelemetryUiMode(uiStore?.getState().interfaceMode),
-            askMode: telemetryConfig?.mode,
-            modelName: telemetryConfig?.model,
-            configProvider: telemetryConfig?.provider,
-            agentProvider: provider,
-          }),
-        };
-      }
       let promptHistoryBeforeSend: readonly string[] | null = null;
       let promptHistoryAfterAppend: readonly string[] | null = null;
       let promptHistoryWasPersisted = false;
@@ -1637,14 +1545,14 @@ function ConversationComposerImpl({
         currentPptxElementReferences.forEach((reference) =>
           removePptxElementReference(reference.id),
         );
-        // 已发出的注释在正文里改画灰色“已发送”标记；编辑态（edit scope）的引用不属于主时间线。
-        if (sessionId && !draftScopeIdProp) {
+        // 已发出的注释在正文里改画灰色“已发送”标记。
+        if (sessionId) {
           recordSentConversationSelections(sessionId, workspaceKey, currentConversationSelections);
         }
         currentConversationSelections.forEach((reference) =>
           removeConversationSelectionReference(reference.id),
         );
-        onSubmissionSettled?.(submittedScopeId, submittedCommandId);
+        onSubmissionSettled?.(submittedCommandId);
       };
       const subscribeToCommandResolution = (commandId: string) => {
         let active = true;
@@ -1755,7 +1663,6 @@ function ConversationComposerImpl({
                 ),
               }
             : {}),
-          telemetrySeed,
           onCommandCreated: subscribeToCommandResolution,
           ...(requestedDelivery ? { requestedDelivery } : {}),
           ...(effectiveStreamingBehavior ? { streamingBehavior: effectiveStreamingBehavior } : {}),
@@ -1779,8 +1686,6 @@ function ConversationComposerImpl({
             snapshotRef.current?.queue.items.map((item) => item.queueItemId) ?? [];
           // 首次提交冻结当前队列；跨端 stale 后用最新投影替换，要求用户重新确认。
           setHeldQueueConfirmation({
-            // 标记 queueConfirmed：确认后复用该 seed 落定，send_cost_ms 含用户在弹窗上的停留。
-            telemetrySeed: { ...telemetrySeed, queueConfirmed: true },
             ...(requestedDelivery ? { requestedDelivery } : {}),
             queueItemIds:
               latestQueueItemIds.length > 0 ? latestQueueItemIds : submittedQueueItemIds,
@@ -1804,24 +1709,19 @@ function ConversationComposerImpl({
     },
     [
       sessionBoundInput,
-      uiStore,
       attachmentsApi,
       captureComposerSubmissionDraftTransaction,
       configPickerScopeKey,
       disabled,
       conversationSelectionReferences,
-      draftConfig,
-      draftScopeIdProp,
       commandRegistry,
       createSubmissionFromComposer,
       submissionReady,
       remoteAvailable,
       runtimeBlocked,
       getCodeCommentContexts,
-      telemetryDraftConfig,
       onSendText,
       persistDraftNow,
-      provider,
       removeCodeCommentContext,
       removeConversationSelectionReference,
       removePptxElementReference,
@@ -1837,14 +1737,6 @@ function ConversationComposerImpl({
       onSubmissionSettled,
     ],
   );
-
-  const lastEditSubmitRequestRef = useRef(editSubmitRequest);
-  useEffect(() => {
-    if (lastEditSubmitRequestRef.current === editSubmitRequest) return;
-    lastEditSubmitRequestRef.current = editSubmitRequest;
-    // 与发送按钮共用提交事务：草稿冻结、附件门禁、失败恢复与成功结算保持一致。
-    void submit();
-  }, [editSubmitRequest, submit]);
 
   const handleUserInputPresenceChange = useCallback(
     (presence: { raw: boolean; trimmed: boolean }) => {
@@ -1878,7 +1770,6 @@ function ConversationComposerImpl({
       void submit(
         undefined,
         undefined,
-        undefined,
         reverseDelivery && followupMode ? resolveOppositeFollowupDelivery(followupMode) : undefined,
       );
       return false;
@@ -1887,7 +1778,7 @@ function ConversationComposerImpl({
   );
 
   const handleFollowUp = useCallback(() => {
-    void submit(undefined, undefined, undefined, undefined, "followUp");
+    void submit(undefined, undefined, undefined, "followUp");
   }, [submit]);
 
   const handleModifiedEditorSubmit = useCallback(
@@ -1897,7 +1788,6 @@ function ConversationComposerImpl({
       // inputRouting 在 turn 启动初期可能仍为 startNow，不能用它
       // 推断空闲。组合键始终表达单次反向 delivery；空闲时 CLI 自然 startNow。
       void submit(
-        undefined,
         undefined,
         undefined,
         followupMode ? resolveOppositeFollowupDelivery(followupMode) : undefined,
@@ -1912,7 +1802,6 @@ function ConversationComposerImpl({
     void submit(
       "clearQueueAndSend",
       heldQueueConfirmation.queueItemIds,
-      heldQueueConfirmation.telemetrySeed,
       heldQueueConfirmation.requestedDelivery,
     );
   }, [heldQueueConfirmation, submit]);
@@ -1922,7 +1811,6 @@ function ConversationComposerImpl({
     void submit(
       "keepQueueAndSend",
       heldQueueConfirmation.queueItemIds,
-      heldQueueConfirmation.telemetrySeed,
       heldQueueConfirmation.requestedDelivery,
     );
   }, [heldQueueConfirmation, submit]);
@@ -2356,11 +2244,10 @@ function ConversationComposerImpl({
             />
             <ConversationSelectionReferenceChip
               references={conversationSelectionReferences}
-              // 正文编号对应主 composer scope；编辑态（edit scope）的列表不编号，避免与正文错位。
-              numbered={!draftScopeIdProp}
+              numbered
               onRemove={(id) => {
                 deleteConversationAnnotationWithUndo({
-                  sessionId: draftScopeIdProp ?? sessionId,
+                  sessionId,
                   workspaceKey,
                   draftScopeKey: rootDraftScopeKey,
                   id,
@@ -2398,25 +2285,10 @@ function ConversationComposerImpl({
     pptxElementReferences,
     onOpenCodeViewer,
     openPptxElementReference,
-    draftScopeIdProp,
     rootDraftScopeKey,
     sessionId,
     workspaceKey,
   ]);
-  // Bug 根因：草稿正文晚一帧（rAF）才载入 Lexical，状态条与附件行却随 scope 切换立即渲染；
-  // 多行编辑时队列面板会先因状态条上移、下一帧再因正文上移（两次跳位，B09g 逐帧采样复现）。
-  // 进入 edit scope 时等正文载入后再显示顶部内容，使高度变化只发生一次。
-  const editPresentationReady =
-    !isComposerEditScopeId(draftScopeId) || appliedDraftScopeId === draftScopeId;
-  const topContentNode = !editPresentationReady ? null : editBar && attachmentsTopContentNode ? (
-    <div className="flex w-full max-w-full flex-col gap-2">
-      {editBar}
-      {attachmentsTopContentNode}
-    </div>
-  ) : (
-    (editBar ?? attachmentsTopContentNode)
-  );
-
   // 发送/停止控制簇（对齐旧 ChatViewComposer.submitControlNode 结构：
   // 左侧 model/thought/usage 簇 + 右侧 stop 或 send）。
   // useMemo：composer 随流式 snapshot 高频重渲染，控制簇只在语义依赖变化时重建，
@@ -2731,7 +2603,6 @@ function ConversationComposerImpl({
         <div className="mb-6 w-full shrink-0">
           <ChatErrorBanner
             error={visibleError}
-            onRetry={onRetryError}
             onDismiss={onDismissError}
             onOpenModelSettings={onOpenModelSettings}
             modelConfigTarget={modelConfigTarget}
@@ -2860,7 +2731,7 @@ function ConversationComposerImpl({
             // @ 是文件 / 对话 / 画板主入口；# 会话与 $ / ¥ / ￥ Skills
             // 仍由 MentionPlugin 保留兼容触发，但不在 + 菜单重复展示。
             showMentionButton
-            topContent={topContentNode}
+            topContent={attachmentsTopContentNode}
             predictionAcceptOnTab={predictionAcceptOnTab}
             composerPredictions={
               sessionBoundInput &&

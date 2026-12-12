@@ -5,8 +5,6 @@ export { IAIReqService } from "./aireq/contract.js";
 export {
   IModelSelectionService,
   WEB_MODEL_SELECTION_METHODS,
-  type ModelSelectionView,
-  type ModelSelectionViewInput,
   type WebModelSelectionService,
   type WebModelSelectionView,
 } from "./model-provider/providerFacadeServices.js";

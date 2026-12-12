@@ -9,7 +9,6 @@ import {
   isCodeCommentRemovePayload,
   type CodeCommentComposerAttachment,
 } from "@/lib/codeCommentContext.js";
-import { isComposerEditScopeId } from "@/composer-edit-mode/contract.js";
 
 export interface UseCodeCommentContextsOptions {
   listenAddToChatEvents?: boolean;
@@ -28,26 +27,12 @@ export interface UseCodeCommentContextsResult {
   getContexts: () => readonly CodeCommentComposerAttachment[];
 }
 
-// 按 composer 草稿 scope 缓存未发送的代码评论：切任务或进入/退出 composer 编辑态后切回，
-// 原草稿的评论 chip 原样恢复。
+// 按 composer 草稿 scope 缓存未发送的代码评论，切回任务时恢复。
 const scopedCodeCommentContexts = new Map<string, readonly CodeCommentComposerAttachment[]>();
 
-/** 进入编辑态前为 edit scope 预置待编辑消息的代码评论；scope 切换时载入。 */
-export function seedCodeCommentContextsForScope(
-  scopeKey: string,
-  contexts: readonly CodeCommentComposerAttachment[],
-) {
-  if (contexts.length > 0) scopedCodeCommentContexts.set(scopeKey, [...contexts]);
-  else scopedCodeCommentContexts.delete(scopeKey);
-}
-
-/** composer 编辑态的 edit scope 用完即弃：离开时不缓存，原草稿 scope 正常缓存。 */
 function stashScopeContexts(scopeKey: string, contexts: readonly CodeCommentComposerAttachment[]) {
-  if (isComposerEditScopeId(scopeKey)) {
-    scopedCodeCommentContexts.delete(scopeKey);
-    return;
-  }
-  seedCodeCommentContextsForScope(scopeKey, contexts);
+  if (contexts.length > 0) scopedCodeCommentContexts.set(scopeKey, contexts);
+  else scopedCodeCommentContexts.delete(scopeKey);
 }
 
 function createCodeCommentAttachmentId() {

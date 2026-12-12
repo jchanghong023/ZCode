@@ -23,7 +23,7 @@ import {
 } from "@/store/zcodeSessionStore.js";
 import type { ElicitationFormDraft } from "@/store/zcodeSessionStoreTypes.js";
 import { createCommandEnvelope } from "@/v4/commandFactory.js";
-import { pendingCommandRegistry } from "@/v4/pendingCommandRegistry.js";
+import type { PendingCommandRegistry } from "@/v4/pendingCommandRegistry.js";
 import {
   createInteractionAutoResolutionIntentTracker,
   sendInteractionAutoResolutionSnooze,
@@ -47,6 +47,8 @@ export interface V4InteractionDialogsProps {
   remoteSessionId?: string;
   provider?: ZCodeProvider;
   snapshot: ConversationSnapshot | null;
+  /** 与正文发送同一本对账账本：AIReq 页面用页内账本，个人 Chat 用持久账本。 */
+  commandRegistry: PendingCommandRegistry;
   onCommandSettled?: (commandId: string) => void;
   resolveRecentScope: (sessionId: string) => Promise<ComposerScope>;
   onPlanInteractionAccepted?: (interactionId: string) => void;
@@ -85,6 +87,7 @@ export function V4InteractionDialogs({
   remoteSessionId,
   provider,
   snapshot,
+  commandRegistry,
   onCommandSettled,
   onPlanInteractionAccepted,
   resolveRecentScope,
@@ -145,7 +148,7 @@ export function V4InteractionDialogs({
         const mode = permissionGrantMode(answer.optionId);
         if (mode) {
           const order = captureRecentOrder();
-          pendingCommandRegistry.record(
+          commandRegistry.record(
             envelope,
             { workspace: { workspacePath, workspaceIdentity } },
             async () => ({
@@ -154,9 +157,9 @@ export function V4InteractionDialogs({
               scope: await resolveRecentScope(sessionId),
             }),
           );
-        } else pendingCommandRegistry.record(envelope);
+        } else commandRegistry.record(envelope);
         const ack = await sendCommand(envelope);
-        pendingCommandRegistry.applyAck(envelope, ack);
+        commandRegistry.applyAck(envelope, ack);
         const accepted =
           ack.status === "accepted" || ack.status === "duplicate" || ack.status === "noop";
         if (!accepted) {
@@ -182,6 +185,7 @@ export function V4InteractionDialogs({
     },
     [
       onCommandSettled,
+      commandRegistry,
       sendCommand,
       sessionId,
       resolveRecentScope,

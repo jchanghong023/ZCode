@@ -35,7 +35,7 @@ import {
   useReturnedConversationInputs,
   type ConversationRowRenderContext,
 } from "@zcode/ui/web-chat-view";
-import { ChatComposer, ChatRoleModels } from "./ChatComposer.js";
+import { ChatComposer, ChatRoleModels, DeleteChatButton } from "./ChatComposer.js";
 import { ChatDirectory } from "./ChatDirectory.js";
 import { ChatProjectPicker } from "./ChatProjectPicker.js";
 import {
@@ -325,6 +325,21 @@ function ChatPane({
       setText={input.setText}
       send={send}
       conversationCommands={commands}
+      deleteButton={
+        target && connection && (
+          <DeleteChatButton
+            connection={connection}
+            target={target}
+            revision={conversation.revision}
+            disabled={!conversation.ready || busy || switchingModel || Boolean(draft.receipt)}
+            setError={setError}
+            onDeleted={() => {
+              input.select(null);
+              onActivity();
+            }}
+          />
+        )
+      }
       stopButton={
         stopTarget && (
           <Button

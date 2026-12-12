@@ -8,7 +8,6 @@ const CLOSED_STATE: ConversationStoreState = {
   subscriptionId: null,
   lastError: null,
   optimisticCommands: [],
-  editPresentation: null,
   loadingOlder: false,
   turnNavigatorDirectoryRevision: 0,
   subagentDirectoryRevision: 0,

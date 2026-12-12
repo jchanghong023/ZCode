@@ -8,7 +8,7 @@ import { buildConversationFlowItems } from "@/v4/conversationTurnFlowItems.js";
 import type { AssistantWorkRow, ConversationTurnFlowItem } from "@/v4/conversationTurnFlowItems.js";
 
 export interface ConversationTurnWorkStatus {
-  state: "running" | "completed" | "interrupted";
+  state: "running" | "completed" | "interrupted" | "failed";
   durationMs?: number;
 }
 
@@ -37,7 +37,13 @@ export function resolveConversationTurnWorkStatus(
     (header?.executionKind === "agent" ? durationMs !== undefined : (durationMs ?? 0) > 0);
   if (!hasWork) return undefined;
   return {
-    state: isRunning ? "running" : isInterrupted ? "interrupted" : "completed",
+    state: isRunning
+      ? "running"
+      : isInterrupted
+        ? "interrupted"
+        : header?.state === "failed"
+          ? "failed"
+          : "completed",
     ...(durationMs !== undefined ? { durationMs } : {}),
   };
 }

@@ -51,10 +51,13 @@ export function acceptDocumentReview(
   at: string,
   snapshot: LiveDocumentSnapshot,
 ): DocumentReviewRun {
+  const { materials } = snapshot;
   const version = snapshot.version?.number;
-  if (!version || !snapshot.materials.length) throw businessRule("请先生成要评审的文档。");
+  if (!version || !materials.length) throw businessRule("请先生成要评审的文档。");
+  // 快照会保留不可读条目供检查；评审必须在登记运行状态前拒绝缺少正文的材料。
+  const unreadable = materials.find((file) => !file.valid || file.content === undefined);
+  if (unreadable) throw businessRule(unreadable.error ?? `无法读取材料 ${unreadable.path}。`);
   const id = `document-review-${state.revision}`;
-  const materials = snapshot.materials;
   const promptSnapshot = readAgentPrompt(
     agent === "requirements" ? "requirements-review" : "solution-review",
   );
