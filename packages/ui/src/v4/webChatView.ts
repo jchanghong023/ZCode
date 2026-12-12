@@ -1,4 +1,5 @@
 export { ConversationTimeline } from "./ConversationTimeline.js";
+export { advanceConversationRowsPartition } from "./conversationProjectionStore.js";
 export {
   ConversationAgentStrip,
   type ConversationAgentItem,

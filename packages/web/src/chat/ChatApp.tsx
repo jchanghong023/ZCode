@@ -9,6 +9,7 @@ import {
   Square,
 } from "lucide-react";
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -25,7 +26,6 @@ import {
   ChatModelPicker,
   ConversationAgentComposer,
   ConversationAgentStrip,
-  ConversationRoleModels,
   ConversationTimeline,
   ConversationStatusPanel,
   ConversationDraftEmptyState,
@@ -35,7 +35,7 @@ import {
   useReturnedConversationInputs,
   type ConversationRowRenderContext,
 } from "@zcode/ui/web-chat-view";
-import { ChatComposer } from "./ChatComposer.js";
+import { ChatComposer, ChatRoleModels } from "./ChatComposer.js";
 import { ChatDirectory } from "./ChatDirectory.js";
 import { ChatProjectPicker } from "./ChatProjectPicker.js";
 import {
@@ -89,6 +89,8 @@ function useRecentSessions(connection: AgentConnection | null) {
   }, [invalidate]);
   return { list, projectPaths, status, invalidate };
 }
+
+const ChildComposer = memo(ConversationAgentComposer);
 
 function ChatPane({
   input,
@@ -213,7 +215,7 @@ function ChatPane({
     if (phase === "completedSuccess" || phase === "completedInterrupted") onActivity();
   }, [phase, onActivity]);
 
-  async function stop() {
+  const stop = useCallback(async () => {
     if (!connection || !target || !stopTarget || stopping) return;
     setError("");
     setStopping(true);
@@ -234,9 +236,9 @@ function ChatPane({
     } finally {
       setStopping(false);
     }
-  }
+  }, [connection, target, stopTarget, stopping, workspacePath, workspaceIdentity]);
 
-  async function selectModel(next: ModelSelection) {
+  const selectModel = useCallback(async (next: ModelSelection) => {
     if (!target) {
       setDraftModel(next);
       return;
@@ -274,8 +276,11 @@ function ChatPane({
     } finally {
       setSwitchingModel(false);
     }
-  }
-  function send(text: string) {
+  }, [
+    target, setDraftModel, connection, canSwitchModel, conversation.revision, switchingModel,
+    draft.receipt, busy, workspacePath, workspaceIdentity,
+  ]);
+  const send = useCallback((text: string) => {
     if (!canRouteInput || switchingModel || (target && !conversation.ready)) return;
     // 执行中的普通发送直接引导当前回合，发送键与 Enter 共用这条路径。
     void input.send(
@@ -285,7 +290,108 @@ function ChatPane({
         ? { streamingBehavior: "steer", expectedForegroundExecutionId: stopTarget }
         : undefined,
     );
-  }
+  }, [canRouteInput, switchingModel, target, conversation.ready, input, selectedModel, routing, stopTarget]);
+
+  // 行增量每次都会换 snapshot。输入器只依赖实际消费的状态，连同工具栏插槽一起复用。
+  const { config, usage } = conversation.statusSnapshot ?? {};
+  const predictions = conversation.control?.phase === "completedSuccess"
+    ? conversation.statusSnapshot?.composerPredictions
+    : undefined;
+  const composer = useMemo(() => (
+    <ChatComposer
+      directory={target ? undefined : directory}
+      projectPicker={
+        !target && !compact ? (
+          <ChatProjectPicker
+            directory={directory}
+            projectPaths={projectPaths}
+            onSelect={input.setDirectory}
+          />
+        ) : undefined
+      }
+      workspacePath={workspacePath}
+      workspaceIdentity={workspaceIdentity}
+      sessionId={sessionId}
+      predictions={predictions}
+      mentionSources={mentionSources}
+      onOpenSession={input.select}
+      sessionStatus={
+        config && usage ? (
+          <OmpSessionStatus snapshot={{ config, usage }} runningSubagents={agentView.runningSubagentCount} />
+        ) : undefined
+      }
+      draft={draft}
+      promptHistory={input.promptHistory}
+      setText={input.setText}
+      send={send}
+      conversationCommands={commands}
+      stopButton={
+        stopTarget && (
+          <Button
+            type="button"
+            size="icon-md"
+            variant="secondary"
+            className="rounded-full"
+            aria-label="停止当前任务"
+            disabled={stopping}
+            onClick={stop}
+          >
+            <Square className="size-4 fill-current" aria-hidden="true" />
+          </Button>
+        )
+      }
+      roleModelControl={
+        <ChatRoleModels
+          connection={connection}
+          input={input}
+          roleModels={conversation.roleModels}
+          revision={conversation.revision}
+          ready={conversation.ready}
+          busy={busy}
+        />
+      }
+      submitControl={
+        draft.receipt === "unknown" ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="chat-receipt-action"
+            disabled={!connection}
+            onClick={input.checkReceipt}
+          >
+            核对发送回执
+          </Button>
+        ) : undefined
+      }
+      disabled={
+        !canRouteInput ||
+        !connection ||
+        switchingModel ||
+        (target ? !conversation.ready : !selectedModel)
+      }
+      modelPicker={
+        connection && (
+          <ChatModelPicker
+            catalog={connection.modelCatalog}
+            selection={selectedModel}
+            pending={switchingModel}
+            disabled={
+              busy || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)
+            }
+            focusSelectorOnClose='[data-testid="web-chat-input"]'
+            onSelect={selectModel}
+          />
+        )
+      }
+    />
+  ), [
+    target, directory, compact, projectPaths, input, workspacePath, workspaceIdentity, sessionId,
+    predictions, mentionSources, config, usage, agentView.runningSubagentCount, draft, send, commands,
+    connection, conversation.revision, conversation.ready, busy, switchingModel, onActivity,
+    stopTarget, stopping, stop, conversation.roleModels, canRouteInput, selectedModel, canSwitchModel,
+    selectModel,
+  ]);
 
   const composerNotices =
     !viewingChild &&
@@ -438,7 +544,7 @@ function ChatPane({
                 </div>
               )}
               {viewingChild ? (
-                <ConversationAgentComposer
+                <ChildComposer
                   agent={connection?.agent ?? null}
                   target={target}
                   selectedAgent={
@@ -450,123 +556,7 @@ function ChatPane({
                   className="chat-composer-frame composer"
                 />
               ) : (
-                <ChatComposer
-                  directory={target ? undefined : directory}
-                  projectPicker={
-                    !target && !compact ? (
-                      <ChatProjectPicker
-                        directory={directory}
-                        projectPaths={projectPaths}
-                        onSelect={input.setDirectory}
-                      />
-                    ) : undefined
-                  }
-                  workspacePath={workspacePath}
-                  workspaceIdentity={workspaceIdentity}
-                  sessionId={sessionId}
-                  predictions={
-                    conversation.control?.phase === "completedSuccess"
-                      ? conversation.statusSnapshot?.composerPredictions
-                      : undefined
-                  }
-                  mentionSources={mentionSources}
-                  onOpenSession={(target) => input.select(target)}
-                  sessionStatus={
-                    conversation.statusSnapshot ? (
-                      <OmpSessionStatus
-                        snapshot={conversation.statusSnapshot}
-                        runningSubagents={agentView.runningSubagentCount}
-                      />
-                    ) : undefined
-                  }
-                  draft={draft}
-                  promptHistory={input.promptHistory}
-                  setText={input.setText}
-                  send={send}
-                  conversationCommands={commands}
-                  stopButton={
-                    stopTarget && (
-                      <Button
-                        type="button"
-                        size="icon-md"
-                        variant="secondary"
-                        className="rounded-full"
-                        aria-label="停止当前任务"
-                        disabled={stopping}
-                        onClick={() => void stop()}
-                      >
-                        <Square className="size-4 fill-current" aria-hidden="true" />
-                      </Button>
-                    )
-                  }
-                  roleModelControl={
-                    <ConversationRoleModels
-                      catalog={connection?.modelCatalog ?? null}
-                      value={target ? conversation.roleModels : input.draftRoleModels}
-                      revision={conversation.revision}
-                      disabled={
-                        !connection ||
-                        busy ||
-                        Boolean(draft.receipt) ||
-                        (Boolean(target) && !conversation.ready)
-                      }
-                      onApply={async (roleModels, revision) => {
-                        if (!target) {
-                          input.setDraftRoleModels(roleModels);
-                          return;
-                        }
-                        if (!connection || revision === undefined)
-                          throw new Error("当前会话不可用。");
-                        const request = conversationCommand(
-                          connection,
-                          target,
-                          target.sessionId,
-                          "switchRoleModels",
-                          { roleModels },
-                          revision,
-                        );
-                        const ack = await submitConversationCommand(connection, request);
-                        if (ack.status !== "accepted" && ack.status !== "duplicate") {
-                          throw new Error(ack.message ?? "会话已变化，请重新打开角色模型配置。");
-                        }
-                      }}
-                    />
-                  }
-                  submitControl={
-                    draft.receipt === "unknown" ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="chat-receipt-action"
-                        disabled={!connection}
-                        onClick={input.checkReceipt}
-                      >
-                        核对发送回执
-                      </Button>
-                    ) : undefined
-                  }
-                  disabled={
-                    !canRouteInput ||
-                    !connection ||
-                    switchingModel ||
-                    (target ? !conversation.ready : !selectedModel)
-                  }
-                  modelPicker={
-                    connection && (
-                      <ChatModelPicker
-                        catalog={connection.modelCatalog}
-                        selection={selectedModel}
-                        pending={switchingModel}
-                        disabled={
-                          busy || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)
-                        }
-                        focusSelectorOnClose='[data-testid="web-chat-input"]'
-                        onSelect={(next) => void selectModel(next)}
-                      />
-                    )
-                  }
-                />
+                composer
               )}
             </>
           }

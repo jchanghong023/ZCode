@@ -43,6 +43,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { BundledTheme } from "shiki";
 import { defaultRehypePlugins, defaultRemarkPlugins, Streamdown } from "streamdown";
@@ -92,7 +93,8 @@ import { getPathLeaf } from "@/lib/path.js";
 import { getWorkspaceFileRelativePath } from "@/workspace-file-tree/model.js";
 import type { CodePreviewSettings } from "@/lib/codePreviewSettings.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
-import { useZCodeStore } from "@/store/StoreProvider.js";
+import { StoreContext } from "@/store/StoreProvider.js";
+import { loadPerformanceMode } from "@/lib/performanceMode.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { usePlatform, useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { FileSaveAsMenuItem } from "@/file-menu/index.js";
@@ -430,6 +432,8 @@ const messageCjkPlugin: typeof cjk = {
   remarkPluginsAfter: messageCjkRemarkPluginsAfter,
 };
 const streamdownPlugins = { cjk: messageCjkPlugin, math: messageMathPlugin, mermaid };
+// Streamdown 的 memo 只比较 plugins、不比较 rehypePlugins；偏好变化时也要刷新已有正文。
+const revealStreamdownPlugins = { ...streamdownPlugins };
 const messageLinkSafety = { enabled: false } as const;
 // `decoration-dashed` 会把原有的细圆点下划线绘制成短线段；这里只改变下划线的
 // 出现时机，继续使用 `dotted` 保留原视觉形态。
@@ -861,10 +865,37 @@ const REVEAL_RATE_ALPHA = 0.3;
 const REVEAL_MIN_GAP_MS = 10;
 /** 还没有速度参照时，按一帧（桌面 flushWindowMs）估这批单元的到达间隔。 */
 const REVEAL_FIRST_WINDOW_MS = 30;
-/** 单帧源文本增量超过它就不是 live delta，而是挂载 / 回填 / 切 session，整条消息不动画。
-    护栏放在消息级：进度按 block 记录后，单个 block 的词数上限挡不住「多个段落各自不超限」
-    的整段重播。桌面 30ms 一帧，正常增量是十几个字符的量级。 */
-const REVEAL_MAX_DELTA_CHARS = 600;
+// 只限制单帧增量仍会让长回复累积数千个 span；按整条消息限制分词和包装成本。
+const REVEAL_MAX_CHARS = 600;
+
+function useStreamingReveal(enabled: boolean) {
+  const store = useContext(StoreContext);
+  const media = useMemo(
+    () => enabled && typeof window !== "undefined"
+      ? window.matchMedia?.("(max-width: 767px), (prefers-reduced-motion: reduce)")
+      : undefined,
+    [enabled],
+  );
+  // 独立 Chat 没有工作台 store；只在短消息开始流式展示时读取本地偏好。
+  const standalonePerformanceMode = useMemo(
+    () => enabled && !store && loadPerformanceMode(),
+    [enabled, store],
+  );
+  const subscribe = useCallback((update: () => void) => {
+    if (!enabled) return () => {};
+    const unsubscribe = store?.subscribe(update);
+    media?.addEventListener("change", update);
+    return () => {
+      unsubscribe?.();
+      media?.removeEventListener("change", update);
+    };
+  }, [enabled, media, store]);
+  return useSyncExternalStore(
+    subscribe,
+    () => enabled && !media?.matches && !(store?.getState().performanceMode ?? standalonePerformanceMode),
+    () => false,
+  );
+}
 /** 只有尾部 block 会继续变化，前面的 block 被 Streamdown 的 memo 冻结、不再跑插件，
     所以只记最近若干个 block 就够。 */
 const REVEAL_COMMITTED_BLOCK_CAP = 16;
@@ -958,7 +989,6 @@ function createStreamingRevealState(): StreamingRevealState {
 function isIncrementalRevealSource(previous: string, next: string): boolean {
   return (
     next.length > previous.length &&
-    next.length - previous.length <= REVEAL_MAX_DELTA_CHARS &&
     next.startsWith(previous)
   );
 }
@@ -1765,27 +1795,27 @@ export const MessageResponse = memo(
       [projectedCitationMarkdown],
     );
     const streamdownMode = resolveMessageStreamdownMode(renderStreaming);
+    const reveal = useStreamingReveal(renderStreaming && targetMarkdown.length <= REVEAL_MAX_CHARS);
     // 逐词浮现：插件实例按消息挂一次，引用必须稳定——Streamdown 的 Block 比较器
     // 按引用比 rehypePlugins 数组，换引用会让所有块失效重解析。
-    const revealStateRef = useRef(createStreamingRevealState());
+    const revealState = useMemo(() => reveal ? createStreamingRevealState() : null, [reveal]);
     const revealPreviousSourceRef = useRef("");
-    const revealPlugin = useMemo(() => createStreamingRevealPlugin(revealStateRef.current), []);
     // render 期间只判定、只读进度；提交放在 commit 之后（时序见 commitStreamingReveal），
     // StrictMode 双渲染和被丢弃的渲染读到的是同一个进度，不会把词再动画一遍。
     // 文本没变的重渲染（主题等其它 prop 变化）保留上一次判定：此时上一帧的 transition
     // 可能还没跑，重新判定会因为「没有新增」把它误判成非增量。
-    if (targetMarkdown !== revealPreviousSourceRef.current) {
-      revealStateRef.current.incremental =
-        renderStreaming &&
-        isIncrementalRevealSource(revealPreviousSourceRef.current, targetMarkdown);
+    if (revealState && targetMarkdown !== revealPreviousSourceRef.current) {
+      revealState.incremental = isIncrementalRevealSource(revealPreviousSourceRef.current, targetMarkdown);
     }
     useEffect(() => {
-      commitStreamingReveal(revealStateRef.current);
+      if (revealState) commitStreamingReveal(revealState);
       revealPreviousSourceRef.current = targetMarkdown;
     });
     const messageRehypePluginsWithReveal = useMemo<PluggableList>(
-      () => (renderStreaming ? [...messageRehypePlugins, revealPlugin] : messageRehypePlugins),
-      [renderStreaming, revealPlugin],
+      () => revealState
+        ? [...messageRehypePlugins, createStreamingRevealPlugin(revealState)]
+        : messageRehypePlugins,
+      [revealState],
     );
     const messageRemarkPlugins = useMemo<PluggableList>(
       () => [
@@ -2069,7 +2099,7 @@ export const MessageResponse = memo(
           // 说明：这里继续关掉 Streamdown 默认链接行为，统一改由上面的自定义 a 渲染器接管。
           // 这样工作区文件链接和 http/https 外链都能走我们自己的安全分流，其它协议仍保持不可点击。
           linkSafety={messageLinkSafety}
-          plugins={streamdownPlugins}
+          plugins={reveal ? revealStreamdownPlugins : streamdownPlugins}
           controls={showExportActions ? STREAMDOWN_CONTROLS : false}
           // Streamdown 的 harden 插件会在自定义 a renderer 之前把 file:// 标成 [blocked]。
           // 这里先把 file URI 规整成本地路径 href，让后续 resolveMarkdownFileLink 统一走预览/文件树打开逻辑。

@@ -1,7 +1,9 @@
 /* oxlint-disable eslint(max-lines) -- ConversationTimeline 集中承载虚拟滚动、滚动锚定、loadOlder 与 find 高亮协调；拆散会让同一滚动状态跨文件传递。 */
 import {
   Component,
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -29,8 +31,7 @@ import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
-import { ConversationTurnGroup } from "@/v4/ConversationTurnGroup.js";
-import { ConversationPendingGuideList } from "@/v4/ConversationPendingGuideList.js";
+import { ScopedErrorBoundary } from "@/ErrorBoundary.js";
 import type { UserInputEditHandler } from "@/v4/ConversationRowView.js";
 import { ConversationTurnNavigator } from "@/v4/ConversationTurnNavigator.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
@@ -88,6 +89,31 @@ import {
 } from "@/v4/useConversationTimelineFind.js";
 import { ConversationSelectionTooltip } from "@/v4/ConversationSelectionTooltip.js";
 import type { ConversationSelectionReference } from "@/lib/conversationSelectionReference.js";
+
+// 两个入口都依赖完整行渲染器。只延迟行内容，测高容器和输入器不能随模块加载卸载。
+const ConversationTurnGroup = lazy(async () => ({
+  default: (await import("./ConversationTurnGroup.js")).ConversationTurnGroup,
+}));
+const ConversationPendingGuideList = lazy(async () => ({
+  default: (await import("./ConversationPendingGuideList.js")).ConversationPendingGuideList,
+}));
+
+function TimelineContent({ children, history }: { children: ReactNode; history?: boolean }) {
+  const { intl } = useZCodeIntl();
+  // 首轮外层还有顶部留白，若将含留白的实测高度回写为占位高度，每次测量都会继续增高。
+  const fallback = history ? (
+    <div style={{ height: DEFAULT_ROW_HEIGHT_ESTIMATE_PX }} />
+  ) : (
+    <div role="status">{intl.formatMessage({ id: "common.loading" })}</div>
+  );
+  return (
+    <ScopedErrorBoundary scope="conversation-content" variant="inline">
+      <Suspense fallback={fallback}>{children}</Suspense>
+    </ScopedErrorBoundary>
+  );
+}
+
+const EMPTY_QUERY_IDS: ReadonlySet<number> = new Set();
 
 // memo 组件参数中的 `pendingGuides = []` 会在每次调用时创建新引用，
 // 让未传该属性的渲染绕过稳定引用边界；共享只读空数组可保持默认值恒定。
@@ -408,14 +434,16 @@ function ConversationTimelineImpl({
     [renderUnits.history],
   );
   const hasRunningUnit = historyHasRunningUnit || renderUnits.tail.some((unit) => unit.isRunning);
+  const [turnNavigatorContainerWide, setTurnNavigatorContainerWide] = useState(false);
+  const showTurnNavigator = !hideTurnNavigator && turnNavigatorContainerWide;
   const selectTurnNavigatorQueryRowIds = useMemo(
     () => createConversationTurnNavigatorQueryRowIdsSelector(),
     [],
   );
   // 按分区收集目录成员：流式帧只看尾轮，成员不变时保持同一个 Set（锚点登记按它的身份失效）。
   const turnNavigatorQueryRowIds = useMemo(
-    () => selectTurnNavigatorQueryRowIds(renderUnits),
-    [renderUnits, selectTurnNavigatorQueryRowIds],
+    () => showTurnNavigator ? selectTurnNavigatorQueryRowIds(renderUnits) : EMPTY_QUERY_IDS,
+    [renderUnits, selectTurnNavigatorQueryRowIds, showTurnNavigator],
   );
   const turnNavigatorQueryRowIdsRef = useRef(turnNavigatorQueryRowIds);
   turnNavigatorQueryRowIdsRef.current = turnNavigatorQueryRowIds;
@@ -485,9 +513,7 @@ function ConversationTimelineImpl({
   }
   const [backToBottomVisible, setBackToBottomVisible] = useState(false);
   const [turnNavigatorActiveQueryRowId, setTurnNavigatorActiveQueryRowId] = useState<number>();
-  const [turnNavigatorContainerWide, setTurnNavigatorContainerWide] = useState(false);
-  const turnNavigatorEnabled =
-    !hideTurnNavigator && turnNavigatorContainerWide && turnNavigatorQueryRowIds.size >= 2;
+  const turnNavigatorEnabled = turnNavigatorQueryRowIds.size >= 2;
   const turnNavigatorEnabledRef = useRef(turnNavigatorEnabled);
   turnNavigatorEnabledRef.current = turnNavigatorEnabled;
   const turnNavigatorAnchorsRef = useRef<{
@@ -536,9 +562,7 @@ function ConversationTimelineImpl({
     const element = timelineRootRef.current;
     if (!element) return;
 
-    // rail 改由 CSS container query 隐藏后，完整历史补拉失去了同一宽度
-    // 资格边界，手机远控与窄分屏也会请求全部 rows。这里仅同步只读分页资格；
-    // rail 的显隐、占位与过渡仍完全由 CSS 裁决，不恢复 composer 几何测量。
+    // CSS 隐藏并不会停止建目录。导航挂载、索引和完整历史补拉共用容器宽度边界。
     const commitWidth = (width: number) => {
       // 这里只裁决资格，不把窗口拖动的每个像素传播给目录。
       setTurnNavigatorContainerWide(width >= CONVERSATION_TURN_NAVIGATOR_MIN_WIDTH_PX);
@@ -710,6 +734,7 @@ function ConversationTimelineImpl({
     );
   }, [virtualRows]);
   const turnNavigatorVirtualItems: ConversationTurnNavigatorVirtualItem[] = useMemo(() => {
+    if (!turnNavigatorEnabled) return [];
     const historyItems = virtualRows.map((row) => ({
       index: row.index,
       size: row.size,
@@ -725,7 +750,7 @@ function ConversationTimelineImpl({
         size: Number.MAX_SAFE_INTEGER - totalSize,
       },
     ];
-  }, [liveUnitIndex, totalSize, virtualRows]);
+  }, [liveUnitIndex, totalSize, turnNavigatorEnabled, virtualRows]);
   const mountedRowsKey = useMemo(
     () =>
       [
@@ -1821,9 +1846,8 @@ function ConversationTimelineImpl({
       />
       {/* Bugfix：分享选择流程无论面板展开还是收起，左 rail 都由分享面板或 reopen 按钮独占，
           必须隐藏对话轮导航，避免两个绝对定位控件互相覆盖。退出分享选择后自动恢复。 */}
-      {hideTurnNavigator ? null : (
+      {turnNavigatorEnabled ? (
         <ConversationTurnNavigator
-          enabled={turnNavigatorEnabled}
           renderUnits={renderUnits}
           isHydratingDirectory={loadingOlder}
           scrollOffsetPx={virtualizer.scrollOffset ?? 0}
@@ -1832,7 +1856,7 @@ function ConversationTimelineImpl({
           activeQueryRowId={turnNavigatorActiveQueryRowId}
           onJumpToQuery={scrollToQuery}
         />
-      )}
+      ) : null}
       <div
         ref={scrollRef}
         data-testid={TID_V4_TIMELINE}
@@ -1951,15 +1975,17 @@ function ConversationTimelineImpl({
                       )}
                       style={{ transform: `translateY(${virtualRow.start - headerSlotHeight}px)` }}
                     >
-                      <ConversationTurnGroup
-                        unit={unit}
-                        apiRetry={null}
-                        context={rowContext}
-                        showPairedSubagentSummary={showPairedSubagentSummary}
-                        onRetry={onRetry}
-                        onEdit={onEdit}
-                        topClearedByTimeline={clearsStatusPanel}
-                      />
+                      <TimelineContent history>
+                        <ConversationTurnGroup
+                          unit={unit}
+                          apiRetry={null}
+                          context={rowContext}
+                          showPairedSubagentSummary={showPairedSubagentSummary}
+                          onRetry={onRetry}
+                          onEdit={onEdit}
+                          topClearedByTimeline={clearsStatusPanel}
+                        />
+                      </TimelineContent>
                     </div>
                   );
                 })}
@@ -1983,15 +2009,17 @@ function ConversationTimelineImpl({
                       CONVERSATION_STATUS_PANEL_TOP_CLEARANCE_CLASS_NAME,
                   )}
                 >
-                  <ConversationTurnGroup
-                    unit={liveUnit}
-                    apiRetry={apiRetry}
-                    context={rowContext}
-                    showPairedSubagentSummary={showPairedSubagentSummary}
-                    onRetry={onRetry}
-                    onEdit={onEdit}
-                    topClearedByTimeline={sessionStartAtTop && liveUnitIndex === 0}
-                  />
+                  <TimelineContent>
+                    <ConversationTurnGroup
+                      unit={liveUnit}
+                      apiRetry={apiRetry}
+                      context={rowContext}
+                      showPairedSubagentSummary={showPairedSubagentSummary}
+                      onRetry={onRetry}
+                      onEdit={onEdit}
+                      topClearedByTimeline={sessionStartAtTop && liveUnitIndex === 0}
+                    />
+                  </TimelineContent>
                 </div>
               ) : null}
               {pendingGuides.length > 0 ? (
@@ -2003,16 +2031,18 @@ function ConversationTimelineImpl({
                     summaryPanelInlineOffsetClassName,
                   )}
                 >
-                  <ConversationPendingGuideList
-                    context={rowContext}
-                    items={pendingGuides}
-                    turnId={
-                      liveUnit?.turnId ??
-                      rows.at(-1)?.productTurnId ??
-                      rows.at(-1)?.turnId ??
-                      "pending-guide"
-                    }
-                  />
+                  <TimelineContent>
+                    <ConversationPendingGuideList
+                      context={rowContext}
+                      items={pendingGuides}
+                      turnId={
+                        liveUnit?.turnId ??
+                        rows.at(-1)?.productTurnId ??
+                        rows.at(-1)?.turnId ??
+                        "pending-guide"
+                      }
+                    />
+                  </TimelineContent>
                 </div>
               ) : null}
             </div>

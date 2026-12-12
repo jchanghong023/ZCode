@@ -58,6 +58,17 @@ test("真实流式正文增长时输入区与发送控件保持原位", async ({
   await expect(chat.stop).toBeHidden();
   await pressSend(chat, finiteStreamPrompt, isMobile);
   const turn = await waitForStream(chat, finiteStreamPrompt);
+  const navigator = chat.main.getByTestId("v4-turn-navigator");
+  const reveal = turn.locator("[data-conversation-selectable] [data-zcode-reveal]");
+  if (isMobile) {
+    await expect(navigator).toHaveCount(0);
+  } else {
+    await expect(navigator).toBeVisible();
+    await expect(reveal.first()).toBeAttached();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+  }
+  await expect(reveal).toHaveCount(0);
+  await expect(turn.getByText(partial)).toBeAttached();
   await expectTouchTarget(chat.stop, isMobile ? 48 : 0);
   await chat.editor.fill("Unsent during streaming");
   await expect(chat.send).toBeEnabled();
@@ -97,6 +108,7 @@ test("真实流式正文增长时输入区与发送控件保持原位", async ({
   expect(motion.frames).toBeGreaterThan(1);
   expect(motion.drift).toBeLessThanOrEqual(1);
   await expect(turn.getByText(terminal)).toBeVisible();
+  await expect(chat.editor).toHaveText("Unsent during streaming");
   await expect(chat.stop).toBeHidden();
   await expectTouchTarget(chat.editor);
   await expectTouchTarget(chat.send, isMobile ? 48 : 0);

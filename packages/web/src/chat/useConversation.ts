@@ -9,7 +9,11 @@ import {
   type ConversationTopicFrame,
   type TopicWireAssemblyEvent,
 } from "@zcode/shared/zcode-protocol-v4";
-import { createTopicWireDecoder, projectPendingGuideQueue } from "@zcode/ui/web-chat-view";
+import {
+  advanceConversationRowsPartition,
+  createTopicWireDecoder,
+  projectPendingGuideQueue,
+} from "@zcode/ui/web-chat-view";
 import type { AgentConnection } from "./useAgentConnection.js";
 
 interface View {
@@ -97,6 +101,10 @@ export function useConversation(
             ? payload.snapshot
             : current && applyConversationDeltas(current.snapshot, payload.deltas);
         if (!next) return previous;
+        // delta 会生成新窗口引用；仅尾轮变化时沿用历史派生，快照和分页仍按新窗口重建。
+        if (current && payload.kind === "deltas") {
+          advanceConversationRowsPartition(current.snapshot.rows.window, next.rows.window, payload.deltas);
+        }
         return {
           connection: subscribedConnection,
           target: subscribedTarget,

@@ -40,7 +40,11 @@ function receiveNativeMessage(data: string | ArrayBuffer) {
       receivers.get(event.id)?.(event);
       return;
     }
-    data = Uint8Array.from(atob(data.slice(1)), (character) => character.charCodeAt(0)).buffer;
+    // 兼容桥的大帧逐字符迭代和回调成本高；atob 每个码元恰好对应一个字节。
+    const binary = atob(data.slice(1));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    data = bytes.buffer;
   }
   if (data.byteLength >= frameHeaderBytes) {
     const id = new DataView(data).getUint32(0);

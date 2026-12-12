@@ -21,27 +21,46 @@ export function useChatViewport() {
     const viewport = window.visualViewport;
     if (!compact || !shell || !viewport) return;
 
+    let frame: number | undefined;
+    let height: number | undefined;
+    let top: number | undefined;
     const clearViewport = () => {
+      if (height === undefined) return;
+      height = top = undefined;
       shell.style.removeProperty("--chat-viewport-height");
       shell.style.removeProperty("--chat-viewport-top");
     };
 
     const updateViewport = () => {
+      frame = undefined;
       // Safari 弹出键盘只缩小视觉视口；聊天外壳跟随它，避免底栏留在键盘下。
       if (viewport.scale !== 1) {
         clearViewport();
         return;
       }
-      shell.style.setProperty("--chat-viewport-height", `${viewport.height}px`);
-      shell.style.setProperty("--chat-viewport-top", `${viewport.offsetTop}px`);
+      const nextHeight = Math.round(viewport.height);
+      const nextTop = Math.round(viewport.offsetTop);
+      if (height !== nextHeight) {
+        height = nextHeight;
+        shell.style.setProperty("--chat-viewport-height", `${height}px`);
+      }
+      if (top !== nextTop) {
+        top = nextTop;
+        shell.style.setProperty("--chat-viewport-top", `${top}px`);
+      }
+    };
+    // 键盘动画会在一次绘制前同时发出 resize 和 scroll，只读取最后的可视区。
+    const scheduleUpdate = () => {
+      frame ??= window.requestAnimationFrame(updateViewport);
     };
 
     updateViewport();
-    viewport.addEventListener("resize", updateViewport);
-    viewport.addEventListener("scroll", updateViewport);
+    viewport.addEventListener("resize", scheduleUpdate);
+    viewport.addEventListener("scroll", scheduleUpdate);
     return () => {
-      viewport.removeEventListener("resize", updateViewport);
-      viewport.removeEventListener("scroll", updateViewport);
+      viewport.removeEventListener("resize", scheduleUpdate);
+      viewport.removeEventListener("scroll", scheduleUpdate);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
       clearViewport();
     };
   }, [compact]);
