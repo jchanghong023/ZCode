@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
 import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
@@ -136,6 +136,43 @@ for (const [zone, agent, reader] of [
   ["yellow", "需求", "a00000002"],
   ["red", "方案", redAdministrator],
 ] as const) {
+  test(`${zone} ${agent}讨论：$ 可选择已发布的项目和共享技能，只插入草稿`, async ({ page }) => {
+    const { data } = e2ePaths(zone);
+    const skills = [
+      [join(data, "skills", "shared"), "shared-reference"],
+      [join(data, "projects", projectId, ".omp", "skills"), "project-reference"],
+    ] as const;
+    try {
+      for (const [root, name] of skills) {
+        const dir = join(root, name);
+        await mkdir(dir, { recursive: true });
+        await writeFile(
+          join(dir, "SKILL.md"),
+          `---\nname: ${name}\ndescription: Reference ${name}\n---\n${skillProof}\n`,
+        );
+      }
+      await startDiscussionProject(page, zone, project);
+      const { composer, timeline } = await openDiscussion(page, agent, commandIR);
+      const messages = timeline.locator("[data-v4-user-input-bubble]");
+      const before = await messages.count();
+      for (const [, name] of skills) {
+        await composer.pressSequentially("$");
+        const option = page
+          .locator('[data-trigger="$"]')
+          .getByRole("option")
+          .filter({ hasText: name });
+        await expect(option).toBeVisible();
+        await expect(option).not.toContainText(skillProof);
+        await option.click();
+        await expect(composer.locator('[data-mention-category="skills"]')).toHaveCount(1);
+        await expect(messages).toHaveCount(before);
+        await composer.fill("");
+      }
+    } finally {
+      for (const [root, name] of skills) await rm(join(root, name), { recursive: true, force: true });
+    }
+  });
+
   test(`${zone} ${agent}讨论：像 Chat 一样切换会话模型和思考档位`, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1100, height: 700 });

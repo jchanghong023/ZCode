@@ -5,11 +5,10 @@ import type { MentionCategoryResult, MentionItem } from "@/mentions/mentionTypes
 import { filterMentionItemsWithOptions } from "@/mentions/mentionSearch.js";
 import { buildSkillMentionMarkdown } from "@/mentions/mentionMarkdown.js";
 import { useSkills } from "@/hooks/useSkills.js";
-import { filterSkillsForProvider } from "@/lib/skillSourceFilter.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { resolveSkillDisplayDescription, resolveSkillSourceLabel } from "@/lib/builtinSkillI18n.js";
 
-export function mapSkillsToMentionItemsForTest(
+function mapSkillsToMentionItems(
   skills: Array<{
     id: string;
     name: string;
@@ -78,7 +77,8 @@ export function useSkillsMentionProvider(
   });
 
   const allItems = useMemo(() => {
-    if (!commands) return mapSkillsToMentionItemsForTest(filterSkillsForProvider(skills), locale);
+    // 服务端已按工作区或会话确定可用技能；旧版客户端目录规则会误删已发布的技能。
+    if (!commands) return mapSkillsToMentionItems(skills, locale);
     return commands.flatMap(({ source, name, description }): MentionItem[] => {
       if (source !== "skill") return [];
       const label = name.slice("skill:".length);
