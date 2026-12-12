@@ -34,9 +34,9 @@ type Preferences = {
   lanId?: string;
 };
 
-function addressDraft(saved: Preferences, profile: Profile): string {
-  // 默认值只预填到设置表单；连接仍只读取用户确认后保存的地址。
-  return saved.addresses[profile] ?? (profile === "relay" ? defaultRelayAddress : "");
+function addressDrafts({ addresses }: Preferences) {
+  // 切换方式只切换可见字段，不能从已保存配置覆盖另一栏尚未提交的地址。
+  return { lan: addresses.lan ?? "", relay: addresses.relay ?? defaultRelayAddress };
 }
 
 function readPreferences(): Preferences {
@@ -84,7 +84,8 @@ async function findLanAddress(id: string, signal: AbortSignal) {
 function AndroidChat() {
   const [saved, setSaved] = useState(readPreferences);
   const [profile, setProfile] = useState(saved.active);
-  const [address, setAddress] = useState(() => addressDraft(saved, saved.active));
+  const [drafts, setDrafts] = useState(() => addressDrafts(saved));
+  const address = drafts[profile];
   const [lanId, setLanId] = useState(saved.lanId);
   const [lanServers, setLanServers] = useState<LanServer[]>([]);
   const [discoveryStatus, setDiscoveryStatus] = useState("");
@@ -153,14 +154,14 @@ function AndroidChat() {
 
   function selectProfile(next: Profile) {
     setProfile(next);
-    setAddress(addressDraft(saved, next));
-    setLanId(next === "lan" ? saved.lanId : undefined);
     setError(null);
     if (next === "lan") searchLan();
     else discovery.current?.abort();
   }
 
   function openSettings() {
+    setDrafts(addressDrafts(saved));
+    setLanId(saved.lanId);
     selectProfile(saved.active);
     dialog.current?.showModal();
   }
@@ -308,7 +309,7 @@ function AndroidChat() {
                   disabled={checking}
                   onClick={() => {
                     setLanId(server.id);
-                    setAddress(server.address);
+                    setDrafts({ ...drafts, lan: server.address });
                     setError(null);
                   }}
                 >
@@ -340,8 +341,8 @@ function AndroidChat() {
                   .join(" ") || undefined
               }
               onChange={(event) => {
-                setAddress(event.target.value);
-                setLanId(undefined);
+                setDrafts({ ...drafts, [profile]: event.target.value });
+                if (profile === "lan") setLanId(undefined);
                 setError(null);
               }}
             />
