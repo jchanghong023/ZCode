@@ -705,8 +705,7 @@ export function createZCodeAgentConnectionScope(
     }),
     async sendConversationCommandV4(params) {
       assertOpen();
-      // extension 来源只由扩展网关经 app-control 注入；app-control 直接调
-      // 基础 agent 服务，不经任何连接作用域。渲染进程、手机与 relay 的命令都从这里进入，带这个来源就是伪造。
+      // 扩展来源必须由可信入口注入；通过客户端连接提交的来源标记不能作为授权依据。
       if (carriesExtensionInputSource(params.envelope)) {
         throw new Error("fault.command.extensionSourceUntrusted");
       }

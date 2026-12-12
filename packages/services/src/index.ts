@@ -8,11 +8,6 @@ export {
   type WebModelSelectionService,
   type WebModelSelectionView,
 } from "./model-provider/providerFacadeServices.js";
-export {
-  collectServiceMemoryDiagnostics,
-  memoryDiagnosticsRegistry,
-  registerMemoryDiagnosticsProvider,
-} from "./memoryDiagnostics.js";
 
 // Accessor
 export type { IServiceAccessor } from "./accessor.js";
@@ -38,15 +33,6 @@ export type {
   WebBroadcastMessage,
   WebBroadcastService,
 } from "./broadcast/broadcast.js";
-
-export type {
-  ZCodeTaskListKind,
-  ZCodeTaskListQuery,
-  ZCodeTaskListResult,
-  ZCodeTaskListSortBy,
-  ZCodeTaskListWorkspaceScope,
-} from "./session/zcodeTaskListTypes.js";
-export type { ZCodeTaskListItem } from "./session/zcodeTaskListTypes.js";
 
 // ZCode agent service — IZCodeAgentService is both a type (interface) and value (descriptor)
 export {
