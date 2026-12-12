@@ -15,6 +15,7 @@ import {
   COMMAND_QUERY_UNAVAILABLE_REASON,
   COMMANDS_REQUIRING_BASE_REVISION,
   PROTOCOL_V4_LIMITS,
+  TEXT_MODEL_ROLES,
   commandEnvelopeSchema,
   commandPayloadSchemas,
   conversationRowSchema,
@@ -23,6 +24,7 @@ import {
   composerPredictionsSchema,
   conversationTopicWireFrameSchema,
   encodeTopicWireFrames,
+  isMarkdownAttachment,
   measureTopicNotificationEnvelopeBytes,
   projectWebCommandAck,
   queueItemSchema,
@@ -41,6 +43,7 @@ import {
   type HelloMessage,
   type QueueItem,
   type ReturnedConversationInput,
+  type RoleModels,
   type StatePatch,
   type SubagentRow,
   type WebCommandAck,
@@ -71,13 +74,14 @@ import {
   OmpSubagentUnavailable,
   type OmpEngine,
   type OmpJournal,
-  type OmpSessionManager,
   type OmpSubagentTarget,
   type OmpTurn,
 } from "../production/omp.js";
+import type { OmpSessionManager } from "../production/omp-sdk.js";
+import { SkillCatalogueUnavailable } from "../production/omp-errors.js";
 import { DEFAULT_RESEARCH_AGENT } from "../production/research-agent.js";
 import { NativeRows } from "../production/native-rows.js";
-import { NativeStorage } from "../production/native-storage.js";
+import { NativeStorage, type NativeAttachment } from "../production/native-storage.js";
 import { sameOmpUsage } from "../production/omp-usage.js";
 import {
   compareRecentChats,
@@ -276,18 +280,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       ref?: string;
     }
   >();
-  private readonly attachments = new Map<
-    string,
-    {
-      actor: string;
-      sessionId: string;
-      bytes: Buffer;
-      mime: string;
-      fileName: string;
-      workspaceKey: string;
-      returnedToDraft?: true;
-    }
-  >();
+  private readonly attachments = new Map<string, NativeAttachment>();
   constructor(
     private readonly runtime: SessionRuntime,
     private readonly business:
@@ -395,7 +388,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
                 ["inputStreaming", "pendingApproval", "running"].includes(row.status),
             ) ||
             this.production.engine.hasBackgroundWork("chat", session.sessionId))
-        ) return;
+        )
+          return;
         next = { turnId: previous.turnId, state: success ? "completed" : "interrupted" };
       }
       this.chatTurns.set(session, next);
@@ -651,6 +645,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         ? session.usage.contextWindow
         : null;
     session.tuiSource = retainStatus ? { ...next, statusVersion: next.version } : next;
+    this.restoreChatUserRows(session, snapshot);
     session.rows = snapshot.rows;
     if (!retainStatus) session.usage = snapshot.usage;
     if (!retainStatus && retainedContext) {
@@ -681,6 +676,55 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     for (const [id, sub] of this.conversationSubs) {
       if (sub.sessionId === session.sessionId)
         this.emitConversationFrame(session, payload, "recovery", id);
+    }
+  }
+
+  private bindChatInput(
+    sessionId: string,
+    entityId: string,
+    input: NativeInput,
+    nativeId: string,
+    entryId: string,
+  ): void {
+    const proof = { nativeId, entryId, commandId: input.commandId };
+    this.storage.transaction(() => {
+      this.storage.bindChatInput(sessionId, nativeId, entityId, entryId);
+      for (const { ref } of input.attachments ?? []) {
+        const attachment = this.attachments.get(ref);
+        if (!attachment) continue;
+        attachment.nativeChatMessage = proof;
+        this.storage.bindChatAttachment(ref, proof);
+      }
+    });
+  }
+
+  private restoreChatUserRows(session: SessionRecord, snapshot: TuiSnapshot): void {
+    const { source, userEntryRows, rows } = snapshot;
+    if (!source.nativeId || !userEntryRows?.size) return;
+    const entries = this.storage.chatInputEntries(session.sessionId, source.nativeId);
+    for (const adopted of session.rows) {
+      if (adopted.kind !== "userInput" || !adopted.entityId) continue;
+      let entryId = entries.get(adopted.entityId);
+      // 已有附件的条目绑定早于独立的用户行绑定，仍按同一原生身份恢复。
+      if (!entryId && adopted.attachments?.length) {
+        const proof = this.attachments.get(adopted.attachments[0]!.ref)?.nativeChatMessage;
+        if (proof?.nativeId === source.nativeId && proof.commandId === adopted.sourceCommandId)
+          entryId = proof.entryId;
+      }
+      if (!entryId) continue;
+      const index = userEntryRows.get(entryId);
+      if (index === undefined) continue;
+      const row = rows[index];
+      if (row?.kind !== "userInput") continue;
+      rows[index] = {
+        ...row,
+        text: adopted.text,
+        entityId: adopted.entityId,
+        sourceCommandId: adopted.sourceCommandId,
+        clientId: adopted.clientId,
+        attachments: adopted.attachments,
+        conversationQuotes: adopted.conversationQuotes,
+      };
     }
   }
 
@@ -885,13 +929,14 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       this.invalidateRecentChatSessions();
     };
     const enter = (submitted: NativeInput, fromPendingGuide = false) => {
+      const entityId = `entity_${createUuid()}`;
       this.appendRow(
         session,
         {
           kind: "userInput",
           rowId: this.nextRowId(session),
           turnId,
-          entityId: `entity_${createUuid()}`,
+          entityId,
           createdAt: Date.now(),
           createdAtSeq: session.seq,
           text: submitted.text,
@@ -905,6 +950,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         fromPendingGuide ? { queue: projectSessionQueue(session) } : undefined,
       );
       publishRecentStart();
+      return entityId;
     };
 
     const skillRequested = Boolean(this.standalone && input.context);
@@ -922,11 +968,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       this.appendRow(session, turnHeader);
       this.patchExecution(session);
       this.publishChatTurn(session);
-      if (!undeliveredSkill) enter(input);
+      const entityId = undeliveredSkill ? undefined : enter(input);
       // 已有历史的 Skill 回合立即可见；首发 Skill 等 OMP 确认交付并写入用户行。
-      else if (hasRealUserInput(session)) publishRecentStart();
+      if (undeliveredSkill && hasRealUserInput(session)) publishRecentStart();
       initCompleted = true;
-      await this.runOmpTurn(session, input, owner, enter, onSkillDelivered);
+      await this.runOmpTurn(session, input, owner, enter, entityId, onSkillDelivered);
       signal.throwIfAborted();
       this.returnPendingInputs(session, false);
       this.finalizeTurn(session, turnHeader, owner, startedAt);
@@ -1130,7 +1176,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     session: SessionRecord,
     input: NativeInput,
     owner: ActiveTurn,
-    enter: (submitted: NativeInput, fromPendingGuide: boolean) => void,
+    enter: (submitted: NativeInput, fromPendingGuide: boolean) => string,
+    entityId: string | undefined,
     onSkillDelivered?: () => void,
   ): Promise<void> {
     // 输入行与回执一并落库之后才能交给 SDK，防止事务回滚后仍产生外部工具副作用。
@@ -1201,14 +1248,32 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             requested.add(pending.item.sourceCommandId);
             const submitted = this.queuedInput(pending);
             const payload = this.ompInput(submitted, submitted.text);
+            let guidedEntityId: string | undefined;
             try {
-              await engine.steer(key, payload, () => {
-                if (session.activeTurn !== owner || (signal.aborted && !payload.skillName)) return;
-                const index = session.queuedInputs.indexOf(pending);
-                if (index < 0) return;
-                session.queuedInputs.splice(index, 1);
-                enter(submitted, true);
-              });
+              await engine.steer(
+                key,
+                payload,
+                () => {
+                  if (session.activeTurn !== owner || (signal.aborted && !payload.skillName))
+                    return;
+                  const index = session.queuedInputs.indexOf(pending);
+                  if (index < 0) return;
+                  session.queuedInputs.splice(index, 1);
+                  guidedEntityId = enter(submitted, true);
+                },
+                this.standalone && !payload.skillName
+                  ? (nativeId, entryId) => {
+                      if (guidedEntityId)
+                        this.bindChatInput(
+                          session.sessionId,
+                          guidedEntityId,
+                          submitted,
+                          nativeId,
+                          entryId,
+                        );
+                    }
+                  : undefined,
+              );
             } catch (error) {
               if (!payload.skillName) throw error;
               const index = session.queuedInputs.indexOf(pending);
@@ -1240,6 +1305,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           options: context?.options,
           workMode: context?.workMode,
           onSkillDelivered,
+          onUserMessageStored:
+            this.standalone && entityId && !payload.skillName
+              ? (nativeId, entryId) =>
+                  this.bindChatInput(session.sessionId, entityId, input, nativeId, entryId)
+              : undefined,
           tuiSource: session.tuiSource,
           transcriptParent: {
             sessionId: session.sessionId,
@@ -1657,7 +1727,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       controller: new AbortController(),
       documentReview: Boolean(input.documentReview),
       work: {
-        kind: "primaryTurn",
+        // 评审占用的角色与普通 OMP 主回合不同，复用执行 owner 向输入器投影。
+        kind: input.documentReview ? "foregroundSubagent" : "primaryTurn",
         foregroundExecutionId: `turn_${createUuid()}`,
         sourceCommandId: input.commandId,
         startedAt: Date.now(),
@@ -2146,15 +2217,30 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       }
       case "switchRoleModels": {
         this.business?.assertNativeWritable(session.sessionId);
-        if (session.activeTurn)
-          return this.reject(
-            envelope,
-            session,
-            "guard.session.busy",
-            "当前回合结束后可配置角色模型。",
-          );
         const { roleModels } = envelope.payload as CommandPayloadMap["switchRoleModels"];
-        if (!this.production.engine.supportsRoleModels(roleModels, session.chatDirectory))
+        const previous = session.config.roleModels;
+        const active = session.activeTurn;
+        const changedOverrides: RoleModels = {};
+        let changed = false;
+        for (const role of TEXT_MODEL_ROLES) {
+          const model = roleModels[role];
+          if (model === previous?.[role]) continue;
+          // 普通回合可在工具调用中选用任意角色；独立评审仅消费 slow。
+          if (active && (!active.documentReview || role === "slow"))
+            return this.reject(
+              envelope,
+              session,
+              "guard.session.busy",
+              active.documentReview
+                ? "当前评审结束后可配置 SLOW 角色模型。"
+                : "当前回合结束后可配置角色模型。",
+            );
+          changed = true;
+          // 外部配置变更可能使未编辑的覆盖失效；它不能阻止保存其他角色。
+          if (model !== undefined) changedOverrides[role] = model;
+        }
+        if (!changed) return this.ackAccepted(envelope);
+        if (!this.production.engine.supportsRoleModels(changedOverrides, session.chatDirectory))
           return this.rejectUnsupported(envelope, session);
         session.config = { ...session.config, roleModels };
         this.patchState(session, { config: session.config });
@@ -2947,12 +3033,22 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           session.chatDirectory,
           session.tuiSource,
         );
+        // 删除期间拒绝该会话的新上传；按会话清理所有上传者的副本，而非仅投影引用。
+        const attachments: string[] = [];
+        const uploads: string[] = [];
+        for (const [ref, attachment] of this.attachments)
+          if (attachment.sessionId === sessionId) attachments.push(ref);
+        for (const [key, upload] of this.uploads)
+          if (upload.sessionId === sessionId) uploads.push(key);
         return this.storage.transaction(() => {
-          this.storage.deleteSession(sessionId);
+          this.storage.deleteSession(sessionId, attachments, uploads);
           const accepted = remember(this.ackAccepted(envelope));
           this.storage.afterCommit(() => {
+            for (const ref of attachments) this.attachments.delete(ref);
+            for (const key of uploads) this.uploads.delete(key);
             this.runtime.sessions.delete(sessionId);
             this.tuiChatIndex.delete(sessionId);
+            this.invalidateRecentChatSessions();
           });
           return accepted;
         });
@@ -2977,9 +3073,16 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
               (envelope.payload as WebCreateSessionPayload).historyProjectSessionId,
             )
           : undefined;
-      const directorySkills = directory
-        ? await this.production.engine.skills(directory)
-        : undefined;
+      let directorySkills: SkillSummary[] | undefined;
+      if (directory) {
+        try {
+          directorySkills = await this.production.engine.skills(directory);
+        } catch (error) {
+          if (!(error instanceof SkillCatalogueUnavailable)) throw error;
+          // 技能目录失败发生在首发接纳之前；明确拒绝并保留草稿，不进入未知回执恢复。
+          return replay() ?? remember(this.reject(envelope, null, error.code, error.message));
+        }
+      }
       let discussionSkills: readonly SkillSummary[] | undefined;
       if (
         this.business &&
@@ -3207,9 +3310,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           nextChunkIndex: upload.chunks.length,
         };
   }
-  private attachmentUpload(params: { uploadId: string; sessionId: string }) {
+  private attachmentUpload(params: P<WebAIReqAgent["attachmentCommitV4"]>) {
     const actor = this.actorKey();
-    this.ensureSession({ sessionId: params.sessionId });
+    this.ensureSession({ sessionId: params.sessionId, workspace: params });
     const upload = this.uploads.get(`${actor}:${params.uploadId}`);
     if (!upload || upload.sessionId !== params.sessionId)
       throw new Error("附件上传不存在或归属不符。");
@@ -3270,31 +3373,38 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     return { ref };
   }
   async attachmentAbortV4(params: P<WebAIReqAgent["attachmentAbortV4"]>): Promise<void> {
-    const actor = this.actorKey();
-    const value = this.uploads.get(`${actor}:${params.uploadId}`);
-    if (value && value.sessionId !== params.sessionId) throw new Error("上传归属不符。");
-    const mayDropAttachment = Boolean(
-      value?.ref &&
-      !this.attachments.get(value.ref)?.returnedToDraft &&
-      ![...this.runtime.sessions.values()].some(
-        (session) =>
-          // ACK 后草稿 abort 只能移除暂存句柄，已接纳输入仍持有真实字节。
-          session.queuedInputs.some(({ item }) =>
-            item.attachments.some((attachment) => attachment.ref === value.ref),
-          ) ||
-          session.rows.some(
-            (row) =>
-              row.kind === "userInput" &&
-              row.attachments?.some((attachment) => attachment.ref === value.ref),
-          ),
-      ),
-    );
-    this.storage.transaction(() => {
-      this.storage.remove("upload", `${actor}:${params.uploadId}`);
-      if (mayDropAttachment && value?.ref) this.storage.remove("attachment", value.ref);
+    const key = `${this.actorKey()}:${params.uploadId}`;
+    const value = this.uploads.get(key);
+    // 原连接回执丢失时允许重试；已删除的上传不需要重建会话。
+    if (!value) return;
+    if (value.sessionId !== params.sessionId) throw new Error("上传归属不符。");
+    const session = this.ensureSession({
+      sessionId: params.sessionId,
+      workspace: params,
+      allowSeed: false,
     });
-    if (mayDropAttachment && value?.ref) this.attachments.delete(value.ref);
-    this.uploads.delete(`${actor}:${params.uploadId}`);
+    const ref = value.ref;
+    // 同一会话中已接纳或退回草稿的引用继续持有真实字节，只释放上传句柄。
+    const unusedRef =
+      ref &&
+      !this.attachments.get(ref)?.returnedToDraft &&
+      !session.queuedInputs.some(({ item }) =>
+        item.attachments.some((attachment) => attachment.ref === ref),
+      ) &&
+      !session.rows.some(
+        (row) =>
+          row.kind === "userInput" && row.attachments?.some((attachment) => attachment.ref === ref),
+      )
+        ? ref
+        : undefined;
+    this.storage.transaction(() => {
+      this.storage.remove("upload", key);
+      if (unusedRef) this.storage.remove("attachment", unusedRef);
+      this.storage.afterCommit(() => {
+        if (unusedRef) this.attachments.delete(unusedRef);
+        this.uploads.delete(key);
+      });
+    });
   }
   private attachmentFor(params: {
     sessionId: string;
@@ -3317,12 +3427,23 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const adopted = session.rows.some(
       (row) =>
         row.kind === "userInput" &&
+        (!this.standalone ||
+          (value.nativeChatMessage &&
+            (!session.tuiSource ||
+              session.tuiSource.nativeId === value.nativeChatMessage.nativeId) &&
+            row.sourceCommandId === value.nativeChatMessage.commandId)) &&
         (!params.target ||
           (row.rowId === params.target.rowId && row.entityId === params.target.entityId)) &&
         (params.attachmentIndex === undefined
           ? row.attachments?.some((item) => item.ref === params.ref)
           : row.attachments?.[params.attachmentIndex]?.ref === params.ref),
     );
+    if (this.standalone) {
+      // /chat 会话可共享历史，但不把上传者的私有草稿或其它文件种类变成可读资料。
+      if (!adopted || !value.nativeChatMessage || !isMarkdownAttachment(value))
+        throw new Error("附件不属于当前会话的 Markdown 历史。");
+      return value;
+    }
     // 旧校验把上传 actor 当成永久读者；跨 actor 只共享已发布会话中真实采用的行附件。
     if (!own) {
       if (!adopted || !this.business?.isPublishedNativeSession(session.sessionId))

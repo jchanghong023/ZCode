@@ -413,13 +413,10 @@ export function createZCodeAgentConnectionScope(
     `${kind}\0${workspaceKey(target)}\0${topic}`;
   const routedEventKey = (kind: SubscriptionKind, target: ZCodeAgentWorkspaceTarget) =>
     `${kind}\0${workspaceKey(target)}`;
-  const remember = (
-    subscriptionId: string,
-    entry: OwnedSubscription,
-  ): OwnedSubscription | null => {
+  const remember = (subscriptionId: string, entry: OwnedSubscription): OwnedSubscription | null => {
     const key = routeKey(entry.kind, entry.target, entry.topic, subscriptionId, entry.connectionId);
     const previous = routeKeyByOwnership.get(entry.ownershipKey);
-    const previousEntry = previous ? owned.get(previous) ?? null : null;
+    const previousEntry = previous ? (owned.get(previous) ?? null) : null;
     if (previous) owned.delete(previous);
     routeKeyByOwnership.set(entry.ownershipKey, key);
     owned.set(key, entry);
@@ -622,7 +619,10 @@ export function createZCodeAgentConnectionScope(
     // 当前 owned，旧 id 又因 findBySubscription 查不到被静默忽略。新 owner 必须先
     // 登记——首帧 staging 只把本次 ACK 的 subscriptionId 释放给订阅者；清旧不能挡
     // 在这条首帧通道上，因此只发起退订，不等它完成。
-    if (displaced) void Promise.resolve().then(() => unsubscribeBase(displaced)).catch(() => {});
+    if (displaced)
+      void Promise.resolve()
+        .then(() => unsubscribeBase(displaced))
+        .catch(() => {});
     const route = routedFrameEvents.get(routedEventKey(entry.kind, entry.target));
     if (!route) return;
     // CLI notification 可能先于 RPC subscribe response 抵达 host。旧实现
@@ -776,7 +776,7 @@ export function createZCodeAgentConnectionScope(
           publicMessage: true,
         });
       }
-      // 仅目录聊天连接由服务端开启多目录查询；其 owner 逐条校验 actor + workspace。
+      // 可信 Web 装配允许跨项目和目录；owner 仍按原 actor、workspace、session 和命令查找。
       // 时钟探测也不改变默认连接的 workspace 绑定。
       if (!params.clock && !options?.allowCommandQueriesAcrossWorkspaces) {
         const requestedWorkspaceKey = workspaceKey(params);

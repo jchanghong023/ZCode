@@ -9,7 +9,6 @@ import {
   type ConversationSelectionDisplayReference,
 } from "@/lib/conversationSelectionReference.js";
 import {
-  buildPromptWithWebElementContexts,
   parsePromptWebElementContexts,
   type WebElementContextComposerAttachment,
 } from "@/lib/webElementContext.js";
@@ -22,26 +21,25 @@ import {
 export interface ComposerPromptContexts {
   codeComments: readonly CodeCommentComposerAttachment[];
   conversationSelections: readonly ConversationSelectionDisplayReference[];
-  webElements: readonly WebElementContextComposerAttachment[];
   pptxElements: readonly PptxElementReference[];
 }
 
 export function countComposerPromptContexts(contexts: {
   codeComments: readonly unknown[];
   conversationSelections: readonly unknown[];
-  webElements: readonly unknown[];
+  webElements?: readonly unknown[];
   pptxElements: readonly unknown[];
 }) {
   return (
     contexts.codeComments.length +
     contexts.conversationSelections.length +
-    contexts.webElements.length +
+    (contexts.webElements?.length ?? 0) +
     contexts.pptxElements.length
   );
 }
 
 /**
- * 四类 context parser 都只识别 prompt 尾块，因此序列化顺序和解析顺序必须严格相反。
+ * 新输入的尾块按解析顺序反向拼接；历史网页元素尾块仍在下面按原顺序读取。
  */
 export function serializeComposerPromptContexts(
   text: string,
@@ -52,8 +50,7 @@ export function serializeComposerPromptContexts(
     contexts.conversationSelections,
   );
   const withCodeComments = buildPromptWithCodeComments(withSelections, contexts.codeComments);
-  const withWebElements = buildPromptWithWebElementContexts(withCodeComments, contexts.webElements);
-  return buildPromptWithPptxElementReferences(withWebElements, contexts.pptxElements);
+  return buildPromptWithPptxElementReferences(withCodeComments, contexts.pptxElements);
 }
 
 export function parseComposerPromptContexts(

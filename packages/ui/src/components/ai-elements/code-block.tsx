@@ -9,6 +9,7 @@
 import { usePlatform } from "@/hooks/usePlatform.js";
 
 import { Button } from "../ui/button.js";
+import { toast } from "../ui/toast.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.js";
 import { cn } from "../lib/utils.js";
 import { CheckIcon, CopyIcon, Maximize2Icon, WrapTextIcon } from "lucide-react";
@@ -115,8 +116,8 @@ function resolveCodeBlockDisplayFile(language: string, displayFile?: string) {
   );
 }
 
-function useDocumentVisibilityRevision(enabled: boolean): number {
-  const [revision, setRevision] = useState(0);
+function useDocumentVisibilityUpdates(enabled: boolean): void {
+  const [, setRevision] = useState(0);
 
   useEffect(() => {
     // 普通代码块数量和消息流同量级，不能为非 Mermaid 块批量注册页面可见性监听。
@@ -137,8 +138,6 @@ function useDocumentVisibilityRevision(enabled: boolean): number {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [enabled]);
-
-  return revision;
 }
 
 // Context
@@ -277,16 +276,18 @@ export const CodeBlock = ({
   const [mermaidPreviewSvg, setMermaidPreviewSvg] = useState<string | null>(null);
   const [mermaidPreviewOpen, setMermaidPreviewOpen] = useState(false);
   const canRenderMermaidCode = renderMermaid && shouldRenderMermaidCodeBlock(language, code);
-  const documentVisibilityRevision = useDocumentVisibilityRevision(canRenderMermaidCode);
-  const mermaidAutoRenderDecision = useMemo(() => {
-    if (!canRenderMermaidCode) {
-      return null;
-    }
-
-    return resolveMermaidAutoRenderDecision(code, {
-      documentVisibilityState: getCurrentMermaidDocumentVisibility(),
-    });
-  }, [canRenderMermaidCode, code, documentVisibilityRevision]);
+  useDocumentVisibilityUpdates(canRenderMermaidCode);
+  // 用实际可见性作缓存键；可见性事件触发重渲染，不再借独立计数使决策失效。
+  const documentVisibilityState = canRenderMermaidCode
+    ? getCurrentMermaidDocumentVisibility()
+    : undefined;
+  const mermaidAutoRenderDecision = useMemo(
+    () =>
+      documentVisibilityState
+        ? resolveMermaidAutoRenderDecision(code, { documentVisibilityState })
+        : null,
+    [code, documentVisibilityState],
+  );
   const shouldRenderMermaid =
     canRenderMermaidCode && mermaidAutoRenderDecision?.shouldRender === true;
 
@@ -496,23 +497,21 @@ export const CodeBlockCopyButton = ({
   const label = title ?? intl.formatMessage({ id: "codeBlock.copyCode" });
 
   const copyToClipboard = useCallback(async () => {
-    if (!showExportActions) return;
-    if (typeof window === "undefined") {
-      onError?.(new Error("Clipboard API not available"));
+    if (!showExportActions || isCopied) return;
+    try {
+      await writeClipboardText(code);
+    } catch (error) {
+      // 可见反馈不依赖可选的调用方回调，失败后原按钮仍可重试。
+      toast(intl.formatMessage({ id: "codeBlock.copyFailed" }), { variant: "warning" });
+      onError?.(error instanceof Error ? error : new Error(String(error)));
       return;
     }
-
-    try {
-      if (!isCopied) {
-        await writeClipboardText(code);
-        setIsCopied(true);
-        onCopy?.();
-        timeoutRef.current = window.setTimeout(() => setIsCopied(false), timeout);
-      }
-    } catch (error) {
-      onError?.(error as Error);
-    }
-  }, [code, onCopy, onError, timeout, isCopied, showExportActions, writeClipboardText]);
+    setIsCopied(true);
+    toast(intl.formatMessage({ id: "codeBlock.copied" }));
+    window.clearTimeout(timeoutRef.current);
+    timeoutRef.current = window.setTimeout(() => setIsCopied(false), timeout);
+    onCopy?.();
+  }, [code, intl, onCopy, onError, timeout, isCopied, showExportActions, writeClipboardText]);
 
   useEffect(
     () => () => {

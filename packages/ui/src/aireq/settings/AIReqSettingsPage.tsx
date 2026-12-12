@@ -22,8 +22,9 @@ import {
   SettingsSearch,
   SettingsSearchTargetContext,
   type SettingsSearchId,
+  type SettingsSearchSection,
 } from "@/settings-search/index.js";
-import type { SettingsSectionId } from "@/lib/settingsNavigation.js";
+import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/lib/settingsNavigation.js";
 import { AIREQ_PAGE_TITLE_CLASSNAME } from "../shell/pageLayout.js";
 import { AIReqPersonalizationSettings } from "./AIReqPersonalizationSettings.js";
 import { useAIReqDataSource } from "../data-source.js";
@@ -33,23 +34,12 @@ import type { AIReqSettingsDraftActions } from "../contract.js";
 
 export const AIREQ_SETTINGS_MAIN_ID = "aireq-settings-main";
 
-export type AIReqSettingsSection = "appearance" | "projects" | "personalization";
 type AIReqNavigationGuard = (navigate: () => void) => void;
-const chineseTitles = {
-  appearance: "外观",
-  projects: "项目配置",
-  personalization: "Agent 指令",
-};
-const englishTitles = {
-  appearance: "Appearance",
-  projects: "Project configuration",
-  personalization: "Agent instructions",
-};
-const searchSectionTargets: Partial<Record<SettingsSectionId, AIReqSettingsSection>> = {
-  appearance: "appearance",
-  general: "projects",
-  personalization: "personalization",
-};
+const sectionDisplay = {
+  appearance: { zh: "外观", en: "Appearance", icon: Palette },
+  projects: { zh: "项目配置", en: "Project configuration", icon: Folders },
+  personalization: { zh: "AI 配置", en: "AI configuration", icon: Bot },
+} satisfies Record<SettingsSectionId, { zh: string; en: string; icon: typeof Palette }>;
 
 function Appearance() {
   const theme = useZCodeStore((s) => s.theme);
@@ -83,8 +73,8 @@ export function AIReqSettingsPage({
 }: {
   active: boolean;
   onClose: () => void;
-  section: AIReqSettingsSection;
-  onSectionChange: (section: AIReqSettingsSection) => void;
+  section: SettingsSectionId;
+  onSectionChange: (section: SettingsSectionId) => void;
   onHelp: (returnFocusTo?: HTMLButtonElement | null) => void;
   onNavigationGuardChange?: (guard: AIReqNavigationGuard | null) => void;
   skillActions: AIReqSettingsDraftActions | null;
@@ -92,8 +82,7 @@ export function AIReqSettingsPage({
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
   const showRepository = useAIReqDataSource().capabilities.canConfigureProjectRepository;
-  const titles = zh ? chineseTitles : englishTitles;
-  const aiTitle = zh ? "AI 配置" : "AI configuration";
+  const language = zh ? "zh" : "en";
   const aiSection = section === "personalization";
   const contentRef = useRef<HTMLElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
@@ -101,59 +90,47 @@ export function AIReqSettingsPage({
   useLayoutEffect(() => {
     if (active) backButtonRef.current?.focus({ preventScroll: true });
   }, [active]);
-  const searchSections = useMemo(
-    () =>
-      [
-        { id: "appearance", label: titles.appearance },
+  const searchSections = useMemo(() => {
+    const items = {
+      appearance: undefined,
+      projects: [
         {
-          id: "general",
-          label: titles.projects,
-          items: [
-            {
-              id: "aireq.projects",
-              label: showRepository
-                ? zh
-                  ? "云龙项目和本地仓库配置"
-                  : "CloudDragon projects and local repository configuration"
-                : zh
-                  ? "云龙项目和工作目录"
-                  : "CloudDragon projects and working directories",
-              keywords: [
-                "项目名称",
-                "工作目录",
-                "project",
-                "working directory",
-                ...(showRepository ? ["仓库", "远程仓库", "默认分支", "repository", "branch"] : []),
-              ],
-            },
+          id: "aireq.projects",
+          label: showRepository
+            ? zh
+              ? "云龙项目和本地仓库配置"
+              : "CloudDragon projects and local repository configuration"
+            : zh
+              ? "云龙项目和工作目录"
+              : "CloudDragon projects and working directories",
+          keywords: [
+            "项目名称",
+            "工作目录",
+            "project",
+            "working directory",
+            ...(showRepository ? ["仓库", "远程仓库", "默认分支", "repository", "branch"] : []),
           ],
         },
+      ],
+      personalization: [
         {
-          id: "personalization",
-          label: aiTitle,
-          items: [
-            {
-              id: "aireq.instructions.agent",
-              label: zh ? "选择 Agent" : "Select Agent",
-              keywords: ["角色", "选择智能体", "agent", "role"],
-            },
-            {
-              id: "aireq.instructions.prompt",
-              label: zh ? "追加指令" : "Additional instructions",
-              keywords: [
-                "共享指令",
-                "Agent 指令",
-                "提示词",
-                "系统提示词",
-                "prompt",
-                "instructions",
-              ],
-            },
-          ],
+          id: "aireq.instructions.agent",
+          label: zh ? "选择 Agent" : "Select Agent",
+          keywords: ["角色", "选择智能体", "agent", "role"],
         },
-      ] as const,
-    [titles, aiTitle, zh, showRepository],
-  );
+        {
+          id: "aireq.instructions.prompt",
+          label: zh ? "追加指令" : "Additional instructions",
+          keywords: ["共享指令", "Agent 指令", "提示词", "系统提示词", "prompt", "instructions"],
+        },
+      ],
+    } as const satisfies Record<SettingsSectionId, SettingsSearchSection["items"]>;
+    return SETTINGS_SECTIONS.map((id) => ({
+      id,
+      label: sectionDisplay[id][language],
+      items: items[id],
+    }));
+  }, [language, zh, showRepository]);
   useLayoutEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
   }, [section]);
@@ -265,7 +242,7 @@ export function AIReqSettingsPage({
       window.removeEventListener("keydown", saveShortcut);
     };
   }, [active, save]);
-  const navigate = (next: AIReqSettingsSection) => {
+  const navigate = (next: SettingsSectionId) => {
     if (next === section) return;
     guard(() => {
       // 旧搜索目标不能跨分区保留，否则返回外观时重新挂载会再次抢焦点。
@@ -301,11 +278,9 @@ export function AIReqSettingsPage({
           <SettingsSearch
             sections={searchSections}
             onSelect={({ section: targetSection, setting }) => {
-              const next = searchSectionTargets[targetSection];
-              if (!next) return;
-              // AIReq 迁移漏接搜索；沿用离开门禁，接纳后才更换分区和定位目标。
+              // 搜索结果沿用同一分区标识和离开门禁，接纳后才更换分区及定位目标。
               guard(() => {
-                onSectionChange(next);
+                onSectionChange(targetSection);
                 setSearchTarget(setting ? { id: setting } : null);
               });
             }}
@@ -314,41 +289,18 @@ export function AIReqSettingsPage({
         navigationLabel={zh ? "设置分区" : "Settings categories"}
         navigation={
           <div className="space-y-1">
-            {(
-              [
-                {
-                  id: "appearance",
-                  icon: Palette,
-                  label: titles.appearance,
-                  active: section === "appearance",
-                },
-                {
-                  id: "projects",
-                  icon: Folders,
-                  label: titles.projects,
-                  active: section === "projects",
-                },
-                {
-                  id: "personalization",
-                  icon: Bot,
-                  label: aiTitle,
-                  active: aiSection,
-                },
-              ] as const
-            ).map((entry) => {
-              return (
-                <SettingsSidebarButton
-                  key={entry.label}
-                  icon={entry.icon}
-                  label={entry.label}
-                  active={entry.active}
-                  aria-current={entry.active ? "page" : undefined}
-                  onClick={() => navigate(entry.id)}
-                >
-                  <span className="truncate text-ui-base text-foreground">{entry.label}</span>
-                </SettingsSidebarButton>
-              );
-            })}
+            {searchSections.map(({ id, label }) => (
+              <SettingsSidebarButton
+                key={id}
+                icon={sectionDisplay[id].icon}
+                label={label}
+                active={section === id}
+                aria-current={section === id ? "page" : undefined}
+                onClick={() => navigate(id)}
+              >
+                <span className="truncate text-ui-base text-foreground">{label}</span>
+              </SettingsSidebarButton>
+            ))}
           </div>
         }
         help={
@@ -369,10 +321,10 @@ export function AIReqSettingsPage({
           className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
         >
           <div className={`${SETTINGS_FRAME_CONTENT_CLASSNAME} flex min-w-0 flex-col gap-8`}>
-            <h1 className={AIREQ_PAGE_TITLE_CLASSNAME}>{aiSection ? aiTitle : titles[section]}</h1>
+            <h1 className={AIREQ_PAGE_TITLE_CLASSNAME}>{sectionDisplay[section][language]}</h1>
             {aiSection ? (
               <div className="mt-6 space-y-8">
-                <h2 className="sr-only">{titles.personalization}</h2>
+                <h2 className="sr-only">{zh ? "Agent 指令" : "Agent instructions"}</h2>
                 <AIReqPersonalizationSettings onDraftActionsChange={onDraftActionsChange} />
               </div>
             ) : (

@@ -126,7 +126,6 @@
   & > [data-aireq-release-metric="completion"] dd {
     color: var(--aireq-accent-ink);
   }
-
 }
 
 .theme-aireq-cobalt :is([data-settings-panel-frame], #aireq-document-workspace) {

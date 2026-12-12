@@ -54,10 +54,7 @@ import type { SessionOpenTrigger } from "@/lib/sessionOpenArmsTelemetry.js";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { prepareComposerRecentReceipt } from "@/lib/composerRecent.js";
 import { useComposerClientNamespace } from "@/hooks/useServices.js";
-import {
-  resolveComposerScope,
-  composerScopeKey,
-} from "@/v4/composer/composerDraftStore.js";
+import { resolveComposerScope, composerScopeKey } from "@/v4/composer/composerDraftStore.js";
 import { resolveProviderLabel } from "@/lib/registryProviderView.js";
 import {
   buildDraftCreateConfigPayload,
@@ -1406,6 +1403,9 @@ export function SessionPane({
   const chatLoadingBlockedByActiveWork = hasChatLoadingBlockingActiveWork(
     snapshot?.control.activeWorks ?? [],
   );
+  const reviewActive = snapshot?.control.activeWorks.some(
+    ({ kind }) => kind === "foregroundSubagent",
+  );
   // cancelBackgroundWork：启动卡 / 后台任务卡的「取消」入口。定义在 rowContext memo 之前，
   // 供其绑定（onOpenWorkflowRun 同样在 memo 前定义）；只读模式下不下发（与 4213 处一致）。
   const handleCancelBackgroundWork = useCallback(
@@ -1624,8 +1624,7 @@ export function SessionPane({
     draftProjectReady &&
     prewarmBindingRef.current?.workspaceKey === workspaceKey;
   const { binding: prewarmBinding, waitForSession: waitForDraftSession } = useDraftSessionPrewarm({
-    enabled:
-      sessionId === null && (draftAgentStartupAllowed || keepBrowserPrewarm),
+    enabled: sessionId === null && (draftAgentStartupAllowed || keepBrowserPrewarm),
     workspaceKey,
     paneId,
     invalidationVersion: draftRuntimeInvalidationVersion,
@@ -1784,13 +1783,16 @@ export function SessionPane({
     state.status,
   ]);
 
-  const settleCurrentQueueInputs = useCallback((targetSessionId: string) => {
-    const current = snapshotRef.current;
-    if (!current || current.sessionId !== targetSessionId) return;
-    for (const item of current.queue.items) {
-      commandRegistry.settle(targetSessionId, item.sourceCommandId);
-    }
-  }, [commandRegistry]);
+  const settleCurrentQueueInputs = useCallback(
+    (targetSessionId: string) => {
+      const current = snapshotRef.current;
+      if (!current || current.sessionId !== targetSessionId) return;
+      for (const item of current.queue.items) {
+        commandRegistry.settle(targetSessionId, item.sourceCommandId);
+      }
+    },
+    [commandRegistry],
+  );
 
   const dispatchSlashCommand = useCallback(
     async (
@@ -1935,7 +1937,7 @@ export function SessionPane({
         await ensureDraftPrewarmConfigBeforeSendRef.current(prewarmTargetBeforeSend);
       }
       // slash 命令优先：已有 session 直接消费；draft 首发 /goal 先建空会话再发命令。
-      // 携带附件或网页元素上下文时不消费为 v4 原生命令（compact/goal 等无附件语义），随 sendText 直发。
+      // 携带附件或外部引用时不消费为 v4 原生命令（compact/goal 等无附件语义），随 sendText 直发。
       if (sessionId && slashCommand) {
         const consumed = await dispatchSlashCommand(
           slashCommand,
@@ -2664,26 +2666,6 @@ export function SessionPane({
     [handleDraftSwitchMode],
   );
 
-  // context usage 面板的压缩入口（命令文本 = "/compact"，复用 slash 解析路径）。
-  const handleSendCompressionCommand = useCallback(
-    (command: string) => {
-      if (!sessionId) return;
-      const parsed = parseV4VisibleSlashCommand(command);
-      if (!parsed) return;
-      const submission = createSubmissionFromComposer();
-      if (!submission) return;
-      void dispatchSlashCommand(
-        parsed,
-        sessionId,
-        snapshotRef.current?.revision,
-        undefined,
-        undefined,
-        submission,
-      );
-    },
-    [createSubmissionFromComposer, dispatchSlashCommand, sessionId],
-  );
-
   // 误停排障需要区分按钮与 Esc；普通 info 在生产禁用，必须走生命周期日志。
   const handleStop = useCallback(
     (source: "button" | "escape") => {
@@ -3131,10 +3113,7 @@ export function SessionPane({
       : recoverableCommands[0]) ?? null;
   const handleDismissPendingRecovery = useCallback(() => {
     if (!recoverableCommand) return;
-    commandRegistry.dismissRecovery(
-      recoverableCommand.sessionId,
-      recoverableCommand.commandId,
-    );
+    commandRegistry.dismissRecovery(recoverableCommand.sessionId, recoverableCommand.commandId);
   }, [commandRegistry, recoverableCommand]);
   const handleResendPendingCommand = useCallback(() => {
     if (!commandBinding.active || !commandBinding.writable || !recoverableCommand) return;
@@ -3241,7 +3220,8 @@ export function SessionPane({
   const parentComposerHostRef = useRef<HTMLDivElement | null>(null);
   const [parentComposerShellHeight, setParentComposerShellHeight] = useState<number>();
   useLayoutEffect(() => {
-    const shell = parentComposerHostRef.current?.querySelector<HTMLElement>("[data-composer-shell]");
+    const shell =
+      parentComposerHostRef.current?.querySelector<HTMLElement>("[data-composer-shell]");
     if (!shell) return;
     const updateHeight = () => {
       const height = Math.ceil(shell.getBoundingClientRect().height);
@@ -3320,14 +3300,15 @@ export function SessionPane({
             catalog={modelSelectionDisplayView}
             value={snapshot?.config.roleModels}
             revision={snapshot?.revision}
+            lockedRole={reviewActive ? "slow" : undefined}
             disabled={
               !runtimeReady ||
               !remoteAvailable ||
               !interactionEnabled ||
               readOnly ||
               snapshot?.sessionId !== sessionId ||
-              snapshot.control.phase === "running" ||
-              snapshot.control.phase === "prewarming"
+              snapshot.control.phase === "prewarming" ||
+              (snapshot.control.phase === "running" && !reviewActive)
             }
             onApply={async (roleModels, revision) => {
               if (revision === undefined) throw new Error("当前会话不可用。");
@@ -3454,7 +3435,6 @@ export function SessionPane({
       // backgroundWorks；Composer 若直接读目录会提前隐藏 Agent 入口。这里复用状态面板按
       // childSessionId 精确回退后的计数，让两个入口共享同一份运行态真值。
       runningSubagentCount={runningAgentCount}
-      onSendCompressionCommand={handleSendCompressionCommand}
       error={composerError}
       onDismissError={handleDismissComposerError}
       onRetryInitialization={readOnly ? undefined : handleRetrySubscribe}
@@ -3743,8 +3723,6 @@ export function SessionPane({
         {!viewingSubagent && errored && remoteAvailable ? (
           <SessionSubscriptionErrorPanel
             error={state.lastError ?? intl.formatMessage({ id: "chat.error.connectionLost" })}
-            sessionId={sessionId}
-            workspacePath={workspacePath}
             retainingHistory={timelineSnapshot !== null}
             onReconnect={handleRetrySubscribe}
           />

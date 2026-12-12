@@ -101,7 +101,8 @@ export function useFileMentionProvider(
     setResult({ scope, query, limit, entries: [], loading: true, error: null });
     const read = async (): Promise<WebWorkspaceFileEntry[]> => {
       // 独立文件搜索能力由服务端限定工作目录，不调用 AIReq 的项目/会话查询。
-      if (searchWorkspaceFiles) return searchWorkspaceFiles({ rootPath: workspacePath, query, limit });
+      if (searchWorkspaceFiles)
+        return searchWorkspaceFiles({ rootPath: workspacePath, query, limit });
       if ((sessionId || projectId) && !projectService)
         throw new Error("project.service-unavailable");
       if (sessionId && projectService) {

@@ -19,7 +19,6 @@ import {
 export {
   downloadImagePreview,
   sanitizeImageSourceForLog,
-  clampImagePreviewOffset,
   type ImagePreviewDialogItem,
 } from "@/lib/imagePreviewDownload.js";
 

@@ -1,4 +1,3 @@
-import { randomInt } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +7,7 @@ import {
   type AIReqRequirementGroup,
   type AIReqWorkflowView,
 } from "@zcode/services/aireq";
+import { stPreferenceAccounts } from "../anonymous-allowlist.js";
 import { setFreshTestProjectRepository, takeRequirement } from "./business.js";
 import { connectRedST, connectST, unique } from "./client.js";
 import { config, requireConfig } from "./config.js";
@@ -211,19 +211,23 @@ describe("ST public AIReq catalogue", () => {
   it(
     "initializes table preferences once and reads them across clients by employee only",
     async () => {
-      // 没有公开删除配置操作；每轮用未占用的测试工号，不改动用户已有配置。
-      const suffix = randomInt(100_000_000);
-      const employeeId = `z${String(suffix).padStart(8, "0")}`;
-      const otherEmployeeId = `z${String((suffix + 1) % 100_000_000).padStart(8, "0")}`;
+      // 没有公开删除配置操作；同一服务连续运行两轮时必须使用不同的预置白名单账号。
+      const round = process.env.ST_PREFERENCES_FIXTURE_ROUND ?? "1";
+      const [employeeId, otherEmployeeId] = requireConfig(
+        round === "1"
+          ? stPreferenceAccounts[0]
+          : round === "2"
+            ? stPreferenceAccounts[1]
+            : undefined,
+        "ST_PREFERENCES_FIXTURE_ROUND（1 或 2）",
+      );
       const clientId = unique("preferences");
       const owner = await connectST(employeeId, clientId);
       let sameEmployee: Awaited<ReturnType<typeof connectST>> | undefined;
       let otherEmployee: Awaited<ReturnType<typeof connectST>> | undefined;
       try {
-        [sameEmployee, otherEmployee] = await Promise.all([
-          connectST(employeeId),
-          connectST(otherEmployeeId, clientId),
-        ]);
+        sameEmployee = await connectST(employeeId);
+        otherEmployee = await connectST(otherEmployeeId, clientId);
         requireConfig(
           (await owner.call("proposalTable.readPreferences", [])) === null &&
             (await otherEmployee.call("proposalTable.readPreferences", [])) === null

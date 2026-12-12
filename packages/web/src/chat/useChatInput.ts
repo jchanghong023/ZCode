@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ZCodeAgentSessionTarget } from "@zcode/client/agent";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import { createUuid } from "@zcode/shared/uuid";
@@ -16,7 +16,7 @@ import {
   type RoleModels,
 } from "@zcode/shared/zcode-protocol-v4";
 import {
-  uploadChatFile,
+  createChatAttachmentBatch,
   appendPromptHistoryEntry,
   persistPromptHistoryEntries,
   readPromptHistoryEntries,
@@ -33,13 +33,12 @@ export type ChatAttachment = File | AttachmentRef;
 export interface ChatDraft {
   files?: ChatAttachment[];
   text: string;
-  version: number;
   receipt?: "sending" | "checking" | "unknown";
   error?: string;
   localResult?: { name: string; output: string };
 }
 
-const emptyDraft: ChatDraft = { text: "", version: 0 };
+const emptyDraft: ChatDraft = { text: "" };
 const emptyPromptHistory: readonly string[] = [];
 const draftKeyOf = (target: ZCodeAgentSessionTarget | null) =>
   target
@@ -91,8 +90,16 @@ interface PendingSend {
   sentOn: AgentConnection;
   checkingOn?: AgentConnection;
   key: string;
-  draftVersion: number;
+  batch?: ReturnType<typeof createChatAttachmentBatch>;
   viewVersion: number;
+}
+
+// 发送待核对时仍可编辑草稿；只消费原提交的内容，不误删后加的附件。
+function remainingFiles(send: PendingSend, files: ChatDraft["files"]): ChatDraft["files"] {
+  const submitted = send.files;
+  if (!submitted) return files;
+  if (submitted === files) return undefined;
+  return files?.filter((file) => !submitted.includes(file));
 }
 
 async function withReceiptDeadline<T>(request: Promise<T>): Promise<T> {
@@ -143,6 +150,8 @@ export function useChatInput(
   });
   // This map owns the original RPC identity and prevents a second dispatch before React renders.
   const [pending] = useState(() => new Map<string, PendingSend>());
+  const [pendingReleases] = useState(() => new Set<PendingSend>());
+  const latestConnection = useRef<AgentConnection | null>(null);
   const key = draftKeyOf(state.target);
   const draft = state.drafts[key] ?? emptyDraft;
   const [promptHistories, setPromptHistories] = useState<Record<string, readonly string[]>>({});
@@ -183,13 +192,12 @@ export function useChatInput(
       setState((current) =>
         updateDraft(current, key, (previous) => {
           // A return also proves admission if the original send ACK has not arrived.
-          const localFiles = send?.files === previous.files ? [] : (previous.files ?? []);
-          const localText = send?.draftVersion === previous.version ? "" : previous.text;
+          const localFiles = (send ? remainingFiles(send, previous.files) : previous.files) ?? [];
+          const localText = send?.text === previous.text ? "" : previous.text;
           return {
             ...previous,
             files: [...inputs.flatMap((input) => input.attachments), ...localFiles],
             text: [...inputs.map((input) => input.text), localText].filter(Boolean).join("\n\n"),
-            version: previous.version + 1,
             receipt: undefined,
           };
         }),
@@ -207,8 +215,23 @@ export function useChatInput(
     [pending],
   );
 
+  const releaseRejectedUploads = useCallback(
+    function release(send: PendingSend, candidate: AgentConnection) {
+      const batch = send.batch;
+      if (!batch || candidate.clientId !== send.sentOn.clientId) return;
+      pendingReleases.delete(send);
+      // 只对明确未接纳的批次释放；断线失败时留给下一条同身份连接。
+      void batch.release(candidate.agent).catch(() => {
+        const next = latestConnection.current;
+        if (next && next !== candidate && next.clientId === candidate.clientId) release(send, next);
+        else pendingReleases.add(send);
+      });
+    },
+    [pendingReleases],
+  );
+
   const finish = useCallback(
-    (send: PendingSend, ack: CommandAck | undefined, error?: string) => {
+    (send: PendingSend, ack: CommandAck | undefined, error?: string, candidate = send.sentOn) => {
       if (pending.get(send.key) !== send) return;
       if (
         ack &&
@@ -229,16 +252,18 @@ export function useChatInput(
       }
       const localResult = accepted && ack.result?.type === "localCommand" ? ack.result : undefined;
       pending.delete(send.key);
+      if (!accepted) releaseRejectedUploads(send, candidate);
       // 首发前没有会话作用域；用接纳回执中的规范工作区和会话 ID 记入历史。
       if (accepted) recordAcceptedPrompt(created ? draftKeyOf(created) : send.key, send.text);
       setState((current) => {
         const previous = current.drafts[send.key] ?? emptyDraft;
-        const matchesDraft = previous.version === send.draftVersion;
+        const matchesText = previous.text === send.text;
+        const matchesDraft = matchesText && previous.files === send.files;
         const openCreated = created && matchesDraft && current.viewVersion === send.viewVersion;
         const next = updateDraft(current, send.key, (draft) => ({
           ...draft,
-          files: accepted && draft.files === send.files ? undefined : draft.files,
-          text: accepted && matchesDraft ? "" : draft.text,
+          files: accepted ? remainingFiles(send, draft.files) : draft.files,
+          text: accepted && matchesText ? "" : draft.text,
           receipt: undefined,
           error: accepted ? undefined : (error ?? ack?.message ?? "消息未发送，请重试。"),
           localResult: localResult ?? draft.localResult,
@@ -255,7 +280,7 @@ export function useChatInput(
       });
       if (accepted) onActivity(created?.sessionId);
     },
-    [onActivity, pending, recordAcceptedPrompt, updateReceipt],
+    [onActivity, pending, recordAcceptedPrompt, releaseRejectedUploads, updateReceipt],
   );
 
   const checkReceipt = useCallback(
@@ -282,7 +307,7 @@ export function useChatInput(
           ({ key }) =>
             key.commandId === send.command.commandId && key.sessionId === send.command.sessionId,
         )?.result;
-        if (result && result !== "unknown") finish(send, result);
+        if (result && result !== "unknown") finish(send, result, undefined, candidate);
         else updateReceipt(send, "unknown");
       } catch {
         if (send.checkingOn === candidate) updateReceipt(send, "unknown");
@@ -295,11 +320,13 @@ export function useChatInput(
 
   // On a new connection query each outstanding command with its original scope, never re-send it.
   useEffect(() => {
+    latestConnection.current = connection;
     if (!connection) return;
     for (const send of pending.values()) {
       if (!send.uploading && send.sentOn !== connection) void checkReceipt(connection, send);
     }
-  }, [checkReceipt, connection, pending]);
+    for (const send of pendingReleases) releaseRejectedUploads(send, connection);
+  }, [checkReceipt, connection, pending, pendingReleases, releaseRejectedUploads]);
 
   async function send(
     text: string,
@@ -315,15 +342,19 @@ export function useChatInput(
     const config = { modelSelection: model, roleModels: state.draftRoleModels };
     const create = {
       config,
-      ...(state.historyProjectSessionId && { historyProjectSessionId: state.historyProjectSessionId }),
+      ...(state.historyProjectSessionId && {
+        historyProjectSessionId: state.historyProjectSessionId,
+      }),
     };
     let request = target
-      ? conversationCommand(connection, workspace, target.sessionId, "sendText", { text, ...streamingOptions })
+      ? conversationCommand(connection, workspace, target.sessionId, "sendText", {
+          text,
+          ...streamingOptions,
+        })
       : conversationCommand(connection, workspace, null, "createSession", {
           ...create,
           ...(!draft.files?.length && { firstInput: { text } }),
         });
-    const draftVersion = draft.version + 1;
     const attempt: PendingSend = {
       command: { commandId: request.envelope.commandId, sessionId: request.envelope.sessionId },
       text,
@@ -332,7 +363,6 @@ export function useChatInput(
       uploading: Boolean(draft.files?.length),
       sentOn: connection,
       key,
-      draftVersion,
       viewVersion: state.viewVersion,
     };
     pending.set(key, attempt);
@@ -340,7 +370,6 @@ export function useChatInput(
       updateDraft(current, key, (previous) => ({
         ...previous,
         text,
-        version: draftVersion,
         receipt: "sending",
         error: undefined,
       })),
@@ -350,23 +379,34 @@ export function useChatInput(
         let owner = target;
         if (!owner) {
           const ack = await submitConversationCommand(connection, request);
-          if ((ack.status !== "accepted" && ack.status !== "duplicate") ||
-              ack.result?.type !== "createSession" || !ack.result.workspace) {
+          if (
+            (ack.status !== "accepted" && ack.status !== "duplicate") ||
+            ack.result?.type !== "createSession" ||
+            !ack.result.workspace
+          ) {
             finish(attempt, undefined, ack.message ?? "无法创建附件会话。");
             return;
           }
           owner = { ...ack.result.workspace, sessionId: ack.result.sessionId };
           attempt.created = owner;
         }
-        const scope = { workspacePath: owner.workspacePath, workspaceIdentity: owner.workspaceIdentity };
+        const scope = {
+          workspacePath: owner.workspacePath,
+          workspaceIdentity: owner.workspaceIdentity,
+        };
         const attachments: AttachmentRef[] = [];
         for (const file of draft.files) {
-          attachments.push(file instanceof File
-            ? await uploadChatFile(connection.agent, scope, owner.sessionId, file)
-            : file);
+          if (file instanceof File) {
+            attempt.batch ??= createChatAttachmentBatch(connection.agent);
+            attachments.push(await attempt.batch.upload(scope, owner.sessionId, file));
+          } else {
+            attachments.push(file);
+          }
         }
         request = conversationCommand(connection, scope, owner.sessionId, "sendText", {
-          text, attachments, ...streamingOptions,
+          text,
+          attachments,
+          ...streamingOptions,
         });
         attempt.workspace = scope;
         attempt.command = { commandId: request.envelope.commandId, sessionId: owner.sessionId };
@@ -405,7 +445,9 @@ export function useChatInput(
         if (draftKeyOf(current.target) === draftKeyOf(target)) return current;
         const firstDraft = current.drafts[""];
         const inherited =
-          !target && !firstDraft?.text && !firstDraft?.files?.length && !firstDraft?.receipt ? current.target : null;
+          !target && !firstDraft?.text && !firstDraft?.files?.length && !firstDraft?.receipt
+            ? current.target
+            : null;
         return {
           ...current,
           target,
@@ -418,29 +460,36 @@ export function useChatInput(
       }),
     setDirectory: (directory: string, historyProjectSessionId?: string) =>
       setState((current) => {
-        const next = { ...current, directory, historyProjectSessionId };
-        return directory.trim() === current.directory.trim() &&
-          historyProjectSessionId === current.historyProjectSessionId
-          ? next
-          : updateDraft(next, "", (draft) => ({ ...draft, version: draft.version + 1 }));
+        // 目录影响首发应该打开哪个会话，而不改变已提交的正文或附件身份。
+        const changed =
+          directory.trim() !== current.directory.trim() ||
+          historyProjectSessionId !== current.historyProjectSessionId;
+        return {
+          ...current,
+          directory,
+          historyProjectSessionId,
+          viewVersion: changed ? current.viewVersion + 1 : current.viewVersion,
+        };
       }),
-    setFiles: (files: ChatAttachment[]) =>
+    setFiles: (update: (files: ChatAttachment[]) => ChatAttachment[]) =>
       setState((current) =>
         updateDraft(current, key, (draft) => {
-          if (draft.receipt) return draft;
+          const files = update(draft.files ?? []);
           if (files.length > 8) return { ...draft, error: "最多添加 8 个附件。" };
-          if (files.some((file) => file instanceof File && file.size > PROTOCOL_V4_LIMITS.attachmentMaxBytes))
+          if (
+            files.some(
+              (file) => file instanceof File && file.size > PROTOCOL_V4_LIMITS.attachmentMaxBytes,
+            )
+          )
             return { ...draft, error: "单个附件不能超过 20 MiB。" };
-          return { ...draft, files, version: draft.version + 1, error: undefined };
+          return { ...draft, files, error: undefined };
         }),
       ),
     setDraftModel: (draftModel: ModelSelection) =>
       setState((current) => ({ ...current, draftModel })),
     setText: (text: string) =>
       setState((current) =>
-        updateDraft(current, key, (draft) =>
-          draft.text === text ? draft : { ...draft, text, version: draft.version + 1 },
-        ),
+        updateDraft(current, key, (draft) => (draft.text === text ? draft : { ...draft, text })),
       ),
     send,
     checkReceipt: () => {

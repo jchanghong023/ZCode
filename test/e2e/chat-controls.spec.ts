@@ -1,7 +1,11 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { WebModelSelectionView } from "@zcode/client/agent";
+import {
+  connectWebChatAgent,
+  type WebChatAgent,
+  type WebModelSelectionView,
+} from "@zcode/client/agent";
 import { IModelSelectionService } from "@zcode/services/model-selection";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
 import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
@@ -85,39 +89,222 @@ test("加号选择拍照、上传照片和上传文件，附件首发及续发",
       activate(page.getByRole("button", { name, exact: true }), isMobile),
     ]);
     expect(chooser.isMultiple()).toBe(name !== "拍照");
-    expect(await chooser.element().getAttribute("capture")).toBe(name === "拍照" ? "environment" : null);
-    expect(await chooser.element().getAttribute("accept")).toBe(name === "上传文件" ? "" : "image/*");
+    expect(await chooser.element().getAttribute("capture")).toBe(
+      name === "拍照" ? "environment" : null,
+    );
+    expect(await chooser.element().getAttribute("accept")).toBe(
+      name === "上传文件" ? "" : "image/*",
+    );
     return chooser;
   };
   await (await choose("拍照")).setFiles([]);
   await expect(chat.send).toBeDisabled();
   const photo = {
-    name: "photo.png", mimeType: "image/png",
-    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=", "base64"),
+    name: "photo.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=",
+      "base64",
+    ),
   };
   await (await choose("上传照片")).setFiles(photo);
   await activate(chat.main.getByRole("button", { name: "移除附件：photo.png" }), isMobile);
   await expect(chat.send).toBeDisabled();
-  await (await choose("上传文件")).setFiles({
-    name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("chat attachment"),
+  await (
+    await choose("上传文件")
+  ).setFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("chat attachment"),
   });
   await expect(chat.turns).toHaveCount(0);
   await activate(chat.send, isMobile);
-  await expect(chat.timeline.getByText(defaultReply, { exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(chat.timeline.getByText(defaultReply, { exact: true })).toBeVisible({
+    timeout: 30000,
+  });
   await expect(chat.main.getByRole("button", { name: "移除附件：notes.txt" })).toBeHidden();
   await expect(chat.model).toBeEnabled();
   await (await choose("上传照片")).setFiles(photo);
   await send(chat, "Chat photo follow-up");
-  await expect(chat.timeline.getByText(defaultReply, { exact: true })).toHaveCount(2, { timeout: 30000 });
+  await expect(chat.timeline.getByText(defaultReply, { exact: true })).toHaveCount(2, {
+    timeout: 30000,
+  });
 });
 
-test("OMP 下一条消息建议只填入草稿，桌面及触控可接受后编辑发送", async ({ page, isMobile }) => {
+test("多附件上传失败释放本次副本，重发丢回执时保留已接纳附件", async ({ page, isMobile }) => {
+  test.setTimeout(60_000);
+  type Upload = Parameters<WebChatAgent["attachmentCommitV4"]>[0];
+  type Send = Parameters<WebChatAgent["sendConversationCommandV4"]>[0];
+  const prompt = "Chat E2E retries an attachment draft";
+  const uploads: Upload[] = [];
+  const committed = new Map<string, string>();
+  const reconnect = Promise.withResolvers<void>();
+  let browserUrl: string | undefined;
+  let interrupted = false;
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws/chat",
+    async (browser) => {
+      browserUrl ??= browser.url();
+      if (interrupted) await reconnect.promise;
+      const server = browser.connectToServer();
+      const commitRequests = new Map<number, string>();
+      let outgoingRpc: number | undefined;
+      browser.onMessage((message) => {
+        const rpc = rpcFrame(message);
+        if (rpc?.header[0] === RequestType.Promise) {
+          if (rpc.header[3] === "attachmentCommitV4") {
+            const [upload] = deserialize(rpc.reader) as [Upload];
+            uploads.push(upload);
+            commitRequests.set(rpc.header[1], upload.uploadId);
+          } else if (rpc.header[3] === "sendConversationCommandV4") {
+            const [request] = deserialize(rpc.reader) as [Send];
+            const payload = request.envelope.payload as { text?: string } | undefined;
+            if (request.envelope.type === "sendText" && payload?.text === prompt)
+              outgoingRpc = rpc.header[1];
+          }
+        }
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        const rpc = rpcFrame(message);
+        if (rpc?.header[0] === ResponseType.PromiseSuccess) {
+          const id = rpc.header[1];
+          const uploadId = commitRequests.get(id);
+          if (uploadId) {
+            const { ref } = deserialize(rpc.reader) as { ref: string };
+            committed.set(uploadId, ref);
+            commitRequests.delete(id);
+          } else if (!interrupted && id === outgoingRpc) {
+            const ack = deserialize(rpc.reader) as { status: string };
+            if (ack.status === "accepted") {
+              // 服务已真实接纳，只丢浏览器回执；原上传不能以此判定为失败。
+              interrupted = true;
+              void browser.close();
+              void server.close();
+              return;
+            }
+          }
+        }
+        browser.send(message);
+      });
+    },
+  );
+
+  const lifetime = new AbortController();
+  try {
+    const chat = await startChat(page, isMobile);
+    const directory = await realpath(
+      await mkdtemp(join(e2ePaths("yellow").workspace, "attach-retry-")),
+    );
+    await chooseWorkspace(page, isMobile, directory);
+    await send(chat, "Chat attachment batch setup");
+    await waitForReply(chat, "Chat attachment batch setup");
+
+    await activate(chat.main.getByRole("button", { name: "添加", exact: true }), isMobile, 48);
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      activate(page.getByRole("button", { name: "上传文件", exact: true }), isMobile),
+    ]);
+    await chooser.setFiles([
+      { name: "context.txt", mimeType: "text/plain", buffer: Buffer.from("Retryable context") },
+      // MIME 含参数不符合真实上传入口的类型约束，第二个文件在 begin 被服务拒绝。
+      {
+        name: "invalid.txt",
+        mimeType: "text/plain;charset=utf-8",
+        buffer: Buffer.from("Rejected MIME"),
+      },
+    ]);
+    await send(chat, prompt);
+    await expect(chat.main.getByRole("alert")).toBeVisible();
+    await expect(chat.composer).toHaveText(prompt);
+    await expect(chat.turn(prompt)).toHaveCount(0);
+    const original = chat.main.getByRole("button", { name: "移除附件：context.txt" });
+    const invalid = chat.main.getByRole("button", { name: "移除附件：invalid.txt" });
+    await expect(original).toBeVisible();
+    await expect(invalid).toBeVisible();
+    expect(uploads).toHaveLength(1);
+
+    const { agent } = await connectWebChatAgent(browserUrl!, { signal: lifetime.signal });
+    const clientId = new URL(browserUrl!).searchParams.get("clientId")!;
+    const hello = await agent.helloConversationV4();
+    await agent.initializeConversationV4({
+      kind: "clientHello",
+      protocolVersion: hello.protocolVersion,
+      clientId,
+    });
+    const first = uploads[0]!;
+    await expect(async () => {
+      await expect(agent.attachmentCommitV4(first)).rejects.toThrow();
+    }).toPass({ timeout: 5_000 });
+    const { uploadId, sessionId, ...workspace } = first;
+    const unused = committed.get(uploadId);
+    expect(unused).toEqual(expect.any(String));
+    // 仅取消句柄仍会让残留的附件引用被消息接纳；本次服务端副本也必须失效。
+    await expect(
+      agent.sendConversationCommandV4({
+        ...workspace,
+        envelope: {
+          commandId: crypto.randomUUID(),
+          clientId,
+          issuedAt: Date.now(),
+          sessionId,
+          type: "sendText",
+          payload: {
+            text: "Unused attachment reference must not send",
+            attachments: [
+              {
+                ref: unused,
+                fileName: "context.txt",
+                mime: "text/plain",
+                bytes: Buffer.byteLength("Retryable context"),
+              },
+            ],
+          },
+        },
+      }),
+    ).rejects.toThrow();
+
+    await activate(invalid, isMobile);
+    await activate(chat.send, isMobile);
+    await expect.poll(() => interrupted).toBe(true);
+    expect(uploads).toHaveLength(2);
+    const adopted = await agent.attachmentCommitV4(uploads[1]!);
+    reconnect.resolve();
+    await waitForReply(chat, prompt);
+    await expect(chat.composer).toBeEmpty();
+    await expect(original).toBeHidden();
+    await expect(chat.turn(prompt)).toHaveCount(1);
+    const { uploadId: _uploadId, ...target } = uploads[1]!;
+    const history = await agent.conversationRowsRangeV4({ ...target, limit: 15 });
+    expect(history.rows).toContainEqual(
+      expect.objectContaining({
+        kind: "userInput",
+        text: prompt,
+        attachments: [expect.objectContaining({ ref: adopted.ref, fileName: "context.txt" })],
+      }),
+    );
+  } finally {
+    reconnect.resolve();
+    lifetime.abort();
+  }
+});
+
+test("OMP 下一条消息建议只填入草稿，手机点按只聚焦且空格才接受", async ({ page, isMobile }) => {
   const chat = await startChat(page, isMobile);
   const prompt = `Help me plan the ${isMobile ? "mobile" : "desktop"} release checklist.`;
   const suggested = "Draft the staging checklist.";
   const edited = "Draft the staging checklist with rollback steps.";
   const group = page.getByRole("group", { name: "下一条消息建议" });
-  const suggestion = group.getByRole("button", { name: `填入建议：${suggested}` });
+  const suggestion = group.getByText(suggested, { exact: true });
+  const tapEmptyComposer = async () => {
+    await chat.composer.blur();
+    const box = await suggestion.boundingBox();
+    if (!box) throw new Error("建议文字不可见，无法点按其显示位置");
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(chat.composer).toBeFocused();
+    await expect(chat.composer).toHaveText("");
+    await expect(suggestion).toBeVisible();
+  };
   const clearDraft = async () => {
     // fill("") 直接改 DOM 选区再发 Delete，Lexical 可能仍按编辑前的光标删除单字。
     await chat.composer.press("ControlOrMeta+a");
@@ -132,7 +319,12 @@ test("OMP 下一条消息建议只填入草稿，桌面及触控可接受后编�
   await expect(chat.composer).toHaveText("");
   await expect(chat.send).toBeDisabled();
 
-  await chat.composer.fill("My own draft");
+  if (isMobile) {
+    await tapEmptyComposer();
+    await page.keyboard.insertText("My own draft");
+  } else {
+    await chat.composer.fill("My own draft");
+  }
   await chat.composer.press("Home");
   await chat.composer.press("ArrowRight");
   await page.keyboard.insertText(isMobile ? " " : "!");
@@ -150,17 +342,30 @@ test("OMP 下一条消息建议只填入草稿，桌面及触控可接受后编�
   await reopenConversation(chat, prompt);
   await expect(suggestion).toBeVisible();
 
+  const viewport = page.viewportSize()!;
+  const acceptOnMobile = async () => {
+    await tapEmptyComposer();
+    // insertText 走浏览器 beforeinput，不依赖软键盘发出 keydown。
+    await page.keyboard.insertText(" ");
+  };
   const acceptWith = isMobile
     ? [
-        // insertText 走浏览器 beforeinput，不依赖软键盘发出 keydown。
-        () => page.keyboard.insertText(" "),
-        () => activate(suggestion, true, 48),
+        acceptOnMobile,
+        async () => {
+          await page.setViewportSize({ width: viewport.height, height: viewport.width });
+          await acceptOnMobile();
+          await page.setViewportSize(viewport);
+        },
       ]
-    : [() => chat.composer.press("ArrowRight"), () => chat.composer.press("Tab")];
+    : [
+        () => chat.composer.press("ArrowRight"),
+        () => chat.composer.press("Tab"),
+        () => suggestion.click(),
+      ];
   for (const accept of acceptWith) {
     await clearDraft();
     await expect(suggestion).toBeVisible();
-    await chat.composer.focus();
+    if (!isMobile) await chat.composer.focus();
     await accept();
     await expect(chat.composer).toBeFocused();
     await expect(chat.composer).toHaveText(suggested);
@@ -517,7 +722,18 @@ test("真实开发模型目录缺省 API 元数据时仍可首发，并可切换
   await expect(chat.model).toContainText(defaultModel);
   await expect(chat.timeline.getByText(/模型已切换/)).toHaveCount(0);
   await chooseModel(chat, nextModel);
-  await expect(chat.timeline.getByText(/模型已切换 .*zcode-tools/)).toHaveCount(1);
+  const modelChange = chat.timeline
+    .locator('[data-marker-type="modelChange"]')
+    .filter({ hasText: /模型已切换 .*zcode-tools/ });
+  await expect(modelChange).toBeVisible();
+  // 纯标记轮不应被空操作栏撑高；扣除轮次原有内边距后，标记应落在轮末。
+  const trailingSpace = await modelChange.evaluate((marker) => {
+    const turn = marker.closest<HTMLElement>("[data-turn-key]")!;
+    const paddedBottom =
+      turn.getBoundingClientRect().bottom - Number.parseFloat(getComputedStyle(turn).paddingBottom);
+    return paddedBottom - marker.getBoundingClientRect().bottom;
+  });
+  expect(Math.abs(trailingSpace)).toBeLessThanOrEqual(1);
   await send(chat, prompt);
   await waitForReply(chat, prompt, nextReply);
   await expect(chat.turn(prompt)).toHaveText([
@@ -688,22 +904,25 @@ test("原生 Todo 从执行中更新到完成，聊天时间线保留两次工�
   const expand = summary.getByRole("button", { name: "展开状态", exact: true });
   const expectAligned = async () => {
     await expect
-      .poll(async () => {
-        const [panel, history, main, message, editor] = await Promise.all([
-          summary.boundingBox(),
-          chat.timeline.boundingBox(),
-          chat.main.boundingBox(),
-          turn.boundingBox(),
-          chat.composer.boundingBox(),
-        ]);
-        if (!panel || !history || !main || !message || !editor) return Infinity;
-        const center = main.x + main.width / 2;
-        return Math.max(
-          panel.y + panel.height - history.y,
-          Math.abs(message.x + message.width / 2 - center),
-          Math.abs(editor.x + editor.width / 2 - center),
-        );
-      }, { message: "进度卡在历史上方，消息和输入区不为右侧卡片偏移" })
+      .poll(
+        async () => {
+          const [panel, history, main, message, editor] = await Promise.all([
+            summary.boundingBox(),
+            chat.timeline.boundingBox(),
+            chat.main.boundingBox(),
+            turn.boundingBox(),
+            chat.composer.boundingBox(),
+          ]);
+          if (!panel || !history || !main || !message || !editor) return Infinity;
+          const center = main.x + main.width / 2;
+          return Math.max(
+            panel.y + panel.height - history.y,
+            Math.abs(message.x + message.width / 2 - center),
+            Math.abs(editor.x + editor.width / 2 - center),
+          );
+        },
+        { message: "进度卡在历史上方，消息和输入区不为右侧卡片偏移" },
+      )
       .toBeLessThanOrEqual(1);
   };
   await expect(summary).toHaveAttribute("data-state", "collapsed");
@@ -724,8 +943,13 @@ test("原生 Todo 从执行中更新到完成，聊天时间线保留两次工�
   await expect(todoCards.getByText(/1\/1/)).toBeVisible();
   await expect(todoCards.getByText(/0\/1/)).toBeVisible();
   const completedTodo = todoCards.filter({ hasText: /1\/1/ });
-  await activate(completedTodo.getByRole("button", { name: "展开工具详情", exact: true }), isMobile);
-  await expect(completedTodo.getByRole("button", { name: "收起工具详情", exact: true })).toBeVisible();
+  await activate(
+    completedTodo.getByRole("button", { name: "展开工具详情", exact: true }),
+    isMobile,
+  );
+  await expect(
+    completedTodo.getByRole("button", { name: "收起工具详情", exact: true }),
+  ).toBeVisible();
   await expect(completedTodo.getByText(task, { exact: true }).last()).toBeVisible();
 });
 

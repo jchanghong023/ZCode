@@ -181,7 +181,8 @@ function setupChannelServer(
       role: "terminal-client",
     },
     {
-      allowCommandQueriesAcrossWorkspaces: exposure === chatExposure,
+      // Web 回执由 owner 用固定连接身份及请求的工作区、会话、命令逐笔查找。
+      allowCommandQueriesAcrossWorkspaces: true,
       // 不展开作用域代理：订阅和会话方法通过它转发，不能从可枚举属性重建。
       webProtocol: true,
     },

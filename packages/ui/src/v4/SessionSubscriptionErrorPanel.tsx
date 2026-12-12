@@ -5,8 +5,6 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 export interface SessionSubscriptionErrorPanelProps {
   error: string;
-  sessionId: string;
-  workspacePath: string;
   retainingHistory?: boolean;
   onReconnect: () => void;
   reconnectLabel?: string;

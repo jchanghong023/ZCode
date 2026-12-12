@@ -1,57 +1,58 @@
-const ARTIFACT_IMAGE_RENDER_PREFIX = "/__zcode_artifact_image__/";
-const FENCE_PATTERN = /^( {0,3})(`{3,}|~{3,})(.*)$/u;
-const ARTIFACT_IMAGE_PATTERN =
-  /!\[[^\]\n]*\]\(\s*(?:<)?(zcode-artifact:\/\/[^\s)>]+)(?:>)?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/gu;
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 
-function mapOutsideMarkdownFences(markdown: string, transform: (line: string) => string): string {
-  let activeMarker: "`" | "~" | null = null;
-  let activeLength = 0;
-  return markdown
-    .split("\n")
-    .map((line) => {
-      const fence = line.match(FENCE_PATTERN);
-      if (fence?.[2]) {
-        const run = fence[2];
-        const marker = run[0] as "`" | "~";
-        const suffix = fence[3] ?? "";
-        if (activeMarker === marker && run.length >= activeLength && suffix.trim() === "") {
-          activeMarker = null;
-          activeLength = 0;
-        } else if (!activeMarker && (marker === "~" || !suffix.includes("`"))) {
-          activeMarker = marker;
-          activeLength = run.length;
-        }
-        return line;
+const ARTIFACT_REF_PREFIX = "zcode-artifact://";
+const ARTIFACT_IMAGE_RENDER_PREFIX = "/__zcode_artifact_image__/";
+const ARTIFACT_IMAGE_PATTERN =
+  /^(!\[[^\]\n]*\]\(\s*<?)(zcode-artifact:\/\/[^\s)>]+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)$/u;
+const artifactMarkdown = unified().use(remarkParse).use(remarkGfm);
+type MarkdownRoot = ReturnType<typeof artifactMarkdown.parse>;
+
+function visitArtifactImageSources(
+  markdown: string,
+  visitSource: (ref: string, start: number, end: number) => void,
+): void {
+  if (!markdown.includes(ARTIFACT_REF_PREFIX)) return;
+  // 由 Markdown 解析器区分实际图片与代码/转义文本；只替换目标地址，不重新序列化正文。
+  function visit(node: MarkdownRoot | MarkdownRoot["children"][number]): void {
+    if (node.type === "image" && node.url.startsWith(ARTIFACT_REF_PREFIX)) {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start === undefined || end === undefined) return;
+      const [, prefix, rawRef] = ARTIFACT_IMAGE_PATTERN.exec(markdown.slice(start, end)) ?? [];
+      if (prefix && rawRef) {
+        const sourceStart = start + prefix.length;
+        visitSource(node.url, sourceStart, sourceStart + rawRef.length);
       }
-      return activeMarker ? line : transform(line);
-    })
-    .join("\n");
+    } else if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
+  }
+  visit(artifactMarkdown.parse(markdown));
 }
 
 export function extractMarkdownArtifactImageRefs(markdown: string): string[] {
   const refs = new Set<string>();
-  mapOutsideMarkdownFences(markdown, (line) => {
-    for (const match of line.matchAll(ARTIFACT_IMAGE_PATTERN)) {
-      if (match[1]) refs.add(match[1]);
-    }
-    return line;
-  });
+  visitArtifactImageSources(markdown, (ref) => refs.add(ref));
   return [...refs];
 }
 
 export function rewriteMarkdownArtifactImageSources(markdown: string): string {
-  return mapOutsideMarkdownFences(markdown, (line) =>
-    line.replace(ARTIFACT_IMAGE_PATTERN, (image, ref: string) =>
-      image.replace(ref, `${ARTIFACT_IMAGE_RENDER_PREFIX}${encodeURIComponent(ref)}`),
-    ),
-  );
+  let result = "";
+  let offset = 0;
+  visitArtifactImageSources(markdown, (ref, start, end) => {
+    result += `${markdown.slice(offset, start)}${ARTIFACT_IMAGE_RENDER_PREFIX}${encodeURIComponent(ref)}`;
+    offset = end;
+  });
+  return offset ? result + markdown.slice(offset) : markdown;
 }
 
 export function decodeMarkdownArtifactImageSource(source: string): string | null {
   if (!source.startsWith(ARTIFACT_IMAGE_RENDER_PREFIX)) return null;
   try {
     const ref = decodeURIComponent(source.slice(ARTIFACT_IMAGE_RENDER_PREFIX.length));
-    return ref.startsWith("zcode-artifact://") ? ref : null;
+    return ref.startsWith(ARTIFACT_REF_PREFIX) ? ref : null;
   } catch {
     return null;
   }

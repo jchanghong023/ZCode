@@ -206,7 +206,9 @@ it("rejects retired RPC members and commands without changing the business conve
     await expectRetiredAgentRpc(c.probeRpc, { ...native.workspace, sessionId: native.sessionId });
     requireAccepted(await native.send("sendText", { text: "请整理当前需求目标与验收标准。" }));
     const before = await native.waitIdle();
-    expectCapabilityRejected(await native.send("deleteSession", {}, { baseRevision: before.revision }));
+    expectCapabilityRejected(
+      await native.send("deleteSession", {}, { baseRevision: before.revision }),
+    );
     await expectRetiredConversationCommands(native, before);
   } finally {
     try {

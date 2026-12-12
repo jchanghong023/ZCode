@@ -3,7 +3,12 @@ import { dirname, isAbsolute, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { deploymentOptions } from "../options.js";
 import { linuxManager } from "./linux.js";
-import { parseManagedConfig, serviceName, windowsLogPath, type ServiceRegistration } from "./shared.js";
+import {
+  parseManagedConfig,
+  serviceName,
+  windowsLogPath,
+  type ServiceRegistration,
+} from "./shared.js";
 import { windowsManager } from "./windows.js";
 
 export const serviceHelp = `aireq install [--zone yellow|red] --account <账号> --data-dir <绝对路径> --workspace <绝对路径> -P <profile>
@@ -40,7 +45,9 @@ function status(name: string, registration?: ServiceRegistration): void {
   const host = config.host.includes(":") ? `[${config.host}]` : config.host;
   const url = state === "running" ? `\n监听: http://${host}:${config.apiPort}` : "";
   const log = windows ? windowsLogPath(config.dataDir) : `journalctl -u ${name}.service`;
-  process.stdout.write(`${name}: ${state}\n开机启动: ${enabled ? "是" : "否"}\n账号: ${config.account}${url}\n日志: ${log}\n`);
+  process.stdout.write(
+    `${name}: ${state}\n开机启动: ${enabled ? "是" : "否"}\n账号: ${config.account}${url}\n日志: ${log}\n`,
+  );
 }
 
 export async function runServiceCommand(args: string[], executable: string): Promise<boolean> {
@@ -51,7 +58,8 @@ export async function runServiceCommand(args: string[], executable: string): Pro
     command !== "status" &&
     command !== "stop" &&
     command !== "uninstall"
-  ) return false;
+  )
+    return false;
   const install = command === "install";
   const { values } = parseArgs({
     args: flags,
@@ -105,14 +113,20 @@ export async function runServiceCommand(args: string[], executable: string): Pro
     config.workspace = await directory(config.workspace);
     const program = await realpath(executable);
     const fromProgram = relative(dirname(program), config.dataDir);
-    if (!fromProgram || (fromProgram !== ".." && !fromProgram.startsWith(`..${sep}`) && !isAbsolute(fromProgram))) {
+    if (
+      !fromProgram ||
+      (fromProgram !== ".." && !fromProgram.startsWith(`..${sep}`) && !isAbsolute(fromProgram))
+    ) {
       throw new Error("数据目录须与离线包分开放置，不能放在程序目录下。");
     }
     if (await manager.inspect(zone)) throw new Error(`${name} 已安装；如需修改配置，先卸载。`);
     const other = await manager.inspect(zone === "yellow" ? "red" : "yellow");
     if (other) {
-      const sameDir = windows ? other.config.dataDir.toLowerCase() === config.dataDir.toLowerCase() : other.config.dataDir === config.dataDir;
-      if (sameDir || other.config.apiPort === config.apiPort) throw new Error("红区和黄区须使用独立的数据目录和监听端口。");
+      const sameDir = windows
+        ? other.config.dataDir.toLowerCase() === config.dataDir.toLowerCase()
+        : other.config.dataDir === config.dataDir;
+      if (sameDir || other.config.apiPort === config.apiPort)
+        throw new Error("红区和黄区须使用独立的数据目录和监听端口。");
     }
     await manager.install(config, program);
     const registered = await manager.inspect(zone);
@@ -132,7 +146,9 @@ export async function runServiceCommand(args: string[], executable: string): Pro
     try {
       if (perform) await manager[command](zone);
     } catch (cause) {
-      const log = windows ? windowsLogPath(current.config.dataDir) : `journalctl -u ${name}.service`;
+      const log = windows
+        ? windowsLogPath(current.config.dataDir)
+        : `journalctl -u ${name}.service`;
       throw new Error(`${name} ${command} 失败：${String(cause)}\n日志: ${log}`, { cause });
     }
     const updated = await manager.inspect(zone);

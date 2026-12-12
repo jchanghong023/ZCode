@@ -1,4 +1,8 @@
-import { modelUnavailable } from "./omp-errors.js";
+import {
+  modelUnavailable,
+  SkillCatalogueUnavailable,
+  unsupportedThinkingLevel,
+} from "./omp-errors.js";
 import { mkdir } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
@@ -10,15 +14,10 @@ import { modelSelectionSchema, type ModelSelection } from "@zcode/shared/model-s
 import type { RoleModels, SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import { setOmpDefaultModel, type ProductionStore } from "../aireq/contract.js";
 import { OmpDocumentModeLease, resetDiscussionJournal } from "./omp-discussion-turn.js";
-import type { OmpComposerPredictionController } from "./omp-composer-predictions.js";
-import type { OmpRoleSettings } from "./load-sdk.js";
 import {
   hasOmpBackgroundWork,
   OmpParentStream,
-  type OmpAgentRegistry,
-  type OmpAsyncJob,
   type OmpEvent,
-  type OmpRateMessage,
   type OmpSubagentEventBus,
 } from "./omp-native-events.js";
 import {
@@ -30,130 +29,29 @@ import {
   type ScoutUpdate,
 } from "./omp-subagents.js";
 import { OmpReviews } from "./omp-review-engine.js";
-import type { OmpReviewRequest, ReviewSdk } from "./omp-review.js";
+import type { OmpReviewRequest } from "./omp-review.js";
+import { enterNativeDocumentMode } from "./omp-document-mode.js";
+import type { Model, OmpSessionManager, SdkModules, Session } from "./omp-sdk.js";
+import { OmpInputDispatch, ompSkillSummaries, type OmpInput } from "./omp-skill-command.js";
+import { liveOmpMode, projectOmpUsage } from "./omp-usage.js";
 import {
-  enterNativeDocumentMode,
-  type DocumentModeSdk,
-  type DocumentModeSession,
-} from "./omp-document-mode.js";
-import {
-  OmpInputDispatch,
-  ompSkillSummaries,
-  type OmpInput,
-  type OmpInputSession,
-  type OmpSkillSdk,
-} from "./omp-skill-command.js";
-import { liveOmpMode, projectOmpUsage, type OmpTokenStatistics } from "./omp-usage.js";
-import { deleteChatJournal, renameSharedJournal, trackSharedProjection } from "./shared-chat-journal.js";
+  deleteChatJournal,
+  renameSharedJournal,
+  trackSharedProjection,
+} from "./shared-chat-journal.js";
 import {
   TuiChatHistory,
   TuiChatConflict,
   tuiChatFileVersion,
-  type OmpTuiMessage,
-  type OmpTuiSessionInfo,
   type TuiChatSource,
 } from "./tui-chat-history.js";
 
-export { OmpSubagentUnavailable, type OmpJournal, type OmpSubagentTarget } from "./omp-subagents.js";
+export {
+  OmpSubagentUnavailable,
+  type OmpJournal,
+  type OmpSubagentTarget,
+} from "./omp-subagents.js";
 
-interface Model {
-  provider: string;
-  id: string;
-  name: string;
-  input?: string[];
-  reasoning?: boolean;
-}
-type DocumentSessionManager = DocumentModeSession["sessionManager"];
-
-export interface OmpSessionManager extends DocumentSessionManager {
-  getHeader(): { id: string; cwd?: string; origin?: string; parentSession?: string } | null;
-  getSessionId(): string;
-  getCwd(): string;
-  setCwdWithoutRelocation(cwd: string): void;
-  getEntries(): readonly { type: string; parentToolCallId?: string }[];
-  getLeafId(): string | null;
-  getLeafEntry(): { type: string; customType?: string; purpose?: string; parentId: string | null } | undefined;
-  getSessionFile(): string | undefined;
-  getSessionName(): string | undefined;
-  buildSessionContext(options: { transcript: true }): {
-    messages: readonly OmpTuiMessage[];
-    models: Readonly<Record<string, string>>;
-    configuredThinkingLevel?: string;
-    thinkingLevel?: string;
-  };
-  getUsageStatistics(): OmpTokenStatistics;
-  setSessionName(title: string, source: "user"): Promise<unknown>;
-  isOwnedElsewhere(): boolean;
-  dropSession(sessionPath: string): Promise<void>;
-  ensureOnDisk(): Promise<void>;
-  flush(): Promise<void>;
-  close(): Promise<void>;
-}
-export interface Session extends DocumentModeSession, OmpInputSession {
-  readonly settings: OmpRoleSettings;
-  readonly asyncJobManager: { getJob?(id: string): OmpAsyncJob | undefined } | undefined;
-  getAgentId?(): string | undefined;
-  readonly isDisposed?: boolean;
-  model?: Model;
-  readonly thinkingLevel?: string;
-  readonly messages: readonly OmpRateMessage[];
-  sessionFile?: string;
-  sessionManager: OmpSessionManager;
-  modelRegistry: { getAvailable(): Model[]; find(provider: string, id: string): Model | undefined };
-  configuredThinkingLevel(): string | undefined;
-  getAvailableEffortSelectors(): readonly string[];
-  promptSubagent?(agentId: string, text: string): Promise<boolean>;
-  setClientBridge?(bridge: {
-    capabilities: Record<string, never>;
-    readonly deferAgentInitiatedTurns: boolean;
-  }): void;
-  subscribe(fn: (event: OmpEvent) => void): () => void;
-  waitForIdle?(): Promise<void>;
-  abort(): Promise<void>;
-  dispose(): Promise<void>;
-  setSessionName(title: string, source: "user"): Promise<boolean>;
-  setModel(model: Model, role: string, options: { persist: boolean }): Promise<unknown>;
-  setThinkingLevel(level: string, persist?: boolean): void;
-  getPrewalkState(): unknown;
-  getContextUsage(): { tokens: number | null; contextWindow: number } | undefined;
-}
-export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
-  ComposerPredictionController?: OmpComposerPredictionController;
-  loadSessionSettings(cwd: string, roles?: RoleModels): Promise<OmpRoleSettings>;
-  resolveModelOverride(
-    patterns: string[],
-    registry: { getAvailable(): Model[] },
-    settings: OmpRoleSettings,
-  ): { model?: Model; thinkingLevel?: string };
-  createAgentSession(options: Record<string, unknown>): Promise<{
-    session: Session;
-    subagentEventBus?: OmpSubagentEventBus;
-  }>;
-  AgentRegistry?: { global(): OmpAgentRegistry };
-  EventBus: new () => OmpSubagentEventBus;
-  getSessionsDir(): string;
-  SessionManager: {
-    create(cwd: string, sessionDir?: string): OmpSessionManager;
-    listAll(): Promise<OmpTuiSessionInfo[]>;
-    open(
-      path: string,
-      sessionDir?: undefined,
-      storage?: undefined,
-      options?: {
-        throwIfMissing: true;
-        readOnly?: boolean;
-        runtimeOwnership?: boolean;
-        suppressBreadcrumb?: boolean;
-      },
-    ): Promise<OmpSessionManager>;
-    inMemory(cwd: string): OmpSessionManager;
-  };
-  getSupportedEfforts(model: Model): readonly string[];
-  calculateTokensPerSecond(
-    messages: readonly OmpRateMessage[],
-    isStreaming: boolean,
-  ): number | null;
-}
 interface OmpModelConfig {
   provider: string;
   model: string;
@@ -186,6 +84,7 @@ export interface OmpTurn extends OmpInput {
   ) => void;
   onReady?: (config: OmpModelConfig) => void;
   onSkillDelivered?: () => void;
+  onUserMessageStored?: (nativeId: string, entryId: string) => void;
   onText: (text: string) => void;
   onEvent?: (event: OmpEvent) => void;
   onSubagent?: (event: unknown) => void;
@@ -202,6 +101,7 @@ export interface OmpModelCatalogue {
 interface ActiveSession {
   session: Session;
   input: OmpInputDispatch;
+  userMessages?: Map<object, NonNullable<OmpTurn["onUserMessageStored"]>>;
 }
 const viewInput = z.strictObject({ selection: modelSelectionSchema.nullable() }).optional();
 const logger = createServiceLogger("omp");
@@ -244,8 +144,10 @@ export class OmpEngine implements WebModelSelectionService {
     return this.store.get<OmpJournal>(transcriptParentKey(scope, sessionId, turnId));
   }
   async reviewSelection(cwd: string, slowOverride?: string): Promise<ModelSelection> {
-    if (!this.catalogues.has(resolve(cwd))) await this.inspect(cwd, false);
-    return this.reviews.selection(cwd, this.catalogue(cwd), slowOverride);
+    // 排队期间 SDK 项目或 profile 的模型及默认值可能已变化，不能复用此前的探测结果。
+    return this.probe(cwd, (session) =>
+      this.reviews.selection(session.settings, this.inspectCatalogue(cwd, session), slowOverride),
+    );
   }
   runReview(request: OmpReviewRequest) {
     return this.reviews.run(request);
@@ -291,38 +193,45 @@ export class OmpEngine implements WebModelSelectionService {
   resetDiscussionJournal(sessionId: string): (() => void) | undefined {
     const key = JSON.stringify(["aireq", sessionId, null]);
     if (this.turns.has(key)) return;
-    return resetDiscussionJournal(this.store, this.subagents, key, (error) =>
+    const release = resetDiscussionJournal(this.store, this.subagents, key, (error) =>
       logStartupError("aireq", "cleanup", error),
     );
+    // 评审可能在尚无普通消息时创建父日志，清空讨论时也须同事务解除其关联。
+    if (release) this.reviews.unlinkParent(key);
+    return release;
   }
 
-  private async inspect(cwd: string, includeSkills: boolean) {
+  private async probe<T>(cwd: string, read: (session: Session) => T): Promise<T> {
     // 探测使用 SDK 的内存会话。仅发送时才建立可恢复的 OMP 会话文件。
     const manager = this.sdk.SessionManager.inMemory(cwd);
     const { session } = await this.sdk.createAgentSession({
       cwd,
       sessionManager: manager,
       agentId: `zcode-probe-${manager.getSessionId()}`,
+      settings: await this.sdk.loadSessionSettings(cwd),
       enableMCP: false,
       enableLsp: false,
     });
     try {
-      const model = session.model;
-      const preferred = model ? { providerId: model.provider, modelId: model.id } : undefined;
-      const models = [...session.modelRegistry.getAvailable()];
-      if (model && !models.some((m) => m.provider === model.provider && m.id === model.id))
-        models.push(model);
-      this.catalogues.set(resolve(cwd), { models, preferred });
-      if (!includeSkills) return [];
-      return ompSkillSummaries(session);
+      return read(session);
     } finally {
       await session.dispose();
     }
   }
+  private inspectCatalogue(cwd: string, session: Session): OmpModelCatalogue {
+    const model = session.model;
+    const preferred = model ? { providerId: model.provider, modelId: model.id } : undefined;
+    const models = [...session.modelRegistry.getAvailable()];
+    if (model && !models.some((m) => m.provider === model.provider && m.id === model.id))
+      models.push(model);
+    const catalogue = { models, preferred };
+    this.catalogues.set(resolve(cwd), catalogue);
+    return catalogue;
+  }
   async discover(cwd: string): Promise<void> {
     this.defaultDirectory = resolve(cwd);
     try {
-      await this.inspect(cwd, false);
+      await this.probe(cwd, (session) => this.inspectCatalogue(cwd, session));
     } catch {
       // 区内目录、文档与评论可独立使用。SDK 缺少供应商配置时，仅禁用模型操作。
       logger.warn(
@@ -336,9 +245,14 @@ export class OmpEngine implements WebModelSelectionService {
   }
   async skills(cwd: string): Promise<SkillSummary[]> {
     try {
-      return await this.inspect(cwd, true);
-    } catch {
-      throw modelUnavailable();
+      return await this.probe(cwd, (session) => {
+        const skills = ompSkillSummaries(session);
+        this.inspectCatalogue(cwd, session);
+        return skills;
+      });
+    } catch (cause) {
+      // 技能探测本身不要求模型已配置，不能将任意目录或 SDK 异常归为模型不可用。
+      throw new SkillCatalogueUnavailable(cause);
     }
   }
   private catalogue(cwd?: string): OmpModelCatalogue {
@@ -411,13 +325,29 @@ export class OmpEngine implements WebModelSelectionService {
     };
   }
 
-  async steer(key: string, input: OmpInput, onDelivered: () => void): Promise<void> {
+  async steer(
+    key: string,
+    input: OmpInput,
+    onDelivered: () => void,
+    onUserMessageStored?: OmpTurn["onUserMessageStored"],
+  ): Promise<void> {
     const active = this.live.get(key);
     if (!active) throw new Error("OMP 会话尚未进入可引导状态。");
-    await active.input.steer(input, () => this.live.get(key) === active, onDelivered);
+    await active.input.steer(
+      input,
+      () => this.live.get(key) === active,
+      (message) => {
+        onDelivered();
+        if (onUserMessageStored)
+          (active.userMessages ??= new Map()).set(message, onUserMessageStored);
+      },
+    );
   }
-  deleteChat(sessionId: string, directory: string, source?: TuiChatSource) {
-    return deleteChatJournal(this.sdk, this.store, this.subagents, sessionId, directory, source);
+  async deleteChat(sessionId: string, directory: string, source?: TuiChatSource) {
+    // Web 回合可能已结束展示，但 SDK 仍在关闭写者、更新日志绑定。
+    if (this.turns.has(JSON.stringify(["chat", sessionId, null])))
+      throw new TuiChatConflict("会话仍有任务在运行。");
+    await deleteChatJournal(this.sdk, this.store, this.subagents, sessionId, directory, source);
   }
   async rename(
     key: string,
@@ -595,7 +525,10 @@ export class OmpEngine implements WebModelSelectionService {
         );
       }
     }
-    const active = { session, input: new OmpInputDispatch(this.sdk, session, turn.signal) };
+    const active: ActiveSession = {
+      session,
+      input: new OmpInputDispatch(this.sdk, session, turn.signal),
+    };
     const allocatedFile = session.sessionFile;
     const nativeId = manager.getHeader()?.id;
     owner ??= this.subagents.trackOwner(turn, session, bus, allocatedFile, nativeId);
@@ -660,6 +593,7 @@ export class OmpEngine implements WebModelSelectionService {
       ? (turn.selection.options?.reasoningLevel ?? "default")
       : undefined;
     let foregroundPrompt = false;
+    let pendingUserMessage = turn.onUserMessageStored;
     const unsubscribe = session.subscribe((event) => {
       const skillMessage = active.input.observeSkillDelivery(event);
       if (turn.signal.aborted) {
@@ -671,6 +605,16 @@ export class OmpEngine implements WebModelSelectionService {
         turn.onReady?.(initialConfig);
       }
       stream.observe(event);
+      if (
+        pendingUserMessage &&
+        foregroundPrompt &&
+        event.type === "message_start" &&
+        event.message?.role === "user"
+      ) {
+        // SDK 将同一个用户消息对象写成原生条目；这里只记录本次交付，不用正文猜归属。
+        (active.userMessages ??= new Map()).set(event.message, pendingUserMessage);
+        pendingUserMessage = undefined;
+      }
       turn.onEvent?.(event);
       if (owner && turn.workMode) this.subagents.observeScoutTool(owner, turn, event);
       if (event.type === "model_changed") stream.resetRate();
@@ -698,7 +642,7 @@ export class OmpEngine implements WebModelSelectionService {
           await session.setModel(model, "default", { persist: false });
         if (requestedEffort && requestedEffort !== "default") {
           if (!session.getAvailableEffortSelectors().includes(requestedEffort))
-            throw new Error("OMP 模型不支持所选思考档位。");
+            throw unsupportedThinkingLevel();
           session.setThinkingLevel(requestedEffort, false);
         }
       }
@@ -804,6 +748,31 @@ export class OmpEngine implements WebModelSelectionService {
             )
           : undefined;
       try {
+        const inputs = active.userMessages;
+        if (
+          inputs?.size &&
+          allocatedFile &&
+          nativeId &&
+          manager.getSessionFile() === allocatedFile &&
+          manager.getHeader()?.id === nativeId
+        ) {
+          try {
+            await manager.flush();
+            for (const entry of manager.getBranchView()) {
+              if (entry.type !== "message" || !entry.message) continue;
+              const bind = inputs.get(entry.message);
+              if (!bind) continue;
+              bind(nativeId, entry.id);
+              inputs.delete(entry.message);
+              if (!inputs.size) break;
+            }
+          } catch (error) {
+            // 无法确认条目时不恢复原始 Web 输入，也不阻塞原会话结束。
+            logger.warn(undefined, "Could not bind persisted Chat inputs", {
+              kind: error instanceof Error ? error.name : "UnknownError",
+            });
+          }
+        }
         if (owner) {
           if (completed && stream.reply.trim())
             this.subagents.predictAfterTurn(owner, turn.onComposerPredictions, sharedProjection);

@@ -13,7 +13,13 @@ export default class TimingsReporter implements Reporter {
   }
 
   async onEnd({ status, startTime, duration }: FullResult) {
-    const tests = (this.suite?.allTests() ?? []).map((test) => {
+    const selected = this.suite?.allTests() ?? [];
+    // 列表模式没有尝试，未运行的 Playwright 占位结果也没有 worker；两者都不覆盖旧报告。
+    if (!selected.some((test) => test.results.some(({ workerIndex }) => workerIndex !== -1))) {
+      return;
+    }
+
+    const tests = selected.map((test) => {
       const [, project, , ...title] = test.titlePath();
       const attempts = test.results.map(({ retry, status, duration, workerIndex }) => ({
         retry,

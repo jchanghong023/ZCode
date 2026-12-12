@@ -7,18 +7,14 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
   readLastSettingsSectionPreference,
   writeLastSettingsSectionPreference,
-  type SettingsSectionId,
+  type SettingsSectionId as Section,
 } from "@/lib/settingsNavigation.js";
 import { clearAIReqObjectLink, useAIReq } from "../AIReqContext.js";
 import type { AIReqSettingsDraftActions } from "../contract.js";
 import { AIReqProposalListActions } from "../proposals/AIReqProposalListActions.js";
 import { AIReqProposalTable } from "../proposals/AIReqProposalTable.js";
 import { AIReqProjectDocumentsPage } from "../projects/AIReqProjectDocumentsPage.js";
-import {
-  AIREQ_SETTINGS_MAIN_ID,
-  AIReqSettingsPage,
-  type AIReqSettingsSection,
-} from "../settings/AIReqSettingsPage.js";
+import { AIREQ_SETTINGS_MAIN_ID, AIReqSettingsPage } from "../settings/AIReqSettingsPage.js";
 import { AIReqSkillDesignPage } from "../tools/AIReqSkillDesignPage.js";
 import { AIREQ_PAGE_CONTENT_CLASSNAME, AIREQ_PAGE_TITLE_CLASSNAME } from "./pageLayout.js";
 import { AIReqWorkspaceFooter } from "./AIReqWorkspaceFooter.js";
@@ -31,25 +27,6 @@ import { AIReqAllowlistPage } from "./AIReqAllowlistPage.js";
 import { AIReqMotion } from "./AIReqMotion.js";
 import { AIReqProposalWorkspace } from "./AIReqProposalWorkspace.js";
 import { AIReqWorkspaceActiveContext } from "./AIReqWorkspaceActiveContext.js";
-
-type Section = AIReqSettingsSection;
-const nativeSettingsSections = {
-  appearance: "appearance",
-  projects: "general",
-  personalization: "personalization",
-} satisfies Record<Section, SettingsSectionId>;
-
-function readSettingsSection(): Section {
-  switch (readLastSettingsSectionPreference("general")) {
-    case "appearance":
-      return "appearance";
-    case "modelProvider":
-    case "personalization":
-      return "personalization";
-    default:
-      return "projects";
-  }
-}
 
 export function AIReqShell(props: { onLogout(): void }) {
   return (
@@ -153,7 +130,9 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
   const [proposalsMounted, setProposalsMounted] = useState(false);
   const [skillMounted, setSkillMounted] = useState(false);
   const [skillActions, setSkillActions] = useState<AIReqSettingsDraftActions | null>(null);
-  const [settingsSection, setSettingsSection] = useState<Section>(readSettingsSection);
+  const [settingsSection, setSettingsSection] = useState<Section>(
+    readLastSettingsSectionPreference,
+  );
   const [help, setHelp] = useState(false);
   const helpReturnFocus = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -174,7 +153,7 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
   const navigate = (action: () => void) => ai.navigate(action);
   const commitSettingsSection = useCallback((section: Section) => {
     setSettingsSection(section);
-    writeLastSettingsSectionPreference(nativeSettingsSections[section]);
+    writeLastSettingsSectionPreference(section);
   }, []);
   const openSettings = useCallback(
     (section?: Section) => {

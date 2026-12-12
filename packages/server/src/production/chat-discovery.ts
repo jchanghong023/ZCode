@@ -43,7 +43,11 @@ export function startChatDiscovery(host: string, webPort: number, dataRoot: stri
       }),
     );
     if (!onServingLink) return;
-    socket.send(JSON.stringify({ nonce, id, name: name.slice(0, 63), port: webPort }), peer.port, peer.address);
+    socket.send(
+      JSON.stringify({ nonce, id, name: name.slice(0, 63), port: webPort }),
+      peer.port,
+      peer.address,
+    );
   });
   socket.on("error", (error) => {
     logger.warn(undefined, "局域网发现不可用，仍可手动连接", { error: error.message });

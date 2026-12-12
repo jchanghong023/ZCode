@@ -1,9 +1,7 @@
 export type ConversationStatusPanelVariant = "panel" | "mini";
 
-export const CONVERSATION_DRAFT_CONTENT_WIDTH_CLASS_NAME = "max-w-2xl";
-export const CONVERSATION_CONTENT_WITH_STATUS_PANEL_WIDTH_CLASS_NAME =
-  "w-full @min-[864px]/conversation:w-[calc(100%_-_6rem)] @min-[864px]/conversation:max-w-4xl @min-[1280px]/conversation:w-[calc(100%_-_24rem)] @min-[1280px]/conversation:max-w-6xl";
-export const CONVERSATION_CONTENT_WITHOUT_STATUS_PANEL_WIDTH_CLASS_NAME =
+const CONVERSATION_DRAFT_CONTENT_WIDTH_CLASS_NAME = "max-w-2xl";
+const CONVERSATION_CONTENT_WIDTH_CLASS_NAME =
   "w-full @min-[864px]/conversation:w-[calc(100%_-_6rem)] @min-[864px]/conversation:max-w-4xl @min-[1280px]/conversation:w-[calc(100%_-_24rem)] @min-[1280px]/conversation:max-w-6xl";
 
 export const CONVERSATION_STATUS_PANEL_WIDE_OFFSET_CLASS_NAME =
@@ -18,16 +16,11 @@ export const CONVERSATION_STATUS_PANEL_TOP_CLEARANCE_CLASS_NAME = "pt-14";
 
 export type ConversationStatusPanelResolvedVariant = ConversationStatusPanelVariant | "auto";
 
-export function getConversationContentWidthClassName(params: {
-  centeredEmptyLayout: boolean;
-  statusPanelLayout: "none" | "auto" | "inline";
-}): string {
-  if (params.centeredEmptyLayout) return CONVERSATION_DRAFT_CONTENT_WIDTH_CLASS_NAME;
-
-  // 宽布局统一使用 1280px，避免面板状态变化时触发不同断点造成内容列跳变。
-  return params.statusPanelLayout === "none"
-    ? CONVERSATION_CONTENT_WITHOUT_STATUS_PANEL_WIDTH_CLASS_NAME
-    : CONVERSATION_CONTENT_WITH_STATUS_PANEL_WIDTH_CLASS_NAME;
+export function getConversationContentWidthClassName(centeredEmptyLayout: boolean): string {
+  // 切换面板只改变偏移，不改变已打开会话的内容列宽。
+  return centeredEmptyLayout
+    ? CONVERSATION_DRAFT_CONTENT_WIDTH_CLASS_NAME
+    : CONVERSATION_CONTENT_WIDTH_CLASS_NAME;
 }
 
 export function resolveConversationStatusPanelVariant(params: {

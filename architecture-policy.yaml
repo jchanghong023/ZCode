@@ -105,8 +105,6 @@ modules:
       - packages/shared/src/zcode-protocol/plugin-host-queries/contract.ts
     layers: { app: . }
     owner: plugin
-  # node-repl-call-ledger：node_repl 结果里可信事实的唯一来源
-  # topic-resource-tool：ReadSessionContext(topic, attachment) 拆出的话题资源工具（会话工具设计 0.8）。
   # composer-toolbar-layout：登记既有 DOM 布局入口，不改调用路径。
   - id: composer-toolbar-layout
     roots:
@@ -133,9 +131,6 @@ modules:
       adapters: .
     owner: conversation
 
-  # office-runtime：内置文档插件查看面板的共享运行时
-
-  # voice-input：Composer 语音输入按钮、状态机与麦克风采集
   - id: local-ttft-contract
     roots:
       - packages/shared/src/local-ttft
@@ -145,7 +140,6 @@ modules:
       - packages/shared/src/local-ttft/contract.ts
     layers:
       contract: .
-  # zcode-site-panel：zcode-site 插件自带的 Sites 面板（MCP server + 页面）
 
   - id: ui-file-menu
     roots:

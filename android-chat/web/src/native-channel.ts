@@ -1,6 +1,13 @@
 import type { ChatTurnState } from "@zcode/client/agent";
 import {
-  BufferReader, BufferWriter, ChannelClient, deserialize, Emitter, serialize, SocketProtocol, VSBuffer,
+  BufferReader,
+  BufferWriter,
+  ChannelClient,
+  deserialize,
+  Emitter,
+  serialize,
+  SocketProtocol,
+  VSBuffer,
 } from "@zcode/rpc";
 
 type NativeEvent =
@@ -192,19 +199,36 @@ export function connectNativeChannel(
         // SocketProtocol 的 13 字节头之后是 Channel RPC 头；只登记当前回合的 EventFire，
         // 事件编号由真实 ChannelClient 分配，不能缓存或重发其他 RPC（尤其是写命令）。
         const [kind, requestId, channel, event] = deserialize(new BufferReader(buffer.slice(13)));
-        if (kind === 100 && channel === "zcode-agent" &&
-            event === ["helloConversationV4", "initializeConversationV4"][handshake.length]) {
+        if (
+          kind === 100 &&
+          channel === "zcode-agent" &&
+          event === ["helloConversationV4", "initializeConversationV4"][handshake.length]
+        ) {
           const success = new BufferWriter();
           serialize(success, [201, requestId]);
-          handshake.push({ request: Array.from(buffer.buffer), success: Array.from(success.buffer.buffer) });
-        } else if (kind === 102 && channel === "zcode-agent" && event === "onDynamicChatTurnState") {
+          handshake.push({
+            request: Array.from(buffer.buffer),
+            success: Array.from(success.buffer.buffer),
+          });
+        } else if (
+          kind === 102 &&
+          channel === "zcode-agent" &&
+          event === "onDynamicChatTurnState"
+        ) {
           turnListener = requestId;
           const writer = new BufferWriter();
           serialize(writer, [204, requestId]);
           const header = Array.from(writer.buffer.buffer);
-          send(JSON.stringify({
-            id, type: "turn-listen", header, directLan, handshake, listen: Array.from(buffer.buffer),
-          }));
+          send(
+            JSON.stringify({
+              id,
+              type: "turn-listen",
+              header,
+              directLan,
+              handshake,
+              listen: Array.from(buffer.buffer),
+            }),
+          );
         } else if (kind === 103 && requestId === turnListener) {
           turnListener = undefined;
           send(JSON.stringify({ id, type: "turn-dispose" }));

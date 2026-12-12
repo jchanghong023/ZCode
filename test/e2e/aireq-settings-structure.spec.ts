@@ -70,3 +70,30 @@ test("设置分区标题树一级、二级、三级不跳级", async ({ page }) 
   await expect(instructions.getByRole("tab")).toHaveCount(0);
   expectNoSkippedLevels(await headingOutline(instructions));
 });
+
+test("设置搜索可选择目录分区，齿轮刷新后恢复最后选择", async ({ page }) => {
+  await signIn(page);
+  await openSettings(page, "外观");
+  const settings = page.getByTestId("aireq-settings");
+  const gear = page.getByRole("button", exact("设置"));
+
+  await settings.getByRole("button", exact("返回工作区")).click();
+  await gear.click();
+  await expect(settings.getByRole("heading", { ...exact("外观"), level: 1 })).toBeVisible();
+
+  await settings.getByTestId("settings-search-open").click();
+  const search = page.getByTestId("settings-search-dialog");
+  await search.getByTestId("settings-search-input").fill("项目配置");
+  await search.getByRole("option").filter({ hasText: "项目配置" }).click();
+  await expect(settings.getByRole("heading", { ...exact("项目配置"), level: 1 })).toBeVisible();
+
+  await settings.getByRole("button", exact("AI 配置")).click();
+  await settings.getByRole("button", exact("返回工作区")).click();
+  await page.reload();
+  await gear.click();
+  await expect(settings.getByRole("heading", { ...exact("AI 配置"), level: 1 })).toBeVisible();
+  await expect(settings.getByRole("button", exact("AI 配置"))).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});

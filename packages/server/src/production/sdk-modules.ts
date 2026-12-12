@@ -1,5 +1,5 @@
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
-import type { SdkModules } from "./omp.js";
+import type { SdkModules } from "./omp-sdk.js";
 
 const dirsId = "@oh-my-pi/pi-utils/dirs";
 const sdkId = "@oh-my-pi/pi-coding-agent/sdk";
@@ -111,7 +111,10 @@ export const SDK_MODULE_SPECS = {
     "open",
     "inMemory",
   ),
-  getSupportedEfforts: exportedFunction("@oh-my-pi/pi-catalog/model-thinking", "getSupportedEfforts"),
+  getSupportedEfforts: exportedFunction(
+    "@oh-my-pi/pi-catalog/model-thinking",
+    "getSupportedEfforts",
+  ),
   calculateTokensPerSecond: exportedFunction(
     "@oh-my-pi/pi-coding-agent/utils/token-rate",
     "calculateTokensPerSecond",

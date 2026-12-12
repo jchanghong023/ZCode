@@ -1,11 +1,18 @@
 import { statSync } from "node:fs";
 import { win32 as path } from "node:path";
-import { encodeConfig, hasControlCharacters, registeredConfig, serviceName, windowsLogPath } from "./shared.js";
+import {
+  encodeConfig,
+  hasControlCharacters,
+  registeredConfig,
+  serviceName,
+  windowsLogPath,
+} from "./shared.js";
 import type { ManagedConfig, ServiceManager, ServiceRegistration, Zone } from "./shared.js";
 
 const helperName = "aireq-service.exe";
 
-const script = Buffer.from(String.raw`
+const script = Buffer.from(
+  String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = [Console]::OutputEncoding
@@ -136,30 +143,52 @@ try {
     [Console]::Error.WriteLine(($messages -join ' '))
     exit 1
 }
-`, "utf16le").toString("base64");
+`,
+  "utf16le",
+).toString("base64");
 
 type Action = "inspect" | "install" | "start" | "stop" | "uninstall";
 
-async function powershell(action: Action, zone: Zone, parameters?: Record<string, string>): Promise<string> {
+async function powershell(
+  action: Action,
+  zone: Zone,
+  parameters?: Record<string, string>,
+): Promise<string> {
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot) throw new Error("SystemRoot is required to locate Windows PowerShell");
   const interactive = action === "install";
   const command = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const child = Bun.spawn([
-    command, "-NoLogo", "-NoProfile", ...(interactive ? [] : ["-NonInteractive"]), "-EncodedCommand", script,
-  ], {
-    env: { ...process.env, ...parameters, AIREQ_SCM_ACTION: action, AIREQ_SCM_NAME: serviceName(zone) },
-    stdin: interactive ? "inherit" : "ignore",
-    stdout: interactive ? "inherit" : "pipe",
-    stderr: interactive ? "inherit" : "pipe",
-    windowsHide: !interactive,
-  });
+  const child = Bun.spawn(
+    [
+      command,
+      "-NoLogo",
+      "-NoProfile",
+      ...(interactive ? [] : ["-NonInteractive"]),
+      "-EncodedCommand",
+      script,
+    ],
+    {
+      env: {
+        ...process.env,
+        ...parameters,
+        AIREQ_SCM_ACTION: action,
+        AIREQ_SCM_NAME: serviceName(zone),
+      },
+      stdin: interactive ? "inherit" : "ignore",
+      stdout: interactive ? "inherit" : "pipe",
+      stderr: interactive ? "inherit" : "pipe",
+      windowsHide: !interactive,
+    },
+  );
   const [code, stdout, stderr] = await Promise.all([
     child.exited,
     child.stdout ? new Response(child.stdout).text() : "",
     child.stderr ? new Response(child.stderr).text() : "",
   ]);
-  if (code !== 0) throw new Error(`${serviceName(zone)}: SCM ${action} failed (PowerShell exit ${code})${stderr.trim() ? `: ${stderr.trim()}` : ""}`);
+  if (code !== 0)
+    throw new Error(
+      `${serviceName(zone)}: SCM ${action} failed (PowerShell exit ${code})${stderr.trim() ? `: ${stderr.trim()}` : ""}`,
+    );
   return stdout.trim();
 }
 
@@ -172,32 +201,60 @@ type WindowsRegistration = {
 };
 
 function absoluteWindowsPath(value: string): boolean {
-  return path.isAbsolute(value) && path.parse(value).root.length > 1 &&
-    !value.includes('"') && !hasControlCharacters(value);
+  return (
+    path.isAbsolute(value) &&
+    path.parse(value).root.length > 1 &&
+    !value.includes('"') &&
+    !hasControlCharacters(value)
+  );
 }
 
-async function readRegistration(zone: Zone): Promise<{ image: string; registration: ServiceRegistration } | undefined> {
+async function readRegistration(
+  zone: Zone,
+): Promise<{ image: string; registration: ServiceRegistration } | undefined> {
   const result = await powershell("inspect", zone);
   if (!result) return undefined;
   const service = JSON.parse(result) as WindowsRegistration;
-  const match = /^"([^"]+)" (aireq-(?:yellow|red)) --managed-run ([A-Za-z0-9_-]+) "([^"]+)"$/.exec(service.PathName);
-  if (match && match[2] === serviceName(zone) && absoluteWindowsPath(match[1]!) && path.basename(match[1]!).toLowerCase() === helperName) {
+  const match = /^"([^"]+)" (aireq-(?:yellow|red)) --managed-run ([A-Za-z0-9_-]+) "([^"]+)"$/.exec(
+    service.PathName,
+  );
+  if (
+    match &&
+    match[2] === serviceName(zone) &&
+    absoluteWindowsPath(match[1]!) &&
+    path.basename(match[1]!).toLowerCase() === helperName
+  ) {
     const config = registeredConfig(`--managed-run ${match[3]}`, zone);
     if (absoluteWindowsPath(match[4]!) && match[4] === windowsLogPath(config.dataDir)) {
-      const state = service.State === "Running" ? "running"
-        : service.State === "Start Pending" ? "starting"
-        : service.State === "Stop Pending" ? "stopping"
-        : service.State === "Stopped" && service.ExitCode === 0 ? "stopped"
-        : "failed";
-      return { image: service.PathName, registration: {
-        config: { ...config, account: service.StartName }, state, enabled: service.StartMode === "Auto",
-      } };
+      const state =
+        service.State === "Running"
+          ? "running"
+          : service.State === "Start Pending"
+            ? "starting"
+            : service.State === "Stop Pending"
+              ? "stopping"
+              : service.State === "Stopped" && service.ExitCode === 0
+                ? "stopped"
+                : "failed";
+      return {
+        image: service.PathName,
+        registration: {
+          config: { ...config, account: service.StartName },
+          state,
+          enabled: service.StartMode === "Auto",
+        },
+      };
     }
   }
-  throw new Error(`Service ${serviceName(zone)} is not a managed AIReq registration; refusing to modify it`);
+  throw new Error(
+    `Service ${serviceName(zone)} is not a managed AIReq registration; refusing to modify it`,
+  );
 }
 
-async function changeRegistration(action: "start" | "stop" | "uninstall", zone: Zone): Promise<void> {
+async function changeRegistration(
+  action: "start" | "stop" | "uninstall",
+  zone: Zone,
+): Promise<void> {
   const service = await readRegistration(zone);
   if (!service) throw new Error(`Service ${serviceName(zone)} is not installed`);
   await powershell(action, zone, { AIREQ_SCM_IMAGE: service.image });

@@ -657,7 +657,9 @@ test("红区角色名单实时更新，方案讨论不受项目角色变更影�
   }
 });
 
-test("实际代码块跨色系显示且保持对比度，减少动态效果只停止动效", async ({ page }) => {
+test("实际代码块跨色系显示且保持对比度，链接键盘可达且复制失败可重试", async ({
+  page,
+}, testInfo) => {
   test.setTimeout(90_000);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await signIn(page);
@@ -667,8 +669,14 @@ test("实际代码块跨色系显示且保持对比度，减少动态效果只�
   const light = page.getByRole("combobox", exact("浅色代码主题"));
   const dark = page.getByRole("combobox", exact("深色代码主题"));
   const lineNumbers = page.getByRole("switch", exact("显示行号"));
+  const uiFont = page.getByRole("spinbutton", exact("界面字号"));
   await openSettings(page, "外观");
   const originals = [(await light.innerText()).trim(), (await dark.innerText()).trim()];
+  const originalUiFont = await uiFont.inputValue();
+  const setUiFont = async (value: string) => {
+    await uiFont.fill(value);
+    await uiFont.press("Enter");
+  };
   const originalNumbers = (await lineNumbers.getAttribute("aria-checked")) === "true";
   const activePreview = async (label: string) => {
     const preview = page.getByText(label, { exact: true });
@@ -680,6 +688,7 @@ test("实际代码块跨色系显示且保持对比度，减少动态效果只�
     await selectOption(page, light, "GitHub Dark");
     await selectOption(page, dark, "GitHub Light");
     if (!originalNumbers) await lineNumbers.click();
+    await setUiFont("18");
     await activePreview("浅色预览");
     await back.click();
     await openProject(page, workbench);
@@ -692,6 +701,58 @@ test("实际代码块跨色系显示且保持对比度，减少动态效果只�
       .filter({ hasText: "slack" })
       .last();
     await expect(rendered).toHaveText("slack = -0.02", { timeout: 30_000 });
+    const link = chat.timeline.getByRole("link", exact("时序裕量参考")).last();
+    const copyCode = chat.timeline.getByRole("button", exact("复制代码")).last();
+    const copyLink = async () => {
+      await link.click({ button: "right" });
+      await page.getByRole("menuitem", exact("复制链接")).click();
+    };
+    const codeCopied = page.getByRole("status").filter({ hasText: /^代码已复制$/ });
+    const linkCopied = page.getByRole("status").filter({ hasText: /^链接已复制$/ });
+    const context = page.context();
+    const origin = new URL(page.url()).origin;
+    // Chromium 只允许明确授予的能力；先禁用剪贴板，再恢复权限点击同一入口。
+    await context.grantPermissions([], { origin });
+    await copyCode.click();
+    const codeFailure = page
+      .getByRole("alert")
+      .getByText("复制代码失败，请重试。", { exact: true });
+    await expect(codeFailure).toBeVisible();
+    await expect(codeFailure).toHaveCSS("font-size", "18px");
+    await expect(codeCopied).toHaveCount(0);
+    await copyLink();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "复制链接失败，请重试。" }),
+    ).toBeVisible();
+    await expect(linkCopied).toHaveCount(0);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    await copyCode.click();
+    await expect(codeCopied).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim()))
+      .toBe("slack = -0.02\nprint(slack)");
+    await copyLink();
+    await expect(linkCopied).toBeVisible();
+    const reference = "https://example.com/sta-reference";
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(reference);
+    await link.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(link).toBeFocused();
+    await expect(link).not.toHaveCSS("box-shadow", "none");
+    await testInfo.attach("message-link-keyboard-focus", {
+      body: await link.locator("..").screenshot(),
+      contentType: "image/png",
+    });
+    await context.route(reference, (route) =>
+      route.fulfill({ body: "STA reference", contentType: "text/plain" }),
+    );
+    const [opened] = await Promise.all([
+      context.waitForEvent("page"),
+      page.keyboard.press("Enter"),
+    ]);
+    await expect(opened.getByText("STA reference", { exact: true })).toBeVisible();
+    await opened.close();
     await rendered.scrollIntoViewIfNeeded();
     const paint = () =>
       rendered.evaluate((element) => {
@@ -771,6 +832,7 @@ test("实际代码块跨色系显示且保持对比度，减少动态效果只�
     await openSettings(page, "外观");
     await selectOption(page, light, originals[0]!);
     await selectOption(page, dark, originals[1]!);
+    await setUiFont(originalUiFont);
     if (!originalNumbers) await lineNumbers.click();
     await back.click();
   }

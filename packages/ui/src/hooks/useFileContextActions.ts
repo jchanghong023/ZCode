@@ -1,6 +1,7 @@
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useCallback } from "react";
-import { logger } from "@/logger.js";
+import { toast } from "@/components/ui/toast.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 interface FileContextActionTarget {
   path: string;
@@ -15,26 +16,19 @@ interface FileContextActionTarget {
  */
 export function useFileContextActions() {
   const { writeClipboardText } = usePlatform();
+  const { intl } = useZCodeIntl();
   const copyPathText = useCallback(
     async (path: string) => {
-      if (typeof navigator === "undefined") {
-        logger.warn("[FileContextActions] 复制文件路径失败", {
-          path,
-          error: "clipboard-unavailable",
-        });
-        return;
-      }
       try {
         await writeClipboardText(path);
-        logger.info("[FileContextActions] 文件路径已复制", { path });
-      } catch (error) {
-        logger.warn("[FileContextActions] 复制文件路径失败", {
-          path,
-          error: error instanceof Error ? error.message : String(error),
+        toast(intl.formatMessage({ id: "chat.message.copy.copied" }));
+      } catch {
+        toast(intl.formatMessage({ id: "chat.toolCall.fallback.copyFailed" }), {
+          variant: "warning",
         });
       }
     },
-    [writeClipboardText],
+    [intl, writeClipboardText],
   );
   const copyPath = useCallback(
     (target: FileContextActionTarget) => copyPathText(target.path),

@@ -4,7 +4,7 @@ import { basename, join, relative } from "node:path";
 import type { ModelSelection } from "@zcode/shared";
 import type { OmpSubagentEventBus } from "./omp-native-events.js";
 import type { OmpJournal } from "./omp-subagents.js";
-import type { OmpSessionManager, SdkModules, Session } from "./omp.js";
+import type { OmpSessionManager, SdkModules } from "./omp-sdk.js";
 
 export type OmpReviewChild = {
   id: string;
@@ -42,7 +42,6 @@ type ReviewParent = ReviewJournal & {
   instanceKey?: string;
   agentId?: string;
   eventBus: OmpSubagentEventBus;
-  modelRegistry?: Session["modelRegistry"];
 };
 
 const reviewName = "aireq-document-review";
@@ -121,7 +120,7 @@ export async function runNativeReview(
       perCallModelGrants: { settings, agentName: reviewName },
       callerSelectedModel: true,
       ...(effort !== undefined && effort !== "default" ? { thinkingLevel: effort } : {}),
-      modelRegistry: parent.modelRegistry,
+      // 使用评审启动时的 SDK 模型目录，不复用已运行父会话持有的旧目录。
       restrictToolNames: true,
       enableMCP: false,
       enableLsp: false,

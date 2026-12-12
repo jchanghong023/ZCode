@@ -104,7 +104,6 @@ export interface V4ComposerToolbarProps {
   /** 选中思考深度；modelContext 固定本次用户操作的目标模型。 */
   onSelectThought: (thought: string, modelContext: { provider: string; model: string }) => void;
   onSwitchMode: (mode: string) => void;
-  onSendCompressionCommand?: (command: string) => void;
 }
 
 /** 模型 / 思考深度 / context usage 簇（渲染在发送键左侧，与旧 UI 同位）。 */
@@ -127,7 +126,6 @@ function V4ComposerModelControlsImpl({
   onConfigPickerOpenChange,
   onSelectModel,
   onSelectThought,
-  onSendCompressionCommand,
 }: V4ComposerToolbarProps) {
   const { intl, locale } = useZCodeIntl();
   const displayProvider = provider ?? ZCODE_AGENT_PROVIDER;
@@ -329,13 +327,14 @@ function V4ComposerModelControlsImpl({
       group.connection !== undefined &&
       group.connection.selection?.kind !== "team-coding-plan",
   );
-  const selectedPlanKey = selectedPlanGroup?.key ??
-      // 团队共用模型 value；当前过期行隐藏后，不能误选另一团队并阻止用户点击它。
-      planGroups.find(
-        (group) =>
-          group.connection?.selection?.kind !== "team-coding-plan" &&
-          group.items.some((item) => item.value === normalizedModelValue),
-      )?.key;
+  const selectedPlanKey =
+    selectedPlanGroup?.key ??
+    // 团队共用模型 value；当前过期行隐藏后，不能误选另一团队并阻止用户点击它。
+    planGroups.find(
+      (group) =>
+        group.connection?.selection?.kind !== "team-coding-plan" &&
+        group.items.some((item) => item.value === normalizedModelValue),
+    )?.key;
 
   const draftModelThoughtOption = useMemo(
     () =>
@@ -450,11 +449,7 @@ function V4ComposerModelControlsImpl({
   useToolbarShortcutBindings({
     hasAnyOption: Boolean(modelOption) || Boolean(thoughtOption),
     toolbarDisabled: disabled || modelSelectionPending,
-    modelMenuDisabled:
-      disabled ||
-      modelLocked ||
-      modelSelectionPending ||
-      !modelMenuVisible,
+    modelMenuDisabled: disabled || modelLocked || modelSelectionPending || !modelMenuVisible,
     modelOption,
     thoughtOption: thoughtOption ?? undefined,
     onOpenModelMenu: handleOpenModelMenuShortcut,
@@ -471,8 +466,6 @@ function V4ComposerModelControlsImpl({
           selectedProvider={displayProvider}
           intl={intl}
           locale={locale}
-          onSendCompressionCommand={onSendCompressionCommand}
-          compressionDisabled={disabled}
         />
       ) : null}
       {modelSelectionState.status === "error" && modelSelectionReload ? (

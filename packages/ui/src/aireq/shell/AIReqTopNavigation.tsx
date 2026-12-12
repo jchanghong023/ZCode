@@ -58,7 +58,7 @@ export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: 
       </div>
       {page("projectProgress", zh ? "项目总览" : "Project overview", Folders)}
       {page("proposals", zh ? "需求共创" : "Co-creation", MessagesSquare)}
-      <AIReqRecentDiscussions />
+      <AIReqRecentDiscussions key={JSON.stringify([ai.mainView, ai.settingsOpen, ai.selection])} />
       <div className="ml-auto shrink-0 border-r border-border pr-1 xl:pr-2">
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>

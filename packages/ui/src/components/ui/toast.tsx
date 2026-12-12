@@ -269,7 +269,6 @@ function ToastMessage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.durationMs]);
 
-  const isUpdate = item.variant === "update";
   const [title, ...bodyLines] = item.message.split("\n");
   const body = bodyLines.join("\n").trim();
   const dismissWithTransition = () => {
@@ -410,7 +409,7 @@ export function ToastMessageView({
           ) : null}
         </div>
       ) : isNotice ? (
-        // 固定最小高度会在 12px 内容 padding 之外继续补高，产生额外上下留白。
+        // 固定最小高度会额外补高；通知正文继承外壳字号，避免固定字号绕过用户的界面字号设置。
         <div className="flex min-w-0 items-center gap-4 px-4">
           {item.progress ? (
             <LoaderCircle
@@ -427,7 +426,7 @@ export function ToastMessageView({
           {item.progress ? (
             <div
               data-testid="toast-progress"
-              className="flex min-w-0 flex-[1_0_0] flex-col gap-1.5 py-3 text-sm"
+              className="flex min-w-0 flex-[1_0_0] flex-col gap-1.5 py-3"
             >
               <span className="truncate text-foreground">{displayTitle}</span>
               <Progress
@@ -442,7 +441,7 @@ export function ToastMessageView({
               </span>
             </div>
           ) : (
-            <div className="flex min-w-0 flex-[1_0_0] items-start gap-4 py-3 text-sm">
+            <div className="flex min-w-0 flex-[1_0_0] items-start gap-4 py-3">
               <div className="min-w-0 flex-1 leading-5">
                 <div className="text-foreground">{displayTitle}</div>
                 {displayBody ? (

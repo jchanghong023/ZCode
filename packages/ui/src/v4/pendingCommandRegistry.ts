@@ -292,8 +292,7 @@ export class PendingCommandRegistry {
       }
       this.notifyResolution(entry.commandId, "failed");
       if (
-        (ack.status === "failed" &&
-          ack.reasonCode === "fault.command.inputDiscardedOnRestart") ||
+        (ack.status === "failed" && ack.reasonCode === "fault.command.inputDiscardedOnRestart") ||
         (entry.replayRetry && entry.replay.kind === "input")
       ) {
         // 明确的 restart 未交付与已重发命令的普通 rejected 才保留可操作载荷；
@@ -427,7 +426,6 @@ export class PendingCommandRegistry {
     if (!composer) return true;
     return acceptComposerRecentReceipt(composer, this.storage);
   }
-
 
   private assertReplayReservation(reservation: PendingCommandReplayReservation): void {
     const current = this.entries.get(keyOf(reservation.sessionId, reservation.commandId));

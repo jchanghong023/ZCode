@@ -12,13 +12,10 @@ it("同源 WASM 加载失败不驻留，下一次正常触发重新 fetch 并只
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
   vi.stubGlobal("fetch", fetchMock);
-  const compile = vi
-    .spyOn(WebAssembly, "compile")
-    .mockResolvedValue({} as WebAssembly.Module);
+  const compile = vi.spyOn(WebAssembly, "compile").mockResolvedValue({} as WebAssembly.Module);
 
-  const { prepareOnigurumaWasm } = await import(
-    "../../packages/ui/src/document-highlighting/oniguruma-wasm.js"
-  );
+  const { prepareOnigurumaWasm } =
+    await import("../../packages/ui/src/document-highlighting/oniguruma-wasm.js");
 
   await expect(prepareOnigurumaWasm()).rejects.toThrow("offline");
   const compiled = await prepareOnigurumaWasm();

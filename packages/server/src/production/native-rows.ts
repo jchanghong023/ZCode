@@ -73,7 +73,11 @@ export function ompFileToolInput(
   };
   // 只转发展示用的小段文本，不把原始工具参数或 SDK 结果放入协议行。
   const result = name === "edit" ? record(details) : undefined;
-  const files = Array.isArray(result?.perFileResults) ? result.perFileResults : result ? [result] : [];
+  const files = Array.isArray(result?.perFileResults)
+    ? result.perFileResults
+    : result
+      ? [result]
+      : [];
   if (files.length) {
     let remaining = includePreview ? PROTOCOL_V4_LIMITS.toolOutputFinalHeadBytes : 0;
     const changes = files.flatMap((value) => {
@@ -96,7 +100,9 @@ export function ompFileToolInput(
   const content = input?.content;
   return {
     path: displayPath(path),
-    ...(name === "write" && includePreview && typeof content === "string" &&
+    ...(name === "write" &&
+      includePreview &&
+      typeof content === "string" &&
       Buffer.byteLength(content) <= PROTOCOL_V4_LIMITS.toolOutputFinalHeadBytes && { content }),
   };
 }
@@ -198,9 +204,7 @@ export function vibeSendMessage(args: unknown) {
     .join("\n")
     .trim();
   if (!preview) return;
-  return Math.max(preview.length, message.length) > 2048
-    ? preview.slice(0, 2047) + "…"
-    : preview;
+  return Math.max(preview.length, message.length) > 2048 ? preview.slice(0, 2047) + "…" : preview;
 }
 
 export function ompVibeOutput(
@@ -476,7 +480,12 @@ export class NativeRows {
           ? ompBashOutput(result?.content)
           : previewRoot && toolName === "read"
             ? ompToolTextExcerpt(result?.content)
-            : (ompVibeOutput(toolName, result?.content, details, this.sentMessages.get(toolCallId)) ??
+            : (ompVibeOutput(
+                toolName,
+                result?.content,
+                details,
+                this.sentMessages.get(toolCallId),
+              ) ??
               (status === "success"
                 ? ompKnowledgeOutput(toolName, result?.content, details?.structuredContent)
                 : undefined));

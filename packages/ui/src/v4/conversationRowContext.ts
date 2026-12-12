@@ -175,6 +175,8 @@ export interface ConversationRowRenderContext {
    * 颜色；缺席时卡片不编号。
    */
   workflowDraftByToolCallId?: ReadonlyMap<string, WorkflowDraftPosition>;
+  /** 个人 Chat 只允许打开历史消息采用的 Markdown，不开启其它附件读取。 */
+  readMarkdownAttachment?: ConversationTransport["attachmentRead"];
   /** 已发送 image/video 预览；由 pane 绑定的 workspace transport 注入。 */
   readAttachment?: (
     params: ConversationAttachmentReadParams,

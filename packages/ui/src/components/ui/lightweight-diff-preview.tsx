@@ -178,9 +178,13 @@ export function LightweightDiffPreview({
                 不能把 unified diff 的 `+/-/空格` 协议 marker 当成代码内容显示出来。
                 颜色之外再给读屏一条行级线索，避免增删只靠颜色可辨。 */}
                 {lineParts.kind === "added" ? (
-                  <span className="sr-only">{intl.formatMessage({ id: "diff.preview.added" })}</span>
+                  <span className="sr-only">
+                    {intl.formatMessage({ id: "diff.preview.added" })}
+                  </span>
                 ) : lineParts.kind === "removed" ? (
-                  <span className="sr-only">{intl.formatMessage({ id: "diff.preview.removed" })}</span>
+                  <span className="sr-only">
+                    {intl.formatMessage({ id: "diff.preview.removed" })}
+                  </span>
                 ) : null}
                 {renderLineContent?.(lineParts, index) ?? (lineParts.content || " ")}
               </code>

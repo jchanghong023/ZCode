@@ -9,16 +9,19 @@ import {
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
 
-export interface ContextAttachmentPillProps {
+export type ContextAttachmentPillProps = {
   children: ReactNode;
   contentAlign?: AttachmentHoverCardContentProps["align"];
   icon: ReactNode;
   label: string;
-  onRemoveAll?: () => void;
-  removeLabel: string;
   triggerProps?: Omit<HTMLAttributes<HTMLDivElement>, "children"> &
     Partial<Record<`data-${string}`, string | number>>;
-}
+} &
+  // 历史引用不提供移除操作，也无需构造仅用于移除按钮的无障碍名称。
+  (
+    | { onRemoveAll?: undefined; removeLabel?: undefined }
+    | { onRemoveAll?: () => void; removeLabel: string }
+  );
 
 /**
  * 上下文附件共享同一个 pill 与详情浮层外壳，避免各类型复制布局和交互样式。

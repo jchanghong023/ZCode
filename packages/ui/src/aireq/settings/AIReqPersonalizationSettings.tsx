@@ -17,7 +17,11 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { AIReqDiscardDraftButton } from "./AIReqDiscardDraftButton.js";
 import { AIReqPersonalConfigScope } from "./AIReqPersonalConfigScope.js";
 import { AIReqSettingsTarget } from "./AIReqSettingsTarget.js";
-import { AIREQ_AGENT_ROLES, AIREQ_AGENT_DETAILS, type AIReqSettingsDraftActions } from "../contract.js";
+import {
+  AIREQ_AGENT_ROLES,
+  AIREQ_AGENT_DETAILS,
+  type AIReqSettingsDraftActions,
+} from "../contract.js";
 
 const agents = AIREQ_AGENT_ROLES.map((id) => ({ id, ...AIREQ_AGENT_DETAILS[id] }));
 
@@ -205,7 +209,15 @@ function PersonalizationContent({
           }
         : null,
     );
-  }, [dirty, canSave, saving, rereadPending, rereadRequired, saveBlockedReason, onDraftActionsChange]);
+  }, [
+    dirty,
+    canSave,
+    saving,
+    rereadPending,
+    rereadRequired,
+    saveBlockedReason,
+    onDraftActionsChange,
+  ]);
   useEffect(() => () => onDraftActionsChange?.(null), [onDraftActionsChange]);
   if (!agents.length)
     return (
@@ -328,7 +340,11 @@ function PersonalizationContent({
             ) : null
           }
         >
-          <Button size="lg" disabled={!canSave || saving || rereadPending || rereadRequired} onClick={save}>
+          <Button
+            size="lg"
+            disabled={!canSave || saving || rereadPending || rereadRequired}
+            onClick={save}
+          >
             {saving ? (zh ? "保存中…" : "Saving…") : zh ? "保存" : "Save"}
           </Button>
           <AIReqDiscardDraftButton

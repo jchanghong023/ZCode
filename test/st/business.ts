@@ -23,6 +23,19 @@ function blocked(message: string, cause?: unknown): Error {
   return new Error(`ST 前置阻塞：${message}`, { cause });
 }
 
+export async function readRoleMemberDirectory(admin: STClient, employeeId: string) {
+  const { members } = await admin.call("allowlist.read", []);
+  const { employeeNumber, nameZh, nameEn, nickname } = requireConfig(
+    members.find(({ account }) => account === employeeId),
+    `系统白名单中的角色测试账号 ${employeeId}`,
+  );
+  const zh = nameZh || nameEn || nickname;
+  return {
+    employeeNumber,
+    name: zh ? { zh, en: nameEn || nameZh || nickname } : undefined,
+  };
+}
+
 function publicFixture(remote: AIReqRemoteWorkflow, fixture: RequirementFixture) {
   const { projectId, irId, releaseId } = fixture;
   const key = requirementKey(fixture);

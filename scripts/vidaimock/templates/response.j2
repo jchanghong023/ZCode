@@ -64,7 +64,7 @@
     {{- scout_stage -}}
   {%- elif req.model == "zcode-child" -%}
     {{- agent::stage(req=req) -}}
-  {%- elif messages | length > 0 and req.model in ["zcode-chat", "zcode-tools", "zcode-agent", "zcode-requirements"] -%}
+  {%- elif messages | length > 0 and req.model in ["zcode-chat", "zcode-tools", "zcode-agent", "zcode-requirements", "zcode-review-reconfigured"] -%}
     {%- set phase = knowledge::stage(req=req) -%}
     {%- if phase == "" -%}{%- set phase = native::stage(req=req) -%}{%- endif -%}
     {%- if phase == "" and (aireq_discussion or encoded_messages is containing("reviewId")) -%}

@@ -164,7 +164,9 @@ for (const [zone, agent, reader] of [
     await expect(picker).toContainText(requirementsModelId);
     if (zone === "yellow") {
       await expect(chat.workspace.getByText("暂无文档", { exact: true })).toBeVisible();
-      await expect(chat.workspace.getByText("生成文档后即可发起评审。", { exact: true })).toBeVisible();
+      await expect(
+        chat.workspace.getByText("生成文档后即可发起评审。", { exact: true }),
+      ).toBeVisible();
     }
     await chat.workspace.getByRole("button", { name: "查看云龙原文", exact: true }).click();
     await expect(
@@ -193,7 +195,9 @@ for (const [zone, agent, reader] of [
       }
       await expect(picker).toHaveAccessibleName(defaultModel);
       await picker.hover();
-      await expect(page.getByRole("tooltip", { name: /^选择模型/ })).toContainText(requirementsModelId);
+      await expect(page.getByRole("tooltip", { name: /^选择模型/ })).toContainText(
+        requirementsModelId,
+      );
       await chat.composer.hover();
     }
     await configureRoles.click();
@@ -210,6 +214,7 @@ for (const [zone, agent, reader] of [
     await chat.send.click();
     await expect(chat.stop).toBeVisible();
     await expect(picker).toBeDisabled();
+    await expect(configureRoles).toBeDisabled();
     await expectSingleModelControls();
     await chat.stop.click();
     await expect(chat.stop).toBeHidden();
@@ -403,6 +408,22 @@ for (const [zone, agent, reader] of [
     await expect(bubble(unknown)).toHaveCount(0);
     await expect(stop).toBeHidden();
 
+    const copyError = composerGroup
+      .getByTestId("chat-error-banner")
+      .getByRole("button", { name: "复制", exact: true });
+    const errorCopied = page.getByRole("status").filter({ hasText: "已复制错误说明" });
+    const origin = new URL(page.url()).origin;
+    await page.context().grantPermissions([], { origin });
+    await copyError.click();
+    await expect(page.getByRole("alert").filter({ hasText: /^复制报错信息失败/ })).toBeVisible();
+    await expect(errorCopied).toHaveCount(0);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    await copyError.click();
+    await expect(errorCopied).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toContain("当前会话不支持此命令或技能。");
+
     await composer.fill("");
     await composer.pressSequentially(skill);
     await expect(slashPanel).toHaveCount(0);
@@ -476,8 +497,15 @@ for (const [zone, agent, reader] of [
     const peer = await browser.newContext({ locale: "zh-CN" });
     try {
       const otherPage = await peer.newPage();
-      const { reconnected, resubscribed, arm, faultedRequest, retriedRequests, oldRefs, oldSessionId } =
-        await disconnectOneAttachmentRead(otherPage);
+      const {
+        reconnected,
+        resubscribed,
+        arm,
+        faultedRequest,
+        retriedRequests,
+        oldRefs,
+        oldSessionId,
+      } = await disconnectOneAttachmentRead(otherPage);
       await otherPage.goto(e2eWebOrigin(zone));
       await signIn(otherPage, reader);
       await openProject(otherPage, project);
@@ -511,6 +539,32 @@ for (const [zone, agent, reader] of [
         await otherPage.keyboard.press("Escape");
         await expect(preview).toBeHidden();
       }
+
+      // 有真实接收方时保存标注只增加草稿附件，不发送消息。
+      await chat.timeline
+        .getByRole("button", { name: "打开图片预览", exact: true })
+        .filter({ has: page.getByAltText(sketchName, { exact: true }) })
+        .click();
+      const editPreview = page.getByRole("dialog", { name: sketchName, exact: true });
+      const editImage = editPreview.getByRole("img", { name: sketchName, exact: true });
+      await editPreview.getByRole("button", { name: "圈画", exact: true }).click();
+      await editPreview.getByRole("button", { name: "矩形", exact: true }).click();
+      const box = (await editImage.boundingBox())!;
+      await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7);
+      await page.mouse.up();
+      const addMarked = editPreview.getByRole("button", { name: "添加到聊天", exact: true });
+      await expect(addMarked).toBeVisible();
+      await addMarked.click();
+      await expect(editPreview).toBeHidden();
+      const editedName = sketchName.replace(/\.png$/, "-edited.png");
+      const editedImage = chat.composerGroup.getByAltText(editedName, { exact: true });
+      const editedBytes = await imageBytes(editedImage);
+      expect(editedBytes.slice(0, 8)).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+      expect(editedBytes).not.toEqual(sketchBytes);
+      await expect(other.timeline.getByAltText(editedName, { exact: true })).toHaveCount(0);
+      await chat.composerGroup.getByRole("button", { name: `移除附件：${editedName}` }).click();
 
       // 单附件真实断链：只让目标 ref 的读取失败，正常重连后必须显式点击同一引用才重试。
       arm();

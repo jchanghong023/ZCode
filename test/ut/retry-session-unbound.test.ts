@@ -8,6 +8,7 @@ import {
 } from "../../packages/server/src/aireq/production-store.js";
 import { sessionRef } from "../../packages/server/src/aireq/session-refs.js";
 import { AIReqService } from "../../packages/server/src/aireq/service.js";
+import { seedAnonymousAllowlist } from "../anonymous-allowlist.js";
 
 const projectId = "project-retry";
 const irId = "IR900004";
@@ -33,7 +34,10 @@ it("retrySession 对未绑定的独占预留会话明确拒绝", async () => {
     documentHistory: [],
     documentReviews: [],
   };
-  const bootstrap = new ProductionStore("red", join(root, "red"), join(root, "exchange"));
+  const data = join(root, "red");
+  // 普通工号先通过准入，才能验证未绑定会话被拒绝。
+  seedAnonymousAllowlist(data);
+  const bootstrap = new ProductionStore("red", data, join(root, "exchange"));
   try {
     bootstrap.set("workflow", {
       revision: 1,
@@ -68,7 +72,7 @@ it("retrySession 对未绑定的独占预留会话明确拒绝", async () => {
     bootstrap.db.close();
   }
 
-  const store = openProduction("red", join(root, "red"), join(root, "exchange"));
+  const store = openProduction("red", data, join(root, "exchange"));
   try {
     const service = new AIReqService({
       publish: async () => ({

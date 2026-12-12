@@ -99,6 +99,25 @@ async function resolveWebBootstrap(): Promise<WebBootstrapResult> {
   return { wsUrl: `${resolveDefaultWsOrigin()}/ws` };
 }
 
+async function probeAdmissionDenied(url: URL, lifetime: AbortSignal): Promise<boolean> {
+  if (lifetime.aborted) return false;
+  url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+  // 准入探测是尽力而为。旧浏览器缺少 AbortSignal.any/timeout 时也必须能回到重试。
+  const probe = new AbortController();
+  const cancel = () => probe.abort();
+  const timer = setTimeout(cancel, 2000);
+  lifetime.addEventListener("abort", cancel, { once: true });
+  try {
+    const response = await fetch(url, { cache: "no-store", signal: probe.signal });
+    return response.status === 403 && (await response.json())?.error?.code === "NOT_ALLOWLISTED";
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    lifetime.removeEventListener("abort", cancel);
+  }
+}
+
 async function bootstrapWebApp(generation: number, employeeNumber: string) {
   const isCurrentEntry = () =>
     generation === entryGeneration && employeeEntry.employeeNumber === employeeNumber;
@@ -267,17 +286,8 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
       closeActiveSocket();
       closed = true;
       // 浏览器不公开升级失败的 HTTP 状态，从同一个入口读取白名单拒绝原因。
-      if (!admissionDenied) {
-        nativeUrl.protocol = nativeUrl.protocol === "wss:" ? "https:" : "http:";
-        const response = await fetch(nativeUrl, {
-          cache: "no-store",
-          signal: AbortSignal.any([connectionLifetime.signal, AbortSignal.timeout(2000)]),
-        }).catch(() => undefined);
-        if (disposed || !isCurrentEntry()) return;
-        admissionDenied =
-          response?.status === 403 &&
-          (await response.json().catch(() => undefined))?.error?.code === "NOT_ALLOWLISTED";
-      }
+      if (!admissionDenied)
+        admissionDenied = await probeAdmissionDenied(nativeUrl, connectionLifetime.signal);
       if (disposed || !isCurrentEntry()) return;
       if (admissionDenied) {
         denyAdmission();

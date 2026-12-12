@@ -348,7 +348,15 @@ export function MentionPlugin({
         noticeText: group.noticeText ?? null,
         emptyText: group.emptyText,
       })),
-    [intl, panelGroups, workspacePath, activeTrigger?.trigger, isSessionTrigger, onOpenSession, closePanelAfterOpen],
+    [
+      intl,
+      panelGroups,
+      workspacePath,
+      activeTrigger?.trigger,
+      isSessionTrigger,
+      onOpenSession,
+      closePanelAfterOpen,
+    ],
   );
 
   useEffect(() => {
@@ -648,7 +656,16 @@ export function MentionPlugin({
       unregisterEscape();
       unregisterBlur();
     };
-  }, [editor, flatItems, isOpen, selectOption, selectedIndex, selectedOpenTarget, onOpenSession, closePanelAfterOpen]);
+  }, [
+    editor,
+    flatItems,
+    isOpen,
+    selectOption,
+    selectedIndex,
+    selectedOpenTarget,
+    onOpenSession,
+    closePanelAfterOpen,
+  ]);
 
   const panelTitle = intl.formatMessage({ id: "chat.mention.title" });
   const panelDescription = hasActiveQuery

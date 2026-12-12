@@ -87,14 +87,20 @@ export function AIReqDetailScope({
     if (!projectId || !irId || !view)
       throw new Error(zh ? "请重新读取当前需求。" : "Reload the requirement.");
     const target = { projectId, irId };
-    const result = await source.command(
-      { type: "confirmDocumentVersion", ...target, snapshot },
-      target,
-      view.revision,
-    );
-    if (result.receipt.status === "failed") {
-      if (result.documentValidation) return result.documentValidation;
-      throw new Error(result.receipt.error);
+    try {
+      const result = await source.command(
+        { type: "confirmDocumentVersion", ...target, snapshot },
+        target,
+        view.revision,
+      );
+      if (result.receipt.status === "failed") {
+        if (result.documentValidation) return result.documentValidation;
+        throw new Error(result.receipt.error);
+      }
+    } catch (cause) {
+      // 服务端在版本已确认时直接拒绝 RPC，回读实际定版记录而不是解析错误文案。
+      await refresh();
+      throw cause;
     }
     await refresh();
   };

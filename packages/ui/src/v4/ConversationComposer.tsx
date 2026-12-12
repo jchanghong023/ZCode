@@ -93,7 +93,6 @@ import type { LexicalChatInputHandle } from "@/LexicalChatInput.js";
 import { ChatPromptEditor } from "@/prompt-editor/ChatPromptEditor.js";
 import { useAttachmentFileDragging } from "@/prompt-editor/useAttachmentFileDragging.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { advanceComposerDraftRevision } from "@/v4/composer/composerDraftRevision.js";
 import { useComposerClientNamespace, useOptionalServices } from "@/hooks/useServices.js";
 import { logger } from "@/logger.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
@@ -159,8 +158,6 @@ import {
   serializeComposerPromptContexts,
 } from "@/v4/composer/composerPromptContexts.js";
 import { useCodeCommentContexts } from "@/v4/composer/useCodeCommentContexts.js";
-import { useWebElementContexts } from "@/v4/composer/useWebElementContexts.js";
-import type { WebElementContextComposerAttachment } from "@/lib/webElementContext.js";
 import { usePptxElementReferences } from "@/v4/composer/usePptxElementReferences.js";
 import { PptxElementReferenceChip } from "@/v4/composer/PptxElementReferenceChip.js";
 import { useOpenPptxElementReference } from "@/v4/composer/useOpenPptxElementReference.js";
@@ -183,12 +180,13 @@ import {
   resolveV4ComposerConfigPickerState,
   type V4ComposerConfigPicker,
 } from "@/v4/composer/configPickerState.js";
-import { WebElementContextAttachmentChip } from "@/v4/composer/WebElementContextAttachmentChip.js";
-import { ElementMentionSyncPlugin } from "@/v4/composer/ElementMentionSyncPlugin.js";
 import { ConversationSelectionReferenceChip } from "@/v4/composer/ConversationSelectionReferenceChip.js";
 import type { AttachmentPutFn } from "@/v4/composer/attachmentUpload.js";
 import type { ComposerSubmissionConfig } from "@/v4/composer/composerSubmissionConfig.js";
-import { pendingCommandRegistry, type PendingCommandRegistry } from "@/v4/pendingCommandRegistry.js";
+import {
+  pendingCommandRegistry,
+  type PendingCommandRegistry,
+} from "@/v4/pendingCommandRegistry.js";
 import { useReturnedConversationInputs } from "@/v4/useReturnedConversationInputs.js";
 import {
   remapUnsettledComposerSubmission,
@@ -464,8 +462,6 @@ export interface ConversationComposerProps {
    */
   backgroundWorkOpenTarget?: "panel" | "workflow-run";
   runningSubagentCount?: number;
-  /** context usage 面板的 /compact 入口（宿主走 v4 compact 命令）。 */
-  onSendCompressionCommand?: (command: string) => void;
   /** v4 会话级错误（snapshot.control.lastError），展示在输入框上方。 */
   error?: ZCodeUiError | null;
   onDismissError?: () => void;
@@ -558,7 +554,6 @@ function ConversationComposerImpl({
   onOpenRunningBackgroundWorks,
   backgroundWorkOpenTarget = "panel",
   runningSubagentCount = 0,
-  onSendCompressionCommand,
   error,
   onDismissError,
   onOpenModelSettings,
@@ -673,7 +668,6 @@ function ConversationComposerImpl({
     (next: string) => {
       textRef.current = next;
       contentRevisionRef.current += 1;
-      advanceComposerDraftRevision(workspacePath, workspaceIdentity);
       const nextPresence = { raw: next.length > 0, trimmed: next.trim().length > 0 };
       const currentPresence = textPresenceRef.current;
       if (
@@ -686,7 +680,7 @@ function ConversationComposerImpl({
       onInputPreview?.({ text: next });
       if (composerInputPreview) setPreviewText(next);
     },
-    [onInputPreview, composerInputPreview, workspaceIdentity, workspacePath],
+    [onInputPreview, composerInputPreview],
   );
   useEffect(() => {
     setPreviewText(textRef.current);
@@ -750,41 +744,6 @@ function ConversationComposerImpl({
     id: "chat.attachments.preview.openVideo",
   });
   const hasAttachments = attachmentsApi.hasAttachments;
-  const {
-    contexts: webElementContexts,
-    hasContexts: hasWebElementContexts,
-    removeContext: removeWebElementContext,
-    clearContexts: clearWebElementContexts,
-    removeSentContexts: removeSentWebElementContexts,
-  } = useWebElementContexts({
-    workspacePath,
-    workspaceIdentity,
-    scopeId: draftScopeId,
-  });
-  // 历史消息恢复出的网页引用保留原来的正文 token 或独立标签。
-  const [inlineWebElementContexts, pillWebElementContexts] = useMemo(() => {
-    const inline: WebElementContextComposerAttachment[] = [];
-    const pill: WebElementContextComposerAttachment[] = [];
-    for (const context of webElementContexts) (context.inline ? inline : pill).push(context);
-    return [inline, pill];
-  }, [webElementContexts]);
-  const elementMentions = useMemo(
-    () =>
-      inlineWebElementContexts.map((context) => ({
-        id: context.id,
-        label: context.accessibleName || context.text || context.tagName.toLowerCase(),
-      })),
-    [inlineWebElementContexts],
-  );
-  const elementMentionPlugin = useMemo(
-    () => (
-      <ElementMentionSyncPlugin
-        mentions={elementMentions}
-        onRemovedByUser={(ids) => ids.forEach(removeWebElementContext)}
-      />
-    ),
-    [elementMentions, removeWebElementContext],
-  );
   const {
     references: pptxElementReferences,
     hasReferences: hasPptxElementReferences,
@@ -1378,14 +1337,12 @@ function ConversationComposerImpl({
     hasText ||
     hasAttachments ||
     hasCodeCommentContexts ||
-    hasWebElementContexts ||
     hasPptxElementReferences ||
     hasConversationSelectionReferences;
   const hasComposerDraftContent =
     textPresence.raw ||
     hasAttachments ||
     hasCodeCommentContexts ||
-    hasWebElementContexts ||
     hasPptxElementReferences ||
     hasConversationSelectionReferences;
   // choice 保留正常发送按钮；提交后由 SessionPane 按 slash 语义决定是否弹确认框。
@@ -1434,8 +1391,6 @@ function ConversationComposerImpl({
       const hasPendingAttachments = attachmentsApi.attachments.length > 0;
       const currentCodeCommentContexts = getCodeCommentContexts();
       const hasPendingCodeCommentContexts = currentCodeCommentContexts.length > 0;
-      const currentWebElementContexts = webElementContexts;
-      const hasPendingWebElementContexts = currentWebElementContexts.length > 0;
       const currentPptxElementReferences = pptxElementReferences;
       const hasPendingPptxElementReferences = currentPptxElementReferences.length > 0;
       const currentConversationSelections = conversationSelectionReferences;
@@ -1455,7 +1410,6 @@ function ConversationComposerImpl({
         (!trimmed &&
           !hasPendingAttachments &&
           !hasPendingCodeCommentContexts &&
-          !hasPendingWebElementContexts &&
           !hasPendingPptxElementReferences &&
           !hasPendingConversationSelections) ||
         pendingRef.current ||
@@ -1541,7 +1495,6 @@ function ConversationComposerImpl({
         // v4 字节附件由发送命令接纳；只结算提交时冻结的 scope，不再调用宿主路径转移服务。
         attachmentsApi.clearAttachments(submittedAttachmentIds, submittedAttachmentScopeKey);
         currentCodeCommentContexts.forEach(removeCodeCommentContext);
-        removeSentWebElementContexts(currentWebElementContexts.map((context) => context.id));
         currentPptxElementReferences.forEach((reference) =>
           removePptxElementReference(reference.id),
         );
@@ -1602,8 +1555,7 @@ function ConversationComposerImpl({
         if (readyAttachmentRefs === null) {
           return;
         }
-        // 外部上下文不走协议附件；按 selection -> code comment -> web -> PPTX 的固定尾块顺序
-        // 序列化，历史 user row 才能按相反顺序无损解析并隐藏内部 prompt block。
+        // 正文中的上下文尾块按历史解析顺序的反向序列化；网页元素仅从旧消息读取。
         //
         // 分享 handover 不在这里序列化：share URL 块纯粹是 renderer 自产自销（CLI/shared
         // 里没有任何东西解析它），唯一作用是驱动一个已被产品裁掉的 chip，代价却是把一个
@@ -1612,13 +1564,11 @@ function ConversationComposerImpl({
         const promptText = serializeComposerPromptContexts(trimmed, {
           codeComments: currentCodeCommentContexts,
           conversationSelections: [],
-          webElements: currentWebElementContexts,
           pptxElements: currentPptxElementReferences,
         });
         const contextAttachmentCount = countComposerPromptContexts({
           codeComments: currentCodeCommentContexts,
           conversationSelections: currentConversationSelections,
-          webElements: currentWebElementContexts,
           pptxElements: currentPptxElementReferences,
         });
         if (trimmed) {
@@ -1725,11 +1675,9 @@ function ConversationComposerImpl({
       removeCodeCommentContext,
       removeConversationSelectionReference,
       removePptxElementReference,
-      removeSentWebElementContexts,
       sessionId,
       snapshotDraftOfEditor,
       updateText,
-      webElementContexts,
       pptxElementReferences,
       workspaceKey,
       promptHistoryScopeKey,
@@ -1940,7 +1888,6 @@ function ConversationComposerImpl({
     if (
       !hasAttachments &&
       codeCommentContexts.length === 0 &&
-      pillWebElementContexts.length === 0 &&
       pptxElementReferences.length === 0 &&
       conversationSelectionReferences.length === 0
     ) {
@@ -2219,7 +2166,6 @@ function ConversationComposerImpl({
           </Attachments>
         ) : null}
         {codeCommentContexts.length > 0 ||
-        pillWebElementContexts.length > 0 ||
         pptxElementReferences.length > 0 ||
         conversationSelectionReferences.length > 0 ? (
           <div
@@ -2230,11 +2176,6 @@ function ConversationComposerImpl({
               comments={codeCommentContexts}
               onRemove={removeCodeCommentContext}
               onRemoveAll={clearCodeCommentContexts}
-            />
-            <WebElementContextAttachmentChip
-              contexts={pillWebElementContexts}
-              onRemove={removeWebElementContext}
-              onRemoveAll={clearWebElementContexts}
             />
             <PptxElementReferenceChip
               references={pptxElementReferences}
@@ -2268,7 +2209,6 @@ function ConversationComposerImpl({
     attachmentsApi,
     clearCodeCommentContexts,
     clearConversationSelectionReferences,
-    clearWebElementContexts,
     clearPptxElementReferences,
     codeCommentContexts,
     composerMediaPreviewItems,
@@ -2278,10 +2218,8 @@ function ConversationComposerImpl({
     locale,
     removeCodeCommentContext,
     removeConversationSelectionReference,
-    removeWebElementContext,
     removePptxElementReference,
     conversationSelectionReferences,
-    pillWebElementContexts,
     pptxElementReferences,
     onOpenCodeViewer,
     openPptxElementReference,
@@ -2375,7 +2313,6 @@ function ConversationComposerImpl({
               onSelectModel={handleSelectModel}
               onSelectThought={onSelectThought}
               onSwitchMode={onSwitchMode}
-              onSendCompressionCommand={onSendCompressionCommand}
               onOpenModelSettings={onOpenModelSettings}
             />
           </span>
@@ -2486,7 +2423,6 @@ function ConversationComposerImpl({
       modelSelectionState,
       modelSelectionView,
       onSelectThought,
-      onSendCompressionCommand,
       onOpenModelSettings,
       onSwitchMode,
       pending,
@@ -2685,7 +2621,6 @@ function ConversationComposerImpl({
         >
           <ChatPromptEditor
             inputLabel={composerAriaLabel}
-            extraPlugins={elementMentionPlugin}
             workspacePath={workspacePath}
             workspaceIdentity={workspaceIdentity}
             taskId={sessionId}
@@ -2720,7 +2655,6 @@ function ConversationComposerImpl({
               // 导致空文本仅附代码评论时 Enter 被编辑器判为空，必须改点发送按钮。
               hasCodeCommentContexts ||
               hasAttachments ||
-              hasWebElementContexts ||
               hasPptxElementReferences ||
               hasConversationSelectionReferences
             }

@@ -9,16 +9,6 @@ export interface ImagePreviewDialogItem {
   src?: string;
 }
 
-interface PreviewOffset {
-  x: number;
-  y: number;
-}
-
-interface PreviewSize {
-  height: number;
-  width: number;
-}
-
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 // 预览动作进行中会锁住关闭入口，读取必须有上限，网络卡住时不能让预览永远关不掉。
 const DOWNLOAD_TIMEOUT_MS = 30_000;
@@ -50,20 +40,6 @@ function imageDownloadFilename(item: ImagePreviewDialogItem, mediaType = item.me
     !knownExtension || (sourceExtension === "jpeg" ? "jpg" : sourceExtension) === knownExtension;
   const extension = (compatible ? sourceExtension : undefined) ?? knownExtension ?? "bin";
   return `${safeDownloadBaseName(item)}.${extension}`;
-}
-
-export function clampImagePreviewOffset(
-  offset: PreviewOffset,
-  scale: number,
-  imageSize: PreviewSize,
-  viewportSize: PreviewSize,
-): PreviewOffset {
-  const maxX = Math.max(0, (imageSize.width * scale - viewportSize.width) / 2);
-  const maxY = Math.max(0, (imageSize.height * scale - viewportSize.height) / 2);
-  return {
-    x: maxX === 0 ? 0 : Math.min(maxX, Math.max(-maxX, offset.x)),
-    y: maxY === 0 ? 0 : Math.min(maxY, Math.max(-maxY, offset.y)),
-  };
 }
 
 function safeDownloadBaseName(item: ImagePreviewDialogItem) {

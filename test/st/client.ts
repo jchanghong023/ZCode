@@ -240,8 +240,11 @@ interface ChatSTClient {
   clientId: string;
   probeRpc: RpcProbe;
 }
-export function connectChatST(clientId: string = crypto.randomUUID()): Promise<ChatSTClient> {
-  const url = new URL("/ws/chat", config.baseUrl);
+export function connectChatST(
+  clientId: string = crypto.randomUUID(),
+  origin = config.baseUrl,
+): Promise<ChatSTClient> {
+  const url = new URL("/ws/chat", origin);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("clientId", clientId);
 

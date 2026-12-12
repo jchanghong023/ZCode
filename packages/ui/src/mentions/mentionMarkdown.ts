@@ -87,10 +87,6 @@ export function buildSessionMentionMarkdown(sessionId: string, label?: string): 
  */
 export const ELEMENT_MENTION_SCHEME = "zcode-element://";
 
-export function buildElementMentionMarkdown(label: string, referenceId: string): string {
-  return `[${escapeMarkdownLabel(`@${label}`)}](${ELEMENT_MENTION_SCHEME}${escapeMarkdownDestination(referenceId)})`;
-}
-
 type MentionTextPart =
   | { type: "text"; text: string }
   | { type: "file"; label: string; href: string }

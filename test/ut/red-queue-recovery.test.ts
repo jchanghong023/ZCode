@@ -95,9 +95,7 @@ it("红区启动钩子先恢复接纳来源再投递：暂不可投递项保留�
   try {
     stop = startRedZoneImport(store);
     const queued = () =>
-      new Set(
-        store.entries<typeof noDir>(sharedPublicationPrefix).map(([key]) => key),
-      );
+      new Set(store.entries<typeof noDir>(sharedPublicationPrefix).map(([key]) => key));
     expect(queued()).toEqual(
       new Set([
         JSON.stringify([noDir.projectId, noDir.irId]),

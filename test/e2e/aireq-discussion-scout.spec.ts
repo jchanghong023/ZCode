@@ -73,7 +73,6 @@ const localCommand = "/session";
 const safeSessionReport = /Fast tier:/;
 const privateSessionFields = /(?:^|\s)(?:Session|Title|CWD):/;
 
-
 async function holdLinuxRead(path: string) {
   if (process.platform !== "linux") return;
   // Linux 文件租约会阻塞另一进程打开真实文件，直到浏览器已观察到工具执行中。
@@ -134,7 +133,6 @@ async function expectDeniedSend(
     reasonCode: "fault.conversation.subagentUnavailable",
   });
 }
-
 
 function rpcFrame(message: string | Buffer) {
   if (
@@ -779,7 +777,9 @@ for (const [zone, agent] of [
 }
 
 const timingScenario = scenario("yellow");
-test(`黄区需求讨论：${timingScenario.Agent} 计时递增，完整回复替换不相交的尾页`, async ({ page }) => {
+test(`黄区需求讨论：${timingScenario.Agent} 计时递增，完整回复替换不相交的尾页`, async ({
+  page,
+}) => {
   const { Agent, subagent, proof, proofFile, secondProofFile, prompt, dispatch, secondReport } =
     timingScenario;
   test.skip(process.platform !== "linux", `使用 Linux 文件租约保持 ${Agent} 正在读取`);
@@ -1014,9 +1014,7 @@ test(`红区方案讨论：主代理回复后保持 ${volumeRed.Agent} 后台状
 
   const strip = chat.workspace.getByRole("group", { name: "代理对话", exact: true });
   const background = strip.getByText("1 个子代理在后台运行", { exact: true });
-  await expect(
-    chat.timeline.getByText("已安排 Scout 在后台调研。", { exact: true }),
-  ).toBeVisible();
+  await expect(chat.timeline.getByText("已安排 Scout 在后台调研。", { exact: true })).toBeVisible();
   await expect(background).toBeVisible();
   await expect(chat.composer).toBeEditable();
   await expect(chat.stop).toBeHidden();

@@ -1,6 +1,3 @@
-const WEB_ELEMENT_CONTEXT_BLOCK_TITLE = "# Web page elements:";
-const MAX_MARKDOWN_FIELD_LENGTH = 8_000;
-
 interface WebElementStyleSummary {
   color?: string;
   backgroundColor?: string;
@@ -39,109 +36,7 @@ interface ParsedWebElementContextPrompt {
   webElementContexts: WebElementContextComposerAttachment[];
 }
 
-export function getWebElementContextWorkspaceKey(
-  workspacePath: string,
-  workspaceIdentity?: string,
-) {
-  return workspaceIdentity?.trim() || workspacePath;
-}
-
-function truncateMarkdownValue(value: string | undefined) {
-  if (!value) {
-    return "";
-  }
-
-  const normalized = value.trim();
-  return normalized.length > MAX_MARKDOWN_FIELD_LENGTH
-    ? `${normalized.slice(0, MAX_MARKDOWN_FIELD_LENGTH)}\n\n[truncated]`
-    : normalized;
-}
-
-function appendOptionalLine(lines: string[], label: string, value: string | undefined) {
-  const normalized = truncateMarkdownValue(value);
-  if (normalized) {
-    lines.push(`${label}: ${normalized}`);
-  }
-}
-
-function formatAttributes(attributes: Record<string, string> | undefined) {
-  if (!attributes || Object.keys(attributes).length === 0) {
-    return "";
-  }
-
-  return Object.entries(attributes)
-    .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-    .join(" ");
-}
-
-function formatFont(style: WebElementStyleSummary | undefined) {
-  if (!style?.fontSize && !style?.fontFamily) {
-    return "";
-  }
-  return [style.fontSize, style.fontFamily].filter(Boolean).join(" ");
-}
-
-function buildWebElementContextMarkdown(payload: WebElementContextComposerAttachment) {
-  const lines = [
-    `## Element ${payload.ordinal}`,
-    // 正文里的元素 token 是 [@名称](zcode-element://id)，靠这一行对到这个元素
-    ...(payload.inline ? [`Reference: zcode-element://${payload.id}`] : []),
-    `URL: ${payload.pageUrl}`,
-    `Title: ${payload.pageTitle || "(untitled)"}`,
-    `Tag: ${payload.tagName.toLowerCase()}`,
-  ];
-
-  appendOptionalLine(lines, "Role", payload.role);
-  appendOptionalLine(lines, "Accessible name", payload.accessibleName);
-  appendOptionalLine(lines, "Selector", payload.selector);
-  appendOptionalLine(lines, "XPath", payload.xpath);
-  appendOptionalLine(lines, "Attributes", formatAttributes(payload.attributes));
-  appendOptionalLine(lines, "Color", payload.style?.color);
-  appendOptionalLine(lines, "Background", payload.style?.backgroundColor);
-  appendOptionalLine(lines, "Font", formatFont(payload.style));
-  appendOptionalLine(lines, "Font weight", payload.style?.fontWeight);
-  appendOptionalLine(lines, "Display", payload.style?.display);
-
-  if (payload.rect) {
-    lines.push(
-      `Rect: x=${Math.round(payload.rect.x)}, y=${Math.round(payload.rect.y)}, width=${Math.round(payload.rect.width)}, height=${Math.round(payload.rect.height)}`,
-    );
-  }
-
-  const text = truncateMarkdownValue(payload.text);
-  if (text) {
-    lines.push("", "Text:", "```", text, "```");
-  }
-
-  const nearbyText = truncateMarkdownValue(payload.nearbyText);
-  if (nearbyText) {
-    lines.push("", "Nearby context:", "```", nearbyText, "```");
-  }
-
-  const htmlExcerpt = truncateMarkdownValue(payload.htmlExcerpt);
-  if (htmlExcerpt) {
-    lines.push("", "HTML excerpt:", "```html", htmlExcerpt, "```");
-  }
-
-  return lines.join("\n");
-}
-
-export function buildPromptWithWebElementContexts(
-  text: string,
-  contexts: readonly WebElementContextComposerAttachment[],
-) {
-  const content = text.trimEnd();
-  if (contexts.length === 0) {
-    return content.trim();
-  }
-
-  const contextBlock = `${WEB_ELEMENT_CONTEXT_BLOCK_TITLE}\n\n${contexts
-    .map((context) => buildWebElementContextMarkdown(context))
-    .join("\n\n")}`;
-
-  return `${content}${content ? "\n\n" : ""}${contextBlock}`.trim();
-}
-
+// 只读取历史消息里已有的网页元素尾块，不再生成新的引用块。
 function readField(rawItem: string, label: string) {
   const match = new RegExp(`^${label}:\\s*(.*)$`, "m").exec(rawItem);
   return match?.[1]?.trim() ?? "";

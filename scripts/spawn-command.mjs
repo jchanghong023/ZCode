@@ -10,6 +10,8 @@ if (!/^pnpm@\d+\.\d+\.\d+$/.test(packageManager ?? "")) {
   throw new Error("package.json must pin pnpm in packageManager");
 }
 
+export const pinnedPnpmVersion = packageManager.slice("pnpm@".length);
+
 // 由当前 Bun 执行固定版本的 pnpm，绕开系统 shim。
 export function pnpmArgs(args) {
   return ["x", "--bun", "--package", packageManager, "pnpm", ...args];

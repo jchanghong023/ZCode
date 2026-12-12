@@ -77,24 +77,23 @@ export function useSkillsMentionProvider(
     enabled: enabled && commands === undefined,
   });
 
-  const allItems = useMemo(
-    () => {
-      if (!commands) return mapSkillsToMentionItemsForTest(filterSkillsForProvider(skills), locale);
-      return commands.flatMap(({ source, name, description }): MentionItem[] => {
-        if (source !== "skill") return [];
-        const label = name.slice("skill:".length);
-        return [{
+  const allItems = useMemo(() => {
+    if (!commands) return mapSkillsToMentionItemsForTest(filterSkillsForProvider(skills), locale);
+    return commands.flatMap(({ source, name, description }): MentionItem[] => {
+      if (source !== "skill") return [];
+      const label = name.slice("skill:".length);
+      return [
+        {
           id: name,
           category: "skills",
           label,
           description,
           value: label,
           markdown: buildSkillMentionMarkdown(label),
-        }];
-      });
-    },
-    [commands, locale, skills],
-  );
+        },
+      ];
+    });
+  }, [commands, locale, skills]);
 
   const items = useMemo(
     () =>

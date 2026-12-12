@@ -223,8 +223,11 @@ test("首发回执断线后查询原命令；核对中断保留草稿，恢复�
   expect(mutations).toHaveLength(1);
 });
 
-test.describe("紧凑视口", () => {
-  test("手动核对原发送回执不重放命令，也不清除查询期间更新的草稿", async ({ page, isMobile }) => {
+for (const editDraft of [false, true]) {
+  test(`紧凑视口切换目录后核对原首发回执${editDraft ? "保留新草稿及附件" : "清除已发草稿"}`, async ({
+    page,
+    isMobile,
+  }) => {
     test.setTimeout(60_000);
     const sent = "Receipt manual compact: Chat E2E restore anonymous conversation 01";
     const edited = "New draft edited while the original receipt is being checked";
@@ -331,21 +334,42 @@ test.describe("紧凑视口", () => {
     await expect(check).toBeHidden();
     await expect(checking).toBeVisible();
     await expect(composer).toHaveText(sent);
-    await activate(composer, isMobile);
-    await expect(composer).toBeFocused();
-    await composer.fill(edited);
-    await expect(composer).toHaveText(edited);
+    await page.setViewportSize(initialViewport);
+    const newWorkspace = await selectReceiptWorkspace(page, isMobile);
+    await expect(composer).toHaveText(sent);
+    const newFile = chat.getByRole("button", { name: "移除附件：later.txt", exact: true });
+    if (editDraft) {
+      await activate(composer, isMobile);
+      await expect(composer).toBeFocused();
+      await composer.fill(edited);
+      await activate(chat.getByRole("button", { name: "添加", exact: true }), isMobile);
+      const [chooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        activate(page.getByRole("button", { name: "上传文件", exact: true }), isMobile),
+      ]);
+      await chooser.setFiles({
+        name: "later.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("After the original send"),
+      });
+      await expect(newFile).toBeVisible();
+    }
+    await expect(composer).toHaveText(editDraft ? edited : sent);
     expect(mutations).toHaveLength(1);
     heldLookup!.deliver();
 
     await expect(checking).toBeHidden();
     await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
-    await expect(composer).toHaveText(edited);
-    await expect(send).toBeEnabled();
+    await expect(composer).toHaveText(editDraft ? edited : "");
+    if (editDraft) {
+      await expect(newFile).toBeVisible();
+      await expect(send).toBeEnabled();
+    } else {
+      await expect(send).toBeDisabled();
+    }
 
-    // Restore this device's viewport for the separate persisted-history assertion.
-    await page.setViewportSize(initialViewport);
     await openRecent(page, isMobile);
+    await expect(projectPicker(page, isMobile)).toHaveAccessibleName(`选择项目：${newWorkspace}`);
     const session = receiptSession(page, workspace, /^Receipt manual compact:/);
     await expect(session).toHaveCount(1);
     await activate(session, isMobile);
@@ -359,7 +383,7 @@ test.describe("紧凑视口", () => {
     expect(mutations).toHaveLength(1);
     expect(lookups).toEqual([{ workspacePath, commands: [key] }]);
   });
-});
+}
 
 test("后续发送回执未知时仍能停止；原提交者可查询，另一匿名浏览器查不到", async ({
   page,

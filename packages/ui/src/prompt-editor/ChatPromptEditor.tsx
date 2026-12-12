@@ -18,7 +18,10 @@ import {
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useIsMobileTextInputViewport } from "@/lib/mobileTextInput.js";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
-import { ChatPromptActionMenu, type AttachmentChoice } from "@/prompt-editor/ChatPromptActionMenu.js";
+import {
+  ChatPromptActionMenu,
+  type AttachmentChoice,
+} from "@/prompt-editor/ChatPromptActionMenu.js";
 import { useComposerToolbarFit } from "@/prompt-editor/useComposerToolbarFit.js";
 
 function runAfterFrame(callback: () => void) {
@@ -77,7 +80,6 @@ export function ChatPromptEditor({
   onFocus,
   onPaste,
   conversationCommands,
-  extraPlugins,
   enableMentionPanel,
   enableAtMentionPanel,
   enableSlashCommandPanel,
@@ -145,8 +147,6 @@ export function ChatPromptEditor({
   enableAtMentionPanel?: boolean;
   enableSlashCommandPanel?: boolean;
   mentionSources?: PromptMentionSources;
-  /** 额外挂进编辑器的 Lexical 插件（透传 LexicalChatInput）。 */
-  extraPlugins?: ReactNode;
   /** 独立 /chat 显式打开会话候选的回调；不传时候选只插入。 */
   onOpenSession?: (target: SessionOpenTarget) => void;
 }) {
@@ -329,7 +329,6 @@ export function ChatPromptEditor({
         </div>
       ) : null}
       <LexicalChatInput
-        extraPlugins={extraPlugins}
         placeholder={firstPrediction ? undefined : placeholder}
         inputLabel={inputLabel ?? intl.formatMessage({ id: "chat.composer.inputLabel" })}
         disabled={disabled}

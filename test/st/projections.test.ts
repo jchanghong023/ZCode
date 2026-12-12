@@ -12,7 +12,12 @@ import {
 } from "@zcode/services/aireq";
 import { connectST, unique, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
-import { requireTestProject, takeRequirement, withProjectRepository } from "./business.js";
+import {
+  readRoleMemberDirectory,
+  requireTestProject,
+  takeRequirement,
+  withProjectRepository,
+} from "./business.js";
 import { openNative } from "./native.js";
 import {
   completeBusinessMaterial,
@@ -83,6 +88,9 @@ describe("ST same-owner workflow projections", () => {
             role: "development",
           } as const;
           const testing = { ...development, role: "testing" } as const;
+          const directory = await readRoleMemberDirectory(admin, development.employeeId);
+          const expectedDevelopment = { ...development, ...directory };
+          const expectedTesting = { ...testing, ...directory };
           const add = { type: "addProjectRoleMember", ...development } as const;
           const remove = { type: "removeProjectRoleMember", ...development } as const;
           const list = (view: AIReqWorkflowView, projectId = target.id) =>
@@ -129,7 +137,7 @@ describe("ST same-owner workflow projections", () => {
             expect(addedTesting.receipt.status).toBe("completed");
 
             const shared = (await client.read(selection)).view;
-            expect(list(shared)).toEqual([...initial, development, testing]);
+            expect(list(shared)).toEqual([...initial, expectedDevelopment, expectedTesting]);
             expect(list((await member.read(selection)).view)).toEqual(list(shared));
             expect(list((await admin.read(selection)).view)).toEqual(list(shared));
             expect(list(shared, other.id)).toEqual(otherMembers);
@@ -141,7 +149,10 @@ describe("ST same-owner workflow projections", () => {
             const removed = await admin.command(remove, selection);
             if (removed.receipt.status === "completed") ownedRoles.delete("development");
             expect(removed.receipt.status).toBe("completed");
-            expect(list((await client.read(selection)).view)).toEqual([...initial, testing]);
+            expect(list((await client.read(selection)).view)).toEqual([
+              ...initial,
+              expectedTesting,
+            ]);
             await expectBusinessRejection(admin.command(remove, selection));
           } catch (error) {
             failures.push(error);
@@ -150,16 +161,18 @@ describe("ST same-owner workflow projections", () => {
             for (const role of ownedRoles) {
               try {
                 const current = (await admin.read(selection)).view;
-                expect(list(current)).toContainEqual({ ...development, role });
+                const before = list(current);
                 const restored = await admin.command(
                   { ...remove, role, expectedRevision: current.revision },
                   selection,
                 );
                 expect(restored.receipt.status).toBe("completed");
-                expect(list((await admin.read(selection)).view)).not.toContainEqual({
-                  ...development,
-                  role,
-                });
+                expect(list((await admin.read(selection)).view)).toEqual(
+                  before.filter(
+                    (entry) => entry.employeeId !== development.employeeId || entry.role !== role,
+                  ),
+                );
+                expect(before).toContainEqual({ ...expectedDevelopment, role });
               } catch (error) {
                 failures.push(error);
               }

@@ -32,11 +32,7 @@ import { resolveProviderLabel } from "@/lib/registryProviderView.js";
 import { stripAssistantGenUiDirectives } from "@/gen-ui/contract.js";
 import { formatModelChangeLabel } from "@/v4/composer/modelTriggerDisplay.js";
 import { thoughtLevelLabelId } from "@/chat-input-toolbar/thoughtLevelLabels.js";
-import {
-  TID_V4_ROW,
-  TID_V4_ROW_ATTACHMENTS,
-  testId,
-} from "@zcode/shared/test-ids";
+import { TID_V4_ROW, TID_V4_ROW_ATTACHMENTS, testId } from "@zcode/shared/test-ids";
 import type {
   AttachmentRef,
   ArtifactRow,
@@ -52,6 +48,7 @@ import type {
   UnreadableConversationRow,
   UserInputRow,
 } from "@zcode/shared/zcode-protocol-v4";
+import { isMarkdownAttachment } from "@zcode/shared/zcode-protocol-v4";
 import { AssistantPreviewCards } from "@/AssistantPreviewCards.js";
 import { Attachment, AttachmentPreview } from "@/components/ai-elements/attachments.js";
 import { ImagePreviewDialog } from "@/components/ai-elements/image-preview-dialog.js";
@@ -291,6 +288,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   sessionId,
   readAttachment,
   readAttachmentRange,
+  readMarkdownAttachment,
 }: {
   attachments: readonly AttachmentRef[] | undefined;
   entityId?: string;
@@ -299,6 +297,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   sessionId?: string;
   readAttachment?: NonNullable<ConversationRowRenderContext["readAttachment"]>;
   readAttachmentRange?: NonNullable<ConversationRowRenderContext["readAttachmentRange"]>;
+  readMarkdownAttachment?: ConversationRowRenderContext["readMarkdownAttachment"];
 }) {
   const { intl } = useZCodeIntl();
   const [previewIndex, setPreviewIndex] = useState(0);
@@ -321,16 +320,21 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     textReadAbort.current = null;
     setTextPreview(null);
   };
-  const openTextPreview = async (attachment: AttachmentRef, index: number) => {
-    if (!sessionId || !readAttachment) return;
+  const openTextPreview = async (
+    attachment: AttachmentRef,
+    index: number,
+    read: NonNullable<ConversationRowRenderContext["readAttachment"]>,
+    mediaType: "text/plain" | "text/markdown",
+  ) => {
+    if (!sessionId) return;
     textReadAbort.current?.abort();
     const controller = new AbortController();
     textReadAbort.current = controller;
-    setTextPreview({ filename: attachment.fileName, mediaType: "text/plain" });
+    setTextPreview({ filename: attachment.fileName, mediaType });
     setTextLoading(true);
     setTextError(false);
     try {
-      const result = await readAttachment({
+      const result = await read({
         sessionId,
         ref: attachment.ref,
         mediaType: attachment.mime,
@@ -341,7 +345,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
       if (!("bytes" in result)) throw new Error("Text attachment bytes unavailable");
       setTextPreview({
         filename: attachment.fileName,
-        mediaType: "text/plain",
+        mediaType,
         textContent: new TextDecoder().decode(result.bytes),
       });
     } catch (error) {
@@ -770,8 +774,15 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     setPreviewOpen(true);
   };
   const items = visibleAttachments.map(({ attachment, index }) => {
-    const isTextMaterial =
-      attachment.sourceKind === "topic-history" || attachment.sourceKind === "clipboard-text";
+    const markdownReader =
+      readMarkdownAttachment && isMarkdownAttachment(attachment)
+        ? readMarkdownAttachment
+        : undefined;
+    const textReader =
+      markdownReader ??
+      (attachment.sourceKind === "topic-history" || attachment.sourceKind === "clipboard-text"
+        ? readAttachment
+        : undefined);
     const ref = attachment.previewRef ?? attachment.ref;
     const isImage = attachment.mime.startsWith("image/");
     const isVideo = attachment.mime.startsWith("video/");
@@ -782,7 +793,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     const previewItemIndex = previewEntries.findIndex((entry) => entry.index === index);
     // 图片与视频共用当前消息的媒体 gallery；video 首次成为 active item 时再读取。
     const canOpen =
-      (isTextMaterial && Boolean(sessionId && readAttachment)) ||
+      Boolean(sessionId && textReader) ||
       // 稳定槽位保留，但无 URL 且 reader 撤掉时不开放空入口；已失败项只在可重读时开放。
       (isImage &&
         previewItemIndex >= 0 &&
@@ -803,8 +814,13 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
         onOpen={
           canOpen
             ? () =>
-                isTextMaterial
-                  ? void openTextPreview(attachment, index)
+                textReader
+                  ? void openTextPreview(
+                      attachment,
+                      index,
+                      textReader,
+                      markdownReader ? "text/markdown" : "text/plain",
+                    )
                   : isPdf
                     ? void openPdfPreview(attachment, index)
                     : selectPreviewItem(previewItemIndex)
@@ -812,7 +828,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
         }
         openLabel={
           canOpen
-            ? isTextMaterial
+            ? textReader
               ? intl.formatMessage({ id: "chat.attachments.preview.openText" })
               : isVideo
                 ? previewVideoOpenLabel
@@ -1024,6 +1040,7 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
                   sessionId={context.sessionId ?? undefined}
                   readAttachment={context.readAttachment}
                   readAttachmentRange={context.readAttachmentRange}
+                  readMarkdownAttachment={context.readMarkdownAttachment}
                 />
               ) : null}
               <CodeCommentAttachmentChip comments={codeCommentContexts} contentAlign="end" />
@@ -1850,9 +1867,7 @@ function ConversationRowViewImpl({
 }: ConversationRowViewProps) {
   switch (row.kind) {
     case "userInput":
-      return (
-        <UserInputRowView row={row} context={context} status={userInputStatus} />
-      );
+      return <UserInputRowView row={row} context={context} status={userInputStatus} />;
     case "assistantText":
       return (
         <AssistantTextRowView

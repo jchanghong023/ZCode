@@ -31,7 +31,11 @@ export async function holdAIReqReply(page: Page) {
     fail: () => void;
     disconnect: () => Promise<Restore>;
   };
-  type Armed = { method: string; ready: (held: Held) => void };
+  type Armed = {
+    method: string;
+    ready: (held: Held) => void;
+    matchesArgs?: (args: unknown) => boolean;
+  };
   let armed: Armed | undefined;
   let disconnected = false;
   let interruption:
@@ -92,7 +96,11 @@ export async function holdAIReqReply(page: Page) {
               void disconnect().then(ready, reject);
               return;
             }
-            if (armed && method === armed.method) {
+            if (
+              armed &&
+              method === armed.method &&
+              (!armed.matchesArgs || armed.matchesArgs(Array.isArray(body) ? body[2] : undefined))
+            ) {
               pending = { id: header[1], ready: armed.ready };
               armed = undefined;
             }
@@ -133,10 +141,10 @@ export async function holdAIReqReply(page: Page) {
       });
     },
   );
-  const hold = (method: string) =>
+  const hold = (method: string, matchesArgs?: Armed["matchesArgs"]) =>
     new Promise<Held>((ready) => {
       if (armed) throw new Error(`Already waiting for the real ${armed.method} reply`);
-      armed = { method, ready };
+      armed = { method, ready, matchesArgs };
     });
   const interruptBefore = (method: string) =>
     new Promise<Restore>((ready, reject) => {

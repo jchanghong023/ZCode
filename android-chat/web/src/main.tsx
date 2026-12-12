@@ -64,14 +64,20 @@ async function connectChat(
   directLan: boolean,
   { clientId, signal, onClose }: Parameters<ChatConnectionFactory>[0],
 ) {
-  const channel = await connectNativeChannel(chatSocketUrl(address, clientId), directLan, signal, onClose);
+  const channel = await connectNativeChannel(
+    chatSocketUrl(address, clientId),
+    directLan,
+    signal,
+    onClose,
+  );
   return initializeChatConnection(clientId, createWebChatAgent(channel));
 }
 
 async function findLanAddress(id: string, signal: AbortSignal) {
   const servers = await discoverLanServers(signal);
   const server = servers.find((entry) => entry.id === id);
-  if (!server) throw new NativeConnectionError("未发现已保存的电脑，请确认服务正在同一局域网运行。");
+  if (!server)
+    throw new NativeConnectionError("未发现已保存的电脑，请确认服务正在同一局域网运行。");
   return server.address;
 }
 
@@ -83,7 +89,9 @@ function AndroidChat() {
   const [lanServers, setLanServers] = useState<LanServer[]>([]);
   const [discoveryStatus, setDiscoveryStatus] = useState("");
   const [discovering, setDiscovering] = useState(false);
-  const [error, setError] = useState<{ kind: "address" | "connection"; message: string } | null>(null);
+  const [error, setError] = useState<{ kind: "address" | "connection"; message: string } | null>(
+    null,
+  );
   const [checking, setChecking] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const check = useRef<AbortController | null>(null);
@@ -92,18 +100,15 @@ function AndroidChat() {
   const directLan = saved.active === "lan";
   const activeLanId = directLan ? saved.lanId : undefined;
   const chatScope = activeLanId ? "lan:" + activeLanId : activeAddress;
-  const connect = useMemo<ChatConnectionFactory | null>(
-    () => {
-      if (!activeAddress) return null;
-      return async (options) => {
-        const endpoint = activeLanId
-          ? await findLanAddress(activeLanId, options.signal)
-          : activeAddress;
-        return connectChat(endpoint, directLan, options);
-      };
-    },
-    [activeAddress, activeLanId, directLan],
-  );
+  const connect = useMemo<ChatConnectionFactory | null>(() => {
+    if (!activeAddress) return null;
+    return async (options) => {
+      const endpoint = activeLanId
+        ? await findLanAddress(activeLanId, options.signal)
+        : activeAddress;
+      return connectChat(endpoint, directLan, options);
+    };
+  }, [activeAddress, activeLanId, directLan]);
 
   const searchLan = useCallback(() => {
     discovery.current?.abort();
@@ -326,10 +331,14 @@ function AndroidChat() {
               value={address}
               readOnly={checking}
               aria-invalid={error?.kind === "address" || undefined}
-              aria-describedby={[
-                profile === "lan" && !lanServers.length ? "server-address-hint" : null,
-                error?.kind === "address" ? "server-address-error" : null,
-              ].filter(Boolean).join(" ") || undefined}
+              aria-describedby={
+                [
+                  profile === "lan" && !lanServers.length ? "server-address-hint" : null,
+                  error?.kind === "address" ? "server-address-error" : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
               onChange={(event) => {
                 setAddress(event.target.value);
                 setLanId(undefined);
@@ -349,7 +358,8 @@ function AndroidChat() {
           </div>
           {error?.kind === "connection" && (
             <p className="android-chat-connection-error" role="alert">
-              {error.message}{activeAddress ? " 原连接设置已保留。" : ""}
+              {error.message}
+              {activeAddress ? " 原连接设置已保留。" : ""}
             </p>
           )}
           <button type="submit" className="android-chat-save" disabled={checking}>

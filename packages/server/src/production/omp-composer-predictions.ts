@@ -1,5 +1,5 @@
 import { createServiceLogger } from "@zcode/services/logger";
-import type { Session } from "./omp.js";
+import type { Session } from "./omp-sdk.js";
 import { ompHasPendingWork, type OmpWakeState } from "./omp-native-events.js";
 import type { trackSharedProjection } from "./shared-chat-journal.js";
 
@@ -74,7 +74,10 @@ function startOmpComposerPrediction(
   return {
     cancel: () => controller.cancel(),
     // 原生控制器先等待同一 Promise，完成解析和用量记账后才读取候选。
-    result: pending.then(() => controller.choices, () => undefined),
+    result: pending.then(
+      () => controller.choices,
+      () => undefined,
+    ),
   };
 }
 

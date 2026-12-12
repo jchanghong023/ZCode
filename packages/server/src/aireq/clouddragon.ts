@@ -162,7 +162,8 @@ function runCloudDragon<T extends { project?: string | undefined }>(
               (error.code === 2 && failureType === "ArgumentError") ||
               (mock && error.code === 1 && failureType === "CommentNotWritten"));
           // execFile 会在超时或输出超过上限时杀进程；超时不等于 CLI 未安装或写入未发生。
-          const timedOut = error.killed === true && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+          const timedOut =
+            error.killed === true && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
           const message = timedOut
             ? `云龙操作超过 60 秒，已超时。${writingComment ? "评论操作未确认，请先重新读取评论。" : editingIr ? "字段更新未确认，请先重新读取需求。" : ""}`
             : error.code === "ENOENT"
@@ -515,31 +516,14 @@ export async function editCloudDragonRequirement(
     const ir = await read().catch(() => {
       throw businessRule("云龙更新结果未确认，请刷新项目核对。");
     });
-    // 自定义多选由云龙序列化为分号值；旧 IR 可能只在 customProps 中保留同一字段。
-    const custom = /^mkscustfield\d+$/.test(field);
-    const storedCustom =
-      custom && Array.isArray(ir["customProps"])
-        ? ir["customProps"].find(
-            (entry) =>
-              entry &&
-              typeof entry === "object" &&
-              !Array.isArray(entry) &&
-              entry["name"] === field,
-          )
-        : undefined;
-    const fallback =
-      storedCustom && typeof storedCustom === "object" && !Array.isArray(storedCustom)
-        ? storedCustom["value"]
-        : undefined;
-    // 回读只能确认当前值，无法归因到本次提交，因此不返回用于历史的变更。
-    const valueToConfirm = custom && Array.isArray(requested) ? requested.join(";") : requested;
-    const observed = ir[field] ?? fallback ?? null;
+    // 字段发现已排除自定义字段；回读只能确认系统字段的当前值，不能归因到本次提交。
+    const observed = ir[field] ?? null;
     const observedEmployeeNumber =
       requestedEmployeeNumber && typeof observed === "string"
         ? observed.trim().split(/\s+/).at(-1)
         : undefined;
     const confirmed =
-      isDeepStrictEqual(observed, valueToConfirm) ||
+      isDeepStrictEqual(observed, requested) ||
       (observedEmployeeNumber !== undefined && observedEmployeeNumber === requestedEmployeeNumber);
     return { ir, status: confirmed ? "confirmed" : "unconfirmed" };
   }

@@ -3,6 +3,7 @@ import { SummaryPreviewContext, SummaryIconOnlyContext } from "@/v4/conversation
 import { memo, useContext, type ReactNode, useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible.js";
 import { Button } from "@/components/ui/button.js";
+import { toast } from "@/components/ui/toast.js";
 import { cn } from "@/components/lib/utils.js";
 import { CheckIcon, CircleAlert, CopyIcon } from "lucide-react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -223,21 +224,28 @@ function ToolLayoutComponent({
     };
   }, []);
 
-  const handleCopyFailureTooltip = () => {
+  const handleCopyFailureTooltip = async () => {
     if (typeof statusTooltip !== "string" || statusTooltip.trim().length === 0) {
       return;
     }
 
-    writeClipboardText(statusTooltip).then(() => {
-      setIsFailureTooltipCopied(true);
-      if (failureTooltipCopyResetRef.current !== null) {
-        window.clearTimeout(failureTooltipCopyResetRef.current);
-      }
-      failureTooltipCopyResetRef.current = window.setTimeout(() => {
-        setIsFailureTooltipCopied(false);
-        failureTooltipCopyResetRef.current = null;
-      }, 1500);
-    });
+    try {
+      await writeClipboardText(statusTooltip);
+    } catch {
+      toast(intl.formatMessage({ id: "chat.toolCall.fallback.copyFailed" }), {
+        variant: "warning",
+      });
+      return;
+    }
+    toast(intl.formatMessage({ id: "chat.toolCall.copyError.copied" }));
+    setIsFailureTooltipCopied(true);
+    if (failureTooltipCopyResetRef.current !== null) {
+      window.clearTimeout(failureTooltipCopyResetRef.current);
+    }
+    failureTooltipCopyResetRef.current = window.setTimeout(() => {
+      setIsFailureTooltipCopied(false);
+      failureTooltipCopyResetRef.current = null;
+    }, 1500);
   };
 
   const statusWordNode =
@@ -266,7 +274,7 @@ function ToolLayoutComponent({
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      handleCopyFailureTooltip();
+                      void handleCopyFailureTooltip();
                     }}
                     title={intl.formatMessage({
                       id: isFailureTooltipCopied

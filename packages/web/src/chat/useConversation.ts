@@ -103,7 +103,11 @@ export function useConversation(
         if (!next) return previous;
         // delta 会生成新窗口引用；仅尾轮变化时沿用历史派生，快照和分页仍按新窗口重建。
         if (current && payload.kind === "deltas") {
-          advanceConversationRowsPartition(current.snapshot.rows.window, next.rows.window, payload.deltas);
+          advanceConversationRowsPartition(
+            current.snapshot.rows.window,
+            next.rows.window,
+            payload.deltas,
+          );
         }
         return {
           connection: subscribedConnection,

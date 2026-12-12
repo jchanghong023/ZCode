@@ -16,6 +16,7 @@ request_mapping:
           {%- if prompt == "Chat E2E controls slow turn" -%}chat-slow
           {%- elif prompt == "Chat E2E Android layout slow turn" -%}chat-layout-slow
           {%- elif prompt == "Chat E2E controls finite stream" -%}chat-finite-stream
+          {%- elif prompt == "Chat E2E Markdown artifact examples" -%}chat-markdown-artifact-examples
           {%- elif prompt == "Chat E2E later receipt slow turn" -%}chat-receipt-slow
           {%- elif prompt == "Chat E2E controls queue" -%}chat-queue
           {%- elif prompt == "Chat E2E controls steer" -%}chat-steer
@@ -76,6 +77,8 @@ scenarios:
       {%- elif stage in ["scout-volume-read-a", "scout-volume-read-b", "scout-volume-report"] -%}
         scout-volume
       {%- elif stage in ["native-aireq-todo-init", "native-aireq-todo-done", "native-chat-todo-done", "child-followup", "child-detached-done", "delivery-code", "delivery-hold-finish", "delivery-red-hold-finish", "scout-inspected", "scout-inspected-second", "scout-inspected-finished-follow-up"] or stage is starting_with("delivery-report-") -%}
+        held-completion
+      {%- elif stage == "delivery-review-rule" and json.model == "zcode-tools" -%}
         held-completion
       {%- elif stage is starting_with("unexpected") -%}
         unexpected

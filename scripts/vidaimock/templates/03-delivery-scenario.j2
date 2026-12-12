@@ -190,11 +190,13 @@
 
 {% macro text(stage) -%}
   {%- if stage == "delivery-code" -%}
-```python
-slack = -0.02
-print(slack)
-```
-  {%- elif stage == "delivery-saved" -%}交付验收材料已写入。
+ ```python
+ slack = -0.02
+ print(slack)
+ ```
+
+[时序裕量参考](https://example.com/sta-reference)
+   {%- elif stage == "delivery-saved" -%}交付验收材料已写入。
   {%- elif stage == "delivery-red-saved" -%}交付验收材料已写入。
   {%- elif stage == "delivery-sync-saved" -%}红区同步验收材料已写入。
   {%- elif stage == "delivery-reset-fresh" -%}已从新的对话上下文开始。

@@ -681,7 +681,8 @@ button.workspace-chip:focus-visible,
   }
 
   /* 只有一个复制动作时，工作过程用同一行的左侧空位，两个触控框互不覆盖。 */
-  .chat-main [data-row-id]:has(> [data-v4-message-actions="user"]:last-child > button:only-of-type)
+  .chat-main
+    [data-row-id]:has(> [data-v4-message-actions="user"]:last-child > button:only-of-type)
     + :has(> [data-history-open]) {
     margin-block-start: calc(-1 * var(--chat-touch-target));
     margin-inline-end: var(--chat-touch-target);

@@ -32,11 +32,16 @@ export function AIReqClearDiscussionButton({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const unavailable = disabled || !snapshot.rows.totalCount;
+  // 打开确认后保持原水位；新快照只能让旧确认失效，不能替换待提交的清空范围。
+  const changed =
+    target !== null && (snapshot.logEpoch !== target.logEpoch || snapshot.seq !== target.seq);
+  const updated = zh
+    ? "讨论记录已更新，请返回查看记录后重新确认。"
+    : "This discussion has changed. Review the current messages before confirming again.";
 
   async function clear() {
-    if (!target || pending) return;
+    if (!target || pending || unavailable || changed || error) return;
     setPending(true);
-    setError("");
     try {
       await onClear(target.logEpoch, target.seq);
       setTarget(null);
@@ -44,7 +49,9 @@ export function AIReqClearDiscussionButton({
       setError(
         formatUserFacingError(
           cause,
-          zh ? "清空失败，请重试。" : "Could not clear the history. Try again.",
+          zh
+            ? "未能确认清空，请返回查看当前讨论。"
+            : "Could not confirm the result. Return to the discussion to review it.",
         ),
       );
     } finally {
@@ -90,17 +97,19 @@ export function AIReqClearDiscussionButton({
               : "Everyone will return to the start of this discussion. Files and business records will be kept."}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {error && (
+        {!pending && (changed || error) && (
           <p role="alert" className="text-ui-sm text-destructive">
-            {error}
+            {changed ? updated : error}
           </p>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>{zh ? "取消" : "Cancel"}</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>
+            {changed || error ? (zh ? "返回讨论" : "Back to discussion") : zh ? "取消" : "Cancel"}
+          </AlertDialogCancel>
           <Button
             type="button"
             variant="destructive"
-            disabled={pending}
+            disabled={pending || unavailable || changed || Boolean(error)}
             onClick={() => void clear()}
           >
             {pending ? (zh ? "正在清空…" : "Clearing…") : label}

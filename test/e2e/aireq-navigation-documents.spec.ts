@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   configureDiscussionWorkspace,
@@ -1381,13 +1382,57 @@ test.describe("1100 × 700 分层阅读和文档状态", () => {
           await expect(thumbnail.getByRole("img", { name: alt, exact: true })).toBeVisible();
           await thumbnail.press("Enter");
           const preview = page.getByRole("dialog", { name: alt, exact: true });
-          await expect(preview.getByRole("img", { name: alt, exact: true })).toBeVisible();
+          const image = preview.getByRole("img", { name: alt, exact: true });
+          await expect(image).toBeVisible();
+          const imageWidth = () =>
+            image.evaluate((element) => element.getBoundingClientRect().width);
+          await expect.poll(imageWidth).toBeGreaterThan(0);
+          const originalWidth = await imageWidth();
+          await preview.getByRole("button", { name: "放大", exact: true }).click();
+          const resetZoom = preview.getByRole("button", { name: "150%", exact: true });
+          await expect(resetZoom).toBeVisible();
+          await expect.poll(imageWidth).toBeGreaterThan(originalWidth);
+          await resetZoom.click();
+          await expect.poll(imageWidth).toBeCloseTo(originalWidth);
           await expect(preview.getByRole("button", { name: "关闭", exact: true })).toBeInViewport();
           await page.keyboard.press("Escape");
           await expect(preview).toBeHidden();
           await expect(thumbnail).toBeFocused();
         };
         await verifyImage(description, "描述图");
+        const descriptionThumbnail = description.getByRole("button", {
+          name: "打开图片预览",
+          exact: true,
+        });
+        await descriptionThumbnail.press("Enter");
+        const editPreview = page.getByRole("dialog", { name: "描述图", exact: true });
+        const editImage = editPreview.getByRole("img", { name: "描述图", exact: true });
+        await editPreview.getByRole("button", { name: "圈画", exact: true }).click();
+        await editPreview.getByRole("button", { name: "矩形", exact: true }).click();
+        const imageBox = (await editImage.boundingBox())!;
+        await page.mouse.move(
+          imageBox.x + imageBox.width * 0.2,
+          imageBox.y + imageBox.height * 0.2,
+        );
+        await page.mouse.down();
+        await page.mouse.move(
+          imageBox.x + imageBox.width * 0.8,
+          imageBox.y + imageBox.height * 0.8,
+        );
+        await page.mouse.up();
+        // 独立只读预览没有接收方，完成按钮和离开确认都须明确是下载。
+        await expect(editPreview.getByRole("button", { name: "下载标注图片" })).toBeVisible();
+        await page.keyboard.press("Escape");
+        const unsaved = page.getByRole("alertdialog", { name: "标注尚未保存" });
+        const [download] = await Promise.all([
+          page.waitForEvent("download"),
+          unsaved.getByRole("button", { name: "下载标注图片" }).click(),
+        ]);
+        expect(download.suggestedFilename()).toMatch(/-edited\.png$/);
+        expect([...(await readFile(await download.path())).subarray(0, 8)]).toEqual([
+          137, 80, 78, 71, 13, 10, 26, 10,
+        ]);
+        await expect(editPreview).toBeHidden();
         const descriptionFull = description.getByRole("button", {
           name: "全屏阅读 · 描述",
           exact: true,

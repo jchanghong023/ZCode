@@ -212,7 +212,10 @@ test("SR 对象链接定位对应文档，筛选、展开和详情仍指向原 I
   await search.press("Enter");
   await expect(detailEntry).toBeVisible();
   await expect(
-    page.getByRole("region", exact("需求列表")).getByRole("status").filter({ hasText: "匹配 1 条" }),
+    page
+      .getByRole("region", exact("需求列表"))
+      .getByRole("status")
+      .filter({ hasText: "匹配 1 条" }),
   ).toBeVisible();
 
   // 详情仍指向原 IR。
@@ -224,5 +227,8 @@ test("SR 对象链接定位对应文档，筛选、展开和详情仍指向原 I
 
   // 展开原 IR 的文档仍落在该 IR，而不是 SR 链接对象。
   await page.getByRole("button", exact(`查看文档 · ${ir.title}`)).click();
-  await expect(material.last()).toHaveAttribute("data-material-path", new RegExp(`^docs/areq/${ir.id}/`));
+  await expect(material.last()).toHaveAttribute(
+    "data-material-path",
+    new RegExp(`^docs/areq/${ir.id}/`),
+  );
 });

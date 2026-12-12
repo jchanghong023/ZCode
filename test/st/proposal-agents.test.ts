@@ -1,6 +1,11 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { requireTestProject, setFreshTestProjectRepository, takeRequirement } from "./business.js";
+import {
+  readRoleMemberDirectory,
+  requireTestProject,
+  setFreshTestProjectRepository,
+  takeRequirement,
+} from "./business.js";
 import { connectRedST, connectST, unique, waitUntil } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import { openNative } from "./native.js";
@@ -134,9 +139,10 @@ describe("co-creation agents through the public API", () => {
           employeeId: tester.identity.employeeId,
           role: "testing",
         } as const;
+        const directory = await readRoleMemberDirectory(admin, member.employeeId);
         revoke = await grantProjectRole(admin, selection, member);
         const allowed = await tester.read(solution);
-        expect(projectRoles(allowed)).toEqual([...baselineRoles, member]);
+        expect(projectRoles(allowed)).toEqual([...baselineRoles, { ...member, ...directory }]);
         const srSession = requireConfig(allowed.session, "测试成员的方案讨论会话");
         expect(srSession).toMatchObject({
           projectId: target.projectId,

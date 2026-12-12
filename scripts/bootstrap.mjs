@@ -6,7 +6,12 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 
-import { runCommand, runCommandAndReadStdout } from "./spawn-command.mjs";
+import {
+  pinnedPnpmVersion,
+  pnpmArgs,
+  runCommand,
+  runCommandAndReadStdout,
+} from "./spawn-command.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(scriptDir, "..");
@@ -29,14 +34,6 @@ function readPinnedToolVersions() {
   // Bun 固定版本从 mise.toml 读取；pnpm 固定版本归 packageManager 所有。
   const bun = miseConfig.match(/^\s*bun\s*=\s*"([^"]+)"/m)?.[1]?.trim();
   return { bun };
-}
-
-function readPackageManagerVersion() {
-  const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8"));
-  const packageManager =
-    typeof packageJson.packageManager === "string" ? packageJson.packageManager : "";
-  const match = packageManager.match(/^pnpm@(.+)$/u);
-  return match?.[1]?.trim();
 }
 
 function assertToolchain() {
@@ -68,42 +65,29 @@ function assertToolchain() {
     );
   }
 
-  const expectedPnpm = readPackageManagerVersion();
-  if (!expectedPnpm) {
-    throw new Error("package.json 缺少固定 packageManager（需要 pnpm@<版本>）。");
-  }
-
-  const actualPnpm = readPnpmVersion(expectedPnpm);
-  if (actualPnpm !== expectedPnpm) {
+  // spawn-command 在入口加载时已校验声明格式；此处只核对实际运行的版本。
+  const actualPnpm = readPnpmVersion();
+  if (actualPnpm !== pinnedPnpmVersion) {
     throw new Error(
-      `需要 pnpm ${expectedPnpm}（package.json packageManager），当前 ${actualPnpm}。` +
-        `请检查 Bun 包缓存与 registry，并重试 bun x --bun --package pnpm@${expectedPnpm} pnpm --version。`,
+      `需要 pnpm ${pinnedPnpmVersion}（package.json packageManager），当前 ${actualPnpm}。` +
+        `请检查 Bun 包缓存与 registry，并重试 bun x --bun --package pnpm@${pinnedPnpmVersion} pnpm --version。`,
     );
   }
-  return expectedPnpm;
 }
 
-function readPnpmVersion(expectedPnpm) {
+function readPnpmVersion() {
   try {
-    return runCommandAndReadStdout(
-      bunCommand,
-      ["x", "--bun", "--package", `pnpm@${expectedPnpm}`, "pnpm", "--version"],
-      { cwd: rootDir, env: process.env },
-    ).trim();
+    return runCommandAndReadStdout(bunCommand, pnpmArgs(["--version"]), {
+      cwd: rootDir,
+      env: process.env,
+    }).trim();
   } catch (error) {
     // 不尝试全局 pnpm shim；缓存缺失或 registry 不可达时明确失败。
     throw new Error(
-      `无法通过 Bun 获取或运行 pnpm ${expectedPnpm}：${error instanceof Error ? error.message : String(error)}。` +
-        `请检查 registry 网络与 Bun 缓存，重试 bun x --bun --package pnpm@${expectedPnpm} pnpm --version。`,
+      `无法通过 Bun 获取或运行 pnpm ${pinnedPnpmVersion}：${error instanceof Error ? error.message : String(error)}。` +
+        `请检查 registry 网络与 Bun 缓存，重试 bun x --bun --package pnpm@${pinnedPnpmVersion} pnpm --version。`,
     );
   }
-}
-
-function runPnpm(version, args) {
-  runCommand(bunCommand, ["x", "--bun", "--package", `pnpm@${version}`, "pnpm", ...args], {
-    cwd: rootDir,
-    env: process.env,
-  });
 }
 
 function assertExpectedArtifacts() {
@@ -150,7 +134,7 @@ async function clearHoistedPatchedDependencyTargets({ rootDir, packageJsonPath }
 }
 
 async function main() {
-  const pnpmVersion = assertToolchain();
+  assertToolchain();
 
   const clearedPatchedDependencies = await clearHoistedPatchedDependencyTargets({
     rootDir,
@@ -164,10 +148,9 @@ async function main() {
     );
   }
 
-  console.log(
-    `[bootstrap] 安装 workspace 依赖：bun x --bun --package pnpm@${pnpmVersion} pnpm install`,
-  );
-  runPnpm(pnpmVersion, ["install"]);
+  const installArgs = pnpmArgs(["install"]);
+  console.log(`[bootstrap] 安装 workspace 依赖：${bunCommand} ${installArgs.join(" ")}`);
+  runCommand(bunCommand, installArgs, { cwd: rootDir, env: process.env });
 
   console.log("[bootstrap] 构建后端与 Web：bun run build");
   runCommand(bunCommand, ["run", "build"], { cwd: rootDir, env: process.env });

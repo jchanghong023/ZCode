@@ -136,10 +136,7 @@ export function createWebChatServices(
     .register(IModelSelectionService, production.engine);
 }
 
-export function bindWebChatConnection<T extends object>(
-  service: T,
-  clientId: string,
-): T {
+export function bindWebChatConnection<T extends object>(service: T, clientId: string): T {
   return new Proxy(service, {
     get(target, key) {
       const value = Reflect.get(target, key, target);

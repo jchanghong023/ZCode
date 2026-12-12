@@ -16,12 +16,10 @@ export async function generateThirdPartyNotices(root = repositoryRoot) {
   const pkg = await readJson("package.json");
   await readInput("pnpm-lock.yaml");
   await readInput("pnpm-workspace.yaml");
-  const { packages, notInstalled, workspaceManifests } = await collectNpmNotices(root, overrides);
+  const { packages, workspaceManifests } = await collectNpmNotices(root, overrides);
   // workspace 边界由 pnpm 解析，同一份项目集合用于依赖图和 manifest 新鲜度检查。
   for (const file of workspaceManifests) await readInput(file);
-  const currentPackages = new Set(
-    [...packages, ...notInstalled].map((item) => `${item.name}@${item.version}`),
-  );
+  const currentPackages = new Set(packages.map((item) => `${item.name}@${item.version}`));
   for (const item of overrides) {
     if (!currentPackages.has(item.package))
       throw new Error(`Stale npm notice override: ${item.package}`);
@@ -139,7 +137,6 @@ export async function generateThirdPartyNotices(root = repositoryRoot) {
     noticesSha256: hashBytes(bytes),
     inputs: Object.fromEntries(Object.entries(inputs).sort(([a], [b]) => a.localeCompare(b, "en"))),
     packages: packageInventory,
-    notInstalled,
     copied: copiedInventory,
     patches,
     exceptions: overrides.filter((item) => item.evidenceKind),

@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { holdAIReqReply } from "./aireq-delivery-transport.ts";
+import { holdAIReqReply as holdNavigationReply } from "./aireq-navigation-transport.ts";
 import {
   openProject,
   openProjectRoles,
@@ -41,6 +42,49 @@ async function openRequirementDetails(page: Page) {
     details.locator('[data-slot="dialog-header"]').getByText(developmentId, { exact: true }),
   ).toBeVisible();
   return details;
+}
+
+for (const recovery of ["更多操作重读", "完整编辑器读取"] as const) {
+  test(`首次读取快捷字段失败后可通过${recovery}恢复`, async ({ page }) => {
+    const hold = await holdNavigationReply(page);
+    const firstRead = hold(
+      "requirements.editableFields",
+      (args) => Array.isArray(args) && args[0]?.irId === developmentId,
+    );
+    await page.goto("/");
+    await signIn(page, redAdministrator);
+    await openProjectRequirements(page, { signIn: false });
+    const row = page.getByRole("row").filter({ has: requirementButton(page, developmentTitle) });
+    const progress = row.getByRole("combobox", { name: "编辑进展", exact: true });
+    await row.scrollIntoViewIfNeeded();
+    (await firstRead).fail();
+
+    const menu = row.getByRole("button", {
+      name: `更多操作 · ${developmentTitle}`,
+      exact: true,
+    });
+    const reload = page.getByRole("button", { name: "重新读取快捷编辑字段", exact: true });
+    await menu.click();
+    await expect(reload).toBeVisible();
+    await expect(progress).toHaveCount(0);
+    if (recovery === "更多操作重读") {
+      await reload.click();
+    } else {
+      await page.getByRole("button", { name: "编辑字段", exact: true }).click();
+      const editor = page.getByRole("region", {
+        name: `编辑字段 · ${developmentTitle}`,
+        exact: true,
+      });
+      await expect(editor.getByRole("button", { name: "编辑进展", exact: true })).toBeVisible();
+      await editor.getByRole("button", { name: "收起字段编辑", exact: true }).click();
+    }
+    await progress.click();
+    await expect(page.getByRole("listbox").getByText("选择后立即保存到云龙")).toBeVisible();
+    await expect(page.getByRole("option", { name: "完成", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await menu.click();
+    await expect(reload).toHaveCount(0);
+  });
 }
 
 test("IR 字段可从表格和详情编辑并回读，外部变更与未确认均如实显示", async ({ page, context }) => {

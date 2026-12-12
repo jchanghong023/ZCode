@@ -114,25 +114,52 @@ function assertAttachmentChannelRequest(method: string, params: unknown): void {
   }
 }
 
-export async function uploadChatFile(
-  agent: AttachmentUploadAgent,
-  workspace: AttachmentUploadWorkspace,
-  sessionId: string,
-  file: File,
-) {
-  const fileName = file.name;
-  const mime = file.type || "application/octet-stream";
-  const { ref } = await uploadAttachmentTransaction(agent, workspace, {
-    sessionId, fileName, mime, dataBase64: encodeBase64(new Uint8Array(await file.arrayBuffer())),
-  });
-  return { ref, fileName, mime, bytes: file.size };
+export function createChatAttachmentBatch(agent: AttachmentUploadAgent) {
+  const uploads = new Set<ZCodeAgentAttachmentTerminalParams>();
+  return {
+    async upload(workspace: AttachmentUploadWorkspace, sessionId: string, file: File) {
+      const fileName = file.name;
+      const mime = file.type || "application/octet-stream";
+      const input = {
+        sessionId,
+        fileName,
+        mime,
+        dataBase64: encodeBase64(new Uint8Array(await file.arrayBuffer())),
+      };
+      const { ref } = await transferAttachment(agent, workspace, input, {}, (params) => {
+        // begin 或 commit 回执丢失时仍持有上传编号；确认消息未被采用后再按编号释放。
+        uploads.add(params);
+      });
+      return { ref, fileName, mime, bytes: file.size };
+    },
+    async release(connection = agent): Promise<void> {
+      const results = await Promise.allSettled(
+        Array.from(uploads, async (params) => {
+          await connection.attachmentAbortV4(params);
+          uploads.delete(params);
+        }),
+      );
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason;
+    },
+  };
 }
 
-export async function uploadAttachmentTransaction(
+export function uploadAttachmentTransaction(
   agent: AttachmentUploadAgent,
   workspace: AttachmentUploadWorkspace,
   input: V4AttachmentPutParams,
   options: AttachmentUploadOptions = {},
+): Promise<V4AttachmentPutResult> {
+  return transferAttachment(agent, workspace, input, options);
+}
+
+async function transferAttachment(
+  agent: AttachmentUploadAgent,
+  workspace: AttachmentUploadWorkspace,
+  input: V4AttachmentPutParams,
+  options: AttachmentUploadOptions,
+  track?: (params: ZCodeAgentAttachmentTerminalParams) => void,
 ): Promise<V4AttachmentPutResult> {
   throwIfAborted(options.signal);
   const decodedBytes = decodedBase64ByteLength(input.dataBase64);
@@ -157,6 +184,7 @@ export async function uploadAttachmentTransaction(
   let began = false;
   try {
     throwIfAborted(options.signal);
+    track?.(common);
     const begin = await agent.attachmentBeginV4(beginParams);
     began = true;
     if (begin.state === "committed") {
@@ -209,7 +237,7 @@ export async function uploadAttachmentTransaction(
     assertAttachmentChannelRequest("attachmentCommitV4", terminal);
     return await agent.attachmentCommitV4(terminal);
   } catch (error) {
-    if (began) {
+    if (began && !track) {
       try {
         await agent.attachmentAbortV4(common);
       } catch (abortError) {

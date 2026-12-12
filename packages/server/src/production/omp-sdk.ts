@@ -1,0 +1,127 @@
+import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
+import type { OmpComposerPredictionController } from "./omp-composer-predictions.js";
+import type { DocumentModeSdk, DocumentModeSession } from "./omp-document-mode.js";
+import type {
+  OmpAgentRegistry,
+  OmpAsyncJob,
+  OmpEvent,
+  OmpRateMessage,
+  OmpSubagentEventBus,
+} from "./omp-native-events.js";
+import type { ReviewSdk } from "./omp-review.js";
+import type { OmpInputSession, OmpSkillSdk } from "./omp-skill-command.js";
+import type { OmpTokenStatistics } from "./omp-usage.js";
+import type { OmpTuiMessage, OmpTuiSessionInfo } from "./tui-chat-history.js";
+
+export interface Model {
+  provider: string;
+  id: string;
+  name: string;
+  input?: string[];
+  reasoning?: boolean;
+}
+
+export interface OmpRoleSettings {
+  overrideModelRolesWhole(roles: RoleModels, options: { untrusted: true }): void;
+}
+
+type DocumentSessionManager = DocumentModeSession["sessionManager"];
+type BranchEntry = ReturnType<DocumentSessionManager["getBranchView"]>[number] & {
+  id: string;
+  message?: OmpTuiMessage;
+};
+
+export interface OmpSessionManager extends DocumentSessionManager {
+  getHeader(): { id: string; cwd?: string; origin?: string; parentSession?: string } | null;
+  getSessionId(): string;
+  getCwd(): string;
+  setCwdWithoutRelocation(cwd: string): void;
+  getEntries(): readonly { type: string; parentToolCallId?: string }[];
+  getBranchView(): readonly BranchEntry[];
+  getLeafId(): string | null;
+  getLeafEntry():
+    | { type: string; customType?: string; purpose?: string; parentId: string | null }
+    | undefined;
+  getSessionFile(): string | undefined;
+  getSessionName(): string | undefined;
+  buildSessionContext(options: { transcript: true }): {
+    messages: readonly OmpTuiMessage[];
+    models: Readonly<Record<string, string>>;
+    configuredThinkingLevel?: string;
+    thinkingLevel?: string;
+  };
+  getUsageStatistics(): OmpTokenStatistics;
+  setSessionName(title: string, source: "user"): Promise<unknown>;
+  isOwnedElsewhere(): boolean;
+  dropSession(sessionPath: string): Promise<void>;
+  ensureOnDisk(): Promise<void>;
+  flush(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface Session extends DocumentModeSession, OmpInputSession {
+  readonly settings: OmpRoleSettings;
+  readonly asyncJobManager: { getJob?(id: string): OmpAsyncJob | undefined } | undefined;
+  getAgentId?(): string | undefined;
+  readonly isDisposed?: boolean;
+  model?: Model;
+  readonly thinkingLevel?: string;
+  readonly messages: readonly OmpRateMessage[];
+  sessionFile?: string;
+  sessionManager: OmpSessionManager;
+  modelRegistry: { getAvailable(): Model[]; find(provider: string, id: string): Model | undefined };
+  configuredThinkingLevel(): string | undefined;
+  getAvailableEffortSelectors(): readonly string[];
+  promptSubagent?(agentId: string, text: string): Promise<boolean>;
+  setClientBridge?(bridge: {
+    capabilities: Record<string, never>;
+    readonly deferAgentInitiatedTurns: boolean;
+  }): void;
+  subscribe(fn: (event: OmpEvent) => void): () => void;
+  waitForIdle?(): Promise<void>;
+  abort(): Promise<void>;
+  dispose(): Promise<void>;
+  setSessionName(title: string, source: "user"): Promise<boolean>;
+  setModel(model: Model, role: string, options: { persist: boolean }): Promise<unknown>;
+  setThinkingLevel(level: string, persist?: boolean): void;
+  getPrewalkState(): unknown;
+  getContextUsage(): { tokens: number | null; contextWindow: number } | undefined;
+}
+
+export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
+  ComposerPredictionController?: OmpComposerPredictionController;
+  loadSessionSettings(cwd: string, roles?: RoleModels): Promise<OmpRoleSettings>;
+  resolveModelOverride(
+    patterns: string[],
+    registry: { getAvailable(): Model[] },
+    settings: OmpRoleSettings,
+  ): { model?: Model; thinkingLevel?: string };
+  createAgentSession(options: Record<string, unknown>): Promise<{
+    session: Session;
+    subagentEventBus?: OmpSubagentEventBus;
+  }>;
+  AgentRegistry?: { global(): OmpAgentRegistry };
+  EventBus: new () => OmpSubagentEventBus;
+  getSessionsDir(): string;
+  SessionManager: {
+    create(cwd: string, sessionDir?: string): OmpSessionManager;
+    listAll(): Promise<OmpTuiSessionInfo[]>;
+    open(
+      path: string,
+      sessionDir?: undefined,
+      storage?: undefined,
+      options?: {
+        throwIfMissing: true;
+        readOnly?: boolean;
+        runtimeOwnership?: boolean;
+        suppressBreadcrumb?: boolean;
+      },
+    ): Promise<OmpSessionManager>;
+    inMemory(cwd: string): OmpSessionManager;
+  };
+  getSupportedEfforts(model: Model): readonly string[];
+  calculateTokensPerSecond(
+    messages: readonly OmpRateMessage[],
+    isStreaming: boolean,
+  ): number | null;
+}

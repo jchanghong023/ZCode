@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const { createHighlighter, resolveDocumentLanguage, resolveDocumentTheme } = vi.hoisted(() => ({
   createHighlighter: vi.fn(),
   resolveDocumentLanguage: vi.fn((language: string) => (language === "text" ? "text" : "ts")),
-  resolveDocumentTheme: vi.fn((theme?: string) => theme ?? "light"),
+  resolveDocumentTheme: vi.fn((theme?: string) => theme ?? "github-light"),
 }));
 
 vi.mock("@/document-highlighting/bundle.js", () => ({ createHighlighter }));
@@ -52,8 +52,8 @@ describe("shiki highlighter cache", () => {
 
     const firstCallback = vi.fn();
     const secondCallback = vi.fn();
-    expect(highlightCode(first, "ts", "light", firstCallback)).toBeNull();
-    expect(highlightCode(second, "ts", "light", secondCallback)).toBeNull();
+    expect(highlightCode(first, "ts", "github-light", firstCallback)).toBeNull();
+    expect(highlightCode(second, "ts", "github-light", secondCallback)).toBeNull();
     await vi.waitFor(() => expect(createHighlighter).toHaveBeenCalledTimes(1));
     gate.resolve();
     await vi.waitFor(() => {
@@ -64,7 +64,7 @@ describe("shiki highlighter cache", () => {
     expect(secondCallback.mock.calls[0]![0].tokens[0]![0]!.content).toContain("BBB");
 
     // 同一摘要键只有一个槽位，最后写入的正文仍可命中自己的 token。
-    expect(highlightCode(second, "ts", "light")).toEqual(secondCallback.mock.calls[0]![0]);
+    expect(highlightCode(second, "ts", "github-light")).toEqual(secondCallback.mock.calls[0]![0]);
   });
 
   it("高亮器初始化拒绝后不驻留，下一次正常触发可重试", async () => {
@@ -75,13 +75,13 @@ describe("shiki highlighter cache", () => {
     const code = "const answer = 42;";
 
     const failed = vi.fn();
-    expect(highlightCode(code, "ts", "light", failed)).toBeNull();
+    expect(highlightCode(code, "ts", "github-light", failed)).toBeNull();
     await vi.waitFor(() => expect(createHighlighter).toHaveBeenCalledTimes(1));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(failed).not.toHaveBeenCalled();
 
     const retried = vi.fn();
-    expect(highlightCode(code, "ts", "light", retried)).toBeNull();
+    expect(highlightCode(code, "ts", "github-light", retried)).toBeNull();
     await vi.waitFor(() => expect(retried).toHaveBeenCalled());
     expect(createHighlighter).toHaveBeenCalledTimes(2);
     expect(retried.mock.calls[0]![0].tokens[0]![0]!.content).toBe(code);

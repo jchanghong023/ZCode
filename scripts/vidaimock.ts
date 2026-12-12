@@ -45,7 +45,14 @@ export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<vo
         api: "openai-completions",
         baseUrl,
         apiKey: `${alternateProvider}-not-a-secret`,
-        models: [{ id: "zcode-tools", name: "VidaiMock E2E Tools", contextWindow: 32_768, maxTokens: 4_096 }],
+        models: [
+          {
+            id: "zcode-tools",
+            name: "VidaiMock E2E Tools",
+            contextWindow: 32_768,
+            maxTokens: 4_096,
+          },
+        ],
       },
     },
   };

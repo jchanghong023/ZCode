@@ -1,11 +1,4 @@
 import { createHash } from "node:crypto";
-import type { AIReqFileVersion } from "@zcode/services/aireq";
-
-/** 只校验已持有的内容字节，不宣称读取或核验了外部文件、代码或仓库。 */
-export function contentVersion(content: string): Pick<AIReqFileVersion, "sha256" | "size"> {
-  const bytes = new TextEncoder().encode(content);
-  return { sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.byteLength };
-}
 
 function canonicalValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalValue);

@@ -129,9 +129,7 @@ export function ChatComposer({
       enableMentionPanel={Boolean(mentionSources)}
       mentionSources={mentionSources}
       conversationCommands={conversationCommands}
-      composerPredictions={
-        !disabled && !draft.text && !draft.receipt ? predictions : undefined
-      }
+      composerPredictions={!disabled && !draft.text && !draft.receipt ? predictions : undefined}
       submitDisabled={!canSend}
       submitLabel="发送消息"
       submitControl={showStop ? stopButton : submitControl}
@@ -166,11 +164,10 @@ export function ChatComposer({
         hidden
         type="file"
         ref={picker}
-        disabled={Boolean(draft.receipt)}
         onChange={(event) => {
           const selected = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
-          if (selected.length) setFiles([...files, ...selected]);
+          if (selected.length) setFiles((previous) => [...previous, ...selected]);
         }}
       />
       {files.length > 0 && (
@@ -184,8 +181,7 @@ export function ChatComposer({
                 size="sm"
                 className="max-w-full"
                 aria-label={`移除附件：${name}`}
-                disabled={Boolean(draft.receipt)}
-                onClick={() => setFiles(files.filter((_, i) => i !== index))}
+                onClick={() => setFiles((previous) => previous.filter((item) => item !== file))}
               >
                 <span className="truncate">{name}</span>
                 <X aria-hidden="true" />
@@ -220,19 +216,13 @@ export function ChatRoleModels({
       catalog={connection?.modelCatalog ?? null}
       value={target ? roleModels : input.draftRoleModels}
       revision={revision}
-      disabled={
-        !connection ||
-        busy ||
-        Boolean(input.draft.receipt) ||
-        (Boolean(target) && !ready)
-      }
+      disabled={!connection || busy || Boolean(input.draft.receipt) || (Boolean(target) && !ready)}
       onApply={async (roleModels, revision) => {
         if (!target) {
           input.setDraftRoleModels(roleModels);
           return;
         }
-        if (!connection || revision === undefined)
-          throw new Error("当前会话不可用。");
+        if (!connection || revision === undefined) throw new Error("当前会话不可用。");
         const request = conversationCommand(
           connection,
           target,

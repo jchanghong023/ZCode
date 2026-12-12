@@ -1,5 +1,6 @@
 import { confirmRedZoneSync } from "./aireq-discussion-browser.ts";
 import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
+import { connectViaWebSocket } from "@zcode/client";
 import {
   openProjectRoles as openRolesNavigation,
   pickDirectoryPerson,
@@ -323,9 +324,27 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await expect(docs(signer).getByText("V1 · 草稿", exactOptions)).toBeVisible();
     await readManifestFile(signer, requirementPath);
     await expect(docs(signer).getByRole("article")).toContainText("每个工艺角单独展示违例及裕量。");
+    await preview(member, "需求 V1 · 1 个文件");
+    await expect(confirm(member, "需求", 1, 1)).toBeEnabled();
     await confirmAs(signer, "需求", 1, 1, tester);
+    const signed = devCheck.getByRole("status");
+    await expect(signed.getByText("V1 · 已定版", exactOptions)).toBeVisible();
+    await expect(
+      signed.getByText(`确认人 ${fixtureEmployeeNumber(tester)}`, exactOptions),
+    ).toBeVisible();
+    const signedTime = docs(signer).locator("time[datetime]");
+    const recordTime = signed.locator("time");
+    await expect(recordTime).toHaveAttribute(
+      "datetime",
+      (await signedTime.getAttribute("datetime")) ?? "",
+    );
+    await expect(recordTime).toHaveText(await signedTime.innerText());
+    await expect(devCheck.getByRole("alert")).toBeHidden();
+    await expect(devCheck.getByRole("button", exact("重新检查"))).toBeHidden();
+    await expect(confirm(member, "需求", 1, 1)).toBeHidden();
+    await devCheck.getByRole("button", exact("关闭")).click();
+    await expect(devCheck).toBeHidden();
     await expect(docs(member).getByRole("article")).toContainText("每个工艺角单独展示违例及裕量。");
-    await expect(docs(member).getByText(`确认人 ${tester}`, exactOptions)).toBeVisible();
     // 改回与上次确认相同的正文仍是 V1；使用另一份真实正文才能开启 V2。
     await deliver(yellow, "需求", "yellow valid");
     await expect(heading(yellow, "时序审查需求")).toBeVisible();
@@ -454,6 +473,62 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await openDiscussion(editor, "方案", ir);
     await preview(editor, "方案 V1 · 12 个文件");
     await confirmAs(editor, "方案", 1, 12, redAdministrator);
+
+    await test.step("定版并评审后清空原讨论，不发送普通消息即可再次评审", async () => {
+      const chat = discussionControls(editor, "方案");
+      const label = "清空聊天记录";
+      const clear = chat.composerGroup.getByRole("button", exact(label));
+      const review = chat.workspace.getByRole("button", exact("审查方案 · 最新 V1"));
+      const report = `审查已读取快照：${confirmedSpec}。`;
+      const result = chat.timeline.getByText(report, exactOptions);
+      const projectId = new URL(editor.url()).searchParams.get("aireqProject")!;
+      const identity = { employeeId: redAdministrator, clientId: crypto.randomUUID() };
+      const url = new URL("/ws", e2eWebOrigin("red"));
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      for (const [key, value] of Object.entries(identity)) url.searchParams.set(key, value);
+      const lifetime = new AbortController();
+      try {
+        const { aiReqService } = await connectViaWebSocket(url.href, { signal: lifetime.signal });
+        const readReviews = async () => {
+          const { view } = await aiReqService.call(identity, "readWorkflow", [{ projectId }]);
+          return view.requirements.find(({ id }) => id === ir.id)!.documentReviews;
+        };
+        async function clearAndReview() {
+          await clear.click();
+          await editor
+            .getByRole("alertdialog", exact("清空这场讨论的聊天记录？"))
+            .getByRole("button", exact(label))
+            .click();
+          await expect(clear).toBeDisabled();
+          await expect(result).toHaveCount(0);
+          await expect(docs(editor).locator("[data-aireq-version-status]")).toHaveText(
+            "V1 · 已定版",
+          );
+          await expect(review).toBeEnabled();
+          await review.click();
+          await expect(result).toBeVisible({ timeout: 30_000 });
+          await expect(review).toBeEnabled();
+        }
+
+        // 第一次由评审创建空讨论的父日志，第二次覆盖清空该关联后的接纳。
+        await clearAndReview();
+        const first = (await readReviews()).at(-1)!;
+        const completed = {
+          status: "completed",
+          version: 1,
+          report: expect.stringContaining(report),
+        };
+        expect(first).toMatchObject(completed);
+        await clearAndReview();
+        const records = await readReviews();
+        expect(records.find(({ id }) => id === first.id)).toMatchObject(first);
+        expect(records.at(-1)).toMatchObject(completed);
+        expect(records.at(-1)?.id).not.toBe(first.id);
+      } finally {
+        lifetime.abort();
+      }
+    });
+
     await expect(redCheck.getByRole("alert")).toHaveText("文档已变化，请重新检查。");
     await expect(confirm(page, "方案", 1, 12)).toBeHidden();
     await redCheck.getByRole("button", exact("取消")).click();

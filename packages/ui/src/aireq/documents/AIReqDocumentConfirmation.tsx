@@ -9,6 +9,7 @@ import {
   type AIReqMaterialView,
   type AIReqRequirementGroup,
 } from "../contract.js";
+import { displayEmployeeNumber } from "../identity.js";
 import { materialName } from "./materialName.js";
 
 interface Props {
@@ -35,6 +36,7 @@ export function AIReqDocumentConfirmation({
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
   const [validation, setValidation] = useState<AIReqDocumentValidation>();
+  const [checkedVersion, setCheckedVersion] = useState<number>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<"check" | "confirm">();
   const flight = useRef(false);
@@ -42,7 +44,14 @@ export function AIReqDocumentConfirmation({
   const cancel = useRef<HTMLButtonElement>(null);
   const footer = useRef<HTMLElement>(null);
   const manifest = useRef<HTMLDetailsElement>(null);
-  const open = Boolean(validation || error);
+  // 核对中的版本可能已被他人定版，甚至已成为历史版本；以该版本的确认记录为准。
+  const confirmation =
+    checkedVersion === undefined
+      ? undefined
+      : group.documentVersion?.number === checkedVersion
+        ? group.documentVersion.confirmation
+        : group.documentHistory.find(({ number }) => number === checkedVersion)?.confirmation;
+  const open = Boolean(validation || error || confirmation);
   const eligible = !!group.documentVersion && !group.documentVersion.confirmation;
   const requirementOnly = validation?.scope === "requirements";
   const scopeName = requirementOnly ? (zh ? "需求" : "requirements") : zh ? "方案" : "solution";
@@ -74,13 +83,15 @@ export function AIReqDocumentConfirmation({
   }, [open]);
 
   async function run(snapshot?: string) {
-    if (flight.current || !eligible) return;
+    if (flight.current || !group.documentVersion || !eligible || confirmation) return;
     flight.current = true;
     setBusy(snapshot === undefined ? "check" : "confirm");
     setError(undefined);
     try {
       if (snapshot === undefined) {
+        setCheckedVersion(group.documentVersion.number);
         const result = await validateVersion();
+        setCheckedVersion(result.version ?? group.documentVersion.number);
         materialsAtCheck.current = fileVersions(
           result?.scope === "requirements"
             ? materials.filter((file) => file.path === group.documentPath)
@@ -90,7 +101,10 @@ export function AIReqDocumentConfirmation({
       } else {
         const result = await confirmVersion(snapshot);
         setValidation(result);
-        if (!result && footer.current?.isConnected) focusVersion();
+        if (!result) {
+          setCheckedVersion(undefined);
+          if (footer.current?.isConnected) focusVersion();
+        }
       }
     } catch (cause) {
       setValidation(undefined);
@@ -105,9 +119,13 @@ export function AIReqDocumentConfirmation({
   function dismiss() {
     if (flight.current) return;
     setValidation(undefined);
+    setCheckedVersion(undefined);
     setError(undefined);
-    if (eligible) requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
-    else focusVersion();
+    if (eligible && !confirmation) {
+      requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+    } else {
+      focusVersion();
+    }
   }
 
   if (!eligible && !open && !busy) return null;
@@ -138,14 +156,26 @@ export function AIReqDocumentConfirmation({
           <p className="font-medium wrap-anywhere">
             {group.title} · {group.id}
           </p>
-          {validation && (
+          {confirmation ? (
+            <p role="status" className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span>{`V${checkedVersion} · ${zh ? "已定版" : "Confirmed"}`}</span>
+              <span>
+                {zh ? "确认人" : "Confirmed by"} {displayEmployeeNumber(confirmation.employeeId)}
+              </span>
+              <time dateTime={confirmation.confirmedAt} title={zh ? "北京时间" : "Beijing time"}>
+                {new Date(confirmation.confirmedAt).toLocaleString(locale, {
+                  timeZone: "Asia/Shanghai",
+                })}
+              </time>
+            </p>
+          ) : validation ? (
             <p role="status" className="mt-1">
               {zh
                 ? `${scopeName} V${validation.version ?? "—"} · ${validation.fileCount} 个文件`
                 : `${scopeName} V${validation.version ?? "—"} · ${validation.fileCount} files`}
             </p>
-          )}
-          {(error || changed) && (
+          ) : null}
+          {!confirmation && (error || changed) && (
             <p role="alert" className="mt-1 text-destructive">
               {error ??
                 (zh
@@ -153,7 +183,7 @@ export function AIReqDocumentConfirmation({
                   : "Documents changed. Check the current version again.")}
             </p>
           )}
-          {validation && !changed && !!validation.files.length && (
+          {!confirmation && validation && !changed && !!validation.files.length && (
             <details ref={manifest} className="my-1">
               <summary className="cursor-pointer py-1">
                 {zh ? "本次定版文件" : "Files in this version"}
@@ -182,7 +212,7 @@ export function AIReqDocumentConfirmation({
               ))}
             </details>
           )}
-          {validation && !changed && !!validation.issues.length && (
+          {!confirmation && validation && !changed && !!validation.issues.length && (
             <div data-testid="document-validation-issues" className="my-2 space-y-1">
               {(["missing", "invalid"] as const).map((kind) => {
                 const issues = validation.issues.filter((issue) => issue.kind === kind);
@@ -229,6 +259,7 @@ export function AIReqDocumentConfirmation({
                       disabled={!!busy}
                       onClick={() => {
                         setValidation(undefined);
+                        setCheckedVersion(undefined);
                         openRepairAgent(phase);
                       }}
                     >
@@ -246,9 +277,9 @@ export function AIReqDocumentConfirmation({
           )}
           <div className="sticky bottom-0 flex flex-wrap items-center gap-2 bg-card py-1">
             <Button ref={cancel} variant="ghost" disabled={!!busy} onClick={dismiss}>
-              {zh ? "取消" : "Cancel"}
+              {confirmation ? (zh ? "关闭" : "Close") : zh ? "取消" : "Cancel"}
             </Button>
-            {passed ? (
+            {!confirmation && passed ? (
               <Button disabled={!!busy} onClick={() => void run(validation.snapshot)}>
                 {busy
                   ? zh
@@ -258,13 +289,11 @@ export function AIReqDocumentConfirmation({
                     ? `确认${scopeName} V${validation.version} 定版（${validation.fileCount} 个文件）`
                     : `Confirm ${scopeName} V${validation.version} (${validation.fileCount} files)`}
               </Button>
-            ) : (
-              eligible && (
-                <Button variant="outline" disabled={!!busy} onClick={() => void run()}>
-                  {busy ? (zh ? "正在检查…" : "Checking…") : zh ? "重新检查" : "Check again"}
-                </Button>
-              )
-            )}
+            ) : !confirmation && eligible ? (
+              <Button variant="outline" disabled={!!busy} onClick={() => void run()}>
+                {busy ? (zh ? "正在检查…" : "Checking…") : zh ? "重新检查" : "Check again"}
+              </Button>
+            ) : null}
           </div>
         </>
       )}

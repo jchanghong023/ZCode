@@ -1,9 +1,9 @@
 /**
- * 快捷键执行内核 —— 匹配、录制、生效表与冲突检测的唯一实现。
+ * 快捷键执行内核 —— 匹配、生效表与冲突检测。
  *
  * - 键位知识（格式解析、平台修饰键语义、保留键）只允许存在于此模块与 shared/shortcutCommands.ts；
  * - 全部为纯函数，DOM 事件以结构化参数传入，便于单测覆盖组合键边界；
- * - IME 组合中（isComposing / Process / Dead / keyCode 229）与长按 repeat 一律不匹配、不录制。
+ * - IME 组合中（isComposing / Process / Dead / keyCode 229）与长按 repeat 一律不匹配。
  */
 import {
   type ParsedShortcutBinding,
@@ -17,7 +17,7 @@ import {
 } from "@/lib/keyboardShortcuts.js";
 import { logger } from "@/logger.js";
 
-/** 匹配/录制所需的键盘事件结构（KeyboardEvent 的子集，测试可构造）。 */
+/** 匹配所需的键盘事件结构（KeyboardEvent 的子集，测试可构造）。 */
 export interface ShortcutBindingEvent {
   key: string;
   code?: string;
@@ -177,20 +177,6 @@ function eventMatchesKey(event: Pick<ShortcutBindingEvent, "key" | "code">, key:
     return KEY_TO_CODE[key] === event.code;
   }
   return false;
-}
-
-// ============================================================================
-// 录制器
-// ============================================================================
-
-// ============================================================================
-// 录制态抑制
-// ============================================================================
-
-let shortcutRecordingActive = false;
-
-export function isShortcutRecordingActive(): boolean {
-  return shortcutRecordingActive;
 }
 
 // ============================================================================

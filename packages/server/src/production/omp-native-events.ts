@@ -165,9 +165,17 @@ export function hasOmpBackgroundWork(
 ): boolean {
   if (owner?.scope !== "chat") return hasRunningOmpScout(owner, registry);
   const { session } = owner;
-  if (session.isDisposed || session.sessionManager.getSessionFile() !== owner.file ||
-      session.sessionManager.getHeader()?.id !== owner.nativeId) return false;
-  if (session.runStartedAt !== undefined || ompHasPendingWork(session) || owner.pendingChildren.size)
+  if (
+    session.isDisposed ||
+    session.sessionManager.getSessionFile() !== owner.file ||
+    session.sessionManager.getHeader()?.id !== owner.nativeId
+  )
+    return false;
+  if (
+    session.runStartedAt !== undefined ||
+    ompHasPendingWork(session) ||
+    owner.pendingChildren.size
+  )
     return true;
   for (const [id, child] of owner.children) {
     const ref = getOwnedOmpChild(registry, owner, id);
@@ -304,7 +312,10 @@ export class OmpParentStream {
         isStreaming: boolean,
       ): number | null;
     },
-    private readonly delivered: WeakMap<object, () => void>,
+    private readonly delivered: WeakMap<
+      object,
+      (message: NonNullable<OmpEvent["message"]>) => void
+    >,
     private readonly onText: (text: string) => void,
   ) {}
 
@@ -334,7 +345,7 @@ export class OmpParentStream {
         const delivered = this.delivered.get(message);
         if (delivered) {
           this.delivered.delete(message);
-          delivered();
+          delivered(message);
         }
       }
     } else if (

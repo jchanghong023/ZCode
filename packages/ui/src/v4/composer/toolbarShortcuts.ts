@@ -13,11 +13,7 @@
  */
 import { useEffect, useRef } from "react";
 import type { ShortcutCommandId, ZCodeConfigOption } from "@zcode/shared";
-import {
-  isShortcutRecordingActive,
-  matchesShortcutBinding,
-  type EffectiveShortcutBindings,
-} from "@/shortcuts/bindings.js";
+import { matchesShortcutBinding, type EffectiveShortcutBindings } from "@/shortcuts/bindings.js";
 import { useEffectiveShortcutBindings } from "@/shortcuts/useShortcutBindings.js";
 import { logger } from "@/logger.js";
 import { useConfirmDialogStore } from "@/store/confirmDialogStore.js";
@@ -189,12 +185,7 @@ export function useToolbarShortcutBindings(params: {
     }
 
     function handleWindowKeydown(event: KeyboardEvent) {
-      // 录制态键盘归录制器独占。本监听先于录制监听注册（同 capture 阶段），
-      // 不短路的话录制期按键预览会真的触发工具条动作。
-      if (
-        isShortcutRecordingActive() ||
-        useConfirmDialogStore.getState().pendingRequest?.presentation === "yolo-confirmation"
-      ) {
+      if (useConfirmDialogStore.getState().pendingRequest?.presentation === "yolo-confirmation") {
         return;
       }
       // Windows/Linux 上 Cmd/Ctrl+P 已由 useAppKeyboard 用于「搜索

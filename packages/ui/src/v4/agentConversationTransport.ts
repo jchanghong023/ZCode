@@ -19,7 +19,7 @@ import {
   type V4ConversationSubscribeResult,
   type WebConversationResyncResult,
 } from "@zcode/shared/zcode-protocol-v4";
-import type { ConversationTransport } from "@/v4/transport.js";
+import type { ConversationAttachmentReadParams, ConversationTransport } from "@/v4/transport.js";
 import { ensureAgentV4ConnectionHandshake } from "@/v4/agentV4ConnectionHandshake.js";
 import { createAckActivationBarrier } from "@/v4/ackActivationBarrier.js";
 import { createTopicWireDecoder } from "@/v4/topicWireDecoder.js";
@@ -51,6 +51,70 @@ export type ConversationV4AgentService = Pick<
   | "attachmentReadV4"
   | "onDynamicConversationFrame"
 >;
+
+function decodeBase64Chunk(value: string): Uint8Array {
+  const decoded = atob(value);
+  const bytes = new Uint8Array(decoded.length);
+  for (let index = 0; index < decoded.length; index += 1) {
+    bytes[index] = decoded.charCodeAt(index);
+  }
+  return bytes;
+}
+
+// AIReq 传输和已握手的个人 Chat 共用分片、校验与取消语义。
+export async function readConversationAttachment(
+  agent: Pick<ConversationV4AgentService, "attachmentReadV4">,
+  workspace: AgentConversationTransportTarget,
+  params: ConversationAttachmentReadParams,
+) {
+  const chunks: Uint8Array[] = [];
+  let offset = 0;
+  let totalBytes: number | null = null;
+  let mediaType: string | null = null;
+
+  for (let chunkIndex = 0; ; chunkIndex += 1) {
+    params.signal?.throwIfAborted();
+    if (chunkIndex >= PROTOCOL_V4_LIMITS.attachmentPreviewMaxChunks) {
+      throw new Error("fault.attachment.previewTooManyChunks");
+    }
+    const result = await agent.attachmentReadV4({
+      ...workspace,
+      sessionId: params.sessionId,
+      ref: params.ref,
+      ...(params.target ? { target: params.target } : {}),
+      ...(params.attachmentIndex !== undefined ? { attachmentIndex: params.attachmentIndex } : {}),
+      offset,
+      limit: PROTOCOL_V4_LIMITS.attachmentChunkMaxBytes,
+    });
+    params.signal?.throwIfAborted();
+    totalBytes ??= result.totalBytes;
+    mediaType ??= result.mediaType;
+    if (result.totalBytes !== totalBytes || result.mediaType !== mediaType) {
+      throw new Error("fault.attachment.previewChangedDuringRead");
+    }
+    const chunk = decodeBase64Chunk(result.dataBase64);
+    const nextOffset = offset + chunk.byteLength;
+    if (nextOffset > totalBytes) {
+      throw new Error("fault.attachment.previewSizeMismatch");
+    }
+    if (nextOffset === totalBytes) {
+      if (!chunks.length) return { bytes: chunk, mediaType };
+      const bytes = new Uint8Array(totalBytes);
+      let writeOffset = 0;
+      for (const part of chunks) {
+        bytes.set(part, writeOffset);
+        writeOffset += part.byteLength;
+      }
+      bytes.set(chunk, writeOffset);
+      return { bytes, mediaType };
+    }
+    if (chunk.byteLength === 0) {
+      throw new Error("fault.attachment.previewEmptyChunk");
+    }
+    chunks.push(chunk);
+    offset = nextOffset;
+  }
+}
 
 /**
  * 一条 host 连接（= 一个 workspace）上的 v4 conversation 传输面。
@@ -112,14 +176,6 @@ export function createAgentConversationTransport(
         status: "completed",
       });
     }
-  };
-  const decodeBase64Chunk = (value: string): Uint8Array => {
-    const decoded = atob(value);
-    const bytes = new Uint8Array(decoded.length);
-    for (let index = 0; index < decoded.length; index += 1) {
-      bytes[index] = decoded.charCodeAt(index);
-    }
-    return bytes;
   };
   return {
     async subscribe(params: SubscribeParams): Promise<V4ConversationSubscribeResult> {
@@ -305,58 +361,7 @@ export function createAgentConversationTransport(
     async attachmentRead(params) {
       params.signal?.throwIfAborted();
       await ensureHandshake();
-      params.signal?.throwIfAborted();
-      const chunks: Uint8Array[] = [];
-      let offset = 0;
-      let totalBytes: number | null = null;
-      let mediaType: string | null = null;
-
-      for (let chunkIndex = 0; ; chunkIndex += 1) {
-        params.signal?.throwIfAborted();
-        // 已发送视频读取曾误用上传事务的 64-chunk 上限，导致 20MiB 以上视频无法预览。
-        if (chunkIndex >= PROTOCOL_V4_LIMITS.attachmentPreviewMaxChunks) {
-          throw new Error("fault.attachment.previewTooManyChunks");
-        }
-        const result = await agentService.attachmentReadV4({
-          ...workspace,
-          sessionId: params.sessionId,
-          ref: params.ref,
-          ...(params.target ? { target: params.target } : {}),
-          ...(params.attachmentIndex !== undefined
-            ? { attachmentIndex: params.attachmentIndex }
-            : {}),
-          offset,
-          limit: PROTOCOL_V4_LIMITS.attachmentChunkMaxBytes,
-        });
-        // 旧的 request-id 保护只会忽略晚到结果，Dialog 关闭后仍会继续拉取
-        // 最多 30MiB 视频。高层读取拥有取消语义，在每个在途 chunk 返回后立即停住。
-        params.signal?.throwIfAborted();
-        totalBytes ??= result.totalBytes;
-        mediaType ??= result.mediaType;
-        if (result.totalBytes !== totalBytes || result.mediaType !== mediaType) {
-          throw new Error("fault.attachment.previewChangedDuringRead");
-        }
-        const chunk = decodeBase64Chunk(result.dataBase64);
-        const nextOffset = offset + chunk.byteLength;
-        if (nextOffset > totalBytes) {
-          throw new Error("fault.attachment.previewSizeMismatch");
-        }
-        chunks.push(chunk);
-        if (nextOffset === totalBytes) {
-          params.signal?.throwIfAborted();
-          const bytes = new Uint8Array(totalBytes);
-          let writeOffset = 0;
-          for (const part of chunks) {
-            bytes.set(part, writeOffset);
-            writeOffset += part.byteLength;
-          }
-          return { bytes, mediaType };
-        }
-        if (chunk.byteLength === 0) {
-          throw new Error("fault.attachment.previewEmptyChunk");
-        }
-        offset = nextOffset;
-      }
+      return readConversationAttachment(agentService, workspace, params);
     },
     async attachmentReadRange(params) {
       params.signal?.throwIfAborted();

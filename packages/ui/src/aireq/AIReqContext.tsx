@@ -179,7 +179,10 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
   const viewRef = useRef(view);
   const [error, setError] = useState<string>();
   const [linkError, setLinkError] = useState<"incomplete" | "not-found">();
-  const commandError = useRef(false);
+  const commandError = useRef<symbol | undefined>(undefined);
+  const dismissCommandError = useRef<{ target: AIReqSelection; error: symbol } | undefined>(
+    undefined,
+  );
   const [pending, setPending] = useState(true);
   const requestRevision = useRef(0);
   const [projectRefresh, setProjectRefresh] = useState<PageActionState>();
@@ -228,8 +231,16 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
     [],
   );
   const load = useCallback(
-    async (target: AIReqSelection, throwOnError = false, refreshProjects = false) => {
+    async (
+      target: AIReqSelection,
+      throwOnError = false,
+      refreshProjects = false,
+      explicit = false,
+    ) => {
       const revision = ++requestRevision.current;
+      if (explicit && commandError.current) {
+        dismissCommandError.current = { target, error: commandError.current };
+      }
       setPending(true);
       try {
         let next = await (refreshProjects
@@ -272,10 +283,22 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         setView(next);
         // 区分各次导航的读取结果，避免同一对象切换 Agent 时显示旧会话。
         setLoadedSelection(fallback?.selection ?? target);
-        // 修复：订阅重读不是命令重试，不能抹掉尚未处理的业务提交失败。
-        if (!commandError.current) setError(undefined);
+        // 同目标的通知可以抢先完成读回，但不能替用户发起清错，也不能清除后来提交的错误。
+        const dismissal = dismissCommandError.current;
+        if (dismissal?.target === target) dismissCommandError.current = undefined;
+        if (
+          !commandError.current ||
+          (dismissal?.target === target && dismissal.error === commandError.current)
+        ) {
+          commandError.current = undefined;
+          setError(undefined);
+        }
       } catch (cause) {
-        if (!refreshProjects && revision === requestRevision.current) report(cause);
+        if (revision === requestRevision.current) {
+          if (dismissCommandError.current?.target === target)
+            dismissCommandError.current = undefined;
+          if (!refreshProjects && !commandError.current) report(cause);
+        }
         if (throwOnError) throw cause;
       } finally {
         if (revision === requestRevision.current) setPending(false);
@@ -284,7 +307,7 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
     [source, report, replaceScopeInCurrentSlot],
   );
   const refresh = useCallback(
-    (throwOnError = false) => load(selectionRef.current, throwOnError),
+    (throwOnError = false) => load(selectionRef.current, throwOnError, false, true),
     [load],
   );
   const refreshProjects = useCallback(
@@ -330,15 +353,15 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
     }
   }, [source]);
   useEffect(() => {
-    void refresh();
-    const unsubscribe = source.subscribeWorkflow(() => {
-      void refresh();
-    });
+    const read = () => void load(selectionRef.current);
+    read();
+    const unsubscribe = source.subscribeWorkflow(read);
     return () => {
       unsubscribe();
+      dismissCommandError.current = undefined;
       requestRevision.current += 1;
     };
-  }, [source, refresh]);
+  }, [source, load]);
   const select = useCallback(
     (
       value: AIReqSelection,
@@ -367,7 +390,8 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         recordNavigation(value, mainView, null, fromOverview);
       selectionRef.current = value;
       setSelection(value);
-      commandError.current = false;
+      dismissCommandError.current = undefined;
+      commandError.current = undefined;
       setError(undefined);
       setLinkError(undefined);
       if (reuseProjectRequirements) setLoadedSelection(value);
@@ -573,20 +597,20 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
           });
         // An operation completing in the background must not navigate a different view.
         if (selectionRef.current !== target) return result;
-        commandError.current = false;
+        commandError.current = undefined;
         // 已接纳回执先结算；投影重读按失效路径独立进行，不阻塞提交者。
-        void refresh();
+        void load(target);
         setError(undefined);
         return result;
       } catch (cause) {
         if (selectionRef.current === target) {
-          commandError.current = true;
+          commandError.current = Symbol();
           report(cause);
         }
         return undefined;
       }
     },
-    [source, refresh, report],
+    [source, load, report],
   );
   const clearDiscussionHistory = useCallback(
     (sessionId: string, logEpoch: string, seq: number) =>

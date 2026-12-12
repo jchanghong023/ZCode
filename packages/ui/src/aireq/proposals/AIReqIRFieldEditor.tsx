@@ -99,6 +99,7 @@ export function AIReqIRFieldEditor({
   target,
   zh,
   onReceipt,
+  onFieldsRead,
   readonlyWorkload,
   singleField,
   onCancel,
@@ -106,6 +107,7 @@ export function AIReqIRFieldEditor({
   target: AIReqObjectRef;
   zh: boolean;
   onReceipt?: (receipt: AIReqRequirementEditReceipt) => void;
+  onFieldsRead?: (fields: AIReqEditableRequirementField[]) => void;
   readonlyWorkload?: string | number;
   singleField?: string;
   onCancel?: () => void;
@@ -148,6 +150,7 @@ export function AIReqIRFieldEditor({
           ),
         );
         setLoadError(undefined);
+        onFieldsRead?.(fields);
       },
       (cause: unknown) => {
         if (live)
@@ -162,7 +165,7 @@ export function AIReqIRFieldEditor({
     return () => {
       live = false;
     };
-  }, [attempt, irId, projectId, source, zh]);
+  }, [attempt, irId, onFieldsRead, projectId, source, zh]);
 
   function reload() {
     setLoadError(undefined);

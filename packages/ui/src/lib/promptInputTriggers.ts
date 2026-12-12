@@ -28,16 +28,17 @@ export interface PromptInputSuggestionItem {
 
 type PromptInputReplacementCandidates = string | readonly string[];
 
-const ACTIVE_TRIGGER_RE = /(^|\s)([/@$#¥￥])([^\s/@$#¥￥]*)$/;
+const ACTIVE_TRIGGER_RE = /(^|\s)([/$#¥￥])([^\s/@$#¥￥]*)$/;
 // 中文输入通常不在句中插入空格；仅放宽 @，避免改变 slash、skill、session 面板的触发边界。
 const ACTIVE_MENTION_TRIGGER_RE =
-  /(^|[\s\p{Script=Han}\u3000-\u303f\uff00-\uffef])(@)([^\s/@$#¥￥]*)$/u;
+  /(^|[\s\p{Script=Han}\u3000-\u303f\uff00-\uffef])(@)((?:[^\s/@$#¥￥][^\s@$#¥￥]*)?)$/u;
 // 放宽中文紧邻 @ 后，`联系邮箱@example.com` / `用户@例子.公司` 会被当成 mention。
 // 仅在汉字直接紧邻 @ 时拒绝域名形态（`x.y`）的 query；中文标点后（`看看，@foo.bar`）和
 // 空格后的 `@foo.bar` 不是邮箱形态，保持触发。
 const DOMAIN_LIKE_QUERY_RE = /\S\.\S/;
 const HAN_PREFIX_RE = /\p{Script=Han}/u;
 const ACTIVE_TRIGGER_TAIL_RE = /^[^\s/@$#¥￥]*/;
+const ACTIVE_MENTION_TAIL_RE = /^[^\s@$#¥￥]*/;
 
 function normalizePromptInputTriggerAlias(trigger: string): PromptInputTrigger {
   if (trigger === "¥" || trigger === "￥") {
@@ -118,13 +119,18 @@ export function extractActivePromptInputTrigger(
   if (!match) {
     return null;
   }
-  if (HAN_PREFIX_RE.test(match[1] ?? "") && DOMAIN_LIKE_QUERY_RE.test(match[3] ?? "")) {
+  const query = match[3] ?? "";
+  if (
+    HAN_PREFIX_RE.test(match[1] ?? "") &&
+    !query.includes("/") &&
+    DOMAIN_LIKE_QUERY_RE.test(query)
+  ) {
     return null;
   }
 
   return {
     trigger: normalizePromptInputTriggerAlias(match[2] ?? ""),
-    query: match[3] ?? "",
+    query,
   };
 }
 
@@ -139,7 +145,10 @@ export function getActivePromptInputTokenTailLength(
     return 0;
   }
 
-  const tailMatch = ACTIVE_TRIGGER_TAIL_RE.exec(textAfterCursor);
+  // 文件路径内部的 / 属于 @ token；不改变其它补全的边界。
+  const tailMatch = (
+    activeTrigger.trigger === "@" ? ACTIVE_MENTION_TAIL_RE : ACTIVE_TRIGGER_TAIL_RE
+  ).exec(textAfterCursor);
   const tailText = tailMatch?.[0] ?? "";
   if (!tailText) {
     return 0;

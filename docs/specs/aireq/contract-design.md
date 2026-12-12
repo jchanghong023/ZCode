@@ -30,7 +30,7 @@ Git、文件监听、MCP 同步、独立媒体预览、client-config RPC、skill
 
 Web 不提供 `system` 或 `subagents` 服务声明与代理，不读取宿主主目录，不加载子代理目录。工作区目录继续使用业务工作区标识及路径；子代理工作记录从父会话帧投影展示。
 
-Web 不公开 `provider-settings`。AIReq 和 `/chat` 通过 `model-selection.getView` 读取模型目录，不订阅目录事件。供应商条目不包含 `templateId`；供应商的 `config` 只包含可选的 `logo`、`api` 和 `access`，不下发分组、可见性规则或模型 ID／排序配置。`config.api` 只投影 `type`，不下发 `baseUrl` 或 `headers`；`config.access` 只投影访问类型和套餐展示字段，不下发 `apiKey` 或 `apiKeyManagementUrl`。Web 发送遥测保留模型与供应商 ID，不上报端点主机名。候选供应商、模型和会话参数的运行可用性以 OMP 为准；Web 选择器按 `providers[].models` 显示候选和顺序，不因缺少可选的 `config.api` 隐藏候选。模型配置不另返回 `enabled`。模型的 `config.optionSpecs` 只包含 `reasoningLevel.values`，用于展示思考档位；`config.properties` 只包含 `inputFormat.supportsImage`，用于展示图片能力。运行中的上下文窗口由会话用量快照提供。AIReq 业务模型设置仍由 AIReq 管理，变更通过 `aireq.onDidChange` 的 `models` 通知投影失效。
+Web 不公开 `provider-settings`。AIReq 和 `/chat` 通过 `model-selection.getView` 读取模型目录，不订阅目录事件。供应商条目不包含 `templateId`；供应商的 `config` 只包含可选的 `logo`、`api` 和 `access`，不下发分组、可见性规则或模型 ID／排序配置。`config.api` 只投影 `type`，不下发 `baseUrl` 或 `headers`；`config.access` 只投影访问类型和套餐展示字段，不下发 `apiKey` 或 `apiKeyManagementUrl`。Web 发送遥测保留模型与供应商 ID，不上报端点主机名。候选供应商、模型和会话参数的运行可用性以 OMP 为准；Web 选择器按 `providers[].models` 显示候选和顺序，不因缺少可选的 `config.api` 隐藏候选。模型配置不另返回 `enabled`。模型的 `config.optionSpecs` 只包含 `reasoningLevel.values`，用于展示思考档位；`config.properties` 只包含 `inputFormat.supportsImage`，用于展示图片能力。运行中的上下文窗口由会话用量快照提供。
 
 `model-selection.getView` 可无参调用，或接收一个 `{ selection }` 参数；第二个实参在读取目录前拒绝。`selection` 为 `null` 时和无参查询一样使用当前入口的默认选择；非空选择只包含 `providerId`、`modelId` 和可选的 `options.reasoningLevel`。请求及嵌套对象中的额外字段在读取目录前拒绝，响应只使用校验后的选择。
 
@@ -51,7 +51,7 @@ Web 的 `project.readTree()` 不接收参数；传入 `hostId` 或其他实参�
 - 握手／会话：`helloConversationV4`、`initializeConversationV4`、`subscribeConversationV4`、`resyncConversationV4`、`unsubscribeConversationV4`、`conversationRowsRangeV4`、`sendConversationCommandV4`、`queryConversationCommandsV4`。
 - 附件：`attachmentBeginV4`、`attachmentChunkV4`、`attachmentCommitV4`、`attachmentAbortV4`、`attachmentReadV4`。
 
-独立聊天复用上述附件上传事务（begin、chunk、commit、abort），不公开 `getSkillReferenceCatalog` 或附件读取；`/` 和 `$` 使用 `getConversationCommandCatalog` 中的 OMP Skill 事实。侧栏使用 `listRecentChatSessions()` 读取含主回合 `running` 标记的条目；仅 `/ws/chat` 允许已完成握手的客户端无参监听 `onDynamicRecentChatSessionsChanged`，通知不含数据。仅已握手的 `/ws/chat` 可按主会话 ID 监听 `onDynamicChatTurnState` 获取回合完成状态，见[安卓 App](../web-agent-chat.md#安卓-app)。提及使用 `project.readTree`，不返回运行标记；两者遵守相同的个人 Chat 历史隔离。
+独立聊天复用上述附件上传事务（begin、chunk、commit、abort），不公开 `getSkillReferenceCatalog`；`/` 和 `$` 使用 `getConversationCommandCatalog` 中的 OMP Skill 事实。侧栏使用 `listRecentChatSessions()` 读取含主回合 `running` 标记的条目；仅 `/ws/chat` 允许已完成握手的客户端无参监听 `onDynamicRecentChatSessionsChanged`，通知不含数据。仅已握手的 `/ws/chat` 可按主会话 ID 监听 `onDynamicChatTurnState` 获取回合完成状态，见[安卓 App](../web-agent-chat.md#安卓-app)。提及使用 `project.readTree`，不返回运行标记；两者遵守相同的个人 Chat 历史隔离。
 
 AIReq 与 `/chat` 的 `getConversationCommandCatalog` 按已选连接定位目录。请求对象接收 `workspacePath`、可选的 `workspaceIdentity` 和可选的 `sessionId`；仅 `/chat` 的新会话草稿可另带 `historyProjectSessionId`，由原生会话服务按首发规则校验本机历史项目与目录的一致性。`remoteSessionId` 等额外字段在读取目录前拒绝。已有会话仍校验会话归属。
 
@@ -90,6 +90,8 @@ AIReq Web 的 `attachmentCommitV4` 在提交前拒绝 `remoteSessionId`，按上
 AIReq Web 的 `attachmentAbortV4` 在清理前拒绝 `remoteSessionId`，按上传者、`sessionId` 和 `uploadId` 定位事务。重复取消无副作用；已被消息或队列采用的附件继续保留。通用接口不变。
 
 AIReq 的 `attachmentReadV4` 在读取前拒绝 `remoteSessionId`，按当前连接、工作区、`sessionId` 和 `ref` 定位附件并校验消息行归属。回执只包含 `dataBase64`、`mediaType` 和 `totalBytes`。前端用请求偏移与实际解码字节数计算后续偏移；分片限制和通用 CLI 协议不变。
+
+`/ws/chat` 同样要求完成连接握手，并沿用工作区、会话、附件引用与分片规则。只返回可访问的个人主会话用户消息实际采用的 Markdown 附件；不读取排队、暂存、已退回的草稿附件，也不接受本机路径作为读取目标。其它附件格式不因本接口而开放；AIReq 的既有读取能力不变。
 
 精确请求／结果由 `packages/services/src/zcode-agent/zcodeAgent.ts` 和 shared `zcode-protocol-v4` 的 schemas 定义。当前服务接口不提供 Host 流控、按工作区或全局销毁、旧 Plan／子代理查询、选区批注探测及独立会话生命周期查询或事件。WebSocket 关闭由服务端释放该连接的订阅；不清除共享会话、其他连接的订阅或历史。原生帧 schema 和 workspace-config 通用 wire 类型不变。
 
@@ -135,7 +137,7 @@ AIReq bootstrap 业务契约版本为 `49`，预检返回签字范围及对应�
 
 `readRequirementDetails` 按项目组 ID 和 IR 业务号返回页面快照中的原始描述、字段名和可读值。数组和对象以 JSON 字符串返回。详情及字段编辑回执的 `detail.operationHistory` 按时间倒序返回本区平台操作，包含操作类型、实际操作者账号、可用的姓名与工号和时间，以及字段变更列表或需求文档版本号。新写入的属性编辑及定版快照保存操作当时的姓名和工号，旧记录在详情投影时使用平台目录补齐。目录快照仅用于校验 IR 归属和读取详情字段，历史由服务端读取平台持久化记录。属性编辑使用云龙本次写入回执的 `before` 和 `changed`，需求文档定版复用黄区确认快照。历史不会随黄区到红区交接。同一项目的 `ir list --all` 可返回多个需求域，目录保留每条 IR 自己的需求域。评论使用独立的 `requirementComments.list`、`requirementComments.add` 和 `requirementComments.delete`；服务端按当前页快照校验项目与 IR 归属并取得该 IR 的需求域，再调用云龙。评论列表按云龙返回顺序投影，缺少有效 ID 的条目以 `id: null` 返回。评论新增和删除只由用户显式操作发起。
 
-`requirementComments.addDocumentPart` 接收目标 IR 和正文分条，使用与普通评论相同的写入回执。服务端仅接受该项目的开发成员调用。
+`requirementComments.addDocumentPart` 每次提交一条文档分段评论。`args` 为 `[{projectId,irId},body]`：目标只接受非空的项目组 ID 和 IR 业务号，`body` 是非空白、不含 NUL 且最多 10,000 个 UTF-16 代码单元的字符串。成功返回该条的 `AIReqRequirementComment`，写入和回执语义与普通评论相同。服务端只在黄区处理：先按当前页目录核验 IR 归属并取得需求域，再检查调用者为目标项目的开发成员或内置管理员。仅有测试角色不授权该操作。
 
 `allowlist.read`、`allowlist.import` 和 `allowlist.export` 仅可由内置管理员调用。导入接收 XLSX 字节、替换标志和当前名单版本，提交完整名单后断开不再准入的连接。人员下拉通过 `directory.searchPeople` 按关键词查询最多 30 条在册身份及姓名。
 
@@ -157,7 +159,7 @@ AIReq 工作区 `kind` 仅为 `proposal`（已登记项目）或 `unavailable`�
 
 `view.materials` 提供当前文件。每条需求的 `documentVersion` 包含当前版本号和可选确认记录。已确认的早期版本通过 `documentHistory` 提供完整材料、SR 清单和确认记录。`documentReviews` 提供按需评审状态、报告、评审角色、版本号和快照是否过时。
 
-`onDidChange` 发送 `presence(snapshot)`、`workflow`、`models`、`prompts` 或 `skills(sessionId)`，不携带通用顶层元数据。工作流、模型、提示词和 Skill 通知用于标记投影失效；连接恢复通过重读取得当前事实。
+`onDidChange` 发送 `presence(snapshot)`、`workflow`、`prompts` 或 `skills(sessionId)`，不携带通用顶层元数据。收到 `workflow` 或 `prompts` 时，浏览器重读 bootstrap 并通知工作流订阅方刷新；`skills` 通知相应 Skill 设计会话重读补充记录。连接恢复通过重读取得当前事实。
 
 `readPresence` 和 `presence` 事件复用 `{ revision, rows }` 快照。在线人数由前端按 `rows[].employeeId` 去重计算，不随快照重复下发。
 
@@ -165,40 +167,41 @@ AIReq 工作区 `kind` 仅为 `proposal`（已登记项目）或 `unavailable`�
 
 当前 operation map、wire argumentSchemas 与服务分派对应以下操作。`args` 是有序 tuple；`workflowTarget` 表示 `AIReqWorkflowTarget`。省略的结构字段、可选性及联合类型以源码为准。
 
-| path                          | args                                                                                   | result                                    |
-| ----------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
-| allowlist.read                | `[]`                                                                                   | `AIReqAllowlist`                          |
-| allowlist.import              | `[bytes: Uint8Array, replace: boolean, revision: number]`                               | `AIReqAllowlist`                          |
-| allowlist.export              | `[]`                                                                                   | `Uint8Array`                              |
-| projectRoles.import           | `[projectId: string, role: AIReqProjectRole, bytes: Uint8Array]`                         | `AIReqProjectRoleImportResult`            |
-| directory.searchPeople        | `[query: string]`                                                                      | `AIReqDirectoryPerson[]`                 |
-| readPresence                  | `[]`                                                                                   | `AIReqPresenceSnapshot`                   |
-| readWorkflow                  | `[workflowTarget]`                                                                     | `AIReqRemoteWorkflow`                     |
-| proposals.syncToRedZone       | `[]`                                                                                   | `AIReqRequirementListSyncReceipt`         |
-| proposalTable.readPreferences | `[]`                                                                                   | `AIReqProposalTablePreferences` 或 `null` |
-| proposalTable.savePreferences | `[preferences,initializeOnly]`                                                         | `AIReqProposalTablePreferences`           |
-| projects.refreshSnapshot      | `[workflowTarget]`                                                                     | `AIReqRemoteWorkflow`                     |
-| readRequirementDetails        | `[{projectId,irId}]`                                                                   | `AIReqRequirementDetails`                 |
-| requirements.editableFields   | `[{projectId,irId}]`                                                                   | `AIReqEditableRequirementField[]`         |
-| requirements.editField        | `[{projectId,irId},{field,value,format,expected}]`                                     | `AIReqRequirementEditReceipt`             |
-| readRequirementImage          | `[{projectId,irId},source]`                                                            | `[mediaType,extension,bytes]`             |
-| requirementComments.list      | `[{projectId,irId}]`                                                                   | `AIReqRequirementComment[]`               |
-| requirementComments.add       | `[{projectId,irId},body]`                                                              | `AIReqRequirementComment`                 |
-| requirementComments.delete    | `[{projectId,irId},commentId]`                                                         | `null`                                    |
-| validateDocumentVersion       | `[{projectId,irId}]`                                                                   | `AIReqDocumentValidation`                 |
-| command                       | `[action,{projectId?,irId?},expectedRevision]`                                         | `AIReqWorkflowResult`                     |
-| retryMaterial                 | `[{projectId,releaseId,irId,path,sha256}]`                                             | `boolean`                                 |
-| retrySession                  | `[workflowTarget,sessionId]`                                                           | `null`                                    |
-| clearDiscussionHistory        | `[workflowTarget,sessionId,logEpoch,seq]`                                              | `null`                                    |
-| projects.saveRepository       | `[{projectId,repositoryUrl,defaultBranch,workDirectory,expectedRevision,operationId}]` | `null`                                    |
-| prompts.save                  | `[value,expectedRevision]`                                                             | `null`                                    |
-| skillDesign.session           | `[projectId]`                                                                          | `AIReqSkillDesignSession`                 |
-| skillDesign.read              | `[sessionId]`                                                                          | `AIReqSkillDesignDraft`                   |
-| skillDesign.saveDraft         | `[sessionId,editableFields]`                                                           | `null`                                    |
-| skillDesign.prompt            | `[sessionId,editableFields]`                                                           | `string`                                  |
-| skillDesign.readPreview       | `[sessionId]`                                                                          | `AIReqSkillDesignPreview` 或 `null`       |
-| skillDesign.listSkills        | `[sessionId]`                                                                          | `string[]`                                |
-| skillDesign.savePreview       | `[sessionId,target,expectedPreviewRevision,operationId]`                               | `AIReqSkillSaveReceipt`                   |
+| path                                | args                                                                                   | result                                    |
+| ----------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
+| allowlist.read                      | `[]`                                                                                   | `AIReqAllowlist`                          |
+| allowlist.import                    | `[bytes: Uint8Array, replace: boolean, revision: number]`                              | `AIReqAllowlist`                          |
+| allowlist.export                    | `[]`                                                                                   | `Uint8Array`                              |
+| projectRoles.import                 | `[projectId: string, role: AIReqProjectRole, bytes: Uint8Array]`                       | `AIReqProjectRoleImportResult`            |
+| directory.searchPeople              | `[query: string]`                                                                      | `AIReqDirectoryPerson[]`                  |
+| readPresence                        | `[]`                                                                                   | `AIReqPresenceSnapshot`                   |
+| readWorkflow                        | `[workflowTarget]`                                                                     | `AIReqRemoteWorkflow`                     |
+| proposals.syncToRedZone             | `[]`                                                                                   | `AIReqRequirementListSyncReceipt`         |
+| proposalTable.readPreferences       | `[]`                                                                                   | `AIReqProposalTablePreferences` 或 `null` |
+| proposalTable.savePreferences       | `[preferences,initializeOnly]`                                                         | `AIReqProposalTablePreferences`           |
+| projects.refreshSnapshot            | `[workflowTarget]`                                                                     | `AIReqRemoteWorkflow`                     |
+| readRequirementDetails              | `[{projectId,irId}]`                                                                   | `AIReqRequirementDetails`                 |
+| requirements.editableFields         | `[{projectId,irId}]`                                                                   | `AIReqEditableRequirementField[]`         |
+| requirements.editField              | `[{projectId,irId},{field,value,format,expected}]`                                     | `AIReqRequirementEditReceipt`             |
+| readRequirementImage                | `[{projectId,irId},source]`                                                            | `[mediaType,extension,bytes]`             |
+| requirementComments.list            | `[{projectId,irId}]`                                                                   | `AIReqRequirementComment[]`               |
+| requirementComments.add             | `[{projectId,irId},body]`                                                              | `AIReqRequirementComment`                 |
+| requirementComments.addDocumentPart | `[{projectId,irId},body]`                                                              | `AIReqRequirementComment`                 |
+| requirementComments.delete          | `[{projectId,irId},commentId]`                                                         | `null`                                    |
+| validateDocumentVersion             | `[{projectId,irId}]`                                                                   | `AIReqDocumentValidation`                 |
+| command                             | `[action,{projectId?,irId?},expectedRevision]`                                         | `AIReqWorkflowResult`                     |
+| retryMaterial                       | `[{projectId,releaseId,irId,path,sha256}]`                                             | `boolean`                                 |
+| retrySession                        | `[workflowTarget,sessionId]`                                                           | `null`                                    |
+| clearDiscussionHistory              | `[workflowTarget,sessionId,logEpoch,seq]`                                              | `null`                                    |
+| projects.saveRepository             | `[{projectId,repositoryUrl,defaultBranch,workDirectory,expectedRevision,operationId}]` | `null`                                    |
+| prompts.save                        | `[value,expectedRevision]`                                                             | `null`                                    |
+| skillDesign.session                 | `[projectId]`                                                                          | `AIReqSkillDesignSession`                 |
+| skillDesign.read                    | `[sessionId]`                                                                          | `AIReqSkillDesignDraft`                   |
+| skillDesign.saveDraft               | `[sessionId,editableFields]`                                                           | `null`                                    |
+| skillDesign.prompt                  | `[sessionId,editableFields]`                                                           | `string`                                  |
+| skillDesign.readPreview             | `[sessionId]`                                                                          | `AIReqSkillDesignPreview` 或 `null`       |
+| skillDesign.listSkills              | `[sessionId]`                                                                          | `string[]`                                |
+| skillDesign.savePreview             | `[sessionId,target,expectedPreviewRevision,operationId]`                               | `AIReqSkillSaveReceipt`                   |
 
 `skillDesign.savePreview` 的收据只包含 `path`、`revision` 和 `target`；`skillDesign.readPreview` 重读时附带同形状的已保存收据。保存不接收路径：项目目标由私有会话关联的项目及当前已登记工作区确定，无项目的会话只可保存到共享目录。保存请求按会话和 `operationId` 幂等裁决，比较目标与预览版本；新保存校验 `expectedPreviewRevision`，再由服务端从该版预览读取并校验候选名称。
 

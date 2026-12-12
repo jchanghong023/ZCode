@@ -1,7 +1,7 @@
 import { useRef, type ReactElement } from "react";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog.js";
 import { useAIReq } from "../AIReqContext.js";
-import type { AIReqRequirementGroup } from "../contract.js";
+import type { AIReqEditableRequirementField, AIReqRequirementGroup } from "../contract.js";
 import { releaseIRTitle } from "../projects/releaseOverviewData.js";
 import { AIReqRequirementDetailsContent } from "./AIReqRequirementDetailsContent.js";
 
@@ -10,11 +10,13 @@ export function AIReqProposalText({
   search,
   scopeTitle,
   zh,
+  onFieldsRead,
 }: {
   item: AIReqRequirementGroup;
   search: string;
   scopeTitle?: string;
   zh: boolean;
+  onFieldsRead?: (fields: AIReqEditableRequirementField[]) => void;
 }) {
   const { title, originalText } = item;
   const displayTitle = scopeTitle ? releaseIRTitle(title, scopeTitle) || title : title;
@@ -24,7 +26,7 @@ export function AIReqProposalText({
 
   return (
     <>
-      <AIReqProposalDetails item={item} zh={zh}>
+      <AIReqProposalDetails item={item} zh={zh} onFieldsRead={onFieldsRead}>
         <button
           type="button"
           className="block max-w-full cursor-pointer rounded-sm text-left font-semibold hover:underline hover:underline-offset-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-input-border-focused"
@@ -50,10 +52,12 @@ export function AIReqProposalDetails({
   item,
   zh,
   children,
+  onFieldsRead,
 }: {
   item: AIReqRequirementGroup;
   zh: boolean;
   children: ReactElement;
+  onFieldsRead?: (fields: AIReqEditableRequirementField[]) => void;
 }) {
   const ai = useAIReq()!;
   const leavingForDiscussion = useRef(false);
@@ -73,6 +77,7 @@ export function AIReqProposalDetails({
         <AIReqRequirementDetailsContent
           item={item}
           zh={zh}
+          onFieldsRead={onFieldsRead}
           onDiscuss={(discussionPhase) => {
             leavingForDiscussion.current = true;
             ai.select({

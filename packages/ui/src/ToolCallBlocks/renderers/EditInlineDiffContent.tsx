@@ -61,10 +61,7 @@ export const EditInlineDiffContent = memo(function EditInlineDiffContent({
 
   return (
     <div className="space-y-3">
-      <div
-        className="mb-2 max-h-60 overflow-auto border-y border-border"
-        data-inline-diff-preview
-      >
+      <div className="mb-2 max-h-60 overflow-auto border-y border-border" data-inline-diff-preview>
         {/* 聊天内联 diff 展开时直接挂载 @pierre/diffs 会把高亮和 Shadow DOM 汇总渲染压到主线程，
         导致点击展开后长时间掉帧。这里首帧只渲染轻量 hunk 文本，再在 effect 里异步补 Shiki token；
         之前只保留纯文本会让 session 里的 diff 永久失去语法高亮。 */}

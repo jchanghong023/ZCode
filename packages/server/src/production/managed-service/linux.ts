@@ -23,7 +23,10 @@ function unitPath(zone: Zone): string {
 type ProcessError = Error & { stderr?: string; stdout?: string; code?: string | number };
 
 function execReason(error: unknown): string {
-  return (error as ProcessError | null)?.stderr?.trim() || (error instanceof Error ? error.message : String(error));
+  return (
+    (error as ProcessError | null)?.stderr?.trim() ||
+    (error instanceof Error ? error.message : String(error))
+  );
 }
 
 async function systemctl(action: string, ...args: string[]): Promise<string> {
@@ -36,12 +39,14 @@ async function systemctl(action: string, ...args: string[]): Promise<string> {
     });
     return stdout;
   } catch (error) {
-    throw new Error(`systemctl ${action} 失败（${prerequisite}）：${execReason(error)}`, { cause: error });
+    throw new Error(`systemctl ${action} 失败（${prerequisite}）：${execReason(error)}`, {
+      cause: error,
+    });
   }
 }
 
 function unitContent(account: string, executable: string, managedRun: string): string {
-  const quoted = `"${executable.replace(/[%"\\]/g, (character) => character === "%" ? "%%" : `\\${character}`)}"`;
+  const quoted = `"${executable.replace(/[%"\\]/g, (character) => (character === "%" ? "%%" : `\\${character}`))}"`;
   // systemd rejects backslashes in its executable token. env passes the real absolute path
   // as argv and execs it without a shell or a PID change.
   return [
@@ -73,13 +78,19 @@ function activeState(state: string | undefined): ServiceRegistration["state"] {
   switch (state) {
     case "active":
     case "reloading":
-    case "refreshing": return "running";
-    case "activating": return "starting";
-    case "deactivating": return "stopping";
-    case "inactive": return "stopped";
+    case "refreshing":
+      return "running";
+    case "activating":
+      return "starting";
+    case "deactivating":
+      return "stopping";
+    case "inactive":
+      return "stopped";
     case "failed":
-    case "maintenance": return "failed";
-    default: throw new Error(`无法识别 systemd 的服务状态：${state ?? "缺少 ActiveState"}`);
+    case "maintenance":
+      return "failed";
+    default:
+      throw new Error(`无法识别 systemd 的服务状态：${state ?? "缺少 ActiveState"}`);
   }
 }
 
@@ -89,7 +100,10 @@ async function queryUnit(zone: Zone): Promise<Map<string, string> | undefined> {
   let failure: unknown;
   try {
     output = await systemctl(
-      "show", "--all", "--property=LoadState,ActiveState,UnitFileState,FragmentPath,ExecStart,User,Type", name,
+      "show",
+      "--all",
+      "--property=LoadState,ActiveState,UnitFileState,FragmentPath,ExecStart,User,Type",
+      name,
     );
   } catch (error) {
     const cause = (error as Error).cause as ProcessError | undefined;
@@ -106,27 +120,38 @@ async function queryUnit(zone: Zone): Promise<Map<string, string> | undefined> {
     values.set(key, line.slice(equals + 1));
   }
   const loadState = values.get("LoadState");
-  if (loadState === "not-found" && values.get("ActiveState") === "inactive" && !values.get("FragmentPath") &&
-      !values.get("UnitFileState") && !values.get("ExecStart")) return undefined;
+  if (
+    loadState === "not-found" &&
+    values.get("ActiveState") === "inactive" &&
+    !values.get("FragmentPath") &&
+    !values.get("UnitFileState") &&
+    !values.get("ExecStart")
+  )
+    return undefined;
   if (failure) throw failure;
   if (!loadState) throw new Error(`无法读取 ${name} 的 LoadState（${prerequisite}）。`);
   return values;
 }
 
-async function ownedUnit(zone: Zone): Promise<{ registration: ServiceRegistration; identity: BigIntStats } | undefined> {
+async function ownedUnit(
+  zone: Zone,
+): Promise<{ registration: ServiceRegistration; identity: BigIntStats } | undefined> {
   const values = await queryUnit(zone);
   if (!values) return undefined;
   const path = unitPath(zone);
   if (values.get("FragmentPath") !== path) throw foreignUnit(zone);
   if (values.get("LoadState") !== "loaded") {
-    throw new Error(`systemd 无法载入 ${unitName(zone)}：LoadState=${values.get("LoadState")}（${prerequisite}）。`);
+    throw new Error(
+      `systemd 无法载入 ${unitName(zone)}：LoadState=${values.get("LoadState")}（${prerequisite}）。`,
+    );
   }
 
   // systemctl joins argv with spaces, without quoting. Isolate the final two arguments;
   // never decode an apparent flag embedded in the executable path.
-  const match = /^\{ path=\/usr\/bin\/env ; argv\[\]=\/usr\/bin\/env -- (\/.+) (--managed-run [A-Za-z0-9_-]+) ; ignore_errors=no ; start_time=.+ \}$/.exec(
-    values.get("ExecStart") ?? "",
-  );
+  const match =
+    /^\{ path=\/usr\/bin\/env ; argv\[\]=\/usr\/bin\/env -- (\/.+) (--managed-run [A-Za-z0-9_-]+) ; ignore_errors=no ; start_time=.+ \}$/.exec(
+      values.get("ExecStart") ?? "",
+    );
   if (!match) throw foreignUnit(zone);
   let config: ManagedConfig;
   try {
@@ -134,15 +159,23 @@ async function ownedUnit(zone: Zone): Promise<{ registration: ServiceRegistratio
   } catch {
     throw foreignUnit(zone);
   }
-  if (values.get("User") !== config.account || values.get("Type") !== "notify") throw foreignUnit(zone);
+  if (values.get("User") !== config.account || values.get("Type") !== "notify")
+    throw foreignUnit(zone);
   const identity = await unitIdentity(path);
   // Refuse a replacement on disk even when systemd is still reporting the old loaded fragment.
-  if (!identity?.isFile() || await readFile(path, "utf8") !== unitContent(config.account, match[1]!, match[2]!)) {
+  if (
+    !identity?.isFile() ||
+    (await readFile(path, "utf8")) !== unitContent(config.account, match[1]!, match[2]!)
+  ) {
     throw foreignUnit(zone);
   }
   return {
     identity,
-    registration: { config, state: activeState(values.get("ActiveState")), enabled: values.get("UnitFileState") === "enabled" },
+    registration: {
+      config,
+      state: activeState(values.get("ActiveState")),
+      enabled: values.get("UnitFileState") === "enabled",
+    },
   };
 }
 
@@ -162,7 +195,11 @@ async function isSameFile(path: string, original: BigIntStats): Promise<boolean>
 
 async function requireUnchangedUnit(zone: Zone, original: BigIntStats): Promise<void> {
   const current = await unitIdentity(unitPath(zone));
-  if (current?.dev !== original.dev || current.ino !== original.ino || current.ctimeNs !== original.ctimeNs) {
+  if (
+    current?.dev !== original.dev ||
+    current.ino !== original.ino ||
+    current.ctimeNs !== original.ctimeNs
+  ) {
     throw foreignUnit(zone);
   }
 }
@@ -182,13 +219,19 @@ async function createUnit(config: ManagedConfig, executable: string): Promise<vo
   try {
     uid = (await exec("id", ["-u", "--", config.account], { encoding: "utf8" })).stdout.trim();
   } catch (error) {
-    throw new Error(`无法验证 Linux 服务账号（需要 id 和已存在的非 root 账号）：${execReason(error)}`, { cause: error });
+    throw new Error(
+      `无法验证 Linux 服务账号（需要 id 和已存在的非 root 账号）：${execReason(error)}`,
+      { cause: error },
+    );
   }
-  if (!/^[1-9]\d*$/.test(uid)) throw new Error("Linux 服务需要已存在的非 root 账号（UID 不得为 0）。");
+  if (!/^[1-9]\d*$/.test(uid))
+    throw new Error("Linux 服务需要已存在的非 root 账号（UID 不得为 0）。");
   try {
     await access(envExecutable, constants.X_OK);
   } catch (error) {
-    throw new Error(`Linux 服务需要可执行的 ${envExecutable}（coreutils）：${execReason(error)}`, { cause: error });
+    throw new Error(`Linux 服务需要可执行的 ${envExecutable}（coreutils）：${execReason(error)}`, {
+      cause: error,
+    });
   }
   if (await ownedUnit(config.zone)) throw new Error(`服务 ${name} 已安装。`);
 
@@ -231,11 +274,15 @@ async function createUnit(config: ManagedConfig, executable: string): Promise<vo
       }
     }
     const cleanup = cleanupErrors.length ? `；清理失败：${cleanupErrors.join("；")}` : "";
-    throw new Error(`无法安装 ${name}（${prerequisite}）：${execReason(error)}${cleanup}`, { cause: error });
+    throw new Error(`无法安装 ${name}（${prerequisite}）：${execReason(error)}${cleanup}`, {
+      cause: error,
+    });
   }
 }
 
-async function requireUnit(zone: Zone): Promise<{ registration: ServiceRegistration; identity: BigIntStats }> {
+async function requireUnit(
+  zone: Zone,
+): Promise<{ registration: ServiceRegistration; identity: BigIntStats }> {
   const owned = await ownedUnit(zone);
   if (!owned) throw new Error(`服务 ${unitName(zone)} 未安装。`);
   return owned;
@@ -267,7 +314,9 @@ export const linuxManager: ServiceManager = {
     try {
       await unlink(path);
     } catch (error) {
-      throw new Error(`无法移除 ${path}（${prerequisite}）：${execReason(error)}`, { cause: error });
+      throw new Error(`无法移除 ${path}（${prerequisite}）：${execReason(error)}`, {
+        cause: error,
+      });
     }
     await systemctl("daemon-reload");
   },
@@ -284,6 +333,9 @@ export async function notifyLinuxReady(zone: Zone): Promise<void> {
   try {
     await exec("systemd-notify", ["--ready"]);
   } catch (error) {
-    throw new Error(`systemd-notify --ready 失败（需要 systemd-notify 和有效的系统服务通知套接字）：${execReason(error)}`, { cause: error });
+    throw new Error(
+      `systemd-notify --ready 失败（需要 systemd-notify 和有效的系统服务通知套接字）：${execReason(error)}`,
+      { cause: error },
+    );
   }
 }

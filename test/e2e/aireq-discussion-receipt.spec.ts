@@ -10,7 +10,14 @@ import {
 } from "@zcode/shared/zcode-protocol-v4";
 import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
 import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
-import { openDiscussion, startDiscussionProject } from "./aireq-discussion-browser.ts";
+import {
+  configureDiscussionWorkspace,
+  openDiscussion,
+  openProject,
+  signIn,
+  startDiscussionProject,
+  yellowEmployee,
+} from "./aireq-discussion-browser.ts";
 import { e2eWebOrigin } from "./runtime.ts";
 
 const project = "协作平台开发";
@@ -20,6 +27,26 @@ const originalTitle = "讨论回执验证";
 const sent = `/rename ${originalTitle}`;
 type Send = Parameters<WebAIReqAgent["sendConversationCommandV4"]>[0];
 type Lookup = Parameters<WebAIReqAgent["queryConversationCommandsV4"]>[0];
+
+async function openReceiptClient(
+  zone: "yellow" | "red",
+  employee: string,
+  clientId: string,
+  signal: AbortSignal,
+) {
+  const url = new URL("/ws", e2eWebOrigin(zone));
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("employeeId", employee);
+  url.searchParams.set("clientId", clientId);
+  const { agent } = await connectWebChatAgent(url.href, { signal });
+  const hello = await agent.helloConversationV4();
+  await agent.initializeConversationV4({
+    kind: "clientHello",
+    protocolVersion: hello.protocolVersion,
+    clientId,
+  });
+  return agent;
+}
 
 function rpcFrame(message: string | Buffer) {
   if (
@@ -254,20 +281,12 @@ for (const [zone, agent, employee] of [
         [employee, accepted],
         ["a00000002", "unknown"],
       ] as const) {
-        const url = new URL("/ws", e2eWebOrigin(zone));
-        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-        url.searchParams.set("employeeId", identity);
-        url.searchParams.set("clientId", envelope.clientId);
-        const { agent: protocol } = await connectWebChatAgent(url.href, {
-          signal: lifetime.signal,
-        });
-        // WebSocket 建连只确认工号和客户端身份；每条连接还须完成 v4 握手才能核对回执。
-        const hello = await protocol.helloConversationV4();
-        await protocol.initializeConversationV4({
-          kind: "clientHello",
-          protocolVersion: hello.protocolVersion,
-          clientId: envelope.clientId,
-        });
+        const protocol = await openReceiptClient(
+          zone,
+          identity,
+          envelope.clientId,
+          lifetime.signal,
+        );
         await expect(
           protocol.queryConversationCommandsV4(params),
           `核对工号 ${identity} 的回执`,
@@ -290,6 +309,91 @@ for (const [zone, agent, employee] of [
     }
   });
 }
+
+test("需求讨论：同一连接跨项目逐笔核对回执，不泄露其他会话或提交者的结果", async ({ page }) => {
+  test.setTimeout(90_000);
+  const targets = [
+    { project, ir: original, command: "/rename 第一个项目的回执" },
+    {
+      project: "工作台开发",
+      ir: { id: "IR20990101000009", title: "LVS 差异归类" },
+      command: "/rename 第二个项目的回执",
+    },
+  ];
+  const sends = new Map<string, Send>();
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws",
+    (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => {
+        const frame = rpcFrame(message);
+        if (frame?.tag === RequestType.Promise && frame.method === "sendConversationCommandV4") {
+          const [request] = deserialize(frame.reader) as [Send];
+          const text = (request.envelope.payload as { text?: string }).text;
+          if (text && targets.some(({ command }) => command === text)) sends.set(text, request);
+        }
+        server.send(message);
+      });
+    },
+  );
+
+  await page.goto("/");
+  await signIn(page, yellowEmployee);
+  for (const target of targets) {
+    await configureDiscussionWorkspace(page, "yellow", target.project);
+  }
+  for (const target of targets) {
+    await page.getByRole("button", { name: "项目总览", exact: true }).click();
+    await openProject(page, target.project);
+    const chat = await openDiscussion(page, "需求", target.ir);
+    await chat.composer.fill(target.command);
+    await chat.send.click();
+    await expect(chat.workspace.getByRole("status").filter({ hasText: "/rename" })).toContainText(
+      target.command.slice("/rename ".length),
+    );
+  }
+  const receiptTarget = (command: string) => {
+    const { envelope, workspacePath, workspaceIdentity } = sends.get(command)!;
+    return {
+      workspace: { workspacePath, workspaceIdentity },
+      key: { sessionId: envelope.sessionId, commandId: envelope.commandId },
+      clientId: envelope.clientId,
+    };
+  };
+  const first = receiptTarget(targets[0]!.command);
+  const second = receiptTarget(targets[1]!.command);
+  const lifetime = new AbortController();
+  try {
+    // 同一经过握手的实际连接，先读第一项目，再读第二项目并混入错误会话键。
+    const own = await openReceiptClient("yellow", yellowEmployee, first.clientId, lifetime.signal);
+    await expect(
+      own.queryConversationCommandsV4({ ...first.workspace, commands: [first.key] }),
+    ).resolves.toMatchObject({
+      results: [
+        { key: first.key, result: { status: "accepted", result: { type: "localCommand" } } },
+      ],
+    });
+    const wrongSession = { ...second.key, sessionId: first.key.sessionId };
+    await expect(
+      own.queryConversationCommandsV4({
+        ...second.workspace,
+        commands: [first.key, wrongSession, second.key],
+      }),
+    ).resolves.toMatchObject({
+      results: [
+        { key: first.key, result: "unknown" },
+        { key: wrongSession, result: "unknown" },
+        { key: second.key, result: { status: "accepted", result: { type: "localCommand" } } },
+      ],
+    });
+    const peer = await openReceiptClient("yellow", "a00000002", first.clientId, lifetime.signal);
+    await expect(
+      peer.queryConversationCommandsV4({ ...second.workspace, commands: [second.key] }),
+    ).resolves.toEqual({ results: [{ key: second.key, result: "unknown" }] });
+  } finally {
+    lifetime.abort();
+  }
+});
 
 // #57：只让本浏览器上下文对本条正文的提示历史写盘抛配额错误，不改产品接口、不伪造回执。
 // 计数证明本次历史写确实遇故障；同一轮的用户消息和真实回复证明发送未被中断。
@@ -324,7 +428,9 @@ test("需求讨论：本条历史写遇配额故障时仍完成真实发送并�
   await expect
     .poll(() =>
       page.evaluate(
-        () => (globalThis as typeof globalThis & { historyQuotaWrites?: number }).historyQuotaWrites ?? 0,
+        () =>
+          (globalThis as typeof globalThis & { historyQuotaWrites?: number }).historyQuotaWrites ??
+          0,
       ),
     )
     .toBe(1);

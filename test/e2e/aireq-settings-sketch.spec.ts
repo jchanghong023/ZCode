@@ -4,8 +4,7 @@ import { discussionControls, openProject, signIn } from "./aireq-discussion-brow
 const exact = (name: string) => ({ name, exact: true });
 
 async function openBoard(page: Page, workspace: Locator) {
-  await workspace.getByRole("button", exact("添加")).click();
-  await page.getByRole("button", exact("画图")).click();
+  await workspace.getByRole("button", exact("画图")).click();
   const dialog = page.getByRole("dialog", exact("Sketch 画图"));
   const board = dialog.frameLocator('iframe[title="Sketch 画图"]');
   const canvas = board.getByLabel("绘图画布", { exact: true });
@@ -56,18 +55,29 @@ for (const [width, height] of [
     await expect(resizeHint).toBeVisible();
     await expect(first.dialog).toBeVisible();
     await expect(shortcuts).toBeFocused();
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
     await expect(resizeHint).toBeHidden();
     const empty = await drawing(first.canvas);
     const color = first.board.getByRole("button", exact("红色"));
     const wide = first.board.getByRole("button", exact("粗画笔"));
-    await color.press("Enter");
-    await wide.press("Enter");
+    await color.press("Space");
+    await wide.press("Space");
     await expect(color).toHaveAttribute("aria-pressed", "true");
     await expect(wide).toHaveAttribute("aria-pressed", "true");
     await drawStroke(page, first.canvas);
     const inked = await drawing(first.canvas);
     expect(inked).not.toBe(empty);
+    const left = async () => (await first.canvas.boundingBox())!.x;
+    const beforeTemporaryPan = await left();
+    await expect(first.board.getByRole("main", exact("绘图工作区"))).toBeFocused();
+    await page.keyboard.down("Space");
+    try {
+      await drawStroke(page, first.canvas);
+    } finally {
+      await page.keyboard.up("Space");
+    }
+    await expect.poll(left).toBeGreaterThan(beforeTemporaryPan);
+    expect(await drawing(first.canvas)).toBe(inked);
     const zoom = first.board.getByLabel("缩放比例", { exact: true });
     const enlarge = first.board.getByRole("button", exact("放大"));
     await enlarge.press("Enter");
@@ -75,9 +85,8 @@ for (const [width, height] of [
     await expect(zoom).not.toHaveText("100%");
     const zoomed = await zoom.innerText();
     const pan = first.board.getByRole("button", exact("平移"));
-    await pan.press("Enter");
+    await pan.press("Space");
     await expect(pan).toHaveAttribute("aria-pressed", "true");
-    const left = async () => (await first.canvas.boundingBox())!.x;
     const originalX = await left();
     await pan.press("ArrowRight");
     await expect.poll(left).toBeLessThan(originalX);

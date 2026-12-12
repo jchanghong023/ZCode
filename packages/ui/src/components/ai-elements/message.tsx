@@ -19,7 +19,6 @@ import {
   ChevronRightIcon,
   CopyIcon,
   ExternalLinkIcon,
-  FolderOpenIcon,
   PanelRightIcon,
 } from "lucide-react";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
@@ -96,7 +95,8 @@ import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 import { StoreContext } from "@/store/StoreProvider.js";
 import { loadPerformanceMode } from "@/lib/performanceMode.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
-import { usePlatform, useOptionalPlatform } from "@/hooks/usePlatform.js";
+import { useOptionalPlatform } from "@/hooks/usePlatform.js";
+import { toast } from "@/components/ui/toast.js";
 import { FileSaveAsMenuItem } from "@/file-menu/index.js";
 import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useFileContextActions } from "@/hooks/useFileContextActions.js";
@@ -437,6 +437,8 @@ const revealStreamdownPlugins = { ...streamdownPlugins };
 const messageLinkSafety = { enabled: false } as const;
 // `decoration-dashed` 会把原有的细圆点下划线绘制成短线段；这里只改变下划线的
 // 出现时机，继续使用 `dotted` 保留原视觉形态。
+const messageLinkFocusClassName =
+  "rounded-sm focus-visible:ring-2 focus-visible:ring-input-border-focused focus-visible:underline";
 const messageLinkClassName =
   "wrap-anywhere text-ui-base font-medium text-icon-blue no-underline decoration-dotted underline-offset-4 hover:underline";
 // `items-center` 让 inline-flex 使用浏览器合成的基线，固定 top 偏移又会随平台字体产生漂移。
@@ -456,13 +458,6 @@ const messageMarkdownHeadingClassNames = {
 const languageClassNamePattern = /(?:^|\s)language-([^\s]+)/;
 const fileUrlProtocolPattern = /^file:\/\//i;
 const windowsDriveAbsolutePathPattern = /^[a-zA-Z]:[\\/]/;
-const knownExtensionlessFileNames = new Set([
-  "dockerfile",
-  "gemfile",
-  "license",
-  "makefile",
-  "readme",
-]);
 const markdownFencePattern = /^(?: {0,3})(`{3,}|~{3,})/;
 const likelyMathSyntaxPattern = /[\\{}^_=+\-*/<>|()[\]∇∂∫∑√∞≈≠≤≥±×÷πΠα-ωΑ-Ω]/u;
 const texCommandPattern = /\\[A-Za-z]+/;
@@ -871,9 +866,10 @@ const REVEAL_MAX_CHARS = 600;
 function useStreamingReveal(enabled: boolean) {
   const store = useContext(StoreContext);
   const media = useMemo(
-    () => enabled && typeof window !== "undefined"
-      ? window.matchMedia?.("(max-width: 767px), (prefers-reduced-motion: reduce)")
-      : undefined,
+    () =>
+      enabled && typeof window !== "undefined"
+        ? window.matchMedia?.("(max-width: 767px), (prefers-reduced-motion: reduce)")
+        : undefined,
     [enabled],
   );
   // 独立 Chat 没有工作台 store；只在短消息开始流式展示时读取本地偏好。
@@ -881,18 +877,24 @@ function useStreamingReveal(enabled: boolean) {
     () => enabled && !store && loadPerformanceMode(),
     [enabled, store],
   );
-  const subscribe = useCallback((update: () => void) => {
-    if (!enabled) return () => {};
-    const unsubscribe = store?.subscribe(update);
-    media?.addEventListener("change", update);
-    return () => {
-      unsubscribe?.();
-      media?.removeEventListener("change", update);
-    };
-  }, [enabled, media, store]);
+  const subscribe = useCallback(
+    (update: () => void) => {
+      if (!enabled) return () => {};
+      const unsubscribe = store?.subscribe(update);
+      media?.addEventListener("change", update);
+      return () => {
+        unsubscribe?.();
+        media?.removeEventListener("change", update);
+      };
+    },
+    [enabled, media, store],
+  );
   return useSyncExternalStore(
     subscribe,
-    () => enabled && !media?.matches && !(store?.getState().performanceMode ?? standalonePerformanceMode),
+    () =>
+      enabled &&
+      !media?.matches &&
+      !(store?.getState().performanceMode ?? standalonePerformanceMode),
     () => false,
   );
 }
@@ -987,10 +989,7 @@ function createStreamingRevealState(): StreamingRevealState {
 /** 非前缀变化意味着 snapshot 回填、切 session 或模型重写。此时整段按已稳定处理，
     绝不能按旧进度裁剪正文——历史上「切回来开头被吞掉」就是这么来的。 */
 function isIncrementalRevealSource(previous: string, next: string): boolean {
-  return (
-    next.length > previous.length &&
-    next.startsWith(previous)
-  );
+  return next.length > previous.length && next.startsWith(previous);
 }
 
 function commonPrefixLength(left: string, right: string): number {
@@ -1505,9 +1504,10 @@ function isExternalWebHref(href: string): boolean {
   }
 }
 
-interface MessageExternalLinkProps extends ComponentProps<"button"> {
+interface MessageExternalLinkProps extends ComponentProps<"a"> {
   href: string;
-  onOpenExternalUrl: (url: string) => void;
+  showExportActions: boolean;
+  onOpenExternalUrl?: (url: string) => void;
 }
 
 function MessageExternalLink({
@@ -1516,9 +1516,9 @@ function MessageExternalLink({
   href,
   onClick,
   onOpenExternalUrl,
+  showExportActions,
   ...props
 }: MessageExternalLinkProps) {
-  const { writeClipboardText } = usePlatform();
   const { intl } = useZCodeIntl();
   const platform = useOptionalPlatform();
   const handleOpen = useCallback(() => {
@@ -1526,52 +1526,58 @@ function MessageExternalLink({
     // 本机/私网启发式不再能区分出不同目标。无 PlatformProvider 的 Share 场景仍走调用方 handler，
     // 避免 MessageResponse 因缺少宿主上下文整棵 Markdown 降级为纯文本。
     if (!platform) {
-      onOpenExternalUrl(href);
+      onOpenExternalUrl?.(href);
       return;
     }
 
     platform.openExternal(href);
   }, [href, onOpenExternalUrl, platform]);
   const handleClick = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
+    (event: ReactMouseEvent<HTMLAnchorElement>) => {
       onClick?.(event);
-      if (event.defaultPrevented) {
+      // 普通激活仍走宿主入口；组合键、鼠标中键等保留原生链接行为。
+      if (
+        !onOpenExternalUrl ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
         return;
       }
-
+      event.preventDefault();
       handleOpen();
     },
-    [handleOpen, onClick],
+    [handleOpen, onClick, onOpenExternalUrl],
   );
+  const link = (
+    <a
+      className={cn(messageLinkClassName, messageLinkFocusClassName, className)}
+      title={href}
+      {...props}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={handleClick}
+    >
+      {children}
+    </a>
+  );
+  if (!platform || !showExportActions) return link;
+
   const handleCopyLink = async () => {
     try {
-      await writeClipboardText(href);
-    } catch (error) {
-      logger.warn("[MessageExternalLink] 复制链接失败", {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      await platform.writeClipboardText(href);
+      toast(intl.formatMessage({ id: "chat.previewCards.linkCopied" }));
+    } catch {
+      toast(intl.formatMessage({ id: "chat.previewCards.copyLinkFailed" }), { variant: "warning" });
     }
   };
 
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            messageLinkClassName,
-            "cursor-pointer bg-transparent p-0 text-left",
-            className,
-          )}
-          title={href}
-          {...props}
-          // markdown 外链之前被统一降级成 span，用户看得到链接却点不开。
-          // 这里仍阻断原生 a 标签跳转，改由 handleOpen 统一开新标签。
-          onClick={handleClick}
-        >
-          {children}
-        </button>
-      </ContextMenuTrigger>
+      <ContextMenuTrigger asChild>{link}</ContextMenuTrigger>
       <ContextMenuContent className="w-52">
         <ContextMenuItem onSelect={() => handleOpen()}>
           <ExternalLinkIcon className="size-4" />
@@ -1602,7 +1608,12 @@ const MessageFileLinkButton = forwardRef<HTMLButtonElement, MessageFileLinkButto
       <button
         ref={ref}
         type="button"
-        className={cn(messageFileLinkClassName, "cursor-pointer", className)}
+        className={cn(
+          messageFileLinkClassName,
+          messageLinkFocusClassName,
+          "cursor-pointer",
+          className,
+        )}
         title={fileLink.path}
         onClick={onOpen}
         {...props}
@@ -1798,23 +1809,27 @@ export const MessageResponse = memo(
     const reveal = useStreamingReveal(renderStreaming && targetMarkdown.length <= REVEAL_MAX_CHARS);
     // 逐词浮现：插件实例按消息挂一次，引用必须稳定——Streamdown 的 Block 比较器
     // 按引用比 rehypePlugins 数组，换引用会让所有块失效重解析。
-    const revealState = useMemo(() => reveal ? createStreamingRevealState() : null, [reveal]);
+    const revealState = useMemo(() => (reveal ? createStreamingRevealState() : null), [reveal]);
     const revealPreviousSourceRef = useRef("");
     // render 期间只判定、只读进度；提交放在 commit 之后（时序见 commitStreamingReveal），
     // StrictMode 双渲染和被丢弃的渲染读到的是同一个进度，不会把词再动画一遍。
     // 文本没变的重渲染（主题等其它 prop 变化）保留上一次判定：此时上一帧的 transition
     // 可能还没跑，重新判定会因为「没有新增」把它误判成非增量。
     if (revealState && targetMarkdown !== revealPreviousSourceRef.current) {
-      revealState.incremental = isIncrementalRevealSource(revealPreviousSourceRef.current, targetMarkdown);
+      revealState.incremental = isIncrementalRevealSource(
+        revealPreviousSourceRef.current,
+        targetMarkdown,
+      );
     }
     useEffect(() => {
       if (revealState) commitStreamingReveal(revealState);
       revealPreviousSourceRef.current = targetMarkdown;
     });
     const messageRehypePluginsWithReveal = useMemo<PluggableList>(
-      () => revealState
-        ? [...messageRehypePlugins, createStreamingRevealPlugin(revealState)]
-        : messageRehypePlugins,
+      () =>
+        revealState
+          ? [...messageRehypePlugins, createStreamingRevealPlugin(revealState)]
+          : messageRehypePlugins,
       [revealState],
     );
     const messageRemarkPlugins = useMemo<PluggableList>(
@@ -1935,12 +1950,14 @@ export const MessageResponse = memo(
             );
           }
 
-          if (isExternalWebHref(resolvedHref) && onOpenExternalUrl) {
+          // 没有覆盖导航的宿主回调时，安全的 HTTP(S) 链接仍可用浏览器原生导航。
+          if (isExternalWebHref(resolvedHref)) {
             return (
               <MessageExternalLink
                 className={linkClassName}
                 href={resolvedHref}
                 onOpenExternalUrl={onOpenExternalUrl}
+                showExportActions={showExportActions}
               >
                 {children}
               </MessageExternalLink>

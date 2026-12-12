@@ -18,8 +18,10 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
 
   function adb(...args: string[]) {
     try {
-      return execFileSync("adb", ["-s", serial!, ...args], { encoding: "utf8", timeout: 30_000 })
-        .trim();
+      return execFileSync("adb", ["-s", serial!, ...args], {
+        encoding: "utf8",
+        timeout: 30_000,
+      }).trim();
     } catch (error) {
       const output = (error as { stdout?: string }).stdout?.trim();
       throw new Error(`adb ${args.join(" ")}: ${String(error)}${output ? "\n" + output : ""}`, {
@@ -33,14 +35,14 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
   const keyboardSetting = "show_ime_with_hard_keyboard";
   const originalKeyboardSetting = adb("shell", "settings", "get", "secure", keyboardSetting);
   const originalIme = adb("shell", "settings", "get", "secure", "default_input_method");
-  const latinIme = adb("shell", "ime", "list", "-s").split(/\r?\n/)
+  const latinIme = adb("shell", "ime", "list", "-s")
+    .split(/\r?\n/)
     .find((ime) => ime.endsWith(".LatinIME"));
   // 只操作专用包名；上次中断留下的测试设置不可污染此次首次启动验收。
   if (adb("shell", "pm", "list", "packages", appId).split(/\r?\n/).includes(`package:${appId}`)) {
     adb("uninstall", appId);
   }
-  const hasCompletion = () =>
-    adb("shell", "cmd", "notification", "list").includes(`|${appId}|42|`);
+  const hasCompletion = () => adb("shell", "cmd", "notification", "list").includes(`|${appId}|42|`);
   function stopReminder() {
     const tree = adb("exec-out", "uiautomator", "dump", "/dev/tty");
     const bounds = tree.match(/text="停止提醒"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
@@ -48,19 +50,33 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
     const [, left, top, right, bottom] = bounds.map(Number);
     adb("shell", "input", "tap", String((left! + right!) >> 1), String((top! + bottom!) >> 1));
   }
-  const ringerMode = () => adb("shell", "dumpsys", "audio")
-    .match(/mode \(external\) = (NORMAL|SILENT|VIBRATE)/)?.[1];
+  const ringerMode = () =>
+    adb("shell", "dumpsys", "audio").match(/mode \(external\) = (NORMAL|SILENT|VIBRATE)/)?.[1];
   const originalMode = ringerMode();
   if (!originalMode) throw new Error("无法读取模拟器铃声模式");
   const setMode = (mode: string) => adb("shell", "cmd", "audio", "set-ringer-mode", mode);
   adb("install", "-g", apk);
   try {
     // 仅本次启动使用 NO_HISTORY，退到桌面时由 Android 销毁页面，不修改模拟器全局设置。
-    adb("shell", "am", "start", "-W", "--activity-no-history", "-n", `${appId}/com.zcode.chat.ChatActivity`);
+    adb(
+      "shell",
+      "am",
+      "start",
+      "-W",
+      "--activity-no-history",
+      "-n",
+      `${appId}/com.zcode.chat.ChatActivity`,
+    );
     const pid = adb("shell", "pidof", appId);
-    const ringing = () => adb("shell", "dumpsys", "audio").split("\n").some((line) =>
-      line.includes("AudioPlaybackConfiguration") && line.includes(`/${pid} state:started`) &&
-      line.includes("USAGE_NOTIFICATION_RINGTONE"));
+    const ringing = () =>
+      adb("shell", "dumpsys", "audio")
+        .split("\n")
+        .some(
+          (line) =>
+            line.includes("AudioPlaybackConfiguration") &&
+            line.includes(`/${pid} state:started`) &&
+            line.includes("USAGE_NOTIFICATION_RINGTONE"),
+        );
     setMode("NORMAL");
     port = adb("forward", "tcp:0", `localabstract:webview_devtools_remote_${pid}`);
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, {
@@ -91,16 +107,24 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       const box = (await address.boundingBox())!;
       const scale = await page.evaluate(() => devicePixelRatio);
       const fullViewportHeight = await page.evaluate(() => visualViewport!.height);
-      const top = Number(adb("shell", "dumpsys", "window", "displays")
-        .match(/type=statusBars frame=\[0,0\]\[\d+,(\d+)\]/)?.[1]);
+      const top = Number(
+        adb("shell", "dumpsys", "window", "displays").match(
+          /type=statusBars frame=\[0,0\]\[\d+,(\d+)\]/,
+        )?.[1],
+      );
       expect(Number.isFinite(top)).toBe(true);
       // 模拟器接有物理键盘时，输入法可报告已启动却没有显示软键盘窗口。
       adb("shell", "settings", "put", "secure", keyboardSetting, "1");
       try {
         // 第三方键盘可能尚未完成首次设置；使用模拟器已启用的系统键盘验证真实窗口。
         if (latinIme && latinIme !== originalIme) adb("shell", "ime", "set", latinIme);
-        adb("shell", "input", "tap", String(Math.round((box.x + box.width / 2) * scale)),
-          String(Math.round((box.y + box.height / 2) * scale + top)));
+        adb(
+          "shell",
+          "input",
+          "tap",
+          String(Math.round((box.x + box.width / 2) * scale)),
+          String(Math.round((box.y + box.height / 2) * scale + top)),
+        );
         const viewportHeight = () => page.evaluate(() => visualViewport!.height);
         await expect.poll(viewportHeight).toBeLessThan(fullViewportHeight - 100);
         back();
@@ -110,7 +134,8 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
         if (latinIme && latinIme !== originalIme && originalIme !== "null") {
           adb("shell", "ime", "set", originalIme);
         }
-        if (originalKeyboardSetting === "null") adb("shell", "settings", "delete", "secure", keyboardSetting);
+        if (originalKeyboardSetting === "null")
+          adb("shell", "settings", "delete", "secure", keyboardSetting);
         else adb("shell", "settings", "put", "secure", keyboardSetting, originalKeyboardSetting);
       }
 
@@ -159,14 +184,18 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
       await chat.getByRole("button", { name: "打开会话列表", exact: true }).click();
       await expect(recent).toBeVisible();
-      const folder = realpathSync(mkdtempSync(join(e2ePaths("yellow").workspace, "android-project-")));
+      const folder = realpathSync(
+        mkdtempSync(join(e2ePaths("yellow").workspace, "android-project-")),
+      );
       await page.getByRole("button", { name: "选择项目", exact: true }).click();
       const project = page.getByRole("dialog", { name: "选择项目", exact: true });
       await project.getByRole("button", { name: "选择其他目录…", exact: true }).click();
       await project.getByRole("textbox", { name: "工作目录路径", exact: true }).fill(folder);
       await project.getByRole("button", { name: "应用", exact: true }).click();
       await expect(project).toBeHidden();
-      await expect(page.getByRole("button", { name: `选择项目：${folder}`, exact: true })).toBeFocused();
+      await expect(
+        page.getByRole("button", { name: `选择项目：${folder}`, exact: true }),
+      ).toBeFocused();
       back();
       await expect(recent).toBeHidden();
       await expect(composer).toHaveText(draft);
@@ -239,7 +268,9 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
     await test.step("Android 返回收起待办，不退出聊天", async () => {
       await composer.fill("Chat E2E native Todo updates");
       await send.click();
-      await expect(chat.getByText("Chat Todo verification finished.", { exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect(chat.getByText("Chat Todo verification finished.", { exact: true })).toBeVisible(
+        { timeout: 30_000 },
+      );
       await expect.poll(hasCompletion).toBe(true);
       expect(ringing()).toBe(false);
       stopReminder();
@@ -264,15 +295,17 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await page.getByRole("button", { name: /^选择项目/ }).click();
       const project = page.getByRole("dialog", { name: "选择项目", exact: true });
       await project.getByRole("button", { name: "选择其他目录…", exact: true }).click();
-      await project.getByRole("textbox", { name: "工作目录路径", exact: true })
+      await project
+        .getByRole("textbox", { name: "工作目录路径", exact: true })
         .fill(join(e2ePaths("yellow").workspace, "background-task"));
       await project.getByRole("button", { name: "应用", exact: true }).click();
       await expect(project).toBeHidden();
       back();
       await composer.fill("E2E delegate to background child.");
       await send.click();
-      await expect(chat.getByText("VidaiMock E2E background Task dispatched.", { exact: true }))
-        .toBeVisible({ timeout: 20_000 });
+      await expect(
+        chat.getByText("VidaiMock E2E background Task dispatched.", { exact: true }),
+      ).toBeVisible({ timeout: 20_000 });
       await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
       expect(hasCompletion()).toBe(false);
       adb("shell", "input", "keyevent", "KEYCODE_HOME");
@@ -280,15 +313,24 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       try {
         adb("shell", "svc", "wifi", "disable");
         try {
-          await expect.poll(() => adb("shell", "cmd", "wifi", "status")).toContain("Wifi is disabled");
-          await expect.poll(() => /PARTIAL_WAKE_LOCK\s+'omp:chat-turn'/.test(adb("shell", "dumpsys", "power"))).toBe(false);
+          await expect
+            .poll(() => adb("shell", "cmd", "wifi", "status"))
+            .toContain("Wifi is disabled");
+          await expect
+            .poll(() =>
+              /PARTIAL_WAKE_LOCK\s+'omp:chat-turn'/.test(adb("shell", "dumpsys", "power")),
+            )
+            .toBe(false);
           expect(adb("shell", "cmd", "notification", "list")).toContain(`|${appId}|41|`);
         } finally {
           adb("shell", "svc", "wifi", "enable");
         }
         // 开启 Wi-Fi 开关不等于网络已恢复；模拟器在深度休眠时可能直到亮屏才扫描接入点。
-        await expect.poll(() => adb("shell", "cmd", "wifi", "status").includes("Wifi is connected"),
-          { timeout: 20_000 }).toBe(true);
+        await expect
+          .poll(() => adb("shell", "cmd", "wifi", "status").includes("Wifi is connected"), {
+            timeout: 20_000,
+          })
+          .toBe(true);
         expect(hasCompletion()).toBe(false);
         adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
         adb("shell", "dumpsys", "battery", "unplug");

@@ -396,7 +396,7 @@ export const ReasoningTrigger = memo(
                   "size-4 shrink-0 text-foreground-subtlest transition-opacity transition-transform",
                   isOpen
                     ? "rotate-90 opacity-100"
-                    : "rotate-0 opacity-0 group-hover/reasoning:opacity-100",
+                    : "rotate-0 opacity-0 group-hover/reasoning:opacity-100 group-focus-visible/reasoning:opacity-100",
                 )}
               />
             ) : null}
@@ -408,7 +408,11 @@ export const ReasoningTrigger = memo(
     return (
       <CollapsibleTrigger
         data-testid={TID_CHAT_REASONING_TRIGGER}
-        className={summaryClassName}
+        // 全局去除了原生描边；仅在真实折叠触发器的键盘焦点上补环。
+        className={cn(
+          summaryClassName,
+          "rounded-sm focus-visible:ring-2 focus-visible:ring-input-border-focused",
+        )}
         {...props}
       >
         {summaryContent}

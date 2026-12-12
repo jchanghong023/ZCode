@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { selectStLaunchMode } from "../launch-options.js";
-import { childExitCode, stopManagedChild, withManagedStBackends } from "./backend.ts";
+import { childExitCode, stopManagedChild, withManagedStBackends } from "./backend.js";
 
 const args = process.argv.slice(2);
 const flags = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;

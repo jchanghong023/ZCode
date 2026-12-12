@@ -6,9 +6,17 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type PointerEvent,
 } from "react";
-import { MinusIcon, PlusIcon, PencilIcon, ChevronRightIcon, MessageSquarePlus } from "lucide-react";
+import {
+  MinusIcon,
+  PlusIcon,
+  PencilIcon,
+  ChevronRightIcon,
+  Download,
+  MessageSquarePlus,
+} from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import {
   AlertDialog,
@@ -22,7 +30,11 @@ import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import type { ImagePreviewSurfaceProps } from "@/image-preview-editor/contract.js";
-import { captureImageComposerTarget } from "@/image-preview-editor/composerTarget.js";
+import {
+  captureImageComposerTarget,
+  hasImageComposerTarget,
+  subscribeImageComposerTarget,
+} from "@/image-preview-editor/composerTarget.js";
 import { AnnotationLayer, exportAnnotatedImage } from "@/image-preview-editor/annotations.js";
 import { ImagePreviewActions } from "@/image-preview-editor/ImagePreviewActions.js";
 import { ImageEditorToolbar } from "@/image-preview-editor/ImageEditorToolbar.js";
@@ -41,6 +53,7 @@ import {
 
 type Gesture = { start: Point; transform: Transform; annotation?: Annotation; moving?: boolean };
 const ZERO = { x: 0, y: 0 };
+const noImageComposerTarget = () => false;
 export function ImagePreviewSurface({
   src,
   alt,
@@ -53,6 +66,15 @@ export function ImagePreviewSurface({
   onNavigationGuardChange,
 }: ImagePreviewSurfaceProps) {
   const { intl } = useZCodeIntl();
+  const hasComposer = useSyncExternalStore(
+    subscribeImageComposerTarget,
+    hasImageComposerTarget,
+    noImageComposerTarget,
+  );
+  const saveLabel = intl.formatMessage({
+    id: hasComposer ? "workspaceFileTree.addToChat" : "imageEditor.downloadAnnotated",
+  });
+  const SaveIcon = hasComposer ? MessageSquarePlus : Download;
   // 画布导出要求图片 CORS 可用；跨域图片即使能显示也无法合成标注，提前给出原因而不是事后失败。
   const crossOriginBlocked = useMemo(() => {
     try {
@@ -416,6 +438,12 @@ export function ImagePreviewSurface({
       toast(intl.formatMessage({ id: "imageEditor.crossOriginBlocked" }));
       return;
     }
+    // 点击时锁定已显示的操作及其接收方，不在异步导出结束后查找另一个草稿。
+    const target = hasComposer ? captureImageComposerTarget() : null;
+    if (hasComposer && !target) {
+      toast(intl.formatMessage({ id: "imageEditor.noComposer" }), { variant: "warning" });
+      return;
+    }
     savePending.current = true;
     setSaving(true);
     try {
@@ -425,11 +453,9 @@ export function ImagePreviewSurface({
         filename || alt,
       );
       if (!alive.current) return;
-      const target = captureImageComposerTarget();
       if (target) {
         if (!target.append(file)) throw new Error("Composer rejected the image");
         toast(intl.formatMessage({ id: "imageEditor.addedToChat" }));
-        onSaved();
       } else {
         // 没有可接收的输入框时，标注结果不能白做：直接交给浏览器下载。
         const url = URL.createObjectURL(file);
@@ -443,6 +469,7 @@ export function ImagePreviewSurface({
         }
         toast(intl.formatMessage({ id: "imageEditor.downloaded" }));
       }
+      (pendingExit ?? onSaved)();
     } catch (error) {
       if (!alive.current) return;
       logger.warn("[ImagePreviewDialog] 标注图片保存失败", {
@@ -474,7 +501,16 @@ export function ImagePreviewSurface({
           actionPending.current = busy;
           setActionBusy(busy);
         }}
-        onAddEdited={dirty ? () => void save() : undefined}
+        editedAction={
+          dirty
+            ? {
+                label: saveLabel,
+                Icon: SaveIcon,
+                disabled: crossOriginBlocked,
+                select: () => void save(),
+              }
+            : undefined
+        }
         onDownload={onDownload}
         downloading={downloading}
         zoomControls={
@@ -669,12 +705,14 @@ export function ImagePreviewSurface({
             className="h-9 gap-2 whitespace-nowrap rounded-lg border-popover-border bg-popover px-4 text-ui-base font-medium text-foreground shadow-md hover:bg-menu-hover"
             disabled={actionBusy || saving || crossOriginBlocked}
             title={
-              crossOriginBlocked ? intl.formatMessage({ id: "imageEditor.crossOriginBlocked" }) : undefined
+              crossOriginBlocked
+                ? intl.formatMessage({ id: "imageEditor.crossOriginBlocked" })
+                : undefined
             }
             onClick={() => void save()}
           >
-            <MessageSquarePlus className="size-4" />
-            {intl.formatMessage({ id: "workspaceFileTree.addToChat" })}
+            <SaveIcon className="size-4" aria-hidden="true" />
+            {saveLabel}
           </Button>
         </div>
       ) : null}
@@ -701,7 +739,7 @@ export function ImagePreviewSurface({
             {intl.formatMessage({ id: "imageEditor.unsavedTitle" })}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {intl.formatMessage({ id: "imageEditor.unsavedDescription" })}
+            {intl.formatMessage({ id: "imageEditor.unsavedDescription" }, { action: saveLabel })}
           </AlertDialogDescription>
           <AlertDialogFooter>
             <Button
@@ -723,8 +761,8 @@ export function ImagePreviewSurface({
             >
               {intl.formatMessage({ id: "imageEditor.discard" })}
             </Button>
-            <Button disabled={saving} onClick={() => void save()}>
-              {intl.formatMessage({ id: "workspaceFileTree.addToChat" })}
+            <Button disabled={saving || crossOriginBlocked} onClick={() => void save()}>
+              {saveLabel}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

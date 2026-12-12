@@ -7,6 +7,7 @@ import {
   realpath,
   stat,
   unlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative, toNamespacedPath } from "node:path";
@@ -79,6 +80,130 @@ function chatPage(page: Page, isMobile: boolean, workspace: string) {
   };
 }
 
+test("冷重读个人历史可查看 Markdown，普通附件仍只展示且拒绝跨会话读取", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  const { workspace, agentSessions } = e2ePaths("yellow");
+  const directory = await realpath(await mkdtemp(join(workspace, "chat-markdown-")));
+  const chat = chatPage(page, isMobile, directory);
+  const title = "Chat history with a Markdown attachment";
+  const otherTitle = "Chat history without this attachment";
+  const prompt = "Keep these notes with this turn";
+  const markdown = "# Original notes\n\n保留发送时的 Markdown 内容。\n";
+  const otherMarkdown = "# Same name, different conversation\n";
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, directory);
+  await chat.send(title);
+  await chat.expectTurn(title, 1);
+
+  const main = page.getByRole("main");
+  async function attach(files: { name: string; mimeType: string; buffer: Buffer }[]) {
+    await activate(main.getByRole("button", { name: "添加", exact: true }), isMobile);
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      activate(page.getByRole("button", { name: "上传文件", exact: true }), isMobile),
+    ]);
+    await chooser.setFiles(files);
+  }
+  await attach([
+    { name: "release.md", mimeType: "text/plain", buffer: Buffer.from(markdown) },
+    { name: "plain.txt", mimeType: "text/plain", buffer: Buffer.from("Plain attachment") },
+  ]);
+  await chat.send(prompt);
+  await chat.expectTurn(prompt, 2);
+
+  // 另一条同目录会话提供真正可访问的同名文件，不用伪造任何会话或附件标识。
+  await chat.newConversation();
+  await chat.send(otherTitle);
+  await chat.expectTurn(otherTitle, 1);
+  await attach([
+    { name: "release.md", mimeType: "text/markdown", buffer: Buffer.from(otherMarkdown) },
+  ]);
+  const otherPrompt = "The other release notes";
+  await chat.send(otherPrompt);
+  await chat.expectTurn(otherPrompt, 2);
+
+  const [journal] = (await readNativeJournals(agentSessions, [directory])).filter(
+    ({ userTexts }) => userTexts[0] === title,
+  );
+  expect(journal?.userTexts[1]).toContain("release.md");
+  // 改动日志版本但不改消息，强制读取 OMP 日志而不是沿用内存行。
+  await utimes(toNamespacedPath(journal!.file), new Date(), new Date());
+  // 工作区同名文件不能变成内容来源。
+  await writeFile(join(directory, "release.md"), "Different workspace file");
+  await page.reload();
+  await chat.open(title);
+  await chat.expectTurn(prompt, 2);
+  const turn = main
+    .getByTestId("v4-timeline")
+    .locator("[data-v4-turn-unit]")
+    .filter({ hasText: prompt });
+  const openMarkdown = turn.getByRole("button", { name: "打开文本附件", exact: true }).filter({
+    hasText: "release.md",
+  });
+  await expect(turn.getByText("plain.txt", { exact: true })).toBeVisible();
+  await expect(turn.getByRole("button").filter({ hasText: "plain.txt" })).toHaveCount(0);
+  await activate(openMarkdown, isMobile);
+  const dialog = page.getByRole("dialog", { name: "release.md", exact: true });
+  await expect(dialog.locator("pre")).toHaveText(markdown);
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
+
+  // 新匿名连接按自己的会话读取权限读取相同历史；普通文件与跨会话 ref 不可读。
+  const lifetime = new AbortController();
+  try {
+    const url = new URL("/ws/chat", e2eWebOrigin("yellow"));
+    url.protocol = "ws:";
+    const clientId = randomUUID();
+    url.searchParams.set("clientId", clientId);
+    const { agent } = await connectWebChatAgent(url.href, { signal: lifetime.signal });
+    const { protocolVersion } = await agent.helloConversationV4();
+    await agent.initializeConversationV4({ kind: "clientHello", protocolVersion, clientId });
+    const recent = (await agent.listRecentChatSessions()).flatMap(({ sessions }) => sessions);
+    const owner = recent.find(
+      (session) => session.workspacePath === directory && session.title === title,
+    );
+    const other = recent.find(
+      (session) => session.workspacePath === directory && session.title === otherTitle,
+    );
+    expect(owner).toBeDefined();
+    expect(other).toBeDefined();
+    const { workspacePath, workspaceIdentity, sessionId } = owner!;
+    const scope = { workspacePath, workspaceIdentity, sessionId };
+    const { rows } = await agent.conversationRowsRangeV4({ ...scope, limit: 20 });
+    const row = rows.find((item) => item.kind === "userInput" && item.text === prompt);
+    if (row?.kind !== "userInput") throw new Error("未找到真实的附件消息。");
+    const md = row.attachments?.find((item) => item.fileName === "release.md");
+    const plain = row.attachments?.find((item) => item.fileName === "plain.txt");
+    expect(md).toBeDefined();
+    expect(plain).toBeDefined();
+    const read = { ...scope, ref: md!.ref, offset: 0, limit: 4096 };
+    const bytes = await agent.attachmentReadV4(read);
+    expect(Buffer.from(bytes.dataBase64, "base64").toString()).toBe(markdown);
+    await expect(agent.attachmentReadV4({ ...read, ref: plain!.ref })).rejects.toThrow();
+    await expect(
+      agent.attachmentReadV4({ ...read, sessionId: other!.sessionId }),
+    ).rejects.toThrow();
+    const otherScope = {
+      workspacePath,
+      workspaceIdentity: other!.workspaceIdentity,
+      sessionId: other!.sessionId,
+    };
+    const otherHistory = await agent.conversationRowsRangeV4({ ...otherScope, limit: 20 });
+    const otherRow = otherHistory.rows.find(
+      (item) => item.kind === "userInput" && item.text === otherPrompt,
+    );
+    if (otherRow?.kind !== "userInput") throw new Error("未找到第二条会话的附件消息。");
+    const ownRef = otherRow.attachments?.find((item) => item.fileName === "release.md")?.ref;
+    expect(ownRef).toBeDefined();
+    const own = await agent.attachmentReadV4({ ...read, ...otherScope, ref: ownRef! });
+    expect(Buffer.from(own.dataBase64, "base64").toString()).toBe(otherMarkdown);
+  } finally {
+    lifetime.abort();
+  }
+});
+
 test("删除会话可取消，确认后删除 OMP 日志并返回新会话", async ({ page, isMobile }) => {
   const { workspace, agentSessions } = e2ePaths("yellow");
   const directory = await realpath(await mkdtemp(join(workspace, "delete-chat-")));
@@ -87,10 +212,16 @@ test("删除会话可取消，确认后删除 OMP 日志并返回新会话", asy
   await chooseWorkspace(page, isMobile, directory);
   const remove = page.getByRole("button", { name: "删除会话", exact: true });
   await expect(remove).toHaveCount(0);
+  const kept = "Keep this OMP log";
+  await chat.send(kept);
+  await chat.expectTurn(kept, 1);
+  await chat.newConversation();
   await chat.send(original);
   await chat.expectTurn(original, 1);
   const journals = await readNativeJournals(agentSessions, [directory]);
-  expect(journals).toHaveLength(1);
+  expect(journals).toHaveLength(2);
+  const removedJournal = journals.find(({ userTexts }) => userTexts.includes(original))!;
+  const keptJournal = journals.find(({ userTexts }) => userTexts.includes(kept))!;
   await activate(remove, isMobile);
   await activate(page.getByRole("button", { name: "取消", exact: true }), isMobile);
   await expect(chat.message(original)).toBeVisible();
@@ -98,14 +229,52 @@ test("删除会话可取消，确认后删除 OMP 日志并返回新会话", asy
   await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
   await expect(page.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
   await expect(remove).toHaveCount(0);
-  await expect(stat(toNamespacedPath(journals[0]!.file))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(toNamespacedPath(removedJournal.file))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(await readNativeJournals(agentSessions, [directory])).toEqual([keptJournal]);
   await page.reload();
   await openRecent(page, isMobile);
-  await expect(
-    page
-      .getByRole("navigation", { name: "最近会话" })
-      .getByRole("heading", { name: directory, exact: true }),
-  ).toHaveCount(0);
+  const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
+  await expect(recent.getByRole("button", { name: kept, exact: true })).toBeVisible();
+  await expect(recent.getByRole("button", { name: original, exact: true })).toHaveCount(0);
+});
+
+test("首发附件导致执行失败且未创建 OMP 日志时仍能删除最近会话", async ({ page, isMobile }) => {
+  const { workspace, agentSessions } = e2ePaths("yellow");
+  const directory = await realpath(await mkdtemp(join(workspace, "delete-failed-chat-")));
+  const prompt = "Unreadable first file";
+  const chat = chatPage(page, isMobile, directory);
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, directory);
+  const main = page.getByRole("main");
+  await activate(main.getByRole("button", { name: "添加", exact: true }), isMobile, 48);
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    activate(page.getByRole("button", { name: "上传文件", exact: true }), isMobile),
+  ]);
+  // 文件成功上传但不能解码，真实首发留下会话投影而不会创建 OMP 日志。
+  await chooser.setFiles({
+    name: "binary.dat",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from([255]),
+  });
+  await chat.send(prompt);
+  await expect(chat.message(prompt)).toBeVisible();
+  await expect(main.getByRole("alert")).toContainText("不支持附件「binary.dat」的二进制格式");
+  const remove = main.getByRole("button", { name: "删除会话", exact: true });
+  await expect(remove).toBeEnabled({ timeout: 10_000 });
+  expect(await readNativeJournals(agentSessions, [directory])).toEqual([]);
+  await openRecent(page, isMobile);
+  const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
+  await expect(recent.getByRole("button", { name: prompt, exact: true })).toBeVisible();
+  await closeRecent(page, isMobile);
+  await activate(remove, isMobile);
+  await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
+  await expect(main.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await page.reload();
+  await openRecent(page, isMobile);
+  await expect(recent.getByRole("button", { name: prompt, exact: true })).toHaveCount(0);
 });
 
 test("两个独立浏览器共享会话历史和实时消息，不串入另一会话", async ({
@@ -265,7 +434,9 @@ test("根外 TUI 历史项目可在原目录新建并首发，手动输入同一
   await expect(session).toBeVisible();
   await expect(anySkill).toBeVisible();
   await expect
-    .poll(async () => (await readNativeJournals(agentSessions, [outside])).map((entry) => entry.userTexts))
+    .poll(async () =>
+      (await readNativeJournals(agentSessions, [outside])).map((entry) => entry.userTexts),
+    )
     .toEqual(expect.arrayContaining([[tuiPrompt], [separate]]));
 });
 

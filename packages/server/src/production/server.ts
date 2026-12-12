@@ -9,7 +9,7 @@ import { IAIReqService } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
 import { deploymentOptions, productionHelp } from "./options.js";
 import { startChatDiscovery } from "./chat-discovery.js";
-import type { SdkModules } from "./omp.js";
+import type { SdkModules } from "./omp-sdk.js";
 
 const logger = createServiceLogger("production");
 export async function startProduction(options: {

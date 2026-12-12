@@ -6,9 +6,10 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { developmentPaths } from "../../../scripts/start-production.ts";
-import { prepareVidaiMockOmpProfile } from "../../../scripts/vidaimock.ts";
-import { seedAnonymousAllowlist } from "../../anonymous-allowlist.ts";
+// 启动器与 ST 一并检查，静态导入沿用 NodeNext 的 JS 扩展名。
+import { developmentPaths } from "../../../scripts/start-production.js";
+import { prepareVidaiMockOmpProfile } from "../../../scripts/vidaimock.js";
+import { seedAnonymousAllowlist } from "../../anonymous-allowlist.js";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const host = "127.0.0.1";
@@ -97,9 +98,8 @@ async function ensureSharedModel(env: NodeJS.ProcessEnv): Promise<void> {
 }
 
 function allocatePorts() {
-  // Hold the loopback reservations concurrently so the OS picks distinct unused ports.
-  // Production takes numeric ports, so release the reservations before spawning it.
-  const reservations = [];
+  // 持有回环监听直到端口全部分配完毕；启动后端前统一释放。
+  const reservations: { stop(): void }[] = [];
   const pick = () => {
     while (true) {
       const listener = Bun.listen({ hostname: host, port: 0, socket: { data() {} } });

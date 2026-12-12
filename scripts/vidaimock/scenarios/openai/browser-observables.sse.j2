@@ -43,6 +43,16 @@ The fixture is still in progress. Wait for the terminal reply, or stop this turn
   {%- set text = "Chat controls steered reply." -%}
 {%- elif stage == "chat-shared-history" -%}
   {%- set text = "VidaiMock E2E response." -%}
+{%- elif stage == "chat-markdown-artifact-examples" -%}
+  {%- set text = "行内示例：`![单个](zcode-artifact://examples/single.png)`。
+
+长分隔符示例：``![不同长度](zcode-artifact://examples/mixed.png) ` 保留``。
+
+~~~text
+![代码块](zcode-artifact://examples/fence.png)
+~~~
+
+未闭合的反引号：```` 后面仍有 ![制品图片](zcode-artifact://examples/missing.png)。" -%}
 {%- elif stage == "aireq-slow" -%}
   {%- set text = "正在核对需求边界。" -%}
   {%- set terminal = "需求边界核对完毕。" -%}

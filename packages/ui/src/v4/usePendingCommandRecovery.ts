@@ -101,8 +101,7 @@ export function usePendingCommandRecovery({
   const matchesScope = (entry: PendingCommandEntry) =>
     isPendingCommandForClient(entry, clientNamespace) &&
     isPendingCommandForWorkspace(entry, workspacePath, workspaceIdentity);
-  const scoped =
-    sessionId === null ? [] : registry.list(sessionId).filter(matchesScope);
+  const scoped = sessionId === null ? [] : registry.list(sessionId).filter(matchesScope);
   const recoverableCreates = registry.listRecoverable(null).filter(matchesScope);
   // null bucket 只表示 createSession 尚未绑定 session，不表示它没有 workspace。
   // 每个 pane 都订阅同一 registry，因此必须在展示/消费前按 workspace identity 隔离。

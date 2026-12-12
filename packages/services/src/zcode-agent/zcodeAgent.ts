@@ -289,6 +289,7 @@ export const WEB_CHAT_AGENT_METHODS = [
   "attachmentChunkV4",
   "attachmentCommitV4",
   "attachmentAbortV4",
+  "attachmentReadV4",
 ] as const satisfies readonly (keyof IZCodeAgentService)[];
 
 export const WEB_AIREQ_AGENT_METHODS = [

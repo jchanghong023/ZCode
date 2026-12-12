@@ -9,11 +9,17 @@ export function hasControlCharacters(text: string): boolean {
   return false;
 }
 
-const text = z.string().min(1).refine((value) => !hasControlCharacters(value), "不能包含控制字符");
-const absolutePath = text.refine(
-  (path) => isAbsolute(path) && (process.platform !== "win32" || /^(?:[a-z]:|[\\/]{2})/i.test(path)),
-  "必须使用绝对路径",
-).transform(normalize);
+const text = z
+  .string()
+  .min(1)
+  .refine((value) => !hasControlCharacters(value), "不能包含控制字符");
+const absolutePath = text
+  .refine(
+    (path) =>
+      isAbsolute(path) && (process.platform !== "win32" || /^(?:[a-z]:|[\\/]{2})/i.test(path)),
+    "必须使用绝对路径",
+  )
+  .transform(normalize);
 const port = z.number().int().min(1).max(65535);
 const zone = z.enum(["yellow", "red"]);
 const configSchema = z.strictObject({

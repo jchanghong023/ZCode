@@ -48,10 +48,7 @@ const appSessionRefSchema = appWorkspaceRefSchema.extend({
   sessionId: identifierSchema,
   project: appProjectRefSchema.optional(),
 });
-const sessionRefSchema = z.discriminatedUnion("kind", [
-  cliSessionRefSchema,
-  appSessionRefSchema,
-]);
+const sessionRefSchema = z.discriminatedUnion("kind", [cliSessionRefSchema, appSessionRefSchema]);
 
 // 模型可只传会话 ID；可信一侧解析为完整引用后，才进入原有授权与 owner 校验。
 // 会话 ID 有两种历史格式，都必须接受：当前的 `sess_<UUID v4>`，以及 3.16 Host 持久化的

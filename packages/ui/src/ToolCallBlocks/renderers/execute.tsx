@@ -317,7 +317,13 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
 
         {context.isPermissionPreview ? null : outputPreview || failureVisibleText || resultText ? (
           <ExecuteOutput
-            text={outputPreview?.fullText ?? outputDisplay?.output ?? failureVisibleText ?? resultText ?? ""}
+            text={
+              outputPreview?.fullText ??
+              outputDisplay?.output ??
+              failureVisibleText ??
+              resultText ??
+              ""
+            }
             running={isRunning}
           />
         ) : (

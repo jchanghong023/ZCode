@@ -3,7 +3,11 @@ import type { WebProjectService, WebProjectTree } from "@zcode/services";
 import type { ZCodeProvider } from "@zcode/shared";
 import { buildSessionMentionMarkdown } from "@/mentions/mentionMarkdown.js";
 import { filterMentionItemsWithOptions } from "@/mentions/mentionSearch.js";
-import type { MentionCategoryResult, MentionItem, SessionOpenTarget } from "@/mentions/mentionTypes.js";
+import type {
+  MentionCategoryResult,
+  MentionItem,
+  SessionOpenTarget,
+} from "@/mentions/mentionTypes.js";
 import type { SessionMentionWorkspaceScope } from "@/mentions/mentionPanelRouting.js";
 import { getWorkspaceKey } from "@/lib/workspaceKey.js";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
@@ -154,7 +158,9 @@ export function useSessionsMentionProvider(
     };
   }, [enabled, readSessionTree, services]);
   const current =
-    snapshot?.services === services && snapshot.readSessionTree === readSessionTree ? snapshot : null;
+    snapshot?.services === services && snapshot.readSessionTree === readSessionTree
+      ? snapshot
+      : null;
   const tree = current?.tree ?? null;
   const groups = useMemo(() => {
     if (!tree) return [];

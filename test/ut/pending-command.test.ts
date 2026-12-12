@@ -170,7 +170,6 @@ describe("frontend pending message recovery", () => {
     expect(registry.list("session-a").map((entry) => entry.commandId)).toEqual(["a", "b"]);
   });
 
-
   function discardedAck(envelope: CommandEnvelope): CommandAck {
     return {
       ...ack(envelope, "failed"),

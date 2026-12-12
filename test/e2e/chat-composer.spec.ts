@@ -430,12 +430,13 @@ for (const { fixtureSize, desktop, mobile } of [
   });
 }
 
-test("@ 打开文件提及，按项目搜索且选中文件不发送", async ({ page, isMobile }) => {
+test("@ 打开文件提及，持续输入相对路径并按项目搜索", async ({ page, isMobile }) => {
   const first = await createProject();
   const second = await createProject();
   const filename = "mention-reference.txt";
-  await mkdir(join(first, "mention-reference-directory"));
-  await writeFile(join(first, filename), "First workspace");
+  await mkdir(join(first, "src", "deep"), { recursive: true });
+  await writeFile(join(first, "src", "deep", filename), "Nested file");
+  await writeFile(join(first, filename), "Same name outside src");
   await writeFile(join(second, "mention-reference-other.txt"), "Second workspace");
 
   const sends = observeSends(page);
@@ -451,8 +452,14 @@ test("@ 打开文件提及，按项目搜索且选中文件不发送", async ({ 
   await expect(chat.composer).toHaveText("@");
 
   await page.keyboard.press("Backspace");
-  await page.keyboard.insertText("@mention-ref");
-  const option = panel.getByRole("option").filter({ hasText: filename });
+  await page.keyboard.insertText("@src");
+  const option = panel.getByRole("option").filter({ hasText: "src/deep/mention-reference.txt" });
+  await expect(option).toBeInViewport();
+  await page.keyboard.insertText("/");
+  await expect(chat.composer).toHaveText("@src/");
+  await expect(option).toBeInViewport();
+  await page.keyboard.insertText("deep/mention-ref");
+  await expect(chat.composer).toHaveText("@src/deep/mention-ref");
   await expect(option).toBeInViewport();
   await expect(panel.getByRole("option")).toHaveCount(1);
   if (isMobile) await option.tap();
@@ -477,7 +484,10 @@ test("@ 打开文件提及，按项目搜索且选中文件不发送", async ({ 
 });
 
 test("@ 和 # 插入真实对话引用，$ 使用当前 OMP Skill 目录", async ({ page, isMobile }) => {
-  const [first, second] = await Promise.all([createProject("mention-skill-first"), createProject("mention-skill-second")]);
+  const [first, second] = await Promise.all([
+    createProject("mention-skill-first"),
+    createProject("mention-skill-second"),
+  ]);
   const firstTitle = `mention-session-first-${basename(first)}`;
   const secondTitle = `mention-session-second-${basename(second)}`;
   const sends = observeSends(page);
@@ -497,7 +507,8 @@ test("@ 和 # 插入真实对话引用，$ 使用当前 OMP Skill 目录", async
     await page.keyboard.insertText(query);
     const option = panel.getByRole("option").filter({ hasText: label });
     await expect(option).toBeInViewport();
-    if (excluded) await expect(panel.getByRole("option").filter({ hasText: excluded })).toHaveCount(0);
+    if (excluded)
+      await expect(panel.getByRole("option").filter({ hasText: excluded })).toHaveCount(0);
     await activate(option, isMobile);
     await expect(panel).toBeHidden();
     await expect(chat.composer.locator("[data-mention-category]")).toHaveText(label);

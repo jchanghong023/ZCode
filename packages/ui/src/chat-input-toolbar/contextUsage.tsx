@@ -259,8 +259,6 @@ export function ChatContextUsage({
   ompStatusRows?: ReadonlyArray<readonly [string, string | undefined]>;
   intl: ReturnType<typeof useZCodeIntl>["intl"];
   locale: string;
-  onSendCompressionCommand?: (command: string) => void;
-  compressionDisabled?: boolean;
 }) {
   const [contextOpen, setContextOpen] = useState(false);
   const [contextAccessRefreshing, setContextAccessRefreshing] = useState(false);

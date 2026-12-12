@@ -24,6 +24,9 @@ export async function checkArchitecture({ cwd = process.cwd(), changedFiles = nu
   const policy = await loadPolicy(cwd);
   const workspace = await loadWorkspace(cwd);
   const files = await discoverFiles(policy);
+  const changed = changedFiles
+    ? new Set(changedFiles.map((file) => path.resolve(cwd, file)))
+    : null;
   const knownFiles = new Set(files);
   const modulesByFile = new Map(files.map((file) => [file, moduleForFile(file, policy)]));
   const edges = new Map(files.map((file) => [file, []]));
@@ -99,27 +102,26 @@ export async function checkArchitecture({ cwd = process.cwd(), changedFiles = nu
         }
       }
     }
-    // 公开契约按策略中的实际入口逐一校验，允许模块使用领域文件名。
-    const required = ["module.ts", "CONTRACT.md"];
-    for (const artifact of required) {
-      // 修复原因：discoverFiles 只收集源码扩展名，CONTRACT.md 永远不在 moduleFiles 里，
-      // 首版对每个 managed 模块都会误报缺少 CONTRACT.md（--changed 下被 scope 过滤掉才没暴露）。
+    for (const artifact of ["module.ts", "CONTRACT.md"]) {
+      const paths = module.roots.map((root) => path.join(root, artifact));
       const present = (
         await Promise.all(
-          module.roots.map((root) =>
-            fs.stat(path.join(root, artifact)).then(
-              () => true,
+          paths.map((file) =>
+            fs.stat(file).then(
+              (stat) => stat.isFile(),
               () => false,
             ),
           ),
         )
       ).some(Boolean);
       if (!present) {
+        // 增量按文件筛选；用被删的候选文件定位，不能用不在 Git 差异里的目录。
+        const file = paths.find((candidate) => changed?.has(candidate)) ?? paths[0];
         violations.push(
           violation({
             cwd,
             rule: "missing-module-artifact",
-            file: module.roots[0],
+            file,
             detail: artifact,
             module,
             message: `模块 ${module.id} 缺少 ${artifact}`,
@@ -313,9 +315,6 @@ export async function checkArchitecture({ cwd = process.cwd(), changedFiles = nu
   if (policy.global.forbidCycles)
     violations.push(...cycleViolations(edges, policy, modulesByFile, cwd));
 
-  const changed = changedFiles
-    ? new Set(changedFiles.map((file) => path.resolve(cwd, file)))
-    : null;
   if (changed) {
     const reverse = new Map(files.map((file) => [file, []]));
     for (const [from, targets] of edges)

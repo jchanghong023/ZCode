@@ -143,6 +143,21 @@ test("最近讨论跨项目显示本人和他人的讨论，按运行与参与�
     retry.release();
     await expect(status).toBeHidden();
     await expect(current.getByText("当前讨论", { exact: true })).toBeVisible();
+
+    // 不点击重试，失败后保留成功列表、焦点和原更新时间，直到自动重读恢复。
+    await previous.focus();
+    const failedAgain = await holdReply("listRecentAIReqDiscussions");
+    failedAgain.fail();
+    await expect(status).toContainText("刷新失败。上次更新");
+    const lastRead = await status.locator("time").getAttribute("datetime");
+    const automatic = await holdReply("listRecentAIReqDiscussions");
+    await expect(status).toContainText("正在重试");
+    await expect(status.locator("time")).toHaveAttribute("datetime", lastRead!);
+    await expect(previous).toBeFocused();
+    await expect(current).toBeVisible();
+    automatic.release();
+    await expect(status).toBeHidden();
+    await expect(previous).toBeFocused();
   } finally {
     await other.close();
   }

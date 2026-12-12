@@ -7,7 +7,7 @@
 //
 // 修复：把"已恢复到草稿、但命令尚未结算"的提交交给这个模块级账本持有，对 registry 的
 // 订阅不随组件实例消亡；任意一次挂载的 composer 回填草稿后向本模块认领结算。
-// 账本只存在 renderer 内存中（与 composerDraftRevision 同级），不进入草稿持久化或协议，
+// 账本只存在 renderer 内存中，不进入草稿持久化或协议，
 // 也不重放命令；它只负责把 registry 已给出的权威结论送达到当前持有该正文的 composer。
 import {
   pendingCommandRegistry,
@@ -106,10 +106,7 @@ export function subscribeComposerSubmissionSettled(
  * 首发 accepted 后同一 composer 会从草稿 scope 晋升到会话 scope。
  * 账本条目必须随晋升换键，否则结算到达时新 scope 没有对应条目、旧 scope 又没有监听者。
  */
-export function remapUnsettledComposerSubmission(
-  fromScopeKey: string,
-  toScopeKey: string,
-): void {
+export function remapUnsettledComposerSubmission(fromScopeKey: string, toScopeKey: string): void {
   if (fromScopeKey === toScopeKey) return;
   const tracked = trackedByScope.get(fromScopeKey);
   if (!tracked) return;

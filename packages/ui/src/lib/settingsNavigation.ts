@@ -1,72 +1,19 @@
 import { logger } from "@/logger.js";
 
-export type SettingsSectionId =
-  | "general"
-  | "agentBehavior"
-  | "appearance"
-  | "migration"
-  | "modelProvider"
-  | "remoteDevices"
-  | "dataSync"
-  | "personalization"
-  | "memory"
-  | "mcp"
-  | "skill"
-  | "projects"
-  | "archives"
-  | "usage"
-  | "subagents"
-  | "commands"
-  | "hooks"
-  | "workspaceFileSearch"
-  | "automations"
-  | "shortcuts";
+// 目录、搜索和偏好恢复共用可见分区；旧名字只用于读取浏览器偏好，不作为导航项。
+const sectionPreferences = {
+  appearance: { current: "appearance", legacy: "codePreview" },
+  projects: { current: "general", legacy: undefined },
+  personalization: { current: "personalization", legacy: "modelProvider" },
+} as const;
+
+export type SettingsSectionId = keyof typeof sectionPreferences;
+export const SETTINGS_SECTIONS: readonly SettingsSectionId[] = Object.keys(
+  sectionPreferences,
+) as SettingsSectionId[];
 
 const SETTINGS_LAST_SECTION_STORAGE_KEY = "zcode-settings-last-section";
-const HIDDEN_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
-  // 产品语义：定时任务是 workspace 主视图，不能再作为设置页分区出现。
-  // 注意：hooks 已是正式设置页分区，不在此列。
-  "automations",
-  // 工作区搜索（.zcodeignore）设置入口先隐藏：规则文件仍生效并可手动编辑，
-  // 编辑页代码保留，放开时从这里移除即可。
-  "workspaceFileSearch",
-]);
-
-function isSettingsSectionId(value: string): value is SettingsSectionId {
-  return (
-    value === "general" ||
-    value === "agentBehavior" ||
-    value === "appearance" ||
-    value === "migration" ||
-    value === "modelProvider" ||
-    value === "remoteDevices" ||
-    value === "dataSync" ||
-    value === "personalization" ||
-    value === "memory" ||
-    value === "mcp" ||
-    value === "skill" ||
-    value === "projects" ||
-    value === "archives" ||
-    value === "usage" ||
-    value === "subagents" ||
-    value === "commands" ||
-    value === "hooks" ||
-    value === "workspaceFileSearch" ||
-    value === "automations" ||
-    value === "shortcuts"
-  );
-}
-
-function isSettingsSectionEnabled(section: SettingsSectionId): boolean {
-  return !HIDDEN_SETTINGS_SECTIONS.has(section);
-}
-
-function resolveSettingsSection(
-  section: SettingsSectionId,
-  fallbackSection: SettingsSectionId = "general",
-): SettingsSectionId {
-  return isSettingsSectionEnabled(section) ? section : fallbackSection;
-}
+const DEFAULT_SETTINGS_SECTION: SettingsSectionId = "projects";
 
 function getLocalStorage(): Storage | null {
   if (typeof window === "undefined") {
@@ -84,29 +31,20 @@ function getLocalStorage(): Storage | null {
   }
 }
 
-export function readLastSettingsSectionPreference(
-  fallbackSection: SettingsSectionId = "general",
-): SettingsSectionId {
+export function readLastSettingsSectionPreference(): SettingsSectionId {
   const storage = getLocalStorage();
   if (!storage) {
-    return fallbackSection;
+    return DEFAULT_SETTINGS_SECTION;
   }
 
   try {
     const raw = storage.getItem(SETTINGS_LAST_SECTION_STORAGE_KEY);
-    if (raw === "skills") {
-      storage.setItem(SETTINGS_LAST_SECTION_STORAGE_KEY, "skill");
-      return "skill";
-    }
-    // 旧版“代码预览”已并入“外观”，保留用户上次停留位置的迁移语义。
-    if (raw === "codePreview") {
-      storage.setItem(SETTINGS_LAST_SECTION_STORAGE_KEY, "appearance");
-      return "appearance";
-    }
-    if (raw && isSettingsSectionId(raw)) {
-      return resolveSettingsSection(raw, fallbackSection);
-    }
     if (raw !== null) {
+      const section = SETTINGS_SECTIONS.find((id) => {
+        const { current, legacy } = sectionPreferences[id];
+        return raw === current || raw === legacy;
+      });
+      if (section) return section;
       storage.removeItem(SETTINGS_LAST_SECTION_STORAGE_KEY);
     }
   } catch (error) {
@@ -115,18 +53,17 @@ export function readLastSettingsSectionPreference(
     });
   }
 
-  return fallbackSection;
+  return DEFAULT_SETTINGS_SECTION;
 }
 
 export function writeLastSettingsSectionPreference(section: SettingsSectionId): void {
-  const resolvedSection = resolveSettingsSection(section);
   const storage = getLocalStorage();
   if (!storage) {
     return;
   }
 
   try {
-    storage.setItem(SETTINGS_LAST_SECTION_STORAGE_KEY, resolvedSection);
+    storage.setItem(SETTINGS_LAST_SECTION_STORAGE_KEY, sectionPreferences[section].current);
   } catch (error) {
     logger.warn("[settingsNavigation] 写入上次设置分区失败", {
       error: error instanceof Error ? error.message : String(error),

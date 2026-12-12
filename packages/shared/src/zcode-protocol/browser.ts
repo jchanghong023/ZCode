@@ -63,13 +63,7 @@ const browserPageStateSchema = z
 const browserMouseButtonSchema = z.enum(["left", "right", "middle"]);
 
 /** 键盘修饰键；CDP dispatchMouse/KeyEvent 的 modifiers 位掩码由 executor 映射。 */
-const browserKeyModifierSchema = z.enum([
-  "Alt",
-  "Control",
-  "ControlOrMeta",
-  "Meta",
-  "Shift",
-]);
+const browserKeyModifierSchema = z.enum(["Alt", "Control", "ControlOrMeta", "Meta", "Shift"]);
 
 /** 视口坐标点（cua 坐标路 / elementInfo / drag 用；与 CDP Input 同坐标系）。 */
 const browserPointSchema = z.object({ x: z.number(), y: z.number() }).strict();

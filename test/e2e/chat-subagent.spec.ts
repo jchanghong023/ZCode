@@ -581,6 +581,15 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
     childComposer,
     "真实 OMP 必须通过 session.promptSubagent 允许向已完成的原子对话发送追问。",
   ).toBeEditable();
+  await activate(childComposer, isMobile);
+  const slashPanel = chat.locator('[data-trigger="/"]');
+  await page.keyboard.insertText("/");
+  await expect(childComposer).toHaveText("/");
+  await expect(slashPanel).toBeHidden();
+  await selectAgent(parentAgent);
+  await expect(parentComposer).toHaveText(parentDraft);
+  await selectAgent(firstChildDone);
+  await expect(childComposer).toHaveText("/");
   await childComposer.fill(followupPrompt);
   await selectAgent(parentAgent);
   await expect(parentComposer).toHaveText(parentDraft);

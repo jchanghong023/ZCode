@@ -59,4 +59,3 @@ export function parseV4VisibleSlashCommand(
   if (!objective) return { kind: "emptyGoal", displayText };
   return { kind: "sendGoalCommand", objective, displayText };
 }
-

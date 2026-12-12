@@ -327,23 +327,27 @@ export function getAssistantSummaryChangeFiles(
   return files.size ? { files: [...files.values()], unresolved } : undefined;
 }
 
-export function getChatToolFileSummary(
-  rows: readonly AssistantWorkRow[],
-  workspacePath: string,
-) {
-  const files = new Map<string, {
-    path: string;
-    additions: number;
-    deletions: number;
-    writeCount: number;
-    toolNames: string[];
-    patches: [];
-  }>();
+export function getChatToolFileSummary(rows: readonly AssistantWorkRow[], workspacePath: string) {
+  const files = new Map<
+    string,
+    {
+      path: string;
+      additions: number;
+      deletions: number;
+      writeCount: number;
+      toolNames: string[];
+      patches: [];
+    }
+  >();
   const previews = new Map<string, string>();
   let showTotals = true;
   for (const row of rows) {
-    if (row.kind !== "toolCall" || row.status !== "success" ||
-      (row.toolName !== "write" && row.toolName !== "edit")) continue;
+    if (
+      row.kind !== "toolCall" ||
+      row.status !== "success" ||
+      (row.toolName !== "write" && row.toolName !== "edit")
+    )
+      continue;
     for (const file of fileSummaries(row)) {
       const path = summaryFilePath(file.path, workspacePath);
       // 没有完整的轮次快照时，展示每个文件最后一次工具操作的预览行数，不伪造净差异。

@@ -14,6 +14,7 @@ bun scripts/licenses.mjs check
 
 - `notices` 只从当前锁文件的生产依赖图和现存复制资产生成 `THIRD-PARTY-NOTICES.md` 与 `third-party/inventory.json`。收集已有许可文件和 README 许可段落，不要求每个包提供完整许可原文。
 - `check` 校验许可标识、声明 SHA-256，以及 inventory 登记的全部输入文件；输入被修改或声明被截断时失败。不提供完整性检查模式，也不接受额外参数；通过检查不等于合规认证。
+- `notices` 与 `check` 遇到应安装而未安装的生产依赖都立即失败，并报告缺失的包及版本；不会产出包含缺失依赖的清单。
 - 构建只读取已有声明，不更新清单；inventory 过期或存在待核验项不阻断 Web 构建。
 - 修改 `copied-components.json`、`npm-overrides.json` 或依赖后必须先运行 `notices` 再运行 `check`。直接对旧 inventory 运行 `check` 会因输入哈希或已删除登记失败，这是预期的过期信号，不是绕过检查的理由。
 - 生成器先归一化 CRLF 再严格比对 `pnpm-lock.yaml` 与 `node_modules/.pnpm/lock.yaml`；安装快照过期时必须先执行 frozen install，不能直接重生成。

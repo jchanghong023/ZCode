@@ -2,7 +2,7 @@ import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import type { ProductionStore } from "../aireq/contract.js";
 import { ompHasPendingWork } from "./omp-native-events.js";
 import type { OmpSubagents } from "./omp-subagents.js";
-import type { OmpSessionManager, SdkModules } from "./omp.js";
+import type { OmpSessionManager, SdkModules } from "./omp-sdk.js";
 import {
   TuiChatHistory,
   TuiChatConflict,
@@ -134,14 +134,15 @@ export async function deleteChatJournal(
   source?: TuiChatSource,
 ) {
   const key = JSON.stringify(["chat", sessionId, null]);
-  const file = source ? source.file : store.get<string>("omp-file:" + key);
-  if (!file) throw new TuiChatConflict("没有可删除的 OMP 会话文件。");
   const owner = subagents.getOwner(key);
   if (owner) {
     if (owner.active || owner.pendingChildren.size || ompHasPendingWork(owner.session))
       throw new TuiChatConflict("会话仍有任务在运行。");
     await subagents.disposeOwner(key, owner);
   }
+  const file = source ? source.file : store.get<string>("omp-file:" + key);
+  // 首发失败且没有原生日志绑定时，只需要删除 Web 会话记录；有绑定仍须验证写权。
+  if (!file) return;
   // 与 TUI /delete 共用 SDK 的日志及关联文件删除操作，路径只取自服务端绑定。
   const manager = source
     ? (await new TuiChatHistory(sdk).open({ ...source, file }, directory, sessionId, true))?.manager

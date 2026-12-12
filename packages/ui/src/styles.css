@@ -984,6 +984,19 @@ body {
     --animated-gradient-text-strong: var(--color-foreground-subtle);
   }
 
+  /* 不能只关动画：流光把文字填充设为透明，减少动态效果时需恢复实色前景。 */
+  @media (prefers-reduced-motion: reduce) {
+    .animated-gradient-text {
+      background: none;
+      color: var(--animated-gradient-text-strong);
+      -webkit-text-fill-color: currentColor;
+      animation: none;
+      will-change: auto;
+      transform: none;
+      backface-visibility: visible;
+    }
+  }
+
   @keyframes gradient-flow {
     0% {
       background-position: 100% 0;
@@ -1037,41 +1050,6 @@ body {
 @media (prefers-reduced-motion: no-preference) {
   .zcode-turn-navigator-enter {
     animation: zcode-turn-navigator-enter 180ms ease-out;
-  }
-}
-
-@keyframes zcode-stream-text-in {
-  0% {
-    opacity: 0;
-  }
-
-  100% {
-    opacity: 1;
-  }
-}
-
-@keyframes zcode-draft-prompt-waterfall {
-  from {
-    opacity: 0;
-    clip-path: inset(0 0 100% 0);
-    transform: translateY(-12px);
-  }
-
-  to {
-    opacity: 1;
-    clip-path: inset(0 0 0 0);
-    transform: translateY(0);
-  }
-}
-
-.zcode-draft-prompt-waterfall {
-  animation: zcode-draft-prompt-waterfall 260ms cubic-bezier(0.22, 1, 0.36, 1)
-    var(--zcode-draft-prompt-waterfall-delay, 0ms) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .zcode-draft-prompt-waterfall {
-    animation: none;
   }
 }
 
@@ -1206,195 +1184,6 @@ body {
   [data-zcode-collapsible-animate-close="true"][data-state="closed"] > * {
     animation: none;
   }
-}
-
-.animate-zcode-alarm-ring {
-  animation: zcode-alarm-ring 600ms ease-in-out infinite;
-}
-
-@keyframes zcode-alarm-ring {
-  0%,
-  100% {
-    transform: rotate(-10deg);
-  }
-
-  50% {
-    transform: rotate(10deg);
-  }
-}
-
-@keyframes workspace-remote-connecting-breathe {
-  0%,
-  100% {
-    background-color: color-mix(in oklab, var(--color-brand) 10%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 10%, transparent);
-  }
-
-  50% {
-    background-color: color-mix(in oklab, var(--color-brand) 16%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 18%, transparent);
-  }
-}
-
-@keyframes zcode-task-interaction-countdown {
-  from {
-    transform: scaleX(var(--zcode-interaction-progress, 1));
-  }
-  to {
-    transform: scaleX(0);
-  }
-}
-
-.zcode-task-interaction-countdown-fill {
-  animation: zcode-task-interaction-countdown var(--zcode-interaction-remaining-ms, 240000ms) linear
-    forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .zcode-task-interaction-countdown-fill {
-    animation: none;
-    transform: scaleX(var(--zcode-interaction-progress, 1));
-  }
-}
-
-.workspace-remote-connecting-breathe {
-  animation: workspace-remote-connecting-breathe 1.8s ease-in-out infinite;
-}
-
-.zcode-update-charge-progress [data-slot="progress-indicator"] {
-  position: relative;
-  overflow: hidden;
-}
-
-.zcode-update-charge-progress [data-slot="progress-indicator"]::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  top: 0;
-  width: min(3.5rem, 70%);
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in oklab, var(--color-primary-foreground) 62%, transparent),
-    transparent
-  );
-  animation: zcode-update-charge-sweep 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
-  transform: translateX(-120%);
-}
-
-@keyframes zcode-update-charge-sweep {
-  0% {
-    opacity: 0.35;
-    transform: translateX(-120%);
-  }
-
-  50% {
-    opacity: 0.9;
-  }
-
-  100% {
-    opacity: 0.35;
-    transform: translateX(260%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .zcode-update-charge-progress [data-slot="progress-indicator"]::after {
-    animation: none;
-    opacity: 0.2;
-    transform: none;
-  }
-}
-
-/*
- * Bugfix: 通用 animate-pulse 只让 14px 的 SVG 以 2 秒周期改变透明度，运行时虽然处于 running，
- * 但视觉上几乎像静止。把专用呼吸动画挂到图标外层，同时改变透明度和缩放，确保操作状态可感知。
- */
-@keyframes browser-use-operation-breathe {
-  0%,
-  100% {
-    opacity: 0.5;
-    transform: scale(0.9);
-  }
-
-  50% {
-    opacity: 1;
-    transform: scale(1.08);
-  }
-}
-
-.browser-use-operation-breathe {
-  transform-origin: center;
-  animation: browser-use-operation-breathe 900ms ease-in-out infinite;
-  will-change: opacity, transform;
-}
-
-/*
- * Browser Use 执行期间发生 resize 时，直接降低 webview guest 的亮度，让提示不会只浮在复杂网页上。
- * filter 不增加点击遮罩，地址栏也不在该节点内，因此自动操作与用户控制仍保持可用。
- */
-.browser-use-viewport {
-  transition: filter 160ms ease-out;
-}
-
-.browser-use-viewport[data-browser-resize-dimmed="true"] {
-  filter: brightness(0.88);
-  will-change: filter;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .browser-use-operation-breathe {
-    animation: none;
-    opacity: 1;
-    transform: none;
-    will-change: auto;
-  }
-
-  .browser-use-viewport {
-    transition: none;
-  }
-}
-
-@keyframes task-search-result-highlight {
-  0% {
-    background-color: color-mix(in oklab, var(--color-brand) 20%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 28%, transparent);
-  }
-
-  45% {
-    background-color: color-mix(in oklab, var(--color-brand) 14%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 20%, transparent);
-  }
-
-  100% {
-    background-color: transparent;
-    box-shadow: inset 0 0 0 1px transparent;
-  }
-}
-
-.task-search-result-highlight {
-  animation: task-search-result-highlight 1.2s ease-out both;
-}
-
-@keyframes fork-highlight-pulse {
-  0% {
-    background-color: transparent;
-    box-shadow: inset 0 0 0 1px transparent;
-  }
-  20% {
-    background-color: color-mix(in oklab, var(--color-brand) 24%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 32%, transparent);
-  }
-  100% {
-    background-color: transparent;
-    box-shadow: inset 0 0 0 1px transparent;
-  }
-}
-
-[data-fork-highlight="true"] {
-  animation: fork-highlight-pulse 1.6s ease-out 1;
-  border-radius: 0.5rem;
 }
 
 /* Bug 原因：走马灯文字从两侧进出时只保留右侧渐隐，左边缘会出现硬切。 */
@@ -1853,95 +1642,6 @@ body {
 @media (prefers-reduced-motion: no-preference) {
   .wf-lamp-running {
     animation: wf-beat var(--wf-beat, 1.6s) var(--wf-ease, ease-in-out) infinite;
-  }
-}
-/* 工作区 transcript（docs/dynamic-workflow/presentation.md「The pill」视觉修订）：
- * 条目依次到场（wf-arrive + 每张错 24 ms，封顶 360 ms）；章头的横线从左长出；命令输出的尾巴
- * 与展开面板从上方落下；落点那个条目到位后底色亮一下再退回（一次，不是常驻的焦点带）；
- * 运行中的动词扫光；状态词换值时旧词退场新词进场（wf-swap）。全部只动 opacity / transform /
- * background-color；reduced-motion 下到场、落点与扫光都归零。 */
-.wf-ws-entry {
-  transition: background-color var(--wf-t-base) var(--wf-ease);
-}
-.wf-ws-landed {
-  animation: wf-ws-land 1.4s var(--wf-ease) 1;
-}
-/* 详情页的落点（追记「五枚药丸与一扇门」）：节头到位后底色持 400 ms 再用 800 ms 退回，一次。 */
-.wf-landed {
-  animation: wf-land 1.2s var(--wf-ease) 1;
-}
-@keyframes wf-land {
-  0%,
-  33% {
-    background-color: var(--color-surface-hover);
-  }
-  100% {
-    background-color: transparent;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .wf-landed {
-    animation: none;
-  }
-}
-.wf-ws-body {
-  animation: wf-unfold var(--wf-t-enter) var(--wf-ease);
-}
-.wf-ws-peek {
-  animation: wf-unfold var(--wf-t-enter) var(--wf-ease);
-  -webkit-mask-image:
-    linear-gradient(180deg, rgba(0, 0, 0, 0.35), #000 40%),
-    linear-gradient(90deg, #000 82%, transparent);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(180deg, rgba(0, 0, 0, 0.35), #000 40%),
-    linear-gradient(90deg, #000 82%, transparent);
-  mask-composite: intersect;
-}
-.wf-ws-rule {
-  transform-origin: left center;
-  animation: wf-rail-grow var(--wf-t-ink) var(--wf-ease);
-}
-.wf-ws-shine {
-  color: transparent;
-  background: linear-gradient(
-    90deg,
-    var(--color-foreground-subtle) 0%,
-    var(--color-foreground) 40%,
-    var(--color-foreground-subtle) 80%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: wf-ws-shine 2.4s linear infinite;
-}
-@keyframes wf-ws-land {
-  0% {
-    background-color: transparent;
-  }
-  20% {
-    background-color: var(--color-surface-hover);
-  }
-  100% {
-    background-color: transparent;
-  }
-}
-@keyframes wf-ws-shine {
-  to {
-    background-position: 200% 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .wf-ws-landed,
-  .wf-ws-body,
-  .wf-ws-peek,
-  .wf-ws-rule {
-    animation: none;
-  }
-  .wf-ws-shine {
-    animation: none;
-    color: var(--color-foreground-subtle);
-    background: none;
   }
 }
 /* 瓦片脸：身份色不随表情改变，动作只作用于眼睛，机身始终静止。 */

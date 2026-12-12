@@ -1,6 +1,6 @@
 import { getEmployeeId } from "../identity.js";
 import { AIReqPersonLabel } from "../AIReqEmployeeAvatar.js";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   CircleCheck,
   Ellipsis,
@@ -30,6 +30,7 @@ import {
   proposalProcessLabel,
   type ProposalColumn,
 } from "./proposalColumns.js";
+import { useProposalQuickEditFields } from "./useProposalQuickEditFields.js";
 
 // Layer translucent row states over the card surface so pinned cells cover scrolling columns.
 const pinnedSurface =
@@ -82,11 +83,6 @@ export function AIReqProposalRow({
     activeTab.releaseId === item.releaseId;
   const [actionsOpen, setActionsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [metadata, setMetadata] = useState<{
-    source: typeof source;
-    key: string;
-    editable: Set<string>;
-  }>();
   const editorId = useId();
   const rowRef = useRef<HTMLTableRowElement>(null);
   const focusDocuments = useRef(false);
@@ -113,36 +109,8 @@ export function AIReqProposalRow({
   const canEdit =
     source.capabilities.canEditCloudRequirements &&
     hasDevelopmentOrTestingRole(ai.view, item.projectId, getEmployeeId());
-  const metadataKey = JSON.stringify([item.projectId, item.id, item.cloudFields?.domain]);
-  const editable =
-    canEdit && metadata?.source === source && metadata.key === metadataKey
-      ? metadata.editable
-      : undefined;
-  useEffect(() => {
-    const row = rowRef.current;
-    if (!canEdit || !row) return;
-    let live = true;
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
-      observer.disconnect();
-      void source.readRequirementEditFields({ projectId: item.projectId, irId: item.id }).then(
-        (fields) => {
-          if (live)
-            setMetadata({
-              source,
-              key: metadataKey,
-              editable: new Set(fields.map(({ field }) => field)),
-            });
-        },
-        () => undefined,
-      );
-    });
-    observer.observe(row);
-    return () => {
-      live = false;
-      observer.disconnect();
-    };
-  }, [canEdit, item.id, item.projectId, metadataKey, source]);
+  const { editable, metadataReadFailed, rememberFields, retryMetadata } =
+    useProposalQuickEditFields(source, item, canEdit, rowRef);
   const totalWorkload = item.cloudFields?.sumWorkloadManday;
   const locale = zh ? "zh-CN" : "en-US";
   const elapsed = dwellPlacement && proposalDwellTime(item, now);
@@ -293,6 +261,7 @@ export function AIReqProposalRow({
                     search={search}
                     scopeTitle={ai.selection.releaseId ? releaseTitle : undefined}
                     zh={zh}
+                    onFieldsRead={rememberFields}
                   />
                 </div>
                 {cellEditor("title")}
@@ -337,7 +306,7 @@ export function AIReqProposalRow({
         >
           <div className="flex items-center justify-end gap-1 @max-[620px]/conversation:justify-center @max-[620px]/conversation:gap-0">
             {!columns.includes("title") && (
-              <AIReqProposalDetails item={item} zh={zh}>
+              <AIReqProposalDetails item={item} zh={zh} onFieldsRead={rememberFields}>
                 <Button
                   type="button"
                   size="icon"
@@ -436,6 +405,20 @@ export function AIReqProposalRow({
                     {editorOpen ? (zh ? "收起字段编辑" : "Collapse field editor") : editLabel}
                   </Button>
                 )}
+                {metadataReadFailed && (
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant="ghost"
+                    className="w-full justify-start gap-2"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      retryMetadata();
+                    }}
+                  >
+                    {zh ? "重新读取快捷编辑字段" : "Reload quick-edit fields"}
+                  </Button>
+                )}
                 {hasAlternateSolution && (
                   <Button
                     type="button"
@@ -480,7 +463,7 @@ export function AIReqProposalRow({
                   <FileText aria-hidden="true" />
                   {documentsLabel}
                 </Button>
-                <AIReqProposalDetails item={item} zh={zh}>
+                <AIReqProposalDetails item={item} zh={zh} onFieldsRead={rememberFields}>
                   <Button
                     type="button"
                     size="lg"
@@ -532,6 +515,7 @@ export function AIReqProposalRow({
               <AIReqIRFieldEditor
                 target={selection}
                 zh={zh}
+                onFieldsRead={rememberFields}
                 readonlyWorkload={
                   typeof totalWorkload === "string" || typeof totalWorkload === "number"
                     ? totalWorkload

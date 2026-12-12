@@ -10,13 +10,8 @@ import {
 import { useZCodeStore } from "@/store/StoreProvider.js";
 import { resolveTheme } from "@/useTheme.js";
 
-/** 元数据与正文分别展示；保存仍使用后端返回的完整原文件，不重写内容。 */
-export function AIReqSkillFilePreview({
-  file,
-}: {
-  file: { path: string; content: string };
-  workspacePath: string;
-}) {
+/** 预览只读取后端已返回的文件；分开展示元数据和正文不改变保存内容。 */
+export function AIReqSkillFilePreview({ file }: { file: { path: string; content: string } }) {
   const theme = useZCodeStore((state) => state.theme);
   const codePreviewSettings = useZCodeStore((state) => state.codePreviewSettings);
   // 与正文代码围栏共用设置，避免原始文件和元数据退回默认主题及 14px 字号。

@@ -28,7 +28,9 @@ export async function runManagedService(
 
   const stopped = new AbortController();
   const stop = () => stopped.abort();
-  const shutdown = new Promise<void>((resolve) => stopped.signal.addEventListener("abort", () => resolve(), { once: true }));
+  const shutdown = new Promise<void>((resolve) =>
+    stopped.signal.addEventListener("abort", () => resolve(), { once: true }),
+  );
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   if (windows) {
@@ -37,7 +39,16 @@ export async function runManagedService(
   }
 
   try {
-    const args = ["--zone", config.zone, "--webPort", `${config.webPort}`, "--apiPort", `${config.apiPort}`, "-P", config.profile];
+    const args = [
+      "--zone",
+      config.zone,
+      "--webPort",
+      `${config.webPort}`,
+      "--apiPort",
+      `${config.apiPort}`,
+      "-P",
+      config.profile,
+    ];
     if (config.useClouddragon) args.push("--use-clouddragon");
     const server = await start(args);
     if (!server) throw new Error("受管服务未启动。");

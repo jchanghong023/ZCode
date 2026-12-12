@@ -250,6 +250,29 @@ test("项目角色长名单独立滚动且保留项目选择器、添加入口�
   }
 });
 
+test("浏览器缺少中止信号快捷接口时，首次连接失败后可重新连接", async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(AbortSignal, "any");
+    Reflect.deleteProperty(AbortSignal, "timeout");
+  });
+  let rejectUpgrade = true;
+  await page.routeWebSocket(/\/ws\?/, (socket) => {
+    if (rejectUpgrade) return socket.close({ code: 1011 });
+    socket.connectToServer();
+  });
+  await page.route(/\/ws\?/, (route) => route.abort());
+
+  await page.goto("/");
+  await signIn(page, redAdministrator);
+  await expect(page.getByRole("alert")).toContainText("暂时无法连接工作台");
+  const retry = page.getByRole("button", exact("重新连接"));
+  await expect(retry).toBeFocused();
+
+  rejectUpgrade = false;
+  await retry.click();
+  await expect(page.getByRole("button", exact("工号与界面菜单，管理员 00000000"))).toBeVisible();
+});
+
 test("白名单拒绝后可直接修改刚提交或缓存的账号", async ({ page }) => {
   const unlistedAccount = "q99999999";
   const input = page.getByRole("textbox", exact("账号"));

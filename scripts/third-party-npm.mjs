@@ -256,12 +256,13 @@ export async function scanInstalledPackages(root, projects) {
   return installed;
 }
 
-export function missingProductionPackages(required, installed) {
-  const missing = [...required].filter(([key]) => !installed.has(key)).map(([, item]) => item);
-  for (const item of missing) {
-    throw new Error(`Missing installed dependency: ${item.name}@${item.version}`);
+export function assertInstalledProductionPackages(required, installed) {
+  // 缺包时不会生成清单，直接报告第一个缺失的生产依赖。
+  for (const [key, item] of required) {
+    if (!installed.has(key)) {
+      throw new Error(`Missing installed dependency: ${item.name}@${item.version}`);
+    }
   }
-  return missing;
 }
 
 export async function collectNpmNotices(root, overrides) {
@@ -269,14 +270,10 @@ export async function collectNpmNotices(root, overrides) {
   const { required, projects } = await readWorkspaceProductionGraph(root);
   // 修复：标识门禁和声明生成必须扫描同一安装集合，避免嵌套版本只进声明、不进门禁。
   const installed = await scanInstalledPackages(root, projects);
+  assertInstalledProductionPackages(required, installed);
   const packages = [];
-  const notInstalled = missingProductionPackages(required, installed);
   for (const [key, item] of [...required].sort(([a], [b]) => a.localeCompare(b, "en"))) {
-    const installedPackage = installed.get(key);
-    if (!installedPackage) {
-      continue;
-    }
-    const { pkg, directory } = installedPackage;
+    const { pkg, directory } = installed.get(key);
     const notices = await readPackageNotices(directory);
     const override = overrides.find((record) => record.package === key);
     if (override?.file) {
@@ -297,7 +294,6 @@ export async function collectNpmNotices(root, overrides) {
   }
   return {
     packages,
-    notInstalled,
     workspaceManifests: projects.map((project) =>
       relative(root, join(project.path, "package.json")).replaceAll("\\", "/"),
     ),

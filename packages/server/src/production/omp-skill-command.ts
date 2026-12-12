@@ -126,7 +126,7 @@ async function submitOmpSkillCommand(
 }
 
 export class OmpInputDispatch {
-  readonly delivered = new WeakMap<object, () => void>();
+  readonly delivered = new WeakMap<object, (message: NonNullable<OmpEvent["message"]>) => void>();
   #foregroundSkill?: { delivered: boolean; onDelivered?: () => void };
 
   constructor(
@@ -155,7 +155,11 @@ export class OmpInputDispatch {
     }
   }
 
-  async steer(input: OmpInput, isCurrent: () => boolean, onDelivered: () => void): Promise<void> {
+  async steer(
+    input: OmpInput,
+    isCurrent: () => boolean,
+    onDelivered: (message: NonNullable<OmpEvent["message"]>) => void,
+  ): Promise<void> {
     const onPromptQueued: OnPromptQueued = (messages) => {
       for (let index = messages.length - 1; index >= 0; index--) {
         const message = messages[index]!;

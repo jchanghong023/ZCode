@@ -1,5 +1,5 @@
 import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
-import type { OmpSessionManager, Session } from "./omp.js";
+import type { OmpSessionManager, Session } from "./omp-sdk.js";
 
 export interface OmpTokenStatistics {
   input: number;

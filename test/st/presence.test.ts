@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { describe, expect, it } from "vitest";
 import type { AIReqPresenceSnapshot } from "@zcode/services/aireq";
+import { stPresenceAccounts } from "../anonymous-allowlist.js";
 import { connectST, type STClient } from "./client.js";
 
 describe("online people through real connection lifecycle", () => {
@@ -11,9 +12,7 @@ describe("online people through real connection lifecycle", () => {
     const subscription = observer.services.aiReqService.onDidChange((event) => {
       if (event.type === "presence") events.push(event.snapshot);
     });
-    const suffix = String(Math.floor(Math.random() * 100_000_000)).padStart(8, "0");
-    const firstId = `p${suffix}`;
-    const secondId = `q${suffix}`;
+    const [firstId, secondId] = stPresenceAccounts;
     try {
       expect(await observer.call("readPresence", [])).not.toHaveProperty("employeeCount");
       const first = await connectST(firstId);

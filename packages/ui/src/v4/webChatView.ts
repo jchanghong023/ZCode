@@ -13,6 +13,7 @@ export { ConversationStatusPanel } from "./ConversationStatusPanel.js";
 export { OmpSessionStatus } from "../chat-input-toolbar/contextUsage.js";
 export { ConversationDraftEmptyState } from "./ConversationDraftEmptyState.js";
 export type { ConversationRowRenderContext } from "./conversationRowContext.js";
+export { readConversationAttachment } from "./agentConversationTransport.js";
 export { createTopicWireDecoder } from "./topicWireDecoder.js";
 export { projectPendingGuideQueue } from "./pendingGuideProjection.js";
 export { LexicalChatInput, type LexicalChatInputHandle } from "../LexicalChatInput.js";
@@ -54,4 +55,4 @@ export {
   type ConversationAgentComposerProps,
 } from "./ConversationAgentComposer.js";
 export { openAttachmentPicker } from "../prompt-editor/ChatPromptActionMenu.js";
-export { uploadChatFile } from "./attachmentUploadTransaction.js";
+export { createChatAttachmentBatch } from "./attachmentUploadTransaction.js";

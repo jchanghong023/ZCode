@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import type {
   TurnHeaderRow,
@@ -24,7 +24,6 @@ type FileChangeItem = V4ConversationFileChangesResult["items"][number];
 interface ConversationFileSummaryPanelProps {
   header: Pick<TurnHeaderRow, "fileChanges">;
   context: ConversationRowRenderContext;
-  assistantText?: string;
   details?: V4ConversationFileChangesResult;
   readOnlyPatches?: ReadonlyMap<string, string>;
   showTotals?: boolean;
@@ -74,17 +73,8 @@ export function ConversationFileSummaryPanel({
   const { intl } = useZCodeIntl();
   const [open, setOpen] = useState(false);
   const [reviewPath, setReviewPath] = useState<string>();
-  // 正文不渲染 gen-ui 卡片，文件必须按普通文件留在摘要里，不能按“正文已展示”过滤。
-  const items = useMemo(() => details?.items ?? [], [details]);
-  const summary =
-    details && items.length !== details.items.length && header.fileChanges
-      ? {
-          ...header.fileChanges,
-          files: items.length,
-          additions: items.reduce((sum, item) => sum + (item.additions ?? 0), 0),
-          deletions: items.reduce((sum, item) => sum + (item.deletions ?? 0), 0),
-        }
-      : header.fileChanges;
+  // 正文不渲染 gen-ui 卡片，摘要使用完整的文件记录和既有总计。
+  const summary = header.fileChanges;
 
   const filesChangedLabel = intl.formatMessage(
     {
@@ -142,14 +132,14 @@ export function ConversationFileSummaryPanel({
         </div>
         <CollapsibleContent>
           <div className="grid w-full divide-y divide-border border-t border-border">
-            {details && items.length === 0 ? (
+            {details && details.items.length === 0 ? (
               <div className="px-2 py-1.5 text-ui-base text-foreground-subtle">
                 {intl.formatMessage({
                   id: "chat.changeSummary.diffUnavailable",
                 })}
               </div>
             ) : (
-              items.map((item) => {
+              details?.items.map((item) => {
                 const relativePath = toWorkspaceRelativePath(context.workspacePath, item.path);
                 const readOnly = readOnlyPatches !== undefined;
                 const readOnlyPatch = readOnlyPatches?.get(item.path);

@@ -16,8 +16,12 @@ export type NativeAttachment = {
   mime: string;
   bytes: Buffer;
   returnedToDraft?: true;
+  nativeChatMessage?: { nativeId: string; entryId: string; commandId: string };
 };
-export type NativeUpload = Omit<NativeAttachment, "bytes" | "returnedToDraft"> & {
+export type NativeUpload = Omit<
+  NativeAttachment,
+  "bytes" | "returnedToDraft" | "nativeChatMessage"
+> & {
   totalBytes: number;
   totalChunks: number;
   checksum: string;
@@ -147,9 +151,26 @@ export class NativeStorage {
       }
     });
   }
-  deleteSession(id: string) {
+  private chatInputPrefix(sessionId: string): string {
+    return `${this.prefix}chat-input:${JSON.stringify(sessionId)}:`;
+  }
+  bindChatInput(sessionId: string, nativeId: string, entityId: string, entryId: string): void {
+    this.store.set(
+      this.chatInputPrefix(sessionId) + `${JSON.stringify(nativeId)}:${entityId}`,
+      entryId,
+    );
+  }
+  chatInputEntries(sessionId: string, nativeId: string): Map<string, string> {
+    const prefix = this.chatInputPrefix(sessionId) + `${JSON.stringify(nativeId)}:`;
+    return new Map(this.store.entries<string>(prefix));
+  }
+  deleteSession(id: string, attachments: readonly string[], uploads: readonly string[]) {
     this.store.db.query("DELETE FROM native_rows WHERE scope=? AND session=?").run(this.scope, id);
     this.store.db.query("DELETE FROM records WHERE name=?").run(this.prefix + "session:" + id);
+    this.store.db.query("DELETE FROM records WHERE instr(name,?)=1").run(this.chatInputPrefix(id));
+    // 会话删除与上传字节在同一事务提交；命令回执独立保留供断线后核对。
+    for (const ref of attachments) this.remove("attachment", ref);
+    for (const key of uploads) this.remove("upload", key);
   }
   private saveRow(id: string, row: WireConversationRow) {
     this.store.db
@@ -171,6 +192,14 @@ export class NativeStorage {
     this.store.db
       .query("INSERT INTO native_bytes(scope,owner,part,bytes) VALUES (?,?,0,?)")
       .run(this.scope, "attachment:" + ref, bytes);
+  }
+  bindChatAttachment(
+    ref: string,
+    nativeChatMessage: NonNullable<NativeAttachment["nativeChatMessage"]>,
+  ) {
+    const key = this.prefix + "attachment:" + ref;
+    const value = this.store.get<Omit<NativeAttachment, "bytes">>(key);
+    if (value) this.store.set(key, { ...value, nativeChatMessage });
   }
   returnAttachment(ref: string) {
     const key = this.prefix + "attachment:" + ref;

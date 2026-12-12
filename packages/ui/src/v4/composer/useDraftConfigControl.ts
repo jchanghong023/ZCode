@@ -185,15 +185,20 @@ export function useDraftConfigControl(params: {
       : undefined;
   });
   const loadedScope = useMemo<ComposerState>(() => {
-    const saved = readV4ComposerDraft(workspacePath, workspaceIdentity, scopeId, rootScope, pageOnly);
+    const saved = readV4ComposerDraft(
+      workspacePath,
+      workspaceIdentity,
+      scopeId,
+      rootScope,
+      pageOnly,
+    );
     return {
       scopeKey,
       incarnation: Symbol(scopeKey),
       workspaceKey,
       draft: saved ?? { text: "", updatedAt: 0, ...navigationInitialization?.config },
-      initialization: sessionId === null || (!saved && navigationInitialization)
-        ? "new-task"
-        : "session",
+      initialization:
+        sessionId === null || (!saved && navigationInitialization) ? "new-task" : "session",
     };
   }, [
     scopeKey,

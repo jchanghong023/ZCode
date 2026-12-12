@@ -64,14 +64,10 @@ export function AIReqProjectDocumentsPage({
               className="min-w-0 rounded-xl border border-card-border bg-card p-3 @min-[900px]/home:col-span-3"
             >
               <div className="mb-3 px-2 pt-1">
-                <h2 className="text-ui-lg font-semibold">
-                  {zh ? "近期版本" : "Recent releases"}
-                </h2>
+                <h2 className="text-ui-lg font-semibold">{zh ? "近期版本" : "Recent releases"}</h2>
                 {recent.length > 0 && (
                   <p className="mt-1 text-ui-caption text-foreground-subtle">
-                    {zh
-                      ? "近 12 个月 · 按最新需求排序"
-                      : "Last 12 months · Latest IR first"}
+                    {zh ? "近 12 个月 · 按最新需求排序" : "Last 12 months · Latest IR first"}
                   </p>
                 )}
               </div>
@@ -95,8 +91,7 @@ export function AIReqProjectDocumentsPage({
                 <ul className="space-y-1">
                   {recent.map((r) => {
                     const complete =
-                      r.requirementCount > 0 &&
-                      r.completedRequirementCount === r.requirementCount;
+                      r.requirementCount > 0 && r.completedRequirementCount === r.requirementCount;
                     return (
                       <li key={r.id}>
                         <button
@@ -104,9 +99,7 @@ export function AIReqProjectDocumentsPage({
                           aria-pressed={r.id === release?.id}
                           data-aireq-release-choice=""
                           className="group/release grid w-full min-w-0 gap-1.5 rounded-lg border border-transparent px-2.5 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-input-border-focused aria-pressed:border-brand/55 aria-pressed:bg-selected/55"
-                          onClick={() =>
-                            selectRelease({ projectId: project.id, releaseId: r.id })
-                          }
+                          onClick={() => selectRelease({ projectId: project.id, releaseId: r.id })}
                         >
                           <span className="flex items-baseline justify-between gap-2">
                             <span
@@ -199,11 +192,7 @@ export function AIReqProjectDocumentsPage({
                     ? "近 12 个月没有版本新增需求。"
                     : "No releases with new requirements in the last 12 months."}
                 </p>
-                <Button
-                  size="lg"
-                  className="mt-4"
-                  onClick={() => ai.openProject(project.id)}
-                >
+                <Button size="lg" className="mt-4" onClick={() => ai.openProject(project.id)}>
                   {zh ? "查看项目全部需求" : "View all project requirements"}
                   <ArrowRight aria-hidden="true" />
                 </Button>

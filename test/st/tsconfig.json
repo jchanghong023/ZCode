@@ -17,7 +17,7 @@
     },
     "types": ["node", "bun"]
   },
-  "include": ["*.ts"],
+  "include": ["*.ts", "launcher/**/*.ts"],
   "references": [
     {
       "path": "../../packages/ui"

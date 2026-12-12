@@ -680,9 +680,7 @@ function ReadySkillDesignEditor({
                         </p>
                       </CollapsibleContent>
                     </Collapsible>
-                    {file && (
-                      <AIReqSkillFilePreview file={file} workspacePath={scope.workspacePath} />
-                    )}
+                    {file && <AIReqSkillFilePreview file={file} />}
                   </>
                 )}
               </div>

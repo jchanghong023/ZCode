@@ -463,14 +463,14 @@ function AssistantHistoryStatus({
     segment.workStatus?.state === "failed"
       ? intl.formatMessage({ id: "chat.history.failed" })
       : segment.workStatus?.state === "interrupted"
-      ? intl.formatMessage({
-          id: "chat.history.stopped",
-        })
-      : segment.workStatus?.state === "running"
-        ? intl.formatMessage({ id: "chat.history.workingFor" }, { duration: durationLabel ?? "" })
-        : durationLabel
-          ? intl.formatMessage({ id: "chat.history.workedFor" }, { duration: durationLabel })
-          : intl.formatMessage({ id: "chat.history.worked" });
+        ? intl.formatMessage({
+            id: "chat.history.stopped",
+          })
+        : segment.workStatus?.state === "running"
+          ? intl.formatMessage({ id: "chat.history.workingFor" }, { duration: durationLabel ?? "" })
+          : durationLabel
+            ? intl.formatMessage({ id: "chat.history.workedFor" }, { duration: durationLabel })
+            : intl.formatMessage({ id: "chat.history.worked" });
 
   const Status = collapsible ? CollapsibleTrigger : "span";
 
@@ -596,12 +596,7 @@ function ConversationWorkSegmentFlow({
         let content: React.ReactNode;
 
         if (item.kind === "userInput") {
-          const userRow = (
-            <ConversationTurnRow
-              row={item.row}
-              context={context}
-            />
-          );
+          const userRow = <ConversationTurnRow row={item.row} context={context} />;
           content = userRow;
         } else if (item.kind === "assistantHistory") {
           const chunkKey =
@@ -1037,10 +1032,6 @@ function ConversationTurnGroupImpl({
       unit.latestAssistantTextRow,
     ],
   );
-  const assistantFileSummaryText = useMemo(
-    () => unit.assistantTextRows.map((row) => row.text).join("\n\n"),
-    [unit.assistantTextRows],
-  );
   // 轮尾摘要在当前组件渲染；在历史流子组件计算会让回复结束时读取到未定义变量。
   const toolFiles = useMemo(
     () =>
@@ -1232,16 +1223,11 @@ function ConversationTurnGroupImpl({
                 header={{ fileChanges: toolFiles.details }}
                 details={toolFiles.details}
                 context={context}
-                assistantText={assistantFileSummaryText}
                 readOnlyPatches={toolFiles.previews}
                 showTotals={toolFiles.showTotals}
               />
             ) : !isOfficeMode && unit.header?.fileChanges ? (
-              <ConversationFileSummaryPanel
-                header={unit.header}
-                context={context}
-                assistantText={assistantFileSummaryText}
-              />
+              <ConversationFileSummaryPanel header={unit.header} context={context} />
             ) : null}
             {unit.browserTurnEndRows.length > 0 ? (
               // 自动截图表达轮次结束时页面最终状态；放在 assistant work 内会
@@ -1280,7 +1266,8 @@ function ConversationTurnGroupImpl({
                     : "opacity-0 transition-opacity group-hover/assistant-turn:opacity-100 focus-within:opacity-100",
                 )}
               />
-            ) : (hasHookActions || !unit.isRunning) && !canRenderAssistantActions ? (
+            ) : hasHookActions ? (
+              // 仅展示实际存在的 Hook 操作；纯标记轮不为轮尾工具栏留出间距。
               <MessageActions
                 className={cn(
                   context.compactForRemoteControl
@@ -1288,9 +1275,7 @@ function ConversationTurnGroupImpl({
                     : "opacity-0 transition-opacity group-hover/assistant-turn:opacity-100 focus-within:opacity-100",
                 )}
               >
-                {hasHookActions ? (
-                  <ConversationHookDetailsAction rows={unit.hookInvocations} turnId={unit.turnId} />
-                ) : null}
+                <ConversationHookDetailsAction rows={unit.hookInvocations} turnId={unit.turnId} />
               </MessageActions>
             ) : null}
             {unit.assistantTailRows.length > 0 ? (

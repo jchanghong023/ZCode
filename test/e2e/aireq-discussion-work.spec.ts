@@ -48,8 +48,9 @@ for (const [zone, agent] of [
 ] as const) {
   test(`${zone} ${agent}讨论：原生思考和 Todo 在分栏中更新，状态圆环保留低缓存命中率且不串 IR`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     test.setTimeout(90_000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
     const mode = zone === "red" ? "solution" : "requirements";
     let oldUsage: SessionUsageState | undefined;
     let oldTopic: string | undefined;
@@ -145,7 +146,31 @@ for (const [zone, agent] of [
     await expect(streamingThought.or(work).first()).toBeVisible({ timeout: 30_000 });
     const foldedWork = work.and(turn.locator('button[aria-expanded="false"]'));
     if (await foldedWork.isVisible()) await foldedWork.click();
-    await streamingThought.click();
+    const runningLabel = streamingThought.locator("[data-reasoning-label] .animated-gradient-text");
+    await expect(runningLabel).toHaveText("正在思考");
+    await expect(runningLabel).toHaveCSS("animation-name", "none");
+    await expect(runningLabel).toHaveCSS("background-image", "none");
+    expect(
+      await runningLabel.evaluate((element) => {
+        const css = getComputedStyle(element);
+        return (
+          css.webkitTextFillColor === css.color &&
+          css.color !== "transparent" &&
+          css.color !== "rgba(0, 0, 0, 0)"
+        );
+      }),
+    ).toBe(true);
+    // 用真实 Tab 导航触发键盘焦点样式，再通过原生按钮的 Space 激活折叠。
+    await streamingThought.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(streamingThought).toBeFocused();
+    await expect(streamingThought).not.toHaveCSS("box-shadow", "none");
+    await testInfo.attach("reduced-motion-reasoning-focus", {
+      body: await streamingThought.locator("..").screenshot(),
+      contentType: "image/png",
+    });
+    await page.keyboard.press("Space");
     if (await foldedWork.isVisible()) await foldedWork.click();
     await expect(thought).toHaveAttribute("aria-expanded", "true");
     await expect(

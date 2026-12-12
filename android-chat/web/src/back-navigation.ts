@@ -1,6 +1,11 @@
 function pressEscape(target: EventTarget): boolean {
   return !target.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }),
+    new KeyboardEvent("keydown", {
+      key: "Escape",
+      code: "Escape",
+      bubbles: true,
+      cancelable: true,
+    }),
   );
 }
 
@@ -13,7 +18,7 @@ function closeCurrentSurface(): boolean {
   }
   if (pressEscape(document.activeElement ?? document.body)) return true;
   // 状态面板可能没有焦点（例如点按后仍保留正文焦点）。复用其键盘收起操作。
-  const collapse = document.querySelector('[data-status-panel-collapse]');
+  const collapse = document.querySelector("[data-status-panel-collapse]");
   if (collapse?.getClientRects().length && pressEscape(collapse)) return true;
   // 触控后焦点可能不在侧栏，回退仍应关闭当前可见的会话列表。
   const sidebar = document.querySelector('.chat-shell[data-mobile-view="sessions"] #chat-sessions');

@@ -14,9 +14,9 @@
 import { generateThirdPartyNotices } from "./generate-third-party-notices.mjs";
 import { readVerifiedNotices } from "./third-party-notices.mjs";
 import {
+  assertInstalledProductionPackages,
   readWorkspaceProductionGraph,
   scanInstalledPackages,
-  missingProductionPackages,
 } from "./third-party-npm.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,7 +71,7 @@ function normLicense(value) {
   return value?.type?.trim() || "(missing)";
 }
 const scanned = await scanInstalledPackages(ROOT, projects);
-missingProductionPackages(required, scanned);
+assertInstalledProductionPackages(required, scanned);
 for (const [key, { pkg }] of scanned) {
   if (ownNames.has(pkg.name)) continue;
   installed.set(key, {

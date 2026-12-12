@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -93,6 +93,18 @@ for (const [zone, agent, reader, guide, file] of [
     const review = chat.workspace.getByTestId("aireq-review-documents");
     await expect(review).toContainText("最新 V");
     const reviewLabel = await review.innerText();
+    const failedReview = page.getByRole("alert").filter({ hasText: "请先生成要评审的文档。" });
+    if (zone === "yellow") {
+      // 读取后暂时移走正式文件，让实际评审提交被服务端拒绝，而非伪造回执。
+      const aside = `${material}.e2e-held`;
+      await rename(material, aside);
+      try {
+        await review.click();
+        await expect(failedReview).toBeVisible();
+      } finally {
+        await rename(aside, material);
+      }
+    }
 
     await chat.composer.fill(freshPrompt);
     await chat.send.click();
@@ -100,6 +112,14 @@ for (const [zone, agent, reader, guide, file] of [
       chat.timeline.getByText("模型仍收到了旧聊天记录。", { exact: true }),
     ).toBeVisible();
     await expect(chat.stop).toBeHidden();
+    if (zone === "yellow") {
+      // 普通讨论的完成通知会重读业务数据，只有显式重试才清除提交错误。
+      await expect(failedReview).toBeVisible();
+      await failedReview.getByRole("button", { name: "重试", exact: true }).click();
+      await expect(failedReview).toBeHidden();
+      await expect(review).toBeEnabled();
+      await expect(page.getByText("正在评审 V1…", { exact: true })).toHaveCount(0);
+    }
 
     const peer = await browser.newContext({ locale: "zh-CN", viewport });
     try {
@@ -120,9 +140,10 @@ for (const [zone, agent, reader, guide, file] of [
       await expect(chat.stop).toBeHidden();
       await expect(observer.timeline.getByText(oldInput, { exact: true })).toBeVisible();
       const staleDialog = confirmation(observerPage);
-      await staleDialog.getByRole("button", { name: label, exact: true }).click();
       await expect(staleDialog.getByRole("alert")).toContainText("讨论记录已更新");
-      await staleDialog.getByRole("button", { name: "取消", exact: true }).click();
+      await expect(staleDialog.getByRole("button", { name: label, exact: true })).toBeDisabled();
+      await staleDialog.getByRole("button", { name: "返回讨论", exact: true }).click();
+      await expect(observer.timeline.getByText(oldInput, { exact: true })).toBeVisible();
 
       await chat.composer.press("ArrowUp");
       await expect(chat.composer).toHaveText(oldInput);
@@ -134,9 +155,11 @@ for (const [zone, agent, reader, guide, file] of [
       await expect(users.getByText(oldInput, { exact: true })).toBeVisible();
       await expect(chat.composer).toHaveText(draft);
 
-      await clear.click();
-      await confirmation(page).getByRole("button", { name: label, exact: true }).click();
-      await expect(confirmation(page)).toBeHidden();
+      await observerClear.click();
+      const reconfirm = staleDialog.getByRole("button", { name: label, exact: true });
+      await expect(reconfirm).toBeEnabled();
+      await reconfirm.click();
+      await expect(staleDialog).toBeHidden();
       await expect(chat.timeline.getByText(guide, { exact: true })).toBeVisible();
       await expect(observer.timeline.getByText(guide, { exact: true })).toBeVisible();
       await expect(observer.timeline.getByText(oldInput, { exact: true })).toHaveCount(0);

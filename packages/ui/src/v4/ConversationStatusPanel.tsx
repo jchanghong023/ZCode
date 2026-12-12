@@ -1866,9 +1866,14 @@ function ConversationStatusPanelImpl({
   useEffect(() => {
     if (!onVariantChange || variant === "mini") return;
     const handlePanelEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented ||
-        !(event.target instanceof Node) || !panelRef.current?.contains(event.target) ||
-        event.target === expandRef.current) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        !(event.target instanceof Node) ||
+        !panelRef.current?.contains(event.target) ||
+        event.target === expandRef.current
+      )
+        return;
       // 面板内的 Esc 优先于按钮提示和停止执行；真正的子菜单通过 Portal 自己接管。
       event.preventDefault();
       event.stopPropagation();

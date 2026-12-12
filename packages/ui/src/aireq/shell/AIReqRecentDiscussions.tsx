@@ -31,11 +31,11 @@ export function AIReqRecentDiscussions() {
   const focusFirstOnLoad = useRef(false);
 
   useEffect(() => {
-    if (!open || list.state === "loading" || !focusFirstOnLoad.current) return;
+    if (!open || list.state !== "ready" || !focusFirstOnLoad.current) return;
     focusFirstOnLoad.current = false;
     const menu = menuRef.current;
     // 键盘打开时条目尚未挂载，Radix 只能先聚焦容器。首批结果到达后接续这一次焦点进入。
-    if (list.state === "ready" && menu && menu.ownerDocument.activeElement === menu) {
+    if (menu && menu.ownerDocument.activeElement === menu) {
       menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     }
   }, [open, list.state]);
@@ -86,12 +86,19 @@ export function AIReqRecentDiscussions() {
           </p>
         ) : list.state === "error" ? (
           <DropdownMenuItem
+            aria-disabled={list.retrying}
             onSelect={(event) => {
               event.preventDefault();
               retry();
             }}
           >
-            {zh ? "最近讨论读取失败，重试" : "Could not load discussions. Retry"}
+            {list.retrying
+              ? zh
+                ? "正在重试…"
+                : "Retrying…"
+              : zh
+                ? "最近讨论读取失败，重试"
+                : "Could not load discussions. Retry"}
           </DropdownMenuItem>
         ) : list.entries.length === 0 ? (
           <p className="px-3 py-4 text-ui-sm text-foreground-subtle">

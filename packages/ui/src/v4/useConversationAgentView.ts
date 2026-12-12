@@ -5,7 +5,10 @@ import type {
   ZCodeAgentSessionTarget,
 } from "@zcode/services/zcode-agent";
 import { PROTOCOL_V4_LIMITS, type ConversationRow } from "@zcode/shared/zcode-protocol-v4";
-import type { ConversationAgentDisplayItem, ConversationAgentItem } from "./ConversationAgentStrip.js";
+import type {
+  ConversationAgentDisplayItem,
+  ConversationAgentItem,
+} from "./ConversationAgentStrip.js";
 import { mergeOlderRows } from "./conversationProjectionStore.js";
 
 type ConversationAgentReader = Pick<

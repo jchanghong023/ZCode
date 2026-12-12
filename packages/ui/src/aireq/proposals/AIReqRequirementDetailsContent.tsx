@@ -38,6 +38,7 @@ import {
   hasDevelopmentOrTestingRole,
   type AIReqDataSource,
   type AIReqDiscussionAgent,
+  type AIReqEditableRequirementField,
   type AIReqRequirementComment,
   type AIReqRequirementDetails,
   type AIReqRequirementGroup,
@@ -65,6 +66,7 @@ type DetailsProps = {
   item?: AIReqRequirementGroup;
   active?: boolean;
   onDiscuss?: (agent: AIReqDiscussionAgent) => void;
+  onFieldsRead?: (fields: AIReqEditableRequirementField[]) => void;
 };
 
 export function AIReqRequirementDetailsContent(
@@ -74,6 +76,7 @@ export function AIReqRequirementDetailsContent(
         originalOnly?: false;
         item: AIReqRequirementGroup;
         onDiscuss: (agent: AIReqDiscussionAgent) => void;
+        onFieldsRead?: DetailsProps["onFieldsRead"];
       }
   ) & { zh: boolean; active?: boolean },
 ) {
@@ -90,6 +93,7 @@ export function AIReqRequirementDetailsContent(
       zh={props.zh}
       active={props.active}
       onDiscuss={props.originalOnly ? undefined : props.onDiscuss}
+      onFieldsRead={props.originalOnly ? undefined : props.onFieldsRead}
     />
   );
 }
@@ -99,7 +103,15 @@ function focusDetailSection(element: HTMLElement) {
   element.focus({ preventScroll: true });
 }
 
-function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscuss }: DetailsProps) {
+function RequirementDetails({
+  projectId,
+  irId,
+  zh,
+  item,
+  active = true,
+  onDiscuss,
+  onFieldsRead,
+}: DetailsProps) {
   const source = useAIReqDataSource();
   const description = useRef<HTMLElement>(null);
   const commentList = useRef<HTMLElement>(null);
@@ -276,6 +288,7 @@ function RequirementDetails({ projectId, irId, zh, item, active = true, onDiscus
                 <AIReqIRFieldEditor
                   target={{ projectId, irId }}
                   zh={zh}
+                  onFieldsRead={onFieldsRead}
                   readonlyWorkload={
                     detail.fields.find(({ name }) => name === "sumWorkloadManday")?.value
                   }

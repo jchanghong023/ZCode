@@ -28,7 +28,8 @@ import {
   type OmpSubagentEventBus,
   type OmpWakeState,
 } from "./omp-native-events.js";
-import type { OmpTurn, SdkModules, Session } from "./omp.js";
+import type { OmpTurn } from "./omp.js";
+import type { SdkModules, Session } from "./omp-sdk.js";
 import type { trackSharedProjection } from "./shared-chat-journal.js";
 import { projectTranscript, type TuiChatSource } from "./tui-chat-history.js";
 import { isResearchAgent, type ResearchAgentName } from "./research-agent.js";
@@ -366,7 +367,9 @@ export class OmpSubagents {
       (owner.scoutJobs ??= new Map()).set(id, job);
     const ref = this.nativeChild(owner, id);
     const running =
-      ref?.status === "running" && ref.sessionFile && !relative(ref.sessionFile, scoutFile(owner.file, id));
+      ref?.status === "running" &&
+      ref.sessionFile &&
+      !relative(ref.sessionFile, scoutFile(owner.file, id));
     const status =
       journalStatus === "cancelled"
         ? journalStatus
@@ -607,23 +610,22 @@ export class OmpSubagents {
   }
 
   private async targetOwner(target: OmpSubagentTarget, knownIdentity?: OmpSubagentIdentity) {
-    let candidate: OmpParentOwner | undefined;
-    for (const owner of this.owners.values()) {
+    let owner: OmpParentOwner | undefined;
+    for (const candidate of this.owners.values()) {
       if (
-        owner.scope === target.scope &&
-        owner.sessionId === target.sessionId &&
-        (target.scout ? owner.scouts : owner.children)?.get(target.agentId)?.parentToolCallId ===
-          target.parentToolCallId &&
-        (target.journal.nativeId === undefined || owner.nativeId === target.journal.nativeId) &&
-        !owner.closing &&
-        !owner.session.isDisposed
+        candidate.scope === target.scope &&
+        candidate.sessionId === target.sessionId &&
+        (target.scout ? candidate.scouts : candidate.children)?.get(target.agentId)
+          ?.parentToolCallId === target.parentToolCallId &&
+        (target.journal.nativeId === undefined || candidate.nativeId === target.journal.nativeId) &&
+        !candidate.closing &&
+        !candidate.session.isDisposed
       ) {
-        candidate = owner;
+        owner = candidate;
         break;
       }
     }
-    if (!candidate) return;
-    const owner = candidate;
+    if (!owner) return;
     const identity = knownIdentity ?? (await this.subagentIdentity(target));
     if (
       !identity ||

@@ -98,7 +98,8 @@ function gitFileNames(cwd, args) {
 
 export async function changedFilesFromGit(cwd = process.cwd(), { base = "HEAD" } = {}) {
   const [diff, untracked] = await Promise.all([
-    gitFileNames(cwd, ["diff", "--name-only", "-z", base]),
+    // 重命名按删除和新增处理，否则 --name-only 只返回新路径。
+    gitFileNames(cwd, ["diff", "--no-renames", "--name-only", "-z", base]),
     gitFileNames(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ]);
   return [...new Set([...diff, ...untracked])];

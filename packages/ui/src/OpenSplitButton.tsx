@@ -47,7 +47,6 @@ interface OpenSplitButtonProps {
   onOpenFileLink?: (target: MessageFileLinkTarget) => void;
   onOpenCodeViewer?: (source: CodeViewerSource) => void;
   hideOpenWithMenu?: boolean;
-  openDefaultOnPrimary?: boolean;
   /** 预览专属的显示选项，追加在统一文件动作之后，不复制文件操作。 */
   viewMenuItems?: ReactNode;
   stopPropagation?: boolean;
@@ -69,7 +68,6 @@ export function OpenSplitButton({
   onOpenFileLink,
   onOpenCodeViewer,
   hideOpenWithMenu = false,
-  openDefaultOnPrimary = false,
   viewMenuItems,
   stopPropagation = false,
   renderCard,
@@ -80,11 +78,9 @@ export function OpenSplitButton({
   const workspacePath =
     target.type === "file" ? target.previewSource?.workspacePath : target.workspacePath;
 
-  const canPreview = openDefaultOnPrimary
-    ? target.type === "website"
-      ? Boolean(onOpenBrowserUrl)
-      : Boolean(onOpenFileLink || onOpenCodeViewer)
-    : target.type === "website"
+  // 主按钮和卡片主体共用动作；是否可打开只取决于目标及其可用回调。
+  const canPreview =
+    target.type === "website"
       ? Boolean(onOpenBrowserUrl)
       : Boolean(onOpenFileLink || onOpenCodeViewer);
 

@@ -4,10 +4,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { QueueItem } from "@zcode/shared/zcode-protocol-v4";
 import { ProductionStore } from "../../packages/server/src/aireq/production-store.js";
-import {
-  SessionRuntime,
-  type SessionRecord,
-} from "../../packages/server/src/native/runtime.js";
+import { SessionRuntime, type SessionRecord } from "../../packages/server/src/native/runtime.js";
 import { NativeZCodeAgentService } from "../../packages/server/src/native/zcodeAgent.js";
 import type { OmpEngine } from "../../packages/server/src/production/omp.js";
 
@@ -100,7 +97,12 @@ it("turn-init write failure returns the admitted input to its actor and the same
       actor,
       text: "首轮",
       attachments: [
-        { ref: attachmentRef, bytes: attachment.bytes.length, mime: "text/plain", fileName: "note.txt" },
+        {
+          ref: attachmentRef,
+          bytes: attachment.bytes.length,
+          mime: "text/plain",
+          fileName: "note.txt",
+        },
       ],
       conversationQuotes: [{ text: "引用正文" }],
       context: { args: "", skill: { name: "recovery-skill", description: "test" } },
@@ -124,7 +126,10 @@ it("turn-init write failure returns the admitted input to its actor and the same
       expect.arrayContaining(["cmd-first", "cmd-queued"]),
     );
     const returnedFirst = returned?.find(({ sourceCommandId }) => sourceCommandId === "cmd-first");
-    expect(returnedFirst).toMatchObject({ text: "首轮", conversationQuotes: [{ text: "引用正文" }] });
+    expect(returnedFirst).toMatchObject({
+      text: "首轮",
+      conversationQuotes: [{ text: "引用正文" }],
+    });
     expect(returnedFirst?.attachments.map(({ ref }) => ref)).toEqual([attachmentRef]);
     expect(
       (internal.attachments.get(attachmentRef) as { returnedToDraft?: true } | undefined)

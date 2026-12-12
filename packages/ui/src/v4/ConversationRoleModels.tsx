@@ -21,6 +21,7 @@ interface RoleModelsProps {
   value?: RoleModels;
   revision?: number;
   disabled?: boolean;
+  lockedRole?: keyof RoleModels;
   onApply: (roles: RoleModels, revision: number | undefined) => Promise<void>;
 }
 
@@ -61,7 +62,7 @@ function RoleModelPicker({
     .find((group) => group.items.some((item) => item.value === normalizedValue))
     ?.items.find((item) => item.value === normalizedValue);
   const triggerLabel = batch
-    ? "为所有角色选择同一模型"
+    ? "为可修改的角色选择同一模型"
     : (selectedItem?.name ?? (selected ? selected + "（不可用）" : "沿用 OMP 配置"));
   return (
     <div className="grid min-w-0 gap-1 text-ui-caption">
@@ -99,6 +100,7 @@ export function ConversationRoleModels({
   value,
   revision,
   disabled,
+  lockedRole,
   onApply,
 }: RoleModelsProps) {
   const [edit, setEdit] = useState<{ roles: RoleModels; revision?: number } | null>(null);
@@ -106,12 +108,27 @@ export function ConversationRoleModels({
   const [error, setError] = useState("");
   const groups = useMemo(
     () =>
-      catalog ? buildRegistryModelSelectGroups("glm", catalog).filter(({ items }) => items.length) : [],
+      catalog
+        ? buildRegistryModelSelectGroups("glm", catalog).filter(({ items }) => items.length)
+        : [],
     [catalog],
   );
 
+  const fieldsDisabled = saving || disabled === true;
+
+  function setEditableRoles(model?: string) {
+    if (!edit) return;
+    const roles: RoleModels = {};
+    for (const role of TEXT_MODEL_ROLES) {
+      // 批量操作保留当前评审占用的角色，与逐项选择的禁用规则一致。
+      const next = role === lockedRole ? edit.roles[role] : model;
+      if (next) roles[role] = next;
+    }
+    setEdit({ ...edit, roles });
+  }
+
   async function apply() {
-    if (!edit || saving || disabled) return;
+    if (!edit || fieldsDisabled) return;
     setSaving(true);
     setError("");
     try {
@@ -149,21 +166,19 @@ export function ConversationRoleModels({
         <DialogContent className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>配置角色模型</DialogTitle>
-            <DialogDescription>仅影响此会话的后续回合，不改变主模型。</DialogDescription>
+            <DialogDescription>
+              仅影响此会话的后续回合，不改变主模型。
+              {lockedRole ? `当前评审正在使用 ${lockedRole.toUpperCase()}，结束后可修改。` : null}
+            </DialogDescription>
           </DialogHeader>
           <div data-role-model-fields className="min-h-0 space-y-3 overflow-y-auto p-px">
             <RoleModelPicker
               groups={groups}
               label="批量选择"
               batch
-              disabled={saving}
+              disabled={fieldsDisabled}
               onSelect={(model) => {
-                if (model) {
-                  setEdit({
-                    ...edit,
-                    roles: Object.fromEntries(TEXT_MODEL_ROLES.map((role) => [role, model])),
-                  });
-                }
+                if (model) setEditableRoles(model);
               }}
             />
             <div className="grid gap-2 sm:grid-cols-2">
@@ -173,7 +188,7 @@ export function ConversationRoleModels({
                   groups={groups}
                   label={role.toUpperCase()}
                   selected={edit.roles[role]}
-                  disabled={saving}
+                  disabled={fieldsDisabled || role === lockedRole}
                   onSelect={(model) => {
                     const roles = { ...edit.roles };
                     if (model) roles[role] = model;
@@ -194,15 +209,18 @@ export function ConversationRoleModels({
               type="button"
               variant="ghost"
               className="max-sm:min-h-12"
-              disabled={saving || !Object.keys(edit.roles).length}
-              onClick={() => setEdit({ ...edit, roles: {} })}
+              disabled={
+                fieldsDisabled ||
+                !TEXT_MODEL_ROLES.some((role) => role !== lockedRole && edit.roles[role])
+              }
+              onClick={() => setEditableRoles()}
             >
               恢复继承
             </Button>
             <Button
               type="button"
               className="max-sm:min-h-12"
-              disabled={saving || disabled}
+              disabled={fieldsDisabled}
               onClick={() => void apply()}
             >
               {saving ? "正在应用…" : "应用"}

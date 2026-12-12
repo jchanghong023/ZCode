@@ -1,13 +1,4 @@
-import {
-  ChevronLeft,
-  CircleAlert,
-  Folder,
-  List,
-  MessageSquare,
-  MessageSquarePlus,
-  Plus,
-  Square,
-} from "lucide-react";
+import { ChevronLeft, CircleAlert, Folder, List, MessageSquare, Plus, Square } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -31,6 +22,7 @@ import {
   ConversationDraftEmptyState,
   DEFAULT_CODE_PREVIEW_SETTINGS,
   OmpSessionStatus,
+  readConversationAttachment,
   useConversationAgentView,
   useReturnedConversationInputs,
   type ConversationRowRenderContext,
@@ -38,6 +30,7 @@ import {
 import { ChatComposer, ChatRoleModels, DeleteChatButton } from "./ChatComposer.js";
 import { ChatDirectory } from "./ChatDirectory.js";
 import { ChatProjectPicker } from "./ChatProjectPicker.js";
+import { ChatRecentSessionGroups } from "./ChatRecentSessionGroups.js";
 import {
   useAgentConnection,
   type AgentConnection,
@@ -129,8 +122,17 @@ function ChatPane({
       messageStreamShowTodos: true,
       messageStreamShowReasoning: true,
       showToolFileSummary: !viewingChild,
+      readMarkdownAttachment:
+        !viewingChild && connection && sessionId
+          ? (params) =>
+              readConversationAttachment(
+                connection.agent,
+                { workspacePath, workspaceIdentity },
+                params,
+              )
+          : undefined,
     }),
-    [workspacePath, workspaceIdentity, viewingChild, sessionId, logEpoch],
+    [connection, workspacePath, workspaceIdentity, viewingChild, sessionId, logEpoch],
   );
   const [error, setError] = useState("");
   const [switchingModel, setSwitchingModel] = useState(false);
@@ -201,66 +203,90 @@ function ChatPane({
     }
   }, [connection, target, stopTarget, stopping, workspacePath, workspaceIdentity]);
 
-  const selectModel = useCallback(async (next: ModelSelection) => {
-    if (!target) {
-      setDraftModel(next);
-      return;
-    }
-    if (
-      !connection ||
-      !canSwitchModel ||
-      conversation.revision === undefined ||
-      switchingModel ||
-      Boolean(draft.receipt) ||
-      busy
-    )
-      return;
-    setError("");
-    setSwitchingModel(true);
-    try {
-      const request = conversationCommand(
-        connection,
-        { workspacePath, workspaceIdentity },
-        target.sessionId,
-        "switchModelConfig",
-        {
-          provider: next.providerId,
-          model: next.modelId,
-          thought: next.options?.reasoningLevel ?? "",
-        },
-        conversation.revision,
-      );
-      const ack = await submitConversationCommand(connection, request);
-      if (ack.status !== "accepted" && ack.status !== "duplicate") {
-        setError(ack.message ?? "会话状态已变化，请重试切换模型。");
+  const selectModel = useCallback(
+    async (next: ModelSelection) => {
+      if (!target) {
+        setDraftModel(next);
+        return;
       }
-    } catch {
-      setError("暂时无法确认模型切换结果，请核对当前模型。");
-    } finally {
-      setSwitchingModel(false);
-    }
-  }, [
-    target, setDraftModel, connection, canSwitchModel, conversation.revision, switchingModel,
-    draft.receipt, busy, workspacePath, workspaceIdentity,
-  ]);
-  const send = useCallback((text: string) => {
-    if (!canRouteInput || switchingModel || (target && !conversation.ready)) return;
-    // 执行中的普通发送直接引导当前回合，发送键与 Enter 共用这条路径。
-    void input.send(
-      text,
+      if (
+        !connection ||
+        !canSwitchModel ||
+        conversation.revision === undefined ||
+        switchingModel ||
+        Boolean(draft.receipt) ||
+        busy
+      )
+        return;
+      setError("");
+      setSwitchingModel(true);
+      try {
+        const request = conversationCommand(
+          connection,
+          { workspacePath, workspaceIdentity },
+          target.sessionId,
+          "switchModelConfig",
+          {
+            provider: next.providerId,
+            model: next.modelId,
+            thought: next.options?.reasoningLevel ?? "",
+          },
+          conversation.revision,
+        );
+        const ack = await submitConversationCommand(connection, request);
+        if (ack.status !== "accepted" && ack.status !== "duplicate") {
+          setError(ack.message ?? "会话状态已变化，请重试切换模型。");
+        }
+      } catch {
+        setError("暂时无法确认模型切换结果，请核对当前模型。");
+      } finally {
+        setSwitchingModel(false);
+      }
+    },
+    [
+      target,
+      setDraftModel,
+      connection,
+      canSwitchModel,
+      conversation.revision,
+      switchingModel,
+      draft.receipt,
+      busy,
+      workspacePath,
+      workspaceIdentity,
+    ],
+  );
+  const send = useCallback(
+    (text: string) => {
+      if (!canRouteInput || switchingModel || (target && !conversation.ready)) return;
+      // 执行中的普通发送直接引导当前回合，发送键与 Enter 共用这条路径。
+      void input.send(
+        text,
+        selectedModel,
+        routing === "streamingChoice"
+          ? { streamingBehavior: "steer", expectedForegroundExecutionId: stopTarget }
+          : undefined,
+      );
+    },
+    [
+      canRouteInput,
+      switchingModel,
+      target,
+      conversation.ready,
+      input,
       selectedModel,
-      routing === "streamingChoice"
-        ? { streamingBehavior: "steer", expectedForegroundExecutionId: stopTarget }
-        : undefined,
-    );
-  }, [canRouteInput, switchingModel, target, conversation.ready, input, selectedModel, routing, stopTarget]);
+      routing,
+      stopTarget,
+    ],
+  );
 
-  // 行增量每次都会换 snapshot。输入器只依赖实际消费的状态，连同工具栏插槽一起复用。
+  // input 每次渲染都会生成新对象，原来的 JSX useMemo 无法命中。
   const { config, usage } = conversation.statusSnapshot ?? {};
-  const predictions = conversation.control?.phase === "completedSuccess"
-    ? conversation.statusSnapshot?.composerPredictions
-    : undefined;
-  const composer = useMemo(() => (
+  const predictions =
+    conversation.control?.phase === "completedSuccess"
+      ? conversation.statusSnapshot?.composerPredictions
+      : undefined;
+  const composer = (
     <ChatComposer
       directory={target ? undefined : directory}
       projectPicker={
@@ -280,7 +306,10 @@ function ChatPane({
       onOpenSession={input.select}
       sessionStatus={
         config && usage ? (
-          <OmpSessionStatus snapshot={{ config, usage }} runningSubagents={agentView.runningSubagentCount} />
+          <OmpSessionStatus
+            snapshot={{ config, usage }}
+            runningSubagents={agentView.runningSubagentCount}
+          />
         ) : undefined
       }
       draft={draft}
@@ -290,7 +319,8 @@ function ChatPane({
       send={send}
       conversationCommands={commands}
       deleteButton={
-        target && connection && (
+        target &&
+        connection && (
           <DeleteChatButton
             connection={connection}
             target={target}
@@ -355,22 +385,14 @@ function ChatPane({
             catalog={connection.modelCatalog}
             selection={selectedModel}
             pending={switchingModel}
-            disabled={
-              busy || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)
-            }
+            disabled={busy || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)}
             focusSelectorOnClose='[data-testid="web-chat-input"]'
             onSelect={selectModel}
           />
         )
       }
     />
-  ), [
-    target, directory, compact, projectPaths, input, workspacePath, workspaceIdentity, sessionId,
-    predictions, mentionSources, config, usage, agentView.runningSubagentCount, draft, send, commands,
-    connection, conversation.revision, conversation.ready, busy, switchingModel, onActivity,
-    stopTarget, stopping, stop, conversation.roleModels, canRouteInput, selectedModel, canSwitchModel,
-    selectModel,
-  ]);
+  );
 
   const composerNotices =
     !viewingChild &&
@@ -439,7 +461,9 @@ function ChatPane({
           <div className="workspace-chip" title={target.workspacePath}>
             <Folder size={15} aria-hidden="true" />
             <span className="chat-path">
-              <bdi dir="ltr">{target.workspacePath === "." ? "默认目录" : target.workspacePath}</bdi>
+              <bdi dir="ltr">
+                {target.workspacePath === "." ? "默认目录" : target.workspacePath}
+              </bdi>
             </span>
           </div>
         ) : null}
@@ -555,16 +579,25 @@ export interface ChatAppProps {
   draftScope?: string;
 }
 
-export function ChatApp({ onTurnState, connect, headerActions, onConfigureConnection, draftScope }: ChatAppProps) {
+export function ChatApp({
+  onTurnState,
+  connect,
+  headerActions,
+  onConfigureConnection,
+  draftScope,
+}: ChatAppProps) {
   const { clientId, connection, status, reconnect } = useAgentConnection(connect);
   const recent = useRecentSessions(connection);
   const draftClient = draftScope ? JSON.stringify([clientId, draftScope]) : clientId;
   const createdSession = useRef<string | undefined>(undefined);
   const { invalidate } = recent;
-  const onAccepted = useCallback((createdId?: string) => {
-    createdSession.current = createdId;
-    invalidate();
-  }, [invalidate]);
+  const onAccepted = useCallback(
+    (createdId?: string) => {
+      createdSession.current = createdId;
+      invalidate();
+    },
+    [invalidate],
+  );
   const input = useChatInput(draftClient, connection, onAccepted);
   const { target: selected } = input;
   const selectedId = selected?.sessionId;
@@ -589,12 +622,18 @@ export function ChatApp({ onTurnState, connect, headerActions, onConfigureConnec
   const openSessionsButton = useRef<HTMLButtonElement>(null);
   const closeSessionsButton = useRef<HTMLButtonElement>(null);
   const sessionsWereVisible = useRef(false);
-  const connectionAction = status === "unconfigured" && onConfigureConnection ? (
-    <button type="button" onClick={onConfigureConnection}>连接电脑</button>
-  ) : status === "offline" ? (
-    <button type="button" onClick={reconnect}>重试</button>
-  ) : null;
-  const showMobileConnectionLabel = status !== "connected" && !(status === "unconfigured" && connectionAction);
+  const connectionAction =
+    status === "unconfigured" && onConfigureConnection ? (
+      <button type="button" onClick={onConfigureConnection}>
+        连接电脑
+      </button>
+    ) : status === "offline" ? (
+      <button type="button" onClick={reconnect}>
+        重试
+      </button>
+    ) : null;
+  const showMobileConnectionLabel =
+    status !== "connected" && !(status === "unconfigured" && connectionAction);
 
   useLayoutEffect(() => {
     if (compact && showSessions) {
@@ -686,70 +725,20 @@ export function ChatApp({ onTurnState, connect, headerActions, onConfigureConnec
           {recent.status === "ready" && recent.list.length === 0 && (
             <p className="sidebar-notice">发送消息后，会话会显示在这里。</p>
           )}
-          {recent.list.map(({ sessions }) => {
-            const { workspacePath } = sessions[0];
-            return (
-              <section className="directory-group" key={workspacePath}>
-                <div className="flex items-center pr-2">
-                  <h3 className="min-w-0 flex-1" title={workspacePath}>
-                    <Folder className="shrink-0" size={15} aria-hidden="true" />
-                    <span className="chat-path">
-                      <bdi dir="ltr">{workspacePath === "." ? "默认目录" : workspacePath}</bdi>
-                    </span>
-                  </h3>
-                  <Button
-                    className="shrink-0 text-foreground-subtle hover:text-foreground"
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    title="新建任务"
-                    aria-label={`新建任务：${workspacePath}`}
-                    onClick={() => {
-                      input.select(null);
-                      input.setDirectory(workspacePath, sessions[0].sessionId);
-                      setShowSessions(false);
-                    }}
-                  >
-                    <MessageSquarePlus size={15} aria-hidden="true" />
-                  </Button>
-                </div>
-                <ul>
-                  {sessions.map((session) => {
-                    const title = session.title || "会话";
-                    const runningId =
-                      recent.showRunning && session.running
-                        ? `chat-session-running-${session.sessionId}`
-                        : undefined;
-                    return (
-                      <li key={session.sessionId}>
-                        <button
-                          type="button"
-                          title={session.title}
-                          aria-label={title}
-                          aria-describedby={runningId}
-                          aria-current={
-                            session.sessionId === selected?.sessionId ? "true" : undefined
-                          }
-                          onClick={() => {
-                            input.select(session);
-                            setShowSessions(false);
-                          }}
-                        >
-                          <MessageSquare size={14} aria-hidden="true" />
-                          <span className="chat-session-title">{title}</span>
-                          {runningId && (
-                            <span className="chat-session-status" id={runningId}>
-                              运行中
-                            </span>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            );
-          })}
+          <ChatRecentSessionGroups
+            groups={recent.list}
+            selectedId={selectedId}
+            showRunning={recent.showRunning}
+            onCreate={(workspacePath, historyProjectSessionId) => {
+              input.select(null);
+              input.setDirectory(workspacePath, historyProjectSessionId);
+              setShowSessions(false);
+            }}
+            onSelect={(session) => {
+              input.select(session);
+              setShowSessions(false);
+            }}
+          />
         </nav>
         <div className="connection-status" role="status">
           <span className={`status-dot ${status}`} aria-hidden="true" />

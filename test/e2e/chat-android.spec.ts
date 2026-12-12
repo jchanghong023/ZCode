@@ -171,7 +171,9 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
   await expect(observer.stop).toBeHidden();
   // OMP 可在后续回合更新自动标题；明确命名以在切换运行态时定位同一条目。
   await pressSend(observer, `/rename ${targetTitle}`, isMobile);
-  await expect(observer.main.getByRole("heading", { name: targetTitle, exact: true })).toBeVisible();
+  await expect(
+    observer.main.getByRole("heading", { name: targetTitle, exact: true }),
+  ).toBeVisible();
 
   await openRecent(page, isMobile);
   await activate(
@@ -189,7 +191,9 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
     await executionPage.goto("/chat");
     await openRecent(executionPage, isMobile);
     await activate(session(executionPage, targetTitle), isMobile);
-    await expect(executor.turn(targetPrompt).getByText(ordinaryReply, { exact: true })).toBeVisible();
+    await expect(
+      executor.turn(targetPrompt).getByText(ordinaryReply, { exact: true }),
+    ).toBeVisible();
 
     await openRecent(page, isMobile);
     await expect(idle).toHaveAttribute("aria-current", "true");

@@ -303,11 +303,17 @@ export async function selectRoleModel(
 ): Promise<void> {
   const page = trigger.page();
   if (isMobile) {
-    await revealByTouch(page.getByRole("dialog", { name: "配置角色模型" }).locator("[data-role-model-fields]"), trigger);
+    await revealByTouch(
+      page.getByRole("dialog", { name: "配置角色模型" }).locator("[data-role-model-fields]"),
+      trigger,
+    );
   }
   await activate(trigger, isMobile);
   if (!model) {
-    await activate(page.getByRole("menuitemradio", { name: "沿用 OMP 配置", exact: true }), isMobile);
+    await activate(
+      page.getByRole("menuitemradio", { name: "沿用 OMP 配置", exact: true }),
+      isMobile,
+    );
     return;
   }
   await openModelProvider(page, isMobile, provider);

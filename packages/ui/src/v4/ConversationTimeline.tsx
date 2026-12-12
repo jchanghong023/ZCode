@@ -439,7 +439,7 @@ function ConversationTimelineImpl({
   );
   // 按分区收集目录成员：流式帧只看尾轮，成员不变时保持同一个 Set（锚点登记按它的身份失效）。
   const turnNavigatorQueryRowIds = useMemo(
-    () => showTurnNavigator ? selectTurnNavigatorQueryRowIds(renderUnits) : EMPTY_QUERY_IDS,
+    () => (showTurnNavigator ? selectTurnNavigatorQueryRowIds(renderUnits) : EMPTY_QUERY_IDS),
     [renderUnits, selectTurnNavigatorQueryRowIds, showTurnNavigator],
   );
   const turnNavigatorQueryRowIdsRef = useRef(turnNavigatorQueryRowIds);
@@ -533,11 +533,7 @@ function ConversationTimelineImpl({
   const summaryPanelInlineOffsetClassName =
     getConversationStatusPanelOffsetClassName(summaryPanelLayout);
   const contentWidthClassName =
-    contentWidthOverride ??
-    getConversationContentWidthClassName({
-      centeredEmptyLayout,
-      statusPanelLayout: summaryPanelLayout,
-    });
+    contentWidthOverride ?? getConversationContentWidthClassName(centeredEmptyLayout);
 
   const hasBottomDock = Boolean(bottomDock);
   useEffect(() => {

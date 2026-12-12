@@ -12,7 +12,7 @@ import type {
 } from "@zcode/shared/zcode-protocol-v4";
 import { nativeLocalCommandOutput, publicChildCommandOutput } from "./omp-child-command.js";
 import { ompKnowledgeOutput } from "./omp-knowledge-output.js";
-import type { OmpSessionManager, SdkModules } from "./omp.js";
+import type { OmpSessionManager, SdkModules } from "./omp-sdk.js";
 import { nativeChildTerminalStatus, nativeRecord } from "./omp-native-events.js";
 import {
   isOmpFileTool,
@@ -266,7 +266,27 @@ export class TuiChatHistory {
     priorRows?: readonly WireConversationRow[],
   ) {
     const transcript = manager.buildSessionContext({ transcript: true });
-    const { rows, phase } = projectTranscript(transcript.messages, at, { priorRows });
+    // SDK transcript 复用当前分支的普通消息对象；只按原生条目 ID 恢复已交付的 Web 输入。
+    let entryIds: Map<OmpTuiMessage, string> | undefined;
+    if (priorRows?.some((row) => row.kind === "userInput" && row.entityId)) {
+      entryIds = new Map();
+      for (const entry of manager.getBranchView()) {
+        if (entry.type === "message" && entry.message?.role === "user") {
+          entryIds.set(entry.message, entry.id);
+        }
+      }
+    }
+    const userEntryRows = entryIds && new Map<string, number>();
+    const { rows, phase } = projectTranscript(transcript.messages, at, {
+      priorRows,
+      onUserRow:
+        entryIds && userEntryRows
+          ? (message, index) => {
+              const id = entryIds?.get(message);
+              if (id) userEntryRows.set(id, index);
+            }
+          : undefined,
+    });
     const model = transcript.models.default;
     const slash = model?.indexOf("/") ?? -1;
     const effort = transcript.configuredThinkingLevel ?? transcript.thinkingLevel;
@@ -282,6 +302,7 @@ export class TuiChatHistory {
     const first = rows.find((row) => row.kind === "userInput")?.text ?? "";
     return {
       rows,
+      userEntryRows,
       phase,
       selection,
       usage: projectOmpUsage(manager, {
@@ -522,6 +543,7 @@ export function projectTranscript(
     childTranscript?: boolean;
     showBashOutput?: boolean;
     priorRows?: readonly WireConversationRow[];
+    onUserRow?: (message: OmpTuiMessage, index: number) => void;
     live?: { message?: OmpTuiMessage | null; pendingToolCalls?: ReadonlySet<string> };
   },
 ) {
@@ -604,6 +626,7 @@ export function projectTranscript(
         startedAt: at,
         endedAt: at,
       };
+      options?.onUserRow?.(message, rows.length + 1);
       rows.push(turn, {
         kind: "userInput",
         rowId: rows.length + 1,

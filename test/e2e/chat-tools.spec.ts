@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import {
@@ -15,6 +15,45 @@ import { e2ePaths } from "./runtime.ts";
 const model = "zcode-tools";
 const userMessage = "E2E read with parent tool.";
 const reasoning = "I will read the fixture before writing the tool proof.";
+
+test("Chat 首发无法读取技能目录时保留原稿，目录恢复后可用原模型发送", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  const workspace = await realpath(
+    await mkdtemp(join(e2ePaths("yellow").workspace, "skills-error-")),
+  );
+  const unreadableConfig = join(workspace, ".omp", "config.yml");
+  // 正常模型不变；令 SDK 的项目技能探测真实遇到不可作为文件读取的配置路径。
+  await mkdir(unreadableConfig, { recursive: true });
+  try {
+    await page.goto("/chat");
+    await chooseWorkspace(page, isMobile, workspace);
+    await selectModel(page, isMobile, model);
+
+    const chat = page.getByRole("main");
+    const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
+    const send = chat.getByRole("button", { name: "发送消息", exact: true });
+    const prompt = "Chat E2E controls selected model";
+    await composer.fill(prompt);
+    await activate(send, isMobile);
+
+    await expect(chat.getByRole("alert")).toContainText("无法读取 OMP 技能目录，请稍后重试。");
+    await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+    await expect(composer).toHaveText(prompt);
+
+    await rm(unreadableConfig, { recursive: true });
+    await activate(send, isMobile);
+    await expect(
+      chat.getByTestId("v4-timeline").getByText(`Chat controls selected model: ${model}.`, {
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await rm(unreadableConfig, { recursive: true, force: true });
+  }
+});
 
 test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍可查看", async ({
   page,

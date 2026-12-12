@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
 import {
   conversationTopicWireFrameSchema,
@@ -55,9 +55,14 @@ function cacheLabel(usage: SessionUsageState) {
   }).format(rate);
 }
 
-test("yellow 需求讨论：迟到状态快照只属于原会话，切换 IR 后不污染其他会话且原会话恢复自身状态", async ({
-  page,
-}) => {
+async function verifyLateStatus(
+  page: Page,
+  scenario:
+    | { zone: "yellow"; material: "需求"; mode: "requirements" }
+    | { zone: "red"; material: "方案"; mode: "solution" },
+) {
+  const { zone, material, mode } = scenario;
+  // 两区复用同一轮真实界面与帧延迟操作，但各自核对原生工作模式。
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -83,7 +88,7 @@ test("yellow 需求讨论：迟到状态快照只属于原会话，切换 IR 后
         const rpc = rpcFrame(message);
         if (rpc?.tag === ResponseType.EventFire) {
           const wire = conversationTopicWireFrameSchema.safeParse(deserialize(rpc.reader));
-          // Hold one genuine initial snapshot for the original native session; never rewrite its payload.
+          // 只延迟原会话的一帧真实初始快照，不改写帧内容。
           if (
             wire.success &&
             wire.data.kind === "complete" &&
@@ -120,8 +125,8 @@ test("yellow 需求讨论：迟到状态快照只属于原会话，切换 IR 后
     },
   );
 
-  await startDiscussionProject(page, "yellow", project);
-  const chat = await openDiscussion(page, "需求", originalIR);
+  await startDiscussionProject(page, zone, project);
+  const chat = await openDiscussion(page, material, originalIR);
   const originalTopic = subscribedTopic;
   if (!originalTopic) throw new Error("未捕获原讨论的真实订阅。");
   const previousCacheReads = usageByTopic.get(originalTopic)?.cumulative.cacheReadTokens ?? 0;
@@ -143,19 +148,19 @@ test("yellow 需求讨论：迟到状态快照只属于原会话，切换 IR 后
     {
       context: "known",
       model: requirementsModelId,
-      mode: "requirements",
+      mode,
       cache: originalCache,
     },
     chat.send,
   );
 
   await chat.back.click();
-  await openDiscussion(page, "需求", originalIR);
+  await openDiscussion(page, material, originalIR);
   // 返回后会复用浏览器内保温的订阅。刷新该 IR 才会真正重新请求原生初始状态。
   lateTopic = originalTopic;
   subscribedTopic = undefined;
   await page.reload();
-  const reopened = discussionControls(page, "需求");
+  const reopened = discussionControls(page, material);
   await expect(
     reopened.workspace.getByRole("heading", { name: originalIR.title, exact: true }),
   ).toBeVisible();
@@ -165,12 +170,12 @@ test("yellow 需求讨论：迟到状态快照只属于原会话，切换 IR 后
   expect(delayed.usage.contextWindow?.usedTokens).toBeGreaterThan(0);
   expect(delayed.topic).toBe(lateTopic);
   expect(delayed.usage.activeModel?.modelId).toBe(requirementsModelId);
-  expect(delayed.usage.activeMode).toBe("requirements");
+  expect(delayed.usage.activeMode).toBe(mode);
   const ownCache = cacheLabel(delayed.usage);
   expect(ownCache).toBe(originalCache);
 
   await reopened.back.click();
-  const other = await openDiscussion(page, "需求", otherIR);
+  const other = await openDiscussion(page, material, otherIR);
   await expect(other.timeline.getByText(reply, { exact: true })).toHaveCount(0);
   // 其他用例也可能讨论过此 IR，校验它自己的原生状态，不能把有历史当成串会话。
   await expect
@@ -183,20 +188,21 @@ test("yellow 需求讨论：迟到状态快照只属于原会话，切换 IR 后
   const otherPanel = page
     .locator('[data-slot="hover-card-content"]')
     .filter({ has: page.getByText("上下文容量", { exact: true }) });
-  async function expectOtherStatus() {
+  async function expectOtherStatus(otherDiscussion: ReturnType<typeof discussionControls>) {
+    const { workspace, composerGroup, send } = otherDiscussion;
     // Escape 关闭浮层但不移开指针或焦点；再次检查须重新进入触发器。
-    const heading = other.workspace.getByRole("heading", { name: otherIR.title, exact: true });
+    const heading = workspace.getByRole("heading", { name: otherIR.title, exact: true });
     await heading.hover();
     await heading.focus();
     const context = otherUsage.contextWindow;
     if (context?.usedTokens != null && context.maxTokens != null) {
       const tokens = new Intl.NumberFormat("zh-CN");
-      await expect(sessionStatusTrigger(other.composerGroup)).toHaveAccessibleName(
+      await expect(sessionStatusTrigger(composerGroup)).toHaveAccessibleName(
         `当前会话状态：上下文已用 ${tokens.format(context.usedTokens)} / 总量 ${tokens.format(context.maxTokens)}`,
       );
       await expectSessionStatus(
         page,
-        other.composerGroup,
+        composerGroup,
         false,
         {
           context: "known",
@@ -204,28 +210,26 @@ test("yellow 需求讨论：迟到状态快照只属于原会话，切换 IR 后
           mode: otherUsage.activeMode,
           cache: otherCache,
         },
-        other.send,
+        send,
       );
       return;
     }
-    await expect(sessionStatusTrigger(other.composerGroup)).toHaveAccessibleName(
-      /^当前会话状态：.*未知/,
-    );
-    await sessionStatusTrigger(other.composerGroup).focus();
+    await expect(sessionStatusTrigger(composerGroup)).toHaveAccessibleName(/^当前会话状态：.*未知/);
+    await sessionStatusTrigger(composerGroup).focus();
     await expect(otherPanel).toBeVisible();
     await expect(otherPanel.getByRole("progressbar")).toHaveCount(0);
     if (ownCache) await expect(otherPanel.getByText(ownCache, { exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(otherPanel).toBeHidden();
   }
-  await expectOtherStatus();
+  await expectOtherStatus(other);
 
   delayed.release();
-  await expectOtherStatus();
+  await expectOtherStatus(other);
 
   // 恢复同一订阅的原讨论，确认刚投递的快照可用、另一讨论仍不受影响。
   await other.back.click();
-  const recovered = await openDiscussion(page, "需求", originalIR);
+  const recovered = await openDiscussion(page, material, originalIR);
   await expect(recovered.timeline.getByText(reply, { exact: true })).toHaveCount(1);
   // 再打开命中同一保温投影，不能用发起另一笔订阅来掩盖迟到帧未被处理。
   expect(subscribedTopic).toBe(otherTopic);
@@ -236,209 +240,27 @@ test("yellow 需求讨论：迟到状态快照只属于原会话，切换 IR 后
     {
       context: "known",
       model: requirementsModelId,
-      mode: "requirements",
+      mode,
       cache: ownCache,
     },
     recovered.send,
   );
 
   await recovered.back.click();
-  const otherAgain = await openDiscussion(page, "需求", otherIR);
+  const otherAgain = await openDiscussion(page, material, otherIR);
   await expect(otherAgain.timeline.getByText(reply, { exact: true })).toHaveCount(0);
   await expect.poll(() => subscribedTopic).toBe(otherTopic);
-  await expectOtherStatus();
+  await expectOtherStatus(otherAgain);
+}
+
+test("yellow 需求讨论：迟到状态快照只属于原会话，切换 IR 后不污染其他会话且原会话恢复自身状态", async ({
+  page,
+}) => {
+  await verifyLateStatus(page, { zone: "yellow", material: "需求", mode: "requirements" });
 });
 
 test("red 方案讨论：迟到状态快照只属于原会话，切换 IR 后不污染其他会话且原会话恢复自身状态", async ({
   page,
 }) => {
-  test.setTimeout(90_000);
-  await page.setViewportSize({ width: 1440, height: 900 });
-
-  let subscribedTopic: string | undefined;
-  const usageByTopic = new Map<string, SessionUsageState>();
-  let lateTopic: string | undefined;
-  let held: HeldStatusFrame | undefined;
-
-  await page.routeWebSocket(
-    (url) => url.pathname === "/ws",
-    (client) => {
-      const server = client.connectToServer();
-      client.onMessage((message) => {
-        const rpc = rpcFrame(message);
-        if (rpc?.tag === RequestType.Promise && rpc.method === "subscribeConversationV4") {
-          const [params] = deserialize(rpc.reader) as [{ sessionId?: string }];
-          if (typeof params?.sessionId === "string")
-            subscribedTopic = `conversation/${params.sessionId}`;
-        }
-        server.send(message);
-      });
-      server.onMessage((message) => {
-        const rpc = rpcFrame(message);
-        if (rpc?.tag === ResponseType.EventFire) {
-          const wire = conversationTopicWireFrameSchema.safeParse(deserialize(rpc.reader));
-          // Hold one genuine initial snapshot for the original native 方案 session; never rewrite its payload.
-          if (
-            wire.success &&
-            wire.data.kind === "complete" &&
-            wire.data.deliveryKind === "initial" &&
-            wire.data.frame.payload.kind === "snapshot" &&
-            lateTopic !== undefined &&
-            wire.data.topic === lateTopic &&
-            held === undefined
-          ) {
-            const { usage } = wire.data.frame.payload.snapshot;
-            held = {
-              topic: wire.data.topic,
-              usage,
-              release() {
-                client.send(message);
-              },
-            };
-            return;
-          }
-          if (wire.success && wire.data.kind === "complete") {
-            const { topic, frame } = wire.data;
-            const payload = frame.payload;
-            if (payload.kind === "snapshot") usageByTopic.set(topic, payload.snapshot.usage);
-            else {
-              for (const delta of payload.deltas) {
-                if (delta.op === "state.updated" && delta.patch.usage)
-                  usageByTopic.set(topic, delta.patch.usage);
-              }
-            }
-          }
-        }
-        client.send(message);
-      });
-    },
-  );
-
-  await startDiscussionProject(page, "red", project);
-  const chat = await openDiscussion(page, "方案", originalIR);
-  const originalTopic = subscribedTopic;
-  if (!originalTopic) throw new Error("未捕获原讨论的真实订阅。");
-  const previousCacheReads = usageByTopic.get(originalTopic)?.cumulative.cacheReadTokens ?? 0;
-  const finished = chat.timeline.getByText(reply, { exact: true });
-  await expect(finished).toHaveCount(0);
-  await chat.composer.fill(prompt);
-  await chat.send.click();
-  await expect(finished).toHaveCount(1, { timeout: 30_000 });
-  await expect(chat.stop).toBeHidden();
-  await expect
-    .poll(() => usageByTopic.get(originalTopic)?.cumulative.cacheReadTokens ?? 0)
-    .toBeGreaterThan(previousCacheReads);
-  const originalCache = cacheLabel(usageByTopic.get(originalTopic)!);
-  expect(originalCache).toBeDefined();
-  await expectSessionStatus(
-    page,
-    chat.composerGroup,
-    false,
-    {
-      context: "known",
-      model: requirementsModelId,
-      mode: "solution",
-      cache: originalCache,
-    },
-    chat.send,
-  );
-
-  await chat.back.click();
-  await openDiscussion(page, "方案", originalIR);
-  // 返回后会复用浏览器内保温的订阅。刷新该 IR 才会真正重新请求原生初始状态。
-  lateTopic = originalTopic;
-  subscribedTopic = undefined;
-  await page.reload();
-  const reopened = discussionControls(page, "方案");
-  await expect(
-    reopened.workspace.getByRole("heading", { name: originalIR.title, exact: true }),
-  ).toBeVisible();
-  await expect.poll(() => subscribedTopic).toBe(originalTopic);
-  await expect.poll(() => held).toBeDefined();
-  const delayed = held!;
-  expect(delayed.usage.contextWindow?.usedTokens).toBeGreaterThan(0);
-  expect(delayed.topic).toBe(lateTopic);
-  expect(delayed.usage.activeModel?.modelId).toBe(requirementsModelId);
-  expect(delayed.usage.activeMode).toBe("solution");
-  const ownCache = cacheLabel(delayed.usage);
-  expect(ownCache).toBe(originalCache);
-
-  await reopened.back.click();
-  const other = await openDiscussion(page, "方案", otherIR);
-  await expect(other.timeline.getByText(reply, { exact: true })).toHaveCount(0);
-  // 其他用例也可能讨论过此 IR，校验它自己的原生状态，不能把有历史当成串会话。
-  await expect
-    .poll(() => subscribedTopic !== undefined && subscribedTopic !== originalTopic)
-    .toBe(true);
-  const otherTopic = subscribedTopic!;
-  await expect.poll(() => usageByTopic.has(otherTopic)).toBe(true);
-  const otherUsage = usageByTopic.get(otherTopic)!;
-  const otherCache = cacheLabel(otherUsage);
-  const otherPanel = page
-    .locator('[data-slot="hover-card-content"]')
-    .filter({ has: page.getByText("上下文容量", { exact: true }) });
-  async function expectOtherStatus() {
-    // Escape 关闭浮层但不移开指针或焦点；再次检查须重新进入触发器。
-    const heading = other.workspace.getByRole("heading", { name: otherIR.title, exact: true });
-    await heading.hover();
-    await heading.focus();
-    const context = otherUsage.contextWindow;
-    if (context?.usedTokens != null && context.maxTokens != null) {
-      const tokens = new Intl.NumberFormat("zh-CN");
-      await expect(sessionStatusTrigger(other.composerGroup)).toHaveAccessibleName(
-        `当前会话状态：上下文已用 ${tokens.format(context.usedTokens)} / 总量 ${tokens.format(context.maxTokens)}`,
-      );
-      await expectSessionStatus(
-        page,
-        other.composerGroup,
-        false,
-        {
-          context: "known",
-          model: otherUsage.activeModel?.modelId ?? requirementsModelId,
-          mode: otherUsage.activeMode,
-          cache: otherCache,
-        },
-        other.send,
-      );
-      return;
-    }
-    await expect(sessionStatusTrigger(other.composerGroup)).toHaveAccessibleName(
-      /^当前会话状态：.*未知/,
-    );
-    await sessionStatusTrigger(other.composerGroup).focus();
-    await expect(otherPanel).toBeVisible();
-    await expect(otherPanel.getByRole("progressbar")).toHaveCount(0);
-    if (ownCache) await expect(otherPanel.getByText(ownCache, { exact: true })).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await expect(otherPanel).toBeHidden();
-  }
-  await expectOtherStatus();
-
-  delayed.release();
-  await expectOtherStatus();
-
-  // 恢复同一订阅的原讨论，确认刚投递的快照可用、另一讨论仍不受影响。
-  await other.back.click();
-  const recovered = await openDiscussion(page, "方案", originalIR);
-  await expect(recovered.timeline.getByText(reply, { exact: true })).toHaveCount(1);
-  // 再打开命中同一保温投影，不能用发起另一笔订阅来掩盖迟到帧未被处理。
-  expect(subscribedTopic).toBe(otherTopic);
-  await expectSessionStatus(
-    page,
-    recovered.composerGroup,
-    false,
-    {
-      context: "known",
-      model: requirementsModelId,
-      mode: "solution",
-      cache: ownCache,
-    },
-    recovered.send,
-  );
-
-  await recovered.back.click();
-  const otherAgain = await openDiscussion(page, "方案", otherIR);
-  await expect(otherAgain.timeline.getByText(reply, { exact: true })).toHaveCount(0);
-  await expect.poll(() => subscribedTopic).toBe(otherTopic);
-  await expectOtherStatus();
+  await verifyLateStatus(page, { zone: "red", material: "方案", mode: "solution" });
 });

@@ -2,12 +2,12 @@
   "name": "@zcode/web",
   "private": true,
   "type": "module",
+  "imports": {
+    "#src/*": "./src/*"
+  },
   "exports": {
     "./chat": "./src/chat/index.tsx",
     "./vite-config": "./vite.config.ts"
-  },
-  "imports": {
-    "#src/*": "./src/*"
   },
   "scripts": {
     "dev": "bun --bun run vite",

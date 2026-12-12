@@ -74,7 +74,10 @@ function getRegistryAccountProviderGroupPresentation(
   const label = familySpec?.label ?? providerId;
   if (access.mode === "start-plan") {
     // 分组标题同样走调用方翻译，不能在中文界面固定显示英文 Start Plan。
-    return { label: labels.startPlanLabel ?? "Start Plan", labelBadge: labels.startPlanBadgeLabel ?? "Free" };
+    return {
+      label: labels.startPlanLabel ?? "Start Plan",
+      labelBadge: labels.startPlanBadgeLabel ?? "Free",
+    };
   }
   if (access.mode === "team-coding-plan") {
     return { label, labelBadge: labels.teamPlanBadgeLabel ?? "Team" };

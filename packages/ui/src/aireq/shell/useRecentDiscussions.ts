@@ -11,7 +11,10 @@ type DiscussionList =
       asOf: number;
       refresh?: "failed" | "retrying";
     }
-  | { state: "error" };
+  | { state: "error"; retrying?: boolean };
+
+const refreshIntervalMs = 4_000;
+const maxRetryIntervalMs = 30_000;
 
 export function useRecentDiscussions() {
   const { listRecentDiscussions } = useAIReqDataSource();
@@ -23,18 +26,30 @@ export function useRecentDiscussions() {
     if (!open) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    async function refresh() {
+    let retryDelay = refreshIntervalMs;
+    async function refresh(retrying = false) {
+      if (retrying) {
+        setList((previous) =>
+          previous.state === "ready"
+            ? { ...previous, refresh: "retrying" }
+            : { state: "error", retrying: true },
+        );
+      }
       try {
         const entries = await listRecentDiscussions();
         if (disposed) return;
         setList({ state: "ready", entries, asOf: Date.now() });
-        timer = setTimeout(() => void refresh(), 4000);
+        retryDelay = refreshIntervalMs;
+        timer = setTimeout(() => void refresh(), refreshIntervalMs);
       } catch (error) {
         if (!disposed) {
           logger.warn("Recent discussions could not be loaded.", error);
           setList((previous) =>
             previous.state === "ready" ? { ...previous, refresh: "failed" } : { state: "error" },
           );
+          // 只补读摘要；成功恢复正常间隔，关闭菜单或手动重试都会取消旧计时器。
+          timer = setTimeout(() => void refresh(true), retryDelay);
+          retryDelay = Math.min(retryDelay * 2, maxRetryIntervalMs);
         }
       }
     }
@@ -53,9 +68,11 @@ export function useRecentDiscussions() {
       setOpen(next);
     },
     retry() {
-      setList((previous) =>
-        previous.state === "ready" ? { ...previous, refresh: "retrying" } : { state: "loading" },
-      );
+      if (list.state === "ready" && list.refresh === "failed")
+        setList({ ...list, refresh: "retrying" });
+      else if (list.state === "error" && !list.retrying)
+        setList({ state: "error", retrying: true });
+      else return;
       setRequest((value) => value + 1);
     },
   };

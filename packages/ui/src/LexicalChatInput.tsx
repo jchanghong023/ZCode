@@ -1346,8 +1346,6 @@ interface LexicalChatInputProps {
   enableAtMentionPanel?: boolean;
   enableSlashCommandPanel?: boolean;
   mentionSources?: PromptMentionSources;
-  /** 调用方额外挂在同一个 LexicalComposer 里的插件（如设计模式元素 token 同步） */
-  extraPlugins?: React.ReactNode;
   /** 独立 /chat 显式打开会话候选的回调；不传时候选只插入。 */
   onOpenSession?: (target: SessionOpenTarget) => void;
 }
@@ -1355,8 +1353,6 @@ interface LexicalChatInputProps {
 const EDITOR_THEME = {
   paragraph: "m-0",
 };
-
-const EMPTY_CONVERSATION_COMMANDS: readonly ConversationCommandCatalogEntry[] = [];
 
 export function LexicalChatInput({
   placeholder,
@@ -1383,7 +1379,6 @@ export function LexicalChatInput({
   compactPlaceholder = false,
   onPaste,
   conversationCommands,
-  extraPlugins,
   enableMentionPanel = true,
   enableAtMentionPanel,
   enableSlashCommandPanel = true,
@@ -1530,11 +1525,12 @@ export function LexicalChatInput({
           ) : null}
           <PasteCapturePlugin disabled={disabled} onPaste={onPaste} />
         </div>
-        {enableSlashCommandPanel ? (
+        {/* 子对话的命令目录为空，斜杠保留为普通输入，不挂载空面板。 */}
+        {enableSlashCommandPanel && conversationCommands?.length ? (
           <SlashCommandPlugin
             container={triggerPanelContainer}
             disabled={disabled}
-            conversationCommands={conversationCommands ?? EMPTY_CONVERSATION_COMMANDS}
+            conversationCommands={conversationCommands}
           />
         ) : null}
         {enableMentionPanel ? (
@@ -1551,7 +1547,6 @@ export function LexicalChatInput({
             onOpenSession={onOpenSession}
           />
         ) : null}
-        {extraPlugins}
       </LexicalComposer>
     </div>
   );

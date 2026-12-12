@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Copy, Download, Ellipsis, MessageSquarePlus } from "lucide-react";
+import { Copy, Download, Ellipsis, MessageSquarePlus, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import {
   ContextMenu,
@@ -33,7 +33,7 @@ export function ImagePreviewActions({
   imageRef,
   ready,
   onAdded,
-  onAddEdited,
+  editedAction,
   onBusyChange,
   onDownload,
   downloading,
@@ -46,7 +46,7 @@ export function ImagePreviewActions({
   imageRef: RefObject<HTMLImageElement | null>;
   ready: boolean;
   onAdded: () => void;
-  onAddEdited?: () => void;
+  editedAction?: { label: string; Icon: LucideIcon; disabled: boolean; select: () => void };
   onBusyChange?: (busy: boolean) => void;
   onDownload: () => Promise<void>;
   downloading: boolean;
@@ -95,29 +95,27 @@ export function ImagePreviewActions({
     });
   const actions = [
     {
-      id: "add",
-      label: intl.formatMessage({ id: "workspaceFileTree.addToChat" }),
-      Icon: MessageSquarePlus,
-      disabled: !ready,
-      select: () => {
-        if (onAddEdited) {
-          onAddEdited();
-          return;
-        }
-        // 异步读图前锁定接收方，切换会话或关闭弹层后不把附件加到另一段对话。
-        const target = captureImageComposerTarget();
-        if (!target) {
-          toast(intl.formatMessage({ id: "imageEditor.noComposer" }));
-          return;
-        }
-        void run("add", async () => {
-          const blob = await readBoundedImageBlob(src);
-          if (!alive.current) return;
-          const file = new File([blob], filename || alt || "image.png", { type: blob.type });
-          if (!target.append(file)) throw new Error("composer_rejected");
-          onAdded();
-        });
-      },
+      id: editedAction ? "save-annotated" : "add",
+      label: editedAction?.label ?? intl.formatMessage({ id: "workspaceFileTree.addToChat" }),
+      Icon: editedAction?.Icon ?? MessageSquarePlus,
+      disabled: !ready || editedAction?.disabled,
+      select:
+        editedAction?.select ??
+        (() => {
+          // 异步读图前锁定接收方，切换会话或关闭弹层后不把附件加到另一段对话。
+          const target = captureImageComposerTarget();
+          if (!target) {
+            toast(intl.formatMessage({ id: "imageEditor.noComposer" }));
+            return;
+          }
+          void run("add", async () => {
+            const blob = await readBoundedImageBlob(src);
+            if (!alive.current) return;
+            const file = new File([blob], filename || alt || "image.png", { type: blob.type });
+            if (!target.append(file)) throw new Error("composer_rejected");
+            onAdded();
+          });
+        }),
     },
     {
       id: "copy",

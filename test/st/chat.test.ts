@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -20,7 +21,7 @@ import {
   unique,
   waitUntil,
 } from "./client.js";
-import { config } from "./config.js";
+import { config, requireRedOrigin } from "./config.js";
 import {
   expectNativeLocalCommands,
   expectNativeSkillInput,
@@ -226,6 +227,137 @@ it("recovers anonymous first-send and session receipts on reconnect without re-s
       await native?.close();
     } finally {
       await Promise.all([client.close(), reconnected?.close(), other?.close()]);
+    }
+  }
+});
+
+it("deleting chat releases committed and unfinished uploads without losing another chat or receipts", async () => {
+  const client = await connectChatST();
+  const service = client.services.zcodeAgentService;
+  const natives: NativeSession[] = [];
+  let foreign: ChatClient | undefined;
+  try {
+    foreign = await connectChatST();
+    const otherService = foreign.services.zcodeAgentService;
+    await Promise.all([
+      initializeNative(service, client.clientId),
+      initializeNative(otherService, foreign.clientId),
+    ]);
+    async function openChat(text?: string) {
+      const target = await createChatSession(client, ".", text);
+      const native = await openNativeSession(service, client.clientId, target.sessionId, target);
+      natives.push(native);
+      return native;
+    }
+    const removed = await openChat();
+    const keptText = unique("chat-kept");
+    const kept = await openChat(keptText);
+    const begin = (native: NativeSession, fileName: string, mime: string, bytes: Buffer) => ({
+      ...native.workspace,
+      sessionId: native.sessionId,
+      uploadId: unique("chat-attachment"),
+      fileName,
+      mime,
+      totalBytes: bytes.length,
+      totalChunks: 1,
+      checksum: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+    });
+    async function prepare(
+      native: NativeSession,
+      fileName: string,
+      mime: string,
+      bytes: Buffer,
+      uploader = service,
+    ) {
+      const upload = begin(native, fileName, mime, bytes);
+      await uploader.attachmentBeginV4(upload);
+      const terminal = {
+        ...native.workspace,
+        sessionId: native.sessionId,
+        uploadId: upload.uploadId,
+      };
+      await uploader.attachmentChunkV4({
+        ...terminal,
+        chunkIndex: 0,
+        dataBase64: bytes.toString("base64"),
+      });
+      return { upload, terminal, bytes };
+    }
+    const image = await prepare(
+      removed,
+      "image.png",
+      "image/png",
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    const text = await prepare(removed, "context.txt", "text/plain", Buffer.from("正文"));
+    const invalid = await prepare(
+      removed,
+      "invalid.bin",
+      "application/octet-stream",
+      Buffer.from([255]),
+    );
+    const unfinished = await prepare(
+      removed,
+      "unfinished.txt",
+      "text/plain",
+      Buffer.from("未完成上传"),
+      otherService,
+    );
+    const other = await prepare(kept, "keep.txt", "text/plain", Buffer.from("另一个会话"));
+    const keptReceipt = await service.attachmentCommitV4(other.terminal);
+    const submitted = [image, text, invalid];
+    const attachments = await Promise.all(
+      submitted.map(async ({ upload, terminal, bytes }) => ({
+        ...(await service.attachmentCommitV4(terminal)),
+        fileName: upload.fileName,
+        mime: upload.mime,
+        bytes: bytes.length,
+      })),
+    );
+    const sent = await removed.send("sendText", { text: unique("chat-failed-first"), attachments });
+    requireAccepted(sent);
+    // 无效 UTF-8 在创建 OMP 文件前令真实首回合失败，但最近会话已有用户输入。
+    expect((await removed.waitIdle()).control.phase).toBe("error");
+    expect(
+      (await service.listRecentChatSessions()).flatMap(({ sessions }) => sessions),
+    ).toContainEqual(expect.objectContaining({ sessionId: removed.sessionId }));
+    const removedRevision = (await removed.snapshot()).revision;
+    requireAccepted(await removed.send("deleteSession", {}, { baseRevision: removedRevision }));
+    expect(
+      (await service.listRecentChatSessions()).flatMap(({ sessions }) => sessions),
+    ).not.toContainEqual(expect.objectContaining({ sessionId: removed.sessionId }));
+    const key = { sessionId: removed.sessionId, commandId: sent.commandId };
+    expect(
+      await service.queryConversationCommandsV4({ ...removed.workspace, commands: [key] }),
+    ).toEqual({ results: [{ key, result: sent }] });
+    expect(
+      await otherService.queryConversationCommandsV4({ ...removed.workspace, commands: [key] }),
+    ).toEqual({ results: [{ key, result: "unknown" }] });
+    expect(await service.attachmentCommitV4(other.terminal)).toEqual(keptReceipt);
+    const history = await kept.waitIdle();
+    expect(history.rows.window).toContainEqual(
+      expect.objectContaining({ kind: "userInput", text: keptText }),
+    );
+    // 如果只删会话，残留的上传编号仍会因属于旧会话而占用；释放后必须能从头上传。
+    for (const { upload } of submitted) {
+      expect(await service.attachmentBeginV4({ ...upload, sessionId: kept.sessionId })).toEqual({
+        state: "staging",
+        nextChunkIndex: 0,
+      });
+    }
+    expect(
+      await otherService.attachmentBeginV4({ ...unfinished.upload, sessionId: kept.sessionId }),
+    ).toEqual({ state: "staging", nextChunkIndex: 0 });
+    const keptRevision = (await kept.snapshot()).revision;
+    requireAccepted(await kept.send("deleteSession", {}, { baseRevision: keptRevision }));
+  } finally {
+    try {
+      await Promise.all(natives.map((native) => native.close()));
+    } finally {
+      await Promise.all([client.close(), foreign?.close()]);
     }
   }
 });
@@ -641,8 +773,10 @@ function expectFragmentedDelivery(
 }
 
 it("fragments online and snapshot payloads without publishing snapshots to other subscriptions", async () => {
-  const client = await connectChatST();
-  const other = await connectChatST(client.clientId);
+  // 红区不加载共用 TUI 日志；显式重同步不会和日志变化产生的全体订阅恢复混在一起。
+  const origin = requireRedOrigin();
+  const client = await connectChatST(undefined, origin);
+  const other = await connectChatST(client.clientId, origin);
   const firstWires: unknown[] = [];
   const secondWires: unknown[] = [];
   let firstListener: { dispose(): void } | undefined;
