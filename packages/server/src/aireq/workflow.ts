@@ -377,15 +377,16 @@ export function captureRequirementList(catalogue: AIReqCatalogue): RequirementLi
   return { projects };
 }
 
-export function readProjectRequirementIds(projectId: string): string[] {
-  const red = productionStore().zone === "red";
-  return state.requirements
-    .filter(
-      (item) =>
-        item.projectId === projectId &&
-        (!red || redZone.readImportedRequirement(projectId, item.id) !== undefined),
+export function readImportedProjectRequirementIds(projectId: string): string[] {
+  const ids: string[] = [];
+  for (const item of state.requirements) {
+    if (
+      item.projectId === projectId &&
+      redZone.readImportedRequirement(projectId, item.id) !== undefined
     )
-    .map((item) => item.id);
+      ids.push(item.id);
+  }
+  return ids;
 }
 
 function queueSharedPublication(

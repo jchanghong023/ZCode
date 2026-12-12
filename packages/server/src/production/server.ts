@@ -7,7 +7,7 @@ import {
 } from "@zcode/services";
 import { IAIReqService } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
-import { deploymentOptions, productionHelp } from "./options.js";
+import { deploymentOptions, offlineHelp, productionHelp } from "./options.js";
 import { startChatDiscovery } from "./chat-discovery.js";
 import type { SdkModules } from "./omp-sdk.js";
 
@@ -16,15 +16,17 @@ export async function startProduction(options: {
   sdk: () => Promise<SdkModules>;
   staticRoot?: string;
   args?: string[];
+  singlePort?: boolean;
 }) {
-  const config = deploymentOptions(options.args ?? process.argv.slice(2));
+  const { singlePort } = options;
+  const config = deploymentOptions(options.args ?? process.argv.slice(2), { singlePort });
   if (config.help) {
-    process.stdout.write(productionHelp + "\n");
+    process.stdout.write((singlePort ? offlineHelp : productionHelp) + "\n");
     return;
   }
   // 横幅要记录真正生效的 profile：未传 -P 时可能是环境值或 OMP 默认值。
   const ompProfile = config.profile ?? process.env["OMP_PROFILE"] ?? "default";
-  const webProxyToken = process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
+  const webProxyToken = singlePort ? undefined : process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
   delete process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
   if (config.profile !== undefined) process.env["OMP_PROFILE"] = config.profile;
   process.env["ZCODE_CLOUDDRAGON_MODE"] = config.cloud;
@@ -78,16 +80,15 @@ export async function startProduction(options: {
     ),
     ...(staticRoot && { staticRoot, spaFallback: true }),
   });
+  const webPort = webProxyToken ? config.webPort : server.port!;
   const stopChatDiscovery =
-    config.zone === "yellow"
-      ? startChatDiscovery(config.host, webProxyToken ? config.webPort : server.port!, config.root)
-      : undefined;
+    config.zone === "yellow" ? startChatDiscovery(config.host, webPort, config.root) : undefined;
   // 绑定完成后一次给出本实例的完整启动事实，避免只按端口/默认值推断区和模型来源。
   logger.info(undefined, "Web 服务已启动", {
     zone: config.zone,
     host: config.host,
     port: server.port,
-    webPort: config.webPort,
+    webPort,
     profile: ompProfile,
     cloud: config.cloud,
   });

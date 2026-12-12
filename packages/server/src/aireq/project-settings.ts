@@ -66,11 +66,11 @@ function containsDirectory(root: string, candidate: string): boolean {
 
 export function saveProjectRepository(
   input: AIReqRemoteRepositoryInput,
-  requirementIds: (projectId: string) => readonly string[],
+  importedRequirementIds: (projectId: string) => readonly string[],
   commitReceipt?: () => void,
 ): Promise<boolean> {
   const save = projectSaves.then(() =>
-    prepareAndSaveRepository(input, requirementIds, commitReceipt),
+    prepareAndSaveRepository(input, importedRequirementIds, commitReceipt),
   );
   projectSaves = save.then(
     () => {},
@@ -81,7 +81,7 @@ export function saveProjectRepository(
 
 async function prepareAndSaveRepository(
   input: AIReqRemoteRepositoryInput,
-  requirementIds: (projectId: string) => readonly string[],
+  importedRequirementIds: (projectId: string) => readonly string[],
   commitReceipt?: () => void,
 ): Promise<boolean> {
   const id = input.projectId;
@@ -154,9 +154,10 @@ async function prepareAndSaveRepository(
     })
   )
     throw businessRule("该工作目录已由其他项目使用，请选择独立目录。");
-  const alreadyOwned =
-    existing.storageDirectory !== undefined &&
-    relative(existing.storageDirectory, storageDirectory) === "";
+  const needsRedPublication =
+    store.zone === "red" &&
+    (existing.storageDirectory === undefined ||
+      relative(existing.storageDirectory, storageDirectory) !== "");
   try {
     await prepareProjectDocuments(workDirectory, storageDirectory);
   } catch (error) {
@@ -172,9 +173,9 @@ async function prepareAndSaveRepository(
   };
   store.db.transaction(() => {
     store.set("repositories", [...new Map(repositories).set(id, entry)]);
-    if (!alreadyOwned) {
-      // 先发布到磁盘再提交配置会在崩溃后留下无主目录，重试也会因目录非空被拒绝。
-      for (const irId of requirementIds(id)) queueSharedDocument(store, id, irId);
+    if (needsRedPublication) {
+      // 黄区通过交接包发送需求正文；只有红区为新目录登记补投递，避免提交前写盘遗留无主材料。
+      for (const irId of importedRequirementIds(id)) queueSharedDocument(store, id, irId);
     }
     commitReceipt?.();
   })();

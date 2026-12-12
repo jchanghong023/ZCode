@@ -22,22 +22,26 @@ const absolutePath = text
   .transform(normalize);
 const port = z.number().int().min(1).max(65535);
 const zone = z.enum(["yellow", "red"]);
-const configSchema = z.strictObject({
-  zone,
-  account: text,
-  dataDir: absolutePath,
-  workspace: absolutePath,
-  profile: text,
-  host: text,
-  apiPort: port,
-  webPort: port,
-  useClouddragon: z.boolean(),
-  ompConfigRoot: absolutePath.optional(),
-  exchangeDir: absolutePath.optional(),
-  // 仅允许读取含这些旧字段的已注册服务；不再使用或写入这两个字段。
-  publicOrigin: text.optional(),
-  trustedProxyIPs: text.optional(),
-});
+const configSchema = z
+  .strictObject({
+    zone,
+    account: text,
+    dataDir: absolutePath,
+    workspace: absolutePath,
+    profile: text,
+    host: text,
+    apiPort: port,
+    useClouddragon: z.boolean(),
+    ompConfigRoot: absolutePath.optional(),
+    exchangeDir: absolutePath.optional(),
+    // 旧注册仍可识别和启动，但单端口服务不使用或保存这些字段。
+    webPort: port.optional(),
+    publicOrigin: text.optional(),
+    trustedProxyIPs: text.optional(),
+  })
+  .transform(({ webPort: _webPort, publicOrigin: _origin, trustedProxyIPs: _ips, ...config }) =>
+    config,
+  );
 
 export type Zone = z.infer<typeof zone>;
 export type ManagedConfig = z.infer<typeof configSchema>;

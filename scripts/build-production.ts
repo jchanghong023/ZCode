@@ -130,7 +130,7 @@ try {
     entrypoint,
     `
 import { dirname, resolve } from "node:path";
-import { assertSdkModuleNames, loadSdkModules } from ${JSON.stringify(sdkBindings)};
+import { loadSdkModules } from ${JSON.stringify(sdkBindings)};
 const installDir = dirname(process.execPath);
 const args = process.argv.slice(2);
 function loadEmbeddedSdk(profile: string | undefined) {
@@ -142,7 +142,7 @@ ${sdkImports}
   }, profile);
 }
 if (args[0] === ${JSON.stringify(checkEmbeddedSdk)}) {
-  assertSdkModuleNames(await loadEmbeddedSdk(undefined));
+  await loadEmbeddedSdk(undefined);
   process.exit(0);
 } else if (args[0] === "clouddragon") {
   process.argv.splice(2, 1);
@@ -162,6 +162,7 @@ if (args[0] === ${JSON.stringify(checkEmbeddedSdk)}) {
       sdk: () => loadEmbeddedSdk(process.env.OMP_PROFILE),
       staticRoot: resolve(installDir, "web"),
       args,
+      singlePort: true,
     });
     if (args[0] === "--managed-run") {
       const {runManagedService} = await import(${JSON.stringify(managedWorker)});

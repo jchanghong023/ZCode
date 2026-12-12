@@ -12,9 +12,10 @@ import {
 import { windowsManager } from "./windows.js";
 
 export const serviceHelp = `aireq install [--zone yellow|red] --account <账号> --data-dir <绝对路径> --workspace <绝对路径> -P <profile>
-              [--host <监听地址>] [--apiPort <端口>] [--webPort <端口>] [--use-clouddragon]
+              [--host <监听地址>] [--apiPort <端口>] [--use-clouddragon]
               [--omp-config-root <绝对路径>] [--exchange-dir <绝对路径>]
-aireq start|status|stop|uninstall [--zone yellow|red]`;
+aireq start|status|stop|uninstall [--zone yellow|red]
+网页、HTTP API 和 WebSocket 共用 --apiPort 指定的监听端口。`;
 
 const installOptions = {
   account: { type: "string" },
@@ -23,7 +24,6 @@ const installOptions = {
   profile: { type: "string", short: "P" },
   host: { type: "string" },
   apiPort: { type: "string" },
-  webPort: { type: "string" },
   "use-clouddragon": { type: "boolean" },
   "omp-config-root": { type: "string" },
   "exchange-dir": { type: "string" },
@@ -85,15 +85,14 @@ export async function runServiceCommand(args: string[], executable: string): Pro
 
   if (install) {
     const deployArgs = ["--zone", zone];
-    for (const key of ["apiPort", "webPort"] as const) {
-      if (values[key] !== undefined) deployArgs.push(`--${key}`, values[key]);
-    }
+    if (values.apiPort !== undefined) deployArgs.push("--apiPort", values.apiPort);
     if (values["use-clouddragon"]) deployArgs.push("--use-clouddragon");
     const env = process.env;
     if (!values.account || !values["data-dir"] || !values.workspace || !values.profile) {
       throw new Error("install 必须指定 --account、--data-dir、--workspace 和 -P <profile>。");
     }
     const deployment = deploymentOptions(deployArgs, {
+      singlePort: true,
       env: { ...env, ZCODE_SERVER_HOST: values.host ?? env.ZCODE_SERVER_HOST },
     });
     const config = parseManagedConfig({
@@ -104,7 +103,6 @@ export async function runServiceCommand(args: string[], executable: string): Pro
       profile: values.profile,
       host: deployment.host,
       apiPort: deployment.port,
-      webPort: deployment.webPort,
       useClouddragon: deployment.cloud === "real",
       ompConfigRoot: (values["omp-config-root"] ?? env.OMP_CONFIG_ROOT) || undefined,
       exchangeDir: (values["exchange-dir"] ?? env.ZCODE_EXCHANGE_DIR) || undefined,

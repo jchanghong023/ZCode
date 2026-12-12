@@ -72,6 +72,11 @@ export interface Session extends DocumentModeSession, OmpInputSession {
   modelRegistry: { getAvailable(): Model[]; find(provider: string, id: string): Model | undefined };
   configuredThinkingLevel(): string | undefined;
   getAvailableEffortSelectors(): readonly string[];
+  resolveRoleModelWithThinking(role: string): {
+    model?: Model;
+    thinkingLevel?: string;
+    explicitThinkingLevel: boolean;
+  };
   promptSubagent?(agentId: string, text: string): Promise<boolean>;
   setClientBridge?(bridge: {
     capabilities: Record<string, never>;
@@ -83,7 +88,7 @@ export interface Session extends DocumentModeSession, OmpInputSession {
   dispose(): Promise<void>;
   setSessionName(title: string, source: "user"): Promise<boolean>;
   setModel(model: Model, role: string, options: { persist: boolean }): Promise<unknown>;
-  setThinkingLevel(level: string, persist?: boolean): void;
+  setThinkingLevel(level: string | undefined, persist?: boolean): void;
   getPrewalkState(): unknown;
   getContextUsage(): { tokens: number | null; contextWindow: number } | undefined;
 }
@@ -91,6 +96,12 @@ export interface Session extends DocumentModeSession, OmpInputSession {
 export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
   ComposerPredictionController?: OmpComposerPredictionController;
   loadSessionSettings(cwd: string, roles?: RoleModels): Promise<OmpRoleSettings>;
+  getDefaultThinkingLevel(settings: OmpRoleSettings): string;
+  newSessionThinkingLevel(
+    model: Model,
+    roleLevel: string | undefined,
+    configuredDefault: string,
+  ): string | undefined;
   resolveModelOverride(
     patterns: string[],
     registry: { getAvailable(): Model[] },

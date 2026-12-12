@@ -1288,6 +1288,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           dispatching = false;
         }
       };
+      // 已提交的「默认」也是选择，须交给 OMP 清除旧档位；未选择的共用 Chat 才继承日志。
       const selection =
         !this.standalone || session.explicitModelSelection
           ? session.config.modelSelection
@@ -3266,10 +3267,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       !/^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/.test(params.mime) ||
       !Number.isSafeInteger(params.totalBytes) ||
       params.totalBytes < 0 ||
-      params.totalBytes > 20 * 1024 * 1024 ||
+      params.totalBytes > PROTOCOL_V4_LIMITS.attachmentMaxBytes ||
       !Number.isSafeInteger(params.totalChunks) ||
       params.totalChunks < 0 ||
-      params.totalChunks > 4096 ||
+      params.totalChunks > PROTOCOL_V4_LIMITS.attachmentUploadMaxChunks ||
       (params.totalBytes === 0) !== (params.totalChunks === 0) ||
       !/^sha256:[a-f0-9]{64}$/.test(params.checksum)
     )
@@ -3324,7 +3325,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       throw new Error("附件块不是有效 base64。");
     const chunk = Buffer.from(params.dataBase64, "base64");
     if (
-      chunk.length > 512 * 1024 ||
+      chunk.length > PROTOCOL_V4_LIMITS.attachmentChunkMaxBytes ||
       !Number.isSafeInteger(params.chunkIndex) ||
       params.chunkIndex < 0 ||
       params.chunkIndex >= upload.totalChunks

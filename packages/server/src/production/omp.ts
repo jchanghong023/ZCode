@@ -589,9 +589,8 @@ export class OmpEngine implements WebModelSelectionService {
     const unsubscribeSubagents = turn.onSubagent
       ? bus?.on("task:subagent:lifecycle", turn.onSubagent)
       : undefined;
-    const requestedEffort = turn.selection
-      ? (turn.selection.options?.reasoningLevel ?? "default")
-      : undefined;
+    const selection = turn.selection;
+    const requestedEffort = selection && (selection.options?.reasoningLevel ?? "default");
     let foregroundPrompt = false;
     let pendingUserMessage = turn.onUserMessageStored;
     const unsubscribe = session.subscribe((event) => {
@@ -635,21 +634,37 @@ export class OmpEngine implements WebModelSelectionService {
       turn.signal.throwIfAborted();
       if (session.isStreaming) await session.waitForIdle?.();
       turn.signal.throwIfAborted();
-      if (turn.selection) {
-        const model = session.modelRegistry.find(turn.selection.providerId, turn.selection.modelId);
+      if (selection) {
+        const model = session.modelRegistry.find(selection.providerId, selection.modelId);
         if (!model) throw modelUnavailable();
         if (session.model?.id !== model.id || session.model.provider !== model.provider)
           await session.setModel(model, "default", { persist: false });
-        if (requestedEffort && requestedEffort !== "default") {
-          if (!session.getAvailableEffortSelectors().includes(requestedEffort))
-            throw unsupportedThinkingLevel();
-          session.setThinkingLevel(requestedEffort, false);
-        }
       }
       turn.signal.throwIfAborted();
-      // 文件路径由 SDK 分配，用于在同一部署恢复这条 Web 会话的原生历史。
       const configuredModel = session.model;
       if (!configuredModel) throw modelUnavailable();
+      if (requestedEffort === "default") {
+        // SDK 切换模型会携带旧档位，恢复日志也会优先读旧档位；用 SDK 的新会话规则重算。
+        const role = session.resolveRoleModelWithThinking("default");
+        const roleLevel =
+          role.explicitThinkingLevel &&
+          role.model?.provider === configuredModel.provider &&
+          role.model.id === configuredModel.id
+            ? role.thinkingLevel
+            : undefined;
+        session.setThinkingLevel(
+          this.sdk.newSessionThinkingLevel(
+            configuredModel,
+            roleLevel,
+            this.sdk.getDefaultThinkingLevel(session.settings),
+          ),
+          false,
+        );
+      } else if (requestedEffort !== undefined) {
+        if (!session.getAvailableEffortSelectors().includes(requestedEffort))
+          throw unsupportedThinkingLevel();
+        session.setThinkingLevel(requestedEffort, false);
+      }
       // Preserve the selected model; SDK preflight or retries may change the active one.
       const thought = requestedEffort ?? session.configuredThinkingLevel() ?? "default";
       initialConfig = {

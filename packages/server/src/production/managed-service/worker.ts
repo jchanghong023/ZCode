@@ -42,8 +42,6 @@ export async function runManagedService(
     const args = [
       "--zone",
       config.zone,
-      "--webPort",
-      `${config.webPort}`,
       "--apiPort",
       `${config.apiPort}`,
       "-P",

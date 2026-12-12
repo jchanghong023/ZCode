@@ -2,20 +2,23 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const VIDAI_MOCK_PORT = 9337;
-const deploymentFlags =
-  "[--zone yellow|red] [--webPort <port>] [--apiPort <port>] [--use-clouddragon]";
+const singlePortFlags = "[--zone yellow|red] [--apiPort <port>] [--use-clouddragon]";
+const proxyFlags = `${singlePortFlags} [--webPort <port>]`;
 
 function isTcpPort(port: number): boolean {
   return Number.isInteger(port) && port > 0 && port <= 65535;
 }
 
-export function deploymentOptions(args: string[], { env = process.env, development = false } = {}) {
+export function deploymentOptions(
+  args: string[],
+  { env = process.env, development = false, singlePort = false } = {},
+) {
   const { values } = parseArgs({
     args,
     strict: true,
     options: {
       zone: { type: "string" },
-      webPort: { type: "string" },
+      ...(!singlePort && { webPort: { type: "string" } as const }),
       apiPort: { type: "string" },
       "use-clouddragon": { type: "boolean" },
       profile: { type: "string", short: "P" },
@@ -32,11 +35,15 @@ export function deploymentOptions(args: string[], { env = process.env, developme
   const host = env["ZCODE_SERVER_HOST"]?.trim() || "0.0.0.0";
   const root = resolve(env["ZCODE_DATA_DIR"] || `.zcode-runtime/${zone}`);
   const port = Number(values.apiPort ?? env["PORT"] ?? (development ? 9334 : 9336));
-  const webPort = Number(values.webPort ?? env["ZCODE_WEB_PORT"] ?? (development ? 9332 : 9335));
+  const webPort = singlePort
+    ? port
+    : Number(values.webPort ?? env["ZCODE_WEB_PORT"] ?? (development ? 9332 : 9335));
   if (port === VIDAI_MOCK_PORT || webPort === VIDAI_MOCK_PORT)
     throw new Error(`端口 ${VIDAI_MOCK_PORT} 保留给 VidaiMock。`);
-  if (!isTcpPort(port) || !isTcpPort(webPort) || port === webPort)
-    throw new Error("请为前后端指定不同且有效的监听端口。");
+  if (!isTcpPort(port) || (!singlePort && (!isTcpPort(webPort) || port === webPort)))
+    throw new Error(
+      singlePort ? "请用 --apiPort 指定有效的监听端口。" : "请为前后端指定不同且有效的监听端口。",
+    );
   return {
     zone: zone as "yellow" | "red",
     root,
@@ -56,5 +63,6 @@ export function deploymentOptions(args: string[], { env = process.env, developme
           : "mock",
   };
 }
-export const productionHelp = `prod ${deploymentFlags} [-P <profile>]`;
-export const developmentHelp = `dev ${deploymentFlags}`;
+export const productionHelp = `prod ${proxyFlags} [-P <profile>]`;
+export const developmentHelp = `dev ${proxyFlags}`;
+export const offlineHelp = `aireq ${singlePortFlags} [-P <profile>]`;

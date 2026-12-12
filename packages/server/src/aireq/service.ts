@@ -48,7 +48,7 @@ import {
   workflowChanges,
   settleDocumentReview,
   notifyProjectSettingsChanged,
-  readProjectRequirementIds,
+  readImportedProjectRequirementIds,
   captureRequirementList,
 } from "./workflow.js";
 import * as prompts from "./personalization.js";
@@ -332,7 +332,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     const page = this.currentPage.getStore() ?? this.defaultPage;
     if (!page.catalogue?.projects.some(({ id }) => id === input.projectId))
       throw businessRule("当前页面未加载该云龙项目，请刷新项目后重试。");
-    const result = saveProjectRepository(input, readProjectRequirementIds, () => {
+    const result = saveProjectRepository(input, readImportedProjectRequirementIds, () => {
       this.store.set(key, digest);
     }).then((changed) => {
       if (changed) notifyProjectSettingsChanged();

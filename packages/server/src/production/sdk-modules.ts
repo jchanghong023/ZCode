@@ -51,6 +51,28 @@ export const SDK_MODULE_SPECS = {
     "@oh-my-pi/pi-coding-agent/config/model-resolver",
     "resolveModelOverride",
   ),
+  getDefaultThinkingLevel: {
+    id: "@oh-my-pi/pi-coding-agent/session/settings",
+    read(namespace) {
+      const setting = namespace?.cfgDefaultThinkingLevel;
+      checkedFunction(setting, "get");
+      return (settings: Parameters<SdkModules["getDefaultThinkingLevel"]>[0]) =>
+        setting.get(settings);
+    },
+  },
+  newSessionThinkingLevel: {
+    id: "@oh-my-pi/pi-coding-agent/thinking/levels",
+    read(namespace) {
+      const resolve = checkedFunction(namespace, "newSessionThinkingLevel");
+      const parse = checkedFunction(namespace, "parseConfiguredThinkingLevel");
+      const resolveDefault: SdkModules["newSessionThinkingLevel"] = (
+        model,
+        roleLevel,
+        configuredDefault,
+      ) => resolve(model, roleLevel, parse(configuredDefault));
+      return resolveDefault;
+    },
+  },
   discoverContextFiles: exportedFunction(sdkId, "discoverContextFiles"),
   ComposerPredictionController: {
     id: OPTIONAL_SDK_MODULE_ID,
@@ -147,14 +169,4 @@ export async function loadSdkModules(
       }),
     ),
   ) as unknown as SdkModules;
-}
-
-export function assertSdkModuleNames(modules: SdkModules): void {
-  const names = Object.keys(modules);
-  if (
-    names.length !== Object.keys(SDK_MODULE_SPECS).length ||
-    names.some((name) => !Object.hasOwn(SDK_MODULE_SPECS, name))
-  ) {
-    throw new Error("离线包的 OMP SDK 装载符号与 SdkModules 校验清单不一致。");
-  }
 }
