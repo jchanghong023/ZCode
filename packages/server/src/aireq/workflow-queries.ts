@@ -2,6 +2,7 @@
 import type {
   AIReqDocumentVersion,
   AIReqIRDocumentActivity,
+  AIReqMaterialView,
   AIReqNativeSessionRef,
   AIReqProject,
   AIReqReleaseSummary,
@@ -14,6 +15,11 @@ import { productionStore } from "./production-store.js";
 import { AIREQ_BACKEND } from "./backend.js";
 import { AIREQ_WORKSPACE_IDENTITY } from "./session-refs.js";
 import { mapProjectSettings, readProjectSetting } from "./project-settings.js";
+import {
+  liveMaterialDigest,
+  readDocumentSnapshot,
+  readProjectDocumentSource,
+} from "./document-versions.js";
 import type {
   NativeSessionRef,
   Project,
@@ -33,7 +39,7 @@ export function projectSummary(project: Project): AIReqProject {
   };
 }
 
-export function projectSystemRequirement(
+function projectSystemRequirement(
   requirement: AIReqSystemRequirement,
 ): AIReqSystemRequirement {
   const { id, projectId, irId, title, documentPath } = requirement;
@@ -66,7 +72,7 @@ export function irDocumentActivity(
 }
 
 /** 当前版本、来源活动与 SR 清单由文件读取提供，不回写工作流状态。 */
-export interface LiveRequirementFacts {
+interface LiveRequirementFacts {
   documentVersion?: AIReqDocumentVersion;
   materialDigest?: string;
   irDocument?: AIReqIRDocumentActivity;
@@ -88,7 +94,8 @@ export function projectRequirement(
     ...facts
   } = group;
   const activity = irDocumentActivity(group, live);
-  const documentVersion = live?.documentVersion ?? group.documentVersion;
+  // 已读取的文件投影具有权威性；目录故障不能回退成已迁移的旧版本。
+  const documentVersion = live ? live.documentVersion : group.documentVersion;
   const latestSnapshot = documentHistory.at(-1);
   return {
     ...facts,
@@ -116,6 +123,56 @@ export function projectRequirement(
           : review,
       ),
   };
+}
+
+export function projectLiveDocuments(requirements: readonly RequirementGroup[]) {
+  const liveFacts = new Map<RequirementGroup, LiveRequirementFacts>();
+  const materials: AIReqMaterialView[] = [];
+  const srs: AIReqSystemRequirement[] = [];
+  const sources = new Map<string, ReturnType<typeof readProjectDocumentSource>>();
+  const read = (requirement: RequirementGroup) => {
+    let source = sources.get(requirement.projectId);
+    if (source === undefined) {
+      source = readProjectDocumentSource(requirement.projectId);
+      sources.set(requirement.projectId, source);
+    }
+    return readDocumentSnapshot(requirement, source);
+  };
+
+  for (const requirement of requirements) {
+    const snapshot = read(requirement);
+    liveFacts.set(requirement, {
+      documentVersion: snapshot.version,
+      materialDigest: requirement.documentReviews.length
+        ? liveMaterialDigest(snapshot.materials)
+        : undefined,
+      irDocument: snapshot.irDocument,
+      srIds: snapshot.srs.map(({ id }) => id),
+    });
+    for (const file of snapshot.materials) materials.push(file);
+    for (const row of snapshot.srs) srs.push(projectSystemRequirement(row));
+    // 在文档区暴露故障路径，但不要把目录当成参与定版的文件。
+    for (const { path, reason, srId } of snapshot.directoryIssues) {
+      materials.push({
+        projectId: requirement.projectId,
+        irId: requirement.id,
+        path,
+        kind: srId === undefined ? "ir" : "solution",
+        ...(srId === undefined ? {} : { srId }),
+        valid: false,
+        sha256: "",
+        size: 0,
+        error: reason,
+      });
+    }
+  }
+  function isConfirmed(requirement: RequirementGroup): boolean {
+    if (!requirement.documentHistory.length) return false;
+    const live = liveFacts.get(requirement);
+    // 跨项目统计也采用隔离读取，一个异常目录不会打断整个工作流。
+    return Boolean((live ? live.documentVersion : read(requirement).version)?.confirmation);
+  }
+  return { liveFacts, materials, srs, isConfirmed };
 }
 
 function emptyRequirementCounts(): AIReqRequirementCounts {

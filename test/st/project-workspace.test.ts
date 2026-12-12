@@ -1,8 +1,19 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { AIREQ_ROLE_ADMINISTRATOR } from "@zcode/services/aireq";
+import { AIREQ_ROLE_ADMINISTRATOR, aireqIrRoot } from "@zcode/services/aireq";
 import { connectRedST, connectST, unique, waitUntil } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import {
@@ -152,6 +163,132 @@ it(
       });
     } finally {
       await Promise.all([client.close(), red.close()]);
+    }
+  },
+  config.timeoutMs,
+);
+
+async function withBlockedDirectory(path: string, read: () => Promise<void>) {
+  const backup = `${path}.${unique("st-directory-backup")}`;
+  await rename(path, backup);
+  try {
+    await writeFile(path, "not a directory", { flag: "wx" });
+    try {
+      await read();
+    } finally {
+      await rm(path);
+    }
+  } finally {
+    await rename(backup, path);
+  }
+}
+
+it(
+  "isolates material directory faults from other IRs, cross-project totals and settings",
+  async () => {
+    const client = await connectST(AIREQ_ROLE_ADMINISTRATOR);
+    try {
+      const healthy = await takeRequirement(client, {
+        configuredProject: true,
+        requireSibling: true,
+      });
+      const blocked = await takeRequirement(client, {
+        projectId: healthy.projectId,
+        releaseId: healthy.releaseId,
+      });
+      const other = requireConfig(
+        healthy.remote.view.projects.find(({ id }) => id !== healthy.projectId),
+        "材料故障隔离需要第二个只读项目",
+      );
+      await withProjectRepository(client, healthy.projectId, async (configured) => {
+        const workDirectory = requireConfig(configured.workDirectory, "项目工作目录");
+        const documents = join(workDirectory, "docs", "areq");
+        const healthyPath = join(documents, healthy.irId);
+        const blockedPath = join(documents, blocked.irId);
+        const healthyFile = join(healthyPath, "requirements.md");
+        const body = "# 项目材料\n\n保留相邻 IR 的需求正文。\n";
+        const confirm = (target: typeof healthy, snapshot: string) =>
+          client.command(
+            { type: "confirmDocumentVersion", ...target.selection, snapshot },
+            target.selection,
+          );
+        const healthyCreated = await mkdir(healthyPath, { recursive: true });
+        let blockedCreated: string | undefined;
+        let wroteHealthyFile = false;
+        try {
+          blockedCreated = await mkdir(blockedPath, { recursive: true });
+          await writeFile(healthyFile, body, { flag: "wx" });
+          wroteHealthyFile = true;
+          const preflight = await client.call("validateDocumentVersion", [healthy.selection]);
+          expect(preflight.issues).toEqual([]);
+          expect((await confirm(healthy, preflight.snapshot)).receipt.status).toBe("completed");
+          const baseline = await client.read({ projectId: other.id });
+          const confirmedBefore = requireConfig(
+            baseline.view.projectRequirementCounts?.[healthy.projectId],
+            "健康项目已定版统计",
+          ).confirmedRequirementCount;
+          expect(confirmedBefore).toBeGreaterThan(0);
+
+          await withBlockedDirectory(blockedPath, async () => {
+            const view = await client.read(healthy.selection);
+            expect(getMaterials(view, healthy)).toEqual([
+              expect.objectContaining({ content: body, valid: true }),
+            ]);
+            const path = aireqIrRoot(blocked.irId);
+            expect(getMaterials(view, blocked)).toEqual([
+              expect.objectContaining({ path, valid: false, error: expect.stringContaining(path) }),
+            ]);
+            const failed = await client.call("validateDocumentVersion", [blocked.selection]);
+            expect(failed).toMatchObject({ fileCount: 0, issues: [{ path, kind: "invalid" }] });
+            const result = await confirm(blocked, failed.snapshot);
+            expect(result).toMatchObject({
+              receipt: { status: "failed" },
+              documentValidation: failed,
+            });
+            await expect(client.call("proposals.syncToRedZone", [])).rejects.toThrow(path);
+          });
+
+          await withBlockedDirectory(documents, async () => {
+            const failed = await client.call("validateDocumentVersion", [healthy.selection]);
+            expect(failed).toMatchObject({
+              fileCount: 0,
+              issues: [{ path: "docs/areq", kind: "invalid" }],
+            });
+            const read = await client.read(healthy.selection);
+            expect(getProposal(read, healthy).documentVersion).toBeUndefined();
+            expect(getProposal(read, healthy).documentHistory).toEqual([
+              expect.objectContaining({ number: 1, confirmation: expect.any(Object) }),
+            ]);
+            const isolated = await client.read({ projectId: other.id });
+            expect(isolated.view.requirements.map(({ id }) => id)).toEqual(
+              baseline.view.requirements.map(({ id }) => id),
+            );
+            expect(
+              isolated.view.projectRequirementCounts?.[healthy.projectId]?.confirmedRequirementCount,
+            ).toBe(0);
+            expect(isolated.view.projects.find(({ id }) => id === healthy.projectId)).toEqual(
+              configured,
+            );
+            expect((await client.bootstrap()).projects.workspaces[healthy.projectId]).toMatchObject({
+              kind: "proposal",
+              path: healthy.remote.workspace.path,
+            });
+          });
+
+          const restored = await client.call("validateDocumentVersion", [healthy.selection]);
+          expect(restored).toMatchObject({ version: 1, issues: [] });
+          const restoredOther = await client.read({ projectId: other.id });
+          expect(
+            restoredOther.view.projectRequirementCounts?.[healthy.projectId]?.confirmedRequirementCount,
+          ).toBe(confirmedBefore);
+        } finally {
+          if (wroteHealthyFile) await rm(healthyFile);
+          if (healthyCreated) await rmdir(healthyPath);
+          if (blockedCreated) await rmdir(blockedPath);
+        }
+      });
+    } finally {
+      await client.close();
     }
   },
   config.timeoutMs,

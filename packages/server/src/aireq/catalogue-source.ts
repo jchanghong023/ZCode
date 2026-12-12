@@ -160,7 +160,6 @@ export function mergeRedSnapshot(
   state: WorkflowState,
   accepted: TransferPackage,
   previous: TransferPackage | undefined,
-  recoverQueuedBodies = false,
 ) {
   const next = structuredClone(state);
   const changedDocuments: RequirementGroup[] = [];
@@ -184,8 +183,7 @@ export function mergeRedSnapshot(
     for (const { source: ir, domainName, markdown, irDocument } of project.requirements) {
       const record = mergeSourceRequirement(project.id, ir, domainName, rows.get(ir.businessNo));
       const previousBody = priorMarkdown.get(`${project.id}\u0000${ir.businessNo}`);
-      const receivedBody = markdown ?? previousBody;
-      if (receivedBody !== undefined) {
+      if (markdown !== undefined) {
         const previousActivity = record.irDocument;
         const receivedActivity = irDocument ?? {};
         const changedActivity =
@@ -197,11 +195,8 @@ export function mergeRedSnapshot(
           record.irDocument = receivedActivity;
           activityChanged = true;
         }
-        if (receivedBody !== previousBody) {
+        if (markdown !== previousBody) {
           record.revision++;
-          changedDocuments.push(record);
-        } else if (recoverQueuedBodies) {
-          // 已写盘未提交水位的恢复投递；发布端按字节比对，不会重复写文件。
           changedDocuments.push(record);
         } else if (changedActivity) record.revision++;
       }

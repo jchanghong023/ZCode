@@ -5,11 +5,13 @@ import { digestValue } from "./content-digest.js";
 import { mergeRedSnapshot, projectionForRed, type AIReqCatalogue } from "./catalogue-source.js";
 import {
   catalogueFromTransfer,
-  mergeAcceptedMarkdown,
+  promotePendingTransfer,
   readAcceptedTransfer,
   readNewTransfer,
+  readPendingTransfer,
+  stageTransfer,
   transferFilename,
-  writeAcceptedTransfer,
+  type AcceptedTransfer,
   type ReceivedCatalogue,
   type TransferPackage,
 } from "./file-exchange.js";
@@ -29,10 +31,10 @@ interface WorkflowOwner {
 
 export function createRedZoneReceiver(owner: WorkflowOwner) {
   let received: ReceivedCatalogue | undefined;
-  let accepted: TransferPackage | undefined;
+  let accepted: AcceptedTransfer | undefined;
+  let pending: ReturnType<typeof readPendingTransfer>;
   let imported = new Map<string, string>();
   let projection: AIReqCatalogue | undefined;
-  let recovering = false;
 
   function updateImported(packet: TransferPackage | undefined): void {
     imported = new Map(
@@ -44,31 +46,17 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
     );
   }
 
-  function synchronize(store: ProductionStore): AIReqCatalogue {
-    if (!projection) {
-      received = store.get<ReceivedCatalogue>("received-catalogue");
-      accepted = readAcceptedTransfer(store);
-      // 写盘已完成但水位未提交时，重收的正文相同也必须补投递配置目录。
-      recovering =
-        accepted !== undefined &&
-        (received === undefined || accepted.data.sequence > received.sequence);
-      updateImported(recovering ? undefined : accepted);
-      projection = projectionForRed(received, owner.current());
-      syncProjectNames(projection.projects);
-    }
-    const packet = readNewTransfer(store, received);
-    if (!packet || (recovering && accepted && packet.data.sequence < accepted.data.sequence))
-      return projection;
-    const merged = mergeAcceptedMarkdown(packet, accepted);
+  function commit(
+    store: ProductionStore,
+    packet: AcceptedTransfer,
+    previous: TransferPackage | undefined,
+  ): void {
     const source = catalogueFromTransfer(packet);
     const { next, changedDocuments, activityChanged } = mergeRedSnapshot(
       owner.current(),
-      merged,
-      accepted,
-      recovering,
+      packet,
+      previous,
     );
-    // 正文先落盘再提交水位；崩溃后重收同一序号会得到相同的已接纳正文。
-    writeAcceptedTransfer(store, merged);
     // 同样的全量数据可能每五分钟抵达；只推进传输水位，保留无变化的工作流版本。
     const unchanged =
       received &&
@@ -81,15 +69,46 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
       store.set("workflow", next);
       for (const row of changedDocuments) owner.queueShared(store, next, row);
     })();
-    accepted = merged;
+    accepted = packet;
     received = source;
-    updateImported(accepted);
-    recovering = false;
-    if (unchanged) return projection;
+    updateImported(packet);
+    if (unchanged) return;
     owner.install(next);
     projection = projectionForRed(source, next);
     syncProjectNames(projection.projects);
     owner.notify(store);
+  }
+
+  function finishPending(store: ProductionStore): void {
+    if (!pending) return;
+    // 收件文件可能已被替换或清理，必须先从本地恢复原始水位和对应正文。
+    if (pending.data.sequence > (received?.sequence ?? 0)) commit(store, pending, accepted);
+    promotePendingTransfer(store);
+    pending = undefined;
+  }
+
+  function synchronize(store: ProductionStore): AIReqCatalogue {
+    if (!projection) {
+      received = store.get<ReceivedCatalogue>("received-catalogue");
+      pending = readPendingTransfer(store);
+      // SQLite 可能已提交，但待提交文件还未更名；此时它已是队列的正文来源。
+      accepted =
+        pending && pending.data.sequence === received?.sequence
+          ? pending
+          : readAcceptedTransfer(store);
+      updateImported(accepted?.data.sequence === received?.sequence ? accepted : undefined);
+      projection = projectionForRed(received, owner.current());
+      syncProjectNames(projection.projects);
+    }
+    // 旧版在事务前覆盖接纳文件；没有旧正文可比较时，重新排队校验已有正文。
+    if (accepted && accepted.data.sequence > (received?.sequence ?? 0))
+      commit(store, accepted, undefined);
+    finishPending(store);
+    const packet = readNewTransfer(store, received);
+    if (packet) {
+      pending = stageTransfer(store, packet, accepted);
+      finishPending(store);
+    }
     return projection;
   }
 

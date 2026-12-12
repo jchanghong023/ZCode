@@ -18,14 +18,15 @@ export function validateDocumentVersion(
 ): AIReqDocumentValidation {
   const scope = productionStore().zone === "yellow" ? "requirements" : "solution";
   const version = snapshot.version?.number;
-  const materials = snapshot.materials;
-  // 版本号不会随同版编辑变化；快照还须绑定需求和实际文件清单。
+  const { materials, directoryIssues } = snapshot;
+  // 版本号不会随同版编辑变化；快照还须绑定需求、实际文件清单与读取故障。
   const snapshotDigest = digestValue([
     scope,
     requirement.projectId,
     requirement.id,
     version,
     fileVersions(materials),
+    ...(directoryIssues.length ? [directoryIssues] : []),
   ]);
   if (expectedSnapshot !== undefined && expectedSnapshot !== snapshotDigest)
     throw businessRule("文档已变化，请重新检查当前版本。");
@@ -42,16 +43,21 @@ export function validateDocumentVersion(
   }
 
   const files = new Map(materials.map((file) => [file.path, file]));
-  const issues: AIReqDocumentValidation["issues"] = [];
+  const issues: AIReqDocumentValidation["issues"] = directoryIssues.map(({ path, reason }) => ({
+    kind: "invalid",
+    path,
+    reason,
+  }));
   const expectedPaths = [...required.keys()];
   if (scope === "solution") expectedPaths.push(dependencyPath);
   for (const path of expectedPaths) {
-    if (!files.has(path)) {
+    // 上级目录无法读取时不能断言下级文件不存在。
+    if (!files.has(path) && !directoryIssues.some((issue) => path.startsWith(`${issue.path}/`))) {
       issues.push({
         kind: "missing",
         path,
         reason:
-          path === dependencyPath && !srIds.length
+          path === dependencyPath && !srIds.length && !directoryIssues.length
             ? "请通过方案 Agent 生成至少一个 SR 及其依赖清单。"
             : "当前版本缺少此文件。",
       });
@@ -64,7 +70,7 @@ export function validateDocumentVersion(
     if (!reason && (!file.valid || !file.content?.trim())) {
       reason = "文件无效或正文为空。";
     }
-    if (!reason && path === dependencyPath) {
+    if (!reason && path === dependencyPath && !directoryIssues.length) {
       reason = srIds.length
         ? readSrDependencies({ ...requirement, srIds }, file).issue
         : "依赖清单须至少包含一个 SR。";

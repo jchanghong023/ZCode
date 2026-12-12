@@ -7,7 +7,6 @@ import {
   type AIReqCommandTarget,
   type AIReqDiscussionAgent,
   type AIReqMaterialReadRequest,
-  type AIReqMaterialView,
   type AIReqObjectRef,
   type AIReqOperationReceipt,
   type AIReqProjectRole,
@@ -23,18 +22,17 @@ import { businessRule } from "./errors.js";
 import { onProductionOpen, productionStore, type ProductionStore } from "./production-store.js";
 import { createRedZoneReceiver } from "./zone-receiver.js";
 import { createServiceLogger } from "@zcode/services/logger";
-import type { RequirementGroup, SystemRequirement, WorkflowState } from "./workflow-state.js";
+import type { RequirementGroup, WorkflowState } from "./workflow-state.js";
 import { createEventEmitter } from "./events.js";
 import {
   projectNativeContext,
   projectDirectory,
+  projectLiveDocuments,
   projectRequirementSummaries,
   projectRequirement,
   projectSummary,
-  projectSystemRequirement,
   readProjectWorkspace,
   readProjectWorkspaces,
-  type LiveRequirementFacts,
 } from "./workflow-queries.js";
 import { getEmployeeId, isEmployeeId } from "./identity.js";
 import {
@@ -64,8 +62,6 @@ import {
 import { readRequirementEdits } from "./requirement-operations.js";
 import { applyProposalMutation } from "./proposal-mutations.js";
 import {
-  liveMaterialDigest,
-  liveSrIds,
   readDocumentSnapshot,
   recordConfirmedVersion,
   refreshReviewStaleness,
@@ -361,11 +357,14 @@ export function captureRequirementList(catalogue: AIReqCatalogue): RequirementLi
     // 云龙目录只固定范围和来源字段；即使 IR 移出目录，工作流也保留其材料和确认历史。
     const requirement = target.current.get(item.id)!;
     const live = readDocumentSnapshot(requirement);
+    // 目录故障遮挡的正文不能作为缺失发送，否则接收端会得到不完整的交接。
+    const issue = live.directoryIssues[0];
+    if (issue) throw businessRule(issue.reason);
     const document = live.materials.find(
       (file) => file.path === requirement.documentPath && file.kind === "ir" && !file.srId,
     );
     if (document && (!document.valid || document.error || document.content === undefined))
-      throw businessRule(`需求 ${item.id} 的需求文档不可读取，请重试全量同步。`);
+      throw businessRule(document.error ?? `无法读取材料 ${document.path}。`);
     target.project.requirements.push({
       source,
       domainName: item.cloudFields?.domain,
@@ -586,29 +585,7 @@ export function readWorkflowState(
   const requirements = visible
     ? source.requirements.filter((item) => item.projectId === projectId)
     : [];
-  const liveFacts = new Map<RequirementGroup, LiveRequirementFacts>();
-  const materials: AIReqMaterialView[] = [];
-  const srs: SystemRequirement[] = [];
-  // 同一项目的多个文档页签共用本次文件读取；不构建持久化的材料投影。
-  for (const requirement of requirements) {
-    const snapshot = readDocumentSnapshot(requirement);
-    liveFacts.set(requirement, {
-      documentVersion: snapshot.version,
-      materialDigest: requirement.documentReviews.length
-        ? liveMaterialDigest(snapshot.materials)
-        : undefined,
-      irDocument: snapshot.irDocument,
-      srIds: liveSrIds(snapshot),
-    });
-    for (const file of snapshot.materials) materials.push(file);
-    for (const row of snapshot.srs) srs.push(row);
-  }
-  const summaries = projectRequirementSummaries(source, (requirement) => {
-    if (!requirement.documentHistory.length) return false;
-    const live = liveFacts.get(requirement);
-    const version = live ? live.documentVersion : readDocumentSnapshot(requirement).version;
-    return Boolean(version?.confirmation);
-  });
+  const { liveFacts, materials, srs, isConfirmed } = projectLiveDocuments(requirements);
   const view: AIReqWorkflowView = {
     revision: source.revision,
     roleAdministrator: getEmployeeId() === AIREQ_ROLE_ADMINISTRATOR,
@@ -619,12 +596,12 @@ export function readWorkflowState(
       name: readEmployeeName(member.employeeId),
     })),
     projects: source.projects.map(projectSummary),
-    ...summaries,
+    ...projectRequirementSummaries(source, isConfirmed),
     ...(catalogue?.failures.length ? { releaseReadFailures: catalogue.failures } : {}),
     requirements: requirements.map((item) =>
       projectRequirement(item, solution, liveFacts.get(item)),
     ),
-    srs: srs.map(projectSystemRequirement),
+    srs,
     materials,
   };
   return {
@@ -643,7 +620,9 @@ export function retryWorkflowMaterial(request: AIReqMaterialReadRequest): boolea
     (item) => item.projectId === projectId && item.releaseId === releaseId && item.id === irId,
   );
   if (!requirement) throw businessRule("材料不属于当前需求版本。");
-  const material = readDocumentSnapshot(requirement).materials.find((item) => item.path === path);
+  const snapshot = readDocumentSnapshot(requirement);
+  if (!sha256 && snapshot.directoryIssues.some((issue) => issue.path === path)) return false;
+  const material = snapshot.materials.find((item) => item.path === path);
   if (!material) throw businessRule("材料不属于当前需求版本。");
   if (material.sha256 !== sha256) throw businessRule("材料版本已变化，请重新读取当前版本。");
   return !material.error;
@@ -720,6 +699,9 @@ export function applyWorkflowAction(
     documentTarget = state.requirements[index]!;
     // 预检与提交共用本次读到的真实文件，不再把材料写进工作流再重读。
     documentSnapshot = readDocumentSnapshot(documentTarget);
+    const directoryIssue = documentSnapshot.directoryIssues[0];
+    if (action.type === "reviewDocuments" && directoryIssue)
+      throw businessRule(directoryIssue.reason);
     if (action.type === "confirmDocumentVersion" && documentSnapshot.version?.confirmation)
       throw businessRule("当前版本已定版，不能再次确认。");
   }

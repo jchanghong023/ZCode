@@ -25,6 +25,7 @@ import {
 } from "node:path";
 import {
   AIREQ_MATERIAL_ROOT,
+  aireqIrRoot,
   aireqMaterialPath,
   type AIReqMaterialView,
 } from "@zcode/services/aireq";
@@ -123,15 +124,53 @@ export async function prepareProjectDocuments(
   await ensureSharedDirectory(documents);
 }
 
+export interface DocumentDirectoryIssue {
+  path: string;
+  reason: string;
+  srId?: string;
+}
+
+function unreadableDirectory(path: string, reason: string, srId?: string): DocumentDirectoryIssue {
+  return { path, reason: `无法读取目录 ${path}：${reason}`, srId };
+}
+
+export function inspectProjectDocumentDirectory(
+  storageDirectory: string,
+  workDirectory = storageDirectory,
+): { path: string } | { issue: DocumentDirectoryIssue } {
+  const failedWorkspace = (reason: string) => ({
+    issue: unreadableDirectory(AIREQ_MATERIAL_ROOT, `项目工作目录 ${workDirectory} ${reason}`),
+  });
+  // 配置仍然可读；真实路径被移走或改指时，只把该项目的材料标为不可读。
+  let actual: string;
+  try {
+    actual = realpathSync(workDirectory);
+  } catch {
+    return failedWorkspace("不可访问。");
+  }
+  if (relative(storageDirectory, actual)) return failedWorkspace("已变化，请重新配置。");
+  try {
+    directory(storageDirectory);
+  } catch {
+    return failedWorkspace("不可访问或不是普通目录。");
+  }
+  for (const path of [dirname(AIREQ_MATERIAL_ROOT), AIREQ_MATERIAL_ROOT]) {
+    try {
+      directory(join(storageDirectory, path));
+    } catch {
+      return { issue: unreadableDirectory(path, "不存在、不可访问或不是普通目录。") };
+    }
+  }
+  return { path: join(storageDirectory, AIREQ_MATERIAL_ROOT) };
+}
+
 export function projectDocumentDirectory(
   storageDirectory: string,
   workDirectory = storageDirectory,
 ): string {
-  if (relative(storageDirectory, realpathSync(workDirectory)))
-    throw businessRule("项目工作目录已变化，请重新配置。");
-  const documents = join(storageDirectory, AIREQ_MATERIAL_ROOT);
-  directory(dirname(documents));
-  return directory(documents);
+  const result = inspectProjectDocumentDirectory(storageDirectory, workDirectory);
+  if ("issue" in result) throw businessRule(result.issue.reason);
+  return result.path;
 }
 
 function discardSnapshot(path: string) {
@@ -219,16 +258,32 @@ function markdownTitle(content: string | undefined, id: string): string | undefi
   return title && title !== id ? title : undefined;
 }
 
+export interface ProjectDocumentRead {
+  materials: AIReqMaterialView[];
+  srs: SystemRequirement[];
+  directoryIssues: DocumentDirectoryIssue[];
+  requirementUpdatedAt?: string;
+}
+
 export function readProjectDocuments(
   documents: string,
   projectId: string,
   irId: string,
   zone: DeploymentZone,
-): { materials: AIReqMaterialView[]; srs: SystemRequirement[]; requirementUpdatedAt?: string } {
-  const { path } = irDirectory(documents, irId);
+): ProjectDocumentRead {
   const materials: AIReqMaterialView[] = [];
   const srs: SystemRequirement[] = [];
-  if (!path) return { materials, srs };
+  const directoryIssues: DocumentDirectoryIssue[] = [];
+  const irRoot = aireqIrRoot(irId);
+  const result = { materials, srs, directoryIssues };
+  let path: string | undefined;
+  try {
+    path = irDirectory(documents, irId).path;
+  } catch {
+    // IR 路径被占用或不可访问不是缺正文；仅该 IR 的读取受影响。
+    directoryIssues.push(unreadableDirectory(irRoot, "不可访问或不是普通目录。"));
+  }
+  if (!path) return result;
   let requirementUpdatedAt: string | undefined;
   function badMaterial(
     path: string,
@@ -301,16 +356,30 @@ export function readProjectDocuments(
   }
 
   readMaterial(path, "requirements.md", "ir");
-  if (zone === "yellow") return { materials, srs, requirementUpdatedAt };
+  const live = { ...result, requirementUpdatedAt };
+  if (zone === "yellow") return live;
   readMaterial(path, "sr-dependencies.json", "solution");
-  const entries = readdirSync(path, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name),
-  );
+  let entries;
+  try {
+    entries = readdirSync(directory(path), { withFileTypes: true });
+  } catch {
+    // 枚举失败不丢弃此前已读的需求正文和依赖清单。
+    directoryIssues.push(unreadableDirectory(irRoot, "无法枚举 SR 目录。"));
+    return live;
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     const id = entry.name;
     if (!entry.isDirectory() || !isProjectPathSegment(id)) continue;
     const root = join(path, id);
-    const files = new Set(readdirSync(directory(root)));
+    let files: Set<string>;
+    try {
+      files = new Set(readdirSync(directory(root)));
+    } catch {
+      // 只标记不可枚举的 SR，继续检查同一 IR 下的其他 SR。
+      directoryIssues.push(unreadableDirectory(`${irRoot}/${id}`, "无法枚举材料。", id));
+      continue;
+    }
     if (!solutionFiles.some(([name]) => files.has(name))) continue;
     let spec: string | undefined;
     let proposal: string | undefined;
@@ -328,5 +397,5 @@ export function readProjectDocuments(
       documentPath: aireqMaterialPath(irId, "spec.md", id),
     });
   }
-  return { materials, srs, requirementUpdatedAt };
+  return live;
 }

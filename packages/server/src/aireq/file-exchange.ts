@@ -17,7 +17,8 @@ import type {
 } from "./requirement-list-transfer.js";
 
 export const transferFilename = "aireq-transfer.json";
-export const acceptedTransferFilename = "aireq-transfer-accepted.json";
+const acceptedTransferFilename = "aireq-transfer-accepted.json";
+const pendingTransferFilename = "aireq-transfer-pending.json";
 
 const requirement = z.strictObject({
   source: cloudRequirementSchema.refine(
@@ -40,7 +41,11 @@ const payload = z.strictObject({
   projects: z.array(cloudProjectSchema.extend({ requirements: z.array(requirement) }).strict()),
 });
 const envelope = z.strictObject({ digest: z.string().regex(/^[\da-f]{64}$/), data: payload });
+const pendingEnvelope = envelope.extend({ sourceDigest: envelope.shape.digest });
+const acceptedEnvelope = pendingEnvelope.partial({ sourceDigest: true });
 export type TransferPackage = z.infer<typeof envelope>;
+type PendingTransfer = z.infer<typeof pendingEnvelope>;
+export type AcceptedTransfer = z.infer<typeof acceptedEnvelope>;
 
 export interface ReceivedCatalogue {
   sequence: number;
@@ -52,10 +57,14 @@ export interface ReceivedCatalogue {
   }[];
 }
 
-export function catalogueFromTransfer({ data, digest }: TransferPackage): ReceivedCatalogue {
+export function catalogueFromTransfer({
+  data,
+  digest,
+  sourceDigest,
+}: AcceptedTransfer): ReceivedCatalogue {
   return {
     sequence: data.sequence,
-    digest,
+    digest: sourceDigest ?? digest,
     projects: data.projects.map((project) => ({
       ...project,
       requirements: project.requirements.map(({ source, domainName }) => ({ source, domainName })),
@@ -65,44 +74,50 @@ export function catalogueFromTransfer({ data, digest }: TransferPackage): Receiv
 
 type AcceptedRequirement = TransferPackage["data"]["projects"][number]["requirements"][number];
 
-/** 已接纳正文只存 SQLite 旁的本地单一载荷（store.root），不写入数据库，也不写只读收件目录。 */
-export function mergeAcceptedMarkdown(
+function mergeAcceptedMarkdown(
   packet: TransferPackage,
   previous: TransferPackage | undefined,
-): TransferPackage {
+): PendingTransfer {
+  if (!previous) return { ...packet, sourceDigest: packet.digest };
   const previousByIr = new Map<string, AcceptedRequirement>();
-  for (const project of previous?.data.projects ?? []) {
+  for (const project of previous.data.projects) {
     for (const item of project.requirements)
       previousByIr.set(`${project.id}\u0000${item.source.businessNo}`, item);
   }
+  let carriedBody = false;
   const data = {
     ...packet.data,
     projects: packet.data.projects.map((project) => ({
       ...project,
       requirements: project.requirements.map((item) => {
+        // 正文与来源信息属于同一次保存，只有未附正文时才一起沿用。
+        if (item.markdown !== undefined) return item;
         const carried = previousByIr.get(`${project.id}\u0000${item.source.businessNo}`);
-        return {
-          ...item,
-          markdown: item.markdown ?? carried?.markdown,
-          irDocument: item.irDocument ?? carried?.irDocument,
-        };
+        if (carried?.markdown === undefined) return item;
+        carriedBody = true;
+        return { ...item, markdown: carried.markdown, irDocument: carried.irDocument };
       }),
     })),
   };
-  return { data, digest: digestValue(data) };
+  return carriedBody
+    ? { data, digest: digestValue(data), sourceDigest: packet.digest }
+    : { ...packet, sourceDigest: packet.digest };
 }
 
-export function readAcceptedTransfer(store: ProductionStore): TransferPackage | undefined {
+function readLocalTransfer<T extends TransferPackage>(
+  path: string,
+  schema: z.ZodType<T>,
+): T | undefined {
   let bytes: string;
   try {
-    bytes = readFileSync(join(store.root, acceptedTransferFilename), "utf8");
+    bytes = readFileSync(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw businessRule("无法读取红区已接纳的交接正文。");
   }
-  let packet: TransferPackage;
+  let packet: T;
   try {
-    packet = envelope.parse(JSON.parse(bytes));
+    packet = schema.parse(JSON.parse(bytes));
   } catch {
     throw businessRule("已接纳交接正文的数据格式无效。");
   }
@@ -111,15 +126,33 @@ export function readAcceptedTransfer(store: ProductionStore): TransferPackage | 
   return packet;
 }
 
-export function writeAcceptedTransfer(store: ProductionStore, packet: TransferPackage): void {
+export function readAcceptedTransfer(store: ProductionStore): AcceptedTransfer | undefined {
+  return readLocalTransfer(join(store.root, acceptedTransferFilename), acceptedEnvelope);
+}
+
+export function readPendingTransfer(store: ProductionStore): PendingTransfer | undefined {
+  return readLocalTransfer(join(store.root, pendingTransferFilename), pendingEnvelope);
+}
+
+export function stageTransfer(
+  store: ProductionStore,
+  packet: TransferPackage,
+  previous: TransferPackage | undefined,
+): PendingTransfer {
+  const pending = mergeAcceptedMarkdown(packet, previous);
   const staging = join(store.root, randomUUID() + ".tmp");
   try {
-    writeFileSync(staging, JSON.stringify(packet), { flag: "wx", mode: 0o600, flush: true });
-    renameSync(staging, join(store.root, acceptedTransferFilename));
+    writeFileSync(staging, JSON.stringify(pending), { flag: "wx", mode: 0o600, flush: true });
+    renameSync(staging, join(store.root, pendingTransferFilename));
   } catch (error) {
     rmSync(staging, { force: true });
     throw error;
   }
+  return pending;
+}
+
+export function promotePendingTransfer(store: ProductionStore): void {
+  renameSync(join(store.root, pendingTransferFilename), join(store.root, acceptedTransferFilename));
 }
 
 function checkedPayload(snapshot: RequirementListSnapshot, sequence: number) {
