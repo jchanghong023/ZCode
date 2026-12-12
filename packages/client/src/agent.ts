@@ -1,4 +1,4 @@
-import { ProxyChannel } from "@zcode/rpc";
+import { ProxyChannel, type IChannelClient } from "@zcode/rpc";
 import {
   IFileService,
   IProjectService,
@@ -40,15 +40,11 @@ export interface ChatMentionSources {
 const agentMembers = new Set([...WEB_CHAT_AGENT_METHODS, ...WEB_AIREQ_AGENT_EVENTS]);
 const modelSelectionMembers = new Set(WEB_MODEL_SELECTION_METHODS);
 
-export async function connectWebChatAgent(
-  url: string,
-  options?: WebSocketConnectionOptions,
-): Promise<{
+export function createWebChatAgent(client: IChannelClient): {
   agent: WebChatAgent;
   getModelCatalog: () => Promise<WebModelSelectionView>;
   mentions: ChatMentionSources;
-}> {
-  const client = await connectWebSocketChannel(url, options);
+} {
   const models = ProxyChannel.toService<WebModelSelectionService>(
     client.getChannel(IModelSelectionService.channelName),
     { members: modelSelectionMembers },
@@ -71,4 +67,8 @@ export async function connectWebChatAgent(
       readSessionTree: () => projects.readTree(),
     },
   };
+}
+
+export async function connectWebChatAgent(url: string, options?: WebSocketConnectionOptions) {
+  return createWebChatAgent(await connectWebSocketChannel(url, options));
 }

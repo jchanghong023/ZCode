@@ -1,0 +1,133 @@
+.android-chat-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 48px;
+  block-size: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--subtle);
+  cursor: pointer;
+}
+
+.android-chat-icon:active {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+.android-chat-settings {
+  position: fixed;
+  inset: auto 0 0;
+  width: min(100%, 29rem);
+  max-width: none;
+  max-height: calc(100dvh - 16px);
+  margin: 0 auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--panel);
+  color: var(--foreground);
+}
+
+.android-chat-settings::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.android-chat-settings-form {
+  display: grid;
+  gap: 16px;
+  padding: 12px 20px max(20px, env(safe-area-inset-bottom));
+}
+
+.android-chat-settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.android-chat-settings-header h2 {
+  margin: 0;
+  font-size: var(--text-ui-lg);
+  font-weight: 600;
+}
+
+.android-chat-profiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.android-chat-profiles button,
+.android-chat-save,
+.android-chat-address-field input {
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--subtle) 60%, var(--panel));
+  border-radius: 8px;
+  font: inherit;
+}
+
+.android-chat-profiles button {
+  background: transparent;
+  color: var(--subtle);
+  cursor: pointer;
+}
+
+.android-chat-profiles button[aria-pressed="true"] {
+  border-color: var(--focus);
+  background: var(--selected);
+  color: var(--foreground);
+}
+
+.android-chat-address-field {
+  display: grid;
+  gap: 6px;
+}
+
+.android-chat-address-field label {
+  font-weight: 500;
+}
+
+.android-chat-address-field input {
+  width: 100%;
+  min-width: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.android-chat-address-field input::placeholder {
+  color: var(--subtle);
+}
+
+.android-chat-address-field input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.android-chat-address-field p {
+  margin: 0;
+  color: var(--error);
+}
+
+.android-chat-save {
+  border-color: transparent;
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.android-chat-settings :disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.android-chat-settings :focus-visible,
+.android-chat-icon:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

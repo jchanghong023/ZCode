@@ -74,6 +74,8 @@ bun run dev --zone yellow --use-clouddragon   # 黄区，已能独立认证的�
 
 从相应实例打开 `/chat` 即可匿名使用个人聊天，工作目录根沿用 `ZCODE_SERVER_WORKSPACE` 或服务工作目录；会话范围见[Web Agent 聊天](docs/specs/web-agent-chat.md)。
 
+个人 Chat 的安卓 APK 独立构建，见[安卓 App 构建说明](android-chat/README.md)。APK 内置聊天界面，服务器地址在 App 内设置；AIReq 仍通过电脑浏览器使用。
+
 手工复现 [Task 子代理用例](docs/testing/unit-test-quality.md#无头浏览器-e2e)：运行 `bun run dev`，打开启动输出中的 `/chat` 地址，新建会话并保留默认开发模型，原样发送 `E2E delegate to child.`（包括句末英文句号）。这个示例应经真实 OMP SDK 执行 Task，并在输入框上方显示主代理与子代理的切换栏；不需要改模型或启动 Playwright。其他输入不保证触发 Task 或得到固定回复。
 
 验证后台 Task 时，在新会话中选择开发工作区下的 `background-task` 目录（黄区默认是 `.zcode-runtime/dev/yellow/workspace/background-task`），保留默认开发模型，原样发送 `E2E delegate to background child.`。主代理回复已分配后，子代理仍在执行；此时刷新网页，等约 12 秒，再从最近会话打开原会话，检查主代理收到结果、Task 显示已执行且只有一个对应子代理，打开该子代理可读到独立回复。只在该示例项目启用 OMP 异步任务，普通开发工作区仍使用同步 Task 示例。

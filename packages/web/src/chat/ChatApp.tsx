@@ -37,7 +37,11 @@ import {
 } from "@zcode/ui/web-chat-view";
 import { ChatComposer } from "./ChatComposer.js";
 import { ChatProjectPicker } from "./ChatProjectPicker.js";
-import { useAgentConnection, type AgentConnection } from "./useAgentConnection.js";
+import {
+  useAgentConnection,
+  type AgentConnection,
+  type ChatConnectionFactory,
+} from "./useAgentConnection.js";
 import { conversationCommand, submitConversationCommand, useChatInput } from "./useChatInput.js";
 import { useCommandCatalog } from "./useCommandCatalog.js";
 import { useConversation } from "./useConversation.js";
@@ -92,6 +96,7 @@ function ChatPane({
   projectPaths,
   compact,
   mobileNavigation,
+  headerActions,
 }: {
   input: ReturnType<typeof useChatInput>;
   connection: AgentConnection | null;
@@ -100,6 +105,7 @@ function ChatPane({
   projectPaths: readonly string[];
   compact: boolean;
   mobileNavigation: ReactNode;
+  headerActions?: ReactNode;
 }) {
   const { target, directory, draft, draftModel, setDraftModel } = input;
   const conversation = useConversation(connection, target);
@@ -346,6 +352,7 @@ function ChatPane({
           </div>
         )}
         {compact && composerNotices}
+        {headerActions && <div className="chat-header-actions">{headerActions}</div>}
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col @container/conversation">
         {!viewingChild && target && conversation.plan && (
@@ -558,10 +565,19 @@ function ChatPane({
   );
 }
 
-export function ChatApp() {
-  const { clientId, connection, status, reconnect } = useAgentConnection();
+export interface ChatAppProps {
+  /** 默认使用浏览器同源连接；null 表示宿主尚未提供连接。 */
+  connect?: ChatConnectionFactory | null;
+  headerActions?: ReactNode;
+  /** 用独立范围装配不同服务端的草稿和提示历史。 */
+  draftScope?: string;
+}
+
+export function ChatApp({ connect, headerActions, draftScope }: ChatAppProps) {
+  const { clientId, connection, status, reconnect } = useAgentConnection(connect);
   const recent = useRecentSessions(connection);
-  const input = useChatInput(clientId, connection, recent.invalidate);
+  const draftClient = draftScope ? JSON.stringify([clientId, draftScope]) : clientId;
+  const input = useChatInput(draftClient, connection, recent.invalidate);
   const { target: selected } = input;
   const onActivity = recent.invalidate;
   const { compact, shellRef } = useChatViewport();
@@ -722,10 +738,11 @@ export function ChatApp() {
         key={input.draftKey}
         input={input}
         connection={connection}
-        draftNamespace={`chat:${clientId}`}
+        draftNamespace={`chat:${draftClient}`}
         onActivity={onActivity}
         projectPaths={recent.projectPaths}
         compact={compact}
+        headerActions={headerActions}
         mobileNavigation={
           <div className="mobile-chat-navigation">
             <Button

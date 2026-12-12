@@ -250,6 +250,11 @@ body {
   font-size: inherit;
   font-weight: 600;
 }
+.chat-header-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
 .workspace-chip {
   display: flex;
   align-items: center;
@@ -380,6 +385,15 @@ body {
     gap: 0 8px;
     min-height: 0;
     padding: 4px 12px;
+  }
+
+  .conversation-header:has(> .chat-header-actions) {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .chat-header-actions {
+    grid-column: 4;
+    grid-row: 1;
   }
 
   .conversation-title {
@@ -517,6 +531,10 @@ body {
     /* 反馈仍可看到和滚动，但不占用输入坞或再增加一整行。 */
     .conversation-header:has(> .composer-notices) {
       grid-template-columns: auto repeat(2, minmax(0, 1fr));
+    }
+
+    .conversation-header:has(> .composer-notices):has(> .chat-header-actions) {
+      grid-template-columns: auto repeat(2, minmax(0, 1fr)) auto;
     }
 
     .conversation-header:has(> .composer-notices) > .workspace-chip {

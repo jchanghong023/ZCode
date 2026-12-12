@@ -8,7 +8,7 @@ web
 
 ## Users
 
-- **个人 Chat（`/chat`）**供个人使用，可通过电脑或手机浏览器与自己电脑上的 OMP Agent 对话。
+- **个人 Chat（`/chat`）**供个人使用，可通过电脑或手机浏览器、安卓 App 与自己电脑上的 OMP Agent 对话。
 - **AIReq** 是芯片团队的协作工作台。团队负责人和业务、开发、测试同事在电脑浏览器上使用。
 
 ## Product Purpose

@@ -2,5 +2,5 @@ export const webAgentChatModule = {
   id: "web-agent-chat",
   requires: ["client", "shared", "ui", "web-platform"],
   provides: ["web-agent-chat"],
-  publicEntrypoints: ["main.tsx"],
+  publicEntrypoints: ["index.tsx", "main.tsx"],
 } as const;

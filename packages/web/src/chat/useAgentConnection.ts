@@ -10,7 +10,7 @@ import { V4_WIRE_PROTOCOL_VERSION, webHelloMessageSchema } from "@zcode/shared/z
 
 const clientKey = "zcode-web-chat-client";
 
-function getBrowserId(): string {
+export function getWebChatClientId(): string {
   try {
     const saved = localStorage.getItem(clientKey);
     if (saved) return saved;
@@ -29,26 +29,55 @@ export interface AgentConnection {
   modelCatalog: WebModelSelectionView;
 }
 
+export type ChatConnectionFactory = (options: {
+  clientId: string;
+  signal: AbortSignal;
+  onClose: () => void;
+}) => Promise<AgentConnection>;
+
+export async function initializeChatConnection(
+  clientId: string,
+  { agent, getModelCatalog, mentions }: Awaited<ReturnType<typeof connectWebChatAgent>>,
+): Promise<AgentConnection> {
+  const hello = webHelloMessageSchema.parse(await agent.helloConversationV4());
+  if (hello.protocolVersion !== V4_WIRE_PROTOCOL_VERSION)
+    throw new Error("Agent protocol mismatch");
+  await agent.initializeConversationV4({
+    kind: "clientHello",
+    protocolVersion: hello.protocolVersion,
+    clientId,
+  });
+  const modelCatalog = await getModelCatalog();
+  return { agent, clientId, modelCatalog, mentions };
+}
+
+const connectBrowserChat: ChatConnectionFactory = async ({ clientId, signal, onClose }) => {
+  const url = new URL("/ws/chat", location.origin);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("clientId", clientId);
+  return initializeChatConnection(
+    clientId,
+    await connectWebChatAgent(url.toString(), { signal, onClose }),
+  );
+};
+
 type ConnectionView = {
   connection: AgentConnection | null;
   status: "connecting" | "connected" | "reconnecting" | "offline";
 };
 
-export function useAgentConnection() {
-  const [clientId] = useState(getBrowserId);
+export function useAgentConnection(connect: ChatConnectionFactory | null = connectBrowserChat) {
+  const [clientId] = useState(getWebChatClientId);
   const [retry, setRetry] = useState(0);
   const [view, setView] = useState<ConnectionView>({ connection: null, status: "connecting" });
 
   useEffect(() => {
+    if (!connect) return;
     const lifetime = new AbortController();
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const delays = [500, 1000, 2000, 4000, 8000];
-    const url = new URL("/ws/chat", location.origin);
-    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    url.searchParams.set("clientId", clientId);
-
-    async function connect(): Promise<void> {
+    const start = async (): Promise<void> => {
       timer = undefined;
       const transport = new AbortController();
       const signal = AbortSignal.any([lifetime.signal, transport.signal]);
@@ -59,39 +88,31 @@ export function useAgentConnection() {
         transport.abort();
         const delay = delays[attempt++];
         setView({ connection: null, status: delay === undefined ? "offline" : "reconnecting" });
-        if (delay !== undefined) timer = setTimeout(() => void connect(), delay);
+        if (delay !== undefined) timer = setTimeout(() => void start(), delay);
       };
       try {
-        const { agent, getModelCatalog, mentions } = await connectWebChatAgent(url.toString(), {
+        const connection = await connect({
+          clientId,
           signal,
           onClose: reconnect,
         });
-        const hello = webHelloMessageSchema.parse(await agent.helloConversationV4());
-        if (hello.protocolVersion !== V4_WIRE_PROTOCOL_VERSION)
-          throw new Error("Agent protocol mismatch");
-        await agent.initializeConversationV4({
-          kind: "clientHello",
-          protocolVersion: hello.protocolVersion,
-          clientId,
-        });
-        const modelCatalog = await getModelCatalog();
         if (signal.aborted) return;
         attempt = 0;
-        setView({ connection: { agent, clientId, modelCatalog, mentions }, status: "connected" });
+        setView({ connection, status: "connected" });
       } catch {
         reconnect();
       }
-    }
+    };
 
-    void connect();
+    void start();
     return () => {
       lifetime.abort();
       clearTimeout(timer);
     };
-  }, [clientId, retry]);
+  }, [clientId, connect, retry]);
 
   return {
-    ...view,
+    ...(connect ? view : { connection: null, status: "offline" as const }),
     clientId,
     reconnect: () => {
       setView({ connection: null, status: "reconnecting" });

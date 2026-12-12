@@ -1,0 +1,20 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "lib": ["es2025", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@zcode/web/chat": ["../../packages/web/src/chat/index.tsx"]
+    }
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../packages/client" },
+    { "path": "../../packages/rpc" },
+    { "path": "../../packages/shared" },
+    { "path": "../../packages/ui" }
+  ]
+}
