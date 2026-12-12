@@ -25,12 +25,29 @@ export function createEmployeeEntry(): EmployeeEntryContract {
   let employeeNumber: string | null = null;
   let persistenceError: string | null = null;
   const listeners = new Set<() => void>();
+  const clearSavedAccount = () => {
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+      persistenceError = null;
+    } catch {
+      persistenceError = "无法清除浏览器保存的账号，请在浏览器设置中清除本站会话存储。";
+    }
+  };
+
   try {
-    const cached = sessionStorage.getItem(STORAGE_KEY)?.trim().toLowerCase() ?? "";
-    // 缓存与新输入必须使用同一格式规则，旧的非空脏值不能绕过登录门禁。
-    employeeNumber = EMPLOYEE_ID.test(cached) ? cached : null;
-    if (cached && !employeeNumber) sessionStorage.removeItem(STORAGE_KEY);
-    // 旧产品登录缓存不能继续参与浏览器状态恢复；模型/工具凭据不在此清理。
+    const cached = sessionStorage.getItem(STORAGE_KEY)?.trim().toLowerCase();
+    // 缓存与新输入必须使用同一格式规则，旧的脏值不能绕过登录门禁。
+    if (cached !== undefined) {
+      if (EMPLOYEE_ID.test(cached)) employeeNumber = cached;
+      else clearSavedAccount();
+    }
+  } catch {
+    persistenceError = "无法读取浏览器保存的账号，请手动输入账号。";
+  }
+
+  // 旧产品的 localStorage 清理失败不代表当前标签页的会话账号无法保存或恢复。
+  // 只清理旧登录状态，模型/工具凭据不在此清理。
+  try {
     for (const key of [
       "oauth:active_provider",
       "zcodejwttoken",
@@ -44,8 +61,8 @@ export function createEmployeeEntry(): EmployeeEntryContract {
       ]),
     ])
       localStorage.removeItem(key);
-  } catch {
-    persistenceError = "浏览器存储不可用，本次账号不能在刷新后恢复。";
+  } catch (cause) {
+    logger.warn("[web] Failed to clear legacy login storage", cause);
   }
   const publish = () => listeners.forEach((listener) => listener());
   return {
@@ -60,18 +77,16 @@ export function createEmployeeEntry(): EmployeeEntryContract {
       if (!EMPLOYEE_ID.test(next)) return;
       try {
         sessionStorage.setItem(STORAGE_KEY, next);
+        // 存储恢复后应撤下上次失败的提示，避免将已保存账号误报为未保存。
+        persistenceError = null;
       } catch {
-        persistenceError = "浏览器存储不可用，本次账号不能在刷新后恢复。";
+        persistenceError = "无法保存当前账号，刷新后可能需要重新输入。";
       }
       employeeNumber = next;
       publish();
     },
     leave() {
-      try {
-        sessionStorage.removeItem(STORAGE_KEY);
-      } catch {
-        persistenceError = "无法清除浏览器保存的账号，请在浏览器设置中清除本站会话存储。";
-      }
+      clearSavedAccount();
       employeeNumber = null;
       publish();
     },
@@ -99,8 +114,18 @@ export function EmployeeEntry({
       <EmployeeLoginScreen owner={owner} employeeNumber={employeeNumber} connection={connection} />
     );
   }
-  // 修复原因：入口中间层必须保持 flex 高度约束，否则长表会把侧栏页脚推到视口外。
-  return <div className="flex min-h-0 flex-1 flex-col">{children}</div>;
+  // 入口中间层保持 flex 高度约束，避免长表将侧栏页脚推出视口。
+  // 连接成功可能早于用户看到入口提示；保存失败仍须告知用户刷新后可能要重输。
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {owner.persistenceError && (
+        <div className="mx-4 mt-2 shrink-0">
+          <EntryError>{owner.persistenceError}</EntryError>
+        </div>
+      )}
+      {children}
+    </div>
+  );
 }
 
 function EntryError({ id, children }: { id?: string; children: ReactNode }) {

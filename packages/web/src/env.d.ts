@@ -8,8 +8,6 @@ interface ImportMetaEnv {
   readonly BASE_URL: string;
   readonly DEV: boolean;
   readonly PROD: boolean;
-  readonly VITE_ZCODE_BASE_URL?: string;
-  readonly VITE_ZCODE_ENDPOINT_ORIGIN?: string;
   readonly VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE?: string;
 }
 

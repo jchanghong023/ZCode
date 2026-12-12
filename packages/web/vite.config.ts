@@ -6,9 +6,6 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { thirdPartyNoticesVitePlugin } from "../../scripts/third-party-notices.mjs";
-// Bugfix: Vite 配置在 Node 加载期执行，不能导入 @zcode/shared 根入口。
-// 根入口包含 NodeNext 风格的源码 re-export，Node 会按真实文件查找 .js 并在 bootstrap 阶段失败。
-import { resolveRuntimeZCodeEndpointOrigin } from "@zcode/shared/zcodeEndpoint";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = resolve(HERE, "../..");
@@ -28,16 +25,8 @@ function resolveZCodeEnv(value: string | undefined): "test" | "production" {
 }
 
 export default defineConfig(({ mode }) => {
-  // `.env*` 只提供链接常量；当前产品环境由启动脚本或 CI 注入 ZCODE_ENV。
-  // 启动脚本通过 process.env 显式选择 test/production；它必须优先于 .env 文件，
-  // 否则 share:test 可能被 mode 的旧配置误解析到错误 endpoint。
   const env = { ...loadEnv(mode, REPO_ROOT, ""), ...process.env };
   const zcodeEnv = resolveZCodeEnv(env.ZCODE_ENV);
-  const endpointEnv = {
-    ...env,
-    ZCODE_ENV: zcodeEnv,
-  };
-  const zcodeEndpointOrigin = resolveRuntimeZCodeEndpointOrigin(endpointEnv);
   const backendPort = Number(env.PORT || 3032);
   // 指定网卡时后端不监听回环；Vite 必须代理到同一监听地址。
   const bindAddress = env.ZCODE_SERVER_HOST?.trim() || "0.0.0.0";
@@ -148,9 +137,6 @@ export default defineConfig(({ mode }) => {
       __ZCODE_MIN_COMPATIBLE_VERSION__: JSON.stringify(minCompatibleVersion),
       __ZCODE_COMMIT__: JSON.stringify(env.ZCODE_COMMIT || "unknown"),
       __ZCODE_ENV__: JSON.stringify(zcodeEnv),
-      "import.meta.env.VITE_ZCODE_BASE_URL": JSON.stringify(zcodeEndpointOrigin),
-      // 兼容旧 Web runtime 读取名；新代码统一读 VITE_ZCODE_BASE_URL。
-      "import.meta.env.VITE_ZCODE_ENDPOINT_ORIGIN": JSON.stringify(zcodeEndpointOrigin),
       "import.meta.env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE": JSON.stringify(
         env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE?.trim() ?? "",
       ),

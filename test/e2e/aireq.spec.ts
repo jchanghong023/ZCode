@@ -519,6 +519,98 @@ test("工号入口在失焦或粘贴后提示格式，修正后可回车进入�
   await expect(page.getByRole("combobox", { name: "项目", exact: true })).toBeVisible();
 });
 
+test("旧登录缓存清理失败不提示会话存储错误，刷新仍恢复账号", async ({ page }) => {
+  await page.addInitScript(() => {
+    const removeItem = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (this: Storage, key) {
+      if (key === "oauth:active_provider" && this === localStorage) {
+        throw new DOMException("Legacy storage is blocked", "SecurityError");
+      }
+      removeItem.call(this, key);
+    };
+  });
+
+  await page.goto("/");
+  const account = page.getByRole("textbox", { name: "账号", exact: true });
+  await expect(account).toBeEditable();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await signIn(page, "a00000001");
+
+  const project = page.getByRole("combobox", { name: "项目", exact: true });
+  await expect(project).toBeVisible();
+  await page.reload();
+  await expect(project).toBeVisible();
+  const storageError = page.getByRole("alert").filter({ hasText: /浏览器存储|浏览器保存|无法保存当前账号/ });
+  await expect(storageError).toHaveCount(0);
+});
+
+test("会话账号读取、保存和清除失败各有提示，存储恢复后撤下旧提示", async ({ page }) => {
+  await page.addInitScript(() => {
+    // 只模拟本标签页账号键的浏览器存储故障，不拦截应用请求或伪造准入结果。
+    const accountKey = "zcode:employee-number";
+    const { getItem, setItem, removeItem } = Storage.prototype;
+    let failRead = true;
+    let failWrite = true;
+    let clearAttempts = 0;
+    Storage.prototype.getItem = function (this: Storage, key) {
+      if (key === accountKey && this === sessionStorage && failRead) {
+        failRead = false;
+        throw new DOMException("Session storage is blocked", "SecurityError");
+      }
+      return getItem.call(this, key);
+    };
+    Storage.prototype.setItem = function (this: Storage, key, value) {
+      if (key === accountKey && this === sessionStorage && failWrite) {
+        failWrite = false;
+        throw new DOMException("Session storage is full", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    };
+    Storage.prototype.removeItem = function (this: Storage, key) {
+      if (key === accountKey && this === sessionStorage && ++clearAttempts === 2) {
+        throw new DOMException("Session storage is blocked", "SecurityError");
+      }
+      removeItem.call(this, key);
+    };
+  });
+
+  await page.goto("/");
+  const account = page.getByRole("textbox", { name: "账号", exact: true });
+  const readError = page.getByRole("alert").filter({
+    hasText: "无法读取浏览器保存的账号，请手动输入账号。",
+  });
+  const saveError = page.getByRole("alert").filter({
+    hasText: "无法保存当前账号，刷新后可能需要重新输入。",
+  });
+  const clearError = page.getByRole("alert").filter({
+    hasText: "无法清除浏览器保存的账号，请在浏览器设置中清除本站会话存储。",
+  });
+  const project = page.getByRole("combobox", { name: "项目", exact: true });
+  const switchAccount = async () => {
+    await page.getByRole("button", { name: /^工号与界面菜单，/ }).click();
+    await page.getByRole("menuitem", { name: "切换账号", exact: true }).click();
+    await expect(account).toBeFocused();
+    await expect(account).toHaveValue("");
+  };
+
+  await expect(readError).toBeVisible();
+  await signIn(page, "a00000001");
+  await expect(project).toBeVisible();
+  await expect(saveError).toBeVisible();
+  await expect(readError).toHaveCount(0);
+
+  await switchAccount();
+  await expect(saveError).toHaveCount(0);
+  await signIn(page, "a00000001");
+  await expect(project).toBeVisible();
+
+  await switchAccount();
+  await expect(clearError).toBeVisible();
+  await signIn(page, "a00000001");
+  await expect(project).toBeVisible();
+  await expect(clearError).toHaveCount(0);
+});
+
 test("打开指定 IR 并显示完整的 Markdown 描述", async ({ page }) => {
   await openProjectRequirements(page);
   const details = await openRequirementDetails(page);
