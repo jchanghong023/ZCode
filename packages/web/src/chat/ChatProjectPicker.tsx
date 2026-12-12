@@ -53,7 +53,9 @@ export function ChatProjectPicker({
           title={directory === "." ? undefined : directory}
         >
           <Folder aria-hidden="true" />
-          <span className="truncate">{directory === "." ? "选择项目" : directory}</span>
+          <span className="chat-path truncate">
+            <bdi dir="ltr">{directory === "." ? "选择项目" : directory}</bdi>
+          </span>
           <ChevronDown aria-hidden="true" />
         </Button>
       </PopoverTrigger>
@@ -99,8 +101,8 @@ export function ChatProjectPicker({
                 onClick={() => select(projectPath)}
               >
                 <Folder aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-left">
-                  {projectPath === "." ? "默认工作目录" : projectPath}
+                <span className="chat-path min-w-0 flex-1 truncate text-left">
+                  <bdi dir="ltr">{projectPath === "." ? "默认工作目录" : projectPath}</bdi>
                 </span>
                 {directory === projectPath && <Check aria-hidden="true" />}
               </Button>

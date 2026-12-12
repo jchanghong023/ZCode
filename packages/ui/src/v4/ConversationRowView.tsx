@@ -1233,6 +1233,7 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
       {/* Bugfix：手机远控没有 hover，v4 迁移时漏掉了旧 UserMessage 的常显分支，
           导致复制和编辑入口不可发现；远控直接显示，桌面端继续通过 hover/focus 降噪。 */}
       <MessageActions
+        data-v4-message-actions="user"
         className={cn(
           "mt-1",
           context.compactForRemoteControl
@@ -1313,7 +1314,7 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   const copyLabel = intl.formatMessage({ id: "chat.message.copy" });
   const timeLabel = formatMessageTimeLabel(createdAt, locale, intl);
   return (
-    <MessageActions className={className}>
+    <MessageActions data-v4-message-actions="assistant" className={className}>
       <CopyRowAction
         text={text}
         rowId={rowId}

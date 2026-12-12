@@ -36,7 +36,7 @@ import {
   type ConversationRowRenderContext,
 } from "@zcode/ui/web-chat-view";
 import { ChatComposer } from "./ChatComposer.js";
-import { ChatDraftDirectory } from "./ChatDraftDirectory.js";
+import { ChatDirectory } from "./ChatDirectory.js";
 import { ChatProjectPicker } from "./ChatProjectPicker.js";
 import {
   useAgentConnection,
@@ -348,26 +348,29 @@ function ChatPane({
         <h1 className="conversation-title" title={conversation.title}>
           {target ? conversation.title || "会话" : "新会话"}
         </h1>
-        {target ? (
+        {compact ? (
+          <ChatDirectory directory={workspacePath} draft={!target} />
+        ) : target ? (
           <div className="workspace-chip" title={target.workspacePath}>
             <Folder size={15} aria-hidden="true" />
-            <span>{target.workspacePath}</span>
+            <span className="chat-path">
+              <bdi dir="ltr">{target.workspacePath === "." ? "默认目录" : target.workspacePath}</bdi>
+            </span>
           </div>
-        ) : compact ? (
-          <ChatDraftDirectory directory={directory} />
         ) : null}
         {compact && composerNotices}
         {headerActions && <div className="chat-header-actions">{headerActions}</div>}
       </header>
-      <div className="relative flex min-h-0 flex-1 flex-col @container/conversation">
+      <div className="chat-conversation relative flex min-h-0 flex-1 flex-col @container/conversation">
         {!viewingChild && target && conversation.plan && (
           <ConversationStatusPanel
             workspacePath={workspacePath}
             workspaceIdentity={workspaceIdentity}
             plan={conversation.plan}
-            layoutMode="auto"
-            // 共享面板受控；未接回调时，点击 Todo 摘要不会改变胶囊状态。
-            summaryPanelVariantOverride={statusPanelVariant}
+            // 宽屏自动侧置会让消息和输入器整体左移 168px，收起也不会归位。
+            // 与 AIReq 讨论一致，摘要独占时间线上方的空间，不给正文加侧栏偏移。
+            className="chat-status-panel static shrink-0 pt-2"
+            summaryPanelVariantOverride={statusPanelVariant ?? "mini"}
             onVariantChange={setStatusPanelVariant}
           />
         )}
@@ -385,7 +388,6 @@ function ChatPane({
           }
           loadingOlder={viewingChild ? agentView.loading : conversation.loadingOlder}
           onLoadOlder={viewingChild ? agentView.loadOlder : conversation.loadOlder}
-          summaryPanelLayout={!viewingChild && conversation.plan ? "auto" : "none"}
           centerEmptyStateWithDock={!target && !compact}
           showPairedSubagentSummary
           headerSlot={
@@ -699,7 +701,9 @@ export function ChatApp({ connect, headerActions, onConfigureConnection, draftSc
                 <div className="flex items-center pr-2">
                   <h3 className="min-w-0 flex-1" title={workspacePath}>
                     <Folder className="shrink-0" size={15} aria-hidden="true" />
-                    <span>{workspacePath}</span>
+                    <span className="chat-path">
+                      <bdi dir="ltr">{workspacePath === "." ? "默认目录" : workspacePath}</bdi>
+                    </span>
                   </h3>
                   <Button
                     className="shrink-0 text-foreground-subtle hover:text-foreground"

@@ -3,17 +3,40 @@
 
 :root {
   color-scheme: dark;
-  --background: #161616;
-  --panel: #202020;
-  --sidebar: #191919;
-  --foreground: #ededed;
-  --subtle: #a8a8a8;
-  --line: #343434;
-  --hover: #252525;
-  --selected: #303030;
-  --focus: #88b8fa;
-  --success: #76c4a4;
-  --error: #f5a8a8;
+  --background: #10151d;
+  --sidebar: #151c26;
+  --panel: #1d2734;
+  --foreground: #edf2fa;
+  --subtle: #adbbcf;
+  --line: #2c3746;
+  --hover: #222e3e;
+  --selected: #233b59;
+  --focus: #92c1ff;
+  --success: #75d6ae;
+  --error: #ffaba7;
+  /* 独立入口的外壳、原生消息和挂到 body 的菜单共用同一组表面和前景色。 */
+  --color-background: var(--background);
+  --color-sidebar: var(--sidebar);
+  --color-panel: var(--panel);
+  --color-card: var(--panel);
+  --color-popover: var(--panel);
+  --color-menu: var(--panel);
+  --color-menu-hover: var(--selected);
+  --color-selected: var(--selected);
+  --color-user-message-bubble: #203754;
+  --color-foreground: var(--foreground);
+  --color-foreground-subtle: var(--subtle);
+  --color-foreground-subtlest: #899ab1;
+  --color-foreground-inverse: var(--background);
+  --color-primary: var(--focus);
+  --color-primary-foreground: var(--background);
+  --color-brand: var(--focus);
+  --color-input: var(--panel);
+  --color-input-focused: #202c3c;
+  --color-input-border: #677b95;
+  --color-input-border-hover: #7d92ad;
+  --color-input-border-focused: var(--focus);
+  --color-secondary: #344561;
   --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
   font-family:
     Inter,
@@ -24,7 +47,12 @@
   font-size: 16px;
   background: var(--background);
   color: var(--foreground);
-  scrollbar-color: #515151 transparent;
+  scrollbar-color: var(--color-input-border) transparent;
+}
+
+::selection {
+  color: var(--foreground);
+  background: #335981;
 }
 
 *,
@@ -34,21 +62,19 @@
 }
 body {
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--text-ui-base);
 }
 .chat-sidebar button,
 .request-error button {
   color: inherit;
   font: inherit;
-}
-.chat-sidebar button,
-.request-error button {
   cursor: pointer;
 }
 .chat-sidebar :focus-visible,
+button.workspace-chip:focus-visible,
 .request-error button:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 3px;
+  outline-offset: -2px;
 }
 .chat-sidebar svg,
 .conversation-header svg,
@@ -62,6 +88,7 @@ body {
   grid-template-rows: minmax(0, 1fr);
   height: 100dvh;
   min-height: 0;
+  background: var(--background);
 }
 
 .mobile-chat-navigation,
@@ -88,23 +115,32 @@ body {
   gap: 9px;
   padding: 0 4px;
   font-weight: 650;
+  font-size: var(--text-ui-lg);
 }
-.new-chat {
+.desktop-app-icon {
+  color: var(--focus);
+}
+.chat-sidebar .new-chat {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
   width: 100%;
-  min-height: 38px;
+  /* 桌面高度不能以更高优先级覆盖手机的 48px 点击区域。 */
+  min-height: var(--chat-touch-target, 38px);
   margin-top: 22px;
   padding: 7px 10px;
-  border: 1px solid #404040;
-  border-radius: 7px;
-  background: var(--panel);
+  border: 1px solid var(--color-input-border);
+  border-radius: var(--radius-lg);
+  background: var(--hover);
   font-weight: 550;
 }
-.new-chat:hover {
+.new-chat svg {
+  color: var(--focus);
+}
+.chat-sidebar .new-chat:is(:hover, :active) {
   background: var(--selected);
+  border-color: var(--focus);
 }
 .recent-sessions {
   overflow: auto;
@@ -112,14 +148,14 @@ body {
 }
 .recent-sessions h2 {
   margin: 8px 8px 15px;
-  font-size: 0.8125rem;
+  font-size: var(--text-ui-caption);
   font-weight: 600;
   color: var(--subtle);
 }
 .sidebar-notice {
   color: var(--subtle);
   margin: 0 8px;
-  font-size: 0.8125rem;
+  font-size: var(--text-ui-caption);
   line-height: 1.65;
 }
 .sidebar-notice button,
@@ -140,7 +176,7 @@ body {
   gap: 8px;
   margin: 0;
   padding: 5px 8px;
-  font-size: 0.8125rem;
+  font-size: var(--text-ui-caption);
   font-weight: 600;
   color: var(--subtle);
 }
@@ -148,12 +184,17 @@ body {
 .directory-group li button svg {
   color: var(--subtle);
 }
-.directory-group span,
+.directory-group li span,
 .conversation-title,
-.workspace-chip span {
+.chat-path {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 相同的长路径前缀会淹没项目名。只反转省略方向，路径本身仍从左向右读。 */
+.chat-path {
+  direction: rtl;
+  text-align: left;
 }
 .directory-group ul {
   padding: 0;
@@ -173,12 +214,21 @@ body {
   background: transparent;
   text-align: left;
 }
-.directory-group li button:hover {
+@media (hover: hover) {
+  .directory-group li button:hover {
+    background: var(--hover);
+  }
+}
+.directory-group li button:active {
   background: var(--hover);
 }
 .directory-group li button[aria-current] {
   background: var(--selected);
-  border-color: var(--line);
+  border-color: color-mix(in srgb, var(--focus) 30%, var(--selected));
+  font-weight: 550;
+}
+.directory-group li button[aria-current] svg {
+  color: var(--focus);
 }
 .connection-status {
   display: flex;
@@ -188,7 +238,7 @@ body {
   padding: 0 20px;
   border-top: 1px solid var(--line);
   color: var(--subtle);
-  font-size: 0.8125rem;
+  font-size: var(--text-ui-caption);
 }
 .status-dot {
   display: inline-block;
@@ -211,16 +261,83 @@ body {
   min-width: 0;
   min-height: 0;
 }
+.chat-conversation {
+  container-type: size;
+}
+.chat-status-panel > aside[data-state="expanded"] {
+  /* 以键盘上方的实际会话高度为准，矮屏仍给输入和收发操作留位。 */
+  max-height: clamp(50px, 100cqh - 6rem, min(40cqh, 20rem));
+}
+.chat-status-panel + * [data-v4-turn-unit][data-index="0"] {
+  padding-top: 16px;
+}
 .chat-draft-empty {
   width: 100%;
+}
+.chat-draft-empty > div {
+  margin-inline: auto;
+  margin-bottom: 0;
+}
+.chat-draft-empty [data-v4-draft-greeting] {
+  text-wrap: balance;
+}
+/* 独立页把现有 Z 轮廓作为完整标记放在问候上方，不让大幅水印压住窄屏文字。 */
+.chat-draft-empty :has(> [data-v4-draft-logo]) {
+  position: static;
+  width: 3.5rem;
+  margin: 0;
+  translate: none;
+  color: var(--focus);
+}
+.chat-draft-empty [data-v4-draft-logo] {
+  display: none;
+}
+.chat-draft-empty svg {
+  display: block;
+  mask-image: none;
+  fill: currentColor;
+  opacity: 1;
 }
 .chat-main [data-v4-timeline-scroll] {
   container-type: size;
 }
-/* 新草稿保留原本居中的自然位置；只有输入坞原本会越过视口底边时才贴底。 */
+.chat-main [data-v4-timeline-scroll] > :has(.chat-draft-empty) {
+  height: 100%;
+}
 .chat-main [data-v4-timeline-scroll] > :has(.chat-draft-empty) > [data-v4-composer-dock] {
-  position: sticky;
-  bottom: 0;
+  margin-top: 0;
+}
+.chat-main :has(> .chat-draft-empty) {
+  container: chat-greeting / size;
+  display: flex;
+  align-items: center;
+}
+/* 旧版的固定顶部留白会让贴底的长草稿盖住问候。让问候区只分配输入坞剩下的高度。 */
+@media (min-width: 768px) {
+  .chat-main [data-v4-timeline-scroll] > :has(.chat-draft-empty)::before {
+    display: none;
+  }
+  .chat-main [data-v4-timeline-scroll] > :has(.chat-draft-empty)::after {
+    min-height: 0;
+  }
+  .chat-main :has(> .chat-draft-empty) {
+    flex: 0 1 calc(29dvh + 5rem);
+    min-height: 0;
+    align-items: end;
+  }
+  .chat-draft-empty > div {
+    margin-bottom: 28px;
+  }
+}
+@container chat-greeting (height < 9rem) {
+  .chat-draft-empty :has(> [data-v4-draft-logo]) {
+    display: none;
+  }
+}
+@container chat-greeting (height < 4rem) {
+  .chat-draft-empty {
+    display: none;
+  }
 }
 /* 即使已经贴底，输入坞高于时间线时发送操作仍会溢出。由实际滚动视口限制总高，
    空间不足只收缩可滚动的提示和正文编辑区，不挤走目录或收发操作。 */
@@ -247,7 +364,7 @@ body {
 .conversation-title {
   min-width: 0;
   margin: 0;
-  font-size: inherit;
+  font-size: var(--text-ui-lg);
   font-weight: 600;
 }
 .chat-header-actions {
@@ -261,7 +378,7 @@ body {
   gap: 7px;
   max-width: 45%;
   color: var(--subtle);
-  font: 0.8125rem var(--font-mono);
+  font: var(--text-ui-caption) var(--font-mono);
 }
 .chat-composer-frame,
 .chat-composer-frame > form,
@@ -285,6 +402,21 @@ body {
 .composer [data-composer-trailing-actions] {
   flex-shrink: 1;
 }
+.composer [contenteditable] {
+  caret-color: var(--focus);
+}
+.composer [data-composer-trailing-actions] > [data-chat-toolbar-popover-trigger] circle {
+  opacity: 0.65;
+}
+.composer [data-composer-trailing-actions] > [data-chat-toolbar-popover-trigger] circle + circle {
+  opacity: 1;
+  stroke: var(--focus);
+}
+.composer [type="submit"]:disabled {
+  opacity: 1;
+  background: var(--color-secondary);
+  color: var(--subtle);
+}
 .composer [data-composer-trailing-actions] > button {
   /* 模型名可收缩，发送和停止不得被工具栏内容挤出视口。 */
   flex: none;
@@ -301,7 +433,7 @@ body {
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--panel);
-  font-size: 0.8125rem;
+  font-size: var(--text-ui-caption);
 }
 .local-command-output {
   white-space: pre-wrap;
@@ -344,29 +476,77 @@ body {
   }
 
   .sidebar-top {
-    padding: 8px 16px 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 4px 12px 8px 8px;
+    border-bottom: 1px solid var(--line);
   }
 
   .app-name {
     padding: 0;
-    font-size: 1rem;
+    gap: 4px;
   }
 
-  .new-chat {
-    margin-top: 12px;
+  .chat-sidebar .new-chat {
+    margin: 0;
+    color: var(--focus);
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .chat-sidebar .new-chat:is(:hover, :active) {
+    background: var(--selected);
+  }
+
+  .sidebar-top > :has(> .chat-project-trigger) {
+    grid-column: 1 / -1;
+    margin: 4px 4px 0 8px;
+  }
+
+  .sidebar-top .chat-project-trigger {
+    width: 100%;
+    padding-inline: 12px;
+    background: var(--panel);
+    border-color: var(--line);
+    font-size: var(--text-ui-base);
+  }
+
+  .sidebar-top .chat-project-trigger .chat-path {
+    flex: 1;
   }
 
   .recent-sessions h2 {
-    font-size: 1rem;
-    color: var(--foreground);
+    margin: 16px 8px 4px;
+    font-size: var(--text-ui-base);
   }
 
   .recent-sessions:focus-visible {
     outline-offset: -2px;
   }
 
+  .directory-group h3 {
+    color: var(--foreground);
+    font-size: var(--text-ui-base);
+  }
+
   .directory-group li button {
-    font-size: 0.9375rem;
+    padding: 8px 12px;
+    gap: 12px;
+    font-size: var(--text-ui-base);
+  }
+
+  .directory-group li span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .directory-group h3 + button svg {
+    width: 1rem;
+    height: 1rem;
   }
 
   .mobile-chat-navigation {
@@ -379,12 +559,17 @@ body {
     height: var(--chat-touch-target);
   }
 
+  .mobile-nav-button svg {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
   .conversation-header {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0 8px;
+    gap: 0 4px;
     min-height: 0;
-    padding: 4px 12px;
+    padding: 4px 8px;
   }
 
   .conversation-header:has(> .chat-header-actions) {
@@ -398,22 +583,22 @@ body {
 
   .conversation-title {
     grid-column: 2;
-    font-size: 1rem;
   }
 
   .workspace-chip {
     grid-column: 3;
-    max-width: min(25vw, 10rem);
-  }
-
-  .draft-workspace-chip {
+    max-width: min(38vw, 12rem);
     min-height: var(--chat-touch-target);
     min-width: var(--chat-touch-target);
-    padding-inline: 4px;
+    padding-inline: 6px;
+    gap: 5px;
+    border-radius: var(--radius-lg);
+    cursor: pointer;
   }
 
-  .draft-workspace-chip svg {
-    flex: none;
+  .workspace-chip:is(:active, [aria-expanded="true"]) {
+    background: var(--hover);
+    color: var(--focus);
   }
 
   .mobile-connection-status {
@@ -424,7 +609,7 @@ body {
     grid-row: 2;
     padding-bottom: 4px;
     color: var(--subtle);
-    font-size: 0.8125rem;
+    font-size: var(--text-ui-caption);
   }
 
   .mobile-connection-status button {
@@ -445,13 +630,70 @@ body {
     outline-offset: -2px;
   }
 
-  .chat-main :has(> .chat-draft-empty) {
-    display: flex;
-    align-items: center;
+  .chat-main [data-v4-turn-unit][data-index="0"] {
+    padding-top: 20px;
+  }
+
+  .chat-main [data-turn-key] {
+    padding-bottom: 8px;
+  }
+
+  .chat-main [data-v4-turn-unit]:not([data-index="0"]) > [data-turn-key] {
+    padding-top: 16px;
+  }
+
+  .chat-main [data-turn-key] > :has(> [data-v4-message-actions]) {
+    row-gap: 4px;
+  }
+
+  .chat-main [data-v4-user-input-bubble],
+  .chat-main [data-conversation-selectable] {
+    --text-ui-base: var(--text-ui-lg);
+  }
+
+  .chat-main [data-v4-user-input-bubble] {
+    padding: 10px 14px;
+    line-height: 1.6;
+  }
+
+  /* 触屏没有悬停，不能让原生行的透明操作栏占位却看不到复制按钮。 */
+  .chat-main [data-v4-message-actions] {
+    opacity: 1;
+  }
+
+  .chat-main [data-v4-message-actions] button {
+    color: var(--subtle);
+  }
+
+  .chat-main .history-message > :has(> [data-history-open]) {
+    margin-block-start: 0;
+    padding-block-end: 0;
+  }
+
+  /* 只有一个复制动作时，工作过程用同一行的左侧空位，两个触控框互不覆盖。 */
+  .chat-main [data-row-id]:has(> [data-v4-message-actions="user"]:last-child > button:only-of-type)
+    + :has(> [data-history-open]) {
+    margin-block-start: calc(-1 * var(--chat-touch-target));
+    margin-inline-end: var(--chat-touch-target);
+    width: auto;
+    border: 0;
+  }
+
+  .chat-main .history-message > [data-row-id]:has(> [data-conversation-selectable]) {
+    margin-block-start: 12px;
+  }
+
+  .chat-main [data-history-open] svg {
+    color: var(--subtle);
+    opacity: 1;
   }
 
   .chat-main [data-v4-composer-dock-content] {
     background: var(--background);
+  }
+
+  .chat-main :has(> [data-v4-timeline-scroll]) {
+    padding-block-end: 8px;
   }
 
   .request-error button {
@@ -459,12 +701,13 @@ body {
   }
 
   .request-error button,
+  .chat-main [data-v4-message-actions] button,
+  .chat-main button[data-history-open],
   .composer [data-composer-trailing-actions] > button,
   .composer-model .chat-model-trigger,
   .chat-agent-strip button,
   .chat-project-trigger,
   .chat-project-popover :is(button, input),
-  .new-chat,
   .directory-group button,
   .sidebar-notice button,
   .connection-status button {
@@ -492,7 +735,7 @@ body {
     --chat-compact-composer-space: clamp(
       0px,
       calc((var(--chat-compact-input-room) - var(--chat-compact-text-min)) / 3),
-      0.75rem
+      0.5rem
     );
     --chat-compact-text-room: calc(
       var(--chat-compact-input-room) - 3 * var(--chat-compact-composer-space)
@@ -509,12 +752,12 @@ body {
     row-gap: var(--chat-compact-composer-space);
   }
 
-  .composer [contenteditable] {
-    font-size: 1rem;
-    min-height: var(--chat-compact-text-min);
+  .composer :is([contenteditable], .text-placeholder) {
+    font-size: var(--text-ui-lg);
   }
 
   .composer [contenteditable] {
+    min-height: var(--chat-compact-text-min);
     max-height: clamp(
       var(--chat-compact-text-min),
       var(--chat-compact-text-room),
@@ -522,8 +765,35 @@ body {
     );
   }
 
+  /* 主输入器没有左侧工具，空插槽和两组间距会让 320px 下的模型名被提前截断。 */
+  form.composer [data-composer-toolbar] {
+    column-gap: 4px;
+  }
+
+  form.composer [data-composer-trailing-actions] {
+    width: 100%;
+    column-gap: 2px;
+  }
+
   .composer-model {
     min-width: var(--chat-touch-target);
+    margin-inline-end: auto;
+  }
+
+  .composer-model .chat-model-trigger {
+    padding-inline: 4px;
+  }
+
+  .composer .chat-receipt-action {
+    max-width: 4.5rem;
+    padding-inline: 4px;
+    white-space: normal;
+    line-height: 1.25;
+  }
+
+  .composer [data-composer-trailing-actions] > [type="submit"] svg {
+    width: 1.25rem;
+    height: 1.25rem;
   }
 
   .composer
@@ -559,7 +829,9 @@ body {
     .conversation-header:has(> .composer-notices) > .workspace-chip {
       grid-column: 2;
       grid-row: 1;
-      align-self: end;
+      /* 目录按钮仍占满 48px 触控行，文字靠下，避开同格上半行的会话标题。 */
+      align-items: end;
+      padding: 0 0 4px;
       max-width: 100%;
     }
 
@@ -570,6 +842,8 @@ body {
 
     .conversation-header:has(> .composer-notices):has(> .workspace-chip) > .conversation-title {
       align-self: start;
+      pointer-events: none;
+      z-index: 1;
     }
 
     .conversation-header > .composer-notices {
@@ -588,9 +862,9 @@ body {
     }
   }
 
-  /* 超矮视口中，最后一轮的底部留白和透明操作栏会占掉输入区上方整条历史，
+  /* 超矮视口中，最后一轮的底部留白和操作栏会占掉输入区上方整条历史，
      吸底后只看得到空白。收起轮尾间距，保留回复和原操作。 */
-  @container (height < calc(2 * 48px + 2.5rem + 3 * 0.75rem + 1px)) {
+  @container (height < calc(2 * 48px + 2.5rem + 3 * 0.5rem + 1px)) {
     .chat-main [data-v4-live-tail] > [data-turn-key] {
       padding-block-end: 0;
     }
@@ -610,10 +884,6 @@ body {
 
     .recent-sessions {
       overflow: visible;
-    }
-
-    .chat-draft-empty [data-v4-draft-logo] {
-      display: none;
     }
   }
 }

@@ -53,7 +53,16 @@ test("匿名发送聊天消息，刷新后从最近会话恢复同一轮消息",
   await expect(reply).toBeVisible({ timeout: 30_000 });
   await expect(stop).toBeHidden();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await activate(timeline.getByRole("button", { name: "复制", exact: true }).last(), isMobile, 48);
+  const copy = timeline.getByRole("button", { name: "复制", exact: true });
+  if (isMobile) {
+    // Playwright 的可见性断言允许 opacity: 0，不能据此判断触屏用户能找到复制入口。
+    for (const action of [copy.first(), copy.last()]) {
+      await expect
+        .poll(() => action.evaluate((node) => node.checkVisibility({ opacityProperty: true })))
+        .toBe(true);
+    }
+  }
+  await activate(copy.last(), isMobile, 48);
   await expect(timeline.getByRole("status").filter({ hasText: "已复制" })).toHaveText("已复制");
   await expect
     .poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim()))
@@ -73,6 +82,21 @@ test("匿名发送聊天消息，刷新后从最近会话恢复同一轮消息",
   await closeRecent(page, isMobile);
   await expect(prompt).toBeVisible();
   await expect(reply).toBeVisible();
+  if (isMobile) {
+    const directory = chat.getByRole("button", { name: "查看工作目录" });
+    const details = page.getByRole("dialog", { name: "当前工作目录" });
+    await composer.fill("核对目录时保留的草稿");
+    await activate(directory, true, 48);
+    await expect(details).toHaveText(workspace);
+    await activate(directory, true, 48);
+    await expect(details).toBeHidden();
+    await expect(composer).toHaveText("核对目录时保留的草稿");
+    const work = timeline.getByRole("button", { name: /^工作过程(?: · |$)/ });
+    await activate(work, true, 48);
+    await expect(work).toHaveAttribute("aria-expanded", "true");
+    await activate(work, true, 48);
+    await expect(work).toHaveAttribute("aria-expanded", "false");
+  }
   await expectSessionStatus(page, toolbar, isMobile, status, send);
 
   await openRecent(page, isMobile);

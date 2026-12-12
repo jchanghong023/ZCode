@@ -635,6 +635,8 @@ test("真实项目 Skill 补全不发送，同一 SDK 命令可首发及继续�
 });
 
 test("原生 Todo 从执行中更新到完成，聊天时间线保留两次工具记录", async ({ page, isMobile }) => {
+  // 扣掉会话列表后，主区仍须越过原先触发侧栏偏移的 1280px 断点。
+  if (!isMobile) await page.setViewportSize({ width: 1728, height: 870 });
   const chat = await startChat(page, isMobile);
   const prompt = "Chat E2E native Todo updates";
   const task = "Verify isolated chat workspace";
@@ -649,14 +651,38 @@ test("原生 Todo 从执行中更新到完成，聊天时间线保留两次工�
   await waitForReply(chat, prompt, result);
   const summary = chat.main.getByTestId("chat-summary-panel");
   const expand = summary.getByRole("button", { name: "展开状态", exact: true });
+  const expectAligned = async () => {
+    await expect
+      .poll(async () => {
+        const [panel, history, main, message, editor] = await Promise.all([
+          summary.boundingBox(),
+          chat.timeline.boundingBox(),
+          chat.main.boundingBox(),
+          turn.boundingBox(),
+          chat.composer.boundingBox(),
+        ]);
+        if (!panel || !history || !main || !message || !editor) return Infinity;
+        const center = main.x + main.width / 2;
+        return Math.max(
+          panel.y + panel.height - history.y,
+          Math.abs(message.x + message.width / 2 - center),
+          Math.abs(editor.x + editor.width / 2 - center),
+        );
+      }, { message: "进度卡在历史上方，消息和输入区不为右侧卡片偏移" })
+      .toBeLessThanOrEqual(1);
+  };
+  await expect(summary).toHaveAttribute("data-state", "collapsed");
+  await expectAligned();
   await activate(expand, isMobile, 48);
   await expect(summary).toHaveAttribute("data-state", "expanded");
   await expect(summary.getByText(task, { exact: true }).filter({ visible: true })).toBeVisible();
+  await expectAligned();
   const collapse = summary.getByRole("button", { name: "收起为胶囊", exact: true });
   if (isMobile) await activate(collapse, true, 48);
   else await collapse.press("Escape");
   await expect(summary).toHaveAttribute("data-state", "collapsed");
   await expect(expand).toBeFocused();
+  await expectAligned();
   const work = turn.getByRole("button", { name: /^工作过程(?: · .+)?$/ });
   await expect(work).toBeVisible();
   if ((await work.getAttribute("aria-expanded")) === "false") await activate(work, isMobile);
