@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
 import { cp, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -34,7 +35,13 @@ const defaultName = `aireq-${version}-${process.platform}-x64.zip`;
 const output = resolve(outputArg ?? join(root, "dist", defaultName));
 if (!output.toLowerCase().endsWith(".zip")) throw new Error("The output path must end in .zip");
 const archivePath = resolve(archiveArg);
-if (output === archivePath) throw new Error("The output path must differ from the SDK ZIP");
+// Windows 大小写别名、目录联接等可让不同路径指向同一归档，打包前按文件身份拦截。
+const existingOutput = statSync(output, { bigint: true, throwIfNoEntry: false });
+if (existingOutput) {
+  const input = statSync(archivePath, { bigint: true });
+  if (input.dev === existingOutput.dev && input.ino === existingOutput.ino)
+    throw new Error("The output path must differ from the SDK ZIP");
+}
 const archive = Bun.file(archivePath);
 const hash = createHash("sha256");
 for await (const bytes of archive.stream()) hash.update(bytes);

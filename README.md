@@ -16,7 +16,7 @@ mise install
 bun run bootstrap
 ```
 
-不使用 mise 时，先安装固定版本 Bun，再执行 `bun run bootstrap`。初始化会校验工具链、刷新被补丁修改的依赖、安装 workspace 依赖并构建前后端。
+不使用 mise 时，先安装固定版本 Bun，再执行 `bun run bootstrap`。初始化会校验工具链、刷新被补丁修改的依赖、安装 workspace 依赖并构建前后端。`mise run install` 只安装依赖，与初始化共用 `package.json` 的 `packageManager` 版本。工具链校验失败时，查看失败命令及其错误输出。
 
 独立管理依赖：
 
@@ -99,6 +99,8 @@ PowerShell 先设置 `$env:ZCODE_WEB_STATIC_ROOT = (Resolve-Path packages/web/di
 ```sh
 bun run build:prod <omp-sdk.zip> <sha256> [output.zip] [--web-dist <前端构建目录>]
 ```
+
+输出 ZIP 不能指向输入的 SDK 归档。在 Windows 等不区分文件名大小写的环境中，仅改变文件名大小写也会被拒绝，原归档保持不变。
 
 默认生成 `dist/aireq-<版本>-win32-x64.zip` 或 `dist/aireq-<版本>-linux-x64.zip`。可先执行一次 `bun run build:web`，将同一份 `packages/web/dist` 作为两次打包的 `--web-dist` 输入。解压后是 `aireq.exe` 或 `aireq`、`web/` 与 `LICENSES.txt`；Windows 还包含 `aireq-service.exe`，仅由 SCM 调用。程序使用内置的 Bun 与 OMP SDK，从同级 `web/` 提供 `/` 和 `/chat`。
 

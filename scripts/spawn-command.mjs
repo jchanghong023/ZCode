@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-if (!process.versions.bun) throw new Error("Engineering commands must run under Bun");
+if (!process.versions.bun)
+  throw new Error("工程脚本须使用 mise.toml 固定的 Bun，请先执行 mise install。");
 
 const { packageManager } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -31,5 +32,12 @@ export function runCommand(command, args, options = {}) {
 }
 
 export function runCommandAndReadStdout(command, args, options = {}) {
-  return checkedSpawn(command, args, { encoding: "utf8", ...options }).stdout;
+  // 版本探测只消费标准输出；将错误直接传给终端，避免非零退出时吞掉失败原因。
+  return checkedSpawn(command, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    ...options,
+  }).stdout;
 }
+
+if (import.meta.main) runCommand(process.execPath, pnpmArgs(process.argv.slice(2)));

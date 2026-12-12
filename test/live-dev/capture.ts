@@ -79,12 +79,13 @@ try {
   );
   await page.goto(new URL(zone === "yellow" ? "/chat" : "/", url).href);
 
-  const captured = new Set<string>();
+  // 截图的同名 JSON 不能覆盖已写入的浏览器环境记录。
+  const captured = new Set(["browser"]);
   for (;;) {
     const name = (await terminal.question("截图名称（小写字母、数字、连字符；空行退出）：")).trim();
     if (!name) break;
     if (!slug.test(name) || captured.has(name)) {
-      console.error("截图名称无效或已经使用。");
+      console.error("截图名称无效、已经使用或为保留名 browser。");
       continue;
     }
     console.log("5 秒后截图。请回到 Chromium 并保持要取证的状态可见。");

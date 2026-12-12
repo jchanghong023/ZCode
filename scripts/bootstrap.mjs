@@ -43,11 +43,6 @@ function assertToolchain() {
     throw new Error("mise.toml 缺少固定 Bun 版本；请恢复 [tools] bun 配置后重试。");
   }
   const bunInstallHint = `请运行 mise install，或按 https://bun.sh/docs/installation 安装 Bun ${expectedBun} 并加入 PATH。`;
-  if (!process.versions.bun) {
-    throw new Error(
-      `bootstrap 必须由 Bun ${expectedBun} 执行：bun scripts/bootstrap.mjs。${bunInstallHint}`,
-    );
-  }
   let actualBun;
   try {
     actualBun = runCommandAndReadStdout(bunCommand, ["--version"], {
