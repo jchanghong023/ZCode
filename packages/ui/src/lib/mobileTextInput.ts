@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
-const MOBILE_TEXT_INPUT_QUERY = "(max-width: 767px) and (hover: none) and (pointer: coarse)";
+const COARSE_TOUCH_QUERY = "(hover: none) and (pointer: coarse)";
+const MOBILE_TEXT_INPUT_QUERY = `(max-width: 767px) and ${COARSE_TOUCH_QUERY}`;
 function getMediaQueryMatches(query: string): boolean {
   return (
     typeof window !== "undefined" &&
@@ -36,6 +37,16 @@ function getIsMobileTextInputViewport(): boolean {
 
 export function subscribeMobileTextInputViewport(listener: (matches: boolean) => void): () => void {
   return subscribeMediaQuery(MOBILE_TEXT_INPUT_QUERY, listener);
+}
+
+export function useIsCoarseTouchDevice(): boolean {
+  const [isCoarseTouchDevice, setIsCoarseTouchDevice] = useState(() =>
+    getMediaQueryMatches(COARSE_TOUCH_QUERY),
+  );
+
+  useEffect(() => subscribeMediaQuery(COARSE_TOUCH_QUERY, setIsCoarseTouchDevice), []);
+
+  return isCoarseTouchDevice;
 }
 
 export function useIsMobileTextInputViewport(): boolean {

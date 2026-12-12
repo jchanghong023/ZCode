@@ -16,7 +16,7 @@ import {
   type UserInputPresence,
 } from "@/LexicalChatInput.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useIsMobileTextInputViewport } from "@/lib/mobileTextInput.js";
+import { useIsCoarseTouchDevice } from "@/lib/mobileTextInput.js";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
 import {
   ChatPromptActionMenu,
@@ -155,7 +155,7 @@ export function ChatPromptEditor({
   const internalInputApiRef = useRef<LexicalChatInputHandle | null>(null);
   const resolvedInputApiRef = inputApiRef ?? internalInputApiRef;
   const editorAreaRef = useRef<HTMLDivElement>(null);
-  const isMobileTextInputViewport = useIsMobileTextInputViewport();
+  const isCoarseTouchDevice = useIsCoarseTouchDevice();
   const firstPrediction = !disabled && !submitting ? composerPredictions?.[0] : undefined;
   const [internalTriggerPanelContainer, setInternalTriggerPanelContainer] =
     useState<HTMLDivElement | null>(null);
@@ -272,15 +272,11 @@ export function ChatPromptEditor({
           return;
         }
         // 需求和方案讨论中，Tab 保留给键盘焦点导航。
-        const accepts = isMobileTextInputViewport
+        const accepts = isCoarseTouchDevice
           ? event.key === " "
           : event.key === "ArrowRight" || (predictionAcceptOnTab && event.key === "Tab");
         if (!accepts) return;
-      } else if (
-        !isMobileTextInputViewport ||
-        event.inputType !== "insertText" ||
-        event.data !== " "
-      ) {
+      } else if (!isCoarseTouchDevice || event.inputType !== "insertText" || event.data !== " ") {
         return;
       }
 
@@ -296,7 +292,7 @@ export function ChatPromptEditor({
       editorArea.removeEventListener("keydown", handlePredictionInput, true);
       editorArea.removeEventListener("beforeinput", handlePredictionInput, true);
     };
-  }, [acceptPrediction, firstPrediction, isMobileTextInputViewport, predictionAcceptOnTab]);
+  }, [acceptPrediction, firstPrediction, isCoarseTouchDevice, predictionAcceptOnTab]);
 
   const editorNode = (
     <div ref={editorAreaRef} className="relative min-w-0">
@@ -306,26 +302,33 @@ export function ChatPromptEditor({
           aria-label={intl.formatMessage({ id: "chat.composer.predictions" })}
           className="pointer-events-none absolute inset-x-0 top-0 z-10 flex gap-3"
         >
-          {composerPredictions?.map((text, index) => (
-            <button
-              key={text}
-              type="button"
-              title={text}
-              aria-label={intl.formatMessage({ id: "chat.composer.acceptPrediction" }, { text })}
-              className="pointer-events-auto flex min-w-0 items-start text-left text-ui-base leading-5 text-placeholder focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary max-md:min-h-12 max-md:min-w-12"
-              onClick={() => acceptPrediction(text)}
-            >
-              <span className="truncate">{text}</span>
-              {!predictionAcceptOnTab && !isMobileTextInputViewport && index === 0 ? (
-                <kbd
-                  aria-hidden="true"
-                  className="ml-1.5 shrink-0 rounded border border-border px-1 text-ui-sm text-foreground-subtle"
-                >
-                  →
-                </kbd>
-              ) : null}
-            </button>
-          ))}
+          {isCoarseTouchDevice ? (
+            // 建议文字和编辑区重叠；触屏上的占位提示不接管点按，原生编辑区才能聚焦并弹出键盘。
+            <span className="truncate text-ui-base leading-5 text-placeholder">
+              {firstPrediction}
+            </span>
+          ) : (
+            composerPredictions?.map((text, index) => (
+              <button
+                key={text}
+                type="button"
+                title={text}
+                aria-label={intl.formatMessage({ id: "chat.composer.acceptPrediction" }, { text })}
+                className="pointer-events-auto flex min-w-0 items-start text-left text-ui-base leading-5 text-placeholder focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary max-md:min-h-12 max-md:min-w-12"
+                onClick={() => acceptPrediction(text)}
+              >
+                <span className="truncate">{text}</span>
+                {!predictionAcceptOnTab && index === 0 ? (
+                  <kbd
+                    aria-hidden="true"
+                    className="ml-1.5 shrink-0 rounded border border-border px-1 text-ui-sm text-foreground-subtle"
+                  >
+                    →
+                  </kbd>
+                ) : null}
+              </button>
+            ))
+          )}
         </div>
       ) : null}
       <LexicalChatInput
