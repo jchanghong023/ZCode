@@ -11,12 +11,13 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
   ChatPromptEditor,
+  openAttachmentPicker,
   ConversationRoleModels,
   type LexicalChatInputHandle,
   type SessionOpenTarget,
 } from "@zcode/ui/web-chat-view";
 
-import { Trash2 } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import { Button } from "@zcode/ui/button";
 import type { AgentConnection } from "./useAgentConnection.js";
 import {
@@ -38,6 +39,7 @@ export function ChatComposer({
   draft,
   promptHistory,
   setText,
+  setFiles,
   disabled,
   modelPicker,
   roleModelControl,
@@ -58,6 +60,7 @@ export function ChatComposer({
   mentionSources?: ChatMentionSources;
   draft: ChatDraft;
   promptHistory: readonly string[];
+  setFiles: ReturnType<typeof useChatInput>["setFiles"];
   setText: (text: string) => void;
   disabled: boolean;
   modelPicker?: ReactNode;
@@ -73,7 +76,9 @@ export function ChatComposer({
 }) {
   const editor = useRef<LexicalChatInputHandle>(null);
   const editorText = useRef("");
-  const hasDraft = Boolean(draft.text.trim());
+  const picker = useRef<HTMLInputElement>(null);
+  const files = draft.files ?? [];
+  const hasDraft = Boolean(draft.text.trim() || files.length);
   const canSend =
     !disabled &&
     !draft.receipt &&
@@ -98,7 +103,7 @@ export function ChatComposer({
   }, [draft.text]);
 
   function submit(text: string) {
-    if (canSend && text.trim()) send(text);
+    if (canSend && (text.trim() || files.length)) send(text);
     // 是否清空草稿由发送回执决定，Enter 不让 Lexical 提前清空。
     return false;
   }
@@ -111,6 +116,13 @@ export function ChatComposer({
       taskId={sessionId ?? null}
       placeholder="给 Agent 发消息…"
       inputTestId="web-chat-input"
+      attachmentOnlyMenu
+      attachmentAction={{
+        label: "添加",
+        onSelect: (kind) => {
+          if (picker.current) openAttachmentPicker(picker.current, kind);
+        },
+      }}
       inputApiRef={editor}
       onOpenSession={onOpenSession}
       promptHistory={promptHistory}
@@ -148,6 +160,38 @@ export function ChatComposer({
       {projectPicker && (
         <div className="relative z-10 flex min-w-0 flex-none items-center p-1.5">
           {projectPicker}
+        </div>
+      )}
+      <input
+        hidden
+        type="file"
+        ref={picker}
+        disabled={Boolean(draft.receipt)}
+        onChange={(event) => {
+          const selected = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (selected.length) setFiles([...files, ...selected]);
+        }}
+      />
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-2 px-3 pt-2">
+          {files.map((file, index) => {
+            const name = file instanceof File ? file.name : file.fileName;
+            return (
+              <Button
+                key={index}
+                variant="outline"
+                size="sm"
+                className="max-w-full"
+                aria-label={`移除附件：${name}`}
+                disabled={Boolean(draft.receipt)}
+                onClick={() => setFiles(files.filter((_, i) => i !== index))}
+              >
+                <span className="truncate">{name}</span>
+                <X aria-hidden="true" />
+              </Button>
+            );
+          })}
         </div>
       )}
       {prompt}

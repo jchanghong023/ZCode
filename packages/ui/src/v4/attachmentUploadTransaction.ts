@@ -114,6 +114,20 @@ function assertAttachmentChannelRequest(method: string, params: unknown): void {
   }
 }
 
+export async function uploadChatFile(
+  agent: AttachmentUploadAgent,
+  workspace: AttachmentUploadWorkspace,
+  sessionId: string,
+  file: File,
+) {
+  const fileName = file.name;
+  const mime = file.type || "application/octet-stream";
+  const { ref } = await uploadAttachmentTransaction(agent, workspace, {
+    sessionId, fileName, mime, dataBase64: encodeBase64(new Uint8Array(await file.arrayBuffer())),
+  });
+  return { ref, fileName, mime, bytes: file.size };
+}
+
 export async function uploadAttachmentTransaction(
   agent: AttachmentUploadAgent,
   workspace: AttachmentUploadWorkspace,

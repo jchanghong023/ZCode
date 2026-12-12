@@ -7,7 +7,7 @@ import {
 } from "@zcode/services";
 import {
   IZCodeAgentService,
-  WEB_AIREQ_AGENT_EVENTS,
+  WEB_CHAT_AGENT_EVENTS,
   WEB_CHAT_AGENT_METHODS,
   type WebChatAgent,
 } from "@zcode/services/zcode-agent";
@@ -20,6 +20,7 @@ import {
 import { connectWebSocketChannel, type WebSocketConnectionOptions } from "./channelWebSocket.js";
 
 export type {
+  ChatTurnState,
   RecentChatDirectory,
   RecentChatSession,
   WebChatAgent,
@@ -37,7 +38,7 @@ export interface ChatMentionSources {
   readSessionTree: WebProjectService["readTree"];
 }
 
-const agentMembers = new Set([...WEB_CHAT_AGENT_METHODS, ...WEB_AIREQ_AGENT_EVENTS]);
+const agentMembers = new Set([...WEB_CHAT_AGENT_METHODS, ...WEB_CHAT_AGENT_EVENTS]);
 const modelSelectionMembers = new Set(WEB_MODEL_SELECTION_METHODS);
 
 export function createWebChatAgent(client: IChannelClient): {

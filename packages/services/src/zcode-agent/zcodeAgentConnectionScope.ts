@@ -638,6 +638,8 @@ export function createZCodeAgentConnectionScope(
   };
 
   const listRecentChatSessions = base.listRecentChatSessions?.bind(base);
+  const onChatTurnState = base.onDynamicChatTurnState?.bind(base);
+  const onRecentChatSessionsChanged = base.onDynamicRecentChatSessionsChanged?.bind(base);
   const overrides: Partial<WebScopedAgent> = {
     async helloConversationV4() {
       assertOpen();
@@ -678,6 +680,27 @@ export function createZCodeAgentConnectionScope(
           });
         }
         return listRecentChatSessions();
+      },
+    }),
+    ...(onChatTurnState && {
+      onDynamicChatTurnState(sessionId: string, ...extra: unknown[]) {
+        assertReady();
+        if (typeof sessionId !== "string" || !sessionId.trim() || extra.length)
+          throw Object.assign(new Error("需要主会话标识。"), { code: "INVALID_ARGUMENT" });
+        return onChatTurnState(sessionId);
+      },
+    }),
+    ...(onRecentChatSessionsChanged && {
+      onDynamicRecentChatSessionsChanged(arg?: unknown, ...extra: unknown[]) {
+        assertReady();
+        // Channel 的动态事件总是传递一个参数槽；空槽解码为 undefined。
+        if (arg !== undefined || extra.length !== 0) {
+          throw Object.assign(new Error("Web 最近会话列表监听不接收参数。"), {
+            code: "INVALID_ARGUMENT",
+            publicMessage: true,
+          });
+        }
+        return onRecentChatSessionsChanged();
       },
     }),
     async sendConversationCommandV4(params) {

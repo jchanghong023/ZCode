@@ -190,11 +190,17 @@ export interface ZCodeAgentAttachmentReadParams extends ZCodeAgentSessionTarget 
   limit: number;
 }
 
+export interface ChatTurnState {
+  turnId: string;
+  state: "busy" | "completed" | "interrupted";
+}
+
 export interface RecentChatSession extends Pick<
   ZCodeAgentSessionTarget,
   "sessionId" | "workspacePath" | "workspaceIdentity"
 > {
   title: string;
+  running: boolean;
 }
 
 export interface RecentChatDirectory {
@@ -205,6 +211,9 @@ export interface IZCodeAgentService {
   listRecentAIReqDiscussions?(): Promise<AIReqRecentDiscussion[]>;
   /** 独立聊天连接中有历史的最近目录与会话，各取前五。 */
   listRecentChatSessions?(): Promise<RecentChatDirectory[]>;
+  /** 独立聊天连接在握手后监听；通知仅使最近列表失效。 */
+  onDynamicChatTurnState?(sessionId: string): Event<ChatTurnState | null>;
+  onDynamicRecentChatSessionsChanged?(): Event<void>;
   /** Composer Skill 引用 catalog；带 sessionId 时读取该 runtime 的冻结快照。 */
   getSkillReferenceCatalog(
     params: ZCodeAgentSkillReferenceCatalogParams,
@@ -276,6 +285,10 @@ const WEB_CONVERSATION_METHODS = [
 export const WEB_CHAT_AGENT_METHODS = [
   ...WEB_CONVERSATION_METHODS,
   "listRecentChatSessions",
+  "attachmentBeginV4",
+  "attachmentChunkV4",
+  "attachmentCommitV4",
+  "attachmentAbortV4",
 ] as const satisfies readonly (keyof IZCodeAgentService)[];
 
 export const WEB_AIREQ_AGENT_METHODS = [
@@ -291,6 +304,12 @@ export const WEB_AIREQ_AGENT_METHODS = [
 
 export const WEB_AIREQ_AGENT_EVENTS = [
   "onDynamicConversationFrame",
+] as const satisfies readonly (keyof IZCodeAgentService)[];
+
+export const WEB_CHAT_AGENT_EVENTS = [
+  ...WEB_AIREQ_AGENT_EVENTS,
+  "onDynamicChatTurnState",
+  "onDynamicRecentChatSessionsChanged",
 ] as const satisfies readonly (keyof IZCodeAgentService)[];
 
 type WebAgentService = Omit<
@@ -381,7 +400,7 @@ export type WebAIReqAgent = Required<
 >;
 
 export type WebChatAgent = Required<
-  Pick<WebAgentService, (typeof WEB_CHAT_AGENT_METHODS | typeof WEB_AIREQ_AGENT_EVENTS)[number]>
+  Pick<WebAgentService, (typeof WEB_CHAT_AGENT_METHODS | typeof WEB_CHAT_AGENT_EVENTS)[number]>
 >;
 
 export const IZCodeAgentService = createServiceDescriptor<IZCodeAgentService>(

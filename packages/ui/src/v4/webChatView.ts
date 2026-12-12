@@ -53,3 +53,5 @@ export {
   ConversationAgentComposer,
   type ConversationAgentComposerProps,
 } from "./ConversationAgentComposer.js";
+export { openAttachmentPicker } from "../prompt-editor/ChatPromptActionMenu.js";
+export { uploadChatFile } from "./attachmentUploadTransaction.js";

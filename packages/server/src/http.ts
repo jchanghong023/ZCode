@@ -38,6 +38,7 @@ import {
 import {
   WEB_AIREQ_AGENT_EVENTS,
   WEB_AIREQ_AGENT_METHODS,
+  WEB_CHAT_AGENT_EVENTS,
   WEB_CHAT_AGENT_METHODS,
 } from "@zcode/services/zcode-agent";
 import { sanitizeTelemetryEventRequest, telemetryEventRequestSchema } from "@zcode/shared";
@@ -152,7 +153,7 @@ const chatExposure: ServiceExposurePolicy = {
     publicService(IFileService, ["searchWorkspaceFiles"]),
     publicService(IProjectService, ["readTree"]),
     publicService(IModelSelectionService, WEB_MODEL_SELECTION_METHODS),
-    publicService(IZCodeAgentService, WEB_CHAT_AGENT_METHODS, WEB_AIREQ_AGENT_EVENTS),
+    publicService(IZCodeAgentService, WEB_CHAT_AGENT_METHODS, WEB_CHAT_AGENT_EVENTS),
   ]),
 };
 

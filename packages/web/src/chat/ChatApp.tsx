@@ -19,7 +19,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { RecentChatDirectory } from "@zcode/client/agent";
+import type { ChatTurnState } from "@zcode/client/agent";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import { Button } from "@zcode/ui/button";
 import {
@@ -47,6 +47,7 @@ import { conversationCommand, submitConversationCommand, useChatInput } from "./
 import { useCommandCatalog } from "./useCommandCatalog.js";
 import { useConversation } from "./useConversation.js";
 import { useChatViewport } from "./useChatViewport.js";
+import { useRecentSessions } from "./useRecentSessions.js";
 
 const connectionLabels = {
   connecting: "正在连接",
@@ -55,40 +56,6 @@ const connectionLabels = {
   offline: "连接暂不可用",
   unconfigured: "未设置服务器",
 };
-
-function useRecentSessions(connection: AgentConnection | null) {
-  const [list, setList] = useState<RecentChatDirectory[]>([]);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [version, refresh] = useState(0);
-  const projectPaths = useMemo(() => {
-    const paths = new Set(["."]);
-    for (const { sessions } of list) paths.add(sessions[0].workspacePath);
-    return [...paths];
-  }, [list]);
-  const invalidate = useCallback(() => refresh((previous) => previous + 1), []);
-  useEffect(() => {
-    if (!connection) return;
-    let active = true;
-    void connection.agent
-      .listRecentChatSessions()
-      .then((result) => {
-        if (!active) return;
-        setList(result);
-        setStatus("ready");
-      })
-      .catch(() => {
-        if (active) setStatus("error");
-      });
-    return () => {
-      active = false;
-    };
-  }, [connection, version]);
-  useEffect(() => {
-    window.addEventListener("focus", invalidate);
-    return () => window.removeEventListener("focus", invalidate);
-  }, [invalidate]);
-  return { list, projectPaths, status, invalidate };
-}
 
 const ChildComposer = memo(ConversationAgentComposer);
 
@@ -211,10 +178,6 @@ function ChatPane({
     composing ? undefined : input.restoreReturnedInputs,
     acknowledgeReturnedInputs,
   );
-  useEffect(() => {
-    if (phase === "completedSuccess" || phase === "completedInterrupted") onActivity();
-  }, [phase, onActivity]);
-
   const stop = useCallback(async () => {
     if (!connection || !target || !stopTarget || stopping) return;
     setError("");
@@ -323,6 +286,7 @@ function ChatPane({
       draft={draft}
       promptHistory={input.promptHistory}
       setText={input.setText}
+      setFiles={input.setFiles}
       send={send}
       conversationCommands={commands}
       deleteButton={
@@ -582,6 +546,7 @@ function ChatPane({
 }
 
 export interface ChatAppProps {
+  onTurnState?: (value: ChatTurnState | null, newlyCreated?: boolean) => void;
   /** 默认使用浏览器同源连接；null 表示宿主尚未提供连接。 */
   connect?: ChatConnectionFactory | null;
   headerActions?: ReactNode;
@@ -590,12 +555,34 @@ export interface ChatAppProps {
   draftScope?: string;
 }
 
-export function ChatApp({ connect, headerActions, onConfigureConnection, draftScope }: ChatAppProps) {
+export function ChatApp({ onTurnState, connect, headerActions, onConfigureConnection, draftScope }: ChatAppProps) {
   const { clientId, connection, status, reconnect } = useAgentConnection(connect);
   const recent = useRecentSessions(connection);
   const draftClient = draftScope ? JSON.stringify([clientId, draftScope]) : clientId;
-  const input = useChatInput(draftClient, connection, recent.invalidate);
+  const createdSession = useRef<string | undefined>(undefined);
+  const { invalidate } = recent;
+  const onAccepted = useCallback((createdId?: string) => {
+    createdSession.current = createdId;
+    invalidate();
+  }, [invalidate]);
+  const input = useChatInput(draftClient, connection, onAccepted);
   const { target: selected } = input;
+  const selectedId = selected?.sessionId;
+  useEffect(() => {
+    if (!onTurnState) return;
+    if (!selectedId) {
+      onTurnState(null);
+      return;
+    }
+    if (!connection) return;
+    const subscription = connection.agent.onDynamicChatTurnState(selectedId)((value) => {
+      // 首发回执给出 ID 后才能订阅；快速回合的首帧可能已完成，不能当作历史重开。
+      const newlyCreated = createdSession.current === selectedId;
+      createdSession.current = undefined;
+      onTurnState(value, newlyCreated);
+    });
+    return () => subscription.dispose();
+  }, [connection, selectedId, onTurnState]);
   const onActivity = recent.invalidate;
   const { compact, shellRef } = useChatViewport();
   const [showSessions, setShowSessions] = useState(false);
@@ -727,24 +714,38 @@ export function ChatApp({ connect, headerActions, onConfigureConnection, draftSc
                   </Button>
                 </div>
                 <ul>
-                  {sessions.map((session) => (
-                    <li key={session.sessionId}>
-                      <button
-                        type="button"
-                        title={session.title}
-                        aria-current={
-                          session.sessionId === selected?.sessionId ? "true" : undefined
-                        }
-                        onClick={() => {
-                          input.select(session);
-                          setShowSessions(false);
-                        }}
-                      >
-                        <MessageSquare size={14} aria-hidden="true" />
-                        <span>{session.title || "会话"}</span>
-                      </button>
-                    </li>
-                  ))}
+                  {sessions.map((session) => {
+                    const title = session.title || "会话";
+                    const runningId =
+                      recent.showRunning && session.running
+                        ? `chat-session-running-${session.sessionId}`
+                        : undefined;
+                    return (
+                      <li key={session.sessionId}>
+                        <button
+                          type="button"
+                          title={session.title}
+                          aria-label={title}
+                          aria-describedby={runningId}
+                          aria-current={
+                            session.sessionId === selected?.sessionId ? "true" : undefined
+                          }
+                          onClick={() => {
+                            input.select(session);
+                            setShowSessions(false);
+                          }}
+                        >
+                          <MessageSquare size={14} aria-hidden="true" />
+                          <span className="chat-session-title">{title}</span>
+                          {runningId && (
+                            <span className="chat-session-status" id={runningId}>
+                              运行中
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             );

@@ -120,7 +120,7 @@ test("黄区需求讨论：插入云龙原文和可读图片，保留草稿并�
     await chat.composerGroup.getByRole("button", { name: "添加", exact: true }).click();
     const [chooser] = await Promise.all([
       page.waitForEvent("filechooser"),
-      page.getByRole("button", { name: "添加附件", exact: true }).press("Enter"),
+      page.getByRole("button", { name: "上传文件", exact: true }).press("Enter"),
     ]);
     await chooser.setFiles({ name: "original-draft.png", mimeType: "image/png", buffer: png });
     await expect(previousImage).toBeVisible();

@@ -1,4 +1,5 @@
 /* oxlint-disable eslint(max-lines) -- 附件采集、分 scope 上传调度和生命周期必须在同一 hook 中原子收口。 */
+import { openAttachmentPicker as pickAttachment, type AttachmentChoice } from "@/prompt-editor/ChatPromptActionMenu.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { registerImageComposerTarget } from "@/image-preview-editor/index.js";
 import { toast } from "@/components/ui/toast.js";
@@ -65,7 +66,7 @@ export interface ComposerAttachmentsApi {
   hasUnreadyAttachments: boolean;
   isDraggingOverComposer: boolean;
   attachmentInputRef: React.RefObject<HTMLInputElement | null>;
-  openAttachmentPicker: () => void;
+  openAttachmentPicker: (kind: AttachmentChoice) => void;
   handleAttachmentInputChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
   handlePaste: (event: ChatComposerPasteEvent) => void;
   handleDragOverComposer: (event: React.DragEvent<HTMLElement>) => void;
@@ -594,13 +595,13 @@ export function useComposerAttachments(
     });
   }, [listenAddToChatEvents, disabled, addAttachmentFiles, scopeKey]);
 
-  const openAttachmentPicker = useCallback(() => {
+  const openAttachmentPicker = useCallback((kind: AttachmentChoice) => {
     if (readComposerAttachmentScope(scopeKey).length >= MAX_CHAT_ATTACHMENTS) {
       showAttachmentLimitWarning();
       return;
     }
     // 选择器返回 File 后直接生成浏览器本地缩略图，发送走上传字节链路。
-    attachmentInputRef.current?.click();
+    if (attachmentInputRef.current) pickAttachment(attachmentInputRef.current, kind);
   }, [scopeKey, showAttachmentLimitWarning]);
 
   const handleAttachmentInputChange = useCallback(

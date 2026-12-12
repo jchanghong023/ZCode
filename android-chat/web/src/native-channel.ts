@@ -1,3 +1,4 @@
+import type { ChatTurnState } from "@zcode/client/agent";
 import { ChannelClient, Emitter, SocketProtocol, VSBuffer } from "@zcode/rpc";
 
 type NativeEvent =
@@ -78,6 +79,10 @@ function getMessageSender() {
     throw new Error("Android WebSocket bridge is unavailable");
   }
   return sendNativeMessage;
+}
+
+export function reportTurnState(value: ChatTurnState | null, newlyCreated = false) {
+  getMessageSender()(JSON.stringify({ id: 0, type: "turn-state", newlyCreated, ...value }));
 }
 
 export async function writeNativeClipboard(text: string): Promise<void> {

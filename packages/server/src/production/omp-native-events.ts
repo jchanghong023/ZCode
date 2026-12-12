@@ -42,6 +42,8 @@ export interface OmpAsyncJob {
 }
 
 export interface OmpWakeState {
+  readonly runStartedAt?: number;
+  subscribeRunState?(listener: (state: "running" | "idle") => void): () => void;
   readonly hasPendingWake?: boolean;
   hasUnsettledAsyncJobTree?(): boolean;
   subscribeWakeState?(listener: () => void): () => void;
@@ -138,7 +140,43 @@ export function hasOmpChildRun(ref: OmpAgentRef | undefined): boolean {
   return session?.runStartedAt !== undefined || session?.isStreaming === true;
 }
 
-export function hasRunningOmpScout(
+export function watchChatWork(
+  owner: OmpParentOwner,
+  changed: (() => void) | undefined,
+  release: () => Promise<void>,
+) {
+  if (owner.scope !== "chat") return;
+  const check = () => {
+    changed?.();
+    if (!owner.active && !owner.inUse() && !ompHasPendingWork(owner.session))
+      void release().catch(() => {});
+  };
+  const offWake = owner.session.subscribeWakeState?.(check);
+  const offRun = owner.session.subscribeRunState?.(check);
+  return () => {
+    offWake?.();
+    offRun?.();
+  };
+}
+
+export function hasOmpBackgroundWork(
+  owner: OmpParentOwner | undefined,
+  registry: OmpAgentRegistry | undefined,
+): boolean {
+  if (owner?.scope !== "chat") return hasRunningOmpScout(owner, registry);
+  const { session } = owner;
+  if (session.isDisposed || session.sessionManager.getSessionFile() !== owner.file ||
+      session.sessionManager.getHeader()?.id !== owner.nativeId) return false;
+  if (session.runStartedAt !== undefined || ompHasPendingWork(session) || owner.pendingChildren.size)
+    return true;
+  for (const [id, child] of owner.children) {
+    const ref = getOwnedOmpChild(registry, owner, id);
+    if (ref && projectOmpChildStatus(ref, child.status, false) === "running") return true;
+  }
+  return false;
+}
+
+function hasRunningOmpScout(
   owner: OmpParentOwner | undefined,
   registry: OmpAgentRegistry | undefined,
 ): boolean {

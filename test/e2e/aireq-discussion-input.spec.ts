@@ -429,9 +429,11 @@ for (const [zone, agent, reader] of [
     await chat.composer.fill(draft);
     const add = chat.workspace.getByRole("button", { name: "添加", exact: true });
     await add.click();
+    await expect(page.getByRole("button", { name: "拍照", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "上传照片", exact: true })).toBeVisible();
     const [chooser] = await Promise.all([
       page.waitForEvent("filechooser"),
-      page.getByRole("button", { name: "添加附件", exact: true }).press("Enter"),
+      page.getByRole("button", { name: "上传文件", exact: true }).press("Enter"),
     ]);
     await chooser.setFiles({
       name: fileName,
@@ -517,7 +519,7 @@ for (const [zone, agent, reader] of [
       await chat.workspace.getByRole("button", { name: "添加", exact: true }).click();
       const [retryChooser] = await Promise.all([
         page.waitForEvent("filechooser"),
-        page.getByRole("button", { name: "添加附件", exact: true }).press("Enter"),
+        page.getByRole("button", { name: "上传文件", exact: true }).press("Enter"),
       ]);
       await retryChooser.setFiles({ name: retryName, mimeType: "image/png", buffer: png });
       await chat.composer.fill(retryPrompt);

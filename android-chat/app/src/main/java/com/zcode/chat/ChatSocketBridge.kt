@@ -27,6 +27,7 @@ internal class ChatSocketReply(val text: (String) -> Unit, val frame: (ByteArray
 
 internal class ChatSocketBridge(
     private val lan: LanDiscovery,
+    private val turnState: (String, String, Boolean) -> Unit,
     private val copyText: (String) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -87,6 +88,9 @@ internal class ChatSocketBridge(
         val id = value.toUInt()
 
         when (message.optString("type")) {
+            "turn-state" -> turnState(
+                message.optString("turnId"), message.optString("state"), message.optBoolean("newlyCreated"),
+            )
             "copy" -> {
                 val text = message.opt("text") as? String ?: return
                 if (runCatching { copyText(text) }.isSuccess) {

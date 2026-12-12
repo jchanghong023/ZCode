@@ -9,13 +9,29 @@ import { getSessionMentionWorkspaceScope } from "@/mentions/mentionPanelRouting.
 import { useConversationActiveTaskProvider } from "@/v4/activeTaskProvider.js";
 import { useMemo, useRef, useState, type MutableRefObject } from "react";
 import type { EditorState } from "lexical";
-import { Info, PaperclipIcon, PlusIcon } from "lucide-react";
+import { Camera, File, Images, Info, PaperclipIcon, PlusIcon } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@/components/ui/button.js";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
 import type { LexicalChatInputHandle } from "@/LexicalChatInput.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { MentionPanel, type MentionPanelSection } from "@/mentions/components/MentionPanel.js";
+
+const attachmentChoices = [
+  { kind: "camera", label: "拍照", Icon: Camera },
+  { kind: "photo", label: "上传照片", Icon: Images },
+  { kind: "file", label: "上传文件", Icon: File },
+] as const;
+
+export type AttachmentChoice = (typeof attachmentChoices)[number]["kind"];
+
+export function openAttachmentPicker(input: HTMLInputElement, kind: AttachmentChoice) {
+  input.accept = kind === "file" ? "" : "image/*";
+  input.multiple = kind !== "camera";
+  if (kind === "camera") input.setAttribute("capture", "environment");
+  else input.removeAttribute("capture");
+  input.click();
+}
 
 export function ChatPromptActionMenu({
   actionMenuTitle,
@@ -33,7 +49,7 @@ export function ChatPromptActionMenu({
   actionMenuTitle: string;
   attachmentAction?: {
     label: string;
-    onSelect: () => void;
+    onSelect: (kind: AttachmentChoice) => void;
     testId?: string;
     menuItemTestId?: string;
   };
@@ -139,7 +155,7 @@ export function ChatPromptActionMenu({
     if (disabled || !options[index] || options[index].disabled) return;
     setOpen(false);
     if (attachmentAction && index === 0) {
-      attachmentAction.onSelect();
+      attachmentAction.onSelect("file");
       return;
     }
     const item = mentionItems[index - attachmentCount];
@@ -203,20 +219,23 @@ export function ChatPromptActionMenu({
             skipTriggerFocusRef.current = false;
           }}
         >
-          <Button
-            type="button"
-            variant="ghost"
-            size="lg"
-            className="justify-start"
-            data-testid={attachmentAction.menuItemTestId}
-            onClick={() => {
-              setOpen(false);
-              attachmentAction.onSelect();
-            }}
-          >
-            <PaperclipIcon aria-hidden="true" />
-            {intl.formatMessage({ id: "chat.attachments.add" })}
-          </Button>
+          {attachmentChoices.map(({ kind, label, Icon }) => (
+            <Button
+              key={kind}
+              type="button"
+              variant="ghost"
+              size="lg"
+              className="justify-start gap-3 max-md:min-h-12"
+              data-testid={kind === "file" ? attachmentAction.menuItemTestId : undefined}
+              onClick={() => {
+                setOpen(false);
+                attachmentAction.onSelect(kind);
+              }}
+            >
+              <Icon aria-hidden="true" />
+              {label}
+            </Button>
+          ))}
         </PopoverContent>
       ) : (
         <>

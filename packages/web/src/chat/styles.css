@@ -184,11 +184,21 @@ button.workspace-chip:focus-visible,
 .directory-group li button svg {
   color: var(--subtle);
 }
-.directory-group li span,
+.chat-session-title,
 .conversation-title,
 .chat-path {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-session-title {
+  min-width: 0;
+  flex: 1;
+}
+.chat-session-status {
+  flex: none;
+  color: var(--focus);
+  font-size: var(--text-ui-sm);
   white-space: nowrap;
 }
 /* 相同的长路径前缀会淹没项目名。只反转省略方向，路径本身仍从左向右读。 */
@@ -536,7 +546,7 @@ button.workspace-chip:focus-visible,
     font-size: var(--text-ui-base);
   }
 
-  .directory-group li span {
+  .chat-session-title {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -703,6 +713,7 @@ button.workspace-chip:focus-visible,
   .request-error button,
   .chat-main [data-v4-message-actions] button,
   .chat-main button[data-history-open],
+  .composer [data-composer-action-menu] > button,
   .composer [data-composer-trailing-actions] > button,
   .composer-model .chat-model-trigger,
   .chat-agent-strip button,
@@ -765,14 +776,30 @@ button.workspace-chip:focus-visible,
     );
   }
 
-  /* 主输入器没有左侧工具，空插槽和两组间距会让 320px 下的模型名被提前截断。 */
+  /* 右侧占满整行会遮挡加号；先保留触控区，再让模型名使用剩余宽度。 */
   form.composer [data-composer-toolbar] {
     column-gap: 4px;
   }
 
+  form.composer [data-composer-leading-actions] {
+    flex: none;
+  }
+
   form.composer [data-composer-trailing-actions] {
-    width: 100%;
+    flex: 1;
     column-gap: 2px;
+  }
+
+  /* 320px 已有会话的六个触控目标共需 288px，借用输入框内边距，避免向左覆盖加号。 */
+  @media (max-width: 350px) {
+    form.composer [data-composer-toolbar] {
+      margin-inline: -10px;
+      column-gap: 0;
+    }
+
+    form.composer [data-composer-trailing-actions] {
+      column-gap: 0;
+    }
   }
 
   .composer-model {

@@ -13,7 +13,7 @@ import { OmpDocumentModeLease, resetDiscussionJournal } from "./omp-discussion-t
 import type { OmpComposerPredictionController } from "./omp-composer-predictions.js";
 import type { OmpRoleSettings } from "./load-sdk.js";
 import {
-  hasRunningOmpScout,
+  hasOmpBackgroundWork,
   OmpParentStream,
   type OmpAgentRegistry,
   type OmpAsyncJob,
@@ -176,6 +176,7 @@ export interface OmpTurn extends OmpInput {
   roleModels?: RoleModels;
   tuiSource?: TuiChatSource;
   transcriptParent?: { sessionId: string; turnId: string };
+  onChatWorkChanged?: () => void;
   isParentInUse?: () => boolean;
   writer?: OmpSessionManager;
   onSharedFile?: (source: TuiChatSource) => void;
@@ -264,9 +265,9 @@ export class OmpEngine implements WebModelSelectionService {
     return this.subagents.scoutAssignment(sessionId, turnId, callId);
   }
 
-  hasRunningDiscussionScout(sessionId: string): boolean {
-    return hasRunningOmpScout(
-      this.subagents.getOwner(JSON.stringify(["aireq", sessionId, null])),
+  hasBackgroundWork(scope: OmpTurn["scope"], sessionId: string): boolean {
+    return hasOmpBackgroundWork(
+      this.subagents.getOwner(JSON.stringify([scope, sessionId, null])),
       this.sdk.AgentRegistry?.global(),
     );
   }

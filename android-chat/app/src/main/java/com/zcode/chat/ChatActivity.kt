@@ -8,6 +8,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.ConnectivityManager
+import android.net.Uri
+import android.provider.MediaStore
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import androidx.core.content.FileProvider
+import java.io.File
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -18,6 +24,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.core.view.ViewCompat
@@ -31,10 +38,14 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
 class ChatActivity : Activity() {
+    private lateinit var reminder: ChatReminder
     private var webView: WebView? = null
     private var socketBridge: ChatSocketBridge? = null
     private var unregisterBack: (() -> Unit)? = null
     private var checkingBack = false
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var cameraUri: Uri? = null
+    private val captures = mutableListOf<File>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,7 +73,11 @@ class ChatActivity : Activity() {
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
-        val bridge = ChatSocketBridge(LanDiscovery(getSystemService(ConnectivityManager::class.java))) { text ->
+        reminder = ChatReminder(this)
+        val bridge = ChatSocketBridge(
+            LanDiscovery(getSystemService(ConnectivityManager::class.java)),
+            reminder::update,
+        ) { text ->
             getSystemService(ClipboardManager::class.java)
                 .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
         }
@@ -76,6 +91,52 @@ class ChatActivity : Activity() {
                 allowFileAccess = false
                 allowContentAccess = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    view: WebView,
+                    callback: ValueCallback<Array<Uri>>,
+                    params: FileChooserParams,
+                ): Boolean {
+                    if (!isBundledChat(view) || fileCallback != null) return false
+                    val images = "image/*" in params.acceptTypes
+                    val intent = if (images && params.isCaptureEnabled) {
+                        val dir = File(cacheDir, "camera").apply { mkdirs() }
+                        val photo = try {
+                            File.createTempFile("photo-", ".jpg", dir)
+                        } catch (_: java.io.IOException) {
+                            Toast.makeText(this@ChatActivity, "无法保存照片", Toast.LENGTH_SHORT).show()
+                            return false
+                        }
+                        captures.add(photo)
+                        val uri = FileProvider.getUriForFile(this@ChatActivity, "$packageName.camera", photo)
+                        cameraUri = uri
+                        Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                            clipData = ClipData.newRawUri("photo", uri)
+                            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    } else {
+                        Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = if (images) "image/*" else "*/*"
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                        }
+                    }
+                    return try {
+                        startActivityForResult(intent, PICK_ATTACHMENT)
+                        fileCallback = callback
+                        true
+                    } catch (_: ActivityNotFoundException) {
+                        cameraUri = null
+                        Toast.makeText(this@ChatActivity, "未找到可用的相机或文件选择器", Toast.LENGTH_SHORT).show()
+                        false
+                    } catch (_: SecurityException) {
+                        cameraUri = null
+                        Toast.makeText(this@ChatActivity, "系统不允许打开相机或文件选择器", Toast.LENGTH_SHORT).show()
+                        false
+                    }
+                }
             }
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
@@ -148,6 +209,11 @@ class ChatActivity : Activity() {
             }, "zcodeAndroidText")
         }
         frame.addView(browser, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        frame.addView(reminder.stopButton)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED && savedInstanceState == null
+        ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         browser.loadUrl(BUNDLE_ENTRY)
         if (Build.VERSION.SDK_INT >= 33) {
             val callback = OnBackInvokedCallback(::closeSurfaceOrGoBack)
@@ -201,8 +267,35 @@ class ChatActivity : Activity() {
         super.onBackPressed()
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != PICK_ATTACHMENT) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val capture = cameraUri
+        cameraUri = null
+        val callback = fileCallback
+        fileCallback = null
+        val selected = when {
+            resultCode != RESULT_OK || webView?.let(::isBundledChat) != true -> null
+            capture != null -> arrayOf(capture)
+            else -> {
+                val clip = data?.clipData
+                val uris = if (clip != null) {
+                    (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+                } else listOfNotNull(data?.data)
+                uris.filter { it.scheme == "content" && it.authority != "$packageName.camera" }
+                    .takeIf { it.isNotEmpty() }?.toTypedArray()
+            }
+        }
+        callback?.onReceiveValue(selected)
+    }
+
     override fun onDestroy() {
+        fileCallback?.onReceiveValue(null)
+        captures.forEach { it.delete() }
         unregisterBack?.invoke()
+        reminder.dispose()
         socketBridge?.dispose()
         val browser = webView
         webView = null
@@ -211,6 +304,7 @@ class ChatActivity : Activity() {
     }
 
     private companion object {
+        const val PICK_ATTACHMENT = 1
         val BACKGROUND = Color.rgb(22, 22, 22)
         const val BUNDLE_ORIGIN = "https://" + WebViewAssetLoader.DEFAULT_DOMAIN
         const val BUNDLE_ENTRY = "$BUNDLE_ORIGIN/index.html"

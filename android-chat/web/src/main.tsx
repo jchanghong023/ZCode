@@ -15,6 +15,7 @@ import {
   discoverLanServers,
   NativeConnectionError,
   type LanServer,
+  reportTurnState,
   writeNativeClipboard,
 } from "./native-channel.js";
 import { chatSocketUrl, normalizeChatAddress } from "./server-address.js";
@@ -238,6 +239,7 @@ function AndroidChat() {
         key={chatScope ?? ""}
         connect={connect}
         draftScope={chatScope}
+        onTurnState={reportTurnState}
         writeClipboardText={writeNativeClipboard}
         onConfigureConnection={openSettings}
         headerActions={

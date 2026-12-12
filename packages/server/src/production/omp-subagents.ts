@@ -21,6 +21,7 @@ import {
   readOmpChildTranscriptState,
   scoutFile,
   scoutJournalStatus,
+  watchChatWork,
   watchOmpChildStatus,
   type OmpAsyncJob,
   type OmpEvent,
@@ -189,6 +190,7 @@ export class OmpSubagents {
       const previous = children.get(frame.id);
       if (!previous || previous.parentToolCallId !== frame.parentToolCallId || status)
         children.set(frame.id, { parentToolCallId: frame.parentToolCallId, status });
+      turn.onChatWorkChanged?.();
     });
     const offMessages =
       scouts &&
@@ -220,7 +222,7 @@ export class OmpSubagents {
         offLifecycle();
         offMessages?.();
         offRoster?.();
-        offWake?.();
+        offWork?.();
       },
       inUse: turn.isParentInUse ?? (() => false),
       active: true,
@@ -231,13 +233,9 @@ export class OmpSubagents {
       turn.onSubagentDirectoryChanged,
       () => this.isOwnerJournal(owner),
     );
-    const offWake =
-      turn.scope === "chat"
-        ? owner.session.subscribeWakeState?.(() => {
-            if (!owner.active && !owner.inUse() && !ompHasPendingWork(owner.session))
-              void this.disposeOwner(owner.key, owner, true).catch(() => {});
-          })
-        : undefined;
+    const offWork = watchChatWork(owner, turn.onChatWorkChanged, () =>
+      this.disposeOwner(owner.key, owner, true),
+    );
     this.owners.set(turn.key, owner);
     return owner;
   }

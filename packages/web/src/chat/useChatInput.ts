@@ -7,6 +7,7 @@ import {
   PROTOCOL_V4_LIMITS,
   webCommandAckSchema,
   webCommandsQueryResultSchema,
+  type AttachmentRef,
   type CommandAck,
   type CommandKey,
   type CommandPayloadMap,
@@ -15,6 +16,7 @@ import {
   type RoleModels,
 } from "@zcode/shared/zcode-protocol-v4";
 import {
+  uploadChatFile,
   appendPromptHistoryEntry,
   persistPromptHistoryEntries,
   readPromptHistoryEntries,
@@ -26,7 +28,10 @@ type StreamingOptions = Pick<
   "streamingBehavior" | "expectedForegroundExecutionId"
 >;
 
+export type ChatAttachment = File | AttachmentRef;
+
 export interface ChatDraft {
+  files?: ChatAttachment[];
   text: string;
   version: number;
   receipt?: "sending" | "checking" | "unknown";
@@ -77,6 +82,9 @@ export function conversationCommand(
 
 type CommandRequest = ReturnType<typeof conversationCommand>;
 interface PendingSend {
+  created?: ZCodeAgentSessionTarget;
+  files?: ChatAttachment[];
+  uploading?: boolean;
   command: CommandKey;
   text: string;
   workspace: WorkspaceTarget;
@@ -124,7 +132,7 @@ function updateDraft(current: InputState, key: string, update: (draft: ChatDraft
 export function useChatInput(
   clientId: string,
   connection: AgentConnection | null,
-  onActivity: () => void,
+  onActivity: (createdId?: string) => void,
 ) {
   const [state, setState] = useState<InputState>({
     target: null,
@@ -175,9 +183,11 @@ export function useChatInput(
       setState((current) =>
         updateDraft(current, key, (previous) => {
           // A return also proves admission if the original send ACK has not arrived.
+          const localFiles = send?.files === previous.files ? [] : (previous.files ?? []);
           const localText = send?.draftVersion === previous.version ? "" : previous.text;
           return {
             ...previous,
+            files: [...inputs.flatMap((input) => input.attachments), ...localFiles],
             text: [...inputs.map((input) => input.text), localText].filter(Boolean).join("\n\n"),
             version: previous.version + 1,
             receipt: undefined,
@@ -212,7 +222,7 @@ export function useChatInput(
       const created =
         accepted && ack.result?.type === "createSession" && ack.result.workspace
           ? { ...ack.result.workspace, sessionId: ack.result.sessionId }
-          : undefined;
+          : send.created;
       if (accepted && send.command.sessionId === null && !created) {
         updateReceipt(send, "unknown");
         return;
@@ -227,6 +237,7 @@ export function useChatInput(
         const openCreated = created && matchesDraft && current.viewVersion === send.viewVersion;
         const next = updateDraft(current, send.key, (draft) => ({
           ...draft,
+          files: accepted && draft.files === send.files ? undefined : draft.files,
           text: accepted && matchesDraft ? "" : draft.text,
           receipt: undefined,
           error: accepted ? undefined : (error ?? ack?.message ?? "消息未发送，请重试。"),
@@ -242,7 +253,7 @@ export function useChatInput(
             }
           : next;
       });
-      if (accepted) onActivity();
+      if (accepted) onActivity(created?.sessionId);
     },
     [onActivity, pending, recordAcceptedPrompt, updateReceipt],
   );
@@ -286,7 +297,7 @@ export function useChatInput(
   useEffect(() => {
     if (!connection) return;
     for (const send of pending.values()) {
-      if (send.sentOn !== connection) void checkReceipt(connection, send);
+      if (!send.uploading && send.sentOn !== connection) void checkReceipt(connection, send);
     }
   }, [checkReceipt, connection, pending]);
 
@@ -295,29 +306,30 @@ export function useChatInput(
     model: ModelSelection | null,
     streamingOptions?: StreamingOptions,
   ) {
-    if (!connection || pending.has(key) || !text.trim()) return;
+    if (!connection || pending.has(key) || (!text.trim() && !draft.files?.length)) return;
     const target = state.target;
     const workspace = target
       ? { workspacePath: target.workspacePath, workspaceIdentity: target.workspaceIdentity }
       : { workspacePath: state.directory.trim() };
     if (!workspace.workspacePath || (!target && !model)) return;
-    const request = target
-      ? conversationCommand(connection, workspace, target.sessionId, "sendText", {
-          text,
-          ...streamingOptions,
-        })
+    const config = { modelSelection: model, roleModels: state.draftRoleModels };
+    const create = {
+      config,
+      ...(state.historyProjectSessionId && { historyProjectSessionId: state.historyProjectSessionId }),
+    };
+    let request = target
+      ? conversationCommand(connection, workspace, target.sessionId, "sendText", { text, ...streamingOptions })
       : conversationCommand(connection, workspace, null, "createSession", {
-          config: { modelSelection: model, roleModels: state.draftRoleModels },
-          firstInput: { text },
-          ...(state.historyProjectSessionId && {
-            historyProjectSessionId: state.historyProjectSessionId,
-          }),
+          ...create,
+          ...(!draft.files?.length && { firstInput: { text } }),
         });
     const draftVersion = draft.version + 1;
     const attempt: PendingSend = {
       command: { commandId: request.envelope.commandId, sessionId: request.envelope.sessionId },
       text,
       workspace,
+      files: draft.files,
+      uploading: Boolean(draft.files?.length),
       sentOn: connection,
       key,
       draftVersion,
@@ -334,9 +346,37 @@ export function useChatInput(
       })),
     );
     try {
+      if (draft.files?.length) {
+        let owner = target;
+        if (!owner) {
+          const ack = await submitConversationCommand(connection, request);
+          if ((ack.status !== "accepted" && ack.status !== "duplicate") ||
+              ack.result?.type !== "createSession" || !ack.result.workspace) {
+            finish(attempt, undefined, ack.message ?? "无法创建附件会话。");
+            return;
+          }
+          owner = { ...ack.result.workspace, sessionId: ack.result.sessionId };
+          attempt.created = owner;
+        }
+        const scope = { workspacePath: owner.workspacePath, workspaceIdentity: owner.workspaceIdentity };
+        const attachments: AttachmentRef[] = [];
+        for (const file of draft.files) {
+          attachments.push(file instanceof File
+            ? await uploadChatFile(connection.agent, scope, owner.sessionId, file)
+            : file);
+        }
+        request = conversationCommand(connection, scope, owner.sessionId, "sendText", {
+          text, attachments, ...streamingOptions,
+        });
+        attempt.workspace = scope;
+        attempt.command = { commandId: request.envelope.commandId, sessionId: owner.sessionId };
+        attempt.uploading = false;
+      }
       finish(attempt, await submitConversationCommand(connection, request));
     } catch (cause) {
-      if (
+      if (attempt.uploading) {
+        finish(attempt, undefined, cause instanceof Error ? cause.message : "附件上传失败。");
+      } else if (
         cause instanceof Error &&
         "code" in cause &&
         cause.code === "fault.chat.invalidDirectory"
@@ -365,7 +405,7 @@ export function useChatInput(
         if (draftKeyOf(current.target) === draftKeyOf(target)) return current;
         const firstDraft = current.drafts[""];
         const inherited =
-          !target && !firstDraft?.text && !firstDraft?.receipt ? current.target : null;
+          !target && !firstDraft?.text && !firstDraft?.files?.length && !firstDraft?.receipt ? current.target : null;
         return {
           ...current,
           target,
@@ -384,6 +424,16 @@ export function useChatInput(
           ? next
           : updateDraft(next, "", (draft) => ({ ...draft, version: draft.version + 1 }));
       }),
+    setFiles: (files: ChatAttachment[]) =>
+      setState((current) =>
+        updateDraft(current, key, (draft) => {
+          if (draft.receipt) return draft;
+          if (files.length > 8) return { ...draft, error: "最多添加 8 个附件。" };
+          if (files.some((file) => file instanceof File && file.size > PROTOCOL_V4_LIMITS.attachmentMaxBytes))
+            return { ...draft, error: "单个附件不能超过 20 MiB。" };
+          return { ...draft, files, version: draft.version + 1, error: undefined };
+        }),
+      ),
     setDraftModel: (draftModel: ModelSelection) =>
       setState((current) => ({ ...current, draftModel })),
     setText: (text: string) =>

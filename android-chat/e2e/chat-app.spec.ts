@@ -39,10 +39,28 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
   if (adb("shell", "pm", "list", "packages", appId).split(/\r?\n/).includes(`package:${appId}`)) {
     adb("uninstall", appId);
   }
-  adb("install", apk);
+  const hasCompletion = () =>
+    adb("shell", "cmd", "notification", "list").includes(`|${appId}|42|`);
+  function stopReminder() {
+    const tree = adb("exec-out", "uiautomator", "dump", "/dev/tty");
+    const bounds = tree.match(/text="停止提醒"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+    if (!bounds) throw new Error("没有找到停止提醒按钮");
+    const [, left, top, right, bottom] = bounds.map(Number);
+    adb("shell", "input", "tap", String((left! + right!) >> 1), String((top! + bottom!) >> 1));
+  }
+  const ringerMode = () => adb("shell", "dumpsys", "audio")
+    .match(/mode \(external\) = (NORMAL|SILENT|VIBRATE)/)?.[1];
+  const originalMode = ringerMode();
+  if (!originalMode) throw new Error("无法读取模拟器铃声模式");
+  const setMode = (mode: string) => adb("shell", "cmd", "audio", "set-ringer-mode", mode);
+  adb("install", "-g", apk);
   try {
     adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
     const pid = adb("shell", "pidof", appId);
+    const ringing = () => adb("shell", "dumpsys", "audio").split("\n").some((line) =>
+      line.includes("AudioPlaybackConfiguration") && line.includes(`/${pid} state:started`) &&
+      line.includes("USAGE_NOTIFICATION_RINGTONE"));
+    setMode("NORMAL");
     port = adb("forward", "tcp:0", `localabstract:webview_devtools_remote_${pid}`);
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, {
       noDefaults: true,
@@ -167,6 +185,13 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await composer.fill("Chat E2E restore anonymous conversation 01");
       await send.click();
       await expect(timeline.getByText(reply, { exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect.poll(hasCompletion).toBe(true);
+      await expect.poll(ringing).toBe(true);
+      setMode("SILENT");
+      await expect.poll(ringerMode).toBe("SILENT");
+      await expect.poll(ringing).toBe(false);
+      stopReminder();
+      await expect.poll(hasCompletion).toBe(false);
       const copy = timeline.getByRole("button", { name: "复制", exact: true }).last();
       expect((await copy.boundingBox())!.width).toBeGreaterThanOrEqual(48);
       await copy.click();
@@ -176,10 +201,49 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(composer).toHaveText(reply);
     });
 
+    await test.step("安卓会话列表显示运行中，停止后移除标记", async () => {
+      const title = "安卓端会话运行标记检查：这是一个很长的会话名称，状态不应被标题遮挡";
+      await composer.fill(`/rename ${title}`);
+      await send.click();
+      await expect(chat.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      await composer.fill("Chat E2E controls slow turn");
+      await send.click();
+
+      const stop = chat.getByRole("button", { name: "停止当前任务", exact: true });
+      const openRecent = chat.getByRole("button", { name: "打开会话列表", exact: true });
+      const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
+      const session = recent.getByRole("button", { name: title, exact: true });
+      const running = session.getByText("运行中", { exact: true });
+      await expect(chat.getByText(/^Chat controls(?:\s|$)/)).toBeVisible();
+      await expect(stop).toBeEnabled();
+      await openRecent.click();
+      await expect(running).toBeVisible();
+      await expect(session).toHaveAccessibleDescription("运行中");
+      expect((await session.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+      await test.info().attach("安卓最近会话运行标记", {
+        body: await recent.screenshot(),
+        contentType: "image/png",
+      });
+
+      await session.click();
+      await stop.click();
+      await expect(stop).toBeHidden();
+      await openRecent.click();
+      await expect(session).toBeVisible();
+      await expect(running).toHaveCount(0);
+      expect(hasCompletion()).toBe(false);
+      back();
+    });
+
     await test.step("Android 返回收起待办，不退出聊天", async () => {
       await composer.fill("Chat E2E native Todo updates");
       await send.click();
       await expect(chat.getByText("Chat Todo verification finished.", { exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect.poll(hasCompletion).toBe(true);
+      expect(ringing()).toBe(false);
+      stopReminder();
+      setMode("NORMAL");
+      await expect.poll(hasCompletion).toBe(false);
       const summary = chat.getByTestId("chat-summary-panel");
       const expand = summary.getByRole("button", { name: "展开状态", exact: true });
       const collapse = summary.getByRole("button", { name: "收起为胶囊", exact: true });
@@ -191,11 +255,45 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(expand).toBeVisible();
       await expect(chat).toBeVisible();
     });
+    await test.step("父回复结束不提前提醒，切到后台后等子代理交付再通知", async () => {
+      const openRecent = chat.getByRole("button", { name: "打开会话列表", exact: true });
+      await openRecent.click();
+      await page.getByRole("button", { name: "新建会话", exact: true }).click();
+      await openRecent.click();
+      await page.getByRole("button", { name: /^选择项目/ }).click();
+      const project = page.getByRole("dialog", { name: "选择项目", exact: true });
+      await project.getByRole("button", { name: "选择其他目录…", exact: true }).click();
+      await project.getByRole("textbox", { name: "工作目录路径", exact: true })
+        .fill(join(e2ePaths("yellow").workspace, "background-task"));
+      await project.getByRole("button", { name: "应用", exact: true }).click();
+      await expect(project).toBeHidden();
+      back();
+      await composer.fill("E2E delegate to background child.");
+      await send.click();
+      await expect(chat.getByText("VidaiMock E2E background Task dispatched.", { exact: true }))
+        .toBeVisible({ timeout: 20_000 });
+      await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
+      expect(hasCompletion()).toBe(false);
+      adb("shell", "input", "keyevent", "KEYCODE_HOME");
+      adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
+      try {
+        await expect.poll(hasCompletion, { timeout: 30_000 }).toBe(true);
+        await expect.poll(ringing).toBe(true);
+      } finally {
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
+        adb("shell", "wm", "dismiss-keyguard");
+      }
+      adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
+      stopReminder();
+      await expect.poll(hasCompletion).toBe(false);
+      await expect.poll(ringing).toBe(false);
+    });
   } finally {
     try {
       await browser?.close();
       if (port) adb("forward", "--remove", `tcp:${port}`);
     } finally {
+      setMode(originalMode);
       adb("uninstall", appId);
     }
   }

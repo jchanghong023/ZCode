@@ -51,11 +51,11 @@ Web 的 `project.readTree()` 不接收参数；传入 `hostId` 或其他实参�
 - 握手／会话：`helloConversationV4`、`initializeConversationV4`、`subscribeConversationV4`、`resyncConversationV4`、`unsubscribeConversationV4`、`conversationRowsRangeV4`、`sendConversationCommandV4`、`queryConversationCommandsV4`。
 - 附件：`attachmentBeginV4`、`attachmentChunkV4`、`attachmentCommitV4`、`attachmentAbortV4`、`attachmentReadV4`。
 
-独立聊天不公开 `getSkillReferenceCatalog` 或附件事务；`/` 和 `$` 使用 `getConversationCommandCatalog` 中的 OMP Skill 事实。侧栏使用 `listRecentChatSessions`，提及使用 `project.readTree`，两者遵守相同的个人 Chat 历史隔离。
+独立聊天复用上述附件上传事务（begin、chunk、commit、abort），不公开 `getSkillReferenceCatalog` 或附件读取；`/` 和 `$` 使用 `getConversationCommandCatalog` 中的 OMP Skill 事实。侧栏使用 `listRecentChatSessions()` 读取含主回合 `running` 标记的条目；仅 `/ws/chat` 允许已完成握手的客户端无参监听 `onDynamicRecentChatSessionsChanged`，通知不含数据。仅已握手的 `/ws/chat` 可按主会话 ID 监听 `onDynamicChatTurnState` 获取回合完成状态，见[安卓 App](../web-agent-chat.md#安卓-app)。提及使用 `project.readTree`，不返回运行标记；两者遵守相同的个人 Chat 历史隔离。
 
 AIReq 与 `/chat` 的 `getConversationCommandCatalog` 按已选连接定位目录。请求对象接收 `workspacePath`、可选的 `workspaceIdentity` 和可选的 `sessionId`；仅 `/chat` 的新会话草稿可另带 `historyProjectSessionId`，由原生会话服务按首发规则校验本机历史项目与目录的一致性。`remoteSessionId` 等额外字段在读取目录前拒绝。已有会话仍校验会话归属。
 
-唯一会话事件为 `onDynamicConversationFrame`。AIReq 与 `/chat` 的 Web 监听只接收 `workspacePath` 和可选的 `workspaceIdentity`；`remoteSessionId` 等额外字段在建立帧监听前拒绝。帧仍按当前连接、工作区、topic 和 `subscriptionId` 校验归属，帧格式和释放语义不变。Web 仅通过连接、订阅、快照和 `logEpoch` 恢复；浏览器和服务连接作用域均不装配独立的 Agent 运行时生命周期事件。
+单个会话的实时事件为 `onDynamicConversationFrame`。AIReq 与 `/chat` 的 Web 监听只接收 `workspacePath` 和可选的 `workspaceIdentity`；`remoteSessionId` 等额外字段在建立帧监听前拒绝。帧仍按当前连接、工作区、topic 和 `subscriptionId` 校验归属，帧格式和释放语义不变。Web 仅通过连接、订阅、快照和 `logEpoch` 恢复单个会话；最近列表失效通知不承载 Agent 运行时事件或会话数据。
 
 AIReq Web 的 `getSkillReferenceCatalog` 只返回 `{ skills }`，条目没有 `enabled` 字段。带 `sessionId` 时投影该会话的 OMP 目录，否则投影当前工作区的 OMP 目录；Web 不另行冻结目录或裁决技能是否可用。
 

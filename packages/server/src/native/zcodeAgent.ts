@@ -50,6 +50,7 @@ import {
 } from "@zcode/shared/zcode-protocol-v4";
 import type {
   IZCodeAgentService,
+  ChatTurnState,
   RecentChatDirectory,
   RecentChatSession,
   WebAIReqAgent,
@@ -231,6 +232,10 @@ function assertFrame<T>(schema: { parse: (value: unknown) => T }, value: unknown
   return schema.parse(value);
 }
 
+function hasRealUserInput(session: SessionRecord): boolean {
+  return session.rows.some((row) => row.kind === "userInput" && row.origin === "realUser");
+}
+
 export class NativeZCodeAgentService implements IZCodeAgentService {
   private readonly storage: NativeStorage;
   private readonly guideDispatch = new WeakMap<SessionRecord, () => void>();
@@ -247,6 +252,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   private readonly openingTuiChats = new Map<string, Promise<void>>();
   private readonly conversationFrameEmitter = new Emitter<ConversationTopicWireFrame>();
   private readonly conversationSubs = new Map<string, ConversationSubscription>();
+  private readonly chatTurns = new WeakMap<SessionRecord, ChatTurnState>();
+  private readonly chatTurnChanged = new Emitter<SessionRecord>();
+  private readonly recentChatSessionsChanged: Emitter<void> | undefined;
 
   private readonly commandResults = new Map<string, { digest: string; ack: CommandAck }>();
   private readonly subagentDecisions = new Map<
@@ -305,6 +313,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     private readonly production: ProductionNativeOptions,
   ) {
     this.storage = new NativeStorage(production.store, standalone ? "chat" : "team");
+    this.recentChatSessionsChanged = standalone ? new Emitter<void>() : undefined;
     this.storage.restore(runtime.sessions, this.commandResults, this.uploads, this.attachments);
     if (!business) return;
     for (const session of runtime.sessions.values()) {
@@ -344,8 +353,65 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   async listRecentChatSessions(): Promise<RecentChatDirectory[]> {
     const directories = await this.chatSessionDirectories(RECENT_CHAT_LIMIT);
     return directories.map(({ sessions: [first, ...rest] }) => ({
-      sessions: [first.entry, ...rest.map(({ entry }) => entry)],
+      sessions: [
+        { ...first.entry, running: first.running },
+        ...rest.map(({ entry, running }) => ({ ...entry, running })),
+      ],
     }));
+  }
+
+  onDynamicChatTurnState(sessionId: string) {
+    if (!this.standalone) throw this.sessionUnavailable();
+    return (listener: (value: ChatTurnState | null) => void) => {
+      const current = this.runtime.sessions.get(sessionId);
+      listener((current && this.chatTurns.get(current)) ?? null);
+      return this.chatTurnChanged.event((session) => {
+        if (session.sessionId === sessionId) listener(this.chatTurns.get(session) ?? null);
+      });
+    };
+  }
+
+  private publishChatTurn(session: SessionRecord): void {
+    if (!this.standalone) return;
+    this.storage.afterCommit(() => {
+      if (this.runtime.sessions.get(session.sessionId) !== session) return;
+      const previous = this.chatTurns.get(session);
+      const active = session.activeTurn;
+      if (!active && previous?.state !== "busy") return;
+      let next: ChatTurnState;
+      if (active) {
+        if (previous?.turnId === active.work.foregroundExecutionId) return;
+        next = { turnId: active.work.foregroundExecutionId, state: "busy" };
+      } else {
+        if (!previous) return;
+        const success = session.phase === "completedSuccess";
+        if (
+          success &&
+          (session.queuedInputs.length ||
+            session.rows.some(
+              (row) =>
+                row.kind === "toolCall" &&
+                row.turnId === previous.turnId &&
+                ["inputStreaming", "pendingApproval", "running"].includes(row.status),
+            ) ||
+            this.production.engine.hasBackgroundWork("chat", session.sessionId))
+        ) return;
+        next = { turnId: previous.turnId, state: success ? "completed" : "interrupted" };
+      }
+      this.chatTurns.set(session, next);
+      this.chatTurnChanged.fire(session);
+    });
+  }
+
+  onDynamicRecentChatSessionsChanged() {
+    const emitter = this.recentChatSessionsChanged;
+    if (!emitter) throw new Error("当前连接不支持聊天最近列表。");
+    return emitter.event;
+  }
+
+  private invalidateRecentChatSessions(): void {
+    const emitter = this.recentChatSessionsChanged;
+    if (emitter) this.storage.afterCommit(() => emitter.fire());
   }
 
   async listRecentAIReqDiscussions(...args: unknown[]) {
@@ -356,8 +422,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     await this.storage.waitForCommit();
     const entries = [];
     for (const session of this.runtime.sessions.values()) {
-      if (!session.rows.some((row) => row.kind === "userInput" && row.origin === "realUser"))
-        continue;
+      if (!hasRealUserInput(session)) continue;
       const target = business.recentDiscussionTarget(session.sessionId);
       if (!target) continue;
       const participated = session.rows.some((row) => {
@@ -375,7 +440,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         lastActivityAt: session.lastActivityAt,
         running:
           Boolean(session.activeTurn && !session.activeTurn.documentReview) ||
-          this.production.engine.hasRunningDiscussionScout(session.sessionId),
+          this.production.engine.hasBackgroundWork("aireq", session.sessionId),
         participated,
       });
     }
@@ -402,7 +467,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       directory: string;
       createdAt: number;
       lastActivityAt: number;
-      entry: RecentChatSession;
+      entry: Omit<RecentChatSession, "running">;
+      running: boolean;
       source?: TuiChatSummary;
     }> = [];
     for (const session of this.runtime.sessions.values()) {
@@ -412,13 +478,14 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         if (session.tuiSource.nativeId) byNativeId.set(session.tuiSource.nativeId, session);
         if (!session.activeTurn) continue;
       }
-      if (!session.rows.some((row) => row.kind === "userInput")) continue;
+      if (!hasRealUserInput(session)) continue;
       const { workspacePath, workspaceIdentity } = session.workspaceRef;
       candidates.push({
         sessionId: session.sessionId,
         directory: session.chatDirectory,
         createdAt: session.createdAt,
         lastActivityAt: session.lastActivityAt,
+        running: session.activeTurn !== null,
         entry: {
           workspacePath,
           ...(workspaceIdentity === undefined ? {} : { workspaceIdentity }),
@@ -435,6 +502,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       candidates.push({
         ...source,
         sessionId,
+        running: false,
         entry: {
           ...(local?.workspaceRef ?? workspaceRefOf({ workspacePath: source.directory })),
           sessionId,
@@ -810,6 +878,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       startedAt,
     };
     let initCompleted = false;
+    let recentStartPending = this.standalone !== undefined;
+    const publishRecentStart = () => {
+      if (!recentStartPending) return;
+      recentStartPending = false;
+      this.invalidateRecentChatSessions();
+    };
     const enter = (submitted: NativeInput, fromPendingGuide = false) => {
       this.appendRow(
         session,
@@ -830,7 +904,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         },
         fromPendingGuide ? { queue: projectSessionQueue(session) } : undefined,
       );
-
+      publishRecentStart();
     };
 
     const skillRequested = Boolean(this.standalone && input.context);
@@ -847,7 +921,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     try {
       this.appendRow(session, turnHeader);
       this.patchExecution(session);
+      this.publishChatTurn(session);
       if (!undeliveredSkill) enter(input);
+      // 已有历史的 Skill 回合立即可见；首发 Skill 等 OMP 确认交付并写入用户行。
+      else if (hasRealUserInput(session)) publishRecentStart();
       initCompleted = true;
       await this.runOmpTurn(session, input, owner, enter, onSkillDelivered);
       signal.throwIfAborted();
@@ -1185,7 +1262,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
               this.patchState(session, { composerPredictions: parsed.data });
           },
           ...(this.standalone && {
+            onChatWorkChanged: () => this.publishChatTurn(session),
             onSubagentDirectoryChanged: () => {
+              this.publishChatTurn(session);
               if (this.runtime.sessions.get(session.sessionId) === session)
                 this.patchState(session, {});
             },
@@ -1329,6 +1408,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       activeMs: endedAt - turnHeader.startedAt,
     });
     this.patchExecution(session);
+    this.publishChatTurn(session);
+    this.invalidateRecentChatSessions();
   }
 
   private returnPendingInputs(session: SessionRecord, includeFollowUps: boolean): void {
@@ -1397,6 +1478,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     });
     this.patchExecution(session);
     this.maybeStartFollowUp(session);
+    this.publishChatTurn(session);
+    this.invalidateRecentChatSessions();
   }
 
   // ── 会话与命令 ──
@@ -1840,7 +1923,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
 
   private allowsWebInput(payload: TextSubmission): boolean {
     return (
-      (!this.standalone || !payload.attachments?.length) &&
       !payload.conversationQuotes?.some(({ comment }) => comment !== undefined) &&
       Object.entries(payload).every(
         ([key, value]) =>
@@ -2705,6 +2787,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         const undelivered = () =>
           finish(decision(SUBAGENT_UNDELIVERED, "消息未进入子对话。", session.revision));
         const changed = () => {
+          this.publishChatTurn(session);
           if (
             this.runtime.sessions.get(session.sessionId) === session &&
             session.logEpoch === logEpoch

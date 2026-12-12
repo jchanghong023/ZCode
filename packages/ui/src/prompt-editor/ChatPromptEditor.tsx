@@ -18,7 +18,7 @@ import {
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useIsMobileTextInputViewport } from "@/lib/mobileTextInput.js";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
-import { ChatPromptActionMenu } from "@/prompt-editor/ChatPromptActionMenu.js";
+import { ChatPromptActionMenu, type AttachmentChoice } from "@/prompt-editor/ChatPromptActionMenu.js";
 import { useComposerToolbarFit } from "@/prompt-editor/useComposerToolbarFit.js";
 
 function runAfterFrame(callback: () => void) {
@@ -111,7 +111,7 @@ export function ChatPromptEditor({
   leadingActions?: ReactNode;
   attachmentAction?: {
     label: string;
-    onSelect: () => void;
+    onSelect: (kind: AttachmentChoice) => void;
     testId?: string;
     menuItemTestId?: string;
   };

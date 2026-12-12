@@ -1,5 +1,15 @@
+import { mkdtemp, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { activate, expectTouchTarget } from "./chat-browser.ts";
+import {
+  activate,
+  chooseWorkspace,
+  closeRecent,
+  expectTouchTarget,
+  newChatContext,
+  openRecent,
+} from "./chat-browser.ts";
+import { e2ePaths } from "./runtime.ts";
 
 const slowPrompt = "Chat E2E controls slow turn";
 const layoutSlowPrompt = "Chat E2E Android layout slow turn";
@@ -112,6 +122,122 @@ test("真实流式正文增长时输入区与发送控件保持原位", async ({
   await expect(chat.stop).toBeHidden();
   await expectTouchTarget(chat.editor);
   await expectTouchTarget(chat.send, isMobile ? 48 : 0);
+});
+
+test("另一客户端的主回合实时更新未选中会话的运行标记", async ({
+  page,
+  browser,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const workspace = await realpath(
+    await mkdtemp(join(e2ePaths("yellow").workspace, "recent-running-")),
+  );
+  const targetPrompt = "Chat E2E shared history original";
+  const targetTitle = "最近会话运行标记验收";
+  const idleTitle = "Chat E2E shared history separate conversation";
+  const project = (client: Page) =>
+    client
+      .getByRole("navigation", { name: "最近会话", exact: true })
+      .locator("section")
+      .filter({ has: client.getByRole("heading", { level: 3, name: workspace, exact: true }) });
+  const session = (client: Page, title: string) =>
+    project(client).getByRole("button", { name: title, exact: true });
+  const target = session(page, targetTitle);
+  const idle = session(page, idleTitle);
+  const running = (row: Locator) => row.getByText("运行中", { exact: true });
+
+  async function expectRows(active: boolean) {
+    await expect(target).toBeVisible();
+    await expect(target).not.toHaveAttribute("aria-current", "true");
+    await expect(idle).toBeVisible();
+    await expect(running(idle)).toHaveCount(0);
+    if (active) {
+      await expect(running(target)).toBeVisible();
+      await expect(running(target)).toBeInViewport({ ratio: 1 });
+      await expect(target).toHaveAccessibleDescription("运行中");
+    } else {
+      await expect(running(target)).toHaveCount(0);
+      await expect(target).not.toHaveAccessibleDescription("运行中");
+    }
+  }
+
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  const observer = controls(page);
+  await expect(observer.model).toContainText("zcode-chat");
+  await pressSend(observer, targetPrompt, isMobile);
+  await expect(observer.turn(targetPrompt).getByText(ordinaryReply, { exact: true })).toBeVisible();
+  await expect(observer.stop).toBeHidden();
+  // OMP 可在后续回合更新自动标题；明确命名以在切换运行态时定位同一条目。
+  await pressSend(observer, `/rename ${targetTitle}`, isMobile);
+  await expect(observer.main.getByRole("heading", { name: targetTitle, exact: true })).toBeVisible();
+
+  await openRecent(page, isMobile);
+  await activate(
+    project(page).getByRole("button", { name: `新建任务：${workspace}`, exact: true }),
+    isMobile,
+  );
+  await pressSend(observer, idleTitle, isMobile);
+  await expect(observer.turn(idleTitle).getByText(ordinaryReply, { exact: true })).toBeVisible();
+  await expect(observer.stop).toBeHidden();
+
+  const executionContext = await newChatContext(browser, testInfo);
+  try {
+    const executionPage = await executionContext.newPage();
+    const executor = controls(executionPage);
+    await executionPage.goto("/chat");
+    await openRecent(executionPage, isMobile);
+    await activate(session(executionPage, targetTitle), isMobile);
+    await expect(executor.turn(targetPrompt).getByText(ordinaryReply, { exact: true })).toBeVisible();
+
+    await openRecent(page, isMobile);
+    await expect(idle).toHaveAttribute("aria-current", "true");
+    await expectRows(false);
+
+    try {
+      // Use the 60s stream for reload and the screenshot, then stop it explicitly.
+      await pressSend(executor, layoutSlowPrompt, isMobile);
+      const stoppedTurn = await waitForStream(executor, layoutSlowPrompt);
+      await expectRows(true);
+      await expect(idle).toHaveAttribute("aria-current", "true");
+
+      if (isMobile) {
+        await closeRecent(page, isMobile);
+        await openRecent(page, isMobile);
+        await expectRows(true);
+        await testInfo.attach("安卓最近会话运行标记", {
+          body: await project(page).screenshot(),
+          contentType: "image/png",
+        });
+      }
+
+      // The fresh connection must read the existing run and already be listening
+      // for its stop. Do not interact with or refresh the observer after this read.
+      await page.reload();
+      await openRecent(page, isMobile);
+      await expectRows(true);
+      await activate(executor.stop, isMobile, 48);
+      await expect(executor.stop).toBeHidden();
+      await expect(stoppedTurn.getByText(terminal)).toHaveCount(0);
+      await expectRows(false);
+
+      // The same subscribed list must also clear on natural completion.
+      await pressSend(executor, slowPrompt, isMobile);
+      const completedTurn = await waitForStream(executor, slowPrompt);
+      await expectRows(true);
+      await expect(completedTurn.getByText(terminal)).toBeVisible({ timeout: 30_000 });
+      await expect(executor.stop).toBeHidden();
+      await expectRows(false);
+    } finally {
+      if (await executor.stop.isVisible()) {
+        await activate(executor.stop, isMobile);
+        await expect(executor.stop).toBeHidden();
+      }
+    }
+  } finally {
+    await executionContext.close();
+  }
 });
 
 async function expectInside(
