@@ -1,16 +1,17 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
 import { ArrowUpRightIcon } from "lucide-react";
 import {
   ArtifactDetail,
   ArtifactKindIcon,
   artifactDetailText,
   artifactDisplayTitle,
+  artifactFileBadge,
   artifactKindMessageId,
 } from "@/app-shell/workflow-artifacts/artifactPresentation.js";
-import type { PresetLabels } from "@/app-shell/workflow-artifacts/presets/index.js";
+import type { ArtifactLabels } from "@/app-shell/workflow-artifacts/artifactPresentation.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import type { WorkflowCompletionArtifact } from "./WorkflowArtifactTile.js";
+import { ArtifactSheetGlyph, type WorkflowCompletionArtifact } from "./WorkflowArtifactTile.js";
 
 /**
  * 交付物行：完成卡中的主要产物。预览框旁展示标题、说明、种类、大小与版本。
@@ -19,22 +20,18 @@ import type { WorkflowCompletionArtifact } from "./WorkflowArtifactTile.js";
  * 面板窄于 380px 时（容器查询 `wf-artifacts`，由侧板的节身声明）框收成 136 × 85；完成卡不声明
  * 容器，于是恒为 160 × 100。
  *
- * 宿主没有提供打开回调时，按钮禁用。预览与按钮互为兄弟，预览标 `inert`，避免将
- * Markdown 自带的交互控件嵌进按钮；按钮的 `::after` 接住整行的点击。
+ * 宿主没有提供打开回调时，按钮禁用。框内只画文件标记，不读取产物内容。
  */
 export function WorkflowArtifactRow({
   artifact,
   enterDelayMs,
   labels,
   onOpen,
-  preview,
   testId = "workflow-artifact-row",
   title: tooltip,
 }: {
   artifact: WorkflowCompletionArtifact;
-  labels: PresetLabels;
-  /** 预览框的内容；字节不可用时由调用方提供 `ArtifactSheetGlyph`。 */
-  preview?: ReactNode;
+  labels: ArtifactLabels;
   onOpen?: (artifactId: string) => void;
   enterDelayMs?: number;
   testId?: string;
@@ -44,6 +41,7 @@ export function WorkflowArtifactRow({
   const { intl } = useZCodeIntl();
   const title = artifactDisplayTitle(artifact);
   const kindLabel = intl.formatMessage({ id: artifactKindMessageId(artifact.kind) });
+  const badge = artifact.kind === "file" ? artifactFileBadge(artifact) : undefined;
   const hasDetail = artifactDetailText(artifact, labels) !== undefined;
   const description = artifact.description?.trim();
   const openable = onOpen !== undefined;
@@ -66,7 +64,7 @@ export function WorkflowArtifactRow({
         inert
         style={style}
       >
-        {preview}
+        <ArtifactSheetGlyph {...(badge === undefined ? {} : { badge })} />
       </div>
       <button
         aria-label={

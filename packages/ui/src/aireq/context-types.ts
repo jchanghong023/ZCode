@@ -16,6 +16,7 @@ export interface AIReqContextValue {
   discussionFromOverview: boolean;
   proposalQuery: AIReqProposalQuery;
   updateProposalQuery(update: (current: AIReqProposalQuery) => AIReqProposalQuery): void;
+  getCurrentRequirementScopeKey(): string;
   settingsOpen: boolean;
   openSettings(): void;
   closeSettings(): void;

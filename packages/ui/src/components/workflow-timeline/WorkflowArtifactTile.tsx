@@ -3,11 +3,8 @@ import type { ArtifactPillData } from "./WorkflowArtifactPill.js";
 export interface WorkflowCompletionArtifact extends ArtifactPillData {
   contentType?: string;
   bytes?: number;
-  sourcePath?: string;
   /** 预置看板喂进来的条数；通知载荷上没有，只有活投影 / journal 补过之后才有。 */
   itemCount?: number;
-  /** 预置看板的 spec（只有 journal 带得回来）；预览区据它画图。 */
-  spec?: unknown;
   /** 作者写的一两句说明；只有交付物行念它（瓦片放不下）。 */
   description?: string;
   /** run 的交付物。 */

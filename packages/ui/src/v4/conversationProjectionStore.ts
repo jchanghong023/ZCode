@@ -416,10 +416,6 @@ export class ConversationProjectionStore {
     return this.state;
   }
 
-  getSessionOpenRendererTiming(): SessionOpenRendererTiming {
-    return { ...this.sessionOpenRendererTiming };
-  }
-
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

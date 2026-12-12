@@ -461,12 +461,7 @@ function V4ComposerModelControlsImpl({
     <>
       {/* 模型锁定时隐藏 usage 圈，避免切换过程中闪现。 */}
       {!modelLocked ? (
-        <ChatContextUsage
-          taskUsage={taskUsage}
-          selectedProvider={displayProvider}
-          intl={intl}
-          locale={locale}
-        />
+        <ChatContextUsage taskUsage={taskUsage} intl={intl} locale={locale} />
       ) : null}
       {modelSelectionState.status === "error" && modelSelectionReload ? (
         <Button

@@ -1452,7 +1452,7 @@ function ConversationComposerImpl({
         ) {
           // 传输层失败不等于 CLI 未 admission（ACK 丢失即如此）。正文虽已恢复回草稿，
           // 该 command 仍待权威结论；登记到模块级账本，让卸载重挂后的 composer 也能收口。
-          trackUnsettledComposerSubmission(submittedScopeKey, {
+          trackUnsettledComposerSubmission(commandRegistry, submittedScopeKey, {
             commandId: submittedCommandId,
             text: result.applied ? submittedDraft.text : undefined,
             attachmentIds: submittedAttachmentIds,

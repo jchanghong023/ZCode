@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import {
-  zcodeProviderRuntimeHeadersErrorCode,
+  REQUEST_VERIFICATION_CONFIG_NETWORK,
   type ZCodeApiRetryStatus,
   type ZCodeConfigOption,
   type ZCodeConfigSelectValue,
@@ -48,7 +48,7 @@ export function ChatApiRetryStatus({
     return intl.formatMessage(
       {
         id:
-          apiRetry.error === zcodeProviderRuntimeHeadersErrorCode.configNetwork
+          apiRetry.error === REQUEST_VERIFICATION_CONFIG_NETWORK
             ? "chat.configReadRetryStatus"
             : "chat.apiRetryStatus",
       },

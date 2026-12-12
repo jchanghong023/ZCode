@@ -7,7 +7,7 @@ import {
   artifactDisplayTitle,
   artifactKindMessageId,
 } from "@/app-shell/workflow-artifacts/artifactPresentation.js";
-import type { PresetLabels } from "@/app-shell/workflow-artifacts/presets/index.js";
+import type { ArtifactLabels } from "@/app-shell/workflow-artifacts/artifactPresentation.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { WorkflowCompletionArtifact } from "./WorkflowArtifactTile.js";
@@ -51,7 +51,7 @@ function WorkflowArtifactLine({
   title: tooltip,
 }: {
   artifact: WorkflowCompletionArtifact;
-  labels: PresetLabels;
+  labels: ArtifactLabels;
   onOpen?: (artifactId: string) => void;
   enterDelayMs?: number;
   testId?: string;
@@ -208,7 +208,7 @@ export function WorkflowArtifactIndex({
   truncated = false,
 }: {
   artifacts: readonly WorkflowCompletionArtifact[];
-  labels: PresetLabels;
+  labels: ArtifactLabels;
   columns?: WorkflowArtifactIndexColumns;
   rule?: boolean;
   /** 画「还有 N 个」；`folded` 是 N。 */

@@ -53,7 +53,7 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
   const focusAgent = proposalId ? ai.selection.discussionPhase : undefined;
   const focusRoute = JSON.stringify([
     ai.mainView,
-    proposalId && ai.selection.projectId,
+    proposalId && pane.scopeKey,
     proposalId,
     proposalId && ai.selection.srId,
     focusAgent,

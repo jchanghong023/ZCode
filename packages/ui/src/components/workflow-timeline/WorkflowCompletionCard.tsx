@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { buildPresetLabels } from "@/app-shell/workflow-artifacts/artifactPresentation.js";
+import { buildArtifactLabels } from "@/app-shell/workflow-artifacts/artifactPresentation.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { workDurationParts, workDurationUnitSeparator } from "@/lib/workDuration.js";
@@ -23,7 +23,7 @@ export { COMPLETION_INDEX_MAX } from "./WorkflowCompletionArtifacts.js";
  * 轮尾落下这张卡。顺序即论点——表头 → 这次 run **交付了什么**（交付物行）→ **还做了什么**（产物索引，
  * 一件一行）→ **花了多少**（四格数字）。三段之间各隔一条细线，像一张收据。产物区在 `WorkflowCompletionArtifacts`。
  *
- * 纯展示：产物清单、四个数字、每件产物的预览都由宿主交进来（预览要读字节，那是宿主的活）。
+ * 纯展示：使用宿主提供的产物摘要和运行统计。
  * 没有 chevron——没有可展开的东西；整卡不是开关。
  *
  * 数字的诚实：拿不到的格写 `—`，不写 0。
@@ -42,8 +42,6 @@ export interface WorkflowCompletionCardProps {
   artifacts: readonly WorkflowCompletionArtifact[];
   /** 发射侧砍过：「还有 N 个」的 N 写 `…`。 */
   artifactsTruncated?: boolean;
-  /** 画出来的框的预览（只有交付物行有框）；缺席（或回 undefined）即纸页字形。 */
-  renderPreview?: (artifact: WorkflowCompletionArtifact) => ReactNode;
   onOpenRun?: () => void;
   onOpenArtifact?: (artifactId: string) => void;
   /**
@@ -167,13 +165,12 @@ export function WorkflowCompletionCard({
   name,
   onOpenArtifact,
   onOpenRun,
-  renderPreview,
   testIdKey,
 }: WorkflowCompletionCardProps) {
   const { intl, locale } = useZCodeIntl();
   const format = intl.formatMessage.bind(intl);
   const labels = useMemo(
-    () => buildPresetLabels((descriptor, values) => intl.formatMessage(descriptor, values)),
+    () => buildArtifactLabels((descriptor, values) => intl.formatMessage(descriptor, values)),
     [intl],
   );
 
@@ -223,7 +220,6 @@ export function WorkflowCompletionCard({
         artifactsTruncated={artifactsTruncated}
         labels={labels}
         layout={layout}
-        {...(renderPreview === undefined ? {} : { renderPreview })}
         {...(onOpenArtifact === undefined ? {} : { onOpenArtifact })}
         {...(onOpenRun === undefined ? {} : { onOpenRun })}
       />

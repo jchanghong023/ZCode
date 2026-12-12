@@ -1,6 +1,5 @@
-/* eslint-disable max-lines -- context 面板聚合 Context windows、Coding Plan 和 Start Plan 三段紧耦合展示；后续拆分需要单独梳理弹层状态边界。 */
-import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
-import { type ZCodeContextUsageBreakdownItem, type ZCodeProvider } from "@zcode/shared";
+import { useMemo, useState, type CSSProperties } from "react";
+import type { ZCodeContextUsageBreakdownItem } from "@zcode/shared";
 import { TID_CHAT_CONTEXT_USAGE_TRIGGER } from "@zcode/shared/test-ids";
 import type { ConversationSnapshot, SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import { thoughtLevelLabelId } from "@/chat-input-toolbar/thoughtLevelLabels.js";
@@ -13,17 +12,6 @@ import {
 import { cn } from "@/components/lib/utils.js";
 import { Progress } from "@/components/ui/progress.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import {
-  ChatCodingPlanUsageRemainingPanel,
-  hasChatCodingPlanUsageRemaining,
-  type ChatCodingPlanUsageRemainingConfig,
-} from "@/chat-input-toolbar/CodingPlanContextUsage.js";
-import {
-  ChatStartPlanBalancePanel,
-  hasChatStartPlanBalance,
-  type ChatStartPlanBalanceConfig,
-} from "@/chat-input-toolbar/StartPlanContextBalance.js";
-import { runContextPanelActionWithClose } from "@/chat-input-toolbar/contextPanelAction.js";
 import { formatCompactTokenNumber } from "@/lib/tokenNumberFormat.js";
 
 type ContextUsageBreakdownSource = ZCodeContextUsageBreakdownItem["source"];
@@ -244,105 +232,19 @@ function hasRenderableTaskUsage(
 }
 
 export function ChatContextUsage({
-  codingPlanUsageRemaining,
-  startPlanBalance,
   taskUsage,
-  selectedProvider: _selectedProvider,
   intl,
   ompStatusRows,
   locale,
 }: {
-  codingPlanUsageRemaining?: ChatCodingPlanUsageRemainingConfig;
-  startPlanBalance?: ChatStartPlanBalanceConfig;
   taskUsage: TaskContextUsage | null;
-  selectedProvider?: ZCodeProvider;
   ompStatusRows?: ReadonlyArray<readonly [string, string | undefined]>;
   intl: ReturnType<typeof useZCodeIntl>["intl"];
   locale: string;
 }) {
   const [contextOpen, setContextOpen] = useState(false);
-  const [contextAccessRefreshing, setContextAccessRefreshing] = useState(false);
-  const contextAccessRefreshSeqRef = useRef(0);
-  const handleContextOpenChange = useCallback(
-    (open: boolean) => {
-      setContextOpen(open);
-      // hover 刷新入口不能只认 Coding Plan 的 onAccess：Start Plan（今日余额）与
-      // Coding Plan 连接方式互斥，start plan 用户 hover 时整条刷新链路都不触发，余额只能被动等
-      // 设置页/侧栏刷新。改为两段配置任一提供 onAccess 即发起本次静默 access 刷新（互斥下实际只有一个存在）。
-      const accessRefresh = codingPlanUsageRemaining?.onAccess ?? startPlanBalance?.onAccess;
-      if (!open || !accessRefresh) {
-        return;
-      }
-      // silent access refresh 有缓存快照时不会把 entitlement.loading 置 true。
-      // header 的刷新图标必须跟随本次 hover 触发的远端 promise，而不是只看快照 loading。
-      const refreshSeq = contextAccessRefreshSeqRef.current + 1;
-      contextAccessRefreshSeqRef.current = refreshSeq;
-      setContextAccessRefreshing(true);
-      Promise.resolve(accessRefresh()).finally(() => {
-        if (contextAccessRefreshSeqRef.current === refreshSeq) {
-          setContextAccessRefreshing(false);
-        }
-      });
-    },
-    [codingPlanUsageRemaining?.onAccess, startPlanBalance?.onAccess],
-  );
   const omp = ompStatusRows !== undefined;
   const renderableTaskUsage = hasRenderableTaskUsage(taskUsage, omp) ? taskUsage : null;
-  const codingPlanUsageRemainingWithClose = useMemo<
-    ChatCodingPlanUsageRemainingConfig | undefined
-  >(() => {
-    if (!codingPlanUsageRemaining) {
-      return undefined;
-    }
-    const base = {
-      ...codingPlanUsageRemaining,
-      refreshing: contextAccessRefreshing || codingPlanUsageRemaining.refreshing === true,
-    };
-    if (!codingPlanUsageRemaining.onUsageClick) {
-      return base;
-    }
-
-    return {
-      ...base,
-      onUsageClick: () =>
-        runContextPanelActionWithClose({
-          action: codingPlanUsageRemaining.onUsageClick,
-          close: () => setContextOpen(false),
-        }),
-    };
-  }, [codingPlanUsageRemaining, contextAccessRefreshing]);
-  const startPlanBalanceWithClose = useMemo<ChatStartPlanBalanceConfig | undefined>(() => {
-    if (!startPlanBalance) {
-      return undefined;
-    }
-    const base: ChatStartPlanBalanceConfig = {
-      ...startPlanBalance,
-      // 静默 access 刷新不置 entitlement.loading，今日余额标题旁 spinner 需要跟随
-      // 本次 hover 触发的 promise（contextAccessRefreshing），语义对齐 Coding Plan 段的 refreshing。
-      refreshing: contextAccessRefreshing || startPlanBalance.refreshing === true,
-    };
-    if (!startPlanBalance.onUpgradeClick) {
-      return base;
-    }
-
-    return {
-      ...base,
-      onUpgradeClick: () => {
-        // HoverCard 内按钮点击不会像外部 hover leave 一样自动关闭面板。
-        // 升级入口会切到设置页，必须先收起 context 面板，避免旧浮层残留在新页面上。
-        setContextOpen(false);
-        startPlanBalance.onUpgradeClick?.();
-      },
-    };
-  }, [startPlanBalance, contextAccessRefreshing]);
-  const hasCodingPlanUsageRemaining = codingPlanUsageRemainingWithClose
-    ? hasChatCodingPlanUsageRemaining(codingPlanUsageRemainingWithClose)
-    : false;
-  const hasStartPlanBalance = hasChatStartPlanBalance(startPlanBalanceWithClose);
-
-  // 配额只读：触发器不再申请商业重置机会，也不合成“正在重置”或成功庆祝。
-  const contextPanelWidthClass = "!w-80";
-
   const numberFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const contextUsageLabel = useMemo(() => {
     if (!omp && !renderableTaskUsage) return null;
@@ -388,12 +290,7 @@ export function ChatContextUsage({
     [locale],
   );
 
-  if (
-    !omp &&
-    (!renderableTaskUsage || !contextUsageLabel) &&
-    !hasCodingPlanUsageRemaining &&
-    !hasStartPlanBalance
-  ) {
+  if (contextUsageLabel === null) {
     return null;
   }
 
@@ -408,11 +305,6 @@ export function ChatContextUsage({
         used: renderableTaskUsage.used,
       })
     : null;
-  const triggerLabel =
-    contextUsageLabel ??
-    (hasCodingPlanUsageRemaining
-      ? intl.formatMessage({ id: "sidebar.usage.plan.title" })
-      : intl.formatMessage({ id: "settings.modelProvider.startPlan.balance.title" }));
   const unknown = intl.formatMessage({ id: "chat.contextUsage.omp.unknown" });
   const ompContextLabel =
     !omp || compactTokenUsageLabel
@@ -434,10 +326,10 @@ export function ChatContextUsage({
       usedTokens={contextUsedTokens}
       maxTokens={contextMaxTokens}
       open={contextOpen}
-      onOpenChange={handleContextOpenChange}
+      onOpenChange={setContextOpen}
     >
       <ContextTrigger
-        aria-label={triggerLabel}
+        aria-label={contextUsageLabel}
         className={cn("text-foreground-subtle", omp && "shrink-0")}
         indeterminate={omp && !renderableTaskUsage}
         data-chat-toolbar-popover-trigger="true"
@@ -451,17 +343,13 @@ export function ChatContextUsage({
             typeof window !== "undefined" &&
             window.matchMedia?.("(hover: none)").matches
           ) {
-            // 统一走受控 open handler，确保触摸打开也会触发额度 access 刷新和刷新态反馈。
-            if (!contextOpen) {
-              handleContextOpenChange(true);
-            }
+            setContextOpen(true);
           }
         }}
       />
       <ContextContent
         className={cn(
-          contextPanelWidthClass,
-          "!rounded-xl !shadow-md",
+          "!w-80 !rounded-xl !shadow-md",
           omp &&
             "max-h-(--radix-hover-card-content-available-height) max-w-[calc(100vw-1rem)] overflow-y-auto",
         )}
@@ -557,24 +445,6 @@ export function ChatContextUsage({
                 ) : null,
               )}
             </dl>
-          ) : null}
-          {codingPlanUsageRemainingWithClose && hasCodingPlanUsageRemaining ? (
-            <ChatCodingPlanUsageRemainingPanel
-              config={codingPlanUsageRemainingWithClose}
-              intl={intl}
-              locale={locale}
-              separated={Boolean(renderableTaskUsage && compactTokenUsageLabel)}
-            />
-          ) : null}
-          {startPlanBalanceWithClose && hasStartPlanBalance ? (
-            <ChatStartPlanBalancePanel
-              config={startPlanBalanceWithClose}
-              intl={intl}
-              locale={locale}
-              separated={Boolean(
-                (renderableTaskUsage && compactTokenUsageLabel) || hasCodingPlanUsageRemaining,
-              )}
-            />
           ) : null}
         </ContextContentBody>
       </ContextContent>

@@ -28,9 +28,6 @@ export type OpenSplitButtonTarget =
   | {
       type: "website";
       url: string;
-      localPath?: string;
-      /** 卡片来源元数据；不用于浏览器本机文件操作。 */
-      sourcePath?: string;
       workspacePath?: string;
     }
   | {

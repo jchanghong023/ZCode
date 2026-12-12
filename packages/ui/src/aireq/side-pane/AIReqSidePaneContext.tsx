@@ -15,6 +15,7 @@ import {
   selectPaneTab,
 } from "@/lib/workspaceSidePane.js";
 import { useAIReq } from "../AIReqContext.js";
+import { requirementReleaseScope, requirementScopeKey } from "../navigationState.js";
 import type {
   AIReqSidePaneController,
   AIReqSidePaneRequest,
@@ -28,13 +29,13 @@ interface PaneScope {
   fullView: boolean;
   recentClosed: AIReqSidePaneTab[];
 }
-const emptyScope = (): PaneScope => ({
+const EMPTY_SCOPE: PaneScope = {
   tabs: [],
   activeTabId: "",
   collapsed: true,
   fullView: false,
   recentClosed: [],
-});
+};
 const Context = createContext<AIReqSidePaneController | null>(null);
 export function useAIReqSidePane(): AIReqSidePaneController {
   const value = useContext(Context);
@@ -45,16 +46,14 @@ function sidePaneTargetKey(target: AIReqSidePaneRequest): string {
   const s = target.selection;
   return JSON.stringify([s.projectId, target.releaseId, s.irId, s.srId, target.kind]);
 }
-const targetScope = (target: AIReqSidePaneRequest) => target.selection.projectId ?? "";
 export function AIReqSidePaneProvider({ children }: { children: ReactNode }) {
-  const ai = useAIReq()!;
-  const scopeKey = ai.selection.projectId ?? "";
-  const scopeRef = useRef(scopeKey);
-  scopeRef.current = scopeKey;
+  const { selection, proposalQuery, getCurrentRequirementScopeKey } = useAIReq()!;
+  const releaseScope = requirementReleaseScope(selection, proposalQuery);
+  const scopeKey = requirementScopeKey(selection.projectId, releaseScope);
   const [scopes, setScopes] = useState<Record<string, PaneScope>>({});
   const scopesRef = useRef(scopes);
   const edit = useCallback((key: string, change: (current: PaneScope) => PaneScope) => {
-    const current = scopesRef.current[key] ?? emptyScope();
+    const current = scopesRef.current[key] ?? EMPTY_SCOPE;
     const next = change(current);
     if (next === current) return;
     const updated = { ...scopesRef.current, [key]: next };
@@ -62,10 +61,15 @@ export function AIReqSidePaneProvider({ children }: { children: ReactNode }) {
     setScopes(updated);
   }, []);
   const open = useCallback(
-    (request: AIReqSidePaneRequest) => {
-      const key = targetScope(request);
-      // 迟到的打开回调不能将其他范围的标签浮到当前工作台。
-      if (key !== scopeRef.current) return;
+    (request: AIReqSidePaneRequest, destinationRelease = releaseScope) => {
+      const key = requirementScopeKey(request.selection.projectId, destinationRelease);
+      // 标签的实际 Release 不是列表范围：全部需求可以收录多个 Release。
+      // 打开意图沿用发起时的范围，避免迟到的回调把标签写进已切换的工作区。
+      if (
+        key !== getCurrentRequirementScopeKey() ||
+        (destinationRelease !== undefined && destinationRelease !== request.releaseId)
+      )
+        return;
       const identity = sidePaneTargetKey(request);
       edit(key, (state) => {
         const existing = state.tabs.find((tab) => sidePaneTargetKey(tab) === identity);
@@ -86,16 +90,15 @@ export function AIReqSidePaneProvider({ children }: { children: ReactNode }) {
         };
       });
     },
-    [edit],
+    [edit, getCurrentRequirementScopeKey, releaseScope],
   );
   const activate = useCallback(
     (id: string) => {
-      const key = scopeRef.current,
-        state = scopesRef.current[key];
+      const state = scopesRef.current[scopeKey];
       if (!state || state.activeTabId === id || !state.tabs.some((tab) => tab.id === id)) return;
-      edit(key, (current) => ({ ...current, ...selectPaneTab(current, id), collapsed: false }));
+      edit(scopeKey, (current) => ({ ...current, ...selectPaneTab(current, id), collapsed: false }));
     },
-    [edit],
+    [edit, scopeKey],
   );
   const remember = (state: PaneScope, closing: AIReqSidePaneTab[]) =>
     [
@@ -104,34 +107,31 @@ export function AIReqSidePaneProvider({ children }: { children: ReactNode }) {
     ].slice(0, 20);
   const close = useCallback(
     (id: string, options?: { others?: boolean }) => {
-      const key = scopeRef.current,
-        state = scopesRef.current[key];
+      const state = scopesRef.current[scopeKey];
       if (!state) return;
       const closing = state.tabs.filter((tab) => (options?.others ? tab.id !== id : tab.id === id));
-      edit(key, (current) => {
+      edit(scopeKey, (current) => {
         let next = current;
         for (const tab of closing)
           next = { ...next, ...(closePaneTab(next, tab.id) ?? { tabs: [], activeTabId: "" }) };
         return { ...next, recentClosed: remember(current, closing) };
       });
     },
-    [edit],
+    [edit, scopeKey],
   );
   const closeAll = useCallback(() => {
-    edit(scopeRef.current, (current) => ({
+    edit(scopeKey, (current) => ({
       ...current,
       tabs: [],
       activeTabId: "",
       recentClosed: remember(current, current.tabs),
     }));
-  }, [edit]);
+  }, [edit, scopeKey]);
   const restore = useCallback(
     (id: string) => {
-      const key = scopeRef.current,
-        state = scopesRef.current[key];
-      const tab = state?.recentClosed.find((entry) => entry.id === id);
+      const tab = scopesRef.current[scopeKey]?.recentClosed.find((entry) => entry.id === id);
       if (!tab) return;
-      edit(key, (current) => {
+      edit(scopeKey, (current) => {
         const found = current.tabs.find(
           (entry) => sidePaneTargetKey(entry) === sidePaneTargetKey(tab),
         );
@@ -143,33 +143,34 @@ export function AIReqSidePaneProvider({ children }: { children: ReactNode }) {
         };
       });
     },
-    [edit],
+    [edit, scopeKey],
   );
   const reorder = useCallback(
     (from: string, to: string) =>
-      edit(scopeRef.current, (state) => ({ ...state, ...reorderPaneTab(state, from, to) })),
-    [edit],
+      edit(scopeKey, (state) => ({ ...state, ...reorderPaneTab(state, from, to) })),
+    [edit, scopeKey],
   );
   const collapse = useCallback(() => {
-    edit(scopeRef.current, (current) =>
+    edit(scopeKey, (current) =>
       current.collapsed ? current : { ...current, collapsed: true, fullView: false },
     );
-  }, [edit]);
+  }, [edit, scopeKey]);
   const expand = useCallback(() => {
-    edit(scopeRef.current, (current) => ({ ...current, collapsed: false }));
-  }, [edit]);
+    edit(scopeKey, (current) => ({ ...current, collapsed: false }));
+  }, [edit, scopeKey]);
   const toggleFullView = useCallback(
     () =>
-      edit(scopeRef.current, (state) => ({
+      edit(scopeKey, (state) => ({
         ...state,
         fullView: !state.fullView,
         collapsed: false,
       })),
-    [edit],
+    [edit, scopeKey],
   );
-  const state = scopes[scopeKey] ?? emptyScope();
+  const state = scopes[scopeKey] ?? EMPTY_SCOPE;
   const value = useMemo<AIReqSidePaneController>(
     () => ({
+      scopeKey,
       tabs: state.tabs,
       activeTab: state.tabs.find((tab) => tab.id === state.activeTabId),
       isOpen: !state.collapsed,
@@ -185,7 +186,19 @@ export function AIReqSidePaneProvider({ children }: { children: ReactNode }) {
       collapse,
       toggleFullView,
     }),
-    [state, open, activate, close, closeAll, restore, reorder, expand, collapse, toggleFullView],
+    [
+      scopeKey,
+      state,
+      open,
+      activate,
+      close,
+      closeAll,
+      restore,
+      reorder,
+      expand,
+      collapse,
+      toggleFullView,
+    ],
   );
   // 所有已打开scope保存在宿主组件内；host通过此同一集合维持非活动Tab的组件状态。
   return (

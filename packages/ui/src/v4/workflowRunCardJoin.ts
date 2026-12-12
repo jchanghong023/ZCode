@@ -1,9 +1,5 @@
 import { workflowRunStepCounts, type WorkflowRunState } from "@zcode/shared/zcode-protocol-v4";
 import type { ConversationRow, ConversationRowsPartition } from "@zcode/shared/zcode-protocol-v4";
-import {
-  ZCODE_WORKFLOWS_FOR_RUN_MAX_CANDIDATES,
-  type ZCodeWorkflowsForRunCandidate,
-} from "@zcode/shared";
 import type { WorkflowCausalityGraphData } from "@/components/workflow-graph/types.js";
 import type { WorkflowRunCardSummary } from "@/ToolCallBlocks/shared.js";
 import { readWorkflowHoleTarget } from "@/ToolCallBlocks/renderers/createWorkflowHoleInput.js";
@@ -213,53 +209,6 @@ export function buildWorkflowFillGraphByRunId(
 }
 
 /**
- * 「模型把这次 run 存成了哪个工作流」的转写（相邻实现
- * 「Which workflow a run is saved as」）：行窗口里成功的 `SaveWorkflow` 行，按它入参认领的
- * `run_id` 归到那条 run 名下。
- *
- * 这是**候选**而不是结论：行只说「模型当时存了这个名字」，文件还在不在、是不是那一份，由
- * agent 侧的 `workflows/forRun` 再解析一遍。所以这里不读 output，也不判断成败之外的任何东西——
- * `status === "success"` 之外的行（编译失败、被拒、还在流式）本来就没有写成文件。
- *
- * 与其他联接同一条纪律：纯函数、一遍行窗口、身份只认入参通道（display 上没有这件事）。
- */
-export type WorkflowSaveCandidate = ZCodeWorkflowsForRunCandidate;
-
-function readWorkflowSaveCandidate(
-  row: ConversationRow,
-): { runId: string; candidate: WorkflowSaveCandidate } | undefined {
-  if (row.kind !== "toolCall" || row.toolName !== "SaveWorkflow" || row.status !== "success") {
-    return undefined;
-  }
-  const input = row.input;
-  if (typeof input !== "object" || input === null) return undefined;
-  const record = input as Record<string, unknown>;
-  const runId = typeof record.run_id === "string" ? record.run_id.trim() : "";
-  const name = typeof record.name === "string" ? record.name.trim() : "";
-  if (runId.length === 0 || name.length === 0) return undefined;
-  const scope = record.scope === "global" || record.scope === "project" ? record.scope : undefined;
-  return { runId, candidate: { name, ...(scope === undefined ? {} : { scope }) } };
-}
-
-export function buildWorkflowSaveCandidatesByRunId(
-  rows: readonly ConversationRow[] | undefined,
-): ReadonlyMap<string, readonly WorkflowSaveCandidate[]> {
-  const byRunId = new Map<string, WorkflowSaveCandidate[]>();
-  for (const row of rows ?? []) {
-    const found = readWorkflowSaveCandidate(row);
-    if (found === undefined) continue;
-    const list = byRunId.get(found.runId) ?? [];
-    // 同名重存（改了元数据再存一次）只留一个候选：解析一遍与解析三遍答案相同。
-    if (list.some((entry) => entry.name === found.candidate.name)) continue;
-    // 协议的候选上界在这里就守住：超出部分留最早的那几个（先存下的那份更可能还在）。
-    if (list.length >= ZCODE_WORKFLOWS_FOR_RUN_MAX_CANDIDATES) continue;
-    list.push(found.candidate);
-    byRunId.set(found.runId, list);
-  }
-  return byRunId;
-}
-
-/**
  * Bug 根因：SessionPane 每次 snapshot 变化（流式时每帧）都调用 selectWorkflowJoinRows。按名识别对每个
  * 工具行跑多次正则归一，约 8000 行的会话每帧要花约 1ms，且随历史长度增长。协议行不可变，内容变化
  * 一定产生新对象，所以按行对象缓存判定结果不需要失效逻辑；WeakMap 也不会延长行的寿命。
@@ -274,8 +223,7 @@ function isWorkflowJoinToolRow(row: Extract<ConversationRow, { kind: "toolCall" 
     row.display?.kind === "create_workflow" ||
     isCreateWorkflowToolCall(row) ||
     isAmendWorkflowToolCall(row) ||
-    isFillWorkflowHoleToolCall(row) ||
-    row.toolName === "SaveWorkflow";
+    isFillWorkflowHoleToolCall(row);
   workflowJoinToolRowVerdicts.set(row, verdict);
   return verdict;
 }

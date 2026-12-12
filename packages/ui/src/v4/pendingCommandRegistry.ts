@@ -1,4 +1,4 @@
-// V4 已提交命令的 renderer 持久账本。
+// V4 已提交命令的 renderer 账本。
 // 它只保存客户端恢复线索，不参与 conversation projection，也绝不能据此自动重放。
 import { permissionGrantMode } from "@zcode/shared/zcode-protocol-v4";
 import type {
@@ -247,6 +247,14 @@ export class PendingCommandRegistry {
 
   rejectCommand(sessionId: string | null, commandId: string): void {
     this.settle(sessionId, commandId);
+  }
+
+  discardSession(sessionId: string): void {
+    let changed = false;
+    for (const [key, entry] of this.entries) {
+      if (entry.sessionId === sessionId) changed = this.entries.delete(key) || changed;
+    }
+    if (changed) this.commit();
   }
 
   dismissRecovery(sessionId: string | null, commandId: string): void {

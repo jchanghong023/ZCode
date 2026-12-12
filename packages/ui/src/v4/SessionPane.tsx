@@ -145,7 +145,6 @@ import {
   pendingCommandRegistry,
   type PendingCommandReplayReservation,
 } from "@/v4/pendingCommandRegistry.js";
-import type { ConversationFindMatchState } from "@/v4/useConversationTimelineFind.js";
 import type { SessionLease } from "@/v4/sessionDataLayer.js";
 import { V4InteractionDialogs } from "@/v4/V4InteractionDialogs.js";
 import { useSessionOpenArmsTelemetry } from "@/v4/telemetry/useSessionOpenArmsTelemetry.js";
@@ -307,10 +306,6 @@ export interface SessionPaneProps {
   onOpenWorkflowActorSession?: (request: OpenScopedWorkflowActorSessionSideTabRequest) => void;
   /** 工具卡上的脚本药丸 → 脚本 transcript tab；与详情页脚本行同一个宿主处理器。 */
   onOpenWorkflowWorkspace?: (request: OpenScopedWorkflowWorkspaceSideTabRequest) => void;
-  conversationFindQuery?: string;
-  conversationFindActiveIndex?: number;
-  conversationFindNavigationRequestId?: number;
-  onConversationFindMatchStateChange?: (state: ConversationFindMatchState) => void;
 }
 
 function createSessionErrorKey(
@@ -511,10 +506,6 @@ export function SessionPane({
   onOpenWorkflowRunDirectory,
   onOpenWorkflowActorSession,
   onOpenWorkflowWorkspace,
-  conversationFindQuery = "",
-  conversationFindActiveIndex = -1,
-  conversationFindNavigationRequestId = 0,
-  onConversationFindMatchStateChange,
 }: SessionPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const firstSendAcceptedRef = useRef<{
@@ -3783,14 +3774,6 @@ export function SessionPane({
             }
             centerEmptyStateWithDock={isDraft && !embedded}
             summaryPanelLayout={viewingSubagent ? "none" : statusPanelLayout}
-            conversationFindQuery={!isDraft && focused ? conversationFindQuery : ""}
-            conversationFindActiveIndex={!isDraft && focused ? conversationFindActiveIndex : -1}
-            conversationFindNavigationRequestId={
-              !isDraft && focused ? conversationFindNavigationRequestId : 0
-            }
-            onConversationFindMatchStateChange={
-              !isDraft && focused ? onConversationFindMatchStateChange : undefined
-            }
             sessionPhase={viewingSubagent || isDraft ? undefined : snapshot?.control.phase}
             selectionActions={
               !viewingSubagent && !isDraft && sessionId && !readOnly && !isMobileTextInputViewport

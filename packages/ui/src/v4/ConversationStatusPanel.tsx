@@ -46,7 +46,6 @@ import {
 import type {
   GitChangeSourceId,
   GitRepositorySummary,
-  ZCodeSessionRunningSubagent,
   ZCodeTaskChangeSummary,
 } from "@zcode/shared";
 import type {
@@ -859,14 +858,14 @@ function RunningWorkCancelButton({
   );
 }
 
-export function buildRunningSubagentOpenRequest({
+function buildRunningSubagentOpenRequest({
   parentSessionId,
   rootSessionId,
   subagent,
 }: {
   parentSessionId?: string;
   rootSessionId?: string;
-  subagent: ZCodeSessionRunningSubagent;
+  subagent: ConversationStatusPanelRunningSubagent;
 }): OpenSubagentSideTabRequest | null {
   if (!parentSessionId) return null;
   return {

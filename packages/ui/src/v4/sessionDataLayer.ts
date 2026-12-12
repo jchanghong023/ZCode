@@ -21,13 +21,13 @@ export interface SessionLease {
   release(): void;
 }
 
-export interface SessionDataLayerOptions {
+interface SessionDataLayerOptions {
   transport: ConversationTransport;
   /** 引用归零后延迟退订窗口（ms），默认 30s。 */
   keepWarmMs?: number;
 }
 
-export const SESSION_DATA_LAYER_KEEP_WARM_MS = 30_000;
+const SESSION_DATA_LAYER_KEEP_WARM_MS = 30_000;
 
 interface SessionEntry {
   store: ConversationProjectionStore;
@@ -109,11 +109,6 @@ export class SessionDataLayer {
         this.releaseEntry(topic);
       },
     };
-  }
-
-  /** 当前活跃（含 keep-warm 中）的 session 数。 */
-  get size(): number {
-    return this.entries.size;
   }
 
   /** renderer pending-command registry 的只读对账入口；仍复用本 layer 的同一 host connection。 */

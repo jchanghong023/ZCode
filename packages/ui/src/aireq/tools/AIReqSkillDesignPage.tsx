@@ -30,6 +30,9 @@ import {
 import { V4PaneConversationProvider } from "@/v4/V4ConversationContext.js";
 import { AIReqSessionPane } from "../conversation/AIReqSessionPane.js";
 import type { ExternalTextInsertRequest } from "@/v4/ConversationComposer.js";
+import { useComposerClientNamespace } from "@/hooks/useServices.js";
+import { clearV4ComposerDraft, resolveComposerScope } from "@/v4/composer/composerDraftStore.js";
+import { pendingCommandRegistry } from "@/v4/pendingCommandRegistry.js";
 import { useAIReqDataSource } from "../data-source.js";
 import { useAIReq } from "../AIReqContext.js";
 import type {
@@ -167,6 +170,17 @@ function ReadySkillDesignEditor({
     () => ({ workspacePath, workspaceIdentity }),
     [workspacePath, workspaceIdentity],
   );
+  const clientNamespace = useComposerClientNamespace();
+  useEffect(() => {
+    // 旧版把对话草稿与待查命令写入浏览器；只清理已确认属于当前账号和项目的私有会话。
+    pendingCommandRegistry.discardSession(sessionId);
+    clearV4ComposerDraft(
+      workspacePath,
+      workspaceIdentity,
+      sessionId,
+      resolveComposerScope(null, workspaceIdentity, clientNamespace),
+    );
+  }, [clientNamespace, sessionId, workspaceIdentity, workspacePath]);
   const [draft, setDraft] = useState<AIReqSkillDesignDraft>();
   const [preview, setPreview] = useState<AIReqSkillDesignPreview>();
   const [skillPaths, setSkillPaths] = useState<string[]>([]);
@@ -607,6 +621,7 @@ function ReadySkillDesignEditor({
                     workspacePath={scope.workspacePath}
                     workspaceIdentity={scope.workspaceIdentity}
                     embedded
+                    pageOnlyInput
                     focused={editorActive && tab === "chat"}
                     conversationEmptyState={
                       <div className="mx-auto flex min-h-64 max-w-md flex-col items-center justify-center gap-3 px-6 py-8 text-center">

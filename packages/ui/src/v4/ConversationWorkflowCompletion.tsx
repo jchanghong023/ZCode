@@ -4,17 +4,12 @@ import {
   WorkflowCompletionCard,
   type WorkflowCompletionFigures,
 } from "@/components/workflow-timeline/WorkflowCompletionCard.js";
-import {
-  completionArtifactLayout,
-  completionPreviewIds,
-} from "@/components/workflow-timeline/WorkflowCompletionArtifacts.js";
 import type { WorkflowCompletionArtifact } from "@/components/workflow-timeline/WorkflowArtifactTile.js";
 import {
   artifactViewsFromSummaries,
   type WorkflowRunArtifactView,
 } from "@/hooks/useWorkflowRunArtifacts.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
-import { WorkflowArtifactTilePreview } from "@/app-shell/workflow-artifacts/WorkflowArtifactTilePreview.js";
 import { useHasV4Conversation } from "@/v4/V4ConversationContext.js";
 import type { WorkflowTurnCompletion } from "@/v4/workflowTurnCompletion.js";
 
@@ -24,9 +19,7 @@ import type { WorkflowTurnCompletion } from "@/v4/workflowTurnCompletion.js";
  * `onOpenWorkflowRun` + sessionId + 联接到的 `toolCallId`；瓦片与药丸要 `onOpenWorkflowArtifact`
  * + sessionId（不需要 toolCallId，与通知行同一条门）。
  *
- * 产物清单**以通知载荷为底**（随通知持久化，冷恢复也在），会话在场时再经既有的产物 hook 补
- * 字节数 / 出处 / 看板 spec / 交付物旗子，并给交付物的框挂预览。没有会话上下文的宿主（静态渲染、
- * 回放）画的是只有字形的冷态卡——同一张卡，少一层。
+ * 产物清单以通知载荷为底；会话在场时可补齐摘要。不从摘要推断存在文件内容。
  */
 export function ConversationWorkflowCompletion({
   completion,
@@ -65,10 +58,7 @@ export function ConversationWorkflowCompletion({
             workflowName: completion.name,
           })
       : undefined;
-  // 打开请求按**当时手上那份清单**构造，所以是一个按清单取参的工厂而不是一个闭死的回调：
-  // 冷态只有通知载荷（有 `contentType`，没有 `sourcePath`），活路径下
-  // `WorkflowCompletionWithData` 拿补齐过的那份再造一次，出处才带得上。宿主据 `contentType`
-  // 决定 html 产物直接开浏览器 tab。
+  // 使用当前清单中的标题和内容类型，活投影可补足通知中缺失的摘要。
   const openArtifactFrom =
     context.onOpenWorkflowArtifact && sessionId
       ? (artifacts: readonly WorkflowCompletionArtifact[]) => (artifactId: string) => {
@@ -79,7 +69,6 @@ export function ConversationWorkflowCompletion({
             artifactId,
             ...(artifact?.title === undefined ? {} : { title: artifact.title }),
             ...(artifact?.contentType === undefined ? {} : { contentType: artifact.contentType }),
-            ...(artifact?.sourcePath === undefined ? {} : { sourcePath: artifact.sourcePath }),
           });
         }
       : undefined;
@@ -103,7 +92,6 @@ export function ConversationWorkflowCompletion({
       completion={completion}
       live={run?.artifacts}
       shared={shared}
-      theme={context.theme}
       {...(openArtifactFrom === undefined ? {} : { openArtifactFrom })}
     />
   );
@@ -128,9 +116,6 @@ function mergeCompletionArtifacts(
       version: Math.max(artifact.version ?? 1, view.version),
       ...(view.contentType === undefined ? {} : { contentType: view.contentType }),
       ...(view.bytes === undefined ? {} : { bytes: view.bytes }),
-      ...(view.sourcePath === undefined ? {} : { sourcePath: view.sourcePath }),
-      ...(view.spec === undefined ? {} : { spec: view.spec }),
-      ...(view.description === undefined ? {} : { description: view.description }),
       ...(view.primary === true ? { primary: true as const } : {}),
       itemCount: view.itemCount,
     } satisfies WorkflowCompletionArtifact;
@@ -144,9 +129,6 @@ function mergeCompletionArtifacts(
       ...(view.title === undefined ? {} : { title: view.title }),
       ...(view.contentType === undefined ? {} : { contentType: view.contentType }),
       ...(view.bytes === undefined ? {} : { bytes: view.bytes }),
-      ...(view.sourcePath === undefined ? {} : { sourcePath: view.sourcePath }),
-      ...(view.spec === undefined ? {} : { spec: view.spec }),
-      ...(view.description === undefined ? {} : { description: view.description }),
       ...(view.primary === true ? { primary: true as const } : {}),
     });
   }
@@ -158,7 +140,6 @@ function WorkflowCompletionWithData({
   live,
   openArtifactFrom,
   shared,
-  theme,
 }: {
   completion: WorkflowTurnCompletion;
   live: readonly WorkflowRunArtifactSummary[] | undefined;
@@ -166,8 +147,7 @@ function WorkflowCompletionWithData({
   openArtifactFrom?: (
     artifacts: readonly WorkflowCompletionArtifact[],
   ) => (artifactId: string) => void;
-  shared: Omit<Parameters<typeof WorkflowCompletionCard>[0], "artifacts" | "renderPreview">;
-  theme: ConversationRowRenderContext["theme"];
+  shared: Omit<Parameters<typeof WorkflowCompletionCard>[0], "artifacts">;
 }) {
   const views = useMemo(() => artifactViewsFromSummaries(live ?? []), [live]);
   const artifacts = useMemo(
@@ -175,20 +155,6 @@ function WorkflowCompletionWithData({
     [completion.artifacts, views],
   );
   const artifactsTruncated = shared.artifactsTruncated === true && live === undefined;
-  const renderPreview = (artifact: WorkflowCompletionArtifact) => (
-    <WorkflowArtifactTilePreview
-      artifact={artifact}
-      key={`${artifact.id}:${artifact.version ?? 1}`}
-      theme={theme}
-    />
-  );
-  // 只有画出来的框挂预览——今天只有交付物行有框；索引行与「还有 N 个」不读字节。
-  const previewIds = useMemo(
-    () => completionPreviewIds(completionArtifactLayout(artifacts, artifactsTruncated)),
-    [artifacts, artifactsTruncated],
-  );
-  // 补齐过的清单重造一次回调：载荷上没有的 `sourcePath`、老载荷上没有的 `contentType`
-  // 都从 journal / 活投影补回来，点开的那一下才带得全。
   const onOpenArtifact = openArtifactFrom?.(artifacts);
   return (
     <WorkflowCompletionCard
@@ -196,9 +162,6 @@ function WorkflowCompletionWithData({
       {...(onOpenArtifact === undefined ? {} : { onOpenArtifact })}
       artifactsTruncated={artifactsTruncated}
       artifacts={artifacts}
-      renderPreview={(artifact) =>
-        previewIds.has(artifact.id) ? renderPreview(artifact) : undefined
-      }
     />
   );
 }

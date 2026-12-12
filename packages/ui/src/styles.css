@@ -1451,20 +1451,6 @@ body {
   opacity: 0;
   transform: scale(0.6);
 }
-/* 预览区里的文档缩略：按 2× 排版再缩到一半——是内容的缩略，不是把界面字号调小。
- * 盒子的宽**和高**都按倍数放大再缩回框内：只放宽不放高，缩后的盒子只盖住框的上半截，下半截空白。 */
-.wf-preview-doc {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 200%;
-  height: 200%;
-  transform: scale(0.5);
-  transform-origin: top left;
-  padding: 22px 26px;
-  overflow: hidden;
-  animation: wf-arrive var(--wf-t-ink, 320ms) var(--wf-ease, ease);
-}
 .wf-station {
   transition: color var(--wf-t-base) var(--wf-ease);
 }
@@ -1919,9 +1905,6 @@ body {
   /* 框的亮态选择器更具体，得单独关掉：reduced-motion 下框整根出现、整根消失，不画笔。 */
   .wf-fill-frame[data-fill-on="true"] {
     transition: none;
-  }
-  .wf-preview-doc {
-    animation: none;
   }
   /* 瓦片脸：动作归零、不跟随指针；表情本身仍按状态显示——它是信息不是装饰。 */
   .wf-face [data-eye-expression="dots"] circle,

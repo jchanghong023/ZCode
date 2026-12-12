@@ -9,10 +9,7 @@
 // 订阅不随组件实例消亡；任意一次挂载的 composer 回填草稿后向本模块认领结算。
 // 账本只存在 renderer 内存中，不进入草稿持久化或协议，
 // 也不重放命令；它只负责把 registry 已给出的权威结论送达到当前持有该正文的 composer。
-import {
-  pendingCommandRegistry,
-  type PendingCommandResolution,
-} from "@/v4/pendingCommandRegistry.js";
+import type { PendingCommandRegistry, PendingCommandResolution } from "@/v4/pendingCommandRegistry.js";
 
 export interface UnsettledComposerSubmission {
   commandId: string;
@@ -56,6 +53,7 @@ function deliver(tracked: TrackedSubmission): void {
  * 同一 scope 只保留最近一次提交：更早的提交若仍未结算，其正文已被后一次提交覆盖或消费。
  */
 export function trackUnsettledComposerSubmission(
+  registry: PendingCommandRegistry,
   scopeKey: string,
   submission: UnsettledComposerSubmission,
 ): void {
@@ -67,7 +65,8 @@ export function trackUnsettledComposerSubmission(
     scopeKey,
   };
   trackedByScope.set(scopeKey, tracked);
-  tracked.unsubscribe = pendingCommandRegistry.subscribeResolution(
+  // 必须订阅实际登记该命令的账本；页内命令不会向旧的持久账本投递结算。
+  tracked.unsubscribe = registry.subscribeResolution(
     submission.commandId,
     (resolution) => {
       if (trackedByScope.get(tracked.scopeKey) !== tracked) return;

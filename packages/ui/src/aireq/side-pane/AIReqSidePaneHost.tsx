@@ -49,18 +49,19 @@ export function AIReqSidePaneHost({ children }: { children: ReactNode }) {
   const pane = useAIReqSidePane();
   const ai = useAIReq()!;
   const scopes = useContext(AIReqSidePaneMemoryContext);
-  const { collapse } = pane;
+  const { collapse, scopeKey } = pane;
   const { mainView } = ai;
-  const previousView = useRef(mainView);
+  const previous = useRef({ mainView, scopeKey });
   useLayoutEffect(() => {
-    // 离开会话返回总览或列表时收起讨论打开的文档，保留标签和阅读位置。
+    // 同范围离开讨论时收起文档；跨范围时恢复目标已有的展开状态。
     if (
-      previousView.current === "chat" &&
+      previous.current.mainView === "chat" &&
+      previous.current.scopeKey === scopeKey &&
       (mainView === "proposals" || mainView === "projectProgress")
     )
       collapse();
-    previousView.current = mainView;
-  }, [collapse, mainView]);
+    previous.current = { mainView, scopeKey };
+  }, [collapse, mainView, scopeKey]);
   const isOpen = (mainView === "chat" || mainView === "proposals") && pane.isOpen;
   const fullView = isOpen && pane.fullView;
   const split = isOpen && !fullView;
@@ -139,7 +140,6 @@ export function AIReqSidePaneHost({ children }: { children: ReactNode }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [isOpen, layout]);
-  const currentScope = ai.selection.projectId ?? "";
   const { locale } = useZCodeIntl();
   return (
     <ResizablePanelGroup
@@ -214,6 +214,7 @@ export function AIReqSidePaneHost({ children }: { children: ReactNode }) {
         >
           {isOpen && !ai.settingsOpen && (
             <AIReqSidePaneTabs
+              key={scopeKey}
               pane={pane}
               onCollapse={() => {
                 returnFocus.current = true;
@@ -225,7 +226,7 @@ export function AIReqSidePaneHost({ children }: { children: ReactNode }) {
             {Object.entries(scopes).flatMap(([key, scope]) =>
               scope.tabs.map((tab) => {
                 const active =
-                  key === currentScope &&
+                  key === scopeKey &&
                   pane.activeTab?.id === tab.id &&
                   isOpen &&
                   !ai.settingsOpen;

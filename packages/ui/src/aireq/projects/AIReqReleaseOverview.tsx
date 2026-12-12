@@ -246,12 +246,15 @@ export function AIReqReleaseOverview({
                       className="flex w-full items-start gap-2 rounded-sm py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-input-border-focused"
                       onClick={() =>
                         ai.openProject(ir.projectId, ir.releaseId, undefined, () =>
-                          pane.open({
-                            selection: { projectId: ir.projectId, irId: ir.id },
-                            initialPath: doc.path ?? ir.documentPath,
-                            releaseId: ir.releaseId,
-                            title: ir.title,
-                          }),
+                          pane.open(
+                            {
+                              selection: { projectId: ir.projectId, irId: ir.id },
+                              initialPath: doc.path ?? ir.documentPath,
+                              releaseId: ir.releaseId,
+                              title: ir.title,
+                            },
+                            ir.releaseId,
+                          ),
                         )
                       }
                     >

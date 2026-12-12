@@ -10,7 +10,7 @@ import type { WorkflowRunCardSummary } from "@/ToolCallBlocks/fileSummaryTypes.j
  * 整个缺席）、bash / subagent 通知都不是。
  *
  * 产物清单**以通知载荷为底**：它随通知持久化，冷恢复也在；投影 / journal 只是在它之上
- * 补字节数、出处、看板 spec。
+ * 补充产物摘要。
  */
 export type WorkflowTerminalNotification = Extract<WorkflowNotificationMeta, { kind: "terminal" }>;
 

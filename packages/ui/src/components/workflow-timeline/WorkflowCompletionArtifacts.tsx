@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
-import { resolvePrimaryArtifact } from "@/app-shell/workflow-artifacts/artifactPresentation.js";
-import type { PresetLabels } from "@/app-shell/workflow-artifacts/presets/index.js";
+import {
+  resolvePrimaryArtifact,
+  type ArtifactLabels,
+} from "@/app-shell/workflow-artifacts/artifactPresentation.js";
 import { WorkflowArtifactIndex } from "./WorkflowArtifactIndex.js";
 import { WorkflowArtifactRow } from "./WorkflowArtifactRow.js";
-import { ArtifactSheetGlyph, type WorkflowCompletionArtifact } from "./WorkflowArtifactTile.js";
+import type { WorkflowCompletionArtifact } from "./WorkflowArtifactTile.js";
 import { PILL_STAGGER_MS } from "./WorkflowTimeline.js";
 
 /**
@@ -14,7 +15,7 @@ import { PILL_STAGGER_MS } from "./WorkflowTimeline.js";
  *   一件一行，卡宽时两列；至多六行，从第七件起五行 + 一行「还有 N 个」（点开 run 侧板看全部）。
  * - **没有交付物**：没有哪一件配得上一张预览，就一张也不画——索引独占产物区，同一个上限。
  *
- * 只有交付物的框读字节（预览要么读得清，要么不画）；索引行与「还有 N 个」从不读。
+ * 交付物使用文件标记；索引显示其余产物的名称及摘要。
  *
  * ⚠ 术语：artifact = 脚本经 `artifact.*` 发布给用户看的产出。
  */
@@ -35,7 +36,7 @@ export interface CompletionArtifactLayout {
   more: boolean;
 }
 
-/** 布局的**唯一**判定；卡（节奏）、取数门（哪些件读字节）与渲染都从这里读。 */
+/** 卡片布局和入场节奏使用同一份摘要。 */
 export function completionArtifactLayout(
   artifacts: readonly WorkflowCompletionArtifact[],
   truncated: boolean,
@@ -59,23 +60,16 @@ export function completionArtifactCellCount(layout: CompletionArtifactLayout): n
   return (layout.primary === undefined ? 0 : 1) + layout.lines.length + (layout.more ? 1 : 0);
 }
 
-/** 会读字节的那些件：只有交付物的框读；索引行与门从不读。 */
-export function completionPreviewIds(layout: CompletionArtifactLayout): ReadonlySet<string> {
-  return new Set(layout.primary === undefined ? [] : [layout.primary.id]);
-}
-
 export function WorkflowCompletionArtifacts({
   artifactsTruncated,
   labels,
   layout,
   onOpenArtifact,
   onOpenRun,
-  renderPreview,
 }: {
   layout: CompletionArtifactLayout;
   artifactsTruncated: boolean;
-  labels: PresetLabels;
-  renderPreview?: (artifact: WorkflowCompletionArtifact) => ReactNode;
+  labels: ArtifactLabels;
   onOpenArtifact?: (artifactId: string) => void;
   onOpenRun?: () => void;
 }) {
@@ -89,7 +83,6 @@ export function WorkflowCompletionArtifacts({
           artifact={primary}
           enterDelayMs={PILL_STAGGER_MS}
           labels={labels}
-          preview={renderPreview?.(primary) ?? <ArtifactSheetGlyph />}
           testId="workflow-completion-row"
           {...(onOpenArtifact === undefined ? {} : { onOpen: onOpenArtifact })}
         />

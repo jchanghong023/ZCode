@@ -35,7 +35,9 @@ import type {
 import {
   EMPTY_PROPOSAL_QUERY,
   requirementObjectLink,
+  requirementReleaseScope,
   requirementScopeFallback,
+  requirementScopeKey,
   restoreNavigationOverlay,
   restoreMainView,
   type AIReqNavigationState,
@@ -88,6 +90,12 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
   const historyInitialized = useRef(false);
   const proposalQueries = useRef(new Map<number, AIReqProposalQuery>());
   const [proposalQuery, setProposalQuery] = useState(EMPTY_PROPOSAL_QUERY);
+  const getCurrentRequirementScopeKey = useCallback(() => {
+    // 总览导航接纳后的回调早于下一次渲染，须按已提交的选择和历史槽判定范围。
+    const target = selectionRef.current;
+    const query = proposalQueries.current.get(navigationRef.current.index) ?? EMPTY_PROPOSAL_QUERY;
+    return requirementScopeKey(target.projectId, requirementReleaseScope(target, query));
+  }, []);
   const updateProposalQuery = useCallback(
     (update: (current: AIReqProposalQuery) => AIReqProposalQuery) => {
       const { index, mainView, overlay } = navigationRef.current;
@@ -629,6 +637,7 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         discussionFromOverview: navigation.discussionFromOverview === true,
         proposalQuery,
         updateProposalQuery,
+        getCurrentRequirementScopeKey,
         settingsOpen: navigation.overlay?.kind === "settings",
         openSettings,
         closeSettings: closeOverlay,

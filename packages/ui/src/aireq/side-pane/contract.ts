@@ -13,12 +13,14 @@ export interface AIReqSidePaneTab extends AIReqSidePaneRequest {
   openSequence: number;
 }
 export interface AIReqSidePaneController {
+  scopeKey: string;
   tabs: AIReqSidePaneTab[];
   activeTab?: AIReqSidePaneTab;
   isOpen: boolean;
   fullView: boolean;
   recentClosed: AIReqSidePaneTab[];
-  open(target: AIReqSidePaneRequest): void;
+  /** 普通入口沿用当前范围；总览入口可在导航接纳后指定目标 Release。 */
+  open(target: AIReqSidePaneRequest, destinationRelease?: string): void;
   activate(id: string): void;
   close(id: string, options?: { others?: boolean }): void;
   closeAll(): void;

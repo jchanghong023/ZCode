@@ -325,13 +325,7 @@ function AssistantPreviewCardRow({
           ? {
               type: "website",
               url: card.url,
-              // website 卡有两个来源——html 引用卡（file://）与 localhost
-              // 预览卡（http(s) 活服务）。localPath 直开只对前者生效；localhost 卡
-              // 必须继续把 URL 交给浏览器，否则丢路由/动态内容。
               workspacePath,
-              localPath: card.url.startsWith("file:") ? card.filePath : undefined,
-              // 远程工作区的 filePath 是远端路径，不能交给本机文件管理器定位。
-              sourcePath: workspaceIdentity || workspaceRemoteSessionId ? undefined : card.filePath,
             }
           : {
               type: "file",

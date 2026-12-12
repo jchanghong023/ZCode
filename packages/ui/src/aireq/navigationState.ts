@@ -8,6 +8,17 @@ export interface AIReqProposalQuery {
 
 export const EMPTY_PROPOSAL_QUERY: AIReqProposalQuery = { query: "", filters: {} };
 
+/** 普通列表筛选不另建文档区；只把「仅未分配」和具体 Release 视为独立的版本范围。 */
+export function requirementReleaseScope(selection: AIReqSelection, query: AIReqProposalQuery) {
+  if (selection.releaseId) return selection.releaseId;
+  const releases = query.filters.release;
+  return releases?.length === 1 && releases[0] === "" ? "" : undefined;
+}
+
+export function requirementScopeKey(projectId: string | undefined, releaseScope: string | undefined) {
+  return JSON.stringify([projectId, releaseScope]);
+}
+
 export type NavigationOverlay = { kind: "settings" } | null;
 export interface AIReqNavigationState {
   index: number;

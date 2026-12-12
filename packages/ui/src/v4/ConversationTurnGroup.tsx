@@ -6,7 +6,7 @@ import { ConsecutiveSummaryGroup } from "@/ToolCallBlocks/ToolSummaryRow.js";
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import { Fragment, memo, useContext, useEffect, useMemo, useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
-import { zcodeProviderRuntimeHeadersErrorCode, type ZCodeApiRetryStatus } from "@zcode/shared";
+import { REQUEST_VERIFICATION_CONFIG_NETWORK, type ZCodeApiRetryStatus } from "@zcode/shared";
 import {
   TID_CHAT_ASSISTANT_HISTORY_CONTENT,
   TID_CHAT_ASSISTANT_HISTORY_TRIGGER,
@@ -131,7 +131,7 @@ function TurnChatLoadingSlot({
   // 而不是回退到 ChatLoading。
   const visibleRetryStatus =
     retryStatus &&
-    (apiRetry?.reasonCode === zcodeProviderRuntimeHeadersErrorCode.configNetwork ||
+    (apiRetry?.reasonCode === REQUEST_VERIFICATION_CONFIG_NETWORK ||
       retryStatus.attempt >= MIN_VISIBLE_API_RETRY_ATTEMPT)
       ? retryStatus
       : null;

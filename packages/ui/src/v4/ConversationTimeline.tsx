@@ -1,4 +1,4 @@
-/* oxlint-disable eslint(max-lines) -- ConversationTimeline 集中承载虚拟滚动、滚动锚定、loadOlder 与 find 高亮协调；拆散会让同一滚动状态跨文件传递。 */
+/* oxlint-disable eslint(max-lines) -- ConversationTimeline 集中承载虚拟滚动、滚动锚定与历史分页；拆散会让同一滚动状态跨文件传递。 */
 import {
   Component,
   lazy,
@@ -82,10 +82,6 @@ import {
   type PrependVirtualAnchor,
   type TimelineUserScrollIntent,
 } from "@/v4/timelineScrollAnchor.js";
-import {
-  useConversationTimelineFind,
-  type ConversationFindMatchState,
-} from "@/v4/useConversationTimelineFind.js";
 import { ConversationSelectionTooltip } from "@/v4/ConversationSelectionTooltip.js";
 import type { ConversationSelectionReference } from "@/lib/conversationSelectionReference.js";
 
@@ -319,10 +315,6 @@ export interface ConversationTimelineProps {
   summaryPanelLayout?: "none" | "auto" | "inline";
   /** 独立 Chat 显示已配对子代理自己的摘要；其他宿主沿用现有折叠行为。 */
   showPairedSubagentSummary?: boolean;
-  conversationFindQuery?: string;
-  conversationFindActiveIndex?: number;
-  conversationFindNavigationRequestId?: number;
-  onConversationFindMatchStateChange?: (state: ConversationFindMatchState) => void;
   sessionPhase?: SessionPhase;
   /** 宿主可调用的一次性“滚动到底部”动作；不持有 conversation 或跨 renderer 状态。 */
   scrollToBottomActionRef?: { current: (() => void) | null };
@@ -372,10 +364,6 @@ function ConversationTimelineImpl({
   compactEmptyStateWithDock = false,
   summaryPanelLayout = "none",
   showPairedSubagentSummary,
-  conversationFindQuery = "",
-  conversationFindActiveIndex = -1,
-  conversationFindNavigationRequestId = 0,
-  onConversationFindMatchStateChange,
   sessionPhase,
   scrollToBottomActionRef,
   scrollToQueryActionRef,
@@ -1406,63 +1394,6 @@ function ConversationTimelineImpl({
     },
     [sessionKey],
   );
-
-  const scrollToUnit = useCallback(
-    (unitIndex: number, behavior: ScrollBehavior = "auto") => {
-      clearUserScrollIntent();
-      commitFollowing(false);
-      if (unitIndex === liveUnitIndex) {
-        const element = scrollRef.current;
-        const liveTail = liveTailRef.current;
-        if (!element || !liveTail) return;
-        const targetTop =
-          element.scrollTop +
-          liveTail.getBoundingClientRect().top -
-          element.getBoundingClientRect().top;
-        if (behavior === "auto") {
-          element.scrollTop = targetTop;
-        } else {
-          element.scrollTo({ top: targetTop, behavior });
-        }
-        lastObservedScrollTopRef.current = element.scrollTop;
-        syncTurnNavigatorViewport(element);
-        return;
-      }
-      // Bug 根因：scrollToIndex 会持续校正 turn 起点，与随后命中 Range 的居中争夺滚动权；
-      // 它还会在 scroll 的同步提交中逐行测高，造成错误窗口反复挂载。这里只写入粗定位，
-      // 后续校正由 find 请求跟随已提交测量驱动，命中到位后结束。
-      const offset = virtualizer.getOffsetForIndex(unitIndex, "start")?.[0];
-      if (offset !== undefined) scrollRef.current?.scrollTo({ top: offset, behavior });
-    },
-    [clearUserScrollIntent, commitFollowing, liveUnitIndex, syncTurnNavigatorViewport, virtualizer],
-  );
-
-  const isMountedLayoutMeasured = useCallback(
-    () =>
-      !isContentWidthChanging() &&
-      virtualizer.getVirtualItems().every((row) => {
-        const node = virtualizer.elementsCache.get(row.key);
-        return node?.isConnected && measureRowHeight(node, undefined) === row.size;
-      }),
-    [isContentWidthChanging, virtualizer],
-  );
-
-  useConversationTimelineFind({
-    rootRef: scrollRef,
-    renderUnits,
-    rows,
-    mountedRowsKey,
-    canLoadOlder,
-    loadingOlder,
-    onLoadOlder,
-    sessionPhase,
-    conversationFindQuery,
-    conversationFindActiveIndex,
-    conversationFindNavigationRequestId,
-    onConversationFindMatchStateChange,
-    scrollToUnit,
-    isMountedLayoutMeasured,
-  });
 
   const saveCurrentScrollMemoryRef = useRef(saveCurrentScrollMemory);
   saveCurrentScrollMemoryRef.current = saveCurrentScrollMemory;

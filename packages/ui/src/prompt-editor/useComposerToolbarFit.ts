@@ -29,10 +29,9 @@ export function fitComposerToolbar(root: HTMLElement) {
   const controls = root.querySelectorAll<HTMLElement>("[data-composer-collapse-priority]");
   // 每次从完整布局测量，避免各按钮独立 observer 互相抢空间，也覆盖语言与异步入口变化。
   delete root.dataset.composerModelIcon;
-  delete root.dataset.composerProviderCompact;
   for (const control of controls) delete control.dataset.composerCompact;
-  // 扩展插槽（composer.status）最先收起；之后四档依次收起 Computer、mode、Plan、think 文字，不能合并裁决。
-  for (const priority of ["extension", "0", "1", "2", "3"]) {
+  // 每收起一档就重新测量，只在空间仍不足时收起下一个控件的文字。
+  for (const priority of ["1", "2", "3"]) {
     if (toolbarOverflow(root) <= 0) return;
     for (const control of controls) {
       if (control.dataset.composerCollapsePriority === priority) {
@@ -46,10 +45,6 @@ export function fitComposerToolbar(root: HTMLElement) {
     root.dataset.composerModelIcon = "true";
     return;
   }
-  if (root.querySelector(".composer-provider-prefix")) {
-    root.dataset.composerProviderCompact = "true";
-  }
-  if (toolbarOverflow(root) <= 0) return;
   const thought = root.querySelector<HTMLElement>("[data-composer-thought-control]");
   if (thought) thought.dataset.composerCompact = "icon";
   // think 去掉绿条后重新测量；只差这点宽度时应保留完整模型名。
@@ -68,7 +63,6 @@ export function useComposerToolbarFit() {
       // 已有压缩状态必须继续测量完整副本，才能在空间恢复、语言或模型变化时正确展开。
       if (
         !root.dataset.composerModelIcon &&
-        !root.dataset.composerProviderCompact &&
         !root.querySelector("[data-composer-compact]") &&
         toolbarOverflow(root) <= 0
       )
@@ -88,10 +82,9 @@ export function useComposerToolbarFit() {
       root.parentElement.append(probe);
       try {
         fitComposerToolbar(probe);
-        for (const key of ["composerModelIcon", "composerProviderCompact"]) {
-          if (probe.dataset[key]) root.dataset[key] = probe.dataset[key];
-          else delete root.dataset[key];
-        }
+        const { composerModelIcon } = probe.dataset;
+        if (composerModelIcon) root.dataset.composerModelIcon = composerModelIcon;
+        else delete root.dataset.composerModelIcon;
         const live = root.querySelectorAll<HTMLElement>("[data-composer-collapse-priority]");
         const measured = probe.querySelectorAll<HTMLElement>("[data-composer-collapse-priority]");
         live.forEach((control, index) => {

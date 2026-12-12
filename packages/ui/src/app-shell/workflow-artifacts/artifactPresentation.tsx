@@ -2,10 +2,6 @@ import type { ReactNode } from "react";
 import { ChartLineIcon, FileIcon, GaugeIcon, SquareKanbanIcon, TableIcon } from "lucide-react";
 import type { WorkflowRunArtifactKind } from "@zcode/shared/zcode-protocol-v4";
 import { FileDisplayIcon, resolveFileDisplayDescriptor } from "@/lib/fileDisplay.js";
-import type {
-  ArtifactPresetKind,
-  PresetLabels,
-} from "@/app-shell/workflow-artifacts/presets/index.js";
 
 /**
  * 用户面产物在**几个表面**（run 侧板瓦片、完成卡瓦片、`workflow-artifact` tab、通知行药丸、中枢）
@@ -21,7 +17,7 @@ import type {
 /** 四个预置看板成员。内容成员（file / markdown）有字节与版本，它们没有。 */
 const PRESET_KINDS = new Set<WorkflowRunArtifactKind>(["chart", "table", "metrics", "board"]);
 
-export function isArtifactPresetKind(kind: WorkflowRunArtifactKind): kind is ArtifactPresetKind {
+function isArtifactPresetKind(kind: WorkflowRunArtifactKind): boolean {
   return PRESET_KINDS.has(kind);
 }
 
@@ -71,13 +67,8 @@ export function formatArtifactBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }
 
-/** 文件的类型徽字：工作区原路径的扩展名优先（`out/book.pdf` → `PDF`），没有路径时退回 MIME 子类型。 */
-export function artifactFileBadge(artifact: {
-  sourcePath?: string;
-  contentType?: string;
-}): string | undefined {
-  const extension = artifact.sourcePath?.match(/\.([a-z0-9]{1,5})$/iu)?.[1];
-  if (extension !== undefined) return extension.toUpperCase();
+/** 从摘要的 MIME 子类型提取文件徽字。 */
+export function artifactFileBadge(artifact: { contentType?: string }): string | undefined {
   const subtype = artifact.contentType?.split("/")[1]?.split(";")[0]?.trim();
   if (subtype === undefined || subtype.length === 0) return undefined;
   const KNOWN: Record<string, string> = {
@@ -105,10 +96,9 @@ export function ArtifactDetail({
     kind: WorkflowRunArtifactKind;
     bytes?: number;
     itemCount?: number;
-    sourcePath?: string;
     contentType?: string;
   };
-  labels: PresetLabels;
+  labels: ArtifactLabels;
 }): ReactNode {
   if (isArtifactPresetKind(artifact.kind)) {
     return artifact.itemCount === undefined ? null : (
@@ -139,10 +129,9 @@ export function artifactDetailText(
     kind: WorkflowRunArtifactKind;
     bytes?: number;
     itemCount?: number;
-    sourcePath?: string;
     contentType?: string;
   },
-  labels: PresetLabels,
+  labels: ArtifactLabels,
 ): string | undefined {
   if (isArtifactPresetKind(artifact.kind)) {
     return artifact.itemCount === undefined ? undefined : labels.itemsCount(artifact.itemCount);
@@ -195,18 +184,14 @@ export function truncateArtifactChipTitle(title: string): string {
     : title;
 }
 
-/**
- * 喂给四个预置渲染器的三句译文。渲染器自己不查 i18n（它要能被侧板 / tab / 中枢复用），
- * 所以每个表面在自己的 intl 语境里造一份。
- */
-export function buildPresetLabels(
+export interface ArtifactLabels {
+  itemsCount(count: number): string;
+}
+
+export function buildArtifactLabels(
   formatMessage: (descriptor: { id: string }, values?: Record<string, string>) => string,
-): PresetLabels {
+): ArtifactLabels {
   return {
-    otherColumn: formatMessage({
-      id: "chat.toolCall.workflow.run.artifacts.preset.otherColumn",
-    }),
-    empty: formatMessage({ id: "chat.toolCall.workflow.run.artifacts.preset.empty" }),
     itemsCount: (count: number) =>
       formatMessage(
         { id: "chat.toolCall.workflow.run.artifacts.preset.items" },
