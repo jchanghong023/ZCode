@@ -111,7 +111,10 @@ it("projects live child reasoning and pending tools without interrupting the act
   const invocation: OmpTuiMessage = {
     role: "assistant",
     stopReason: "toolUse",
-    content: [{ type: "toolCall", id: "inspect-1", name: "read" }],
+    content: [
+      { type: "thinking", thinking: "Checking the evidence.", duration: 1234 },
+      { type: "toolCall", id: "inspect-1", name: "read" },
+    ],
   };
   const waiting = projectTranscript([request, invocation], 1, {
     childTranscript: true,
@@ -126,5 +129,11 @@ it("projects live child reasoning and pending tools without interrupting the act
   expect(waiting.rows[0]).not.toHaveProperty("endedAt");
   const history = projectTranscript([request, invocation], 1, { childTranscript: true });
   expect(history.rows[0]).toMatchObject({ state: "completedInterrupted" });
+  expect(live.rows.find((row) => row.kind === "reasoning")).not.toHaveProperty("durationMs");
+  for (const snapshot of [waiting, history]) {
+    expect(snapshot.rows.find((row) => row.kind === "reasoning")).toMatchObject({
+      durationMs: 1234,
+    });
+  }
   expect(history.rows.some((row) => row.kind === "toolCall")).toBe(false);
 });

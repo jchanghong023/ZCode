@@ -44,6 +44,7 @@ interface OmpTuiContentBlock {
   type: string;
   text?: string;
   thinking?: string;
+  duration?: number;
   narration?: boolean;
   id?: string;
   name?: string;
@@ -706,6 +707,8 @@ export function projectTranscript(
               kind: "reasoning",
               rowId: rows.length,
               text: block.thinking,
+              // 子对话从快照重建，不经过主会话的计时事件；只转交 SDK 实测的分段毫秒数。
+              ...(block.duration !== undefined ? { durationMs: block.duration } : {}),
               state: state === "failed" ? "interrupted" : state,
             });
           } else if (block.type === "toolCall" && block.id) {
