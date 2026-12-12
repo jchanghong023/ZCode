@@ -92,24 +92,6 @@ export function invalidateYunlongComments(target: Target): () => void {
     });
 }
 
-/** Each real CLI command enters an immediate transaction before reading. Release in finally. */
-export function lockYunlongCatalogue(): () => void {
-  const db = openCatalogue();
-  try {
-    db.exec("BEGIN IMMEDIATE");
-  } catch (error) {
-    db.close();
-    throw error;
-  }
-  return () => {
-    try {
-      db.exec("ROLLBACK");
-    } finally {
-      db.close();
-    }
-  };
-}
-
 /** Allow N actual comment commits, then reject further growth on this IR at the SQLite boundary. */
 export function rejectYunlongCommentAddsAfter(target: Target, successfulAdds: number): () => void {
   const trigger = `e2e_comment_limit_${randomUUID().replaceAll("-", "")}`;

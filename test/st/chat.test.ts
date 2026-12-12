@@ -283,6 +283,19 @@ it("deleting chat releases committed and unfinished uploads without losing anoth
       });
       return { upload, terminal, bytes };
     }
+    const smallChunks = begin(removed, "parts.txt", "text/plain", Buffer.alloc(8192));
+    await expect(
+      service.attachmentBeginV4({ ...smallChunks, totalChunks: 4097 }),
+    ).rejects.toThrow();
+    expect(await service.attachmentBeginV4({ ...smallChunks, totalChunks: 4096 })).toEqual({
+      state: "staging",
+      nextChunkIndex: 0,
+    });
+    await service.attachmentAbortV4({
+      ...removed.workspace,
+      sessionId: removed.sessionId,
+      uploadId: smallChunks.uploadId,
+    });
     const image = await prepare(
       removed,
       "image.png",

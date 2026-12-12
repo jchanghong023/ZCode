@@ -13,6 +13,7 @@ import {
   startDiscussionProject,
 } from "./aireq-discussion-browser.ts";
 import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
+import { sessionStatusTrigger } from "./session-status-browser.ts";
 
 const project = "工作台开发";
 const projectId = "gmockdev02";
@@ -258,7 +259,30 @@ for (const [zone, agent, reader] of [
     await expectSingleModelControls();
     await picker.click();
     await expect(reasoning).toHaveAttribute("aria-valuetext", "高");
+    await reasoning.press("Home");
+    await expect(reasoning).toHaveAttribute("aria-valuetext", "默认");
     await page.keyboard.press("Escape");
+    const restoredMarker = chat.timeline.getByText("思考强度已切换：高 → 默认", { exact: true });
+    await expect(restoredMarker).toHaveCount(1);
+
+    await page.reload();
+    await expect(picker).toContainText(nextModel);
+    await picker.click();
+    await expect(reasoning).toHaveAttribute("aria-valuetext", "默认");
+    await page.keyboard.press("Escape");
+    await chat.composer.fill(prompt);
+    await chat.send.click();
+    await expect(reply).toHaveCount(2, { timeout: 30_000 });
+    await expect(chat.stop).toBeHidden();
+    await sessionStatusTrigger(chat.composerGroup).focus();
+    const panel = page.locator('[data-slot="hover-card-content"]').filter({
+      has: page.getByText("上下文容量", { exact: true }),
+    });
+    await expect(
+      panel.getByText("思考档位", { exact: true }).locator("xpath=following-sibling::*[1]"),
+    ).toHaveText("中");
+    await page.keyboard.press("Escape");
+
     await chat.back.click();
     await openDiscussion(page, agent, imageIR);
     await expect(picker).toContainText(requirementsModelId);

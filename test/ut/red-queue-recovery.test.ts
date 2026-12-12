@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -17,10 +17,10 @@ import {
   openProduction,
   ProductionStore,
 } from "../../packages/server/src/aireq/production-store.js";
-import { startRedZoneImport } from "../../packages/server/src/aireq/workflow.js";
+import { readCatalogue, startRedZoneImport } from "../../packages/server/src/aireq/workflow.js";
 
-// 仅覆盖真实 SQLite 的启动钩子顺序与队列裁决；正常 HTTP/RPC 交接由 test/st/queued-handoff.test.ts 覆盖。
-it("红区启动钩子先恢复接纳来源再投递：暂不可投递项保留原队列，成功投递项才清除", async () => {
+// 用真实 SQLite 和文件验证恢复及重试；两区交接由 test/st/project-workspace.test.ts 验证。
+it("红区启动先恢复接纳来源，投递失败可在刷新时重试，且只有成功项出队", async () => {
   const root = await mkdtemp(join(tmpdir(), "aireq-red-queue-"));
   const redRoot = join(root, "red");
   const exchange = join(root, "exchange");
@@ -28,8 +28,11 @@ it("红区启动钩子先恢复接纳来源再投递：暂不可投递项保留�
   const noDir = { projectId: "project-no-dir", irId: "IR900001" };
   const noBody = { projectId: "project-no-body", irId: "IR900002" };
   const ready = { projectId: "project-ready", irId: "IR900003" };
+  const blocked = { projectId: ready.projectId, irId: "IR900004" };
   const body = "# 已接纳正文\n";
-  await mkdir(join(storage, "docs", "areq"), { recursive: true });
+  // 用目录占住输出文件路径，稳定触发写入失败，不依赖平台权限。
+  const blockedPath = join(storage, "docs", "areq", blocked.irId, "requirements.md");
+  await mkdir(blockedPath, { recursive: true });
 
   const bootstrap = new ProductionStore("red", redRoot, exchange);
   try {
@@ -43,6 +46,7 @@ it("红区启动钩子先恢复接纳来源再投递：暂不可投递项保留�
     queueSharedDocument(bootstrap, noDir.projectId, noDir.irId);
     queueSharedDocument(bootstrap, noBody.projectId, noBody.irId);
     queueSharedDocument(bootstrap, ready.projectId, ready.irId);
+    queueSharedDocument(bootstrap, blocked.projectId, blocked.irId);
     const repository = {
       revision: 0,
       repositoryUrl: "",
@@ -77,7 +81,10 @@ it("红区启动钩子先恢复接纳来源再投递：暂不可投递项保留�
           {
             id: ready.projectId,
             name: "项目",
-            requirements: [{ source: source(ready.irId), markdown: body }],
+            requirements: [
+              { source: source(ready.irId), markdown: body },
+              { source: source(blocked.irId), markdown: body },
+            ],
           },
         ],
       },
@@ -96,15 +103,20 @@ it("红区启动钩子先恢复接纳来源再投递：暂不可投递项保留�
     stop = startRedZoneImport(store);
     const queued = () =>
       new Set(store.entries<typeof noDir>(sharedPublicationPrefix).map(([key]) => key));
+    const retained = [
+      JSON.stringify([noDir.projectId, noDir.irId]),
+      JSON.stringify([noBody.projectId, noBody.irId]),
+    ];
     expect(queued()).toEqual(
-      new Set([
-        JSON.stringify([noDir.projectId, noDir.irId]),
-        JSON.stringify([noBody.projectId, noBody.irId]),
-      ]),
+      new Set([...retained, JSON.stringify([blocked.projectId, blocked.irId])]),
     );
     expect(readFileSync(join(storage, "docs", "areq", ready.irId, "requirements.md"), "utf8")).toBe(
       body,
     );
+    await rmdir(blockedPath);
+    await readCatalogue(true);
+    expect(readFileSync(blockedPath, "utf8")).toBe(body);
+    expect(queued()).toEqual(new Set(retained));
   } finally {
     stop?.();
     store.db.close();

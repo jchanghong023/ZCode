@@ -9,6 +9,7 @@ import {
   AIREQ_ROLE_ADMINISTRATOR,
   type AIReqRequirementListSyncReceipt,
 } from "@zcode/services/aireq";
+import { sharedPublicationPrefix } from "../../packages/server/src/aireq/project-files.js";
 import { openProduction } from "../../packages/server/src/aireq/production-store.js";
 import type { RequirementListSnapshot } from "../../packages/server/src/aireq/requirement-list-transfer.js";
 import { AIReqService } from "../../packages/server/src/aireq/service.js";
@@ -60,6 +61,10 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
     await service.bootstrap(identity, queuedPage);
     const original = await service.call(identity, "readRequirementDetails", [target], queuedPage);
     expect(original.description).not.toBe(refreshedDescription);
+    // 保留升级前的历史记录，但为当前项目配置目录不应再给红区队列新增记录。
+    const legacy = { projectId: "retired-project", irId: "IR20990101000001" };
+    const legacyKey = JSON.stringify([legacy.projectId, legacy.irId]);
+    store.set(sharedPublicationPrefix + legacyKey, legacy);
     await service.call(
       identity,
       "projects.saveRepository",
@@ -75,6 +80,7 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       ],
       queuedPage,
     );
+    expect(store.entries(sharedPublicationPrefix)).toEqual([[legacyKey, legacy]]);
     const administrator = { ...identity, employeeId: AIREQ_ROLE_ADMINISTRATOR };
     async function addRole(role: "testing" | "development") {
       const { view } = await service.call(administrator, "readWorkflow", [target], queuedPage);

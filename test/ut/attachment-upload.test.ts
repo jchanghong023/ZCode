@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { v4AttachmentBeginParamsSchema } from "@zcode/shared/zcode-protocol-v4";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ATTACHMENT_UPLOAD_CHUNK_BYTES,
@@ -40,6 +41,24 @@ function agent() {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("accepts 4096 small attachment chunks but rejects an additional chunk at begin", () => {
+  const bytes = new Uint8Array(8192);
+  const params = {
+    connectionId: "connection-one",
+    sessionId: "session-one",
+    uploadId: "upload-one",
+    fileName: "需求.txt",
+    mime: "text/plain",
+    totalBytes: bytes.length,
+    totalChunks: 4096,
+    checksum: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+  };
+  expect(v4AttachmentBeginParamsSchema.parse(params).totalChunks).toBe(4096);
+  expect(v4AttachmentBeginParamsSchema.safeParse({ ...params, totalChunks: 4097 }).success).toBe(
+    false,
+  );
+});
 
 describe("frontend attachment upload transaction", () => {
   it("uploads exact binary bytes across chunk boundaries and commits the same transaction", async () => {

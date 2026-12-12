@@ -627,7 +627,10 @@ test("触控选项或桌面 Enter 只补全；显式发送斜杠命令后获得�
   test.setTimeout(60_000);
   const title = `Chat slash ${testInfo.project.name}`;
   const renamed = `Slash renamed ${testInfo.project.name}`;
+  const temporaryTitle = `Temporary ${renamed}`;
   const unknown = "/e2e-unknown-command";
+  const followUp = "Chat slash command follow-up";
+  await page.clock.install();
   const chat = await startChat(page, isMobile);
   await send(chat, title);
   await waitForReply(chat, title);
@@ -645,13 +648,22 @@ test("触控选项或桌面 Enter 只补全；显式发送斜杠命令后获得�
   await expect(heading).toHaveText(originalTitle);
   await expect(chat.turns).toHaveCount(1);
 
-  await send(chat, `/rename ${renamed}`);
   const renameReceipt = chat.main.getByRole("status").filter({ hasText: "/rename" });
+  await send(chat, `/rename ${temporaryTitle}`);
+  await expect(renameReceipt).toContainText(`会话已重命名为「${temporaryTitle}」。`);
+  await expect(chat.composer).toBeEmpty();
+  await send(chat, "/rename");
+  const renameError = chat.main.getByRole("alert").filter({ hasText: "用法：/rename <title>。" });
+  await expect(renameError).toBeVisible();
+  await page.clock.fastForward(5_000);
+  await expect(renameReceipt).toBeHidden();
+  await expect(renameError).toBeVisible();
+  await expect(chat.composer).toHaveText("/rename");
+  await expect(heading).toHaveText(temporaryTitle);
+
+  await send(chat, `/rename ${renamed}`);
   await expect(renameReceipt).toContainText(`会话已重命名为「${renamed}」。`);
   await expect(chat.composer).toBeEmpty();
-  await expect(chat.main.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
-  await expectRecentSelected(chat, renamed);
-
   await send(chat, "/session info");
   const infoReceipt = chat.main.getByRole("status").filter({ hasText: "/session" });
   await expect(infoReceipt).toContainText(`会话：${renamed}`);
@@ -661,18 +673,42 @@ test("触控选项或桌面 Enter 只补全；显式发送斜杠命令后获得�
   await expect(chat.stop).toBeHidden();
   await expect(chat.turns).toHaveCount(1);
 
+  // 旧的重命名提示到期，不能清除后来返回的查询结果。
+  await page.clock.fastForward(5_000);
+  await expect(infoReceipt).toContainText(`会话：${renamed}`);
+  const closeInfo = chat.main.getByRole("button", { name: "关闭会话查询结果", exact: true });
+  await chat.composer.fill("Unsent chat draft");
+  if (isMobile) await activate(closeInfo, isMobile);
+  else {
+    await closeInfo.press("Enter");
+    await expect(chat.composer).toBeFocused();
+  }
+  await expect(infoReceipt).toBeHidden();
+  await expect(chat.composer).toHaveText("Unsent chat draft");
+
+  await send(chat, "/session");
+  await expect(infoReceipt).toContainText(`会话：${renamed}`);
   await send(chat, unknown);
   await expect(chat.main.getByRole("alert")).toHaveText("当前服务不支持此命令。");
+  await expect(infoReceipt).toBeHidden();
   await expect(chat.composer).toHaveText(unknown);
   await expect(chat.send).toBeEnabled();
   await expect(chat.stop).toBeHidden();
   await expect(chat.turns).toHaveCount(1);
 
+  await send(chat, "/session info");
+  await expect(infoReceipt).toContainText(`会话：${renamed}`);
+  await send(chat, followUp);
+  await expect(infoReceipt).toBeHidden();
+  await waitForReply(chat, followUp);
+  await expectRecentSelected(chat, renamed);
+
   await page.reload();
   await reopenConversation(chat, renamed);
   await expect(chat.main.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
   await waitForReply(chat, title);
-  await expect(chat.turns).toHaveCount(1);
+  await waitForReply(chat, followUp);
+  await expect(chat.turns).toHaveCount(2);
 });
 
 test("真实开发模型目录缺省 API 元数据时仍可首发，并可切换模型及重开续聊", async ({

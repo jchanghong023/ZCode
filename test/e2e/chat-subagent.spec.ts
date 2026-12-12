@@ -367,6 +367,49 @@ async function scrollAgentStrip(page: Page, strip: Locator, isMobile: boolean, o
   }
 }
 
+test("个人 Chat 同一模型从高档恢复 OMP 默认档，原生子会话仍可追问 @desktop-chat-layout", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  const paths = e2ePaths("yellow");
+  const workspace = await createTaskWorkspace(paths.workspace);
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  const chat = taskChat(page, isMobile, workspace);
+  await selectModel(page, isMobile, model);
+  const picker = chat.main.getByRole("button", { name: /^选择模型(?: |$)/ });
+  const effort = page.getByRole("slider", { name: "思考强度", exact: true });
+  await picker.click();
+  await effort.press("End");
+  await expect(effort).toHaveAttribute("aria-valuetext", "高");
+  await page.keyboard.press("Escape");
+  await chat.sendParent(parentPrompt);
+  // 验证宿主仍有可追问的 OMP 父实例，不依赖子代理任务的回复措辞或派发数量。
+  const firstChild = chat.agents.getByRole("button", { name: /^task(?: 1)? · 已执行$/ });
+  await expect(firstChild).toBeVisible({ timeout: 30_000 });
+  await expect(chat.stop).toBeHidden();
+  await firstChild.click();
+  await expect(chat.childInput).toBeEditable();
+  await chat.agent("主代理").click();
+
+  const journal = await findParentJournal(paths.agentSessions, workspace, parentPrompt);
+  const lastEffort = async () =>
+    (await journalEntries(journal)).findLast(({ type }) => type === "thinking_level_change")
+      ?.thinkingLevel;
+  await expect.poll(lastEffort).toBe("high");
+  await picker.click();
+  await effort.press("Home");
+  await expect(effort).toHaveAttribute("aria-valuetext", "默认");
+  await page.keyboard.press("Escape");
+  await chat.sendParent("默认档继续同一讨论");
+  await expect(chat.line("VidaiMock E2E response.")).toBeVisible();
+  await expect(chat.stop).toBeHidden();
+  await expect.poll(lastEffort).toBe("medium");
+  await firstChild.click();
+  await expect(chat.childInput).toBeEditable();
+});
+
 test("主代理与两个真实子代理独立执行、实时切换并在已完成子对话中追问", async ({
   page,
   isMobile,

@@ -35,7 +35,15 @@ export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<vo
           supportsTools: true,
           ...(model.id !== defaultModel && {
             reasoning: true,
-            thinking: { mode: "effort", efforts: ["low", "medium", "high"], supportsDisplay: true },
+            thinking: {
+              mode: "effort",
+              efforts: ["low", "medium", "high"],
+              supportsDisplay: true,
+              // 用不同于显式高档的模型默认值验证续聊确实恢复了默认档位。
+              ...((model.id === "zcode-tools" || model.id === "zcode-agent") && {
+                defaultLevel: "medium",
+              }),
+            },
             compat: { reasoningContentField: "reasoning_content" },
           }),
         })),
@@ -76,6 +84,8 @@ export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<vo
       smol: selector(childModel),
     },
     task: { structured: true },
+    // 多文件补丁场景使用 read 返回的真实快照标签；OMP 默认的 sloppy 模式不返回它。
+    edit: { modelVariants: { [selector("zcode-tools")]: "hashline" } },
     skills: { enablePiUser: false, enableAgentsUser: false },
     mcp: { enableProjectConfig: false },
     lsp: { enabled: false },

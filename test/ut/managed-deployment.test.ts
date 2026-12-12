@@ -3,11 +3,33 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { runServiceCommand } from "../../packages/server/src/production/managed-service/cli.js";
+import { registeredConfig } from "../../packages/server/src/production/managed-service/shared.js";
 
 it("refuses to install a service without an explicit account, data directory, workspace, and profile", async () => {
   await expect(runServiceCommand(["install"], process.execPath)).rejects.toThrow(
     /--account.*--data-dir.*--workspace.*-P/,
   );
+});
+
+it("rejects the unused separate web port during service installation", async () => {
+  await expect(
+    runServiceCommand(["install", "--webPort", "9435"], process.execPath),
+  ).rejects.toThrow("--webPort");
+});
+
+it("recognizes a legacy service registration and keeps only its actual listening port", () => {
+  const config = {
+    zone: "red",
+    account: "aireqsvc",
+    dataDir: join(tmpdir(), "aireq-data"),
+    workspace: join(tmpdir(), "aireq-work"),
+    profile: "default",
+    host: "127.0.0.1",
+    apiPort: 9436,
+    useClouddragon: false,
+  };
+  const payload = Buffer.from(JSON.stringify({ ...config, webPort: 9435 })).toString("base64url");
+  expect(registeredConfig(`--managed-run ${payload}`, "red")).toEqual(config);
 });
 
 it("rejects an unknown zone instead of controlling the default installed service", async () => {

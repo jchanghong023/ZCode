@@ -101,6 +101,19 @@ describe("composer draft persistence", () => {
     expect(readV4ComposerDraft(path, identity, V4_DRAFT_SCOPE_ROOT, scope)?.text).toBe("我的草稿");
   });
 
+  it("keeps the live Skill draft when removing its old persisted copy", () => {
+    const skillSession = "skill-design:yellow:private-session";
+    persistV4ComposerDraft(path, identity, skillSession, { text: "旧版落盘草稿" }, scope);
+    persistV4ComposerDraft(path, identity, "other-session", { text: "其他会话草稿" }, scope);
+    expect(readV4ComposerDraft(path, identity, skillSession, scope, true)).toBeNull();
+
+    persistV4ComposerDraft(path, identity, skillSession, { text: "本页草稿" }, scope, true);
+    clearV4ComposerDraft(path, identity, skillSession, scope);
+    expect(readV4ComposerDraft(path, identity, skillSession, scope, true)?.text).toBe("本页草稿");
+    expect(readV4ComposerDraft(path, identity, skillSession, scope)).toBeNull();
+    expect(readV4ComposerDraft(path, identity, "other-session", scope)?.text).toBe("其他会话草稿");
+  });
+
   it("switching the author on a shared session restores only that author's unsent text", () => {
     const session = "shared-session";
     persistV4ComposerDraft(path, identity, session, { text: "旧的无归属草稿" });

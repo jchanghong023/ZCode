@@ -2461,6 +2461,106 @@ test("停留与文档更新列表在宽窄桌面按上限显示并可展开，�
   });
 });
 
+test("同项目各 Release、全部及未分配隔离侧栏，旧版本的迟到回执不接管当前文档", async ({ page }) => {
+  test.setTimeout(90_000);
+  const hold = await holdAIReqReply(page);
+  await enterWorkbench(page);
+  const first = { id: "99101", name: "侧栏隔离甲版本" };
+  const second = { id: "99102", name: "侧栏隔离乙版本" };
+  const [firstTitle, secondTitle, unassignedTitle] = ["版本甲文档", "版本乙文档", "未分配文档"];
+  const heading = "时序违例汇总初版";
+  await withSourceProject(
+    "同项目侧栏隔离",
+    [
+      { title: firstTitle, original: "甲版本原文", release: first },
+      { title: secondTitle, original: "乙版本原文", release: second },
+      { title: unassignedTitle, original: "未分配范围原文" },
+    ],
+    async (project) => {
+      await refreshToInclude(page, project.name);
+      await configureDiscussionWorkspace(page, "yellow", project.name);
+      await openProjectRequirements(page, project.name);
+      await publishReaderDocument(
+        page,
+        firstTitle,
+        "请保存第一版需求。 E2E material review-v1",
+        heading,
+      );
+
+      const pane = sideWorkspace(page);
+      const tabs = pane.getByRole("tab");
+      const activeTab = (title: string) => documentTab(page, title);
+      const collapse = pane.getByRole("button", { name: "收起文档", exact: true });
+      await openDocument(page, unassignedTitle).click();
+      await expect(activeTab(unassignedTitle)).toHaveAttribute("aria-selected", "true");
+      await expect(activeTab(firstTitle)).toBeVisible();
+
+      await chooseRelease(page, first.name);
+      await expect(pane).toBeHidden();
+      const read = hold("readWorkflow");
+      await openDocument(page, firstTitle).click();
+      const old = await read;
+      let current: Awaited<ReturnType<typeof hold>> | undefined;
+      try {
+        await expect(pane.getByText("正在读取文档…", { exact: true })).toBeVisible();
+        await chooseRelease(page, second.name);
+        await expect(pane).toBeHidden();
+        const nextRead = hold("readWorkflow");
+        await openDocument(page, secondTitle).click();
+        current = await nextRead;
+        await expect(activeTab(secondTitle)).toHaveAttribute("aria-selected", "true");
+      } finally {
+        old.release();
+        current?.release();
+      }
+      await expect(
+        pane
+          .getByRole("tabpanel", { name: `${secondTitle} · 需求文档`, exact: true })
+          .getByText("暂无文档", { exact: true }),
+      ).toBeVisible();
+      await expect(tabs).toHaveCount(1);
+      await expect(activeTab(secondTitle)).toHaveAttribute("aria-selected", "true");
+      await expect(pane.getByRole("heading", { name: heading, exact: true })).toHaveCount(0);
+
+      await collapse.click();
+      await chooseRelease(page, first.name);
+      await expect(tabs).toHaveCount(1);
+      await expect(activeTab(firstTitle)).toHaveAttribute("aria-selected", "true");
+      await expect(pane.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      await chooseRelease(page, second.name);
+      await expect(pane).toBeHidden();
+      await chooseRelease(page, "全部需求");
+      await expect(tabs).toHaveCount(2);
+      await expect(activeTab(unassignedTitle)).toHaveAttribute("aria-selected", "true");
+
+      await page.getByRole("button", { name: "项目总览", exact: true }).click();
+      await page.getByRole("button", { name: "未分配到版本 · 1 条需求", exact: true }).click();
+      await expect(requirement(page, unassignedTitle)).toBeVisible();
+      await expect(pane).toBeHidden();
+      await openDocument(page, unassignedTitle).click();
+      await expect(tabs).toHaveCount(1);
+      await expect(activeTab(unassignedTitle)).toHaveAttribute("aria-selected", "true");
+
+      await page
+        .getByRole("button", { name: `讨论需求 · ${unassignedTitle}`, exact: true })
+        .click();
+      const discussion = page.getByTestId("aireq-agent-workspace");
+      await discussion.getByRole("button", { name: "查看云龙原文", exact: true }).click();
+      await expect(tabs).toHaveCount(2);
+      await expect(activeTab(unassignedTitle)).toBeVisible();
+      await expect(pane.getByText("未分配范围原文", { exact: true })).toBeVisible();
+      await discussion.getByRole("button", { name: "返回需求共创", exact: true }).click();
+      await expect(pane).toBeHidden();
+
+      await page.getByRole("button", { name: "项目总览", exact: true }).click();
+      await projectRequirementsEntry(page).click();
+      await expect(tabs).toHaveCount(2);
+      await expect(activeTab(unassignedTitle)).toHaveAttribute("aria-selected", "true");
+      await expect(activeTab(firstTitle)).toBeVisible();
+    },
+  );
+});
+
 test("旧项目文档读取回执迟到时切换项目与版本不接管当前侧栏", async ({ page }) => {
   test.setTimeout(90_000);
   const hold = await holdAIReqReply(page);

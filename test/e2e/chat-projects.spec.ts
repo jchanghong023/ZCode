@@ -126,6 +126,7 @@ test("Windows：跨项目恢复 259/260 字符原生桶中的会话并续写原�
     }
   }
 
+  let previousWorkspace: string | undefined;
   for (const [cwd, texts] of [
     [alpha, alphaPrompts],
     [beta, betaPrompts],
@@ -137,20 +138,26 @@ test("Windows：跨项目恢复 259/260 字符原生桶中的会话并续写原�
         await expect(newChat).toBeVisible();
         if (isMobile) await expect(projectPicker(page, false)).toHaveCount(0);
         await openRecent(page, isMobile);
-        await activate(picker, isMobile);
-        const otherDirectory = pickerDialog.getByRole("button", {
-          name: "选择其他目录…",
-          exact: true,
-        });
-        if (isMobile) await revealByTouch(pickerDialog, otherDirectory);
-        await activate(otherDirectory, isMobile);
-        await pickerDialog.getByRole("textbox", { name: "工作目录路径", exact: true }).fill(cwd);
-        await activate(pickerDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
-        await expect(picker).toHaveAccessibleName(`选择项目：${cwd}`);
+        if (previousWorkspace) {
+          await expect(picker).toHaveAccessibleName(`选择项目：${previousWorkspace}`);
+        }
+        if (previousWorkspace !== cwd) {
+          await activate(picker, isMobile);
+          const otherDirectory = pickerDialog.getByRole("button", {
+            name: "选择其他目录…",
+            exact: true,
+          });
+          if (isMobile) await revealByTouch(pickerDialog, otherDirectory);
+          await activate(otherDirectory, isMobile);
+          await pickerDialog.getByRole("textbox", { name: "工作目录路径", exact: true }).fill(cwd);
+          await activate(pickerDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
+          await expect(picker).toHaveAccessibleName(`选择项目：${cwd}`);
+        }
         await closeRecent(page, isMobile);
         await expect(modelPicker).toContainText("zcode-chat");
         await sendMessage(text, 1);
         await expect(workspaceLabel(cwd)).toBeVisible();
+        previousWorkspace = cwd;
       });
     }
   }
@@ -285,10 +292,12 @@ test("最近会话按活动只展示五个项目及每项目五条会话，较�
     .getByRole("button");
   const projectOrder = [primary, ...paths.slice(2, 6).reverse()];
   const sessionOrder = primaryPrompts.slice(1).reverse();
+  const chat = page.getByRole("main");
+  const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
+  const savedDraft = "Chat cap unsent task draft";
   await chooseWorkspace(page, isMobile, empty);
-  await expect(
-    page.getByRole("main").getByRole("textbox", { name: "消息内容", exact: true }),
-  ).toBeEmpty();
+  await expect(composer).toBeEmpty();
+  await composer.fill(savedDraft);
   await openRecent(page, isMobile);
   await expect(projects).toHaveText(projectOrder);
   await expect(sessions).toHaveText(sessionOrder);
@@ -297,7 +306,6 @@ test("最近会话按活动只展示五个项目及每项目五条会话，较�
   const oldestSession = sessions.and(recent.getByRole("button", { name: resumed, exact: true }));
   if (isMobile) await revealByTouch(recent, oldestSession);
   await activate(oldestSession, isMobile);
-  const chat = page.getByRole("main");
   const timeline = chat.getByTestId("v4-timeline");
   await expect(timeline.getByText(resumed, { exact: true })).toBeVisible();
   await expect(timeline.getByText(replyText, { exact: true })).toBeVisible();
@@ -330,13 +338,18 @@ test("最近会话按活动只展示五个项目及每项目五条会话，较�
   await expect(projects).toHaveText([promotedProject, ...projectOrder.slice(0, -1)]);
   await expect(sessions).toHaveText([resumed, ...sessionOrder.slice(0, -1)]);
 
+  await activate(page.getByRole("button", { name: "新建会话", exact: true }), isMobile);
+  if (isMobile) await expect(recent).toBeHidden();
+  await expect(composer).toHaveText(savedDraft);
+  await openRecent(page, isMobile);
+  await expect(projectPicker(page, isMobile)).toHaveAccessibleName(`选择项目：${empty}`);
+
   const newTask = recent.getByRole("button", { name: `新建任务：${primary}`, exact: true });
   if (isMobile) await revealByTouch(recent, newTask);
   await activate(newTask, isMobile, 48);
   if (isMobile) await expect(recent).toBeHidden();
   await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
-  const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
-  await expect(composer).toBeEmpty();
+  await expect(composer).toHaveText(savedDraft);
   await openRecent(page, isMobile);
   await expect(projectPicker(page, isMobile)).toHaveAccessibleName(`选择项目：${primary}`);
   await expect(sessions).toHaveText([resumed, ...sessionOrder.slice(0, -1)]);

@@ -59,6 +59,22 @@ it.each([
   expect(() => deploymentOptions(args, { env })).toThrow(/9337.*VidaiMock/);
 });
 
+it("uses only the API port for offline deployment regardless of the Web environment", () => {
+  const options = { singlePort: true, env: { PORT: "8200", ZCODE_WEB_PORT: "9337" } };
+  expect(deploymentOptions([], { singlePort: true, env: {} })).toMatchObject({
+    port: 9336,
+    webPort: 9336,
+  });
+  expect(deploymentOptions([], options)).toMatchObject({ port: 8200, webPort: 8200 });
+  expect(deploymentOptions(["--apiPort", "9335"], options)).toMatchObject({
+    port: 9335,
+    webPort: 9335,
+  });
+  expect(() => deploymentOptions(["--webPort", "8301"], options)).toThrow("--webPort");
+  expect(() => deploymentOptions(["--apiPort", "9337"], options)).toThrow(/9337.*VidaiMock/);
+  expect(() => deploymentOptions(["--apiPort", "65536"], options)).toThrow("--apiPort");
+});
+
 it.each(["--port", "--webport", "--apiport"])("rejects the unsupported %s flag", (flag) => {
   expect(() => deploymentOptions([flag, "8300"], { env: {} })).toThrow(flag);
 });

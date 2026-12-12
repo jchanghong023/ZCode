@@ -240,6 +240,14 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await tableEditor.getByText("高级格式", { exact: true }).click();
     await tableEditor.getByRole("button", { name: "JSON", exact: true }).click();
     await expect(serviceDraft).toHaveValue('"待保存微服务"');
+    // JSON 编辑框要在指针进入前就能与填充色区分，并像同页的普通输入框一样提示悬停。
+    const border = () => serviceDraft.evaluate((el) => getComputedStyle(el).borderTopColor);
+    await fieldSearch.hover();
+    const fill = await serviceDraft.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect.poll(border).not.toBe(fill);
+    const restingBorder = await border();
+    await serviceDraft.hover();
+    await expect.poll(border).not.toBe(restingBorder);
     await tableEditor.getByRole("button", { name: "JSON", exact: true }).click();
     await expect(serviceDraft).toHaveValue("待保存微服务");
     await fieldSearch.fill("PI");

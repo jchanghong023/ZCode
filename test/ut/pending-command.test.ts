@@ -9,6 +9,10 @@ import {
 } from "../../packages/ui/src/v4/pendingCommandRegistry.js";
 import { pendingCommandReplayFor } from "../../packages/ui/src/v4/pendingCommandReplay.js";
 import { isPendingCommandForWorkspace } from "../../packages/ui/src/v4/pendingCommandWorkspace.js";
+import {
+  subscribeComposerSubmissionSettled,
+  trackUnsettledComposerSubmission,
+} from "../../packages/ui/src/v4/composer/composerSubmissionSettlement.js";
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
@@ -176,6 +180,79 @@ describe("frontend pending message recovery", () => {
       reasonCode: "fault.command.inputDiscardedOnRestart",
     };
   }
+
+  it("drops only the legacy Skill session receipts and checks fresh commands only in the same page", async () => {
+    const sessionId = "skill-design:yellow:private-session";
+    const legacy = command("old-skill-message", sessionId);
+    const other = command("other-session-message");
+    const persisted = new PendingCommandRegistry({ storage });
+    for (const envelope of [legacy, other]) {
+      persisted.record(envelope, { workspace });
+      persisted.applyAck(envelope, discardedAck(envelope));
+    }
+
+    const oldLedger = new PendingCommandRegistry({ storage });
+    oldLedger.discardSession(sessionId);
+    const reloadedLegacy = new PendingCommandRegistry({ storage });
+    const query = vi.fn(async () => ({ results: [] }));
+    await reloadedLegacy.reconcileSession(sessionId, query);
+    expect(query).not.toHaveBeenCalled();
+    expect(reloadedLegacy.listRecoverable(sessionId)).toEqual([]);
+    expect(reloadedLegacy.listRecoverable(other.sessionId)).toMatchObject([
+      { commandId: other.commandId },
+    ]);
+
+    const currentPage = new PendingCommandRegistry({ storage: null });
+    const fresh = command("fresh-skill-message", sessionId);
+    currentPage.record(fresh, { workspace });
+    currentPage.applyAck(fresh, discardedAck(fresh));
+    await currentPage.reconcileSession(sessionId, query);
+    expect(query).toHaveBeenCalledExactlyOnceWith({
+      commands: [{ sessionId, commandId: fresh.commandId }],
+    });
+    expect(currentPage.listRecoverable(sessionId)).toMatchObject([{ commandId: fresh.commandId }]);
+
+    query.mockClear();
+    const nextPage = new PendingCommandRegistry({ storage: null });
+    await nextPage.reconcileSession(sessionId, query);
+    expect(query).not.toHaveBeenCalled();
+    expect(nextPage.listRecoverable(sessionId)).toEqual([]);
+    expect(new PendingCommandRegistry({ storage }).list(sessionId)).toEqual([]);
+  });
+
+  it("settles a restored composer submission from its page receipt after remount", async () => {
+    const registry = new PendingCommandRegistry({ storage: null });
+    const scopeKey = "page-settlement-session";
+    const envelope = command("settlement-message", scopeKey);
+    const submission = {
+      commandId: envelope.commandId,
+      text: "刚才发送但未收到回执的正文",
+      attachmentIds: ["attachment-a"],
+    };
+    const originalComposer = vi.fn();
+    const unsubscribeOriginal = subscribeComposerSubmissionSettled(scopeKey, originalComposer);
+    registry.record(envelope, { workspace, settleOnAdmission: true });
+    trackUnsettledComposerSubmission(registry, scopeKey, submission);
+    unsubscribeOriginal();
+
+    await registry.reconcileSession(envelope.sessionId, async () => ({
+      results: [
+        {
+          key: { sessionId: envelope.sessionId, commandId: envelope.commandId },
+          result: ack(envelope, "accepted"),
+        },
+      ],
+    }));
+
+    const mountedComposer = vi.fn();
+    const unsubscribeMounted = subscribeComposerSubmissionSettled(scopeKey, mountedComposer);
+    try {
+      expect(originalComposer).not.toHaveBeenCalled();
+      expect(mountedComposer).toHaveBeenCalledExactlyOnceWith(submission);
+    } finally {
+      unsubscribeMounted();
+    }
+  });
 
   it("holds an explicit discard payload until the retried command is recorded", () => {
     const registry = new PendingCommandRegistry({ storage });
