@@ -19,6 +19,19 @@ const models = [
   { id: "zcode-requirements", name: "VidaiMock E2E Requirements", input: ["text", "image"] },
 ] as const;
 
+// SDK 按代理声明决定是否等待；旧的 async.enabled 无法阻止普通 Task 只返回分配通知。
+export function vidaiMockTaskAgent(blocking: boolean): string {
+  return `---
+name: task
+description: Execute delegated work with native tools
+model: "@task"
+spawns: "*"
+blocking: ${blocking}
+---
+Complete the assigned task using native tools and report the result to the parent.
+`;
+}
+
 export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<void> {
   const agent = join(configRoot, "agent");
   const selector = (id: string) => `${provider}/${id}`;
@@ -90,10 +103,11 @@ export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<vo
     mcp: { enableProjectConfig: false },
     lsp: { enabled: false },
     telemetry: { otlpExportEnabled: false },
-    async: { enabled: false },
   };
-  await mkdir(agent, { recursive: true });
+  const agents = join(agent, "agents");
+  await mkdir(agents, { recursive: true });
   await Promise.all([
+    writeFile(join(agents, "task.md"), vidaiMockTaskAgent(true)),
     writeFile(join(agent, "models.json"), JSON.stringify(registry)),
     writeFile(join(agent, "config.yml"), JSON.stringify(settings)),
   ]);

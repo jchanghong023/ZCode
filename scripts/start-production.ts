@@ -9,7 +9,7 @@ import {
   developmentHelp,
   productionHelp,
 } from "../packages/server/src/production/options.js";
-import { ensureVidaiMock, prepareVidaiMockOmpProfile } from "./vidaimock.js";
+import { ensureVidaiMock, prepareVidaiMockOmpProfile, vidaiMockTaskAgent } from "./vidaimock.js";
 
 type Deployment = ReturnType<typeof deploymentOptions>;
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -109,13 +109,13 @@ async function prepareDevelopment(env: Record<string, string>, options: Deployme
 }
 
 async function prepareToolWorkspace(workspace: string) {
-  const backgroundTaskSettings = join("background-task", ".omp");
-  await mkdir(join(workspace, backgroundTaskSettings), { recursive: true });
+  const backgroundAgents = join("background-task", ".omp", "agents");
+  await mkdir(join(workspace, backgroundAgents), { recursive: true });
   const files = [
     ["parent-tool.txt", `E2E_PARENT_TOOL_PROOF_${randomBytes(16).toString("hex")}\n`],
     ["child-tool.txt", "E2E_CHILD_TOOL_PROOF\n"],
     ["child-second-tool.txt", "E2E_CHILD_SECOND_TOOL_PROOF\n"],
-    [join(backgroundTaskSettings, "config.yml"), "async:\n  enabled: true\n"],
+    [join(backgroundAgents, "task.md"), vidaiMockTaskAgent(false)],
   ] as const;
   await Promise.all(
     files.map(([name, text]) =>
