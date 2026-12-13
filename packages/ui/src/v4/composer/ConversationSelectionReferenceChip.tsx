@@ -70,6 +70,7 @@ export function ConversationSelectionReferenceChip({
         )
       }
       label={label}
+      interactive={Boolean(onRemove)}
       onRemoveAll={onRemoveAll}
       removeLabel={intl.formatMessage({
         id: hasComment ? "chat.selections.removeAll" : "chat.selections.quoteRemoveAll",
@@ -98,7 +99,7 @@ export function ConversationSelectionReferenceChip({
           <div
             key={id ?? `${index}:${reference.text}`}
             className={cn(
-              "group/reference flex gap-2 rounded-lg px-2 py-1.5 text-ui-base hover:bg-menu-hover",
+              "flex gap-2 rounded-lg px-2 py-1.5 text-ui-base hover:bg-menu-hover",
               numbered && id && hoveredId === id && "bg-menu-hover",
             )}
             onMouseEnter={numbered && id ? () => setHoveredConversationAnnotation(id) : undefined}
@@ -172,19 +173,17 @@ export function ConversationSelectionReferenceChip({
               ) : null}
             </div>
             {onRemove && id ? (
-              <div className="flex shrink-0 items-start gap-0.5 opacity-0 group-hover/reference:opacity-100 group-focus-within/reference:opacity-100">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className="size-5 text-foreground-subtle"
-                  aria-label={removeLabel}
-                  title={removeLabel}
-                  onClick={() => onRemove(id)}
-                >
-                  <Trash2Icon className="size-3.5" />
-                </Button>
-              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="self-start text-foreground-subtle"
+                aria-label={removeLabel}
+                title={removeLabel}
+                onClick={() => onRemove(id)}
+              >
+                <Trash2Icon className="size-3.5" />
+              </Button>
             ) : null}
           </div>
         );

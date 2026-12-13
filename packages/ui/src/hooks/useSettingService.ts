@@ -1,7 +1,7 @@
 /**
  * useSettingService —— 设置服务 hooks
  */
-import { useState, useEffect, useCallback } from "react";
+import { useSyncExternalStore, useEffect, useCallback } from "react";
 import type { IServiceAccessor, WebAppSettings } from "@zcode/services";
 import { useServices } from "./useServices.js";
 
@@ -16,53 +16,50 @@ const INITIAL_SETTINGS_SNAPSHOT: SettingsSnapshot = {
   loading: true,
   error: null,
 };
-const snapshots = new Map<string, SettingsSnapshot>();
-const inflightRefreshes = new Map<string, Promise<void>>();
-const listenersByKey = new Map<string, Set<(snapshot: SettingsSnapshot) => void>>();
-const defaultCacheKeyByServices = new WeakMap<object, string>();
-let nextDefaultCacheKey = 0;
 
-function resolveSettingsCacheKey(
-  explicitCacheKey: string | undefined,
-  settingService: object | undefined,
-): string {
-  const explicit = explicitCacheKey?.trim();
-  if (explicit) return explicit;
+type SharedSettings = {
+  snapshot: SettingsSnapshot;
+  inflight?: Promise<void>;
+  listeners: Set<() => void>;
+};
 
-  // 测试/SSR 的最小 ServiceAccessor 可能暂时没有 settingService；不要把 undefined
-  // 作为 WeakMap key 抛出同步异常，真实 Host 服务就绪后仍会使用按服务隔离的缓存键。
-  if (!settingService) return "settings-services:missing";
+// 重连会替换设置服务。按服务隔离快照和在途请求，且不让缓存本身留住已离开的服务。
+const settingsByService = new WeakMap<object, Map<string, SharedSettings>>();
+const missingSettingService = {};
 
-  const existing = defaultCacheKeyByServices.get(settingService);
+function resolveSharedSettings(cacheKey: string | undefined, settingService: object | undefined) {
+  // 测试/SSR 的最小 ServiceAccessor 可能尚未提供设置服务。
+  const serviceKey = settingService ?? missingSettingService;
+  let scopes = settingsByService.get(serviceKey);
+  if (!scopes) {
+    scopes = new Map();
+    settingsByService.set(serviceKey, scopes);
+  }
+  const scope = cacheKey?.trim() || "";
+  const existing = scopes.get(scope);
   if (existing) return existing;
-
-  // Bug 原因：默认 cacheKey 曾固定为 "local"。远端 workspace 的 SessionPane 与
-  // Controller SettingsPage 同时挂载时会互相覆盖同一快照，使 Source 选择器消失，
-  // 也可能把本机运行偏好投影到远端。缓存必须跟服务 accessor 的权威边界一致。
-  const created = `settings-services:${++nextDefaultCacheKey}`;
-  defaultCacheKeyByServices.set(settingService, created);
+  const created: SharedSettings = { snapshot: INITIAL_SETTINGS_SNAPSHOT, listeners: new Set() };
+  scopes.set(scope, created);
   return created;
 }
 
-function getSettingsSnapshot(cacheKey: string): SettingsSnapshot {
-  return snapshots.get(cacheKey) ?? INITIAL_SETTINGS_SNAPSHOT;
-}
-
-function setSettingsSnapshot(cacheKey: string, snapshot: SettingsSnapshot): void {
-  snapshots.set(cacheKey, snapshot);
-  for (const listener of listenersByKey.get(cacheKey) ?? []) {
-    listener(snapshot);
+function setSettingsSnapshot(store: SharedSettings, snapshot: SettingsSnapshot): void {
+  store.snapshot = snapshot;
+  for (const listener of store.listeners) {
+    listener();
   }
 }
 
-async function refreshSharedSettings(cacheKey: string, getSettings: () => Promise<WebAppSettings>) {
-  const inflight = inflightRefreshes.get(cacheKey);
-  if (inflight) {
-    return inflight;
+async function refreshSharedSettings(
+  store: SharedSettings,
+  getSettings: () => Promise<WebAppSettings>,
+) {
+  if (store.inflight) {
+    return store.inflight;
   }
 
-  setSettingsSnapshot(cacheKey, {
-    ...getSettingsSnapshot(cacheKey),
+  setSettingsSnapshot(store, {
+    ...store.snapshot,
     loading: true,
     error: null,
   });
@@ -70,23 +67,23 @@ async function refreshSharedSettings(cacheKey: string, getSettings: () => Promis
   const refreshPromise = (async () => {
     try {
       const result = await getSettings();
-      setSettingsSnapshot(cacheKey, {
+      setSettingsSnapshot(store, {
         settings: result,
         loading: false,
         error: null,
       });
     } catch (error) {
-      setSettingsSnapshot(cacheKey, {
+      setSettingsSnapshot(store, {
         // 修复原因：设置读取失败时保留旧快照，避免一次刷新错误把已可用的设置页降级为空状态。
-        settings: getSettingsSnapshot(cacheKey).settings,
+        settings: store.snapshot.settings,
         loading: false,
         error,
       });
     }
   })().finally(() => {
-    inflightRefreshes.delete(cacheKey);
+    delete store.inflight;
   });
-  inflightRefreshes.set(cacheKey, refreshPromise);
+  store.inflight = refreshPromise;
 
   return refreshPromise;
 }
@@ -98,29 +95,27 @@ export function useSettings(options: { cacheKey?: string; services?: IServiceAcc
   // context，“记住 Source 选择”会写入远端 setting，Controller 本地快照随后把选择重置为本机。
   const settingsServices = options.services ?? contextualServices;
   const { settingService } = settingsServices;
-  const cacheKey = resolveSettingsCacheKey(options.cacheKey, settingService);
-  const [snapshot, setSnapshot] = useState<SettingsSnapshot>(() => getSettingsSnapshot(cacheKey));
+  const store = resolveSharedSettings(options.cacheKey, settingService);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      store.listeners.add(listener);
+      return () => {
+        store.listeners.delete(listener);
+      };
+    },
+    [store],
+  );
+  // 渲染时读取当前服务的快照，不能等 effect 再替换上一次连接的设置。
+  const getSnapshot = useCallback(() => store.snapshot, [store]);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const refresh = useCallback(async () => {
-    await refreshSharedSettings(cacheKey, () => settingService.get());
-  }, [cacheKey, settingService]);
+    await refreshSharedSettings(store, () => settingService.get());
+  }, [store, settingService]);
 
   useEffect(() => {
-    const listener = (nextSnapshot: SettingsSnapshot) => {
-      setSnapshot(nextSnapshot);
-    };
-
-    const listeners = listenersByKey.get(cacheKey) ?? new Set();
-    listeners.add(listener);
-    listenersByKey.set(cacheKey, listeners);
-    setSnapshot(getSettingsSnapshot(cacheKey));
     void refresh();
-
-    return () => {
-      listeners.delete(listener);
-      if (listeners.size === 0) listenersByKey.delete(cacheKey);
-    };
-  }, [cacheKey, refresh]);
+  }, [refresh]);
 
   const update = useCallback(
     async (patch: Partial<WebAppSettings>) => {

@@ -8,7 +8,9 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { CircleCheck, Info, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
+import { Button } from "@/components/ui/button.js";
 import { Progress } from "@/components/ui/progress.js";
+import { UI_MESSAGES } from "@/i18n/localeMessages.js";
 
 export type ToastPosition = "top-center" | "top-right" | "bottom-left" | "bottom-center";
 type ToastVariant = "default" | "update" | "source-server-update" | "info" | "warning" | "success";
@@ -318,6 +320,8 @@ export function ToastMessageView({
   const [fallbackTitle, ...fallbackBodyLines] = item.message.split("\n");
   const displayTitle = title ?? fallbackTitle;
   const displayBody = body ?? fallbackBodyLines.join("\n").trim();
+  // Toast 在 body 下独立挂载，不继承 IntlProvider；使用同一份简体中文词典。
+  const dismissLabel = item.dismissLabel ?? UI_MESSAGES["common.close"];
 
   return (
     <div
@@ -364,24 +368,28 @@ export function ToastMessageView({
               </div>
             ) : null}
           </div>
+          {/* Toast 位于页面根部；用共享按钮提供自己的键盘焦点，不依赖业务区的样式。 */}
           {item.actionLabel ? (
-            <button
+            <Button
               type="button"
+              size="lg"
               onClick={onAction ?? item.onAction}
-              className="h-8 shrink-0 whitespace-nowrap rounded-md bg-primary px-3 text-ui-base font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              className="rounded-md px-3 font-medium"
             >
               {item.actionLabel}
-            </button>
+            </Button>
           ) : null}
           {item.dismissible ? (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               onClick={onDismiss}
-              aria-label={item.dismissLabel ?? "Close"}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-foreground-subtle hover:bg-hover hover:text-foreground"
+              aria-label={dismissLabel}
+              className="text-foreground-subtle"
             >
               <X className="size-3.5" aria-hidden="true" />
-            </button>
+            </Button>
           ) : null}
         </div>
       ) : isUpdate ? (
@@ -399,13 +407,14 @@ export function ToastMessageView({
             ) : null}
           </div>
           {item.actionLabel ? (
-            <button
+            <Button
               type="button"
+              variant="secondary"
               onClick={onAction ?? item.onAction}
-              className="h-7 max-w-14 shrink-0 truncate rounded-md bg-secondary px-2 text-ui-base font-medium text-foreground transition-colors hover:bg-hover"
+              className="max-w-14 font-medium hover:bg-hover"
             >
-              {item.actionLabel}
-            </button>
+              <span className="truncate">{item.actionLabel}</span>
+            </Button>
           ) : null}
         </div>
       ) : isNotice ? (
@@ -452,26 +461,29 @@ export function ToastMessageView({
               </div>
               {/* Toast 继承可缩放 UI 字号，固定 18px 行高会在大字号下压缩操作文案。*/}
               {item.actionLabel ? (
-                <button
+                <Button
                   type="button"
+                  variant="link"
                   onClick={onAction ?? item.onAction}
                   // 长团队名等具体目标不能把窄屏 Toast 撑出视口；保留完整名称并允许换行。
-                  className="max-w-1/2 self-center shrink-0 whitespace-normal break-words text-left font-medium leading-snug text-foreground underline underline-offset-2 hover:text-foreground-subtle"
+                  className="h-auto max-w-1/2 justify-start self-center whitespace-normal px-0 text-left font-medium leading-snug text-foreground underline underline-offset-2 hover:text-foreground-subtle"
                 >
-                  {item.actionLabel}
-                </button>
+                  <span className="min-w-0 break-words">{item.actionLabel}</span>
+                </Button>
               ) : null}
             </div>
           )}
           {item.dismissible ? (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               onClick={onDismiss}
-              aria-label={item.dismissLabel ?? "Close"}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-foreground-subtle hover:bg-hover hover:text-foreground"
+              aria-label={dismissLabel}
+              className="text-foreground-subtle"
             >
               <X className="size-3.5" aria-hidden="true" />
-            </button>
+            </Button>
           ) : null}
         </div>
       ) : (

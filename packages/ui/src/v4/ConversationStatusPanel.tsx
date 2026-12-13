@@ -2,7 +2,7 @@ import {
   WorkflowAgentFace,
   SubagentCollectionIcon,
 } from "@/components/workflow-timeline/WorkflowAgentFace.js";
-/* oxlint-disable eslint(max-lines) -- 状态面板同时维护收起态摘要、展开态分区、菜单策略和宽度自适应，同文件能保证两种形态共享同一内容优先级。 */
+/* oxlint-disable eslint(max-lines) -- 状态面板同时维护收起态摘要、展开态分区和宽度自适应，同文件能保证两种形态共享同一内容优先级。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import {
   forwardRef,
@@ -26,7 +26,6 @@ import {
   ChevronRightIcon,
   CircleCheckBigIcon,
   CircleIcon,
-  EllipsisIcon,
   FileDiffIcon,
   GoalIcon,
   ListChecksIcon,
@@ -65,13 +64,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible.js";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu.js";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { formatBackgroundTaskElapsedLabel } from "@/BackgroundTaskElapsedLabel.js";
@@ -1821,16 +1813,11 @@ function ConversationStatusPanelImpl({
   const variant = resolveConversationStatusPanelVariant({
     variantOverride: summaryPanelVariantOverride ?? null,
   });
-  const isVariantAutomatic = summaryPanelVariantOverride == null;
   // Bug 根因：状态面板在手机远控中仍把分支/Todo 浮层固定到左侧，
   // 而面板本身已占据大部分视口，左右均无法容纳固定宽度。手机远控改用纵向定位，
   // 让 Radix 在上/下之间翻转；桌面和宽屏 Web 保持原左侧交互。
   const useVerticalFloatingPanels = false;
-  const panelModeValue = isVariantAutomatic ? "auto" : variant;
   const { intl } = useZCodeIntl();
-  const panelMenuLabel = intl.formatMessage({
-    id: "chat.summaryPanel.displayMode",
-  });
   const canRenderGit = Boolean(model.git && gitSummary && onRefreshGit);
   const canRenderGoal = Boolean(model.goal);
   const canRenderPlan = Boolean(model.plan);
@@ -1841,18 +1828,6 @@ function ConversationStatusPanelImpl({
   );
   const canRenderWorkflows = model.runningWorkflowRuns.length > 0 || canRenderEndedWorkflows;
   const canRenderAgents = model.runningSubagentWorks.length > 0;
-  const handlePanelModeChange = useCallback(
-    (value: string) => {
-      if (value === "auto") {
-        onVariantChange?.(null);
-        return;
-      }
-      if (value === "panel" || value === "mini") {
-        onVariantChange?.(value);
-      }
-    },
-    [onVariantChange],
-  );
   const handleOpenWorkflowSection = useCallback(() => {
     onWorkflowSectionOpenChange?.(true);
   }, [onWorkflowSectionOpenChange]);
@@ -1942,33 +1917,8 @@ function ConversationStatusPanelImpl({
               variant === "auto" ? "hidden @min-[1280px]/conversation:flex" : "flex",
             )}
           >
-            <DropdownMenu>
-              <ControlHintTooltip title={panelMenuLabel} side="left">
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-6"
-                    aria-label={panelMenuLabel}
-                  >
-                    <EllipsisIcon className="size-3.5" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </ControlHintTooltip>
-              <DropdownMenuContent align="end" side="bottom" className="w-44">
-                <DropdownMenuRadioGroup
-                  value={panelModeValue}
-                  onValueChange={handlePanelModeChange}
-                >
-                  <DropdownMenuRadioItem value="auto">
-                    {intl.formatMessage({
-                      id: "chat.summaryPanel.displayModeAuto",
-                    })}
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {/* Chat 和 AIReq 均默认显示胶囊，原「自动展开」实际也只会收起；
+                保留一个明确的收起入口，不重复同一操作。 */}
             <ControlHintTooltip
               title={intl.formatMessage({ id: "chat.summaryPanel.showMini" })}
               side="left"

@@ -45,9 +45,7 @@
  * 通过独立平台 variant 使用真实 Window Controls Overlay 安全区；普通 Web 不继承该规则。 */
 @custom-variant platform-windows-desktop (&:where(.platform-windows-desktop, .platform-windows-desktop *));
 
-/* 手机等窄屏 Web（含手机远控）专用布局。桌面端最小窗口 480px，只用 max-sm 会误伤桌面窄窗口；
- * 这里要求根节点没有任何 desktop 平台标记，保证桌面端与宽屏 Web 的布局完全不变。
- * spec：docs/settings-narrow-layout.md */
+/* 紧凑布局仅用于小于 40rem 的 Web 视口；有 desktop 平台标记的窄窗口不套用。 */
 @custom-variant compact-web {
   @media (width < 40rem) {
     &:where(
@@ -116,7 +114,7 @@ body {
 }
 
 /* 后台不全局禁用动画：none 会取消动画，回前台后重建，干扰组件生命周期。
- * 动画由组件自身管理，见 docs/performance/hidden-document-motion-pause.md。 */
+ * 各组件按可见性管理自己的动效，见 DESIGN.md「动效与性能边界」。 */
 
 /* Bugfix：中文模板描述按单字断行会拆开“简报”等词组，并把标点挤到下一行。
  * Chromium 支持时启用短语级换行；其它环境保留正常断行，避免 keep-all 在窄屏产生溢出。 */
@@ -250,6 +248,10 @@ body {
   --color-input-border: var(--color-border);
   --color-input-border-hover: var(--color-border-hover);
   --color-input-border-focused: var(--color-brand);
+  /* 基础组件需要同一组弱表面与焦点色；别名沿用当前主题的语义色。 */
+  --color-muted: var(--color-surface-hover);
+  --color-muted-foreground: var(--color-foreground-subtle);
+  --color-ring: var(--color-input-border-focused);
   --color-terminal-bg: var(--color-neutral-50);
   --color-terminal-fg: var(--color-neutral-950);
   --color-terminal-cursor: var(--color-neutral-950);

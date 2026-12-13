@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode, Ref } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import type { LucideIcon } from "lucide-react";
 import { WebPageFrame } from "@/WebPageFrame.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
@@ -195,6 +195,9 @@ export function getThemeOptionLabel(value: BundledTheme): string {
   return CODE_PREVIEW_THEME_OPTIONS.find((option) => option.value === value)?.label ?? value;
 }
 
+// CSS 在 compact-web 和 lg 都显示文字，只有中间的图标目录需要提示。
+const settingsSidebarHintQuery = "(40rem <= width < 64rem)";
+
 export function SettingsSidebarButton({
   icon: Icon,
   label,
@@ -209,8 +212,21 @@ export function SettingsSidebarButton({
   children?: ReactNode;
   className?: string;
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  const [hintOpen, setHintOpen] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia(settingsSidebarHintQuery);
+    const closeHint = () => setHintOpen(false);
+    media.addEventListener("change", closeHint);
+    return () => media.removeEventListener("change", closeHint);
+  }, []);
   return (
-    <ControlHintTooltip title={label} side="right" align="center">
+    <ControlHintTooltip
+      title={label}
+      side="right"
+      align="center"
+      open={hintOpen}
+      onOpenChange={(open) => setHintOpen(open && window.matchMedia(settingsSidebarHintQuery).matches)}
+    >
       <button
         {...buttonProps}
         type={buttonProps.type ?? "button"}

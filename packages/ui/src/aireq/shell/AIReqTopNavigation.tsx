@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ChevronDown, Folders, MessagesSquare, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -18,6 +19,8 @@ export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: 
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
   const selected = ai.mainView === "chat" ? "proposals" : ai.mainView;
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
+  const permissionsSelected = selected === "roles" || selected === "allowlist";
   const projectId = ai.selection.projectId ?? ai.view?.projects[0]?.id;
   function go(view: AIReqMainView) {
     if (
@@ -37,13 +40,15 @@ export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: 
         size="lg"
         variant="ghost"
         data-aireq-motion-nav=""
-        aria-current={selected === view ? "page" : undefined}
+        data-aireq-nav-selected={selected === view ? "" : undefined}
+        // 进入讨论时这里只标示所属分区，当前页面由最近讨论中的具体条目标记。
+        aria-current={ai.mainView === view ? "page" : undefined}
         disabled={
           view === "proposals" &&
           (!projectId || (ai.mainView === "projectProgress" && !ai.selectionReady))
         }
         onClick={() => go(view)}
-        className="h-9 gap-2 px-3 text-foreground-subtle focus-visible:border-input-border-focused aria-[current=page]:bg-selected aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+        className="h-9 gap-2 px-3 text-foreground-subtle focus-visible:border-input-border-focused data-aireq-nav-selected:bg-selected data-aireq-nav-selected:font-semibold data-aireq-nav-selected:text-foreground"
       >
         <Icon aria-hidden="true" className="size-4" />
         <span data-aireq-motion-label="">{label}</span>
@@ -60,15 +65,17 @@ export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: 
       {page("proposals", zh ? "需求共创" : "Co-creation", MessagesSquare)}
       <AIReqRecentDiscussions key={JSON.stringify([ai.mainView, ai.settingsOpen, ai.selection])} />
       <div className="ml-auto shrink-0 border-r border-border pr-1 xl:pr-2">
-        <DropdownMenu modal={false}>
+        <DropdownMenu modal={false} open={permissionsOpen} onOpenChange={setPermissionsOpen}>
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
               size="lg"
               variant="ghost"
               data-aireq-motion-nav=""
-              aria-current={selected === "roles" || selected === "allowlist" ? "page" : undefined}
-              className="h-9 gap-1.5 px-2 text-foreground-subtle aria-[current=page]:bg-selected aria-[current=page]:text-foreground"
+              data-aireq-nav-selected={permissionsSelected ? "" : undefined}
+              // 菜单展开时由具体页面项标记当前位置，触发器只保留视觉选中。
+              aria-current={permissionsSelected && !permissionsOpen ? "page" : undefined}
+              className="h-9 gap-1.5 px-2 text-foreground-subtle data-aireq-nav-selected:bg-selected data-aireq-nav-selected:text-foreground"
             >
               <ShieldCheck aria-hidden="true" className="size-4" />
               <span data-aireq-motion-label="">{zh ? "权限管理" : "Permissions"}</span>

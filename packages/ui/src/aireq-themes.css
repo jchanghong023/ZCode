@@ -46,7 +46,6 @@
   --color-input-border: var(--aireq-control-border, var(--aireq-line));
   --color-input-border-hover: var(--aireq-control-border-hover, var(--color-border-hover));
   --color-input-border-focused: var(--aireq-accent);
-  --color-ring: var(--aireq-accent);
   --color-foreground: var(--aireq-text);
   --color-foreground-subtle: var(--aireq-muted);
   --color-foreground-subtlest: var(--aireq-muted);
@@ -95,8 +94,8 @@
   --color-surface-hover: #d4deef;
 }
 
-.theme-aireq-cobalt
-  :is([data-aireq-motion-nav], [data-settings-navigation] button)[aria-current="page"] {
+.theme-aireq-cobalt [data-aireq-nav-selected],
+.theme-aireq-cobalt [data-settings-navigation] button[aria-current="page"] {
   background-color: #dbe6ff;
   box-shadow: inset 0 0 0 1px var(--color-brand);
 }
@@ -182,7 +181,7 @@
   color: var(--aireq-accent-ink);
 }
 
-.theme-aireq-cobalt [data-aireq-motion-nav][aria-current="page"] {
+.theme-aireq-cobalt [data-aireq-nav-selected] {
   color: var(--aireq-accent-ink);
 }
 

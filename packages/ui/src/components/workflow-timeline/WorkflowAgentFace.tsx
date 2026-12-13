@@ -6,6 +6,7 @@ import {
 } from "@/components/workflow-timeline/workflow-face-motion.js";
 export { faceState } from "@/components/workflow-timeline/workflow-face-motion.js";
 import { cn } from "@/components/lib/utils.js";
+import { usePerformanceMode } from "@/hooks/usePerformanceMode.js";
 import type { StepRunStatus } from "@/components/workflow-graph/types.js";
 
 /**
@@ -108,9 +109,13 @@ export function WorkflowAgentFace({
 }) {
   const ref = useRef<SVGSVGElement>(null);
   const state = idle ? "idle" : faceState(status);
+  const performanceMode = usePerformanceMode();
   useEffect(() => {
-    if (ref.current && !showCompletionMark) return startFaceMotion(ref.current, state);
-  }, [state, showCompletionMark]);
+    // 性能模式仍显示当前表情，但无需创建可见性观察器或眨眼计时器。
+    if (ref.current && !showCompletionMark && !performanceMode) {
+      return startFaceMotion(ref.current, state);
+    }
+  }, [state, showCompletionMark, performanceMode]);
   const style = { "--wf-face-body": color ?? agentColor(avatarIndex, name) } as CSSProperties;
   return (
     <svg
@@ -120,6 +125,7 @@ export function WorkflowAgentFace({
       data-expression={BASE_EXPRESSION[state]}
       data-motion="idle"
       data-subagent-avatar
+      key={performanceMode ? "static" : "animated"}
       ref={ref}
       style={style}
       viewBox="0 0 20 20"

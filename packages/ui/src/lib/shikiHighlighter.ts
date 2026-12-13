@@ -20,12 +20,33 @@ export function shouldUseSyntaxHighlighting(language: string): boolean {
 }
 
 const highlighterCache = new Map<string, ReturnType<typeof createHighlighter>>();
+// 长时间浏览不同 diff 时，按最近使用顺序保留有限条目；正文字符预算限制大 diff 的留存。
+const MAX_TOKEN_CACHE_ENTRIES = 64;
+const MAX_TOKEN_CACHE_CHARS = 512 * 1024;
 // 缓存键只覆盖语言/主题/长度/首尾片段，可能碰撞；条目另存完整正文，
 // 命中时逐字核对，不能把可碰撞的键或 hash 单独当成内容相同的证据。
 const tokensCache = new Map<string, { code: string; tokenized: TokenizedCode }>();
+let tokenCacheChars = 0;
+
+function cacheCodeTokens(key: string, code: string, tokenized: TokenizedCode): void {
+  if (code.length > MAX_TOKEN_CACHE_CHARS) return;
+  const previous = tokensCache.get(key);
+  if (previous) {
+    tokenCacheChars -= previous.code.length;
+    tokensCache.delete(key);
+  }
+  tokensCache.set(key, { code, tokenized });
+  tokenCacheChars += code.length;
+  for (const [oldestKey, oldest] of tokensCache) {
+    if (tokensCache.size <= MAX_TOKEN_CACHE_ENTRIES && tokenCacheChars <= MAX_TOKEN_CACHE_CHARS) {
+      break;
+    }
+    tokensCache.delete(oldestKey);
+    tokenCacheChars -= oldest.code.length;
+  }
+}
+
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
-// 内存诊断计数器：tokensCache 目前无淘汰，是审计里
-// renderer 最可疑的增长点，先把条数落到日志里。
 uiMemoryDiagnosticsRegistry.register("shiki", () => ({
   tokensCache: tokensCache.size,
   highlighters: highlighterCache.size,
@@ -103,11 +124,10 @@ export const highlightCode = (
 
   const resolvedTheme = getResolvedCodeTheme(theme);
   const tokensCacheKey = getCodeTokensCacheKey(code, resolvedLanguage, resolvedTheme);
-  // 订阅按完整正文区分：首尾和长度相同但中间不同的流式代码不能收到对方 token。
-  const subscriberKey = `${tokensCacheKey}:${code}`;
-
   const cached = tokensCache.get(tokensCacheKey);
   if (cached && cached.code === code) {
+    tokensCache.delete(tokensCacheKey);
+    tokensCache.set(tokensCacheKey, cached);
     // 缓存命中时也需要通知 effect，但不能同步触发 setState。
     // 历史消息恢复时大量代码块会在同一次提交后挂载；同步 callback 会把 cache-hit 变成嵌套更新，
     // 和 Streamdown 的重渲染叠在一起时容易触发 React #185。推迟到微任务后再交给幂等 setter。
@@ -117,6 +137,8 @@ export const highlightCode = (
     return cached.tokenized;
   }
 
+  // 订阅按完整正文区分：首尾和长度相同但中间不同的流式代码不能收到对方 token。
+  const subscriberKey = `${tokensCacheKey}:${code}`;
   if (callback) {
     if (!subscribers.has(subscriberKey)) {
       subscribers.set(subscriberKey, new Set());
@@ -141,7 +163,7 @@ export const highlightCode = (
         tokens: result.tokens,
       };
 
-      tokensCache.set(tokensCacheKey, { code, tokenized });
+      cacheCodeTokens(tokensCacheKey, code, tokenized);
 
       const subs = subscribers.get(subscriberKey);
       if (subs) {

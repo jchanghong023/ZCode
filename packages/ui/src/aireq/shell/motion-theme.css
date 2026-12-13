@@ -124,7 +124,7 @@
 
 .theme-zai-motion
   [data-aireq-motion-active]
-  [data-aireq-motion-nav]:not([aria-current="page"]):hover {
+  [data-aireq-motion-nav]:not([data-aireq-nav-selected]):hover {
   background: transparent;
 }
 
