@@ -6,7 +6,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
 import {
@@ -44,8 +43,6 @@ interface OpenSplitButtonProps {
   onOpenFileLink?: (target: MessageFileLinkTarget) => void;
   onOpenCodeViewer?: (source: CodeViewerSource) => void;
   hideOpenWithMenu?: boolean;
-  /** 预览专属的显示选项，追加在统一文件动作之后，不复制文件操作。 */
-  viewMenuItems?: ReactNode;
   stopPropagation?: boolean;
   /** 整张卡片复用按钮的操作与状态，右键和下拉不会维护两套动作。 */
   renderCard?: (
@@ -65,7 +62,6 @@ export function OpenSplitButton({
   onOpenFileLink,
   onOpenCodeViewer,
   hideOpenWithMenu = false,
-  viewMenuItems,
   stopPropagation = false,
   renderCard,
 }: OpenSplitButtonProps) {
@@ -119,7 +115,6 @@ export function OpenSplitButton({
 
   const renderFileActions = (variant: "context" | "dropdown") => {
     const Item = variant === "context" ? ContextMenuItem : DropdownMenuItem;
-    const Separator = variant === "context" ? ContextMenuSeparator : DropdownMenuSeparator;
     return (
       <>
         {target.type === "website" ? (
@@ -161,7 +156,6 @@ export function OpenSplitButton({
             </Item>
           </>
         )}
-        <Separator />
       </>
     );
   };
@@ -210,12 +204,6 @@ export function OpenSplitButton({
           onClick={stopEventPropagation}
         >
           {renderFileActions("dropdown")}
-          {viewMenuItems ? (
-            <>
-              <DropdownMenuSeparator />
-              {viewMenuItems}
-            </>
-          ) : null}
         </DropdownMenuContent>
       ) : null}
     </DropdownMenu>
@@ -231,6 +219,8 @@ export function OpenSplitButton({
           <PanelRightIcon className="size-4" />
           {intl.formatMessage({ id: "chat.previewCards.previewInSidePane" })}
         </ContextMenuItem>
+        {/* 修复：文件动作自身不再带尾部分隔线，右键菜单在这里补上预览与动作之间的单线。 */}
+        <ContextMenuSeparator />
         {renderFileActions("context")}
       </ContextMenuContent>
     </ContextMenu>

@@ -5,7 +5,7 @@
  * 基于 Lexical 的聊天输入框，支持 slash command 和 mention tag。
  * - Enter 发送，Shift+Enter 换行
  * - 支持 IME 输入
- * - 自动高度（默认显示 3 行，超出后滚动）
+ * - 自动高度（默认显示 2 行，超出后滚动）
  * - disabled 状态
  * - 通过 SlashCommandPlugin / MentionPlugin 支持 `/` / `@` 的触发面板
  *
@@ -29,6 +29,7 @@ import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import {
+  $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
   $getSelection,
@@ -50,6 +51,7 @@ import {
   KEY_ENTER_COMMAND,
   type EditorState,
   type LexicalEditor,
+  type ParagraphNode,
 } from "lexical";
 import { SlashCommandPlugin } from "./SlashCommandPlugin.js";
 import type { PromptMentionSources, SessionOpenTarget } from "@/mentions/mentionTypes.js";
@@ -63,7 +65,6 @@ import {
 } from "./mentions/nodes/PromptMentionNode.js";
 import { logger } from "./logger.js";
 import { navigatePromptHistory } from "./lib/promptHistory.js";
-import type { MentionItemData } from "@/mentions/mentionTypes.js";
 import type { ComposerMentionPrefill } from "@/v4/composer/composerDraftStore.js";
 
 /** 旧 useChatComposer 已删；粘贴事件收口为最小结构类型（ClipboardEvent 结构兼容）。 */
@@ -84,24 +85,13 @@ export interface LexicalChatInputHandle {
   focus: () => void;
   getEditorState: () => EditorState;
   getMarkdown: () => string;
-  /** 与 getMarkdown 相同，包括 mention 的 Markdown 表示。 */
-  getText: () => string;
   appendText: (text: string) => void;
   prependDraftText: (text: string) => boolean;
-  appendFileMention: (
-    label: string,
-    value: string,
-    markdown: string,
-    data?: MentionItemData,
-    trailingText?: string,
-  ) => void;
   prependMentionIfMissing: (mention: ComposerMentionPrefill) => boolean;
   setMention: (mention: ComposerMentionPrefill, trailingText?: string) => void;
   insertMention: (mention: ComposerMentionPrefill, selectionState?: EditorState) => void;
   setText: (text: string) => void;
   setEditorStateJson: (editorStateJson: string) => void;
-  setSkillMention: (skillName: string, markdown?: string, trailingText?: string) => void;
-  setSlashCommandMention: (commandName: string, markdown?: string, trailingText?: string) => void;
 }
 
 interface LexicalEnterSubmitOptions {
@@ -177,21 +167,30 @@ function getEditorMarkdown(editorState: EditorState): string {
   return text;
 }
 
+/**
+ * 程序化回填的纯文本 → 段落节点：块间 `\n\n` 拆段落，块内单个 `\n` 还原为 LineBreakNode，
+ * 与 $getPromptMarkdown 的 canonical 约定（段间 `\n\n`、LineBreak 贡献 `\n`）对称。
+ * 若把 `\n` 直接留在 TextNode 里，普通流布局会把换行折叠成空格，多行草稿回填后视觉上并成一段。
+ */
+function $createPromptParagraphs(text: string): ParagraphNode[] {
+  return text.split("\n\n").map((block) => {
+    const paragraph = $createParagraphNode();
+    const [first, ...rest] = block.split("\n");
+    if (first) paragraph.append($createTextNode(first));
+    for (const line of rest) {
+      paragraph.append($createLineBreakNode());
+      if (line) paragraph.append($createTextNode(line));
+    }
+    return paragraph;
+  });
+}
+
 function replaceEditorText(editor: LexicalEditor, text: string) {
   editor.update(
     () => {
       const root = $getRoot();
       root.clear();
-
-      // Lexical getTextContent() 用 \n\n 分隔段落，对称处理防止换行翻倍
-      for (const line of text.split("\n\n")) {
-        const paragraph = $createParagraphNode();
-        if (line) {
-          paragraph.append($createTextNode(line));
-        }
-        root.append(paragraph);
-      }
-
+      root.append(...$createPromptParagraphs(text));
       root.getLastChild()?.selectEnd();
     },
     { tag: PROGRAMMATIC_UPDATE_TAG },
@@ -204,11 +203,7 @@ function prependEditorDraftText(editor: LexicalEditor, text: string): boolean {
   editor.update(
     () => {
       const root = $getRoot();
-      const paragraphs = text.split("\n\n").map((line) => {
-        const paragraph = $createParagraphNode();
-        if (line) paragraph.append($createTextNode(line));
-        return paragraph;
-      });
+      const paragraphs = $createPromptParagraphs(text);
       const empty = !$getPromptMarkdown();
       root.splice(0, empty ? root.getChildrenSize() : 0, paragraphs);
       if (empty) root.getLastChild()?.selectEnd();
@@ -293,104 +288,6 @@ function replaceEditorStateJson(editor: LexicalEditor, editorStateJson: string) 
 
 function resetEditor(editor: LexicalEditor) {
   replaceEditorText(editor, "");
-}
-
-function replaceEditorWithSkillMention(
-  editor: LexicalEditor,
-  skillName: string,
-  markdown = `$${skillName}`,
-  trailingText = " ",
-) {
-  editor.update(
-    () => {
-      const root = $getRoot();
-      root.clear();
-      const paragraph = $createParagraphNode();
-      paragraph.append(
-        $createPromptMentionNode({
-          id: `prefill-skill:${skillName}`,
-          category: "skills",
-          // 预填入口之前虽然会插入 skill node，但节点里保存的 markdown 仍固定成 `$slug`，
-          // 导致像 New Skill 这种入口即使理论上有完整转译内容，进入输入框后也会被悄悄降级。
-          // 这里显式透传原始 markdown，并直接显示 frontmatter name，避免 UI 再加工 skill 标题。
-          label: skillName,
-          value: skillName,
-          markdown,
-        }),
-        $createTextNode(trailingText),
-      );
-      root.append(paragraph);
-      root.getLastChild()?.selectEnd();
-    },
-    { tag: PROGRAMMATIC_UPDATE_TAG },
-  );
-}
-
-function replaceEditorWithSlashCommandMention(
-  editor: LexicalEditor,
-  commandName: string,
-  markdown = `/${commandName}`,
-  trailingText = " ",
-) {
-  editor.update(
-    () => {
-      const root = $getRoot();
-      root.clear();
-      const paragraph = $createParagraphNode();
-      paragraph.append(
-        $createPromptMentionNode({
-          id: `prefill-slash:${commandName}`,
-          category: "commands",
-          label: commandName,
-          value: commandName,
-          markdown,
-        }),
-        $createTextNode(trailingText),
-      );
-      root.append(paragraph);
-      root.getLastChild()?.selectEnd();
-    },
-    { tag: PROGRAMMATIC_UPDATE_TAG },
-  );
-}
-
-function appendEditorFileMention(
-  editor: LexicalEditor,
-  label: string,
-  value: string,
-  markdown: string,
-  data?: MentionItemData,
-  trailingText = " ",
-) {
-  editor.update(
-    () => {
-      const root = $getRoot();
-      const lastChild = root.getLastChild();
-      const paragraph = $isParagraphNode(lastChild) ? lastChild : $createParagraphNode();
-      if (!$isParagraphNode(lastChild)) {
-        root.append(paragraph);
-      }
-
-      const currentText = paragraph.getTextContent();
-      if (currentText.length > 0 && !/\s$/.test(currentText)) {
-        paragraph.append($createTextNode(" "));
-      }
-
-      paragraph.append(
-        $createPromptMentionNode({
-          id: `dropped-file:${value}`,
-          category: "files",
-          label,
-          value,
-          markdown,
-          data,
-        }),
-        $createTextNode(trailingText),
-      );
-      paragraph.selectEnd();
-    },
-    { tag: PROGRAMMATIC_UPDATE_TAG },
-  );
 }
 
 function appendEditorPlainText(editor: LexicalEditor, text: string) {
@@ -1023,13 +920,7 @@ function PromptHistoryPlugin({
         () => {
           const root = $getRoot();
           root.clear();
-          for (const line of nextValue.split("\n\n")) {
-            const paragraph = $createParagraphNode();
-            if (line) {
-              paragraph.append($createTextNode(line));
-            }
-            root.append(paragraph);
-          }
+          root.append(...$createPromptParagraphs(nextValue));
           root.getLastChild()?.selectEnd();
         },
         { tag: HISTORY_NAVIGATION_UPDATE_TAG },
@@ -1242,16 +1133,8 @@ function EditorApiPlugin({
       focus: () => editor.focus(),
       getEditorState: () => editor.getEditorState(),
       getMarkdown: () => getEditorMarkdown(editor.getEditorState()),
-      getText: () => getEditorMarkdown(editor.getEditorState()),
       appendText: (text: string) => appendEditorPlainText(editor, text),
       prependDraftText: (text) => prependEditorDraftText(editor, text),
-      appendFileMention: (
-        label: string,
-        value: string,
-        markdown: string,
-        data?: MentionItemData,
-        trailingText = " ",
-      ) => appendEditorFileMention(editor, label, value, markdown, data, trailingText),
       insertMention: (mention, selectionState) =>
         insertEditorMention(editor, mention, selectionState),
       prependMentionIfMissing: (mention) => prependEditorMentionIfMissing(editor, mention),
@@ -1260,13 +1143,6 @@ function EditorApiPlugin({
       setText: (text: string) => replaceEditorText(editor, text),
       setEditorStateJson: (editorStateJson: string) =>
         replaceEditorStateJson(editor, editorStateJson),
-      setSkillMention: (skillName: string, markdown = `$${skillName}`, trailingText = " ") =>
-        replaceEditorWithSkillMention(editor, skillName, markdown, trailingText),
-      setSlashCommandMention: (
-        commandName: string,
-        markdown = `/${commandName}`,
-        trailingText = " ",
-      ) => replaceEditorWithSlashCommandMention(editor, commandName, markdown, trailingText),
     };
 
     return () => {

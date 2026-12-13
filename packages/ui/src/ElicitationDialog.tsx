@@ -560,10 +560,18 @@ function ElicitationDialogContent({
   ]);
 
   const continueOrSubmit = useCallback(() => {
+    // Bugfix: 计划审批初始聚焦首项（approve），用户用方向键移动过焦点后再点提交，
+    // 必须按普通问答规则提交所聚焦项；原实现先短路提交 approve，会把「拒绝/修改」误批为开始实施。
+    // 未移动焦点（仍在首项）时仍维持「空提交 = 批准」的计划审批协议语义。
+    const userMovedFocus = !isPlanApproval || activeOptionIndex > 0;
+    const nextDrafts = userMovedFocus ? getDraftsWithAutoSelectedOption() : drafts;
+    if (nextDrafts !== drafts) {
+      setDrafts(nextDrafts);
+    }
     if (
       isPlanApproval &&
       currentQuestion &&
-      getQuestionAnswers(currentQuestion, drafts).length === 0
+      getQuestionAnswers(currentQuestion, nextDrafts).length === 0
     ) {
       const approveOption = currentQuestion.options.find(
         (option) => option.value === PLAN_APPROVAL_APPROVE_VALUE,
@@ -576,12 +584,9 @@ function ElicitationDialogContent({
       }
     }
     reportFirstInteraction("navigation");
-    const nextDrafts = getDraftsWithAutoSelectedOption();
-    if (nextDrafts !== drafts) {
-      setDrafts(nextDrafts);
-    }
     advanceFromQuestion(nextDrafts);
   }, [
+    activeOptionIndex,
     advanceFromQuestion,
     currentQuestion,
     drafts,
@@ -971,7 +976,7 @@ function ElicitationDialogContent({
         ref={cardRef}
         tabIndex={activeOptionIndex < 0 ? 0 : -1}
         data-elicitation-dialog-card="true"
-        className="relative z-1 flex w-full max-h-[min(72dvh,42rem)] flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-xs outline-none"
+        className="relative z-1 flex w-full max-h-[min(72dvh,42rem)] flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-xs outline-none focus-visible:border-input-border-focused focus-visible:ring-2 focus-visible:ring-ring/40"
         onMouseEnter={() => reportFirstInteraction("panelHover")}
         onKeyDown={handleCardKeyDown}
       >

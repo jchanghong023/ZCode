@@ -41,7 +41,7 @@ import {
   type PromptInputSuggestionItem,
 } from "./lib/promptInputTriggers.js";
 import { MentionPanel } from "./mentions/components/MentionPanel.js";
-import { buildConversationCommandSuggestions, getTextAroundCursor } from "./slashCommandHelpers.js";
+import { buildConversationCommandSuggestions } from "./slashCommandHelpers.js";
 import { useSlashCommandMentionPanelSections } from "./slashCommandPanelSections.js";
 import { getCurrentTextNodeSelection } from "./mentions/mentionHelpers.js";
 import {
@@ -76,25 +76,22 @@ function useSlashTriggerListener(
           return;
         }
 
+        // 只按光标所在文本节点判断触发。元素锚点（例如点进空段落）没有光标前的同段文本，
+        // 旧实现会拿整篇文档文本兜底，文档末尾已有的 `/查询` 会让别处的空段落误弹面板并吞掉方向键。
         const selectionState = getCurrentTextNodeSelection();
-        const cursorText = selectionState ?? getTextAroundCursor();
-        if (!cursorText) {
+        if (!selectionState) {
           activeTokenRef.current = null;
           dismissedSignatureRef.current = null;
           setActiveTrigger(null);
           return;
         }
 
-        const nextActiveToken = selectionState
-          ? reconcileActivePromptInputTokenSnapshot(
-              activeTokenRef.current,
-              selectionState,
-              dirtyElements.size === 0 && dirtyLeaves.size === 0,
-            )
-          : null;
-        const nextActiveTrigger = selectionState
-          ? nextActiveToken
-          : extractActivePromptInputTrigger(cursorText.textBeforeCursor);
+        const nextActiveToken = reconcileActivePromptInputTokenSnapshot(
+          activeTokenRef.current,
+          selectionState,
+          dirtyElements.size === 0 && dirtyLeaves.size === 0,
+        );
+        const nextActiveTrigger = nextActiveToken;
         if (!nextActiveTrigger || nextActiveTrigger.trigger !== "/") {
           activeTokenRef.current = null;
           dismissedSignatureRef.current = null;

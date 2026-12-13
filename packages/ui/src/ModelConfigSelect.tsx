@@ -84,14 +84,14 @@ function shouldRenderModelGroupSeparator(
   );
 }
 
-export function isModelSelectGroupSelected(
+function isModelSelectGroupSelected(
   group: Pick<ModelSelectGroup, "items">,
   normalizedValue: string,
 ): boolean {
   return group.items.some((item) => item.value === normalizedValue);
 }
 
-export function getModelTriggerLabelClassName({
+function getModelTriggerLabelClassName({
   labelVisibilityClassName,
   triggerLabelClassName,
 }: {
@@ -111,9 +111,6 @@ interface ModelConfigSelectProps {
   modelGroups: readonly ModelSelectGroup[];
   normalizedValue: string;
   triggerLabel: string;
-  triggerLabelPrefix?: string;
-  triggerLabelValue?: string;
-  triggerLabelPrefixClassName?: string;
   showManageModelsAction: boolean;
   lockReasonMessage: string;
   isItemLocked: (candidateValue: string) => boolean;
@@ -136,7 +133,6 @@ interface ModelConfigSelectProps {
   triggerIcon?: ReactNode;
   triggerLabelClassName?: string;
   triggerTestId?: string;
-  formatTriggerLabel?: (label: string) => string;
   manageModelsLabel?: string;
   onManageModels?: () => void;
   focusSelectorOnClose?: string | null;
@@ -156,9 +152,6 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   modelGroups,
   normalizedValue,
   triggerLabel,
-  triggerLabelPrefix,
-  triggerLabelValue,
-  triggerLabelPrefixClassName,
   showManageModelsAction,
   lockReasonMessage,
   isItemLocked,
@@ -180,7 +173,6 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   triggerIcon,
   triggerLabelClassName: customTriggerLabelClassName,
   triggerTestId = TID_CHAT_MODEL_SELECT_TRIGGER,
-  formatTriggerLabel,
   manageModelsLabel,
   onManageModels,
   focusSelectorOnClose = '[data-testid="chat-input"]',
@@ -212,6 +204,10 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   } else presentation.current = { composerOptions, modelGroups, normalizedValue, triggerLabel };
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const [hoverTooltipOpen, setHoverTooltipOpen] = useState(false);
+  // 锁定原因过去只在鼠标悬停时出现；键盘高亮时同步打开同一 Tooltip，读屏也能读到原因。
+  // 悬停与聚焦分开记录：指针离开不该关掉键盘高亮项的说明。
+  const [lockedHoverValue, setLockedHoverValue] = useState<string | null>(null);
+  const [lockedFocusValue, setLockedFocusValue] = useState<string | null>(null);
   const open = controlledOpen ?? uncontrolledOpen;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [expandedWidth, setExpandedWidth] = useState<number | null>(null);
@@ -225,7 +221,6 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
     : undefined;
   const lastOpenRequestKeyRef = useRef(openRequestKey);
   const hasSelectableModel = modelGroups.length > 0;
-  const currentTriggerLabel = formatTriggerLabel?.(triggerLabel) ?? triggerLabel;
   const triggerLabelClassName = getModelTriggerLabelClassName({
     labelVisibilityClassName,
     triggerLabelClassName: customTriggerLabelClassName,
@@ -234,6 +229,10 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   const handlePopoverOpenChange = useCallback(
     (nextOpen: boolean) => {
       setHoverTooltipOpen(false);
+      if (!nextOpen) {
+        setLockedHoverValue(null);
+        setLockedFocusValue(null);
+      }
       // 打开前测量真实按钮，不能在替换文案后反过来测量占位内容。
       if (nextOpen && composerOptions && !composerOptions.modelOnly && buttonRef.current)
         setExpandedWidth(buttonRef.current.getBoundingClientRect().width);
@@ -302,7 +301,10 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           </span>
           {itemLocked ? (
             <TooltipProvider>
-              <Tooltip>
+              <Tooltip
+                open={lockedHoverValue === item.value || lockedFocusValue === item.value}
+                onOpenChange={(nextOpen) => setLockedHoverValue(nextOpen ? item.value : null)}
+              >
                 <TooltipTrigger asChild>
                   <span
                     className="inline-flex size-4 items-center justify-center rounded-full text-foreground-subtlest hover:text-foreground-subtle"
@@ -324,6 +326,8 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
               </Tooltip>
             </TooltipProvider>
           ) : null}
+          {/* 修复：锁定原因不能只靠悬停；作为项的说明文字进入可访问名称，键盘/读屏都能获知。 */}
+          {itemLocked ? <span className="sr-only">{lockReasonMessage}</span> : null}
           {itemLocked && itemSelected ? (
             <CheckIcon className="size-4 text-foreground-subtle" />
           ) : null}
@@ -336,6 +340,10 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
             key={itemKey}
             {...commonProps}
             className="min-h-8 cursor-not-allowed gap-2 px-2 text-ui-base text-foreground-subtlest data-[highlighted]:text-foreground-subtlest"
+            onFocus={() => setLockedFocusValue(item.value)}
+            onBlur={() =>
+              setLockedFocusValue((current) => (current === item.value ? null : current))
+            }
             onSelect={(event) => event.preventDefault()}
           >
             {content}
@@ -366,6 +374,8 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
       handlePopoverOpenChange,
       isItemLocked,
       lockReasonMessage,
+      lockedFocusValue,
+      lockedHoverValue,
       normalizedValue,
       pending,
     ],
@@ -441,12 +451,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
         />
       )}
       <span className={triggerLabelClassName} title={triggerLabel}>
-        <RollingToolbarLabel
-          label={currentTriggerLabel}
-          prefix={pending ? undefined : triggerLabelPrefix}
-          prefixClassName={triggerLabelPrefixClassName}
-          value={pending ? undefined : triggerLabelValue}
-        />
+        <RollingToolbarLabel label={triggerLabel} />
       </span>
       {composerOptions && !composerOptions.modelOnly && hasSelectedModel ? (
         <ComposerThoughtIndicator options={composerOptions} highspeed={highspeed} />

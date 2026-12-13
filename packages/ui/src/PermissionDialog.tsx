@@ -724,7 +724,15 @@ export function PermissionDialog({
         moveSelection(event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey) ? -1 : 1);
         return;
       }
-      if (event.key === "Enter") {
+      // Bugfix: 反馈行是原生多行 Textarea，带修饰键的 Enter 要留给原生换行（主输入框同样
+      // 以 Shift+Enter 换行）；原实现对所有 Enter 一律提交，会把没写完的反馈直接发出。
+      if (
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
         event.preventDefault();
         submitFeedback();
         return;
@@ -1103,8 +1111,15 @@ export function PermissionDialog({
                                 aria-label={intl.formatMessage({ id: "chat.toolbar.mode.label" })}
                                 onKeyDown={(event) => {
                                   if (event.key === "Tab") {
+                                    const tabTarget =
+                                      optionRefs.current[event.shiftKey ? index : index + 1];
+                                    // Bugfix: 切换行位于末位时下一项不存在，原先 preventDefault 后无处聚焦，
+                                    // 焦点卡在模式选择器上；此时交还浏览器，按 DOM 顺序进入反馈行/确认按钮。
+                                    if (!tabTarget) {
+                                      return;
+                                    }
                                     event.preventDefault();
-                                    optionRefs.current[event.shiftKey ? index : index + 1]?.focus();
+                                    tabTarget.focus();
                                   }
                                 }}
                                 className={cn(
