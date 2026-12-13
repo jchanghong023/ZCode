@@ -78,8 +78,21 @@ export function AIReqProposalTable() {
     compactIdentity &&
     fitted.includes("owner") &&
     neededWidth - (showIdInTitle ? proposalColumns.id.width : 0) > tableViewportWidth;
+  // 极窄分栏中，标题、版本、进展和固定操作已无法同屏时，把进展挪入标题。
+  // 分工列仍可横滚查看；手动列配置不参与折叠。
+  const showProcessInTitle =
+    compactIdentity &&
+    fitted.includes("process") &&
+    tableViewportWidth <
+      availableActions +
+        proposalColumns.title.width +
+        proposalColumns.process.width +
+        (fitted.includes("version") ? proposalColumns.version.width : 0);
   const columns = fitted.filter(
-    (column) => !(showIdInTitle && column === "id") && !(showOwnerInTitle && column === "owner"),
+    (column) =>
+      !(showIdInTitle && column === "id") &&
+      !(showOwnerInTitle && column === "owner") &&
+      !(showProcessInTitle && column === "process"),
   );
   const firstColumn = columns[0];
   const pinnedIdentity = firstColumn === "title" || firstColumn === "id" ? firstColumn : undefined;
@@ -92,9 +105,7 @@ export function AIReqProposalTable() {
     ...(showIdInTitle ? { id: "title" } : {}),
     ...(showOwnerInTitle ? { owner: "title" } : {}),
     ...(dwellPlacement && dwellPlacement !== "dwellTime" ? { dwellTime: dwellPlacement } : {}),
-    ...(dwellPlacement === "title" && configuredColumns.includes("process")
-      ? { process: "title" }
-      : {}),
+    ...(showProcessInTitle ? { process: "title" } : {}),
   };
   const sortName = proposalColumns[sort.column][zh ? "zh" : "en"];
   const sortDirection =
@@ -219,6 +230,19 @@ export function AIReqProposalTable() {
       else delete next[column];
       return { ...current, filters: next };
     });
+  }
+  function filterButton(column: ProposalColumn) {
+    return (
+      <AIReqProposalColumnFilter
+        column={column}
+        items={groups}
+        selected={filters[column] ?? EMPTY_SELECTION}
+        releaseTitles={releaseTitles}
+        collator={collator}
+        zh={zh}
+        onChange={(values) => setColumnFilter(column, values)}
+      />
+    );
   }
   function clearFilters() {
     ai.updateProposalQuery(() => EMPTY_PROPOSAL_QUERY);
@@ -415,19 +439,12 @@ export function AIReqProposalTable() {
                         className={`px-3 py-1 first:pl-4 ${numeric ? "text-right" : "text-left"} ${pinnedIdentity === column ? "first:@min-[760px]/conversation:sticky first:@min-[760px]/conversation:left-0 first:@min-[760px]/conversation:z-10 first:@min-[760px]/conversation:bg-(--aireq-table-heading)" : ""}`}
                       >
                         {isFilterableProposalColumn(column) ? (
-                          <AIReqProposalColumnFilter
-                            column={column}
-                            items={groups}
-                            selected={filters[column] ?? EMPTY_SELECTION}
-                            releaseTitles={releaseTitles}
-                            collator={collator}
-                            zh={zh}
-                            onChange={(values) => setColumnFilter(column, values)}
-                          />
+                          filterButton(column)
                         ) : (
                           <>
                             {sortButton(column)}
                             {column === "title" && showIdInTitle && sortButton("id")}
+                            {column === "title" && showProcessInTitle && filterButton("process")}
                           </>
                         )}
                       </th>
@@ -451,9 +468,7 @@ export function AIReqProposalTable() {
                     columns={columns}
                     dwellPlacement={dwellPlacement}
                     longestDwell={longestDwell}
-                    showProcessInTitle={
-                      dwellPlacement === "title" && configuredColumns.includes("process")
-                    }
+                    showProcessInTitle={showProcessInTitle}
                     showIdInTitle={showIdInTitle}
                     showOwnerInTitle={showOwnerInTitle}
                     releaseTitle={

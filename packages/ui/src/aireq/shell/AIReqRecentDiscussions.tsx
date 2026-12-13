@@ -116,11 +116,13 @@ export function AIReqRecentDiscussions() {
                 : zh
                   ? "方案讨论"
                   : "Solution";
+            // 无 Agent 的分享链接由服务端选阶段；只标记当前目标已读到的会话。
             const current =
               ai.mainView === "chat" &&
+              ai.selectionReady &&
               ai.selection.projectId === entry.projectId &&
               ai.selection.irId === entry.irId &&
-              ai.selection.discussionPhase === entry.phase;
+              ai.session?.phase === entry.phase;
             return (
               <DropdownMenuItem
                 key={JSON.stringify([entry.projectId, entry.irId, entry.phase])}

@@ -32,9 +32,11 @@ type ProjectDraft = RepositoryFields & { id: string; name: string; revision: num
 export function AIReqProjectSettings({
   guard,
   onDraftActionsChange,
+  onInvalidField,
 }: {
   guard: (navigate: () => void) => void;
   onDraftActionsChange: (actions: AIReqSettingsDraftActions | null) => void;
+  onInvalidField: (field: HTMLInputElement) => void;
 }) {
   const source = useAIReqDataSource();
   const ai = useAIReq();
@@ -110,7 +112,8 @@ export function AIReqProjectSettings({
         : errors.branch
           ? "project-default-branch"
           : "project-work-directory";
-      projectForm.current?.querySelector<HTMLInputElement>(`#${fieldId}`)?.focus();
+      const field = projectForm.current?.querySelector<HTMLInputElement>(`#${fieldId}`);
+      if (field) onInvalidField(field);
       return false;
     }
     savingRef.current = true;

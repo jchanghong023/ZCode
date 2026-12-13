@@ -111,14 +111,12 @@ export function ComposerModelMenu({
   normalizedValue,
   options,
   renderItems,
-  renderConnection,
   providerFooter,
 }: {
   groups: readonly ModelSelectGroup[];
   normalizedValue: string;
   options: ComposerModelOptions;
   renderItems: (items: ModelSelectGroup["items"]) => ReactNode;
-  renderConnection: (group: ModelSelectGroup) => ReactNode;
   providerFooter?: ReactNode;
 }) {
   // 无可用模型的分组仍可浏览配置；实际选择始终由 Composer owner 回传。
@@ -181,7 +179,6 @@ export function ComposerModelMenu({
         <DropdownMenuLabel className="text-ui-sm text-foreground-subtle">
           {options.modelsLabel}
         </DropdownMenuLabel>
-        {group ? renderConnection(group) : null}
         <ScrollFadeViewport
           className="max-h-60 flex-initial"
           inert={options.providerMenu?.pending || undefined}

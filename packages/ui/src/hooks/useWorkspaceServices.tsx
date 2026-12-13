@@ -51,15 +51,11 @@ export function useWorkspaceServicesResolution(
   preferredRemoteSessionId?: string | null,
   _workspaceIdentity?: string | null,
   remoteTarget?: unknown,
-  options?: { unscopedServices?: IServiceAccessor; forceUnscoped?: boolean },
 ): WorkspaceServicesResolution {
   const baseServices = useBaseWorkspaceServices();
   // 稳定工作区 identity 属于当前后端；只有显式旧远程目标才需要拒绝路由。
-  const explicitRemoteTarget = Boolean(preferredRemoteSessionId?.trim() || remoteTarget);
-  const rpcReady = Boolean(options?.forceUnscoped) || !explicitRemoteTarget;
-  const services = rpcReady
-    ? (options?.unscopedServices ?? baseServices)
-    : getDisconnectedRemoteServices();
+  const rpcReady = !preferredRemoteSessionId?.trim() && !remoteTarget;
+  const services = rpcReady ? baseServices : getDisconnectedRemoteServices();
   return useMemo(() => ({ services, rpcReady }), [rpcReady, services]);
 }
 
@@ -68,13 +64,11 @@ export function useWorkspaceServices(
   preferredRemoteSessionId?: string | null,
   workspaceIdentity?: string | null,
   remoteTarget?: unknown,
-  options?: { unscopedServices?: IServiceAccessor; forceUnscoped?: boolean },
 ): IServiceAccessor {
   return useWorkspaceServicesResolution(
     workspacePath,
     preferredRemoteSessionId,
     workspaceIdentity,
     remoteTarget,
-    options,
   ).services;
 }

@@ -134,7 +134,7 @@ export function AIReqSettingsPage({
   }, [section]);
   const action = useRef<AIReqSettingsDraftActions | null>(null);
   const pending = useRef<(() => void) | null>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
+  const returnFocus = useRef<{ target: HTMLElement; preventScroll: boolean } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -157,7 +157,9 @@ export function AIReqSettingsPage({
     }
     pending.current = navigate;
     returnFocus.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      document.activeElement instanceof HTMLElement
+        ? { target: document.activeElement, preventScroll: true }
+        : null;
     setError("");
     setConfirm(true);
   }, []);
@@ -172,6 +174,16 @@ export function AIReqSettingsPage({
     action.current = null;
     setConfirm(false);
     next?.();
+  }, []);
+  const focusInvalidProjectField = useCallback((field: HTMLInputElement) => {
+    if (!pending.current) {
+      field.focus();
+      return;
+    }
+    // 离开确认会锁住焦点；先取消本次导航，再把焦点交给底层表单的无效输入。
+    pending.current = null;
+    returnFocus.current = { target: field, preventScroll: false };
+    setConfirm(false);
   }, []);
   // 快捷键曾绕过门禁结算；所有入口共用保存动作与同步忙锁，成功后仅消费一次 pending。
   const save = useCallback(async () => {
@@ -188,7 +200,7 @@ export function AIReqSettingsPage({
     try {
       if (await current.save()) {
         if (pending.current) finish();
-      } else {
+      } else if (pending.current) {
         setError("保存失败，请检查当前权限、大小限制或连接状态后重试。");
       }
     } catch (cause) {
@@ -232,8 +244,8 @@ export function AIReqSettingsPage({
         rootProps={{
           "data-testid": "aireq-settings",
           "data-active-section": section,
-          // 共享框架默认宽度与工作台不同，使用工作台的 w-64 保持切换前后对齐。
-          style: { gridTemplateColumns: "256px minmax(0, 1fr)" },
+          // 只覆盖宽屏目录；内联列宽会压过共享框架的图标栏和紧凑布局。
+          className: "lg:grid-cols-[256px_minmax(0,1fr)]",
         }}
         backButton={
           <Button
@@ -263,7 +275,7 @@ export function AIReqSettingsPage({
         }
         navigationLabel={zh ? "设置分区" : "Settings categories"}
         navigation={
-          <div className="space-y-1">
+          <div className="flex flex-col gap-1 compact-web:w-max compact-web:flex-row">
             {searchSections.map(({ id, label }) => (
               <SettingsSidebarButton
                 key={id}
@@ -311,6 +323,7 @@ export function AIReqSettingsPage({
                     <AIReqProjectSettings
                       guard={guard}
                       onDraftActionsChange={updateActions}
+                      onInvalidField={focusInvalidProjectField}
                     />
                   </AIReqSettingsTarget>
                 )}
@@ -332,12 +345,12 @@ export function AIReqSettingsPage({
           className="max-w-md"
           showCloseButton={!busy}
           onCloseAutoFocus={(event) => {
-            // 项目编辑是嵌套弹窗；取消确认后恢复原输入，避免焦点落到被遮罩的工作区。
-            if (returnFocus.current?.isConnected) {
-              event.preventDefault();
-              returnFocus.current.focus({ preventScroll: true });
-            }
+            const focus = returnFocus.current;
             returnFocus.current = null;
+            if (focus?.target.isConnected) {
+              event.preventDefault();
+              focus.target.focus({ preventScroll: focus.preventScroll });
+            }
           }}
         >
           <DialogHeader>

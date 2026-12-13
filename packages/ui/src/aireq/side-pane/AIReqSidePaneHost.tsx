@@ -163,12 +163,15 @@ export function AIReqSidePaneHost({ children }: { children: ReactNode }) {
         </div>
       </ResizablePanel>
       <ResizableHandle
+        // 讨论和列表共用可聚焦分隔条，读屏都需要知道它调整哪两个区域。
         aria-label={
           mainView === "proposals"
             ? locale === "zh-CN"
               ? "调整需求列表与文档宽度"
               : "Resize the requirements list and document panes"
-            : undefined
+            : locale === "zh-CN"
+              ? "调整讨论区与文档宽度"
+              : "Resize the discussion and document panes"
         }
         className={
           split

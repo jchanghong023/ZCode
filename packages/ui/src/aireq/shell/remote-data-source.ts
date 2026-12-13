@@ -15,7 +15,21 @@ import {
 } from "../contract.js";
 import type { IServiceAccessor } from "../contract.js";
 // 读取投影随 view 释放；重建 accessor 时仍可解析屏幕上旧 view，避免卸载草稿/报告。
-const snapshots = new WeakMap<AIReqWorkflowView, { key: string; value: AIReqRemoteWorkflow }>();
+const snapshots = new WeakMap<
+  AIReqWorkflowView,
+  { key: string; resolvedKey?: string; value: AIReqRemoteWorkflow }
+>();
+
+function rememberSnapshot(target: AIReqWorkflowTarget, value: AIReqRemoteWorkflow) {
+  const phase = target.discussionPhase ? undefined : value.session?.phase;
+  snapshots.set(value.view, {
+    key: JSON.stringify(target),
+    // 服务端选定阶段后规范化同一个链接，不必再读一次；其他阶段仍不能复用旧快照。
+    ...(phase ? { resolvedKey: JSON.stringify({ ...target, discussionPhase: phase }) } : {}),
+    value,
+  });
+  return value.view;
+}
 
 /** 本地选择可能额外携带 SR；请求只发送会话目标。 */
 function sessionTarget({
@@ -39,7 +53,9 @@ export async function createRemoteAIReqDataSource(
     target: AIReqWorkflowTarget,
   ): AIReqRemoteWorkflow | undefined => {
     const snapshot = view ? snapshots.get(view) : undefined;
-    return snapshot?.key === JSON.stringify(target) ? snapshot.value : undefined;
+    if (!snapshot) return undefined;
+    const key = JSON.stringify(target);
+    return snapshot.key === key || snapshot.resolvedKey === key ? snapshot.value : undefined;
   };
   let disposed = false;
   let metadataRefreshRequired: "failed" | "project-refresh-committed" | undefined;
@@ -189,12 +205,7 @@ export async function createRemoteAIReqDataSource(
         else if (metadataRefreshRequired) await refreshMetadata();
         else break;
       }
-      const result = await call("readWorkflow", [sessionTarget(target)]);
-      snapshots.set(result.view, {
-        key: JSON.stringify(target),
-        value: result,
-      });
-      return result.view;
+      return rememberSnapshot(target, await call("readWorkflow", [sessionTarget(target)]));
     },
     async refreshProjects(target) {
       const requestedTarget = sessionTarget(target);
@@ -217,8 +228,7 @@ export async function createRemoteAIReqDataSource(
       const result = await refresh;
       // 提交后配置回读若失败，不安装混用新目录和旧配置的视图；普通重试只回读。
       await refreshMetadata();
-      snapshots.set(result.view, { key: JSON.stringify(target), value: result });
-      return result.view;
+      return rememberSnapshot(target, result);
     },
     listRecentDiscussions: () => services.zcodeAgentService.listRecentAIReqDiscussions(),
     readRequirementDetails: ({ projectId, irId }) =>

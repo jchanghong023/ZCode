@@ -1,6 +1,5 @@
 import { Mic } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@/components/ui/button.js";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog.js";
 import {
@@ -31,7 +30,6 @@ export function AIReqVoiceInputButton({
       typeof window === "undefined" ? undefined : (window as Window & SpeechRecognitionScope),
     ),
   );
-  const supported = constructorRef.current !== null;
   const sessionRef = useRef(new VoiceDraftSession());
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const [view, setView] = useState<VoiceViewState>(() => sessionRef.current.snapshot());
@@ -54,6 +52,10 @@ export function AIReqVoiceInputButton({
 
   useEffect(() => stopRecognition, [stopRecognition]);
 
+  // 浏览器不提供识别服务时，禁用按钮会让人误以为语音功能只是暂时不可用。
+  const Recognition = constructorRef.current;
+  if (!Recognition) return null;
+
   const cancel = () => {
     sessionRef.current.cancel();
     sync();
@@ -63,8 +65,7 @@ export function AIReqVoiceInputButton({
   };
 
   const start = () => {
-    const Recognition = constructorRef.current;
-    if (!Recognition || disabled) return;
+    if (disabled) return;
     sessionRef.current.start();
     sync();
     setOpen(true);
@@ -111,28 +112,20 @@ export function AIReqVoiceInputButton({
     focusInput();
   };
 
-  const trigger = (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      disabled={disabled || !supported}
-      aria-label="语音输入"
-      title={supported ? "语音输入" : "当前浏览器不支持语音识别"}
-      data-testid="aireq-voice-input"
-      onClick={start}
-    >
-      <Mic className="size-4" aria-hidden="true" />
-    </Button>
-  );
-
   return (
     <>
-      {supported ? (
-        trigger
-      ) : (
-        <ControlHintTooltip title="当前浏览器不支持语音识别">{trigger}</ControlHintTooltip>
-      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        disabled={disabled}
+        aria-label="语音输入"
+        title="语音输入"
+        data-testid="aireq-voice-input"
+        onClick={start}
+      >
+        <Mic className="size-4" aria-hidden="true" />
+      </Button>
       <Dialog
         open={open}
         onOpenChange={(nextOpen) => {

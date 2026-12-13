@@ -22,7 +22,8 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
   const zh = locale === "zh-CN";
   const source = useAIReqDataSource();
   const { activeTab, tabs, isOpen, open, activate, expand, collapse } = useAIReqSidePane();
-  const { projectId, irId, srId, discussionPhase: agent = "requirements" } = ai.selection;
+  const { projectId, irId, srId, discussionPhase: agent } = ai.selection;
+  const { selectionReady } = ai;
   const group = ai.view?.requirements.find(
     (item) => item.projectId === projectId && item.id === irId,
   );
@@ -39,7 +40,7 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
     requirements: zh ? "需求 Agent" : "Requirements Agent",
     solution: zh ? "方案 Agent" : "Solution Agent",
   };
-  const agentTitle = agentLabels[agent];
+  const agentTitle = agent && agentLabels[agent];
   const projectName = ai.view?.projects.find((project) => project.id === projectId)?.name;
   const releaseName = group?.releaseId
     ? ai.view?.releases.find(
@@ -61,7 +62,6 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
   const reviewInFlight = useRef(false);
   const [requestingReview, setRequestingReview] = useState(false);
   const { releaseId, title } = group ?? {};
-  const { selectionReady } = ai;
   useEffect(() => {
     if (
       !selectionReady ||
@@ -140,7 +140,7 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
     });
   };
   const requestReview = async () => {
-    if (!group || !canReview || reviewInFlight.current) return;
+    if (!group || !agent || !canReview || reviewInFlight.current) return;
     reviewInFlight.current = true;
     setRequestingReview(true);
     try {

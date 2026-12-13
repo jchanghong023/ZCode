@@ -12,7 +12,6 @@ import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { Button } from "@/components/ui/button.js";
 import { AppErrorBoundary } from "@/ErrorBoundary.js";
 import { ConfirmDialogHost } from "@/ConfirmDialog.js";
-import { AlertDialogHost } from "@/AlertDialogHost.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { V4BaseConnectionContext } from "@/v4/V4ConversationContext.js";
 import { displayEmployeeNumber, setEmployeeId } from "../identity.js";
@@ -119,7 +118,6 @@ export function AIReqApplication(props: AIReqApplicationProps) {
                   </div>
                   {/* 切换产品入口仍须保留通用弹层宿主，否则共享控件的确认 Promise 永不结算。 */}
                   <ConfirmDialogHost />
-                  <AlertDialogHost />
                 </StoreProvider>
               </PlatformProvider>
             </ServiceProvider>

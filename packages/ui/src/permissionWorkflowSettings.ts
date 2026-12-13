@@ -1,11 +1,8 @@
 // ============================================================
 // 工作流确认窗的「调整设置」：PermissionDialog 这一侧
 // ============================================================
-// docs/dynamic-workflow/launch.md「Adjusting the settings in the window」「The options」；外观与键盘
-// 见 docs/dynamic-workflow/presentation.md「The confirmation window」。
-//
-// 从 PermissionDialog.tsx 拆出：那边是所有确认窗共用的选项列表，这里只放工作流确认窗多出来的
-// 三件事——改过的设置存在哪、哪些选项带着它走、Shift+Tab 从选项列表回到设置控件。
+// PermissionDialog 负责通用选项列表；这里只保存工作流设置、决定哪些选项带上设置，
+// 并让 Shift+Tab 从首个选项回到设置控件。
 
 import { useCallback, useState } from "react";
 import type { ZCodePermissionOption } from "@zcode/shared";

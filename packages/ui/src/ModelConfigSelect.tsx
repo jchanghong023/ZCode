@@ -1,10 +1,9 @@
-/* eslint-disable max-lines -- 模型菜单同时维护触发器、模型项、provider family 连接方式子菜单和焦点恢复，拆开会增加受控 Dropdown 状态同步成本。 */
+/* eslint-disable max-lines -- 模型菜单同时维护触发器、模型项、分组和焦点恢复，拆开会增加受控 Dropdown 状态同步成本。 */
 import {
   Fragment,
   memo,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -29,7 +28,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select.js";
 import {
   Tooltip,
   TooltipContent,
@@ -65,61 +63,25 @@ export interface ModelSelectGroupItem {
   supportsVisionInput?: boolean;
 }
 
-export interface ModelSelectConnectionOption {
-  key: string;
-  label: string;
-  badgeLabel?: string;
-  value: string;
-  providerId: string;
-  familyId: string;
-  mode: "oauth" | "apiKey";
-  disabled?: boolean;
-}
-
 export interface ModelSelectGroup {
   key: string;
   label: string;
   labelBadge?: string;
   logo?: ProviderConfigObject["logo"];
   directItems?: boolean;
-  selectedOptionKey?: string;
-  connectionOptions?: ModelSelectConnectionOption[];
   items: ModelSelectGroupItem[];
 }
 
-export interface ModelSelectFooterAction {
-  key: string;
-  label: string;
-  selected?: boolean;
-  onSelect?: () => void;
-}
-
-const EMPTY_MODEL_SELECT_FOOTER_ACTIONS: readonly ModelSelectFooterAction[] = [];
 export const MODEL_CONFIG_SELECT_BADGE_CLASS_NAME =
   "shrink-0 rounded-full bg-surface px-1 py-px text-ui-xs font-medium leading-normal text-foreground-subtle";
 
-export function shouldShowModelProviderLevel(modelGroups: readonly ModelSelectGroup[]): boolean {
-  return modelGroups.length > 0;
-}
-
-function isFamilyConnectionGroup(
-  group: Pick<ModelSelectGroup, "connectionOptions" | "key" | "labelBadge">,
+function shouldRenderModelGroupSeparator(
+  previousGroup: ModelSelectGroup | undefined,
+  currentGroup: ModelSelectGroup,
 ): boolean {
-  return (
-    group.key.startsWith("family:") ||
-    Boolean(group.labelBadge?.trim()) ||
-    (group.connectionOptions?.length ?? 0) > 0
+  return Boolean(
+    previousGroup && (previousGroup.labelBadge?.trim() || currentGroup.labelBadge?.trim()),
   );
-}
-
-export function shouldRenderModelGroupSeparator(
-  previousGroup: Pick<ModelSelectGroup, "connectionOptions" | "key" | "labelBadge"> | undefined,
-  currentGroup: Pick<ModelSelectGroup, "connectionOptions" | "key" | "labelBadge">,
-): boolean {
-  if (!previousGroup) {
-    return false;
-  }
-  return isFamilyConnectionGroup(previousGroup) || isFamilyConnectionGroup(currentGroup);
 }
 
 export function isModelSelectGroupSelected(
@@ -156,21 +118,16 @@ interface ModelConfigSelectProps {
   lockReasonMessage: string;
   isItemLocked: (candidateValue: string) => boolean;
   onValueChange: (value: string) => void;
-  onConnectionValueChange?: (option: ModelSelectConnectionOption) => void;
   disabled?: boolean;
   tooltipTitle?: string;
   accessibleLabel?: string;
   showCurrentModelInHint?: boolean;
-  guideTooltipTitle?: ReactNode;
-  guideTooltipOpen?: boolean;
-  onGuideTooltipDismiss?: () => void;
   shortcutLabel?: string;
   triggerRef?: RefObject<HTMLSpanElement | null>;
   /** 传入时由调用方统一协调菜单；省略则保持组件原有的内部开关状态。 */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   openRequestKey?: number;
-  pendingLabel?: string | null;
   pending?: boolean;
   labelVisibilityClassName?: string;
   indicatorClassName?: string;
@@ -180,11 +137,6 @@ interface ModelConfigSelectProps {
   triggerLabelClassName?: string;
   triggerTestId?: string;
   formatTriggerLabel?: (label: string) => string;
-  /** false 时把第一个 group 作为无 provider 层的扁平模型列表展示。 */
-  showProviderLevel?: boolean;
-  /** 覆盖 provider 二级模型菜单样式；缺省按内容扩展并保留最小宽度。 */
-  providerSubmenuClassName?: string;
-  footerActions?: readonly ModelSelectFooterAction[];
   manageModelsLabel?: string;
   onManageModels?: () => void;
   focusSelectorOnClose?: string | null;
@@ -211,20 +163,15 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   lockReasonMessage,
   isItemLocked,
   onValueChange,
-  onConnectionValueChange,
   disabled,
   tooltipTitle,
   accessibleLabel,
   showCurrentModelInHint = false,
-  guideTooltipTitle,
-  guideTooltipOpen = false,
-  onGuideTooltipDismiss,
   shortcutLabel,
   triggerRef,
   open: controlledOpen,
   onOpenChange,
   openRequestKey = 0,
-  pendingLabel,
   pending,
   labelVisibilityClassName = "hidden @xl/composer:inline-flex",
   indicatorClassName,
@@ -234,9 +181,6 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   triggerLabelClassName: customTriggerLabelClassName,
   triggerTestId = TID_CHAT_MODEL_SELECT_TRIGGER,
   formatTriggerLabel,
-  showProviderLevel,
-  providerSubmenuClassName,
-  footerActions = EMPTY_MODEL_SELECT_FOOTER_ACTIONS,
   manageModelsLabel,
   onManageModels,
   focusSelectorOnClose = '[data-testid="chat-input"]',
@@ -281,18 +225,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
     : undefined;
   const lastOpenRequestKeyRef = useRef(openRequestKey);
   const hasSelectableModel = modelGroups.length > 0;
-  // 闲时任务白名单只有一层模型值；只要存在 group 就强制展示 provider 层的话，
-  // 下方已有的扁平模型分支永远不可达，也无法复用 New Task 模型选择器。
-  const shouldShowProviderLevel = showProviderLevel ?? shouldShowModelProviderLevel(modelGroups);
-  // 模型名和上游占位值可能大小写敏感，强制大写会把 `<synthetic>` 改成 `<SYNTHETIC>` 这类非原始值。
-  const triggerDisplayLabel = triggerLabel;
-  const renderedTriggerDisplayLabel =
-    formatTriggerLabel?.(triggerDisplayLabel) ?? triggerDisplayLabel;
-  const renderedPendingLabel =
-    pendingLabel && formatTriggerLabel ? formatTriggerLabel(pendingLabel) : pendingLabel;
-  const currentTriggerLabel =
-    pending && renderedPendingLabel ? renderedPendingLabel : renderedTriggerDisplayLabel;
-  const currentTriggerTitle = pending && pendingLabel ? pendingLabel : triggerDisplayLabel;
+  const currentTriggerLabel = formatTriggerLabel?.(triggerLabel) ?? triggerLabel;
   const triggerLabelClassName = getModelTriggerLabelClassName({
     labelVisibilityClassName,
     triggerLabelClassName: customTriggerLabelClassName,
@@ -336,14 +269,11 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
     [onValueChange],
   );
 
-  const currentModelHint =
-    showCurrentModelInHint && hasSelectedModel ? triggerDisplayLabel : undefined;
+  const currentModelHint = showCurrentModelInHint && hasSelectedModel ? triggerLabel : undefined;
   const triggerAriaLabel =
-    pending && pendingLabel
-      ? pendingLabel
-      : tooltipTitle && currentModelHint
-        ? `${tooltipTitle} ${currentModelHint}`
-        : (tooltipTitle ?? currentTriggerTitle);
+    tooltipTitle && currentModelHint
+      ? `${tooltipTitle} ${currentModelHint}`
+      : (tooltipTitle ?? triggerLabel);
 
   const renderModelItem = useCallback(
     (item: ModelSelectGroupItem) => {
@@ -470,83 +400,11 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
     [],
   );
 
-  const renderProviderConnectionHeader = useCallback(
-    (group: ModelSelectGroup) => {
-      const options = group.connectionOptions ?? [];
-      if (options.length > 0) {
-        const selectedOptionKey = group.selectedOptionKey ?? options[0]?.key;
-        const selectedConnection =
-          options.find((option) => option.key === selectedOptionKey) ?? options[0];
-        return (
-          <div className="flex min-h-8 items-center gap-2 px-2 py-1">
-            <span
-              className="min-w-0 flex-1 truncate text-left text-ui-sm font-medium text-foreground-subtlest"
-              title={group.label}
-            >
-              {group.label}
-            </span>
-            <Select
-              value={selectedOptionKey}
-              onValueChange={(nextKey) => {
-                const option = options.find((candidate) => candidate.key === nextKey);
-                if (!option) {
-                  return;
-                }
-                // 切换连接方式后需要保留外层模型菜单，方便用户继续选择刷新后的模型。
-                onConnectionValueChange?.(option);
-              }}
-            >
-              <SelectTrigger
-                size="xs"
-                variant="outline"
-                className="min-w-0 shrink-0 gap-0.5 rounded-full pr-1.5 text-ui-sm text-foreground-subtle [&_svg]:size-3"
-                data-testid={testId(TID_CHAT_MODEL_SELECT_GROUP, group.key)}
-                data-model-provider-key={group.key}
-                onPointerDown={(event) => event.stopPropagation()}
-                onKeyDown={(event) => event.stopPropagation()}
-              >
-                <span className="max-w-28 truncate">
-                  {selectedConnection?.badgeLabel ?? selectedConnection?.label ?? group.label}
-                </span>
-              </SelectTrigger>
-              <SelectContent
-                align="end"
-                position="popper"
-                className="w-max min-w-40 max-w-72"
-                onCloseAutoFocus={(event) => event.preventDefault()}
-              >
-                {options.map((option) => (
-                  <SelectItem
-                    key={option.key}
-                    value={option.key}
-                    data-model-connection-option={option.key}
-                  >
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        );
-      }
-
-      return null;
-    },
-    [onConnectionValueChange],
-  );
-
-  const renderedFooterActions = useMemo<ModelSelectFooterAction[]>(() => {
-    const actions = [...footerActions];
-    // 组合选模只替换模型内容，不应吞掉宿主提供的设置导航与草稿往返入口。
-    if (showManageModelsAction && manageModelsLabel) {
-      actions.push({
-        key: "manage-models",
-        label: manageModelsLabel,
-        onSelect: onManageModels,
-      });
-    }
-    return actions;
-  }, [footerActions, manageModelsLabel, onManageModels, showManageModelsAction]);
+  const canManageModels = showManageModelsAction && manageModelsLabel && onManageModels;
+  const handleManageModels = () => {
+    handlePopoverOpenChange(false);
+    onManageModels?.();
+  };
 
   const highspeed = isGlmHighspeedModel(
     modelGroups.flatMap((group) => group.items).find((item) => item.value === normalizedValue)
@@ -582,7 +440,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           aria-hidden="true"
         />
       )}
-      <span className={triggerLabelClassName} title={currentTriggerTitle}>
+      <span className={triggerLabelClassName} title={triggerLabel}>
         <RollingToolbarLabel
           label={currentTriggerLabel}
           prefix={pending ? undefined : triggerLabelPrefix}
@@ -646,7 +504,6 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           ) {
             handlePopoverOpenChange(!open);
           }
-          if (guideTooltipOpen) onGuideTooltipDismiss?.();
         }}
         className={cn(
           "w-fit justify-between gap-1 rounded-lg pl-2 pr-1.5 text-ui-base whitespace-nowrap",
@@ -675,18 +532,13 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
       {tooltipTitle ? (
         <ControlHintTooltip
           // 合并入口的 Tooltip 应提示操作，不重复按钮已有的模型和档位。
-          title={
-            guideTooltipOpen && guideTooltipTitle
-              ? guideTooltipTitle
-              : (composerOptions?.selectModelLabel ?? tooltipTitle)
-          }
-          description={guideTooltipOpen ? undefined : currentModelHint}
-          shortcut={guideTooltipOpen ? undefined : shortcutLabel}
+          title={composerOptions?.selectModelLabel ?? tooltipTitle}
+          description={currentModelHint}
+          shortcut={shortcutLabel}
           triggerRef={triggerRef}
           // 菜单打开时关闭提示；始终传布尔值，避免 false/undefined 切换受控模式而告警。
-          open={!open && (guideTooltipOpen || hoverTooltipOpen)}
+          open={!open && hoverTooltipOpen}
           onOpenChange={setHoverTooltipOpen}
-          className={guideTooltipOpen ? "bg-background py-0.5 pr-0.5 pl-2" : undefined}
         >
           {modelTrigger}
         </ControlHintTooltip>
@@ -709,7 +561,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
             composerOptions
               ? // 外层滚动会带走供应商和 Effort；只让 Models 列表收缩，且排除窗口拖拽命中。
                 "w-72 overflow-y-hidden [app-region:no-drag] [&>*:not([data-composer-model-list]):not([data-composer-provider-list])]:shrink-0"
-              : shouldShowProviderLevel
+              : hasSelectableModel
                 ? "w-max min-w-48 max-w-[calc(100vw-2rem)]"
                 : "w-48 max-h-72 overflow-y-auto",
           )}
@@ -748,23 +600,19 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
               normalizedValue={normalizedValue}
               options={composerOptions}
               renderItems={renderModelItems}
-              renderConnection={renderProviderConnectionHeader}
               providerFooter={
-                showManageModelsAction && manageModelsLabel ? (
+                canManageModels ? (
                   <DropdownMenuItem
                     className="min-h-8 gap-2 px-2"
                     data-model-footer-action="manage-models"
-                    onSelect={() => {
-                      handlePopoverOpenChange(false);
-                      onManageModels?.();
-                    }}
+                    onSelect={handleManageModels}
                   >
                     {manageModelsLabel}
                   </DropdownMenuItem>
                 ) : null
               }
             />
-          ) : hasSelectableModel && shouldShowProviderLevel ? (
+          ) : (
             modelGroups.map((group, index) => {
               const groupSeparator = shouldRenderModelGroupSeparator(
                 modelGroups[index - 1],
@@ -784,10 +632,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
                       >
                         {renderGroupLabel(group)}
                       </DropdownMenuLabel>
-                      {renderProviderConnectionHeader(group)}
-                      <DropdownMenuRadioGroup value={normalizedValue}>
-                        {group.items.map((item) => renderModelItem(item))}
-                      </DropdownMenuRadioGroup>
+                      {renderModelItems(group.items)}
                     </div>
                   </Fragment>
                 );
@@ -810,12 +655,8 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
                       ) : null}
                     </DropdownMenuSubTrigger>
                     <DropdownMenuSubContent
-                      className={cn(
-                        "max-h-72 overflow-y-auto",
-                        // 固定宽度会提前截断模型名；按内容扩展，并让可用空间优先于最小宽度。
-                        providerSubmenuClassName ??
-                          "w-max min-w-[min(12rem,var(--radix-dropdown-menu-content-available-width))] max-w-(--radix-dropdown-menu-content-available-width)",
-                      )}
+                      // 按内容扩展，并让可用空间优先于最小宽度。
+                      className="max-h-72 w-max min-w-[min(12rem,var(--radix-dropdown-menu-content-available-width))] max-w-(--radix-dropdown-menu-content-available-width) overflow-y-auto"
                     >
                       {renderModelItems(group.items)}
                     </DropdownMenuSubContent>
@@ -823,29 +664,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
                 </Fragment>
               );
             })
-          ) : hasSelectableModel ? (
-            renderModelItems(modelGroups[0]?.items ?? [])
-          ) : null}
-          {renderedFooterActions.length > 0 ? (
-            <div className="sticky bottom-0 z-10 bg-menu after:absolute after:left-0 after:top-full after:h-1 after:w-full after:bg-menu after:content-['']">
-              {hasSelectableModel ? <DropdownMenuSeparator /> : null}
-              {renderedFooterActions.map((action) => (
-                <DropdownMenuItem
-                  key={action.key}
-                  className="min-h-8 gap-2 px-2"
-                  data-model-footer-action={action.key}
-                  data-model-footer-action-selected={action.selected ? "true" : undefined}
-                  onSelect={() => {
-                    handlePopoverOpenChange(false);
-                    action.onSelect?.();
-                  }}
-                >
-                  <span className="min-w-0 flex-1 truncate">{action.label}</span>
-                  {action.selected ? <CheckIcon className="size-4 text-foreground-subtle" /> : null}
-                </DropdownMenuItem>
-              ))}
-            </div>
-          ) : null}
+          )}
         </DropdownMenuContent>
       ) : null}
     </DropdownMenu>

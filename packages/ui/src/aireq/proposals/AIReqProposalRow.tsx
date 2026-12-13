@@ -89,6 +89,7 @@ export function AIReqProposalRow({
   const [actionsOpen, setActionsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const deleteControl = useRef<AIReqProposalDeleteControlHandle>(null);
+  const deleteReasonId = useId();
   const editorId = useId();
   const rowRef = useRef<HTMLTableRowElement>(null);
   const focusDocuments = useRef(false);
@@ -115,6 +116,7 @@ export function AIReqProposalRow({
   const canEdit =
     source.capabilities.canEditCloudRequirements &&
     hasDevelopmentOrTestingRole(ai.view, item.projectId, getEmployeeId());
+  const canDelete = canEdit && source.capabilities.canDeleteCloudRequirements;
   const { editable, metadataReadFailed, rememberFields, retryMetadata } =
     useProposalQuickEditFields(source, item, canEdit, rowRef);
   const totalWorkload = item.cloudFields?.sumWorkloadManday;
@@ -272,11 +274,11 @@ export function AIReqProposalRow({
                 </div>
                 {cellEditor("title")}
               </div>
-              {dwellPlacement === "title" && (
-                <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-caption text-foreground-subtle">
+              {(showProcessInTitle || dwellPlacement === "title") && (
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-caption text-foreground-subtle">
                   {showProcessInTitle && stage}
-                  {dwell}
-                </span>
+                  {dwellPlacement === "title" && dwell}
+                </div>
               )}
               {showIdInTitle && (
                 <p className="mt-1 wrap-anywhere font-mono text-ui-sm text-foreground-subtle">
@@ -481,19 +483,33 @@ export function AIReqProposalRow({
                   </Button>
                 </AIReqProposalDetails>
                 {canEdit && (
-                  <Button
-                    type="button"
-                    size="lg"
-                    variant="ghost"
-                    className="w-full justify-start gap-2 text-destructive"
-                    onClick={() => {
-                      setActionsOpen(false);
-                      deleteControl.current?.open();
-                    }}
-                  >
-                    <Trash2 aria-hidden="true" />
-                    {zh ? "删除云龙需求" : "Delete IR in CloudDragon"}
-                  </Button>
+                  <div>
+                    <Button
+                      type="button"
+                      size="lg"
+                      variant="ghost"
+                      className="w-full justify-start gap-2 text-destructive"
+                      disabled={!canDelete}
+                      aria-describedby={canDelete ? undefined : deleteReasonId}
+                      onClick={() => {
+                        setActionsOpen(false);
+                        deleteControl.current?.open();
+                      }}
+                    >
+                      <Trash2 aria-hidden="true" />
+                      {zh ? "删除云龙需求" : "Delete IR in CloudDragon"}
+                    </Button>
+                    {!canDelete && (
+                      <p
+                        id={deleteReasonId}
+                        className="px-2.5 pb-1 text-ui-caption text-foreground-subtle"
+                      >
+                        {zh
+                          ? "正式删除接口尚未确认，暂不可用。"
+                          : "Deletion is unavailable until CloudDragon’s production interface is confirmed."}
+                      </p>
+                    )}
+                  </div>
                 )}
                 <AIReqCopyDocumentLinkButton
                   workDirectory={
@@ -508,12 +524,14 @@ export function AIReqProposalRow({
           </div>
         </td>
       </tr>
-      <AIReqProposalDeleteControl
-        ref={deleteControl}
-        item={item}
-        zh={zh}
-        actionTrigger={actionTrigger}
-      />
+      {canDelete && (
+        <AIReqProposalDeleteControl
+          ref={deleteControl}
+          item={item}
+          zh={zh}
+          actionTrigger={actionTrigger}
+        />
+      )}
       {canEdit && editorOpen && (
         <tr className="border-b border-border bg-surface">
           <td colSpan={columns.length + 2} className="p-0">

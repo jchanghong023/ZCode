@@ -44,7 +44,6 @@ export interface AIReqContextValue {
   ): Promise<void>;
   clearDiscussionHistory(sessionId: string, logEpoch: string, seq: number): Promise<void>;
   command(value: AIReqAction): Promise<AIReqWorkflowResult | undefined>;
-  setDraftNavigationGuard(guard: ((navigate: () => void) => void) | null, ownerId?: string): void;
   setNavigationGuard(guard: ((navigate: () => void) => void) | null): void;
   navigate(action: () => void): void;
   report(error: unknown): void;

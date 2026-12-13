@@ -286,7 +286,10 @@ export function SettingsPageFrame({
       <div
         {...rootProps}
         // 限制网格行高，避免长页面撑出视口；正文在自己的容器内滚动。
-        className="relative grid h-screen min-h-full w-full grid-cols-[68px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] lg:grid-cols-[268px_minmax(0,1fr)] compact-web:grid-cols-1 compact-web:grid-rows-[auto_minmax(0,1fr)]"
+        className={cn(
+          "relative grid h-screen min-h-full w-full grid-cols-[68px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] lg:grid-cols-[268px_minmax(0,1fr)] compact-web:grid-cols-1 compact-web:grid-rows-[auto_minmax(0,1fr)]",
+          rootProps?.className,
+        )}
       >
         {/* 手机窄屏 Web 下 68px 图标栏会挤占内容宽度，compact-web 下改成顶部横向滚动导航条。
               spec：相邻实现 */}

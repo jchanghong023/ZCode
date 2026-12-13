@@ -197,8 +197,6 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
   const [redSync, setRedSync] = useState<SyncState>();
   const projectRefreshFlight = useRef<Promise<void> | undefined>(undefined);
   const redSyncInFlight = useRef(false);
-  const draftGuardRef = useRef<((navigate: () => void) => void) | null>(null);
-  const draftGuards = useRef(new Map<string, (navigate: () => void) => void>());
   const guardRef = useRef<((navigate: () => void) => void) | null>(null);
   const historyReturn = useRef<{ delta: number } | null>(null);
   const approvedHistory = useRef(false);
@@ -206,33 +204,11 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
   const setNavigationGuard = useCallback((guard: ((navigate: () => void) => void) | null) => {
     guardRef.current = guard;
   }, []);
-  const setDraftNavigationGuard = useCallback(
-    (guard: ((navigate: () => void) => void) | null, ownerId = "primary") => {
-      if (guard) draftGuards.current.set(ownerId, guard);
-      else draftGuards.current.delete(ownerId);
-      const guards = [...draftGuards.current.values()];
-      // 主区与各详情 Tab 独立注册；一个表单卸载不能清除其他表单的未保存门禁。
-      draftGuardRef.current = guards.length
-        ? (action) => {
-            const run = (index: number) => {
-              if (index === guards.length) action();
-              else guards[index]!(() => run(index + 1));
-            };
-            run(0);
-          }
-        : null;
-    },
-    [],
-  );
   const navigate = useCallback((action: () => void) => {
     // 用户已主动导航时，不能让迟到的链接解析再覆盖其选择。
     pendingObjectLink.current = null;
-    const next = () => {
-      if (draftGuardRef.current) draftGuardRef.current(action);
-      else action();
-    };
-    if (guardRef.current) guardRef.current(next);
-    else next();
+    if (guardRef.current) guardRef.current(action);
+    else action();
   }, []);
   const report = useCallback(
     (cause: unknown) => setError(formatUserFacingError(cause, "操作暂时未能完成，请重试。")),
@@ -287,10 +263,21 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
             setProposalQuery(EMPTY_PROPOSAL_QUERY);
           }
         }
+        // 无 Agent 的链接由服务端解析；把实际阶段写回，后续清空会话等命令需要明确目标。
+        const phase =
+          !fallback && target.irId && !target.discussionPhase
+            ? source.resolveSession(next, target)?.phase
+            : undefined;
+        const resolved = phase ? { ...target, discussionPhase: phase } : target;
+        if (resolved !== target) {
+          selectionRef.current = resolved;
+          replaceScopeInCurrentSlot(resolved, navigationRef.current);
+          setSelection(resolved);
+        }
         viewRef.current = next;
         setView(next);
         // 区分各次导航的读取结果，避免同一对象切换 Agent 时显示旧会话。
-        setLoadedSelection(fallback?.selection ?? target);
+        setLoadedSelection(fallback?.selection ?? resolved);
         // 同目标的通知可以抢先完成读回，但不能替用户发起清错，也不能清除后来提交的错误。
         const dismissal = dismissCommandError.current;
         if (dismissal?.target === target) dismissCommandError.current = undefined;
@@ -505,15 +492,11 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
           approvedHistory.current = true;
           window.history.go(delta);
         };
-        if (guardRef.current || draftGuardRef.current) navigate(resume);
+        if (guardRef.current) navigate(resume);
         else resume();
         return;
       }
-      if (
-        (guardRef.current || draftGuardRef.current) &&
-        !approvedHistory.current &&
-        index !== navigationRef.current.index
-      ) {
+      if (guardRef.current && !approvedHistory.current && index !== navigationRef.current.index) {
         historyReturn.current = { delta: index - navigationRef.current.index };
         window.history.go(navigationRef.current.index - index);
         return;
@@ -681,7 +664,6 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         clearDiscussionHistory,
         command,
         report,
-        setDraftNavigationGuard,
         setNavigationGuard,
         navigate,
       }}

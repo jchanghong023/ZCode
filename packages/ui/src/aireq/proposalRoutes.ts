@@ -28,7 +28,7 @@ type ObjectLink = {
   releaseId?: string;
   irId: string;
   srId?: string;
-  agent: AIReqDiscussionAgent;
+  agent?: AIReqDiscussionAgent;
 };
 
 export function readObjectLink(href = window.location.href): ObjectLink | "invalid" | null {
@@ -38,9 +38,16 @@ export function readObjectLink(href = window.location.href): ObjectLink | "inval
     .slice(0, 4)
     .map((key) => query.get(key)?.trim());
   if (!projectId || !irId || (query.has("aireqSr") && !srId)) return "invalid";
-  const agent = query.get("aireqAgent") ?? "requirements";
-  if (agent !== "requirements" && agent !== "solution") return "invalid";
-  return { projectId, ...(releaseId ? { releaseId } : {}), irId, ...(srId ? { srId } : {}), agent };
+  // 旧链接可能没有 Agent；固定为需求阶段会让红区请求被拒绝，由部署区服务选择默认阶段。
+  const agent = query.get("aireqAgent");
+  if (agent !== null && agent !== "requirements" && agent !== "solution") return "invalid";
+  return {
+    projectId,
+    ...(releaseId ? { releaseId } : {}),
+    irId,
+    ...(srId ? { srId } : {}),
+    ...(agent ? { agent } : {}),
+  };
 }
 
 export function withoutObjectLink(url: URL) {
@@ -61,7 +68,7 @@ export function selectionFromObjectLink(link: ObjectLink): AIReqSelection {
     projectId: link.projectId,
     irId: link.irId,
     ...(link.srId ? { srId: link.srId } : {}),
-    discussionPhase: link.agent,
+    ...(link.agent ? { discussionPhase: link.agent } : {}),
   };
 }
 

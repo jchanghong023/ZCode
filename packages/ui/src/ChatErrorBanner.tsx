@@ -175,17 +175,11 @@ export function shouldSuppressChatErrorBanner(
 
 export function ChatErrorBanner({
   error,
-  onRetry,
-  retryLabel,
-  retryDisabled,
   onDismiss,
   onOpenModelSettings,
   modelConfigTarget = "local",
 }: {
   error: ZCodeUiError;
-  onRetry?: () => void;
-  retryLabel?: string;
-  retryDisabled?: boolean;
   onDismiss?: () => void;
   onOpenModelSettings?: () => void;
   modelConfigTarget?: ChatErrorBannerModelConfigTarget;
@@ -335,12 +329,6 @@ export function ChatErrorBanner({
           >
             <CopyIcon className="size-3.5" />
             {intl.formatMessage({ id: "chat.error.copyFull" })}
-          </Button>
-        ) : null}
-
-        {!modelConfigMissing && onRetry ? (
-          <Button variant="outline" size="sm" onClick={onRetry} disabled={retryDisabled}>
-            {retryLabel ?? intl.formatMessage({ id: "chat.error.retry" })}
           </Button>
         ) : null}
 

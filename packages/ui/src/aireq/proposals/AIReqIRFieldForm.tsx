@@ -290,6 +290,7 @@ export function AIReqIRFieldForm({
             id={id}
             label={field.label}
             zh={zh}
+            irCandidates={field.options}
             multiple={multiplePeople}
             clearable={!field.required}
             disabled={saving}
