@@ -9,8 +9,7 @@
 // 2026-09-21（sess_4142de31）的事故就是这条：一个工具卡载荷多带两个键，恢复阶梯在同一份内容上
 // 烧掉三帧后 fail closed，用户手动「重新连接」两次、每次再烧三帧，会话再也打不开。
 //
-// 本模块只回答「这个 reason code 是不是确定性内容失败」，不决定怎么处置——处置在两个 store 里
-// （conversationProjectionStore / sessionsIndexStore）。
+// 本模块只分类；conversationProjectionStore 决定如何恢复订阅。
 
 /**
  * 帧内容通过了 checksum/JSON，却没过 zod schema 的 reason code。

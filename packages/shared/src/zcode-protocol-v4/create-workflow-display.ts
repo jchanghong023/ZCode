@@ -1,8 +1,7 @@
 // ============================================================
 // CreateWorkflow 的工具卡 display 载荷（rows.ts 的 toolCallDisplaySchema 成员）
 // ============================================================
-// 从 rows.ts 拆出：workflow display + 因果图两段 schema 让 rows.ts 越过 max-lines 上限，
-// 且它们是一块自洽的词汇表（与 workspace-hook-review.ts 同一先例——特性级 schema 单独成模块）。
+// 工具卡的诊断与因果图共用这份展示契约，与对话行结构分离。
 
 import { z } from "zod";
 

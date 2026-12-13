@@ -198,7 +198,6 @@ export const reasoningRowSchema = z.object({
 });
 export type ReasoningRow = z.infer<typeof reasoningRowSchema>;
 
-// toolCall 展示层 schema 已拆至 ./toolDisplay.ts（rows.ts 受 max-lines 约束）。
 import { toolCallDisplaySchema, toolOutputSchema, toolProgressSchema } from "./toolDisplay.js";
 
 export const cuaAppIdentitySchema = z

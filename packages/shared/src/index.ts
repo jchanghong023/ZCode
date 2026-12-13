@@ -107,8 +107,6 @@ export * from "./official-mcp-tool-error.js";
 
 export * from "./conversation-preview-artifacts.js";
 
-export * from "./zcodeEndpoint.js";
-
 export * from "./zcode-agent-policy.js";
 export * from "./zcode-media-policy.js";
 export * from "./media-preview.js";
@@ -118,12 +116,6 @@ export * from "./markdown-artifact-images.js";
 
 export * from "./server-remote.js";
 export * from "./source-server/index.js";
-
-export interface ICredentialStore {
-  get(key: string): Promise<string | null>;
-  set(key: string, value: string): Promise<void>;
-  delete(key: string): Promise<void>;
-}
 
 export * from "./test-ids-workflow.js";
 export * from "./channels.js";
@@ -264,7 +256,6 @@ export type {
   OpenCuaPermissionOnboardingOptions,
   PrepareCuaHelperPermissionDragResult,
 } from "./cuaAccessibilitySettings.js";
-export type { ZCodeTaskCreateResult } from "./zcode-task-types.js";
 export * from "./zcode-task-types.js";
 export * from "./automation-types.js";
 export * from "./off-peak-types.js";
@@ -313,7 +304,6 @@ export * from "./memory.js";
 
 export * from "./highspeed.js";
 
-export * from "./memoryDiagnostics.js";
 export * from "./database-startup.js";
 export * from "./processResourceTelemetry.js";
 export * from "./execution-state.js";
@@ -336,8 +326,6 @@ export {
   isRequestSecurityFailure,
 } from "./request-security-edition/policy.js";
 export * from "./request-security-edition/verification-policy.js";
-
-export { splitMarkdownFrontmatter, parseAgentFrontmatter } from "./subagent-profile-frontmatter.js";
 
 export {
   AIREQ_THEMES,

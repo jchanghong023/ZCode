@@ -6,8 +6,7 @@ import type { ConversationRow } from "./rows.js";
 import type { ConversationSnapshot } from "./snapshot.js";
 import { applyWorkflowRunRemoved, applyWorkflowRunUpdated } from "./workflow-runs-delta.js";
 
-// row.delta 只允许作用于流式态行（§4.4.4 不变量，服务端保证）。
-// 本函数按协议语义实现为：路径不存在/行不存在时 no-op（§4.3：patch 命中未加载行 = no-op）。
+// 服务端只对流式行发送 row.delta；不存在的行或路径不应用增量。
 function appendToRow(row: ConversationRow, path: StreamablePath, append: string): ConversationRow {
   switch (path) {
     case "text":
@@ -56,7 +55,7 @@ export function applyConversationDelta(
       // 窗口内 rowId 唯一（rows.ts：session 内单调、永不复用），从尾部查找与从头查找结果相同。
       // upsert/delta 的目标几乎总是尾部的流式行；从头 findIndex 会让每条 delta 都扫描整段历史。
       const index = snapshot.rows.window.findLastIndex((row) => row.rowId === delta.row.rowId);
-      // §4.3：未加载 rowId = no-op（被逐出的行只能经 rows/range 取回）。
+      // 不插入未加载的行：被逐出的行只能经历史分页取回。
       if (index === -1) return snapshot;
       const window = [...snapshot.rows.window];
       window[index] = delta.row;

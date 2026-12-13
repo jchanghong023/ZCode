@@ -118,8 +118,8 @@ export const WORKFLOW_RUNS_LIMITS = {
 } as const;
 
 /**
- * 一个被控制流进入过的阶段（`phase("…")` 标记；相邻实现
- * 2026-09-05）。`name` 是作者原词（时间线按它关联 display 的 `phases[].name`）；`rounds` 是进入
+ * 一个被控制流进入过的阶段（`phase("…")` 标记）。
+ * `name` 是作者原词（时间线按它关联 display 的 `phases[].name`）；`rounds` 是进入
  * 次数——单调（reducer 取 max），所以 resume 重放的前缀不会把它加倍。
  */
 export const workflowRunPhaseSchema = z.object({
@@ -183,8 +183,7 @@ export type WorkflowRunUsage = z.infer<typeof workflowRunUsageSchema>;
  *   - `completed`：其余（全部节点已结算，或 run 已终态）。
  * 不存在可观察的 actor 级 failed：某次 ask 失败仍是「它的活干完了」，结果在节点上。
  *
- * `sessionId` 是**持有这个子代理转录的那条会话**（transcript 下钻直接读它，
- * 相邻实现「Subagent transcripts」）。通常是 run service 按
+ * `sessionId` 是**持有这个子代理转录的那条会话**。通常是 run service 按
  * `(runId, actorRef)` 确定性铸造的本 run 会话；修订 run 里一个到目前为止全部答案都来自导入
  * 命中的子代理没有自己的会话（命中不建会话），这时它是前驱里被读取的那条会话，由缓存结算的
  * `sourceSessionId` 带来，第一次 live 派发之后换回本 run 的会话（种子已抄入前缀）。
@@ -375,8 +374,7 @@ export const workflowRunPendingQuestionSchema = z.object({
 export type WorkflowRunPendingQuestion = z.infer<typeof workflowRunPendingQuestionSchema>;
 
 /**
- * 一个留白（相邻实现「Holes」；投影侧见 相邻实现
- * 「Holes on the timeline」）：脚本里一处 `hole<T>("名字")`，run 走到它就停驻那条分支、等主代理用
+ * 一个留白是脚本里一处 `hole<T>("名字")`，run 走到它就停驻那条分支、等主代理用
  * `FillWorkflowHole` 补上代码。身份是**站点 id**（名字键 `hole#<8 位十六进制>`）：同一站点在循环里可以停驻多个 ordinal，
  * 表里只留最新的那一个——补全是按站点一次性的，读面要说的也只是「这个留白等着 / 补上了」。
  *
@@ -527,8 +525,8 @@ export const workflowRunSchema = z.object({
     .max(WORKFLOW_RUNS_LIMITS.maxPhases)
     .optional(),
   /**
-   * `phaseNames` 里哪几站是**还开着的留白**（下标表，`run-launched.holes` / `hole-filled.holes`；
-   * 相邻实现「Holes on the timeline」的「The model」）。侧栏只从 `phaseNames`
+   * `phaseNames` 里哪几站是**还开着的留白**（下标表，`run-launched.holes` / `hole-filled.holes`）。
+   * 侧栏只从 `phaseNames`
    * 画迷你轨道，没有 display 载荷可查，所以这张表是它把留白画成虚线灯的唯一依据。补全之后那一站
    * 不再是留白，表随 `hole-filled` 整张换新。依附 `phaseNames`：后者不在场时它一定不在场；一个都没有
    * 时同样缺席。

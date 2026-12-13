@@ -1,17 +1,12 @@
 import { z } from "zod";
-import {
-  MCP_APPS_RESOURCE_URI_MAX_CHARS,
-  MCP_APPS_CONTENT_MAX_BYTES,
-  MCP_APPS_STRUCTURED_CONTENT_MAX_BYTES,
-  MCP_APPS_SURFACE_ID_MAX_CHARS,
-  MCP_APPS_SURFACE_ID_PATTERN,
-  MCP_APPS_WIDGET_META_MAX_BYTES,
-} from "./contract.js";
 
-/**
- * 以下 schema 是 mcp-apps-protocol 的运行时校验面：只覆盖 ZCode 自己的投影 / 元数据形状。
- * 页面 ↔ 宿主的 `ui/*` 参数由官方 SDK（`McpUi*Schema`）校验，这里不重复。类型见 contract.ts。
- */
+// 仅校验 ZCode 的投影和元数据，不定义页面与宿主之间的消息。
+const MCP_APPS_RESOURCE_URI_MAX_CHARS = 2048;
+const MCP_APPS_SURFACE_ID_MAX_CHARS = 128;
+const MCP_APPS_SURFACE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+const MCP_APPS_STRUCTURED_CONTENT_MAX_BYTES = 64 * 1024;
+const MCP_APPS_WIDGET_META_MAX_BYTES = 16 * 1024;
+const MCP_APPS_CONTENT_MAX_BYTES = 32 * 1024;
 
 export const mcpAppsDisplayModeSchema = z.enum(["inline", "fullscreen", "pip"]);
 export const mcpAppsToolVisibilitySchema = z.enum(["model", "app"]);

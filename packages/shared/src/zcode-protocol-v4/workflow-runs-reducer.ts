@@ -239,8 +239,7 @@ function applyWorkflowRunEvent(
       const born =
         eventType === "node-queued" || (eventType === "node-settled" && payload.cached === true);
       const actorRef = workflowInstanceRef(payload.actor);
-      // 带出生事实的 `node-dispatched`（相邻实现「Reduction」的
-      // activation）：引擎在派发那一刻重发这条实例的 `node-queued` 与它子代理的 `actor-created`
+      // 带出生事实的 `node-dispatched` 会在派发时重发这条实例的 `node-queued` 与它子代理的 `actor-created`
       // 携带过的同一份事实，于是表外的实例可以在**被派活的那一刻**连人带活回到表上。
       // 缺 actor ref 即老 journal 或 world-read 的裸派发，照旧处理。
       const dispatchActor =
@@ -523,7 +522,7 @@ function applyWorkflowRunEvent(
 
     /**
      * run-caps-changed：run **在飞时**它自己的那条并发界被改了（只改 `max_concurrency` 的修订
-     * 就地生效，不停这次 run、不另起一次；相邻实现）。载荷与
+     * 就地生效，不停这次 run、不另起一次）。载荷与
      * `run-started` 同形，规则也是同一条，所以与它同住 workflow-runs-concurrency.ts。
      * 同样不碰 `nodes[]` 与 actor 状态：界是闸门，不是任何节点的事。
      */
@@ -537,8 +536,8 @@ function applyWorkflowRunEvent(
       return reduceRunLaunched(run, payload);
 
     /**
-     * hole-reached / hole-filled：留白的停驻与补全（相邻实现「Holes on the
-     * timeline」）。不碰 nodes / actors——留白没有节点行；规则在同族的 workflow-runs-holes.ts。
+     * hole-reached / hole-filled：留白的停驻与补全。不碰 nodes / actors——留白没有节点行；
+     * 规则在同族的 workflow-runs-holes.ts。
      */
     case "hole-reached":
       return reduceHoleReached(run, payload);

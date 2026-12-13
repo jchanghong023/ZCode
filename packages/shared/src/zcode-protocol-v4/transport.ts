@@ -582,8 +582,7 @@ export const v4ConversationRowsRangeResultSchema = z.object({
   // rowId 升序。历史回补与 snapshot 的 window 同档，逐行降级（封闭规则 13）：
   // 补拉旧页时遇到读不懂的行不能让整次 rows/range 失败，那会让会话永远卷不到顶。
   rows: z.array(displayConversationRowSchema),
-  // 服务端取值时的水位/纪元；与 fileChanges 等只读查询共用，避免跨 revision 拼接发布数据。
-  atSeq: z.number(),
+  // 记录历史页读取时的会话修订与日志代际；订阅 seq 不属于分页回执。
   atRevision: z.number().int().nonnegative(),
   atLogEpoch: z.string(),
   // beforeRowId 方向是否还有更早的行。

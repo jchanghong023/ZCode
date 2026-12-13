@@ -15,7 +15,6 @@
     "./model-selection": "./src/model-selection.ts",
     "./account-provider-state": "./src/account-provider-state.ts",
     "./sqlite-migrations": "./src/sqlite-migrations/contract.ts",
-    "./zcodeEndpoint": "./src/zcodeEndpoint.ts",
     "./workspaceFileSearch": "./src/workspaceFileSearch.ts",
     "./aireq-original": "./src/aireq-original.ts",
     "./zcode-protocol-v4": "./src/zcode-protocol-v4/index.ts",

@@ -93,8 +93,7 @@ export interface ZCodeAgentConversationRowsRangeParams extends ZCodeAgentSession
   residency?: "resident-only";
 }
 
-/** Channel RPC 分页只公开用于展示和一致性检查的字段。 */
-export type ZCodeAgentConversationRowsRangeResult = Omit<V4ConversationRowsRangeResult, "atSeq">;
+export type ZCodeAgentConversationRowsRangeResult = V4ConversationRowsRangeResult;
 
 export interface ZCodeAgentSubagentSummary {
   /** 父会话分配名册中的不透明 ID，不是原生 sessionId。 */

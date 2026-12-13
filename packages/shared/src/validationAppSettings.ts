@@ -11,7 +11,6 @@ import { REMOTE_ASSET_INSTALL_MODES } from "./remoteAssetInstallMode.js";
 import { isKnownRemoteResourcePackageId } from "./remoteResourcePackages.js";
 import { wslUserSchema } from "./wslUserValidation.js";
 import { ZCODE_ENABLED_AGENT_PROVIDERS } from "./zcode-agent-policy.js";
-import { normalizeZCodeEndpointOrigin } from "./zcodeEndpoint.js";
 import { providerFamilyConnectionSelectionSettingsSchema } from "./provider-family-connection-selection.js";
 import {
   connectionProfileSchema,
@@ -132,52 +131,6 @@ const remoteConversationWorkspaceRecordSchema = z
     lastResolvedAt: z.number().int().nonnegative(),
   })
   .strict();
-
-const zcodeEndpointOriginSchema = z.preprocess((value) => {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  try {
-    return normalizeZCodeEndpointOrigin(trimmed);
-  } catch {
-    return undefined;
-  }
-}, z.string().optional());
-
-// 历史读取可丢弃坏 endpoint；公开写入必须失败，不能把非法值归一成 undefined 后覆盖旧设置。
-const zcodeEndpointOriginPatchSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .transform((value, context) => {
-    try {
-      return normalizeZCodeEndpointOrigin(value);
-    } catch {
-      context.addIssue({ code: "custom", message: "Invalid endpoint origin" });
-      return z.NEVER;
-    }
-  });
-
-function sanitizeZCodeEndpointOrigin(value: unknown): unknown {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return value;
-  }
-  const raw = value as Record<string, unknown>;
-  if (!("zcodeEndpointOrigin" in raw)) {
-    return value;
-  }
-  const parsed = zcodeEndpointOriginSchema.safeParse(raw.zcodeEndpointOrigin);
-  if (parsed.success && typeof parsed.data === "string") {
-    return { ...raw, zcodeEndpointOrigin: parsed.data };
-  }
-  const { zcodeEndpointOrigin: _zcodeEndpointOrigin, ...next } = raw;
-  // 非生产 endpoint override 是开发辅助字段，坏值只丢弃该字段，不能拖垮整个 settings 读取。
-  return next;
-}
 
 function sanitizeDesktopWindowSize(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -557,7 +510,6 @@ const appSettingsObjectSchema = z.object({
   lastActiveTaskByWorkspace: z.record(z.string(), z.string()).optional(),
   dataBaseDir: z.string().trim().min(1).optional(),
   settingsSyncFirstRunPromptHandled: z.boolean().optional(),
-  zcodeEndpointOrigin: zcodeEndpointOriginSchema.optional(),
 });
 
 export const appSettingsSchema = z.preprocess(
@@ -567,11 +519,9 @@ export const appSettingsSchema = z.preprocess(
         migrateCloseToTrayOnWindowsDefault(
           migrateLegacyLocalePreference(
             applyPersistedUiLocaleFields(
-              sanitizeZCodeEndpointOrigin(
-                migrateLegacyWorkspaceSession(
-                  migrateLegacyBuiltinAgentCliProviders(
-                    migrateRemoteBoundaryIntroAcknowledgement(migrateTaskAutoArchiveReset(value)),
-                  ),
+              migrateLegacyWorkspaceSession(
+                migrateLegacyBuiltinAgentCliProviders(
+                  migrateRemoteBoundaryIntroAcknowledgement(migrateTaskAutoArchiveReset(value)),
                 ),
               ),
             ),
@@ -659,5 +609,4 @@ export const appSettingsPatchSchema = z.strictObject({
   lastActiveTaskByWorkspace: z.record(z.string(), z.string()).optional(),
   dataBaseDir: z.string().trim().min(1).optional(),
   settingsSyncFirstRunPromptHandled: z.boolean().optional(),
-  zcodeEndpointOrigin: zcodeEndpointOriginPatchSchema.optional(),
 });

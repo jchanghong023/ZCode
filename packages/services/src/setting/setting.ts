@@ -46,7 +46,6 @@ const HOST_ONLY_PATCH_FIELDS = {
   messageStreamShowReasoningMigrationInitialized: true,
   dataBaseDir: true,
   settingsSyncFirstRunPromptHandled: true,
-  zcodeEndpointOrigin: true,
   providerFamilyDomain: true,
   providerFamilyConnectionSelections: true,
   providerFamilyDomainUpdatedAt: true,

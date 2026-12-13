@@ -552,7 +552,7 @@ export const hostLocalMediaPreviewPathAuthorizeResultMessageSchema = z
   })
   .strict();
 
-/** main → host：插件 UI 沙箱登记结果（PluginSandboxRegisterResultPayload）。 */
+/** main → host：插件 UI 沙箱登记结果。 */
 export const hostPluginSandboxRegisterResultMessageSchema = z
   .object({
     type: z.literal("plugin-sandbox-register-result"),
@@ -565,7 +565,7 @@ export const hostPluginSandboxRegisterResultMessageSchema = z
     partition: nonEmptyStringSchema.optional(),
     // 登记时生效的呈现字段（资源级优先合并后的值），回 renderer 定初始高度 / 边框。
     // Bugfix：这条 schema 是 strict 的——句柄多带一个未声明字段，整条回包会被 host 拒收，桥永远等不到句柄，
-    // 卡片卡在 preparing（2026-09-12 inline e2e 复现）。改 PluginSandboxHandle 必须同步这里。
+    // 卡片卡在 preparing。
     resourceMeta: z
       .object({
         prefersBorder: z.boolean().optional(),
@@ -1209,12 +1209,12 @@ export const hostPluginSandboxRegisterRequestResponseSchema = z
       .object({ unsafeEval: z.boolean().optional(), wasmUnsafeEval: z.boolean().optional() })
       .strict()
       .optional(),
-    // 资源级 `_meta.ui.permissions`（规范四键）；与 mcp-apps 的 MCP_APPS_RESOURCE_PERMISSIONS 同步。
+    // 资源级 `_meta.ui.permissions`（规范四键）。
     permissions: z
       .array(z.enum(["camera", "microphone", "geolocation", "clipboardWrite"]))
       .optional(),
     prefersBorder: z.boolean().optional(),
-    // 资源级尺寸提示，main 原样放进句柄的 resourceMeta。strict schema：改 PluginSandboxRegisterRequestPayload 必须同步这里。
+    // 资源级尺寸提示，main 原样放进句柄的 resourceMeta。
     heightHint: z.number().int().positive().optional(),
     minFrameHeight: z.number().int().positive().optional(),
     showInline: z.boolean().optional(),

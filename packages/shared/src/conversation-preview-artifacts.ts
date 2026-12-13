@@ -98,12 +98,15 @@ export const CONVERSATION_PREVIEW_CARD_CANDIDATE_LIMIT = 15;
 export const CONVERSATION_PREVIEW_CARD_VISIBLE_LIMIT = 10;
 
 const FILE_URL_RE = /\bfile:\/\/[^\s<>()\]`"'*，。！？；：、]+/giu;
+const HTTP_URL_RE = /\bhttps?:\/\/[^\s<>`"'*“”‘’，。！？；：、]+/giu;
 const FILE_CITATION_RE = /:{1,2}zcode-file-citation\{([^}]*)\}/giu;
 const MARKDOWN_LINK_RE = /\[([^\]\n]*)\]\(([^)\n]+)\)/g;
 const DELIMITED_FILE_PATH_RE =
   /([`"'])([^`"'\r\n]+?\.(?:md|html?|docx|xlsx|pptx|pdf|mp4|mov|webm|m4v|mp3|wav|m4a|ogg|opus|flac|weba)(?::\d+(?::\d+)?)?)\1/giu;
 const FILE_PATH_RE =
   /(?:^|[\s("'`,.;:!?，。！？；：、])((?:(?:\.{1,2}[\\/]|[a-zA-Z]:[\\/]|\/|[\p{L}\p{N}\p{M}\p{S}_.@()-]+[\\/])[\p{L}\p{N}\p{M}\p{S}_.@() -]+?(?:[\\/][\p{L}\p{N}\p{M}\p{S}_.@() -]+?)*|[\p{L}\p{N}\p{M}\p{S}_.@()-]+)\.(?:md|html?|docx|xlsx|pptx|pdf|mp4|mov|webm|m4v|mp3|wav|m4a|ogg|opus|flac|weba)(?::\d+(?::\d+)?)?)(?=$|[\s)"'`,.;:!?，。！？；：、])/giu;
+// 先消费完整的网页 URL，端口不是后续本地文件引用的一部分。
+const FILE_PATH_OR_HTTP_URL_RE = new RegExp(`${HTTP_URL_RE.source}|${FILE_PATH_RE.source}`, "giu");
 
 function normalizeSlashes(path: string): string {
   return path.replace(/\\/gu, "/");
@@ -128,7 +131,8 @@ function parseFileUrlPath(value: string): string | null {
   try {
     const url = new URL(value);
     if (url.protocol !== "file:") return null;
-    const pathname = decodePath(url.pathname);
+    // 行列定位不是文件名；只从 pathname 中拆除，不改查询与片段。
+    const pathname = decodePath(url.pathname.replace(/:\d+(?::\d+)?$/u, ""));
     if (/^\/[a-zA-Z]:\//u.test(pathname)) return pathname.slice(1);
     if (url.hostname && url.hostname !== "localhost") return `//${url.hostname}${pathname}`;
     return pathname;
@@ -175,7 +179,7 @@ export function resolveConversationPreviewPath(
   rawPath: string,
 ): string | null {
   const cleaned = cleanPath(rawPath);
-  if (!cleaned) return null;
+  if (!cleaned || /^https?:\/\//iu.test(cleaned)) return null;
   // Shell 展示用的 Home-relative 路径不是稳定的预览卡片引用；只有明确 citation 或
   // Markdown/file URL 才能成为候选，避免把正文里的 `~/...` 当成 workspace 文件分享。
   if (/^~[\\/]/u.test(cleaned)) return null;
@@ -273,6 +277,9 @@ export function extractConversationPreviewFileReferences(
     protectedRanges.push([start, end]);
     addReference(href, start, end);
   }
+  for (const match of content.matchAll(HTTP_URL_RE)) {
+    protectedRanges.push([match.index, match.index + match[0].length]);
+  }
   for (const match of content.matchAll(FILE_URL_RE)) {
     const raw = cleanPath(match[0] ?? "");
     const start = match.index ?? 0;
@@ -293,12 +300,13 @@ export function extractConversationPreviewFileReferences(
       fullStart + (match[0]?.indexOf(raw) ?? 0) + raw.length,
     );
   }
-  for (const match of content.matchAll(FILE_PATH_RE)) {
-    const raw = match[1] ?? "";
+  for (const match of content.matchAll(FILE_PATH_OR_HTTP_URL_RE)) {
+    const raw = match[1];
+    if (!raw) continue;
     const fullMatch = match[0] ?? raw;
     const start = (match.index ?? 0) + fullMatch.lastIndexOf(raw);
     const end = start + raw.length;
-    if (!raw || rangesOverlap(start, end, protectedRanges)) continue;
+    if (rangesOverlap(start, end, protectedRanges)) continue;
     addReference(raw, start, end);
   }
 

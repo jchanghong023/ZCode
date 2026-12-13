@@ -1,6 +1,5 @@
 // zcode-protocol-v4 toolCall 的展示层 schema。
-// 从 rows.ts 拆出：两侧增量叠加后 rows.ts 触发 oxlint max-lines(400)。
-// 本文件只含不依赖 rowBaseFields 的纯展示 union，rows.ts 单向依赖它，无循环。
+// 这里集中定义不依赖 rowBaseFields 的展示载荷，供 rows.ts 和确认预览复用。
 import { z } from "zod";
 import { bashOutputDisplaySchema } from "../bash-output-display.js";
 import { timestampSchema } from "./core.js";
@@ -226,10 +225,8 @@ export const toolResultDisplaySchema = z.discriminatedUnion("kind", [
     // 插件 UI 元数据；与 CLI contracts 的 mcpToolResultDisplayPayloadSchema 同源复用，见 mcp-apps/schemas.ts。
     ui: mcpToolDisplayUiSchema.optional(),
   }),
-  // buildToolOutput 把 CLI 侧 ToolResultDisplayPayload 原样塞进 toolOutput.display，
-  // 而这条 union 是 strict 的——create_workflow 不在成员里，CreateWorkflow 的 display 会被整段
-  // 拒掉/剥掉，工具卡退化成纯文本。两侧成员表必须同步（同 contracts 的
-  // toolResultDisplayPayloadSchema），所以直接复用 toolCall 侧同形的那份 schema。
+  // buildToolOutput 原样传递 CLI 的展示载荷。未知 kind 会让整段 display 降级为纯文本，
+  // 所以与 toolCall 侧形状相同的成员共用同一份 schema。
   toolCallCreateWorkflowDisplaySchema,
   // 观察类工作流工具的五个 display kind + ResumeWorkflowRun 的恢复卡（同上：与 contracts
   // 侧同步，缺成员 = 整块被剥）。
@@ -256,13 +253,10 @@ export type ToolResultDisplay = z.infer<typeof toolResultDisplaySchema>;
 // `fault.subscription.recoveryFailed`；而每次快照都重放同一份存量载荷，会话永不自愈。同款事故
 // 2026-09-17 已经发生过一次（`get_workflow_run` 的 `providerStop`），当时只修了那一个字段。
 //
-// 严格性没有丢，只是回到该在的那一层：渲染侧 readToolResultDisplay
-// （packages/ui/src/ToolCallBlocks/toolResultDisplay.ts）本来就按 kind 逐个 strict 解析，失败即
-// 回 undefined、卡片退化成纯文本——这正是各 spec 一直承诺的行为。信封层那道门是重复的第二道
-// 门，唯一的独有效果是杀死会话。
-//
-// 成员 schema 仍然 `.strict()`：它们定义「本端认得的形状」，catch 只把「不认得」从致命降级为
-// 无卡。代价是 skew 变静默，补偿手段是构造侧与镜像侧的 parity 测试，而不是让线上订阅去发现。
+// 降级只在展示载荷解析失败时发生：`.strict()` 成员拒绝额外字段，普通 `z.object` 成员
+// （如 file_diff、task_output、mcp_tool）剥离额外字段并保留通过校验的展示数据。
+// 渲染侧 readToolResultDisplay 复用工作流卡片的 schema，其他支持的 kind 按所需字段读取，
+// 并不统一拒绝未知字段。
 export const toolOutputSchema = z.object({
   text: z.string(),
   display: toolResultDisplaySchema.optional().catch(undefined),
