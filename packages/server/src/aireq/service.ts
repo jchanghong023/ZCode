@@ -251,14 +251,30 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
             edit,
             page.catalogue?.domains?.get(scope.projectId),
           );
-          if (changes) recordRequirementEdit(target, changes);
           await invalidateCloudCatalogueAfterEdit();
           let projectId = target.projectId;
+          // 云龙 update 回执不含项目归属。目录定位失败时只在现有目录能唯一确认目标域属于某项目时搬移并记史，
+          // 确认不了就仍记在旧业务号键下，宁可不显示在新位置也不丢审计，绝不按猜测量绑定跨项目。
+          const recordHistory = (destination: AIReqObjectRef) => {
+            moveRequirementEditHistory(target, destination);
+            // 规格只把云龙写入回执确认的实际变更计入操作历史；冲突回执携带的 changes 仅供核对，不记史。
+            if (status === "confirmed" && changes) recordRequirementEdit(destination, changes);
+          };
+          const historyDestination = (): AIReqObjectRef => {
+            const owners = [...(page.catalogue?.domains ?? [])].filter(([, domains]) =>
+              domains.some((domain) => domain.id === ir.domain),
+            );
+            return owners.length === 1
+              ? { projectId: owners[0]![0], irId: ir.businessNo }
+              : target;
+          };
           if (ir.domain !== scope.domain || ir.businessNo !== scope.irId) {
             // 换域可能跨项目或重编号，按云龙目录重新定位，保留原业务号上的本地文档。
             const refreshed = await readCatalogue(true).catch(() => undefined);
-            if (!refreshed || refreshed.failures.length)
+            if (!refreshed || refreshed.failures.length) {
+              recordHistory(historyDestination());
               throw businessRule("云龙已更新需求空间，项目目录未能回读，请刷新项目核对。");
+            }
             const matches = [...refreshed.details].filter(([, issues]) => {
               const candidate = issues.get(ir.businessNo);
               return candidate?.domain === ir.domain && candidate["id"] === ir["id"];
@@ -267,14 +283,16 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
             const destination =
               matches.find(([id]) => id === projectId) ??
               (matches.length === 1 ? matches[0] : undefined);
-            if (!destination)
+            if (!destination) {
+              recordHistory(historyDestination());
               throw businessRule("当前云龙目录未找到移域后的需求，请刷新项目核对。");
+            }
             projectId = destination[0];
           } else if (page.catalogue) {
             page.catalogue = installCloudRequirement(page.catalogue, projectId, ir);
           }
           const destination = { projectId, irId: ir.businessNo };
-          moveRequirementEditHistory(target, destination);
+          recordHistory(destination);
           return {
             status,
             target: destination,

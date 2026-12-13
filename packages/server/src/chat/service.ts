@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readdir, realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import { z } from "zod";
 import {
   ServiceCollection,
@@ -10,18 +10,17 @@ import {
   IProjectService,
   type WebFileService,
   type WebProjectService,
-  type WebWorkspaceFileEntry,
 } from "@zcode/services";
-import { requireSingleFileRequest, workspaceFileSearchInputSchema } from "../web-file-contract.js";
+import {
+  isInsideDirectory,
+  requireSingleFileRequest,
+  workspaceFileSearchInputSchema,
+} from "../web-file-contract.js";
+import { searchChatWorkspaceFiles } from "./file-search.js";
 import { SessionRuntime } from "../native/runtime.js";
 import { NativeZCodeAgentService, type ProductionNativeOptions } from "../native/zcodeAgent.js";
 
 const browser = new AsyncLocalStorage<string>();
-
-function isInsideDirectory(root: string, directory: string): boolean {
-  const fromRoot = relative(root, directory);
-  return fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot);
-}
 
 async function resolveChatDirectory(root: string, input: string): Promise<string> {
   try {
@@ -69,23 +68,7 @@ function chatFiles(agent: NativeZCodeAgentService): Pick<WebFileService, "search
         historyProjectSessionId,
       );
 
-      const needle = query.trim().toLowerCase();
-      const results: WebWorkspaceFileEntry[] = [];
-      async function visit(folder: string): Promise<void> {
-        for (const entry of await readdir(folder, { withFileTypes: true })) {
-          const file = resolve(folder, entry.name);
-          if (entry.isDirectory()) await visit(file);
-          else if (entry.isFile()) {
-            const relativePath = relative(directory, file).split(sep).join("/");
-            if (relativePath.toLowerCase().includes(needle)) {
-              results.push({ path: relativePath, relativePath });
-            }
-          }
-          if (results.length >= limit) return;
-        }
-      }
-      if (limit > 0) await visit(directory);
-      return results;
+      return searchChatWorkspaceFiles(directory, query, limit);
     },
   };
 }

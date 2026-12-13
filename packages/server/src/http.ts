@@ -3,7 +3,6 @@ import { timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import localAppConfig from "../../../config/default.json" with { type: "json" };
-import * as nodePath from "node:path";
 import { extname, resolve } from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
@@ -52,6 +51,7 @@ import {
 } from "./aireq/contract.js";
 import type { AIReqIdentity } from "@zcode/services/aireq";
 import { bindWebChatConnection } from "./chat/service.js";
+import { isInsideDirectory } from "./web-file-contract.js";
 import {
   isAIReqEmployeeAllowed,
   onSystemAllowlistChanged,
@@ -314,19 +314,6 @@ const DRIVE_QUALIFIED_PATH_PATTERN = /^[a-zA-Z]:/;
 
 function isPathDriveQualified(pathname: string): boolean {
   return DRIVE_QUALIFIED_PATH_PATTERN.test(pathname);
-}
-
-// pathApi 可注入便于跨平台测试。Windows 跨盘时 path.relative 返回的是绝对路径（如
-// "Z:\marker.txt"），不以 ".." 开头，曾因此被误判为「在静态根内」导致越盘读取；
-// relative 结果为绝对路径的一律视为越界，posix 语义不受影响。
-function isInsideDirectory(
-  root: string,
-  candidate: string,
-  pathApi: Pick<typeof nodePath, "relative" | "isAbsolute" | "sep"> = nodePath,
-): boolean {
-  const diff = pathApi.relative(root, candidate);
-  if (pathApi.isAbsolute(diff)) return false;
-  return diff === "" || (!diff.startsWith("..") && !diff.includes(`..${pathApi.sep}`));
 }
 
 async function resolveStaticFile(

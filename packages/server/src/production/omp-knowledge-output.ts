@@ -26,7 +26,8 @@ const fetchSchema = excerptSchema.extend({
 });
 
 function parseResultText(text: string): unknown {
-  if (text.length > 64 * 1024) return;
+  // MCP 文本结果可能超过 64 KiB；展示 schema 已按 4096 字符预算裁剪，
+  // 入口整卡拒绝会让工具成功却没有行范围、摘录或分页提示。
   const trimmed = text.trim();
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/iu.exec(trimmed);
   try {

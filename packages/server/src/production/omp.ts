@@ -91,7 +91,6 @@ export interface OmpTurn extends OmpInput {
   onReady?: (config: OmpModelConfig) => void;
   onSkillDelivered?: () => void;
   onUserMessageStored?: (nativeId: string, entryId: string) => void;
-  onText: (text: string) => void;
   onEvent?: (event: OmpEvent) => void;
   onSubagent?: (event: unknown) => void;
   onSubagentDirectoryChanged?: () => void;
@@ -556,9 +555,7 @@ export class OmpEngine implements WebModelSelectionService {
     const abort = () => {
       void session.abort().catch(() => {});
     };
-    const stream = new OmpParentStream(this.sdk, active.input.delivered, (text) =>
-      turn.onText(text),
-    );
+    const stream = new OmpParentStream(this.sdk, active.input.delivered);
     let initialConfig: OmpModelConfig | undefined;
     const currentRate = (mainRate: number | undefined) => {
       if (!session.getVibeModeState()?.enabled) return mainRate;

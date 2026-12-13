@@ -67,7 +67,9 @@ export function ompFileToolInput(
   const displayPath = (path: string) => {
     if (!workspaceRoot || !isAbsolute(path)) return path;
     const inside = relative(workspaceRoot, path);
-    return inside && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)
+    // 根目录自身相对化后为空串，仍应显示为 "." 而不是宿主绝对路径。
+    if (inside === "") return ".";
+    return inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)
       ? inside.split(sep).join("/")
       : path;
   };
@@ -185,6 +187,37 @@ export function ompToolFailure(toolName: string): NonNullable<ToolCallRow["error
 
 export function ompToolStatus(isError?: boolean, cancelled?: boolean) {
   return cancelled ? "cancelled" : isError ? "error" : "success";
+}
+
+/** SDK 的 TodoWrite 结果是分阶段任务表；实时事件与历史回放共用同一转换。 */
+export function ompTodoPlan(phases: unknown, updatedAt = Date.now()): PlanState | undefined {
+  if (!Array.isArray(phases)) return;
+  const items: PlanState["items"] = [];
+  for (const [phaseIndex, value] of phases.entries()) {
+    const phase = record(value);
+    if (!Array.isArray(phase?.tasks)) return;
+    for (const [taskIndex, taskValue] of phase.tasks.entries()) {
+      const task = record(taskValue);
+      if (task?.status === "abandoned") continue;
+      if (typeof task?.content !== "string") return;
+      const status = task.status === "in_progress" ? "inProgress" : task.status;
+      if (status !== "pending" && status !== "inProgress" && status !== "completed") return;
+      items.push({ id: `${phaseIndex}:${taskIndex}`, content: task.content, status });
+    }
+  }
+  return { items, updatedAt };
+}
+
+export function ompTodoOutput(plan: PlanState): NonNullable<ToolCallRow["output"]> {
+  return {
+    text: JSON.stringify({
+      todos: plan.items.map(({ id, content, status }) => ({
+        id,
+        content,
+        status: status === "inProgress" ? "in_progress" : status,
+      })),
+    }),
+  };
 }
 
 function taskSummary(value: unknown): string | undefined {
@@ -478,7 +511,7 @@ export class NativeRows {
     if (event.type === "tool_execution_end" && existing?.status === "running") {
       const status = ompToolStatus(event.isError, event.cancelled);
       const plan =
-        toolName === "todo" && status === "success" ? this.todo(details?.phases) : undefined;
+        toolName === "todo" && status === "success" ? ompTodoPlan(details?.phases) : undefined;
       const fileInput = showFileDetails
         ? ((status === "success" ? this.writePreviews.get(toolCallId) : undefined) ??
           ompFileToolInput(toolName, event.args, details, status === "success", previewRoot))
@@ -505,17 +538,7 @@ export class NativeRows {
         status,
         endedAt: Date.now(),
         ...(output && { output }),
-        ...(plan && {
-          output: {
-            text: JSON.stringify({
-              todos: plan.items.map(({ id, content, status }) => ({
-                id,
-                content,
-                status: status === "inProgress" ? "in_progress" : status,
-              })),
-            }),
-          },
-        }),
+        ...(plan && { output: ompTodoOutput(plan) }),
         ...(status === "error" ? { error: ompToolFailure(toolName) } : {}),
       };
       this.tools.set(toolCallId, row);
@@ -528,23 +551,6 @@ export class NativeRows {
       if (Array.isArray(details.results))
         for (const child of details.results) this.child(toolCallId, child, true);
     }
-  }
-  private todo(phases: unknown): PlanState | undefined {
-    if (!Array.isArray(phases)) return;
-    const items: PlanState["items"] = [];
-    for (const [phaseIndex, value] of phases.entries()) {
-      const phase = record(value);
-      if (!Array.isArray(phase?.tasks)) return;
-      for (const [taskIndex, taskValue] of phase.tasks.entries()) {
-        const task = record(taskValue);
-        if (task?.status === "abandoned") continue;
-        if (typeof task?.content !== "string") return;
-        const status = task.status === "in_progress" ? "inProgress" : task.status;
-        if (status !== "pending" && status !== "inProgress" && status !== "completed") return;
-        items.push({ id: `${phaseIndex}:${taskIndex}`, content: task.content, status });
-      }
-    }
-    return { items, updatedAt: Date.now() };
   }
   private child(toolId: string, value: unknown, result: boolean) {
     const child = projectTaskChild(value, result);

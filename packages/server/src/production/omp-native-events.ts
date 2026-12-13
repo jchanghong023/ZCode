@@ -317,7 +317,6 @@ export class OmpParentStream {
       object,
       (message: NonNullable<OmpEvent["message"]>) => void
     >,
-    private readonly onText: (text: string) => void,
   ) {}
 
   get reply() {
@@ -354,7 +353,6 @@ export class OmpParentStream {
       event.assistantMessageEvent?.type === "text_delta"
     ) {
       this.#reply += event.assistantMessageEvent.delta ?? "";
-      this.onText(this.#reply);
     } else if (event.type === "message_end" && message?.role === "assistant") {
       this.#rate = this.rates.calculateTokensPerSecond([message], false) ?? undefined;
       this.#failure =

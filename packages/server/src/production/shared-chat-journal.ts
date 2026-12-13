@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import type { ProductionStore } from "../aireq/contract.js";
 import { ompHasPendingWork } from "./omp-native-events.js";
@@ -6,6 +7,7 @@ import type { OmpSessionManager, SdkModules } from "./omp-sdk.js";
 import {
   TuiChatHistory,
   TuiChatConflict,
+  sessionFileWithin,
   tuiChatFileVersion,
   type TuiChatSource,
 } from "./tui-chat-history.js";
@@ -125,6 +127,54 @@ export async function renameSharedJournal(
   };
 }
 
+/**
+ * 删除只清理服务端绑定的原生日志：日志或项目目录被外部移除（ENOENT）时按已删除处理，
+ * 不因此阻止清理；权限等无法确认的故障仍上报，不吞错。
+ */
+export async function dropChatJournalFile(
+  sdk: SdkModules,
+  root: string,
+  file: string,
+  binding?: { directory: string; nativeId?: string },
+): Promise<void> {
+  const actual = await sessionFileWithin(root, file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!actual) return;
+  const manager = await sdk.SessionManager.open(actual, undefined, undefined, {
+    readOnly: false,
+    throwIfMissing: true,
+    runtimeOwnership: true,
+    suppressBreadcrumb: true,
+  }).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    // 与写模式 open 一致：TUI 正在使用时给出可理解的占用提示。
+    if (error instanceof Error && /another live omp (?:owner|process)/.test(error.message))
+      throw new TuiChatConflict("OMP TUI 正占用此会话，请切换或退出该会话后重试。");
+    throw error;
+  });
+  if (!manager) return;
+  try {
+    const header = manager.getHeader();
+    // TUI 共用会话保留既有身份与工作区隔离；目录已不存在时放行删除，其余校验失败仍拒绝。
+    if (binding?.nativeId && header?.id !== binding.nativeId)
+      throw new TuiChatConflict("OMP 会话已变更，请刷新后重试。");
+    if (binding) {
+      const cwd = await realpath(header?.cwd ?? "").catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (cwd !== undefined && cwd !== binding.directory)
+        throw new TuiChatConflict("OMP 会话已变更，请刷新后重试。");
+    }
+    if (manager.isOwnedElsewhere()) throw new TuiChatConflict("OMP 会话当前不可写。");
+    await manager.dropSession(actual);
+  } finally {
+    await manager.close();
+  }
+}
+
 export async function deleteChatJournal(
   sdk: SdkModules,
   store: ProductionStore,
@@ -144,15 +194,8 @@ export async function deleteChatJournal(
   // 首发失败且没有原生日志绑定时，只需要删除 Web 会话记录；有绑定仍须验证写权。
   if (!file) return;
   // 与 TUI /delete 共用 SDK 的日志及关联文件删除操作，路径只取自服务端绑定。
-  const manager = source
-    ? (await new TuiChatHistory(sdk).open({ ...source, file }, directory, sessionId, true))?.manager
-    : await sdk.SessionManager.open(file, undefined, undefined, { throwIfMissing: true });
-  if (!manager) throw new TuiChatConflict("无法打开原 OMP 会话。");
-  try {
-    if (manager.isOwnedElsewhere()) throw new TuiChatConflict("OMP 会话当前不可写。");
-    await manager.dropSession(file);
-  } finally {
-    await manager.close();
-  }
+  // 删除是清理操作：项目目录或日志可能已被外部移除，不要求会话仍可打开。
+  const root = new TuiChatHistory(sdk).root;
+  await dropChatJournalFile(sdk, root, file, source && { directory, nativeId: source.nativeId });
   if (!source) store.set("omp-file:" + key, null);
 }

@@ -39,10 +39,11 @@ export function deploymentOptions(
   const local = zone === "yellow";
   const host = env["ZCODE_SERVER_HOST"]?.trim() || "0.0.0.0";
   const root = resolve(env["ZCODE_DATA_DIR"] || `.zcode-runtime/${zone}`);
-  const port = Number(values.apiPort ?? env["PORT"] ?? (development ? 9334 : 9336));
+  // 环境变量留空表示未配置：部署模板常注入空 PORT，按 `??` 会得到 0 并拒绝启动；显式空 --apiPort 仍无效。
+  const port = Number(values.apiPort ?? (env["PORT"] || (development ? 9334 : 9336)));
   const webPort = singlePort
     ? port
-    : Number(values.webPort ?? env["ZCODE_WEB_PORT"] ?? (development ? 9332 : 9335));
+    : Number(values.webPort ?? (env["ZCODE_WEB_PORT"] || (development ? 9332 : 9335)));
   if (port === VIDAI_MOCK_PORT || webPort === VIDAI_MOCK_PORT)
     throw new Error(`端口 ${VIDAI_MOCK_PORT} 保留给 VidaiMock。`);
   if (!isTcpPort(port) || (!singlePort && (!isTcpPort(webPort) || port === webPort)))

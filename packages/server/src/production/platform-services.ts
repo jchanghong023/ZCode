@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, stat, type FileHandle } from "node:fs/promises";
-import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import {
   IFileService,
   IProjectService,
@@ -17,6 +17,7 @@ import {
   existingFilesInputSchema,
   filePathInputSchema,
   fileRangeInputSchema,
+  isInsideDirectory,
   mediaTypeOf,
   requireSingleFileRequest,
   workspaceFileSearchInputSchema,
@@ -29,10 +30,6 @@ type FileNode =
   | { type: "file"; physical: string; size: number; mtimeMs: number };
 const notFound = () => new Error("文件或目录不存在。");
 
-function within(root: string, path: string): boolean {
-  const distance = relative(root, path);
-  return !isAbsolute(distance) && distance !== ".." && !distance.startsWith(".." + sep);
-}
 function matches(path: string, root: string): boolean {
   return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
 }
@@ -63,7 +60,8 @@ export class PublishedFileService implements WebFileService {
     const name = input.replaceAll("\\", "/");
     if (name.startsWith("//") || name.split("/").includes("..")) return undefined;
     let path = input;
-    if (isAbsolute(input) && within(this.files, resolve(input))) path = relative(this.files, input);
+    if (isAbsolute(input) && isInsideDirectory(this.files, resolve(input)))
+      path = relative(this.files, input);
     const parts = path
       .replaceAll("\\", "/")
       .split("/")
@@ -73,14 +71,14 @@ export class PublishedFileService implements WebFileService {
 
   private async physical(logical: string, mounts: Mount[]): Promise<string | undefined> {
     const mount = mounts.find((item) => matches(logical, item.logicalPath));
-    if (!mount || !within(this.store.root, mount.directory)) return;
+    if (!mount || !isInsideDirectory(this.store.root, mount.directory)) return;
     const path = join(mount.directory, ...logical.slice(mount.logicalPath.length).split("/"));
-    if (!within(mount.directory, path)) return;
+    if (!isInsideDirectory(mount.directory, path)) return;
     try {
       const root = await realpath(this.store.root);
       const expected = resolve(root, relative(this.store.root, path));
       const actual = await realpath(path);
-      if (relative(expected, actual) !== "" || !within(root, actual)) return;
+      if (relative(expected, actual) !== "" || !isInsideDirectory(root, actual)) return;
       return actual;
     } catch (error) {
       if (!absent(error)) throw error;

@@ -1,5 +1,16 @@
+import { isAbsolute, relative, sep } from "node:path";
 import { WORKSPACE_FILE_SEARCH_DISPLAY_CAP } from "@zcode/shared/workspaceFileSearch";
 import { z } from "zod";
+
+/**
+ * 判断 candidate 是否位于 root 目录内。HTTP 静态托管、Chat 提及目录和生产文件服务共用同一实现，
+ * 避免边界语义分叉。Windows 跨盘时 relative 返回绝对路径（如 "Z:\marker.txt"），不能当作根内；
+ * "..foo" 是根内合法文件名，不能按 ".." 前缀拒绝（此前静态托管因此 404）。
+ */
+export function isInsideDirectory(root: string, candidate: string): boolean {
+  const distance = relative(root, candidate);
+  return !isAbsolute(distance) && distance !== ".." && !distance.startsWith(`..${sep}`);
+}
 
 export const workspaceFileSearchInputSchema = z.strictObject({
   rootPath: z.string(),

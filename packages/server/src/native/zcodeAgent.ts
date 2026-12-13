@@ -585,7 +585,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         tuiSource: snapshot.source,
         rows: snapshot.rows,
         usage: snapshot.usage,
-        plan: null,
+        plan: snapshot.plan ?? null,
         queuedInputs: [],
         nextAdmissionSeq: 1,
         activeTurn: null,
@@ -657,6 +657,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       titleSource: snapshot.customTitle ? "custom" : "generated",
     };
     session.phase = snapshot.phase;
+    // 计划随原生日志更新：重开或 TUI 续写后仍展示日志中最后一次成功的 Todo。
+    session.plan = snapshot.plan ?? null;
     delete session.composerPrediction;
     session.lastActivityAt = snapshot.lastActivityAt;
     delete session.lastError;
@@ -1377,7 +1379,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             this.guideDispatch.set(session, send);
             send();
           },
-          onText: () => {},
           onEvent: (event) => {
             if (current()) rows.event(event);
           },
@@ -1866,7 +1867,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       )
         throw this.sessionUnavailable();
       if (payload.firstInput)
-        throw new Error("此会话已存在，请通过原消息编号查询接纳结果或使用 sendText。");
+        // 确定性拒绝必须落回执；直接抛错会让客户端把结果当成未知并停在核对回执。
+        return this.reject(
+          envelope,
+          existing,
+          "guard.session.busy",
+          "此会话已存在，请通过原消息编号查询接纳结果或使用 sendText。",
+        );
       return this.ackAccepted(envelope, {
         type: "createSession",
         sessionId,
@@ -1969,7 +1976,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   ): string | undefined {
     if (!attachments.length) return;
     const actor = this.actorKey();
-    if (attachments.length > 8) throw new Error("最多接纳八个附件。");
+    // 确定性校验失败要返回拒绝串，由调用方落为 invalidAttachment 回执并保留草稿；
+    // 直接抛错会逃逸成未知回执，用户看不到原因。
+    if (attachments.length > 8) return "最多接纳八个附件。";
     for (const attachment of attachments) {
       const value = this.attachments.get(attachment.ref);
       if (
@@ -1981,7 +1990,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         attachment.mime !== value.mime ||
         attachment.fileName !== value.fileName
       )
-        throw new Error("附件不属于当前原生输入范围或元数据不符。");
+        return "附件不属于当前原生输入范围或元数据不符。";
       // 必须在接纳（清除草稿）前确认能交付真实内容，不把二进制字节伪装成文本。
       if (!OMP_IMAGE_TYPES.has(value.mime)) {
         if (!isUtf8(value.bytes))

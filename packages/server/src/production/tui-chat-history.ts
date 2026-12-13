@@ -5,6 +5,7 @@ import type { ModelSelection } from "@zcode/shared/model-selection";
 import { ompKnowledgeOperation } from "@zcode/shared/zcode-protocol-v4";
 import type {
   AssistantTextRow,
+  PlanState,
   SubagentRow,
   ToolCallRow,
   TurnHeaderRow,
@@ -20,6 +21,8 @@ import {
   ompBashInput,
   ompBashOutput,
   ompFileToolInput,
+  ompTodoOutput,
+  ompTodoPlan,
   ompToolFailure,
   ompToolStatus,
   ompToolTextExcerpt,
@@ -82,6 +85,7 @@ export interface OmpTuiMessage {
     args?: string;
     __synthetic?: boolean;
     __interrupted?: boolean;
+    phases?: unknown;
     progress?: unknown;
     results?: unknown;
     async?: unknown;
@@ -120,7 +124,7 @@ export async function tuiChatFileVersion(
   return { key: `v11:${mtimeNs}:${ctimeNs}:${size}`, modifiedAt: Number(mtimeMs) };
 }
 
-async function sessionFileWithin(root: string, file: string): Promise<string> {
+export async function sessionFileWithin(root: string, file: string): Promise<string> {
   const actual = await realpath(file);
   const fromRoot = relative(root, actual);
   if (!fromRoot || fromRoot === ".." || fromRoot.startsWith(".." + sep) || isAbsolute(fromRoot))
@@ -271,6 +275,7 @@ export class TuiChatHistory {
     }
   }
 
+
   private snapshot(
     manager: OmpSessionManager,
     at: number,
@@ -312,8 +317,25 @@ export class TuiChatHistory {
         : undefined;
     const customTitle = manager.getSessionName()?.trim();
     const first = rows.find((row) => row.kind === "userInput")?.text ?? "";
+    // 当前计划来自最后一条成功的 Todo 更新；历史卡单独保留每次更新的内容。
+    let plan: PlanState | undefined;
+    for (const message of transcript.messages) {
+      if (
+        message.role !== "toolResult" ||
+        message.toolName !== "todo" ||
+        message.isError !== false ||
+        message.details?.__synthetic === true
+      )
+        continue;
+      const next = ompTodoPlan(
+        message.details?.phases,
+        transcriptTimestamp(message.timestamp) ?? at,
+      );
+      if (next) plan = next;
+    }
     return {
       rows,
+      plan,
       userEntryRows,
       phase,
       selection,
@@ -344,6 +366,7 @@ function toolResultsByCall(messages: readonly OmpTuiMessage[], allTools: boolean
           block.id &&
           (allTools ||
             block.name === "task" ||
+            block.name === "todo" ||
             block.name === "bash" ||
             block.name === "vibe_send" ||
             (block.name && (isOmpFileTool(block.name) || ompKnowledgeOperation(block.name))))
@@ -450,6 +473,10 @@ function appendTool(
     : known?.tool?.status === "success" || known?.tool?.status === "error"
       ? known.tool.status
       : (liveStatus ?? "cancelled");
+  const plan =
+    toolName === "todo" && status === "success"
+      ? ompTodoPlan(result?.details?.phases, endedAt ?? base.createdAt)
+      : undefined;
   rows.push({
     ...base,
     kind: "toolCall",
@@ -458,6 +485,7 @@ function appendTool(
     toolName: toolName === "task" ? "Task" : toolName === "todo" ? "TodoWrite" : toolName,
     inputText: "",
     output:
+      (plan && ompTodoOutput(plan)) ??
       ompVibeOutput(
         toolName,
         result?.content,

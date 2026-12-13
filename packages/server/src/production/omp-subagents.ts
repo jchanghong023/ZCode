@@ -23,6 +23,7 @@ import {
   scoutJournalStatus,
   watchChatWork,
   watchOmpChildStatus,
+  type OmpAgentRef,
   type OmpAsyncJob,
   type OmpEvent,
   type OmpSubagentEventBus,
@@ -655,15 +656,20 @@ export class OmpSubagents {
     const recorded = (target.scout ? owner.scouts : owner.children)?.get(target.agentId)?.status;
     const status = projectOmpChildStatus(ref, recorded, target.scout);
     return {
-      canSend: Boolean(
-        owner.bus &&
-        owner.session.promptSubagent &&
-        (target.scout || !ref.history?.readOnly) &&
-        ref.status !== "aborted" &&
-        (ref.session || ref.status === "parked"),
-      ),
+      canSend: this.canPromptChild(owner, ref, Boolean(target.scout)),
       ...(status ? { status } : {}),
     };
+  }
+
+  /** 可发送与发送共用同一门禁，已终止的子代理不能被当成未知回执结算。 */
+  private canPromptChild(owner: OmpParentOwner, ref: OmpAgentRef, scout: boolean): boolean {
+    return Boolean(
+      owner.bus &&
+      owner.session.promptSubagent &&
+      (scout || !ref.history?.readOnly) &&
+      ref.status !== "aborted" &&
+      (ref.session || ref.status === "parked"),
+    );
   }
 
   ownsParentWriter(scope: OmpTurn["scope"], sessionId: string, source: TuiChatSource): boolean {
@@ -726,11 +732,7 @@ export class OmpSubagents {
     const { session, bus, pendingChildren } = owner;
     if (
       !bus ||
-      !session.promptSubagent ||
-      (!target.scout &&
-        (ref.history?.readOnly ||
-          ref.status === "aborted" ||
-          (!ref.session && ref.status !== "parked"))) ||
+      !this.canPromptChild(owner, ref, Boolean(target.scout)) ||
       pendingChildren.has(identity.agentId)
     )
       throw new OmpSubagentUnavailable();
