@@ -17,25 +17,11 @@ import { prepareReviewContext } from "./omp-materials.js";
 import type { BusinessOmpReview, DocumentReviewRun } from "./document-review.js";
 
 export class AIReqNativeBusiness {
-  private readonly nativeDrafts = new Map<
-    string,
-    {
-      actor: string;
-      workspacePath: string;
-      workspaceIdentity?: string;
-      original: () => boolean;
-      exists: () => boolean;
-    }
-  >();
-  registerNativeDraft(
-    sessionId: string,
-    workspace: { workspacePath: string; workspaceIdentity?: string },
-    original: () => boolean,
-    exists: () => boolean,
-  ): void {
-    // 原生写入回滚会撤销草稿，旧登记不能阻止同一会话编号重试。
+  private readonly nativeDrafts = new Map<string, { actor: string; exists: () => boolean }>();
+
+  registerNativeDraft(sessionId: string, exists: () => boolean): void {
     if (this.nativeDrafts.get(sessionId)?.exists()) throw businessRule("原生草稿已登记。");
-    this.nativeDrafts.set(sessionId, { actor: this.actorKey(), ...workspace, original, exists });
+    this.nativeDrafts.set(sessionId, { actor: this.actorKey(), exists });
   }
   actorKey(): string {
     const actor = currentIdentity();
@@ -47,12 +33,15 @@ export class AIReqNativeBusiness {
     return readNativeSessionContext(sessionId) !== undefined;
   }
   getNativeBinding(sessionId: string) {
-    const draft = this.nativeDrafts.get(sessionId);
-    // 草稿登记和收据要保留供重试，但其私有生命周期不能覆盖已接纳会话的共享读取。
-    if (draft && draft.actor !== this.actorKey() && !this.isPublishedNativeSession(sessionId))
-      throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
     const ref = readNativeSessionContext(sessionId)?.ref;
-    return ref?.runtimeModel;
+    if (ref) {
+      // 发布后由工作流引用授权，不再持有私有草稿；命令回执仍由原生服务独立保存。
+      this.nativeDrafts.delete(sessionId);
+      return ref.runtimeModel;
+    }
+    const draft = this.nativeDrafts.get(sessionId);
+    if (draft && draft.actor !== this.actorKey())
+      throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
   }
   getDiscussionSkillDirectory(sessionId: string): string | undefined {
     const ref = readNativeSessionContext(sessionId)?.ref;
@@ -78,10 +67,13 @@ export class AIReqNativeBusiness {
     if (!actor) return () => false;
     return () =>
       withAIReqIdentity(actor, () => {
-        const draft = this.nativeDrafts.get(sessionId);
         const ref = readNativeSessionContext(sessionId)?.ref;
-        if (!ref) return draft?.actor === this.actorKey() && draft.exists();
-        return true;
+        if (ref) {
+          this.nativeDrafts.delete(sessionId);
+          return true;
+        }
+        const draft = this.nativeDrafts.get(sessionId);
+        return draft?.actor === this.actorKey() && draft.exists();
       });
   }
   assertNativeWritable(sessionId: string): void {

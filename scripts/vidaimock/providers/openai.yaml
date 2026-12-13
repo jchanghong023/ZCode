@@ -17,6 +17,7 @@ request_mapping:
           {%- elif prompt == "Chat E2E Android layout slow turn" -%}chat-layout-slow
           {%- elif prompt == "Chat E2E controls finite stream" -%}chat-finite-stream
           {%- elif prompt == "Chat E2E Markdown artifact examples" -%}chat-markdown-artifact-examples
+          {%- elif prompt == "Chat E2E Markdown wide table and large diagram" -%}chat-markdown-wide-table
           {%- elif prompt == "Chat E2E later receipt slow turn" -%}chat-receipt-slow
           {%- elif prompt == "Chat E2E controls queue" -%}chat-queue
           {%- elif prompt == "Chat E2E controls steer" -%}chat-steer

@@ -173,6 +173,10 @@ for (const [zone, agent] of [
       await openDiscussion(page, agent, original);
       await expect(a.composer).toHaveText(draftA);
       await expect(check).toBeHidden();
+      // 草稿不是迟到回执里的原文，但原命令已接纳，仍须能在原会话用方向键找回。
+      await a.composer.fill("");
+      await a.composer.press("ArrowUp");
+      await expect(a.composer).toHaveText(sent);
       expect(sends).toHaveLength(1);
       expect(
         queries.every(({ commands }) =>
