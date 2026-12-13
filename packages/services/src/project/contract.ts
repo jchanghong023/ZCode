@@ -7,12 +7,6 @@ import type {
 import { ServiceChannels } from "@zcode/shared";
 import { createServiceDescriptor } from "#src/descriptors.js";
 export type {
-  ProjectDataDeleteResult,
-  ProjectDataMeasure,
-  ProjectDataPort,
-  ProjectDataSession,
-} from "#src/project/data/contract.js";
-export type {
   ProjectDirectories,
   ProjectTask,
   ProjectTaskRef,
