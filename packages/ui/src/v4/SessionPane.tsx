@@ -20,7 +20,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Hand } from "lucide-react";
+import { Hand, X } from "lucide-react";
 import { isRemoteWorkspaceIdentity } from "@zcode/shared";
 import { TID_CHAT_EMPTY, TID_V4_SESSION_PANE, testId } from "@zcode/shared/test-ids";
 import type {
@@ -552,6 +552,21 @@ export function SessionPane({
   useLayoutEffect(() => {
     localCommandScopeRef.current = localCommandScope;
   }, [localCommandScope]);
+  // /rename 的成功提示 5 秒后自动收起；只收起该条，迟到的新回执或失败反馈不受影响。
+  const localCommandTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const dismissLocalCommandResult = useCallback(() => {
+    if (localCommandTimerRef.current !== undefined) {
+      clearTimeout(localCommandTimerRef.current);
+      localCommandTimerRef.current = undefined;
+    }
+    setLocalCommandResult(null);
+  }, []);
+  useEffect(
+    () => () => {
+      if (localCommandTimerRef.current !== undefined) clearTimeout(localCommandTimerRef.current);
+    },
+    [],
+  );
   const showLocalCommandResult = useCallback(
     (ack: CommandAck) => {
       if (
@@ -561,7 +576,19 @@ export function SessionPane({
         ack.result?.type === "localCommand"
       ) {
         const { name, output } = ack.result;
-        setLocalCommandResult({ scope: localCommandScope, name, output });
+        const result = { scope: localCommandScope, name, output };
+        if (localCommandTimerRef.current !== undefined) {
+          clearTimeout(localCommandTimerRef.current);
+          localCommandTimerRef.current = undefined;
+        }
+        setLocalCommandResult(result);
+        if (name === "rename") {
+          localCommandTimerRef.current = setTimeout(() => {
+            localCommandTimerRef.current = undefined;
+            // 期间若有新的查询结果，身份比较让到期只清掉自己这一条。
+            setLocalCommandResult((previous) => (previous === result ? null : previous));
+          }, 5_000);
+        }
       }
     },
     [localCommandScope, sessionBoundInput],
@@ -1336,18 +1363,31 @@ export function SessionPane({
     ({ kind }) => kind === "foregroundSubagent",
   );
   // 启动卡和后台任务卡共用取消入口；只读限制在行上下文和状态面板绑定回调时生效。
+  // 返回值告诉 run 卡的 Stop 按钮是否已被接纳：拒绝/提交失败时按钮必须复位可重试，
+  // 而不是永久停在「正在停止…」。失败原因在这里提示，调用方不重复报错。
   const handleCancelBackgroundWork = useCallback(
-    (workId: string) => {
-      if (!sessionId) return;
-      void dispatchCommand("cancelBackgroundWork", { workId }, sessionId).then((ack) => {
-        if (ack.status !== "accepted" && ack.status !== "noop") {
-          logger.warn(
-            `[v4-pane] cancelBackgroundWork 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`,
-          );
-        }
-      });
+    async (workId: string): Promise<boolean> => {
+      if (!sessionId) return false;
+      try {
+        const ack = await dispatchCommand("cancelBackgroundWork", { workId }, sessionId);
+        if (ack.status === "accepted" || ack.status === "noop") return true;
+        logger.warn(
+          `[v4-pane] cancelBackgroundWork 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`,
+        );
+        toast(formatUserFacingError(ack, intl.formatMessage({ id: "chat.error.operationFailed" })));
+        return false;
+      } catch (error) {
+        // 断连或绑定不可写时 dispatchCommand 直接抛错，此前只留下未处理的拒绝。
+        logger.warn("[v4-pane] cancelBackgroundWork 提交失败", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        toast(
+          formatUserFacingError(error, intl.formatMessage({ id: "chat.error.operationFailed" })),
+        );
+        return false;
+      }
     },
-    [dispatchCommand, sessionId],
+    [dispatchCommand, intl, sessionId],
   );
 
   const pendingSubagentStopsRef = useRef(
@@ -2085,6 +2125,9 @@ export function SessionPane({
       text: string,
       options?: ConversationComposerSendOptions,
     ): Promise<ConversationComposerSendResult> => {
+      // 旧的 /session 查询结果在新的显式发送开始时就收起（不等 ACK，失败或待确认也不留旧结果）；
+      // /rename 提示按规格 5 秒自收，这里不动它。
+      setLocalCommandResult((previous) => (previous?.name === "session" ? null : previous));
       if (sessionId === null && conversationExtension) {
         let settleFirstSend: typeof firstSendAcceptedRef.current = null;
         let submittedCommandId: string | null = null;
@@ -2266,15 +2309,18 @@ export function SessionPane({
       const sourceCommandId = current.queue.items.find(
         (item) => item.queueItemId === queueItemId,
       )?.sourceCommandId;
-      void dispatchCommand("deleteQueueItem", { queueItemId }, sessionId, current.revision).then(
-        (ack) => {
+      void dispatchCommand("deleteQueueItem", { queueItemId }, sessionId, current.revision)
+        .then((ack) => {
           if (ack.status !== "accepted" && ack.status !== "noop") {
             logger.warn(`[v4-pane] deleteQueueItem 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
             return;
           }
           if (sourceCommandId) commandRegistry.settle(sessionId, sourceCommandId);
-        },
-      );
+        })
+        // 断连瞬间提交会抛错；不接住就是未处理的 Promise 拒绝，队列项留在原状等重试。
+        .catch((error: unknown) => {
+          logger.warn("[v4-pane] deleteQueueItem 提交失败", error);
+        });
     },
     [commandRegistry, dispatchCommand, sessionId],
   );
@@ -2295,12 +2341,16 @@ export function SessionPane({
           return null;
         }
         return dispatchCommand("sendQueuedNow", { queueItemId }, sessionId, latest.revision);
-      })().then((ack) => {
-        if (!ack) return;
-        if (ack.status !== "accepted" && ack.status !== "noop") {
-          logger.warn(`[v4-pane] sendQueuedNow 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
-        }
-      });
+      })()
+        .then((ack) => {
+          if (!ack) return;
+          if (ack.status !== "accepted" && ack.status !== "noop") {
+            logger.warn(`[v4-pane] sendQueuedNow 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
+          }
+        })
+        .catch((error: unknown) => {
+          logger.warn("[v4-pane] sendQueuedNow 提交失败", error);
+        });
     },
     [dispatchCommand, focusTimelineToLatest, sessionId],
   );
@@ -2314,11 +2364,15 @@ export function SessionPane({
         { queueItemId, beforeQueueItemId },
         sessionId,
         current.revision,
-      ).then((ack) => {
-        if (ack.status !== "accepted" && ack.status !== "noop") {
-          logger.warn(`[v4-pane] reorderQueueItem 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
-        }
-      });
+      )
+        .then((ack) => {
+          if (ack.status !== "accepted" && ack.status !== "noop") {
+            logger.warn(`[v4-pane] reorderQueueItem 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
+          }
+        })
+        .catch((error: unknown) => {
+          logger.warn("[v4-pane] reorderQueueItem 提交失败", error);
+        });
     },
     [dispatchCommand, sessionId],
   );
@@ -2328,16 +2382,22 @@ export function SessionPane({
     if (!sessionId || !current || current.queue.autoDrain || current.queue.items.length === 0) {
       return;
     }
-    const ack = await dispatchCommand(
-      "setAutoDrain",
-      { autoDrain: true },
-      sessionId,
-      current.revision,
-    );
+    const fallback = intl.formatMessage({ id: "chat.error.operationFailed" });
+    let ack: CommandAck;
+    try {
+      ack = await dispatchCommand("setAutoDrain", { autoDrain: true }, sessionId, current.revision);
+    } catch (error) {
+      // 面板的「继续」是显式用户操作：断线时不能只留一条 warn，否则用户以为已恢复。
+      logger.warn("[v4-pane] setAutoDrain 提交失败", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new Error(formatUserFacingError(error, fallback));
+    }
     if (ack.status !== "accepted" && ack.status !== "noop") {
       logger.warn(`[v4-pane] 恢复暂停队列被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
+      throw new Error(formatUserFacingError(ack, fallback));
     }
-  }, [dispatchCommand, sessionId]);
+  }, [dispatchCommand, intl, sessionId]);
 
   // 配置面 CAS 命令的 stale 重试。模型→思考深度→模式连续操作时，前一条命令的
   // revision bump 可能尚未回流到本地投影，直接用本地 revision 会被 CAS 判 stale。
@@ -2637,21 +2697,29 @@ export function SessionPane({
   const handlePauseGoal = useCallback(() => {
     const current = snapshotRef.current;
     if (!sessionId || !current?.availability.pauseGoal.allowed) return;
-    void dispatchCommand("pauseGoal", {}, sessionId, current.revision).then((ack) => {
-      if (ack.status !== "accepted" && ack.status !== "noop") {
-        logger.warn(`[v4-pane] pauseGoal 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
-      }
-    });
+    void dispatchCommand("pauseGoal", {}, sessionId, current.revision)
+      .then((ack) => {
+        if (ack.status !== "accepted" && ack.status !== "noop") {
+          logger.warn(`[v4-pane] pauseGoal 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
+        }
+      })
+      .catch((error: unknown) => {
+        logger.warn("[v4-pane] pauseGoal 提交失败", error);
+      });
   }, [dispatchCommand, sessionId]);
 
   const handleResumeGoal = useCallback(() => {
     const current = snapshotRef.current;
     if (!sessionId || !current?.availability.resumeGoal.allowed) return;
-    void dispatchCommand("resumeGoal", {}, sessionId, current.revision).then((ack) => {
-      if (ack.status !== "accepted" && ack.status !== "noop") {
-        logger.warn(`[v4-pane] resumeGoal 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
-      }
-    });
+    void dispatchCommand("resumeGoal", {}, sessionId, current.revision)
+      .then((ack) => {
+        if (ack.status !== "accepted" && ack.status !== "noop") {
+          logger.warn(`[v4-pane] resumeGoal 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
+        }
+      })
+      .catch((error: unknown) => {
+        logger.warn("[v4-pane] resumeGoal 提交失败", error);
+      });
   }, [dispatchCommand, sessionId]);
 
   // 主、辅对话可同时 focused（各自布局的可见态），不能据此争抢窗口 Esc。
@@ -2811,7 +2879,9 @@ export function SessionPane({
     sessionId !== null && snapshot !== null && (!remoteAvailable || state.status !== "live");
   // retry 的产品裁决属于行级权威投影。这里仅提供命令能力，入口是否展示
   // 完全读取 row.actions.canRetry，禁止再用 pane phase 形成第二套 guard。
-  const retryActionsEnabled = !sessionBoundInput && runtimeReady && !readOnly && Boolean(sessionId);
+  // 断连时时间线仍可读、可回看；retryTurn 是写命令，必须随连接可用性一起收口。
+  const retryActionsEnabled =
+    !sessionBoundInput && runtimeReady && remoteAvailable && !readOnly && Boolean(sessionId);
 
   const isDraft = sessionId === null;
   // 滚动恢复必须使用与 sessionId 匹配的 lease projection。切换 session 的 render 与
@@ -3407,14 +3477,25 @@ export function SessionPane({
         </div>
       ) : null}
       {!viewingSubagent && sessionBoundInput && localCommandResult?.scope === localCommandScope ? (
-        <div
-          role="status"
-          className="min-w-0 rounded-lg border border-border bg-surface px-3 py-2 text-ui-caption"
-        >
-          <p className="mb-1 font-mono font-medium">/{localCommandResult.name}</p>
-          <pre className="max-h-32 overflow-auto font-mono whitespace-pre-wrap wrap-anywhere">
-            {localCommandResult.output}
-          </pre>
+        <div className="flex min-w-0 items-start justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-ui-caption">
+          <div className="min-w-0" role="status">
+            <p className="mb-1 font-mono font-medium">/{localCommandResult.name}</p>
+            <pre className="max-h-32 overflow-auto font-mono whitespace-pre-wrap wrap-anywhere">
+              {localCommandResult.output}
+            </pre>
+          </div>
+          {localCommandResult.name === "session" ? (
+            <Button
+              aria-label="关闭会话查询结果"
+              className="shrink-0 text-foreground-subtle hover:text-foreground"
+              onClick={dismissLocalCommandResult}
+              size="icon-md"
+              type="button"
+              variant="ghost"
+            >
+              <X aria-hidden className="size-3.5" />
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {!viewingSubagent &&
@@ -3500,9 +3581,12 @@ export function SessionPane({
     </>
   );
   // 分享浮窗不再替换输入区，保持 Composer 与对话滚动位置稳定。
+  // 断连时只为输入区/队列这一屏加 inert：时间线保持可滚动、可选中已读消息。
   const conversationBottomDock = conversationBottomDockContent ? (
     <ConversationBottomDockTransition mode="chat">
-      {conversationBottomDockContent}
+      <div className="contents" inert={!remoteAvailable}>
+        {conversationBottomDockContent}
+      </div>
     </ConversationBottomDockTransition>
   ) : null;
 

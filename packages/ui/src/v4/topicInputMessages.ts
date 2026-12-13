@@ -8,6 +8,10 @@ export function expandTopicInputMessages(row: UserInputRow): UserInputRow[] {
   const shared = row.attachments?.filter((_, index) => !claimed.has(index)) ?? [];
   return source.messages.map((message, index) => ({
     ...row,
+    // Bugfix：展开后 attachments 只保留本条发送者的子集，下标被重排；
+    // 若继续携带原行 entityId，读取附件会用子集下标去核对原行 attachments[attachmentIndex]（非首位发送者必失败）。
+    // 去掉 entityId 后退回按 ref 匹配，服务端仍能在原行里找到该附件。
+    entityId: undefined,
     text: message.text,
     conversationQuotes: message.conversationQuotes ?? [],
     attachments: [

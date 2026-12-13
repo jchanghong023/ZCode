@@ -74,11 +74,14 @@ function RoleModelPicker({
         triggerLabel={triggerLabel}
         accessibleLabel={label}
         triggerTestId={"role-model-" + label}
-        triggerClassName="min-w-0 w-full rounded-md border border-input-border bg-input px-2 text-foreground focus-visible:border-input-border-focused max-sm:min-h-12"
+        triggerClassName="min-w-0 w-full rounded-md border border-input-border bg-input px-2 text-foreground focus-visible:border-input-border-focused max-md:min-h-12"
         triggerLabelClassName="min-w-0 truncate text-left"
         leadingItems={batch ? undefined : inheritItems}
         contentAlign="start"
         showManageModelsAction={false}
+        // 修复：角色模型菜单位于 Dialog 内，关闭后应把焦点交还 Dialog 触发器；
+        // 默认去找聊天输入框会把键盘焦点带出对话框。
+        focusSelectorOnClose={null}
         isItemLocked={isItemLocked}
         lockReasonMessage=""
         disabled={disabled}
@@ -157,6 +160,8 @@ export function ConversationRoleModels({
           size="icon-md"
           aria-label="配置角色模型"
           title="配置角色模型"
+          // 修复：窄屏触控目标至少 48×48，此前只有图标自身的 28px 命中区。
+          className="max-md:min-h-12 max-md:min-w-12"
           disabled={disabled || groups.length === 0}
         >
           <SlidersHorizontal aria-hidden="true" />
@@ -208,7 +213,7 @@ export function ConversationRoleModels({
             <Button
               type="button"
               variant="ghost"
-              className="max-sm:min-h-12"
+              className="max-md:min-h-12"
               disabled={
                 fieldsDisabled ||
                 !TEXT_MODEL_ROLES.some((role) => role !== lockedRole && edit.roles[role])
@@ -219,7 +224,7 @@ export function ConversationRoleModels({
             </Button>
             <Button
               type="button"
-              className="max-sm:min-h-12"
+              className="max-md:min-h-12"
               disabled={fieldsDisabled}
               onClick={() => void apply()}
             >

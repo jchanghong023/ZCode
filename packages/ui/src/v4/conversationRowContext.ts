@@ -36,8 +36,6 @@ export interface ConversationRowRenderContext {
   sessionId?: string | null;
   /** 当前下钻树的顶层 session；详情 tab 跨嵌套层级按该 id 分组。 */
   rootSessionId?: string | null;
-  /** @deprecated 旧内联下钻标记；新的子会话统一打开侧栏详情。 */
-  inSubagentDrilldown?: boolean;
   /** 手机 /remote 紧凑模式：隐藏外部 App 打开下拉，只保留应用内预览。 */
   compactForRemoteControl?: boolean;
   /** 当前 session 正在 compact 或 goal verify；专用状态 UI 独占进度反馈。 */

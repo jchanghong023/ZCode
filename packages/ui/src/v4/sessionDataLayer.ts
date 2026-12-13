@@ -88,7 +88,9 @@ export class SessionDataLayer {
     }
     logger.lifecycle.info("v4 session data lease acquired", {
       event: "v4.session_data.acquire",
-      keepWarm: entry.keepWarmTimer !== null,
+      // Bug 根因：上面已经 clearTimeout 并清空 keepWarmTimer，再读它记日志永远是 false，
+      // 把 keep-warm 命中标成非命中。openKind 在清除前已判定，直接用它。
+      keepWarm: openKind === "keep_warm",
       module: "ui.v4.session_data_layer",
       openKind,
       refCount: entry.refCount,

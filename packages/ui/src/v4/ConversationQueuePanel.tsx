@@ -5,15 +5,21 @@ import { BotGroupSourceLabel } from "@/v4/BotGroupSourceLabel.js";
 import {
   closestCenter,
   DndContext,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
   type DragEndEvent,
   type Modifier,
 } from "@dnd-kit/core";
-import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { memo, useCallback, useMemo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   TID_V4_QUEUE,
   TID_V4_QUEUE_ITEM,
@@ -309,11 +315,21 @@ function ConversationQueuePanelImpl({
 }: ConversationQueuePanelProps) {
   const { intl } = useZCodeIntl();
   const [resumePending, setResumePending] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  // 队列顺序决定消息执行次序，纯指针拖拽对键盘用户不可达；补上 dnd-kit 的键盘排序，
+  // 拖拽柄聚焦后按 Space 拿起、方向键移动、再按 Space 放下。
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: { distance: 6 },
     }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
   );
+  // 恢复是否成功以投影为准：投影解除暂停后不再保留上一次的失败提示。
+  useEffect(() => {
+    if (queue.autoDrain) setResumeError(null);
+  }, [queue.autoDrain]);
   const itemIds = useMemo(() => queue.items.map((item) => item.queueItemId), [queue.items]);
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
@@ -332,12 +348,21 @@ function ConversationQueuePanelImpl({
   const handleResume = useCallback(async () => {
     if (!onResume || resumePending) return;
     setResumePending(true);
+    setResumeError(null);
     try {
       await onResume();
+    } catch (error) {
+      // Bug 根因：服务端拒绝或断线时这里曾直接把拒绝抛成未处理的 Promise，
+      // 用户点完「继续」只看到按钮复原、横幅不变，不知道队列仍暂停。原因就地显示在横幅里。
+      setResumeError(
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : intl.formatMessage({ id: "chat.error.operationFailed" }),
+      );
     } finally {
       setResumePending(false);
     }
-  }, [onResume, resumePending]);
+  }, [intl, onResume, resumePending]);
 
   if (queue.items.length === 0) return null;
   // 补回 v4 视觉迁移时漏掉的旧队列面板 blur 层，让列表保持贴合 composer 的磨砂背景。
@@ -365,6 +390,11 @@ function ConversationQueuePanelImpl({
                     ? "chat.queue.paused.error"
                     : "chat.queue.paused.generic",
             })}
+            {resumeError === null ? null : (
+              <span className="mt-0.5 block text-ui-sm text-destructive" role="alert">
+                {resumeError}
+              </span>
+            )}
           </span>
           {onResume ? (
             <Button

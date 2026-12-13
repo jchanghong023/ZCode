@@ -477,9 +477,9 @@ function AssistantHistoryStatus({
   return (
     <div className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)]/50 pb-2">
       <Status
-        data-testid={
-          collapsible ? testId(TID_CHAT_ASSISTANT_HISTORY_TRIGGER, segment.key) : undefined
-        }
+        // 测试与键位定位沿用同一标识；非折叠的 span 不暴露 data-history-open，
+        // 调用方据「属性缺席 ⇔ 无需点击」即可判断。
+        data-testid={testId(TID_CHAT_ASSISTANT_HISTORY_TRIGGER, segment.key)}
         data-history-open={collapsible ? String(open) : undefined}
         className="group/history-message inline-flex max-w-full items-center gap-2 text-left text-ui-base text-foreground-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]"
       >
@@ -576,6 +576,13 @@ function ConversationWorkSegmentFlow({
   // 整轮运行中只保留加载提示，过程内容展开；内部工具分组仍独立管理自己的收纳。
   const shouldShowHistoryStatus =
     !turnRunning && segment.workStatus !== undefined && segment.workStatus.state !== "running";
+  // 段头只有在「确实有可折叠的历史工作且当前不是强制展开」时才是按钮：
+  // 纯文本段没有 assistantHistory 项，强制展开段的 onOpenChange 也是 undefined，
+  // 两种情况套 CollapsibleTrigger 都会变成一个点了没有任何变化的假按钮。
+  const historyCollapsible =
+    !turnRunning &&
+    !segment.assistantHistoryDefaultOpen &&
+    segment.flowItems.some((item) => item.kind === "assistantHistory");
   const firstAssistantFlowItemIndex = segment.flowItems.findIndex(
     (item) => item.kind !== "userInput",
   );
@@ -637,13 +644,19 @@ function ConversationWorkSegmentFlow({
 
         return (
           <Fragment key={flowItemKeys[index]}>
-            {showHistoryStatus ? <AssistantHistoryStatus segment={segment} open={open} /> : null}
+            {showHistoryStatus ? (
+              <AssistantHistoryStatus
+                segment={segment}
+                open={open}
+                collapsible={historyCollapsible}
+              />
+            ) : null}
             {content}
           </Fragment>
         );
       })}
       {shouldShowHistoryStatus && firstAssistantFlowItemIndex < 0 ? (
-        <AssistantHistoryStatus segment={segment} open={open} />
+        <AssistantHistoryStatus segment={segment} open={open} collapsible={historyCollapsible} />
       ) : null}
     </Collapsible>
   );
@@ -1033,14 +1046,20 @@ function ConversationTurnGroupImpl({
     ],
   );
   // 轮尾摘要在当前组件渲染；在历史流子组件计算会让回复结束时读取到未定义变量。
+  // 回合头带 fileChanges 时仍从工作行派生文件清单：头部只有总数，若因此抑制派生，
+  // 展开区永远没有文件行，规格要求的可折叠列表与就地审查就丢了。头部总数仍优先展示。
   const toolFiles = useMemo(
     () =>
-      context.showToolFileSummary && !unit.isRunning && !unit.header?.fileChanges
+      context.showToolFileSummary &&
+      !unit.isRunning &&
+      // 办公模式对回合头文件摘要有既有取舍（整行不显示）；派生清单不应绕过它。
+      (!isOfficeMode || !unit.header?.fileChanges)
         ? getChatToolFileSummary(unit.assistantWorkRows, context.workspacePath)
         : undefined,
     [
       context.showToolFileSummary,
       context.workspacePath,
+      isOfficeMode,
       unit.header?.fileChanges,
       unit.isRunning,
       unit.assistantWorkRows,
@@ -1220,11 +1239,11 @@ function ConversationTurnGroupImpl({
             <OffPeakTurnCards cards={offPeakTurnCards} context={context} />
             {toolFiles ? (
               <ConversationFileSummaryPanel
-                header={{ fileChanges: toolFiles.details }}
+                header={{ fileChanges: unit.header?.fileChanges ?? toolFiles.details }}
                 details={toolFiles.details}
                 context={context}
                 readOnlyPatches={toolFiles.previews}
-                showTotals={toolFiles.showTotals}
+                showTotals={unit.header?.fileChanges ? true : toolFiles.showTotals}
               />
             ) : !isOfficeMode && unit.header?.fileChanges ? (
               <ConversationFileSummaryPanel header={unit.header} context={context} />

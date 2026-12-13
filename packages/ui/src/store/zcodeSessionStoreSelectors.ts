@@ -59,11 +59,8 @@ function createIdentityWorkspaceStateSeed(
     : new Set<string>();
   return {
     ...seededState,
-    // identity 首次写入时可以继承 workspace/draft 级展示种子，
-    // 但 task 状态只能按已持久化的 workspaceIdentity 做一次性迁移，不能动态合并 path 桶。
-    selectedSupplierKey: baseState.selectedSupplierKey,
-    isGhostSupplier: baseState.isGhostSupplier,
-    supplierMismatchReason: baseState.supplierMismatchReason,
+    // identity 首次写入时 task 状态只能按已持久化的 workspaceIdentity 做一次性迁移，
+    // 不能动态合并 path 桶。
     ...(migratedTaskIds.size > 0
       ? {
           optimisticTaskListByTaskId: copyTaskRecordEntries(

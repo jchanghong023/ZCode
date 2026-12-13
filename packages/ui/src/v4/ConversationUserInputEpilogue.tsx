@@ -36,9 +36,11 @@ export function ConversationUserInputEpilogue({ text }: { text: string }) {
   const label = intl.formatMessage({ id: "chat.userInput.epilogue.label" });
   return (
     <div data-v4-user-input-epilogue="true" className="flex min-w-0 flex-col gap-1">
+      {/* 这是承载展开操作的按钮，不是弱元信息：按 DESIGN.md 的可读性规则
+          用 text-ui-sm + 次级前景，避免 10px/subtlest 让人找不到尾注入口。 */}
       <button
         aria-expanded={open}
-        className="flex items-center gap-1 self-start rounded-md text-ui-xs text-foreground-subtlest transition-colors hover:text-foreground"
+        className="flex items-center gap-1 self-start rounded-md text-ui-sm text-foreground-subtle transition-colors hover:text-foreground"
         onClick={() => setOpen((current) => !current)}
         type="button"
       >

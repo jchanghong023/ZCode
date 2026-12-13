@@ -39,7 +39,9 @@ function contentTypeForRow(row: ConversationRow): ConversationSelectionContentTy
   return null;
 }
 
-const SUBAGENT_TOOL_NAMES = new Set(["Agent", "Task", "subagent"]);
+// Bugfix：AIReq 的子代理派工全部走 vibe_spawn，遗漏它会让引用丢失 agent 来源，
+// chip 也不显示「· Scan」；与 conversationAssistantWorkItems 的配对集合保持一致。
+const SUBAGENT_TOOL_NAMES = new Set(["Agent", "Task", "subagent", "vibe_spawn"]);
 
 /** Agent 工具行展示的是子 agent 的输出；引用带上 agent 类型，模型才能区分来源。 */
 function subagentTypeForRow(

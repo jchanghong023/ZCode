@@ -25,7 +25,7 @@ interface ConversationFileSummaryPanelProps {
   header: Pick<TurnHeaderRow, "fileChanges">;
   context: ConversationRowRenderContext;
   details?: V4ConversationFileChangesResult;
-  readOnlyPatches?: ReadonlyMap<string, string>;
+  readOnlyPatches?: ReadonlyMap<string, { patch: string; lineNumbersKnown: boolean }>;
   showTotals?: boolean;
 }
 
@@ -86,8 +86,31 @@ export function ConversationFileSummaryPanel({
     { count: String(summary?.files ?? 0) },
   );
   const isReverted = summary?.state === "reverted";
+  const totals = showTotals ? (
+    <span className="shrink-0 tabular-nums">
+      <span className="text-diff-added">+{summary?.additions}</span>{" "}
+      <span className="text-diff-removed">-{summary?.deletions}</span>
+    </span>
+  ) : null;
+  const revertedBadge = isReverted ? (
+    <span className="shrink-0 rounded-sm bg-input px-1.5 py-0.5 text-ui-xs text-foreground-subtle">
+      {intl.formatMessage({ id: "chat.changeSummary.reverted" })}
+    </span>
+  ) : null;
 
   if (!summary || summary.files <= 0) return null;
+
+  // 回合头只带总数时没有文件行可展开，也不能提供就地审查；此时只呈现静态总数，
+  // 不画 chevron/悬停，避免看起来可点却永远 disabled。
+  if (details === undefined) {
+    return (
+      <div className="flex h-10 items-center gap-3 border-y border-border px-1 text-ui-base text-foreground">
+        <span className="min-w-0 truncate font-medium">{filesChangedLabel}</span>
+        {totals}
+        {revertedBadge}
+      </div>
+    );
+  }
 
   // 摘要和展开的文件属于同一回合，沿正文排布，用分隔线区分层级。
   return (
@@ -102,7 +125,6 @@ export function ConversationFileSummaryPanel({
           <CollapsibleTrigger asChild>
             <button
               type="button"
-              disabled={details === undefined}
               className="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-left text-ui-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
               aria-label={intl.formatMessage({
                 id: open ? "chat.changeSummary.collapse" : "chat.changeSummary.expand",
@@ -116,17 +138,8 @@ export function ConversationFileSummaryPanel({
                 )}
               />
               <span className="min-w-0 truncate font-medium">{filesChangedLabel}</span>
-              {showTotals && (
-                <span className="shrink-0 tabular-nums">
-                  <span className="text-diff-added">+{summary.additions}</span>{" "}
-                  <span className="text-diff-removed">-{summary.deletions}</span>
-                </span>
-              )}
-              {isReverted ? (
-                <span className="shrink-0 rounded-sm bg-input px-1.5 py-0.5 text-ui-xs text-foreground-subtle">
-                  {intl.formatMessage({ id: "chat.changeSummary.reverted" })}
-                </span>
-              ) : null}
+              {totals}
+              {revertedBadge}
             </button>
           </CollapsibleTrigger>
         </div>
@@ -159,20 +172,10 @@ export function ConversationFileSummaryPanel({
                         "flex w-full items-center gap-1 px-2 py-2 text-left transition-colors",
                         canReview ? "cursor-pointer hover:bg-hover/30" : "cursor-default",
                       )}
+                      // Bug 根因：行容器内已有「审查 / 打开」两个真实按钮，再给容器 role=button
+                      // 会让读屏把嵌套按钮当成同一个按钮浏览。鼠标整行点击保留，键盘路径交给
+                      // 行内真实按钮，不再给容器伪造按钮角色和焦点。
                       onClick={canReview && !readOnly ? () => openDiff(item, context) : undefined}
-                      onKeyDown={
-                        canReview && !readOnly
-                          ? (event) => {
-                              // 行只处理自身的按键；拦截子按钮的冒泡会取消其原生键盘激活。
-                              if (event.target !== event.currentTarget) return;
-                              if (event.key !== "Enter" && event.key !== " ") return;
-                              event.preventDefault();
-                              openDiff(item, context);
-                            }
-                          : undefined
-                      }
-                      role={readOnly ? undefined : "button"}
-                      tabIndex={readOnly ? undefined : canReview ? 0 : -1}
                       title={item.path}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -262,7 +265,10 @@ export function ConversationFileSummaryPanel({
                             type: "patch",
                             path: item.path,
                             title: relativePath,
-                            patch: readOnlyPatch,
+                            patch: readOnlyPatch.patch,
+                            ...(readOnlyPatch.lineNumbersKnown
+                              ? {}
+                              : { lineNumbersKnown: false }),
                           }}
                           theme={context.theme}
                           codePreviewSettings={context.codePreviewSettings}

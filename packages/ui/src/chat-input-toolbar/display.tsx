@@ -137,7 +137,7 @@ export function resolveModeOptionIcon(value: unknown): LucideIcon {
     return ShieldAlertIcon;
   }
 
-  // Bugfix: build 会被本地化成“默认模式”，和 default 一样应使用常规确认图标。
+  // Bugfix: build 的文案是「变更前确认」，不是「默认模式」；两者都属常规确认模式，共用 HandIcon。
   if (typeof value === "string" && /^(default|build)$/i.test(value)) return HandIcon;
   if (typeof value === "string" && value.toLocaleLowerCase() === "plan") return NotepadText;
 

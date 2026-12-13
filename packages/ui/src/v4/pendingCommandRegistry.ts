@@ -318,6 +318,12 @@ export class PendingCommandRegistry {
       ) {
         continue;
       }
+      // Bug 根因：下面的 discarded 分支先于敏感摘要分流，resolveInteraction 的摘要条目
+      // 会被标成可恢复；摘要无法重发，只能像 applyAck 一样直接清账。
+      if (entry.replay.kind === "sensitiveDigest") {
+        void this.settleSensitive(entry, item.result);
+        continue;
+      }
       if (
         item.result.status === "failed" &&
         item.result.reasonCode === "fault.command.inputDiscardedOnRestart"
@@ -332,10 +338,6 @@ export class PendingCommandRegistry {
         continue;
       }
       entry = this.remapCreatedSession(entry, item.result);
-      if (entry.replay.kind === "sensitiveDigest") {
-        void this.settleSensitive(entry, item.result);
-        continue;
-      }
       if (item.result.status === "accepted" || item.result.status === "duplicate") {
         if (!this.acceptComposer(entry)) continue;
         this.clearRecovery(entry);

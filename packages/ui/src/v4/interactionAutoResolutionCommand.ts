@@ -1,16 +1,15 @@
 import type { CommandAck, CommandEnvelope } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
 import { createCommandEnvelope } from "@/v4/commandFactory.js";
-import { pendingCommandRegistry } from "@/v4/pendingCommandRegistry.js";
 
 type SendCommand = (envelope: CommandEnvelope) => Promise<CommandAck>;
 
-/** AskUserQuestion 弹窗和侧栏胶囊共用同一条幂等暂停命令。 */
+/** AskUserQuestion 弹窗的幂等暂停命令；幂等由 interactionId 与 tracker 释放重试保证。 */
 export async function sendInteractionAutoResolutionSnooze(params: {
   sessionId: string;
   interactionId: string;
   sendCommand: SendCommand;
-  source: "dialog" | "taskBadge";
+  source: "dialog";
   onCommandSettled?: (commandId: string) => void;
 }): Promise<boolean> {
   const envelope = createCommandEnvelope({
@@ -18,10 +17,8 @@ export async function sendInteractionAutoResolutionSnooze(params: {
     sessionId: params.sessionId,
     payload: { interactionId: params.interactionId },
   });
-  pendingCommandRegistry.record(envelope);
   try {
     const ack = await params.sendCommand(envelope);
-    pendingCommandRegistry.applyAck(envelope, ack);
     if (ack.status === "accepted" || ack.status === "duplicate" || ack.status === "noop") {
       return true;
     }

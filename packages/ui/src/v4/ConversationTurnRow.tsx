@@ -1,4 +1,5 @@
 import type { ConversationRow, ConversationRowTarget } from "@zcode/shared/zcode-protocol-v4";
+import { stripAssistantGenUiDirectives } from "@/gen-ui/contract.js";
 import type { AssistantPreviewCard } from "@/lib/assistantPreviewCards.js";
 import { extractPlanToolCallContent } from "@/lib/planToolCall.js";
 import { ConversationRowView } from "@/v4/ConversationRowView.js";
@@ -59,8 +60,8 @@ export function resolveAssistantCopyText(
 
   const segments =
     unit.assistantTextRows.length > 0
-      ? unit.assistantTextRows.map((segment) => segment.text)
-      : [unit.latestAssistantTextRow.text];
+      ? unit.assistantTextRows.map((segment) => stripAssistantGenUiDirectives(segment.text))
+      : [stripAssistantGenUiDirectives(unit.latestAssistantTextRow.text)];
   const includedSegments = new Set(segments);
   for (const row of unit.assistantWorkRows) {
     if (row.kind !== "toolCall" || row.toolName !== "ExitPlanMode") continue;

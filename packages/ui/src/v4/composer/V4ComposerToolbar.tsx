@@ -162,12 +162,8 @@ function V4ComposerModelControlsImpl({
 
   const modelGroupLabels = useMemo(
     () => ({
-      apiKeyLabel: intl.formatMessage({ id: "settings.modelProvider.apiKey" }),
       apiKeyBadgeLabel: intl.formatMessage({
         id: "settings.modelProvider.connectionMode.apiKeyBadge",
-      }),
-      codingPlanLabel: intl.formatMessage({
-        id: "settings.modelProvider.connectionMode.codingPlan",
       }),
       codingPlanBadgeLabel: intl.formatMessage({
         id: "settings.modelProvider.connectionMode.codingPlanBadge",
@@ -180,9 +176,6 @@ function V4ComposerModelControlsImpl({
       }),
       teamPlanBadgeLabel: intl.formatMessage({
         id: "settings.modelProvider.connectionMode.teamPlanBadge",
-      }),
-      teamPlanFallbackLabel: intl.formatMessage({
-        id: "settings.modelProvider.connectionMode.teamPlan",
       }),
     }),
     [intl],

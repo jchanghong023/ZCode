@@ -14,7 +14,6 @@ export interface ConversationTurnWorkStatus {
 
 export interface ConversationTurnWorkSegment {
   key: string;
-  triggerRow?: UserInputRow;
   flowItems: ConversationTurnFlowItem[];
   assistantWorkRows: AssistantWorkRow[];
   assistantHistoryRows: AssistantWorkRow[];
@@ -29,6 +28,7 @@ export function resolveConversationTurnWorkStatus(
   isRunning: boolean,
   durationMs: number | undefined,
   isInterrupted = false,
+  isFinalSegment = true,
 ): ConversationTurnWorkStatus | undefined {
   if (header?.executionKind === "controlOnly") return undefined;
   const hasWork =
@@ -37,11 +37,13 @@ export function resolveConversationTurnWorkStatus(
     (header?.executionKind === "agent" ? durationMs !== undefined : (durationMs ?? 0) > 0);
   if (!hasWork) return undefined;
   return {
+    // 失败是整轮终局：guide 多段时只有末段可以显示「失败」，此前已完成并产出正文的段
+    // 仍按已工作时长呈现；整轮失败上下文由 forceOpenHistory 展开，不靠每段重复标注。
     state: isRunning
       ? "running"
       : isInterrupted
         ? "interrupted"
-        : header?.state === "failed"
+        : header?.state === "failed" && isFinalSegment
           ? "failed"
           : "completed",
     ...(durationMs !== undefined ? { durationMs } : {}),
@@ -208,6 +210,7 @@ export function buildConversationTurnWorkSegments(options: {
       segmentRunning,
       segmentDurationMs,
       options.isInterrupted && segmentIndex === visualDrafts.length - 1,
+      segmentIndex === visualDrafts.length - 1,
     );
     const segmentKey =
       segmentIndex === 0
@@ -226,7 +229,6 @@ export function buildConversationTurnWorkSegments(options: {
     });
     return {
       key: segmentKey,
-      ...(segment.triggerRow ? { triggerRow: segment.triggerRow } : {}),
       flowItems,
       assistantWorkRows: segmentAssistantRows,
       assistantHistoryRows: segmentHistoryRows,

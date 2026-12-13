@@ -103,10 +103,6 @@
     display: none;
   }
 
-  .composer-thought-bubble {
-    animation: none;
-  }
-
   .composer-thought-slider-stop,
   .composer-thought-slider-thumb,
   .composer-thought-slider-fill,

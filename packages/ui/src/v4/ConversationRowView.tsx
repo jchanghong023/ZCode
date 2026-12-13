@@ -190,7 +190,7 @@ const UnreadableRowView = memo(function UnreadableRowView({
   );
 });
 
-/** 复制行文本：图标 ghost 按钮 + 1200ms 打勾态（对齐旧版 message copy）。
+/** 复制行文本：图标 ghost 按钮 + 1500ms 打勾态。
  *  label/tooltip 必须由调用方传入 i18n 文案，禁止硬编码语言。 */
 const CopyRowAction = memo(function CopyRowAction({
   text,
@@ -871,7 +871,8 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
     (!row.botGroupSource && conversationSelections.length > 0);
   // Bug 根因：旧逻辑只接受 schedule runId，导致用户点击「立即运行」产生的 manual run
   // 没有来源标识。两种合法 automation runId 都应展示；普通会话输入仍因解析失败而不展示。
-  const isScheduledAutomationPrompt = parseAutomationRunId(row.sourceCommandId ?? "") !== null;
+  // 来源文案必须跟随 runId 内嵌的 trigger：manual 与 schedule 是两条不同的来源事实。
+  const automationRun = parseAutomationRunId(row.sourceCommandId ?? "");
   const openPptxElementReference = useOpenPptxElementReference({
     workspacePath: context.workspacePath,
     workspaceIdentity: context.workspaceIdentity,
@@ -881,13 +882,20 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
 
   return (
     <RowShell rowId={row.rowId} className="group/user-row flex flex-col items-end">
-      {isScheduledAutomationPrompt ? (
+      {automationRun ? (
         <div
-          data-v4-user-input-automation-origin="schedule"
+          data-v4-user-input-automation-origin={automationRun.trigger}
           className="mb-1 flex max-w-xl items-center gap-1 text-ui-sm text-foreground-subtle"
         >
           <Clock data-cron-task-icon="true" aria-hidden="true" className="size-3.5 shrink-0" />
-          <span>{intl.formatMessage({ id: "chat.message.sentByScheduledTask" })}</span>
+          <span>
+            {intl.formatMessage({
+              id:
+                automationRun.trigger === "manual"
+                  ? "chat.message.sentByManualAutomation"
+                  : "chat.message.sentByScheduledTask",
+            })}
+          </span>
         </div>
       ) : null}
       {row.botGroupSource ? (
@@ -1156,7 +1164,9 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
       {row.state !== "streaming" && !hideActions && !deferActions ? (
         <ConversationAssistantTextActions
           rowId={row.rowId}
-          text={copyText ?? row.text}
+          // 复制必须等于所见：展示层已剥离 GenUI 指令，复制不能再回退到原始行文本。
+          // 此分支只在非 streaming 终态挂载，按完成态剥离即可。
+          text={copyText ?? stripAssistantGenUiDirectives(row.text)}
           createdAt={row.createdAt}
           compactForRemoteControl={context.compactForRemoteControl}
           retryTarget={

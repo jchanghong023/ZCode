@@ -1247,8 +1247,9 @@ function WorkflowStatusSection({
   return (
     <StatusSection
       section="workflow"
-      // 宿主不接管开合时同一条规则：有活 run 就默认打开（受控时由宿主按同一规则驱动）。
-      defaultOpen={runs.length > 0}
+      // 宿主不接管开合时同一条规则：有活 run 或只剩已结束目录时默认打开
+      // （受控时由宿主按同一规则驱动），否则目录入口藏在折叠区里，需再点一次分区标题。
+      defaultOpen={runs.length > 0 || endedRunCount > 0}
       open={open}
       onOpenChange={onOpenChange}
       separated={separated}
@@ -1695,9 +1696,9 @@ function StatusSummaryRow({
         aria-label={expandLabel}
         className="group inline-flex w-max max-w-full cursor-pointer flex-col items-stretch text-left text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-menu-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]"
         onClick={() => {
-          // 展开后看到的不能比胶囊还少：胶囊显示着工作流，就连同「工作流」分区一起打开——
-          // 哪怕读者先前手动折过它（点胶囊就是「给我看这个」）。
-          if (firstLiveRun) onOpenWorkflowSection?.();
+          // 展开后看到的不能比胶囊还少：胶囊显示着工作流（含只剩已结束 run 时的终态分支），
+          // 就连同「工作流」分区一起打开——哪怕读者先前手动折过它（点胶囊就是「给我看这个」）。
+          if (firstLiveRun || endedWorkflowRunCount > 0) onOpenWorkflowSection?.();
           onVariantChange?.("panel");
         }}
       >

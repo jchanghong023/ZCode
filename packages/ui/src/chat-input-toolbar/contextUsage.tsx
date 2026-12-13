@@ -95,7 +95,7 @@ const CONTEXT_PROGRESS_TONE_COLORS = [
 const PERCENT_MAX = 100;
 const CACHE_HIT_RATE_DISPLAY_THRESHOLD = 0.78;
 
-export function formatContextUsageTokenCount(
+function formatContextUsageTokenCount(
   value: number,
   locale: string,
   options: { maximumFractionDigits?: number } = {},
@@ -103,7 +103,7 @@ export function formatContextUsageTokenCount(
   return formatCompactTokenNumber(locale, value, options);
 }
 
-export function formatContextUsageSummary({
+function formatContextUsageSummary({
   locale,
   percent,
   size,
@@ -127,7 +127,7 @@ export function formatContextUsageSummary({
   )} (${percentageFormatter.format(percent)})`;
 }
 
-export function formatContextCacheHitRateLabel(
+function formatContextCacheHitRateLabel(
   hitRate: number | null | undefined,
   locale: string,
   options: { showBelowThreshold?: boolean; fixedFractionDigits?: number } = {},
@@ -177,7 +177,7 @@ const BREAKDOWN_SOURCE_ORDER: Record<ContextUsageBreakdownSource, number> = {
   mcp_tool_schemas: 6,
 };
 
-export function buildContextUsageBreakdownSegments(
+function buildContextUsageBreakdownSegments(
   breakdown: readonly ZCodeContextUsageBreakdownItem[] | undefined,
 ): ContextUsageBreakdownSegment[] {
   const charsBySource = new Map<ContextUsageBreakdownSource, number>();
@@ -206,9 +206,7 @@ export function buildContextUsageBreakdownSegments(
     );
 }
 
-export function buildContextUsageProgressSegments(
-  segments: readonly ContextUsageBreakdownSegment[],
-) {
+function buildContextUsageProgressSegments(segments: readonly ContextUsageBreakdownSegment[]) {
   return segments.map((segment, index) => ({
     id: segment.source,
     percent: segment.percent,

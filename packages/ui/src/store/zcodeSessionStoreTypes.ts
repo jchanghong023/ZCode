@@ -4,10 +4,7 @@
  * 从 zcodeSessionStore.ts 拆分出来，供 store 本体和 selectors / navigation 等子模块共享。
  */
 import {
-  buildNativeSupplierKey,
   ZCODE_AGENT_PROVIDER,
-  type ModelSelectionGhostReason,
-  type ModelSelectionResolution,
   type ZCodeProvider,
   type ZCodeTaskMeta,
   type ZCodeConfigOption,
@@ -30,7 +27,6 @@ export interface ElicitationFormDraft {
 
 export interface TaskUiState {
   elicitationRequest: ZCodeElicitationRequest | null;
-  pendingElicitationRequests: ZCodeElicitationRequest[];
   elicitationFormDraftsByRequestId: Record<string, ElicitationFormDraft>;
 }
 
@@ -50,12 +46,6 @@ export interface WorkspaceZCodeUIState {
   optimisticTaskListByTaskId: Record<string, ZCodeTaskMeta>;
   /** 当前 workspace 选中的 ZCode Agent provider */
   selectedProvider: ZCodeProvider;
-  /** 当前模型供应商选中键（native/custom/ghost） */
-  selectedSupplierKey: string;
-  /** 当前供应商是否为 ghost 态 */
-  isGhostSupplier: boolean;
-  /** 当前 ghost 态来源 */
-  supplierMismatchReason: ModelSelectionGhostReason | null;
 }
 
 export interface ZCodeSessionStoreState {
@@ -64,26 +54,6 @@ export interface ZCodeSessionStoreState {
   getWorkspaceState: (workspacePath: string, workspaceIdentity?: string) => WorkspaceZCodeUIState;
 
   invalidateDraftRuntime: (workspacePath: string, workspaceIdentity?: string) => void;
-  setModelSelectionResolution: (
-    workspacePath: string,
-    resolution: Pick<
-      ModelSelectionResolution,
-      "selectedSupplierKey" | "isGhostSupplier" | "supplierMismatchReason"
-    >,
-    workspaceIdentity?: string,
-  ) => void;
-  setTaskElicitationRequest: (
-    workspacePath: string,
-    taskId: string,
-    request: ZCodeElicitationRequest | null,
-    workspaceIdentity?: string,
-  ) => void;
-  removeTaskElicitationRequest: (
-    workspacePath: string,
-    taskId: string,
-    requestId: string,
-    workspaceIdentity?: string,
-  ) => void;
   setTaskElicitationFormDraft: (
     workspacePath: string,
     taskId: string,
@@ -104,17 +74,6 @@ export interface ZCodeSessionStoreState {
     workspaceIdentity?: string,
     status?: ConfigOptionsStatus,
   ) => void;
-  /** 首发晋升时把原生任务元数据写入乐观列表，供左侧任务列表立即显示。 */
-  upsertOptimisticTaskListItem: (
-    workspacePath: string,
-    task: ZCodeTaskMeta,
-    workspaceIdentity?: string,
-  ) => void;
-  removeOptimisticTaskListItem: (
-    workspacePath: string,
-    taskId: string,
-    workspaceIdentity?: string,
-  ) => void;
   /** 删除任务后同步回收选中态和乐观态，避免右侧继续展示已删除任务 */
   removeTaskState: (workspacePath: string, taskId: string, workspaceIdentity?: string) => void;
 }
@@ -127,7 +86,6 @@ export const FALLBACK_PROVIDER: ZCodeProvider = ZCODE_AGENT_PROVIDER;
 
 export const DEFAULT_TASK_UI_STATE: TaskUiState = {
   elicitationRequest: null,
-  pendingElicitationRequests: [],
   elicitationFormDraftsByRequestId: {},
 };
 
@@ -145,9 +103,6 @@ export function createDefaultWorkspaceState(
     taskConfigOptionsStatusByTaskId: {},
     optimisticTaskListByTaskId: {},
     selectedProvider,
-    selectedSupplierKey: buildNativeSupplierKey(selectedProvider),
-    isGhostSupplier: false,
-    supplierMismatchReason: null,
   };
 }
 

@@ -63,6 +63,8 @@ export function SelectionActionMenu({
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}
     >
+      {/* Bug 根因：全局清除系统 outline 后“添加到当前任务”只是原生按钮且只有 hover 样式，
+          键盘 Tab 到达时看不到焦点；菜单 overflow-hidden，用 inset ring 与同区控件一致。 */}
       {singleLimit ? (
         <div className="px-2.5 py-1.5 text-[var(--color-warning)]">
           {intl.formatMessage({ id: "chat.selections.limit.single" })}
@@ -71,7 +73,7 @@ export function SelectionActionMenu({
         <button
           type="button"
           data-conversation-selection-action="add-to-task"
-          className="min-w-0 px-2.5 py-1.5 hover:bg-menu-hover"
+          className="min-w-0 px-2.5 py-1.5 hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-input-border-focused"
           onClick={onAddToCurrentTask}
         >
           {intl.formatMessage({ id: "chat.selections.addToTask" })}

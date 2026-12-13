@@ -8,7 +8,6 @@ import {
 import { BrainIcon, ChevronDownIcon } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { cn } from "@/components/lib/utils.js";
-import { Button } from "@/components/ui/button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select.js";
 import type { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
@@ -21,13 +20,10 @@ import {
 } from "@/chat-input-toolbar/thoughtLevelOptions.js";
 import { RollingToolbarLabel } from "@/chat-input-toolbar/RollingToolbarLabel.js";
 
-type ThoughtLevelInteractionMode = "select" | "cycle";
-
 export function ThoughtLevelCycleControl({
   disabled,
   disabledReason,
   composerCollapsePriority,
-  interactionMode = "select",
   indicatorClassName,
   intl,
   labelVisibilityClassName = "hidden @xl/composer:inline-flex",
@@ -47,7 +43,6 @@ export function ThoughtLevelCycleControl({
   disabledReason?: string;
   /** 聊天输入框由统一布局 owner 收起文字，其他调用方保留原断点规则。 */
   composerCollapsePriority?: number;
-  interactionMode?: ThoughtLevelInteractionMode;
   indicatorClassName?: string;
   intl: ReturnType<typeof useZCodeIntl>["intl"];
   labelVisibilityClassName?: string;
@@ -156,15 +151,6 @@ export function ThoughtLevelCycleControl({
     return null;
   }
 
-  const handleClick = () => {
-    const nextIndex = !currentValueIsValid ? 0 : (currentIndex + 1) % entries.length;
-    const nextEntry = entries[nextIndex];
-    if (!nextEntry) {
-      return;
-    }
-    onValueChange(nextEntry.value);
-  };
-
   const armCurrentValueCommit = (value: string) => {
     if (!onCurrentValueCommit || value !== String(option.currentValue)) {
       return;
@@ -252,138 +238,108 @@ export function ThoughtLevelCycleControl({
     );
   }
 
-  if (interactionMode === "select") {
-    return (
-      <Select
-        open={open}
-        onOpenChange={handleSelectOpenChange}
-        value={String(option.currentValue)}
-        onValueChange={(value) => {
-          // Radix Select 在受控值与子项注册竞争时可能发出空值等未渲染值；
-          // 直接上抛会被调用方误当成用户切换档位。只接受已渲染 entries 中的值。
-          if (!entries.some((entry) => entry.value === value)) {
+  return (
+    <Select
+      open={open}
+      onOpenChange={handleSelectOpenChange}
+      value={String(option.currentValue)}
+      onValueChange={(value) => {
+        // Radix Select 在受控值与子项注册竞争时可能发出空值等未渲染值；
+        // 直接上抛会被调用方误当成用户切换档位。只接受已渲染 entries 中的值。
+        if (!entries.some((entry) => entry.value === value)) {
+          return;
+        }
+        onValueChange(value);
+      }}
+      disabled={disabled}
+    >
+      <ControlHintTooltip
+        title={effectiveTooltipTitle}
+        shortcut={shortcutLabel}
+        triggerRef={triggerRef}
+      >
+        <SelectTrigger
+          variant="ghost"
+          size="default"
+          indicator={
+            <ChevronDownIcon
+              className={cn(
+                "pointer-events-none size-3.5 text-foreground-subtle",
+                indicatorClassName,
+                composerCollapsePriority !== undefined &&
+                  "group-data-[composer-compact]/thought:hidden",
+              )}
+            />
+          }
+          className={cn(
+            "gap-1 rounded-lg px-1.5 py-1.5 text-ui-base",
+            composerTriggerClassName,
+            triggerClassName,
+          )}
+          aria-label={currentLabel}
+          data-chat-toolbar-popover-trigger="true"
+          data-composer-thought-control={composerCollapsePriority !== undefined || undefined}
+          data-composer-collapse-priority={composerCollapsePriority}
+          data-testid={TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER}
+        >
+          {triggerContent}
+        </SelectTrigger>
+      </ControlHintTooltip>
+      <SelectContent
+        position="popper"
+        side="top"
+        align="start"
+        sideOffset={4}
+        collisionPadding={8}
+        onCloseAutoFocus={(event) => {
+          if (!restoreFocusSelector) {
+            // Automations 没有聊天输入框可恢复；保留 Radix 默认行为，
+            // 让键盘焦点回到触发器，而不是 preventDefault 后掉到 body。
             return;
           }
-          onValueChange(value);
+          event.preventDefault();
+          if (
+            !shouldRestoreChatInputFocusAfterPickerClose({
+              isCoarseTouchDevice: isCoarseTouchDevice(),
+            })
+          ) {
+            return;
+          }
+          const input = document.querySelector<HTMLElement>(restoreFocusSelector);
+          input?.focus();
         }}
-        disabled={disabled}
       >
-        <ControlHintTooltip
-          title={effectiveTooltipTitle}
-          shortcut={shortcutLabel}
-          triggerRef={triggerRef}
-        >
-          <SelectTrigger
-            variant="ghost"
-            size="default"
-            indicator={
-              <ChevronDownIcon
-                className={cn(
-                  "pointer-events-none size-3.5 text-foreground-subtle",
-                  indicatorClassName,
-                  composerCollapsePriority !== undefined &&
-                    "group-data-[composer-compact]/thought:hidden",
-                )}
-              />
+        {entries.map((entry) => (
+          <SelectItem
+            key={entry.value}
+            value={entry.value}
+            onClick={onCurrentValueCommit ? () => armCurrentValueCommit(entry.value) : undefined}
+            onPointerUp={
+              onCurrentValueCommit
+                ? (event) => {
+                    if (event.button === 0 && event.pointerType === "mouse") {
+                      armCurrentValueCommit(entry.value);
+                    }
+                  }
+                : undefined
             }
-            className={cn(
-              "gap-1 rounded-lg px-1.5 py-1.5 text-ui-base",
-              composerTriggerClassName,
-              triggerClassName,
-            )}
-            aria-label={currentLabel}
-            data-chat-toolbar-popover-trigger="true"
-            data-composer-thought-control={composerCollapsePriority !== undefined || undefined}
-            data-composer-collapse-priority={composerCollapsePriority}
-            data-testid={TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER}
+            onKeyDown={
+              onCurrentValueCommit
+                ? (event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      armCurrentValueCommit(entry.value);
+                    }
+                  }
+                : undefined
+            }
+            data-testid={testId(TID_CHAT_THOUGHT_LEVEL_SELECT_ITEM, entry.value)}
           >
-            {triggerContent}
-          </SelectTrigger>
-        </ControlHintTooltip>
-        <SelectContent
-          position="popper"
-          side="top"
-          align="start"
-          sideOffset={4}
-          collisionPadding={8}
-          onCloseAutoFocus={(event) => {
-            if (!restoreFocusSelector) {
-              // Automations 没有聊天输入框可恢复；保留 Radix 默认行为，
-              // 让键盘焦点回到触发器，而不是 preventDefault 后掉到 body。
-              return;
-            }
-            event.preventDefault();
-            if (
-              !shouldRestoreChatInputFocusAfterPickerClose({
-                isCoarseTouchDevice: isCoarseTouchDevice(),
-              })
-            ) {
-              return;
-            }
-            const input = document.querySelector<HTMLElement>(restoreFocusSelector);
-            input?.focus();
-          }}
-        >
-          {entries.map((entry) => (
-            <SelectItem
-              key={entry.value}
-              value={entry.value}
-              onClick={onCurrentValueCommit ? () => armCurrentValueCommit(entry.value) : undefined}
-              onPointerUp={
-                onCurrentValueCommit
-                  ? (event) => {
-                      if (event.button === 0 && event.pointerType === "mouse") {
-                        armCurrentValueCommit(entry.value);
-                      }
-                    }
-                  : undefined
-              }
-              onKeyDown={
-                onCurrentValueCommit
-                  ? (event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        armCurrentValueCommit(entry.value);
-                      }
-                    }
-                  : undefined
-              }
-              data-testid={testId(TID_CHAT_THOUGHT_LEVEL_SELECT_ITEM, entry.value)}
-            >
-              <span className="first-letter:uppercase">
-                {getThoughtLevelLabel(intl, provider, option, entry)}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  }
-
-  return (
-    <ControlHintTooltip
-      title={effectiveTooltipTitle}
-      shortcut={shortcutLabel}
-      triggerRef={triggerRef}
-    >
-      <Button
-        type="button"
-        variant="ghost"
-        size="default"
-        disabled={disabled}
-        data-chat-toolbar-popover-trigger="true"
-        data-composer-thought-control={composerCollapsePriority !== undefined || undefined}
-        data-composer-collapse-priority={composerCollapsePriority}
-        data-testid={TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER}
-        className={cn(
-          "gap-1 rounded-lg px-1.5 py-1.5 text-ui-base",
-          composerTriggerClassName,
-          triggerClassName,
-        )}
-        aria-label={currentLabel}
-        onClick={handleClick}
-      >
-        {triggerContent}
-      </Button>
-    </ControlHintTooltip>
+            <span className="first-letter:uppercase">
+              {getThoughtLevelLabel(intl, provider, option, entry)}
+            </span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

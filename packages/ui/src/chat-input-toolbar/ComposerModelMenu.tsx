@@ -141,14 +141,22 @@ export function ComposerModelMenu({
   const catalogPending = groups.length === 0 && Boolean(normalizedValue);
   const showEffort = !options.modelOnly && (options.levels.length > 0 || catalogPending);
   const [hoveredStop, setHoveredStop] = useState<string | null>(null);
+  // 修复：拖动/连按方向键时 onChange 逐档提交，最后的松手值会被在途守卫丢弃。
+  // 拖动期间只在本地更新视觉，松手或按键抬起时才提交最终档位。
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const effectiveIndex = dragIndex ?? currentIndex;
+  const effectiveLevel = options.levels[effectiveIndex];
+  const headingLabel = currentGroupSelected && effectiveLevel ? effectiveLevel.label : "—";
   const sliderDisabled =
     Boolean(options.providerMenu?.pending) || !currentGroupSelected || options.levels.length < 2;
   const sliderProgress =
-    options.levels.length > 1 && currentIndex >= 0 && currentGroupSelected
-      ? (currentIndex / (options.levels.length - 1)) * 100
+    options.levels.length > 1 && effectiveIndex >= 0 && currentGroupSelected
+      ? (effectiveIndex / (options.levels.length - 1)) * 100
       : 0;
   const sliderFilled =
-    currentGroupSelected && currentIndex >= 0 && !isNoThoughtLevel(options.levels[currentIndex]!);
+    currentGroupSelected &&
+    effectiveIndex >= 0 &&
+    !isNoThoughtLevel(options.levels[effectiveIndex]!);
   const selectSliderValue = (index: number) => {
     const level = options.levels[index];
     if (!sliderDisabled && level && level.value !== options.value)
@@ -208,7 +216,7 @@ export function ComposerModelMenu({
               >
                 <ComposerEffortHeading
                   label={options.effortLabel}
-                  value={currentGroupSelected ? label : "—"}
+                  value={headingLabel}
                   shortcut={options.effortShortcutLabel}
                 />
                 <div
@@ -234,7 +242,7 @@ export function ComposerModelMenu({
                       <div className="absolute inset-0 rounded-full border border-foreground/10" />
                       <div
                         className="composer-thought-slider-fill absolute inset-y-0 left-0 overflow-hidden rounded-full"
-                        data-max={sliderFilled && currentIndex === options.levels.length - 1}
+                        data-max={sliderFilled && effectiveIndex === options.levels.length - 1}
                         data-highspeed={highspeed && currentGroupSelected}
                         style={{
                           width: sliderFilled
@@ -243,7 +251,7 @@ export function ComposerModelMenu({
                         }}
                       >
                         {sliderFilled &&
-                        currentIndex === options.levels.length - 1 &&
+                        effectiveIndex === options.levels.length - 1 &&
                         !sliderDisabled ? (
                           <div
                             data-testid="composer-thought-bubbles"
@@ -276,7 +284,7 @@ export function ComposerModelMenu({
                         <span
                           key={level.value}
                           data-composer-thought-stop
-                          data-filled={sliderFilled && index <= currentIndex}
+                          data-filled={sliderFilled && index <= effectiveIndex}
                           data-hovered={
                             !sliderDisabled && hoveredStop === `${normalizedValue}:${level.value}`
                           }
@@ -295,12 +303,12 @@ export function ComposerModelMenu({
                     min={0}
                     max={Math.max(0, options.levels.length - 1)}
                     step={1}
-                    value={Math.max(0, currentIndex)}
+                    value={Math.max(0, effectiveIndex)}
                     // 目录在调档后会短暂重读；原生 disabled 会移走焦点，后续方向键落到菜单。
                     // 用 aria-disabled 保留焦点，等待期间通过事件与提交入口阻止交互。
                     aria-disabled={sliderDisabled}
                     aria-label={options.effortLabel}
-                    aria-valuetext={currentGroupSelected ? label : "—"}
+                    aria-valuetext={headingLabel}
                     data-testid="composer-thought-slider"
                     data-levels={JSON.stringify(options.levels.map((level) => level.value))}
                     className="composer-thought-range absolute inset-0 m-0 h-8 w-full cursor-pointer appearance-none bg-transparent outline-none aria-disabled:cursor-default"
@@ -350,13 +358,19 @@ export function ComposerModelMenu({
                           "PageUp",
                           "PageDown",
                         ].includes(event.key)
-                      )
+                      ) {
                         selectSliderValue(Number(event.currentTarget.value));
+                        setDragIndex(null);
+                      }
                     }}
                     onPointerUp={(event) => {
                       selectSliderValue(Number(event.currentTarget.value));
+                      setDragIndex(null);
                     }}
-                    onChange={(event) => selectSliderValue(Number(event.currentTarget.value))}
+                    // 拖动中只改本地视觉；逐档提交会把最终档位丢在在途守卫里。
+                    onChange={(event) => setDragIndex(Number(event.currentTarget.value))}
+                    onPointerCancel={() => setDragIndex(null)}
+                    onBlur={() => setDragIndex(null)}
                   />
                 </div>
               </DropdownMenuItem>

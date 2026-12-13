@@ -106,7 +106,6 @@ export interface V4PaneConversationProviderProps {
   /** 显式传入才保留当前会话；未传的侧面板仍在断线时卸载。null 表示草稿。 */
   sessionId?: string | null;
   unavailableFallback?: ReactNode;
-  disconnectedBanner?: ReactNode;
 }
 
 /**
@@ -125,7 +124,6 @@ export function V4PaneConversationProvider({
   children,
   sessionId,
   unavailableFallback,
-  disconnectedBanner,
 }: V4PaneConversationProviderProps) {
   const baseConnection = useContext(V4BaseConnectionContext);
   const targetResolution = useWorkspaceServicesResolution(
@@ -150,7 +148,6 @@ export function V4PaneConversationProvider({
     >
       <RemoteConversationAvailability
         available={targetResolution.rpcReady && (baseConnection?.available ?? true)}
-        banner={disconnectedBanner}
       >
         {children}
       </RemoteConversationAvailability>

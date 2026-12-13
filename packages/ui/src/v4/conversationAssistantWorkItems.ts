@@ -339,7 +339,7 @@ export function getChatToolFileSummary(rows: readonly AssistantWorkRow[], worksp
       patches: [];
     }
   >();
-  const previews = new Map<string, string>();
+  const previews = new Map<string, { patch: string; lineNumbersKnown: boolean }>();
   let showTotals = true;
   for (const row of rows) {
     if (
@@ -352,8 +352,14 @@ export function getChatToolFileSummary(rows: readonly AssistantWorkRow[], worksp
       const path = summaryFilePath(file.path, workspacePath);
       // 没有完整的轮次快照时，展示每个文件最后一次工具操作的预览行数，不伪造净差异。
       if (!file.changeStat) showTotals = false;
-      if (file.patch) previews.set(path, file.patch);
-      else previews.delete(path);
+      if (file.patch) {
+        previews.set(path, {
+          patch: file.patch,
+          lineNumbersKnown: file.patchLineNumbersKnown !== false,
+        });
+      } else {
+        previews.delete(path);
+      }
       files.set(path, {
         path,
         additions: file.changeStat?.added ?? 0,

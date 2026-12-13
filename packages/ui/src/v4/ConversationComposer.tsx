@@ -658,9 +658,9 @@ function ConversationComposerImpl({
   const isMobileTextInputViewport = useIsMobileTextInputViewport();
   const primaryModifierPressed = usePrimaryFollowupModifier();
   const appleKeyboardPlatform = isAppleKeyboardPlatform();
-  // Bugfix：M3 删除旧 ChatView 后，M5 只恢复了桌面端的 false 硬编码，已登记的手机远控
-  // 接线没有补回，导致 Enter 误发送。恢复旧语义：手机视口下 Enter 换行并用按钮发送；
-  // 桌面端仍由 resolveChatEnterSubmits 的视口门禁保持 Enter 发送。
+  // Enter 发送是主规格（web-agent-chat「Enter 发送，Shift + Enter 换行」）。仅未绑定会话的
+  // AIReq 在 streamingChoice 时让 Enter 换行，由「加入队列」按钮显式提交；手机个人 Chat 走
+  // ChatComposer，子对话输入器由 SessionPane 按手机视口单独关闭 Enter 发送。本组件不按视口改发送键。
   const enterSubmits = resolveChatEnterSubmits({
     preferEnterNewline: !sessionBoundInput && snapshot?.inputRouting.mode === "streamingChoice",
   });
@@ -1895,7 +1895,7 @@ function ConversationComposerImpl({
                         data-testid={testId(TID_V4_ATTACHMENT_UPLOAD_PROGRESS, attachment.id)}
                         role={attachment.uploadStatus === "failed" ? "alert" : "status"}
                         aria-label={uploadStatusLabel}
-                        className="absolute inset-0 grid place-items-center rounded-lg bg-background/85 text-[7px] font-semibold text-foreground"
+                        className="absolute inset-0 grid place-items-center rounded-lg bg-background/85 text-ui-2xs font-semibold text-foreground"
                       >
                         <svg
                           aria-hidden="true"
@@ -2582,7 +2582,7 @@ function ConversationComposerImpl({
             </Button>
           </DialogClose>
           <DialogHeader className="gap-3 pr-8">
-            <DialogTitle className="text-xl font-semibold sm:text-2xl">
+            <DialogTitle className="text-ui-xl font-semibold">
               {intl.formatMessage({ id: "chat.queue.sendConfirm.title" })}
             </DialogTitle>
             <DialogDescription className="text-ui-base sm:text-ui-lg">

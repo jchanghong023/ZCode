@@ -172,12 +172,22 @@ function WorkflowNotificationBaseRow({
 }) {
   const { intl } = useZCodeIntl();
 
+  const isEscalation = notification.kind === "escalation";
+
+  // kindLabel + primaryText + 展开体，按三类通知分别铸造。
+  const escalationView = isEscalation
+    ? escalationState(pendingQids, notification.qid)
+    : undefined;
+
   // 等待时长要在没有事件流时也照走（停驻的 run 恰恰不发事件），按固定间隔喂新的"现在"。
+  // Bugfix: 只有升级行处于 waiting 才消费 now，原实现让终态/停驻/阻塞行也每 30 秒全量重渲。
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (escalationView !== "waiting") return undefined;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [escalationView]);
 
   const openRunLink = useMemo(
     () =>
@@ -193,12 +203,8 @@ function WorkflowNotificationBaseRow({
     [intl, onOpenRun],
   );
 
-  const isEscalation = notification.kind === "escalation";
   const isStall = notification.kind === "stall";
   const isBlocked = notification.kind === "blocked";
-
-  // kindLabel + primaryText + 展开体，按三类通知分别铸造。
-  const escalationView = isEscalation ? escalationState(pendingQids, notification.qid) : undefined;
 
   // stopped 的原因词跟在 kindLabel 后。
   const stopReason =

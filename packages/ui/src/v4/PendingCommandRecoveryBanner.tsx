@@ -26,10 +26,12 @@ export const PendingCommandRecoveryBanner = memo(function PendingCommandRecovery
       <p className="min-w-0 flex-1">
         {intl.formatMessage({ id: "chat.pendingCommand.discarded" })}
       </p>
+      {/* Bug 根因：全局清掉了系统 outline，这两个原生按钮只有 hover 样式，键盘 Tab
+          到恢复决策时看不到焦点落点。补上与同区控件一致的 focus-visible ring。 */}
       {hasReplayPayload && onResend ? (
         <button
           type="button"
-          className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-primary-foreground hover:bg-primary/80"
+          className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-primary-foreground hover:bg-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           onClick={onResend}
         >
           {intl.formatMessage({ id: "chat.pendingCommand.resend" })}
@@ -37,7 +39,7 @@ export const PendingCommandRecoveryBanner = memo(function PendingCommandRecovery
       ) : null}
       <button
         type="button"
-        className="shrink-0 rounded-md px-2 py-1 text-foreground-subtle hover:bg-hover"
+        className="shrink-0 rounded-md px-2 py-1 text-foreground-subtle hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         onClick={onDismiss}
       >
         {intl.formatMessage({ id: "chat.pendingCommand.dismiss" })}

@@ -61,9 +61,14 @@ export function ConversationWorkflowDigests({
             ? () => context.onResumeWorkflowRun?.(runId, name)
             : undefined;
         // 取消只有一条路径：详情页也走的 cancelBackgroundWork {workId ≡ runId}。
+        // 行上下文把返回值声明成 void（其他宿主不需要），但 SessionPane 的实现会回传
+        // ACK 接纳与否；Stop 只有拿到 false 才能在宿主拒绝/断连时复位，否则会永久禁用。
+        const cancelBackgroundWork = context.onCancelBackgroundWork as
+          | ((workId: string) => boolean | void | Promise<boolean | void>)
+          | undefined;
         const onCancel =
-          context.onCancelBackgroundWork && summary?.status === "running"
-            ? () => context.onCancelBackgroundWork?.(runId)
+          cancelBackgroundWork && summary?.status === "running"
+            ? () => cancelBackgroundWork(runId)
             : undefined;
         const onOpenPill =
           context.onOpenWorkflowActor && sessionId && summary?.run

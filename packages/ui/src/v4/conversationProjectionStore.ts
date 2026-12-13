@@ -74,7 +74,8 @@ function hasAcceptedInputProjection(
 export type ConversationStoreStatus =
   // subscribe 在途（首连或断档重订阅）。
   | "connecting"
-  // 已订阅且帧连续。
+  // 订阅 ACK 后即为 live，初始帧是否已到看 projectionReady；
+  // recovery 期间保持 live，当前快照水位就是恢复点。
   | "live"
   // subscribe 失败，等待 retry()。
   | "error"
@@ -419,6 +420,15 @@ export class ConversationProjectionStore {
   }
 
   /**
+   * Bug 根因：subscribe 失败只写 status=error，但被保留的旧订阅可能仍在交付快照/delta；
+   * 数据已续流时继续显示错误面板并把 runtimeReady 压成 false，用户须再点一次重连。
+   * 合法帧真正 apply 后让状态与数据一致；没有任何帧可读时才保留错误态。
+   */
+  private liveOnAppliedFrame(): { status?: "live"; lastError?: null } {
+    return this.state.status === "error" ? { status: "live", lastError: null } : {};
+  }
+
+  /**
    * 发起/重发订阅。base 取自当前 snapshot 水位（水位不变量：仅当真持有该时刻
    * 一致状态才携带）；forceSnapshot 用于 resume 续传帧仍断档的兜底，丢 base 要全量。
    */
@@ -618,6 +628,7 @@ export class ConversationProjectionStore {
         // snapshot 整体替换后 real-user query 集合可能已变，终态缓存必须失效。
         turnNavigatorDirectoryRevision: this.state.turnNavigatorDirectoryRevision + 1,
         subagentDirectoryRevision: this.state.subagentDirectoryRevision + 1,
+        ...this.liveOnAppliedFrame(),
       });
       this.subscriptionHasAppliedBase = true;
       this.reconcileOptimistic(snapshot);
@@ -692,6 +703,7 @@ export class ConversationProjectionStore {
       )
         ? { subagentDirectoryRevision: this.state.subagentDirectoryRevision + 1 }
         : {}),
+      ...this.liveOnAppliedFrame(),
     });
     this.subscriptionHasAppliedBase = true;
     this.reconcileOptimistic(next);

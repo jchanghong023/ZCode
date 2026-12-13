@@ -880,7 +880,11 @@ export function useDraftConfigControl(params: {
   };
 }
 
-/** createSession payload 的草稿 config 片段（无选择时返回空对象，不携带 config 键）。 */
+/**
+ * createSession payload 的草稿 config 片段。
+ * draftConfig 为空对象时不携带 config；否则原样携带（含调用方传入的空串），
+ * 调用方需自行确保其中是有效选择。
+ */
 export function buildDraftCreateConfigPayload(
   draftConfig: Partial<SessionConfigState>,
   appFollowupMode?: SessionConfigState["followupMode"] | null,

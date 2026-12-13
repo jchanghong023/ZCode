@@ -127,6 +127,14 @@ export function V4InteractionDialogs({
     committedMode?: "guarded" | "yolo";
   } | null>(null);
   const permissionResponseFlight = useRef<string | null>(null);
+  // 极简 userInput 弹窗没有权限窗的 flight 守卫与失败回执：按钮可双击重复发送，
+  // resolveInteraction 被拒时窗口也毫无提示。这里按 interaction 记录在途/失败状态。
+  const [userInputResponse, setUserInputResponse] = useState<{
+    interactionId: string;
+    pending: boolean;
+    failed: boolean;
+  } | null>(null);
+  const userInputResponseFlight = useRef<string | null>(null);
 
   const resolveInteraction = useCallback(
     async (
@@ -407,11 +415,28 @@ export function V4InteractionDialogs({
     ...pending,
     payload: pending.payload,
   });
+  const userInputState =
+    userInputResponse?.interactionId === pending.interactionId ? userInputResponse : null;
   return (
+    // 连续 userInput 会复用同一组件实例；按 interaction 重建，避免上一问的未提交草稿
+    // 串到下一问被误提交。
     <V4UserInputDialog
+      key={pending.interactionId}
       model={model}
+      pending={userInputState?.pending ?? false}
+      {...(userInputState?.failed
+        ? { error: intl.formatMessage({ id: "chat.error.sendFailed" }) }
+        : {})}
       onSubmit={(answer) => {
-        void resolveInteraction(pending.interactionId, answer);
+        const interactionId = pending.interactionId;
+        if (userInputResponseFlight.current === interactionId) return;
+        userInputResponseFlight.current = interactionId;
+        setUserInputResponse({ interactionId, pending: true, failed: false });
+        void resolveInteraction(interactionId, answer).then(({ accepted }) => {
+          if (userInputResponseFlight.current !== interactionId) return;
+          userInputResponseFlight.current = null;
+          setUserInputResponse({ interactionId, pending: false, failed: !accepted });
+        });
       }}
     />
   );

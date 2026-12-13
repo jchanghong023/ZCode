@@ -33,6 +33,9 @@ function isTransientReadError(cause: unknown): boolean {
   const error = cause as { code?: unknown; name?: unknown; message?: unknown };
   return (
     ["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "EAI_AGAIN"].includes(String(error.code)) ||
+    // Bugfix: channelClient 的断线错误是 name=ConnectionClosed、message=RPC transport closed，
+    // 过去未命中任何条件，首读期间的断线不会走注释承诺的两次重读。
+    (error.name === "ConnectionClosed" && String(error.message) === "RPC transport closed") ||
     (error.name === "TypeError" &&
       ["Failed to fetch", "fetch failed", "Load failed"].includes(String(error.message)))
   );

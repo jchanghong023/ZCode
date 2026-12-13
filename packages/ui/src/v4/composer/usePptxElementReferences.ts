@@ -33,26 +33,26 @@ export function usePptxElementReferences(options: {
     listenAddToChatEvents = true,
     scopeId = null,
   } = options;
-  const [references, setReferences] = useState<readonly PptxElementReference[]>([]);
   const workspaceKey = getPptxElementReferenceWorkspaceKey(workspacePath, workspaceIdentity);
   const scopeKey = pptxScopeKey(workspaceKey, remoteSessionId, scopeId);
+  const [references, setReferences] = useState<readonly PptxElementReference[]>(
+    () => scopedPptxElementReferences.get(scopeKey) ?? [],
+  );
   const referencesRef = useRef(references);
   referencesRef.current = references;
-  const scopeKeyRef = useRef<string | null>(null);
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const [renderedScopeKey, setRenderedScopeKey] = useState(scopeKey);
 
-  useEffect(() => {
-    const previousKey = scopeKeyRef.current;
-    if (previousKey === scopeKey) return;
-    if (previousKey !== null) {
-      if (referencesRef.current.length > 0)
-        scopedPptxElementReferences.set(previousKey, referencesRef.current);
-      else scopedPptxElementReferences.delete(previousKey);
-    }
-    scopeKeyRef.current = scopeKey;
-    const restored = scopedPptxElementReferences.get(scopeKey) ?? [];
-    scopedPptxElementReferences.delete(scopeKey);
-    setReferences(restored);
-  }, [scopeKey]);
+  // Bugfix：切草稿 scope 必须在渲染阶段同步换出引用。放在被动 effect 里，
+  // 首帧在绘制后才恢复，会把上一会话未发送的 PPTX 引用短暂画进新会话。
+  if (renderedScopeKey !== scopeKey) {
+    if (references.length > 0)
+      scopedPptxElementReferences.set(renderedScopeKey, references);
+    else scopedPptxElementReferences.delete(renderedScopeKey);
+    setRenderedScopeKey(scopeKey);
+    setReferences(scopedPptxElementReferences.get(scopeKey) ?? []);
+  }
   useEffect(
     () => () => {
       const key = scopeKeyRef.current;
