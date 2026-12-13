@@ -42,6 +42,7 @@ function bootstrap(revision = 1): AIReqRemoteBootstrap {
       canSendToRedZone: true,
       canAccessCloudComments: true,
       canEditCloudRequirements: true,
+      canDeleteCloudRequirements: false,
       canConfigureProjectRepository: false,
     },
     initialProjectId: "project-a",
@@ -180,11 +181,11 @@ describe("AIReq frontend data source", () => {
     expect(remote.listenerCount()).toBe(0);
   });
 
-  it("refuses an incompatible contract without leaving a subscribed source", async () => {
+  it("refuses the pre-delete-capability contract without leaving a subscribed source", async () => {
     const remote = serviceDouble();
     remote.metadata.current = {
       ...bootstrap(),
-      contractVersion: 999 as typeof AIREQ_CONTRACT_VERSION,
+      contractVersion: 50 as typeof AIREQ_CONTRACT_VERSION,
     };
     await expect(createRemoteAIReqDataSource(remote.services, identity)).rejects.toThrow(
       "版本不兼容",
@@ -212,6 +213,28 @@ describe("AIReq frontend data source", () => {
         "session-b",
       ]);
       expect(target).toEqual({ ...sessionTarget, srId: "SR-002" });
+    } finally {
+      await source.dispose();
+    }
+  });
+
+  it("keeps the loaded workspace when an Agent-less link takes the backend-selected phase", async () => {
+    const remote = serviceDouble();
+    const ir = { projectId: "project-b", irId: "ir-b" };
+    const target: AIReqSelection = { ...ir, srId: "SR-002" };
+    const session = { ...ir, sessionId: "session-b", phase: "solution" } as const;
+    remote.call.mockResolvedValue({ ...workflow(ir.projectId), session });
+    const source = await createRemoteAIReqDataSource(remote.services, identity);
+    try {
+      const view = await source.readWorkflow(target);
+      expect(source.resolveSession(view, target)).toEqual(session);
+      const resolved: AIReqSelection = { ...target, discussionPhase: "solution" };
+      expect(source.resolveSession(view, resolved)).toEqual(session);
+      expect(source.resolveWorkspace(view, resolved)).toEqual(workspace(ir.projectId));
+      expect(
+        source.resolveSession(view, { ...target, discussionPhase: "requirements" }),
+      ).toBeUndefined();
+      expect(source.resolveSession(view, { ...resolved, srId: "SR-003" })).toBeUndefined();
     } finally {
       await source.dispose();
     }

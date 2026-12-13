@@ -29,6 +29,16 @@
           {%- break -%}
         {%- endif -%}
       {%- endfor -%}
+    {%- elif not chat and raw is iterable and raw is not string
+      and prompt is starting_with("AIReq E2E PNG attachment")
+      and prompt is containing('{"attachment":"discussion-reference.pdf","content":"%PDF-1.4') -%}
+      {#- OMP converts the 1×1 upload to this WebP before the provider call. -#}
+      {%- for part in raw -%}
+        {%- if part.type == "image_url" and part.image_url.url == "data:image/webp;base64,UklGRrAAAABXRUJQVlA4WAoAAAAQAAAAxwAAxwAAQUxQSBQAAAABBxAREVCQtgFT//a7E9H/5P57CFZQOCB2AAAAUAwAnQEqyADIAD5tNplJpCMioSBIAIANiWlu4XaxG0AT2vRVwgyCGqpNdtouEGQQ1VJrttFwgyCGqpNdtouEGQQ1VJrttFwgyCGqpNdtouEGQQ1VJrttFwgyCGqpNdtouEGQQ1VJrttFnAAA/v/WAAAAAAAAAA==" -%}
+          native-aireq-png
+          {%- break -%}
+        {%- endif -%}
+      {%- endfor -%}
     {%- endif -%}
   {%- elif last.role == "tool" -%}
     {%- set id = last.tool_call_id | default(value="") -%}

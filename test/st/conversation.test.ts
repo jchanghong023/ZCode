@@ -89,7 +89,7 @@ it("native send completes with canonical rows, query receipt and real owned fram
       sessionId: native.sessionId,
       limit: 200,
     });
-    v4ConversationRowsRangeResultSchema.omit({ atSeq: true }).strict().parse(rows);
+    v4ConversationRowsRangeResultSchema.strict().parse(rows);
     const inputs = rows.rows.filter(
       (row) => row.kind === "userInput" && row.sourceCommandId === id,
     );

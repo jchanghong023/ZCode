@@ -102,6 +102,6 @@ describe("requirement object links", () => {
     const parsed = readObjectLink(link);
     if (!parsed || parsed === "invalid") throw new Error("无法读取未分配 Release 的需求链接");
     expect(parsed.releaseId).toBeUndefined();
-    expect(selectionFromObjectLink(parsed)).toEqual({ ...target, discussionPhase: "requirements" });
+    expect(selectionFromObjectLink(parsed)).toEqual(target);
   });
 });

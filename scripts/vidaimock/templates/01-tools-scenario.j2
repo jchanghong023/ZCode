@@ -42,6 +42,8 @@
       {%- set output_tag = self::read_tag(messages=messages, id="e2e-parent-read-written", path="parent-tools-output.txt") -%}
       {%- if seed_tag is matching("^[0-9A-F]{4}$") and output_tag is matching("^[0-9A-F]{4}$") -%}parent-edit{%- else -%}unexpected{%- endif -%}
     {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-edit" -%}
+      parent-read-directory
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-read-directory" and content is containing("child.txt") -%}
       parent-done
     {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-bash" -%}
       parent-bash-failed
@@ -53,7 +55,7 @@
 {%- endmacro %}
 
 {% macro tool_name(stage) -%}
-  {%- if stage in ["parent-read", "parent-read-written"] -%}read
+  {%- if stage in ["parent-read", "parent-read-written", "parent-read-directory"] -%}read
   {%- elif stage == "parent-write" -%}write
   {%- elif stage == "parent-edit" -%}edit
   {%- elif stage in ["parent-bash", "parent-bash-failed"] -%}bash
@@ -64,12 +66,13 @@
   {%- if stage == "parent-read" -%}{"path":"parent-tool.txt"}
   {%- elif stage == "parent-write" -%}{"path":"parent-tools-output.txt","content":"E2E_PARENT_TOOLS_WROTE\n"}
   {%- elif stage == "parent-read-written" -%}{"path":"parent-tools-output.txt"}
+  {%- elif stage == "parent-read-directory" -%}{"path":"parent-directory"}
   {%- elif stage == "parent-bash" -%}{"command":"cat bash-stdout.txt","description":"Read the Bash stdout fixture"}
   {%- elif stage == "parent-bash-failed" -%}{"command":"cat bash-stderr.txt >&2; exit 7","description":"Read the Bash stderr fixture and return a failure"}
   {%- elif stage == "parent-edit" -%}
     {%- set seed_tag = self::read_tag(messages=messages, id="e2e-parent-read", path="parent-tool.txt") -%}
     {%- set output_tag = self::read_tag(messages=messages, id="e2e-parent-read-written", path="parent-tools-output.txt") -%}
-    {"input":"*** Begin Patch\n[parent-tool.txt#{{ seed_tag }}]\nPUT 1.=1:\n+E2E_PARENT_TOOLS_EDITED_SEED\n[parent-tools-output.txt#{{ output_tag }}]\nPUT 1.=1:\n+E2E_PARENT_TOOLS_EDITED_OUTPUT\n*** End Patch"}
+    {"input":"*** Begin Patch\n[parent-tool.txt#{{ seed_tag }}]\nCUT 1.=1\n[parent-tools-output.txt#{{ output_tag }}]\nPUT 1.=1:\n+E2E_PARENT_TOOLS_EDITED_OUTPUT\n*** End Patch"}
   {%- endif -%}
 {%- endmacro %}
 

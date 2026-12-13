@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { AIREQ_ROLE_ADMINISTRATOR, aireqIrRoot } from "@zcode/services/aireq";
+import { AIREQ_ROLE_ADMINISTRATOR, aireqIrRoot, aireqMaterialPath } from "@zcode/services/aireq";
 import { connectRedST, connectST, unique, waitUntil, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import { requireTestProject, takeRequirement } from "./business.js";
@@ -219,7 +219,7 @@ async function withBlockedDirectory(path: string, read: () => Promise<void>) {
 }
 
 it(
-  "isolates material directory faults from other IRs, cross-project totals and settings",
+  "retries matching material faults and isolates them from other IRs, totals and settings",
   async () => {
     const client = await connectST(AIREQ_ROLE_ADMINISTRATOR);
     try {
@@ -270,15 +270,42 @@ it(
           ).confirmedRequirementCount;
           expect(confirmedBefore).toBeGreaterThan(0);
 
+          const directoryRetry = {
+            ...blocked.selection,
+            releaseId: blocked.releaseId,
+            path: aireqIrRoot(blocked.irId),
+            sha256: "",
+          };
+          const fileRetry = {
+            ...directoryRetry,
+            path: aireqMaterialPath(blocked.irId, "requirements.md"),
+          };
           await withBlockedDirectory(blockedPath, async () => {
             const view = await client.read(healthy.selection);
             expect(getMaterials(view, healthy)).toEqual([
               expect.objectContaining({ content: body, valid: true }),
             ]);
-            const path = aireqIrRoot(blocked.irId);
+            const { path } = directoryRetry;
             expect(getMaterials(view, blocked)).toEqual([
-              expect.objectContaining({ path, valid: false, error: expect.stringContaining(path) }),
+              expect.objectContaining({
+                path,
+                sha256: "",
+                valid: false,
+                error: expect.stringContaining(path),
+              }),
             ]);
+            expect(await client.call("retryMaterial", [directoryRetry])).toBe(false);
+            for (const wrong of [
+              { ...directoryRetry, projectId: other.id },
+              { ...directoryRetry, releaseId: unique("missing-release") },
+              { ...directoryRetry, irId: healthy.irId },
+              { ...directoryRetry, sha256: "a".repeat(64) },
+              fileRetry,
+            ]) {
+              await expect(client.call("retryMaterial", [wrong])).rejects.toThrow(
+                "材料不属于当前需求版本。",
+              );
+            }
             const failed = await client.call("validateDocumentVersion", [blocked.selection]);
             expect(failed).toMatchObject({ fileCount: 0, issues: [{ path, kind: "invalid" }] });
             const result = await confirm(blocked, failed.snapshot);
@@ -291,6 +318,51 @@ it(
             expect(transferred.status).toBe("completed");
             expect(transferred.documentCount).toBeGreaterThanOrEqual(confirmedBefore);
           });
+
+          await expect(client.call("retryMaterial", [directoryRetry])).rejects.toThrow(
+            "材料不属于当前需求版本。",
+          );
+
+          const blockedFile = join(blockedPath, "requirements.md");
+          // 用同名目录稳定模拟无法读取字节，不依赖不同平台的文件权限。
+          await mkdir(blockedFile);
+          try {
+            const view = await client.read(blocked.selection);
+            expect(getMaterials(view, blocked)).toEqual([
+              expect.objectContaining({ path: fileRetry.path, sha256: "", valid: false }),
+            ]);
+            expect(await client.call("retryMaterial", [fileRetry])).toBe(false);
+          } finally {
+            await rmdir(blockedFile);
+          }
+
+          await writeFile(blockedFile, Buffer.from([0xff]), { flag: "wx" });
+          try {
+            const [invalid] = getMaterials(await client.read(blocked.selection), blocked);
+            expect(invalid).toMatchObject({
+              path: fileRetry.path,
+              sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+              valid: false,
+            });
+            await expect(client.call("retryMaterial", [fileRetry])).rejects.toThrow(
+              "材料版本已变化，请重新读取当前版本。",
+            );
+            expect(
+              await client.call("retryMaterial", [{ ...fileRetry, sha256: invalid!.sha256 }]),
+            ).toBe(false);
+
+            await writeFile(blockedFile, body);
+            const [recovered] = getMaterials(await client.read(blocked.selection), blocked);
+            expect(recovered).toMatchObject({ path: fileRetry.path, content: body, valid: true });
+            await expect(client.call("retryMaterial", [fileRetry])).rejects.toThrow(
+              "材料版本已变化，请重新读取当前版本。",
+            );
+            expect(
+              await client.call("retryMaterial", [{ ...fileRetry, sha256: recovered!.sha256 }]),
+            ).toBe(true);
+          } finally {
+            await rm(blockedFile);
+          }
 
           await withBlockedDirectory(documents, async () => {
             const failed = await client.call("validateDocumentVersion", [healthy.selection]);

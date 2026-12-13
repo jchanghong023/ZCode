@@ -54,7 +54,22 @@ The fixture is still in progress. Wait for the terminal reply, or stop this turn
 
 未闭合的反引号：```` 后面仍有 ![制品图片](zcode-artifact://examples/missing.png)。" -%}
 {%- elif stage == "chat-markdown-wide-table" -%}
-  {%- set text = "| 链接 | 路径 | 图片" -%}
+  {%- set text = "~~~mermaid
+flowchart TD
+A[需求] --> B[评审] --> C[设计] --> D[实现] --> E[验证]
+~~~
+
+~~~mermaid
+flowchart TD
+A --> B
+" -%}
+  {%- for n in range(end=601) -%}
+    {%- set_global text = text ~ "%% 备注
+" -%}
+  {%- endfor -%}
+  {%- set text = text ~ "~~~
+
+| 链接 | 路径 | 图片" -%}
   {%- for n in range(end=30) -%}
     {%- set_global text = text ~ " | 列 " ~ n -%}
   {%- endfor -%}
@@ -68,17 +83,14 @@ The fixture is still in progress. Wait for the terminal reply, or stop this turn
   {%- for n in range(end=30) -%}
     {%- set_global text = text ~ " | 值 " ~ n -%}
   {%- endfor -%}
-  {%- set text = text ~ " |
-
-~~~mermaid
-flowchart TD
-A --> B
-" -%}
-  {%- for n in range(end=601) -%}
-    {%- set_global text = text ~ "%% 备注
-" -%}
+  {%- set text = text ~ " |" -%}
+  {%- for row in range(end=26) -%}
+    {%- set_global text = text ~ "\n| 第 " ~ row ~ " 行 | 路径 | 图片" -%}
+    {%- for col in range(end=30) -%}
+      {%- set_global text = text ~ " | 值 " ~ col -%}
+    {%- endfor -%}
+    {%- set_global text = text ~ " |" -%}
   {%- endfor -%}
-  {%- set text = text ~ "~~~" -%}
 {%- elif stage == "aireq-slow" -%}
   {%- set text = "正在核对需求边界。" -%}
   {%- set terminal = "需求边界核对完毕。" -%}

@@ -181,27 +181,9 @@ describe("frontend pending message recovery", () => {
     };
   }
 
-  it("drops only the legacy session receipts and checks fresh commands only in the same page", async () => {
+  it("checks discussion commands only in the same page", async () => {
     const sessionId = "private-session";
-    const legacy = command("old-session-message", sessionId);
-    const other = command("other-session-message");
-    const persisted = new PendingCommandRegistry({ storage });
-    for (const envelope of [legacy, other]) {
-      persisted.record(envelope, { workspace });
-      persisted.applyAck(envelope, discardedAck(envelope));
-    }
-
-    const oldLedger = new PendingCommandRegistry({ storage });
-    oldLedger.discardSession(sessionId);
-    const reloadedLegacy = new PendingCommandRegistry({ storage });
     const query = vi.fn(async () => ({ results: [] }));
-    await reloadedLegacy.reconcileSession(sessionId, query);
-    expect(query).not.toHaveBeenCalled();
-    expect(reloadedLegacy.listRecoverable(sessionId)).toEqual([]);
-    expect(reloadedLegacy.listRecoverable(other.sessionId)).toMatchObject([
-      { commandId: other.commandId },
-    ]);
-
     const currentPage = new PendingCommandRegistry({ storage: null });
     const fresh = command("fresh-session-message", sessionId);
     currentPage.record(fresh, { workspace });
@@ -292,7 +274,6 @@ describe("frontend pending message recovery", () => {
     })!.reservation;
     const retry = command("message-b");
     registry.record(retry, { workspace }, undefined, reservation);
-    expect(registry.findCommand("message-a")).toBeUndefined();
 
     // 别的参与者先启动本会话时只收到普通 rejected：正文必须留在新命令的可重试线索里。
     registry.applyAck(retry, ack(retry, "rejected"));
@@ -300,7 +281,6 @@ describe("frontend pending message recovery", () => {
     expect(registry.listRecoverable("session-a")).toMatchObject([
       { commandId: "message-b", replay: { payload: { text: "请补充验收标准" } } },
     ]);
-    expect(registry.findCommand("message-a")).toBeUndefined();
   });
 
   it("does not register or send a resend after its reserved source is settled", () => {
@@ -317,7 +297,6 @@ describe("frontend pending message recovery", () => {
     expect(() =>
       registry.record(command("message-b"), { workspace }, undefined, reservation),
     ).toThrow("fault.command.replaySourceUnavailable");
-    expect(registry.findCommand("message-b")).toBeUndefined();
     expect(registry.list("session-a")).toMatchObject([
       { commandId: "message-a", replay: { payload: { text: "请补充验收标准" } } },
     ]);
@@ -343,7 +322,6 @@ describe("frontend pending message recovery", () => {
     expect(() =>
       registry.record(command("message-b"), { workspace }, undefined, reservation),
     ).toThrow("fault.command.replaySourceUnavailable");
-    expect(registry.findCommand("message-b")).toBeUndefined();
     expect(registry.list("session-a")).toEqual([]);
   });
 

@@ -1,5 +1,4 @@
 {% import "00-wire.j2" as wire -%}
-{% import "01-tools-scenario.j2" as file_tools -%}
 
 {% macro requirements_roster(tools) -%}
   {%- if wire::has_tool(tools=tools, name="write") == "yes"
@@ -91,10 +90,7 @@
     {%- elif stage is starting_with("aireq-preview-read-") -%}
       {"path":{{ path | json_encode() }}}
     {%- elif stage is starting_with("aireq-preview-edit-") -%}
-      {%- set id = "e2e-aireq-preview-read-" ~ zone -%}
-      {%- set filename = leaf | split(pat="/") | last -%}
-      {%- set tag = file_tools::read_tag(messages=messages, id=id, path=filename) -%}
-      {"input":"*** Begin Patch\n[{{ path }}#{{ tag }}]\nPUT 1.=1:\n+# 修改验收预览\n*** End Patch"}
+      {"input":"@@:open {{ path }}\n@@:find\n# 写入验收预览\n@@:rep\n# 修改验收预览"}
     {%- endif -%}
   {%- endif -%}
 {%- endmacro %}

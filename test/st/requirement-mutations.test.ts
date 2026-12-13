@@ -42,7 +42,9 @@ it("黄区增删云龙需求：权限、幂等、真实回查、待核对与本�
     return groups.some((group) => group.items.some((item) => item.businessNo === id));
   };
   try {
-    await service.bootstrap(admin, page);
+    expect((await service.bootstrap(admin, page)).capabilities.canDeleteCloudRequirements).toBe(
+      true,
+    );
 
     await expect(
       service.call(
@@ -86,6 +88,14 @@ it("黄区增删云龙需求：权限、幂等、真实回查、待核对与本�
     expect(listed(irId)).toBe(true);
 
     await service.call(admin, "projects.refreshSnapshot", [{ projectId }], page);
+    await expect(
+      service.call(
+        outsider,
+        "requirements.delete",
+        [{ projectId, irId, operationId: operation("denied-delete") }],
+        page,
+      ),
+    ).rejects.toThrow("此操作需要当前项目的开发或测试角色。");
     await expect(
       service.call(
         admin,
@@ -150,7 +160,22 @@ it("黄区增删云龙需求：权限、幂等、真实回查、待核对与本�
     expect(listed(pendingIrId)).toBe(true);
     vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_DELETE_UNCONFIRMED", "0");
 
-    // 红区/正式模式不调用删除命令。
+    // 沿用本页已读的离线目录；正式模式的删除入口和 RPC 都不能执行，也不会连接云龙。
+    vi.stubEnv("ZCODE_CLOUDDRAGON_MODE", undefined);
+    expect((await service.bootstrap(admin, page)).capabilities).toMatchObject({
+      canEditCloudRequirements: true,
+      canDeleteCloudRequirements: false,
+    });
+    await expect(
+      service.call(
+        admin,
+        "requirements.delete",
+        [{ projectId, irId: pendingIrId, operationId: operation("unsupported-delete") }],
+        page,
+      ),
+    ).rejects.toThrow("正式删除接口待正式确认，暂不可用。");
+
+    // 红区不调用删除命令。
     vi.stubEnv("ZCODE_CLOUDDRAGON_MODE", "disabled");
     await expect(
       deleteCloudDragonRequirement({ projectId, irId: pendingIrId, domain: domainId }),

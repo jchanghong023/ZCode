@@ -14,9 +14,6 @@ vi.mock("@/document-highlighting/index.js", () => ({
 vi.mock("@/logger.js", () => ({
   logger: { error: vi.fn(), warn: vi.fn(), debug: vi.fn(), info: vi.fn() },
 }));
-vi.mock("@/lib/memoryDiagnostics.js", () => ({
-  uiMemoryDiagnosticsRegistry: { register: vi.fn() },
-}));
 
 function fakeHighlighter() {
   return {
