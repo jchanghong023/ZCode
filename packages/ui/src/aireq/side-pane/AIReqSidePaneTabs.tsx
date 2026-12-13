@@ -6,6 +6,7 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  type Announcements,
 } from "@dnd-kit/core";
 import { horizontalListSortingStrategy, SortableContext } from "@dnd-kit/sortable";
 import { ChevronsDown, Files, Maximize2, Minimize2, PanelRightClose } from "lucide-react";
@@ -66,6 +67,35 @@ export function AIReqSidePaneTabs({
   const activeId = pane.activeTab?.id ?? "";
   const tabCount = pane.tabs.length;
   const documentLabel = zh ? "需求文档" : "Requirement documents";
+  const tabName = (id: string | number) => {
+    const tab = pane.tabs.find((item) => item.id === String(id));
+    return tab ? visibleTitle(tab) : "";
+  };
+  // 默认播报为英文并直接暴露内部 id；用可见页签名称说明拖动和落点。
+  const announcements: Announcements = {
+    onDragStart: ({ active }) =>
+      zh ? `已拾起${tabName(active.id)}。` : `Picked up ${tabName(active.id)}.`,
+    onDragOver: ({ active, over }) =>
+      over
+        ? zh
+          ? `${tabName(active.id)}已移到${tabName(over.id)}的位置。`
+          : `${tabName(active.id)} was moved over ${tabName(over.id)}.`
+        : zh
+          ? `${tabName(active.id)}当前不在标签栏上。`
+          : `${tabName(active.id)} is no longer over the tab strip.`,
+    onDragEnd: ({ active, over }) =>
+      over && active.id !== over.id
+        ? zh
+          ? `${tabName(active.id)}已移到${tabName(over.id)}的位置。`
+          : `${tabName(active.id)} was moved to ${tabName(over.id)}'s position.`
+        : zh
+          ? `已放下${tabName(active.id)}，顺序未改变。`
+          : `${tabName(active.id)} was dropped; the order is unchanged.`,
+    onDragCancel: ({ active }) =>
+      zh
+        ? `已取消拖动${tabName(active.id)}。`
+        : `Dragging ${tabName(active.id)} was cancelled.`,
+  };
   const moveTab = (id: string, direction: -1 | 1) => {
     const index = pane.tabs.findIndex((tab) => tab.id === id);
     const neighbor = pane.tabs[index + direction];
@@ -115,6 +145,7 @@ export function AIReqSidePaneTabs({
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
+            accessibility={{ announcements }}
             onDragStart={({ active }) => setDraggingId(String(active.id))}
             onDragCancel={() => setDraggingId(undefined)}
             onDragEnd={({ active, over }) => {

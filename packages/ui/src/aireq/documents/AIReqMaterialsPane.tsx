@@ -461,8 +461,8 @@ export function AIReqMaterialsPane({
             onRestored={(restored) =>
               setRestoreStatus(
                 zh
-                  ? `已恢复 ${materialName(material.path, zh)} 为 V${restored}，文件已重新读取。`
-                  : `Restored ${materialName(material.path, zh)} to V${restored}; file reloaded.`,
+                  ? `已恢复 ${materialName(material.path, zh)} 为 V${restored}。`
+                  : `Restored ${materialName(material.path, zh)} to V${restored}.`,
               )
             }
           />

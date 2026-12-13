@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,34 +51,40 @@ interface VersionChoice {
 function countDifference(before: string, after: string) {
   const a = before.split("\n");
   const b = after.split("\n");
-  const table: number[][] = Array.from({ length: a.length + 1 }, () =>
-    Array.from({ length: b.length + 1 }, () => 0),
-  );
-  for (let i = a.length - 1; i >= 0; i -= 1) {
-    const next = table[i + 1]!;
-    const row = table[i]!;
-    for (let j = b.length - 1; j >= 0; j -= 1) {
-      row[j] =
-        a[i] === b[j] ? next[j + 1]! + 1 : Math.max(next[j]!, row[j + 1]!);
+  // 恢复核对会读入整份材料且不设大小上限：先裁掉公共前后缀，再用只保留一条对角线
+  // 的 Myers 差异算法求最短编辑脚本长度，避免原整表 LCS 的 O(n*m) 内存卡死或崩溃。
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  const n = endA - start;
+  const m = endB - start;
+  if (n === 0) return { added: m, removed: 0 };
+  if (m === 0) return { added: 0, removed: n };
+  const furthest = new Int32Array(2 * (n + m) + 1);
+  const offset = n + m;
+  for (let d = 0; d <= n + m; d += 1) {
+    for (let k = -d; k <= d; k += 2) {
+      let x: number;
+      if (k === -d || (k !== d && furthest[offset + k - 1]! < furthest[offset + k + 1]!))
+        x = furthest[offset + k + 1]!;
+      else x = furthest[offset + k - 1]! + 1;
+      let y = x - k;
+      while (x < n && y < m && a[start + x] === b[start + y]) {
+        x += 1;
+        y += 1;
+      }
+      furthest[offset + k] = x;
+      // 编辑脚本长度 d 与行数差可还原增删行数：d = added + removed，m - n = added - removed。
+      if (x >= n && y >= m)
+        return { added: (d + m - n) / 2, removed: (d - m + n) / 2 };
     }
   }
-  let added = 0;
-  let removed = 0;
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
-      i += 1;
-      j += 1;
-    } else if (table[i + 1]![j]! >= table[i]![j + 1]!) {
-      removed += 1;
-      i += 1;
-    } else {
-      added += 1;
-      j += 1;
-    }
-  }
-  return { added: added + (b.length - j), removed: removed + (a.length - i) };
+  return { added: m, removed: n };
 }
 
 /** 停止或失败后的人工核对：只比较只读投影，恢复需再次显式确认。 */
@@ -143,6 +149,7 @@ export function AIReqDocumentRestore({
         operationId,
       };
       await restoreDocument(input);
+      // 恢复已提交即宣告实际结果，不再声称“文件已重新读取”；重读失败由面板的读取错误提示。
       onRestored(selected.number);
       onClose();
       await reload();
@@ -156,7 +163,14 @@ export function AIReqDocumentRestore({
     }
   }
 
-  const difference = selected ? countDifference(current.content ?? "", selected.content) : undefined;
+  const selectedContent = selected?.content;
+  const difference = useMemo(
+    () =>
+      selectedContent === undefined
+        ? undefined
+        : countDifference(current.content ?? "", selectedContent),
+    [current.content, selectedContent],
+  );
   const fileTitle = `${materialName(path, zh)} · ${path}`;
   const versionTitle = selected ? `V${selected.number}` : "";
 

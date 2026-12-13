@@ -60,6 +60,11 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
   const toolbarRef = useAIReqSplitToolbar("chat");
   const focusOpenedDocuments = useRef(false);
   const reviewInFlight = useRef(false);
+  // 服务端接纳评审后，运行记录要等投影重读才出现；在此之前保持“评审中”闩锁，
+  // 否则按钮短暂恢复可点会再发一份独立评审（新 operationId，服务端不防重）。
+  const awaitingReview = useRef<{ irId: string; agent: string; after?: string } | undefined>(
+    undefined,
+  );
   const [requestingReview, setRequestingReview] = useState(false);
   const { releaseId, title } = group ?? {};
   useEffect(() => {
@@ -143,16 +148,28 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
     if (!group || !agent || !canReview || reviewInFlight.current) return;
     reviewInFlight.current = true;
     setRequestingReview(true);
+    awaitingReview.current = {
+      irId: group.id,
+      agent,
+      after: group.documentReviews.filter((item) => item.agent === agent).at(-1)?.id,
+    };
     try {
-      await ai.command({
+      const accepted = await ai.command({
         type: "reviewDocuments",
         projectId: group.projectId,
         irId: group.id,
         agent,
       });
+      // 命令未接纳（失败或目标已切走）才立即解除闩锁；成功则等投影出现本次记录。
+      if (!accepted && awaitingReview.current) {
+        awaitingReview.current = undefined;
+        setRequestingReview(false);
+      }
+    } catch {
+      awaitingReview.current = undefined;
+      setRequestingReview(false);
     } finally {
       reviewInFlight.current = false;
-      setRequestingReview(false);
     }
   };
 
@@ -162,6 +179,15 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
   const scope = { workspacePath: workspace.path ?? "", workspaceIdentity: workspace.identity };
   const review = group?.documentReviews.filter((item) => item.agent === agent).at(-1);
   const reviewing = requestingReview || review?.status === "running";
+  useEffect(() => {
+    const target = awaitingReview.current;
+    if (!requestingReview || !target) return;
+    // 目标切换、命令失败或本次评审记录已随投影出现时解除闩锁。
+    if (target.irId !== irId || target.agent !== agent || target.after !== review?.id) {
+      awaitingReview.current = undefined;
+      setRequestingReview(false);
+    }
+  }, [agent, irId, requestingReview, review?.id]);
   const latestVersion = group?.documentVersion?.number;
   const reviewAction =
     agent === "requirements"

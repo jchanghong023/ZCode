@@ -172,6 +172,10 @@ export function AIReqProposalTable() {
   }, [filtered, now, showDwell]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
+  // 结果缩减时把页码同步回钳制后的页，避免刷新恢复行数后无操作跳回旧页并重置滚动。
+  useLayoutEffect(() => {
+    if (page > currentPage) setPage(currentPage);
+  }, [page, currentPage]);
   const pageStart = currentPage * PAGE_SIZE;
   const pageEnd = Math.min(pageStart + PAGE_SIZE, filtered.length);
   const pageRange = pageStart + 1 === pageEnd ? String(pageEnd) : `${pageStart + 1}–${pageEnd}`;

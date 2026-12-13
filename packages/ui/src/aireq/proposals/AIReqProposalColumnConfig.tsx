@@ -6,7 +6,9 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  type Announcements,
   type DragEndEvent,
+  type UniqueIdentifier,
 } from "@dnd-kit/core";
 import {
   arrayMove,
@@ -111,6 +113,37 @@ export function AIReqProposalColumnConfig({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const name = (column: ProposalColumn) => proposalColumns[column][zh ? "zh" : "en"];
+  const draggedName = (id: UniqueIdentifier) => {
+    const column = proposalColumns[id as ProposalColumn] as
+      | { zh: string; en: string }
+      | undefined;
+    return column ? column[zh ? "zh" : "en"] : String(id);
+  };
+  // 默认播报是英文且直接暴露内部 id；中文界面用字段名说明移动和落点。
+  const announcements: Announcements = {
+    onDragStart: ({ active }) =>
+      zh ? `已拾起${draggedName(active.id)}。` : `Picked up ${draggedName(active.id)}.`,
+    onDragOver: ({ active, over }) =>
+      over
+        ? zh
+          ? `${draggedName(active.id)}已移到${draggedName(over.id)}的上方。`
+          : `${draggedName(active.id)} was moved over ${draggedName(over.id)}.`
+        : zh
+          ? `${draggedName(active.id)}当前不在列表中。`
+          : `${draggedName(active.id)} is no longer over a droppable area.`,
+    onDragEnd: ({ active, over }) =>
+      over
+        ? zh
+          ? `${draggedName(active.id)}已放到${draggedName(over.id)}的位置。`
+          : `${draggedName(active.id)} was dropped over ${draggedName(over.id)}.`
+        : zh
+          ? `已放下${draggedName(active.id)}。`
+          : `${draggedName(active.id)} was dropped.`,
+    onDragCancel: ({ active }) =>
+      zh
+        ? `已取消移动${draggedName(active.id)}。`
+        : `Dragging ${draggedName(active.id)} was cancelled.`,
+  };
   const remove = (column: ProposalColumn) => onChange(columns.filter((item) => item !== column));
   const move = (from: number, to: number) => onChange(arrayMove(columns, from, to));
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
@@ -224,6 +257,7 @@ export function AIReqProposalColumnConfig({
               collisionDetection={closestCenter}
               onDragEnd={handleDragEnd}
               accessibility={{
+                announcements,
                 screenReaderInstructions: {
                   draggable: zh
                     ? "按空格拾起，按方向键移动，再按空格放下。"

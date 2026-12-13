@@ -35,6 +35,9 @@ export function AIReqInsertOriginalButton({
       // 切换讨论或数据源后，旧原文和图片不可应用到当前输入框。
       inFlight.current?.abort();
       inFlight.current = null;
+      // 中止后旧请求的 finally 因身份不符不再清理 pendingSource；数据源对象在同
+      // 一切换中通常不变，若不清除，新 IR 的按钮会误显示“正在插入…”并变淡。
+      setPendingSource(null);
     },
     [projectId, irId, source],
   );

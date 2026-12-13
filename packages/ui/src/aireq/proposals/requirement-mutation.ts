@@ -17,6 +17,17 @@ export class RequirementMutations {
     return this.operations.get(key);
   }
 
+  /**
+   * 用户显式放弃本次核对后，下一次增删使用新的操作号，避免复用旧待核对结果。
+   * 写入已确认、只是目录未更新时只能继续刷新，不能放弃后重新写入。
+   */
+  discard(key: string) {
+    const operation = this.operations.get(key);
+    if (!operation || operation.inFlight || operation.receipt?.status === "confirmed") return false;
+    this.operations.delete(key);
+    return true;
+  }
+
   async run(
     key: string,
     submit: (operationId: string) => Promise<AIReqRequirementMutationResult>,

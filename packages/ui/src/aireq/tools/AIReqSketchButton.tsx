@@ -150,8 +150,6 @@ export function AIReqSketchButton({
               // iframe 不继承主题变量；沿用现有复制路径提供状态配对色。
               "--color-destructive-surface",
               "--color-destructive-surface-foreground",
-              "--color-success-surface",
-              "--color-success-surface-foreground",
               "--color-border",
               "--ui-font-size",
             ])

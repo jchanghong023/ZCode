@@ -52,16 +52,23 @@ export function AIReqCreateRequirementDialog({
   const [domainId, setDomainId] = useState("");
   const [title, setTitle] = useState("");
   const [saving, setSaving] = useState(false);
+  const [confirmingAbandon, setConfirmingAbandon] = useState(false);
   const inFlight = useRef(false);
   const trimmed = title.trim();
   const key = JSON.stringify([projectId, domainId, trimmed]);
   const operation = mutations.get(key);
   const receipt = operation?.receipt;
   const refreshFailed = operation?.refreshFailed;
+  // 回执已确认时只能刷新；结果不明（待核对或未收到回执）才可放弃本次核对。
+  const unresolved =
+    !!operation && (receipt ? receipt.status === "pending" : !!operation.submitFailure);
+  const locked = saving || !!receipt || unresolved;
   const error = operation?.submitFailure
     ? formatUserFacingError(
         operation.submitFailure.cause,
-        zh ? "未收到创建回执，请核对后重试。" : "No create receipt. Check the result before retrying.",
+        zh
+          ? "未收到创建回执，请核对后重试。"
+          : "No create receipt. Check the result before retrying.",
       )
     : undefined;
   const currentProject = useRef(projectId);
@@ -117,9 +124,28 @@ export function AIReqCreateRequirementDialog({
       // 换项目后的迟到回执不能再清空新项目的输入。
       if (projectId !== currentProject.current) return;
       setOpen(false);
+      toast(zh ? "已创建云龙需求并更新本页。" : "IR created and this page updated.", {
+        variant: "success",
+      });
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  }
+
+  async function refreshOnly() {
+    if (inFlight.current || operation?.inFlight) return;
+    inFlight.current = true;
+    setSaving(true);
+    try {
+      await ai.refreshProjects(true);
+    } catch (cause) {
       toast(
-        zh ? "已创建云龙需求并更新本页。" : "IR created and this page updated.",
-        { variant: "success" },
+        formatUserFacingError(
+          cause,
+          zh ? "目录刷新失败，请稍后重试。" : "Could not refresh projects. Try again.",
+        ),
+        { variant: "warning" },
       );
     } finally {
       inFlight.current = false;
@@ -127,27 +153,42 @@ export function AIReqCreateRequirementDialog({
     }
   }
 
+  function abandon() {
+    if (!mutations.discard(key)) return;
+    // 只结束本次核对：保留创建输入，不撤销、不重发；下次提交使用新的操作号。
+    setConfirmingAbandon(false);
+  }
+
   const reference = receipt?.irId
     ? ` ${zh ? "业务号" : "IR"}: ${receipt.irId}`
     : receipt?.id
       ? ` ${zh ? "内部 ID" : "Internal ID"}: ${receipt.id}`
       : "";
-  const status = receipt?.status === "pending"
-    ? zh
-      ? `云龙创建结果待核对${refreshFailed ? "，列表未更新" : ""}。刷新项目不会再次创建。`
-      : `The create result is pending${refreshFailed ? " and the list did not update" : ""}. Refresh projects to verify without creating again.`
-    : refreshFailed
+  const status =
+    receipt?.status === "pending"
       ? zh
-        ? "已创建云龙需求，但列表未更新。请刷新项目核对，不要重新创建。"
-        : "The IR was created, but the list did not update. Refresh projects to verify."
-      : undefined;
+        ? `云龙创建结果待核对${refreshFailed ? "，列表未更新" : ""}。刷新项目不会再次创建。`
+        : `The create result is pending${refreshFailed ? " and the list did not update" : ""}. Refresh projects to verify without creating again.`
+      : refreshFailed
+        ? zh
+          ? "已创建云龙需求，但列表未更新。请刷新项目核对，不要重新创建。"
+          : "The IR was created, but the list did not update. Refresh projects to verify."
+        : undefined;
   const submitLabel = receipt
     ? saving
-      ? zh ? "刷新中…" : "Refreshing…"
-      : zh ? "刷新项目" : "Refresh projects"
+      ? zh
+        ? "刷新中…"
+        : "Refreshing…"
+      : zh
+        ? "刷新项目"
+        : "Refresh projects"
     : saving
-      ? zh ? "提交中…" : "Submitting…"
-      : zh ? "确认创建" : "Confirm create";
+      ? zh
+        ? "提交中…"
+        : "Submitting…"
+      : zh
+        ? "确认创建"
+        : "Confirm create";
 
   return (
     <Dialog
@@ -159,6 +200,7 @@ export function AIReqCreateRequirementDialog({
           setDomainId(draft?.domainId ?? "");
           setTitle(draft?.title ?? "");
         }
+        setConfirmingAbandon(false);
         setOpen(next);
       }}
     >
@@ -194,7 +236,8 @@ export function AIReqCreateRequirementDialog({
         <form className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={domainIdLabelId}>{zh ? "需求空间" : "Requirement domain"}</Label>
-            <Select value={domainId} onValueChange={setDomainId} disabled={saving}>
+            {/* 待核对或已写入的回执存在时锁定输入：改标题/域会换幂等键，以新操作号再建一条。 */}
+            <Select value={domainId} onValueChange={setDomainId} disabled={locked}>
               <SelectTrigger id={domainIdLabelId} className="w-full">
                 <SelectValue placeholder={zh ? "请选择" : "Select"} />
               </SelectTrigger>
@@ -213,7 +256,7 @@ export function AIReqCreateRequirementDialog({
               id={titleId}
               value={title}
               onChange={(event) => setTitle(event.currentTarget.value)}
-              readOnly={saving}
+              readOnly={locked}
               required
               maxLength={512}
               placeholder={zh ? "填写非空标题" : "Enter a title"}
@@ -227,22 +270,68 @@ export function AIReqCreateRequirementDialog({
             )}
             {status && (
               <p role="status" className="text-ui-caption text-foreground-subtle">
-                {status}{reference}
+                {status}
+                {reference}
               </p>
             )}
           </div>
+          {confirmingAbandon && (
+            <p className="text-ui-caption text-warning">
+              {zh
+                ? "原创建请求可能已经生效，再次提交可能重复。确认后只结束本次核对，保留当前输入，不撤销也不重发请求。"
+                : "The original create request may already have taken effect, so submitting again could duplicate it. Confirming only ends this check; the input stays and nothing is undone or resent."}
+            </p>
+          )}
           <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="ghost" disabled={saving}>
-                {receipt ? (zh ? "关闭" : "Close") : (zh ? "取消" : "Cancel")}
-              </Button>
-            </DialogClose>
-            <Button
-              type="submit"
-              disabled={saving || !domainId || !trimmed || (!receipt && !canCreate)}
-            >
-              {submitLabel}
-            </Button>
+            {confirmingAbandon ? (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={saving}
+                  onClick={() => setConfirmingAbandon(false)}
+                >
+                  {zh ? "继续核对" : "Keep checking"}
+                </Button>
+                <Button type="button" variant="warning" disabled={saving} onClick={abandon}>
+                  {zh ? "确认放弃核对" : "Confirm abandon"}
+                </Button>
+              </>
+            ) : (
+              <>
+                <DialogClose asChild>
+                  <Button type="button" variant="ghost" disabled={saving}>
+                    {receipt ? (zh ? "关闭" : "Close") : zh ? "取消" : "Cancel"}
+                  </Button>
+                </DialogClose>
+                {unresolved && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => setConfirmingAbandon(true)}
+                  >
+                    {zh ? "放弃核对" : "Abandon verification"}
+                  </Button>
+                )}
+                {operation?.submitFailure && !receipt && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => void refreshOnly()}
+                  >
+                    {zh ? "刷新项目" : "Refresh projects"}
+                  </Button>
+                )}
+                <Button
+                  type="submit"
+                  disabled={saving || !domainId || !trimmed || (!receipt && !canCreate)}
+                >
+                  {submitLabel}
+                </Button>
+              </>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

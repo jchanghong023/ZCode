@@ -40,8 +40,21 @@ const closedChoices = new Set([
   "iterateId",
 ]);
 
+// 云龙描述是 HTML；列表预览、title 与冲突对照只显示正文，避免直出标签源码。
+function descriptionText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const template = document.createElement("template");
+  // 段落和换行先补空格，否则相邻块的文字会被 textContent 拼在一起。
+  template.innerHTML = value.replace(
+    /<\/(?:p|div|li|h[1-6]|tr|blockquote|pre)>|<br\s*\/?>/gi,
+    " ",
+  );
+  return (template.content.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
 export function displayIRFieldValue(field: AIReqEditableRequirementField, zh: boolean): string {
   const raw = field.value;
+  if (field.field === "description") return descriptionText(raw);
   if (people.has(field.field) && typeof raw === "string")
     return displayEmployeeNumber(field.currentLabel ?? raw);
   if (field.field === "relatedOwner" && Array.isArray(raw))
@@ -187,7 +200,9 @@ export function AIReqIRFieldForm({
       }
     });
   }
-  const proposed = typeof parsed === "string" ? parsed : value;
+  // 对照栏同样只展示描述正文，保存仍使用 HTML 草稿。
+  const proposed =
+    typeof parsed === "string" ? (description ? descriptionText(parsed) : parsed) : value;
   const selectedChoice = parsed == null || typeof parsed === "object" ? "" : String(parsed);
   const selectedChoices =
     multipleServices && Array.isArray(parsed)
@@ -226,12 +241,18 @@ export function AIReqIRFieldForm({
   }
 
   function switchFormat() {
-    if (json && parsed !== null && typeof parsed !== "string") {
+    // JSON.parse 失败（parsed 为 undefined）说明输入本就不是合法 JSON，应保留原文切回文本；
+    // 只有合法的非字符串 JSON 才需要继续以 JSON 格式保存。
+    if (json && parsed !== null && parsed !== undefined && typeof parsed !== "string") {
       setError(zh ? "此值需要保留为 JSON。" : "Keep this value in JSON format.");
       return;
     }
     setError(undefined);
-    onChange({ ...draft, json: !json, value: json ? String(parsed ?? "") : JSON.stringify(value) });
+    onChange({
+      ...draft,
+      json: !json,
+      value: json ? (parsed === undefined ? value : String(parsed ?? "")) : JSON.stringify(value),
+    });
   }
 
   function submit(event: FormEvent) {
