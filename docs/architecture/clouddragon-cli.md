@@ -8,9 +8,9 @@
 
 在仓库根目录运行 `bun run clouddragon --help` 查看离线 CLI。后续示例中的 `clouddragon` 可替换为 `bun run clouddragon`。离线端独立维护本地模拟项目、需求域、IR 和评论；单独运行 CLI 默认使用 `.zcode-runtime/clouddragon.sqlite`。如需访问某个隔离黄区实例的离线数据，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向该实例的 `clouddragon.sqlite`。AIReq 自身的讨论与文档仍由工作流持有。
 
-验收时在同一项目按域、PI 和进展读取多条 IR，分页与全量结果应一致。在独立进程创建和更新 IR、添加和删除评论，再从另一进程回读。未知参数返回退出码 2，找不到项目、需求或评论返回退出码 1。离线操作只使用本地模拟数据。
+验收时在同一项目按域、PI 和进展读取多条 IR，分页与全量结果应一致。在独立进程创建和更新 IR、添加和删除评论，再从另一进程回读。仅对本次创建的离线需求，使用 `bun run clouddragon ir delete <业务号> --project <项目组编号> --domain <需求域编号>` 后核对目录移除，正式删除命令待正式确认。未知参数返回退出码 2，找不到项目、需求或评论返回退出码 1。离线操作只使用本地模拟数据。
 
-离线目录包含 Lander开发（316 条 IR，完成 253 条，分属 8 个版本或未分配）和 Sailor开发（84 条 IR，完成 24 条，分属 4 个版本或未分配）。在「所有项目」核对初始统计时，两个项目分别有 157 条和 51 条未分配版本，需求已定版数均为 0。已有离线库在下次读取时补入这两个项目，保留原有 IR 和评论；此后统计随需求进展和文档定版更新。
+离线目录包含 Lander开发（316 条 IR，完成 253 条，分属 8 个版本或未分配）和 Sailor开发（84 条 IR，完成 24 条，分属 4 个版本或未分配）。在「所有项目」核对初始统计时，两个项目分别有 157 条和 51 条未分配版本，需求「曾定版」数均为 0。已有离线库在下次读取时补入这两个项目，保留原有 IR 和评论；此后统计随需求进展和文档定版更新。
 
 ### 公司云龙
 
@@ -270,9 +270,11 @@ clouddragon ir list --project gexample0001 --all --compact |
 
 本次门户元数据未提供「停留时间」和「关联任务」的字段。AIReq 列表中的取值规则见[云龙字段与页面列](../../openspec/specs/aireq-proposals/spec.md#requirement-云龙字段与页面列)。
 
-## 创建和更新 IR
+## 创建、更新和删除 IR
 
-以下命令供直接使用云龙 CLI 时参考。AIReq 一期的写入范围见[黄区需求澄清与云龙对接](../../openspec/specs/aireq-proposals/spec.md#requirement-黄区需求澄清与云龙对接)。
+工作台在黄区由本项目开发、测试或管理员提交需求。创建后按返回的业务号核对；只有内部 ID 时保留该 ID 待查，不重新创建。[需求共创规则](../../openspec/specs/aireq-proposals/spec.md#requirement-黄区需求澄清与云龙对接)
+
+**删除 IR：待正式确认。** 独立离线云龙 Mock 按项目、需求域和业务号验证删除与目录回读。正式命令及回执未确认，不把离线成功当作正式环境支持。删除评论与删除 IR 是不同操作。
 
 ```bash
 clouddragon ir create --project gexample0001 --domain "示例需求域" --name "新需求" --priority 高

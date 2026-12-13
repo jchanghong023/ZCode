@@ -2,9 +2,11 @@
 
 供芯片团队在黄区澄清需求、在红区结合代码做方案的桌面 Web 应用。[需求共创规格](openspec/specs/aireq-proposals/spec.md)定义产品规则。前端使用 React／Vite，后端使用 Bun／Hono，通过同源 WebSocket 二进制 Channel RPC 通信，业务会话使用 ZCode Protocol v4。
 
-项目配置指定服务器工作目录和 Git 仓库。开发可在「需求共创」复制项目文档目录的软链接命令，并在自己的仓库中查看最新文档。[查看最新文档](openspec/specs/aireq-proposals/spec.md#requirement-在开发仓库中查看最新文档)
+本项目开发成员和管理员可在黄区设置工作目录，在红区还可设置 Git 仓库和默认分支。开发可在「需求共创」复制项目文档目录的软链接命令，并在自己的仓库中查看最新文档。[查看最新文档](openspec/specs/aireq-proposals/spec.md#requirement-在开发仓库中查看最新文档)
 
-聊天是 OMP SDK 的 Web 前端，业务数据使用 SQLite。团队入口校验系统白名单中的公司账号。首次配置时用内置管理员 `g00000000` 进入「权限管理 → 系统白名单」，导入公司 XLSX。个人 Chat 单独使用当前机器上的 OMP 配置。[系统范围](docs/README.md#系统范围)
+工作台在受信环境使用自报公司账号和系统白名单，不验证是否本人。首次配置用内置管理员 `g00000000` 进入「权限管理 → 系统白名单」导入公司 XLSX。浏览器同源标签页共用登录账号，直到退出，共用电脑请主动退出。
+
+**个人 Chat 不设用户或网络准入。** 能连接同一实例的访问者可查看、续写和永久删除共享历史。黄区与同一系统运行账号的 OMP TUI 共用原生记录；后台服务换运行账号后看到的记录不同。备份须包含相应账号的 OMP 数据，不能只备份工作台 SQLite。建议部署在可信局域网；需要远程连接时可用外部认证转发。[系统范围](docs/README.md#系统范围)
 
 ## 环境与安装
 
@@ -44,7 +46,9 @@ bun x --bun --package pnpm@10.33.2 pnpm install
 
 更新 Windows x64 的开发 SDK 时，先停止使用该 SDK 的本地进程，再在仓库根目录运行 `bun run updateOmpSdk`。命令从 [OMP SDK 发行页](https://cnb.cool/jchanghong/bin/-/releases) 获取 Windows x64 附件和发布方的 SHA-256，校验后原位替换 `.zcode-runtime/sdk/omp-sdk-win32-x64.zip`，并清理旧 Windows x64 SDK 的解包缓存。下载或摘要校验失败时保留原 ZIP。用默认路径启动时，`bun run dev` 和 `bun run prod` 下次启动就会共享更新后的 SDK。如果终端曾显式设置 `OMP_SDK_ZIP` 或 `OMP_SDK_SHA256`，使用默认路径前清除这些覆盖值。
 
-云龙是独立外部依赖，黄区按环境使用公司 CLI 或离线 mock CLI。单独运行离线 CLI 要操作对应黄区数据时，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 为该实例数据目录里的 `clouddragon.sqlite`。
+云龙是独立外部依赖，黄区按环境使用公司 CLI 或离线 mock CLI。单独运行离线 CLI 要操作对应黄区数据时，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 为该实例数据目录里的 `clouddragon.sqlite`。 黄区项目开发、测试和管理员可直接在工作台提交和删除需求。删除命令与回执**待正式确认**，仅在独立离线云龙验证，不代表正式环境支持。
+
+交接包含全部项目及 IR 目录，只附最近一次已定版的需求正文。没有定版的需求只传云龙字段。红区只读需求依据；手动将全文追加到云龙评论也只取黄区定版快照。
 
 两套服务的数据库默认分别在 `.zcode-runtime/yellow/aireq.sqlite` 和 `.zcode-runtime/red/aireq.sqlite`。部署时用 `ZCODE_DATA_DIR` 单独设置本区持久目录。黄区写入 `outbox/aireq-transfer.json`，红区读取 `inbox/aireq-transfer.json`，可分别用 `ZCODE_EXCHANGE_DIR` 指定公司工具的交接目录。本机联调将黄区完成的文件复制到红区收件目录，或将两边的交接目录指向同一测试目录。红区使用回滚日志模式，实际 NFS 挂载需支持 SQLite 文件锁与持久写入。
 
