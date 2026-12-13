@@ -49,7 +49,6 @@ import {
   mergeCatalogue,
   mergeSourceRequirement,
   type AIReqCatalogue,
-  type AIReqCloudDomain,
 } from "./catalogue-source.js";
 import {
   assertDirectoryAccount,
@@ -64,6 +63,7 @@ import { readAgentPrompt } from "./personalization.js";
 import {
   readCloudDragonProjects,
   cloudDragonRequirementDetails,
+  type AIReqCloudDomain,
   type CloudDragonRequirement,
   readCloudDragonRequirements,
 } from "./clouddragon.js";
@@ -398,13 +398,17 @@ export function beginManagedMaterialTurn(target: AIReqObjectRef, phase: AIReqDis
   return readManagedMaterialDigests(group, phase);
 }
 
-function updateRestoreTarget(target: AIReqObjectRef, change: (group: RequirementGroup) => void) {
+function updateRestoreTarget(
+  target: AIReqObjectRef,
+  change: (group: RequirementGroup) => void,
+  commitReceipt?: () => void,
+) {
   mutateWorkflowState((next) => {
     const group = next.requirements.find((row) => row.projectId === target.projectId && row.id === target.irId);
     if (!group) throw businessRule("当前项目不存在该需求。");
     change(group);
     return true;
-  });
+  }, commitReceipt);
 }
 
 export function recordDocumentRestoreBaseline(
@@ -423,9 +427,10 @@ export function recordDocumentRestoreBaseline(
   return true;
 }
 
-export function restoreDocumentVersion(input: AIReqRestoreDocumentInput): void {
+export function restoreDocumentVersion(input: AIReqRestoreDocumentInput, commitReceipt: () => void): void {
   requireSolutionAccess(input.projectId);
-  updateRestoreTarget(input, (group) => restoreMaterial(group, input));
+  // 基线消耗与回执一并提交，不能让成功状态因缺少回执而无法重试。
+  updateRestoreTarget(input, (group) => restoreMaterial(group, input), commitReceipt);
 }
 
 export function validateCurrentDocumentVersion(target: AIReqObjectRef) {

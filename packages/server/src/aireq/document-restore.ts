@@ -63,10 +63,13 @@ export function restoreMaterial(requirement: RequirementGroup, { projectId, irId
   const baselineFile = baseline.files.find((file) => file.path === path);
   if (!baselineFile || baselineFile.sha256 !== expected)
     throw businessRule("恢复基线已变化，请重新核对。");
-  if (current.sha256 !== expected)
-    throw businessRule("目标在核对期间已被修改，请重新读取当前版本。");
-  // 同步事务内按真实文件摘要复核，写入前底层还会检查路径及目标字节。
-  restoreManagedMaterial(documents.path, irId, path, expected, historicalContent);
+  // 替换文件与数据库提交之间若中断，基线仍有效且正文已是目标版本；重试只提交状态和回执。
+  if (current.sha256 !== source.sha256) {
+    if (current.sha256 !== expected)
+      throw businessRule("目标在核对期间已被修改，请重新读取当前版本。");
+    // 写入前底层还会复核路径及目标字节。
+    restoreManagedMaterial(documents.path, irId, path, expected, historicalContent);
+  }
   baseline.files = baseline.files.filter((file) => file.path !== path);
   if (!baseline.files.length) delete requirement.documentRestore;
 }

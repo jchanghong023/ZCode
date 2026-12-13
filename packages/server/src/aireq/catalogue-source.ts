@@ -3,7 +3,11 @@ import { businessRule } from "./errors.js";
 import { readConfirmedRequirementSnapshot } from "./document-versions.js";
 import type { RequirementListSnapshot } from "./requirement-list-transfer.js";
 import { decodeHTMLStrict } from "entities";
-import { cloudDragonProposalFields, type CloudDragonRequirement } from "./clouddragon.js";
+import {
+  cloudDragonProposalFields,
+  type AIReqCloudDomain,
+  type CloudDragonRequirement,
+} from "./clouddragon.js";
 import { sessionRef } from "./session-refs.js";
 import { projectSettingsForSource, readProjectSetting } from "./project-settings.js";
 import { productionStore } from "./production-store.js";
@@ -85,10 +89,6 @@ export function buildRequirementList(catalogue: AIReqCatalogue, requirements: re
   return { projects };
 }
 
-export interface AIReqCloudDomain {
-  id: string;
-  name?: string;
-}
 export interface AIReqCatalogue {
   projects: Project[];
   requirements: RequirementGroup[];

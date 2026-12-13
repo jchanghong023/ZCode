@@ -1,4 +1,3 @@
-import { createUuid } from "@zcode/shared";
 import { forwardRef, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import {
   AlertDialog,
@@ -13,7 +12,7 @@ import {
 import { formatUserFacingError } from "@/lib/errorMessage.js";
 import { useAIReq } from "../AIReqContext.js";
 import { type AIReqRequirementGroup } from "../contract.js";
-import { useAIReqDataSource } from "../data-source.js";
+import { useAIReqDataSource, useRequirementMutations } from "../data-source.js";
 
 export type AIReqProposalDeleteControlHandle = { open(): void };
 
@@ -28,46 +27,58 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
   function AIReqProposalDeleteControl({ item, zh, actionTrigger }, ref) {
     const ai = useAIReq()!;
     const source = useAIReqDataSource();
+    const mutations = useRequirementMutations();
     const [deleting, setDeleting] = useState(false);
     const [deletingBusy, setDeletingBusy] = useState(false);
-    const [deleteError, setDeleteError] = useState<string>();
-    const [deletePending, setDeletePending] = useState(false);
-    const deleteOperation = useRef<string | null>(null);
+    const inFlight = useRef(false);
+    const key = JSON.stringify([item.projectId, item.id]);
+    const operation = mutations.get(key);
+    const receipt = operation?.receipt;
+    const refreshFailed = operation?.refreshFailed;
+    const error = operation?.submitFailure
+      ? formatUserFacingError(
+          operation.submitFailure.cause,
+          zh ? "未收到删除回执，请核对后重试。" : "No delete receipt. Check the result before retrying.",
+        )
+      : undefined;
+    const status = receipt?.status === "pending"
+      ? zh
+        ? `云龙删除结果待核对${refreshFailed ? "，列表未更新" : ""}。刷新项目不会再次删除。`
+        : `The delete result is pending${refreshFailed ? " and the list did not update" : ""}. Refresh projects to verify without deleting again.`
+      : refreshFailed
+        ? zh
+          ? "已删除云龙需求，但列表未更新。请刷新项目核对，不要重新删除。"
+          : "The IR was deleted, but the list did not update. Refresh projects to verify."
+        : undefined;
+    const submitLabel = receipt
+      ? deletingBusy
+        ? zh ? "刷新中…" : "Refreshing…"
+        : zh ? "刷新项目" : "Refresh projects"
+      : deletingBusy
+        ? zh ? "删除中…" : "Deleting…"
+        : zh ? "确认删除" : "Confirm delete";
     const projectName = ai.view?.projects.find((project) => project.id === item.projectId)?.name;
 
     useImperativeHandle(ref, () => ({
       open() {
-        setDeleteError(undefined);
-        setDeletePending(false);
-        deleteOperation.current = createUuid();
         setDeleting(true);
       },
     }));
 
     async function confirmDelete() {
-      if (deletingBusy || !deleteOperation.current) return;
-      const operationId = deleteOperation.current;
+      if (inFlight.current || operation?.inFlight) return;
+      inFlight.current = true;
       setDeletingBusy(true);
-      setDeleteError(undefined);
-      setDeletePending(false);
       try {
-        const result = await source.deleteRequirement({
-          projectId: item.projectId,
-          irId: item.id,
-          operationId,
-        });
-        await ai.refreshProjects(true);
-        if (result.status === "pending") {
-          setDeletePending(true);
-        } else {
-          setDeleting(false);
-          deleteOperation.current = null;
-        }
-      } catch (cause) {
-        setDeleteError(
-          formatUserFacingError(cause, zh ? "删除云龙需求失败。" : "Could not delete the IR."),
+        const result = await mutations.run(
+          key,
+          (operationId) =>
+            source.deleteRequirement({ projectId: item.projectId, irId: item.id, operationId }),
+          () => ai.refreshProjects(true),
         );
+        if (result === "confirmed") setDeleting(false);
       } finally {
+        inFlight.current = false;
         setDeletingBusy(false);
       }
     }
@@ -76,13 +87,8 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
       <AlertDialog
         open={deleting}
         onOpenChange={(open) => {
-          if (!open && deletingBusy) return;
+          if (!open && inFlight.current) return;
           setDeleting(open);
-          if (!open) {
-            deleteOperation.current = null;
-            setDeleteError(undefined);
-            setDeletePending(false);
-          }
         }}
       >
         <AlertDialogContent
@@ -112,34 +118,30 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {deleteError && (
+          {error && (
             <p role="alert" className="text-ui-caption text-destructive">
-              {deleteError}
+              {error}
             </p>
           )}
-          {deletePending && (
+          {status && (
             <p role="status" className="text-ui-caption text-foreground-subtle">
-              {zh
-                ? "云龙删除结果待核对，已刷新本页；确认前不会再次删除。"
-                : "The delete result is pending. This page was refreshed; it will not be repeated."}
+              {status}
             </p>
           )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deletingBusy}>
-              {zh ? (deletePending ? "关闭" : "取消") : deletePending ? "Close" : "Cancel"}
+              {receipt ? (zh ? "关闭" : "Close") : (zh ? "取消" : "Cancel")}
             </AlertDialogCancel>
             <AlertDialogAction
               type="button"
-              disabled={deletingBusy || deletePending}
-              onClick={() => void confirmDelete()}
+              disabled={deletingBusy}
+              onClick={(event) => {
+                // 只有回执和目录刷新都确认后才关闭，待核对时保留原确认框。
+                event.preventDefault();
+                void confirmDelete();
+              }}
             >
-              {deletingBusy
-                ? zh
-                  ? "删除中…"
-                  : "Deleting…"
-                : zh
-                  ? "确认删除"
-                  : "Confirm delete"}
+              {submitLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

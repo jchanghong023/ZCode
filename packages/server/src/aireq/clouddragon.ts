@@ -279,6 +279,11 @@ function displayField(value: z.infer<ReturnType<typeof z.json>>): string {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
 
+export interface AIReqCloudDomain {
+  id: string;
+  name?: string;
+}
+
 export type CloudDragonProposalFields = AIReqCloudProposalFields & { domain?: string };
 
 export function cloudDragonProposalFields(
@@ -437,9 +442,44 @@ export async function readCloudDragonEditableFields(
   });
 }
 
+function matchesRequestedField(
+  field: string,
+  observed: unknown,
+  requested: unknown,
+  employeeNumber?: string,
+  domains?: readonly AIReqCloudDomain[],
+): boolean {
+  if (isDeepStrictEqual(observed, requested)) return true;
+  if (field === "labels") {
+    return (
+      (observed === null && Array.isArray(requested) && !requested.length) ||
+      (requested === null && Array.isArray(observed) && !observed.length)
+    );
+  }
+  if (typeof requested !== "string") return false;
+  const text = requested.trim();
+  // 日期、人员和需求空间回读可使用门户的显示形式，不要求与提交的字面值一致。
+  if (["developEndTime", "testingEndTime", "expectedImplementationDate"].includes(field)) {
+    if (observed === null) return !text;
+    if (
+      typeof observed === "string" &&
+      /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0{1,3})?Z$/.exec(observed.trim())?.[1] === text
+    )
+      return true;
+  }
+  if (typeof observed !== "string") return false;
+  const actual = observed.trim();
+  return (
+    actual === text ||
+    (employeeNumber !== undefined && actual.split(/\s+/).at(-1) === employeeNumber) ||
+    (field === "domain" && domains?.find(({ id }) => id === actual)?.name === text)
+  );
+}
+
 export async function editCloudDragonRequirement(
   target: CloudIrTarget,
   edit: AIReqRequirementFieldEdit,
+  domains?: readonly AIReqCloudDomain[],
 ): Promise<{
   ir: CloudDragonRequirement;
   status: AIReqRequirementEditReceipt["status"];
@@ -469,7 +509,13 @@ export async function editCloudDragonRequirement(
     (requested === null || (typeof requested === "string" && !requested.trim()))
   )
     throw businessRule("该字段为必填项。");
-  if (isDeepStrictEqual(current, requested)) return { ir: await read(), status: "confirmed" };
+  if (isDeepStrictEqual(current, requested)) {
+    const ir = await read();
+    return {
+      ir,
+      status: matchesRequestedField(field, ir[field] ?? null, requested) ? "confirmed" : "conflict",
+    };
+  }
   const requestedEmployeeNumber =
     ["owner", "seId", "de", "te", "delivererOwner"].includes(field) &&
     requested !== null &&
@@ -504,44 +550,59 @@ export async function editCloudDragonRequirement(
       throw businessRule("请选择有效的需求进展。");
     args = ["--process", requested];
   }
-  try {
-    const { ir, changed, before } = await runCloudDragon(
-      ["ir", "update", irId, "--domain", domain, ...args],
-      editResponse,
-      projectId,
-    );
-    if (field !== "domain" && (ir.businessNo !== irId || ir.domain !== domain))
-      throw businessRule("云龙返回的 IR 与当前需求不匹配。");
-    const changes = Object.entries(changed ?? {}).flatMap(([field, after]) => {
-      if (!before || !Object.hasOwn(before, field) || isDeepStrictEqual(before[field], after))
-        return [];
-      const previous = before[field];
-      const label = rows.find((row) => row.field === field || row.portal_field === field)?.label;
-      return [
-        {
-          field,
-          label: label?.trim() || field,
-          before: previous == null || previous === "" ? null : displayField(previous),
-          after: after === null || after === "" ? null : displayField(after),
-        },
-      ];
-    });
-    return { ir, status: "confirmed", changes };
-  } catch {
-    const ir = await read().catch(() => {
+  const readBack = () =>
+    read().catch(() => {
       throw businessRule("云龙更新结果未确认，请刷新项目核对。");
     });
-    // 字段发现已排除自定义字段；回读只能确认系统字段的当前值，不能归因到本次提交。
-    const observed = ir[field] ?? null;
-    const observedEmployeeNumber =
-      requestedEmployeeNumber && typeof observed === "string"
-        ? observed.trim().split(/\s+/).at(-1)
-        : undefined;
-    const confirmed =
-      isDeepStrictEqual(observed, requested) ||
-      (observedEmployeeNumber !== undefined && observedEmployeeNumber === requestedEmployeeNumber);
-    return { ir, status: confirmed ? "confirmed" : "unconfirmed" };
+  const receipt = await runCloudDragon(
+    ["ir", "update", irId, "--domain", domain, ...args],
+    editResponse,
+    projectId,
+  ).catch(() => undefined);
+  const usable =
+    receipt && (field === "domain" || (receipt.ir.businessNo === irId && receipt.ir.domain === domain))
+      ? receipt
+      : undefined;
+  const ir = usable?.ir ?? await readBack();
+  const confirmed = matchesRequestedField(
+    field,
+    ir[field] ?? null,
+    requested,
+    requestedEmployeeNumber,
+    domains,
+  );
+
+  // CLI 无条件更新可能已覆盖预检后的外部写入。即使回读命中草稿，也要优先提示冲突；
+  // 保留写入回执中的旧值供核对，不盲目回滚并覆盖之后的变更。
+  const { before, changed } = usable ?? {};
+  let previous = before?.[field];
+  if (before && previous === undefined) {
+    const metadata = rows.find((row) => canonicalEditField(row.field) === field);
+    if (metadata?.portal_field) previous = before[metadata.portal_field];
+    if (previous === undefined && metadata) previous = before[metadata.field];
   }
+  const conflict = previous !== undefined && !isDeepStrictEqual(previous, current);
+  const changes = confirmed && before && changed
+    ? Object.entries(changed).flatMap(([key, after]) => {
+        if (!Object.hasOwn(before, key) || isDeepStrictEqual(before[key], after)) return [];
+        const previous = before[key];
+        const label = rows.find((row) => row.field === key || row.portal_field === key)?.label;
+        return [
+          {
+            field: key,
+            label: label?.trim() || key,
+            before: previous == null || previous === "" ? null : displayField(previous),
+            after: after === null || after === "" ? null : displayField(after),
+          },
+        ];
+      })
+    : undefined;
+  if (conflict) {
+    // 换域后原定位已失效；此时 CLI 已按新定位回读，服务端会接着刷新目录。
+    const moved = ir.businessNo !== irId || ir.domain !== domain;
+    return { ir: moved ? ir : await readBack(), status: "conflict", changes };
+  }
+  return { ir, status: confirmed ? "confirmed" : "unconfirmed", changes };
 }
 
 const commentIdentifier = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i;

@@ -245,7 +245,11 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
         editingRequirements.add(key);
         try {
           const scope = await editTarget(target, page);
-          const { ir, status, changes } = await editCloudDragonRequirement(scope, edit);
+          const { ir, status, changes } = await editCloudDragonRequirement(
+            scope,
+            edit,
+            page.catalogue?.domains?.get(scope.projectId),
+          );
           if (changes) recordRequirementEdit(target, changes);
           await invalidateCloudCatalogueAfterEdit();
           let projectId = target.projectId;
@@ -346,8 +350,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
         if (committed !== digest) throw businessRule("操作编号不能复用于不同输入，请重新操作。");
         return;
       }
-      restoreDocumentVersion(input);
-      this.store.set(key, digest);
+      restoreDocumentVersion(input, () => this.store.set(key, digest));
     });
     add("command", (action: AIReqCommand, target: AIReqCommandTarget, revision: number) =>
       this.command(action, target, revision),

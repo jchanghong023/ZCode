@@ -1,6 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
-import { createUuid } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
 import {
   Dialog,
@@ -25,7 +24,7 @@ import { toast } from "@/components/ui/toast.js";
 import { formatUserFacingError } from "@/lib/errorMessage.js";
 import { useAIReq } from "../AIReqContext.js";
 import { hasDevelopmentOrTestingRole } from "../contract.js";
-import { useAIReqDataSource } from "../data-source.js";
+import { useAIReqDataSource, useRequirementMutations } from "../data-source.js";
 import { getEmployeeId } from "../identity.js";
 
 export interface AIReqRequirementDomainOption {
@@ -48,16 +47,23 @@ export function AIReqCreateRequirementDialog({
 }) {
   const ai = useAIReq()!;
   const source = useAIReqDataSource();
+  const mutations = useRequirementMutations();
   const [open, setOpen] = useState(false);
   const [domainId, setDomainId] = useState("");
   const [title, setTitle] = useState("");
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  const [pendingReference, setPendingReference] = useState("");
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
-  const operation = useRef<{ key: string; operationId: string } | null>(null);
-  const submittedProject = useRef<string | null>(null);
+  const trimmed = title.trim();
+  const key = JSON.stringify([projectId, domainId, trimmed]);
+  const operation = mutations.get(key);
+  const receipt = operation?.receipt;
+  const refreshFailed = operation?.refreshFailed;
+  const error = operation?.submitFailure
+    ? formatUserFacingError(
+        operation.submitFailure.cause,
+        zh ? "未收到创建回执，请核对后重试。" : "No create receipt. Check the result before retrying.",
+      )
+    : undefined;
   const currentProject = useRef(projectId);
   currentProject.current = projectId;
   const domainIdLabelId = useId();
@@ -84,52 +90,36 @@ export function AIReqCreateRequirementDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const trimmed = title.trim();
-    if (!projectId || !domainId || !trimmed || !canCreate || inFlight.current || pending) return;
-    const key = JSON.stringify([projectId, domainId, trimmed]);
-    submittedProject.current = projectId;
-    const previous = operation.current;
-    const operationId =
-      previous && previous.key === key ? previous.operationId : createUuid();
-    operation.current = { key, operationId };
+    if (
+      !projectId ||
+      !domainId ||
+      !trimmed ||
+      inFlight.current ||
+      operation?.inFlight ||
+      (!receipt && !canCreate)
+    )
+      return;
+    // 关窗或重新进入列表后可继续核对，项目与需求空间不同的同名需求互不影响。
+    const draft = { domainId, title };
+    mutations.creationDrafts.set(projectId, draft);
     inFlight.current = true;
     setSaving(true);
-    setError("");
-    setPending(false);
     try {
-      const result = await source.createRequirement({
-        projectId,
-        domainId,
-        title: trimmed,
-        operationId,
-      });
-      await ai.refreshProjects(true);
+      const result = await mutations.run(
+        key,
+        (operationId) =>
+          source.createRequirement({ projectId, domainId, title: trimmed, operationId }),
+        () => ai.refreshProjects(true),
+      );
+      if (result !== "confirmed") return;
+      if (mutations.creationDrafts.get(projectId) === draft)
+        mutations.creationDrafts.delete(projectId);
       // 换项目后的迟到回执不能再清空新项目的输入。
-      if (submittedProject.current !== currentProject.current) return;
-      if (result.status === "pending") {
-        setPending(true);
-        setPendingReference(
-          [
-            result.irId && `${zh ? "业务号" : "IR"}: ${result.irId}`,
-            result.id && `${zh ? "内部 ID" : "Internal ID"}: ${result.id}`,
-          ]
-            .filter(Boolean)
-            .join("；"),
-        );
-      } else {
-        setOpen(false);
-        setDomainId("");
-        setTitle("");
-        operation.current = null;
-        toast(
-          zh ? "已创建云龙需求并更新本页。" : "IR created and this page updated.",
-          { variant: "success" },
-        );
-      }
-    } catch (cause) {
-      if (submittedProject.current !== currentProject.current) return;
-      setError(
-        formatUserFacingError(cause, zh ? "创建云龙需求失败。" : "Could not create the IR."),
+      if (projectId !== currentProject.current) return;
+      setOpen(false);
+      toast(
+        zh ? "已创建云龙需求并更新本页。" : "IR created and this page updated.",
+        { variant: "success" },
       );
     } finally {
       inFlight.current = false;
@@ -137,19 +127,37 @@ export function AIReqCreateRequirementDialog({
     }
   }
 
+  const reference = receipt?.irId
+    ? ` ${zh ? "业务号" : "IR"}: ${receipt.irId}`
+    : receipt?.id
+      ? ` ${zh ? "内部 ID" : "Internal ID"}: ${receipt.id}`
+      : "";
+  const status = receipt?.status === "pending"
+    ? zh
+      ? `云龙创建结果待核对${refreshFailed ? "，列表未更新" : ""}。刷新项目不会再次创建。`
+      : `The create result is pending${refreshFailed ? " and the list did not update" : ""}. Refresh projects to verify without creating again.`
+    : refreshFailed
+      ? zh
+        ? "已创建云龙需求，但列表未更新。请刷新项目核对，不要重新创建。"
+        : "The IR was created, but the list did not update. Refresh projects to verify."
+      : undefined;
+  const submitLabel = receipt
+    ? saving
+      ? zh ? "刷新中…" : "Refreshing…"
+      : zh ? "刷新项目" : "Refresh projects"
+    : saving
+      ? zh ? "提交中…" : "Submitting…"
+      : zh ? "确认创建" : "Confirm create";
+
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
         if (inFlight.current) return;
         if (next) {
-          setDomainId("");
-          setTitle("");
-          setError("");
-          setPending(false);
-          setPendingReference("");
-          operation.current = null;
-          submittedProject.current = null;
+          const draft = projectId ? mutations.creationDrafts.get(projectId) : undefined;
+          setDomainId(draft?.domainId ?? "");
+          setTitle(draft?.title ?? "");
         }
         setOpen(next);
       }}
@@ -217,22 +225,23 @@ export function AIReqCreateRequirementDialog({
                 {error}
               </p>
             )}
-            {pending && (
+            {status && (
               <p role="status" className="text-ui-caption text-foreground-subtle">
-                {zh
-                  ? `云龙创建结果待核对，已刷新本页；确认前不会再次创建。${pendingReference}`
-                  : `The create result is pending. This page was refreshed; it will not be repeated. ${pendingReference}`}
+                {status}{reference}
               </p>
             )}
           </div>
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="ghost" disabled={saving}>
-                {zh ? "取消" : "Cancel"}
+                {receipt ? (zh ? "关闭" : "Close") : (zh ? "取消" : "Cancel")}
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={saving || pending || !domainId || !title.trim()}>
-              {saving ? (zh ? "提交中…" : "Submitting…") : zh ? "确认创建" : "Confirm create"}
+            <Button
+              type="submit"
+              disabled={saving || !domainId || !trimmed || (!receipt && !canCreate)}
+            >
+              {submitLabel}
             </Button>
           </DialogFooter>
         </form>

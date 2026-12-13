@@ -286,14 +286,59 @@ test("创建回执失败时保留输入，用户核对后重试不重复创建",
     reply.fail();
     await expect(dialog.getByRole("alert")).toBeVisible();
     await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).toHaveValue(title);
-    await expect(
-      dialog.getByRole("button", { name: "确认创建", exact: true }),
-    ).toBeEnabled();
+    await dialog.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await createButton(page).click();
+    await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).toHaveValue(title);
 
     await dialog.getByRole("button", { name: "确认创建", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(requirement(page, title)).toBeVisible();
     expect(fixture.count(title)).toBe(1);
+  } finally {
+    fixture.remove();
+  }
+});
+
+test("云龙增删已成功但列表刷新失败时，重开后只允许刷新核对", async ({ page }) => {
+  test.setTimeout(120_000);
+  const fixture = addFixture("刷新回执", "原有需求");
+  const title = "确认写入但未刷新列表的需求";
+  try {
+    const hold = await holdAIReqReply(page);
+    await openFixtureRequirements(page, fixture);
+    const dialog = await fillCreate(page, fixture, title);
+    const createRefresh = hold("projects.refreshSnapshot");
+    await dialog.getByRole("button", { name: "确认创建", exact: true }).click();
+    (await createRefresh).fail();
+    await expect(dialog.getByRole("status")).toContainText("已创建云龙需求，但列表未更新");
+    expect(fixture.count(title)).toBe(1);
+    await dialog.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await createButton(page).click();
+    await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).toHaveValue(title);
+    await dialog.getByRole("button", { name: "刷新项目", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(requirement(page, title)).toBeVisible();
+    expect(fixture.count(title)).toBe(1);
+
+    const row = page.getByRole("row").filter({ has: requirement(page, title) });
+    const openDelete = async () => {
+      await row.getByRole("button", { name: `更多操作 · ${title}`, exact: true }).click();
+      await page.getByRole("button", { name: "删除云龙需求", exact: true }).click();
+    };
+    await openDelete();
+    const confirm = page.getByRole("alertdialog", { name: "删除云龙需求？", exact: true });
+    const deleteRefresh = hold("projects.refreshSnapshot");
+    await confirm.getByRole("button", { name: "确认删除", exact: true }).click();
+    (await deleteRefresh).fail();
+    await expect(confirm.getByRole("status")).toContainText("已删除云龙需求，但列表未更新");
+    expect(fixture.count(title)).toBe(0);
+    await confirm.getByRole("button", { name: "关闭", exact: true }).click();
+    await openDelete();
+    await confirm.getByRole("button", { name: "刷新项目", exact: true }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect(requirement(page, title)).toHaveCount(0);
   } finally {
     fixture.remove();
   }
