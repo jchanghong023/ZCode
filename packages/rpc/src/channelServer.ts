@@ -12,6 +12,63 @@ import {
 
 type PublicRpcError = Extract<IRawResponse, { type: ResponseType.PromiseError }>["data"];
 
+type InvocationRequest = {
+  type: RequestType.Promise | RequestType.EventListen;
+  id: number;
+  channelName: string;
+  name: string;
+  arg: unknown;
+};
+type RawRequest =
+  | InvocationRequest
+  | { type: RequestType.PromiseCancel | RequestType.EventDispose; id: number };
+
+function decodeRequest(message: VSBuffer): RawRequest | undefined {
+  // 双向共用 transport：对端的响应由 ChannelClient 处理，这里只读请求体。
+  const reader = new BufferReader(message);
+  const header = deserialize(reader);
+  if (!Array.isArray(header)) throw new Error("Invalid RPC header");
+  const [type, id, channelName, name] = header;
+  switch (type) {
+    case ResponseType.Initialize:
+    case ResponseType.PromiseSuccess:
+    case ResponseType.PromiseError:
+    case ResponseType.PromiseErrorObj:
+    case ResponseType.EventFire:
+    case ResponseType.EventError:
+      return;
+    case RequestType.Promise:
+    case RequestType.EventListen: {
+      if (
+        header.length !== 4 ||
+        !Number.isSafeInteger(id) ||
+        id < 0 ||
+        typeof channelName !== "string" ||
+        typeof name !== "string"
+      ) {
+        throw new Error("Invalid RPC request header");
+      }
+      const arg = deserialize(reader);
+      if (reader.remaining !== 0) throw new Error("Trailing bytes in RPC request");
+      return { type, id, channelName, name, arg };
+    }
+    case RequestType.PromiseCancel:
+    case RequestType.EventDispose:
+      if (
+        header.length !== 2 ||
+        !Number.isSafeInteger(id) ||
+        id < 0 ||
+        deserialize(reader) !== undefined ||
+        reader.remaining !== 0
+      ) {
+        throw new Error("Invalid RPC cancellation request");
+      }
+      return { type, id };
+    default:
+      throw new Error("Unknown RPC message type");
+  }
+}
+
 /** 远程错误只包含明确公开的业务消息与稳定标识，服务端诊断留在服务端。 */
 function serializePublicError(error: unknown): PublicRpcError {
   const record = error && typeof error === "object" ? (error as Record<string, unknown>) : {};
@@ -59,7 +116,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   private activeRequests = new Map<number, IDisposable>();
   private pendingRequests = new Map<
     string,
-    { request: any; timer: ReturnType<typeof setTimeout> }[]
+    { request: InvocationRequest; timer: ReturnType<typeof setTimeout> }[]
   >();
   private protocolListener: IDisposable | null;
 
@@ -111,45 +168,35 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   }
 
   private onRawMessage(message: VSBuffer): void {
-    // 修复原因：同一 protocol 上还有反向 ChannelClient，对方发来的响应也会到这里；原来先解码消息体
-    // 再判断类型，每条响应都被完整解码两次。修法：先读消息头，只解码属于本端的请求体。
-    const reader = new BufferReader(message);
-    const header = deserialize(reader);
-    const type = header[0] as RequestType;
+    let request: RawRequest | undefined;
+    try {
+      request = decodeRequest(message);
+    } catch {
+      // 帧不可信，不能用其请求编号回包；终结本条连接，让对端的待处理调用一并失败。
+      try {
+        this.dispose();
+      } finally {
+        this.protocol.disconnect?.();
+      }
+      return;
+    }
+    if (!request) return;
 
-    switch (type) {
+    switch (request.type) {
       case RequestType.Promise:
-        this.onPromise({
-          type,
-          id: header[1],
-          channelName: header[2],
-          name: header[3],
-          arg: deserialize(reader),
-        });
+        this.onPromise(request);
         return;
       case RequestType.EventListen:
-        this.onEventListen({
-          type,
-          id: header[1],
-          channelName: header[2],
-          name: header[3],
-          arg: deserialize(reader),
-        });
+        this.onEventListen(request);
         return;
       case RequestType.PromiseCancel:
       case RequestType.EventDispose:
-        this.disposeActiveRequest(header[1]);
+        this.disposeActiveRequest(request.id);
         return;
     }
   }
 
-  private onPromise(request: {
-    type: RequestType.Promise;
-    id: number;
-    channelName: string;
-    name: string;
-    arg: any;
-  }): void {
+  private onPromise(request: InvocationRequest): void {
     const channel = this.channels.get(request.channelName);
     if (!channel) {
       this.collectPendingRequest(request);
@@ -191,13 +238,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       });
   }
 
-  private onEventListen(request: {
-    type: RequestType.EventListen;
-    id: number;
-    channelName: string;
-    name: string;
-    arg: any;
-  }): void {
+  private onEventListen(request: InvocationRequest): void {
     const channel = this.channels.get(request.channelName);
     if (!channel) {
       this.collectPendingRequest(request);
@@ -237,7 +278,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     this.activeRequests.delete(id);
   }
 
-  private collectPendingRequest(request: any): void {
+  private collectPendingRequest(request: InvocationRequest): void {
     const pendingRequests = this.pendingRequests.get(request.channelName) ?? [];
     if (pendingRequests.length === 0) {
       this.pendingRequests.set(request.channelName, pendingRequests);
@@ -284,6 +325,10 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   dispose(): void {
     this.protocolListener?.dispose();
     this.protocolListener = null;
+    for (const requests of this.pendingRequests.values()) {
+      for (const { timer } of requests) clearTimeout(timer);
+    }
+    this.pendingRequests.clear();
     for (const disposable of this.activeRequests.values()) {
       disposable.dispose();
     }

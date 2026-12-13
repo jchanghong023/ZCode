@@ -68,7 +68,8 @@ export function connectWebSocketChannel(
     ws.addEventListener("error", () => {
       if (!settled) {
         settled = true;
-        reject(new Error(`WebSocket connection failed: ${wsUrl}`));
+        // 浏览器不提供升级失败的 HTTP 状态；地址含工号与客户端标识，不进入错误日志。
+        reject(new Error("WebSocket connection failed"));
       }
     });
     ws.addEventListener("close", (event) => {
@@ -81,13 +82,7 @@ export function connectWebSocketChannel(
 
       if (!settled) {
         settled = true;
-        reject(
-          new Error(
-            event.reason
-              ? `WebSocket closed before ready: ${event.reason}`
-              : `WebSocket closed before ready (${event.code})`,
-          ),
-        );
+        reject(new Error(`WebSocket closed before ready (${event.code})`));
       }
     });
 

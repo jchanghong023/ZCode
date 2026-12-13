@@ -1,7 +1,6 @@
 import { localTtftFactsSchema } from "../local-ttft/contract.js";
 /* eslint-disable max-lines -- 三个 topic 的 logical/physical/candidate schema 必须共享同一通用传输声明，避免跨文件分叉。 */
-// 传输外壳：连接握手 / 订阅 / 帧信封。
-// 阶段为类型占位（后半接通道层时启用），数据形状已按规范定稿。
+// v4 传输契约：连接握手、订阅与帧信封。Web 使用其中的 conversation topic。
 import { z } from "zod";
 import { APP_USAGE_RANGES, appUsageSnapshotSchema } from "../usage-stats.js";
 import { zcodeWorkspaceRefSchema } from "../zcode-protocol-core-types.js";
@@ -143,8 +142,10 @@ export const subscribeParamsSchema = z
   .object({
     // "conversation/<sessionId>" | "sessions-index/<workspaceId>" | ...
     topic: z.string(),
-    // 水位不变量：仅当客户端真持有该时刻一致状态才允许带。
-    base: z.strictObject({ logEpoch: z.string(), seq: z.number() }).optional(),
+    // 水位不变量：仅当客户端真持有该代际该时刻的一致状态才允许带。
+    base: z
+      .strictObject({ logEpoch: z.string().min(1), seq: z.number().int().nonnegative() })
+      .optional(),
     // 手动重试仅消费当前 failed attempt；普通重连不重跑 hook。
     retryInitialization: z.string().min(1).optional(),
     // QoS hint，只影响调度，不影响语义。
@@ -154,10 +155,10 @@ export const subscribeParamsSchema = z
 export type SubscribeParams = z.infer<typeof subscribeParamsSchema>;
 
 export const subscribeAckSchema = z.object({
-  subscriptionId: z.string(),
+  subscriptionId: z.string().min(1),
   // resume = base 有效，从 base.seq 续传增量；否则 snapshot。
   mode: z.enum(["snapshot", "resume"]),
-  logEpoch: z.string(),
+  logEpoch: z.string().min(1),
 });
 export type SubscribeAck = z.infer<typeof subscribeAckSchema>;
 
@@ -197,12 +198,12 @@ export function createTopicFrameSchema<S extends z.ZodTypeAny, D extends z.ZodTy
   deltaSchema: D,
 ) {
   return z.object({
-    topic: z.string(),
-    // 代际标识，防旧流交错。
-    subscriptionId: z.string(),
-    // 区间记账 (fromSeq, toSeq]；snapshot 帧 fromSeq 固定为 0。
-    fromSeq: z.number(),
-    toSeq: z.number(),
+    topic: z.string().min(1),
+    // 代际标识，防旧流交错；空标识无法与订阅确认对应。
+    subscriptionId: z.string().min(1),
+    // 区间记账 (fromSeq, toSeq]；水位只能是整数，快照从 0 起。
+    fromSeq: z.number().int().nonnegative(),
+    toSeq: z.number().int().nonnegative(),
     // CLI 时钟，供 clockOffset 估计。
     sentAt: timestampSchema,
     payload: z.discriminatedUnion("kind", [

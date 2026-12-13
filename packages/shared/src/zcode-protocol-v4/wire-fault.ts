@@ -1,6 +1,5 @@
 // V4 physical assembly fault 的分类：**内容确定性失败** vs 瞬态失败。
-// spec：docs/v4-refactor/04-sync-and-recovery.md 封闭规则 11、
-// docs/v4-refactor/05-transport-and-backpressure.md「客户端规则」。
+// Web 的接收与恢复边界见 openspec/specs/aireq-contract-design/spec.md「发布边界」。
 //
 // 恢复阶梯默认把 fault 当瞬态处理：先 same-sub resync（服务端可能回 resume），再断档则升级
 // forceSnapshot，仍不成则 fail closed。这套升级对丢片、超时、校验和不符是对的——重投一次很可能
@@ -33,7 +32,7 @@ export function isDeterministicContentFault(reasonCode: string | undefined): boo
 }
 
 /**
- * 内容确定性失败走到底的客户端终态 code（`fault.subscription.*` 是 04-sync 的词表）。
+ * 客户端在确定性内容失败无法恢复时使用的终态代码。
  *
  * 与 `fault.subscription.recoveryFailed` 分开是有用的区分，不是命名洁癖：后者是「链路没恢复
  * 过来」，重连有意义；本 code 是「本端读不懂对端发来的内容」，重连必然得到同样结果。遥测按

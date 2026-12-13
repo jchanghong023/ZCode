@@ -1,4 +1,4 @@
-/* oxlint-disable max-lines -- v4 snapshot schema is a frozen cross-process contract; additions stay grouped here. */
+/* oxlint-disable max-lines -- v4 会话快照的跨进程 schema 集中在此，避免同一契约拆散维护。 */
 // ConversationSnapshot A 区。
 // A 区更新语义 = 字段级整体替换（state.updated），绝不深合并——深合并是错乱之母。
 import { z } from "zod";
@@ -612,13 +612,13 @@ export const composerPredictionsSchema = z.array(z.string().min(1).max(500)).max
 export const conversationSnapshotSchema = z.object({
   runtimeInitialization: runtimeInitializationSchema.optional(),
   protocolVersion: z.literal(1),
-  sessionId: z.string(),
-  logEpoch: z.string(),
+  sessionId: z.string().min(1),
+  logEpoch: z.string().min(1),
   // A reset starts a new prompt history scope while preserving the composer draft scope.
   historyReset: z.literal(true).optional(),
-  // 快照对齐水位（= 所在帧 toSeq；从内存投影原子取值）。
-  seq: z.number(),
-  revision: z.number(),
+  // 快照水位须与帧对齐，revision 用于 CAS；两者均为从 0 起计的整数。
+  seq: z.number().int().nonnegative(),
+  revision: z.number().int().nonnegative(),
   // A 区
   control: sessionControlSchema,
   availability: sessionActionAvailabilitySchema,
