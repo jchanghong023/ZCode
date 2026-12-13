@@ -95,8 +95,12 @@ describe("co-creation agents through the public API", () => {
         }
         // 红区先获得公开项目目录，再通过自己的公开配置选择工作目录；
         // 后续方案讨论与交接材料都依赖这个已归属红区的物理目录。
+        // 独立测试连接写配置前先读目录：服务端只接受当前页面已加载的项目，
+        // 交接后项目可能已变化，revision 也必须用重读值。
         const redProject = requireConfig(
-          imported.view.projects.find(({ id }) => id === target.projectId),
+          (await tester.read({ projectId: target.projectId })).view.projects.find(
+            ({ id }) => id === target.projectId,
+          ),
           "红区项目",
         );
         const redWorkDirectory =
@@ -118,8 +122,8 @@ describe("co-creation agents through the public API", () => {
         );
         if (usesOfflineWriteSeed && !yellowProject.workDirectory) {
           await setFreshTestProjectRepository(business, target.projectId, {
-            repositoryUrl: config.repositoryUrl,
-            defaultBranch: config.branch,
+            repositoryUrl: "",
+            defaultBranch: "",
             workDirectory: join(config.workDirectoryRoot, unique("st-yellow-project")),
             expectedRevision: yellowProject.revision,
             operationId: unique("st-yellow-save-repository"),
@@ -289,13 +293,14 @@ describe("co-creation agents through the public API", () => {
   );
 
   it(
-    "runs optional independent reviews on current files and marks a same-version edit stale",
+    "keeps V1 reviews and marks them stale when a V2 draft is saved",
     async () => {
-      const [business, redBusiness, developer, admin] = await Promise.all([
+      const [business, redBusiness, developer, admin, yellowAdmin] = await Promise.all([
         connectST(),
         connectRedST(),
         connectRedST(config.otherEmployeeId),
         connectRedST("g00000000"),
+        connectST("g00000000"),
       ]);
       let revoke: (() => Promise<void>) | undefined;
       try {
@@ -304,7 +309,18 @@ describe("co-creation agents through the public API", () => {
         ).toBe(3);
         const target = await takeRequirement(business);
         const selection = proposalSelection(target);
-        const withRequirements = await completeBusinessMaterial(business, target);
+        await completeBusinessMaterial(business, target);
+        // 独立管理员连接写前显式读目录，避免服务端拒绝未加载的项目。
+        await yellowAdmin.read(selection);
+        // 草稿不参与交接；本例红区方案讨论需要正文，必须先有黄区真实定版。
+        const validation = await yellowAdmin.call("validateDocumentVersion", [selection]);
+        expect(validation).toMatchObject({ scope: "requirements", version: 1, issues: [] });
+        const confirmation = await yellowAdmin.command(
+          { type: "confirmDocumentVersion", ...selection, snapshot: validation.snapshot },
+          selection,
+        );
+        expect(confirmation.receipt.status).toBe("completed");
+        const withRequirements = await business.read(selection);
         // 交接先只投递公开目录；红区配置好工作目录后再等待正文材料，
         // 否则材料等待会因为红区没有可写入仓库而一直挂住。
         const handoff = await submitSTHandoff();
@@ -431,7 +447,7 @@ describe("co-creation agents through the public API", () => {
         const edit = "## 最新验收补充\n导出文件必须保留字段中的换行。";
         await discuss(business, target, edit);
         const changed = await business.read(selection);
-        expect(getProposal(changed, target).documentVersion).toEqual({ number: 1 });
+        expect(getProposal(changed, target).documentVersion).toEqual({ number: 2 });
         expect(getMaterials(changed, target)).not.toEqual(getMaterials(withRequirements, target));
         expect(getProposal(changed, target).documentReviews).toContainEqual({
           ...requirementsReview,
@@ -442,7 +458,7 @@ describe("co-creation agents through the public API", () => {
           target,
           "requirements",
         );
-        expect(refreshed.version).toBe(requirementsReview.version);
+        expect(refreshed.version).toBe(2);
         expect(refreshed.id).not.toBe(requirementsReview.id);
         expect(getProposal(reviewed, target).documentReviews).toContainEqual({
           ...requirementsReview,
@@ -451,10 +467,12 @@ describe("co-creation agents through the public API", () => {
         expect(getMaterials(reviewed, target)).toEqual(getMaterials(changed, target));
 
         const changedRed = await syncRequirementToRed(business, developer, target);
+        // V2 草稿不交接：红区仍持 V1 定版正文，既有方案和方案评审不变。
         expect(getProposal(changedRed, target).documentVersion).toEqual({ number: 1 });
-        expect(getProposal(changedRed, target).documentReviews).toEqual([
-          { ...solutionReview, stale: true },
-        ]);
+        expect(getMaterials(changedRed, target).find(({ kind }) => kind === "ir")?.content).toBe(
+          getMaterials(withRequirements, target).find(({ kind }) => kind === "ir")?.content,
+        );
+        expect(getProposal(changedRed, target).documentReviews).toEqual([solutionReview]);
         const solutionFiles = (value: typeof changedRed) =>
           getMaterials(value, target).filter(({ kind }) => kind !== "ir");
         expect(solutionFiles(changedRed)).toEqual(
@@ -463,7 +481,7 @@ describe("co-creation agents through the public API", () => {
         const refreshedRed = await reviewDocuments(developer, target, "solution");
         expect(refreshedRed.review.version).toBe(solutionReview.version);
         expect(getProposal(refreshedRed.remote, target).documentReviews).toEqual([
-          { ...solutionReview, stale: true },
+          solutionReview,
           refreshedRed.review,
         ]);
         expect(getMaterials(refreshedRed.remote, target)).toEqual(getMaterials(changedRed, target));
@@ -476,6 +494,7 @@ describe("co-creation agents through the public API", () => {
             redBusiness.close(),
             developer.close(),
             admin.close(),
+            yellowAdmin.close(),
           ]);
         }
       }

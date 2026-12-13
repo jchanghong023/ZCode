@@ -11,13 +11,14 @@ import {
   serialize,
 } from "@zcode/rpc";
 import { IZCodeAgentService } from "@zcode/services";
-import type {
-  AIReqAction,
-  AIReqIdentity,
-  AIReqRemoteArgs,
-  AIReqRemotePath,
-  AIReqRemoteResult,
-  AIReqWorkflowTarget,
+import {
+  AIREQ_ROLE_ADMINISTRATOR,
+  type AIReqAction,
+  type AIReqIdentity,
+  type AIReqRemoteArgs,
+  type AIReqRemotePath,
+  type AIReqRemoteResult,
+  type AIReqWorkflowTarget,
 } from "@zcode/services/aireq";
 import { config, requireConfig, requireRedOrigin } from "./config.js";
 
@@ -324,6 +325,16 @@ export function connectRedST(
   pageId = crypto.randomUUID(),
 ): Promise<STClient> {
   return connectZone(requireRedOrigin(), employeeId, clientId, pageId);
+}
+
+/** 配置准备用管理员连接；区域由目标连接决定，业务断言仍使用原连接。 */
+export async function connectAdminForClient(client: STClient): Promise<STClient> {
+  const { capabilities } = await client.bootstrap();
+  const connect = capabilities.canConfigureProjectRepository ? connectRedST : connectST;
+  const admin = await connect(AIREQ_ROLE_ADMINISTRATOR);
+  // projects.saveRepository 只接受当前页快照中的项目：独立管理员连接先加载自己的页面。
+  await admin.bootstrap();
+  return admin;
 }
 
 export function expectRpcUnavailable(

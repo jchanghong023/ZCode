@@ -4,12 +4,7 @@ import { describe, expect, it } from "vitest";
 import { aireqMaterialPath } from "@zcode/services/aireq";
 import { connectRedST, connectST, unique, waitUntil, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
-import {
-  requireTestProject,
-  setFreshTestProjectRepository,
-  takeRequirement,
-  withProjectRepository,
-} from "./business.js";
+import { requireTestProject, takeRequirement } from "./business.js";
 import {
   completeBusinessMaterial,
   completeSolutionMaterial,
@@ -21,7 +16,11 @@ import {
   proposalSelection,
   type ProposalTarget,
 } from "./proposal-flow.js";
-import { submitSTHandoff, syncRequirementToRed } from "./zone-transfer.js";
+import {
+  confirmedRequirementBodies,
+  submitSTHandoff,
+  syncRequirementToRed,
+} from "./zone-transfer.js";
 
 async function withClient(run: (client: STClient) => Promise<void>) {
   const client = await connectST();
@@ -30,6 +29,26 @@ async function withClient(run: (client: STClient) => Promise<void>) {
   } finally {
     await client.close();
   }
+}
+
+// 红区仓库由管理员连接配置；页内目录须先加载，saveRepository 才能找到项目。
+async function configureRedRepository(
+  red: STClient,
+  projectId: string,
+  workDirectory: string,
+  expectedRevision: number,
+) {
+  await red.bootstrap();
+  await red.call("projects.saveRepository", [
+    {
+      projectId,
+      repositoryUrl: config.repositoryUrl,
+      defaultBranch: config.branch,
+      workDirectory,
+      expectedRevision,
+      operationId: unique("st-red-save-repository"),
+    },
+  ]);
 }
 
 async function configureRedStorage(red: STClient, target: ProposalTarget) {
@@ -50,13 +69,7 @@ async function configureRedStorage(red: STClient, target: ProposalTarget) {
   const workDirectory =
     redProject.workDirectory ?? join(config.workDirectoryRoot, unique("st-red-project"));
   if (!redProject.workDirectory) {
-    await setFreshTestProjectRepository(red, target.projectId, {
-      repositoryUrl: config.repositoryUrl,
-      defaultBranch: config.branch,
-      workDirectory,
-      expectedRevision: redProject.revision,
-      operationId: unique("st-red-save-repository"),
-    });
+    await configureRedRepository(red, target.projectId, workDirectory, redProject.revision);
   }
   expect(
     (await red.read(selection)).view.projects.find(({ id }) => id === target.projectId),
@@ -137,6 +150,9 @@ describe("co-creation document versions through the public API", () => {
           const { originalText, documentVersion } = getProposal(target.remote, target);
           expect(documentVersion).toBeUndefined();
           expect(getProposal(redEmpty, target).documentVersion).toBeUndefined();
+          // 无定版依据时交接只携带目录，草稿正文与来源活动记录都不进入红区。
+          expect(getProposal(redEmpty, target).irDocument).toBeUndefined();
+          expect(getMaterials(redEmpty, target).filter(({ kind }) => kind === "ir")).toEqual([]);
           await expect(check(business)).rejects.toThrow();
           await expect(check(redBusiness)).rejects.toThrow();
           const emptyCheck = await check(yellowTester);
@@ -165,40 +181,26 @@ describe("co-creation document versions through the public API", () => {
             fileCount: 1,
             issues: [],
           });
-          const imported = await syncRequirementToRed(business, tester, target);
-          expect(getProposal(imported, target)).toMatchObject({ documentPath: requirementsPath });
-          expect(getProposal(imported, target).irDocument).toEqual({
-            ...firstSave!,
-            path: getProposal(yellowV1, target).documentPath,
-          });
-          expect(await check(tester)).toMatchObject({
-            scope: "solution",
-            version: 1,
-            fileCount: 1,
-            issues: [{ kind: "missing", path: dependencyPath }],
-          });
-          const redV1 = await completeSolutionMaterial(developer, target);
-          expect(getMaterials(redV1, target).length).toBeGreaterThan(
-            getMaterials(yellowV1, target).length,
-          );
-          const initialRedCheck = await check(tester);
-          expect(initialRedCheck.issues).toEqual([]);
-
+          const confirm = async (actor: STClient, latest: typeof target.remote) => {
+            const requested = action((await check(actor)).snapshot, latest.view.revision);
+            const result = await actor.command(requested, selection);
+            expect(result.receipt).toMatchObject({
+              status: "completed",
+              irId: target.irId,
+              actorEmployeeId: actor.identity.employeeId,
+            });
+            expect(await actor.command(requested, selection)).toEqual(result);
+            return requested;
+          };
+          // 草稿不参与交接；先真实定版，再核对红区收到的路径、时间和正文。
           const v1Addition = "## 验收补充\n下载错误后可重试，原始需求保持原样。";
           await discuss(business, target, v1Addition);
           const yellowLatest = await yellowTester.read(selection);
-          const redLatest = await syncRequirementToRed(business, tester, target);
-          for (const [scope, ordinary, author, latest, initial, baseline] of [
-            [
-              "requirements",
-              business,
-              yellowTester,
-              yellowLatest,
-              initialYellowCheck,
-              target.remote,
-            ],
-            ["solution", redBusiness, tester, redLatest, initialRedCheck, redEmpty],
-          ] as const) {
+          // 在各区定版前检查同版编辑的过期快照；定版后禁止重复确认是另一条规则。
+          const checkDraft = async (
+            scope: "requirements" | "solution", ordinary: STClient, author: STClient,
+            latest: typeof target.remote, initial: typeof initialYellowCheck, baseline: typeof target.remote,
+          ) => {
             const group = getProposal(latest, target);
             expect(group.documentVersion).toEqual({ number: 1 });
             expect(group.documentHistory).toEqual([]);
@@ -224,21 +226,47 @@ describe("co-creation document versions through the public API", () => {
               ordinary.command(action(validation.snapshot, latest.view.revision), selection),
             );
             expect((await author.read(selection)).view.revision).toBe(latest.view.revision);
-          }
-
-          const confirm = async (actor: STClient, latest: typeof target.remote) => {
-            const requested = action((await check(actor)).snapshot, latest.view.revision);
-            const result = await actor.command(requested, selection);
-            expect(result.receipt).toMatchObject({
-              status: "completed",
-              irId: target.irId,
-              actorEmployeeId: actor.identity.employeeId,
-            });
-            expect(await actor.command(requested, selection)).toEqual(result);
-            return requested;
           };
-          const yellowAction = await confirm(yellowTester, yellowLatest);
+          await checkDraft("requirements", business, yellowTester, yellowLatest, initialYellowCheck, target.remote);
+          const yellowV1Action = await confirm(yellowTester, yellowLatest);
           const yellowSaved = await business.read(selection);
+          const v1Body = confirmedRequirementBodies(yellowSaved.view, target.projectId).get(
+            target.irId,
+          )!;
+          expect(v1Body).toMatchObject({
+            path: requirementsPath,
+            version: 1,
+            lastConfirmedVersion: 1,
+            updatedAt: expect.any(String),
+          });
+          expect(Number.isFinite(Date.parse(v1Body!.updatedAt))).toBe(true);
+          expect(v1Body!.content).toContain(v1Addition);
+          const imported = await syncRequirementToRed(business, tester, target);
+          expect(getProposal(imported, target)).toMatchObject({ documentPath: requirementsPath });
+          expect(getProposal(imported, target).irDocument).toEqual({
+            path: requirementsPath,
+            version: 1,
+            lastConfirmedVersion: 1,
+            updatedAt: v1Body!.updatedAt,
+          });
+          expect(getMaterials(imported, target).find(({ kind }) => kind === "ir")?.content).toBe(
+            v1Body!.content,
+          );
+          const beforeSolution = await check(tester);
+          expect(beforeSolution).toMatchObject({
+            scope: "solution",
+            version: 1,
+            fileCount: 1,
+            issues: [{ kind: "missing", path: dependencyPath }],
+          });
+          const redV1 = await completeSolutionMaterial(developer, target);
+          expect(getMaterials(redV1, target).length).toBeGreaterThan(
+            getMaterials(yellowV1, target).length,
+          );
+          const initialRedCheck = await check(tester);
+          expect(initialRedCheck.issues).toEqual([]);
+          const redLatest = await syncRequirementToRed(business, tester, target);
+          await checkDraft("solution", redBusiness, tester, redLatest, beforeSolution, redEmpty);
           const redAfterYellow = await syncRequirementToRed(business, tester, target);
           expect(getProposal(redAfterYellow, target).documentVersion).toEqual({ number: 1 });
           expect(getProposal(redAfterYellow, target).irDocument).toMatchObject({
@@ -251,21 +279,64 @@ describe("co-creation document versions through the public API", () => {
             getProposal(yellowSaved, target),
           );
 
+          // 已有定版后再改草稿：交接仍携带 V1，红区既有正文与 SR 方案不改。
           const v2Addition = "## 新增验收\n高亮区分空数据和请求失败。";
           await discuss(business, target, v2Addition);
           const yellowV2 = await business.read(selection);
+          const redDraft = await syncRequirementToRed(business, developer, target);
+          const yellowDraft = getProposal(yellowV2, target);
+          expect(yellowDraft.documentVersion).toEqual({ number: 2 });
+          expect(yellowDraft.irDocument).toMatchObject({ version: 2, lastConfirmedVersion: 1 });
+          expect(yellowDraft.documentHistory).toHaveLength(1);
+          expect(getMaterials(yellowV2, target).find(({ kind }) => kind === "ir")?.content).toContain(
+            v2Addition,
+          );
+          expect(getProposal(redDraft, target).irDocument).toMatchObject({
+            version: 1,
+            lastConfirmedVersion: 1,
+          });
+          expect(getMaterials(redDraft, target).find(({ kind }) => kind === "ir")?.content).toBe(
+            v1Body!.content,
+          );
+          expect(getMaterials(redDraft, target).filter(({ kind }) => kind !== "ir")).toEqual(
+            getMaterials(redSaved, target).filter(({ kind }) => kind !== "ir"),
+          );
+
+          // 更新定版后才把 V2 正文交给红区，并保留既有 SR 方案。
+          await confirm(yellowTester, yellowV2);
+          const yellowCurrent = await business.read(selection);
           const redV2 = await syncRequirementToRed(business, developer, target);
-          for (const [reader, nextAuthor, saved, latest, current, previous] of [
-            [business, yellowTester, yellowSaved, yellowLatest, yellowV2, yellowAction],
-            [redBusiness, developer, redSaved, redLatest, redV2, redAction],
+          await confirm(developer, redV2);
+          const redCurrent = await redBusiness.read(selection);
+          for (const [reader, nextAuthor, saved, latest, current, previous, expectedEmployee] of [
+            [
+              business,
+              yellowTester,
+              yellowSaved,
+              yellowLatest,
+              yellowCurrent,
+              yellowV1Action,
+              yellowTester.identity.employeeId,
+            ],
+            [
+              redBusiness,
+              developer,
+              redSaved,
+              redLatest,
+              redCurrent,
+              redAction,
+              developer.identity.employeeId,
+            ],
           ] as const) {
             const initialRelease = release(latest);
             expect(initialRelease.requirementCount).toBeGreaterThan(0);
             expect(release(saved)).toEqual({
               ...initialRelease,
-              confirmedRequirementCount: initialRelease.confirmedRequirementCount + 1,
+              // 红区收到黄区定版时即计入，不因方案定版重复计数。
+              confirmedRequirementCount: initialRelease.confirmedRequirementCount + (reader === business ? 1 : 0),
             });
-            expect(release(current)).toEqual(initialRelease);
+            // V2 草稿不撤销「曾定版」，同一 IR 仍只计一次。
+            expect(release(current)).toEqual(release(saved));
             const locked = getProposal(saved, target);
             const confirmation = locked.documentVersion?.confirmation;
             expect(locked.documentVersion).toMatchObject({
@@ -286,10 +357,10 @@ describe("co-creation document versions through the public API", () => {
             );
 
             const v2 = getProposal(current, target);
-            expect(v2.documentVersion).toEqual({ number: 2 });
-            expect(v2.irDocument).toMatchObject({ version: 2, lastConfirmedVersion: 1 });
+            expect(v2.documentVersion).toMatchObject({ number: 2 });
+            expect(v2.irDocument).toMatchObject({ version: 2, lastConfirmedVersion: 2 });
             expect(Date.parse(v2.irDocument!.updatedAt!)).toBeGreaterThan(
-              Date.parse(locked.irDocument!.updatedAt!),
+              Date.parse(confirmation!.confirmedAt),
             );
             expect(v2.documentHistory).toHaveLength(1);
             expect(v2.documentHistory[0]).toMatchObject({
@@ -308,17 +379,16 @@ describe("co-creation document versions through the public API", () => {
             );
             await expect(
               nextAuthor.command(action(previous.snapshot, current.view.revision), selection),
-            ).rejects.toThrow("文档已变化");
-            expect(getProposal(await nextAuthor.read(selection), target).documentVersion).toEqual({
+            ).rejects.toThrow("当前版本已定版");
+            expect(getProposal(await nextAuthor.read(selection), target).documentVersion).toMatchObject({
               number: 2,
             });
             expect((await check(nextAuthor)).issues).toEqual([]);
-            await confirm(nextAuthor, current);
             const reread = getProposal(await reader.read(selection), target);
             expect(reread.documentVersion).toMatchObject({
               number: 2,
               confirmation: {
-                employeeId: nextAuthor.identity.employeeId,
+                employeeId: expectedEmployee,
                 confirmedAt: expect.any(String),
               },
             });
@@ -351,12 +421,7 @@ describe("co-creation document versions through the public API", () => {
     "reports missing Yellow requirements and missing and invalid Red solution files without altering V1",
     async () => {
       await withClient(async (client) => {
-        const firstProject = await requireTestProject(client);
-        const project =
-          firstProject.repositoryUrl && firstProject.workDirectory
-            ? firstProject
-            : await requireTestProject(client, firstProject.id);
-        requireConfig(project.repositoryUrl, "缺失与无效材料验收要求项目已有可恢复的仓库配置");
+        const project = await requireTestProject(client);
         requireConfig(project.workDirectory, "缺失与无效材料验收要求服务端与 ST 共享工作目录");
         const target = await takeRequirement(client, { projectId: project.id });
         const selection = proposalSelection(target);
@@ -365,7 +430,13 @@ describe("co-creation document versions through the public API", () => {
           connectRedST("g00000000"),
         ]);
         try {
-          await withProjectRepository(client, target.projectId, async (configured) => {
+          {
+            const configured = requireConfig(
+              (await client.read({ projectId: target.projectId })).view.projects.find(
+                ({ id }) => id === target.projectId,
+              ),
+              "公开配置中的测试项目",
+            );
             const workDirectory = requireConfig(
               configured.workDirectory,
               "缺失与无效材料验收的隔离工作目录",
@@ -430,6 +501,14 @@ describe("co-creation document versions through the public API", () => {
               expect.objectContaining({ kind: "missing", path: documentPath }),
             ]);
             await completeBusinessMaterial(client, target);
+            // 草稿不参与交接；本例要让红区收到正文，必须先有黄区真实定版。
+            const v1Validation = await admin.call("validateDocumentVersion", [selection]);
+            expect(v1Validation).toMatchObject({ scope: "requirements", version: 1, issues: [] });
+            const v1Confirmation = await admin.command(
+              { type: "confirmDocumentVersion", ...selection, snapshot: v1Validation.snapshot },
+              selection,
+            );
+            expect(v1Confirmation.receipt.status).toBe("completed");
             const imported = await syncRequirementToRed(client, redAdmin, target);
             const dependencyPath = aireqMaterialPath(target.irId, "sr-dependencies.json");
             await verifyRejectedConfirmation(redAdmin, imported, "solution", 1, [
@@ -458,11 +537,10 @@ describe("co-creation document versions through the public API", () => {
             ]);
 
             await completeBusinessMaterial(client, target);
-            expect(await admin.call("validateDocumentVersion", [selection])).toMatchObject({
-              scope: "requirements",
-              version: 1,
-              issues: [],
-            });
+            const restoredYellow = await admin.call("validateDocumentVersion", [selection]);
+            // 定版后又生成草稿：当前版本高于定版快照，但草稿不参与交接。
+            expect(restoredYellow).toMatchObject({ scope: "requirements", issues: [] });
+            expect(restoredYellow.version).toBeGreaterThan(1);
             await syncRequirementToRed(client, redAdmin, target);
             await completeSolutionMaterial(redAdmin, target);
             expect(await redAdmin.call("validateDocumentVersion", [selection])).toMatchObject({
@@ -470,7 +548,7 @@ describe("co-creation document versions through the public API", () => {
               version: 1,
               issues: [],
             });
-          });
+          }
         } finally {
           await Promise.all([admin.close(), redAdmin.close()]);
         }

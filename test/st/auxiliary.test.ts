@@ -1,96 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { IAIReqService } from "@zcode/services/aireq";
 import { IModelSelectionService, IProjectService } from "@zcode/services";
-import { connectST, expectRpcUnavailable, unique, type STClient } from "./client.js";
+import { connectST, expectRpcUnavailable, unique } from "./client.js";
 import { config, requireConfig } from "./config.js";
-import { readRequirement, takeRequirement } from "./business.js";
+import { readRequirement } from "./business.js";
 import { getProposal } from "./proposal-flow.js";
-import { openNative, openNativeSession, requireAccepted } from "./native.js";
-
-async function saveSkillFiles(c: STClient) {
-  // 只读前置缺失时才生成资源；Skill 写入必须占用声明为专用项目的 IR。
-  const { projectId, remote } = await takeRequirement(c, { configuredProject: true });
-  const workspacePath = requireConfig(remote.workspace.path, "专用项目的 Skill 工作区路径");
-  const skillSession = await c.call("skillDesign.session", [projectId]);
-  expect(skillSession).toEqual({
-    sessionId: expect.stringMatching(/\S/),
-    workspaceIdentity: expect.stringMatching(/\S/),
-    temporaryDirectory: expect.stringMatching(/\S/),
-  });
-  const { sessionId, workspaceIdentity, temporaryDirectory } = skillSession;
-  const draft = {
-    goal: "编写接口变更评审技能，说明如何按字节检查 UTF-8 文件。",
-    when: "检查业务文件及配套流程说明时使用。",
-    inputs: "文件路径及字节范围。",
-    outputs: "生成中文 SKILL.md、配套检查清单及无脚本无外链的静态 SVG 流程图，供预览并保存。",
-    boundaries: "只读，不删除或覆盖已有文件。",
-    references: "文件接口契约。",
-    example: "中文验收：偏移按字节而非字符计算。",
-  };
-  await c.call("skillDesign.saveDraft", [sessionId, draft]);
-  const prompt = await c.call("skillDesign.prompt", [sessionId, draft]);
-  expect(prompt).toContain(`${temporaryDirectory}/SKILL.md`);
-  const native = await openNativeSession(
-    c.services.zcodeAgentService,
-    c.identity.clientId,
-    sessionId,
-    { workspacePath, workspaceIdentity },
-  );
-  try {
-    requireAccepted(await native.send("sendText", { text: prompt }));
-    expect((await native.waitIdle()).control.phase).toBe("completedSuccess");
-    const preview = requireConfig(
-      await c.call("skillDesign.readPreview", [sessionId]),
-      "技能讨论必须生成可保存的文件预览",
-    );
-    expect(preview).not.toHaveProperty("directory");
-    const main = requireConfig(
-      preview.files.find(({ path }) => path === "SKILL.md"),
-      "技能预览的 SKILL.md",
-    );
-    const receipt = await c.call("skillDesign.savePreview", [
-      sessionId,
-      "project",
-      preview.revision,
-      unique("save-file"),
-    ]);
-    expect(receipt).toEqual({
-      path: expect.stringMatching(/[/\\]SKILL\.md$/),
-      revision: preview.revision,
-      target: "project",
-    });
-    expect(await c.call("skillDesign.readPreview", [sessionId])).toEqual({
-      ...preview,
-      savedReceipt: receipt,
-    });
-    expect(await c.call("skillDesign.listSkills", [sessionId])).toContain(receipt.path);
-    return { preview, main, receipt, directory: receipt.path.replace(/[/\\]SKILL\.md$/, "") };
-  } finally {
-    await native.close();
-  }
-}
+import { openNative } from "./native.js";
 
 describe("ST auxiliary public contracts", () => {
-  let generatedFiles: ReturnType<typeof saveSkillFiles> | undefined;
-  // 两个读取用例都可独立获取资源，不要求特定顺序，也不在同项目保存两份同名产物。
-  const skillFiles = (c: STClient) => (generatedFiles ??= saveSkillFiles(c));
-
   it(
     "reads UTF-8 bytes, byte offsets, EOF and file/directory existence through RPC",
     async () => {
       const c = await connectST();
       try {
-        let file = config.file;
-        if (!file) {
-          const { main, receipt, directory } = await skillFiles(c);
-          file = {
-            workspacePath: directory,
-            path: receipt.path,
-            directoryPath: directory,
-            missingPath: `${directory}/${unique("missing")}.txt`,
-            // 预期字节取本轮确认的预览，不读取后端源码或假定固定 AI 回复。
-            bytesBase64: Buffer.from(main.content, "utf8").toString("base64"),
-          };
-        }
+        const file = requireConfig(config.file, "ST_FILE_JSON 只读文件前置");
         const bytes = Uint8Array.from(Buffer.from(file.bytesBase64, "base64"));
         requireConfig(
           bytes.some((value) => value > 127) ? true : undefined,
@@ -170,21 +93,10 @@ describe("ST auxiliary public contracts", () => {
     async () => {
       const c = await connectST();
       try {
-        let raw: Record<string, unknown>;
-        if (config.fixtures.media !== undefined) {
-          raw = requireConfig(config.fixtures.media[0], "fixtures.media[0] 只读媒体前置");
-        } else {
-          const { preview, directory } = await skillFiles(c);
-          const graphic = requireConfig(
-            preview.files.find(({ path }) => /\.svg$/i.test(path)),
-            "技能预览的静态 SVG 流程图",
-          );
-          raw = {
-            path: `${directory}/${graphic.path}`,
-            mediaType: "image/svg+xml",
-            bytesBase64: Buffer.from(graphic.content, "utf8").toString("base64"),
-          };
-        }
+        const raw: Record<string, unknown> = requireConfig(
+          config.fixtures.media?.[0],
+          "fixtures.media[0] 只读媒体前置",
+        );
         const path = requireConfig(
           typeof raw.path === "string" && raw.path ? raw.path : undefined,
           "fixtures.media[0].path",
@@ -326,6 +238,23 @@ describe("ST auxiliary public contracts", () => {
           await settingsService.update({ locale: settings.locale });
         }
         await expectRpcUnavailable(c.probeRpc, "call", "system", "info", [], true);
+        const retiredSkillPaths = [
+          "skillDesign.session",
+          "skillDesign.read",
+          "skillDesign.saveDraft",
+          "skillDesign.prompt",
+          "skillDesign.readPreview",
+          "skillDesign.listSkills",
+          "skillDesign.savePreview",
+        ];
+        for (const path of retiredSkillPaths) {
+          await expect(
+            c.probeRpc("call", IAIReqService.channelName, "call", [c.identity, path, []]),
+          ).resolves.toMatchObject({ code: "UNKNOWN_PATH" });
+          await expect(
+            c.services.aiReqService.call(c.identity, path as never, [] as never),
+          ).rejects.toThrow("此操作不可用，请刷新页面后重试。");
+        }
         const bootstrap = await c.bootstrap();
         expect(bootstrap.prompts.saved).toEqual(expect.any(Object));
         const modelView = await c.services.modelSelectionService.getView();

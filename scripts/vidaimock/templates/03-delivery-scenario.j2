@@ -4,6 +4,25 @@
 {% macro lf() %}
 {% endmacro %}
 
+{% macro latest_prompt(messages) -%}
+  {%- for message in messages | reverse -%}
+    {%- if message.role == "user" -%}
+      {{- wire::user_text(content=message.content | default(value="")) -}}
+      {%- break -%}
+    {%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro prompt_count(messages, prompt) -%}
+  {%- set count = 0 -%}
+  {%- for message in messages -%}
+    {%- if message.role == "user" and wire::user_text(content=message.content | default(value="")) == prompt -%}
+      {%- set_global count = count + 1 -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{- count -}}
+{%- endmacro %}
+
 {% macro stage(req) -%}
   {%- set last = req.messages | last -%}
   {%- set raw = last.content | default(value="") -%}
@@ -61,6 +80,24 @@
       {%- elif prompt is containing('/spec.md","content":"# 时序报告定版后修订') -%}delivery-report-confirmed
       {%- elif prompt is containing('/spec.md","content":"# 时序报告生成 · 规格') -%}delivery-report-original
       {%- endif -%}
+    {%- elif prompt is containing('"reviewId":') and prompt is containing('"irId":"IR') and prompt is containing('"additionalInstructions":') and prompt is not containing("AIReq E2E") -%}
+      {%- set review_id = prompt | split(pat='"reviewId":"') | last | split(pat='"') | first -%}
+      {%- if review_id is matching("^[A-Za-z0-9_-]+$") -%}delivery-review-{{ review_id }}{%- else -%}delivery-review-generic{%- endif -%}
+    {%- elif prompt is not starting_with("AIReq E2E") and (prompt is starting_with("请生成需求文档：") or prompt is containing("按项目和 Release 导出原始需求")) -%}
+      {%- if wire::document_ir(messages=req.messages) != "" and wire::has_tool(tools=tools, name="write") == "yes" -%}delivery-generate-requirements
+      {%- else -%}delivery-unavailable{%- endif -%}
+    {%- elif prompt is not starting_with("AIReq E2E") and (prompt is starting_with("请在当前项目工作目录写入方案材料") or prompt is containing("SR 编号 → 直接前置 SR 编号数组")) -%}
+      {%- if wire::document_ir(messages=req.messages) != "" and wire::has_tool(tools=tools, name="write") == "yes" -%}delivery-solution-proposal
+      {%- else -%}delivery-unavailable{%- endif -%}
+    {%- elif prompt is not starting_with("AIReq E2E") and (prompt is containing("覆写为原样的 {}") or prompt is containing("作为定版检查的无效依赖清单")) -%}
+      {%- if wire::document_ir(messages=req.messages) != "" and wire::has_tool(tools=tools, name="write") == "yes" -%}delivery-invalid-deps
+      {%- else -%}delivery-unavailable{%- endif -%}
+    {%- elif prompt is not starting_with("AIReq E2E") and prompt is starting_with("请在 docs/areq/") and prompt is containing("/SR-001/design.md") -%}
+      {%- if wire::document_ir(messages=req.messages) != "" and wire::has_tool(tools=tools, name="write") == "yes" -%}delivery-sync-design
+      {%- else -%}delivery-unavailable{%- endif -%}
+    {%- elif prompt is not starting_with("AIReq E2E") and (prompt is starting_with("## ") or prompt is starting_with("请补充") or prompt is starting_with("补充一个") or prompt is containing("验收补充") or prompt is containing("验收条件")) -%}
+      {%- if wire::document_ir(messages=req.messages) != "" and wire::has_tool(tools=tools, name="write") == "yes" -%}delivery-edit-requirements
+      {%- else -%}delivery-unavailable{%- endif -%}
     {%- endif -%}
   {%- elif last.role == "tool" -%}
     {%- set id = last.tool_call_id | default(value="") -%}
@@ -79,6 +116,18 @@
         {%- if result is not matching("(?m)^Successfully wrote [0-9]+ bytes to ") or (result is not ending_with(relative) and result is not ending_with(absolute_suffix)) -%}delivery-unconfirmed
         {%- elif prior is starting_with("delivery-hold-") -%}delivery-hold-finish
         {%- elif prior is starting_with("delivery-red-hold-") -%}delivery-red-hold-finish
+        {%- elif prior is starting_with("delivery-solution-") -%}
+          {%- set chain = ["delivery-solution-proposal", "delivery-solution-design", "delivery-solution-tasks", "delivery-solution-test-plan", "delivery-solution-spec", "delivery-solution-deps"] -%}
+          {%- set_global next = "" -%}
+          {%- if prior in chain -%}
+            {%- for item in chain | reverse -%}
+              {%- if item == prior -%}{%- break -%}{%- endif -%}
+              {%- set_global next = item -%}
+            {%- endfor -%}
+          {%- endif -%}
+          {%- if next == "" -%}delivery-solution-done
+          {%- elif wire::has_tool(tools=tools, name="write") == "yes" -%}{{- next -}}
+          {%- else -%}delivery-unavailable{%- endif -%}
         {%- elif prior is starting_with("delivery-yellow-") -%}delivery-saved
         {%- elif prior == "delivery-sync-design" -%}
           {%- if wire::has_tool(tools=tools, name="write") == "yes" -%}delivery-sync-test-plan
@@ -103,7 +152,12 @@
 {%- endmacro %}
 
 {% macro file(stage) -%}
-  {%- if stage is starting_with("delivery-yellow-") or (stage is starting_with("delivery-hold-") and stage is ending_with("-yellow")) -%}requirements.md
+  {%- if stage == "delivery-generate-requirements" or stage == "delivery-edit-requirements" -%}requirements.md
+  {%- elif stage == "delivery-invalid-deps" or stage == "delivery-solution-deps" -%}sr-dependencies.json
+  {%- elif stage in ["delivery-solution-proposal", "delivery-solution-design", "delivery-solution-tasks", "delivery-solution-test-plan", "delivery-solution-spec"] -%}
+    {%- if stage is ending_with("-test-plan") -%}test-plan.md
+    {%- else -%}{{ stage | split(pat="-") | last }}.md{%- endif -%}
+  {%- elif stage is starting_with("delivery-yellow-") or (stage is starting_with("delivery-hold-") and stage is ending_with("-yellow")) -%}requirements.md
   {%- elif stage is starting_with("delivery-red-deps-") or stage is matching("^delivery-red-hold-IR[0-9]{14}$") -%}sr-dependencies.json
   {%- elif stage == "delivery-sync-design" -%}design.md
   {%- elif stage == "delivery-sync-test-plan" -%}test-plan.md
@@ -115,7 +169,7 @@
 {%- endmacro %}
 
 {% macro sr_id(stage) -%}
-  {%- if stage is starting_with("delivery-red-collect-") or stage is starting_with("delivery-sync-") -%}SR-001
+  {%- if stage is starting_with("delivery-red-collect-") or stage is starting_with("delivery-sync-") or stage is starting_with("delivery-solution-") -%}SR-001
   {%- else -%}SR-002{%- endif -%}
 {%- endmacro %}
 
@@ -137,7 +191,18 @@
 
 {% macro tool_args(stage, messages) -%}
   {%- set file = self::file(stage=stage) -%}
-  {%- if file == "requirements.md" -%}
+  {%- if stage == "delivery-generate-requirements" -%}
+    {%- set lf = self::lf() -%}
+    {%- set prompt = self::latest_prompt(messages=messages) -%}
+    {%- set count = self::prompt_count(messages=messages, prompt=prompt) -%}
+    {%- set body = ["# 导出需求正文", "", "按项目和 Release 导出原始需求的 UTF-8 CSV。", "", "## 生成序号", "", "第 " ~ count ~ " 次生成。", ""] | join(sep=lf) -%}
+    {"path":{{ self::write_path(stage=stage, messages=messages) | json_encode() }},"content":{{ body | json_encode() }}}
+  {%- elif stage == "delivery-edit-requirements" -%}
+    {%- set lf = self::lf() -%}
+    {%- set prompt = self::latest_prompt(messages=messages) -%}
+    {%- set body = ["# 需求正文改稿", "", prompt, ""] | join(sep=lf) -%}
+    {"path":{{ self::write_path(stage=stage, messages=messages) | json_encode() }},"content":{{ body | json_encode() }}}
+  {%- elif file == "requirements.md" -%}
     {%- set lf = self::lf() -%}
     {%- set title = "时序审查需求" -%}
     {%- if stage == "delivery-hold-cancel-yellow" -%}{%- set title = "取消验收暂存正文" -%}
@@ -160,6 +225,10 @@
 # 红区同步保留测试方案
 
 重复同步后核对红区测试方案仍完整。
+  {%- elif stage is starting_with("delivery-solution-") and file == "proposal.md" -%}
+# 方案提案
+
+[需求正文](../requirements.md)
   {%- else -%}
     {%- set title = "时序报告生成" -%}
     {%- if stage is starting_with("delivery-red-collect-") -%}{%- set title = "时序数据采集" -%}{%- endif -%}
@@ -182,6 +251,8 @@
 
 {% macro dependencies(stage) -%}
   {%- if stage is starting_with("delivery-red-hold-") -%}{}
+  {%- elif stage == "delivery-solution-deps" -%}{"SR-001":[]}
+  {%- elif stage == "delivery-invalid-deps" -%}{}
   {%- elif stage == "delivery-red-deps-cycle" -%}{"SR-001":["SR-002"],"SR-002":["SR-001"]}
   {%- elif stage == "delivery-red-deps-cross-ir" -%}{"SR-001":[],"SR-002":["SR-003"]}
   {%- else -%}{"SR-001":[],"SR-002":["SR-001"]}
@@ -210,5 +281,9 @@
   {%- elif stage == "delivery-report-draft" -%}审查已读取快照：时序报告同版修订。
   {%- elif stage == "delivery-unavailable" -%}VidaiMock E2E request did not offer the required material tool.
   {%- elif stage == "delivery-unconfirmed" -%}VidaiMock E2E did not receive a matching tool result.
+  {%- elif stage == "delivery-solution-done" -%}方案材料已写入。
+  {%- elif stage is starting_with("delivery-review-") -%}
+    {%- set review_id = stage | split(pat="-") | slice(start=2) | join(sep="-") -%}
+    独立评审结论（{{ review_id }}）：材料覆盖需求范围与验收标准，未发现阻塞问题。
   {%- endif -%}
 {%- endmacro %}

@@ -1,4 +1,4 @@
-import { AIREQ_ROLE_ADMINISTRATOR } from "@zcode/services/aireq";
+import { AIREQ_ROLE_ADMINISTRATOR, type AIReqWorkflowView } from "@zcode/services/aireq";
 import { expect } from "vitest";
 import { connectST, waitUntil, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
@@ -19,6 +19,63 @@ export async function submitSTHandoff() {
   }
 }
 
+export interface ConfirmedRequirementBody {
+  path: string;
+  content: string;
+  version: number;
+  lastConfirmedVersion: number;
+  updatedAt: string;
+}
+
+/**
+ * 交接只携带最近一次有正式正文的定版快照：现行文件已定版时取现行材料，
+ * 定版后又改出草稿时回看历史快照；没有定版依据则没有正文。
+ * 时间取定版确认时刻，版本取定版编号，不能把草稿现行文件当作历史快照。
+ */
+export function confirmedRequirementBodies(
+  view: AIReqWorkflowView,
+  projectId: string,
+): Map<string, ConfirmedRequirementBody> {
+  const bodies = new Map<string, ConfirmedRequirementBody>();
+  for (const requirement of view.requirements) {
+    if (requirement.projectId !== projectId) continue;
+    const current = requirement.documentVersion;
+    if (current?.confirmation) {
+      const file = view.materials.find(
+        ({ projectId, irId, kind, srId, path }) =>
+          projectId === requirement.projectId &&
+          irId === requirement.id &&
+          kind === "ir" &&
+          !srId &&
+          path === requirement.documentPath,
+      );
+      if (!file || typeof file.content !== "string") continue;
+      bodies.set(requirement.id, {
+        path: requirement.documentPath,
+        content: file.content,
+        version: current.number,
+        lastConfirmedVersion: current.number,
+        updatedAt: current.confirmation.confirmedAt,
+      });
+      continue;
+    }
+    const snapshot = requirement.documentHistory.at(-1);
+    if (!snapshot) continue;
+    const file = snapshot.materials.find(
+      ({ kind, srId, path }) => kind === "ir" && !srId && path === requirement.documentPath,
+    );
+    if (!file || typeof file.content !== "string") continue;
+    bodies.set(requirement.id, {
+      path: requirement.documentPath,
+      content: file.content,
+      version: snapshot.number,
+      lastConfirmedVersion: snapshot.number,
+      updatedAt: snapshot.confirmation.confirmedAt,
+    });
+  }
+  return bodies;
+}
+
 export async function syncRequirementToRed(
   yellow: STClient,
   red: STClient,
@@ -31,9 +88,7 @@ export async function syncRequirementToRed(
   const selection = proposalSelection(target);
   const source = await yellow.read(selection);
   const requirement = getProposal(source, target);
-  const document = getMaterials(source, target).find(
-    ({ path }) => path === requirement.documentPath,
-  );
+  const expected = confirmedRequirementBodies(source.view, target.projectId).get(target.irId);
   const receipt = await submitSTHandoff();
   expect(receipt.status).toBe("completed");
   return waitUntil(
@@ -50,16 +105,24 @@ export async function syncRequirementToRed(
         received.originalText !== requirement.originalText
       )
         return false;
-      if (!document) return true;
+      if (!expected) {
+        // 无定版依据时只同步目录，红区不能出现正文或来源活动记录。
+        return (
+          received.irDocument === undefined &&
+          !getMaterials(remote, target).some(
+            ({ kind, path }) => kind === "ir" && path === requirement.documentPath,
+          )
+        );
+      }
       const activity = received.irDocument;
       return (
-        activity?.path === document.path &&
-        activity?.version === requirement.irDocument?.version &&
-        activity?.lastConfirmedVersion === requirement.irDocument?.lastConfirmedVersion &&
-        activity?.updatedAt === requirement.irDocument?.updatedAt &&
+        activity?.path === expected.path &&
+        activity?.version === expected.version &&
+        activity?.lastConfirmedVersion === expected.lastConfirmedVersion &&
+        activity?.updatedAt === expected.updatedAt &&
         getMaterials(remote, target).some(
           ({ kind, path, content }) =>
-            kind === "ir" && path === document.path && content === document.content,
+            kind === "ir" && path === expected.path && content === expected.content,
         )
       );
     },

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { get } from "node:http";
@@ -115,6 +116,118 @@ function allocatePorts() {
 }
 
 type Zone = "yellow" | "red";
+
+type AutoRequirement = { projectId: string; irId: string; releaseId: string };
+type AutoCatalogue = {
+  projects: { id: string }[];
+  issues: { projectId: string; record: { businessNo: string; pi?: string | null } }[];
+};
+
+async function readAutoCatalogue(): Promise<AutoCatalogue> {
+  // 纯数据生成器没有独立类型声明；以绝对 URL 动态导入，不依赖相对解析。
+  const specifier = new URL("../../../scripts/mock-clouddragon/catalogue.mjs", import.meta.url).href;
+  const module = (await import(specifier)) as { initialCatalogue(): AutoCatalogue };
+  return module.initialCatalogue();
+}
+
+/** proposal-agents 的原生写入场景只挂载这套离线种子；自动夹具不得占用。 */
+const reservedAutoRequirements = new Set(["IR20990101000011", "IR20990101000012"]);
+
+function autoBusinessFixtures(catalogue: AutoCatalogue) {
+  const firstPerRelease = new Map<string, AutoRequirement>();
+  const remaining: AutoRequirement[] = [];
+  for (const { projectId, record } of catalogue.issues) {
+    const releaseId = record.pi?.trim();
+    if (!releaseId || reservedAutoRequirements.has(record.businessNo)) continue;
+    const row = { projectId, irId: record.businessNo, releaseId };
+    const group = JSON.stringify([projectId, releaseId]);
+    if (firstPerRelease.has(group)) remaining.push(row);
+    else firstPerRelease.set(group, row);
+  }
+  if (!catalogue.issues.some(({ record }) => reservedAutoRequirements.has(record.businessNo)))
+    throw new Error("ST 自动前置：离线云龙缺少 proposal-agents 的固定种子 IR");
+  const usedProjects = new Set(
+    [...firstPerRelease.values(), ...remaining].map(({ projectId }) => projectId),
+  );
+  // 固定 IR 仍不占用，但同项目的其他 IR 可能被用例选中，故所有需求目标都要声明为专用项目。
+  const dedicated = catalogue.projects.filter(({ id }) => usedProjects.has(id)).map(({ id }) => id);
+  if (dedicated.length < 2) throw new Error("ST 自动前置：离线云龙缺少两个可配置专用项目");
+  return {
+    // 每个 Release 先给一条独立 IR，其余同版本 IR 排在后面补足容量；固定种子完全留给 proposal-agents。
+    requirements: [...firstPerRelease.values(), ...remaining],
+    // 首个项目预置工作目录；第二个保持未配置，专供 projections 的目录迁移；其余也完整声明。
+    projects: dedicated.map((projectId, index) => ({
+      projectId,
+      ...(index === 1 ? { allowUnconfigured: true } : {}),
+    })),
+  };
+}
+
+/** Managed mode has no external fixture file: prepare read-only files under the yellow data root. */
+async function prepareAutoFileFixtures(data: string, root: string, workRoot: string) {
+  const name = `st-auto-${randomUUID()}`;
+  const directory = join(data, "files", name);
+  await mkdir(directory, { recursive: true });
+  const text = Buffer.from("ST：需求验收。\noffsets are bytes, not characters.\n", "utf8");
+  const image = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="#369"/></svg>\n',
+  );
+  await Promise.all([
+    writeFile(join(directory, "multibyte.txt"), text, { flag: "wx" }),
+    writeFile(join(directory, "acceptance.svg"), image, { flag: "wx" }),
+  ]);
+  // 自动模式也要有可检索的已发布技能，供调用验收使用。
+  const skillDirectory = join(data, "skills", "shared", "st-auto-skill");
+  await mkdir(skillDirectory, { recursive: true });
+  await writeFile(
+    join(skillDirectory, "SKILL.md"),
+    "---\nname: st-auto-skill\ndescription: Auto-prepared published skill for ST.\n---\nSummarize the acceptance criteria.\n",
+    { flag: "wx" },
+  );
+  const logical = "/" + name;
+  const fixturesFile = join(root, "st-auto-fixtures.json");
+  const business = autoBusinessFixtures(await readAutoCatalogue());
+  await writeFile(
+    fixturesFile,
+    `${JSON.stringify({
+      media: [
+        {
+          path: `${logical}/acceptance.svg`,
+          mediaType: "image/svg+xml",
+          bytesBase64: image.toString("base64"),
+        },
+      ],
+      ...business,
+    })}\n`,
+    { flag: "wx" },
+  );
+  // 红区项目配置要求可校验的 Git 远程仓库；本轮只使用临时根下的真实隔离裸仓库。
+  const repository = join(root, "st-auto-repository");
+  await mkdir(repository, { recursive: true });
+  await execute("git", ["-C", repository, "init", "--bare"], {
+    timeout: 10_000,
+    windowsHide: true,
+  });
+  const verified = await execute("git", ["-C", repository, "rev-parse", "--is-bare-repository"], {
+    timeout: 10_000,
+    windowsHide: true,
+  });
+  if (String(verified.stdout).trim() !== "true")
+    throw new Error("ST 自动前置：托管 Git 仓库不是可用的裸仓库");
+  return {
+    ST_FILE_JSON: JSON.stringify({
+      workspacePath: "/",
+      path: `${logical}/multibyte.txt`,
+      directoryPath: logical,
+      missingPath: `${logical}/absent.txt`,
+      bytesBase64: text.toString("base64"),
+    }),
+    ST_FIXTURES_FILE: fixturesFile,
+    ST_REPOSITORY_URL: `git@localhost:${repository.replaceAll("\\", "/").replaceAll(" ", "%20")}`,
+    ST_REPOSITORY_BRANCH: "main",
+    ST_WORK_DIRECTORY_ROOT: workRoot,
+  };
+}
 
 async function prepareZone(
   root: string,
@@ -262,6 +375,10 @@ export async function withManagedStBackends(
     const yellowEnv = await prepareZone(root, "yellow", env);
     const redEnv = await prepareZone(root, "red", env);
     lifetime.throwIfAborted();
+    const autoFixtures =
+      env.ST_FILE_JSON === undefined && env.ST_FIXTURES_FILE === undefined
+        ? await prepareAutoFileFixtures(yellowEnv.ZCODE_DATA_DIR!, root, workRoot)
+        : undefined;
 
     const ports = allocatePorts();
     function launch(zone: Zone, zoneEnv: NodeJS.ProcessEnv) {
@@ -288,6 +405,7 @@ export async function withManagedStBackends(
         ST_ISOLATED_RED_ZONE_SYNC: "1",
         ST_WORK_DIRECTORY_ROOT: workRoot,
         ZCODE_SERVER_WORKSPACE: yellowEnv.ZCODE_SERVER_WORKSPACE,
+        ...autoFixtures,
       },
       lifetime,
     );

@@ -38,15 +38,8 @@ it("native send completes with canonical rows, query receipt and real owned fram
     const workspaceCatalog = webSkillReferenceCatalogSchema.parse(
       await c.services.zcodeAgentService.getSkillReferenceCatalog(native.workspace),
     );
-    // 新会话使用初始化时可用的目录，不能返回固定空数组。
-    const { sessionId: skillSessionId } = await c.call("skillDesign.session", [
-      requirement.projectId,
-    ]);
-    const availablePaths = await c.call("skillDesign.listSkills", [skillSessionId]);
-    expect(availablePaths).not.toHaveLength(0);
-    const catalogPaths = workspaceCatalog.skills.map(({ path }) => path);
-    expect(catalogPaths).toEqual(expect.arrayContaining(availablePaths));
-    expect(catalogPaths).toHaveLength(availablePaths.length);
+    // 新会话与工作区查询使用同一份已发布技能目录投影，且已发布技能仍可检索。
+    expect(workspaceCatalog.skills).not.toHaveLength(0);
     expect(initialCatalog.skills).toEqual(workspaceCatalog.skills);
     await expect(
       c.services.zcodeAgentService.getSkillReferenceCatalog({

@@ -14,14 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { AIREQ_ROLE_ADMINISTRATOR, aireqIrRoot } from "@zcode/services/aireq";
-import { connectRedST, connectST, unique, waitUntil } from "./client.js";
+import { connectRedST, connectST, unique, waitUntil, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
-import {
-  requireTestProject,
-  setFreshTestProjectRepository,
-  takeRequirement,
-  withProjectRepository,
-} from "./business.js";
+import { requireTestProject, takeRequirement } from "./business.js";
 import { readOccupiedRequirements, requirementKey } from "./resources.js";
 import {
   completeBusinessMaterial,
@@ -32,6 +27,26 @@ import {
 } from "./proposal-flow.js";
 import { syncRequirementToRed } from "./zone-transfer.js";
 
+// 红区仓库由管理员连接配置；页内目录须先加载，saveRepository 才能找到项目。
+async function configureRedRepository(
+  red: STClient,
+  projectId: string,
+  workDirectory: string,
+  expectedRevision: number,
+) {
+  await red.bootstrap();
+  await red.call("projects.saveRepository", [
+    {
+      projectId,
+      repositoryUrl: config.repositoryUrl,
+      defaultBranch: config.branch,
+      workDirectory,
+      expectedRevision,
+      operationId: unique("st-red-save-repository"),
+    },
+  ]);
+}
+
 it(
   "publishes Yellow requirements and Red solution files through each project's directory link",
   async () => {
@@ -40,15 +55,16 @@ it(
       connectRedST(AIREQ_ROLE_ADMINISTRATOR),
     ]);
     try {
-      const first = await requireTestProject(client);
-      const project =
-        first.repositoryUrl && first.workDirectory
-          ? first
-          : await requireTestProject(client, first.id);
-      requireConfig(project.repositoryUrl, "目录软链验收要求项目已有可恢复的仓库配置");
+      const project = await requireTestProject(client);
       requireConfig(project.workDirectory, "目录软链验收要求服务端与 ST 共享工作目录");
       const target = await takeRequirement(client, { projectId: project.id });
-      await withProjectRepository(client, target.projectId, async (configured) => {
+      {
+        const configured = requireConfig(
+          (await client.read({ projectId: target.projectId })).view.projects.find(
+            ({ id }) => id === target.projectId,
+          ),
+          "公开配置中的测试项目",
+        );
         const workDirectory = requireConfig(configured.workDirectory, "公开配置中的工作目录");
         expect(configured.name).toBe(project.name);
         const developer = await mkdtemp(join(tmpdir(), "aireq-developer-"));
@@ -71,6 +87,18 @@ it(
             expect((await stat(irDirectory)).mode & 0o005).toBe(0o005);
             expect((await stat(requirements)).mode & 0o004).toBe(0o004);
           }
+          // 草稿不交接；首次正文投递前必须显式定版，红区只收定版快照。
+          const initialValidation = await client.call("validateDocumentVersion", [target.selection]);
+          expect(initialValidation).toMatchObject({ scope: "requirements", version: 1, issues: [] });
+          const initialConfirm = await client.command(
+            {
+              type: "confirmDocumentVersion",
+              ...target.selection,
+              snapshot: initialValidation.snapshot,
+            },
+            target.selection,
+          );
+          expect(initialConfirm.receipt.status).toBe("completed");
           // 交接先让红区从公开目录获得项目上下文；只验收公开回执，不等待磁盘材料。
           const handoff = await client.call("proposals.syncToRedZone", []);
           expect(handoff.status).toBe("completed");
@@ -88,13 +116,7 @@ it(
           const redWorkDirectory =
             redProject.workDirectory ?? join(config.workDirectoryRoot, unique("st-red-project"));
           if (!redProject.workDirectory) {
-            await setFreshTestProjectRepository(red, project.id, {
-              repositoryUrl: config.repositoryUrl,
-              defaultBranch: config.branch,
-              workDirectory: redWorkDirectory,
-              expectedRevision: redProject.revision,
-              operationId: unique("st-red-save-repository"),
-            });
+            await configureRedRepository(red, project.id, redWorkDirectory, redProject.revision);
           }
           expect(
             (await red.read(target.selection)).view.projects.find(({ id }) => id === project.id),
@@ -134,6 +156,19 @@ it(
           const updated = await readFile(requirements, "utf8");
           expect(updated).not.toBe(previous);
           expect(updated).toContain(added);
+          // 更新同样显式定版：V2 草稿不投递，定版快照才更新红区正文。
+          const updatedValidation = await client.call("validateDocumentVersion", [target.selection]);
+          expect(updatedValidation).toMatchObject({ scope: "requirements", issues: [] });
+          expect(updatedValidation.version).toBeGreaterThan(1);
+          const updatedConfirm = await client.command(
+            {
+              type: "confirmDocumentVersion",
+              ...target.selection,
+              snapshot: updatedValidation.snapshot,
+            },
+            target.selection,
+          );
+          expect(updatedConfirm.receipt.status).toBe("completed");
           await syncRequirementToRed(client, red, target);
           expect(await readFile(redRequirements, "utf8")).toBe(updated);
           expect((await stat(join(srDirectory, "proposal.md"))).isFile()).toBe(true);
@@ -160,7 +195,7 @@ it(
         } finally {
           await rm(developer, { recursive: true, force: true });
         }
-      });
+      }
     } finally {
       await Promise.all([client.close(), red.close()]);
     }
@@ -200,7 +235,13 @@ it(
         healthy.remote.view.projects.find(({ id }) => id !== healthy.projectId),
         "材料故障隔离需要第二个只读项目",
       );
-      await withProjectRepository(client, healthy.projectId, async (configured) => {
+      {
+        const configured = requireConfig(
+          (await client.read({ projectId: healthy.projectId })).view.projects.find(
+            ({ id }) => id === healthy.projectId,
+          ),
+          "公开配置中的测试项目",
+        );
         const workDirectory = requireConfig(configured.workDirectory, "项目工作目录");
         const documents = join(workDirectory, "docs", "areq");
         const healthyPath = join(documents, healthy.irId);
@@ -245,7 +286,10 @@ it(
               receipt: { status: "failed" },
               documentValidation: failed,
             });
-            await expect(client.call("proposals.syncToRedZone", [])).rejects.toThrow(path);
+            // 交接取定版快照，不再依赖此时草稿目录可读。
+            const transferred = await client.call("proposals.syncToRedZone", []);
+            expect(transferred.status).toBe("completed");
+            expect(transferred.documentCount).toBeGreaterThanOrEqual(confirmedBefore);
           });
 
           await withBlockedDirectory(documents, async () => {
@@ -263,9 +307,10 @@ it(
             expect(isolated.view.requirements.map(({ id }) => id)).toEqual(
               baseline.view.requirements.map(({ id }) => id),
             );
+            // 目录故障不能推断当前版本，但已记录的确认历史仍属于「曾定版」。
             expect(
               isolated.view.projectRequirementCounts?.[healthy.projectId]?.confirmedRequirementCount,
-            ).toBe(0);
+            ).toBe(confirmedBefore);
             expect(isolated.view.projects.find(({ id }) => id === healthy.projectId)).toEqual(
               configured,
             );
@@ -286,7 +331,7 @@ it(
           if (healthyCreated) await rmdir(healthyPath);
           if (blockedCreated) await rmdir(blockedPath);
         }
-      });
+      }
     } finally {
       await client.close();
     }

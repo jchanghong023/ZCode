@@ -48,8 +48,10 @@ function countRequirements(requirements: AIReqWorkflowView["requirements"]) {
   return {
     requirementCount: requirements.length,
     completedRequirementCount: requirements.filter(({ process }) => process === "完成").length,
-    confirmedRequirementCount: requirements.filter(({ documentVersion }) =>
-      Boolean(documentVersion?.confirmation),
+    confirmedRequirementCount: requirements.filter(
+      ({ documentVersion, documentHistory }) =>
+        Boolean(documentVersion?.confirmation) ||
+        documentHistory.some((snapshot) => Boolean(snapshot.confirmation)),
     ).length,
   };
 }
@@ -217,16 +219,22 @@ describe("ST same-owner workflow projections", () => {
           expect(release.requirementCount).toBeGreaterThan(0);
           const materials = getMaterials(before, target);
           expect(materials.length).toBeGreaterThan(0);
-          const repositoryUrl = requireConfig(configured.repositoryUrl, "迁移前的仓库地址");
           const directory = requireConfig(configured.workDirectory, "迁移前的隔离工作目录");
           const workDirectory = `${directory}-${unique("st-moved")}`;
+          // 写前显式重读项目：服务端要求当前页面已加载该项目，CAS 基线取重读后的 revision。
+          const current = requireConfig(
+            (await client.read({ projectId: target.projectId })).view.projects.find(
+              ({ id }) => id === target.projectId,
+            ),
+            "可迁移工作目录的专用云龙项目",
+          );
           await client.call("projects.saveRepository", [
             {
               projectId: target.projectId,
-              repositoryUrl,
-              defaultBranch: configured.defaultBranch,
+              repositoryUrl: "",
+              defaultBranch: "",
               workDirectory,
-              expectedRevision: configured.revision,
+              expectedRevision: current.revision,
               operationId: unique("move-project-directory"),
             },
           ]);
@@ -235,7 +243,7 @@ describe("ST same-owner workflow projections", () => {
             ...configured,
             name: project.name,
             workDirectory,
-            revision: configured.revision + 1,
+            revision: current.revision + 1,
           });
           expect(summary(after.view, target.projectId, target.releaseId)).toEqual(release);
           const beforeProposal = getProposal(before, target);
@@ -260,7 +268,7 @@ describe("ST same-owner workflow projections", () => {
             readFileSync(join(directory, "docs", "areq", target.irId, "requirements.md"), "utf8"),
           ).toBe(originalMaterial.content);
         });
-      });
+      }, AIREQ_ROLE_ADMINISTRATOR);
     },
     config.timeoutMs,
   );

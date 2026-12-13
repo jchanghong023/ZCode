@@ -6,7 +6,7 @@ import type {
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { posix, win32 } from "node:path";
-import { unique, type STClient } from "./client.js";
+import { connectAdminForClient, unique, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import { occupyRequirement, readOccupiedRequirements, requirementKey } from "./resources.js";
 
@@ -102,6 +102,12 @@ export async function takeRequirement(client: STClient, scope: RequirementScope 
   for (const row of rows) {
     const { projectId, irId, releaseId } = row;
     if (scope.projectId !== undefined && projectId !== scope.projectId) continue;
+    // 通用用例会初始化工作目录；迁移专用项目只能由显式指定它的用例占用。
+    if (
+      scope.projectId === undefined &&
+      config.fixtures.projects?.some((p) => p.projectId === projectId && p.allowUnconfigured)
+    )
+      continue;
     if (scope.configuredProject && !declaredProjects.has(projectId)) continue;
     if (scope.releaseId !== undefined && releaseId !== undefined && releaseId !== scope.releaseId)
       continue;
@@ -143,8 +149,29 @@ export async function takeRequirement(client: STClient, scope: RequirementScope 
     const selected = publicFixture(remote, row);
     if (selected.releaseId !== candidate.releaseId || hasDocumentState(remote, selected))
       throw blocked(`核验后 IR ${requirementKey(row)} 的 Release 或本地文档状态已变化`);
+    // 普通业务讨论需要真实工作目录：原生回合启动时会检查项目目录，未配置的专用项目
+    // 先由管理员通过公开配置建立独占目录，再用配置后的公开快照返回会话。
+    const project = remote.view.projects.find(({ id }) => id === projectId);
+    if (project?.workDirectory) {
+      occupyRequirement(row);
+      return selectedRequirement(remote, selected);
+    }
+    await ensureConfiguredWorkDirectory(
+      client,
+      projectId,
+      project ?? (await readProject(client, projectId)),
+    );
+    const configuredRemote = await client.read({ projectId, irId }).catch((error: unknown) => {
+      throw blocked(`无法复核已配置工作目录的夹具 IR ${requirementKey(row)}`, error);
+    });
+    const configured = publicFixture(configuredRemote, row);
+    if (
+      configured.releaseId !== candidate.releaseId ||
+      hasDocumentState(configuredRemote, configured)
+    )
+      throw blocked(`工作目录配置后 IR ${requirementKey(row)} 的公开状态已变化`);
     occupyRequirement(row);
-    return selectedRequirement(remote, selected);
+    return selectedRequirement(configuredRemote, configured);
   }
 
   const detail = rejected.size ? `；${[...rejected].join("；")}` : "";
@@ -206,19 +233,58 @@ export async function requireTestProject(client: STClient, excludeProjectId?: st
         ? "ST_FIXTURES_FILE 未提供专用 projects"
         : `ST_FIXTURES_FILE 未提供 ${excludeProjectId} 之外的第二个专用项目`,
     );
-  return readProject(client, fixture.projectId);
+  const project = await readProject(client, fixture.projectId);
+  // 目录迁移专用项目必须保持干净；其余专用项目预置真实工作目录供业务断言使用。
+  if (fixture.allowUnconfigured === true || project.workDirectory) return project;
+  return ensureConfiguredWorkDirectory(client, fixture.projectId, project);
+}
+
+async function ensureConfiguredWorkDirectory(
+  client: STClient,
+  projectId: string,
+  project: AIReqProject,
+): Promise<AIReqProject> {
+  const red = (await client.bootstrap()).capabilities.canConfigureProjectRepository;
+  await setTestProjectRepository(client, projectId, {
+    repositoryUrl: red
+      ? project.repositoryUrl || requireConfig(config.repositoryUrl.trim(), "ST_REPOSITORY_URL")
+      : "",
+    defaultBranch: red
+      ? project.defaultBranch || requireConfig(config.branch.trim(), "ST_REPOSITORY_BRANCH")
+      : "",
+    workDirectory: uniqueWorkDirectory(),
+    expectedRevision: project.revision,
+    operationId: unique("st-work-directory"),
+  });
+  const applied = await readProject(client, projectId);
+  if (!applied.workDirectory || applied.revision !== project.revision + 1)
+    throw blocked(`项目 ${projectId} 的工作目录配置未返回预期 revision 与路径`);
+  return applied;
 }
 
 type RepositorySettings = { repositoryUrl: string; defaultBranch: string; workDirectory: string };
 type RepositoryWrite = RepositorySettings & { expectedRevision: number; operationId: string };
 
-export function setTestProjectRepository(
+export async function setTestProjectRepository(
   client: STClient,
   projectId: string,
   input: RepositoryWrite,
 ) {
   requireProjectFixture(projectId);
-  return client.call("projects.saveRepository", [{ ...input, projectId }]);
+  // 项目配置只由管理员连接准备；原连接继续承担同一测试的业务断言。
+  const { capabilities } = await client.bootstrap();
+  const admin = await connectAdminForClient(client);
+  try {
+    // 服务端只接受当前页面快照已加载的云龙项目，管理员连接必须先读到该项目。
+    await admin.read({ projectId });
+    // 黄区只提交工作目录；红区才传仓库地址与默认分支。
+    const write = capabilities.canConfigureProjectRepository
+      ? input
+      : { ...input, repositoryUrl: "", defaultBranch: "" };
+    return await admin.call("projects.saveRepository", [{ ...write, projectId }]);
+  } finally {
+    await admin.close();
+  }
 }
 
 function uniqueWorkDirectory(): string {
@@ -277,6 +343,24 @@ export async function withProjectRepository<T>(
   const fixture = requireProjectFixture(projectId);
   const original = await readProject(client, projectId);
   const { repositoryUrl, defaultBranch, workDirectory } = original;
+  const red = (await client.bootstrap()).capabilities.canConfigureProjectRepository;
+  if (!red) {
+    // 黄区没有可回写的仓库字段：只需真实工作目录，已配置的直接沿用。
+    if (workDirectory) return await run(original);
+    const nextWorkDirectory = uniqueWorkDirectory();
+    await setFreshTestProjectRepository(client, projectId, {
+      repositoryUrl: "",
+      defaultBranch: "",
+      workDirectory: nextWorkDirectory,
+      expectedRevision: original.revision,
+      operationId: unique("st-save-repository"),
+    });
+    const applied = await readProject(client, projectId);
+    if (applied.revision !== original.revision + 1 || applied.workDirectory !== nextWorkDirectory)
+      throw new Error(`项目 ${projectId} 的黄区工作目录写入未返回预期 revision 与路径`);
+    return await run(applied);
+  }
+
   const baseline =
     repositoryUrl && defaultBranch && workDirectory
       ? { repositoryUrl, defaultBranch, workDirectory }

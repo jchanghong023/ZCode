@@ -1,8 +1,12 @@
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH,
   AIREQ_ROLE_ADMINISTRATOR,
+  aireqMaterialPath,
+  documentCommentParts,
+  type AIReqDocumentCommentPart,
   type AIReqProposalTablePreferences,
   type AIReqRequirementGroup,
   type AIReqWorkflowView,
@@ -12,6 +16,7 @@ import { setFreshTestProjectRepository, takeRequirement } from "./business.js";
 import { connectRedST, connectST, unique } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import { completeBusinessMaterial } from "./proposal-flow.js";
+import { confirmedRequirementBodies } from "./zone-transfer.js";
 
 const invalidArguments = "操作参数无效，请检查输入并重试。";
 
@@ -19,8 +24,10 @@ function countRequirements(requirements: readonly AIReqRequirementGroup[]) {
   return {
     requirementCount: requirements.length,
     completedRequirementCount: requirements.filter(({ process }) => process === "完成").length,
-    confirmedRequirementCount: requirements.filter(({ documentVersion }) =>
-      Boolean(documentVersion?.confirmation),
+    confirmedRequirementCount: requirements.filter(
+      ({ documentVersion, documentHistory }) =>
+        Boolean(documentVersion?.confirmation) ||
+        documentHistory.some((snapshot) => Boolean(snapshot.confirmation)),
     ).length,
   };
 }
@@ -39,6 +46,20 @@ function currentDocuments({ requirements, materials }: AIReqWorkflowView, projec
     if (!file.valid || typeof file.content !== "string")
       throw new Error("全量同步范围内每份现有需求文档均可读取");
     documents.set(file.irId, file.content);
+  }
+  return documents;
+}
+
+function confirmedDocuments(view: AIReqWorkflowView, projectId: string) {
+  const bodies = confirmedRequirementBodies(view, projectId);
+  const documents = new Map<string, string>();
+  for (const requirement of view.requirements) {
+    if (requirement.projectId !== projectId) continue;
+    const current = requirement.documentVersion;
+    if (!current?.confirmation && !requirement.documentHistory.length) continue;
+    const body = bodies.get(requirement.id);
+    if (!body) throw new Error("全量同步范围内每份已定版需求文档均可读取");
+    documents.set(requirement.id, body.content);
   }
   return documents;
 }
@@ -209,6 +230,86 @@ describe("ST public AIReq catalogue", () => {
   );
 
   it(
+    "adds finalized document parts from the confirmed snapshot and rejects forged versions",
+    async () => {
+      const c = await connectST(AIREQ_ROLE_ADMINISTRATOR);
+      try {
+        const target = await takeRequirement(c, { configuredProject: true });
+        // 写项目配置前必须在本连接重读目录：takeRequirement 可能刚配置好专用项目目录，
+        // 服务端只接受当前页面已加载的项目，CAS 基线也必须取重读后的 revision。
+        const project = requireConfig(
+          (await c.read({ projectId: target.projectId })).view.projects.find(
+            ({ id }) => id === target.projectId,
+          ),
+          "可配置隔离工作目录的专用云龙项目",
+        );
+        const workDirectory = join(config.workDirectoryRoot, unique("st-document-comment"));
+        await setFreshTestProjectRepository(c, target.projectId, {
+          repositoryUrl: config.repositoryUrl,
+          defaultBranch: config.branch,
+          workDirectory,
+          expectedRevision: project.revision,
+          operationId: unique("st-document-comment-repository"),
+        });
+        const content = `# 定版分条验收\n\n${"甲".repeat(6_000)}\n\n${"乙".repeat(6_000)}\n`;
+        const file = join(workDirectory, aireqMaterialPath(target.irId, "requirements.md"));
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, content, "utf8");
+
+        const list = () => c.call("requirementComments.list", [target.selection]);
+        const before = await list();
+        const batchId = unique("st-document-batch");
+        const part = (version: number, index: number): AIReqDocumentCommentPart => ({
+          version,
+          batchId,
+          part: index,
+        });
+        // 草稿尚无定版快照，服务端只从定版快照生成正文，不信任客户端给出的正文。
+        await expect(
+          c.call("requirementComments.addDocumentPart", [target.selection, part(1, 1)]),
+        ).rejects.toThrow();
+        expect(await list()).toEqual(before);
+
+        const validation = await c.call("validateDocumentVersion", [target.selection]);
+        expect(validation).toMatchObject({ scope: "requirements", version: 1, issues: [] });
+        const confirmed = await c.command(
+          { type: "confirmDocumentVersion", ...target.selection, snapshot: validation.snapshot },
+          target.selection,
+        );
+        expect(confirmed.receipt.status).toBe("completed");
+        await expect(
+          c.call("requirementComments.addDocumentPart", [target.selection, part(2, 1)]),
+        ).rejects.toThrow();
+        await expect(
+          c.call("requirementComments.addDocumentPart", [target.selection, part(1, 3)]),
+        ).rejects.toThrow();
+
+        const ids: string[] = [];
+        try {
+          for (const index of [1, 2]) {
+            const added = await c.call("requirementComments.addDocumentPart", [
+              target.selection,
+              part(1, index),
+            ]);
+            expect(added.body).toBe(
+              documentCommentParts(target.irId, 1, content, batchId)[index - 1],
+            );
+            if (added.id) ids.push(added.id);
+          }
+          const after = await list();
+          expect(after.filter((comment) => !comment.body.includes(batchId))).toEqual(before);
+        } finally {
+          for (const id of ids) await c.call("requirementComments.delete", [target.selection, id]);
+        }
+        expect(await list()).toEqual(before);
+      } finally {
+        await c.close();
+      }
+    },
+    config.timeoutMs,
+  );
+
+  it(
     "initializes table preferences once and reads them across clients by employee only",
     async () => {
       // 没有公开删除配置操作；同一服务连续运行两轮时必须使用不同的预置白名单账号。
@@ -276,7 +377,7 @@ describe("ST public AIReq catalogue", () => {
   );
 
   it(
-    "hands off all projects, unassigned IRs and current requirements documents after a same-page reconnect",
+    "hands off all projects, unassigned IRs and confirmed requirements snapshots after a same-page reconnect",
     async () => {
       // 操作不能限定项目；连拒绝探测也只允许在整套云龙目录和红区接收端均隔离时发送。
       requireConfig(
@@ -321,7 +422,7 @@ describe("ST public AIReq catalogue", () => {
           const { requirements } = projectView;
           expect(counts[projectId]).toEqual(countRequirements(requirements));
           requirementsByProject.set(projectId, requirementBusinessFields(requirements));
-          const documents = currentDocuments(projectView, projectId);
+          const documents = confirmedDocuments(projectView, projectId);
           documentsByProject.set(projectId, documents);
           documentCount += documents.size;
           if (projectId === release.projectId) {
@@ -329,10 +430,18 @@ describe("ST public AIReq catalogue", () => {
           }
         }
         if (documentCount === 0) {
-          // 在隔离目录内用公开需求讨论生成本轮材料，不依赖其他 ST 先写入。
+          // 在隔离目录内用公开需求讨论生成并定版本轮材料，不依赖其他 ST 先写入。
           const target = await takeRequirement(page);
-          const updated = await completeBusinessMaterial(page, target);
-          const documents = currentDocuments(updated.view, target.projectId);
+          await completeBusinessMaterial(page, target);
+          const validation = await page.call("validateDocumentVersion", [target.selection]);
+          expect(validation).toMatchObject({ scope: "requirements", version: 1, issues: [] });
+          const confirmation = await page.command(
+            { type: "confirmDocumentVersion", ...target.selection, snapshot: validation.snapshot },
+            target.selection,
+          );
+          expect(confirmation.receipt.status).toBe("completed");
+          const updated = await page.read(target.selection);
+          const documents = confirmedDocuments(updated.view, target.projectId);
           documentsByProject.set(target.projectId, documents);
           documentCount = documents.size;
           expect(documentCount).toBe(1);

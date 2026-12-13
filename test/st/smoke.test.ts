@@ -38,6 +38,7 @@ describe("ST service readiness and connection boundary", () => {
               "name",
               "revision",
               "defaultBranch",
+              ...(project.domains === undefined ? [] : ["domains"]),
               ...(project.repositoryUrl === undefined ? [] : ["repositoryUrl"]),
               ...(project.workDirectory === undefined ? [] : ["workDirectory"]),
             ].sort(),
@@ -160,6 +161,17 @@ describe("ST service readiness and connection boundary", () => {
           },
         ];
         const legacyRequests = [
+          ["requirementComments.addDocumentPart", [retiredTarget, "未经定版的正文"]],
+          [
+            "requirementComments.addDocumentPart",
+            [retiredTarget, { version: 1, batchId: "invalid", part: 1, body: "替换快照" }],
+          ],
+          [
+            "documents.restore",
+            [{ ...retiredTarget, version: 1, path: "requirements.md", operationId: "no-baseline" }],
+          ],
+          ["requirements.create", [{ projectId: "p", domainId: "d", title: "  ", operationId: "empty" }]],
+          ["requirements.delete", [{ ...retiredTarget, domainId: "forged", operationId: "wrong-domain" }]],
           ["readWorkflow", [{ discussionPhase: "review" }]],
           ["readWorkflow", [{ ...retiredTarget, srId: "sr" }]],
           ["readWorkflow", [{ proposalStep: "solution" }]],

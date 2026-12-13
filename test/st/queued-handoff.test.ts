@@ -43,6 +43,7 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
     },
   });
   const target = { projectId: "gmocklander", irId: "IR20990101000011" };
+  const draftOnly = { projectId: "gmocklander", irId: "IR20990101000012" };
   const identity = { employeeId: "e12345678", clientId: "queued-handoff-test" };
   const earlierPage = {};
   const queuedPage = {};
@@ -51,11 +52,12 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
   const earlierBody = "# 排队前正文\n";
   const currentBody = "# 排队期间保存的正文\n";
   const refreshedDescription = "排队期间刷新的云龙描述";
-  const readEntry = (snapshot: RequirementListSnapshot) =>
+  const readEntry = (snapshot: RequirementListSnapshot, ref = target) =>
     snapshot.projects
-      .find(({ projectId }) => projectId === target.projectId)
-      ?.requirements.find(({ source }) => source.businessNo === target.irId);
+      .find(({ projectId }) => projectId === ref.projectId)
+      ?.requirements.find(({ source }) => source.businessNo === ref.irId);
   const pending: Promise<AIReqRequirementListSyncReceipt>[] = [];
+  const administrator = { ...identity, employeeId: AIREQ_ROLE_ADMINISTRATOR };
   try {
     await service.bootstrap(identity, earlierPage);
     await service.bootstrap(identity, queuedPage);
@@ -66,7 +68,7 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
     const legacyKey = JSON.stringify([legacy.projectId, legacy.irId]);
     store.set(sharedPublicationPrefix + legacyKey, legacy);
     await service.call(
-      identity,
+      administrator,
       "projects.saveRepository",
       [
         {
@@ -81,7 +83,6 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       queuedPage,
     );
     expect(store.entries(sharedPublicationPrefix)).toEqual([[legacyKey, legacy]]);
-    const administrator = { ...identity, employeeId: AIREQ_ROLE_ADMINISTRATOR };
     async function addRole(role: "testing" | "development") {
       const { view } = await service.call(administrator, "readWorkflow", [target], queuedPage);
       await service.call(
@@ -149,7 +150,7 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       service.call(
         identity,
         "requirementComments.addDocumentPart",
-        [target, "不应发送"],
+        [target, { version: 1, batchId: "no-permission", part: 1 }],
         queuedPage,
       ),
     ).rejects.toThrow(permissionError);
@@ -158,6 +159,29 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
 
     await mkdir(dirname(documentPath), { recursive: true });
     await writeFile(documentPath, earlierBody);
+    // 交接只使用定版快照：先确认 V1，排队期间保存的 V2 草稿不得进入交接包。
+    const validation = await service.call(
+      identity,
+      "validateDocumentVersion",
+      [target],
+      queuedPage,
+    );
+    expect(validation.issues).toEqual([]);
+    await service.call(
+      identity,
+      "command",
+      [
+        {
+          type: "confirmDocumentVersion",
+          ...target,
+          snapshot: validation.snapshot,
+          operationId: "confirm-handoff-v1",
+        },
+        {},
+        0,
+      ],
+      queuedPage,
+    );
 
     pending.push(service.call(identity, "proposals.syncToRedZone", [], earlierPage));
     await Promise.race([
@@ -202,10 +226,57 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       original.description,
       original.description,
     ]);
+    // 排队期间写入的草稿不得取代同一快照的 V1 正文和来源信息。
     expect(published.map((snapshot) => readEntry(snapshot)?.requirementsMarkdown)).toEqual([
       earlierBody,
-      currentBody,
+      earlierBody,
     ]);
+    expect(published.map((snapshot) => readEntry(snapshot)?.irDocument)).toEqual([
+      expect.objectContaining({
+        version: 1,
+        lastConfirmedVersion: 1,
+        updatedAt: expect.any(String),
+      }),
+      expect.objectContaining({
+        version: 1,
+        lastConfirmedVersion: 1,
+        updatedAt: expect.any(String),
+      }),
+    ]);
+    // 只有草稿、没有定版记录的 IR 只交接云龙字段。
+    expect(
+      published.every((snapshot) => readEntry(snapshot, draftOnly)?.requirementsMarkdown === undefined),
+    ).toBe(true);
+
+    // 等待结束后 V2 定版，下一次交接才取到新定版正文。
+    const nextValidation = await service.call(
+      identity,
+      "validateDocumentVersion",
+      [target],
+      queuedPage,
+    );
+    expect(nextValidation.issues).toEqual([]);
+    await service.call(
+      identity,
+      "command",
+      [
+        {
+          type: "confirmDocumentVersion",
+          ...target,
+          snapshot: nextValidation.snapshot,
+          operationId: "confirm-handoff-v2",
+        },
+        {},
+        0,
+      ],
+      queuedPage,
+    );
+    await service.call(identity, "proposals.syncToRedZone", [], queuedPage);
+    expect(readEntry(published.at(-1)!)?.requirementsMarkdown).toBe(currentBody);
+    expect(readEntry(published.at(-1)!)?.irDocument).toMatchObject({
+      version: 2,
+      lastConfirmedVersion: 2,
+    });
   } finally {
     release.resolve();
     await Promise.allSettled(pending);
