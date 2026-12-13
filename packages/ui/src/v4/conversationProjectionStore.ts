@@ -1023,7 +1023,10 @@ export class ConversationProjectionStore {
    * - 合并以 rowId 为键：与订阅流的 row.upserted/removed 天然一致，
    *   在途期间到达的 delta 帧不受影响（它们只动 ≥ 窗口首行的行）。
    */
-  async loadOlder(limit: number = PROTOCOL_V4_LIMITS.snapshotTailWindowRows): Promise<void> {
+  async loadOlder({
+    limit = PROTOCOL_V4_LIMITS.snapshotTailWindowRows,
+    retryOnFailure = false,
+  } = {}): Promise<void> {
     if (this.closed || this.state.loadingOlder) return;
     const snapshot = this.state.snapshot;
     if (!hasOlderRows(snapshot) || !snapshot) return;
@@ -1031,24 +1034,35 @@ export class ConversationProjectionStore {
     if (!sessionId) return;
     const beforeRowId = snapshot.rows.window[0]?.rowId;
     if (beforeRowId === undefined) return;
+    const { logEpoch } = snapshot;
+    const generation = this.generation;
+    const readCurrentCursor = () => {
+      const current = this.state.snapshot;
+      return !this.closed &&
+        this.generation === generation &&
+        current?.logEpoch === logEpoch &&
+        current.rows.window[0]?.rowId === beforeRowId
+        ? current
+        : null;
+    };
+    const params = { sessionId, beforeRowId, limit };
     this.setState({ loadingOlder: true });
     try {
-      const result = await this.transport.rowsRange({
-        sessionId,
-        beforeRowId,
-        limit,
+      const result = await this.transport.rowsRange(params).catch(async (error: unknown) => {
+        if (!retryOnFailure || !readCurrentCursor()) throw error;
+        // 冷开内容不足一屏时没有滚动可补救；查询失败等一次再读，成功的空页不重试。
+        await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        return readCurrentCursor() ? this.transport.rowsRange(params) : null;
       });
-      if (this.closed) return;
-      const current = this.state.snapshot;
-      if (!current || result.atLogEpoch !== current.logEpoch) {
+      // 截断或订阅换代后不可把旧游标读取结果拼入当前窗口。
+      const current = readCurrentCursor();
+      if (!result || !current) return;
+      if (result.atLogEpoch !== current.logEpoch) {
         logger.warn(
           `[v4-store] ${this.topic} rows/range 纪元不匹配（${result.atLogEpoch}），整体丢弃`,
         );
         return;
       }
-      // 在途期间游标失效（row.removed 截断 / snapshot resync 整体替换）→ 结果作废，
-      // 防止把权威侧已移除的历史行复活；下次触发按新窗口重新拉。
-      if (current.rows.window[0]?.rowId !== beforeRowId) return;
       const window = mergeOlderRows(current.rows.window, this.shareRows(result.rows));
       if (window === null) return;
       this.setState({

@@ -80,11 +80,38 @@ async function waitForReply(chat: Chat, prompt: string, reply = defaultReply) {
   await expect(chat.model).toBeEnabled();
 }
 
+test("不支持的二进制附件不会生成消息，移除后可原样重发正文", async ({ page, isMobile }) => {
+  const chat = await startChat(page, isMobile);
+  const setup = "Chat binary attachment setup";
+  await send(chat, setup);
+  await waitForReply(chat, setup);
+
+  await activate(chat.main.getByRole("button", { name: "添加", exact: true }), isMobile, 48);
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    activate(page.getByRole("button", { name: "上传文件", exact: true }), isMobile),
+  ]);
+  await chooser.setFiles({
+    name: "sample.bin",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from([0xff, 0xfe, 0x00, 0x80]),
+  });
+  const prompt = "Chat keep this draft";
+  await send(chat, prompt);
+  await expect(chat.main.getByRole("alert")).toContainText(/附件|二进制|UTF-8/);
+  await expect(chat.composer).toHaveText(prompt);
+  await expect(chat.turn(prompt)).toHaveCount(0);
+  await activate(chat.main.getByRole("button", { name: "移除附件：sample.bin" }), isMobile);
+  await activate(chat.send, isMobile);
+  await waitForReply(chat, prompt);
+  await expect(chat.turn(prompt)).toHaveCount(1);
+});
+
 test("多附件上传失败释放本次副本，重发丢回执时保留已接纳附件", async ({ page, isMobile }) => {
   test.setTimeout(60_000);
   type Upload = Parameters<WebChatAgent["attachmentCommitV4"]>[0];
   type Send = Parameters<WebChatAgent["sendConversationCommandV4"]>[0];
-  const prompt = "Chat E2E retries an attachment draft";
+  const prompt = "Chat retries an attachment draft";
   const uploads: Upload[] = [];
   const committed = new Map<string, string>();
   const reconnect = Promise.withResolvers<void>();

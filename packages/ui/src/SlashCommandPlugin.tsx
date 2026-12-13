@@ -171,7 +171,8 @@ export function SlashCommandPlugin({
     () => getPromptInputTriggerSignature(activeTrigger),
     [activeTrigger],
   );
-  const isOpen = !disabled && activeTrigger !== null;
+  // 目录尚未返回或子对话没有命令时，不显示面板也不拦截按键。
+  const isOpen = !disabled && conversationCommands.length > 0 && activeTrigger !== null;
 
   useEffect(() => {
     activeSignatureRef.current = activeSignature;

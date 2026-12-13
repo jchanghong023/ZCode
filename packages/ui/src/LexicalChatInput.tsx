@@ -1525,8 +1525,8 @@ export function LexicalChatInput({
           ) : null}
           <PasteCapturePlugin disabled={disabled} onPaste={onPaste} />
         </div>
-        {/* 子对话的命令目录为空，斜杠保留为普通输入，不挂载空面板。 */}
-        {enableSlashCommandPanel && conversationCommands?.length ? (
+        {/* 切换项目或恢复连接时目录异步到达；先监听输入，否则会漏掉加载期间键入的 /。 */}
+        {enableSlashCommandPanel && conversationCommands !== undefined ? (
           <SlashCommandPlugin
             container={triggerPanelContainer}
             disabled={disabled}

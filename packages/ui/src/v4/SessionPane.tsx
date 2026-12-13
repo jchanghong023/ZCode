@@ -1397,8 +1397,7 @@ export function SessionPane({
   const reviewActive = snapshot?.control.activeWorks.some(
     ({ kind }) => kind === "foregroundSubagent",
   );
-  // cancelBackgroundWork：启动卡 / 后台任务卡的「取消」入口。定义在 rowContext memo 之前，
-  // 供其绑定（onOpenWorkflowRun 同样在 memo 前定义）；只读模式下不下发（与 4213 处一致）。
+  // 启动卡和后台任务卡共用取消入口；只读限制在行上下文和状态面板绑定回调时生效。
   const handleCancelBackgroundWork = useCallback(
     (workId: string) => {
       if (!sessionId) return;
@@ -2854,20 +2853,20 @@ export function SessionPane({
     }
     const firstRowId = snapshot?.rows.window[0]?.rowId;
     if (firstRowId === undefined) return;
-    const cursorKey = `${sessionId}:${state.subscriptionId ?? "connecting"}:${firstRowId}`;
+    const cursorKey = `${sessionId}:${state.subscriptionId ?? "connecting"}:${snapshot?.logEpoch}:${firstRowId}`;
     if (autoLoadIncompleteTurnCursorRef.current === cursorKey) return;
     autoLoadIncompleteTurnCursorRef.current = cursorKey;
 
     // snapshotTailWindowRows 按 row 截尾，可能把一个长 turn 的 header/user
     // 留在窗口外。旧 UI 只在 scroll 事件到达顶边时 loadOlder；内容不足一屏或 scrollTop
     // 已经为 0 时不会再产生事件，于是只渲染 assistant，必须先下滚再上滚。检测到首 turn
-    // 缺 header 后立即逐窗补齐；cursor 去重避免空 range 或失败时 effect 自旋。
+    // 缺 header 后立即逐窗补齐；查询失败由 store 重试一次，空页仍由 cursor 去重，避免 effect 自旋。
     logger.debug("[v4-pane] 冷快照首 turn 不完整，自动补拉更早行", {
       firstRowId,
       sessionId,
       turnId: snapshot?.rows.window[0]?.turnId,
     });
-    void lease.store.loadOlder();
+    void lease.store.loadOlder({ retryOnFailure: true });
   }, [lease, sessionId, snapshot, state.loadingOlder, state.subscriptionId]);
 
   // subscribe ACK 会先把 store 置 live，initial snapshot 稍后才到；只看
