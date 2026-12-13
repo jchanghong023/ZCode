@@ -13,91 +13,14 @@ import { DEFAULT_AIREQ_THEME, useTheme } from "@zcode/ui/useTheme";
 import { TriangleAlertIcon } from "lucide-react";
 import type { EmployeeEntryContract } from "./contract.js";
 
-const STORAGE_KEY = "zcode:employee-number";
+export { createEmployeeEntry } from "./employeeEntryController.js";
+
 const ACCOUNT_FORMAT =
   "账号为 1 个英文字母加工号，或 9 位纯数字。工号为 8 位数字或 wx 加 7 位数字。";
 
 export type EmployeeEntryConnection =
   | { status: "connecting" }
   | { status: "failed"; admissionDenied?: true; message: string; retry(): void };
-
-export function createEmployeeEntry(): EmployeeEntryContract {
-  let employeeNumber: string | null = null;
-  let persistenceError: string | null = null;
-  const listeners = new Set<() => void>();
-  const clearSavedAccount = () => {
-    try {
-      sessionStorage.removeItem(STORAGE_KEY);
-      persistenceError = null;
-    } catch {
-      persistenceError = "无法清除浏览器保存的账号，请在浏览器设置中清除本站会话存储。";
-    }
-  };
-
-  try {
-    const cached = sessionStorage.getItem(STORAGE_KEY)?.trim().toLowerCase();
-    // 缓存与新输入必须使用同一格式规则，旧的脏值不能绕过登录门禁。
-    if (cached !== undefined) {
-      if (EMPLOYEE_ID.test(cached)) employeeNumber = cached;
-      else clearSavedAccount();
-    }
-  } catch {
-    persistenceError = "无法读取浏览器保存的账号，请手动输入账号。";
-  }
-
-  // 旧产品的 localStorage 清理失败不代表当前标签页的会话账号无法保存或恢复。
-  // 只清理旧登录状态，模型/工具凭据不在此清理。
-  try {
-    for (const key of [
-      "oauth:active_provider",
-      "zcodejwttoken",
-      "oauth_pending_logins",
-      "oauth:browser_session",
-      "oauth:browser_login_attempt",
-      "oauth:browser_session_epoch",
-      ...["zai", "zai_cn", "bigmodel"].flatMap((provider) => [
-        `oauth:${provider}:access_token`,
-        `oauth:${provider}:user_info`,
-      ]),
-    ])
-      localStorage.removeItem(key);
-  } catch (cause) {
-    logger.warn("[web] Failed to clear legacy login storage", cause);
-  }
-  const publish = () => listeners.forEach((listener) => listener());
-  return {
-    get employeeNumber() {
-      return employeeNumber;
-    },
-    get persistenceError() {
-      return persistenceError;
-    },
-    enter(value) {
-      const next = value.trim().toLowerCase();
-      if (!EMPLOYEE_ID.test(next)) return;
-      try {
-        sessionStorage.setItem(STORAGE_KEY, next);
-        // 存储恢复后应撤下上次失败的提示，避免将已保存账号误报为未保存。
-        persistenceError = null;
-      } catch {
-        persistenceError = "无法保存当前账号，刷新后可能需要重新输入。";
-      }
-      employeeNumber = next;
-      publish();
-    },
-    leave() {
-      clearSavedAccount();
-      employeeNumber = null;
-      publish();
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
 
 export function EmployeeEntry({
   owner,

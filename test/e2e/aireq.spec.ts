@@ -87,7 +87,11 @@ for (const recovery of ["更多操作重读", "完整编辑器读取"] as const)
   });
 }
 
-test("IR 字段可从表格和详情编辑并回读，外部变更与未确认均如实显示", async ({ page, context }) => {
+test("IR 字段可从表格和详情编辑并回读，外部变更与未确认均如实显示", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
   test.setTimeout(90_000);
   const tester = "a00000009";
   const cli = fileURLToPath(new URL("../../scripts/mock-clouddragon/cli.mjs", import.meta.url));
@@ -156,7 +160,9 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
   await expect(page.getByRole("button", { name: "编辑字段", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  const administrator = await context.newPage();
+  // 同源账号跨标签共享；管理员必须是独立 context，换号不能同步测试员的身份。
+  const administratorContext = await browser.newContext({ baseURL, locale: "zh-CN" });
+  const administrator = await administratorContext.newPage();
   await administrator.goto("/");
   await signIn(administrator, redAdministrator);
   await openProjectRoles(administrator);
@@ -434,7 +440,7 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
       .getByRole("button", { name: "确认删除", exact: true })
       .click();
     await expect(removeTester).toHaveCount(0);
-    await administrator.close();
+    await administratorContext.close();
     updateOutsidePage("--process", "开发");
     updateOutsidePage(
       "--priority",
@@ -544,31 +550,31 @@ test("旧登录缓存清理失败不提示会话存储错误，刷新仍恢复�
   await expect(storageError).toHaveCount(0);
 });
 
-test("会话账号读取、保存和清除失败各有提示，存储恢复后撤下旧提示", async ({ page }) => {
+test("同源账号读取、保存和清除失败各有提示，存储恢复后撤下旧提示", async ({ page }) => {
   await page.addInitScript(() => {
-    // 只模拟本标签页账号键的浏览器存储故障，不拦截应用请求或伪造准入结果。
+    // 只模拟账号键的同源存储故障，不拦截应用请求或伪造准入结果。
     const accountKey = "zcode:employee-number";
     const { getItem, setItem, removeItem } = Storage.prototype;
     let failRead = true;
     let failWrite = true;
     let clearAttempts = 0;
     Storage.prototype.getItem = function (this: Storage, key) {
-      if (key === accountKey && this === sessionStorage && failRead) {
+      if (key === accountKey && this === localStorage && failRead) {
         failRead = false;
-        throw new DOMException("Session storage is blocked", "SecurityError");
+        throw new DOMException("Local storage is blocked", "SecurityError");
       }
       return getItem.call(this, key);
     };
     Storage.prototype.setItem = function (this: Storage, key, value) {
-      if (key === accountKey && this === sessionStorage && failWrite) {
+      if (key === accountKey && this === localStorage && failWrite) {
         failWrite = false;
-        throw new DOMException("Session storage is full", "QuotaExceededError");
+        throw new DOMException("Local storage is full", "QuotaExceededError");
       }
       setItem.call(this, key, value);
     };
     Storage.prototype.removeItem = function (this: Storage, key) {
-      if (key === accountKey && this === sessionStorage && ++clearAttempts === 2) {
-        throw new DOMException("Session storage is blocked", "SecurityError");
+      if (key === accountKey && this === localStorage && ++clearAttempts === 2) {
+        throw new DOMException("Local storage is blocked", "SecurityError");
       }
       removeItem.call(this, key);
     };
@@ -583,7 +589,7 @@ test("会话账号读取、保存和清除失败各有提示，存储恢复后�
     hasText: "无法保存当前账号，刷新后可能需要重新输入。",
   });
   const clearError = page.getByRole("alert").filter({
-    hasText: "无法清除浏览器保存的账号，请在浏览器设置中清除本站会话存储。",
+    hasText: "无法清除浏览器保存的账号，请在浏览器设置中清除本站本地存储。",
   });
   const project = page.getByRole("combobox", { name: "项目", exact: true });
   const switchAccount = async () => {

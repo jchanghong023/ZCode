@@ -334,7 +334,11 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
   await openAllowlist(page);
   const baseline = await download(page);
   const memberContext = await browser.newContext({ baseURL, locale: "zh-CN" });
+  // 两个身份必须处于不同 context：同源 localStorage 会把换号同步到另一标签，
+  // 使仍被白名单拒绝的成员页提前变成另一账号的已登录工作台。
+  const prefixedContext = await browser.newContext({ baseURL, locale: "zh-CN" });
   await stubEmployeeAvatars(memberContext);
+  await stubEmployeeAvatars(prefixedContext);
   const member = await memberContext.newPage();
   try {
     await member.goto("/");
@@ -427,7 +431,7 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await expect(allowlistAvatar).toHaveAttribute("src", avatarSrc);
     await expect(allowlistAvatar).toBeVisible();
 
-    const prefixedMember = await memberContext.newPage();
+    const prefixedMember = await prefixedContext.newPage();
     await prefixedMember.goto("/");
     await signIn(prefixedMember, prefixedAccount.toUpperCase());
     const prefixedMenu = prefixedMember.getByRole(
@@ -522,6 +526,7 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await importFile(page, baseline, true);
     await expect(member.getByRole("alert")).toContainText(denied);
   } finally {
+    await prefixedContext.close();
     await memberContext.close();
     // 用实际导入接口恢复共享的隔离测试目录。
     const allowlistTitle = page.getByRole("heading", exact("系统白名单"));
