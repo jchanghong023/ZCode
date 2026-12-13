@@ -55,14 +55,13 @@
         {%- set tools = req.tools | default(value=[]) -%}
         {%- set correct = (user is containing("[yellow]") and self::requirements_roster(tools=tools) == "yes")
           or (user is containing("[red]") and self::solution_roster(tools=tools) == "yes") -%}
+        {# roster 不符时不回普通回复：与成功相同的文本会让 E2E 只剩 journal 断言，这里落入 unexpected 兜底立即失败。 #}
         {%- if correct and wire::has_tool(tools=tools, name="vibe_list") == "yes" -%}
           {%- if user is containing("(first)") -%}aireq-list-first
           {%- elif user is containing("(reopened)") -%}aireq-list-reopened
           {%- elif user is containing("(reconnected)") -%}aireq-list-reconnected
           {%- else -%}aireq-reply
           {%- endif -%}
-        {%- else -%}
-          aireq-reply
         {%- endif -%}
       {%- endif -%}
     {%- endif -%}

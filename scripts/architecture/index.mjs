@@ -146,7 +146,10 @@ export async function checkArchitecture({ cwd = process.cwd(), changedFiles = nu
     }
     if (policy.global.managedOnly && !module.managed) continue;
 
-    const lines = source.split(/\r?\n/).length;
+    // 原因：split 对以换行结尾的文本会多出末尾空项，恰好 800 行的文件被报成 801 行；
+    // 按换行数计算，与 `wc -l` 一致。
+    const lines =
+      source === "" ? 0 : source.split(/\r?\n/).length - (source.endsWith("\n") ? 1 : 0);
     if (lines > policy.global.maxFileLines && !isException(policy, "max-file-lines", file, cwd)) {
       violations.push(
         violation({

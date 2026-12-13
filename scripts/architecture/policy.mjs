@@ -293,11 +293,12 @@ export function importsOf(file, source) {
 
 export function isException(policy, rule, file, cwd) {
   const relative = posix(path.relative(cwd, file));
+  // 原因：例外路径此前只支持精确路径和尾部 `**` 前缀，导致 `src/*.ts` 这类通过
+  // findMissingPolicyPaths 存在性校验的 glob 例外永远匹配不到文件而静默失效；
+  // 此处与存在性校验统一使用同一套 glob 语义。
   return policy.exceptions.some(
     (exception) =>
       exception.rule === rule &&
-      exception.paths.some(
-        (pattern) => relative === pattern || relative.startsWith(pattern.replace(/\*\*$/, "")),
-      ),
+      exception.paths.some((pattern) => path.matchesGlob(relative, pattern)),
   );
 }
