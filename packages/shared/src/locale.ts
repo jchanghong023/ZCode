@@ -60,7 +60,7 @@ export function toZhOrEnLocale(locale: Locale | null | undefined): "zh-CN" | "en
  * - 新字段 `uiLocale` / `uiLocalePreference` 保存真实选择（旧版本 z.object 默认 strip，会忽略它们）。
  * 读取时新字段优先，缺失或与旧字段对不上时才回落旧字段。内存里的 AppSettings.locale /
  * localePreference 始终是真实语言，所以 X-Client-Language 等消费方不需要感知这层转换。
- * 详见 相邻实现「setting.json 存储格式与降级兼容」。
+ * 兼容读取由 validationAppSettings.ts 处理；Web 设置服务不使用下列写盘转换。
  */
 
 /** 旧版本（v3.17.x 及更早）设置 schema 能识别的 locale 值。 */
@@ -92,7 +92,7 @@ export function toLegacyPersistedLocalePreference(
 }
 
 /**
- * 内存设置 → setting.json 落盘字段。settingService 写盘的唯一入口。
+ * 将内存设置转换为兼容旧版 setting.json 的字段。
  * localePreference 缺失（AppSettings 类型上可选）时不写偏好字段，保持原有「缺失即 system」语义。
  */
 export function toPersistedSettingsLocaleFields(settings: {

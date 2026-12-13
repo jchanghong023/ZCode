@@ -62,7 +62,7 @@ export interface SkillsCapability {
 
 export type SkillDiagnosticSeverity = "warning" | "error";
 
-/** 与 zcode-cli `SkillDiagnosticCode` 同步。变动时一并改 apps/zcode-cli/packages/contracts/src/skills/index.ts。 */
+/** 技能目录诊断代码；与产生诊断的协议实现保持一致。 */
 export type SkillDiagnosticCode =
   | "skill_root_not_found"
   | "skill_scan_failed"

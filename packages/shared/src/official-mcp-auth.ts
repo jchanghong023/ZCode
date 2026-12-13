@@ -1,8 +1,5 @@
 /* ZCode 官方 Server MCP 鉴权的共享常量与类型。
-   放在 shared 是因为头集合有两个消费者且分属不同包：
-   - `packages/services` 侧生产身份头；
-   - `apps/zcode-cli/packages/adapters` 侧（Plugin parser + MCP adapter）拦截保留头。
-   两侧必须同源，否则新增身份头时会漏掉黑名单，出现静态 header 覆盖凭证的缺口。 */
+   身份头与保留头应使用同一份定义，避免静态 header 覆盖身份凭证。 */
 
 /** `.mcp.json` 中 `auth.type` 的唯一合法值；区分大小写，不接受别名。 */
 export const ZCODE_OFFICIAL_MCP_AUTH_TYPE = "zcode_official" as const;
@@ -110,11 +107,7 @@ export type OfficialMcpAuthFailureKind =
   | "official_auth_redirect_blocked";
 
 // ── 官方 MCP 信任判定──
-// 放在 shared 而非 CLI bootstrap，是因为有两个消费者且分属互不可见的包：
-//   - apps/zcode-cli/packages/adapters：请求发出前的本地校验；
-//   - packages/services（host）：身份权威边界的二次校验（只依赖 @zcode/shared，
-//     无法 import CLI 侧包）。
-// 单源是硬要求：双处判定分叉会让一侧放行、另一侧拒绝。
+// 请求侧与凭据提供侧应复用同一套可信来源判定，避免两侧对同一地址得出不同结论。
 
 /**
  * 归一化 origin：必须是 https、无 username/password，且 URL 本身即 origin 形态。

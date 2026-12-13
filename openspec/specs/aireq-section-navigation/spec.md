@@ -8,9 +8,10 @@
 
 **实现依据**
 
-- `packages/ui/src/aireq/shell/AIReqTopNavigation.tsx`、`AIReqShell.tsx`、`pageLayout.ts`
-- `packages/ui/src/aireq/AIReqContext.tsx`
-- `packages/ui/src/aireq/projects/AIReqProjectDocumentsPage.tsx`、`packages/ui/src/aireq/proposals/AIReqProposalTable.tsx`
+- `packages/ui/src/aireq/shell/`：`AIReqTopNavigation.tsx`、`AIReqShell.tsx`、`useAIReqNavigationActions.ts`、`pageLayout.ts`
+- `packages/ui/src/aireq/`：`AIReqContext.tsx`、`navigationState.ts`
+- `packages/ui/src/aireq/projects/`：`useRecentReleaseOverview.ts`、`AIReqProjectDocumentsPage.tsx`、`AIReqReleaseOverview.tsx`
+- `packages/ui/src/aireq/proposals/AIReqProposalTable.tsx`
 
 右侧对象详情与材料入口见 [统一右侧工作区](../aireq-unified-side-pane/spec.md)，设置门禁见 [工具与设置](../aireq-tools-settings/spec.md)。
 
@@ -35,7 +36,7 @@
 
 原生会话服务拥有活动时间、运行回合及消息归属。只读摘要按已交付输入与发送回执确认工号，再用 AIReq 工作流的可访问会话引用补齐业务标题与导航目标；摘要查询不会创建或打开会话。
 
-总览标题行切换项目，近期版本列表用于原位选择 Release。概览按钮与顶栏「需求共创」都打开当前预览版本，无近期版本时可进入项目全部需求。「项目全部需求」始终打开所有年代和未分配的 IR。共创标题行含项目、版本范围选择器以及筛选前的 IR 总数，切换同项目版本保留查询。进入会话后在顶栏标记需求共创，返回原范围。顶栏与页面入口统一走现有导航门禁。
+总览标题行切换项目。点击近期版本只更新总览预览及其指标，不改变已提交的导航范围，也不新增浏览器历史。概览按钮与顶栏「需求共创」都以当前预览版本为目标，通过离开门禁后才提交该范围并进入需求共创。无近期版本时可进入项目全部需求。「项目全部需求」始终打开所有年代和未分配的 IR。共创标题行含项目、版本范围选择器以及筛选前的 IR 总数，切换同项目版本保留查询。进入会话后在顶栏标记需求共创，返回原范围。
 
 当前页面使用选中底色、较强字重及 `aria-current="page"`，键盘焦点独立可见。两个 Agent 会话均归属需求共创，返回列表时保留原范围。工号按钮在键盘聚焦时显示清晰的焦点环。
 
@@ -45,13 +46,13 @@
 
 工作台顶部提供「跳到主内容」链接，键盘聚焦时可见。激活后聚焦并滚动当前可见的主内容区，设置打开时指向设置正文。工号焦点、最近讨论首条聚焦及主内容跳转在 1280×800 和 1100×700 验收。
 
-`AIReqContext` 唯一持有项目、Release、对象、主页面、浏览器历史及未保存门禁。首页「项目全部需求」打开项目级需求共创，「查看本版本的 N 条需求」通过 `openProject(projectId, releaseId)` 选择项目和指定 Release，直接打开版本级需求共创。切项目保留页面类别，详情回对应列表；进入项目时默认查看全部需求，点击首页版本先原位查看概览，从版本概览进入需求共创时筛选到该 Release。无显式对象链接时，登录和重新加载网页进入「项目总览」。显式对象链接同步对象所属项目及 Release。需求链接包含项目、IR、可选 Release、SR 和 Agent；SR 仅在浏览器定位文档，会话仍按项目、IR 和 Agent 读取。缺项、归属错误或对象不存在时仍按既有规则明确报错，不使用普通导航的范围回退掩盖错误。
+`AIReqContext` 唯一持有已提交的导航目标（项目、Release、对象与主页面），并管理浏览器历史及未保存门禁。首页「项目全部需求」打开项目级需求共创，「查看本版本的 N 条需求」通过 `openProject(projectId, releaseId)` 打开对应版本的需求共创。切项目保留页面类别，详情回对应列表；进入项目时默认查看全部需求。无显式对象链接时，登录和重新加载网页进入「项目总览」。显式对象链接同步对象所属项目及 Release。需求链接包含项目、IR、可选 Release、SR 和 Agent；SR 仅在浏览器定位文档，会话仍按项目、IR 和 Agent 读取。缺项、归属错误或对象不存在时仍按既有规则明确报错，不使用普通导航的范围回退掩盖错误。
 
 `navigationState.ts` 校验浏览器历史中的页面和覆盖层。关键字与列筛选作为当前登录页面内的界面状态，由 `AIReqContext` 按自己的浏览器历史槽保存。后退／前进从原槽恢复关键字和列筛选，分页从第一页开始，不恢复旧页码。切换项目清空筛选并回到第一页；同一项目内切换 Release 保留筛选，也回到第一页。打开设置或需求会话再返回时保留当前筛选。从首页重新进入项目全部需求或指定版本时清空旧列表筛选；「未分配版本」入口设置对应筛选。筛选值不进入 URL 或服务端。主区进入 Agent 使用当前需求和明确的 Agent 选择，表格查看文档只影响侧栏。
 
 ```mermaid
 flowchart LR
-  A[项目总览：选择 Release] --> B[AIReqContext 记录页面、项目与 Release]
+  A[项目总览：预览 Release] -->|打开需求共创并通过门禁| B[记录页面、项目与 Release]
   B --> C[需求共创]
   C --> D[需求或方案 Agent]
   D -->|经离开门禁返回同一 Release| C
