@@ -6,6 +6,8 @@ const mergeUiClasses = extendTailwindMerge({
     classGroups: {
       // text-ui-* 是字号而不是 text color；显式注册，避免和 text-foreground 等颜色类互相覆盖。
       "font-size": [
+        "text-ui-settings-title",
+        "text-ui-settings-title-lg",
         "text-ui-page-title",
         "text-ui-xl",
         "text-ui-lg",
@@ -13,6 +15,7 @@ const mergeUiClasses = extendTailwindMerge({
         "text-ui-caption",
         "text-ui-sm",
         "text-ui-xs",
+        "text-ui-2xs",
         "text-mobile-input-safe",
       ],
     },

@@ -3,12 +3,12 @@
 import { usePlatform } from "@/hooks/usePlatform.js";
 
 import { decodeMarkdownArtifactImageSource } from "@zcode/shared";
+import { TID_V4_TIMELINE_BOTTOM } from "@zcode/shared/test-ids";
 import type {
   ComponentProps,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
   ReactNode,
-  WheelEvent as ReactWheelEvent,
 } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -59,16 +59,12 @@ type MarkdownTableObservedRect = {
   width: number;
 };
 
-const MARKDOWN_TABLE_ROOT_SELECTOR =
-  '[data-markdown-table-layout-root="true"], [data-testid="chat-view"]';
+const MARKDOWN_TABLE_ROOT_SELECTOR = '[data-markdown-table-layout-root="true"]';
 const MARKDOWN_TABLE_STICKY_DISABLED_SELECTOR = '[data-markdown-table-sticky-scrollbar="disabled"]';
 const MARKDOWN_TABLE_V4_COMPOSER_DOCK_SELECTOR = '[data-v4-composer-dock="true"]';
 const MARKDOWN_TABLE_V4_BACK_TO_BOTTOM_SELECTOR =
-  '[data-v4-back-to-bottom-anchor="composer-dock"] button';
+  `${MARKDOWN_TABLE_V4_COMPOSER_DOCK_SELECTOR} [data-testid="${TID_V4_TIMELINE_BOTTOM}"]`;
 const MARKDOWN_TABLE_V4_BACK_TO_BOTTOM_GAP_PX = 8;
-const MARKDOWN_TABLE_CONTENT_PADDING_DEFAULT_PX = 32;
-const MARKDOWN_TABLE_CONTENT_PADDING_LG_PX = 16;
-const MARKDOWN_TABLE_CONTENT_PADDING_MD_PX = 8;
 const MARKDOWN_TABLE_STICKY_SCROLLBAR_HEIGHT_RATIO = 0.8;
 const MARKDOWN_TABLE_LAYOUT_LEFT_INSET_PROPERTY = "--markdown-table-layout-left-inset";
 const MARKDOWN_TABLE_LAYOUT_RIGHT_INSET_PROPERTY = "--markdown-table-layout-right-inset";
@@ -225,39 +221,7 @@ function resolveMarkdownTableRoot(
   frame: HTMLElement | null,
   fallbackRoot: HTMLElement | null,
 ): HTMLElement | null {
-  // V4 删除旧 ChatView 后不再渲染 data-testid="chat-view"，表格会退回自身宽度，
-  // 因而误判增强横向滚动没有收益。优先使用跨版本的显式布局边界，旧选择器只保留兼容。
   return frame?.closest<HTMLElement>(MARKDOWN_TABLE_ROOT_SELECTOR) ?? fallbackRoot;
-}
-
-function getMarkdownTableContentInlineInsetPx() {
-  if (typeof window === "undefined") {
-    return MARKDOWN_TABLE_CONTENT_PADDING_DEFAULT_PX;
-  }
-
-  // 表格宽度借用 ChatView root 右侧空间时，需要扣掉消息列本身的响应式右 padding。
-  // 对应 ChatConversationContent 的 px-8 max-lg:px-4 max-md:px-2。
-  if (window.innerWidth < 768) {
-    return MARKDOWN_TABLE_CONTENT_PADDING_MD_PX;
-  }
-
-  if (window.innerWidth < 1024) {
-    return MARKDOWN_TABLE_CONTENT_PADDING_LG_PX;
-  }
-
-  return MARKDOWN_TABLE_CONTENT_PADDING_DEFAULT_PX;
-}
-
-function getMarkdownTableRootInlineInsets(root: HTMLElement) {
-  if (typeof window !== "undefined" && root.matches('[data-markdown-table-layout-root="true"]')) {
-    return {
-      leftInset: readCssPixelValue(root, MARKDOWN_TABLE_LAYOUT_LEFT_INSET_PROPERTY),
-      rightInset: readCssPixelValue(root, MARKDOWN_TABLE_LAYOUT_RIGHT_INSET_PROPERTY),
-    };
-  }
-
-  const legacyInset = getMarkdownTableContentInlineInsetPx();
-  return { leftInset: legacyInset, rightInset: legacyInset };
 }
 
 function readMarkdownTableObservedRect(
@@ -297,11 +261,7 @@ function readCssPixelValue(element: HTMLElement | null, propertyName: string) {
 }
 
 function readMarkdownTableDockHeight(root: HTMLElement | null) {
-  const legacyDockHeight = readCssPixelValue(root, "--chat-bottom-dock-height");
-  if (legacyDockHeight > 0) return legacyDockHeight;
-
-  // V4 composer dock 位于 timeline 滚动视口内部，但不再设置旧 ChatView 的
-  // CSS 变量。直接读取真实 dock 高度，避免吸底滚动条被输入区覆盖。
+  // 读取滚动视口内的真实 dock 高度，避免吸底滚动条被输入区覆盖。
   return (
     root
       ?.querySelector<HTMLElement>(MARKDOWN_TABLE_V4_COMPOSER_DOCK_SELECTOR)
@@ -310,6 +270,7 @@ function readMarkdownTableDockHeight(root: HTMLElement | null) {
 }
 
 function readMarkdownTableBackToBottomClearance(root: HTMLElement | null) {
+  // 回到底部按钮和输入区共用容器；不能把输入区的第一个按钮当成避让目标。
   const button = root?.querySelector<HTMLElement>(MARKDOWN_TABLE_V4_BACK_TO_BOTTOM_SELECTOR);
   if (!button) return 0;
 
@@ -739,19 +700,17 @@ export function MarkdownTable({
     let expandedMaxLeftOffset = 0;
     let expandedScrollbarWidth = frameRect.width;
 
-    if (root) {
+    // 只有显式布局根允许借位；独立文档的表格不扣会话消息列的边距。
+    if (root?.matches(MARKDOWN_TABLE_ROOT_SELECTOR)) {
       const rootRect = root.getBoundingClientRect();
-      // V4 的扩展边界是完整 timeline 视口而非居中的消息内容列；显式根节点
-      // 通过 CSS 变量提供响应式安全边距，旧根节点继续保留原兼容规则。
-      const { leftInset, rightInset } = getMarkdownTableRootInlineInsets(root);
       const measuredDistances = resolveMarkdownTableFrameDistances({
         frameWidth: frameRect.width,
         frameLeft: frameRect.left,
         frameRight: frameRect.right,
         rootLeft: rootRect.left,
         rootRight: rootRect.right,
-        leftInset,
-        rightInset,
+        leftInset: readCssPixelValue(root, MARKDOWN_TABLE_LAYOUT_LEFT_INSET_PROPERTY),
+        rightInset: readCssPixelValue(root, MARKDOWN_TABLE_LAYOUT_RIGHT_INSET_PROPERTY),
       });
       expandedMaxLeftOffset = measuredDistances.maxLeftOffset;
       expandedScrollbarWidth = measuredDistances.scrollbarWidth;
@@ -937,7 +896,8 @@ export function MarkdownTable({
   useEffect(() => {
     const viewport = scrollViewportRef.current;
     const table = tableRef.current;
-    if (!viewport || !table) {
+    const track = virtualScrollTrackRef.current;
+    if (!viewport || !table || !track) {
       setNextEdgeShadowState("none");
       return;
     }
@@ -974,11 +934,14 @@ export function MarkdownTable({
     viewport.addEventListener("scroll", updateEdgeShadowState, {
       passive: true,
     });
+    // 同一横滚手势从视口或滑轨发起都不能带动外层纵滚；React 的 wheel 监听无法取消默认行为。
     viewport.addEventListener("wheel", handleWheel, { passive: false });
+    track.addEventListener("wheel", handleWheel, { passive: false });
 
     return () => {
       viewport.removeEventListener("scroll", updateEdgeShadowState);
       viewport.removeEventListener("wheel", handleWheel);
+      track.removeEventListener("wheel", handleWheel);
     };
   }, [
     commitVirtualScrollLeft,
@@ -1161,22 +1124,6 @@ export function MarkdownTable({
     },
     [handleVirtualScrollbarPointerEnd],
   );
-  const handleVirtualScrollbarWheel = useCallback(
-    (event: ReactWheelEvent<HTMLDivElement>) => {
-      const horizontalDelta = event.deltaX || (event.shiftKey ? event.deltaY : 0);
-      if (horizontalDelta === 0) return;
-
-      const viewport = scrollViewportRef.current;
-      if (!viewport || resolveVirtualScrollMax(viewport) <= 1) return;
-
-      event.preventDefault();
-      commitVirtualScrollLeft(virtualScrollLeftRef.current + horizontalDelta);
-      measureViewportMaxWidth();
-      latestMeasureEdgeShadowStateRef.current();
-    },
-    [commitVirtualScrollLeft, measureViewportMaxWidth, resolveVirtualScrollMax],
-  );
-
   const handleViewportKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       if (event.target !== event.currentTarget || event.defaultPrevented) return;
@@ -1389,7 +1336,7 @@ export function MarkdownTable({
           // computed position 不能表达产品语义；显式状态供跨实现的 E2E 与可访问性诊断读取。
           data-markdown-table-virtual-scroll-sticky={virtualScrollbarSticky ? "true" : "false"}
           data-markdown-table-virtual-scroll-visible={virtualScrollbarVisible ? "true" : "false"}
-          // 滚动条槽宽必须等于 frameRect.width + rightDistance 再扣掉消息列响应式右 padding；
+          // 增强模式借用右侧空白并保留布局根的安全边距；普通模式滚动槽跟随表格外框。
           // 长表格需要在纵向阅读时也能横向滚动，sticky 底部要避让 composer 和底部面板。
           // overflow 测量变化时只切换可见性，保留节点和纵向占位，避免扰动 timeline 高度。
           style={{ width: scrollbarWidth }}
@@ -1410,7 +1357,6 @@ export function MarkdownTable({
             onPointerDown={handleVirtualScrollbarPointerDown}
             onPointerMove={handleVirtualScrollbarPointerMove}
             onPointerUp={handleVirtualScrollbarPointerEnd}
-            onWheel={handleVirtualScrollbarWheel}
           >
             <div
               className="h-3 rounded-full bg-foreground/20 transition-colors hover:bg-foreground/40"

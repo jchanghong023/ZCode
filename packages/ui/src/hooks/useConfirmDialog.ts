@@ -1,15 +1,9 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
-import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useConfirmDialogStore } from "@/store/confirmDialogStore.js";
-
-export function useConfirmDialog() {
-  return useConfirmDialogStore((state) => state.requestConfirmation);
-}
 
 /** 只包装显式入口；scope 必须稳定，并随原状态 owner 的目标换代而改变。 */
 export function useYoloModeConfirmation(scope: unknown, currentMode: string | undefined) {
-  const { intl } = useZCodeIntl();
-  const requestConfirmation = useConfirmDialog();
+  const requestConfirmation = useConfirmDialogStore((state) => state.requestConfirmation);
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(
     () => () => {
@@ -22,28 +16,18 @@ export function useYoloModeConfirmation(scope: unknown, currentMode: string | un
 
   return useCallback(
     (nextMode: string, apply: () => void) => {
-      if (
-        pending.current ||
-        useConfirmDialogStore.getState().pendingRequest?.presentation === "yolo-confirmation"
-      )
-        return;
+      if (pending.current || useConfirmDialogStore.getState().pendingRequest) return;
       if (nextMode !== "yolo" || currentMode === "yolo") {
         apply();
         return;
       }
       const controller = new AbortController();
       pending.current = controller;
-      void requestConfirmation(
-        {
-          title: intl.formatMessage({ id: "mode.yoloConfirmation.title" }),
-          presentation: "yolo-confirmation",
-        },
-        controller.signal,
-      ).then((confirmed) => {
+      void requestConfirmation(controller.signal).then((confirmed) => {
         if (pending.current === controller) pending.current = null;
         if (confirmed && !controller.signal.aborted) apply();
       });
     },
-    [currentMode, intl, requestConfirmation],
+    [currentMode, requestConfirmation],
   );
 }

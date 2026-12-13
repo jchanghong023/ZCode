@@ -7,16 +7,15 @@ import type { TimelineStation, WorkflowTimelineModel } from "./timeline-model.js
  * 不是解析器——它只认 `phase("…")` 与 `agent("…")`，认错了也无妨：display 一到整个模型就被
  * 分析器的替换掉（不变式 10）。
  *
- * 同名的第二个 `phase("implement")` 是回到那一站（分析器会把它折成回边），不是新站——草稿
- * 只加不减，站数与分析器的一致，交接时不会有站消失。最后一个未闭合的 `phase("ver` 给最后一站
- * `typing`。
+ * 同名的第二个 `phase("implement")` 是回到那一站（分析器会把它折成回边），不是新站。
+ * 没闭合的标记只在扫描器内部保留 `typing`，时间线视图不区分该字段。
  */
-export interface WorkflowDraftPhase {
+interface WorkflowDraftPhase {
   name: string;
   typing?: true;
 }
 
-export interface WorkflowDraft {
+interface WorkflowDraft {
   phases: WorkflowDraftPhase[];
   /** 按出现顺序去重的子代理名（只计数，不画）。 */
   agents: string[];
@@ -34,7 +33,7 @@ export function scanWorkflowDraft(script: string): WorkflowDraft {
     const name = (body ?? "").split("${")[0]!.trim();
     const closed = closing !== undefined;
     if (kind === "phase") {
-      // 已经在 typing 的站就是这个标记本身：流式下同一处会被扫到多次，定名而不是再开一站。
+      // 扫到下一个阶段标记时，沿用尚未闭合的站位。
       const last = phases[phases.length - 1];
       if (last?.typing === true) {
         last.name = name;
@@ -62,7 +61,6 @@ export function draftTimeline(draft: WorkflowDraft): WorkflowTimelineModel {
     status: undefined,
     track: 0,
     visited: false,
-    ...(phase.typing === true ? { typing: true as const } : {}),
   }));
   return {
     arcs: [],

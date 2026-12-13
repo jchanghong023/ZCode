@@ -137,10 +137,6 @@ export function getEditKindLabelMessageId(
     return isRunning ? "chat.toolCall.edit.deleting" : "chat.toolCall.edit.deleted";
   }
 
-  if (actionLabels.length === 0) {
-    return isRunning ? "chat.toolCall.edit.editing" : "chat.toolCall.edit.edited";
-  }
-
   return isRunning ? "chat.toolCall.edit.editing" : "chat.toolCall.edit.edited";
 }
 

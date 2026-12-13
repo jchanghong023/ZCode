@@ -1,7 +1,6 @@
 import { createLucideIcon, type IconNode } from "lucide-react";
 
-// 动态工作流三个模式的图标（docs/dynamic-workflow/launch.md「The user's choice」）：都从 Lucide
-// Workflow 的两个方框与连线出发，用 Lucide 渲染以继承主题前景色、全局线宽与层级透明度。
+// 这组模式图形以 Lucide Workflow 的两个方框与连线为底，继承主题前景色、线宽与层级透明度。
 const WORKFLOW_FIRST_BOX_AND_LINK: IconNode = [
   ["rect", { width: "8", height: "8", x: "3", y: "3", rx: "2", key: "first" }],
   ["path", { d: "M7 11v4a2 2 0 0 0 2 2h4", key: "link" }],

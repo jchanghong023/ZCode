@@ -794,8 +794,10 @@ function ConversationTimelineImpl({
     [commitFollowing],
   );
 
-  const handleWheelCapture = useCallback(
+  const handleWheel = useCallback(
     (event: ReactWheelEvent<HTMLDivElement>) => {
+      // 表格横滚已在内部消费；门户里的图表预览也不应改变会话的跟随状态。
+      if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
       markUserScrollIntent(timelineWheelScrollIntent(event.deltaY));
     },
     [markUserScrollIntent],
@@ -1801,7 +1803,7 @@ function ConversationTimelineImpl({
         onTouchEndCapture={handleTouchEndCapture}
         onTouchMoveCapture={handleTouchMoveCapture}
         onTouchStartCapture={handleTouchStartCapture}
-        onWheelCapture={handleWheelCapture}
+        onWheel={handleWheel}
         className={cn(
           // 原生滚动条按内容高度动态出现时会缩窄会话视口，导致消息与 composer
           // 横向跳动；稳定预留 gutter，让桌面与手机 Web 共用的滚动区宽度保持不变。

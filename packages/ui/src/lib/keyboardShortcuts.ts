@@ -3,15 +3,6 @@ export interface KeyboardShortcutPlatformInfo {
   userAgent?: string;
 }
 
-interface PrimaryShortcutKeyboardEvent {
-  key: string;
-  code?: string;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-}
-
 function readNavigatorPlatformInfo(): KeyboardShortcutPlatformInfo {
   if (typeof navigator === "undefined") {
     return {};
@@ -68,51 +59,5 @@ function formatShortcutKeyLabel(key: string): string {
       return "]";
     default:
       return key.toUpperCase();
-  }
-}
-
-export function matchesCtrlShortcut(event: PrimaryShortcutKeyboardEvent, key: string): boolean {
-  return (
-    event.ctrlKey &&
-    !event.metaKey &&
-    !event.shiftKey &&
-    !event.altKey &&
-    matchesShortcutKey(event, key)
-  );
-}
-
-function matchesShortcutKey(
-  event: Pick<PrimaryShortcutKeyboardEvent, "key" | "code">,
-  key: string,
-): boolean {
-  const normalizedKey = key.toLowerCase();
-  if (event.key.toLowerCase() === normalizedKey) {
-    return true;
-  }
-
-  // 修复说明：macOS 上按下 Option 参与组合键时，event.key 可能会被当前键盘布局改写成其他字符，
-  // 直接按 key 比较会把 ⌥⌘B 这类快捷键误判成未命中。这里补一层 code 匹配，避免受输入法/布局影响。
-  const expectedCode = getExpectedShortcutCode(normalizedKey);
-  return expectedCode != null && event.code === expectedCode;
-}
-
-function getExpectedShortcutCode(key: string): string | null {
-  if (key.length === 1) {
-    const lower = key.toLowerCase();
-    if (lower >= "a" && lower <= "z") {
-      return `Key${lower.toUpperCase()}`;
-    }
-    if (lower >= "0" && lower <= "9") {
-      return `Digit${lower}`;
-    }
-  }
-
-  switch (key) {
-    case "[":
-      return "BracketLeft";
-    case "]":
-      return "BracketRight";
-    default:
-      return null;
   }
 }

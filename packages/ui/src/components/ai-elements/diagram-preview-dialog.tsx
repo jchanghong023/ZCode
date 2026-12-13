@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from "react";
 import { Button } from "@/components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog.js";
@@ -289,6 +288,29 @@ export function DiagramPreviewDialog({
   } | null>(null);
   const pinchGestureRef = useRef<PinchGestureState | null>(null);
   const [transform, setTransform] = useState<DiagramViewportTransform>(defaultTransform);
+  const bindViewport = useCallback((viewport: HTMLDivElement | null) => {
+    viewportRef.current = viewport;
+    if (!viewport) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (event.ctrlKey) {
+        const point = getViewportPoint(viewport, event.clientX, event.clientY);
+        const factor = Math.exp(-event.deltaY * 0.01);
+        setTransform((current) => zoomDiagramAtPoint(current, point, current.scale * factor));
+        return;
+      }
+
+      setTransform((current) => panDiagram(current, { x: -event.deltaX, y: -event.deltaY }));
+    };
+
+    // React 的 wheel 委托是被动监听；预览要独占滚轮，否则浏览器也会跟着缩放。
+    viewport.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      viewport.removeEventListener("wheel", handleWheel);
+      viewportRef.current = null;
+    };
+  }, []);
 
   const fitToViewport = useCallback(() => {
     const viewport = viewportRef.current;
@@ -301,14 +323,14 @@ export function DiagramPreviewDialog({
 
     const rootBounds = applyPreviewSvgLayout(content, svgElement);
     const diagramBounds = resolveSvgBounds(svgElement);
-    const viewportRect = viewport.getBoundingClientRect();
+    // 弹窗入场缩放会改变屏幕矩形；图表是在预览视口的布局坐标内居中。
     const nextTransform = fitDiagramToViewport({
       diagramHeight: diagramBounds.height,
       diagramWidth: diagramBounds.width,
       diagramX: (diagramBounds.x ?? 0) - (rootBounds.x ?? 0),
       diagramY: (diagramBounds.y ?? 0) - (rootBounds.y ?? 0),
-      viewportHeight: viewportRect.height,
-      viewportWidth: viewportRect.width,
+      viewportHeight: viewport.clientHeight,
+      viewportWidth: viewport.clientWidth,
     });
 
     // 调整窗口时会反复执行；诊断只复用定位所需的测量结果，不额外读取 DOM 布局。
@@ -322,8 +344,7 @@ export function DiagramPreviewDialog({
       return;
     }
 
-    const rect = viewport.getBoundingClientRect();
-    const center = { x: rect.width / 2, y: rect.height / 2 };
+    const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
     setTransform((current) => zoomDiagramAtPoint(current, center, current.scale * factor));
   }, []);
 
@@ -333,8 +354,7 @@ export function DiagramPreviewDialog({
       return;
     }
 
-    const rect = viewport.getBoundingClientRect();
-    const center = { x: rect.width / 2, y: rect.height / 2 };
+    const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
     setTransform((current) => zoomDiagramAtPoint(current, center, scale));
   }, []);
 
@@ -349,14 +369,13 @@ export function DiagramPreviewDialog({
 
     const rootBounds = applyPreviewSvgLayout(content, svgElement);
     const diagramBounds = resolveSvgBounds(svgElement);
-    const viewportRect = viewport.getBoundingClientRect();
     setTransform({
       scale: 1,
       translateX:
-        (viewportRect.width - diagramBounds.width) / 2 -
+        (viewport.clientWidth - diagramBounds.width) / 2 -
         ((diagramBounds.x ?? 0) - (rootBounds.x ?? 0)),
       translateY:
-        (viewportRect.height - diagramBounds.height) / 2 -
+        (viewport.clientHeight - diagramBounds.height) / 2 -
         ((diagramBounds.y ?? 0) - (rootBounds.y ?? 0)),
     });
   }, []);
@@ -409,23 +428,6 @@ export function DiagramPreviewDialog({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, zoomBy]);
-
-  const handleWheel = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const viewport = viewportRef.current;
-    if (!viewport) {
-      return;
-    }
-
-    if (event.ctrlKey) {
-      const point = getViewportPoint(viewport, event.clientX, event.clientY);
-      const factor = Math.exp(-event.deltaY * 0.01);
-      setTransform((current) => zoomDiagramAtPoint(current, point, current.scale * factor));
-      return;
-    }
-
-    setTransform((current) => panDiagram(current, { x: -event.deltaX, y: -event.deltaY }));
-  }, []);
 
   const handlePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -573,7 +575,7 @@ export function DiagramPreviewDialog({
           </div>
         </div>
         <div
-          ref={viewportRef}
+          ref={bindViewport}
           className={cn(
             "relative min-h-0 flex-1 touch-none overflow-hidden bg-popover",
             "cursor-grab active:cursor-grabbing",
@@ -582,7 +584,6 @@ export function DiagramPreviewDialog({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerEnd}
-          onWheel={handleWheel}
         >
           <div
             ref={contentRef}

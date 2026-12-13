@@ -6,7 +6,6 @@ import {
 } from "@zcode/shared";
 // 分享页复用本渲染器；档位标签直接取自词表，不依赖模型选项 UI。
 import { thoughtLevelLabelId } from "@/chat-input-toolbar/thoughtLevelLabels.js";
-import { useToolPresentationCapabilities } from "@/ToolCallBlocks/presentationCapabilities.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ToolSnapshotFieldNotice } from "@/ToolCallBlocks/ToolSnapshotFieldNotice.js";
 import { FallbackToolCallBlock } from "@/ToolCallBlocks/renderers/fallback.js";
@@ -20,9 +19,6 @@ type FormatMessage = (
   descriptor: { id: string },
   values?: Record<string, string | number>,
 ) => string;
-
-/** providerId → 会话模型清单里的 provider 名；查不到即缺席（见 useWorkflowSubagentModelProviderName）。 */
-type ProviderNameLookup = ((providerId: string) => string | undefined) | undefined;
 
 interface ListModelsEntryView {
   id: string;
@@ -149,15 +145,13 @@ export function readListModelsResult(
 }
 
 /**
- * 组名 = provider 的**名字**，与模型菜单同一条规则（subagent-model-label.ts 的同款纪律）：
- * 内置家族取家族名；否则取载荷里的 providerLabel；否则取会话模型清单里的名字；都没有就用
- * 「模型供应商」这个词本身。**永远不回 providerId**——团队套餐的它是一个 UUID，摆上屏幕
- * 等于让用户先跳过 36 个字符才看见模型名。
+ * 组名 = provider 的**名字**：内置家族取家族名，否则取载荷里的 providerLabel；
+ * 两者都没有就用「模型供应商」这个词本身。**永远不回 providerId**——团队套餐的 UUID
+ * 摆上屏幕等于让用户先跳过 36 个字符才看见模型名。
  */
 function listModelsGroupName(
   providerId: string,
   providerLabel: string | undefined,
-  providerName: ProviderNameLookup,
   formatMessage: FormatMessage,
 ): string {
   const familyId = resolveModelProviderFamilyIdByProviderId(providerId);
@@ -167,11 +161,6 @@ function listModelsGroupName(
   const label = providerLabel?.trim();
   if (label !== undefined && label.length > 0 && label !== providerId) {
     return label;
-  }
-  // 清单若返回 providerId 本身，仍视为没有提供显示名。
-  const resolved = providerName?.(providerId)?.trim();
-  if (resolved !== undefined && resolved.length > 0 && resolved !== providerId) {
-    return resolved;
   }
   return formatMessage({ id: "chat.toolCall.workflow.models.provider" });
 }
@@ -254,8 +243,6 @@ function groupModelsByProvider(models: ListModelsEntryView[]): ListModelsGroup[]
 export function ListModelsToolCallBlock(context: ToolCallBlockRenderContext) {
   const { intl } = useZCodeIntl();
   const { toolCall } = context.toolCallNode;
-  const providerName = useToolPresentationCapabilities().modelProviderName;
-
   const result = useMemo(() => readListModelsResult(toolCall), [toolCall]);
 
   const kindLabel = intl.formatMessage({
@@ -307,7 +294,6 @@ export function ListModelsToolCallBlock(context: ToolCallBlockRenderContext) {
               {listModelsGroupName(
                 group.providerId,
                 group.models.find((model) => model.providerLabel !== undefined)?.providerLabel,
-                providerName,
                 intl.formatMessage,
               )}
             </div>
@@ -355,7 +341,7 @@ export function ListModelsToolCallBlock(context: ToolCallBlockRenderContext) {
         ) : null}
       </div>
     );
-  }, [currentLabel, groups, intl.formatMessage, providerName, result, truncatedLabel]);
+  }, [currentLabel, groups, intl.formatMessage, result, truncatedLabel]);
 
   // 失败态**不**退回兜底卡：那张卡会摊开错误 JSON，而这里真正要说的是「这个会话读不到模型
   // 目录」。它与「一个模型也没有」是两回事，卡上既不画列表也不说那句空话（同

@@ -34,11 +34,13 @@ export function workDurationParts(
   const parts: WorkDurationPart[] = [];
   if (days > 0) parts.push({ value: days, unit: formatMessage({ id: UNIT_IDS.day }) });
   if (hours > 0) parts.push({ value: hours, unit: formatMessage({ id: UNIT_IDS.hour }) });
-  if (minutes > 0) parts.push({ value: minutes, unit: formatMessage({ id: UNIT_IDS.minute }) });
-  if (seconds > 0 || parts.length === 0) {
+  if (parts.length < 2 && minutes > 0) {
+    parts.push({ value: minutes, unit: formatMessage({ id: UNIT_IDS.minute }) });
+  }
+  if (parts.length < 2 && (seconds > 0 || parts.length === 0)) {
     parts.push({ value: seconds, unit: formatMessage({ id: UNIT_IDS.second }) });
   }
-  return parts.slice(0, 2);
+  return parts;
 }
 
 /**

@@ -36,7 +36,7 @@ export interface PhaseBand {
  *    否则另开一道。第一个成员因此总在轨道 0 上。
  * 4. 有流时（`streams`），着色只把「谁也够不着谁」的两站当并行：一个阶段与它下游的每个阶段是
  *    同一条线上的活，跑得再同时也该在一条轨道上。所有成员都落在一条轨道上的带**解散**——它不是
- *    带，站回到主线上，由流轨连起来（spec「Bands and tracks」）。侧栏的迷你运行线不传流。
+ *    带，站回到主线上，由流轨连起来。没有传流关系的调用方只按并行着色。
  */
 export function foldPhaseBands(
   count: number,
@@ -242,8 +242,8 @@ export function foldPhaseEdges(
   );
   const rails = bandRails(bands, streamed);
   const arcs: ArcSpec[] = [];
-  // 流（spec「Rails」第 6 类与其后一段）：同一条轨道上相邻的是流轨（带内的已由 bandRails 画出），
-  // 不相邻的是流弧；带内跨轨道的流不画——分叉与汇合已经说了两者同时在跑。
+  // 流只画在主线或同一带的同一轨道上：相邻画流轨（带内的已由 bandRails 画出），否则画流弧。
+  // 带内跨轨道的流不画：分叉与汇合已经表达并行。
   for (const key of streamed) {
     const [from, to] = key.split(">").map(Number) as [number, number];
     if (from === to) continue;

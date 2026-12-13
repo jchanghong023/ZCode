@@ -35,7 +35,6 @@ import {
 import { WorkflowAskSettings } from "@/components/workflow-timeline/WorkflowAskSettingsLines.js";
 import { WorkflowAskPlainSettings } from "@/components/workflow-timeline/WorkflowAskSettingsParts.js";
 import type { WorkflowAskSettingsContent } from "@/components/workflow-timeline/workflowAskSettings.js";
-import { useWorkflowSubagentModelProviderName } from "@/hooks/useWorkflowSubagentModelProviderName.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { isAmendWorkflowToolCall, isFillWorkflowHoleToolCall } from "@/lib/workflowToolNames.js";
 import { readWorkflowHoleTarget } from "@/ToolCallBlocks/renderers/createWorkflowHoleInput.js";
@@ -173,19 +172,15 @@ export function WorkflowPermissionBlock({
   const adjustable = readWorkflowAdjustableSettings(request.raw);
   // 模型清单要有作用域才读得到；读不到时模型那一行退成一句话，上界照样可调。
   const hasModelScope = Boolean(workspacePath?.trim() || workspaceIdentity?.trim());
-  // 规范串只进 tooltip：屏幕上说模型名（必要时加思考强度），拼名规则与模型菜单同一条。
-  const subagentModelProviderName = useWorkflowSubagentModelProviderName(workspacePath);
+  // 规范串只进 tooltip：屏幕上说模型名（必要时加思考强度），供应商名缺席时回退裸 modelId。
   const describedSubagentModel = useMemo(
     () =>
       subagentModel === undefined
         ? undefined
         : describeWorkflowSubagentModel(subagentModel, {
             formatMessage: intl.formatMessage.bind(intl),
-            ...(subagentModelProviderName === undefined
-              ? {}
-              : { providerName: subagentModelProviderName }),
           }),
-    [intl, subagentModel, subagentModelProviderName],
+    [intl, subagentModel],
   );
 
   // 空图（脚本里一次 ask / files.* 都没有）不值得一条空轨道；和聊天卡片同一判定。
@@ -246,8 +241,6 @@ export function WorkflowPermissionBlock({
         name={fill ? (holeName ?? holeId ?? fallbackName) : (workflowName ?? fallbackName)}
       />
 
-      {/* 留白行：还开着的留白与它们的类型，
-          外加一句「运行到留白处会暂停」。 */}
       <WorkflowPermissionHoles holes={causalityGraph?.holes} />
 
       {/* lineage 行（修订才有）：紧贴名称行，与它一同构成「这次要改的是什么」的抬头；前驱还在跑时

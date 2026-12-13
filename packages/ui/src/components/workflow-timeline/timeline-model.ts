@@ -118,8 +118,6 @@ export interface TimelineStation {
   fraction?: { settled: number; observed: number };
   /** 界在这一站花掉的表外条目（`station-observation.ts`）；一条都没少时缺席。 */
   unlisted?: StationUnlisted;
-  /** 流式草稿里尚未闭合的最后一站。 */
-  typing?: true;
   /** 这一站是一处留白（`timeline-holes.ts`）：虚线灯、类型徽标；等待时是当前站。 */
   hole?: TimelineHole;
   /** 这一站是某次补全写进来的（display 阶段上的 `fill`）：悬停时它所在的补全区域亮起。 */
@@ -376,7 +374,7 @@ function computeWorkflowTimeline(
     };
   });
 
-  // stage 的灯（spec「Station status」）：并行或有流、且有成员 step 的站只看自己的节点与喂它的站。
+  // 并行或有流且有成员 step 的站，灯只反映自己的节点状态与上游供给站，而不借用顺序阶段的状态。
   const staged = stageStatuses({
     alongside: alongsideIndexes,
     entered,
@@ -439,7 +437,7 @@ function computeWorkflowTimeline(
   for (let r = 0; r < stations.length; r += 1) {
     if (stations[r]?.status !== "running") continue;
     const entry = bandOf(folded, r)?.from ?? r;
-    // 流轨与流弧不参与（spec「March」末段）：它们的墨已经说了有没有东西在过。
+    // 流轨与流弧不参与行进标记：它们的墨色单独反映流有没有开始传递。
     const reentry = arcs.find(
       (arc) =>
         !arc.stream &&

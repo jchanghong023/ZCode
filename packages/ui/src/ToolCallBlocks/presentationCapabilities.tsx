@@ -3,10 +3,7 @@ import type { WebFileMediaPreview } from "@zcode/services";
 
 export interface ToolPresentationCapabilities {
   readMediaPreview?: (path: string) => Promise<WebFileMediaPreview>;
-  modelProviderName?: (providerId: string) => string | undefined;
-  normalizeOutputText?: (text: string) => string;
   resourceUrl?: (ref: string) => string | undefined;
-  readonly?: boolean;
 }
 const EMPTY_CAPABILITIES: ToolPresentationCapabilities = {};
 const Context = createContext<ToolPresentationCapabilities>(EMPTY_CAPABILITIES);

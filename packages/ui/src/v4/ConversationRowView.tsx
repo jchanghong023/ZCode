@@ -78,7 +78,7 @@ import {
 import { ToolCallBlock } from "@/ToolCallBlocks.js";
 import { resolveWorkflowRunOpenToolCallId } from "@/v4/workflowRunCardJoin.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { UNKNOWN_SUBAGENT_STATUS_LABEL } from "@/v4/ConversationAgentStrip.js";
+import { formatConversationSubagentStatus } from "@/v4/ConversationAgentStrip.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { logger } from "@/logger.js";
 import type { AssistantPreviewCard } from "@/lib/assistantPreviewCards.js";
@@ -277,8 +277,8 @@ export interface ConversationRowViewProps {
 // switch 分发组件里出现条件 hook。──
 
 /**
- * 附件渲染：row 仍只保存 AttachmentRef；图片挂载时按 session/ref 分块读取缩略图，点击后复用已加载 URL 进入共享预览。
- * 非图片与失败后的图片保持纯展示，避免无动作的假手型。
+ * row 只保存 AttachmentRef；媒体按 session/ref 读缩略图并复用 URL。普通文件保持纯展示，
+ * 只有宿主允许读取的文本附件提供预览，避免打开没有阅读器的 PDF 并整份读取。
  */
 const UserInputAttachmentList = memo(function UserInputAttachmentList({
   attachments,
@@ -287,7 +287,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   rowId,
   sessionId,
   readAttachment,
-  readAttachmentRange,
   readMarkdownAttachment,
 }: {
   attachments: readonly AttachmentRef[] | undefined;
@@ -296,7 +295,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   rowId: number;
   sessionId?: string;
   readAttachment?: NonNullable<ConversationRowRenderContext["readAttachment"]>;
-  readAttachmentRange?: NonNullable<ConversationRowRenderContext["readAttachmentRange"]>;
   readMarkdownAttachment?: ConversationRowRenderContext["readMarkdownAttachment"];
 }) {
   const { intl } = useZCodeIntl();
@@ -357,13 +355,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
       if (!controller.signal.aborted) setTextLoading(false);
     }
   };
-  const [pdfPreview, setPdfPreview] = useState<ChatMediaAttachmentPreviewTarget | null>(null);
-  const [pdfPreviewLoading, setPdfPreviewLoading] = useState(false);
-  const [pdfPreviewError, setPdfPreviewError] = useState(false);
-  const [pdfPreviewRef, setPdfPreviewRef] = useState<string | null>(null);
-  const pdfPreviewUrlRef = useRef<string | null>(null);
-  const pdfPreviewRequestRef = useRef(0);
-  const pdfPreviewAbortRef = useRef<AbortController | null>(null);
   const videoPreviewUrlRef = useRef<string | null>(null);
   const videoPreviewRequestRef = useRef(0);
   const videoPreviewAbortRef = useRef<AbortController | null>(null);
@@ -398,9 +389,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   });
   const previewVideoOpenLabel = intl.formatMessage({
     id: "chat.attachments.preview.openVideo",
-  });
-  const previewPdfOpenLabel = intl.formatMessage({
-    id: "chat.attachments.preview.openPdf",
   });
   const previewUnavailableLabel = intl.formatMessage({
     id: "chat.attachments.preview.unavailable",
@@ -563,25 +551,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     setVideoPreviewError(false);
   }, [cancelVideoPreviewRead, releaseVideoPreviewUrl]);
 
-  const closePdfPreview = useCallback(() => {
-    pdfPreviewRequestRef.current += 1;
-    pdfPreviewAbortRef.current?.abort();
-    pdfPreviewAbortRef.current = null;
-    if (pdfPreviewUrlRef.current) URL.revokeObjectURL(pdfPreviewUrlRef.current);
-    pdfPreviewUrlRef.current = null;
-    setPdfPreview(null);
-    setPdfPreviewRef(null);
-    setPdfPreviewLoading(false);
-    setPdfPreviewError(false);
-  }, []);
-
-  useEffect(
-    () => () => {
-      closePdfPreview();
-    },
-    [closePdfPreview],
-  );
-
   const openVideoPreview = useCallback(
     async (attachment: AttachmentRef, attachmentIndex: number, galleryIndex: number) => {
       if (!sessionId || !readAttachment) return;
@@ -655,57 +624,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
       }
     },
     [cancelVideoPreviewRead, entityId, readAttachment, releaseVideoPreviewUrl, rowId, sessionId],
-  );
-
-  const openPdfPreview = useCallback(
-    async (attachment: AttachmentRef, attachmentIndex: number) => {
-      if (!sessionId || (!readAttachment && !readAttachmentRange)) return;
-      const ref = attachment.previewRef ?? attachment.ref;
-      pdfPreviewRequestRef.current += 1;
-      const requestId = pdfPreviewRequestRef.current;
-      pdfPreviewAbortRef.current?.abort();
-      const abortController = new AbortController();
-      pdfPreviewAbortRef.current = abortController;
-      if (pdfPreviewUrlRef.current) URL.revokeObjectURL(pdfPreviewUrlRef.current);
-      pdfPreviewUrlRef.current = null;
-      setPdfPreviewRef(ref);
-      setPdfPreview({ filename: attachment.fileName, mediaType: "application/pdf" });
-      setPdfPreviewLoading(true);
-      setPdfPreviewError(false);
-      try {
-        const target = entityId ? { target: { rowId, entityId }, attachmentIndex } : {};
-        if (!readAttachment) return;
-        const result = await readAttachment({
-          sessionId,
-          ref,
-          ...target,
-          signal: abortController.signal,
-        });
-        if (pdfPreviewRequestRef.current !== requestId) return;
-        const url =
-          "url" in result
-            ? result.url
-            : URL.createObjectURL(
-                new Blob([Uint8Array.from(result.bytes)], { type: result.mediaType }),
-              );
-        if (!("url" in result)) pdfPreviewUrlRef.current = url;
-        setPdfPreview({
-          filename: attachment.fileName,
-          mediaType: result.mediaType,
-          url,
-        });
-      } catch (error) {
-        if (pdfPreviewRequestRef.current !== requestId) return;
-        setPdfPreviewError(true);
-        logger.warn("[v4-attachment-preview] failed to read sent PDF", error);
-      } finally {
-        if (pdfPreviewRequestRef.current === requestId) {
-          pdfPreviewAbortRef.current = null;
-          setPdfPreviewLoading(false);
-        }
-      }
-    },
-    [entityId, readAttachment, readAttachmentRange, rowId, sessionId],
   );
 
   const visibleAttachments = (attachments ?? [])
@@ -786,7 +704,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     const ref = attachment.previewRef ?? attachment.ref;
     const isImage = attachment.mime.startsWith("image/");
     const isVideo = attachment.mime.startsWith("video/");
-    const isPdf = attachment.mime.split(";", 1)[0]?.trim().toLowerCase() === "application/pdf";
     const isThumbnail = attachmentKind === "media";
     const isUnavailable = failedRefs.has(ref);
     const thumbnailUrl = thumbnailUrls.get(ref) ?? "";
@@ -798,8 +715,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
       (isImage &&
         previewItemIndex >= 0 &&
         (Boolean(thumbnailUrl) || (isUnavailable && Boolean(sessionId && readAttachment)))) ||
-      (isVideo && Boolean(sessionId && readAttachment)) ||
-      (isPdf && Boolean(sessionId && (readAttachment || readAttachmentRange)));
+      (isVideo && Boolean(sessionId && readAttachment));
     return (
       <Attachment
         key={`${attachment.ref}-${index}`}
@@ -821,9 +737,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
                       textReader,
                       markdownReader ? "text/markdown" : "text/plain",
                     )
-                  : isPdf
-                    ? void openPdfPreview(attachment, index)
-                    : selectPreviewItem(previewItemIndex)
+                  : selectPreviewItem(previewItemIndex)
             : undefined
         }
         openLabel={
@@ -832,9 +746,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
               ? intl.formatMessage({ id: "chat.attachments.preview.openText" })
               : isVideo
                 ? previewVideoOpenLabel
-                : isPdf
-                  ? previewPdfOpenLabel
-                  : previewOpenLabel
+                : previewOpenLabel
             : undefined
         }
         title={isUnavailable ? previewUnavailableLabel : undefined}
@@ -895,15 +807,6 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
           closeVideoPreview();
         }}
         open={previewOpen}
-      />
-      <ChatMediaAttachmentPreviewDialog
-        attachment={pdfPreview}
-        open={pdfPreviewRef !== null}
-        loading={pdfPreviewLoading}
-        error={pdfPreviewError}
-        onOpenChange={(open) => {
-          if (!open) closePdfPreview();
-        }}
       />
     </>
   );
@@ -1020,7 +923,6 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
                 rowId={row.rowId}
                 sessionId={context.sessionId ?? undefined}
                 readAttachment={context.readAttachment}
-                readAttachmentRange={context.readAttachmentRange}
               />
             </div>
           ) : null}
@@ -1039,7 +941,6 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
                   rowId={row.rowId}
                   sessionId={context.sessionId ?? undefined}
                   readAttachment={context.readAttachment}
-                  readAttachmentRange={context.readAttachmentRange}
                   readMarkdownAttachment={context.readMarkdownAttachment}
                 />
               ) : null}
@@ -1835,7 +1736,8 @@ const ToolCallRowView = memo(function ToolCallRowView({
 const SubagentRowView = memo(function SubagentRowView({ row }: { row: SubagentRow }) {
   // subagent 行已经和 Agent/Task 工具行配对渲染；裸行只保留异常兜底摘要，
   // 避免再生成一个“子会话”卡片或第二套下钻入口。
-  const status = row.status === "unknown" ? UNKNOWN_SUBAGENT_STATUS_LABEL : row.status;
+  // 未配对的旧记录仍会显示在时间线上，状态用词须与子代理切换栏一致。
+  const status = formatConversationSubagentStatus(row.status, useZCodeIntl());
   const summary = (
     <>
       {row.subagentType} · {status}

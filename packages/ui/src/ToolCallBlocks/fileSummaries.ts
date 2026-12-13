@@ -13,6 +13,7 @@ import {
   type RawToolCallFileSummary,
   isPlainRecord,
   normalizeSingleFilePatch,
+  readFileTextField,
   readRawToolCallInput,
   readRawToolCallChanges,
   readStringField,
@@ -177,7 +178,7 @@ export function readRawToolCallFileSummaries(
     const oldText =
       diff?.oldText ??
       (isPlainRecord(change)
-        ? readStringField(change, [
+        ? readFileTextField(change, [
             "oldText",
             "old_string",
             "oldString",
@@ -189,7 +190,7 @@ export function readRawToolCallFileSummaries(
     const newText =
       diff?.newText ??
       (isPlainRecord(change)
-        ? readStringField(change, [
+        ? readFileTextField(change, [
             "newText",
             "new_string",
             "newString",
@@ -211,9 +212,7 @@ export function readRawToolCallFileSummaries(
     const explicitPatch = normalizeSingleFilePatch(readUnifiedDiffField(change), getPathLeaf(path));
     const patch =
       explicitPatch ??
-      (oldText !== undefined || newText !== undefined
-        ? buildUnifiedDiff(oldText ?? "", newText ?? "", getPathLeaf(path))
-        : null);
+      (oldText || newText ? buildUnifiedDiff(oldText ?? "", newText ?? "", getPathLeaf(path)) : null);
 
     summaries.push({
       path,

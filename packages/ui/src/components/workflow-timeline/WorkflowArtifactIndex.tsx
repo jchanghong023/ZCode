@@ -14,13 +14,13 @@ import type { WorkflowCompletionArtifact } from "./WorkflowArtifactTile.js";
 import { PILL_STAGGER_MS } from "./WorkflowTimeline.js";
 
 /**
- * 产物索引（侧板）：交付物行之后的**其余产物**，一件一行。
+ * 完成卡的产物索引：交付物行之后的**其余产物**，一件一行。
  *
  * 规则只有一条：**预览要么读得清，要么不画**。交付物留着它的框；其余产物把框丢掉，只剩瓦片说明行
  * 那一套语法——kind 图标、完整标题、等宽细节（迷你瓦片曾把它藏进 tooltip）、尾槽（v{n}，悬停让位
  * 给 ↗）——独立成行。层级由此来自**形态**（有图的一件 vs 只有字的其余），而不是大框与小框。
  *
- * 一行 26px。卡上按 `repeat(auto-fit, minmax(220px, 1fr))` 流成两列（窄卡一列）；侧板恒为一列。
+ * 一行 26px。卡上按 `repeat(auto-fit, minmax(220px, 1fr))` 流成多列（窄卡一列）。
  * 与交付物行之间隔一条细线（`--color-workflow-rule`，四格数字前的那条），卡因此读作收据的三段：
  * 交付了什么、还做了什么、花了多少。
  *
@@ -48,15 +48,12 @@ function WorkflowArtifactLine({
   labels,
   onOpen,
   testId = "workflow-artifact-line",
-  title: tooltip,
 }: {
   artifact: WorkflowCompletionArtifact;
   labels: ArtifactLabels;
   onOpen?: (artifactId: string) => void;
   enterDelayMs?: number;
   testId?: string;
-  /** tooltip 覆盖（侧板把工作区出处放进来）；缺席时是「种类词 · 标题」。 */
-  title?: string;
 }) {
   const { intl } = useZCodeIntl();
   const title = artifactDisplayTitle(artifact);
@@ -83,7 +80,7 @@ function WorkflowArtifactLine({
       disabled={!openable}
       onClick={openable ? () => onOpen(artifact.id) : undefined}
       style={enterStyle(enterDelayMs)}
-      title={tooltip ?? `${kindLabel} · ${title}`}
+      title={`${kindLabel} · ${title}`}
       type="button"
     >
       <ArtifactKindIcon
@@ -184,16 +181,12 @@ function WorkflowArtifactMoreLine({
   );
 }
 
-type WorkflowArtifactIndexColumns = "auto" | "one";
-
 /**
- * 索引本身：行 + 可选的门。`columns="auto"` 是卡上的两列流（≥ 2 × 220px 才成两列），`"one"` 是侧板
- * 的单列。`rule` 在上方画那条细线（跟在交付物行之后时要；索引独占卡时不要）。行依次落地，从
- * `firstDelayMs` 起每行错 30ms，门排在最后一行之后。
+ * 索引本身：产物行 + 可选的「还有 N 个」。`rule` 在上方画细线，将索引与交付物分隔开。
+ * 行依次落地，从 `firstDelayMs` 起每行错 30ms，「还有 N 个」排在最后。
  */
 export function WorkflowArtifactIndex({
   artifacts,
-  columns = "auto",
   firstDelayMs = 0,
   folded = 0,
   labels,
@@ -204,12 +197,10 @@ export function WorkflowArtifactIndex({
   onOpenRun,
   rule = false,
   testId = "workflow-artifact-index",
-  tooltipOf,
   truncated = false,
 }: {
   artifacts: readonly WorkflowCompletionArtifact[];
   labels: ArtifactLabels;
-  columns?: WorkflowArtifactIndexColumns;
   rule?: boolean;
   /** 画「还有 N 个」；`folded` 是 N。 */
   more?: boolean;
@@ -221,16 +212,13 @@ export function WorkflowArtifactIndex({
   testId?: string;
   lineTestId?: string;
   moreTestId?: string;
-  tooltipOf?: (artifact: WorkflowCompletionArtifact) => string;
 }) {
   return (
     <div
       className={cn(
-        "grid gap-x-5",
-        columns === "auto" ? "grid-cols-[repeat(auto-fit,minmax(220px,1fr))]" : "grid-cols-1",
+        "grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-x-5",
         rule && "border-t border-[var(--color-workflow-rule)] pt-1.5",
       )}
-      data-columns={columns}
       data-testid={testId}
     >
       {artifacts.map((artifact, index) => (
@@ -240,7 +228,6 @@ export function WorkflowArtifactIndex({
           key={artifact.id}
           labels={labels}
           {...(lineTestId === undefined ? {} : { testId: lineTestId })}
-          {...(tooltipOf === undefined ? {} : { title: tooltipOf(artifact) })}
           {...(onOpenArtifact === undefined ? {} : { onOpen: onOpenArtifact })}
         />
       ))}

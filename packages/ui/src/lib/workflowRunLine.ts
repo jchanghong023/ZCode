@@ -20,7 +20,7 @@ export interface WorkflowRunRailStation {
    * 标志挂在**站**上而不是段上，所以它能活过下面的窗口折叠。
    */
   twin?: true;
-  /** 这一站是还开着的留白：虚线 6px 灯，等待时警示色（docs/dynamic-workflow/presentation.md「Holes on the timeline」）。 */
+  /** 这一站是还开着的留白：虚线 6px 灯，等待时警示色。 */
   hole?: "open" | "waiting";
 }
 

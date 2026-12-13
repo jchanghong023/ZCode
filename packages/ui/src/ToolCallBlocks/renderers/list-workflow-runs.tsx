@@ -132,11 +132,6 @@ function ListWorkflowRunsBody({ runs }: { runs: ToolCallListWorkflowRunsDisplay[
     id: "chat.toolCall.workflow.listRuns.interrupted",
   });
 
-  if (runs.length === 0) {
-    const emptyLabel = intl.formatMessage({ id: "chat.toolCall.workflow.listRuns.empty" });
-    return <p className="text-ui-sm text-foreground-subtlest">{emptyLabel}</p>;
-  }
-
   return (
     <div className="space-y-1" data-workflow-run-list="true">
       {runs.map((run) => {

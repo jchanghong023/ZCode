@@ -90,7 +90,7 @@ const CODE_TO_KEY: Readonly<Record<string, string>> = {
   Insert: "Insert",
 };
 
-/** 规范键名 → 期望的 event.code（现有 keyboardShortcuts.getExpectedShortcutCode 的扩展版）。 */
+/** 规范键名 → 不受键盘布局影响的 event.code。 */
 const KEY_TO_CODE: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(CODE_TO_KEY).map(([code, key]) => [key, code]),
 );

@@ -702,7 +702,7 @@ function normalizeMessageSingleDollarMath(markdown: string): string {
   return output;
 }
 
-export function resolveMessageStreamdownMode(renderStreaming: boolean): MessageStreamdownMode {
+function resolveMessageStreamdownMode(renderStreaming: boolean): MessageStreamdownMode {
   // 生产包里有用户命中 React #185，堆栈落在 MessageResponse -> Streamdown。
   // 之前完成态长消息也会为了分块缓存走 streaming mode，Streamdown 内部 block state
   // 在某些历史 markdown 上会反复同步状态。现在只有真实流式输出进入 streaming，
@@ -1391,7 +1391,7 @@ function resolveMessageCodeTheme(
     : codePreviewSettings.lightTheme;
 }
 
-export function buildMessageStreamdownRenderKey(params: {
+function buildMessageStreamdownRenderKey(params: {
   attachmentReaderEpoch?: number;
   codeBlockTheme: BundledTheme;
   fontSizePx: number;
@@ -1465,7 +1465,7 @@ function isExplicitDirectoryMarkdownLink(path: string, href: string): boolean {
   return /[\\/]$/.test(trimmedHref) || /[\\/]$/.test(path);
 }
 
-export function buildMessageFileLinkTarget(input: {
+function buildMessageFileLinkTarget(input: {
   href: string;
   label: string;
   path: string;
@@ -1747,7 +1747,7 @@ function MessageMarkdownHeading({
   return <h6 className={headingClassName} data-streamdown={dataStreamdown} {...props} />;
 }
 
-export const messageResponsePropsAreEqual = (
+const messageResponsePropsAreEqual = (
   prevProps: Readonly<MessageResponseProps>,
   nextProps: Readonly<MessageResponseProps>,
 ): boolean =>

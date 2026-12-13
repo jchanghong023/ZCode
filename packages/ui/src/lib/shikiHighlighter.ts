@@ -7,7 +7,6 @@ import {
   type DocumentTheme,
 } from "@/document-highlighting/index.js";
 import { logger } from "@/logger.js";
-import { uiMemoryDiagnosticsRegistry } from "@/lib/memoryDiagnostics.js";
 
 export interface TokenizedCode {
   tokens: ThemedToken[][];
@@ -47,10 +46,6 @@ function cacheCodeTokens(key: string, code: string, tokenized: TokenizedCode): v
 }
 
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
-uiMemoryDiagnosticsRegistry.register("shiki", () => ({
-  tokensCache: tokensCache.size,
-  highlighters: highlighterCache.size,
-}));
 
 const getResolvedCodeTheme = (theme?: BundledTheme): DocumentTheme =>
   resolveDocumentTheme(

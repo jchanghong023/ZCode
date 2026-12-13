@@ -17,6 +17,8 @@ export function ScrollFadeViewport({ className, children, ref, ...props }: Compo
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [maskState, setMaskState] = useState<ScrollMaskState>("none");
+  // 内容尺寸由 ResizeObserver 通知；流式输出每次生成新 children 不应重绑监听。
+  const unobservedChildren = typeof ResizeObserver === "undefined" ? children : null;
 
   // 渐隐组件与调用方共享同一个滚动节点，Bash 原有吸底/暂停逻辑仍由调用方拥有。
   useImperativeHandle(ref, () => viewportRef.current!, []);
@@ -81,7 +83,7 @@ export function ScrollFadeViewport({ className, children, ref, ...props }: Compo
       window.removeEventListener("resize", scheduleUpdate);
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [children]);
+  }, [unobservedChildren]);
 
   return (
     <div

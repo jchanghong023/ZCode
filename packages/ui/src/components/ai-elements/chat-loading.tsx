@@ -9,7 +9,6 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 export interface ChatLoadingProps extends ComponentPropsWithoutRef<"div"> {
   loading: boolean;
   initialElapsedMs?: number;
-  size?: "default" | "sm";
 }
 
 // 球面密度独立于 Z 点阵，避免调整字形间距时意外改变球体；动画几何只生成一次。
@@ -172,7 +171,6 @@ export function ChatLoading({
   loading,
   initialElapsedMs = 0,
   className,
-  size: _size,
   ...props
 }: ChatLoadingProps) {
   const { intl, locale } = useZCodeIntl();

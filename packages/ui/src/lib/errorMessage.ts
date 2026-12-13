@@ -1,13 +1,3 @@
-export function getErrorMessage(error: unknown): string {
-  const rawMessage =
-    error instanceof Error ? error.message : typeof error === "string" ? error : String(error);
-
-  // 远程连接链路里有的错误已经带了 "Error: ..." 前缀，
-  // 上层再包装成 Error 或直接 String(error) 展示时，会叠成 "Error: Error: ..."。
-  // 这里统一剥掉重复前缀，只保留真正有意义的错误内容。
-  return rawMessage.replace(/^(Error:\s*)+/i, "").trim();
-}
-
 const PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   UNSUPPORTED_OPERATION: "当前服务暂不支持此操作。",
   SERVICE_UNAVAILABLE: "此功能暂不可用，请刷新后重试。",
@@ -76,7 +66,8 @@ export function formatUserFacingError(error: unknown, fallback: string): string 
     typeof record?.message === "string"
       ? record.message.trim()
       : typeof error === "string"
-        ? getErrorMessage(error)
+        // 连接错误可能经过多层包装；移除前缀后再识别允许展示的错误。
+        ? error.replace(/^(Error:\s*)+/i, "").trim()
         : "";
   const code =
     typeof record?.code === "string"

@@ -14,21 +14,13 @@ import {
 import { workflowRunParallelPhaseLabel } from "@/lib/workflowRunLine.js";
 
 export interface ConversationStatusPanelGitModel {
-  branchName: string | null;
-  headRefType: GitRepositorySummary["headRefType"];
-  dirtyFileCount: number;
   added: number;
   removed: number;
-  ahead: number;
-  behind: number;
-  isClean: boolean;
 }
 
 export interface ConversationStatusPanelPlanModel {
   items: PlanState["items"];
-  displayItems: PlanState["items"];
   completedCount: number;
-  waitingCount: number;
   totalCount: number;
 }
 
@@ -126,11 +118,10 @@ export interface BuildConversationStatusPanelModelInput {
 
 function buildGitModel({
   gitSummary,
-  gitDirtyFileCount = 0,
   gitWorktreeChangeSummary,
 }: Pick<
   BuildConversationStatusPanelModelInput,
-  "gitSummary" | "gitDirtyFileCount" | "gitWorktreeChangeSummary"
+  "gitSummary" | "gitWorktreeChangeSummary"
 >): ConversationStatusPanelGitModel | null {
   if (!gitSummary?.isGitAvailable || !gitSummary.isRepository) {
     return null;
@@ -142,37 +133,21 @@ function buildGitModel({
   if (added + removed <= 0) {
     return null;
   }
-  const isClean =
-    !gitSummary.isDirty &&
-    gitDirtyFileCount === 0 &&
-    added === 0 &&
-    removed === 0 &&
-    gitSummary.ahead === 0;
-
-  return {
-    branchName: gitSummary.branchName,
-    headRefType: gitSummary.headRefType,
-    dirtyFileCount: gitDirtyFileCount,
-    added,
-    removed,
-    ahead: gitSummary.ahead,
-    behind: gitSummary.behind,
-    isClean,
-  };
+  return { added, removed };
 }
 
 function buildPlanModel(plan: PlanState | null | undefined) {
   if (!plan || plan.items.length === 0) {
     return null;
   }
-  const completed = plan.items.filter((item) => item.status === "completed");
+  let completedCount = 0;
+  for (const item of plan.items) {
+    if (item.status === "completed") completedCount++;
+  }
   return {
+    // 保留快照顺序，避免 Todo 完成时从原位置跳到列表末尾。
     items: plan.items,
-    // 按状态重新分组会让 Todo 完成时从原位置跳到列表末尾，破坏 TodoWrite
-    // snapshot 的权威顺序。这里完整保留原数组，只由 renderer 负责滚动和状态样式。
-    displayItems: plan.items,
-    completedCount: completed.length,
-    waitingCount: plan.items.length - completed.length,
+    completedCount,
     totalCount: plan.items.length,
   };
 }

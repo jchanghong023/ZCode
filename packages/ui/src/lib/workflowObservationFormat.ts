@@ -47,13 +47,7 @@ function padTwo(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-/**
- * `40s` / `5m 10s` / `2h 15m` / `3d 2h`：情势截面里每一段时长与年龄的写法。
- *
- * 刻意与 GetWorkflowRun 模型面的 `formatWorkflowRunDuration`
- * （apps/zcode-cli/packages/core/src/tool/handlers/workflow-run-introspection.ts）逐字同款：
- * 同一份快照的同一个数，模型读到的和卡上画的不能长得不一样。
- */
+/** 时长和年龄统一取整，最多保留相邻两级单位：`40s` / `5m 10s` / `2h 15m` / `3d 2h`。 */
 export function formatWorkflowDuration(ms: number): string {
   const total = Number.isFinite(ms) && ms > 0 ? ms : 0;
   if (total < DURATION_MS.minute) return `${Math.floor(total / DURATION_MS.second)}s`;

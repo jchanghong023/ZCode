@@ -74,19 +74,3 @@ export const logger = {
     log(level, `[trace:${traceId}]`, ...args);
   },
 };
-
-/**
- * 输出调用者提供的单条内存诊断；不采样、不限频。有桌面日志桥时走桥，否则仅在开发构建输出。
- */
-export function logMemoryDiagnostics(line: string): void {
-  if (typeof window !== "undefined") {
-    const bridge = (window as DesktopLogBridgeWindow).zcode?.log;
-    if (bridge) {
-      bridge("info", [line]);
-      return;
-    }
-  }
-  if (!isRendererProductionBuild()) {
-    consoleFns.info(formatLogPrefix("ui"), line);
-  }
-}

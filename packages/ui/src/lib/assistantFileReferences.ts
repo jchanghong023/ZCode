@@ -68,11 +68,14 @@ const ASSISTANT_PREVIEW_FILE_TYPES: readonly AssistantPreviewFileTypeDefinition[
 ];
 
 const FILE_URL_RE = /\bfile:\/\/[^\s<>()\]`"'*“”‘’，。！？；：、]+/gi;
+const HTTP_URL_RE = /\bhttps?:\/\/[^\s<>`"'*“”‘’，。！？；：、]+/gi;
 const MARKDOWN_LINK_RE = /\[([^\]\n]*)\]\(([^)\n]+)\)/g;
 const DELIMITED_FILE_PATH_RE =
   /([`"'“”‘’])([^`"'“”‘’\r\n]+?\.(?:md|html?|docx|xlsx|pptx|pdf|mp4|mov|webm|m4v|mp3|wav|m4a|ogg|opus|flac|weba)(?::\d+(?::\d+)?)?)([`"'“”‘’])/giu;
 const FILE_PATH_RE =
   /(?:^|[\s("'`“”‘’,.;:!?，。！？；：、])((?:(?:\.{1,2}[\\/]|[a-zA-Z]:[\\/]|\/|[\p{L}\p{N}\p{M}\p{S}_.@()-]+[\\/])[\p{L}\p{N}\p{M}\p{S}_.@() -]+?(?:[\\/][\p{L}\p{N}\p{M}\p{S}_.@() -]+?)*|[\p{L}\p{N}\p{M}\p{S}_.@()-]+)\.(?:md|html?|docx|xlsx|pptx|pdf|mp4|mov|webm|m4v|mp3|wav|m4a|ogg|opus|flac|weba)(?::\d+(?::\d+)?)?)(?=$|[\s)"'`“”‘’,.;:!?，。！？；：、])/giu;
+// 先消费完整的网页 URL，而不是在端口处开始匹配并吞掉后面的文件名。
+const FILE_PATH_OR_HTTP_URL_RE = new RegExp(`${HTTP_URL_RE.source}|${FILE_PATH_RE.source}`, "giu");
 
 export function cleanAssistantFilePathCandidate(candidate: string): string {
   return candidate
@@ -101,7 +104,10 @@ export function parseAssistantFileUrlPath(url: string): string | null {
     const parsedUrl = new URL(url);
     if (parsedUrl.protocol !== "file:") return null;
 
-    const decodedPathname = decodeFilePathUriEscapes(parsedUrl.pathname);
+    // URL 的 :行[:列] 是位置，不应混入用于校验或打开卡片的文件名。
+    const decodedPathname = decodeFilePathUriEscapes(
+      parsedUrl.pathname.replace(/:\d+(?::\d+)?$/, ""),
+    );
     if (/^\/[a-zA-Z]:\//.test(decodedPathname)) return decodedPathname.slice(1);
     if (parsedUrl.hostname && parsedUrl.hostname !== "localhost") {
       return `//${parsedUrl.hostname}${decodedPathname}`;
@@ -116,7 +122,7 @@ export function resolveAssistantRawFilePath(workspacePath: string, rawPath: stri
   if (/^file:\/\//i.test(rawPath)) return parseAssistantFileUrlPath(rawPath);
 
   const cleanedPath = cleanAssistantFilePathCandidate(rawPath);
-  if (!cleanedPath || cleanedPath.startsWith("http://") || cleanedPath.startsWith("https://")) {
+  if (!cleanedPath || /^https?:\/\//i.test(cleanedPath)) {
     return null;
   }
   // 没有 Host Home；不能转入 `./${cleanedPath}` 的 workspace-relative 分支。
@@ -184,6 +190,10 @@ export function extractAssistantFileReferences(
     }
   }
 
+  for (const match of content.matchAll(HTTP_URL_RE)) {
+    protectedRanges.push([match.index, match.index + match[0].length]);
+  }
+
   for (const match of content.matchAll(FILE_URL_RE)) {
     const raw = (match[0] ?? "").replace(/(?:[*_`]+|[.,;:!?，。！？；：、]+)+$/g, "");
     const path = parseAssistantFileUrlPath(raw);
@@ -225,8 +235,9 @@ export function extractAssistantFileReferences(
     }
   }
 
-  for (const match of content.matchAll(FILE_PATH_RE)) {
-    const raw = match[1] ?? "";
+  for (const match of content.matchAll(FILE_PATH_OR_HTTP_URL_RE)) {
+    const raw = match[1];
+    if (!raw) continue;
     const fullMatch = match[0] ?? raw;
     const start = (match.index ?? 0) + fullMatch.lastIndexOf(raw);
     const end = start + raw.length;
@@ -268,13 +279,4 @@ export function extractAssistantFileReferences(
   }
 
   return references.sort((left, right) => left.start - right.start || left.end - right.end);
-}
-
-export function hasAssistantPreviewFileChangeCandidates(
-  content: string,
-  workspacePath: string,
-): boolean {
-  return extractAssistantFileReferences(content, workspacePath).some(
-    (reference) => reference.kind === "markdown" || reference.kind === "html",
-  );
 }

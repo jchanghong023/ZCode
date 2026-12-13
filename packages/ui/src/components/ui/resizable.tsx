@@ -1,4 +1,3 @@
-// import { GripHorizontal, GripVertical } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
 import {
   Group,
@@ -112,26 +111,7 @@ function ResizableHandle({ className, ...props }: SeparatorProps) {
         className,
       )}
       {...props}
-    >
-      {/* <div
-        className="z-10 flex items-center justify-center rounded-sm
-          text-on-surface-muted/40
-          transition-colors
-          group-data-[orientation=horizontal]/handle:h-6
-          group-data-[orientation=horizontal]/handle:w-3
-          group-data-[orientation=vertical]/handle:h-3
-          group-data-[orientation=vertical]/handle:w-6"
-      >
-        <GripVertical
-          size={12}
-          className="group-data-[orientation=vertical]/handle:hidden"
-        />
-        <GripHorizontal
-          size={12}
-          className="hidden group-data-[orientation=vertical]/handle:block"
-        /> 
-      </div>*/}
-    </Separator>
+    />
   );
 }
 

@@ -30,7 +30,6 @@ export function ChatMediaAttachmentPreviewDialog({
 }) {
   const { intl } = useZCodeIntl();
   const isVideo = attachment?.mediaType.startsWith("video/") === true;
-  const isPdf = attachment?.mediaType.split(";", 1)[0]?.trim().toLowerCase() === "application/pdf";
   const [videoState, setVideoState] = useState<"loading" | "ready" | "unsupported">("loading");
   useEffect(() => {
     setVideoState("loading");
@@ -41,16 +40,12 @@ export function ChatMediaAttachmentPreviewDialog({
   const loadingLabel = intl.formatMessage({
     id: isVideo
       ? "chat.attachments.preview.videoLoading"
-      : isPdf
-        ? "chat.attachments.preview.pdfLoading"
-        : "chat.attachments.preview.loading",
+      : "chat.attachments.preview.loading",
   });
   const unavailableLabel = intl.formatMessage({
     id: isVideo
       ? "chat.attachments.preview.videoUnavailable"
-      : isPdf
-        ? "chat.attachments.preview.pdfUnavailable"
-        : "chat.attachments.preview.unavailable",
+      : "chat.attachments.preview.unavailable",
   });
   const unsupportedVideoLabel = intl.formatMessage({
     id: "chat.attachments.preview.videoUnsupported",
@@ -73,14 +68,7 @@ export function ChatMediaAttachmentPreviewDialog({
               {attachment.textContent}
             </pre>
           ) : attachment?.url ? (
-            isPdf ? (
-              <p
-                className="max-w-xl px-6 text-center text-ui-base text-muted-foreground"
-                role="status"
-              >
-                {unavailableLabel}
-              </p>
-            ) : isVideo ? (
+            isVideo ? (
               videoState === "unsupported" ? (
                 <p
                   className="max-w-xl px-6 text-center text-ui-base text-muted-foreground"

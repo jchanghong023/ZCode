@@ -16,9 +16,6 @@ export interface ComposerConnection {
 export interface ComposerPlanGroup extends ModelSelectGroup {
   connection?: ComposerConnection;
 }
-export function chooseConnectionModel(items: readonly ModelSelectGroupItem[], model?: string) {
-  return items.find((item) => item.name === model) ?? items[0];
-}
 /** 按服务端模型目录组织套餐，不读取独立账号设置。 */
 export function buildComposerPlanGroups(groups: readonly ModelSelectGroup[]): ComposerPlanGroup[] {
   const plans: ComposerPlanGroup[] = [];

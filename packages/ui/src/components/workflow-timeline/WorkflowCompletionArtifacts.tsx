@@ -21,7 +21,7 @@ import { PILL_STAGGER_MS } from "./WorkflowTimeline.js";
  */
 
 /** 卡上索引的行数上限，也是不折叠时的上限。 */
-export const COMPLETION_INDEX_MAX = 6;
+const COMPLETION_INDEX_MAX = 6;
 /** 需要「还有 N 个」时，与它同在的行数。 */
 const COMPLETION_INDEX_WITH_MORE = COMPLETION_INDEX_MAX - 1;
 
@@ -91,7 +91,6 @@ export function WorkflowCompletionArtifacts({
         // 索引跟在交付物行之后时隔一条细线；独占产物区时不要（上面没有东西可隔）。
         <WorkflowArtifactIndex
           artifacts={lines}
-          columns="auto"
           firstDelayMs={PILL_STAGGER_MS * (hasPrimary ? 2 : 1)}
           folded={folded}
           labels={labels}

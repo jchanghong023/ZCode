@@ -17,7 +17,7 @@ import { framePath, legendGaps, type TimelineFrame } from "./timeline-frames.js"
 import { HEAD_ROW, MARK_X, stationX } from "./timeline-geometry.js";
 
 /** 补全接进 run 之后框自己画一遍、头染警示色的时长。 */
-export const FILL_FRESH_MS = 2_000;
+const FILL_FRESH_MS = 2_000;
 
 /**
  * 哪些补全此刻「新鲜」：`filledAt` 之后两秒内。用 state + 定时器而不是每帧读时钟：模型没有时间，

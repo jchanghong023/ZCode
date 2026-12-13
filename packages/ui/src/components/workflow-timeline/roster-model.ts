@@ -2,10 +2,8 @@ import type { StepRunStatus } from "@/components/workflow-graph/types.js";
 import type { TimelinePill, TimelineStation } from "./timeline-model.js";
 
 /**
- * 阶段名册：一站的参与者过了阈值，药丸列
- * 换成「钉住的几枚药丸 + 其余」。这里只做纯的划分——谁被钉住、谁是其余、各状态几人——卡、轮尾摘要、
- * 确认窗与侧板四处同一条规则（不变式 1）。卡把「其余」折成一行「还有 n 个」（追记「五枚药丸与一扇门」，
- * `rosterMore`）；侧板把同一行当门，门后是按状态分组的名单（追记「一扇门与一卷名单」，`rosterRoll`）。
+ * 阶段名册：一站的参与者过了阈值，药丸列换成「钉住的几枚药丸 + 其余」。
+ * 这里划分谁被钉住、谁是其余、各状态几人，`rosterMore` 再为「还有 n 个」汇总其余参与者。
  *
  * 界上列不出来的子代理（`station.unlisted`）没有药丸，但阈值、总数、计数与「还有 n 个」都得算上
  * 它们：一站的数字不随它的子代理离表而缩水，只有行会少。
@@ -18,7 +16,7 @@ export const ROSTER_PINS_CARD = 5;
 /** 「还有 n 个」那一行上叠着的脸数。 */
 export const ROSTER_DECK = 3;
 
-export type RosterCounts = Record<StepRunStatus, number>;
+type RosterCounts = Record<StepRunStatus, number>;
 
 /**
  * 表外的那些（`station.unlisted`）：归约在界上列不出来的子代理，没有药丸、没有脸、没有行。
@@ -117,8 +115,7 @@ export function stationRoster(
 }
 
 /**
- * 一站的名册：表外那一格从站上取（`station.unlisted`），所以卡与侧板读的是同一个值，
- * 谁都不必自己去翻 `run.unlistedByPhase`。
+ * 一站的名册：表外人数从站点的 `unlisted` 读取，不另行查询 run。
  */
 export function stationRosterOf(
   station: Pick<TimelineStation, "pills" | "unlisted">,
@@ -139,7 +136,7 @@ export function stationRosterOf(
   });
 }
 
-/** 卡上「还有 n 个」那一行的内容（追记「五枚药丸与一扇门」）。 */
+/** 卡上「还有 n 个」那一行的内容。 */
 export interface RosterMore {
   /** 没被钉住的参与者数（表外的也算——它们同样在这一行后面）。 */
   count: number;

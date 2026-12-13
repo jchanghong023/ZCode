@@ -14,7 +14,8 @@ function createIntl(): IntlInstance {
       let msg = UI_MESSAGES[id] ?? id;
       if (values) {
         for (const [key, val] of Object.entries(values)) {
-          msg = msg.replaceAll(`{${key}}`, String(val));
+          // 参数是字面文本，不能把其中的 $&、$$ 等当作替换指令。
+          msg = msg.replaceAll(`{${key}}`, () => String(val));
         }
       }
       return msg;

@@ -1,4 +1,4 @@
-/** 与 core `model-errors.ts` 中 anomaly guard 文案保持一致。 */
+/** 识别模型未返回文本、工具调用或用量即结束的旧错误文案。 */
 export const SUSPICIOUS_EMPTY_MODEL_RESULT_MESSAGE =
   "Model returned no text, no tool calls, and no usage before completing the turn.";
 

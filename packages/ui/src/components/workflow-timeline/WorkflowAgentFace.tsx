@@ -111,10 +111,14 @@ export function WorkflowAgentFace({
   const state = idle ? "idle" : faceState(status);
   const performanceMode = usePerformanceMode();
   useEffect(() => {
-    // 性能模式仍显示当前表情，但无需创建可见性观察器或眨眼计时器。
-    if (ref.current && !showCompletionMark && !performanceMode) {
-      return startFaceMotion(ref.current, state);
-    }
+    const face = ref.current;
+    if (!face) return;
+    if (!showCompletionMark && !performanceMode) return startFaceMotion(face, state);
+    // 动画改写过 DOM；进入完成或性能模式时要复位到新状态，不能依赖 JSX 重写相同的属性。
+    face.dataset.expression = BASE_EXPRESSION[state];
+    face.dataset.motion = "idle";
+    face.style.removeProperty("--wf-face-x");
+    face.style.removeProperty("--wf-face-y");
   }, [state, showCompletionMark, performanceMode]);
   const style = { "--wf-face-body": color ?? agentColor(avatarIndex, name) } as CSSProperties;
   return (

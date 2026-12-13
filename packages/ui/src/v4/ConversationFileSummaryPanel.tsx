@@ -159,12 +159,18 @@ export function ConversationFileSummaryPanel({
                         "flex w-full items-center gap-1 px-2 py-2 text-left transition-colors",
                         canReview ? "cursor-pointer hover:bg-hover/30" : "cursor-default",
                       )}
-                      onClick={() => openDiff(item, context)}
-                      onKeyDown={(event) => {
-                        if (event.key !== "Enter" && event.key !== " ") return;
-                        event.preventDefault();
-                        openDiff(item, context);
-                      }}
+                      onClick={canReview && !readOnly ? () => openDiff(item, context) : undefined}
+                      onKeyDown={
+                        canReview && !readOnly
+                          ? (event) => {
+                              // 行只处理自身的按键；拦截子按钮的冒泡会取消其原生键盘激活。
+                              if (event.target !== event.currentTarget) return;
+                              if (event.key !== "Enter" && event.key !== " ") return;
+                              event.preventDefault();
+                              openDiff(item, context);
+                            }
+                          : undefined
+                      }
                       role={readOnly ? undefined : "button"}
                       tabIndex={readOnly ? undefined : canReview ? 0 : -1}
                       title={item.path}

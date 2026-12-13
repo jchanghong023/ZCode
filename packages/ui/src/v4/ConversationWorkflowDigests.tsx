@@ -3,7 +3,6 @@ import { WorkflowRunDigest } from "@/components/workflow-timeline/WorkflowRunDig
 import type { WorkflowRunSettingsHost } from "@/components/workflow-timeline/WorkflowRunSettingsPopover.js";
 import { WorkflowSettingsChangeRow } from "@/components/workflow-timeline/WorkflowSettingsChangeRow.js";
 import { isWorkflowRunConfigurable } from "@/components/workflow-timeline/workflowRunSettings.js";
-import { useWorkflowSubagentModelProviderName } from "@/hooks/useWorkflowSubagentModelProviderName.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import type { WorkflowTurnDigest } from "@/v4/workflowTurnDigests.js";
@@ -25,11 +24,6 @@ export function ConversationWorkflowDigests({
   turnKey: string;
 }) {
   const { intl } = useZCodeIntl();
-  // 子代理模型名里的 provider 名从会话的模型清单来（卡本身不碰 store，宿主把查找函数递进去）。
-  const subagentModelProviderName = useWorkflowSubagentModelProviderName(
-    context.workspacePath,
-    context.workspaceIdentity,
-  );
   if (digests.length === 0) return null;
   const fallbackName = intl.formatMessage({ id: "chat.toolCall.workflow.fallbackName" });
   return (
@@ -47,9 +41,6 @@ export function ConversationWorkflowDigests({
               amend={digest.settings.amend}
               key={digest.key}
               {...(digest.settings.at === undefined ? {} : { at: digest.settings.at })}
-              {...(subagentModelProviderName === undefined
-                ? {}
-                : { providerName: subagentModelProviderName })}
             />
           );
         }
@@ -156,7 +147,6 @@ export function ConversationWorkflowDigests({
             runId={runId}
             summary={summary}
             testIdKey={`${turnKey}-${digest.toolCallId}`}
-            {...(subagentModelProviderName === undefined ? {} : { subagentModelProviderName })}
             {...(onOpenRun === undefined ? {} : { onOpenRun })}
             {...(onResume === undefined ? {} : { onResume })}
             {...(onCancel === undefined ? {} : { onCancel })}
@@ -173,9 +163,6 @@ export function ConversationWorkflowDigests({
             <WorkflowSettingsChangeRow
               amend={digest.settings.amend}
               {...(digest.settings.at === undefined ? {} : { at: digest.settings.at })}
-              {...(subagentModelProviderName === undefined
-                ? {}
-                : { providerName: subagentModelProviderName })}
             />
             {card}
           </div>

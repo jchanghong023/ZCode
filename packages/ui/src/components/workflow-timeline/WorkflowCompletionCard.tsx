@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { buildArtifactLabels } from "@/app-shell/workflow-artifacts/artifactPresentation.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -15,8 +15,6 @@ import {
   WorkflowCompletionArtifacts,
 } from "./WorkflowCompletionArtifacts.js";
 import { PILL_STAGGER_MS } from "./WorkflowTimeline.js";
-
-export { COMPLETION_INDEX_MAX } from "./WorkflowCompletionArtifacts.js";
 
 /**
  * 完成卡：主代理消化一条 **completed** 工作流通知的那一轮，
@@ -36,7 +34,7 @@ export interface WorkflowCompletionFigures {
   phases?: number;
 }
 
-export interface WorkflowCompletionCardProps {
+interface WorkflowCompletionCardProps {
   name: string;
   figures: WorkflowCompletionFigures;
   artifacts: readonly WorkflowCompletionArtifact[];
@@ -44,13 +42,6 @@ export interface WorkflowCompletionCardProps {
   artifactsTruncated?: boolean;
   onOpenRun?: () => void;
   onOpenArtifact?: (artifactId: string) => void;
-  /**
-   * 表头状态之前的插槽：「已保存」芯片（相邻实现
-   * 「Saving the run, and running it again」）。宿主建，卡只摆。
-   */
-  headerLeading?: ReactNode;
-  /** 表头 ⤢ 之前的插槽：「保存」/「再次运行」。缺席即这张卡没有会话上下文，或两道门关着。 */
-  headerTrailing?: ReactNode;
   testIdKey: string;
 }
 
@@ -61,7 +52,7 @@ const COUNT_UP_MS = 640;
  * tokens 的紧凑写法：`812` / `386.4k` / `1.30M`。千位一位小数、百万两位——固定位数让四格
  * 的等宽数字在 run 与 run 之间对得齐。全值进 title。
  */
-export function formatCompactCount(count: number): { value: string; unit: string } {
+function formatCompactCount(count: number): { value: string; unit: string } {
   if (count < 1_000) return { value: count.toLocaleString(), unit: "" };
   if (count < 1_000_000) return { value: (count / 1_000).toFixed(1), unit: "k" };
   return { value: (count / 1_000_000).toFixed(2), unit: "M" };
@@ -160,8 +151,6 @@ export function WorkflowCompletionCard({
   artifacts,
   artifactsTruncated = false,
   figures,
-  headerLeading,
-  headerTrailing,
   name,
   onOpenArtifact,
   onOpenRun,
@@ -212,8 +201,6 @@ export function WorkflowCompletionCard({
         kind={format({ id: WORKFLOW_RUN_KIND_ID.completed })}
         name={name}
         status={<WorkflowRunStatus status="completed" testId="workflow-completion-status" />}
-        {...(headerLeading === undefined ? {} : { leading: headerLeading })}
-        {...(headerTrailing === undefined ? {} : { trailing: headerTrailing })}
         {...(onOpenRun === undefined ? {} : { onOpenDetails: onOpenRun })}
       />
       <WorkflowCompletionArtifacts

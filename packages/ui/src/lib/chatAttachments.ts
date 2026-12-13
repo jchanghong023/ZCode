@@ -16,7 +16,6 @@ import {
 } from "@/lib/chatAttachmentMetadata.js";
 
 export {
-  MissingInlineImageContentError,
   MissingInlinePdfContentError,
   OversizedInlineImageAttachmentError,
   OversizedInlinePdfAttachmentError,
@@ -29,8 +28,8 @@ export {
 } from "@/lib/chatAttachmentMetadata.js";
 
 export const MAX_CHAT_ATTACHMENTS = 8;
-export const LONG_PASTE_TEXT_ATTACHMENT_CHAR_THRESHOLD = 15 * 1024;
-const INLINE_IMAGE_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+const LONG_PASTE_TEXT_ATTACHMENT_CHAR_THRESHOLD = 15 * 1024;
+const INLINE_IMAGE_ATTACHMENT_MAX_BYTES = PROTOCOL_V4_LIMITS.attachmentMaxBytes;
 const INLINE_VIDEO_ATTACHMENT_MAX_BYTES = Math.min(
   VIDEO_INPUT_MAX_BYTES,
   PROTOCOL_V4_LIMITS.attachmentMaxBytes,
@@ -82,15 +81,17 @@ export function createChatComposerAttachment(
   localPath?: string,
 ): ChatComposerAttachment {
   const mimeType = normalizeComposerMimeType(file.type || inferAttachmentMimeType(file.name));
-  return {
+  const attachment: ChatComposerAttachment = {
     id: nanoid(),
     file,
     filename: file.name,
     localPath,
     mimeType,
-    objectUrl: URL.createObjectURL(file),
     sizeBytes: file.size,
   };
+  // 非媒体附件没有本地预览；文件发送直接使用 File，不需要 Blob URL。
+  if (isMediaChatComposerAttachment(attachment)) attachment.objectUrl = URL.createObjectURL(file);
+  return attachment;
 }
 
 export function createChatComposerPathAttachment(localPath: string): ChatComposerAttachment {

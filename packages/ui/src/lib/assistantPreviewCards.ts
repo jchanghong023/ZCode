@@ -7,7 +7,6 @@ import {
 import {
   cleanAssistantFilePathCandidate,
   getAssistantPreviewFileTypeDefinition,
-  hasAssistantPreviewFileChangeCandidates,
   isAssistantPreviewHtmlPath,
   parseAssistantFileUrlPath,
   resolveAssistantRawFilePath,
@@ -20,7 +19,6 @@ import type { CodeViewerSource } from "@/lib/codeViewer.js";
 
 export {
   extractAssistantFileReferences,
-  hasAssistantPreviewFileChangeCandidates,
   isAssistantPreviewHtmlPath,
 } from "@/lib/assistantFileReferences.js";
 export type {

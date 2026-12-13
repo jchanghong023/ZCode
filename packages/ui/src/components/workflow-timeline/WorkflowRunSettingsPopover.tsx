@@ -1,13 +1,8 @@
 // ============================================================
 // 「配置」弹层
 // ============================================================
-// run 卡的 Configure 钮、详情页的 Configure 钮与详情页摘要行的模型段打开同一个弹层：两个字段、
-// 一句后果、Apply。Apply 就是一次 GUI 修订——`amendWorkflowRunSettings` 命令，不经模型轮、不开
-// 确认窗；那一下点击就是
-// 同意，与中枢的「运行」同一条规则。
-//
-// 一个弹层、多个触发点：锚点是**打开它的那个元素**（虚拟锚），所以详情页上两个入口各自对齐。
-// 表单只在打开时挂载——模型清单的订阅也随之只活在打开期间。
+// 运行摘要的配置按钮打开弹层：提交使用 `amendWorkflowRunSettings`，不经模型轮或确认窗。
+// 锚点由触发元素提供；表单只在打开时挂载，模型清单只在打开期间订阅。
 
 import { useCallback, useRef, useState, type RefObject } from "react";
 import type { CommandAck, WorkflowRunState } from "@zcode/shared/zcode-protocol-v4";
@@ -43,12 +38,6 @@ export interface WorkflowRunSettingsHost extends WorkflowSettingsModelScope {
   apply: (change: WorkflowRunSettingsChange) => Promise<CommandAck>;
 }
 
-/** 被接受后新 run 的两把钥匙（ACK.result）。 */
-export interface WorkflowRunSettingsAccepted {
-  runId: string;
-  toolCallId: string;
-}
-
 /** 触发点的开关与锚点：点同一个触发点再点一次是关，点另一个是移过去重开。 */
 export function useWorkflowRunSettingsPopoverState() {
   const anchorRef = useRef<HTMLElement | null>(null);
@@ -70,14 +59,12 @@ export function useWorkflowRunSettingsPopoverState() {
 export function WorkflowRunSettingsPopover({
   anchorRef,
   host,
-  onAccepted,
   onOpenChange,
   open,
   run,
 }: {
   anchorRef: RefObject<HTMLElement | null>;
   host: WorkflowRunSettingsHost;
-  onAccepted?: (accepted: WorkflowRunSettingsAccepted) => void;
   onOpenChange: (open: boolean) => void;
   open: boolean;
   run: WorkflowRunState;
@@ -101,12 +88,7 @@ export function WorkflowRunSettingsPopover({
           if (target instanceof Node && anchorRef.current?.contains(target)) event.preventDefault();
         }}
       >
-        <WorkflowRunSettingsForm
-          host={host}
-          onClose={() => onOpenChange(false)}
-          run={run}
-          {...(onAccepted === undefined ? {} : { onAccepted })}
-        />
+        <WorkflowRunSettingsForm host={host} onClose={() => onOpenChange(false)} run={run} />
       </PopoverContent>
     </Popover>
   );
@@ -114,12 +96,10 @@ export function WorkflowRunSettingsPopover({
 
 function WorkflowRunSettingsForm({
   host,
-  onAccepted,
   onClose,
   run,
 }: {
   host: WorkflowRunSettingsHost;
-  onAccepted?: (accepted: WorkflowRunSettingsAccepted) => void;
   onClose: () => void;
   run: WorkflowRunState;
 }) {
@@ -166,10 +146,6 @@ function WorkflowRunSettingsForm({
           setRejection(next);
           setPending(false);
           return;
-        }
-        const result = ack.result;
-        if (result?.type === "amendWorkflowRunSettings") {
-          onAccepted?.({ runId: result.runId, toolCallId: result.toolCallId });
         }
         onClose();
       },

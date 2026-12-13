@@ -317,10 +317,6 @@ export function ReadToolCallBlock(context: ToolCallBlockRenderContext) {
             : undefined
         }
       />
-
-      {/* <pre className="px-4 py-3 rounded-xl bg-surface text-ui-xs mt-1 text-foreground-subtle max-h-50 overflow-auto">
-        {JSON.stringify(toolCall, null, 2)}
-      </pre> */}
     </>
   );
 }

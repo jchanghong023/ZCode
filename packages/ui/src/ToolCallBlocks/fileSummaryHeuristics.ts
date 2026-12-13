@@ -8,6 +8,7 @@ import {
   type EditOperationKind,
   type RawToolCallFileSummary,
   isPlainRecord,
+  readFileTextField,
   readRawToolCallInput,
   readStringField,
 } from "@/ToolCallBlocks/fileSummaryTypes.js";
@@ -193,7 +194,7 @@ function readToolCallContentCandidate(source?: EditKindSource): string | undefin
       continue;
     }
 
-    const content = readStringField(value, [
+    const content = readFileTextField(value, [
       "content",
       "newText",
       "new_text",
@@ -231,7 +232,7 @@ function readToolCallBeforeAfterCandidate(
       continue;
     }
 
-    const oldText = readStringField(value, [
+    const oldText = readFileTextField(value, [
       "oldText",
       "old_string",
       "oldString",
@@ -239,7 +240,7 @@ function readToolCallBeforeAfterCandidate(
       "old_content",
       "oldContent",
     ]);
-    const newText = readStringField(value, [
+    const newText = readFileTextField(value, [
       "newText",
       "new_string",
       "newString",
@@ -295,9 +296,9 @@ export function buildFallbackRawToolCallFileSummary(
           ? computeLineChangeStat(beforeAfter.oldText, beforeAfter.newText)
           : undefined;
   const patch =
-    actionLabel === "Created" && content !== undefined
+    actionLabel === "Created" && content
       ? buildUnifiedDiff("", content, getPathLeaf(path))
-      : actionLabel === "Edited" && beforeAfter
+      : actionLabel === "Edited" && beforeAfter && (beforeAfter.oldText || beforeAfter.newText)
         ? buildUnifiedDiff(beforeAfter.oldText, beforeAfter.newText, getPathLeaf(path))
         : null;
 
@@ -384,7 +385,6 @@ export function inferEditOperation(
   }
 
   const allCreated = actionLabels.every((label) => label === "Created");
-  const allEdited = actionLabels.every((label) => label === "Edited");
   const allDeleted = actionLabels.every((label) => label === "Deleted");
 
   if (allCreated) {
@@ -395,9 +395,5 @@ export function inferEditOperation(
     return "delete";
   }
 
-  if (allEdited || actionLabels.length > 0) {
-    return "edit";
-  }
-
-  return null;
+  return "edit";
 }

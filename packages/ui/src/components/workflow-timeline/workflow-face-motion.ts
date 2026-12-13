@@ -180,6 +180,5 @@ export function startFaceMotion(face: SVGSVGElement, state: FaceState): () => vo
     observer?.disconnect();
     document.removeEventListener("visibilitychange", restart);
     media?.removeEventListener?.("change", restart);
-    base();
   };
 }

@@ -138,7 +138,6 @@ export function WorkflowCardHeader({
   onOpenDetails,
   onToggle,
   status,
-  toggleLabel: toggleLabelOverride,
   trailing,
 }: {
   /** 种类词；字符串时按文案换词（换字即重挂，播 wf-swap）。 */
@@ -158,16 +157,12 @@ export function WorkflowCardHeader({
   expanded: boolean;
   /** 缺席即不可折叠（forceOpen / canToggle=false）。 */
   onToggle?: () => void;
-  /** chevron 的无障碍名；缺席时是工具卡的「展开 / 收起工具详情」。 */
-  toggleLabel?: string;
 }) {
   const { intl } = useZCodeIntl();
   const openLabel = intl.formatMessage({ id: "chat.toolCall.workflow.openRunDetails" });
-  const toggleLabel =
-    toggleLabelOverride ??
-    intl.formatMessage({
-      id: expanded ? "chat.toolCall.collapseDetails" : "chat.toolCall.expandDetails",
-    });
+  const toggleLabel = intl.formatMessage({
+    id: expanded ? "chat.toolCall.collapseDetails" : "chat.toolCall.expandDetails",
+  });
   return (
     <div
       className="flex min-w-0 flex-wrap items-center gap-2 text-ui-base"

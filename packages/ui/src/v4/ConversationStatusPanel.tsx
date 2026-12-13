@@ -115,16 +115,11 @@ export interface ConversationStatusPanelProps {
   timersPaused?: boolean;
   /** 本会话 `snapshot.workflowRuns.runs`；与 backgroundWorks 在模型层按 workId ≡ runId 联接。 */
   workflowRuns?: readonly WorkflowRunState[];
-  /**
-   * 已结束的 workflow run 条数（journal 口径，`countEndedWorkflowRuns`）。
-   * 面板不自己算：它手上的投影是 memory-only 的活状态，重启后为空，而这条计数恰恰要在重启后
-   * 仍然正确。
-   */
+  /** 宿主提供的可打开的已结束工作流数量；未提供目录回调时不展示。 */
   endedWorkflowRunCount?: number;
   rootSessionId?: string;
   parentSessionId?: string;
-  /** 当前 pane 是否由手机 Web 远控壳承载。 */
-  /** 当前是否为粗指针手机视口。 */
+  /** 状态面板在对话区内的对齐方式。 */
   layoutMode?: "none" | "auto" | "inline";
   summaryPanelVariantOverride?: ConversationStatusPanelVariant | null;
   onVariantChange?: (variant: ConversationStatusPanelVariant | null) => void;
@@ -354,23 +349,18 @@ function GitStatusSection({
   onRefreshGit,
   separated,
 }: {
-  activeTaskChangeSummary?: ZCodeTaskChangeSummary | null;
   gitSummary: GitRepositorySummary | null | undefined;
   gitWorktreeReviewSourceId?: GitChangeSourceId | null;
   model: ConversationStatusPanelModel;
   onOpenGitReview?: (sourceId?: GitChangeSourceId) => void;
   onRefreshGit?: () => void;
   separated: boolean;
-  workspaceIdentity?: string;
-  workspacePath: string;
-  useVerticalFloatingPanels: boolean;
 }) {
   const { intl } = useZCodeIntl();
   const git = model.git;
   if (!git || !gitSummary || !onRefreshGit) {
     return null;
   }
-  const hasChanges = git.added + git.removed > 0;
   const canOpenReview = Boolean(onOpenGitReview && gitSummary.isRepository);
 
   return (
@@ -381,19 +371,13 @@ function GitStatusSection({
       trailing={(isOpen) =>
         isOpen ? null : (
           <span className="shrink-0 font-mono text-ui-sm tabular-nums">
-            <span className={cn("text-[var(--color-diff-added)]", !hasChanges && "opacity-50")}>
-              +{git.added}
-            </span>{" "}
-            <span className={cn("text-[var(--color-diff-removed)]", !hasChanges && "opacity-50")}>
-              -{git.removed}
-            </span>
+            <span className="text-[var(--color-diff-added)]">+{git.added}</span>{" "}
+            <span className="text-[var(--color-diff-removed)]">-{git.removed}</span>
           </span>
         )
       }
     >
       <div className="space-y-0">
-        {/* Bug 原因：V4 状态面板迁移时只保留了 Changes 的静态展示，
-            没有继续透传旧版 Git review 回调，导致规范中的审阅入口不可点击。 */}
         <button
           type="button"
           disabled={!canOpenReview}
@@ -682,13 +666,11 @@ function TodoHiddenGroupPreview({
   items,
   onOpenChange,
   open,
-  popoverSide,
 }: {
   group: TodoPreviewGroup;
   items: PlanState["items"];
   onOpenChange: (open: boolean) => void;
   open: boolean;
-  popoverSide: "bottom" | "left";
 }) {
   const { intl } = useZCodeIntl();
   const messageId =
@@ -713,7 +695,7 @@ function TodoHiddenGroupPreview({
       </HoverCardTrigger>
       <HoverCardContent
         align="start"
-        side={popoverSide}
+        side="left"
         sideOffset={4}
         data-status-todo-preview-content={group}
         className="w-80 max-w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-[var(--color-popover-border)] bg-[var(--color-menu)] p-3 shadow-md ring-0"
@@ -731,15 +713,9 @@ function TodoHiddenGroupPreview({
   );
 }
 
-function PlanStatusItems({
-  plan,
-  popoverSide,
-}: {
-  plan: NonNullable<ConversationStatusPanelModel["plan"]>;
-  popoverSide: "bottom" | "left";
-}) {
+function PlanStatusItems({ plan }: { plan: NonNullable<ConversationStatusPanelModel["plan"]> }) {
   const [openPreviewGroup, setOpenPreviewGroup] = useState<TodoPreviewGroup | null>(null);
-  const window = getStatusPanelTodoFocusWindow(plan.displayItems);
+  const window = getStatusPanelTodoFocusWindow(plan.items);
   const handlePreviewOpenChange = (group: TodoPreviewGroup, open: boolean) => {
     setOpenPreviewGroup((current) => (open ? group : current === group ? null : current));
   };
@@ -753,7 +729,6 @@ function PlanStatusItems({
             items={window.precedingItems}
             open={openPreviewGroup === "preceding"}
             onOpenChange={(open) => handlePreviewOpenChange("preceding", open)}
-            popoverSide={popoverSide}
           />
         </li>
       ) : null}
@@ -765,7 +740,6 @@ function PlanStatusItems({
             items={window.followingItems}
             open={openPreviewGroup === "following"}
             onOpenChange={(open) => handlePreviewOpenChange("following", open)}
-            popoverSide={popoverSide}
           />
         </li>
       ) : null}
@@ -775,11 +749,9 @@ function PlanStatusItems({
 
 function PlanStatusSection({
   model,
-  popoverSide,
   separated,
 }: {
   model: ConversationStatusPanelModel;
-  popoverSide: "bottom" | "left";
   separated: boolean;
 }) {
   const { intl } = useZCodeIntl();
@@ -804,11 +776,10 @@ function PlanStatusSection({
       )}
     >
       <PlanStatusItems
-        key={plan.displayItems
+        key={plan.items
           .map((item) => `${item.id}\u0000${item.content}\u0000${item.status}`)
           .join("\u0001")}
         plan={plan}
-        popoverSide={popoverSide}
       />
     </StatusSection>
   );
@@ -1271,8 +1242,6 @@ function WorkflowStatusSection({
     return () => window.clearInterval(timer);
   }, [tickingRunCount, timersPaused]);
 
-  // 活动行与已结束计数**都**为零才收起整个分区：只按活动数开门的那一版，重启后一个 run
-  // 都不在跑，于是入口连带目录页一起消失——而重启后回看被打断的 run 正是它的主要用途。
   if (runs.length === 0 && endedRunCount <= 0) return null;
 
   return (
@@ -1297,8 +1266,6 @@ function WorkflowStatusSection({
           </>
         ) : null
       }
-      // 已结束的 run 折进这条页脚行（与 Agents 分区共用同一个 affordance）：终态 run 不占
-      // 活动列表的位置，但入口必须留着——被打断的那些正是最需要点进去的。
       footer={
         <EndedDirectoryRow
           count={endedRunCount}
@@ -1593,12 +1560,11 @@ function getCurrentPlanItem(plan: ConversationStatusPanelModel["plan"]) {
 }
 
 function getCompletedPlanItem(plan: ConversationStatusPanelModel["plan"]) {
-  return [...(plan?.items ?? [])].reverse().find((item) => item.status === "completed") ?? null;
+  return plan?.items.findLast((item) => item.status === "completed") ?? null;
 }
 
 function StatusSummaryRow({
   endedWorkflowRunCount,
-  gitWorktreeChangeSummary,
   model,
   onOpenWorkflowSection,
   onVariantChange,
@@ -1606,7 +1572,6 @@ function StatusSummaryRow({
 }: {
   /** 已结束 run 的目录计数；宿主给 0 表示目录入口不可渲染（缺会话或缺回调）。 */
   endedWorkflowRunCount: number;
-  gitWorktreeChangeSummary?: { added: number; removed: number } | null;
   model: ConversationStatusPanelModel;
   /** 胶囊显示着工作流时，点击展开要同时打开的「工作流」分区。 */
   onOpenWorkflowSection?: () => void;
@@ -1628,9 +1593,7 @@ function StatusSummaryRow({
     goalStatus === "paused" ||
     goalStatus === "verifying";
   const isDoneGoal = goalStatus === "verified";
-  const added = gitWorktreeChangeSummary?.added ?? 0;
-  const removed = gitWorktreeChangeSummary?.removed ?? 0;
-  const hasGitMiniSummary = Boolean(model.git && added + removed > 0);
+  const git = model.git;
 
   // 胶囊摘要过去把所有后台任务都写死成 Activity，纯 Subagent 因而没有复用
   // Running 明细的头像语义。**恰好一类**沿用该类图标，混合才是 Activity。在跑的工作流不进这条
@@ -1660,13 +1623,13 @@ function StatusSummaryRow({
     <StatusSummaryMetric icon={<GoalIcon className="size-4 text-[var(--color-foreground)]" />}>
       <span className="min-w-0 truncate">{goalTitle}</span>
     </StatusSummaryMetric>
-  ) : hasGitMiniSummary ? (
+  ) : git ? (
     <StatusSummaryMetric icon={<FileDiffIcon className="size-4 text-[var(--color-foreground)]" />}>
       <span className="min-w-0 truncate">
         {intl.formatMessage({ id: "chat.statusPanel.changes" })}
       </span>
-      <span className="shrink-0 text-[var(--color-diff-added)]">+{added}</span>
-      <span className="shrink-0 text-[var(--color-diff-removed)]">-{removed}</span>
+      <span className="shrink-0 text-[var(--color-diff-added)]">+{git.added}</span>
+      <span className="shrink-0 text-[var(--color-diff-removed)]">-{git.removed}</span>
     </StatusSummaryMetric>
   ) : goalTitle && isDoneGoal ? (
     <StatusSummaryMetric icon={<GoalIcon className="size-4 text-[var(--color-foreground)]" />}>
@@ -1745,14 +1708,9 @@ function StatusSummaryRow({
 }
 
 function ConversationStatusPanelImpl({
-  workspacePath,
-  gitCwd,
-  workspaceIdentity,
   gitSummary,
-  gitDirtyFileCount = 0,
   gitWorktreeReviewSourceId,
   gitWorktreeChangeSummary,
-  activeTaskChangeSummary,
   goal,
   plan,
   backgroundWorks = EMPTY_BACKGROUND_WORKS,
@@ -1790,7 +1748,6 @@ function ConversationStatusPanelImpl({
       buildConversationStatusPanelModel({
         isOfficeMode,
         gitSummary,
-        gitDirtyFileCount,
         gitWorktreeChangeSummary,
         goal,
         plan,
@@ -1801,7 +1758,6 @@ function ConversationStatusPanelImpl({
     [
       isOfficeMode,
       backgroundWorks,
-      gitDirtyFileCount,
       gitSummary,
       gitWorktreeChangeSummary,
       goal,
@@ -1813,16 +1769,11 @@ function ConversationStatusPanelImpl({
   const variant = resolveConversationStatusPanelVariant({
     variantOverride: summaryPanelVariantOverride ?? null,
   });
-  // Bug 根因：状态面板在手机远控中仍把分支/Todo 浮层固定到左侧，
-  // 而面板本身已占据大部分视口，左右均无法容纳固定宽度。手机远控改用纵向定位，
-  // 让 Radix 在上/下之间翻转；桌面和宽屏 Web 保持原左侧交互。
-  const useVerticalFloatingPanels = false;
   const { intl } = useZCodeIntl();
   const canRenderGit = Boolean(model.git && gitSummary && onRefreshGit);
   const canRenderGoal = Boolean(model.goal);
   const canRenderPlan = Boolean(model.plan);
   const canRenderTerminals = model.runningBashWorks.length > 0;
-  // 重启后仍须允许打开已结束的工作流目录，即使当前没有运行中的实例。
   const canRenderEndedWorkflows = Boolean(
     endedWorkflowRunCount > 0 && parentSessionId && onOpenWorkflowRunDirectory,
   );
@@ -1857,9 +1808,7 @@ function ConversationStatusPanelImpl({
     return () => window.removeEventListener("keydown", handlePanelEscape, true);
   }, [handleCollapseToMini, onVariantChange, variant]);
 
-  // `model.hasContent` 只认**活的**内容（模型手上的投影都是活状态），所以「只剩历史」的
-  // 会话会连整个胶囊一起消失——而那正是重启后打开一条旧对话的样子，run 目录的入口于是又没了。
-  // 因此已结束的工作流目录可以独立显示。
+  // 宿主提供可打开的目录时，即使没有当前状态也保留入口。
   if (!model.hasContent && !canRenderEndedWorkflows) {
     return null;
   }
@@ -1953,13 +1902,9 @@ function ConversationStatusPanelImpl({
                 model={model}
                 gitSummary={gitSummary}
                 gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
-                workspacePath={gitCwd ?? workspacePath}
-                workspaceIdentity={workspaceIdentity}
-                activeTaskChangeSummary={activeTaskChangeSummary}
                 onRefreshGit={onRefreshGit}
                 onOpenGitReview={onOpenGitReview}
                 separated={false}
-                useVerticalFloatingPanels={useVerticalFloatingPanels}
               />
             ) : null}
             {canRenderGoal ? (
@@ -1973,7 +1918,6 @@ function ConversationStatusPanelImpl({
             {canRenderPlan ? (
               <PlanStatusSection
                 model={model}
-                popoverSide={useVerticalFloatingPanels ? "bottom" : "left"}
                 separated={canRenderGit || canRenderGoal}
               />
             ) : null}
@@ -2045,7 +1989,6 @@ function ConversationStatusPanelImpl({
             // 与页脚同一道门（canRenderEndedWorkflows）：缺会话或缺回调时目录打不开，
             // 胶囊也就不该报一个点了没反应的数。
             endedWorkflowRunCount={canRenderEndedWorkflows ? endedWorkflowRunCount : 0}
-            gitWorktreeChangeSummary={gitWorktreeChangeSummary}
             onOpenWorkflowSection={handleOpenWorkflowSection}
             onVariantChange={onVariantChange}
           />

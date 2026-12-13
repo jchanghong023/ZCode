@@ -21,15 +21,21 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
 export function readStringField(
   value: Record<string, unknown>,
   keys: readonly string[],
+  preserveBlank = false,
 ): string | undefined {
   for (const key of keys) {
     const candidate = value[key];
-    if (typeof candidate === "string" && candidate.trim().length > 0) {
+    if (typeof candidate === "string" && (preserveBlank || candidate.trim().length > 0)) {
       return candidate;
     }
   }
 
   return undefined;
+}
+
+// 文件正文中的空串、空格和空行都是内容，不能用路径或标签的非空规则判断是否缺失。
+export function readFileTextField(value: Record<string, unknown>, keys: readonly string[]) {
+  return readStringField(value, keys, true);
 }
 
 export function readUnifiedDiffField(value: unknown): string | undefined {

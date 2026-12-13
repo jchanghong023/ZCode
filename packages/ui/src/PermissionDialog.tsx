@@ -36,7 +36,6 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import { isImeComposingKeyEvent } from "@/lib/imeComposition.js";
-import {} from "@/lib/mobileTextInput.js";
 import {
   getPermissionOptionDisplayKind,
   getPermissionRequestPreview,
@@ -527,7 +526,7 @@ export function PermissionDialog({
     ]),
     modeSwitch === "fullAccessOnly" ? "guarded" : permissionMode,
   );
-  const presentationCapabilities = useToolPresentationHostCapabilities(workspacePath);
+  const presentationCapabilities = useToolPresentationHostCapabilities();
   // M5②.5 store 耦合剥离：主题/代码预览设置在宿主处取 store，向下走 props/render context。
   const theme = useZCodeStoreWithDefault((state) => state.theme, "system");
   const codePreviewSettings = useZCodeStoreWithDefault(

@@ -95,7 +95,7 @@ function ToolCallBlockComponent({
   agentSummaryAction?: ToolCallBlockRenderContext["agentSummaryAction"];
   authoritativeAgentType?: ToolCallBlockRenderContext["authoritativeAgentType"];
 }) {
-  const presentationCapabilities = useToolPresentationHostCapabilities(workspacePath);
+  const presentationCapabilities = useToolPresentationHostCapabilities();
   const { toolCall, childToolCalls } = toolCallNode;
   const { intl } = useZCodeIntl();
   const isOfficeMode =

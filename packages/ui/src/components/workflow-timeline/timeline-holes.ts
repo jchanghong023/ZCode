@@ -321,9 +321,7 @@ export function narrowTimelineToFill(
   const stations = model.stations.slice(start, end + 1).map((station, i) => {
     const at = start + i;
     const ghost = at < from || at > to;
-    const { typing: _typing, ...rest } = station;
-    void _typing;
-    return ghost ? { ...rest, ghost: true as const } : rest;
+    return ghost ? { ...station, ghost: true as const } : station;
   });
   const rails = model.rails.flatMap((rail) =>
     rail.kind === undefined && rail.from >= start && rail.to <= end && rail.to === rail.from + 1
