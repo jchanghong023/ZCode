@@ -114,9 +114,9 @@ async function prepareArchive(zip: string, cache: string): Promise<string> {
   // 同一份字节用于计算缓存键和解包，归档在启动期间被替换也不会混用两个版本。
   const bytes = await readFile(zip);
   const digest = createHash("sha256").update(bytes).digest("hex");
+  // 留空和未设置一样不指定摘要；非空覆盖值必须匹配归档。
   const expected = process.env["OMP_SDK_SHA256"]?.trim().toLowerCase();
-  if (expected !== undefined && expected !== digest)
-    throw new Error("OMP SDK ZIP 的 SHA-256 校验失败。");
+  if (expected && expected !== digest) throw new Error("OMP SDK ZIP 的 SHA-256 校验失败。");
   const directory = join(cache, "cache", digest);
   const runtime = join(directory, "runtime");
   await mkdir(directory, { recursive: true });

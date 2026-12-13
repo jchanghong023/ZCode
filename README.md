@@ -50,7 +50,9 @@ bun x --bun --package pnpm@10.33.2 pnpm install
 
 交接包含全部项目及 IR 目录，只附最近一次已定版的需求正文。没有定版的需求只传云龙字段。红区只读需求依据；手动将全文追加到云龙评论也只取黄区定版快照。
 
-两套服务的数据库默认分别在 `.zcode-runtime/yellow/aireq.sqlite` 和 `.zcode-runtime/red/aireq.sqlite`。部署时用 `ZCODE_DATA_DIR` 单独设置本区持久目录。黄区写入 `outbox/aireq-transfer.json`，红区读取 `inbox/aireq-transfer.json`，可分别用 `ZCODE_EXCHANGE_DIR` 指定公司工具的交接目录。本机联调将黄区完成的文件复制到红区收件目录，或将两边的交接目录指向同一测试目录。红区使用回滚日志模式，实际 NFS 挂载需支持 SQLite 文件锁与持久写入。
+两套服务的数据库默认分别在 `.zcode-runtime/yellow/aireq.sqlite` 和 `.zcode-runtime/red/aireq.sqlite`。每个运行实例必须独占持久数据目录。用 `bun run prod` 或离线包前台并行启动同区实例时，除了指定不同的监听端口，还要用 `ZCODE_DATA_DIR` 为各实例设置不同的数据目录。
+
+黄区写入 `outbox/aireq-transfer.json`，红区读取 `inbox/aireq-transfer.json`，可分别用 `ZCODE_EXCHANGE_DIR` 指定公司工具的交接目录。本机联调将黄区完成的文件复制到红区收件目录，或将两边的交接目录指向同一测试目录。红区使用回滚日志模式，实际 NFS 挂载需支持 SQLite 文件锁与持久写入。
 
 业务会话和评审的原生日志保存在本区数据目录的 `omp-sessions/aireq/`；不与 TUI 共用的个人 Chat 日志在 `omp-sessions/chat/`。备份时停服并同时保存 SQLite 和这些日志目录。
 

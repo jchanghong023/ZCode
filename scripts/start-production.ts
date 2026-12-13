@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   deploymentOptions,
   developmentHelp,
+  parseDeploymentArgs,
   productionHelp,
 } from "../packages/server/src/production/options.js";
 import { ensureVidaiMock, prepareVidaiMockOmpProfile, vidaiMockTaskAgent } from "./vidaimock.js";
@@ -31,11 +32,13 @@ if (import.meta.main) await launch(process.argv.slice(2));
 async function launch(args: string[]) {
   const localDev = args[0] === "--vidaimock";
   if (localDev) args.shift();
-  const options = deploymentOptions(args, { development: localDev });
-  if (options.help) {
+  const values = parseDeploymentArgs(args);
+  // 查看用法不依赖能否用当前环境启动。
+  if (values.help) {
     process.stdout.write((localDev ? developmentHelp : productionHelp) + "\n");
     return;
   }
+  const options = deploymentOptions(values, { development: localDev });
 
   const env: Record<string, string> = {
     PORT: String(options.port),

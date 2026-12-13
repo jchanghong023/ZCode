@@ -9,10 +9,7 @@ function isTcpPort(port: number): boolean {
   return Number.isInteger(port) && port > 0 && port <= 65535;
 }
 
-export function deploymentOptions(
-  args: string[],
-  { env = process.env, development = false, singlePort = false } = {},
-) {
+export function parseDeploymentArgs(args: string[], singlePort = false) {
   const { values } = parseArgs({
     args,
     strict: true,
@@ -25,10 +22,18 @@ export function deploymentOptions(
       help: { type: "boolean", short: "h" },
     },
   });
+  return values;
+}
+
+export function deploymentOptions(
+  values: ReturnType<typeof parseDeploymentArgs>,
+  { env = process.env, development = false, singlePort = false } = {},
+) {
   if (development && values.profile !== undefined)
     throw new Error("-P 仅支持 prod 启动；dev 使用隔离的 OMP 配置。");
   if (values.profile === "") throw new Error("-P 需要 OMP profile 名称。");
-  const zone = values.zone ?? env["ZCODE_ZONE"] ?? "yellow";
+  // 环境变量留空表示未配置；显式传入空 --zone 仍然是无效参数。
+  const zone = values.zone ?? (env["ZCODE_ZONE"] || "yellow");
   if (zone !== "yellow" && zone !== "red") throw new Error("--zone 应为 yellow 或 red。");
   if (zone === "red" && values["use-clouddragon"]) throw new Error("红区只通过文件导入目录。");
   const local = zone === "yellow";
@@ -49,7 +54,6 @@ export function deploymentOptions(
     root,
     port,
     webPort,
-    help: values.help,
     profile: values.profile,
     host,
     localTuiHistory: local,

@@ -84,17 +84,17 @@ export async function runServiceCommand(args: string[], executable: string): Pro
   const manager = windows ? windowsManager : linuxManager;
 
   if (install) {
-    const deployArgs = ["--zone", zone];
-    if (values.apiPort !== undefined) deployArgs.push("--apiPort", values.apiPort);
-    if (values["use-clouddragon"]) deployArgs.push("--use-clouddragon");
     const env = process.env;
     if (!values.account || !values["data-dir"] || !values.workspace || !values.profile) {
       throw new Error("install 必须指定 --account、--data-dir、--workspace 和 -P <profile>。");
     }
-    const deployment = deploymentOptions(deployArgs, {
-      singlePort: true,
-      env: { ...env, ZCODE_SERVER_HOST: values.host ?? env.ZCODE_SERVER_HOST },
-    });
+    const deployment = deploymentOptions(
+      { zone, apiPort: values.apiPort, "use-clouddragon": values["use-clouddragon"] },
+      {
+        singlePort: true,
+        env: { ...env, ZCODE_SERVER_HOST: values.host ?? env.ZCODE_SERVER_HOST },
+      },
+    );
     const config = parseManagedConfig({
       zone,
       account: values.account,

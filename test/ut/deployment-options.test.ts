@@ -1,5 +1,34 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { deploymentOptions } from "../../packages/server/src/production/options.js";
+import {
+  deploymentOptions as resolveOptions,
+  parseDeploymentArgs,
+} from "../../packages/server/src/production/options.js";
+
+function deploymentOptions(
+  args: string[],
+  options: NonNullable<Parameters<typeof resolveOptions>[1]>,
+) {
+  return resolveOptions(parseDeploymentArgs(args, options.singlePort), options);
+}
+
+it("defaults an empty zone environment variable without accepting an empty CLI zone", () => {
+  const options = { env: { ZCODE_ZONE: "" } };
+  expect(deploymentOptions([], options).zone).toBe("yellow");
+  expect(() => deploymentOptions(["--zone", ""], options)).toThrow("--zone");
+});
+
+it("shows startup usage even when the environment would prevent startup", () => {
+  const launcher = fileURLToPath(new URL("../../scripts/start-production.ts", import.meta.url));
+  const result = spawnSync(process.execPath, ["--no-env-file", launcher, "--help"], {
+    encoding: "utf8",
+    env: { ...process.env, PORT: "not-a-port" },
+    timeout: 3000,
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toMatch(/^prod .*--apiPort.*--webPort/m);
+});
 
 it.each([
   { development: true, webPort: 9332, port: 9334 },

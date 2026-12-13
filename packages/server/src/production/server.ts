@@ -7,7 +7,7 @@ import {
 } from "@zcode/services";
 import { IAIReqService } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
-import { deploymentOptions, offlineHelp, productionHelp } from "./options.js";
+import { deploymentOptions, offlineHelp, parseDeploymentArgs, productionHelp } from "./options.js";
 import { startChatDiscovery } from "./chat-discovery.js";
 import type { SdkModules } from "./omp-sdk.js";
 
@@ -17,13 +17,17 @@ export async function startProduction(options: {
   staticRoot?: string;
   args?: string[];
   singlePort?: boolean;
+  serviceHelp?: string;
 }) {
-  const { singlePort } = options;
-  const config = deploymentOptions(options.args ?? process.argv.slice(2), { singlePort });
-  if (config.help) {
-    process.stdout.write((singlePort ? offlineHelp : productionHelp) + "\n");
+  const { singlePort, serviceHelp } = options;
+  const args = parseDeploymentArgs(options.args ?? process.argv.slice(2), singlePort);
+  // 配置错误时也能查看启动用法；只有真实启动才校验端口、区等配置。
+  if (args.help) {
+    const usage = singlePort ? offlineHelp : productionHelp;
+    process.stdout.write(serviceHelp ? `${serviceHelp}\n${usage}\n` : `${usage}\n`);
     return;
   }
+  const config = deploymentOptions(args, { singlePort });
   // 横幅要记录真正生效的 profile：未传 -P 时可能是环境值或 OMP 默认值。
   const ompProfile = config.profile ?? process.env["OMP_PROFILE"] ?? "default";
   const webProxyToken = singlePort ? undefined : process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];

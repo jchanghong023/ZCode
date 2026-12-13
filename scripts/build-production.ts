@@ -162,7 +162,6 @@ if (args[0] === ${JSON.stringify(checkEmbeddedSdk)}) {
 } else {
   const {runServiceCommand, serviceHelp} = await import(${JSON.stringify(managementCli)});
   if (!await runServiceCommand(args, process.execPath)) {
-    if (args.includes("--help") || args.includes("-h")) process.stdout.write(serviceHelp + "\\n");
     process.env.ZCODE_EMBEDDED_CLOUDDRAGON = "1";
     const {startProduction} = await import(${JSON.stringify(productionServer)});
     const start = (args: string[]) => startProduction({
@@ -170,6 +169,7 @@ if (args[0] === ${JSON.stringify(checkEmbeddedSdk)}) {
       staticRoot: resolve(installDir, "web"),
       args,
       singlePort: true,
+      serviceHelp,
     });
     if (args[0] === "--managed-run") {
       const {runManagedService} = await import(${JSON.stringify(managedWorker)});
