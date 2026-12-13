@@ -76,13 +76,13 @@ Web 命令以外层请求的工作区为准，拒绝 `envelope.workspace`；服�
 #### Scenario: 客户端契约版本不匹配时拒绝装配
 
 - **WHEN** 客户端的 AIREQ_CONTRACT_VERSION 与服务端 bootstrap 业务契约版本不匹配
-- **THEN** 服务端拒绝装配 bootstrap，各版本标识保持各自独立用途而不互相替代。
+- **THEN** 浏览器拒绝装配版本不匹配的 bootstrap，各版本标识保持各自独立用途而不互相替代。
 
 **相互独立的版本的适用规则与边界**
 
 | 版本或标识                    | 含义                                                                         |
 | ----------------------------- | ---------------------------------------------------------------------------- |
-| `AIREQ_CONTRACT_VERSION=50`   | bootstrap 业务契约版本；客户端版本不匹配则拒绝装配                           |
+| `AIREQ_CONTRACT_VERSION`      | bootstrap 业务契约版本；客户端版本不匹配则拒绝装配                           |
 | Protocol v4 wire `3`          | hello/clientHello 与二进制 wire 版本                                         |
 | snapshot `protocolVersion=1`  | 会话投影格式，不是 wire 版本                                                 |
 | workflow revision             | 普通业务写入的 CAS 基线                                                      |

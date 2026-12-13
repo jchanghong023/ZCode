@@ -46,7 +46,7 @@ bun x --bun --package pnpm@10.33.2 pnpm install
 
 更新 Windows x64 的开发 SDK 时，先停止使用该 SDK 的本地进程，再在仓库根目录运行 `bun run updateOmpSdk`。命令从 [OMP SDK 发行页](https://cnb.cool/jchanghong/bin/-/releases) 获取 Windows x64 附件和发布方的 SHA-256，校验后原位替换 `.zcode-runtime/sdk/omp-sdk-win32-x64.zip`，并清理旧 Windows x64 SDK 的解包缓存。下载或摘要校验失败时保留原 ZIP。用默认路径启动时，`bun run dev` 和 `bun run prod` 下次启动就会共享更新后的 SDK。如果终端曾显式设置 `OMP_SDK_ZIP` 或 `OMP_SDK_SHA256`，使用默认路径前清除这些覆盖值。
 
-云龙是独立外部依赖，黄区按环境使用公司 CLI 或离线 mock CLI。单独运行离线 CLI 要操作对应黄区数据时，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 为该实例数据目录里的 `clouddragon.sqlite`。 黄区项目开发、测试和管理员可直接在工作台提交和删除需求。删除命令与回执**待正式确认**，仅在独立离线云龙验证，不代表正式环境支持。
+云龙是独立外部依赖，黄区按环境使用公司 CLI 或离线 mock CLI。单独运行离线 CLI 要操作对应黄区数据时，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 为该实例数据目录里的 `clouddragon.sqlite`。黄区项目开发、测试和管理员可直接在工作台提交需求。正式云龙的删除命令与回执**待正式确认**，删除入口禁用并说明原因；目前仅独立离线云龙支持删除。
 
 交接包含全部项目及 IR 目录，只附最近一次已定版的需求正文。没有定版的需求只传云龙字段。红区只读需求依据；手动将全文追加到云龙评论也只取黄区定版快照。
 

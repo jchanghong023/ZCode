@@ -107,7 +107,7 @@ readonly onDidChange: Event<AIReqRemoteEvent>;
 
 `bootstrap` 无业务创建副作用，返回 `contractVersion`、opaque `backend.id`、`capabilities.workflowCommands`、可选 `initialProjectId`、提示词 `saved/revision`、`projects.workspaces`。`projects.workspaces` 以项目 ID 为键，与同项目的 `readWorkflow.workspace` 同源，包含 `identity`、`kind` 及可选 `path`、`error`。初始化和元数据失效只读一次 bootstrap；浏览器不拼接身份、不用旧值覆盖不可用结果，也不猜测省略的默认项目。显式分享链接优先。响应不返回导航、私人草稿、服务注册清单或后端配置；刷新不覆盖未保存的提示词草稿。
 
-AIReq bootstrap 业务契约版本为 `50`，预检返回签字范围及对应文件清单。bootstrap 能力中的 `canSendToRedZone`、`canAccessCloudComments` 和 `canEditCloudRequirements` 分别决定全量交接、云龙评论和 IR 字段编辑入口。`canConfigureProjectRepository` 仅在红区为 true，决定项目设置中的仓库字段。浏览器要求服务端返回相同的契约版本。该版本与原生 Agent 的 Protocol v4 独立。工作流修订号用于适用 CAS 的写入，文档版本号由该需求的材料与确认事实决定。
+AIReq bootstrap 业务契约版本以 `AIREQ_CONTRACT_VERSION` 为准，预检返回签字范围及对应文件清单。bootstrap 能力中的 `canSendToRedZone`、`canAccessCloudComments` 和 `canEditCloudRequirements` 分别决定全量交接、云龙评论和 IR 字段编辑入口。`canDeleteCloudRequirements` 仅在黄区且云龙支持删除时为真，不替代用户权限校验。`canConfigureProjectRepository` 仅在红区为 true，决定项目设置中的仓库字段。浏览器要求服务端返回相同的契约版本。该版本与原生 Agent 的 Protocol v4 独立。工作流修订号用于适用 CAS 的写入，文档版本号由该需求的材料与确认事实决定。
 
 追加指令使用共享的工作流角色清单，包含 `requirements`、`requirements-review`、`solution` 和 `solution-review`。
 
@@ -201,6 +201,8 @@ AIReq 工作区 `kind` 仅为 `proposal`（已登记项目）或 `unavailable`�
 | prompts.save                        | `[value,expectedRevision]`                                                             | `null`                                    |
 
 关键输入语义：
+
+- `retryMaterial` 在文件或目录读取故障没有摘要时允许 `sha256` 为空字符串，仅用于核对该故障和重读，不跳过归属、路径或已有摘要校验。
 
 - `retrySession` 使用当前页绑定的云龙目录和当前本地工作流，按与 `readWorkflow` 相同的规则解析 `AIReqWorkflowTarget`，只恢复该目标绑定的已有原生会话。`sessionId` 必须精确匹配，不匹配、目标不可用或会话不存在时拒绝，不绕过页面目录、不创建替代会话、不修改材料或重放输入。
 - `projects.saveRepository` 只更新当前页快照中已登记且仍有效的云龙项目；`projectId`、`repositoryUrl`、`defaultBranch`、`workDirectory`、`expectedRevision`、`operationId` 均必填，不接受 `name` 或其他额外字段，也不能创建或重命名项目。仓库地址与默认分支用于只读代码访问。黄区页面保存工作目录时将两个仓库字段都传空字符串，服务端保留已有仓库值；黄区拒绝提交非空仓库值。红区保存要求两项有效。文档存储及归档独立于代码配置。
