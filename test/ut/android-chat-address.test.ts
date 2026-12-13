@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   chatSocketUrl,
+  LocalAddressError,
   normalizeChatAddress,
 } from "../../android-chat/web/src/server-address.js";
 
@@ -24,6 +25,19 @@ it.each([
   "192.168.1.20\\chat",
 ])("rejects unusable address %s before verification", (input) => {
   expect(() => normalizeChatAddress(input)).toThrow();
+});
+
+it.each([
+  "http://LOCALHOST.:9335/chat",
+  "dev.localhost",
+  "127.1",
+  "127.255.0.1:9335",
+  "0.0.0.0",
+  "[::]",
+  "[::1]",
+  "[::ffff:127.0.0.1]",
+])("distinguishes a local target from a malformed address: %s", (input) => {
+  expect(() => normalizeChatAddress(input)).toThrow(LocalAddressError);
 });
 
 it("maps the verified address to the same-origin Chat WebSocket with only the client id", () => {

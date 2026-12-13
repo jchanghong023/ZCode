@@ -90,7 +90,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
     const chat = page.getByRole("main");
     const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
     const send = chat.getByRole("button", { name: "发送消息", exact: true });
-    const settings = page.getByRole("dialog", { name: "服务器设置" });
+    const settings = page.getByRole("dialog", { name: "连接电脑" });
     const back = () => adb("shell", "input", "keyevent", "KEYCODE_BACK");
 
     await test.step("首次退出设置有恢复入口，输入法和连接错误不关闭设置", async () => {
@@ -105,9 +105,16 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await chat.getByRole("button", { name: "连接电脑", exact: true }).click();
       const address = settings.getByRole("textbox", { name: "服务器地址" });
       const save = settings.getByRole("button", { name: "连接并保存" });
+      await expect(settings.getByText("局域网电脑", { exact: true })).toBeVisible();
+      await expect(settings.getByText(/没找到电脑|发现不可用|没有可直连/)).toBeVisible();
       await expect(address).toHaveValue("");
+      await settings.getByRole("button", { name: "重新查找" }).click();
+      await expect(address).toBeHidden();
+      await expect(save).toBeDisabled();
+      await settings.getByRole("button", { name: "手动填写地址" }).click();
+      await expect(address).toBeVisible();
       await address.fill("192.0.2.1:9335");
-      const relay = settings.getByRole("button", { name: "Relay", exact: true });
+      const relay = settings.getByRole("button", { name: "远程连接", exact: true });
       await relay.click();
       await expect(address).toHaveValue("http://8.137.101.112:443");
       await address.fill("https://relay.example.invalid");
@@ -135,13 +142,25 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await save.click();
       await expect(address).toHaveAttribute("aria-invalid", "true");
       await expect(settings.getByRole("alert")).toContainText("请输入 Chat 网页地址");
+      for (const local of ["localhost:9335", "http://127.0.0.1/chat", "[::1]:9335", "0.0.0.0"]) {
+        await address.fill(local);
+        await save.click();
+        await expect(address).toHaveAttribute("aria-invalid", "true");
+        await expect(settings.getByRole("alert")).toContainText("电脑的局域网 IP");
+      }
       await address.fill("10.0.2.2:1/chat");
       await save.click();
-      await expect(settings.getByRole("alert")).toContainText("无法连接服务器");
+      await expect(settings.getByRole("alert")).toContainText(/无法连接服务器.*Chat 已启动.*端口/);
       await expect(address).not.toHaveAttribute("aria-invalid", "true");
       await address.fill(`10.0.2.2:${e2ePorts("yellow").web}`);
       await save.click();
-      await expect(settings).toBeHidden();
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await chat.getByRole("button", { name: "服务器设置" }).click();
+      const saved = page.getByRole("dialog", { name: "服务器设置" });
+      await expect(saved.getByRole("textbox", { name: "服务器地址" })).toHaveValue(
+        "http://10.0.2.2:" + e2ePorts("yellow").web + "/chat",
+      );
+      await saved.getByRole("button", { name: "关闭设置" }).click();
       await expect(chat.getByRole("button", { name: "连接电脑", exact: true })).toBeHidden();
     });
     await selectModel(page, false, "zcode-chat");
@@ -171,6 +190,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
     });
 
     await test.step("从最近会话按系统返回，仍在聊天且保留草稿", async () => {
+      const fullHeight = await page.evaluate(() => visualViewport!.height);
       const draft = "Android E2E keeps the draft";
       await composer.fill(draft);
       const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
@@ -188,6 +208,8 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(
         page.getByRole("button", { name: `选择项目：${folder}`, exact: true }),
       ).toBeFocused();
+      // 项目弹层消失不代表输入法已收起；系统返回会优先处理键盘，先核对可见区域恢复。
+      await expect.poll(() => page.evaluate(() => visualViewport!.height)).toBe(fullHeight);
       back();
       await expect(recent).toBeHidden();
       await expect(composer).toHaveText(draft);

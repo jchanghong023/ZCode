@@ -87,6 +87,15 @@ test("匿名发送聊天消息，刷新后从最近会话恢复同一轮消息",
     .toBe(assistantMessage);
   await expect(modelPicker).toBeEnabled();
   await expectSessionStatus(page, toolbar, isMobile, status, send);
+  if (isMobile) {
+    const ring = toolbar.getByRole("button", { name: /^当前会话状态/ });
+    const used = Number(
+      (await ring.getAttribute("aria-label"))?.match(/已用 ([\d,]+)/)?.[1]?.replaceAll(",", ""),
+    );
+    expect(used).toBeGreaterThan(0);
+    const label = used < 327.68 ? "<1%" : Math.round((100 * used) / 32768) + "%";
+    await expect(ring).toHaveCSS("content", JSON.stringify(label), { pseudo: "after" });
+  }
   await openRecent(page, isMobile);
   await expect(conversation).toHaveAttribute("aria-current", "true");
 
@@ -109,11 +118,16 @@ test("匿名发送聊天消息，刷新后从最近会话恢复同一轮消息",
     await activate(directory, true, 48);
     await expect(details).toBeHidden();
     await expect(composer).toHaveText("核对目录时保留的草稿");
-    const work = timeline.getByRole("button", { name: /^工作过程(?: · |$)/ });
-    await activate(work, true, 48);
-    await expect(work).toHaveAttribute("aria-expanded", "true");
-    await activate(work, true, 48);
-    await expect(work).toHaveAttribute("aria-expanded", "false");
+    // 纯文字回复没有可展开的工具记录；展开与收起在 chat-tools 的实际工具回合中核对。
+    const work = timeline.getByText(/^工作过程(?: · |$)/);
+    await expect(work).toBeVisible();
+    await expect(timeline.getByRole("button", { name: /^工作过程/ })).toHaveCount(0);
+    const statusBox = await work.boundingBox();
+    const copyBox = await copy.first().boundingBox();
+    expect(statusBox!.x + statusBox!.width).toBeLessThanOrEqual(copyBox!.x);
+    expect(
+      Math.abs(statusBox!.y + statusBox!.height / 2 - copyBox!.y - copyBox!.height / 2),
+    ).toBeLessThan(2);
   }
   await expectSessionStatus(page, toolbar, isMobile, status, send);
 

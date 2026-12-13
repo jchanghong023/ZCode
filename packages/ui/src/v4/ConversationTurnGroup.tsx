@@ -480,6 +480,7 @@ function AssistantHistoryStatus({
         // 测试与键位定位沿用同一标识；非折叠的 span 不暴露 data-history-open，
         // 调用方据「属性缺席 ⇔ 无需点击」即可判断。
         data-testid={testId(TID_CHAT_ASSISTANT_HISTORY_TRIGGER, segment.key)}
+        data-chat-work-status=""
         data-history-open={collapsible ? String(open) : undefined}
         className="group/history-message inline-flex max-w-full items-center gap-2 text-left text-ui-base text-foreground-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]"
       >

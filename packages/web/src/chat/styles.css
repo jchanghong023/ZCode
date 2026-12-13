@@ -650,15 +650,16 @@ button.workspace-chip:focus-visible,
   }
 
   .chat-main [data-turn-key] {
-    padding-bottom: 8px;
+    padding-bottom: 4px;
+    row-gap: 8px;
   }
 
   .chat-main [data-v4-turn-unit]:not([data-index="0"]) > [data-turn-key] {
-    padding-top: 16px;
+    padding-top: 10px;
   }
 
   .chat-main [data-turn-key] > :has(> [data-v4-message-actions]) {
-    row-gap: 4px;
+    row-gap: 2px;
   }
 
   .chat-main [data-v4-user-input-bubble],
@@ -676,11 +677,26 @@ button.workspace-chip:focus-visible,
     opacity: 1;
   }
 
-  .chat-main [data-v4-message-actions] button {
-    color: var(--subtle);
+  .chat-main [data-v4-message-actions] :is(button, span),
+  .chat-main [data-chat-work-status] {
+    color: #91a2ba;
   }
 
-  .chat-main .history-message > :has(> [data-history-open]) {
+  .chat-main [data-v4-message-actions] button svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .chat-main [data-v4-message-actions="user"] {
+    margin-block-start: 0;
+  }
+
+  .chat-main [data-chat-work-status] {
+    font-size: var(--text-ui-sm);
+    min-block-size: var(--chat-touch-target);
+  }
+
+  .chat-main .history-message > :has(> [data-chat-work-status]) {
     margin-block-start: 0;
     padding-block-end: 0;
   }
@@ -688,7 +704,7 @@ button.workspace-chip:focus-visible,
   /* 只有一个复制动作时，工作过程用同一行的左侧空位，两个触控框互不覆盖。 */
   .chat-main
     [data-row-id]:has(> [data-v4-message-actions="user"]:last-child > button:only-of-type)
-    + :has(> [data-history-open]) {
+    + :has(> [data-chat-work-status]) {
     margin-block-start: calc(-1 * var(--chat-touch-target));
     margin-inline-end: var(--chat-touch-target);
     width: auto;
@@ -696,7 +712,7 @@ button.workspace-chip:focus-visible,
   }
 
   .chat-main .history-message > [data-row-id]:has(> [data-conversation-selectable]) {
-    margin-block-start: 12px;
+    margin-block-start: 6px;
   }
 
   .chat-main [data-history-open] svg {
@@ -716,6 +732,10 @@ button.workspace-chip:focus-visible,
     flex: none;
   }
 
+  /* 弹层挂到 body，不能只对聊天容器内的按钮设置触控尺寸。 */
+  [role="alertdialog"] button,
+  [role="dialog"] button,
+  [role="menu"] :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]),
   .request-error button,
   .chat-main [data-v4-message-actions] button,
   .chat-main button[data-history-open],
@@ -785,6 +805,32 @@ button.workspace-chip:focus-visible,
       var(--chat-compact-text-room),
       calc(var(--chat-viewport-height, 100dvh) * 0.25)
     );
+  }
+
+  .composer button[data-context-percent] {
+    position: relative;
+    color: var(--subtle);
+  }
+
+  .composer button[data-context-percent] svg {
+    width: 38px;
+    height: 38px;
+  }
+
+  .composer button[data-context-percent] circle {
+    stroke-width: 1.7;
+  }
+
+  .composer button[data-context-percent]::after {
+    content: attr(data-context-percent);
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--foreground);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
   }
 
   /* 右侧占满整行会遮挡加号；先保留触控区，再让模型名使用剩余宽度。 */

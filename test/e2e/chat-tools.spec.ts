@@ -101,8 +101,16 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
   });
   const history = toolTurn.getByRole("button", { name: /^工作过程(?: · .+)?$/ });
   if (isMobile) await revealByTouch(timeline, history);
-  await activate(history, isMobile);
+  await activate(history, isMobile, 48);
   await expect(history).toHaveAttribute("aria-expanded", "true");
+  if (isMobile) {
+    await revealByTouch(timeline, history);
+    await activate(history, true, 48);
+    await expect(history).toHaveAttribute("aria-expanded", "false");
+    await revealByTouch(timeline, history);
+    await activate(history, true, 48);
+    await expect(history).toHaveAttribute("aria-expanded", "true");
+  }
   const readSummary = toolTurn.getByRole("button", { name: /^已查阅 \d+ 项，已修改/ });
   await expect(readSummary).not.toHaveAccessibleName(/路径未知/);
   if (isMobile) await revealByTouch(timeline, readSummary);

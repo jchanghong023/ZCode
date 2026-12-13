@@ -270,10 +270,10 @@ test("删除会话可取消，确认后删除 OMP 日志并返回新会话", asy
   await expect(page.getByRole("alertdialog")).toContainText(
     "网页和命令行（OMP TUI）两端都会失去这段历史",
   );
-  await activate(page.getByRole("button", { name: "取消", exact: true }), isMobile);
+  await activate(page.getByRole("button", { name: "取消", exact: true }), isMobile, 48);
   await expect(chat.message(original)).toBeVisible();
   await activate(remove, isMobile);
-  await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
+  await activate(page.getByRole("button", { name: "确认删除" }), isMobile, 48);
   await expect(page.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
   await expect(remove).toHaveCount(0);
   await expect(stat(toNamespacedPath(removedJournal.file))).rejects.toMatchObject({
@@ -283,7 +283,11 @@ test("删除会话可取消，确认后删除 OMP 日志并返回新会话", asy
   await page.reload();
   await openRecent(page, isMobile);
   const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
-  await expect(recent.getByRole("button", { name: kept, exact: true })).toBeVisible();
+  // 双端共享历史，同名会话须按本次创建的目录核对。
+  const group = recent.locator("section").filter({
+    has: page.getByRole("heading", { name: directory, level: 3, exact: true }),
+  });
+  await expect(group.getByRole("button", { name: kept, exact: true })).toBeVisible();
   await expect(recent.getByRole("button", { name: original, exact: true })).toHaveCount(0);
 });
 

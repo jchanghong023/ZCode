@@ -18,14 +18,14 @@ import {
   reportTurnState,
   writeNativeClipboard,
 } from "./native-channel.js";
-import { chatSocketUrl, normalizeChatAddress } from "./server-address.js";
+import { chatSocketUrl, LocalAddressError, normalizeChatAddress } from "./server-address.js";
 import "./settings.css";
 
 const preferencesKey = "zcode-android-chat-addresses";
 const defaultRelayAddress = "http://8.137.101.112:443";
 const profiles = [
   { id: "lan", label: "局域网", example: "192.168.1.20:9335" },
-  { id: "relay", label: "Relay", example: defaultRelayAddress },
+  { id: "relay", label: "远程连接", example: defaultRelayAddress },
 ] as const;
 type Profile = (typeof profiles)[number]["id"];
 type Preferences = {
@@ -90,6 +90,8 @@ function AndroidChat() {
   const [lanServers, setLanServers] = useState<LanServer[]>([]);
   const [discoveryStatus, setDiscoveryStatus] = useState("");
   const [discovering, setDiscovering] = useState(false);
+  const [manual, setManual] = useState(false);
+  const showAddress = profile === "relay" || manual || (!discovering && !lanServers.length);
   const [error, setError] = useState<{ kind: "address" | "connection"; message: string } | null>(
     null,
   );
@@ -115,6 +117,7 @@ function AndroidChat() {
     discovery.current?.abort();
     const attempt = new AbortController();
     discovery.current = attempt;
+    setError(null);
     setDiscovering(true);
     setLanServers([]);
     setDiscoveryStatus("正在查找电脑…");
@@ -162,6 +165,7 @@ function AndroidChat() {
   function openSettings() {
     setDrafts(addressDrafts(saved));
     setLanId(saved.lanId);
+    setManual(Boolean(saved.addresses.lan && !saved.lanId));
     selectProfile(saved.active);
     dialog.current?.showModal();
   }
@@ -185,7 +189,17 @@ function AndroidChat() {
     let normalized: string;
     try {
       normalized = normalizeChatAddress(address);
-    } catch {
+    } catch (failure) {
+      if (failure instanceof LocalAddressError) {
+        setError({
+          kind: "address",
+          message:
+            profile === "lan"
+              ? "这是本机地址，手机无法用它连接电脑。请填写电脑的局域网 IP 和端口。"
+              : "这是本机地址。请填写手机能访问的远程服务器地址。",
+        });
+        return;
+      }
       setError({ kind: "address", message: "请输入 Chat 网页地址、IP 或 IP:端口。" });
       return;
     }
@@ -216,7 +230,7 @@ function AndroidChat() {
       try {
         localStorage.setItem(preferencesKey, JSON.stringify(next));
       } catch {
-        setError({ kind: "connection", message: "无法将服务器地址保存到此设备。" });
+        setError({ kind: "connection", message: "无法保存地址，请检查手机可用存储空间后重试。" });
         return;
       }
       setSaved(next);
@@ -225,10 +239,10 @@ function AndroidChat() {
     } catch (failure) {
       if (attempt.signal.aborted) return;
       const message = deadline.aborted
-        ? "连接超时，请检查网络和服务器地址。"
+        ? "连接超时，请确认手机能访问该地址，并检查服务端口是否开放。"
         : failure instanceof NativeConnectionError
           ? failure.message
-          : "无法连接 Chat，请检查地址和电脑上的服务是否已启动。";
+          : "未能完成连接，请确认地址指向 Chat 服务，再重新连接。";
       setError({ kind: "connection", message });
     } finally {
       attempt.abort();
@@ -268,7 +282,7 @@ function AndroidChat() {
       >
         <form className="android-chat-settings-form" onSubmit={saveAddress} noValidate>
           <div className="android-chat-settings-header">
-            <h2 id="server-settings-title">服务器设置</h2>
+            <h2 id="server-settings-title">{activeAddress ? "服务器设置" : "连接电脑"}</h2>
             <button
               type="button"
               className="android-chat-icon"
@@ -308,6 +322,7 @@ function AndroidChat() {
                   aria-pressed={lanId === server.id}
                   disabled={checking}
                   onClick={() => {
+                    setManual(false);
                     setLanId(server.id);
                     setDrafts({ ...drafts, lan: server.address });
                     setError(null);
@@ -317,53 +332,74 @@ function AndroidChat() {
                   <span>{new URL(server.address).host}</span>
                 </button>
               ))}
+              {!showAddress && (
+                <button
+                  type="button"
+                  disabled={checking}
+                  className="android-chat-manual"
+                  onClick={() => setManual(true)}
+                >
+                  手动填写地址
+                </button>
+              )}
             </div>
           )}
-          <div className="android-chat-address-field">
-            <label htmlFor="server-address">服务器地址</label>
-            <input
-              id="server-address"
-              type="text"
-              inputMode="url"
-              autoCapitalize="none"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={profiles.find(({ id }) => id === profile)?.example}
-              value={address}
-              readOnly={checking}
-              aria-invalid={error?.kind === "address" || undefined}
-              aria-describedby={
-                [
-                  profile === "lan" && !lanServers.length ? "server-address-hint" : null,
-                  error?.kind === "address" ? "server-address-error" : null,
-                ]
-                  .filter(Boolean)
-                  .join(" ") || undefined
-              }
-              onChange={(event) => {
-                setDrafts({ ...drafts, [profile]: event.target.value });
-                if (profile === "lan") setLanId(undefined);
-                setError(null);
-              }}
-            />
-            {profile === "lan" && !lanServers.length && (
-              <p id="server-address-hint" className="android-chat-address-hint">
-                手机和电脑连同一 Wi-Fi，打开电脑上的 Chat，粘贴浏览器地址（含端口）。
-              </p>
-            )}
-            {error?.kind === "address" && (
-              <p id="server-address-error" role="alert">
-                {error.message}
-              </p>
-            )}
-          </div>
+          {showAddress && (
+            <div className="android-chat-address-field">
+              <label htmlFor="server-address">服务器地址</label>
+              <input
+                id="server-address"
+                type="text"
+                inputMode="url"
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={profiles.find(({ id }) => id === profile)?.example}
+                value={address}
+                readOnly={checking}
+                aria-invalid={error?.kind === "address" || undefined}
+                aria-describedby={
+                  [
+                    profile === "lan" ? "server-address-hint" : null,
+                    error?.kind === "address" ? "server-address-error" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+                onChange={(event) => {
+                  setDrafts({ ...drafts, [profile]: event.target.value });
+                  if (profile === "lan") {
+                    setLanId(undefined);
+                    setManual(true);
+                  }
+                  setError(null);
+                }}
+              />
+              {profile === "lan" && (
+                <p id="server-address-hint" className="android-chat-address-hint">
+                  手机和电脑连接同一 Wi-Fi，在电脑上打开 Chat，填写电脑的局域网地址（含端口）。
+                </p>
+              )}
+              {error?.kind === "address" && (
+                <p id="server-address-error" role="alert">
+                  {error.message}
+                </p>
+              )}
+            </div>
+          )}
           {error?.kind === "connection" && (
             <p className="android-chat-connection-error" role="alert">
               {error.message}
               {activeAddress ? " 原连接设置已保留。" : ""}
             </p>
           )}
-          <button type="submit" className="android-chat-save" disabled={checking}>
+          <button
+            type="submit"
+            className="android-chat-save"
+            disabled={
+              checking || (!showAddress && !lanServers.some((server) => server.id === lanId))
+            }
+          >
             {checking ? "正在连接…" : "连接并保存"}
           </button>
         </form>

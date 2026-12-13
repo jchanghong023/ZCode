@@ -96,6 +96,7 @@
   gap: 12px;
 }
 
+.android-chat-manual,
 .android-chat-discovery-header button {
   min-height: 48px;
   padding: 0 8px;
@@ -103,6 +104,11 @@
   background: transparent;
   color: var(--focus);
   cursor: pointer;
+}
+
+.android-chat-manual {
+  justify-self: start;
+  padding-inline: 0;
 }
 
 .android-chat-discovery p {

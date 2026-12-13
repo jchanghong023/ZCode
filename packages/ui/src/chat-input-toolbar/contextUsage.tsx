@@ -295,6 +295,12 @@ export function ChatContextUsage({
   const usagePercent = renderableTaskUsage
     ? Math.min(Math.max(renderableTaskUsage.used / renderableTaskUsage.size, 0), 1)
     : 0;
+  const compactPercent =
+    usagePercent > 0 && usagePercent < 0.01
+      ? "<1%"
+      : usagePercent > 0.99 && usagePercent < 1
+        ? ">99%"
+        : Math.round(usagePercent * PERCENT_MAX) + "%";
   const compactTokenUsageLabel = renderableTaskUsage
     ? formatContextUsageSummary({
         locale,
@@ -328,6 +334,7 @@ export function ChatContextUsage({
     >
       <ContextTrigger
         aria-label={contextUsageLabel}
+        data-context-percent={omp ? (renderableTaskUsage ? compactPercent : "—") : undefined}
         className={cn("text-foreground-subtle", omp && "shrink-0")}
         indeterminate={omp && !renderableTaskUsage}
         data-chat-toolbar-popover-trigger="true"
