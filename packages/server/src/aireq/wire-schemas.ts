@@ -64,17 +64,8 @@ const actionSchema = z.union([
     agent: z.enum(["requirements", "solution"]),
   }),
 ]);
-const draftFields = z
-  .object({
-    goal: text,
-    when: text,
-    inputs: text,
-    outputs: text,
-    boundaries: text,
-    references: text,
-    example: text,
-  })
-  .strict();
+const operationId = id.max(200).refine((value) => Boolean(value.trim()));
+const positiveIndex = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
 const requirementCommentArgs = z.tuple([
   target,
@@ -96,6 +87,18 @@ export const argumentSchemas = {
   readWorkflow: z.tuple([workflowTargetSchema]),
   "projects.refreshSnapshot": z.tuple([workflowTargetSchema]),
   readRequirementDetails: z.tuple([target]),
+  "requirements.create": z.tuple([
+    z.strictObject({
+      projectId: id,
+      domainId: id,
+      title: id.refine((value) => Boolean(value.trim()) && !value.includes("\0")),
+      operationId,
+    }),
+  ]),
+  "requirements.delete": z.tuple([target.extend({ operationId })]),
+  "documents.restore": z.tuple([
+    target.extend({ version: positiveIndex, path: id, expected: id, operationId }),
+  ]),
   "requirements.editableFields": z.tuple([target]),
   "requirements.editField": z.tuple([
     target,
@@ -112,7 +115,10 @@ export const argumentSchemas = {
   readRequirementImage: z.tuple([target, z.string().min(1).max(4096)]),
   "requirementComments.list": z.tuple([target]),
   "requirementComments.add": requirementCommentArgs,
-  "requirementComments.addDocumentPart": requirementCommentArgs,
+  "requirementComments.addDocumentPart": z.tuple([
+    target,
+    z.strictObject({ version: positiveIndex, batchId: operationId, part: positiveIndex }),
+  ]),
   "requirementComments.delete": z.tuple([target, z.string().min(1).max(36)]),
   "proposals.syncToRedZone": z.tuple([]),
   "proposalTable.readPreferences": z.tuple([]),
@@ -134,11 +140,4 @@ export const argumentSchemas = {
       .strict(),
   ]),
   "prompts.save": z.tuple([z.record(z.string(), text), revision]),
-  "skillDesign.session": z.tuple([id]),
-  "skillDesign.read": z.tuple([id]),
-  "skillDesign.saveDraft": z.tuple([id, draftFields]),
-  "skillDesign.prompt": z.tuple([id, draftFields]),
-  "skillDesign.readPreview": z.tuple([id]),
-  "skillDesign.listSkills": z.tuple([id]),
-  "skillDesign.savePreview": z.tuple([id, z.enum(["project", "user"]), revision, id]),
 } satisfies Record<AIReqRemotePath, z.ZodType>;

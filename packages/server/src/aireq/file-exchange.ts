@@ -74,6 +74,19 @@ export function catalogueFromTransfer({
 
 type AcceptedRequirement = TransferPackage["data"]["projects"][number]["requirements"][number];
 
+/** 只有格式 2 且版本与最近定版一致的正文才有定版依据；旧包和草稿只能更新目录。 */
+export function confirmedRequirementBody(
+  item: AcceptedRequirement,
+  format: number,
+): { markdown: string; irDocument: NonNullable<AcceptedRequirement["irDocument"]>; version: number } | undefined {
+  if (format !== 2 || item.markdown === undefined) return;
+  const activity = item.irDocument;
+  if (!activity || activity.version === undefined || activity.version < 1)
+    return;
+  if (activity.lastConfirmedVersion !== activity.version) return;
+  return { markdown: item.markdown, irDocument: activity, version: activity.version };
+}
+
 function mergeAcceptedMarkdown(
   packet: TransferPackage,
   previous: TransferPackage | undefined,

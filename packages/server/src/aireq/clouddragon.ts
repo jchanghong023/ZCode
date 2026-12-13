@@ -11,6 +11,7 @@ import {
   type AIReqRequirementFieldEdit,
   type AIReqRequirementFieldChange,
   type AIReqRequirementEditReceipt,
+  type AIReqRequirementMutationResult,
 } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
 import { z } from "zod";
@@ -87,6 +88,13 @@ const commentListResponse = z.object({
 });
 const commentAddResponse = z.object({ project: projectId.optional(), comment: cloudComment });
 const commentDeleteResponse = z.object({ project: projectId.optional() });
+// ir create/delete 回执只认可定位的内部 ID；业务号允许暂时缺失，由目录回查补齐。
+const mutationResponse = z.object({
+  project: projectId.optional(),
+  domain: domainId.optional(),
+  id: z.string().min(1),
+  business_no: businessNo.nullable(),
+});
 export type CloudDragonProject = z.infer<typeof project>;
 export type CloudDragonRequirement = z.infer<typeof requirement>;
 
@@ -124,7 +132,11 @@ function runCloudDragon<T extends { project?: string | undefined }>(
   selectedProjectId?: string,
 ): Promise<T> {
   if (process.env["ZCODE_CLOUDDRAGON_MODE"] === "disabled") {
-    return Promise.reject(businessRule("红区通过交接文件读取需求，不连接云龙。"));
+    return Promise.reject(
+      Object.assign(businessRule("红区通过交接文件读取需求，不连接云龙。"), {
+        cloudDragonFailureType: "ZoneDisabled",
+      }),
+    );
   }
   const response = z.object({ ok: z.literal(true), data });
   const writingComment = args[0] === "comment" && args[1] !== "list";
@@ -182,7 +194,10 @@ function runCloudDragon<T extends { project?: string | undefined }>(
             exitCode: typeof error.code === "number" ? error.code : undefined,
             timedOut,
           });
-          const rejection = businessRule(message);
+          const rejection = Object.assign(businessRule(message), {
+            cloudDragonFailureType: failureType,
+            cloudDragonTimedOut: timedOut,
+          });
           reject(commentNotWritten ? Object.assign(rejection, { retryable: true }) : rejection);
           return;
         }
@@ -598,4 +613,97 @@ export async function deleteCloudDragonComment(
   );
   pendingCommentLists.delete(key);
   return null;
+}
+
+/** 真实云龙删除接口尚未确认，只有独立离线 Mock 支持删除流程。 */
+export function cloudDragonDeleteSupported(): boolean {
+  return process.env["ZCODE_CLOUDDRAGON_MODE"] === "mock";
+}
+
+/** 仅在能确认这次调用没有进入写入时才允许释放操作编号。 */
+function cloudDragonWriteDefinitelyFailed(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const failure = error as Error & {
+    cloudDragonFailureType?: string;
+    cloudDragonTimedOut?: boolean;
+  };
+  if (failure.cloudDragonTimedOut === true) return false;
+  if (
+    failure.cloudDragonFailureType === "ArgumentError" ||
+    failure.cloudDragonFailureType === "AuthenticationError" ||
+    failure.cloudDragonFailureType === "ZoneDisabled"
+  )
+    return true;
+  return /找不到 clouddragon|无法执行 clouddragon/.test(failure.message);
+}
+
+async function issuedBusinessNo(projectId: string, internalId: string): Promise<string | undefined> {
+  try {
+    const { items } = await readCloudDragonRequirements(projectId);
+    return items.find((item) => item["id"] === internalId)?.businessNo;
+  } catch {
+    return undefined;
+  }
+}
+
+async function irStillListed(target: { projectId: string; irId: string }): Promise<boolean | undefined> {
+  try {
+    const { items } = await readCloudDragonRequirements(target.projectId);
+    return items.some((item) => item.businessNo === target.irId);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function createCloudDragonRequirement(input: {
+  projectId: string;
+  domainId: string;
+  title: string;
+}): Promise<AIReqRequirementMutationResult> {
+  const { projectId, domainId, title } = input;
+  try {
+    const result = await runCloudDragon(
+      ["ir", "create", "--domain", domainId, "--name", title, "--compact"],
+      mutationResponse,
+      projectId,
+    );
+    if (!result.business_no) {
+      // 回查只认内部 ID；找不到业务号则保留待核对，不重复创建。
+      const businessNo = await issuedBusinessNo(projectId, result.id);
+      return businessNo
+        ? { status: "confirmed", irId: businessNo, id: result.id }
+        : { status: "pending", id: result.id };
+    }
+    return { status: "confirmed", irId: result.business_no, id: result.id };
+  } catch (error) {
+    if (cloudDragonWriteDefinitelyFailed(error)) throw error;
+    // 调用已发出但结果不明时返回待核对，交给目录回查，不自动重发。
+    return { status: "pending" };
+  }
+}
+
+export async function deleteCloudDragonRequirement(target: {
+  projectId: string;
+  irId: string;
+  domain: string;
+}): Promise<AIReqRequirementMutationResult> {
+  if (process.env["ZCODE_CLOUDDRAGON_MODE"] === "disabled")
+    throw businessRule("红区通过交接文件读取需求，不连接云龙。");
+  if (!cloudDragonDeleteSupported())
+    throw businessRule("正式删除接口待正式确认，暂不可用。");
+  try {
+    await runCloudDragon(
+      ["ir", "delete", target.irId, "--domain", target.domain, "--compact"],
+      mutationResponse,
+      target.projectId,
+    );
+  } catch (error) {
+    if (cloudDragonWriteDefinitelyFailed(error)) throw error;
+    // 退出、超时或回执不明都不能当成未写入，继续按目录回查。
+  }
+  const listed = await irStillListed(target);
+  // 回读不可用时不能确认删除；IR 仍在也只保留待核对，不谎报成功。
+  return listed === false
+    ? { status: "confirmed", irId: target.irId }
+    : { status: "pending", irId: target.irId };
 }

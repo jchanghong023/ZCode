@@ -12,7 +12,6 @@ import type {
   AIReqWorkspace,
 } from "@zcode/services/aireq";
 import { productionStore } from "./production-store.js";
-import { AIREQ_BACKEND } from "./backend.js";
 import { AIREQ_WORKSPACE_IDENTITY } from "./session-refs.js";
 import { mapProjectSettings, readProjectSetting } from "./project-settings.js";
 import {
@@ -167,8 +166,13 @@ export function projectLiveDocuments(requirements: readonly RequirementGroup[]) 
     }
   }
   function isConfirmed(requirement: RequirementGroup): boolean {
-    if (!requirement.documentHistory.length) return false;
     const live = liveFacts.get(requirement);
+    if (productionStore().zone === "red") {
+      // 红区按黄区交接来的需求正文确认统计，不用本区方案定版冒充「曾定版」。
+      return (live?.irDocument ?? requirement.irDocument)?.lastConfirmedVersion !== undefined;
+    }
+    // 黄区按 IR 统计：当前版本或任一历史快照确认过即算一次；新草稿不撤销记录。
+    if (requirement.documentHistory.some((snapshot) => Boolean(snapshot.confirmation))) return true;
     // 跨项目统计也采用隔离读取，一个异常目录不会打断整个工作流。
     return Boolean((live ? live.documentVersion : read(requirement).version)?.confirmation);
   }
@@ -245,7 +249,6 @@ export function projectDirectory(state: WorkflowState): {
   projects: Pick<AIReqProject, "id" | "name">[];
   sessions: Pick<NativeSessionRef, "projectId" | "sessionId">[];
   workspaces: Record<string, AIReqWorkspace>;
-  skillDesignWorkspacePath: string;
 } {
   const entries = mapProjectSettings((project) => ({
     project: { id: project.id, name: project.name },
@@ -261,7 +264,6 @@ export function projectDirectory(state: WorkflowState): {
     workspaces: Object.fromEntries(
       entries.map(({ project, workspace }) => [project.id, workspace]),
     ),
-    skillDesignWorkspacePath: AIREQ_BACKEND.configDirectory,
   };
 }
 

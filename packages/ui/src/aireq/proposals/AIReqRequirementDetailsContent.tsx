@@ -14,14 +14,12 @@ import { Button } from "@/components/ui/button.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog.js";
 import {
   Dialog,
@@ -45,6 +43,10 @@ import {
 } from "../contract.js";
 import { primaryDiscussionAgent } from "../proposalRoutes.js";
 import { useAIReqDataSource, useDocumentCommentDelivery } from "../data-source.js";
+import {
+  AIReqDocumentSendActions,
+  AIReqDocumentSendStatus,
+} from "./AIReqDocumentSendControls.js";
 import { AIReqMarkdownDocument } from "./AIReqMarkdownDocument.js";
 import { AIReqRequirementFields } from "./AIReqRequirementFields.js";
 import { AIReqIRFieldEditor } from "./AIReqIRFieldEditor.js";
@@ -339,7 +341,6 @@ function RequirementComments({
     pending: boolean;
   }>({ pending: true });
   const canSendDocument = hasDevelopmentAccess(useAIReq()?.view, getEmployeeId(), projectId);
-  const permissionHintId = useId();
   const [body, setBody] = useState("");
   const [writing, setWriting] = useState<CommentWrite>();
   const [feedback, setFeedback] = useState<CommentFeedback>();
@@ -512,104 +513,22 @@ function RequirementComments({
             )}
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {read.items && !canSendDocument && (
-              <p id={permissionHintId} className="text-ui-caption text-foreground-subtle">
-                {zh ? "只有本项目开发成员可以发送需求正文。" : "Only project developers can post."}
-              </p>
-            )}
-            {read.items &&
-              (document.phase === "remaining" ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={writeBlocked || !canSendDocument}
-                  aria-describedby={!canSendDocument ? permissionHintId : undefined}
-                  onClick={() => void delivery.send(source)}
-                >
-                  {zh
-                    ? `补发剩余 ${document.total - document.sent} 条`
-                    : `Send remaining ${document.total - document.sent}`}
-                </Button>
-              ) : (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      aria-describedby={!canSendDocument ? permissionHintId : undefined}
-                      disabled={writeBlocked || !canSendDocument || document.phase === "unknown"}
-                    >
-                      {zh ? "将本需求正文发到云龙评论" : "Post document to CloudDragon"}
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent overlayClassName="z-[70]" className="z-[70]">
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>
-                        {zh ? "将需求正文发到云龙评论？" : "Post to CloudDragon?"}
-                      </AlertDialogTitle>
-                      <AlertDialogDescription>
-                        {zh
-                          ? "将本需求最新已保存的正文全文发送为云龙评论，草稿也会发送。"
-                          : "Posts the full saved document, including drafts."}
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>{zh ? "取消" : "Cancel"}</AlertDialogCancel>
-                      <AlertDialogAction
-                        type="button"
-                        disabled={writeBlocked || !canSendDocument || document.phase === "unknown"}
-                        onClick={() => void delivery.send(source)}
-                      >
-                        {zh ? "确认发送" : "Confirm and post"}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              ))}
+            <AIReqDocumentSendActions
+              visible={Boolean(read.items)}
+              document={document}
+              canSendDocument={canSendDocument}
+              disabled={writeBlocked}
+              zh={zh}
+              onPrepare={() => void delivery.prepare(source)}
+              onSend={() => void delivery.send(source)}
+            />
             <Button type="submit" disabled={writeBlocked || !body.trim()}>
               {writing === "add" ? (zh ? "发布中…" : "Posting…") : zh ? "发表评论" : "Post comment"}
             </Button>
           </div>
         </div>
       </form>
-      {document.phase !== "idle" && (
-        <p
-          role={
-            ["read-error", "unavailable", "unknown", "remaining"].includes(document.phase)
-              ? "alert"
-              : "status"
-          }
-          className="text-ui-caption text-foreground-subtle"
-        >
-          {document.phase === "loading" &&
-            (zh ? "正在读取最新需求文档…" : "Reading the latest saved document…")}
-          {document.phase === "unavailable" &&
-            (zh
-              ? "此 IR 尚无可发送的需求文档正文。"
-              : "This IR has no readable requirements document to send.")}
-          {document.phase === "read-error" &&
-            formatUserFacingError(
-              document.failure,
-              zh ? "读取需求文档失败。" : "Could not read the requirements document.",
-            )}
-          {document.phase === "sending" &&
-            (zh
-              ? `正在发送 V${document.version}，已发送 ${document.sent}/${document.total} 条。`
-              : `Sending V${document.version}: ${document.sent}/${document.total} posted.`)}
-          {document.phase === "unknown" &&
-            (zh
-              ? `已发送 ${document.sent}/${document.total} 条，第 ${document.sent + 1} 条写入未确认，暂不能补发。请重新加载评论核对。`
-              : `${document.sent}/${document.total} posted. Part ${document.sent + 1} is unconfirmed and cannot be resent yet. Reload comments to check.`)}
-          {document.phase === "remaining" &&
-            (zh
-              ? `V${document.version} 已发送 ${document.sent}/${document.total} 条，剩余部分等待补发。`
-              : `V${document.version}: ${document.sent}/${document.total} posted. The remaining parts can be sent manually.`)}
-          {document.phase === "done" &&
-            (zh
-              ? `需求文档 V${document.version} 已发送，共 ${document.total} 条评论。`
-              : `Requirements V${document.version} posted in ${document.total} comment(s).`)}
-        </p>
-      )}
+      <AIReqDocumentSendStatus document={document} zh={zh} />
       {read.pending && (
         <p role="status" className="text-ui-caption text-foreground-subtle">
           {zh ? "正在加载评论…" : "Loading comments…"}

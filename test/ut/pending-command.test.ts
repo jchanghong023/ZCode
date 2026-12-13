@@ -181,9 +181,9 @@ describe("frontend pending message recovery", () => {
     };
   }
 
-  it("drops only the legacy Skill session receipts and checks fresh commands only in the same page", async () => {
-    const sessionId = "skill-design:yellow:private-session";
-    const legacy = command("old-skill-message", sessionId);
+  it("drops only the legacy session receipts and checks fresh commands only in the same page", async () => {
+    const sessionId = "private-session";
+    const legacy = command("old-session-message", sessionId);
     const other = command("other-session-message");
     const persisted = new PendingCommandRegistry({ storage });
     for (const envelope of [legacy, other]) {
@@ -203,7 +203,7 @@ describe("frontend pending message recovery", () => {
     ]);
 
     const currentPage = new PendingCommandRegistry({ storage: null });
-    const fresh = command("fresh-skill-message", sessionId);
+    const fresh = command("fresh-session-message", sessionId);
     currentPage.record(fresh, { workspace });
     currentPage.applyAck(fresh, discardedAck(fresh));
     await currentPage.reconcileSession(sessionId, query);

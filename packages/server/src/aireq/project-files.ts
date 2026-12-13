@@ -24,6 +24,7 @@ import {
   toNamespacedPath,
 } from "node:path";
 import {
+  AIREQ_DOCUMENT_PATHS,
   AIREQ_MATERIAL_ROOT,
   aireqIrRoot,
   aireqMaterialPath,
@@ -233,6 +234,52 @@ export function publishImportedRequirement(
   const stage = mkdtempSync(join(target, ".requirements-"));
   try {
     const file = join(stage, "requirements.md");
+    writeFileSync(file, bytes, { mode: 0o644 });
+    chmodSync(file, 0o644);
+    renameSync(file, output);
+  } finally {
+    discardSnapshot(stage);
+  }
+}
+
+/** 恢复单个受管材料：提交前再次核对当前摘要，成功后原子替换；不触碰定版快照与个人文件。 */
+export function restoreManagedMaterial(
+  documents: string,
+  irId: string,
+  path: string,
+  expectedSha256: string,
+  content: string,
+): void {
+  const root = aireqIrRoot(irId);
+  if (!path.startsWith(`${root}/`)) throw businessRule("恢复目标路径无效。");
+  const parts = path.slice(root.length + 1).split("/");
+  const srId = parts.length === 2 ? parts[0] : undefined;
+  const name = parts.at(-1);
+  if (
+    parts.length < 1 ||
+    parts.length > 2 ||
+    !name ||
+    !(name === "sr-dependencies.json" || name in AIREQ_DOCUMENT_PATHS) ||
+    (srId !== undefined && !isProjectPathSegment(srId)) ||
+    aireqMaterialPath(irId, name, srId) !== path
+  )
+    throw businessRule("恢复目标路径无效。");
+  const irPath = irDirectory(documents, irId).path;
+  if (!irPath) throw businessRule("需求文档目录不可访问。");
+  const directoryPath = srId === undefined ? irPath : join(irPath, srId);
+  directory(directoryPath);
+  const output = join(directoryPath, name);
+  const current = lstatSync(output, { throwIfNoEntry: false });
+  if (!current?.isFile()) throw businessRule("目标文件不存在或不是普通文件。");
+  const bytes = Buffer.from(content);
+  const existing = readFileSync(output);
+  if (createHash("sha256").update(existing).digest("hex") !== expectedSha256)
+    throw businessRule("目标在核对期间已被修改，请重新读取当前版本。");
+  if (existing.equals(bytes)) return;
+  createSharedDirectories(directoryPath);
+  const stage = mkdtempSync(join(directoryPath, ".restore-"));
+  try {
+    const file = join(stage, name);
     writeFileSync(file, bytes, { mode: 0o644 });
     chmodSync(file, 0o644);
     renameSync(file, output);

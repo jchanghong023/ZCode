@@ -67,10 +67,11 @@ function containsDirectory(root: string, candidate: string): boolean {
 export function saveProjectRepository(
   input: AIReqRemoteRepositoryInput,
   importedRequirementIds: (projectId: string) => readonly string[],
-  commitReceipt?: () => void,
+  commitReceipt: (() => void) | undefined,
+  assertWritable: () => void,
 ): Promise<boolean> {
   const save = projectSaves.then(() =>
-    prepareAndSaveRepository(input, importedRequirementIds, commitReceipt),
+    prepareAndSaveRepository(input, importedRequirementIds, commitReceipt, assertWritable),
   );
   projectSaves = save.then(
     () => {},
@@ -82,7 +83,8 @@ export function saveProjectRepository(
 async function prepareAndSaveRepository(
   input: AIReqRemoteRepositoryInput,
   importedRequirementIds: (projectId: string) => readonly string[],
-  commitReceipt?: () => void,
+  commitReceipt: (() => void) | undefined,
+  assertWritable: () => void,
 ): Promise<boolean> {
   const id = input.projectId;
   // 项目身份由云龙目录提供，仓库配置不能凭请求创建或重命名项目。
@@ -93,8 +95,10 @@ async function prepareAndSaveRepository(
   const repositoryUrl = input.repositoryUrl.trim();
   const defaultBranch = input.defaultBranch.trim();
   const store = productionStore();
-  // 黄区页面只保存工作目录，保留已有调用写入的仓库配置。
-  const directoryOnly = store.zone === "yellow" && !repositoryUrl && !defaultBranch;
+  // 黄区只能改工作目录：提交非空仓库字段直接拒绝，不覆盖既有仓库配置。
+  if (store.zone === "yellow" && (repositoryUrl || defaultBranch))
+    throw businessRule("黄区只能修改工作目录，不能提交仓库地址或默认分支。");
+  const directoryOnly = store.zone === "yellow";
   const givenDirectory = input.workDirectory.trim();
   const workDirectory = resolve(givenDirectory);
   if (
@@ -164,6 +168,8 @@ async function prepareAndSaveRepository(
     if (error instanceof Error && "publicMessage" in error) throw error;
     throw businessRule("无法准备项目工作目录，请检查服务端路径和写入权限。");
   }
+  // 异步准备目录期间名单可能变化，提交前按本次工号再次核实权限。
+  assertWritable();
   const entry = {
     repositoryUrl: nextRepositoryUrl,
     defaultBranch: nextDefaultBranch,

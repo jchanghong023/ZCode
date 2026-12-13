@@ -1,16 +1,100 @@
 import { aireqMaterialPath } from "@zcode/services/aireq";
+import { businessRule } from "./errors.js";
+import { readConfirmedRequirementSnapshot } from "./document-versions.js";
+import type { RequirementListSnapshot } from "./requirement-list-transfer.js";
 import { decodeHTMLStrict } from "entities";
 import { cloudDragonProposalFields, type CloudDragonRequirement } from "./clouddragon.js";
 import { sessionRef } from "./session-refs.js";
-import { projectSettingsForSource } from "./project-settings.js";
+import { projectSettingsForSource, readProjectSetting } from "./project-settings.js";
 import { productionStore } from "./production-store.js";
-import type { ReceivedCatalogue, TransferPackage } from "./file-exchange.js";
+import { confirmedRequirementBody, type ReceivedCatalogue, type TransferPackage } from "./file-exchange.js";
 import type { Project, RequirementGroup, WorkflowState } from "./workflow-state.js";
 
+const mergedCatalogues = new WeakMap<
+  AIReqCatalogue,
+  { live: WorkflowState; merged: WorkflowState }
+>();
+
+export function mergeCatalogue(catalogue: AIReqCatalogue, state: WorkflowState): WorkflowState {
+  const cached = mergedCatalogues.get(catalogue);
+  if (cached?.live === state) return cached.merged;
+  const requirementKey = (item: RequirementGroup) => JSON.stringify([item.projectId, item.id]);
+  const current = new Map(state.requirements.map((item) => [requirementKey(item), item]));
+  const merged = {
+    ...state,
+    projects: catalogue.projects.map((project) => {
+      const live = readProjectSetting(project.id);
+      return live ? { ...live, name: project.name } : project;
+    }),
+    requirements: catalogue.requirements.map((item) => {
+      const live = current.get(requirementKey(item));
+      return live && live !== item
+        ? {
+            ...item,
+            revision: live.revision,
+            irDocument: live.irDocument,
+            documentHistory: live.documentHistory,
+            documentReviews: live.documentReviews,
+            documentRestore: live.documentRestore,
+            sessions: live.sessions,
+            srIds: live.srIds,
+          }
+        : item;
+    }),
+  };
+  mergedCatalogues.set(catalogue, { live: state, merged });
+  return merged;
+}
+
+export function buildRequirementList(catalogue: AIReqCatalogue, requirements: readonly RequirementGroup[]): RequirementListSnapshot {
+  if (catalogue.failures.length)
+    throw businessRule("部分云龙项目读取失败，请刷新项目后重试全量同步。");
+  const projects: RequirementListSnapshot["projects"] = catalogue.projects.map(({ id, name }) => ({
+    projectId: id,
+    projectName: name,
+    requirements: [],
+  }));
+  const byProject = new Map(
+    projects.map((project) => [
+      project.projectId,
+      { project, current: new Map<string, RequirementGroup>() },
+    ]),
+  );
+  for (const row of requirements) {
+    if (catalogue.details.get(row.projectId)?.has(row.id))
+      byProject.get(row.projectId)?.current.set(row.id, row);
+  }
+  for (const item of catalogue.requirements) {
+    const target = byProject.get(item.projectId);
+    if (!target) continue;
+    const source = catalogue.details.get(item.projectId)?.get(item.id);
+    if (!source || source.businessNo !== item.id)
+      throw businessRule("交接缺少与 IR 业务号相符的云龙原始记录。");
+    // 云龙目录只固定范围和来源字段；即使 IR 移出目录，工作流也保留其材料和确认历史。
+    const requirement = target.current.get(item.id)!;
+    // 交接只取最近一次确有正式正文的定版快照；当前文件里的草稿不参与交接。
+    const confirmed = readConfirmedRequirementSnapshot(requirement);
+    target.project.requirements.push({
+      source,
+      domainName: item.cloudFields?.domain,
+      ...(confirmed
+        ? { requirementsMarkdown: confirmed.markdown, irDocument: confirmed.irDocument }
+        : {}),
+    });
+  }
+  return { projects };
+}
+
+export interface AIReqCloudDomain {
+  id: string;
+  name?: string;
+}
 export interface AIReqCatalogue {
   projects: Project[];
   requirements: RequirementGroup[];
   details: ReadonlyMap<string, ReadonlyMap<string, CloudDragonRequirement>>;
+  /** 云龙目录的完整需求域，包含尚无 IR 的空域；按项目 ID 分组。 */
+  domains?: ReadonlyMap<string, readonly AIReqCloudDomain[]>;
   synchronizedDetails?: AIReqCatalogue["details"];
   failures: string[];
 }
@@ -164,11 +248,16 @@ export function mergeRedSnapshot(
   const next = structuredClone(state);
   const changedDocuments: RequirementGroup[] = [];
   let activityChanged = false;
-  const priorMarkdown = new Map<string, string>();
+  const priorBodies = new Map<string, { markdown: string; version: number }>();
+  const priorFormat = previous?.data.format ?? 1;
   for (const project of previous?.data.projects ?? []) {
     for (const item of project.requirements) {
-      if (item.markdown !== undefined)
-        priorMarkdown.set(`${project.id}\u0000${item.source.businessNo}`, item.markdown);
+      const body = confirmedRequirementBody(item, priorFormat);
+      if (body)
+        priorBodies.set(`${project.id}\u0000${item.source.businessNo}`, {
+          markdown: body.markdown,
+          version: body.version,
+        });
     }
   }
   const byProject = new Map<string, Map<string, RequirementGroup>>();
@@ -180,26 +269,36 @@ export function mergeRedSnapshot(
   next.projects = accepted.data.projects.map(projectSettingsForSource);
   for (const project of accepted.data.projects) {
     const rows = byProject.get(project.id) ?? new Map<string, RequirementGroup>();
-    for (const { source: ir, domainName, markdown, irDocument } of project.requirements) {
+    for (const item of project.requirements) {
+      const { source: ir, domainName } = item;
       const record = mergeSourceRequirement(project.id, ir, domainName, rows.get(ir.businessNo));
-      const previousBody = priorMarkdown.get(`${project.id}\u0000${ir.businessNo}`);
-      if (markdown !== undefined) {
-        const previousActivity = record.irDocument;
-        const receivedActivity = irDocument ?? {};
-        const changedActivity =
-          !previousActivity ||
-          previousActivity.version !== receivedActivity.version ||
-          previousActivity.lastConfirmedVersion !== receivedActivity.lastConfirmedVersion ||
-          previousActivity.updatedAt !== receivedActivity.updatedAt;
-        if (changedActivity) {
-          record.irDocument = receivedActivity;
-          activityChanged = true;
-        }
-        if (markdown !== previousBody) {
-          record.revision++;
-          changedDocuments.push(record);
-        } else if (changedActivity) record.revision++;
+      const key = `${project.id}\u0000${ir.businessNo}`;
+      // 旧格式、草稿版本或比已接纳版本更旧的包只更新目录，不带入正文。
+      const body = confirmedRequirementBody(item, accepted.data.format);
+      const prior = priorBodies.get(key);
+      const currentVersion = record.irDocument?.version;
+      if (
+        !body ||
+        (prior !== undefined && body.version < prior.version) ||
+        (currentVersion !== undefined && body.version < currentVersion)
+      ) {
+        rows.set(ir.businessNo, record);
+        continue;
       }
+      const previousActivity = record.irDocument;
+      const changedActivity =
+        !previousActivity ||
+        previousActivity.version !== body.irDocument.version ||
+        previousActivity.lastConfirmedVersion !== body.irDocument.lastConfirmedVersion ||
+        previousActivity.updatedAt !== body.irDocument.updatedAt;
+      if (changedActivity) {
+        record.irDocument = body.irDocument;
+        activityChanged = true;
+      }
+      if (body.markdown !== prior?.markdown) {
+        record.revision++;
+        changedDocuments.push(record);
+      } else if (changedActivity) record.revision++;
       rows.set(ir.businessNo, record);
     }
     byProject.set(project.id, rows);

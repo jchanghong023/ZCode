@@ -14,9 +14,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog.js";
 import { SettingsGroupCard } from "@/settings/SettingsPageParts.js";
-import type { AIReqProject, AIReqSettingsDraftActions } from "../contract.js";
+import {
+  hasProjectRole,
+  type AIReqProject,
+  type AIReqSettingsDraftActions,
+} from "../contract.js";
 import { useAIReqDataSource } from "../data-source.js";
 import { useAIReq } from "../AIReqContext.js";
+import { getEmployeeId } from "../identity.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { AIReqProjectField } from "./AIReqProjectField.js";
 import { validateRepository, type ProjectFieldErrors } from "./projectValidation.js";
@@ -34,6 +39,10 @@ export function AIReqProjectSettings({
   const source = useAIReqDataSource();
   const ai = useAIReq();
   const showRepository = source.capabilities.canConfigureProjectRepository;
+  const employeeId = getEmployeeId();
+  // 两区共享配置只允许本项目开发成员或内置管理员修改；其余准入成员只读。
+  const canEdit = (projectId: string) =>
+    hasProjectRole(ai?.view, projectId, employeeId, "development");
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
   const [draft, setDraft] = useState<ProjectDraft>();
@@ -242,7 +251,7 @@ export function AIReqProjectSettings({
                 </div>
                 <Button
                   variant="outline"
-                  disabled={!canSaveRepository}
+                  disabled={!canSaveRepository || !canEdit(project.id)}
                   onClick={(event) => openProject(project, event.currentTarget)}
                 >
                   {zh ? "编辑配置" : "Edit configuration"}

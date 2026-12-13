@@ -24,6 +24,10 @@ import {
   type AIReqWorkflowResult,
   type AIReqObjectRef,
   type AIReqRequirementFieldEdit,
+  type AIReqCreateRequirementInput,
+  type AIReqDeleteRequirementInput,
+  type AIReqDocumentCommentPart,
+  type AIReqRestoreDocumentInput,
 } from "@zcode/services/aireq";
 import { AIReqNativeBusiness } from "./native-business.js";
 import { withAIReqIdentity, validateAIReqIdentity, currentIdentity } from "./identity.js";
@@ -35,6 +39,8 @@ import {
   readIRRequirementDetails,
   projectIRRequirementDetails,
   requireCatalogueRequirement,
+  requireCloudDragonDomain,
+  requireWorkflowRequirement,
   readCatalogue,
   invalidateCloudCatalogueAfterEdit,
   type AIReqCatalogue,
@@ -43,6 +49,7 @@ import {
   readAIReqProjectWorkspaces,
   readWorkflowRevision,
   validateCurrentDocumentVersion,
+  restoreDocumentVersion,
   applyWorkflowAction,
   importProjectRoleMembers,
   workflowChanges,
@@ -52,16 +59,24 @@ import {
   captureRequirementList,
 } from "./workflow.js";
 import * as prompts from "./personalization.js";
-import * as skills from "./skill-design.js";
+import { addDocumentCommentPart } from "./document-comment-parts.js";
 import { saveProjectRepository } from "./project-settings.js";
 import {
   addCloudDragonComment,
+  createCloudDragonRequirement,
+  deleteCloudDragonRequirement,
   deleteCloudDragonComment,
   editCloudDragonRequirement,
   readCloudDragonComments,
   readCloudDragonEditableFields,
 } from "./clouddragon.js";
-import { moveRequirementEditHistory, recordRequirementEdit } from "./requirement-operations.js";
+import {
+  clearRequirementMutation,
+  moveRequirementEditHistory,
+  readRequirementMutation,
+  recordRequirementEdit,
+  saveRequirementMutation,
+} from "./requirement-operations.js";
 import { installCloudRequirement } from "./catalogue-source.js";
 import { validateAIReqRemoteCall } from "./validation.js";
 import {
@@ -154,7 +169,6 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       this.changed.fire({ type: "workflow" });
       this.presence.refreshEmployeeNames();
     });
-    skills.onSkillDesignSupplement((sessionId) => this.changed.fire({ type: "skills", sessionId }));
     const add = (path: string, fn: (...args: never[]) => unknown) =>
       this.methods.set(path, (...args) => Reflect.apply(fn, undefined, args));
     add("readPresence", () => this.presence.read());
@@ -176,6 +190,44 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       return { ...target, domain };
     };
     const editingRequirements = new Set<string>();
+    const mutateRequirement = async (
+      input: AIReqCreateRequirementInput | AIReqDeleteRequirementInput,
+    ) => {
+      if (this.store.zone !== "yellow") throw businessRule("红区只能查看交接的需求。");
+      const actor = currentIdentity()!;
+      const { projectId, operationId } = input;
+      requireSolutionAccess(projectId);
+      const previous = readRequirementMutation(actor, operationId, input);
+      if (previous) return previous;
+      const catalogue = (this.currentPage.getStore() ?? this.defaultPage).catalogue;
+      if (!catalogue) throw businessRule("请先加载当前项目后再操作。");
+      if ("domainId" in input) requireCloudDragonDomain(projectId, input.domainId, catalogue);
+      const deletion = "irId" in input
+        ? { projectId, irId: input.irId, domain: requireCatalogueRequirement(input, catalogue).domain }
+        : undefined;
+      const key = deletion && JSON.stringify([projectId, deletion.irId]);
+      if (key && editingRequirements.has(key)) throw businessRule("该需求正在处理，请稍后操作。");
+      // 云龙不参与本地事务；先留下待核对回执，防止断线或重启后再次创建或删除。
+      saveRequirementMutation(actor, operationId, input, { status: "pending" });
+      if (key) editingRequirements.add(key);
+      try {
+        const result = await ("domainId" in input
+          ? createCloudDragonRequirement(input)
+          : deleteCloudDragonRequirement(deletion!)
+        ).catch((error) => {
+          // 已调用但结果未知时端口返回 pending；仅明确未提交才可释放操作编号。
+          clearRequirementMutation(actor, operationId);
+          throw error;
+        });
+        saveRequirementMutation(actor, operationId, input, result);
+        await invalidateCloudCatalogueAfterEdit();
+        return result;
+      } finally {
+        if (key) editingRequirements.delete(key);
+      }
+    };
+    add("requirements.create", mutateRequirement);
+    add("requirements.delete", mutateRequirement);
     add("requirements.editableFields", async (target: AIReqObjectRef) => {
       const page = this.currentPage.getStore() ?? this.defaultPage;
       const scope = await editTarget(target, page);
@@ -244,11 +296,19 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     add("requirementComments.add", async (target: AIReqObjectRef, body: string) =>
       addCloudDragonComment(await commentTarget(target), body),
     );
-    add("requirementComments.addDocumentPart", async (target: AIReqObjectRef, body: string) => {
-      const scope = await commentTarget(target);
-      requireDevelopmentAccess(scope.projectId);
-      return addCloudDragonComment(scope, body);
-    });
+    add(
+      "requirementComments.addDocumentPart",
+      async (target: AIReqObjectRef, part: AIReqDocumentCommentPart) => {
+        const scope = await commentTarget(target);
+        requireDevelopmentAccess(scope.projectId);
+        return addDocumentCommentPart(
+          requireWorkflowRequirement(target),
+          scope,
+          part,
+          addCloudDragonComment,
+        );
+      },
+    );
     add("requirementComments.delete", async (target: AIReqObjectRef, commentId: string) =>
       deleteCloudDragonComment(await commentTarget(target), commentId),
     );
@@ -275,6 +335,20 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       this.workflow(target, await this.catalogueForPage(true)),
     );
     add("validateDocumentVersion", validateCurrentDocumentVersion);
+    add("documents.restore", async (input: AIReqRestoreDocumentInput) => {
+      requireCatalogueRequirement(input, await this.catalogueForPage());
+      requireSolutionAccess(input.projectId);
+      const { employeeId, clientId } = currentIdentity()!;
+      const key = "document-restore-receipt:" + JSON.stringify([employeeId, clientId, input.operationId]);
+      const digest = digestValue([input.projectId, input.irId, input.version, input.path, input.expected]);
+      const committed = this.store.get<string>(key);
+      if (committed !== undefined) {
+        if (committed !== digest) throw businessRule("操作编号不能复用于不同输入，请重新操作。");
+        return;
+      }
+      restoreDocumentVersion(input);
+      this.store.set(key, digest);
+    });
     add("command", (action: AIReqCommand, target: AIReqCommandTarget, revision: number) =>
       this.command(action, target, revision),
     );
@@ -303,19 +377,13 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       prompts.saveAgentPrompts(value, revision);
       this.changed.fire({ type: "prompts" });
     });
-    add("skillDesign.session", skills.skillDesignSession);
-    add("skillDesign.read", skills.readSkillDesign);
-    add("skillDesign.saveDraft", skills.saveSkillDesignDraft);
-    add("skillDesign.prompt", skills.prepareSkillDesignPrompt);
-    add("skillDesign.readPreview", skills.readSkillDesignPreview);
-    add("skillDesign.listSkills", skills.listSkillDesignPaths);
-    add("skillDesign.savePreview", skills.saveSkillDesignPreview);
   }
   private saveRepository(input: Parameters<typeof saveProjectRepository>[0]): Promise<unknown> {
     const identity = currentIdentity();
     const operationId = input.operationId;
     if (!identity || !operationId.trim() || operationId.length > 200)
       throw businessRule("操作身份无效，请重新进入工作区。");
+    requireDevelopmentAccess(input.projectId);
     const key =
       "repository-receipt:" + JSON.stringify([identity.employeeId, identity.clientId, operationId]);
     const digest = digestValue({ ...input, expectedRevision: undefined });
@@ -332,9 +400,12 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     const page = this.currentPage.getStore() ?? this.defaultPage;
     if (!page.catalogue?.projects.some(({ id }) => id === input.projectId))
       throw businessRule("当前页面未加载该云龙项目，请刷新项目后重试。");
-    const result = saveProjectRepository(input, readImportedProjectRequirementIds, () => {
-      this.store.set(key, digest);
-    }).then((changed) => {
+    const result = saveProjectRepository(
+      input,
+      readImportedProjectRequirementIds,
+      () => this.store.set(key, digest),
+      () => requireDevelopmentAccess(input.projectId),
+    ).then((changed) => {
       if (changed) notifyProjectSettingsChanged();
       this.pendingOperations.delete(key);
     });
@@ -483,10 +554,6 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
         },
         prompts: prompts.readAgentPrompts(),
         projects: { workspaces: readAIReqProjectWorkspaces(catalogue) },
-        skillDesignStorage: {
-          workspacePath: AIREQ_BACKEND.configDirectory,
-          sharedSkillsDirectory: AIREQ_BACKEND.userSkillsDirectory,
-        },
       };
     });
   }
@@ -500,16 +567,10 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       this.currentPage.run(page, async () => {
         assertAIReqEmployeeAllowed(identity.employeeId);
         validateAIReqRemoteCall(path, args);
-        if (path.startsWith("skillDesign.") && path !== "skillDesign.session")
-          skills.assertSkillSession(String(args[0]));
         const method = this.methods.get(path);
         if (!method) throw businessRule("此操作不可用，请刷新页面后重试。");
         const result = await method(...args);
-        if (
-          path === "projects.saveRepository" ||
-          path === "prompts.save" ||
-          path === "skillDesign.savePreview"
-        ) {
+        if (path === "projects.saveRepository" || path === "prompts.save") {
           const actor = currentIdentity()!;
           logger.info(undefined, "Business operation succeeded", {
             employeeId: actor.employeeId,

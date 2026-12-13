@@ -10,13 +10,10 @@ import {
   type SettingsSectionId as Section,
 } from "@/lib/settingsNavigation.js";
 import { clearAIReqObjectLink, useAIReq } from "../AIReqContext.js";
-import type { AIReqSettingsDraftActions } from "../contract.js";
 import { AIReqProposalListActions } from "../proposals/AIReqProposalListActions.js";
 import { AIReqProposalTable } from "../proposals/AIReqProposalTable.js";
 import { AIReqProjectDocumentsPage } from "../projects/AIReqProjectDocumentsPage.js";
 import { AIREQ_SETTINGS_MAIN_ID, AIReqSettingsPage } from "../settings/AIReqSettingsPage.js";
-import { AIReqSkillDesignPage } from "../tools/AIReqSkillDesignPage.js";
-import { AIREQ_PAGE_CONTENT_CLASSNAME, AIREQ_PAGE_TITLE_CLASSNAME } from "./pageLayout.js";
 import { AIReqWorkspaceFooter } from "./AIReqWorkspaceFooter.js";
 import { AIReqWorkflowHelp } from "./AIReqWorkflowHelp.js";
 import { AIReqTopNavigation } from "./AIReqTopNavigation.js";
@@ -128,19 +125,11 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
   }, [settingsOpen]);
   const [settingsMounted, setSettingsMounted] = useState(false);
   const [proposalsMounted, setProposalsMounted] = useState(false);
-  const [skillMounted, setSkillMounted] = useState(false);
-  const [skillActions, setSkillActions] = useState<AIReqSettingsDraftActions | null>(null);
   const [settingsSection, setSettingsSection] = useState<Section>(
     readLastSettingsSectionPreference,
   );
   const [help, setHelp] = useState(false);
   const helpReturnFocus = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    if (ai.mainView === "skillDesign") {
-      setSkillMounted(true);
-      setSettingsMounted(true);
-    }
-  }, [ai.mainView]);
   useEffect(() => {
     if (ai.mainView === "proposals") setProposalsMounted(true);
   }, [ai.mainView]);
@@ -311,9 +300,9 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
                     <div role="status" className="m-auto">
                       {zh ? "正在读取项目…" : "Loading projects…"}
                     </div>
-                  ) : ai.mainView !== "skillDesign" ? (
+                  ) : (
                     content
-                  ) : null}
+                  )}
                   {(proposalsMounted || ai.mainView === "proposals") && (
                     <>
                       {ai.mainView === "proposals" && listLoading && listFeedback}
@@ -333,32 +322,6 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
                       </div>
                     </>
                   )}
-                  {skillMounted && (
-                    <div
-                      hidden={ai.mainView !== "skillDesign"}
-                      inert={ai.mainView !== "skillDesign" || settingsOpen}
-                      aria-hidden={ai.mainView !== "skillDesign"}
-                      className={
-                        ai.mainView === "skillDesign"
-                          ? "flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]"
-                          : "hidden"
-                      }
-                    >
-                      <div className={`${AIREQ_PAGE_CONTENT_CLASSNAME} shrink-0 pb-6 lg:pb-6`}>
-                        <h1 className={AIREQ_PAGE_TITLE_CLASSNAME}>
-                          {zh ? "Skill 设计" : "Skill design"}
-                        </h1>
-                      </div>
-                      <AIReqWorkspaceActiveContext.Provider
-                        value={ai.mainView === "skillDesign" && !settingsOpen}
-                      >
-                        <AIReqSkillDesignPage
-                          active={ai.mainView === "skillDesign" && !settingsOpen}
-                          onDraftActionsChange={setSkillActions}
-                        />
-                      </AIReqWorkspaceActiveContext.Provider>
-                    </div>
-                  )}
                 </div>
               </AIReqWorkspaceActiveContext.Provider>
             </div>
@@ -373,13 +336,12 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
           className={settingsOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}
         >
           <AIReqSettingsPage
-            active={settingsOpen || ai.mainView === "skillDesign"}
+            active={settingsOpen}
             section={settingsSection}
             onSectionChange={commitSettingsSection}
             onClose={ai.closeSettings}
             onHelp={openHelp}
             onNavigationGuardChange={guardChange}
-            skillActions={skillActions}
           />
         </div>
       )}

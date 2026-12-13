@@ -160,6 +160,31 @@ export interface AIReqRequirementEditReceipt {
   target: AIReqObjectRef;
   detail: AIReqRequirementDetails;
 }
+export interface AIReqCreateRequirementInput {
+  projectId: string;
+  domainId: string;
+  title: string;
+  operationId: string;
+}
+export interface AIReqDeleteRequirementInput extends AIReqObjectRef {
+  operationId: string;
+}
+export interface AIReqRequirementMutationResult {
+  status: "confirmed" | "pending";
+  irId?: string;
+  id?: string;
+}
+export interface AIReqDocumentCommentPart {
+  version: number;
+  batchId: string;
+  part: number;
+}
+export interface AIReqRestoreDocumentInput extends AIReqObjectRef {
+  version: number;
+  path: string;
+  expected: string;
+  operationId: string;
+}
 export const AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH = 10_000;
 export interface AIReqRequirementComment {
   id: string | null;
@@ -189,6 +214,7 @@ export interface AIReqFileVersion {
 export interface AIReqProject {
   id: string;
   name: string;
+  domains?: { id: string; name?: string }[];
   revision: number;
   defaultBranch: string;
   repositoryUrl?: string;
@@ -275,6 +301,12 @@ export interface AIReqIRDocumentActivity {
   version?: number;
   lastConfirmedVersion?: number;
 }
+/** 团队回合结束时记录的本区材料写入基线；停止或失败后用于核对恢复，不含正文。 */
+export interface AIReqDocumentRestoreBaseline {
+  sessionId: string;
+  capturedAt: string;
+  files: AIReqFileVersion[];
+}
 export interface AIReqRequirementGroup extends AIReqRequirementPersonnel {
   cloudFields?: AIReqCloudProposalFields;
   id: string;
@@ -293,6 +325,8 @@ export interface AIReqRequirementGroup extends AIReqRequirementPersonnel {
   irDocument?: AIReqIRDocumentActivity;
   documentHistory: AIReqDocumentSnapshot[];
   documentReviews: AIReqDocumentReview[];
+  /** 最近一轮原生写入的本区材料基线；停止或失败后供人工核对恢复。 */
+  documentRestore?: AIReqDocumentRestoreBaseline;
 }
 export interface AIReqOperationReceipt {
   operationId: string;
@@ -376,31 +410,6 @@ export interface AIReqWorkflowTarget {
   discussionPhase?: AIReqDiscussionAgent;
 }
 
-export interface AIReqSkillDesignSession {
-  sessionId: string;
-  workspaceIdentity: string;
-  temporaryDirectory: string;
-}
-
-export interface AIReqSkillDesignPreview {
-  name: string;
-  revision: number;
-  files: { path: string; content: string }[];
-  /** Receipt belongs to this exact generated revision; regeneration clears it. */
-  savedReceipt?: AIReqSkillSaveReceipt;
-}
-
-export interface AIReqSkillDesignDraft {
-  goal: string;
-  when: string;
-  inputs: string;
-  outputs: string;
-  boundaries: string;
-  references: string;
-  example: string;
-  notes: string[];
-}
-export type AIReqSkillDesignDraftFields = Omit<AIReqSkillDesignDraft, "notes">;
 export interface AIReqWorkspace {
   path?: string;
   identity: string;
@@ -408,8 +417,3 @@ export interface AIReqWorkspace {
   error?: string;
 }
 
-export interface AIReqSkillSaveReceipt {
-  path: string;
-  revision: number;
-  target: "project" | "user";
-}

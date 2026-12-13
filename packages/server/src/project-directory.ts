@@ -1,12 +1,7 @@
 // 修复原因：mention 只读同源业务/会话事实，不能恢复 demo 项目或枚举宿主文件系统。
 import { z } from "zod";
 import type { WebProjectService, WebProjectTree } from "@zcode/services";
-import {
-  assertSkillSession,
-  SKILL_DESIGN_SESSION_PREFIX,
-  skillDesignWorkspaceIdentity,
-  readProjectDirectory,
-} from "./aireq/contract.js";
+import { readProjectDirectory } from "./aireq/contract.js";
 import { businessRule } from "./aireq/errors.js";
 import { currentIdentity } from "./aireq/identity.js";
 import { isListedSession, type SessionRuntime, type SessionRecord } from "./native/runtime.js";
@@ -23,7 +18,6 @@ type Projection = {
   projects: WebProjectTree["projects"];
   workspaces: Workspace[];
   published: Map<string, Workspace>;
-  skillWorkspaces: Workspace[];
 };
 
 export class ProjectDirectoryService implements WebProjectService {
@@ -33,20 +27,13 @@ export class ProjectDirectoryService implements WebProjectService {
     const identity = currentIdentity();
     if (!identity) throw businessRule("连接身份或工作区无效，请重新进入工作区。");
     // 目录只需项目和 canonical 引用；逐项目走公开 readWorkflow 会嵌套重算全局进度与待办。
-    // owner 一次复制目录事实，权限仍由下方 actor、私有 Skill 和精确 workspace 校验承担。
+    // owner 一次复制目录事实，权限仍由下方 actor 和精确 workspace 校验承担。
     const directory = readProjectDirectory();
     const result: Projection = {
       actor: `${identity.employeeId}:${identity.clientId}`,
       projects: [],
       workspaces: [],
       published: new Map(),
-      skillWorkspaces: [
-        {
-          workspacePath: directory.skillDesignWorkspacePath,
-          workspaceIdentity: skillDesignWorkspaceIdentity("personal"),
-          projectId: null,
-        },
-      ],
     };
     const scopes = new Map<string, Workspace>();
     for (const project of directory.projects) {
@@ -61,16 +48,12 @@ export class ProjectDirectoryService implements WebProjectService {
       };
       scopes.set(projectId, scope);
       result.workspaces.push(scope);
-      result.skillWorkspaces.push({
-        ...scope,
-        workspaceIdentity: skillDesignWorkspaceIdentity(projectId),
-      });
       result.projects.push({
         id: projectId,
         name: project.name,
       });
     }
-    // canonical 资格由 owner 以当前项目、IR 和故障过滤一次裁决，不接纳私有/未知引用。
+    // canonical 资格由 owner 以当前项目、IR 和故障过滤一次裁决，不接纳未知引用。
     for (const ref of directory.sessions) {
       const scope = scopes.get(ref.projectId);
       if (scope) result.published.set(ref.sessionId, scope);
@@ -86,7 +69,7 @@ export class ProjectDirectoryService implements WebProjectService {
     if (!published && session.draftCreatorActor !== projection.actor) return undefined;
     const workspace =
       published ??
-      [...projection.workspaces, ...projection.skillWorkspaces].find(
+      projection.workspaces.find(
         (item) =>
           item.workspacePath === session.workspaceRef.workspacePath &&
           item.workspaceIdentity === session.workspaceRef.workspaceIdentity,
@@ -128,27 +111,9 @@ export class ProjectDirectoryService implements WebProjectService {
     const task = sessionDirectoryRequestSchema.parse(request);
     const projection = this.projection();
     const session = this.runtime.sessions.get(task.taskId);
-    let workspace: Workspace | undefined;
-    if (task.taskId.startsWith(SKILL_DESIGN_SESSION_PREFIX)) {
-      // Skill 归属和项目由 owner 校验；目录查询不打开或创建会话。
-      const stableIdentity = session?.workspaceRef.workspaceIdentity ?? task.workspaceIdentity;
-      const skillWorkspace = projection.skillWorkspaces.find(
-        (item) =>
-          item.workspacePath === task.workspacePath && item.workspaceIdentity === stableIdentity,
-      );
-      if (
-        skillWorkspace &&
-        assertSkillSession(task.taskId) === (skillWorkspace.projectId ?? "personal") &&
-        (!session ||
-          (session.workspaceRef.workspacePath === task.workspacePath &&
-            session.workspaceKey === stableIdentity))
-      )
-        workspace = skillWorkspace;
-    } else {
-      workspace = session
-        ? this.accessibleWorkspace(session, projection)
-        : projection.published.get(task.taskId);
-    }
+    const workspace = session
+      ? this.accessibleWorkspace(session, projection)
+      : projection.published.get(task.taskId);
     if (
       !workspace ||
       task.workspacePath !== workspace.workspacePath ||

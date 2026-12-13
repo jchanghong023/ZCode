@@ -11,14 +11,10 @@ import type {
   AIReqWorkflowResult,
   AIReqNativeSessionRef,
   AIReqRecentDiscussion,
-  AIReqSkillDesignDraft,
-  AIReqSkillDesignDraftFields,
-  AIReqSkillDesignPreview,
-  AIReqSkillDesignSession,
   AIReqWorkspace,
-  AIReqSkillSaveReceipt,
   AIReqRemoteRepositoryInput,
   AIReqMaterialReadRequest,
+  AIReqRestoreDocumentInput,
   AIReqDocumentValidation,
   AIReqObjectRef,
   AIReqRequirementDetails,
@@ -28,6 +24,10 @@ import type {
   AIReqRequirementComment,
   AIReqProposalTablePreferences,
   AIReqRequirementListSyncReceipt,
+  AIReqCreateRequirementInput,
+  AIReqDeleteRequirementInput,
+  AIReqRequirementMutationResult,
+  AIReqDocumentCommentPart,
 } from "./types.js";
 
 export interface AIReqBackendView {
@@ -43,24 +43,6 @@ export interface AIReqPromptServices {
   read(): { saved: Record<string, string>; draft: Record<string, string>; revision: number };
   updateDraft(value: Record<string, string>): void;
   save(value: Record<string, string>, expectedRevision: number): void | Promise<void>;
-}
-export interface AIReqSkillDesignServices {
-  readonly storage: { workspacePath: string; sharedSkillsDirectory: string };
-  session(projectId: string): AIReqSkillDesignSession | Promise<AIReqSkillDesignSession>;
-  read(sessionId: string): AIReqSkillDesignDraft | Promise<AIReqSkillDesignDraft>;
-  saveDraft(sessionId: string, value: AIReqSkillDesignDraftFields): void | Promise<void>;
-  subscribe(listener: (sessionId: string) => void): { dispose(): void };
-  prompt(sessionId: string, value: AIReqSkillDesignDraftFields): string | Promise<string>;
-  readPreview(
-    sessionId: string,
-  ): AIReqSkillDesignPreview | undefined | Promise<AIReqSkillDesignPreview | undefined>;
-  listSkills(sessionId: string): string[] | Promise<string[]>;
-  savePreview(
-    sessionId: string,
-    target: "project" | "user",
-    expectedPreviewRevision: number,
-    operationId: string,
-  ): Promise<AIReqSkillSaveReceipt>;
 }
 export interface AIReqDataSource {
   readSystemAllowlist(): Promise<AIReqAllowlist>;
@@ -95,6 +77,8 @@ export interface AIReqDataSource {
   listRecentDiscussions(): Promise<AIReqRecentDiscussion[]>;
   refreshProjects(target: AIReqWorkflowTarget): Promise<AIReqWorkflowView>;
   readRequirementDetails(target: AIReqObjectRef): Promise<AIReqRequirementDetails>;
+  createRequirement(input: AIReqCreateRequirementInput): Promise<AIReqRequirementMutationResult>;
+  deleteRequirement(input: AIReqDeleteRequirementInput): Promise<AIReqRequirementMutationResult>;
   readRequirementEditFields(target: AIReqObjectRef): Promise<AIReqEditableRequirementField[]>;
   editRequirementField(
     target: AIReqObjectRef,
@@ -105,7 +89,7 @@ export interface AIReqDataSource {
   addRequirementComment(target: AIReqObjectRef, body: string): Promise<AIReqRequirementComment>;
   addRequirementDocumentComment(
     target: AIReqObjectRef,
-    body: string,
+    part: AIReqDocumentCommentPart,
   ): Promise<AIReqRequirementComment>;
   deleteRequirementComment(target: AIReqObjectRef, commentId: string): Promise<null>;
   syncRequirementList(): Promise<AIReqRequirementListSyncReceipt>;
@@ -118,6 +102,7 @@ export interface AIReqDataSource {
     projectId: string;
     irId: string;
   }): Promise<AIReqDocumentValidation>;
+  restoreDocument(input: AIReqRestoreDocumentInput): Promise<void>;
   subscribeWorkflow(listener: () => void): () => void;
   command(
     action: AIReqAction,
@@ -143,5 +128,4 @@ export interface AIReqDataSource {
   dispose(): void | Promise<void>;
   projects?: AIReqProjectServices;
   prompts?: AIReqPromptServices;
-  skillDesign?: AIReqSkillDesignServices;
 }

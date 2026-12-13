@@ -1,5 +1,5 @@
 import { businessRule } from "./errors.js";
-import { aireqMaterialPath, type AIReqIdentity } from "@zcode/services/aireq";
+import { aireqMaterialPath } from "@zcode/services/aireq";
 import type { BusinessOmpTurn } from "./workflow-state.js";
 import {
   readNativeSessionContext,
@@ -7,14 +7,9 @@ import {
   prepareDocumentWorkspace,
   workflowChanges,
   requireSolutionAccess,
+  beginManagedMaterialTurn,
+  recordDocumentRestoreBaseline,
 } from "./workflow.js";
-import {
-  createSkillDesignTurn,
-  commitSkillDiscussion,
-  skillDesignBinding,
-  assertSkillSession,
-  SKILL_DESIGN_SESSION_PREFIX,
-} from "./skill-design.js";
 import { currentIdentity, withAIReqIdentity } from "./identity.js";
 import { productionStore } from "./production-store.js";
 import { configuredStorageDirectory, readProjectSetting } from "./project-settings.js";
@@ -56,7 +51,6 @@ export class AIReqNativeBusiness {
     // 草稿登记和收据要保留供重试，但其私有生命周期不能覆盖已接纳会话的共享读取。
     if (draft && draft.actor !== this.actorKey() && !this.isPublishedNativeSession(sessionId))
       throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
-    if (sessionId.startsWith(SKILL_DESIGN_SESSION_PREFIX)) return skillDesignBinding(sessionId);
     const ref = readNativeSessionContext(sessionId)?.ref;
     return ref?.runtimeModel;
   }
@@ -85,14 +79,6 @@ export class AIReqNativeBusiness {
     return () =>
       withAIReqIdentity(actor, () => {
         const draft = this.nativeDrafts.get(sessionId);
-        if (sessionId.startsWith(SKILL_DESIGN_SESSION_PREFIX)) {
-          try {
-            assertSkillSession(sessionId);
-            return true;
-          } catch {
-            return false;
-          }
-        }
         const ref = readNativeSessionContext(sessionId)?.ref;
         if (!ref) return draft?.actor === this.actorKey() && draft.exists();
         return true;
@@ -100,12 +86,10 @@ export class AIReqNativeBusiness {
   }
   assertNativeWritable(sessionId: string): void {
     if (!currentIdentity()) throw businessRule("连接身份无效，请重新进入工作区。");
-    if (sessionId.startsWith(SKILL_DESIGN_SESSION_PREFIX)) assertSkillSession(sessionId);
-    else this.requireDiscussion(sessionId);
+    this.requireDiscussion(sessionId);
   }
-  prepareNativeInput(sessionId: string): AIReqIdentity | undefined {
+  prepareNativeInput(sessionId: string): void {
     this.assertNativeWritable(sessionId);
-    if (sessionId.startsWith(SKILL_DESIGN_SESSION_PREFIX)) return currentIdentity();
     ensureProductionDiscussionBinding(sessionId);
   }
 
@@ -115,29 +99,11 @@ export class AIReqNativeBusiness {
     return target;
   }
 
-  async prepareOmpTurn(
-    sessionId: string,
-    text: string,
-    skillDesignActor?: AIReqIdentity,
-  ): Promise<BusinessOmpTurn> {
-    if (sessionId.startsWith(SKILL_DESIGN_SESSION_PREFIX)) {
-      if (!skillDesignActor) throw businessRule("技能设计会话缺少操作者。");
-      return withAIReqIdentity(skillDesignActor, () => {
-        const skill = createSkillDesignTurn(sessionId, text);
-        return {
-          cwd: skill.cwd,
-          options: skill.options,
-          prompt: skill.prompt,
-          dispose: async () => {},
-          commit: () =>
-            withAIReqIdentity(skillDesignActor, () =>
-              commitSkillDiscussion(sessionId, skill.finish()),
-            ),
-        };
-      });
-    }
+  async prepareOmpTurn(sessionId: string, text: string): Promise<BusinessOmpTurn> {
     const { ref } = this.requireDiscussion(sessionId);
     const cwd = prepareDocumentWorkspace(ref.projectId, ref.irId);
+    const before = beginManagedMaterialTurn(ref, ref.phase);
+    let completed = false;
     const context =
       ref.phase === "requirements"
         ? `当前 IR：${ref.irId}。`
@@ -148,8 +114,15 @@ export class AIReqNativeBusiness {
       cwd,
       options: { appendSystemPrompt: promptSnapshot ? `${context}\n${promptSnapshot}` : context },
       prompt: text,
-      // 材料由 OMP 直接保存；停止、失败或工号角色变化都不另行裁决文件或聊天结果。
-      dispose: async () => workflowChanges.fire(),
+      // 原生执行仅在成功且未取消时提交。正常改稿不开放中断恢复入口。
+      commit: () => {
+        completed = true;
+      },
+      dispose: async () => {
+        if (!completed && before && recordDocumentRestoreBaseline(ref, ref.phase, sessionId, before))
+          return;
+        workflowChanges.fire();
+      },
     };
   }
 

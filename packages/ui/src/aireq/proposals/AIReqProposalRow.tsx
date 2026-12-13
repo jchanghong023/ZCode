@@ -8,6 +8,7 @@ import {
   FileText,
   MessagesSquare,
   Pencil,
+  Trash2,
   X,
 } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
@@ -18,6 +19,10 @@ import { hasDevelopmentOrTestingRole, type AIReqRequirementGroup } from "../cont
 import { primaryDiscussionAgent } from "../proposalRoutes.js";
 import { useAIReqSidePane } from "../side-pane/AIReqSidePaneContext.js";
 import { AIReqCopyDocumentLinkButton } from "./AIReqCopyDocumentLinkButton.js";
+import {
+  AIReqProposalDeleteControl,
+  type AIReqProposalDeleteControlHandle,
+} from "./AIReqProposalDeleteControl.js";
 import { AIReqProposalDetails, AIReqProposalText } from "./AIReqProposalText.js";
 import { AIReqIRCellEdit, AIReqIRFieldEditor, AIReqIRQuickEdit } from "./AIReqIRFieldEditor.js";
 import { useAIReqDataSource } from "../data-source.js";
@@ -83,6 +88,7 @@ export function AIReqProposalRow({
     activeTab.releaseId === item.releaseId;
   const [actionsOpen, setActionsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const deleteControl = useRef<AIReqProposalDeleteControlHandle>(null);
   const editorId = useId();
   const rowRef = useRef<HTMLTableRowElement>(null);
   const focusDocuments = useRef(false);
@@ -474,6 +480,21 @@ export function AIReqProposalRow({
                     {detailsLabel}
                   </Button>
                 </AIReqProposalDetails>
+                {canEdit && (
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant="ghost"
+                    className="w-full justify-start gap-2 text-destructive"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      deleteControl.current?.open();
+                    }}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    {zh ? "删除云龙需求" : "Delete IR in CloudDragon"}
+                  </Button>
+                )}
                 <AIReqCopyDocumentLinkButton
                   workDirectory={
                     ai.view?.projects.find((project) => project.id === item.projectId)
@@ -487,6 +508,12 @@ export function AIReqProposalRow({
           </div>
         </td>
       </tr>
+      <AIReqProposalDeleteControl
+        ref={deleteControl}
+        item={item}
+        zh={zh}
+        actionTrigger={actionTrigger}
+      />
       {canEdit && editorOpen && (
         <tr className="border-b border-border bg-surface">
           <td colSpan={columns.length + 2} className="p-0">

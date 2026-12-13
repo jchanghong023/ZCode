@@ -1,0 +1,89 @@
+import {
+  documentCommentParts,
+  type AIReqDocumentCommentPart,
+  type AIReqObjectRef,
+  type AIReqRequirementComment,
+} from "@zcode/services/aireq";
+import { businessRule } from "./errors.js";
+import { readConfirmedRequirementSnapshot } from "./document-versions.js";
+import { getEmployeeId } from "./identity.js";
+import { productionStore } from "./production-store.js";
+import type { RequirementGroup } from "./workflow-state.js";
+
+type CommentScope = AIReqObjectRef & { domain: string };
+type AddComment = (scope: CommentScope, body: string) => Promise<AIReqRequirementComment>;
+
+/** 批次只记绑定与条数，不存正文；补发时按版本从定版快照重建同一条评论。 */
+interface BatchRecord {
+  projectId: string;
+  irId: string;
+  employeeId: string;
+  version: number;
+  partCount: number;
+}
+
+const batchKey = (batchId: string) => `document-comment-batch:${batchId}`;
+const unreadable = "该定版版本的需求正文不可读，请刷新后核对。";
+
+function confirmedMarkdown(requirement: RequirementGroup, version: number): string {
+  const snapshot = requirement.documentHistory.find(
+    (item) => item.number === version && item.confirmation,
+  );
+  const document = snapshot?.materials.find(
+    (file) => file.path === requirement.documentPath && file.kind === "ir" && !file.srId,
+  );
+  if (!document || document.error || document.content === undefined)
+    throw businessRule(document?.error ?? unreadable);
+  if (!document.content.trim() || document.content.includes("\0")) throw businessRule(unreadable);
+  return document.content;
+}
+
+/**
+ * 服务端按定版快照生成一条文档评论；不接受浏览器传来的正文。
+ * 新批次必须绑定当前最新定版版本；旧批次按自身版本补发，后续定版不改变其正文。
+ */
+export async function addDocumentCommentPart(
+  requirement: RequirementGroup,
+  scope: CommentScope,
+  part: AIReqDocumentCommentPart,
+  addComment: AddComment,
+): Promise<AIReqRequirementComment> {
+  if (!Number.isSafeInteger(part.part) || part.part < 1)
+    throw businessRule("分条序号无效，请重新发送。");
+  const employeeId = getEmployeeId();
+  const store = productionStore();
+  const key = batchKey(part.batchId);
+  const existing = store.get<BatchRecord>(key);
+  let batch: BatchRecord;
+  if (existing) {
+    if (
+      existing.projectId !== scope.projectId ||
+      existing.irId !== scope.irId ||
+      existing.employeeId !== employeeId ||
+      existing.version !== part.version
+    )
+      throw businessRule("批次与当前需求、版本或操作者不符，请重新确认发送。");
+    if (part.part > existing.partCount) throw businessRule("分条序号超出本次发送范围。");
+    batch = existing;
+  } else {
+    const confirmed = readConfirmedRequirementSnapshot(requirement);
+    const version = confirmed?.irDocument.lastConfirmedVersion;
+    if (version === undefined || version !== part.version)
+      throw businessRule("定版版本已变化，请重新核对后再发送。");
+    if (part.part !== 1) throw businessRule("请从第一条开始发送。");
+    const content = confirmedMarkdown(requirement, version);
+    batch = {
+      projectId: scope.projectId,
+      irId: scope.irId,
+      employeeId,
+      version,
+      partCount: documentCommentParts(scope.irId, version, content, part.batchId).length,
+    };
+    store.set(key, batch);
+  }
+  const content = confirmedMarkdown(requirement, batch.version);
+  const body = documentCommentParts(scope.irId, batch.version, content, part.batchId)[
+    part.part - 1
+  ]!;
+  return addComment(scope, body);
+}

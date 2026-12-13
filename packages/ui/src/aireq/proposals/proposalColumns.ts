@@ -158,20 +158,21 @@ const previousAdaptiveColumns: ProposalColumn[] = [
   "testingOwner",
   "version",
 ];
+// 进展与开发、测试分工固定可见；编号、当前责任人、停留时间和工作量按宽度补充。
 const priorityColumns: ProposalColumn[] = [
-  "process",
+  "id",
+  "owner",
   "dwellTime",
   "estimatedWorkloadManday",
-  "developmentOwner",
-  "testingOwner",
 ];
 const optionalColumns = new Set(priorityColumns);
 export const compactColumns: ProposalColumn[] = [
   "title",
-  "id",
-  "owner",
-  ...priorityColumns,
+  "process",
+  "developmentOwner",
+  "testingOwner",
   "version",
+  ...priorityColumns,
 ];
 export const detailedColumns: ProposalColumn[] = [...AIREQ_PROPOSAL_COLUMNS];
 export const defaultProposalSort: ProposalSort = { column: "date", direction: "descending" };
@@ -212,8 +213,10 @@ export function visibleProposalColumns(
   let remaining = availableWidth - baseWidth;
   const included = new Set<ProposalColumn>();
   for (const column of priorityColumns) {
+    if (!columns.includes(column)) continue;
     const width = proposalColumns[column].width;
-    if (remaining < width || !columns.includes(column)) continue;
+    // 按优先级依次补充：高优先级列放不下时后续列也不抢占宽度。
+    if (remaining < width) break;
     remaining -= width;
     included.add(column);
   }

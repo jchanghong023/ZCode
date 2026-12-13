@@ -127,7 +127,6 @@ type NativeInput = {
   context?: InputContext;
   documentReview?: AIReqNativeReviewWork;
   writer?: OmpSessionManager;
-  skillDesignActor?: ReturnType<AIReqNativeBridge["prepareNativeInput"]>;
 };
 type StandaloneChat = {
   actorKey(): string;
@@ -1194,7 +1193,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const context = await this.business?.prepareOmpTurn(
       session.sessionId,
       input.context?.args ?? input.text,
-      input.skillDesignActor,
     );
     try {
       signal.throwIfAborted();
@@ -1667,13 +1665,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     this.patchState(session, { queue: projectSessionQueue(session) });
   }
 
-  private queuedInput({
-    item,
-    context,
-    documentReview,
-    actor,
-    skillDesignActor,
-  }: QueuedInput): NativeInput {
+  private queuedInput({ item, context, documentReview, actor }: QueuedInput): NativeInput {
     return {
       commandId: item.sourceCommandId,
       clientId: item.clientId,
@@ -1683,7 +1675,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       conversationQuotes: item.conversationQuotes,
       context,
       documentReview,
-      skillDesignActor,
     };
   }
 
@@ -1942,7 +1933,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       : undefined;
     if (input) {
       this.applyNativeBinding(session);
-      input.skillDesignActor = this.business?.prepareNativeInput(sessionId);
+      this.business?.prepareNativeInput(sessionId);
     }
     this.business?.registerNativeDraft(
       sessionId,
@@ -2092,14 +2083,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         "待发送的消息过多，请等当前回合处理完成。",
       );
     this.applyNativeBinding(session);
-    input.skillDesignActor = this.business?.prepareNativeInput(session.sessionId);
+    this.business?.prepareNativeInput(session.sessionId);
     if (queued) {
       session.nextAdmissionSeq += 1;
       session.queuedInputs.push({
         item: queued,
         context,
         actor: this.actorKey(),
-        skillDesignActor: input.skillDesignActor,
       });
       this.patchQueue(session);
       if (delivery === "guide") this.storage.afterCommit(() => this.guideDispatch.get(session)?.());
@@ -2173,7 +2163,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         revisionAtDecision: session.revision,
       };
     }
-    // 校验目标会话；私有 Skill 设计仍要求原操作者。
+    // 校验目标会话仍由当前身份持有。
     if (envelope.type === "stop" || envelope.type === "renameSession")
       this.business?.assertNativeWritable(session.sessionId);
     switch (envelope.type) {
@@ -3523,7 +3513,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       workspace: params,
       allowSeed: false,
     });
-    // Skill 设计等私有业务会话的归属仍由业务 owner 校验，不能只核对 workspace。
+    // 会话归属仍由业务 owner 校验，不能只核对 workspace。
     this.business?.getNativeBinding(session.sessionId);
     return { authority: "session", skills: this.skillReferences(session.skills) };
   }

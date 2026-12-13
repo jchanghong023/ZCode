@@ -11,14 +11,14 @@ import type {
   AIReqMaterialReadRequest,
   AIReqDocumentValidation,
   AIReqWorkflowTarget,
-  AIReqSkillDesignDraft,
-  AIReqSkillDesignDraftFields,
-  AIReqSkillDesignPreview,
-  AIReqSkillDesignSession,
+  AIReqCreateRequirementInput,
+  AIReqDeleteRequirementInput,
+  AIReqRequirementMutationResult,
+  AIReqDocumentCommentPart,
+  AIReqRestoreDocumentInput,
   AIReqWorkflowView,
   AIReqWorkflowResult,
   AIReqWorkspace,
-  AIReqSkillSaveReceipt,
   AIReqRemoteRepositoryInput,
   AIReqObjectRef,
   AIReqRequirementDetails,
@@ -30,7 +30,7 @@ import type {
   AIReqRequirementListSyncReceipt,
 } from "./types.js";
 /** Typed operations on the existing binary Channel RPC. */
-export const AIREQ_CONTRACT_VERSION = 49;
+export const AIREQ_CONTRACT_VERSION = 50;
 export type AIReqCommandTarget = Pick<AIReqWorkflowTarget, "projectId" | "irId">;
 export interface AIReqRemoteWorkflow {
   view: AIReqWorkflowView;
@@ -63,6 +63,9 @@ export interface AIReqRemoteOperations {
   readWorkflow: Operation<[target: AIReqWorkflowTarget], AIReqRemoteWorkflow>;
   "projects.refreshSnapshot": Operation<[target: AIReqWorkflowTarget], AIReqRemoteWorkflow>;
   readRequirementDetails: Operation<[target: AIReqObjectRef], AIReqRequirementDetails>;
+  "requirements.create": Operation<[AIReqCreateRequirementInput], AIReqRequirementMutationResult>;
+  "requirements.delete": Operation<[AIReqDeleteRequirementInput], AIReqRequirementMutationResult>;
+  "documents.restore": Operation<[AIReqRestoreDocumentInput], null>;
   "requirements.editableFields": Operation<
     [target: AIReqObjectRef],
     AIReqEditableRequirementField[]
@@ -78,7 +81,7 @@ export interface AIReqRemoteOperations {
     AIReqRequirementComment
   >;
   "requirementComments.addDocumentPart": Operation<
-    [target: AIReqObjectRef, body: string],
+    [target: AIReqObjectRef, part: AIReqDocumentCommentPart],
     AIReqRequirementComment
   >;
   "requirementComments.delete": Operation<[target: AIReqObjectRef, commentId: string], null>;
@@ -104,21 +107,6 @@ export interface AIReqRemoteOperations {
   >;
   "projects.saveRepository": Operation<[input: AIReqRemoteRepositoryInput], null>;
   "prompts.save": Operation<[value: Record<string, string>, expectedRevision: number], null>;
-  "skillDesign.session": Operation<[projectId: string], AIReqSkillDesignSession>;
-  "skillDesign.read": Operation<[sessionId: string], AIReqSkillDesignDraft>;
-  "skillDesign.saveDraft": Operation<[sessionId: string, value: AIReqSkillDesignDraftFields], null>;
-  "skillDesign.prompt": Operation<[sessionId: string, value: AIReqSkillDesignDraftFields], string>;
-  "skillDesign.readPreview": Operation<[sessionId: string], AIReqSkillDesignPreview | null>;
-  "skillDesign.listSkills": Operation<[sessionId: string], string[]>;
-  "skillDesign.savePreview": Operation<
-    [
-      sessionId: string,
-      target: "project" | "user",
-      expectedPreviewRevision: number,
-      operationId: string,
-    ],
-    AIReqSkillSaveReceipt
-  >;
 }
 export type AIReqRemotePath = keyof AIReqRemoteOperations;
 export type AIReqRemoteArgs<P extends AIReqRemotePath> = AIReqRemoteOperations[P]["args"];
@@ -130,10 +118,8 @@ export interface AIReqRemoteBootstrap {
   initialProjectId?: string;
   prompts: AIReqRemotePrompts;
   projects: { workspaces: Record<string, AIReqWorkspace> };
-  skillDesignStorage?: { workspacePath: string; sharedSkillsDirectory: string };
 }
 export type AIReqRemoteEvent =
   | { type: "presence"; snapshot: AIReqPresenceSnapshot }
   | { type: "workflow" }
-  | { type: "prompts" }
-  | { type: "skills"; sessionId: string };
+  | { type: "prompts" };

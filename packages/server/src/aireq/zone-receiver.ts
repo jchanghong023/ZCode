@@ -5,6 +5,7 @@ import { digestValue } from "./content-digest.js";
 import { mergeRedSnapshot, projectionForRed, type AIReqCatalogue } from "./catalogue-source.js";
 import {
   catalogueFromTransfer,
+  confirmedRequirementBody,
   promotePendingTransfer,
   readAcceptedTransfer,
   readNewTransfer,
@@ -39,9 +40,12 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
   function updateImported(packet: TransferPackage | undefined): void {
     imported = new Map(
       (packet?.data.projects ?? []).flatMap((project) =>
-        project.requirements
-          .filter((item) => item.markdown !== undefined)
-          .map((item) => [`${project.id}\u0000${item.source.businessNo}`, item.markdown!] as const),
+        project.requirements.flatMap((item) => {
+          const body = confirmedRequirementBody(item, packet?.data.format ?? 1);
+          return body
+            ? [[`${project.id}\u0000${item.source.businessNo}`, body.markdown] as const]
+            : [];
+        }),
       ),
     );
   }

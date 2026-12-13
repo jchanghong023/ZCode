@@ -329,8 +329,8 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
                                 ? "生成文档后即可发起评审。"
                                 : "Create a document to request a review."
                               : zh
-                                ? "由独立子代理评审最新文档。"
-                                : "An independent subagent reviews the latest documents."
+                                ? "由独立子代理评审最新保存的文档；查看历史版本不改变评审目标。"
+                                : "An independent subagent reviews the latest saved documents; reading a historical version does not change the review target."
                           }
                         >
                           <Button

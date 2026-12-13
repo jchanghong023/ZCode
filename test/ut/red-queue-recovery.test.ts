@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +42,10 @@ const repository = (storage: string) => ({
   workDirectory: storage,
   storageDirectory: storage,
 });
+
+// 定版证据：版本与最近定版一致，正文才允许进入红区。
+const v1Activity = { version: 1, lastConfirmedVersion: 1, updatedAt: "2026-01-01T00:00:00Z" };
+const v2Activity = { version: 2, lastConfirmedVersion: 2, updatedAt: "2026-01-02T00:00:00Z" };
 
 function transfer(data: TransferPackage["data"]): TransferPackage {
   return { data, digest: digestValue(data) };
@@ -90,14 +94,14 @@ it.each([
         {
           id: noDir.projectId,
           name: "无目录项目",
-          requirements: [{ source: source(noDir.irId), markdown: body }],
+          requirements: [{ source: source(noDir.irId), markdown: body, irDocument: v1Activity }],
         },
         {
           id: ready.projectId,
           name: "项目",
           requirements: [
-            { source: source(ready.irId), markdown: body },
-            { source: source(blocked.irId), markdown: body },
+            { source: source(ready.irId), markdown: body, irDocument: v1Activity },
+            { source: source(blocked.irId), markdown: body, irDocument: v1Activity },
           ],
         },
       ],
@@ -155,6 +159,7 @@ it.each([
   const path = join(exchange, transferFilename);
   const ir = source("IR900001");
   const retained = source("IR900002");
+  // 版本与最近定版不一致：只有来源活动记录，没有定版依据。
   const oldActivity = { version: 2, lastConfirmedVersion: 1, updatedAt: "2026-01-02T00:00:00Z" };
   const oldBody = "# 第一份正文\n";
   const newBody = "# 没有来源信息的新正文\n";
@@ -167,20 +172,23 @@ it.each([
         id: projectId,
         name: "最初项目",
         requirements: [
-          { source: ir, markdown: oldBody, irDocument: oldActivity },
-          { source: retained, markdown: retainedBody, irDocument: oldActivity },
+          { source: ir, markdown: oldBody, irDocument: v1Activity },
+          { source: retained, markdown: retainedBody, irDocument: v1Activity },
         ],
       },
     ],
   });
   const interrupted = transfer({
-    format: 1,
+    format: 2,
     sequence: 2,
     projects: [
       {
         id: projectId,
         name: "待恢复项目",
-        requirements: [{ source: ir, markdown: newBody }, { source: retained }],
+        requirements: [
+          { source: ir, markdown: newBody, irDocument: v2Activity },
+          { source: retained },
+        ],
       },
     ],
   });
@@ -239,9 +247,11 @@ it.each([
     expect(recovered.projects.map((project) => project.name)).toEqual([
       latest.data.projects[0]!.name,
     ]);
-    expect(recovered.requirements.find((row) => row.id === ir.businessNo)?.irDocument).toEqual({});
+    expect(recovered.requirements.find((row) => row.id === ir.businessNo)?.irDocument).toEqual(
+      v2Activity,
+    );
     expect(recovered.requirements.find((row) => row.id === retained.businessNo)?.irDocument).toEqual(
-      oldActivity,
+      v1Activity,
     );
     expect(readBody(ir.businessNo)).toBe(newBody);
     expect(readBody(retained.businessNo)).toBe(retainedBody);
@@ -262,8 +272,8 @@ it.each([
           {
             ...interrupted.data.projects[0]!,
             requirements: [
-              { source: ir, markdown: newBody },
-              { source: retained, markdown: retainedBody, irDocument: oldActivity },
+              { source: ir, markdown: newBody, irDocument: v2Activity },
+              { source: retained, markdown: retainedBody, irDocument: v1Activity },
             ],
           },
         ],
@@ -272,6 +282,86 @@ it.each([
       await send(conflict);
       await expect(boot.readCatalogue(true)).rejects.toThrow("同一交接序号的内容冲突");
     }
+  } finally {
+    boot?.store.db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("无定版依据的正文不进入红区，只有真实定版才导入", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aireq-red-evidence-"));
+  const redRoot = join(root, "red");
+  const exchange = join(root, "exchange");
+  const storage = join(root, "storage");
+  const projectId = "project-evidence";
+  const ir = source("IR900010");
+  const path = join(exchange, transferFilename);
+  const documentPath = join(storage, "docs", "areq", ir.businessNo, "requirements.md");
+  const draftBody = "# 无定版依据的草稿正文\n";
+  const confirmedBody = "# 定版正文\n";
+  const draftActivity = { version: 2, lastConfirmedVersion: 1, updatedAt: "2026-01-02T00:00:00Z" };
+  type IrDocument = NonNullable<
+    TransferPackage["data"]["projects"][number]["requirements"][number]["irDocument"]
+  >;
+  const entry = (name: string, markdown: string, irDocument?: IrDocument) => ({
+    id: projectId,
+    name,
+    requirements: [{ source: ir, markdown, ...(irDocument ? { irDocument } : {}) }],
+  });
+  let boot: Awaited<ReturnType<typeof bootRed>> | undefined;
+  try {
+    await mkdir(join(storage, "docs", "areq"), { recursive: true });
+    const bootstrap = new ProductionStore("red", redRoot, exchange);
+    try {
+      bootstrap.set("repositories", [[projectId, repository(storage)]]);
+    } finally {
+      bootstrap.db.close();
+    }
+    boot = await bootRed(redRoot, exchange);
+
+    // 完全没有版本记录：正文只能停在收件包，不写入红区材料目录。
+    await writeFile(
+      path,
+      JSON.stringify(
+        transfer({ format: 2, sequence: 1, projects: [entry("无版本项目", draftBody)] }),
+      ),
+    );
+    let catalogue = await boot.readCatalogue(true);
+    expect(catalogue.requirements.find((row) => row.id === ir.businessNo)?.irDocument).toBeUndefined();
+    expect(existsSync(documentPath)).toBe(false);
+
+    // 有来源活动但版本与最近定版不一致，同样没有定版依据。
+    await writeFile(
+      path,
+      JSON.stringify(
+        transfer({
+          format: 2,
+          sequence: 2,
+          projects: [entry("草稿项目", draftBody, draftActivity)],
+        }),
+      ),
+    );
+    catalogue = await boot.readCatalogue(true);
+    expect(catalogue.requirements.find((row) => row.id === ir.businessNo)?.irDocument).toBeUndefined();
+    expect(existsSync(documentPath)).toBe(false);
+
+    // 版本与最近定版一致时才真正带入正文。
+    await writeFile(
+      path,
+      JSON.stringify(
+        transfer({
+          format: 2,
+          sequence: 3,
+          projects: [entry("定版项目", confirmedBody, v1Activity)],
+        }),
+      ),
+    );
+    catalogue = await boot.readCatalogue(true);
+    expect(catalogue.requirements.find((row) => row.id === ir.businessNo)?.irDocument).toEqual(
+      v1Activity,
+    );
+    expect(readFileSync(documentPath, "utf8")).toBe(confirmedBody);
+    expect(boot.store.get<ReceivedCatalogue>("received-catalogue")?.sequence).toBe(3);
   } finally {
     boot?.store.db.close();
     await rm(root, { recursive: true, force: true });

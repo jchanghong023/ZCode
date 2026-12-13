@@ -88,6 +88,30 @@ export function recordConfirmedVersion(
   return true;
 }
 
+/** 交接只读取最近一次确有正式正文的定版快照，不从当前文件取草稿。 */
+export function readConfirmedRequirementSnapshot(
+  requirement: RequirementGroup,
+): { markdown: string; irDocument: AIReqIRDocumentActivity } | undefined {
+  for (let index = requirement.documentHistory.length - 1; index >= 0; index--) {
+    const confirmed = requirement.documentHistory[index]!;
+    const document = confirmed.materials.find(
+      (file) => file.path === requirement.documentPath && file.kind === "ir" && !file.srId,
+    );
+    if (!document) continue;
+    if (document.error || document.content === undefined)
+      throw businessRule(document.error ?? `无法读取定版材料 ${document.path}。`);
+    return {
+      markdown: document.content,
+      irDocument: {
+        version: confirmed.number,
+        lastConfirmedVersion: confirmed.number,
+        updatedAt: confirmed.confirmation.confirmedAt,
+      },
+    };
+  }
+  return undefined;
+}
+
 export function liveMaterialDigest(materials: readonly AIReqMaterialView[]): string {
   return fileVersions(materials);
 }

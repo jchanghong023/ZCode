@@ -1,4 +1,3 @@
-import type { AIReqIdentity } from "@zcode/services/aireq";
 // 真实 OMP 会话的 Web 投影：SQLite 快照、队列、行与原生写入水位。
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
@@ -45,7 +44,6 @@ export type InputContext = { args: string } & (
 );
 
 export type QueuedInput = {
-  skillDesignActor?: AIReqIdentity;
   item: QueueItem;
   context?: InputContext;
   actor: string;

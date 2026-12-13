@@ -3,6 +3,7 @@ import type { AIReqRequirementGroup } from "../../packages/services/src/aireq/in
 import {
   compareProposalValues,
   defaultProposalPreferences,
+  defaultProposalSort,
   migrateCompactPreferences,
   proposalColumnValue,
   proposalFilterLabel,
@@ -32,7 +33,13 @@ const requirement: AIReqRequirementGroup = {
   documentReviews: [],
 };
 
-const compactAtNarrowWidth: ProposalColumn[] = ["title", "id", "owner", "version"];
+const defaultAtNarrowWidth: ProposalColumn[] = [
+  "title",
+  "process",
+  "developmentOwner",
+  "testingOwner",
+  "version",
+];
 const previousAdaptiveColumns: ProposalColumn[] = [
   "title",
   "id",
@@ -61,7 +68,7 @@ describe("proposal table preferences", () => {
     };
     const migrated = migrateCompactPreferences(saved);
     expect(migrated.sort).toEqual({ column: "id", direction: "ascending" });
-    expect(visibleProposalColumns(migrated, 787, 152)).toEqual(compactAtNarrowWidth);
+    expect(visibleProposalColumns(migrated, 787, 152)).toEqual(defaultAtNarrowWidth);
 
     const sortedByPi: ProposalTablePreferences = {
       ...saved,
@@ -91,12 +98,11 @@ describe("proposal table preferences", () => {
     expect(migrated.sort).toEqual(saved.sort);
     expect(visibleProposalColumns(migrated, 1000, 152)).toEqual([
       "title",
-      "id",
-      "owner",
       "process",
-      "dwellTime",
       "developmentOwner",
+      "testingOwner",
       "version",
+      "id",
     ]);
 
     saveLegacyPreferences({ ...saved, autoFit: false });
@@ -107,25 +113,34 @@ describe("proposal table preferences", () => {
     );
   });
 
-  it("reserves the actions and base columns, then adds optional columns that fit by priority", () => {
+  it("reserves progress and responsibility first, then adds optional columns that fit by priority", () => {
     expect(visibleProposalColumns(defaultProposalPreferences, 787, 152)).toEqual(
-      compactAtNarrowWidth,
+      defaultAtNarrowWidth,
     );
-    expect(visibleProposalColumns(defaultProposalPreferences, 788, 152)).toEqual([
-      "title",
+    expect(visibleProposalColumns(defaultProposalPreferences, 911, 152)).toEqual(
+      defaultAtNarrowWidth,
+    );
+    expect(visibleProposalColumns(defaultProposalPreferences, 912, 152)).toEqual([
+      ...defaultAtNarrowWidth,
       "id",
-      "owner",
-      "process",
-      "version",
     ]);
-    expect(visibleProposalColumns(defaultProposalPreferences, 1036, 152)).toEqual([
-      "title",
+    expect(visibleProposalColumns(defaultProposalPreferences, 1020, 152)).toEqual([
+      ...defaultAtNarrowWidth,
       "id",
       "owner",
-      "process",
+    ]);
+    expect(visibleProposalColumns(defaultProposalPreferences, 1116, 152)).toEqual([
+      ...defaultAtNarrowWidth,
+      "id",
+      "owner",
+      "dwellTime",
+    ]);
+    expect(visibleProposalColumns(defaultProposalPreferences, 1268, 152)).toEqual([
+      ...defaultAtNarrowWidth,
+      "id",
+      "owner",
       "dwellTime",
       "estimatedWorkloadManday",
-      "version",
     ]);
 
     const reordered: ProposalTablePreferences = {
@@ -134,14 +149,25 @@ describe("proposal table preferences", () => {
     };
     expect(visibleProposalColumns(reordered, 816, 152)).toEqual([
       "version",
+      "testingOwner",
       "title",
       "id",
-      "owner",
       "process",
     ]);
     expect(visibleProposalColumns({ ...reordered, autoFit: false }, 816, 152)).toEqual(
       reordered.columns,
     );
+  });
+
+  it("keeps explicitly saved columns and restores progress with responsibility by default", () => {
+    const custom: ProposalTablePreferences = {
+      columns: ["title", "id", "owner"],
+      sort: { column: "id", direction: "ascending" },
+    };
+    expect(migrateCompactPreferences(custom)).toEqual(custom);
+    expect(defaultProposalPreferences.columns.slice(0, 5)).toEqual(defaultAtNarrowWidth);
+    expect(defaultProposalPreferences.sort).toEqual(defaultProposalSort);
+    expect(migrateCompactPreferences(defaultProposalPreferences)).toEqual(defaultProposalPreferences);
   });
 });
 

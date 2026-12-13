@@ -4,5 +4,6 @@ export * from "./types.js";
 export * from "./domain.js";
 export * from "./sr-dependencies.js";
 export * from "./document-paths.js";
+export * from "./document-comment-parts.js";
 export * from "./data-source.js";
 export * from "./remote-operations.js";

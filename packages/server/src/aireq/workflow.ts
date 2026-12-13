@@ -6,12 +6,14 @@ import {
   type AIReqCommand,
   type AIReqCommandTarget,
   type AIReqDiscussionAgent,
+  type AIReqFileVersion,
   type AIReqMaterialReadRequest,
   type AIReqObjectRef,
   type AIReqOperationReceipt,
   type AIReqProjectRole,
   type AIReqProjectRoleImportResult,
   type AIReqRequirementOperation,
+  type AIReqRestoreDocumentInput,
   type AIReqRemoteWorkflow,
   type AIReqWorkflowResult,
   type AIReqWorkflowTarget,
@@ -42,7 +44,13 @@ import {
   readProjectSettings,
   syncProjectNames,
 } from "./project-settings.js";
-import { mergeSourceRequirement, type AIReqCatalogue } from "./catalogue-source.js";
+import {
+  buildRequirementList,
+  mergeCatalogue,
+  mergeSourceRequirement,
+  type AIReqCatalogue,
+  type AIReqCloudDomain,
+} from "./catalogue-source.js";
 import {
   assertDirectoryAccount,
   readAllowlistWorkbook,
@@ -76,7 +84,7 @@ import {
 } from "./project-files.js";
 import { validateDocumentVersion } from "./document-validation.js";
 import { acceptDocumentReview, type DocumentReviewRun } from "./document-review.js";
-import type { RequirementListSnapshot } from "./requirement-list-transfer.js";
+import { changedMaterials, readManagedMaterialDigests, restoreMaterial } from "./document-restore.js";
 
 let state: WorkflowState = {
   revision: 0,
@@ -158,8 +166,14 @@ async function refreshProjectList(): Promise<void> {
   syncProjectNames(cloudProjects);
 }
 
-async function refreshRequirements(projectId: string): Promise<CloudDragonRequirement[]> {
+async function refreshRequirements(
+  projectId: string,
+): Promise<{ items: CloudDragonRequirement[]; domains: AIReqCloudDomain[] }> {
   const { items, domainNames } = await readCloudDragonRequirements(projectId);
+  // ir list --all 返回项目的全部需求域，空域也供新建需求选择。
+  const domains: AIReqCloudDomain[] = [...domainNames].map(([id, name]) =>
+    name ? { id, name } : { id },
+  );
   if (!readProjectSetting(projectId)) throw businessRule("云龙目录已不包含此项目，请重新选择。");
   const current = state.requirements.filter((row) => row.projectId === projectId);
   const byId = new Map(current.map((row) => [row.id, row]));
@@ -177,7 +191,7 @@ async function refreshRequirements(projectId: string): Promise<CloudDragonRequir
     requirements.every((row, index) => row === active[index]) &&
     active.length === requirements.length
   )
-    return items;
+    return { items, domains };
 
   const next = {
     ...state,
@@ -188,7 +202,7 @@ async function refreshRequirements(projectId: string): Promise<CloudDragonRequir
   };
   productionStore().set("workflow", next);
   state = next;
-  return items;
+  return { items, domains };
 }
 
 export type { AIReqCatalogue } from "./catalogue-source.js";
@@ -233,15 +247,19 @@ export function readCatalogue(explicitRefresh = false): Promise<AIReqCatalogue> 
     const projectIds = projects.map(({ id }) => id);
     const reads = await Promise.allSettled(projectIds.map(refreshRequirements));
     const details = new Map<string, ReadonlyMap<string, CloudDragonRequirement>>();
+    const domains = new Map<string, readonly AIReqCloudDomain[]>();
     const failures: string[] = [];
     reads.forEach((result, index) => {
       const id = projectIds[index]!;
       if (result.status === "fulfilled") {
-        details.set(id, new Map(result.value.map((ir) => [ir.businessNo, ir])));
+        details.set(id, new Map(result.value.items.map((ir) => [ir.businessNo, ir])));
+        domains.set(id, result.value.domains);
       } else {
         failures.push(id);
         const prior = previousCatalogue?.details.get(id);
         if (prior) details.set(id, prior);
+        const priorDomains = previousCatalogue?.domains?.get(id);
+        if (priorDomains) domains.set(id, priorDomains);
       }
     });
     previousCatalogue = {
@@ -250,6 +268,7 @@ export function readCatalogue(explicitRefresh = false): Promise<AIReqCatalogue> 
         details.get(projectId)?.has(id),
       ),
       details,
+      domains,
       failures,
     };
     return previousCatalogue;
@@ -259,39 +278,16 @@ export function readCatalogue(explicitRefresh = false): Promise<AIReqCatalogue> 
   return catalogueRead;
 }
 
-const mergedCatalogues = new WeakMap<
-  AIReqCatalogue,
-  { live: WorkflowState; merged: WorkflowState }
->();
-
-function mergeCatalogue(catalogue: AIReqCatalogue): WorkflowState {
-  const cached = mergedCatalogues.get(catalogue);
-  if (cached?.live === state) return cached.merged;
-  const requirementKey = (item: RequirementGroup) => JSON.stringify([item.projectId, item.id]);
-  const current = new Map(state.requirements.map((item) => [requirementKey(item), item]));
-  const merged = {
-    ...state,
-    projects: catalogue.projects.map((project) => {
-      const live = readProjectSetting(project.id);
-      return live ? { ...live, name: project.name } : project;
-    }),
-    requirements: catalogue.requirements.map((item) => {
-      const live = current.get(requirementKey(item));
-      return live && live !== item
-        ? {
-            ...item,
-            revision: live.revision,
-            irDocument: live.irDocument,
-            documentHistory: live.documentHistory,
-            documentReviews: live.documentReviews,
-            sessions: live.sessions,
-            srIds: live.srIds,
-          }
-        : item;
-    }),
-  };
-  mergedCatalogues.set(catalogue, { live: state, merged });
-  return merged;
+/** 创建需求时校验目标项目与需求域都来自当前页的云龙目录。 */
+export function requireCloudDragonDomain(
+  projectId: string,
+  domainId: string,
+  catalogue: AIReqCatalogue,
+): void {
+  if (!catalogue.projects.some(({ id }) => id === projectId))
+    throw businessRule("当前项目不在云龙目录中，请刷新项目后重试。");
+  if (!catalogue.domains?.get(projectId)?.some((domain) => domain.id === domainId))
+    throw businessRule("该需求域不属于当前项目，请刷新项目后重试。");
 }
 
 export function requireCatalogueRequirement(
@@ -330,50 +326,8 @@ export function readIRRequirementDetails(target: AIReqObjectRef, catalogue: AIRe
   return projectIRRequirementDetails(target, requireCatalogueRequirement(target, catalogue));
 }
 
-export function captureRequirementList(catalogue: AIReqCatalogue): RequirementListSnapshot {
-  if (catalogue.failures.length)
-    throw businessRule("部分云龙项目读取失败，请刷新项目后重试全量同步。");
-  const projects: RequirementListSnapshot["projects"] = catalogue.projects.map(({ id, name }) => ({
-    projectId: id,
-    projectName: name,
-    requirements: [],
-  }));
-  const byProject = new Map(
-    projects.map((project) => [
-      project.projectId,
-      { project, current: new Map<string, RequirementGroup>() },
-    ]),
-  );
-  for (const row of state.requirements) {
-    if (catalogue.details.get(row.projectId)?.has(row.id))
-      byProject.get(row.projectId)?.current.set(row.id, row);
-  }
-  for (const item of catalogue.requirements) {
-    const target = byProject.get(item.projectId);
-    if (!target) continue;
-    const source = catalogue.details.get(item.projectId)?.get(item.id);
-    if (!source || source.businessNo !== item.id)
-      throw businessRule("交接缺少与 IR 业务号相符的云龙原始记录。");
-    // 云龙目录只固定范围和来源字段；即使 IR 移出目录，工作流也保留其材料和确认历史。
-    const requirement = target.current.get(item.id)!;
-    const live = readDocumentSnapshot(requirement);
-    // 目录故障遮挡的正文不能作为缺失发送，否则接收端会得到不完整的交接。
-    const issue = live.directoryIssues[0];
-    if (issue) throw businessRule(issue.reason);
-    const document = live.materials.find(
-      (file) => file.path === requirement.documentPath && file.kind === "ir" && !file.srId,
-    );
-    if (document && (!document.valid || document.error || document.content === undefined))
-      throw businessRule(document.error ?? `无法读取材料 ${document.path}。`);
-    target.project.requirements.push({
-      source,
-      domainName: item.cloudFields?.domain,
-      ...(document?.content === undefined
-        ? {}
-        : { requirementsMarkdown: document.content, irDocument: live.irDocument }),
-    });
-  }
-  return { projects };
+export function captureRequirementList(catalogue: AIReqCatalogue) {
+  return buildRequirementList(catalogue, state.requirements);
 }
 
 export function readImportedProjectRequirementIds(projectId: string): string[] {
@@ -429,18 +383,54 @@ export function prepareDocumentWorkspace(projectId: string, irId: string): strin
   return project.storageDirectory;
 }
 
-export function validateCurrentDocumentVersion({
-  projectId,
-  irId,
-}: {
-  projectId: string;
-  irId: string;
-}) {
+export function requireWorkflowRequirement({ projectId, irId }: AIReqObjectRef) {
   const requirement = state.requirements.find(
     (item) => item.projectId === projectId && item.id === irId,
   );
   if (!requirement) throw businessRule("当前项目不存在该需求。");
-  requireSolutionAccess(projectId);
+  return requirement;
+}
+
+export function beginManagedMaterialTurn(target: AIReqObjectRef, phase: AIReqDiscussionAgent) {
+  const group = requireWorkflowRequirement(target);
+  // 新回合开始即作废上轮基线，不能在助手改稿期间恢复。
+  if (group.documentRestore) updateRestoreTarget(target, (row) => { delete row.documentRestore; });
+  return readManagedMaterialDigests(group, phase);
+}
+
+function updateRestoreTarget(target: AIReqObjectRef, change: (group: RequirementGroup) => void) {
+  mutateWorkflowState((next) => {
+    const group = next.requirements.find((row) => row.projectId === target.projectId && row.id === target.irId);
+    if (!group) throw businessRule("当前项目不存在该需求。");
+    change(group);
+    return true;
+  });
+}
+
+export function recordDocumentRestoreBaseline(
+  target: AIReqObjectRef,
+  phase: AIReqDiscussionAgent,
+  sessionId: string,
+  before: readonly AIReqFileVersion[],
+): boolean {
+  const group = requireWorkflowRequirement(target);
+  if (group.sessions.find((ref) => ref.phase === phase)?.sessionId !== sessionId) return false;
+  const files = changedMaterials(group, phase, before);
+  if (!files?.length) return false;
+  updateRestoreTarget(target, (row) => {
+    row.documentRestore = { sessionId, capturedAt: new Date().toISOString(), files };
+  });
+  return true;
+}
+
+export function restoreDocumentVersion(input: AIReqRestoreDocumentInput): void {
+  requireSolutionAccess(input.projectId);
+  updateRestoreTarget(input, (group) => restoreMaterial(group, input));
+}
+
+export function validateCurrentDocumentVersion(target: AIReqObjectRef) {
+  const requirement = requireWorkflowRequirement(target);
+  requireSolutionAccess(target.projectId);
   return validateDocumentVersion(requirement, readDocumentSnapshot(requirement));
 }
 
@@ -520,7 +510,6 @@ export function requireDevelopmentAccess(projectId?: string): void {
   )
     throw businessRule("只有开发成员可以执行此操作。");
 }
-
 export function canAccessSolution(projectId: string): boolean {
   return hasDevelopmentOrTestingRole(
     { projectRoleMembers: activeProjectRoleMembers(state) },
@@ -581,7 +570,7 @@ export function readWorkflowState(
   if (visible && projectId && irId && catalogue.details.get(projectId)?.has(irId)) {
     if (bindSession) bindDiscussion(projectId, irId, discussionPhase);
   }
-  const source = mergeCatalogue(catalogue);
+  const source = mergeCatalogue(catalogue, state);
   const requirements = visible
     ? source.requirements.filter((item) => item.projectId === projectId)
     : [];
@@ -595,7 +584,11 @@ export function readWorkflowState(
       ...member,
       name: readEmployeeName(member.employeeId),
     })),
-    projects: source.projects.map(projectSummary),
+    projects: source.projects.map((project) => {
+      const summary = projectSummary(project);
+      const domains = catalogue.domains?.get(project.id);
+      return domains ? { ...summary, domains: domains.map((domain) => ({ ...domain })) } : summary;
+    }),
     ...projectRequirementSummaries(source, isConfirmed),
     ...(catalogue?.failures.length ? { releaseReadFailures: catalogue.failures } : {}),
     requirements: requirements.map((item) =>
@@ -764,8 +757,10 @@ export function applyWorkflowAction(
             operation.startedAt,
             snapshot,
           );
-        } else if (recordConfirmedVersion(current, snapshot, getEmployeeId(), operation.startedAt))
+        } else if (recordConfirmedVersion(current, snapshot, getEmployeeId(), operation.startedAt)) {
+          delete current.documentRestore;
           refreshReviewStaleness(current, snapshot);
+        }
       } else {
         applyProposalMutation(next, action, targetProjectId, roleEmployeeNumber!);
       }

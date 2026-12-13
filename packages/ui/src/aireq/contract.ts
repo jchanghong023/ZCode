@@ -12,6 +12,7 @@ export type {
   AIReqDataSource,
   AIReqDiscussionAgent,
   AIReqDocumentConfirmation,
+  AIReqDocumentRestoreBaseline,
   AIReqDocumentReview,
   AIReqDocumentSnapshot,
   AIReqDocumentVersion,
@@ -39,11 +40,11 @@ export type {
   AIReqEditableRequirementField,
   AIReqRequirementFieldEdit,
   AIReqRequirementEditReceipt,
+  AIReqRequirementMutationResult,
+  AIReqCreateRequirementInput,
+  AIReqDeleteRequirementInput,
   AIReqRequirementGroup,
   AIReqSystemRequirement,
-  AIReqSkillDesignDraft,
-  AIReqSkillDesignPreview,
-  AIReqSkillDesignSession,
   AIReqWorkflowResult,
   AIReqWorkflowTarget,
   AIReqWorkflowView,
@@ -60,6 +61,8 @@ export {
   AIREQ_FULL_SYNC_INTERVAL_MINUTES,
   AIREQ_PROPOSAL_COLUMNS,
   AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH,
+  confirmedDocumentContent,
+  documentCommentParts,
   fileVersions,
   MATERIAL_KIND_LABELS,
   hasProjectRole,
@@ -69,7 +72,7 @@ export {
   requirementMaterialName,
 } from "@zcode/services/aireq";
 
-export type { AIReqDocumentValidation } from "@zcode/services/aireq";
+export type { AIReqDocumentValidation, AIReqRestoreDocumentInput } from "@zcode/services/aireq";
 
 /** SR 只在浏览器内定位文档，原生会话始终归属 IR。 */
 export interface AIReqSelection extends AIReqWorkflowTarget {
@@ -86,13 +89,7 @@ export interface AIReqApplicationProps {
   employeeAvatarUrlTemplate?: string;
   operator: { employeeNumber: string; leave(): void };
 }
-export type AIReqMainView =
-  | "chat"
-  | "projectProgress"
-  | "proposals"
-  | "roles"
-  | "allowlist"
-  | "skillDesign";
+export type AIReqMainView = "chat" | "projectProgress" | "proposals" | "roles" | "allowlist";
 
 /** Shared draft commands; the Settings page remains the only pending-navigation owner. */
 export interface AIReqSettingsDraftActions {

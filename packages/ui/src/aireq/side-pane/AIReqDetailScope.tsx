@@ -6,6 +6,7 @@ import { useAIReqDataSource } from "../data-source.js";
 import type {
   AIReqDocumentValidation,
   AIReqMaterialReadRequest,
+  AIReqRestoreDocumentInput,
   AIReqWorkflowTarget,
   AIReqWorkflowView,
 } from "../contract.js";
@@ -15,6 +16,8 @@ interface DocumentDetail {
   validateVersion(): Promise<AIReqDocumentValidation>;
   confirmVersion(snapshot: string): Promise<AIReqDocumentValidation | undefined>;
   retryMaterial(request: AIReqMaterialReadRequest): Promise<boolean>;
+  restoreDocument(input: AIReqRestoreDocumentInput): Promise<void>;
+  reload(): Promise<void>;
 }
 
 interface ReadProjection {
@@ -105,6 +108,11 @@ export function AIReqDetailScope({
     await refresh();
   };
 
+  const restoreDocument = (input: AIReqRestoreDocumentInput) => source.restoreDocument(input);
+  const reload = async () => {
+    await refresh();
+  };
+
   const retryMaterial = async (request: AIReqMaterialReadRequest) => {
     if (request.projectId !== projectId || request.irId !== irId || request.releaseId !== releaseId)
       return false;
@@ -147,7 +155,7 @@ export function AIReqDetailScope({
         </div>
       )}
       {view ? (
-        children({ view, validateVersion, confirmVersion, retryMaterial })
+        children({ view, validateVersion, confirmVersion, retryMaterial, restoreDocument, reload })
       ) : !error ? (
         <p role="status" className="p-6 text-ui-sm text-foreground-subtle">
           {zh ? "正在读取文档…" : "Loading documents…"}

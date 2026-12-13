@@ -24,9 +24,9 @@ const steps = [
     title: "将需求交接到红区",
     titleEn: "Hand requirements to the red zone",
     description:
-      "黄区定时单向交接全部项目的 IR 和最新已保存需求，也可在「项目交接」菜单中点击「同步全部项目到红区」。交接可以包含草稿。在 IR 详情中，可以将已保存的需求文档作为评论发布到云龙中对应的需求下。",
+      "黄区定时把全部项目的 IR 和已定版需求正文单向交接给红区；未定版的需求只交接目录，草稿不进入交接。任一项目的开发或管理员也可在「项目交接」菜单中确认「同步全部项目到红区」。在 IR 详情中，本项目开发或管理员可把已定版文档作为评论追加到云龙对应需求，不覆盖原评论。",
     descriptionEn:
-      "All projects’ IRs and saved requirements, including drafts, are handed off in one direction on a schedule or from the Project handoff menu. Posting a document in IR details adds a comment to that IR in CloudDragon.",
+      "The yellow zone periodically hands all projects’ IRs and confirmed requirement text to the red zone; unconfirmed requirements are handed over as directory entries only, never as drafts. A developer or administrator of any project can also confirm “Sync all projects to the red zone” from the Project handoff menu. In IR details, a developer or administrator of that project can append a confirmed document as a comment to the matching CloudDragon requirement without replacing existing comments.",
   },
   {
     title: "红区讨论方案",
@@ -40,9 +40,9 @@ const steps = [
     title: "在本区核对并定版",
     titleEn: "Check and confirm the version",
     description:
-      "开发或测试在右侧检查定版条件。黄区核对需求正文，红区核对需求依据和各 SR 材料。确认后记录工号和时间；后续修改开启下一版。",
+      "开发或测试在右侧检查定版条件。黄区核对需求正文，红区核对需求依据和各 SR 材料。确认后记录工号和时间；后续修改开启下一版，旧版保留为历史定版。项目总览的「曾定版」按需求统计至少确认过一次的版本，同一需求只算一次，即使当前是草稿。",
     descriptionEn:
-      "Check the documents on the right. The yellow zone confirms requirements and the red zone confirms their basis and SR deliverables. Confirmation records who signed and when. Later edits start a new version.",
+      "Developers and testers check the documents on the right. The yellow zone confirms requirements and the red zone confirms their basis and SR deliverables. Confirmation records who signed and when. Later edits start a new version and the old one remains a confirmed snapshot. The overview’s “Ever confirmed” counts each IR once when any version has been confirmed, even if the latest version is still a draft.",
   },
 ];
 

@@ -22,7 +22,11 @@ import { getEmployeeId } from "../identity.js";
 import { formatUserFacingError } from "@/lib/errorMessage.js";
 import { useAIReq, useAIReqProposalPageActions } from "../AIReqContext.js";
 import { useAIReqDataSource } from "../data-source.js";
-import { AIREQ_FULL_SYNC_INTERVAL_MINUTES, hasDevelopmentAccess } from "../contract.js";
+import {
+  AIREQ_FULL_SYNC_INTERVAL_MINUTES,
+  hasDevelopmentAccess,
+} from "../contract.js";
+import { AIReqCreateRequirementDialog } from "./AIReqCreateRequirementDialog.js";
 
 export function AIReqProposalListActions({ zh }: { zh: boolean }) {
   const ai = useAIReq()!;
@@ -55,6 +59,15 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
   return (
     <div className="flex min-w-0 flex-col items-end gap-1.5">
       <div className="flex flex-wrap items-center justify-end gap-2">
+        <AIReqCreateRequirementDialog
+          zh={zh}
+          projectId={ai.selection.projectId}
+          projectName={ai.view?.projects.find((p) => p.id === ai.selection.projectId)?.name}
+          domains={
+            ai.view?.projects.find((p) => p.id === ai.selection.projectId)?.domains ?? []
+          }
+          disabled={ai.pending || refreshing || syncing}
+        />
         <Button
           type="button"
           variant="outline"

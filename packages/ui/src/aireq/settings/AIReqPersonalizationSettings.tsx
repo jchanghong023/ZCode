@@ -351,9 +351,9 @@ function PersonalizationContent({
             size="lg"
             disabled={!dirtyCount || saving || rereadPending}
             description={
-              zh
-                ? "当前修改过的所有 Agent 指令都会恢复为已保存内容。"
-                : "All edited Agent instructions will revert to their saved values."
+              (zh ? "将还原以下 Agent 的未保存指令：" : "Revert unsaved instructions for: ") +
+              dirtyAgents.map((agent) => (zh ? agent.name : agent.nameEn)).join(zh ? "、" : ", ") +
+              (zh ? "，其余指令不变。" : ". Other instructions are unchanged.")
             }
             onDiscard={() => draftActions.current?.discard()}
             focusAfterDiscard={agentSelectRef}

@@ -61,6 +61,7 @@ const commands = {
       "field-json",
     ],
   },
+  "ir delete": { args: ["IR"], flags: ["domain"] },
   "comment list": { args: ["IR"], flags: ["domain"] },
   "comment add": { args: ["IR", "正文"], flags: ["domain"] },
   "comment delete": { args: ["IR", "评论ID"], flags: ["domain", "type"] },
@@ -148,6 +149,8 @@ function checkedCommand(values, positionals, tokens) {
     invalid("日期格式应为 YYYY-MM-DD。");
   if (key === "ir create" && (!values.name || !values.domain?.length))
     invalid("创建 IR 需要 --name 和 --domain。");
+  if (key === "ir delete" && !values.domain?.length)
+    invalid("删除 IR 需要 --domain 以核对归属。");
   if (key === "ir list" && values.all && values.page !== undefined)
     invalid("--all 与 --page 互斥。");
   if (values.page !== undefined) positiveInt(values.page, "page");
@@ -245,6 +248,19 @@ function execute(catalogue, { key, args, projectId, values, fieldOptions }) {
       ...changesFor(values),
     };
     catalogue.issues.push({ projectId, record: ir, comments: [] });
+    // 模拟门户只回内部 ID、业务号稍后出现的情形；IR 仍入库，可由 ir list 回查定位。
+    if (process.env.ZCODE_CLOUDDRAGON_MOCK_DEFER_BUSINESS_NO === "1") {
+      return {
+        project: projectId,
+        domain: ir.domain,
+        id: ir.id,
+        business_no: null,
+        ir: {
+          ...ir,
+          warning: "业务号尚未返回，请按内部 ID 回查需求列表。",
+        },
+      };
+    }
     return { project: projectId, domain: ir.domain, id: ir.id, business_no: ir.businessNo, ir };
   }
   const issue = issues.find(
@@ -263,6 +279,13 @@ function execute(catalogue, { key, args, projectId, values, fieldOptions }) {
         domain: selected.find(({ id }) => id === ir.domain),
         ...describeIrFields(ir, project.domains),
       };
+    case "ir delete": {
+      // 模拟已受理但回执不明：不改动目录，由服务端回查发现 IR 仍在，保持待核对。
+      if (process.env.ZCODE_CLOUDDRAGON_MOCK_DELETE_UNCONFIRMED !== "1") {
+        catalogue.issues.splice(catalogue.issues.indexOf(issue), 1);
+      }
+      return { project: projectId, domain: ir.domain, business_no: ir.businessNo, id: ir.id };
+    }
     case "ir update": {
       const updates = parseFieldUpdates(fieldOptions, changesFor(values), ir);
       if (updates.has("domain")) {
@@ -335,7 +358,7 @@ function run(command, timeout) {
         if (
           seeded ||
           changed ||
-          ["ir create", "comment add", "comment delete"].includes(command.key)
+          ["ir create", "ir delete", "comment add", "comment delete"].includes(command.key)
         ) {
           try {
             db.query("INSERT OR REPLACE INTO catalogue(id, data) VALUES (1, ?)").run(

@@ -34,7 +34,6 @@ export async function createRemoteAIReqDataSource(
   const presenceListeners = new Set<(snapshot: AIReqPresenceSnapshot) => void>();
   const workflowListeners = new Set<() => void>();
   const modelListeners = new Set<() => void>();
-  const skillListeners = new Set<(sessionId: string) => void>();
   const resolveSnapshot = (
     view: AIReqWorkflowView | undefined,
     target: AIReqWorkflowTarget,
@@ -125,19 +124,16 @@ export async function createRemoteAIReqDataSource(
     }
     invalidationGeneration += 1;
     if (initializing) return;
-    if (frame.type === "skills")
-      for (const listener of skillListeners) listener(frame.sessionId ?? "");
-    if (["workflow", "prompts"].includes(frame.type))
-      void refreshMetadata().then(
-        () => {
-          if (disposed) return;
-          emit(modelListeners);
-          emit(workflowListeners);
-        },
-        () => {
-          if (!disposed) emit(workflowListeners);
-        },
-      );
+    void refreshMetadata().then(
+      () => {
+        if (disposed) return;
+        emit(modelListeners);
+        emit(workflowListeners);
+      },
+      () => {
+        if (!disposed) emit(workflowListeners);
+      },
+    );
   });
   try {
     for (;;) {
@@ -227,6 +223,11 @@ export async function createRemoteAIReqDataSource(
     listRecentDiscussions: () => services.zcodeAgentService.listRecentAIReqDiscussions(),
     readRequirementDetails: ({ projectId, irId }) =>
       call("readRequirementDetails", [{ projectId, irId }]),
+    createRequirement: (input) => call("requirements.create", [input]),
+    deleteRequirement: (input) => call("requirements.delete", [input]),
+    async restoreDocument(input) {
+      await call("documents.restore", [input]);
+    },
     readRequirementEditFields({ projectId, irId }) {
       const lane = nextFieldLane++ % fieldReadLanes.length;
       const read = fieldReadLanes[lane]!.then(() =>
@@ -252,8 +253,8 @@ export async function createRemoteAIReqDataSource(
       call("requirementComments.list", [{ projectId, irId }]),
     addRequirementComment: ({ projectId, irId }, body) =>
       call("requirementComments.add", [{ projectId, irId }, body]),
-    addRequirementDocumentComment: (target, body) =>
-      call("requirementComments.addDocumentPart", [target, body]),
+    addRequirementDocumentComment: (target, part) =>
+      call("requirementComments.addDocumentPart", [target, part]),
     deleteRequirementComment: ({ projectId, irId }, commentId) =>
       call("requirementComments.delete", [{ projectId, irId }, commentId]),
     syncRequirementList: () => call("proposals.syncToRedZone", []),
@@ -337,29 +338,6 @@ export async function createRemoteAIReqDataSource(
         await call("prompts.save", [value, expectedRevision]);
         await refreshMetadata();
         if (revision === promptDraftRevision) promptDraft = { ...metadata.prompts.saved };
-      },
-    },
-    skillDesign: {
-      get storage() {
-        if (!metadata.skillDesignStorage) throw new Error("技能存储信息暂不可用，请重试。");
-        return metadata.skillDesignStorage;
-      },
-      session: (...args) => call("skillDesign.session", args),
-      read: (...args) => call("skillDesign.read", args),
-      saveDraft: async (...args) => {
-        await call("skillDesign.saveDraft", args);
-      },
-      prompt: (...args) => call("skillDesign.prompt", args),
-      readPreview: async (...args) => (await call("skillDesign.readPreview", args)) ?? undefined,
-      listSkills: (...args) => call("skillDesign.listSkills", args),
-      savePreview: (...args) => call("skillDesign.savePreview", args),
-      subscribe(listener) {
-        skillListeners.add(listener);
-        return {
-          dispose() {
-            skillListeners.delete(listener);
-          },
-        };
       },
     },
   };

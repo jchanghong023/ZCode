@@ -69,7 +69,6 @@ export function AIReqSettingsPage({
   onSectionChange,
   onHelp,
   onNavigationGuardChange,
-  skillActions,
 }: {
   active: boolean;
   onClose: () => void;
@@ -77,7 +76,6 @@ export function AIReqSettingsPage({
   onSectionChange: (section: SettingsSectionId) => void;
   onHelp: (returnFocusTo?: HTMLButtonElement | null) => void;
   onNavigationGuardChange?: (guard: AIReqNavigationGuard | null) => void;
-  skillActions: AIReqSettingsDraftActions | null;
 }) {
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
@@ -134,10 +132,7 @@ export function AIReqSettingsPage({
   useLayoutEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
   }, [section]);
-  const actions = useRef<{
-    form: AIReqSettingsDraftActions | null;
-    skill: AIReqSettingsDraftActions | null;
-  }>({ form: null, skill: null });
+  const action = useRef<AIReqSettingsDraftActions | null>(null);
   const pending = useRef<(() => void) | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -148,30 +143,15 @@ export function AIReqSettingsPage({
   const [saveBlockedReason, setSaveBlockedReason] = useState<string>();
   const [error, setError] = useState("");
   const [searchTarget, setSearchTarget] = useState<{ id: SettingsSearchId } | null>(null);
-  const updateActions = useCallback(
-    (kind: "form" | "skill", next: AIReqSettingsDraftActions | null) => {
-      actions.current[kind] = next;
-      const { form, skill } = actions.current;
-      setCanSave(form?.canSave !== false && skill?.canSave !== false);
-      setCanDiscard(form?.canDiscard !== false && skill?.canDiscard !== false);
-      setSaveBlockedReason(form?.saveBlockedReason ?? skill?.saveBlockedReason);
-    },
-    [],
-  );
-  const onDraftActionsChange = useCallback(
-    (next: AIReqSettingsDraftActions | null) => updateActions("form", next),
-    [updateActions],
-  );
-  useEffect(() => updateActions("skill", skillActions), [skillActions, updateActions]);
+  const updateActions = useCallback((next: AIReqSettingsDraftActions | null) => {
+    action.current = next;
+    setCanSave(next?.canSave !== false);
+    setCanDiscard(next?.canDiscard !== false);
+    setSaveBlockedReason(next?.saveBlockedReason);
+  }, []);
   const guard = useCallback<AIReqNavigationGuard>((navigate) => {
-    if (
-      pending.current ||
-      busyRef.current ||
-      actions.current.form?.canDiscard === false ||
-      actions.current.skill?.canDiscard === false
-    )
-      return;
-    if (!actions.current.form && !actions.current.skill) {
+    if (pending.current || busyRef.current || action.current?.canDiscard === false) return;
+    if (!action.current) {
       navigate();
       return;
     }
@@ -189,18 +169,16 @@ export function AIReqSettingsPage({
   const finish = useCallback(() => {
     const next = pending.current;
     pending.current = null;
-    actions.current.form = null;
-    actions.current.skill = null;
+    action.current = null;
     setConfirm(false);
     next?.();
   }, []);
   // 快捷键曾绕过门禁结算；所有入口共用保存动作与同步忙锁，成功后仅消费一次 pending。
   const save = useCallback(async () => {
-    const current = actions.current;
-    if (busyRef.current || current.form?.canSave === false || current.skill?.canSave === false)
-      return;
+    const current = action.current;
+    if (busyRef.current || current?.canSave === false) return;
     // 说明自动保存可能在确认框打开后完成；已无脏动作时直接结算原导航。
-    if (!current.form && !current.skill) {
+    if (!current) {
       if (pending.current) finish();
       return;
     }
@@ -208,10 +186,7 @@ export function AIReqSettingsPage({
     setBusy(true);
     setError("");
     try {
-      if (
-        (!current.form || (await current.form.save())) &&
-        (!current.skill || (await current.skill.save()))
-      ) {
+      if (await current.save()) {
         if (pending.current) finish();
       } else {
         setError("保存失败，请检查当前权限、大小限制或连接状态后重试。");
@@ -226,7 +201,7 @@ export function AIReqSettingsPage({
   useEffect(() => {
     if (!active) return;
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!actions.current.form && !actions.current.skill) return;
+      if (!action.current) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -325,7 +300,7 @@ export function AIReqSettingsPage({
             {aiSection ? (
               <div className="mt-6 space-y-8">
                 <h2 className="sr-only">{zh ? "Agent 指令" : "Agent instructions"}</h2>
-                <AIReqPersonalizationSettings onDraftActionsChange={onDraftActionsChange} />
+                <AIReqPersonalizationSettings onDraftActionsChange={updateActions} />
               </div>
             ) : (
               <div key={section} className="space-y-8">
@@ -335,7 +310,7 @@ export function AIReqSettingsPage({
                   <AIReqSettingsTarget id="aireq.projects" className="space-y-8">
                     <AIReqProjectSettings
                       guard={guard}
-                      onDraftActionsChange={onDraftActionsChange}
+                      onDraftActionsChange={updateActions}
                     />
                   </AIReqSettingsTarget>
                 )}
@@ -369,8 +344,6 @@ export function AIReqSettingsPage({
             <DialogTitle>保存更改？</DialogTitle>
             <DialogDescription>
               当前更改尚未保存。保存成功后才会离开；取消将保留所有草稿。
-              {/* 仅有 Skill 草稿需要解释其丢弃范围，避免设置表单显示无关提示。 */}
-              {skillActions && "Skill 丢弃仅放弃本版确认保存，保留临时预览、未发送正文与附件。"}
             </DialogDescription>
           </DialogHeader>
           {saveBlockedReason && (
@@ -398,10 +371,9 @@ export function AIReqSettingsPage({
               variant="destructive"
               disabled={busy || !canDiscard}
               onClick={() => {
-                const { form, skill } = actions.current;
-                if (form?.canDiscard === false || skill?.canDiscard === false) return;
-                form?.discard();
-                skill?.discard();
+                const current = action.current;
+                if (current?.canDiscard === false) return;
+                current?.discard();
                 finish();
               }}
             >

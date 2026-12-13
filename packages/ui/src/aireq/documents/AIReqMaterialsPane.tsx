@@ -1,5 +1,5 @@
 import { displayEmployeeNumber } from "../identity.js";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileCode2, ListTree } from "lucide-react";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { Button } from "@/components/ui/button.js";
@@ -17,11 +17,13 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useAIReq } from "../AIReqContext.js";
 import {
   hasProjectRole,
+  hasDevelopmentOrTestingRole,
   type AIReqDiscussionAgent,
   type AIReqDocumentValidation,
   type AIReqDocumentVersion,
   type AIReqMaterialReadRequest,
   type AIReqMaterialView,
+  type AIReqRestoreDocumentInput,
   type AIReqSelection,
   type AIReqWorkflowView,
 } from "../contract.js";
@@ -33,6 +35,7 @@ import { AIREQ_CONTENT_WIDTH_CLASSNAME } from "../shell/pageLayout.js";
 import { useAIReqSidePane } from "../side-pane/AIReqSidePaneContext.js";
 import { materialName } from "./materialName.js";
 import { AIReqDocumentConfirmation } from "./AIReqDocumentConfirmation.js";
+import { AIReqDocumentRestore } from "./AIReqDocumentRestore.js";
 import { AIReqSrDependencyGraph } from "./AIReqSrDependencyGraph.js";
 
 interface MaterialsPaneProps {
@@ -45,6 +48,8 @@ interface MaterialsPaneProps {
   validateVersion(): Promise<AIReqDocumentValidation>;
   confirmVersion(snapshot: string): Promise<AIReqDocumentValidation | undefined>;
   retryMaterial(request: AIReqMaterialReadRequest): Promise<boolean>;
+  restoreDocument(input: AIReqRestoreDocumentInput): Promise<void>;
+  reload(): Promise<void>;
 }
 
 export function AIReqMaterialsPane({
@@ -57,6 +62,8 @@ export function AIReqMaterialsPane({
   validateVersion,
   confirmVersion,
   retryMaterial,
+  restoreDocument,
+  reload,
 }: MaterialsPaneProps) {
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
@@ -67,6 +74,14 @@ export function AIReqMaterialsPane({
   const [selectedVersion, setSelectedVersion] = useState(initialVersion);
   const versionToolbar = useRef<HTMLDivElement>(null);
   const reader = useRef<HTMLDivElement>(null);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreStatus, setRestoreStatus] = useState<string>();
+  // 换目标、版本或文件后，旧核对结果和确认基线都不能再用。
+  const restoreScope = `${selection.projectId}:${selection.irId}:${String(selectedVersion ?? "latest")}:${selection.discussionPhase ?? ""}:${path ?? ""}`;
+  useEffect(() => {
+    setRestoreOpen(false);
+    setRestoreStatus(undefined);
+  }, [restoreScope]);
   const group = view.requirements.find(
     (item) =>
       item.id === selection.irId &&
@@ -111,6 +126,19 @@ export function AIReqMaterialsPane({
   const canUseSolution =
     hasProjectRole(roles, group.projectId, employee, "development") ||
     hasProjectRole(roles, group.projectId, employee, "testing");
+  const baseline = group.documentRestore;
+  const baselineFile = baseline?.files.find((file) => file.path === material?.path);
+  const isRequirementBody = material?.path === group.documentPath;
+  const solutionZone = primaryAgent === "solution";
+  // 恢复沿用定版权限（开发、测试、管理员）；红区只读需求正文不提供恢复。
+  const canRestore =
+    !(solutionZone && isRequirementBody) &&
+    hasDevelopmentOrTestingRole(roles, group.projectId, employee);
+  const restoreAvailable =
+    active &&
+    !viewingHistory &&
+    canRestore &&
+    Boolean(baselineFile && material && material.content !== undefined && !material.error);
   const confirmedLabel = zh ? "已定版" : "Confirmed";
   const unconfirmedLabel = zh ? "草稿" : "Draft";
   const formatVersion = ({ number, confirmation }: AIReqDocumentVersion) =>
@@ -222,6 +250,21 @@ export function AIReqMaterialsPane({
                   {versionLabel}
                 </span>
               )}
+              {restoreAvailable && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-8 text-ui-caption"
+                  aria-label={zh ? "对照旧版并恢复" : "Compare with older version and restore"}
+                  data-testid="document-restore-open"
+                  onClick={() => {
+                    setRestoreStatus(undefined);
+                    setRestoreOpen(true);
+                  }}
+                >
+                  {zh ? "对照旧版" : "Compare versions"}
+                </Button>
+              )}
               {materials.length > 0 && active && (
                 <Select
                   value={displayedPath}
@@ -289,6 +332,11 @@ export function AIReqMaterialsPane({
                     timeZone: "Asia/Shanghai",
                   })}
                 </time>
+              </p>
+            )}
+            {restoreStatus && (
+              <p role="status" className="text-ui-sm text-foreground">
+                {restoreStatus}
               </p>
             )}
           </div>
@@ -397,6 +445,28 @@ export function AIReqMaterialsPane({
               ?.focus({ preventScroll: true })
           }
         />
+      )}
+      {restoreOpen && baseline && baselineFile && material && (
+        <div className={`mx-auto min-w-0 ${AIREQ_CONTENT_WIDTH_CLASSNAME}`}>
+          <AIReqDocumentRestore
+            group={group}
+            path={material.path}
+            current={material}
+            baseline={baseline}
+            baselineFile={baselineFile}
+            canRestore={canRestore}
+            restoreDocument={restoreDocument}
+            reload={reload}
+            onClose={() => setRestoreOpen(false)}
+            onRestored={(restored) =>
+              setRestoreStatus(
+                zh
+                  ? `已恢复 ${materialName(material.path, zh)} 为 V${restored}，文件已重新读取。`
+                  : `Restored ${materialName(material.path, zh)} to V${restored}; file reloaded.`,
+              )
+            }
+          />
+        </div>
       )}
     </section>
   );

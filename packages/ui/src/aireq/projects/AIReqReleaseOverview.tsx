@@ -46,10 +46,6 @@ export function AIReqReleaseOverview({
       return stamp ? [{ ir, stamp }] : [];
     })
     .sort((a, b) => b.stamp.localeCompare(a.stamp) || a.ir.id.localeCompare(b.ir.id));
-  const known = requirements.every((ir) => !ir.irDocument || ir.irDocument.version !== undefined);
-  const confirmed = requirements.filter(
-    (ir) => ir.irDocument?.lastConfirmedVersion !== undefined,
-  ).length;
   const locale = zh ? "zh-CN" : "en-US";
   const completedCount = release.completedRequirementCount;
   const completionRate = release.requirementCount
@@ -70,8 +66,8 @@ export function AIReqReleaseOverview({
       emphasis: "completion",
     },
     {
-      label: zh ? "已有正式定版文档" : "With a confirmed IR document",
-      value: known ? confirmed : "—",
+      label: zh ? "曾定版" : "Ever confirmed",
+      value: release.confirmedRequirementCount,
     },
     {
       label: zh ? "停留 ≥30 天" : "Time in status ≥30 days",
