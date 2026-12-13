@@ -129,14 +129,15 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
       "E2E_PARENT_TOOLS_WROTE",
     );
     await expandControl(edit.getByRole("button", { name: toolToggle }).first());
-    for (const [path, text] of [
-      ["parent-tool.txt", "E2E_PARENT_TOOLS_EDITED_SEED"],
-      ["parent-tools-output.txt", "E2E_PARENT_TOOLS_EDITED_OUTPUT"],
-    ]) {
-      await expandControl(edit.getByRole("button", { name: toolToggle }).filter({ hasText: path }));
-      await expect(
-        edit.locator("[data-inline-diff-preview]").filter({ hasText: text }),
-      ).toBeVisible();
+    for (const [path, text, other] of [
+      ["parent-tool.txt", "E2E_PARENT_TOOLS_EDITED_SEED", "E2E_PARENT_TOOLS_EDITED_OUTPUT"],
+      ["parent-tools-output.txt", "E2E_PARENT_TOOLS_EDITED_OUTPUT", "E2E_PARENT_TOOLS_EDITED_SEED"],
+    ] as const) {
+      const toggle = edit.getByRole("button", { name: toolToggle }).filter({ hasText: path });
+      await expandControl(toggle);
+      const detail = edit.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
+      await expect(detail.locator("[data-inline-diff-preview]")).toContainText(text);
+      await expect(detail).not.toContainText(other);
     }
     const summary = toolTurn.getByTestId("chat-tool-file-summary");
     await expect(summary.getByText("2 个文件已更改")).toBeVisible();
@@ -190,6 +191,12 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
       ["e2e-parent-bash", "cat bash-stdout.txt", stdoutLines.join("\n")],
     ] as const) {
       const row = bashTurn.getByTestId(`chat-tool-call-block-${id}`);
+      if (id === "e2e-parent-bash-failed") {
+        const reason = row.getByRole("button", { name: "查看失败原因" });
+        await expandControl(reason);
+        await expect(row.getByText("OMP 工具执行失败。", { exact: true })).toBeVisible();
+        await expect(row).toContainText("继续前先核对本次操作");
+      }
       await expandControl(row.getByRole("button", { name: /^(?:展开|收起)工具详情$/ }));
       const detail = row.getByTestId("execute-detail");
       await expect(detail.getByText(command, { exact: true })).toBeVisible();

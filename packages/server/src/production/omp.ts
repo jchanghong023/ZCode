@@ -32,7 +32,13 @@ import { OmpReviews } from "./omp-review-engine.js";
 import type { OmpReviewRequest } from "./omp-review.js";
 import { enterNativeDocumentMode } from "./omp-document-mode.js";
 import type { Model, OmpSessionManager, SdkModules, Session } from "./omp-sdk.js";
-import { OmpInputDispatch, ompSkillSummaries, type OmpInput } from "./omp-skill-command.js";
+import {
+  OmpInputDispatch,
+  journalInputIdentity,
+  ompSkillSummaries,
+  webSkillInputId,
+  type OmpInput,
+} from "./omp-skill-command.js";
 import { liveOmpMode, projectOmpUsage } from "./omp-usage.js";
 import {
   deleteChatJournal,
@@ -101,7 +107,7 @@ export interface OmpModelCatalogue {
 interface ActiveSession {
   session: Session;
   input: OmpInputDispatch;
-  userMessages?: Map<object, NonNullable<OmpTurn["onUserMessageStored"]>>;
+  userMessages?: Map<object | string, NonNullable<OmpTurn["onUserMessageStored"]>>;
 }
 const viewInput = z.strictObject({ selection: modelSelectionSchema.nullable() }).optional();
 const logger = createServiceLogger("omp");
@@ -255,6 +261,15 @@ export class OmpEngine implements WebModelSelectionService {
       throw new SkillCatalogueUnavailable(cause);
     }
   }
+  prepareChatModelCatalogue(cwd: string): Promise<boolean> | undefined {
+    if (this.catalogues.has(resolve(cwd))) return;
+    // SQLite 恢复会话但不恢复进程内目录缓存，切换模型前须探测该项目。
+    return this.probe(cwd, (session) => this.inspectCatalogue(cwd, session)).then(
+      () => true,
+      () => false,
+    );
+  }
+
   private catalogue(cwd?: string): OmpModelCatalogue {
     return (
       this.catalogues.get(cwd ? resolve(cwd) : (this.defaultDirectory ?? "")) ?? { models: [] }
@@ -338,8 +353,9 @@ export class OmpEngine implements WebModelSelectionService {
       () => this.live.get(key) === active,
       (message) => {
         onDelivered();
-        if (onUserMessageStored)
-          (active.userMessages ??= new Map()).set(message, onUserMessageStored);
+        const identity = message.role === "user" ? message : webSkillInputId(message.details);
+        if (onUserMessageStored && identity)
+          (active.userMessages ??= new Map()).set(identity, onUserMessageStored);
       },
     );
   }
@@ -710,7 +726,14 @@ export class OmpEngine implements WebModelSelectionService {
       prompted = true;
       foregroundPrompt = true;
       try {
-        await active.input.prompt(turn, turn.onSkillDelivered);
+        await active.input.prompt(turn, (message) => {
+          turn.onSkillDelivered?.();
+          const identity = webSkillInputId(message.details);
+          if (identity && pendingUserMessage) {
+            (active.userMessages ??= new Map()).set(identity, pendingUserMessage);
+            pendingUserMessage = undefined;
+          }
+        });
       } finally {
         foregroundPrompt = false;
         publishUsage();
@@ -763,7 +786,7 @@ export class OmpEngine implements WebModelSelectionService {
             )
           : undefined;
       try {
-        const inputs = active.userMessages;
+        const { userMessages: inputs } = active;
         if (
           inputs?.size &&
           allocatedFile &&
@@ -774,11 +797,11 @@ export class OmpEngine implements WebModelSelectionService {
           try {
             await manager.flush();
             for (const entry of manager.getBranchView()) {
-              if (entry.type !== "message" || !entry.message) continue;
-              const bind = inputs.get(entry.message);
-              if (!bind) continue;
+              const identity = journalInputIdentity(entry);
+              const bind = identity && inputs.get(identity);
+              if (!identity || !bind) continue;
               bind(nativeId, entry.id);
-              inputs.delete(entry.message);
+              inputs.delete(identity);
               if (!inputs.size) break;
             }
           } catch (error) {

@@ -340,10 +340,6 @@ export function applyExternalTextInsertRequestToComposer({
   return request.requestId;
 }
 
-function arePromptHistoryEntriesEqual(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((entry, index) => entry === right[index]);
-}
-
 export interface ComposerInputPreview {
   text: string;
   summary: string;
@@ -602,6 +598,27 @@ function ConversationComposerImpl({
     draftScopeId,
     composerClientNamespace,
   );
+  // 已接纳的发送历史按身份和会话隔离，↑/↓ 由 PromptHistoryPlugin 消费。
+  const [promptHistory, setPromptHistoryState] = useState<{
+    key: string;
+    entries: readonly string[];
+  }>(() => ({
+    key: promptHistoryScopeKey,
+    entries: readPromptHistoryEntries(promptHistoryScopeKey),
+  }));
+  if (promptHistory.key !== promptHistoryScopeKey)
+    setPromptHistoryState({
+      key: promptHistoryScopeKey,
+      entries: readPromptHistoryEntries(promptHistoryScopeKey),
+    });
+  const setPromptHistory = useCallback(
+    (entries: readonly string[]) =>
+      setPromptHistoryState((current) =>
+        current.key === promptHistoryScopeKey ? { key: promptHistoryScopeKey, entries } : current,
+      ),
+    [promptHistoryScopeKey],
+  );
+  const refreshPromptHistory = () => setPromptHistory(readPromptHistoryEntries(promptHistoryScopeKey));
   const [textPresence, setTextPresence] = useState({ raw: false, trimmed: false });
   const textPresenceRef = useRef(textPresence);
   textPresenceRef.current = textPresence;
@@ -952,6 +969,7 @@ function ConversationComposerImpl({
     persistDraftNow,
     onExternalTextInsertApplied,
     clearAttachments: attachmentsApi.clearAttachments,
+    refreshPromptHistory,
   });
   draftCommandsRef.current = {
     updateText,
@@ -961,6 +979,7 @@ function ConversationComposerImpl({
     persistDraftNow,
     onExternalTextInsertApplied,
     clearAttachments: attachmentsApi.clearAttachments,
+    refreshPromptHistory,
   };
 
   const [loadedDraftToken, setLoadedDraftToken] = useState<symbol>();
@@ -1050,6 +1069,8 @@ function ConversationComposerImpl({
       unsubscribeSettled = subscribeComposerSubmissionSettled(
         configPickerScopeKey,
         (submission) => {
+          // 回执可能在此实例挂载前到达；账本已经落盘，从当前会话重读历史。
+          draftCommandsRef.current.refreshPromptHistory();
           if (submission.attachmentIds.length > 0) {
             draftCommandsRef.current.clearAttachments(
               submission.attachmentIds,
@@ -1299,27 +1320,6 @@ function ConversationComposerImpl({
     snapshotDraftOfEditor,
   ]);
 
-  // ── prompt history（与草稿同身份隔离，↑/↓ 导航由 PromptHistoryPlugin 消费）──
-  const [promptHistory, setPromptHistoryState] = useState<{
-    key: string;
-    entries: readonly string[];
-  }>(() => ({
-    key: promptHistoryScopeKey,
-    entries: readPromptHistoryEntries(promptHistoryScopeKey),
-  }));
-  if (promptHistory.key !== promptHistoryScopeKey)
-    setPromptHistoryState({
-      key: promptHistoryScopeKey,
-      entries: readPromptHistoryEntries(promptHistoryScopeKey),
-    });
-  const setPromptHistory = useCallback(
-    (entries: readonly string[]) =>
-      setPromptHistoryState((current) =>
-        current.key === promptHistoryScopeKey ? { key: promptHistoryScopeKey, entries } : current,
-      ),
-    [promptHistoryScopeKey],
-  );
-
   const mode = snapshot?.inputRouting.mode ?? "startNow";
   const offerFollowUp = !sessionBoundInput && mode === "streamingChoice";
   const modifiedEnterSubmits =
@@ -1424,11 +1424,20 @@ function ConversationComposerImpl({
       }
       pendingRef.current = true;
       setPending(true);
-      let promptHistoryBeforeSend: readonly string[] | null = null;
-      let promptHistoryAfterAppend: readonly string[] | null = null;
-      let promptHistoryWasPersisted = false;
+      let promptHistoryRecorded = false;
       let editorClearedOptimistically = false;
       let submittedCommandId: string | null = null;
+      let commandResolved = false;
+      const recordAcceptedPrompt = () => {
+        if (!trimmed || promptHistoryRecorded) return;
+        // 只记录已接纳的发送：断线不能证明被拒，迟到的回执仍记录原会话和原正文。
+        promptHistoryRecorded = true;
+        const history = readPromptHistoryEntries(promptHistoryScopeKey);
+        if (history.at(-1) === trimmed) return;
+        const entries = appendPromptHistoryEntry(history, trimmed);
+        persistPromptHistoryEntries(promptHistoryScopeKey, entries);
+        setPromptHistory(entries);
+      };
       const claimSubmittedDraft = () => {
         if (draftPersistTimerRef.current !== null) {
           window.clearTimeout(draftPersistTimerRef.current);
@@ -1448,15 +1457,21 @@ function ConversationComposerImpl({
         if (
           submittedCommandId &&
           awaitsAuthority &&
-          (result.applied || submittedAttachmentIds.length > 0)
+          !commandResolved &&
+          (trimmed || result.applied || submittedAttachmentIds.length > 0)
         ) {
           // 传输层失败不等于 CLI 未 admission（ACK 丢失即如此）。正文虽已恢复回草稿，
           // 该 command 仍待权威结论；登记到模块级账本，让卸载重挂后的 composer 也能收口。
-          trackUnsettledComposerSubmission(commandRegistry, submittedScopeKey, {
-            commandId: submittedCommandId,
-            text: result.applied ? submittedDraft.text : undefined,
-            attachmentIds: submittedAttachmentIds,
-          });
+          trackUnsettledComposerSubmission(
+            commandRegistry,
+            submittedScopeKey,
+            {
+              commandId: submittedCommandId,
+              text: result.applied ? submittedDraft.text : undefined,
+              attachmentIds: submittedAttachmentIds,
+            },
+            recordAcceptedPrompt,
+          );
         }
         // 正文已恢复给用户后，写盘抑制立即结束；事务闭包仍等待迟到的权威结算。
         activeSubmissionDraftTransactionRef.current = null;
@@ -1480,6 +1495,7 @@ function ConversationComposerImpl({
         }
       };
       const settleSubmittedContent = async () => {
+        recordAcceptedPrompt();
         const result = submissionDraftTransaction.finalize();
         if (!result) return;
         activeSubmissionDraftTransactionRef.current = null;
@@ -1513,6 +1529,7 @@ function ConversationComposerImpl({
         submittedCommandId = commandId;
         const unsubscribe = commandRegistry.subscribeResolution(commandId, (resolution) => {
           if (!active) return;
+          commandResolved = true;
           cleanup();
           if (
             resolution !== "accepted" &&
@@ -1537,18 +1554,6 @@ function ConversationComposerImpl({
         };
         commandResolutionCleanupsRef.current.add(cleanup);
       };
-      const rollbackPromptHistory = () => {
-        if (!promptHistoryWasPersisted || !promptHistoryBeforeSend || !promptHistoryAfterAppend) {
-          return;
-        }
-        const currentPromptHistory = readPromptHistoryEntries(promptHistoryScopeKey);
-        if (arePromptHistoryEntriesEqual(currentPromptHistory, promptHistoryAfterAppend)) {
-          persistPromptHistoryEntries(promptHistoryScopeKey, promptHistoryBeforeSend);
-          setPromptHistory(promptHistoryBeforeSend);
-          return;
-        }
-        setPromptHistory(currentPromptHistory);
-      };
       try {
         // 二次门禁：只消费预传完成的 ref，不在点击发送时回落上传。
         const readyAttachmentRefs = await attachmentsApi.prepareForSend();
@@ -1571,19 +1576,6 @@ function ConversationComposerImpl({
           conversationSelections: currentConversationSelections,
           pptxElements: currentPptxElementReferences,
         });
-        if (trimmed) {
-          promptHistoryBeforeSend = readPromptHistoryEntries(promptHistoryScopeKey);
-          promptHistoryAfterAppend = appendPromptHistoryEntry(promptHistoryBeforeSend, trimmed);
-          if (!arePromptHistoryEntriesEqual(promptHistoryBeforeSend, promptHistoryAfterAppend)) {
-            // 预热首发 accepted 后，SessionPane 会立即 promote 到新 session，
-            // draft composer 可能在 await 恢复前卸载；不能把写盘藏在 React state updater 里。
-            // 这里继续沿用旧 UI 的 localStorage history，不接 input_history 数据库：
-            // 发起真实发送前先同步写盘，若发送失败再恢复到发送前快照。
-            persistPromptHistoryEntries(promptHistoryScopeKey, promptHistoryAfterAppend);
-            promptHistoryWasPersisted = true;
-            setPromptHistory(promptHistoryAfterAppend);
-          }
-        }
         claimSubmittedDraft();
         if (requestedDelivery === "startNow") {
           // 原子抢占需要等旧 turn 退出并提交新 TurnStarted ACK；
@@ -1623,14 +1615,11 @@ function ConversationComposerImpl({
           ...(contextAttachmentCount > 0 ? { contextAttachmentCount } : {}),
         });
         if (sendResult === "blocked") {
-          // 产品 guard 是一次正常拒绝，不应借异常路径表达；回滚发送前暂记的 history，
-          // 同时不 clear editor/draft/附件，让用户切换模式后可以直接重试。
-          rollbackPromptHistory();
+          // 产品 guard 未接纳发送，保留输入供用户调整后重试。
           restoreSubmittedDraft();
           return;
         }
         if (sendResult === "confirmationRequired") {
-          rollbackPromptHistory();
           restoreSubmittedDraft();
           const latestQueueItemIds =
             snapshotRef.current?.queue.items.map((item) => item.queueItemId) ?? [];
@@ -1643,11 +1632,9 @@ function ConversationComposerImpl({
           return;
         }
         setHeldQueueConfirmation(null);
-        // 发送成功或 ACK 丢失后由权威 projection 结算：清本次提交捕获的内容，
-        // prompt history 已在真实发送前同步写盘，避免首发 promote 丢失或误清新 scope。
+        // 发送成功与迟到权威投影共用结算，不重复记录历史或清理新输入。
         await settleSubmittedContent();
       } catch (error) {
-        rollbackPromptHistory();
         // 已结算事务不会恢复；只有未确定命令结果的传输失败才保留迟到权威结算订阅。
         restoreSubmittedDraft(true);
         // 发送失败草稿保留在输入框（不清空），仅记录原因。

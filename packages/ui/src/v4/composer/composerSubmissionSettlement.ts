@@ -56,6 +56,7 @@ export function trackUnsettledComposerSubmission(
   registry: PendingCommandRegistry,
   scopeKey: string,
   submission: UnsettledComposerSubmission,
+  onAccepted?: () => void,
 ): void {
   trackedByScope.get(scopeKey)?.unsubscribe();
   const tracked: TrackedSubmission = {
@@ -75,6 +76,8 @@ export function trackUnsettledComposerSubmission(
         trackedByScope.delete(tracked.scopeKey);
         return;
       }
+      // 历史必须随权威结论落盘，不等编辑器重挂，也不把未确认草稿写入历史。
+      onAccepted?.();
       tracked.settled = true;
       deliver(tracked);
     },

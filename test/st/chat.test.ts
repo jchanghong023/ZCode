@@ -330,10 +330,18 @@ it("deleting chat releases committed and unfinished uploads without losing anoth
         bytes: bytes.length,
       })),
     );
-    const sent = await removed.send("sendText", { text: unique("chat-failed-first"), attachments });
+    const textToSend = unique("chat-attachment-delete");
+    const rejected = await removed.send("sendText", { text: textToSend, attachments });
+    requireRejected(rejected);
+    expect(rejected.message).toContain("invalid.bin");
+    expect((await removed.snapshot()).rows.window).toEqual([]);
+    expect(
+      (await service.listRecentChatSessions()).flatMap(({ sessions }) => sessions),
+    ).not.toContainEqual(expect.objectContaining({ sessionId: removed.sessionId }));
+    // 改用合法文本完成首发；没有被采纳的副本也必须随删除释放。
+    const sent = await removed.send("sendText", { text: textToSend, attachments: [attachments[1]!] });
     requireAccepted(sent);
-    // 无效 UTF-8 在创建 OMP 文件前令真实首回合失败，但最近会话已有用户输入。
-    expect((await removed.waitIdle()).control.phase).toBe("error");
+    expect((await removed.waitIdle()).control.phase).toBe("completedSuccess");
     expect(
       (await service.listRecentChatSessions()).flatMap(({ sessions }) => sessions),
     ).toContainEqual(expect.objectContaining({ sessionId: removed.sessionId }));

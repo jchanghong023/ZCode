@@ -29,6 +29,9 @@ type DocumentSessionManager = DocumentModeSession["sessionManager"];
 type BranchEntry = ReturnType<DocumentSessionManager["getBranchView"]>[number] & {
   id: string;
   message?: OmpTuiMessage;
+  customType?: string;
+  attribution?: string;
+  details?: unknown;
 };
 
 export interface OmpSessionManager extends DocumentSessionManager {

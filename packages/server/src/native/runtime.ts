@@ -69,6 +69,8 @@ export interface SessionRecord {
   tuiSource?: TuiChatSource;
   /** 首次初始化时冻结的可引用技能；目录更新不能泄漏进既有会话。 */
   skills: SkillSummary[];
+  /** 历史打开时探测失败，下一次命令目录读取可重新初始化技能。 */
+  chatSkillsUnavailable?: true;
   logEpoch: string;
   historyReset?: true;
   /** topic 帧水位；(fromSeq, toSeq] 记账。 */

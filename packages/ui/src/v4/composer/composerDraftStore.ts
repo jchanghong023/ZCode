@@ -4,7 +4,8 @@
 // 已随 store 收尾删除；本模块是 v4 侧替代——键空间独立（v4 前缀），不与旧键互写，
 // 旧键清理仍归 chatComposerDraftStorage 的 janitor。
 // scope = client + workspace + sessionId（新建时另按项目隔离）。正文与 Lexical 状态
-// 写入 localStorage；附件 File 与预览仅归原生上传 owner 的浏览器内存。
+// 通常写入 localStorage；AIReq 讨论使用 pageOnly，只在当前页面内恢复草稿。
+// 附件 File 与预览仅归原生上传 owner 的浏览器内存。
 import { logger } from "@/logger.js";
 import {
   modelSelectionSchema,

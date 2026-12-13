@@ -27,7 +27,12 @@ import {
   projectTaskChild,
   vibeSendMessage,
 } from "./native-rows.js";
-import { isOmpUserSkillMessage, ompSkillDraft } from "./omp-skill-command.js";
+import {
+  isOmpUserSkillMessage,
+  journalInputIdentity,
+  ompSkillDraft,
+  webSkillInputId,
+} from "./omp-skill-command.js";
 import { projectOmpUsage, savedOmpMode } from "./omp-usage.js";
 
 export interface OmpTuiSessionInfo {
@@ -267,14 +272,13 @@ export class TuiChatHistory {
     priorRows?: readonly WireConversationRow[],
   ) {
     const transcript = manager.buildSessionContext({ transcript: true });
-    // SDK transcript 复用当前分支的普通消息对象；只按原生条目 ID 恢复已交付的 Web 输入。
-    let entryIds: Map<OmpTuiMessage, string> | undefined;
+    // 普通消息沿用对象身份；Skill 投影重新构造对象，使用随原生条目保存的提交身份。
+    let entryIds: Map<OmpTuiMessage | string, string> | undefined;
     if (priorRows?.some((row) => row.kind === "userInput" && row.entityId)) {
       entryIds = new Map();
       for (const entry of manager.getBranchView()) {
-        if (entry.type === "message" && entry.message?.role === "user") {
-          entryIds.set(entry.message, entry.id);
-        }
+        const identity = journalInputIdentity(entry);
+        if (identity) entryIds.set(identity, entry.id);
       }
     }
     const userEntryRows = entryIds && new Map<string, number>();
@@ -283,7 +287,9 @@ export class TuiChatHistory {
       onUserRow:
         entryIds && userEntryRows
           ? (message, index) => {
-              const id = entryIds?.get(message);
+              const identity =
+                message.role === "user" ? message : webSkillInputId(message.details);
+              const id = identity && entryIds?.get(identity);
               if (id) userEntryRows.set(id, index);
             }
           : undefined,

@@ -1,4 +1,4 @@
-import { mkdtemp, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { loadOmpSdk } from "../../packages/server/src/production/load-sdk.ts";
@@ -43,6 +43,29 @@ async function seedNativeStatus() {
   }
   return cwd;
 }
+
+test("技能目录不可读时仍能打开原生历史和补全内置命令", async ({ page, isMobile }) => {
+  const workspace = await seedNativeStatus();
+  const config = join(workspace, ".omp", "config.yml");
+  await mkdir(config, { recursive: true });
+  try {
+    await page.goto("/chat");
+    await openRecent(page, isMobile);
+    const recent = page.getByRole("navigation", { name: "最近会话" });
+    const target = recent
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: workspace, exact: true }) })
+      .getByRole("button", { name: nativeTitle, exact: true });
+    if (isMobile) await revealByTouch(recent, target);
+    await activate(target, isMobile);
+    const main = page.getByRole("main");
+    await expect(main.getByTestId("v4-timeline")).toContainText("VidaiMock E2E response.");
+    await main.getByRole("textbox", { name: "消息内容" }).pressSequentially("/ren");
+    await expect(page.getByRole("option", { name: /^\/rename(?:\s|$)/ })).toBeVisible();
+  } finally {
+    await rm(config, { recursive: true, force: true });
+  }
+});
 
 test("重开 OMP 历史状态显示已保存的模式和低缓存命中率，不把未知上下文或耗时显示为零", async ({
   page,

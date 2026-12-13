@@ -18,6 +18,7 @@ export interface OmpEvent {
     excludeFromContext?: boolean;
     responseId?: string;
     content?: unknown;
+    details?: unknown;
     duration?: number;
     stopReason?: string;
     errorMessage?: string;

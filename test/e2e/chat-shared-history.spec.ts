@@ -245,7 +245,7 @@ test("删除会话可取消，确认后删除 OMP 日志并返回新会话", asy
   await expect(recent.getByRole("button", { name: original, exact: true })).toHaveCount(0);
 });
 
-test("首发附件导致执行失败且未创建 OMP 日志时仍能删除最近会话", async ({ page, isMobile }) => {
+test("首发附件不可读时保留新草稿，不产生最近会话或 OMP 日志", async ({ page, isMobile }) => {
   const { workspace, agentSessions } = e2ePaths("yellow");
   const directory = await realpath(await mkdtemp(join(workspace, "delete-failed-chat-")));
   const prompt = "Unreadable first file";
@@ -258,28 +258,22 @@ test("首发附件导致执行失败且未创建 OMP 日志时仍能删除最近
     page.waitForEvent("filechooser"),
     activate(page.getByRole("button", { name: "上传文件", exact: true }), isMobile),
   ]);
-  // 文件成功上传但不能解码，真实首发留下会话投影而不会创建 OMP 日志。
+  // 上传完成不代表接纳消息；不能把不可读的文件变成一轮已发送的历史。
   await chooser.setFiles({
     name: "binary.dat",
     mimeType: "application/octet-stream",
     buffer: Buffer.from([255]),
   });
   await chat.send(prompt);
-  await expect(chat.message(prompt)).toBeVisible();
-  await expect(main.getByRole("alert")).toContainText("不支持附件「binary.dat」的二进制格式");
-  const remove = main.getByRole("button", { name: "删除会话", exact: true });
-  await expect(remove).toBeEnabled({ timeout: 10_000 });
+  await expect(main.getByRole("alert")).toContainText("binary.dat");
+  await expect(chat.message(prompt)).toHaveCount(0);
+  await expect(chat.composer).toHaveText(prompt);
+  await expect(main.getByRole("button", { name: "移除附件：binary.dat" })).toBeVisible();
+  await expect(main.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await expect(main.getByRole("button", { name: "删除会话", exact: true })).toHaveCount(0);
   expect(await readNativeJournals(agentSessions, [directory])).toEqual([]);
   await openRecent(page, isMobile);
-  const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
-  await expect(recent.getByRole("button", { name: prompt, exact: true })).toBeVisible();
-  await closeRecent(page, isMobile);
-  await activate(remove, isMobile);
-  await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
-  await expect(main.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
-  await page.reload();
-  await openRecent(page, isMobile);
-  await expect(recent.getByRole("button", { name: prompt, exact: true })).toHaveCount(0);
+  await expect(chat.conversation(prompt)).toHaveCount(0);
 });
 
 test("两个独立浏览器共享会话历史和实时消息，不串入另一会话", async ({
