@@ -53,7 +53,6 @@ import {
   type ActivePromptInputTokenSnapshot,
 } from "./activePromptInputToken.js";
 import { getCurrentTextNodeSelection } from "./mentionHelpers.js";
-import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 
 interface MentionPluginProps {
   enableAtTrigger?: boolean;
@@ -151,9 +150,6 @@ export function MentionPlugin({
 }: MentionPluginProps & { provider: ZCodeProvider }) {
   const [editor] = useLexicalComposerContext();
   const { intl } = useZCodeIntl();
-  const draftProjectId = useZCodeSessionStore(
-    (state) => state.getWorkspaceState(workspacePath, workspaceIdentity).draftProjectId,
-  );
   const [activeTrigger, setActiveTrigger] = useState<ActivePromptInputTrigger | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const dismissedSignatureRef = useRef<string | null>(null);
@@ -203,7 +199,7 @@ export function MentionPlugin({
     intl.formatMessage({ id: "chat.mention.files.empty" }),
     intl.formatMessage({ id: "chat.mention.files.title" }),
     fileDefaultPreviewLimit,
-    { sessionId, projectId: draftProjectId, searchWorkspaceFiles: sources?.searchWorkspaceFiles },
+    { sessionId, searchWorkspaceFiles: sources?.searchWorkspaceFiles },
   );
   const sessionsResult = useSessionsMentionProvider(
     provider,

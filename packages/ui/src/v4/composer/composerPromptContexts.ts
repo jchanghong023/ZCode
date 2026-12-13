@@ -1,5 +1,4 @@
 import {
-  buildPromptWithCodeComments,
   parsePromptCodeComments,
   type CodeCommentComposerAttachment,
 } from "@/lib/codeCommentContext.js";
@@ -19,19 +18,18 @@ import {
 } from "@/lib/pptxElementReference.js";
 
 export interface ComposerPromptContexts {
-  codeComments: readonly CodeCommentComposerAttachment[];
   conversationSelections: readonly ConversationSelectionDisplayReference[];
   pptxElements: readonly PptxElementReference[];
 }
 
 export function countComposerPromptContexts(contexts: {
-  codeComments: readonly unknown[];
+  codeComments?: readonly unknown[];
   conversationSelections: readonly unknown[];
   webElements?: readonly unknown[];
   pptxElements: readonly unknown[];
 }) {
   return (
-    contexts.codeComments.length +
+    (contexts.codeComments?.length ?? 0) +
     contexts.conversationSelections.length +
     (contexts.webElements?.length ?? 0) +
     contexts.pptxElements.length
@@ -39,7 +37,7 @@ export function countComposerPromptContexts(contexts: {
 }
 
 /**
- * 新输入的尾块按解析顺序反向拼接；历史网页元素尾块仍在下面按原顺序读取。
+ * 网页元素和代码评论只从历史消息读取，新输入不再追加这两种尾块。
  */
 export function serializeComposerPromptContexts(
   text: string,
@@ -49,8 +47,7 @@ export function serializeComposerPromptContexts(
     text,
     contexts.conversationSelections,
   );
-  const withCodeComments = buildPromptWithCodeComments(withSelections, contexts.codeComments);
-  return buildPromptWithPptxElementReferences(withCodeComments, contexts.pptxElements);
+  return buildPromptWithPptxElementReferences(withSelections, contexts.pptxElements);
 }
 
 export function parseComposerPromptContexts(

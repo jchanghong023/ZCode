@@ -22,9 +22,9 @@ export function V4UserInputDialog({ model, onSubmit }: V4UserInputDialogProps) {
 
   const handleFreeTextSubmit = useCallback(() => {
     const trimmed = freeText.trim();
-    if (!trimmed && model.freeText) return;
-    onSubmit(model.freeText ? { freeText: trimmed } : { optionId: model.options[0]?.optionId });
-  }, [freeText, model.freeText, model.options, onSubmit]);
+    if (!trimmed) return;
+    onSubmit({ freeText: trimmed });
+  }, [freeText, onSubmit]);
 
   return (
     <div

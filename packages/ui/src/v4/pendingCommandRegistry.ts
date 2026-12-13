@@ -221,10 +221,6 @@ export class PendingCommandRegistry {
       .sort((left, right) => left.issuedAt - right.issuedAt);
   }
 
-  findCommand(commandId: string): PendingCommandEntry | undefined {
-    return [...this.entries.values()].find((entry) => entry.commandId === commandId);
-  }
-
   // 随每个流式帧调用：直接遍历，不为一次存在性判断复制条目数组。
   private hasEntriesForSession(sessionId: string): boolean {
     for (const entry of this.entries.values()) {
@@ -247,14 +243,6 @@ export class PendingCommandRegistry {
 
   rejectCommand(sessionId: string | null, commandId: string): void {
     this.settle(sessionId, commandId);
-  }
-
-  discardSession(sessionId: string): void {
-    let changed = false;
-    for (const [key, entry] of this.entries) {
-      if (entry.sessionId === sessionId) changed = this.entries.delete(key) || changed;
-    }
-    if (changed) this.commit();
   }
 
   dismissRecovery(sessionId: string | null, commandId: string): void {
@@ -616,8 +604,7 @@ export class PendingCommandRegistry {
     if (changed) this.commit();
   }
 
-  private commit(): boolean {
-    let written = Boolean(this.storage);
+  private commit(): void {
     if (this.storage) {
       try {
         if (this.entries.size === 0) {
@@ -626,12 +613,10 @@ export class PendingCommandRegistry {
           this.storage.setItem(STORAGE_KEY, JSON.stringify([...this.entries.values()]));
         }
       } catch {
-        // 普通命令保持原有内存降级；首发目录交接由 record 检查写入结果。
-        written = false;
+        // 存储不可用时继续使用内存账本，不影响命令回执与当前页的核对。
       }
     }
     for (const listener of this.listeners) listener();
-    return written;
   }
 
   private notifyResolution(commandId: string, resolution: PendingCommandResolution): void {

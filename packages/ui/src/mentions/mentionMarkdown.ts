@@ -8,7 +8,9 @@ function escapeMarkdownLabel(label: string): string {
 }
 
 function escapeMarkdownDestination(destination: string): string {
-  return destination.replaceAll("\\", "\\\\").replaceAll(">", "\\>");
+  // 未转义的右括号会提前结束链接；含空格的目标用 Markdown 尖括号形式。
+  const escaped = destination.replace(/[\\()<>]/g, "\\$&");
+  return /\s/.test(destination) ? `<${escaped}>` : escaped;
 }
 
 function unescapeMarkdownText(text: string): string {

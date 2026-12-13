@@ -1,6 +1,5 @@
-import { Code2Icon, MessageSquareTextIcon, Trash2Icon } from "lucide-react";
+import { Code2Icon, MessageSquareTextIcon } from "lucide-react";
 import type { AttachmentHoverCardContentProps } from "@/components/ai-elements/attachments.js";
-import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { CodeCommentComposerAttachment } from "@/lib/codeCommentContext.js";
 import { ContextAttachmentPill } from "@/v4/composer/ContextAttachmentPill.js";
@@ -12,13 +11,9 @@ function getContextKey(comment: CodeCommentComposerAttachment) {
 export function CodeCommentAttachmentChip({
   comments,
   contentAlign = "start",
-  onRemove,
-  onRemoveAll,
 }: {
   comments: readonly CodeCommentComposerAttachment[];
   contentAlign?: AttachmentHoverCardContentProps["align"];
-  onRemove?: (comment: CodeCommentComposerAttachment) => void;
-  onRemoveAll?: () => void;
 }) {
   const { intl } = useZCodeIntl();
   if (comments.length === 0) return null;
@@ -29,16 +24,12 @@ export function CodeCommentAttachmentChip({
     },
     { count: String(comments.length) },
   );
-  const removeLabel = intl.formatMessage({ id: "chat.codeComments.remove" });
 
   return (
     <ContextAttachmentPill
       contentAlign={contentAlign}
       icon={<MessageSquareTextIcon className="size-4 shrink-0 text-foreground-subtle" />}
       label={label}
-      interactive={Boolean(onRemove)}
-      onRemoveAll={onRemoveAll}
-      removeLabel={removeLabel}
     >
       {comments.map((comment) => {
         const lineLabel =
@@ -67,22 +58,6 @@ export function CodeCommentAttachmentChip({
                 </div>
               ) : null}
             </div>
-            {onRemove ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="mt-0.5 rounded-sm text-foreground-subtle"
-                aria-label={removeLabel}
-                title={removeLabel}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onRemove(comment);
-                }}
-              >
-                <Trash2Icon className="size-3.5" />
-              </Button>
-            ) : null}
           </div>
         );
       })}

@@ -76,9 +76,7 @@ type ToolbarShortcutAction = "openModelMenu" | "cycleSessionMode" | "cycleThough
 
 /**
  * 按生效表解析工具条动作（工具条热键转正为可配置命令）。
- * 键位匹配走内核（命令表 + matcher，修饰精确匹配，与旧 matchesCtrlShortcut 系列
- * 对 "Ctrl+m" / "Ctrl+Shift+m" / "Ctrl+t" 的语义一致）；原 option 归属与 disabled
- * 门控保持不变。事件与生效表由调用方传入，纯函数可独立单测。
+ * 键位匹配走命令表，要求修饰键精确匹配。选项归属和禁用状态仍由调用方提供。
  */
 export function resolveToolbarShortcutAction(
   event: ToolbarShortcutKeyboardEvent,
@@ -185,7 +183,7 @@ export function useToolbarShortcutBindings(params: {
     }
 
     function handleWindowKeydown(event: KeyboardEvent) {
-      if (useConfirmDialogStore.getState().pendingRequest?.presentation === "yolo-confirmation") {
+      if (useConfirmDialogStore.getState().pendingRequest) {
         return;
       }
       // Windows/Linux 上 Cmd/Ctrl+P 已由 useAppKeyboard 用于「搜索

@@ -24,6 +24,7 @@ import { useEffectiveShortcutBindings } from "@/shortcuts/useShortcutBindings.js
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin";
+import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
@@ -42,6 +43,7 @@ import {
   KEY_BACKSPACE_COMMAND,
   COMMAND_PRIORITY_HIGH,
   COMMAND_PRIORITY_LOW,
+  BEFORE_INPUT_COMMAND,
   CLEAR_HISTORY_COMMAND,
   COMPOSITION_END_COMMAND,
   COMPOSITION_START_COMMAND,
@@ -62,7 +64,7 @@ import {
 import { logger } from "./logger.js";
 import { navigatePromptHistory } from "./lib/promptHistory.js";
 import type { MentionItemData } from "@/mentions/mentionTypes.js";
-import type { ComposerMentionPrefill } from "@/store/zcodeSessionStoreTypes.js";
+import type { ComposerMentionPrefill } from "@/v4/composer/composerDraftStore.js";
 
 /** 旧 useChatComposer 已删；粘贴事件收口为最小结构类型（ClipboardEvent 结构兼容）。 */
 export interface ChatComposerPasteEvent {
@@ -82,6 +84,7 @@ export interface LexicalChatInputHandle {
   focus: () => void;
   getEditorState: () => EditorState;
   getMarkdown: () => string;
+  /** 与 getMarkdown 相同，包括 mention 的 Markdown 表示。 */
   getText: () => string;
   appendText: (text: string) => void;
   prependDraftText: (text: string) => boolean;
@@ -123,19 +126,9 @@ interface LexicalModifiedEnterSubmitOptions {
 
 export type LexicalSubmitResult = boolean | void;
 
-interface LeadingChineseSlashAliasInputOptions {
-  data: string | null;
-  inputType: string;
-  isAtEditorStart: boolean;
-  isComposing?: boolean;
-}
-
-const CHINESE_SLASH_ALIAS = "、";
-const STANDARD_SLASH_TRIGGER = "/";
-
 import { HISTORY_NAVIGATION_UPDATE_TAG, PROGRAMMATIC_UPDATE_TAG } from "./lib/editorUpdateTags.js";
 
-export function shouldSubmitLexicalEnter({
+function shouldSubmitLexicalEnter({
   allowSubmitWhenEmpty = false,
   ctrlKey = false,
   enterSubmits,
@@ -153,7 +146,7 @@ export function shouldSubmitLexicalEnter({
   return Boolean(text.trim() || allowSubmitWhenEmpty);
 }
 
-export function shouldSubmitLexicalModifiedEnter({
+function shouldSubmitLexicalModifiedEnter({
   allowSubmitWhenEmpty = false,
   ctrlKey = false,
   isComposing = false,
@@ -171,19 +164,8 @@ export function shouldSubmitLexicalModifiedEnter({
   );
 }
 
-export function shouldResetLexicalEditorAfterSubmit(result: LexicalSubmitResult): boolean {
+function shouldResetLexicalEditorAfterSubmit(result: LexicalSubmitResult): boolean {
   return result !== false;
-}
-
-export function shouldNormalizeLeadingChineseSlashAliasInput({
-  data,
-  inputType,
-  isAtEditorStart,
-  isComposing = false,
-}: LeadingChineseSlashAliasInputOptions): boolean {
-  return (
-    data === CHINESE_SLASH_ALIAS && inputType === "insertText" && isAtEditorStart && !isComposing
-  );
 }
 
 /** 提取编辑器内容；mention 节点会在这里输出 markdown */
@@ -236,7 +218,7 @@ function prependEditorDraftText(editor: LexicalEditor, text: string): boolean {
   return true;
 }
 
-export function replaceEditorWithMention(
+function replaceEditorWithMention(
   editor: LexicalEditor,
   mention: ComposerMentionPrefill,
   trailingText = " ",
@@ -262,7 +244,7 @@ export function replaceEditorWithMention(
  * 不能通过 getMarkdown → setMention 重建：setMention 是替换型预填，会把旧 mention
  * 序列化后作为普通 TextNode 放回编辑器，导致已有文件 / Skill chip 降级。
  */
-export function prependEditorMentionIfMissing(
+function prependEditorMentionIfMissing(
   editor: LexicalEditor,
   mention: ComposerMentionPrefill,
 ): boolean {
@@ -672,8 +654,8 @@ function KeyboardPlugin({
         // 这里在“光标正好位于补位空格后”时，直接一次性删除空格 + mention token。
         event?.preventDefault();
         previousSibling.remove();
+        // 删除会断开父节点，光标由 Lexical 恢复，不能再通过已删除节点定位。
         node.remove();
-        node.getParent()?.selectEnd();
         return true;
       },
       COMMAND_PRIORITY_HIGH,
@@ -792,7 +774,7 @@ function KeyboardPlugin({
   return null;
 }
 
-export function shouldRecordUserInputStart(tags: ReadonlySet<string>): boolean {
+function shouldRecordUserInputStart(tags: ReadonlySet<string>): boolean {
   return !tags.has(PROGRAMMATIC_UPDATE_TAG) && !tags.has(HISTORY_NAVIGATION_UPDATE_TAG);
 }
 
@@ -801,7 +783,7 @@ interface TextContentPublicationState {
   pendingComposition: boolean;
 }
 
-export function resolveTextContentPublication(params: {
+function resolveTextContentPublication(params: {
   composing: boolean;
   nextText: string;
   state: TextContentPublicationState;
@@ -1139,55 +1121,37 @@ function isCollapsedSelectionAtEditorStart(): boolean {
   return firstDescendant?.is(startNode) ?? root.getTextContentSize() === 0;
 }
 
-function LeadingChineseSlashAliasPlugin({ disabled }: { disabled?: boolean }) {
+function LeadingChineseSlashAliasPlugin() {
   const [editor] = useLexicalComposerContext();
 
-  useEffect(() => {
-    if (disabled) {
-      return;
-    }
-
-    const handleBeforeInput = (event: InputEvent) => {
-      let shouldNormalize = false;
-      editor.getEditorState().read(() => {
-        shouldNormalize = shouldNormalizeLeadingChineseSlashAliasInput({
-          data: event.data,
-          inputType: event.inputType,
-          isAtEditorStart: isCollapsedSelectionAtEditorStart(),
-          isComposing: event.isComposing,
-        });
-      });
-
-      if (!shouldNormalize) {
-        return;
-      }
-
-      // 中文输入法下用户在输入框第一位想打 `/` 唤起命令时，
-      // 可能会实际输入顿号 `、`。这里只拦截真实手输且位于全文开头的顿号，
-      // 立即归一成标准 `/`，避免把顿号扩散成 slash command 的另一套匹配语法。
-      event.preventDefault();
-      editor.update(
-        () => {
-          if (!isCollapsedSelectionAtEditorStart()) {
-            return;
+  useEffect(
+    () =>
+      editor.registerCommand(
+        BEFORE_INPUT_COMMAND,
+        (event) => {
+          if (
+            event.data !== "、" ||
+            event.inputType !== "insertText" ||
+            event.isComposing ||
+            !isCollapsedSelectionAtEditorStart()
+          ) {
+            return false;
           }
 
           const selection = $getSelection();
           if (!$isRangeSelection(selection)) {
-            return;
+            return false;
           }
-
-          selection.insertText(STANDARD_SLASH_TRIGGER);
+          // 中文输入中，直接键入开头的顿号时，在 Lexical 默认插入之前改成 `/`，
+          // 让标准斜杠面板处理这次输入，不拦截粘贴或尚未提交的候选。
+          event.preventDefault();
+          selection.insertText("/");
+          return true;
         },
-        { tag: PROGRAMMATIC_UPDATE_TAG },
-      );
-    };
-
-    return editor.registerRootListener((rootElement, previousRootElement) => {
-      previousRootElement?.removeEventListener("beforeinput", handleBeforeInput as EventListener);
-      rootElement?.addEventListener("beforeinput", handleBeforeInput as EventListener);
-    });
-  }, [disabled, editor]);
+        COMMAND_PRIORITY_HIGH,
+      ),
+    [editor],
+  );
 
   return null;
 }
@@ -1231,8 +1195,7 @@ function PasteCapturePlugin({
   return null;
 }
 
-/** 暴露 focus / clear / getText 给外部 */
-export function insertEditorMention(
+function insertEditorMention(
   editor: LexicalEditor,
   mention: ComposerMentionPrefill,
   selectionState?: EditorState,
@@ -1385,6 +1348,10 @@ export function LexicalChatInput({
   mentionSources,
   onOpenSession,
 }: LexicalChatInputProps) {
+  const hasSlashCatalog = enableSlashCommandPanel && conversationCommands !== undefined;
+  // 没有可见的补全面板时应保留顿号原文，不能悄悄改写为斜杠。
+  const enableChineseSlashAlias =
+    hasSlashCatalog && conversationCommands.length > 0 && triggerPanelContainer && !disabled;
   const inputMountedAtRef = useRef(Date.now());
   const lastReadyLogKeyRef = useRef<string | null>(null);
   const activeTaskProvider = useConversationActiveTaskProvider(
@@ -1520,13 +1487,10 @@ export function LexicalChatInput({
           <PromptHistoryPlugin entries={promptHistory} disabled={disabled} />
           <EditablePlugin editable={!disabled} />
           <EditorApiPlugin editorApiRef={editorApiRef} />
-          {conversationCommands === undefined ? (
-            <LeadingChineseSlashAliasPlugin disabled={disabled} />
-          ) : null}
+          {enableChineseSlashAlias ? <LeadingChineseSlashAliasPlugin /> : null}
           <PasteCapturePlugin disabled={disabled} onPaste={onPaste} />
         </div>
-        {/* 切换项目或恢复连接时目录异步到达；先监听输入，否则会漏掉加载期间键入的 /。 */}
-        {enableSlashCommandPanel && conversationCommands !== undefined ? (
+        {hasSlashCatalog ? (
           <SlashCommandPlugin
             container={triggerPanelContainer}
             disabled={disabled}
@@ -1550,9 +1514,4 @@ export function LexicalChatInput({
       </LexicalComposer>
     </div>
   );
-}
-
-/** 简单的错误边界 */
-function LexicalErrorBoundary({ children }: { children: React.ReactNode }) {
-  return <>{children}</>;
 }

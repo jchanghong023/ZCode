@@ -134,6 +134,15 @@ export function extractActivePromptInputTrigger(
   };
 }
 
+export function getPromptInputTokenTail(
+  trigger: PromptInputTrigger,
+  textAfterCursor: string,
+): string {
+  // 文件路径内部的 / 属于 @ token；不改变其它补全的边界。
+  const tailPattern = trigger === "@" ? ACTIVE_MENTION_TAIL_RE : ACTIVE_TRIGGER_TAIL_RE;
+  return tailPattern.exec(textAfterCursor)?.[0] ?? "";
+}
+
 export function getActivePromptInputTokenTailLength(
   activeTrigger: ActivePromptInputTrigger,
   textAfterCursor: string,
@@ -145,11 +154,7 @@ export function getActivePromptInputTokenTailLength(
     return 0;
   }
 
-  // 文件路径内部的 / 属于 @ token；不改变其它补全的边界。
-  const tailMatch = (
-    activeTrigger.trigger === "@" ? ACTIVE_MENTION_TAIL_RE : ACTIVE_TRIGGER_TAIL_RE
-  ).exec(textAfterCursor);
-  const tailText = tailMatch?.[0] ?? "";
+  const tailText = getPromptInputTokenTail(activeTrigger.trigger, textAfterCursor);
   if (!tailText) {
     return 0;
   }

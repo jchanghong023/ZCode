@@ -165,8 +165,6 @@ export interface DraftSessionPrewarm {
 export interface DraftPrewarmBinding {
   workspaceKey: string;
   sessionId: string;
-  /** 页面保活独立于展示订阅；换代时通知页面撤销，首发提升不撤销。 */
-  retain(onInvalidated: () => void): () => void;
   /** 首条 admission 命令发出前同步占住生命周期；false 表示 binding 已不是当前 owner。 */
   beginPromotion(): boolean;
   /** 首发成功后标记（阻止清理路径 deleteSession 已提升的会话）。 */
@@ -182,7 +180,6 @@ interface DraftPrewarmSubscriber {
 }
 
 interface DraftPrewarmCurrent {
-  retainers: Set<() => void>;
   invalidationVersion: number;
   controller: DraftPrewarmController;
   binding: DraftPrewarmBinding | null;
@@ -305,7 +302,7 @@ class DraftSessionPrewarmCoordinator {
       // 是否真的离开，避免“create → cleanup delete → create”的协议 churn。
       this.cleanupTimer = setTimeout(() => {
         this.cleanupTimer = null;
-        if (this.subscribers.size > 0 || this.current?.retainers.size) {
+        if (this.subscribers.size > 0) {
           return;
         }
         this.retireCurrent();
@@ -396,28 +393,9 @@ class DraftSessionPrewarmCoordinator {
         if (this.current !== current || current.retiring) {
           return;
         }
-        let binding!: DraftPrewarmBinding;
-        binding = {
+        const binding: DraftPrewarmBinding = {
           workspaceKey: this.workspaceKey,
           sessionId,
-          retain: (onInvalidated) => {
-            if (this.current !== current || current.retiring || current.binding !== binding)
-              throw new Error("草稿会话已失效");
-            const invalidate = () => onInvalidated();
-            current.retainers.add(invalidate);
-            return () => {
-              if (!current.retainers.delete(invalidate)) return;
-              if (
-                this.current === current &&
-                !current.retiring &&
-                !current.retainers.size &&
-                !this.subscribers.size
-              ) {
-                this.retireCurrent();
-                if (!this.current) this.onEmpty();
-              }
-            };
-          },
           beginPromotion: () => {
             if (this.current !== current || current.binding !== binding) {
               return false;
@@ -448,9 +426,6 @@ class DraftSessionPrewarmCoordinator {
             current.controller.markDiscarded();
             current.binding = null;
             this.blockedInvalidationVersion = current.invalidationVersion;
-            const retainers = [...current.retainers];
-            current.retainers.clear();
-            for (const invalidate of retainers) invalidate();
             this.emitBindings();
           },
         };
@@ -476,7 +451,6 @@ class DraftSessionPrewarmCoordinator {
       },
     });
     current = {
-      retainers: new Set(),
       invalidationVersion,
       controller,
       binding: null,
@@ -496,9 +470,6 @@ class DraftSessionPrewarmCoordinator {
     this.clearRetryTimer();
     current.retiring = true;
     current.binding = null;
-    // 回调会释放 retainer，必须按本轮快照通知，避免遍历期间重新登记导致重复执行。
-    for (const invalidate of Array.from(current.retainers)) invalidate();
-    current.retainers.clear();
     current.controller.dispose();
     this.emitBindings();
     if (current.settled) {

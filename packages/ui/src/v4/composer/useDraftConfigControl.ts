@@ -20,7 +20,7 @@ import { parseModelPickerValue } from "@/lib/zcodeCustomModelValue.js";
 import { resolveDraftInitialModelSelection } from "@/lib/composerRecent.js";
 import { initializeNewTaskDraft } from "@/v4/composer/newTaskDraft.js";
 import { useComposerClientNamespace } from "@/hooks/useServices.js";
-import { resolveComposerScope, composerScopeKey } from "@/v4/composer/composerDraftStore.js";
+import { composerScopeKey } from "@/v4/composer/composerDraftStore.js";
 import {
   clearV4ComposerDraft,
   persistV4ComposerDraft,
@@ -29,8 +29,8 @@ import {
   type V4ComposerDraft,
 } from "@/v4/composer/composerDraftStore.js";
 import { resolveAppFollowupMode } from "@/v4/composer/followupModeSettings.js";
+import type { ComposerScope } from "@/v4/composer/composerDraftStore.js";
 import { logger } from "@/logger.js";
-import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 
 export function applyDraftModelSelection(
   current: Partial<SessionConfigState>,
@@ -89,7 +89,6 @@ export interface DraftConfigControl {
   /** 普通保存只落盘已有正文缓冲，不发布整页配置更新。 */
   persistComposerContent: (content: ComposerDraftContent) => void;
   updateComposerContent: (content: ComposerDraftContent) => void;
-  replaceComposerDraft: (draft: Omit<V4ComposerDraft, "updatedAt">) => void;
   /** 新任务被接纳后，把当前完整 Root Draft 原子式转移到真实 Session scope。 */
   promoteComposerDraft: (createdSessionId: string) => boolean;
   /** 在提交前捕获原意图；只在权威 accepted 后调用返回函数。 */
@@ -142,7 +141,8 @@ export function useDraftConfigControl(params: {
   workspaceIdentity?: string;
   /** 会话切换恢复文字/模型，权限和 Plan 使用当前快照。 */
   sessionId: string | null;
-  /** 仅匹配当前 Session 的首份投影可用作初始化；null 表示还没恢复完成。 */
+  /** 草稿 owner 的项目归属；session 模式由宿主按 sessionId 解析。 */
+  newTaskComposerScope: ComposerScope;
   sessionConfig?: Partial<SessionConfigState> | null;
   modelSelectionService: IServiceAccessor["modelSelectionService"] | null;
   pageOnly?: boolean;
@@ -151,6 +151,7 @@ export function useDraftConfigControl(params: {
     workspacePath,
     workspaceIdentity,
     sessionId,
+    newTaskComposerScope,
     sessionConfig,
     modelSelectionService,
     pageOnly = false,
@@ -160,56 +161,36 @@ export function useDraftConfigControl(params: {
   const appFollowupMode = resolveAppFollowupMode(sharedSettings);
   const scopeId = sessionId ?? V4_DRAFT_SCOPE_ROOT;
   const clientNamespace = useComposerClientNamespace();
-  const draftProjectId = useZCodeSessionStore(
-    (state) => state.workspaces[workspaceKey]?.draftProjectId,
-  );
-  const rootScope = useMemo(
-    () => resolveComposerScope(draftProjectId, workspaceIdentity, clientNamespace),
-    [draftProjectId, workspaceIdentity, clientNamespace],
-  );
-  const draftFocusVersion = useZCodeSessionStore((state) =>
-    sessionId === null ? (state.workspaces[workspaceKey]?.draftFocusVersion ?? 0) : 0,
-  );
   // New Task 可以复用同一个 pane；无文字时必须重新取 Recent，不能只清磁盘留旧内存。
   const scopeKey = JSON.stringify([
     workspaceKey,
     scopeId,
-    draftFocusVersion,
-    sessionId === null ? composerScopeKey(rootScope) : clientNamespace,
+    sessionId === null ? composerScopeKey(newTaskComposerScope) : clientNamespace,
   ]);
-  const navigationInitialization = useZCodeSessionStore((state) => {
-    const workspace = state.workspaces[workspaceKey];
-    return workspace?.activeTaskId === sessionId &&
-      workspace?.composerInitialization?.taskId === sessionId
-      ? workspace.composerInitialization
-      : undefined;
-  });
   const loadedScope = useMemo<ComposerState>(() => {
     const saved = readV4ComposerDraft(
       workspacePath,
       workspaceIdentity,
       scopeId,
-      rootScope,
+      newTaskComposerScope,
       pageOnly,
     );
     return {
       scopeKey,
       incarnation: Symbol(scopeKey),
       workspaceKey,
-      draft: saved ?? { text: "", updatedAt: 0, ...navigationInitialization?.config },
-      initialization:
-        sessionId === null || (!saved && navigationInitialization) ? "new-task" : "session",
+      draft: saved ?? { text: "", updatedAt: 0 },
+      initialization: sessionId === null || !saved ? "new-task" : "session",
     };
   }, [
     scopeKey,
-    rootScope,
+    newTaskComposerScope,
     scopeId,
     pageOnly,
     workspacePath,
     workspaceIdentity,
     workspaceKey,
     sessionId,
-    navigationInitialization,
   ]);
   const [storedState, setStoredState] = useState(loadedScope);
   const stagedContentRef = useRef<
@@ -248,7 +229,7 @@ export function useDraftConfigControl(params: {
       workspacePath,
       workspaceIdentity,
       modelSelectionView,
-      rootScope,
+      newTaskComposerScope,
     );
   }
   // 空配置先初始化了权限，旧逻辑便因已有 mode 永久跳过模型初始化。
@@ -334,27 +315,17 @@ export function useDraftConfigControl(params: {
   draftConfigRef.current = draftConfig;
   const createDraftPersistence = useCallback(
     (targetScopeId = stateRef.current.promotedSessionId ?? scopeId) => {
-      // 捕获当前草稿的项目意图；切换项目或新建草稿后，延迟保存仍只写入原 scope。
-      const { draftProjectId: projectId } = useZCodeSessionStore
-        .getState()
-        .getWorkspaceState(workspacePath, workspaceIdentity);
-      return (value: V4ComposerDraft) => {
-        return persistV4ComposerDraft(
+      return (value: V4ComposerDraft) =>
+        persistV4ComposerDraft(
           workspacePath,
           workspaceIdentity,
           targetScopeId,
-          scopeId === V4_DRAFT_SCOPE_ROOT
-            ? {
-                ...value,
-                projectId: projectId === undefined ? value.projectId : projectId,
-              }
-            : value,
-          rootScope,
+          value,
+          newTaskComposerScope,
           pageOnly,
         );
-      };
     },
-    [workspacePath, workspaceIdentity, scopeId, rootScope, pageOnly],
+    [workspacePath, workspaceIdentity, newTaskComposerScope, pageOnly, scopeId],
   );
   const draftPersistence = createDraftPersistence();
   const draftPersistenceRef = useRef(draftPersistence);
@@ -392,21 +363,13 @@ export function useDraftConfigControl(params: {
       mountedRef.current = false;
     };
   }, []);
-  useEffect(() => {
-    if (navigationInitialization)
-      useZCodeSessionStore
-        .getState()
-        .consumeComposerInitialization(workspacePath, navigationInitialization, workspaceIdentity);
-  }, [scopeKey, navigationInitialization, workspacePath, workspaceIdentity]);
   const isCurrentScope = useCallback(
     () =>
       mountedRef.current &&
       stateRef.current.scopeKey === scopeKey &&
       stateRef.current.incarnation === incarnation &&
-      (sessionId !== null ||
-        (useZCodeSessionStore.getState().getWorkspaceState(workspacePath, workspaceIdentity)
-          .draftFocusVersion ?? 0) === draftFocusVersion),
-    [scopeKey, incarnation, sessionId, workspacePath, workspaceIdentity, draftFocusVersion],
+      sessionId !== null,
+    [scopeKey, incarnation, sessionId],
   );
   const mergeStagedContent = useCallback(
     (current: V4ComposerDraft): V4ComposerDraft => {
@@ -767,12 +730,6 @@ export function useDraftConfigControl(params: {
     },
     [updateComposerDraft],
   );
-  const replaceComposerDraft = useCallback(
-    (replacement: Omit<V4ComposerDraft, "updatedAt">) => {
-      updateComposerDraft(() => ({ ...replacement, updatedAt: Date.now() }));
-    },
-    [updateComposerDraft],
-  );
 
   const promoteComposerDraft = useCallback(
     (createdSessionId: string) => {
@@ -786,7 +743,7 @@ export function useDraftConfigControl(params: {
         workspaceIdentity,
         targetSessionId,
         draftForPromotion,
-        rootScope,
+        newTaskComposerScope,
       );
       if (!written) return false;
       const staged = stagedContentRef.current;
@@ -802,7 +759,7 @@ export function useDraftConfigControl(params: {
       scopePersistenceTarget.persist = promotedPersistence;
       draftPersistenceRef.current = promotedPersistence;
       setStoredState(next);
-      clearV4ComposerDraft(workspacePath, workspaceIdentity, V4_DRAFT_SCOPE_ROOT, rootScope);
+      clearV4ComposerDraft(workspacePath, workspaceIdentity, V4_DRAFT_SCOPE_ROOT, newTaskComposerScope);
       return true;
     },
     [
@@ -814,7 +771,7 @@ export function useDraftConfigControl(params: {
       scopePersistenceTarget,
       workspaceIdentity,
       workspacePath,
-      rootScope,
+      newTaskComposerScope,
     ],
   );
 
@@ -914,7 +871,6 @@ export function useDraftConfigControl(params: {
     captureComposerSubmissionDraftTransaction,
     persistComposerContent,
     updateComposerContent,
-    replaceComposerDraft,
     promoteComposerDraft,
     captureAcceptedModelSelection,
     handleDraftSelectModel,

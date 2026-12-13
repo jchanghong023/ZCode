@@ -9,6 +9,7 @@ import {
 export function useSlashCommandMentionPanelSections(
   intl: IntlInstance,
   commandsLength: number,
+  skillsLength: number,
   filteredCommandSuggestions: PromptInputSuggestionItem[],
   filteredSkillSuggestions: PromptInputSuggestionItem[],
 ): MentionPanelSection[] {
@@ -44,8 +45,10 @@ export function useSlashCommandMentionPanelSections(
         title: intl.formatMessage({ id: "chat.slash.skills.title" }),
         options: filteredSkillSuggestions.map(toOption),
         loading: false,
-        emptyText: intl.formatMessage({ id: "chat.slash.skills.empty" }),
+        emptyText: intl.formatMessage({
+          id: skillsLength === 0 ? "chat.slash.skills.emptyUnavailable" : "chat.slash.skills.empty",
+        }),
       },
     ];
-  }, [commandsLength, filteredCommandSuggestions, filteredSkillSuggestions, intl]);
+  }, [commandsLength, skillsLength, filteredCommandSuggestions, filteredSkillSuggestions, intl]);
 }

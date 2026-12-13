@@ -133,6 +133,14 @@ export function useConversationSelectionReferences(options: {
         setReferencesState((current) =>
           current === latest || (current.length === 0 && latest.length === 0) ? current : latest,
         );
+        // 根因：撤销移除等入口直接写引用存储，已有超限提示不会经过 add 事件重新同步。
+        setLimitReason(
+          getConversationSelectionReferenceLimitReason(
+            options.sessionId,
+            options.workspaceKey,
+            options.draftScopeKey,
+          ),
+        );
       }),
     [options.sessionId, options.workspaceKey, options.draftScopeKey],
   );

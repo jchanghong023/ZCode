@@ -1,5 +1,6 @@
 import {
   extractActivePromptInputTrigger,
+  getPromptInputTokenTail,
   type ActivePromptInputTrigger,
 } from "@/lib/promptInputTriggers.js";
 
@@ -33,7 +34,14 @@ export function createActivePromptInputTokenSnapshot(
   }
 
   const tokenStart = selection.cursorOffset - activeTrigger.query.length - 1;
-  const tokenEnd = selection.cursorOffset;
+  // 在提及中间编辑时按光标前的词搜索，但替换范围仍包含光标后的同一 token。
+  // 裸触发符后的文字可能是已有正文；斜杠命令也沿用原有替换范围。
+  const tokenEnd =
+    activeTrigger.trigger !== "/" && activeTrigger.query
+      ? selection.cursorOffset +
+        getPromptInputTokenTail(activeTrigger.trigger, selection.text.slice(selection.cursorOffset))
+          .length
+      : selection.cursorOffset;
   return {
     ...activeTrigger,
     nodeKey: selection.nodeKey,

@@ -310,40 +310,27 @@ export function SlashCommandPlugin({
       COMMAND_PRIORITY_CRITICAL,
     );
 
+    const acceptSelection = (event: KeyboardEvent | null) => {
+      // Shift+Tab 应反向移动焦点，带修饰键或正在组字的按键也不应补全正文。
+      if (event?.isComposing || event?.shiftKey || event?.ctrlKey || event?.metaKey || event?.altKey) {
+        return false;
+      }
+      if (!selectSuggestion(selectedIndex)) {
+        return false;
+      }
+
+      event?.preventDefault();
+      event?.stopPropagation();
+      return true;
+    };
     const unregisterEnter = editor.registerCommand(
       KEY_ENTER_COMMAND,
-      (event) => {
-        if (
-          event?.isComposing ||
-          event?.shiftKey ||
-          event?.ctrlKey ||
-          event?.metaKey ||
-          event?.altKey
-        ) {
-          return false;
-        }
-        if (!selectSuggestion(selectedIndex)) {
-          return false;
-        }
-
-        event?.preventDefault();
-        event?.stopPropagation();
-        return true;
-      },
+      acceptSelection,
       COMMAND_PRIORITY_CRITICAL,
     );
-
     const unregisterTab = editor.registerCommand(
       KEY_TAB_COMMAND,
-      (event) => {
-        if (!selectSuggestion(selectedIndex)) {
-          return false;
-        }
-
-        event?.preventDefault();
-        event?.stopPropagation();
-        return true;
-      },
+      acceptSelection,
       COMMAND_PRIORITY_CRITICAL,
     );
 
@@ -391,10 +378,11 @@ export function SlashCommandPlugin({
     ? ""
     : intl.formatMessage({ id: "chat.slash.searchHint" });
 
-  // 空状态按未过滤的服务端命令区分“无可用命令”和“无匹配结果”。
+  // 只看过滤结果会把目录未提供的类别误报为搜索无匹配。
   const panelSections = useSlashCommandMentionPanelSections(
     intl,
     commandSuggestions.length,
+    skillSuggestions.length,
     filteredCommandSuggestions,
     filteredSkillSuggestions,
   );

@@ -3,8 +3,6 @@ export interface ConfigCommandBarrier {
   wait(): Promise<void>;
 }
 
-export const CONFIG_COMMAND_SUPERSEDED = Symbol("config-command-superseded");
-
 /**
  * 配置命令与发送命令之间的顺序屏障。
  *

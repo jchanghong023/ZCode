@@ -17,6 +17,17 @@ import {
   PROTOCOL_V4_LIMITS,
   type WebCommandAck,
 } from "@zcode/shared/zcode-protocol-v4";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog.js";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { LexicalChatInputHandle } from "@/LexicalChatInput.js";
@@ -187,6 +198,7 @@ function ScopedAgentComposer({
   const composing = useRef(false);
   const reconcileAfterComposition = useRef(false);
   const [isComposing, setIsComposing] = useState(false);
+  const [endingReceipt, setEndingReceipt] = useState<Receipt | null>(null);
 
   const onChange = useCallback(
     (text: string) => {
@@ -309,6 +321,13 @@ function ScopedAgentComposer({
     }
   }
 
+  function endReceiptCheck() {
+    const current = read();
+    // 只解除确认时选中的回执，不撤销原命令。后续响应仍须通过 settle 的回执身份核对。
+    if (!endingReceipt || current.receipt !== endingReceipt) return;
+    writeDraft(draftKey, persistDraft, { text: current.text, version: current.version });
+  }
+
   const phase = draft.receipt?.phase;
   const editable = parentWritable && canSend;
   const status =
@@ -415,17 +434,69 @@ function ScopedAgentComposer({
         }
         submitControl={
           phase === "unknown" || phase === "checking" ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="min-h-7"
-              data-subagent-receipt-action=""
-              disabled={!agent || phase === "checking"}
-              onClick={() => void checkReceipt()}
+            <AlertDialog
+              open={endingReceipt !== null}
+              onOpenChange={(open) => {
+                const receipt = read().receipt;
+                setEndingReceipt(open && receipt?.phase === "unknown" ? receipt : null);
+              }}
             >
-              {zh ? "核对发送回执" : "Check send receipt"}
-            </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-7"
+                data-subagent-receipt-action=""
+                disabled={!agent || phase === "checking"}
+                onClick={() => void checkReceipt()}
+              >
+                {zh ? "核对发送回执" : "Check send receipt"}
+              </Button>
+              {phase === "unknown" && (
+                <AlertDialogTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="min-h-7"
+                    data-subagent-receipt-action=""
+                  >
+                    {zh ? "结束核对" : "End receipt check"}
+                  </Button>
+                </AlertDialogTrigger>
+              )}
+              <AlertDialogContent
+                onCloseAutoFocus={(event) => {
+                  if (read().receipt?.phase === "unknown") return;
+                  event.preventDefault();
+                  editor.current?.focus();
+                }}
+              >
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {zh ? "结束发送回执核对？" : "End the send receipt check?"}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {zh
+                      ? "原消息可能已送达，再次发送可能造成重复。结束核对会保留当前草稿，不会自动发送。"
+                      : "The original message may have been delivered. Sending again could create a duplicate. Ending the check keeps your draft without sending it."}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel type="button" className="max-md:min-h-12">
+                    {zh ? "取消" : "Cancel"}
+                  </AlertDialogCancel>
+                  <AlertDialogAction
+                    type="button"
+                    className="max-md:min-h-12"
+                    disabled={draft.receipt !== endingReceipt}
+                    onClick={endReceiptCheck}
+                  >
+                    {zh ? "确认结束核对" : "Confirm end receipt check"}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           ) : undefined
         }
         onChange={onChange}

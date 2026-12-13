@@ -122,6 +122,7 @@ function parseQuotedValue(
 function parseDirectiveParameters(
   source: string,
   options: AssistantDirectiveSyntaxOptions,
+  allowIncomplete = false,
 ): Record<string, string> | null {
   const parameters: Record<string, string> = {};
   let index = 0;
@@ -136,16 +137,17 @@ function parseDirectiveParameters(
     index += name.length;
 
     while (index < source.length && /\s/.test(source[index] ?? "")) index += 1;
+    if (allowIncomplete && index === source.length) return parameters;
     if (source[index] !== "=") return null;
     index += 1;
     while (index < source.length && /\s/.test(source[index] ?? "")) index += 1;
-    if (index >= source.length) return null;
+    if (index >= source.length) return allowIncomplete ? parameters : null;
 
     let value: string;
     const quote = getDirectiveQuoteState(source[index], options);
     if (quote) {
       const parsedValue = parseQuotedValue(source, index, quote);
-      if (!parsedValue) return null;
+      if (!parsedValue) return allowIncomplete ? parameters : null;
       value = parsedValue.value;
       index = parsedValue.nextIndex;
     } else {
@@ -291,25 +293,11 @@ export function findUnclosedAssistantDirectiveStart(
       continue;
     }
     if (findDirectiveClosingBrace(content, openBraceIndex, options) < 0) {
-      // 只有仍然符合“参数前缀”的半截 directive 才隐藏。闭合引号后又出现
-      // 普通正文时，参数解析会失败，于是保留原文，避免缺失 `}` 把后文吞掉。
+      // 从头按参数文法读取：正文末尾的一个单词或未闭合引号不能单独证明指令仍在输出。
       const parameterPrefix = content.slice(openBraceIndex + 1);
-      let quote: DirectiveQuoteState | null = null;
-      let escaped = false;
-      for (const character of parameterPrefix) {
-        if (quote !== null) {
-          if (escaped) escaped = false;
-          else if (character === "\\") escaped = true;
-          else if (character === quote.close) quote = null;
-        } else {
-          quote = getDirectiveQuoteState(character, options);
-        }
-      }
       const isParameterPrefix =
         options.isParameterPrefix?.(parameterPrefix) === true ||
-        parseDirectiveParameters(parameterPrefix, options) !== null ||
-        quote !== null ||
-        /(?:^|[\s,])[a-zA-Z_][a-zA-Z\d_-]*\s*(?:=\s*)?$/.test(parameterPrefix);
+        parseDirectiveParameters(parameterPrefix, options, true) !== null;
       if (isParameterPrefix) unclosedStart = start;
     }
   }

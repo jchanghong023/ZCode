@@ -1,29 +1,9 @@
-export const CODE_COMMENT_ADD_TO_CHAT_EVENT = "zcode:code-comment-add-to-chat";
-export const CODE_COMMENT_REMOVE_FROM_CHAT_EVENT = "zcode:code-comment-remove-from-chat";
-export const CODE_COMMENT_REMOVE_BROADCAST_CHANNEL = "code-comment:remove-from-chat";
 export interface CodeCommentRange {
   startLine: number;
   endLine: number;
 }
 
-export interface CodeCommentPayload extends CodeCommentRange {
-  id?: string;
-  workspacePath: string;
-  workspaceIdentity?: string;
-  sourcePath?: string;
-  sourceTitle: string;
-  selectedText: string;
-  comment: string;
-  contextLabel?: string;
-  commentLabel?: string;
-}
-
-export interface CodeCommentComposerAttachment extends CodeCommentPayload {
-  id: string;
-}
-
-export interface CodeCommentRemovePayload {
-  id: string;
+export interface CodeCommentComposerAttachment extends CodeCommentPreview {
   workspacePath: string;
   workspaceIdentity?: string;
 }
@@ -39,114 +19,6 @@ export interface CodeCommentPreview extends CodeCommentRange {
 interface ParsedCodeCommentPrompt {
   visibleContent: string;
   codeCommentAttachments: CodeCommentComposerAttachment[];
-}
-
-type CodeCommentAddToChatEvent = CustomEvent<CodeCommentPayload>;
-type CodeCommentRemoveFromChatEvent = CustomEvent<CodeCommentRemovePayload>;
-
-const removedCodeCommentKeys = new Set<string>();
-
-export function getCodeCommentWorkspaceKey(workspacePath: string, workspaceIdentity?: string) {
-  return workspaceIdentity?.trim() || workspacePath;
-}
-
-function getCodeCommentRemovalKey(payload: CodeCommentRemovePayload) {
-  return `${getCodeCommentWorkspaceKey(payload.workspacePath, payload.workspaceIdentity)}\0${payload.id}`;
-}
-
-export function markCodeCommentRemoved(payload: CodeCommentRemovePayload) {
-  removedCodeCommentKeys.add(getCodeCommentRemovalKey(payload));
-}
-
-export function unmarkCodeCommentRemoved(payload: CodeCommentRemovePayload) {
-  removedCodeCommentKeys.delete(getCodeCommentRemovalKey(payload));
-}
-
-export function isCodeCommentAddToChatEvent(event: Event): event is CodeCommentAddToChatEvent {
-  return (
-    event.type === CODE_COMMENT_ADD_TO_CHAT_EVENT &&
-    "detail" in event &&
-    typeof (event as CustomEvent<unknown>).detail === "object" &&
-    (event as CustomEvent<unknown>).detail !== null
-  );
-}
-
-export function isCodeCommentRemoveFromChatEvent(
-  event: Event,
-): event is CodeCommentRemoveFromChatEvent {
-  return (
-    event.type === CODE_COMMENT_REMOVE_FROM_CHAT_EVENT &&
-    "detail" in event &&
-    typeof (event as CustomEvent<unknown>).detail === "object" &&
-    (event as CustomEvent<unknown>).detail !== null
-  );
-}
-
-export function isCodeCommentRemovePayload(payload: unknown): payload is CodeCommentRemovePayload {
-  return (
-    typeof payload === "object" &&
-    payload !== null &&
-    typeof (payload as CodeCommentRemovePayload).id === "string" &&
-    (payload as CodeCommentRemovePayload).id.length > 0 &&
-    typeof (payload as CodeCommentRemovePayload).workspacePath === "string" &&
-    (payload as CodeCommentRemovePayload).workspacePath.length > 0 &&
-    ((payload as CodeCommentRemovePayload).workspaceIdentity === undefined ||
-      typeof (payload as CodeCommentRemovePayload).workspaceIdentity === "string")
-  );
-}
-
-export function isCodeCommentPayload(payload: unknown): payload is CodeCommentPayload {
-  const candidate = payload as CodeCommentPayload;
-  return (
-    typeof payload === "object" &&
-    payload !== null &&
-    typeof candidate.workspacePath === "string" &&
-    candidate.workspacePath.length > 0 &&
-    (candidate.workspaceIdentity === undefined ||
-      typeof candidate.workspaceIdentity === "string") &&
-    typeof candidate.sourcePath === "string" &&
-    candidate.sourcePath.length > 0 &&
-    typeof candidate.sourceTitle === "string" &&
-    candidate.sourceTitle.length > 0 &&
-    typeof candidate.selectedText === "string" &&
-    typeof candidate.comment === "string" &&
-    Number.isFinite(candidate.startLine) &&
-    Number.isFinite(candidate.endLine)
-  );
-}
-
-function buildCodeCommentMarkdown(payload: CodeCommentPayload) {
-  const lineLabel =
-    payload.startLine === payload.endLine
-      ? String(payload.startLine)
-      : `${payload.startLine}-${payload.endLine}`;
-
-  return `## Comment\nFile: ${payload.sourcePath ?? payload.sourceTitle}\nSide: R\nLines: ${lineLabel}\nSelected text:\n\`\`\`\n${payload.selectedText.trim()}\n\`\`\`\nComment:\n${payload.comment.trim()}\n`;
-}
-
-function buildCodeCommentsBlock(attachments: readonly CodeCommentComposerAttachment[]) {
-  if (attachments.length === 0) {
-    return "";
-  }
-
-  return `# Code comments:\n\n${attachments
-    .map((attachment, index) =>
-      buildCodeCommentMarkdown(attachment).replace("## Comment", `## Comment ${index + 1}`),
-    )
-    .join("\n")}`;
-}
-
-export function buildPromptWithCodeComments(
-  text: string,
-  attachments: readonly CodeCommentComposerAttachment[],
-) {
-  const content = text.trimEnd();
-  const commentsBlock = buildCodeCommentsBlock(attachments);
-  if (!commentsBlock) {
-    return content.trim();
-  }
-
-  return `${content}${content ? "\n\n" : ""}${commentsBlock}`.trim();
 }
 
 function getSourceTitle(path: string) {

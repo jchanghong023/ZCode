@@ -13,7 +13,17 @@ import {
   type ModelSelection,
 } from "@zcode/shared";
 import { submissionModeSchema, type SubmissionMode } from "@zcode/shared/zcode-protocol-v4";
-import type { ComposerMentionPrefill } from "@/store/zcodeSessionStoreTypes.js";
+import type { MentionCategory, MentionItemData } from "@/mentions/mentionTypes.js";
+
+export interface ComposerMentionPrefill {
+  id: string;
+  category: MentionCategory;
+  label: string;
+  value: string;
+  markdown: string;
+  description?: string;
+  data?: MentionItemData;
+}
 
 export interface V4ComposerDraft {
   text: string;
@@ -318,7 +328,6 @@ export function clearV4ComposerDraft(
     scope?.clientNamespace === "desktop" &&
     scope?.projectId &&
     (hadDraft ||
-      Boolean(file.scopes[scopeId]) ||
       readDraftFile(getV4ComposerDraftStorageKey(workspacePath, workspaceIdentity)).scopes[scopeId]
         ?.projectId === scope.projectId)
   )

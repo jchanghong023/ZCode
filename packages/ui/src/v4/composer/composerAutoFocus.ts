@@ -1,7 +1,7 @@
 /**
  * composer 自动聚焦决策（纯函数，脱离 React/DOM 便于单测）。
  *
- * 新建任务（startDraft 递增 draftFocusVersion）/ 切换会话（sessionId→scope 变化）/ 挂载
+ * 新建任务（草稿 scope 变化）/ 切换会话（sessionId→scope 变化）/ 挂载
  * 都会请求把光标交还输入框，但是否真的聚焦取决于三态：
  * - `skip`：未启用（竖切后台 pane，autoFocusEnabled=false）或移动端 viewport
  *   （自动聚焦会弹出软键盘，体验较扰）——不聚焦，也不暂存意图。

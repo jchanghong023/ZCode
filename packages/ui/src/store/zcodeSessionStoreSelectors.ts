@@ -6,13 +6,9 @@
  */
 import {
   DEFAULT_TASK_UI_STATE,
-  DEFAULT_WORKSPACE_INIT_STATE,
-  DEFAULT_TASK_RUNTIME_STATE,
   createDefaultWorkspaceState,
   getDefaultWorkspaceState,
   type ZCodeSessionStoreState,
-  type WorkspaceInitState,
-  type TaskRuntimeState,
   type WorkspaceZCodeUIState,
 } from "./zcodeSessionStoreTypes.js";
 
@@ -68,14 +64,8 @@ function createIdentityWorkspaceStateSeed(
     selectedSupplierKey: baseState.selectedSupplierKey,
     isGhostSupplier: baseState.isGhostSupplier,
     supplierMismatchReason: baseState.supplierMismatchReason,
-    configOptions: baseState.configOptions,
-    configOptionsStatus: baseState.configOptionsStatus,
     ...(migratedTaskIds.size > 0
       ? {
-          activeTaskId:
-            baseState.activeTaskId && migratedTaskIds.has(baseState.activeTaskId)
-              ? baseState.activeTaskId
-              : seededState.activeTaskId,
           optimisticTaskListByTaskId: copyTaskRecordEntries(
             baseState.optimisticTaskListByTaskId,
             migratedTaskIds,
@@ -88,12 +78,7 @@ function createIdentityWorkspaceStateSeed(
             baseState.taskConfigOptionsStatusByTaskId,
             migratedTaskIds,
           ),
-          taskRuntimeByTaskId: copyTaskRecordEntries(
-            baseState.taskRuntimeByTaskId,
-            migratedTaskIds,
-          ),
           taskUiByTaskId: copyTaskRecordEntries(baseState.taskUiByTaskId, migratedTaskIds),
-          taskUnreadByTaskId: copyTaskRecordEntries(baseState.taskUnreadByTaskId, migratedTaskIds),
         }
       : {}),
   };
@@ -166,13 +151,6 @@ export function updateWorkspaceState(
 // Per-task accessor functions
 // ────────────────────────────────────────────
 
-export function getTaskRuntimeState(
-  workspaceState: WorkspaceZCodeUIState,
-  taskId: string,
-): TaskRuntimeState {
-  return workspaceState.taskRuntimeByTaskId[taskId] ?? DEFAULT_TASK_RUNTIME_STATE;
-}
-
 export function getTaskUiState(workspaceState: WorkspaceZCodeUIState, taskId: string) {
   return workspaceState.taskUiByTaskId[taskId] ?? DEFAULT_TASK_UI_STATE;
 }
@@ -187,10 +165,4 @@ export function selectWorkspaceZCodeState(
   workspaceIdentity?: string,
 ) {
   return getWorkspaceState(state, workspacePath, workspaceIdentity);
-}
-
-export function getWorkspaceInitState(
-  workspaceState: Pick<WorkspaceZCodeUIState, "workspaceInit">,
-): WorkspaceInitState {
-  return workspaceState.workspaceInit ?? DEFAULT_WORKSPACE_INIT_STATE;
 }

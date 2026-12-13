@@ -3,7 +3,7 @@
  * V4 composer 工具条。
  *
  * 展示件全部复用旧 chat-input-toolbar 的纯 props 组件（ModelConfigSelect /
- * ThoughtLevelCycleControl / ChatContextUsage），模式控件使用 V4 实现，外观与旧
+ * ChatContextUsage），模式控件使用 V4 实现，外观与旧
  * ChatInputToolbar 对齐；但状态编排是全新 v4 wiring，不复活旧 ChatInputToolbar 的
  * effect 链 / 旧协议写路径：
  * - 当前模型/档位来自 Composer；已运行会话的用量来自 snapshot.usage.contextWindow
@@ -17,17 +17,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ZCODE_AGENT_PROVIDER, type ZCodeConfigOption, type ZCodeProvider } from "@zcode/shared";
 import { TID_V4_COMPOSER_INPUT } from "@zcode/shared/test-ids";
-import type {
-  SessionConfigState,
-  SessionPhase,
-  SessionUsageState,
-} from "@zcode/shared/zcode-protocol-v4";
+import type { SessionConfigState, SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import { ModelConfigSelect, type ModelSelectGroup } from "@/ModelConfigSelect.js";
 import type { ComposerModelOptions } from "@/chat-input-toolbar/ComposerModelMenu.js";
 import { Button } from "@/components/ui/button.js";
 import { ChatContextUsage } from "@/chat-input-toolbar/display.js";
 import { projectTaskContextUsage } from "@/chat-input-toolbar/contextUsage.js";
-import { ThoughtLevelCycleControl } from "@/chat-input-toolbar/ThoughtLevelCycleControl.js";
 import {
   getNextThoughtLevelValue,
   getThoughtLevelLabel,
@@ -76,7 +71,6 @@ export interface V4ComposerToolbarProps {
   modelSelectionReload?: () => void;
   onOpenModelSettings?: () => void;
   sessionId: string | null;
-  phase: SessionPhase | null;
   provider?: ZCodeProvider;
   /** 当前工具条是否运行在 Web 远控壳中。 */
   /** 草稿态（sessionId=null），仅区分新任务呈现，不改变选择来源。 */
@@ -86,8 +80,6 @@ export interface V4ComposerToolbarProps {
   usage: SessionUsageState | null;
   disabled: boolean;
   modelSelectionPending?: boolean;
-  /** 运行中锁定本轮模型，禁止通过选择器或快捷键切换。 */
-  modelLocked?: boolean;
   /** 单个 composer 内的配置 picker 排他 owner；只属于 renderer-local presentation。 */
   activeConfigPicker: V4ComposerConfigPicker | null;
   onConfigPickerOpenChange: (picker: V4ComposerConfigPicker, open: boolean) => void;
@@ -121,7 +113,6 @@ function V4ComposerModelControlsImpl({
   usage,
   disabled,
   modelSelectionPending = false,
-  modelLocked = false,
   activeConfigPicker,
   onConfigPickerOpenChange,
   onSelectModel,
@@ -130,15 +121,8 @@ function V4ComposerModelControlsImpl({
   const { intl, locale } = useZCodeIntl();
   const displayProvider = provider ?? ZCODE_AGENT_PROVIDER;
   const modelTriggerRef = useRef<HTMLSpanElement | null>(null);
-  const thoughtTriggerRef = useRef<HTMLSpanElement | null>(null);
   // Ctrl+M 热键：递增 openRequestKey 请求 ModelConfigSelect 打开菜单（旧 handleOpenModelMenuShortcut 语义）。
   const [modelMenuOpenRequestKey, setModelMenuOpenRequestKey] = useState(0);
-  // 独立档位下拉沿用选中关闭；合并模型面板不能因 ACK 等待收起，否则选模和滑杆都会中断。
-  useEffect(() => {
-    if (modelSelectionPending) {
-      onConfigPickerOpenChange("thought", false);
-    }
-  }, [modelSelectionPending, onConfigPickerOpenChange]);
   const handleOpenModelMenuShortcut = useCallback(() => {
     setModelMenuOpenRequestKey((current) => current + 1);
   }, []);
@@ -148,13 +132,6 @@ function V4ComposerModelControlsImpl({
     },
     [onConfigPickerOpenChange],
   );
-  const handleThoughtPickerOpenChange = useCallback(
-    (open: boolean) => {
-      onConfigPickerOpenChange("thought", open);
-    },
-    [onConfigPickerOpenChange],
-  );
-
   const modelOption = modelSelectionView?.providers.some((provider) => provider.models.length > 0)
     ? ({
         id: "model",
@@ -272,7 +249,6 @@ function V4ComposerModelControlsImpl({
   ]);
   const handleModelValueChange = useCallback(
     (value: string, reasoningLevel?: string) => {
-      if (modelLocked) return;
       const decoded = decodeCustomModelValue(value);
       // 草稿的点击时可见模型可能只存在于 catalog，或已经被最新 draft
       // intent 覆盖，不能让 SessionPane 再从迟到的 prewarm projection 反推。
@@ -307,7 +283,7 @@ function V4ComposerModelControlsImpl({
       // 裸 model id：provider 沿用当前（宿主从最新投影补齐）。
       return onSelectModel("", value, sourceModel);
     },
-    [draftMode, effectiveConfig?.model, effectiveConfig?.provider, onSelectModel, modelLocked],
+    [draftMode, effectiveConfig?.model, effectiveConfig?.provider, onSelectModel],
   );
 
   const planGroups = useMemo(
@@ -449,7 +425,7 @@ function V4ComposerModelControlsImpl({
   useToolbarShortcutBindings({
     hasAnyOption: Boolean(modelOption) || Boolean(thoughtOption),
     toolbarDisabled: disabled || modelSelectionPending,
-    modelMenuDisabled: disabled || modelLocked || modelSelectionPending || !modelMenuVisible,
+    modelMenuDisabled: disabled || modelSelectionPending || !modelMenuVisible,
     modelOption,
     thoughtOption: thoughtOption ?? undefined,
     onOpenModelMenu: handleOpenModelMenuShortcut,
@@ -459,10 +435,7 @@ function V4ComposerModelControlsImpl({
 
   return (
     <>
-      {/* 模型锁定时隐藏 usage 圈，避免切换过程中闪现。 */}
-      {!modelLocked ? (
-        <ChatContextUsage taskUsage={taskUsage} intl={intl} locale={locale} />
-      ) : null}
+      <ChatContextUsage taskUsage={taskUsage} intl={intl} locale={locale} />
       {modelSelectionState.status === "error" && modelSelectionReload ? (
         <Button
           type="button"
@@ -508,14 +481,13 @@ function V4ComposerModelControlsImpl({
           disabled={
             disabled ||
             modelSelectionPending ||
-            modelLocked ||
             (modelSelectionState.status !== "ready" &&
               !(modelSelectionState.status === "loading" && modelSelectionState.catalog))
           }
           tooltipTitle={modelTriggerDisplay.fullLabel}
           shortcutLabel={modelShortcutLabel}
           triggerRef={modelTriggerRef}
-          open={!modelLocked && activeConfigPicker === "model"}
+          open={activeConfigPicker === "model"}
           onOpenChange={handleModelPickerOpenChange}
           openRequestKey={modelMenuOpenRequestKey}
           labelVisibilityClassName="hidden @sm/composer:inline-flex"
@@ -524,23 +496,6 @@ function V4ComposerModelControlsImpl({
           triggerClassName="composer-model-trigger group-data-[composer-model-icon=true]/toolbar:px-1.5 group-data-[composer-model-icon=true]/toolbar:justify-center"
           triggerIconClassName="hidden group-data-[composer-model-icon=true]/toolbar:inline-flex"
           focusSelectorOnClose={V4_COMPOSER_INPUT_SELECTOR}
-        />
-      ) : null}
-      {thoughtOption && modelLocked ? (
-        <ThoughtLevelCycleControl
-          composerCollapsePriority={3}
-          labelVisibilityClassName="inline-flex"
-          indicatorClassName="block"
-          option={thoughtOption}
-          onValueChange={handleThoughtValueChange}
-          disabled={disabled || modelSelectionPending}
-          intl={intl}
-          provider={displayProvider}
-          shortcutLabel={thoughtShortcutLabel}
-          triggerRef={thoughtTriggerRef}
-          open={!modelSelectionPending && activeConfigPicker === "thought"}
-          onOpenChange={handleThoughtPickerOpenChange}
-          restoreFocusSelector={V4_COMPOSER_INPUT_SELECTOR}
         />
       ) : null}
     </>

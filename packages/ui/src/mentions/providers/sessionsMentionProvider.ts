@@ -11,36 +11,19 @@ import type {
 import type { SessionMentionWorkspaceScope } from "@/mentions/mentionPanelRouting.js";
 import { getWorkspaceKey } from "@/lib/workspaceKey.js";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 type SessionMentionTask = Omit<WebProjectTree["tasks"][number], "projectId">;
 
 interface SessionMentionItem extends MentionItem {
-  /** 只在候选聚合阶段分桶，不写入 Lexical node 或 canonical mention。 */
-  workspaceKey: string;
   /** 根因：最近 5×5 不覆盖较旧 TUI 会话；显式打开动作按候选原工作区定位，不写进 mention。 */
   openSessionTarget: SessionOpenTarget;
 }
 
-function compareSessionTasks(
-  left: SessionMentionTask,
-  right: SessionMentionTask,
-  currentWorkspaceKey?: string,
-) {
-  if (currentWorkspaceKey) {
-    const leftCurrent =
-      getWorkspaceKey(left.workspacePath, left.workspaceIdentity) === currentWorkspaceKey;
-    const rightCurrent =
-      getWorkspaceKey(right.workspacePath, right.workspaceIdentity) === currentWorkspaceKey;
-    if (leftCurrent !== rightCurrent) return leftCurrent ? -1 : 1;
-  }
+function compareSessionTasks(left: SessionMentionTask, right: SessionMentionTask) {
   if (right.updatedAt !== left.updatedAt) return right.updatedAt - left.updatedAt;
   if (right.createdAt !== left.createdAt) return right.createdAt - left.createdAt;
   return left.title.localeCompare(right.title);
-}
-
-function getSessionLabel(task: SessionMentionTask): string {
-  const title = task.title.replace(/^#(?:sess|session)_[a-zA-Z0-9._-]+\s*/, "").trim();
-  return title || "Untitled session";
 }
 
 function getWorkspaceLabel(task: SessionMentionTask): string {
@@ -51,17 +34,20 @@ function getWorkspaceLabel(task: SessionMentionTask): string {
 function mapTaskToMentionItem(
   task: SessionMentionTask,
   provider: ZCodeProvider,
+  untitledLabel: string,
 ): SessionMentionItem {
   const sessionId = task.taskId;
+  // 历史标题可为空或只有会话标记，候选应和任务列表使用同一语言的回退文案。
+  const label =
+    task.title.replace(/^#(?:sess|session)_[a-zA-Z0-9._-]+\s*/, "").trim() || untitledLabel;
   return {
     id: `session:${task.taskId}`,
     category: "sessions",
-    label: getSessionLabel(task),
+    label,
     description: getWorkspaceLabel(task),
     value: sessionId,
-    markdown: buildSessionMentionMarkdown(sessionId, getSessionLabel(task)),
+    markdown: buildSessionMentionMarkdown(sessionId, label),
     keywords: [task.title, task.taskId, task.workspacePath, task.workspaceIdentity ?? "", provider],
-    workspaceKey: getWorkspaceKey(task.workspacePath, task.workspaceIdentity),
     openSessionTarget: {
       sessionId,
       workspacePath: task.workspacePath,
@@ -70,17 +56,11 @@ function mapTaskToMentionItem(
   };
 }
 
-export function collectSessionMentionItems(
+function collectSessionMentionItems(
   tasks: SessionMentionTask[],
   provider: ZCodeProvider,
-  options: {
-    workspacePath?: string;
-    workspaceIdentity?: string;
-  } = {},
+  untitledLabel: string,
 ): SessionMentionItem[] {
-  const currentWorkspaceKey = options.workspacePath
-    ? getWorkspaceKey(options.workspacePath, options.workspaceIdentity)
-    : undefined;
   const taskBySessionId = new Map<string, SessionMentionTask>();
   for (const task of tasks) {
     const sessionId = task.taskId;
@@ -91,8 +71,8 @@ export function collectSessionMentionItems(
   }
 
   return [...taskBySessionId.values()]
-    .sort((left, right) => compareSessionTasks(left, right, currentWorkspaceKey))
-    .map((task) => mapTaskToMentionItem(task, provider));
+    .sort(compareSessionTasks)
+    .map((task) => mapTaskToMentionItem(task, provider, untitledLabel));
 }
 
 export function useSessionsMentionProvider(
@@ -107,6 +87,8 @@ export function useSessionsMentionProvider(
   unclassifiedTitle = title,
   readSessionTree?: WebProjectService["readTree"],
 ): MentionCategoryResult {
+  const { intl } = useZCodeIntl();
+  const untitledLabel = intl.formatMessage({ id: "taskList.untitled" });
   const { services } = useWorkspaceServicesResolution(workspacePath, undefined, workspaceIdentity);
   const [snapshot, setSnapshot] = useState<{
     services: typeof services;
@@ -189,7 +171,7 @@ export function useSessionsMentionProvider(
       id: bucket.id,
       title: bucket.title,
       items: filterMentionItemsWithOptions(
-        collectSessionMentionItems(bucket.tasks, provider),
+        collectSessionMentionItems(bucket.tasks, provider, untitledLabel),
         query,
         {
           limit: workspaceScope === "current-workspace" ? Number.POSITIVE_INFINITY : 20,
@@ -204,6 +186,7 @@ export function useSessionsMentionProvider(
     workspaceScope,
     title,
     unclassifiedTitle,
+    untitledLabel,
     provider,
     query,
     readSessionTree,

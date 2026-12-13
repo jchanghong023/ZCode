@@ -14,7 +14,6 @@ import {
   OversizedInlinePdfAttachmentError,
   OversizedInlineVideoAttachmentError,
   createChatComposerAttachment,
-  createChatComposerPathAttachment,
   createClipboardTextComposerAttachment,
   formatAttachmentSize,
   revokeChatComposerAttachment,
@@ -84,8 +83,6 @@ export interface ComposerAttachmentsApi {
    * scope 已切走时仍结算提交时的 scope。
    */
   clearAttachments: (attachmentIds?: readonly string[], targetScopeKey?: string) => void;
-  /** 草稿跨工作区时重新准备附件，不能继承旧 session 的上传引用。 */
-  restoreDraftAttachments: (attachments: readonly ChatComposerAttachment[]) => void;
   /** 把已由 session 接管的 queue refs 原样恢复为 ready chips；不重复上传。 */
   restoreSessionOwnedAttachments: (
     attachments: readonly AttachmentRef[],
@@ -807,24 +804,6 @@ export function useComposerAttachments(
     [commitScope, scopeKey],
   );
 
-  const restoreDraftAttachments = useCallback(
-    (source: readonly ChatComposerAttachment[]) => {
-      // 新项目可能使用另一 Host/session；保留原始 File/路径，重新生成预览和上传归属。
-      const restored = source.map((item) => ({
-        sourceKind: item.sourceKind,
-        messageCount: item.messageCount,
-        lineCount: item.lineCount,
-        charCount: item.charCount,
-        ...(item.file
-          ? createChatComposerAttachment(item.file, item.localPath)
-          : createChatComposerPathAttachment(item.localPath!)),
-      }));
-      clearAttachments();
-      addPreparedAttachments(restored);
-    },
-    [addPreparedAttachments, clearAttachments],
-  );
-
   const restoreSessionOwnedAttachments = useCallback(
     (attachmentRefs: readonly AttachmentRef[], merge = false): boolean => {
       if (attachmentRefs.length === 0) return true;
@@ -877,7 +856,6 @@ export function useComposerAttachments(
       removeAttachment,
       retryAttachment,
       clearAttachments,
-      restoreDraftAttachments,
       restoreSessionOwnedAttachments,
       prepareForSend,
       setAttachmentError,
@@ -888,7 +866,6 @@ export function useComposerAttachments(
       scopeKey,
       attachments,
       clearAttachments,
-      restoreDraftAttachments,
       restoreSessionOwnedAttachments,
       handleAttachmentInputChange,
       handleDragLeaveComposer,

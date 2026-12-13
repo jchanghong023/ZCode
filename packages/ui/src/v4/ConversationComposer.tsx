@@ -85,18 +85,13 @@ import {
 } from "@/components/ui/dialog.js";
 import { Spinner } from "@/components/ui/spinner.js";
 import { ImagePreviewDialog } from "@/components/ai-elements/image-preview-dialog.js";
-import {
-  ChatMediaAttachmentPreviewDialog,
-  type ChatMediaAttachmentPreviewTarget,
-} from "@/ChatMediaAttachmentPreviewDialog.js";
 import type { LexicalChatInputHandle } from "@/LexicalChatInput.js";
 import { ChatPromptEditor } from "@/prompt-editor/ChatPromptEditor.js";
 import { useAttachmentFileDragging } from "@/prompt-editor/useAttachmentFileDragging.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useComposerClientNamespace, useOptionalServices } from "@/hooks/useServices.js";
+import { useComposerClientNamespace } from "@/hooks/useServices.js";
 import { logger } from "@/logger.js";
-import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
-import type { ComposerMentionPrefill } from "@/store/zcodeSessionStoreTypes.js";
+import type { ComposerMentionPrefill } from "@/v4/composer/composerDraftStore.js";
 import { FileDisplayIcon, resolveFileDisplayDescriptor } from "@/lib/fileDisplay.js";
 import {
   isImageChatComposerAttachment,
@@ -141,23 +136,15 @@ import {
 } from "@/v4/composer/followupModeSettings.js";
 import { isAppleKeyboardPlatform } from "@/lib/keyboardShortcuts.js";
 import { usePrimaryFollowupModifier } from "@/v4/composer/usePrimaryFollowupModifier.js";
-import {
-  consumeV4ComposerDraftAttachments,
-  registerV4ComposerDraftReader,
-  consumeV4ComposerDraftWorkspaceTransferRequest,
-} from "@/v4/composer/composerDraftWorkspaceTransfer.js";
 import { useComposerAttachments } from "@/v4/composer/useComposerAttachments.js";
 import {
   type RegisterConversationDropTarget,
   type ConversationDropTargetController,
 } from "@/v4/composer/conversationDropTarget.js";
-import { CodeCommentAttachmentChip } from "@/v4/composer/CodeCommentAttachmentChip.js";
-import { removeCodeCommentPreview } from "@/v4/composer/codeCommentPreviewSync.js";
 import {
   countComposerPromptContexts,
   serializeComposerPromptContexts,
 } from "@/v4/composer/composerPromptContexts.js";
-import { useCodeCommentContexts } from "@/v4/composer/useCodeCommentContexts.js";
 import { usePptxElementReferences } from "@/v4/composer/usePptxElementReferences.js";
 import { PptxElementReferenceChip } from "@/v4/composer/PptxElementReferenceChip.js";
 import { useOpenPptxElementReference } from "@/v4/composer/useOpenPptxElementReference.js";
@@ -394,7 +381,6 @@ export interface ConversationComposerProps {
   persistComposerContent: (content: ComposerDraftContent) => void;
   commandRegistry?: PendingCommandRegistry;
   updateComposerContent: (content: ComposerDraftContent) => void;
-  replaceComposerDraft: (draft: Omit<V4ComposerDraft, "updatedAt">) => void;
   /** 当前 Composer 是否能构造完整 Submission；空模型或空 Reasoning 时为 false。 */
   submissionReady?: boolean;
   createSubmissionFromComposer?: () => ComposerSubmissionConfig | null;
@@ -507,7 +493,6 @@ function ConversationComposerImpl({
   captureComposerSubmissionDraftTransaction,
   updateComposerContent,
   persistComposerContent,
-  replaceComposerDraft,
   submissionReady = true,
   createSubmissionFromComposer,
   contextHeader,
@@ -579,7 +564,6 @@ function ConversationComposerImpl({
     composerInputPreview?.text.trim() && previewText.trim() === composerInputPreview.text.trim(),
   );
   const { intl, locale } = useZCodeIntl();
-  const services = useOptionalServices();
   const draftScopeId =
     sessionId ??
     (rootDraftScopeKey ? `${V4_DRAFT_SCOPE_ROOT}:${rootDraftScopeKey}` : V4_DRAFT_SCOPE_ROOT);
@@ -724,7 +708,6 @@ function ConversationComposerImpl({
     handleDragOverComposer,
     handleDragLeaveComposer,
     handleDropComposer,
-    restoreDraftAttachments,
   } = attachmentsApi;
   // 窗口级 dragover 在指针进入会话面板前就能点亮投放区域。
   const externalFileDragging = useAttachmentFileDragging();
@@ -751,9 +734,6 @@ function ConversationComposerImpl({
   );
   const [attachmentPreviewIndex, setAttachmentPreviewIndex] = useState(0);
   const [attachmentPreviewOpen, setAttachmentPreviewOpen] = useState(false);
-  const [pdfAttachmentPreview, setPdfAttachmentPreview] =
-    useState<ChatMediaAttachmentPreviewTarget | null>(null);
-  const [pdfAttachmentPreviewOpen, setPdfAttachmentPreviewOpen] = useState(false);
   const attachmentPreviewTitle = intl.formatMessage({
     id: "chat.attachments.preview.open",
   });
@@ -801,12 +781,6 @@ function ConversationComposerImpl({
     scopeId: draftScopeId,
     scopeToken: composerDraftScopeToken,
   });
-  const ownerDraftRef = useRef({
-    draft: composerDraft,
-    workspacePath,
-    workspaceIdentity,
-    scopeId: draftScopeId,
-  });
   // Owner 更新不能重放正文恢复；scope effect 只在绑定变化时取最新传入草稿。
   const incomingComposerDraftRef = useRef(composerDraft);
   incomingComposerDraftRef.current = composerDraft;
@@ -838,15 +812,6 @@ function ConversationComposerImpl({
       : { text: "" };
   }, []);
 
-  useEffect(() => {
-    // 新建 scope 已包含项目身份；不能只匹配旧的裸 __draft__ 而漏掉当前编辑器。
-    if (!draftScopeId.startsWith(V4_DRAFT_SCOPE_ROOT)) return;
-    return registerV4ComposerDraftReader(workspaceKey, () => ({
-      draft: { ...ownerDraftRef.current.draft, ...snapshotDraftOfEditor() },
-      attachments: attachmentsApi.attachments,
-    }));
-  }, [draftScopeId, workspaceKey, snapshotDraftOfEditor, attachmentsApi.attachments]);
-
   const persistDraftNow = useCallback(
     (scopeId: string) => {
       if (activeSubmissionDraftTransactionRef.current?.matchesTarget(composerDraftScopeToken)) {
@@ -874,17 +839,8 @@ function ConversationComposerImpl({
   }, [persistDraftNow, stageComposerContent]);
 
   // ── 自动聚焦（新建任务 / 切会话 / 挂载后把光标交还输入框）──
-  // 触发源：startDraft 递增的 draftFocusVersion（覆盖 Cmd/Ctrl+N 与所有「新建任务」入口）、
-  // sessionId→draftScopeId 变化（切会话/切草稿）、以及挂载。三者置位聚焦意图；因切到需
-  // 连接的会话时 composer 短暂 disabled，聚焦意图暂存，待可编辑时兑现一次。
-  const draftFocusVersion = useZCodeSessionStore(
-    (state) => state.getWorkspaceState(workspacePath, workspaceIdentity).draftFocusVersion,
-  );
-  useEffect(() => {
-    if (!draftScopeId.startsWith(V4_DRAFT_SCOPE_ROOT)) return;
-    const attachments = consumeV4ComposerDraftAttachments(workspaceKey, draftFocusVersion);
-    if (attachments) restoreDraftAttachments(attachments);
-  }, [draftFocusVersion, draftScopeId, workspaceKey, restoreDraftAttachments]);
+  // 草稿 owner 的 scope 变化和挂载都会请求聚焦；切到需连接的会话时 composer 短暂 disabled，
+  // 聚焦意图暂存，待可编辑时兑现一次。
   const pendingFocusRef = useRef(false);
   // 修饰键点击先于 form submit；这里只保存这一拍的 delivery 反转意图，submit 消费后清零。
   const reversePointerDeliveryRef = useRef(false);
@@ -939,32 +895,11 @@ function ConversationComposerImpl({
     flushPendingFocus();
   }, [flushPendingFocus]);
 
-  const handleCodeCommentRemoved = useCallback(
-    (comment: Parameters<typeof removeCodeCommentPreview>[0]) => {
-      removeCodeCommentPreview(comment, services?.broadcastService);
-    },
-    [services?.broadcastService],
-  );
-  const {
-    contexts: codeCommentContexts,
-    hasContexts: hasCodeCommentContexts,
-    removeContext: removeCodeCommentContext,
-    clearContexts: clearCodeCommentContexts,
-    getContexts: getCodeCommentContexts,
-  } = useCodeCommentContexts({
-    // queue 撤回等待 ACK 时 composer 处于 disabled；与网页上下文保持同一写入门禁。
-    listenAddToChatEvents: listenAddToChatEvents && !disabled,
-    onContextRemoved: handleCodeCommentRemoved,
-    requestFocus: requestComposerFocus,
-    scopeKey: `${workspaceKey}\0${draftScopeId}`,
-  });
-
   // 根因：摘要／父级回调换引用曾重新安排旧草稿恢复，在外部填入 ACK 后清空正文。
   // 恢复只跟随原生 owner 的 scope；命令读取最新实现，不把展示层身份当作恢复信号。
   const draftCommandsRef = useRef({
     updateText,
     updateComposerContent,
-    replaceComposerDraft,
     scheduleDraftPersist,
     persistDraftNow,
     onExternalTextInsertApplied,
@@ -974,7 +909,6 @@ function ConversationComposerImpl({
   draftCommandsRef.current = {
     updateText,
     updateComposerContent,
-    replaceComposerDraft,
     scheduleDraftPersist,
     persistDraftNow,
     onExternalTextInsertApplied,
@@ -991,33 +925,13 @@ function ConversationComposerImpl({
       previousTarget.scopeId !== draftScopeId ||
       previousTarget.workspacePath !== workspacePath ||
       previousTarget.workspaceIdentity !== workspaceIdentity;
-    let transferredDraft: ReturnType<typeof snapshotDraftOfEditor> | null = null;
     if (
       targetChanged &&
-      !activeSubmissionDraftTransactionRef.current?.matchesTarget(previousTarget.scopeToken)
+      !activeSubmissionDraftTransactionRef.current?.matchesTarget(previousTarget.scopeToken) &&
+      draftPersistTimerRef.current !== null
     ) {
-      if (draftPersistTimerRef.current !== null) {
-        window.clearTimeout(draftPersistTimerRef.current);
-        draftPersistTimerRef.current = null;
-      }
-      const previousDraft = snapshotDraftOfEditor();
-      const shouldTransferDraft =
-        previousTarget.scopeId.startsWith(V4_DRAFT_SCOPE_ROOT) &&
-        draftScopeId.startsWith(V4_DRAFT_SCOPE_ROOT) &&
-        consumeV4ComposerDraftWorkspaceTransferRequest({
-          sourceWorkspacePath: previousTarget.workspacePath,
-          sourceWorkspaceIdentity: previousTarget.workspaceIdentity,
-          targetWorkspacePath: workspacePath,
-          targetWorkspaceIdentity: workspaceIdentity,
-        });
-      if (shouldTransferDraft) {
-        // 项目解绑只改变草稿的 cwd；输入正文、mention editor state 和组件内附件继续保留。
-        draftCommandsRef.current.replaceComposerDraft({
-          ...ownerDraftRef.current.draft,
-          ...previousDraft,
-        });
-        transferredDraft = previousDraft;
-      }
+      window.clearTimeout(draftPersistTimerRef.current);
+      draftPersistTimerRef.current = null;
     }
     draftScopeRef.current = draftScopeId;
     draftTargetRef.current = {
@@ -1027,11 +941,11 @@ function ConversationComposerImpl({
       scopeToken: composerDraftScopeToken,
     };
 
-    const draft = transferredDraft ?? incomingComposerDraftRef.current;
+    const draft = incomingComposerDraftRef.current;
     const restoreDraftInto = (api: LexicalChatInputHandle) => {
       // Composer 跨会话复用时，恢复正文也曾推入同一 undo 栈，留下旧会话内容。
-      // 在新 scope 回填前断开旧历史；晋升沿用 token，项目解绑沿用正文，都不结束编辑周期。
-      if (editorDraftScopeTokenRef.current !== composerDraftScopeToken && !transferredDraft) {
+      // 在新 scope 回填前断开旧历史；首发晋升沿用 token，不结束编辑周期。
+      if (editorDraftScopeTokenRef.current !== composerDraftScopeToken) {
         api.clearHistory();
       }
       editorDraftScopeTokenRef.current = composerDraftScopeToken;
@@ -1111,9 +1025,7 @@ function ConversationComposerImpl({
     composerDraftScopeToken,
     requestComposerFocus,
     sessionBoundInput,
-    snapshotDraftOfEditor,
     workspaceIdentity,
-    workspaceKey,
     workspacePath,
   ]);
 
@@ -1203,15 +1115,6 @@ function ConversationComposerImpl({
     acknowledgeReturnedInputs,
   );
 
-  useEffect(() => {
-    ownerDraftRef.current = {
-      draft: composerDraft,
-      workspacePath,
-      workspaceIdentity,
-      scopeId: draftScopeId,
-    };
-  }, [composerDraft, draftScopeId, workspaceIdentity, workspacePath]);
-
   // scope 恢复先入帧，外部写入后入帧；Lexical 提交后再读真实正文并落原生草稿才 ACK。
   // 不可用的 editor 不伪造成功，由调用方现有的未确认提示保留表单并报告失败。
   useEffect(() => {
@@ -1278,14 +1181,6 @@ function ConversationComposerImpl({
     externalTextInsertRetry,
   ]);
 
-  // 新建任务（含已在草稿态重复 Cmd/Ctrl+N，scope 未变）：startDraft 递增 nonce 即重新聚焦。
-  const lastFocusVersionRef = useRef(draftFocusVersion);
-  useEffect(() => {
-    if (lastFocusVersionRef.current === draftFocusVersion) return;
-    lastFocusVersionRef.current = draftFocusVersion;
-    requestComposerFocus();
-  }, [draftFocusVersion, requestComposerFocus]);
-
   // 切到需连接的会话时 disabled=true，聚焦意图 defer；连接完成 disabled→false 时兑现一次。
   useEffect(() => {
     flushPendingFocus();
@@ -1334,15 +1229,10 @@ function ConversationComposerImpl({
   const modifiedEnterReversesDelivery = modifiedEnterSubmits && canStop;
   const hasText = textPresence.trimmed;
   const hasDraftToSubmit =
-    hasText ||
-    hasAttachments ||
-    hasCodeCommentContexts ||
-    hasPptxElementReferences ||
-    hasConversationSelectionReferences;
+    hasText || hasAttachments || hasPptxElementReferences || hasConversationSelectionReferences;
   const hasComposerDraftContent =
     textPresence.raw ||
     hasAttachments ||
-    hasCodeCommentContexts ||
     hasPptxElementReferences ||
     hasConversationSelectionReferences;
   // choice 保留正常发送按钮；提交后由 SessionPane 按 slash 语义决定是否弹确认框。
@@ -1389,8 +1279,6 @@ function ConversationComposerImpl({
       const submittedQueueItemIds =
         snapshotRef.current?.queue.items.map((item) => item.queueItemId) ?? [];
       const hasPendingAttachments = attachmentsApi.attachments.length > 0;
-      const currentCodeCommentContexts = getCodeCommentContexts();
-      const hasPendingCodeCommentContexts = currentCodeCommentContexts.length > 0;
       const currentPptxElementReferences = pptxElementReferences;
       const hasPendingPptxElementReferences = currentPptxElementReferences.length > 0;
       const currentConversationSelections = conversationSelectionReferences;
@@ -1409,7 +1297,6 @@ function ConversationComposerImpl({
         disabled ||
         (!trimmed &&
           !hasPendingAttachments &&
-          !hasPendingCodeCommentContexts &&
           !hasPendingPptxElementReferences &&
           !hasPendingConversationSelections) ||
         pendingRef.current ||
@@ -1510,7 +1397,6 @@ function ConversationComposerImpl({
         }
         // v4 字节附件由发送命令接纳；只结算提交时冻结的 scope，不再调用宿主路径转移服务。
         attachmentsApi.clearAttachments(submittedAttachmentIds, submittedAttachmentScopeKey);
-        currentCodeCommentContexts.forEach(removeCodeCommentContext);
         currentPptxElementReferences.forEach((reference) =>
           removePptxElementReference(reference.id),
         );
@@ -1567,12 +1453,10 @@ function ConversationComposerImpl({
         // share URL 塞进发给模型的正文。模型侧内容由隐藏的 shared_context 消息经
         // inputIntent.sharedContextRefs 注入，与正文无关。
         const promptText = serializeComposerPromptContexts(trimmed, {
-          codeComments: currentCodeCommentContexts,
           conversationSelections: [],
           pptxElements: currentPptxElementReferences,
         });
         const contextAttachmentCount = countComposerPromptContexts({
-          codeComments: currentCodeCommentContexts,
           conversationSelections: currentConversationSelections,
           pptxElements: currentPptxElementReferences,
         });
@@ -1656,10 +1540,8 @@ function ConversationComposerImpl({
       submissionReady,
       remoteAvailable,
       runtimeBlocked,
-      getCodeCommentContexts,
       onSendText,
       persistDraftNow,
-      removeCodeCommentContext,
       removeConversationSelectionReference,
       removePptxElementReference,
       sessionId,
@@ -1875,7 +1757,6 @@ function ConversationComposerImpl({
   const attachmentsTopContentNode = useMemo(() => {
     if (
       !hasAttachments &&
-      codeCommentContexts.length === 0 &&
       pptxElementReferences.length === 0 &&
       conversationSelectionReferences.length === 0
     ) {
@@ -1902,7 +1783,6 @@ function ConversationComposerImpl({
               const canPreviewImageAttachment =
                 Boolean(attachment.objectUrl) && isImageChatComposerAttachment(attachment);
               const canPreviewVideoAttachment = Boolean(attachment.objectUrl) && isVideoAttachment;
-              const canPreviewPdfAttachment = Boolean(attachment.objectUrl) && isPdfAttachment;
               const fileDisplayDescriptor = resolveFileDisplayDescriptor(
                 attachment.localPath ?? attachment.filename,
               );
@@ -1967,10 +1847,7 @@ function ConversationComposerImpl({
                     url: attachment.objectUrl ?? "",
                   }}
                   onRemove={() => attachmentsApi.removeAttachment(attachment.id)}
-                  // 附件支持非图片格式，PDF 走独立 PdfViewer，
-                  // 其他文件展示类型图标和文件名，避免 doc 等普通文件被当成图片渲染失败。
-                  // 图片与视频统一按添加顺序进入发送前 gallery，
-                  // 保证同一组媒体可以连续导航。
+                  // 只为图片与视频打开预览；PDF 支持发送，但旧入口没有阅读器，点击只会报错。
                   onOpen={
                     canPreviewImageAttachment || canPreviewVideoAttachment
                       ? () => {
@@ -1981,25 +1858,14 @@ function ConversationComposerImpl({
                           setAttachmentPreviewIndex(previewIndex);
                           setAttachmentPreviewOpen(true);
                         }
-                      : canPreviewPdfAttachment
-                        ? () => {
-                            setPdfAttachmentPreview({
-                              filename: attachment.filename,
-                              mediaType: "application/pdf",
-                              url: attachment.objectUrl,
-                            });
-                            setPdfAttachmentPreviewOpen(true);
-                          }
-                        : undefined
+                      : undefined
                   }
                   openLabel={
                     canPreviewVideoAttachment
                       ? videoAttachmentPreviewTitle
                       : canPreviewImageAttachment
                         ? attachmentPreviewTitle
-                        : canPreviewPdfAttachment
-                          ? intl.formatMessage({ id: "chat.attachments.preview.openPdf" })
-                          : undefined
+                        : undefined
                   }
                 >
                   <div
@@ -2153,18 +2019,11 @@ function ConversationComposerImpl({
             })}
           </Attachments>
         ) : null}
-        {codeCommentContexts.length > 0 ||
-        pptxElementReferences.length > 0 ||
-        conversationSelectionReferences.length > 0 ? (
+        {pptxElementReferences.length > 0 || conversationSelectionReferences.length > 0 ? (
           <div
             className="flex max-w-full flex-wrap items-center gap-2"
             data-composer-context-attachments-row="true"
           >
-            <CodeCommentAttachmentChip
-              comments={codeCommentContexts}
-              onRemove={removeCodeCommentContext}
-              onRemoveAll={clearCodeCommentContexts}
-            />
             <PptxElementReferenceChip
               references={pptxElementReferences}
               onOpen={onOpenCodeViewer ? openPptxElementReference : undefined}
@@ -2195,16 +2054,13 @@ function ConversationComposerImpl({
     attachmentPreviewTitle,
     videoAttachmentPreviewTitle,
     attachmentsApi,
-    clearCodeCommentContexts,
     clearConversationSelectionReferences,
     clearPptxElementReferences,
-    codeCommentContexts,
     composerMediaPreviewItems,
     orderedComposerAttachments,
     hasAttachments,
     intl,
     locale,
-    removeCodeCommentContext,
     removeConversationSelectionReference,
     removePptxElementReference,
     conversationSelectionReferences,
@@ -2220,7 +2076,6 @@ function ConversationComposerImpl({
   // useMemo：composer 随流式 snapshot 高频重渲染，控制簇只在语义依赖变化时重建，
   // 避免每个 token 批次都重建 Tooltip/Select 子树。
   const composerUsage = snapshot?.usage ?? null;
-  const composerPhase = snapshot?.control.phase ?? null;
   const handleSelectModel = useCallback(
     (
       nextProvider: string,
@@ -2289,7 +2144,6 @@ function ConversationComposerImpl({
               modelSelectionState={modelSelectionState}
               modelSelectionReload={modelSelectionReload}
               sessionId={sessionId ?? null}
-              phase={composerPhase}
               provider={provider}
               draftMode={draftMode}
               draftConfig={draftConfig}
@@ -2393,7 +2247,6 @@ function ConversationComposerImpl({
       followUpLabel,
       offerFollowUp,
       activeConfigPicker,
-      composerPhase,
       composerUsage,
       composerSessionStatus,
       composerSketch,
@@ -2639,12 +2492,7 @@ function ConversationComposerImpl({
               !submissionReady
             }
             allowSubmitWhenEmpty={
-              // 发送按钮已把代码评论视为可发送上下文，但这里曾漏掉同一状态，
-              // 导致空文本仅附代码评论时 Enter 被编辑器判为空，必须改点发送按钮。
-              hasCodeCommentContexts ||
-              hasAttachments ||
-              hasPptxElementReferences ||
-              hasConversationSelectionReferences
+              hasAttachments || hasPptxElementReferences || hasConversationSelectionReferences
             }
             enterSubmits={enterSubmits}
             onModifiedSubmit={modifiedEnterSubmits ? handleModifiedEditorSubmit : undefined}
@@ -2707,14 +2555,6 @@ function ConversationComposerImpl({
         items={composerMediaPreviewItems}
         onOpenChange={setAttachmentPreviewOpen}
         open={attachmentPreviewOpen}
-      />
-      <ChatMediaAttachmentPreviewDialog
-        attachment={pdfAttachmentPreview}
-        open={pdfAttachmentPreviewOpen}
-        onOpenChange={(open) => {
-          setPdfAttachmentPreviewOpen(open);
-          if (!open) setPdfAttachmentPreview(null);
-        }}
       />
       <Dialog
         open={heldQueueConfirmation !== null}

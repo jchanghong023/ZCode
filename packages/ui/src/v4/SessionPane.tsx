@@ -69,7 +69,6 @@ import {
   type ComposerSubmissionConfig,
 } from "@/v4/composer/composerSubmissionConfig.js";
 import { useDraftSessionPrewarm } from "@/v4/composer/useDraftSessionPrewarm.js";
-import { projectSessionConfigToTaskConfigOptions } from "@/v4/composer/sessionConfigTaskCache.js";
 import { useDraftConnectionRebuildGate } from "@/v4/composer/useDraftConnectionRebuildGate.js";
 import { useDraftModelReadinessGate } from "@/v4/composer/useDraftModelReadinessGate.js";
 import { useSettings } from "@/hooks/useSettingService.js";
@@ -528,9 +527,6 @@ export function SessionPane({
   const commandRegistry = pageOnlyInput ? pagePendingCommandRegistry : pendingCommandRegistry;
   const baseWorkspaceServices = useBaseWorkspaceServices();
   const composerClientNamespace = useComposerClientNamespace();
-  const composerProjectId = useZCodeSessionStore(
-    (store) => store.getWorkspaceState(workspacePath, workspaceIdentity).draftProjectId,
-  );
   const sessionCwd = workspacePath;
   const readOnly = workspaceReadOnly;
   const [lease, setLease] = useSessionPaneLease(sessionId, layer);
@@ -571,9 +567,10 @@ export function SessionPane({
     [localCommandScope, sessionBoundInput],
   );
   const readOnlyReason = workspaceReadOnlyReason;
+  // 草稿项目归属由 Composer owner 的 localStorage 草稿持有，不再从 session store 读第二份。
   const newTaskComposerScope = useMemo(
-    () => resolveComposerScope(composerProjectId, workspaceIdentity, composerClientNamespace),
-    [composerProjectId, workspaceIdentity, composerClientNamespace],
+    () => resolveComposerScope(undefined, workspaceIdentity, composerClientNamespace),
+    [workspaceIdentity, composerClientNamespace],
   );
   const transcriptAgent = remoteAvailable ? (conversationAgentView?.agent ?? null) : null;
   const agentView = useConversationAgentView(
@@ -761,39 +758,6 @@ export function SessionPane({
       generation: paneBindingRef.current.generation + 1,
     };
   }
-  const workspaceConfigOptions = useZCodeSessionStore(
-    (store) => store.getWorkspaceState(workspacePath, workspaceIdentity).configOptions,
-  );
-  const snapshotConfig = snapshot?.config;
-  useEffect(() => {
-    if (
-      !sessionId ||
-      snapshot?.sessionId !== sessionId ||
-      !snapshotConfig?.provider.trim() ||
-      !snapshotConfig.model.trim() ||
-      !workspaceConfigOptions?.length
-    ) {
-      return;
-    }
-    // Bug 原因：V4 session 配置只存在 ConversationSnapshot，legacy task 配置桶一直为空；
-    // 用户从 custom model 会话新建任务时，startDraft 只能继承 workspace 默认模型。
-    // 这里仅把权威配置叠到完整目录并按 task 缓存，不改变 session 或 workspace 事实源。
-    useZCodeSessionStore
-      .getState()
-      .setTaskConfigOptions(
-        workspacePath,
-        sessionId,
-        projectSessionConfigToTaskConfigOptions(workspaceConfigOptions, snapshotConfig),
-        workspaceIdentity,
-      );
-  }, [
-    sessionId,
-    snapshotConfig,
-    snapshot?.sessionId,
-    workspaceConfigOptions,
-    workspaceIdentity,
-    workspacePath,
-  ]);
   useEffect(() => {
     const scopeKey = `${workspaceKey}\u0000${sessionId ?? "draft"}`;
     const enabled = Boolean(onAutoOpenAssistantPptx && focused && sessionId);
@@ -822,20 +786,9 @@ export function SessionPane({
     // 生命周期边界，避免长时间 workbench 中 Set 随会话数增长。
     autoOpenedAssistantPptxKeysRef.current.clear();
   }, [sessionId, snapshot?.logEpoch, workspaceKey]);
-  const composerTextInsertRequest = useZCodeSessionStore(
-    (store) => store.getWorkspaceState(workspacePath, workspaceIdentity).composerTextInsertRequest,
-  );
   const draftRuntimeInvalidationVersion = useZCodeSessionStore(
     (store) =>
       store.getWorkspaceState(workspacePath, workspaceIdentity).draftRuntimeInvalidationVersion,
-  );
-  const handleExternalTextInsertApplied = useCallback(
-    (requestId: number) => {
-      useZCodeSessionStore
-        .getState()
-        .clearComposerTextInsertRequest(workspacePath, requestId, workspaceIdentity);
-    },
-    [workspaceIdentity, workspacePath],
   );
   // 配置/发送顺序只属于当前会话，不能让 A 的慢回执阻塞 B。
   const { barrier: configCommandBarrier } = useMemo(
@@ -870,15 +823,6 @@ export function SessionPane({
     modelSelectionService,
   });
 
-  // 冷恢复可能先连上远端、后恢复项目归属；此时预热会发出缺 projectId 的创建并反复失败。
-  // 直接使用草稿 owner 的归属作为创建前置，选择项目后自然恢复；正式会话和本地未归类不受限。
-  const draftProjectReady =
-    sessionId !== null ||
-    !isRemoteWorkspaceIdentity(workspaceIdentity ?? "") ||
-    Boolean(composerProjectId);
-  const draftAgentStartupAllowed =
-    providerAgentStartupAllowed && remoteAvailable && draftProjectReady;
-
   // Composer 保存下一次 Submission 的 renderer intent；prewarm session 仅承载草稿预热。
   const {
     composerDraft,
@@ -893,7 +837,6 @@ export function SessionPane({
     observeDraftPermissionGrant,
     promoteComposerDraft,
     captureAcceptedModelSelection,
-    replaceComposerDraft,
     stageComposerContent,
     captureComposerContentLifecycleCommit,
     captureComposerSubmissionDraftTransaction,
@@ -903,10 +846,18 @@ export function SessionPane({
     workspacePath,
     workspaceIdentity,
     sessionId,
+    newTaskComposerScope,
     sessionConfig: runtimeReady && snapshot?.sessionId === sessionId ? snapshot.config : null,
     modelSelectionService,
     pageOnly: pageOnlyInput,
   });
+  // 远端预热需要 composerDraft 已携带项目归属；正式会话和本地未归类不受限。
+  const draftProjectReady =
+    sessionId !== null ||
+    !isRemoteWorkspaceIdentity(workspaceIdentity ?? "") ||
+    Boolean(composerDraft?.projectId);
+  const draftAgentStartupAllowed =
+    providerAgentStartupAllowed && remoteAvailable && draftProjectReady;
   const modelSelectionView =
     modelSelectionRead.state.status === "ready" ? modelSelectionRead.state.view : null;
   // selection 重读不代表 Provider 目录失效。历史名称沿用 hook 保留的同 Host 目录，
@@ -1107,13 +1058,7 @@ export function SessionPane({
         ...(baseRevision !== undefined ? { baseRevision } : {}),
       });
       onEnvelopeCreated?.(envelope);
-      const projectId =
-        type === "createSession"
-          ? creationProjectId !== undefined
-            ? creationProjectId
-            : useZCodeSessionStore.getState().getWorkspaceState(workspacePath, workspaceIdentity)
-                .draftProjectId
-          : undefined;
+      const projectId = type === "createSession" ? creationProjectId : undefined;
       // 必须早于第一次上行；丢失 ACK 后才能用原命令标识核对。
       commandRegistry.record(
         envelope,
@@ -1133,10 +1078,7 @@ export function SessionPane({
                     },
                   }
                 : {}),
-              sessionCreateSource:
-                sessionCreateSource ??
-                useZCodeSessionStore.getState().getWorkspaceState(workspacePath, workspaceIdentity)
-                  .draftCreateSource,
+              sessionCreateSource,
             }
           : recentReceipt
             ? {
@@ -1145,11 +1087,7 @@ export function SessionPane({
                 ...(sessionId === null
                   ? {
                       projectId: recentScope.projectId,
-                      sessionCreateSource:
-                        sessionCreateSource ??
-                        useZCodeSessionStore
-                          .getState()
-                          .getWorkspaceState(workspacePath, workspaceIdentity).draftCreateSource,
+                      sessionCreateSource,
                     }
                   : {}),
                 composer: {
@@ -1646,6 +1584,7 @@ export function SessionPane({
     snapshot?.sessionId === effectiveSessionId &&
     (!snapshot.runtimeInitialization || snapshot.runtimeInitialization.status === "ready"),
   );
+  const snapshotConfig = snapshot?.config;
   useEffect(() => {
     if (
       sessionId === null &&
@@ -1871,11 +1810,8 @@ export function SessionPane({
   );
 
   const dispatchSendTextAfterConfig = useCallback(
-    async (
-      text: string,
-      options: ConversationComposerSendOptions | undefined,
-      createSourceAtSend: SessionCreateSource,
-    ) => {
+    async (text: string, options: ConversationComposerSendOptions | undefined) => {
+      const createSourceAtSend: SessionCreateSource = "session";
       // 进入 barrier 前已经冻结；等待配置/附件期间不再回读 Composer 或 Session。
       const submission = options?.submission ?? undefined;
       const heldQueueDisposition = options?.heldQueueDisposition;
@@ -2059,9 +1995,6 @@ export function SessionPane({
 
   const dispatchSendText = useCallback(
     (text: string, options?: ConversationComposerSendOptions) => {
-      const createSource = useZCodeSessionStore
-        .getState()
-        .getWorkspaceState(workspacePath, workspaceIdentity).draftCreateSource;
       const submissionOptions = {
         ...options,
         submission:
@@ -2073,7 +2006,7 @@ export function SessionPane({
       // 依赖“配置命令先到、sendText 后到”的跨命令时序。
       return configCommandBarrier.enqueue(async () => {
         try {
-          return await dispatchSendTextAfterConfig(text, submissionOptions, createSource);
+          return await dispatchSendTextAfterConfig(text, submissionOptions);
         } catch (error) {
           if (sessionId === null && isProviderNotReadyError(error)) {
             // UI 预检查与 Host getClient 之间 registry 仍可能失效。竞态命中时收敛成
@@ -2092,8 +2025,6 @@ export function SessionPane({
       markDraftProviderNotReady,
       sessionBoundInput,
       sessionId,
-      workspacePath,
-      workspaceIdentity,
     ],
   );
 
@@ -3360,7 +3291,6 @@ export function SessionPane({
       composerDraft={composerDraft}
       composerDraftScopeToken={composerDraftScopeToken}
       rootDraftScopeKey={composerScopeKey(newTaskComposerScope)}
-      replaceComposerDraft={replaceComposerDraft}
       modelSelectionPending={modelSelectionPending}
       submissionReady={
         draftProjectReady &&
@@ -3383,15 +3313,9 @@ export function SessionPane({
       listenAddToChatEvents={
         focused && (!sessionBoundInput || (!readOnly && runtimeReady && interactionEnabled))
       }
-      externalTextInsertRequest={
-        focused
-          ? (externalTextInsertRequest ?? (sessionId === null ? composerTextInsertRequest : null))
-          : null
-      }
+      externalTextInsertRequest={focused ? externalTextInsertRequest : null}
       externalTextInsertRetry={externalTextInsertRetry}
-      onExternalTextInsertApplied={
-        externalTextInsertRequest ? onExternalTextInsertApplied : handleExternalTextInsertApplied
-      }
+      onExternalTextInsertApplied={externalTextInsertRequest ? onExternalTextInsertApplied : undefined}
       autoFocusEnabled={focused && autoFocusEnabled}
       disabled={
         viewingSubagent ||
