@@ -1,5 +1,5 @@
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
-import { memo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { TID_LOGIN_TRIGGER, TID_TASK_SETTINGS_BUTTON } from "@zcode/shared/test-ids";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar.js";
 import { cn } from "@/components/lib/utils.js";
@@ -67,7 +67,7 @@ function WorkspaceSidebarFooterZoomMenu() {
   );
 }
 
-export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterComponent({
+export function WorkspaceSidebarFooter({
   onSettingsButtonClick,
   settingsButtonMode = "settings",
   className,
@@ -168,4 +168,4 @@ export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterCompon
       </div>
     </footer>
   );
-});
+}

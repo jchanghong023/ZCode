@@ -16,8 +16,11 @@ export function ToolDetailSection({
   const { writeClipboardText } = usePlatform();
   const { intl } = useZCodeIntl();
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
-  const [copyFailed, setCopyFailed] = useState(false);
+  // 失败状态必须记住失败的是哪个值：否则结果更新或值变 undefined 后，错误仍挂在新区块上，
+  // 甚至没有复制按钮时留下一条孤儿错误。
+  const [copyFailedValue, setCopyFailedValue] = useState<string | null>(null);
   const copied = value !== undefined && copiedValue === value;
+  const copyFailed = value !== undefined && copyFailedValue === value;
   const copyLabel = intl.formatMessage({
     id: copied ? "chat.message.copy.copied" : "chat.message.copy",
   });
@@ -38,10 +41,10 @@ export function ToolDetailSection({
               try {
                 await writeClipboardText(value);
                 setCopiedValue(value);
-                setCopyFailed(false);
+                setCopyFailedValue(null);
               } catch {
                 setCopiedValue(null);
-                setCopyFailed(true);
+                setCopyFailedValue(value);
               }
             }}
           >

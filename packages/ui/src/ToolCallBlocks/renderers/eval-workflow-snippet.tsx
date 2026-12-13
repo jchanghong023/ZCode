@@ -66,7 +66,7 @@ export function EvalWorkflowSnippetToolCallBlock(context: ToolCallBlockRenderCon
     ? code !== undefined
     : failed
       ? code !== undefined ||
-        !!snippet?.logs.length ||
+        !!snippet?.logs.some((line) => line.trim()) ||
         !!snippet?.diagnostics.length ||
         !!(response || error)
       : response !== undefined;

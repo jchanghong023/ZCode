@@ -51,10 +51,14 @@ function WorkflowSavedSourceBadge({ saved }: { saved: WorkflowSavedSource }) {
   const { intl } = useZCodeIntl();
 
   const savedLabel = intl.formatMessage({ id: "chat.permission.workflow.saved.badge" });
+  // 作用域是界面文案的一部分：project/global 都必须译出中文名，否则确认窗徽标里会直接露出
+  // 英文 "global"（界面语言固定简体中文）。未知作用域保留原值，不掩盖来源事实。
   const scopeLabel =
     saved.scope === "project"
       ? intl.formatMessage({ id: "chat.permission.workflow.saved.scope.project" })
-      : saved.scope;
+      : saved.scope === "global"
+        ? intl.formatMessage({ id: "chat.toolCall.workflow.scope.global" })
+        : saved.scope;
   const argsLabel = intl.formatMessage({ id: "chat.permission.workflow.saved.args" });
   const argEntries = Object.entries(saved.args);
 
@@ -321,7 +325,8 @@ export function WorkflowPermissionBlock({
 
       {scriptText ? (
         <Collapsible open={scriptOpen} onOpenChange={setScriptOpen}>
-          <CollapsibleTrigger className="flex min-w-0 items-center gap-1 rounded-md py-0.5 text-left text-ui-xs font-medium text-foreground-subtlest transition-colors hover:text-foreground-subtle">
+          {/* 长脚本开关与 SaveWorkflowPermissionBlock 同场景：字号随其统一为 text-ui-sm（58.2 交接）。 */}
+          <CollapsibleTrigger className="flex min-w-0 items-center gap-1 rounded-md py-0.5 text-left text-ui-sm font-medium text-foreground-subtlest transition-colors hover:text-foreground-subtle">
             <ChevronRightIcon
               className={cn("size-3.5 shrink-0 transition-transform", scriptOpen && "rotate-90")}
             />

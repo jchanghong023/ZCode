@@ -163,11 +163,21 @@ function WorkflowRunSettingsForm({
   const rejectionDetail =
     rejection === undefined ? undefined : workflowRunSettingsRejectionDetail(rejection);
   const consequenceId = workflowRunSettingsConsequenceId(run.status, change);
+  const modelBadge =
+    choices.catalogFailed || face.unavailable
+      ? {
+          text: format("chat.toolCall.workflow.run.settings.model.unavailable"),
+          tone: "warning" as const,
+        }
+      : draftModel.kind === "session"
+        ? { text: choices.sessionBadge, tone: "subtle" as const }
+        : undefined;
   return (
     <>
       <PopoverTitle>{format("chat.toolCall.workflow.run.settings.title")}</PopoverTitle>
       <WorkflowRunSettingsModelField
-        disabled={pending || choices.loading}
+        // 目录读取失败时既不能再禁用得没有解释，也不能放一个空菜单：禁用并在触发器上挂「不可用」。
+        disabled={pending || choices.loading || choices.catalogFailed}
         groups={choices.groups}
         leadingItem={choices.sessionModelItem}
         noCatalog={choices.noCatalog}
@@ -179,16 +189,7 @@ function WorkflowRunSettingsForm({
         thoughtOption={face.thoughtOption}
         triggerLabel={face.triggerLabel}
         value={face.value}
-        {...(draftModel.kind === "session"
-          ? { badge: { text: choices.sessionBadge, tone: "subtle" as const } }
-          : face.unavailable
-            ? {
-                badge: {
-                  text: format("chat.toolCall.workflow.run.settings.model.unavailable"),
-                  tone: "warning" as const,
-                },
-              }
-            : {})}
+        {...(modelBadge === undefined ? {} : { badge: modelBadge })}
       />
       <WorkflowRunSettingsBoundField
         bound={draft.bound}

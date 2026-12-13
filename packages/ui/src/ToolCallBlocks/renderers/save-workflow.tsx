@@ -162,6 +162,13 @@ export function SaveWorkflowToolCallBlock(context: ToolCallBlockRenderContext) {
       : saved.shadowing === "hidden_by_project"
         ? intl.formatMessage({ id: "chat.toolCall.workflow.save.scope.hiddenByProject" })
         : null;
+  // 首帧输入可能只有 name/script（这两项都不进卡体），没有可展开字段时不给空面板入口。
+  const hasDetails =
+    saved.description !== undefined ||
+    scopeValue !== null ||
+    shadowingLabel !== null ||
+    saved.path !== undefined ||
+    saved.whenToUse !== undefined;
 
   const primaryText = useMemo(
     () => (
@@ -241,8 +248,8 @@ export function SaveWorkflowToolCallBlock(context: ToolCallBlockRenderContext) {
         toolId={toolCall.toolId}
         icon={SAVE_WORKFLOW_TOOL_ICON}
         showIcon={context.showIcon !== false}
-        canToggle={context.canToggle ?? true}
-        forceOpen={context.forceOpen ?? false}
+        canToggle={hasDetails && (context.canToggle ?? true)}
+        forceOpen={hasDetails && (context.forceOpen ?? false)}
         kindLabel={context.kindLabelOverride ?? kindLabel}
         kindDetail={kindDetail}
         sourceLabel={context.sourceLabel}
@@ -254,7 +261,7 @@ export function SaveWorkflowToolCallBlock(context: ToolCallBlockRenderContext) {
         showFailureStatus={toolCall.status === "failed"}
         isRunning={context.isRunning}
         title={saved.description ?? toolCall.title}
-        renderContent={renderContent}
+        renderContent={hasDetails ? renderContent : undefined}
       />
       <ToolSnapshotFieldNotice
         refs={toolCall.snapshotRefs ?? []}

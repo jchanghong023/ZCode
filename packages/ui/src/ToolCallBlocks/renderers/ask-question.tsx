@@ -56,37 +56,34 @@ export function AskQuestionToolCallBlock(context: ToolCallBlockRenderContext) {
   );
 
   return (
-    <>
-      <ToolLayout
-        toolId={toolCall.toolId}
-        icon={ASK_QUESTION_TOOL_ICON}
-        showIcon={context.showIcon !== false}
-        canToggle={!isRunning}
-        forceOpen={false}
-        autoOpen={false}
-        kindLabel={intl.formatMessage({
-          id: isRunning ? "chat.askQuestion.asking" : "chat.askQuestion.asked",
-        })}
-        sourceLabel={context.sourceLabel}
-        primaryText={null}
-        secondaryText={
-          isRunning
-            ? null
-            : wasAutomaticallyContinued
-              ? noAnswerText
-              : intl.formatMessage(
-                  { id: "chat.askQuestion.questionsCount" },
-                  { count: String(questionCount) },
-                )
-        }
-        statusLabel={isFailed ? statusLabel : undefined}
-        statusTooltip={isFailed ? errorText : undefined}
-        showFailureStatus={isFailed}
-        isRunning={isRunning}
-        title={toolCall.title ?? "AskUserQuestion"}
-        renderContent={renderContent}
-      />
-      {/* <pre className="text-[8px]">{JSON.stringify(toolCall, null, 2)}</pre> */}
-    </>
+    <ToolLayout
+      toolId={toolCall.toolId}
+      icon={ASK_QUESTION_TOOL_ICON}
+      showIcon={context.showIcon !== false}
+      canToggle={!isRunning}
+      forceOpen={false}
+      autoOpen={false}
+      kindLabel={intl.formatMessage({
+        id: isRunning ? "chat.askQuestion.asking" : "chat.askQuestion.asked",
+      })}
+      sourceLabel={context.sourceLabel}
+      primaryText={null}
+      secondaryText={
+        isRunning
+          ? null
+          : wasAutomaticallyContinued
+            ? noAnswerText
+            : intl.formatMessage(
+                { id: "chat.askQuestion.questionsCount" },
+                { count: String(questionCount) },
+              )
+      }
+      statusLabel={isFailed ? statusLabel : undefined}
+      statusTooltip={isFailed ? errorText : undefined}
+      showFailureStatus={isFailed}
+      isRunning={isRunning}
+      title={toolCall.title ?? "AskUserQuestion"}
+      renderContent={renderContent}
+    />
   );
 }

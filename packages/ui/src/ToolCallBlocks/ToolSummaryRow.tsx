@@ -223,6 +223,13 @@ export function ToolSummaryRow(props: ToolSummaryRowProps) {
               return;
             }
 
+            // Bugfix：摘要内的文件芯片是独立按钮，Enter/Space 在芯片上触发时 keydown 会冒泡到
+            // 行 trigger；若这里继续接管，会 preventDefault 并改成切换展开，芯片的预览打不开。
+            // 只处理行本身获得焦点的情况，芯片的键盘激活保持独立（与鼠标 stopPropagation 一致）。
+            if (event.target !== event.currentTarget) {
+              return;
+            }
+
             // 摘要内可能包含文件预览按钮，因此不能用满宽 button 包裹整行。
             // 保留 div trigger，并在这里补齐 Enter/Space 的展开能力。
             event.preventDefault();

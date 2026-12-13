@@ -152,9 +152,30 @@ export function WorkflowRunSettingsBoundField({
   bound: number | null;
   defaultConcurrency: number | undefined;
   disabled: boolean;
-  onChange: (bound: number) => void;
+  onChange: (bound: number | null) => void;
 }) {
   const { intl } = useZCodeIntl();
+  // 输入框自己持文本：value 直接绑 bound 时，退格清空会被受控值弹回旧数，用户只能全选重打
+  // （默认并发未知时也无法把界清回「无自设界」）。空串留在本地，失焦时再交回默认。
+  const shownText = bound === null ? "" : String(bound);
+  const [text, setText] = useState(shownText);
+  const [shownBound, setShownBound] = useState(bound);
+  if (shownBound !== bound) {
+    setShownBound(bound);
+    setText(shownText);
+  }
+  const commitText = () => {
+    const parsed = Number.parseInt(text, 10);
+    if (Number.isFinite(parsed)) {
+      const next = clampWorkflowRunSettingsBound(parsed);
+      onChange(next);
+      setText(String(next));
+    } else {
+      // 清空 = 交回默认：D 可知时停在 D（等价「没有自己的界」），未知时就是没有自设界。
+      onChange(defaultConcurrency ?? null);
+      setText(defaultConcurrency === undefined ? "" : String(defaultConcurrency));
+    }
+  };
   const hint =
     defaultConcurrency === undefined
       ? undefined
@@ -190,12 +211,15 @@ export function WorkflowRunSettingsBoundField({
             data-testid="workflow-run-settings-bound-value"
             disabled={disabled}
             inputMode="numeric"
+            onBlur={commitText}
             onChange={(event) => {
-              const parsed = Number.parseInt(event.target.value, 10);
+              const raw = event.target.value;
+              setText(raw);
+              const parsed = Number.parseInt(raw, 10);
               if (Number.isFinite(parsed)) onChange(clampWorkflowRunSettingsBound(parsed));
             }}
             placeholder="—"
-            value={bound === null ? "" : String(bound)}
+            value={text}
           />
           <InputGroupAddon align="inline-end">
             <InputGroupButton

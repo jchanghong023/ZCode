@@ -191,7 +191,7 @@ function getLatestAgentChildSummary(
       primaryText: actionKindLabel ? (
         <span className="shrink-0 text-foreground-subtle">{actionKindLabel}</span>
       ) : null,
-      secondaryText: <code className="min-w-0 truncate font-sans">{secondaryText}</code>,
+      secondaryText: <code className="min-w-0 truncate font-mono">{secondaryText}</code>,
       title: typeof secondaryText === "string" ? secondaryText : childToolCall.title,
     };
   }

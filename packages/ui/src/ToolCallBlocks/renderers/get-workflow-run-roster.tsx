@@ -126,7 +126,10 @@ function subagentActivity(
   generatedAt: number | undefined,
   formatMessage: FormatMessage,
 ): string[] {
-  if (subagent.state === "parked" && subagent.parkedOn !== undefined) {
+  if (subagent.state === "parked") {
+    // parkedOn 是可选字段：缺席时不能落进 executingCells——parked 行上的 startedAt/turn
+    // 是停驻前的旧读数，画成「在跑」会让人以为它还在推进。退到已结算步数，只陈述已发生的事。
+    if (subagent.parkedOn === undefined) return settledCells(subagent, formatMessage);
     // 只有 qid，没有提问时刻：卡面载荷不带 pendingQuestions，所以这一行说不出「等了多久」。
     return [formatMessage({ id: `${I18N_PREFIX}subagent.parkedOn` }, { qid: subagent.parkedOn })];
   }
@@ -186,12 +189,16 @@ function waitCells(
   generatedAt: number | undefined,
   formatMessage: FormatMessage,
 ): string[] {
-  if (subagent.waitCause === undefined) return [];
-  const cells = [
-    formatMessage({
-      id: `${I18N_PREFIX}subagent.${subagent.waitCause === "slot" ? "waitingSlot" : "waitingBackoff"}`,
-    }),
-  ];
+  // 原因、已等时长、重试倒计时是三个独立 optional 字段：缺了原因也要把已有的读数说出来，
+  // 否则一行只剩「等待中」，谁也判断不出卡在哪。
+  const cells: string[] =
+    subagent.waitCause === undefined
+      ? []
+      : [
+          formatMessage({
+            id: `${I18N_PREFIX}subagent.${subagent.waitCause === "slot" ? "waitingSlot" : "waitingBackoff"}`,
+          }),
+        ];
   // 「等了多久」贴着原因，「还要等多久」收尾：两个时长挨在一起时读者分不清哪个是哪个。
   const waited = formatWorkflowAge(generatedAt, subagent.waitSince);
   if (waited !== undefined) {

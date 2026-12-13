@@ -84,7 +84,7 @@ export function PlanGuidanceToolCallBlock(context: ToolCallBlockRenderContext) {
       guidanceMarkdown ? (
         <div className="ml-2 space-y-2 border-border border-l pl-3.5 border-border">
           <MessageResponse
-            className="min-w-0 break-words [&_h1]:text-foreground-subtlest [&_h2]:text-foreground-subtlest [&_h3]:text-foreground-subtlest [&_li]:text-foreground-subtlest [&_p]:text-foreground-subtlest"
+            className="min-w-0 break-words [&_h1]:text-foreground-subtle [&_h2]:text-foreground-subtle [&_h3]:text-foreground-subtle [&_li]:text-foreground-subtle [&_p]:text-foreground-subtle"
             workspacePath={context.workspacePath}
             theme={context.theme}
             codePreviewSettings={context.codePreviewSettings}

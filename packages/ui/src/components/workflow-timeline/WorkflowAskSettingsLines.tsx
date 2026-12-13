@@ -138,7 +138,9 @@ function WorkflowAskModelLine({
   const [levelOpen, setLevelOpen] = useState(false);
   // ModelConfigSelect 是 memo 组件：内联数组每次渲染都是新引用（reactStableReferences.test.ts）。
   const leadingItems = useMemo(() => [choices.sessionModelItem], [choices.sessionModelItem]);
-  const selectable = adjustable && !choices.noCatalog;
+  // 修复：目录读取失败曾一直显示加载中且控件不可用；现在直接说明失败原因并按不可选处理。
+  const catalogBlocked = adjustable && choices.catalogFailed;
+  const selectable = adjustable && !choices.noCatalog && !catalogBlocked;
   const face = choices.describe(model);
   const blocked = selectable && face.unavailable;
   // ModelConfigSelect 是 memo 组件：回调同样不能是内联函数。
@@ -195,12 +197,22 @@ function WorkflowAskModelLine({
               })}
             </span>
             <span className={WORKFLOW_ASK_TAIL_CLASS_NAME}>
-              · {format({ id: "chat.permission.workflow.settings.model.noCatalogReason" })}
+              ·{" "}
+              {catalogBlocked
+                ? format({
+                    id: "chat.permission.workflow.settings.model.catalogUnavailable",
+                  })
+                : format({ id: "chat.permission.workflow.settings.model.noCatalogReason" })}
             </span>
           </>
         ) : (
           <span title={current.tooltip}>
             {lead} {current.text}
+            {catalogBlocked
+              ? ` · ${format({
+                  id: "chat.permission.workflow.settings.model.catalogUnavailable",
+                })}`
+              : null}
           </span>
         )}
       </div>

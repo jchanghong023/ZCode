@@ -6,7 +6,7 @@ import {
   HighlightedLightweightDiffPreview,
 } from "@/components/ui/highlighted-lightweight-diff-preview.js";
 import { inferCodeLanguage, type PatchCodeViewerSource } from "@/lib/codeViewer.js";
-import { getPlainTextPatchPreviewLines } from "@/lib/patchDiffPreview.js";
+import { getPlainTextPatchPreview } from "@/lib/patchDiffPreview.js";
 import type { CodePreviewSettings } from "@/lib/codePreviewSettings.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 import type { Theme } from "@/useTheme.js";
@@ -49,7 +49,10 @@ export const EditInlineDiffContent = memo(function EditInlineDiffContent({
   /** 代码预览设置（store 耦合剥离）：由调用方传入，需保持引用稳定。 */
   codePreviewSettings?: CodePreviewSettings;
 }) {
-  const previewLines = useMemo(() => getPlainTextPatchPreviewLines(preview.patch), [preview.patch]);
+  const previewDiff = useMemo(
+    () => getPlainTextPatchPreview(preview.patch, preview.lineNumbersKnown !== false),
+    [preview.lineNumbersKnown, preview.patch],
+  );
   const highlightLanguage = useMemo(
     () => inferCodeLanguage(preview.path ?? preview.title, preview.patch),
     [preview.patch, preview.path, preview.title],
@@ -61,7 +64,12 @@ export const EditInlineDiffContent = memo(function EditInlineDiffContent({
 
   return (
     <div className="space-y-3">
-      <div className="mb-2 max-h-60 overflow-auto border-y border-border" data-inline-diff-preview>
+      {/* 展开后的 diff 自身是滚动区；补 tabIndex 让键盘用户能聚焦并滚动查看长差异。 */}
+      <div
+        className="mb-2 max-h-60 overflow-auto border-y border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
+        data-inline-diff-preview
+        tabIndex={0}
+      >
         {/* 聊天内联 diff 展开时直接挂载 @pierre/diffs 会把高亮和 Shadow DOM 汇总渲染压到主线程，
         导致点击展开后长时间掉帧。这里首帧只渲染轻量 hunk 文本，再在 effect 里异步补 Shiki token；
         之前只保留纯文本会让 session 里的 diff 永久失去语法高亮。 */}
@@ -71,7 +79,8 @@ export const EditInlineDiffContent = memo(function EditInlineDiffContent({
           data-inline-diff-highlight-language={highlightLanguage}
           data-inline-diff-highlight-theme={highlightTheme}
           language={highlightLanguage}
-          lines={previewLines}
+          lineNumbers={previewDiff.lineNumbers}
+          lines={previewDiff.lines}
           path={preview.path ?? preview.title}
           theme={highlightTheme}
         />

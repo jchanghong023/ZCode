@@ -57,8 +57,10 @@ export interface WorkflowRunDigestProps {
   /**
    * 停止 run；只在 running 且回调
    * 在场时渲染 Stop，与 Resume 占同一个位置——两个互斥状态，用户从卡上就看到 run 的两条出路。
+   * 返回 false 表示宿主已明确拒绝/提交失败（宿主自行提示原因），按钮随之复位可重试；
+   * 返回真值或 Promise 仍在途时保持「正在停止…」，由投影状态键控重挂收口。
    */
-  onCancel?: () => void;
+  onCancel?: () => boolean | void | Promise<boolean | void>;
   /** 点一枚药丸开那个子代理的 transcript；缺席即药丸不可点。 */
   onOpenPill?: (pill: TimelinePill) => void;
   /** 点脚本药丸开脚本 transcript、落到那一站；缺席即脚本药丸不可点。 */
@@ -354,7 +356,7 @@ function ConfigureRunButton({
  * 还要在按下去的那一刻就把「不是丢弃」说出来（一个停下的 run 是可恢复的）。正在停止时那句话
  * 撤走——决定已经做完了，没什么可再劝的。
  */
-function CancelRunButton({ onCancel }: { onCancel: () => void }) {
+function CancelRunButton({ onCancel }: { onCancel: () => boolean | void | Promise<boolean | void> }) {
   const { intl } = useZCodeIntl();
   const [cancelling, setCancelling] = useState(false);
   const label = intl.formatMessage({
@@ -375,8 +377,16 @@ function CancelRunButton({ onCancel }: { onCancel: () => void }) {
         data-testid="workflow-digest-cancel"
         disabled={cancelling}
         onClick={() => {
+          if (cancelling) return;
           setCancelling(true);
-          onCancel();
+          // Bug 根因：宿主拒绝或连接失效时曾只写日志，cancelling 永久为 true、Stop 永久禁用，
+          // 而 status 仍是 running 就没有重挂复位的机会。失败必须把按钮放回可重试态。
+          void Promise.resolve(onCancel()).then(
+            (accepted) => {
+              if (accepted === false) setCancelling(false);
+            },
+            () => setCancelling(false),
+          );
         }}
         size="icon-md"
         type="button"

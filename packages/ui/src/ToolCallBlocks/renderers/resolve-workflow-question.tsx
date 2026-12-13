@@ -62,15 +62,28 @@ export function ResolveWorkflowQuestionToolCallBlock(context: ToolCallBlockRende
   const answer = readText(input?.answer);
 
   const isFailed = toolCall.status === "failed";
+  const isDenied = toolCall.status === "denied";
+  const isStopped = toolCall.status === "stopped";
+  const isTerminalWithoutAnswer = isFailed || isDenied || isStopped;
   const isAnswering =
-    !isFailed &&
+    !isTerminalWithoutAnswer &&
     (context.isRunning || toolCall.status === "pending" || toolCall.status === "in_progress");
 
+  // 停止/拒绝/失败的调用并没有回答问题，不能继续断言「已回答」；用中性的「回答」标题。
   const kindLabel = intl.formatMessage({
     id: isAnswering
       ? "chat.toolCall.workflow.resolveQuestion.answering"
-      : "chat.toolCall.workflow.resolveQuestion.answered",
+      : isTerminalWithoutAnswer
+        ? "chat.toolCall.workflow.resolveQuestion.fallbackName"
+        : "chat.toolCall.workflow.resolveQuestion.answered",
   });
+  const statusLabel = isFailed
+    ? intl.formatMessage({ id: "chat.toolCall.status.failed" })
+    : isDenied
+      ? intl.formatMessage({ id: "chat.toolCall.status.denied" })
+      : isStopped
+        ? intl.formatMessage({ id: "chat.toolCall.status.stopped" })
+        : undefined;
   const questionIdHeading = intl.formatMessage({
     id: "chat.toolCall.workflow.resolveQuestion.questionId",
   });
@@ -150,9 +163,8 @@ export function ResolveWorkflowQuestionToolCallBlock(context: ToolCallBlockRende
         kindLabel={kindLabel}
         sourceLabel={context.sourceLabel}
         primaryText={primaryText}
-        statusLabel={
-          isFailed ? intl.formatMessage({ id: "chat.toolCall.status.failed" }) : undefined
-        }
+        statusLabel={statusLabel}
+        showStatusLabel={statusLabel !== undefined}
         statusTooltip={isFailed ? outcomeText : undefined}
         showFailureStatus={isFailed}
         isRunning={context.isRunning}

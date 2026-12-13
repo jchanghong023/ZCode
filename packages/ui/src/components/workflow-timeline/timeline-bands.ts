@@ -343,9 +343,17 @@ export function assignArcLanes(
   pairs: readonly { from: number; to: number }[],
 ): { from: number; to: number; lane: number }[] {
   const placed: { lo: number; hi: number; lane: number }[] = [];
-  return pairs.map((pair) => {
-    const lo = Math.min(pair.from, pair.to);
-    const hi = Math.max(pair.from, pair.to);
+  const lanes = pairs.map(() => 0);
+  // 先按跨度从短到长落道（同跨度保持载荷序），再按原序返回。旧写法直接按载荷序落道：声明序
+  // 靠前的长回边先占最低道，把它里面嵌套的短弧顶到高道，内外层次反转，与上面的规则相反。
+  const indexed = pairs
+    .map((pair, index) => ({
+      index,
+      lo: Math.min(pair.from, pair.to),
+      hi: Math.max(pair.from, pair.to),
+    }))
+    .sort((left, right) => left.hi - left.lo - (right.hi - right.lo) || left.index - right.index);
+  for (const { index, lo, hi } of indexed) {
     const taken = new Set(
       placed
         .filter((other) => Math.max(lo, other.lo) <= Math.min(hi, other.hi))
@@ -354,8 +362,9 @@ export function assignArcLanes(
     let lane = 0;
     while (taken.has(lane)) lane += 1;
     placed.push({ hi, lane, lo });
-    return { from: pair.from, lane, to: pair.to };
-  });
+    lanes[index] = lane;
+  }
+  return pairs.map((pair, index) => ({ from: pair.from, lane: lanes[index]!, to: pair.to }));
 }
 
 /**

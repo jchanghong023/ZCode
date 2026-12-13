@@ -64,9 +64,17 @@ function readDisplayStructuredPatch(display: Record<string, unknown>, fileLabel:
     : null;
 }
 
-function readDisplayFileDiffSummaries(...values: unknown[]): RawToolCallFileSummary[] {
+function readDisplayFileDiffSummaries(
+  source: EditKindSource | undefined,
+  ...values: unknown[]
+): RawToolCallFileSummary[] {
   const summaries: RawToolCallFileSummary[] = [];
   const seenPaths = new Set<string>();
+  // Bugfix：display 只证明发生过文件变更，不能一律标成 Edited。write 新建（或 delete）
+  // 经结构化 display 时也要显示 Wrote/Deleted，与无 display 时的推断路径保持一致。
+  const operationKind = inferEditOperation([], [], source) ?? "edit";
+  const actionLabel =
+    operationKind === "write" ? "Created" : operationKind === "delete" ? "Deleted" : "Edited";
 
   for (const value of values) {
     for (const display of readFileDiffDisplays(value)) {
@@ -82,8 +90,8 @@ function readDisplayFileDiffSummaries(...values: unknown[]): RawToolCallFileSumm
       // 否则会出现工具行能展开 diff、底部摘要却只能显示“无法预览”的分叉。
       summaries.push({
         path,
-        actionLabel: "Edited",
-        operationKind: "edit",
+        actionLabel,
+        operationKind,
         fileName: descriptor.fileName,
         filePath: descriptor.filePath,
         fileIconSrc: descriptor.fileIconSrc,
@@ -94,6 +102,8 @@ function readDisplayFileDiffSummaries(...values: unknown[]): RawToolCallFileSumm
             typeof display.deletions === "number" ? Math.max(0, Math.round(display.deletions)) : 0,
         },
         patch: readDisplayStructuredPatch(display, getPathLeaf(path)),
+        // structuredPatch 自带 oldStart/newStart，是本次改动的真实文件坐标。
+        patchLineNumbersKnown: true,
       });
     }
   }
@@ -113,7 +123,7 @@ export function readRawToolCallFileSummaries(
   }
 
   if (!isPlainRecord(raw)) {
-    const displaySummaries = readDisplayFileDiffSummaries(source?.output);
+    const displaySummaries = readDisplayFileDiffSummaries(source, source?.output);
     return displaySummaries.length > 0
       ? displaySummaries
       : buildFallbackRawToolCallFileSummary(source);
@@ -121,7 +131,13 @@ export function readRawToolCallFileSummaries(
 
   const rawInput = readRawToolCallInput(raw);
   const rawOutput = isPlainRecord(raw.rawOutput) ? raw.rawOutput : null;
-  const displaySummaries = readDisplayFileDiffSummaries(raw, rawInput, rawOutput, source?.output);
+  const displaySummaries = readDisplayFileDiffSummaries(
+    source,
+    raw,
+    rawInput,
+    rawOutput,
+    source?.output,
+  );
   if (displaySummaries.length > 0) {
     return displaySummaries;
   }
@@ -212,7 +228,17 @@ export function readRawToolCallFileSummaries(
     const explicitPatch = normalizeSingleFilePatch(readUnifiedDiffField(change), getPathLeaf(path));
     const patch =
       explicitPatch ??
-      (oldText || newText ? buildUnifiedDiff(oldText ?? "", newText ?? "", getPathLeaf(path)) : null);
+      (oldText || newText
+        ? buildUnifiedDiff(oldText ?? "", newText ?? "", getPathLeaf(path))
+        : null);
+    // OMP 的 changes[path].oldText/newText 是完整快照，结构化 diff 同样带文件坐标；
+    // 旧式 old_string/new_string 只是局部替换片段，不能把片段序号当成文件行号。
+    const patchLineNumbersKnown =
+      explicitPatch !== undefined ||
+      diff !== undefined ||
+      (isPlainRecord(change) &&
+        typeof change.oldText === "string" &&
+        typeof change.newText === "string");
 
     summaries.push({
       path,
@@ -223,6 +249,7 @@ export function readRawToolCallFileSummaries(
       fileIconSrc: descriptor.fileIconSrc,
       changeStat,
       patch,
+      patchLineNumbersKnown,
     });
   }
 

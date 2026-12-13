@@ -37,7 +37,10 @@ export function GetWorkflowRunToolCallBlock(context: ToolCallBlockRenderContext)
       run ? (
         <span className="inline-flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate">
-            {run.label ?? intl.formatMessage({ id: "chat.toolCall.workflow.fallbackName" })}
+            {/* label 在 schema 里没有 min(1)：空串会原样上屏只剩摘要，按同文件摘要的判法兜底。 */}
+            {run.label.length === 0
+              ? intl.formatMessage({ id: "chat.toolCall.workflow.fallbackName" })
+              : run.label}
           </span>
           {/*
             有那句摘要就让它占住折叠行：一句「在第 2 / 4 个阶段、5 步已结算、2 个在跑」比

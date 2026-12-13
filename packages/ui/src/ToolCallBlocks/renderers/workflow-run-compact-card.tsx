@@ -15,11 +15,11 @@ function isInteractiveDescendant(target: EventTarget | null, card: HTMLElement):
 }
 
 /**
- * workflow run 的紧凑可点卡——CreateWorkflow 与 ResumeWorkflowRun 工具卡共享的「run 态第三态」。
+ * workflow run 的紧凑可点卡——ResumeWorkflowRun 工具卡唯一的 run 态卡面。
  *
  * 整卡就是入口（DESIGN.md 的语义色 + 现有的 run 状态词汇表）：实测的可发现性失败正是
- * 因为入口曾经埋在展开后的卡体里。两个调用方只换 labelText 与 primaryText（create 用
- * 工作流名、resume 用 runId），状态点词与步数都由联接摘要实时驱动。
+ * 因为入口曾经埋在展开后的卡体里。调用方给 labelText 与 primaryText（resume 用 runId），
+ * 状态点词与步数都由联接摘要实时驱动。CreateWorkflow 不经过这里，它用自己的 WorkflowCardHeader。
  *
  * `onOpen` 缺席即纯展示态：不加 role/tabIndex/hover——宿主只在确实有可打开的 run 时注入
  * 回调（`ToolCallBlockRenderContext.onOpenWorkflowRun` 的门控语义）。
@@ -50,9 +50,9 @@ export function WorkflowRunCompactCard({
   /** 卡片下方的附加内容（如 ToolSnapshotFieldNotice），随卡渲染。 */
   children?: ReactNode;
 }) {
-  // 整卡点击 / Enter / Space —— 逐字照 switch-mode.tsx 的 plan 卡习语，包括两条守卫的理由：
-  // 卡片自身带 role=button，所以判定必须排除卡片本身，否则「点卡片打开详情」永不执行；
-  // 而子控件的 keydown 会继续冒泡到整卡，一次键盘操作会打开两次详情页。
+  // 整卡点击 / Enter / Space 的两条守卫：卡片自身带 role=button，判定必须排除卡片本身，
+  // 否则「点卡片打开详情」永不执行；子控件的 keydown 会继续冒泡到整卡，不拦就会一次键盘操作
+  // 打开两次详情页。
   const handleCardClick = (event: MouseEvent<HTMLElement>) => {
     if (!onOpen) return;
     if (!isInteractiveDescendant(event.target, event.currentTarget)) onOpen();

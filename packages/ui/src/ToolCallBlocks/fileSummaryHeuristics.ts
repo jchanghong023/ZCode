@@ -37,29 +37,70 @@ function hasReadLikeToolSemantic(source?: EditKindSource): boolean {
   return resolveToolCallIdentity(source).family === "file-read";
 }
 
+// Bugfix：旧实现用 `\b` 尾界的正则匹配操作词，`write_file` 的下划线属于词字符，整词永远匹配不到；
+// 而 `confirm` 结尾的 `rm` 又会被误判成 delete。先按非字母数字切分（下划线也切），再做整词匹配。
+const DELETE_ACTION_TOKENS = new Set([
+  "delete",
+  "deleted",
+  "remove",
+  "removed",
+  "erase",
+  "erased",
+  "unlink",
+  "destroy",
+  "rm",
+]);
+const UPDATE_ACTION_TOKENS = new Set(["update", "updating", "updated"]);
+const WRITE_ACTION_TOKENS = new Set([
+  "write",
+  "wrote",
+  "written",
+  "create",
+  "creating",
+  "created",
+  "add",
+  "added",
+  "save",
+  "saved",
+  "new",
+]);
+const EDIT_ACTION_TOKENS = new Set([
+  "edit",
+  "editing",
+  "edited",
+  "modify",
+  "modifying",
+  "modified",
+  "change",
+  "changed",
+  "patch",
+  "replace",
+  "replaced",
+  "fix",
+  "fixed",
+]);
+
 function inferEditOperationFromText(value: string): EditOperationKind | null {
-  const text = normalizeActionText(value);
-  if (!text) {
+  const tokens = normalizeActionText(value)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  if (tokens.length === 0) {
     return null;
   }
 
-  if (/(delete|deleted|remov(e|ed)|eras(e|ed)|unlink|destroy|rm)\b/.test(text)) {
+  if (tokens.some((token) => DELETE_ACTION_TOKENS.has(token))) {
     return "delete";
   }
 
-  if (/(update|updating|updated)\b/.test(text)) {
+  if (tokens.some((token) => UPDATE_ACTION_TOKENS.has(token))) {
     return "update";
   }
 
-  if (/(write|wrote|written|create|creating|created|add|added|save|saved|new)\b/.test(text)) {
+  if (tokens.some((token) => WRITE_ACTION_TOKENS.has(token))) {
     return "write";
   }
 
-  if (
-    /(edit|editing|edited|modify|modifying|modified|change|changed|patch|replace|replaced|fix|fixed)\b/.test(
-      text,
-    )
-  ) {
+  if (tokens.some((token) => EDIT_ACTION_TOKENS.has(token))) {
     return "edit";
   }
 
@@ -68,6 +109,11 @@ function inferEditOperationFromText(value: string): EditOperationKind | null {
 
 function readEditOperationCandidates(source: EditKindSource): string[] {
   const candidates = new Set<string>();
+
+  // toolName 是最直接的操作证据（如 write_file / edit_file），旧 kind/title 可能只剩工具名。
+  if (typeof source.toolName === "string" && source.toolName.trim().length > 0) {
+    candidates.add(source.toolName);
+  }
 
   if (typeof source.title === "string" && source.title.trim().length > 0) {
     candidates.add(source.title);
@@ -216,7 +262,7 @@ function readToolCallContentCandidate(source?: EditKindSource): string | undefin
 
 function readToolCallBeforeAfterCandidate(
   source?: EditKindSource,
-): { oldText: string; newText: string } | null {
+): { oldText: string; newText: string; lineNumbersKnown: boolean } | null {
   if (!source) {
     return null;
   }
@@ -250,7 +296,13 @@ function readToolCallBeforeAfterCandidate(
       "content",
     ]);
     if (oldText !== undefined && newText !== undefined) {
-      return { oldText, newText };
+      // oldText/newText 是完整快照，坐标从第 1 行可信；
+      // old_string/new_string 只是局部替换片段，只有片段内序号。
+      return {
+        oldText,
+        newText,
+        lineNumbersKnown: typeof value.oldText === "string" && typeof value.newText === "string",
+      };
     }
   }
 
@@ -301,6 +353,7 @@ export function buildFallbackRawToolCallFileSummary(
       : actionLabel === "Edited" && beforeAfter && (beforeAfter.oldText || beforeAfter.newText)
         ? buildUnifiedDiff(beforeAfter.oldText, beforeAfter.newText, getPathLeaf(path))
         : null;
+  const patchLineNumbersKnown = !beforeAfter || beforeAfter.lineNumbersKnown;
 
   return [
     {
@@ -312,6 +365,7 @@ export function buildFallbackRawToolCallFileSummary(
       fileIconSrc: descriptor.fileIconSrc,
       changeStat,
       patch,
+      patchLineNumbersKnown,
     },
   ];
 }

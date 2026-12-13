@@ -27,6 +27,9 @@ export function SwitchModeToolCallBlock(context: ToolCallBlockRenderContext) {
     />
   );
   const hasMarkdown = typeof markdown === "string" && markdown.length > 0;
+  // markdown 的候选顺序是 input 优先，所以失败的调用仍会带入参里的计划文本；
+  // 失败态必须先落到下面的输出分支，否则用户看到的是一张正常计划卡，会以为已经切进计划模式。
+  const failed = toolCall.status === "failed";
   const [copiedMarkdown, setCopiedMarkdown] = useState<string | null>(null);
   const copied = copiedMarkdown === markdown;
 
@@ -38,10 +41,11 @@ export function SwitchModeToolCallBlock(context: ToolCallBlockRenderContext) {
     );
   };
 
-  if (hasMarkdown) {
+  if (hasMarkdown && !failed) {
     return (
       <>
-        <section className="group w-full min-w-0 overflow-hidden rounded-xl border border-card-border bg-card text-foreground shadow-xs outline-none transition-colors hover:border-border-hover focus-visible:border-input-border-focused focus-visible:ring-2 focus-visible:ring-ring/40">
+        {/* 这张卡不可点击（无 onClick/tabIndex），焦点永远到不了 section，因此不挂 focus-visible 样式。 */}
+        <section className="group w-full min-w-0 overflow-hidden rounded-xl border border-card-border bg-card text-foreground shadow-xs outline-none transition-colors hover:border-border-hover">
           <header className="flex h-10 min-w-0 items-start gap-2 px-4 pt-4">
             <div className="flex shrink-0 items-center gap-2">
               <NotepadTextIcon className="size-4 shrink-0 text-foreground-subtle" />
@@ -99,6 +103,7 @@ export function SwitchModeToolCallBlock(context: ToolCallBlockRenderContext) {
 
   // switch_mode 的有效信息通常就是那段 markdown 结果，不应该再套一层通用工具卡片。
   // 只有当 provider 没给出 markdown、或者当前是失败态时，才回退到最小输出块，避免 UI 彻底空白。
+  // 失败态由上面的 !failed 门控走到这里：错误必须压过入参里的计划文本。
   if (toolCall.output !== undefined || errorText) {
     return (
       <>

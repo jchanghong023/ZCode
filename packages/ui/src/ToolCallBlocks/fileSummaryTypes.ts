@@ -152,6 +152,11 @@ export interface RawToolCallFileSummary {
   fileIconSrc: string;
   changeStat?: { added: number; removed: number };
   patch?: string | null;
+  /**
+   * 补丁是否带可信的文件坐标。完整快照、结构化 diff 和工具给出的 unified diff 为 true；
+   * 由 old_string/new_string 片段合成的补丁只有片段内序号，不能显示成文件行号。
+   */
+  patchLineNumbersKnown?: boolean;
 }
 
 /**
@@ -326,9 +331,5 @@ export type EditKindLabelId =
   | "chat.toolCall.edit.deleted"
   | "chat.toolCall.edit.edited"
   | "chat.toolCall.edit.writing"
-  | "chat.toolCall.edit.updating"
   | "chat.toolCall.edit.deleting"
-  | "chat.toolCall.edit.editing"
-  | "chat.toolCall.kind.write"
-  | "chat.toolCall.kind.delete"
-  | "chat.toolCall.kind.edit";
+  | "chat.toolCall.edit.editing";

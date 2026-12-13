@@ -219,7 +219,9 @@ export function SessionToolCallBlock(context: ToolCallBlockRenderContext) {
         }))
       : inputOperations.map((row) => ({
           id: sessionId(row.session) ?? text(row.sessionId),
-          state: t("pending"),
+          // 入参只是「打算等谁」；等待已经结束（completed/timed_out）时再写「等待中」，
+          // 会和下面的结果行自相矛盾。只有仍在跑时才标 pending，否则如实说不知道。
+          state: running ? t("pending") : t("unknown"),
           reason: undefined,
           attention: undefined,
         }));

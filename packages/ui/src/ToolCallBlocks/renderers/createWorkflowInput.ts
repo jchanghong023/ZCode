@@ -244,8 +244,8 @@ export function readWorkflowSubagentModel(input: unknown): string | undefined {
 }
 
 /**
- * 脚本给某些子代理点名了模型（CLI `resolveInput` 回填的 `model_bindings` 非空，docs/dynamic-workflow/
- * launch.md「Models the script names」）。确认窗不逐名列出它们——那是作者模型的选择——只据此把模型
+ * 脚本给某些子代理点名了模型（CLI `resolveInput` 回填的 `model_bindings` 非空）。确认窗不逐名
+ * 列出它们——那是作者模型的选择——只据此把模型
  * 那一句改口成「子代理默认运行在」：它不再替每一个子代理说话。
  */
 export function workflowScriptNamesModels(input: unknown): boolean {

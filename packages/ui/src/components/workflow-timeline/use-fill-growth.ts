@@ -25,27 +25,39 @@ export interface FillSlide {
 interface SeenShape {
   key: string;
   stations: number;
+  ids: readonly string[];
   fills: readonly string[];
 }
 
 function shapeOf(model: WorkflowTimelineModel): SeenShape {
   const fills = (model.fills ?? []).map((fill) => fill.holeId);
+  const ids = model.stations.map((station) => station.id);
   return {
-    key: `${model.stations.map((station) => station.id).join("\u0000")}\u0001${fills.join("\u0000")}`,
-    stations: model.stations.length,
+    key: `${ids.join("\u0000")}\u0001${fills.join("\u0000")}`,
+    stations: ids.length,
+    ids,
     fills,
   };
 }
 
 /** 前一帧到这一帧长出了什么：新的补全头且站数增加才算生长。 */
 export function fillGrowth(
-  previous: Pick<SeenShape, "stations" | "fills">,
+  previous: Pick<SeenShape, "stations" | "ids" | "fills">,
   model: WorkflowTimelineModel,
 ): Pick<FillSlide, "after" | "shift"> | undefined {
   const grown = (model.fills ?? []).filter((fill) => !previous.fills.includes(fill.holeId));
-  const delta = model.stations.length - previous.stations;
-  if (grown.length === 0 || delta <= 0) return undefined;
-  return { after: Math.max(...grown.map((fill) => fill.to)), shift: delta * STATION_PITCH };
+  if (grown.length === 0) return undefined;
+  const after = Math.max(...grown.map((fill) => fill.to));
+  // 末尾同 delta 新开的阶段也在站数增量里，但它不在插入列左侧：把它算进滑动宽度会让右侧旧站
+  // 的动画出发点左移一站宽。只把 `after` 之前的新增（净增量减去区间外的新站）当作插入宽度。
+  const before = new Set(previous.ids);
+  let appended = 0;
+  for (let index = after + 1; index < model.stations.length; index += 1) {
+    if (!before.has(model.stations[index]!.id)) appended += 1;
+  }
+  const shift = (model.stations.length - previous.stations - appended) * STATION_PITCH;
+  if (shift <= 0) return undefined;
+  return { after, shift };
 }
 
 export function useFillGrowth(model: WorkflowTimelineModel): FillSlide | undefined {

@@ -206,8 +206,9 @@ export function WorkflowRunHealthLine({
   if (cells.length === 0 && leftover === undefined) return null;
   return (
     <div className="min-w-0 space-y-1" data-testid="workflow-run-health">
+      {/* 这一行是停滞/并发/连续失败等字段说明，不是弱元信息：DESIGN 规定 subtlest 不承载字段说明。 */}
       {cells.length === 0 ? null : (
-        <div className={`${SITUATION_ROW_CLASS} text-ui-sm text-foreground-subtlest`}>
+        <div className={`${SITUATION_ROW_CLASS} text-ui-sm text-foreground-subtle`}>
           {cells.map((cell) => (
             <span key={cell}>{cell}</span>
           ))}

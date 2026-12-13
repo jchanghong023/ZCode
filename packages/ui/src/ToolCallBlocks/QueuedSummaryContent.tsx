@@ -1,9 +1,10 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { usePerformanceMode } from "@/hooks/usePerformanceMode.js";
 
-export const SUMMARY_ROLL_TRANSITION_MS = 300;
-export const SUMMARY_ROLL_HOLD_MS = 500;
-export const SUMMARY_ROLL_TOTAL_MS = SUMMARY_ROLL_TRANSITION_MS + SUMMARY_ROLL_HOLD_MS;
+const SUMMARY_ROLL_TRANSITION_MS = 300;
+const SUMMARY_ROLL_HOLD_MS = 500;
+const SUMMARY_ROLL_TOTAL_MS = SUMMARY_ROLL_TRANSITION_MS + SUMMARY_ROLL_HOLD_MS;
 const SUMMARY_ROLL_TIMER_DRIFT_SKIP_MS = 250;
 const SUMMARY_ROLL_MAX_PENDING = 2;
 const SUMMARY_ROLL_TRANSITION = {
@@ -18,7 +19,7 @@ function getCurrentTimestamp() {
   return Date.now();
 }
 
-export function resolveQueuedSummaryPlaybackQueue<T>(
+function resolveQueuedSummaryPlaybackQueue<T>(
   queuedContent: readonly T[],
   timerDriftMs: number,
 ): T[] {
@@ -28,7 +29,7 @@ export function resolveQueuedSummaryPlaybackQueue<T>(
   return [...queuedContent];
 }
 
-export function shouldAnimateQueuedSummaryContent({
+function shouldAnimateQueuedSummaryContent({
   enabled,
   disableAnimation,
   reducedMotion,
@@ -49,7 +50,14 @@ interface SummaryContentSnapshot {
 }
 
 function usePrefersReducedMotion() {
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  // Bugfix：初始值必须直接读 matchMedia，否则 reduced-motion 用户在首个 effect 前仍会看到
+  // 摘要滚动（首帧闪动）；effect 只负责跟随系统设置变化。
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -96,9 +104,12 @@ export function QueuedSummaryContent({
   disableAnimation?: boolean;
 }) {
   const reducedMotion = usePrefersReducedMotion();
+  // 性能模式与减少动效同样要求直接显示最终摘要；宿主从未传入 disableAnimation=true，
+  // 这里直接读取既有性能模式，避免四层透传却永远不生效。
+  const performanceMode = usePerformanceMode();
   const shouldAnimate = shouldAnimateQueuedSummaryContent({
     enabled,
-    disableAnimation,
+    disableAnimation: disableAnimation || performanceMode,
     reducedMotion,
   });
   if (!shouldAnimate) {

@@ -85,9 +85,10 @@ export function WorkflowArtifactStrip({
           className="shrink-0 px-0.5 font-mono text-ui-xs tabular-nums text-foreground-subtlest"
           data-testid={moreTestId}
         >
+          {/* 发射侧砍过时 N 不可知：数字可能少报，一律写「…」，与产物索引同口径。 */}
           {intl.formatMessage(
             { id: "chat.backgroundResult.workflow.artifacts.more" },
-            { count: truncated && overflow === 0 ? "…" : String(overflow) },
+            { count: truncated ? "…" : String(overflow) },
           )}
         </span>
       ) : null}

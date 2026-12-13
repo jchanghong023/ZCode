@@ -230,10 +230,14 @@ export function WorkflowTimelineScrollbar({
     if (state === null || element === null || state.pointerId !== event.pointerId) return;
     element.scrollLeft = state.startLeft + (event.clientX - state.startX) * ratio;
   };
-  const onThumbUp = (event: ReactPointerEvent<HTMLSpanElement>) => {
+  // pointercancel（触摸拖动被系统滚动 / 手势接管）也必须收尾：否则 drag 与 data-dragging 残留，
+  // 滚动条保持常显的 4px 粗条，直到下次按拇指。capture 可能已被浏览器隐式释放，先查再放。
+  const endThumbDrag = (event: ReactPointerEvent<HTMLSpanElement>) => {
     if (drag.current?.pointerId !== event.pointerId) return;
     drag.current = null;
-    event.currentTarget.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
     setDragging(false);
   };
   const onTrackDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -265,9 +269,10 @@ export function WorkflowTimelineScrollbar({
       <span
         className="wf-sb-thumb absolute inset-y-0 rounded-full bg-foreground-subtlest"
         data-testid="workflow-timeline-scrollbar-thumb"
+        onPointerCancel={endThumbDrag}
         onPointerDown={onThumbDown}
         onPointerMove={onThumbMove}
-        onPointerUp={onThumbUp}
+        onPointerUp={endThumbDrag}
         style={{ left: thumb.left, width: thumb.width }}
       />
     </div>

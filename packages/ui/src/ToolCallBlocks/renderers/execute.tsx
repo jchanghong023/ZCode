@@ -134,8 +134,10 @@ function getExecuteContentParts(input: unknown): {
       };
     }
 
+    // Bugfix：数组形式没有 shell 包装时，第一项也是命令本身。此前 slice(1) 会让展开态
+    // 只剩 "status"（$ status），与收起摘要 join 全量的实际命令不一致。
     return {
-      executionCommand: parts.slice(1).join(" ") || undefined,
+      executionCommand: parts.join(" ") || undefined,
     };
   }
 
@@ -295,9 +297,8 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
   const failureVisibleText =
     toolCall.status === "failed" ? (errorText ?? resultText ?? undefined) : undefined;
   const secondaryTextNode = useMemo(
-    // 收起态 command 属于摘要正文，使用 UI sans 与同一行文案保持一致；
-    // 展开后的完整命令仍保留 font-mono，便于阅读和复制技术内容。
-    () => <code className="truncate font-sans text-foreground-subtlest">{secondaryText}</code>,
+    // 收起态的 command 也是命令本体，按 DESIGN 的命令角色使用等宽字体，与展开后的完整命令一致。
+    () => <code className="truncate font-mono text-foreground-subtlest">{secondaryText}</code>,
     [secondaryText],
   );
   const renderContent = useCallback(
@@ -399,7 +400,6 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
           }
         />
       ) : null}
-      {/* <pre className="text-[8px]">{JSON.stringify(toolCall, null, 2)}</pre> */}
     </>
   );
 }

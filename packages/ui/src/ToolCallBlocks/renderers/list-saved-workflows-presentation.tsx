@@ -25,7 +25,6 @@ function readTrimmedString(value: unknown): string | undefined {
 interface SavedWorkflowEntry {
   name: string;
   description: string | undefined;
-  whenToUse: string | undefined;
   scope: string | undefined;
   path: string | undefined;
   argNames: string[];
@@ -39,6 +38,8 @@ interface InvalidSavedWorkflowEntry {
 interface ListSavedWorkflowsResult {
   workflows: SavedWorkflowEntry[];
   invalid: InvalidSavedWorkflowEntry[];
+  /** schema 的 workflows 上限是 50；截断了就必须说，否则「50 个工作流」被读成总数。 */
+  truncated: boolean;
 }
 
 function parseJsonCandidate(value: unknown): unknown {
@@ -74,7 +75,6 @@ function readResultRecord(value: unknown): ListSavedWorkflowsResult | null {
     workflows.push({
       name,
       description: readTrimmedString(entry.description),
-      whenToUse: readTrimmedString(entry.whenToUse),
       scope: readTrimmedString(entry.scope),
       path: readTrimmedString(entry.path),
       argNames: isPlainRecord(entry.args) ? Object.keys(entry.args) : [],
@@ -95,7 +95,7 @@ function readResultRecord(value: unknown): ListSavedWorkflowsResult | null {
     }
   }
 
-  return { workflows, invalid };
+  return { workflows, invalid, truncated: normalized.truncated === true };
 }
 
 /**
@@ -113,7 +113,6 @@ export function readListSavedWorkflowsResult(
       workflows: display.workflows.map((entry) => ({
         name: entry.name,
         description: entry.description,
-        whenToUse: entry.whenToUse,
         scope: entry.scope,
         path: entry.path,
         argNames: [...entry.argNames],
@@ -122,6 +121,7 @@ export function readListSavedWorkflowsResult(
         path: entry.path,
         reason: entry.reason,
       })),
+      truncated: display.truncated === true,
     };
   }
 
@@ -167,6 +167,7 @@ export function ListSavedWorkflowsPresentation(
 
   const workflowCount = result?.workflows.length ?? 0;
   const invalidCount = result?.invalid.length ?? 0;
+  const truncatedLabel = intl.formatMessage({ id: "chat.toolCall.workflow.list.truncated" });
   // 轻量 intl 没有 ICU 复数，单复数各用独立 message key（同 workflow.error/errors 的先例）。
   const countLabel = intl.formatMessage(
     {
@@ -187,14 +188,16 @@ export function ListSavedWorkflowsPresentation(
     { count: invalidCount },
   );
 
+  // 全部文件都解析失败时没有任何 workflows：此时说「还没有保存过工作流」是错的，
+  // 坏文件计数会只留在展开区。摘要改用坏文件计数，只在真读不到东西时才说空。
   // ToolLayout 是 memo 组件：内联 JSX prop 每次渲染都是新引用，会让记忆化失效。
   const primaryText = useMemo(
     () => (
       <span className="truncate text-foreground-subtlest">
-        {workflowCount === 0 ? emptyLabel : countLabel}
+        {workflowCount > 0 ? countLabel : invalidCount > 0 ? invalidLabel : emptyLabel}
       </span>
     ),
-    [countLabel, emptyLabel, workflowCount],
+    [countLabel, emptyLabel, invalidCount, invalidLabel, workflowCount],
   );
 
   const renderContent = useCallback(() => {
@@ -227,7 +230,7 @@ export function ListSavedWorkflowsPresentation(
               )}
             </div>
             {workflow.description === undefined ? null : (
-              <p className="min-w-0 whitespace-pre-wrap break-words text-ui-sm text-foreground-subtlest">
+              <p className="min-w-0 whitespace-pre-wrap break-words text-ui-sm text-foreground-subtle">
                 {workflow.description}
               </p>
             )}
@@ -246,8 +249,13 @@ export function ListSavedWorkflowsPresentation(
           </div>
         ))}
 
-        {result.workflows.length === 0 ? (
+        {/* 全部文件都解析失败时也说「还没有保存过工作流」会与下面的坏文件块互相矛盾。 */}
+        {result.workflows.length === 0 && result.invalid.length === 0 ? (
           <p className="text-ui-sm text-foreground-subtlest">{emptyLabel}</p>
+        ) : null}
+
+        {result.truncated ? (
+          <p className="text-ui-xs text-foreground-subtle">{truncatedLabel}</p>
         ) : null}
 
         {result.invalid.length === 0 ? null : (
@@ -266,7 +274,7 @@ export function ListSavedWorkflowsPresentation(
         )}
       </div>
     );
-  }, [emptyLabel, invalidLabel, result, scopeGlobalLabel, scopeProjectLabel]);
+  }, [emptyLabel, invalidLabel, result, scopeGlobalLabel, scopeProjectLabel, truncatedLabel]);
 
   // 读不出结构化结果（老会话、失败、降级路径）就交回通用卡，而不是画一张空列表。
   if (!result) {

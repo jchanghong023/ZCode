@@ -56,20 +56,22 @@ export function useWorkflowSettingsModelChoices(scope: WorkflowSettingsModelScop
     scope.remoteSessionId,
     scope.workspaceIdentity,
   );
-  const view = modelRead.state.status === "ready" ? modelRead.state.view : null;
+  const catalogState = modelRead.state;
+  const view = catalogState.status === "ready" ? catalogState.view : null;
+  // 修复：读取失败曾与「加载中」共用 view===null，导致字段永久禁用且没有失败说明。
+  // 等待远端或缺少目标仍按加载中处理（目录随后会自动到达），真错误单独交给调用方呈现。
+  const loading = catalogState.status === "loading" || catalogState.status === "unavailable";
+  const catalogFailed = catalogState.status === "error";
   const groups: ModelSelectGroup[] = useMemo(
     () =>
       view === null
         ? []
         : buildRegistryModelSelectGroups(ZCODE_AGENT_PROVIDER, view, {
-            apiKeyLabel: format("settings.modelProvider.apiKey"),
             apiKeyBadgeLabel: format("settings.modelProvider.connectionMode.apiKeyBadge"),
-            codingPlanLabel: format("settings.modelProvider.connectionMode.codingPlan"),
             codingPlanBadgeLabel: format("settings.modelProvider.connectionMode.codingPlanBadge"),
             startPlanLabel: format("settings.modelProvider.connectionMode.startPlan"),
             startPlanBadgeLabel: format("settings.modelProvider.connectionMode.startPlanBadge"),
             teamPlanBadgeLabel: format("settings.modelProvider.connectionMode.teamPlanBadge"),
-            teamPlanFallbackLabel: format("settings.modelProvider.connectionMode.teamPlan"),
           }),
     [format, view],
   );
@@ -158,8 +160,10 @@ export function useWorkflowSettingsModelChoices(scope: WorkflowSettingsModelScop
   );
 
   return {
-    /** 清单还没读好（读好之前字段禁用）。 */
-    loading: view === null,
+    /** 清单还在读或等待远端连接（读好之前字段禁用）。 */
+    loading,
+    /** 读取失败且不会自行恢复：调用方应显示不可用原因或允许改选会话模型，而不是一直禁用。 */
+    catalogFailed,
     /** 清单读好了却一个模型都没有：模型那一格退成一句话。 */
     noCatalog: view !== null && groups.length === 0,
     groups,

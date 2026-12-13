@@ -72,6 +72,8 @@ export function NodeReplImageGrid({
         imageTestId="node-repl-image-lightbox-image"
         initialIndex={previewIndex}
         items={previewItems}
+        // 关闭时按用户最后停留的图回焦，而不是打开时那张；否则多图键盘操作会跳回起点。
+        onActiveIndexChange={setPreviewIndex}
         onOpenChange={handleOpenChange}
         open={previewOpen}
       />

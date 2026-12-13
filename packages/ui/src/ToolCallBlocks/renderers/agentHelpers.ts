@@ -197,12 +197,12 @@ export function readBackgroundAgentInfo(toolCall: AgentToolCall) {
     zcode && isPlainRecord(zcode.backgroundAgent) ? zcode.backgroundAgent : null;
   const taskNotification =
     zcode && isPlainRecord(zcode.taskNotification) ? zcode.taskNotification : null;
-  const backgroundAgent = zcodeBackgroundAgent;
   const input = isPlainRecord(toolCall.input) ? toolCall.input : null;
   const outputText = readTextFromUnknown(toolCall.output);
   const outputFile =
     (taskNotification && readStringField(taskNotification, ["outputFile", "output_file"])) ??
-    (backgroundAgent && readStringField(backgroundAgent, ["outputFile", "output_file"])) ??
+    (zcodeBackgroundAgent &&
+      readStringField(zcodeBackgroundAgent, ["outputFile", "output_file"])) ??
     outputText?.match(/output_file:\s*([^\s]+)/i)?.[1];
 
   if (input?.run_in_background !== true && input?.runInBackground !== true && !outputFile) {

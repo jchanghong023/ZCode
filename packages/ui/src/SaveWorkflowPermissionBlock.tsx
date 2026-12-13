@@ -20,8 +20,9 @@ const NO_VALUE_PLACEHOLDER = "—";
 // 实参表折叠时显示的行数：8 行在笔记本高度的窗口里还能让脚本开关留在第一屏。
 const ARGS_PREVIEW_ROWS = 8;
 // 与确认窗脚本开关同一副文字按钮样式：几个「展开」类开关在同一个窗里长得一样。
+// 展开/收起是查看完整确认内容的操作入口，用 ui-sm 承载操作，而不是 10px 的弱元信息字号。
 const DISCLOSURE_BUTTON_CLASS =
-  "flex min-w-0 items-center gap-1 self-start rounded-md py-0.5 text-left text-ui-xs font-medium text-foreground-subtlest transition-colors hover:text-foreground-subtle";
+  "flex min-w-0 items-center gap-1 self-start rounded-md py-0.5 text-left text-ui-sm font-medium text-foreground-subtlest transition-colors hover:text-foreground-subtle";
 
 /**
  * 模型写的长文本：折叠时最多 4 行。开关只在文本**真的**被截断时出现——按字数或换行数去猜，
@@ -236,7 +237,8 @@ export function SaveWorkflowPermissionBlock({ request }: { request: ZCodePermiss
 
       <div className="flex min-w-0 items-center gap-2">
         <Save className="size-4 shrink-0 text-foreground-subtle" />
-        <span className="min-w-0 truncate font-mono text-ui-base text-foreground-subtle">
+        {/* 长 name 必须能折行看全：单行 truncate 且无 title，path 缺席时用户无法确认覆盖对象。 */}
+        <span className="min-w-0 whitespace-pre-wrap break-words font-mono text-ui-base text-foreground-subtle [overflow-wrap:anywhere]">
           {input.name ?? fallbackName}
         </span>
         {input.overwrite ? <SaveWorkflowOverwriteBadge label={overwriteLabel} /> : null}
@@ -306,7 +308,7 @@ export function SaveWorkflowPermissionBlock({ request }: { request: ZCodePermiss
 
       {input.script === undefined ? null : (
         <Collapsible open={scriptOpen} onOpenChange={setScriptOpen}>
-          <CollapsibleTrigger className="flex min-w-0 items-center gap-1 rounded-md py-0.5 text-left text-ui-xs font-medium text-foreground-subtlest transition-colors hover:text-foreground-subtle">
+          <CollapsibleTrigger className="flex min-w-0 items-center gap-1 rounded-md py-0.5 text-left text-ui-sm font-medium text-foreground-subtlest transition-colors hover:text-foreground-subtle">
             <ChevronRightIcon
               className={cn("size-3.5 shrink-0 transition-transform", scriptOpen && "rotate-90")}
             />

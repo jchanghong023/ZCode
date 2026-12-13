@@ -51,14 +51,16 @@ export function ListWorkflowRunsToolCallBlock(context: ToolCallBlockRenderContex
     { count: runCount },
   );
 
-  const primaryText = useMemo(
-    () => (
+  const primaryText = useMemo(() => {
+    // 只有真读到空列表才说「还没有实例」：运行中 display 未到、失败无输出时留空，
+    // 否则折叠行会一边写「正在列出」一边报空，把「没读到」说成「没有」。
+    if (listDisplay === undefined) return null;
+    return (
       <span className="truncate text-foreground-subtlest">
         {runCount === 0 ? emptyLabel : countLabel}
       </span>
-    ),
-    [countLabel, emptyLabel, runCount],
-  );
+    );
+  }, [countLabel, emptyLabel, listDisplay, runCount]);
 
   const rows = useMemo(() => {
     if (listDisplay === undefined) return null;

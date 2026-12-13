@@ -54,6 +54,7 @@ export function buildEditCodeViewerSource(
     // 传给 side pane 后会按目录解析图标，导致 .ts/.tsx diff tab 退回通用文件图标。
     path: summary.path,
     patch: summary.patch,
+    ...(summary.patchLineNumbersKnown === false ? { lineNumbersKnown: false } : {}),
   };
 }
 
@@ -203,7 +204,7 @@ export function EditToolCallBlock(context: ToolCallBlockRenderContext) {
       ) : (
         <>
           {hasMultipleFiles ? (
-            <div className="ml-2 space-y-2 border-border border-l pl-3.5 border-border">
+            <div className="ml-2 space-y-2 border-border border-l pl-3.5">
               {/* 调用参数和结果只属于整次编辑；文件子行仅显示该文件自己的变更。 */}
               <ToolCallBody
                 childToolList={null}
@@ -331,7 +332,6 @@ export function EditToolCallBlock(context: ToolCallBlockRenderContext) {
         title={toolCall.title}
         renderContent={renderContent}
       />
-      {/* <pre className="text-[8px]">{JSON.stringify(toolCall, null, 2)}</pre> */}
     </>
   );
 }

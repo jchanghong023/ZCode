@@ -41,7 +41,6 @@ import {
   readWorkflowSaved,
   readWorkflowScript,
 } from "@/ToolCallBlocks/renderers/createWorkflowInput.js";
-export { readWorkflowKindMessageId } from "@/ToolCallBlocks/renderers/createWorkflowInput.js";
 import {
   readFallbackOutputText,
   readWorkflowDisplay,
@@ -416,8 +415,10 @@ export function CreateWorkflowToolCallBlock(context: ToolCallBlockRenderContext)
             {showScriptFold ? (
               // 没有 run 就没有详情页的 Script 区，脚本原文只能在这里读；默认收起，与确认窗同形。
               <Collapsible open={scriptOpen} onOpenChange={setScriptOpen}>
+                {/* 全局只清系统 outline，焦点可见性由控件自带 ring 承担；触发器是按钮，没有 ring
+                    键，Tab 到这里就看不出焦点在哪。 */}
                 <CollapsibleTrigger
-                  className="flex min-w-0 items-center gap-1 rounded-md py-0.5 text-left text-ui-xs font-medium text-foreground-subtlest transition-colors hover:text-foreground-subtle"
+                  className="flex min-w-0 items-center gap-1 rounded-md py-0.5 text-left text-ui-xs font-medium text-foreground-subtlest transition-colors hover:text-foreground-subtle focus-visible:ring-2 focus-visible:ring-ring/40"
                   data-testid="workflow-card-script-toggle"
                 >
                   <ChevronRightIcon

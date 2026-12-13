@@ -165,7 +165,9 @@ export function SkillToolCallBlock(context: ToolCallBlockRenderContext) {
             </pre>
           </div>
         ) : (
-          !context.isRunning && (
+          // 权限预览尚未执行（isPermissionPreview），空输出占位会被误读成「已运行但没有结果」。
+          !context.isRunning &&
+          !context.isPermissionPreview && (
             <div className="space-y-1">
               <p className="font-mono text-ui-base text-foreground-subtle">{skillNoOutputLabel}</p>
             </div>
@@ -174,6 +176,7 @@ export function SkillToolCallBlock(context: ToolCallBlockRenderContext) {
       </div>
     ),
     [
+      context.isPermissionPreview,
       context.isRunning,
       detailText,
       skillArgs,
