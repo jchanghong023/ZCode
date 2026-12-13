@@ -1,8 +1,8 @@
 # AIReq — AI 需求协作
 
-供芯片团队在黄区澄清需求、在红区结合代码做方案的桌面 Web 应用。[需求共创规格](docs/specs/aireq/proposals.md)定义产品规则。前端使用 React／Vite，后端使用 Bun／Hono，通过同源 WebSocket 二进制 Channel RPC 通信，业务会话使用 ZCode Protocol v4。
+供芯片团队在黄区澄清需求、在红区结合代码做方案的桌面 Web 应用。[需求共创规格](openspec/specs/aireq-proposals/spec.md)定义产品规则。前端使用 React／Vite，后端使用 Bun／Hono，通过同源 WebSocket 二进制 Channel RPC 通信，业务会话使用 ZCode Protocol v4。
 
-项目配置指定服务器工作目录和 Git 仓库。开发可在「需求共创」复制项目文档目录的软链接命令，并在自己的仓库中查看最新文档。[查看最新文档](docs/specs/aireq/proposals.md#在开发仓库中查看最新文档)
+项目配置指定服务器工作目录和 Git 仓库。开发可在「需求共创」复制项目文档目录的软链接命令，并在自己的仓库中查看最新文档。[查看最新文档](openspec/specs/aireq-proposals/spec.md#requirement-在开发仓库中查看最新文档)
 
 聊天是 OMP SDK 的 Web 前端，业务数据使用 SQLite。团队入口校验系统白名单中的公司账号。首次配置时用内置管理员 `g00000000` 进入「权限管理 → 系统白名单」，导入公司 XLSX。个人 Chat 单独使用当前机器上的 OMP 配置。[系统范围](docs/README.md#系统范围)
 
@@ -72,7 +72,7 @@ bun run dev --zone yellow --use-clouddragon   # 黄区，已能独立认证的�
 
 各区的开发数据、工作区、OMP 配置和用户目录默认位于 `.zcode-runtime/dev/<zone>/{data,workspace,omp,home}`，两区默认的开发交接目录为 `.zcode-runtime/dev/exchange`。黄区开发默认接入独立离线云龙。特定联调可用 `--use-clouddragon` 选择公司 CLI，但该 CLI 须能以隔离的身份环境认证；使用真实账号配置时按上表运行 `bun run prod`。公司 CLI 的安装、凭据和离线用法见[云龙 CLI 实现参考](docs/architecture/clouddragon-cli.md)。
 
-从相应实例打开 `/chat` 即可匿名使用个人聊天，工作目录根沿用 `ZCODE_SERVER_WORKSPACE` 或服务工作目录；会话范围见[Web Agent 聊天](docs/specs/web-agent-chat.md)。
+从相应实例打开 `/chat` 即可匿名使用个人聊天，工作目录根沿用 `ZCODE_SERVER_WORKSPACE` 或服务工作目录；会话范围见[Web Agent 聊天](openspec/specs/web-agent-chat/spec.md)。
 
 个人 Chat 的安卓 APK 独立构建，见[安卓 App 构建说明](android-chat/README.md)。APK 内置聊天界面，服务器地址在 App 内设置；AIReq 仍通过电脑浏览器使用。
 

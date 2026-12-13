@@ -1,6 +1,6 @@
 # 云龙 CLI 实现参考
 
-用于实现黄区的云龙接入和家庭开发机上的模拟。命令、分页、输出和门户字段目录来自仓库已记录的 CLI 资料。AIReq 如何同步、回写和定版见[需求共创规格](../specs/aireq/proposals.md)。
+用于实现黄区的云龙接入和家庭开发机上的模拟。命令、分页、输出和门户字段目录来自仓库已记录的 CLI 资料。AIReq 如何同步、回写和定版见[需求共创规格](../../openspec/specs/aireq-proposals/spec.md)。
 
 ## 安装与登录
 
@@ -268,11 +268,11 @@ clouddragon ir list --project gexample0001 --all --compact |
 
 当前责任人取 `delivererOwner`，需求提出人取 `owner`，设计、开发、测试责任人分别取 `seId`、`de`、`te`。这些人员字段为空时保留空值。CLI 的 `--owner` 写入 `owner`。
 
-本次门户元数据未提供「停留时间」和「关联任务」的字段。AIReq 列表中的取值规则见[云龙字段与页面列](../specs/aireq/proposals.md#云龙字段与页面列)。
+本次门户元数据未提供「停留时间」和「关联任务」的字段。AIReq 列表中的取值规则见[云龙字段与页面列](../../openspec/specs/aireq-proposals/spec.md#requirement-云龙字段与页面列)。
 
 ## 创建和更新 IR
 
-以下命令供直接使用云龙 CLI 时参考。AIReq 一期的写入范围见[黄区需求澄清与云龙对接](../specs/aireq/proposals.md#黄区需求澄清与云龙对接)。
+以下命令供直接使用云龙 CLI 时参考。AIReq 一期的写入范围见[黄区需求澄清与云龙对接](../../openspec/specs/aireq-proposals/spec.md#requirement-黄区需求澄清与云龙对接)。
 
 ```bash
 clouddragon ir create --project gexample0001 --domain "示例需求域" --name "新需求" --priority 高

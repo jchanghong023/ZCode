@@ -1,6 +1,6 @@
 # 后端服务与部署拓扑
 
-本文记录当前实现、状态所有者和部署限制。精确公开面见[契约设计](../specs/aireq/contract-design.md)，浏览器接线、身份与顺序见[连接身份](../specs/aireq/connection-identity.md)。
+本文记录当前实现、状态所有者和部署限制。精确公开面见[契约设计](../../openspec/specs/aireq-contract-design/spec.md)，浏览器接线、身份与顺序见[连接身份](../../openspec/specs/aireq-connection-identity/spec.md)。
 
 ## 1. 运行拓扑
 
@@ -18,7 +18,7 @@ web/main.tsx → @zcode/client → 同源 /ws 二进制 Channel RPC
 
 AIReq 页面使用 `/ws` 和工号身份。独立聊天页面 `/chat` 使用 `/ws/chat` 和匿名客户端身份，单独装配 Agent 与模型目录，不访问 AIReq 公开频道。
 
-项目录入来自云龙。只有页面目录中已登记且仍有效的项目可更新仓库配置；保存时校验仓库地址、分支、服务端绝对工作目录与项目配置版本，并按操作编号幂等裁决。本地服务准备共享文档目录，工作流发布当前文档，开发通过仓库内的目录软链接读取。详见[项目工作目录](../specs/aireq/contract-design.md#项目工作目录)。
+项目录入来自云龙。只有页面目录中已登记且仍有效的项目可更新仓库配置；保存时校验仓库地址、分支、服务端绝对工作目录与项目配置版本，并按操作编号幂等裁决。本地服务准备共享文档目录，工作流发布当前文档，开发通过仓库内的目录软链接读取。详见[项目工作目录](../../openspec/specs/aireq-contract-design/spec.md#requirement-项目工作目录)。
 
 运行时为 Bun，pnpm 管理依赖；`node:*` 为 Bun 兼容 API，不是独立 Node.js 后端。联调使用服务启动入口；具体命令见[开发与产品入口](../../README.md#开发与产品入口)及[构建与部署](../../README.md#构建与部署)。
 
@@ -85,8 +85,8 @@ sequenceDiagram
 
 - AIReq 在本区 SQLite 持久化材料、版本、角色和配置。模型目录来自 OMP 投影。
 - 两个讨论入口与按需评审使用真实 OMP 执行，评审报告通过发起评审的对话投影展示。
-- 原生会话提供握手、快照、增量、分页、命令决定查询、草稿退回确认与附件事务。AIReq 与 `/chat` 采用同一规则引导当前执行、按目标停止，并将尚未交付的输入退回原发送者草稿。AIReq 业务材料和聊天回复分别提交。详见[聊天命令和会话配置](../specs/aireq/conversation.md#聊天命令和会话配置)。
-- AIReq 讨论使用原生 `requirements`；个人 Chat 沿用普通聊天默认行为，选模意图由 OMP 决定是否接纳。请求范围见[公开契约](../specs/aireq/contract-design.md#2-原生-agent-精确公开成员)，不以 accepted 或空目录掩盖错误。
+- 原生会话提供握手、快照、增量、分页、命令决定查询、草稿退回确认与附件事务。AIReq 与 `/chat` 采用同一规则引导当前执行、按目标停止，并将尚未交付的输入退回原发送者草稿。AIReq 业务材料和聊天回复分别提交。详见[聊天命令和会话配置](../../openspec/specs/aireq-conversation/spec.md#requirement-聊天命令和会话配置)。
+- AIReq 讨论使用原生 `requirements`；个人 Chat 沿用普通聊天默认行为，选模意图由 OMP 决定是否接纳。请求范围见[公开契约](../../openspec/specs/aireq-contract-design/spec.md#requirement-2-原生-agent-精确公开成员)，不以 accepted 或空目录掩盖错误。
 - File 只读已公开的材料与 Skill 文件；Project 提供按业务目标定位的项目树及会话目录解析，不提供通用宿主目录浏览。
 - 思考、Todo 和子代理记录来自 OMP 实际执行。Web 不公开桌面 Agent 进程或独立会话生命周期控制。
 
@@ -117,7 +117,7 @@ Skill 主入口隐藏，但私有会话、附件、预览、保存和草稿门�
 | `ZCODE_SERVER_HOST`      | 控制监听接口；根启动命令默认 `0.0.0.0`（所有接口）                  |
 | `ZCODE_WEB_STATIC_ROOT`  | 静态目录，设置后启用 SPA fallback                                   |
 
-页面、HTTP/API 与 WebSocket 的网络可达性由部署路由与防火墙约束。静态资源宿主与 Vite 入口均不限制请求 Host；服务端不因 Origin 拒绝请求。浏览器端仍按同源连接，AIReq 继续执行工号白名单和业务权限检查。详情见[连接身份](../specs/aireq/connection-identity.md#1-身份来源)及[发布边界](../specs/aireq/contract-design.md#发布边界)。
+页面、HTTP/API 与 WebSocket 的网络可达性由部署路由与防火墙约束。静态资源宿主与 Vite 入口均不限制请求 Host；服务端不因 Origin 拒绝请求。浏览器端仍按同源连接，AIReq 继续执行工号白名单和业务权限检查。详情见[连接身份](../../openspec/specs/aireq-connection-identity/spec.md#requirement-1-身份来源)及[发布边界](../../openspec/specs/aireq-contract-design/spec.md#requirement-发布边界)。
 
 在线名单记录接入进程看到的实际 TCP 对端。根启动命令为 Vite 与后端生成同实例的临时转发凭据；Vite 用套接字对端覆盖内部地址头，后端验证该凭据后再采用此地址。外部反代接入时显示代理地址；不读 `X-Forwarded-For`。内部凭据仅校验地址来源，不参与用户登录或本机 TUI 历史范围判断。
 

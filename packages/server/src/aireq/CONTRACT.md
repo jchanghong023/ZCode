@@ -8,7 +8,7 @@
 
 材料读取按故障路径隔离：已配置的工作目录不可访问或指向变化、`docs/areq` 异常、IR 不可读取或红区 SR 目录枚举失败，均不影响可以读取的材料、其他 IR、其他项目或项目设置。未配置工作目录、缺失的 IR 目录和缺失的文件不视为读取错误；读失败的文件或目录按路径报告为无效，目录故障遮挡的文件不报为缺失。目录读取不完整时不推导当前版本或计入当前已定版，仍保留已确认历史；不能对不完整的快照启动评审或定版，黄区同步也不能把受故障遮挡的需求正文当作未生成而发送。写入仍须通过工作目录和目标路径的校验。
 
-`projects.saveRepository` 只更新当前页快照中已登记且仍有效的云龙项目。请求必填 `projectId`、`repositoryUrl`、`defaultBranch`、`workDirectory`、`expectedRevision`、`operationId`，不接受 `name`。配置保存保留项目级 CAS 与按连接身份、操作编号的幂等裁决。工作流准备共享文档目录；只有红区收到的需求输入由工作流投递。详见[项目工作目录](../../../../docs/specs/aireq/contract-design.md#项目工作目录)。
+`projects.saveRepository` 只更新当前页快照中已登记且仍有效的云龙项目。请求必填 `projectId`、`repositoryUrl`、`defaultBranch`、`workDirectory`、`expectedRevision`、`operationId`，不接受 `name`。配置保存保留项目级 CAS 与按连接身份、操作编号的幂等裁决。工作流准备共享文档目录；只有红区收到的需求输入由工作流投递。详见[项目工作目录](../../../../openspec/specs/aireq-contract-design/spec.md#requirement-项目工作目录)。
 
 原生会话、附件、队列、订阅及水位归原生会话 owner。工作流提交业务事实后发出更新通知。已接纳输入保留原工号、连接 ID 和正文，执行使用当前原生会话模型、绑定的指令及实际输入路由。工作流绑定 OMP 初始模型及追加指令，评审使用当前会话的 SLOW 或 OMP 配置；讨论的 `switchModelConfig` 只提交到原生会话，不改工作流绑定。
 

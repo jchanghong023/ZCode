@@ -1,8 +1,29 @@
-# 连接身份、版本与顺序
+# 连接身份、版本与顺序 Specification
 
-服务清单见[契约设计](contract-design.md)，发布与网络可达性见[后端拓扑](../../architecture/backend-topology.md)。
+## Purpose
 
-## 1. 身份来源
+规定连接身份、工作区隔离、并发写入、订阅恢复与附件传输的边界。
+
+服务清单见[契约设计](../aireq-contract-design/spec.md)，发布与网络可达性见[后端拓扑](../../../docs/architecture/backend-topology.md)。
+
+**源码依据**
+
+- 身份与业务分派：[`identity.ts`](../../../packages/server/src/aireq/identity.ts)、[`service.ts`](../../../packages/server/src/aireq/service.ts)、[`remote-operations.ts`](../../../packages/services/src/aireq/remote-operations.ts)。
+- 浏览器连接、装配与失效：[`main.tsx`](../../../packages/web/src/main.tsx)、[`websocket.ts`](../../../packages/client/src/websocket.ts)、[`remote-data-source.ts`](../../../packages/ui/src/aireq/shell/remote-data-source.ts)。
+- 传输：`packages/rpc/src/{protocol,serialization,proxy-channel,channelClient,channelServer}.ts`。原生 CAS 与 topic：`packages/server/src/native/{runtime,zcodeAgent}.ts`。协议版本及会话投影：`packages/shared/src/zcode-protocol-v4/{core,snapshot,sessions-index}.ts`。
+
+## Requirements
+
+### Requirement: 1. 身份来源
+
+AIReq SHALL 在建立业务连接前校验公司账号。
+
+#### Scenario: 身份不匹配
+
+- **WHEN** 请求中的身份与连接身份不一致
+- **THEN** 服务端拒绝请求。
+
+**身份来源的适用规则与边界**
 
 AIReq 使用公司账号登录，并在连接前检查系统白名单。人员页面显示白名单中的工号。独立 Chat 使用匿名客户端 ID。
 
@@ -23,7 +44,16 @@ Web entry 持有连接生命周期，首次连接读取持久 `getV4ClientId()` 
 
 工作流按项目、IR 和会话校验业务归属，记录执行时的工号，方案评审和文档确认按当前项目名单校验，普通讨论不受名单限制。Release 用于项目版本范围和归属校验，不是会话键。
 
-### 项目角色
+### Requirement: 项目角色
+
+只有管理员 SHALL 有权添加或删除项目角色成员。
+
+#### Scenario: 普通用户接口写入项目角色被拒
+
+- **WHEN** 非管理员连接的工号通过接口调用 addProjectRoleMember 或 removeProjectRoleMember
+- **THEN** 工作流拒绝写入且名单保持不变，普通用户的添加与删除按钮保持禁用并提示通过项目负责人向管理员申请。
+
+**项目角色的适用规则与边界**
 
 准入工号可从顶栏「权限管理」进入「项目角色」。开发名单和测试名单各显示「名称」「工号」两列，删除操作位于工号列末尾。名称由当前系统白名单提供，缺少名称显示「—」。顶栏显示一行「名称 工号」。内置管理员用 `g00000000` 登录，顶栏显示「管理员 00000000」。白名单更新后按同一来源重读名称。所有准入用户均可查阅两个名单，并能看到添加和删除按钮。普通用户的操作按钮禁用，页面说明通过项目负责人向管理员申请所需角色。管理员在对应表格选择成员，确认后删除指定成员。同一工号可同时属于两个名单，同一项目的同一角色下工号唯一。
 
@@ -51,7 +81,16 @@ sequenceDiagram
 
 验收覆盖不同身份看到同一名单与按钮、管理员添加和删除、普通用户通过接口写入被拒、双角色独立、重复添加和过期操作被拒、跨项目隔离，以及成员移除后角色写入不再可用。浏览器分别用普通、单角色、双角色和管理员工号核对摘要、本人行与名单编辑按钮；切换至同一用户角色不同的项目后，摘要和能力随所选项目更新。
 
-### 系统白名单
+### Requirement: 系统白名单
+
+AIReq SHALL 按部署实例维护各项目共用的系统白名单。
+
+#### Scenario: 未准入账号
+
+- **WHEN** 非内置管理员的账号不在白名单中且尝试连接工作台
+- **THEN** 升级前拒绝连接，提示账号未加入白名单并聚焦账号框。
+
+**系统白名单的适用规则与边界**
 
 「权限管理」提供管理员专用的「系统白名单」。名单由 AIReq 服务持久化，按部署实例生效，各项目共用。每次进入工作台按公司账号精确匹配，内置管理员 `g00000000` 是唯一例外。HTTP 在 AIReq WebSocket 升级前检查，拒绝时在入口说明账号未加入白名单，并聚焦可编辑的账号框，用户可原地更正后提交。已连接且被移除的账号断开后也返回同一入口。个人 Chat 使用自己的连接规则。白名单中账号重新分配给另一工号时，旧连接断开。
 
@@ -65,7 +104,16 @@ sequenceDiagram
 
 验收使用虚构人员数据，覆盖带群组列的公司格式、数字工号的补零、导出去除群组列及回导、重复行整批拒绝、合并与替换、非管理员拒绝、移除后断开，内置管理员保留准入、旧账号复用时不继承角色、缺列与超限文件整批拒绝，以及编辑关联责任人时保留既有条目。
 
-## 2. 工作区与会话
+### Requirement: 2. 工作区与会话
+
+会话服务 SHALL 隔离工作区及不同身份的私有草稿。
+
+#### Scenario: 切换工号后的草稿隔离
+
+- **WHEN** 同一浏览器从工号 A 切换到工号 B 后查看未发送正文与附件
+- **THEN** 工号 B 看不到工号 A 的未发送正文、附件与输入历史，而已发送内容按会话权限仍可共享读取并显示原提交人。
+
+**工作区与会话的适用规则与边界**
 
 opaque backend.id/workspaceIdentity 用于隔离，不用于来源展示或产品模式分支。会话服务优先使用非空 workspaceIdentity，否则由主机及规范工作路径生成稳定身份；wire 完整 workspace 引用同时含 workspacePath/workspaceKey。调用方不得另造与实际请求不一致的 key。
 
@@ -83,7 +131,16 @@ Web 命令以外层请求的工作区为准，拒绝 `envelope.workspace`；服�
 
 验收使用两个工号和两个浏览器会话，核对已发送内容的共享读取、发送人显示、切工号后的草稿隔离及同工号在不同浏览器中的草稿隔离。
 
-## 3. 相互独立的版本
+### Requirement: 3. 相互独立的版本
+
+业务契约、协议、材料、会话与投影 SHALL 使用各自的版本标识。
+
+#### Scenario: 客户端契约版本不匹配时拒绝装配
+
+- **WHEN** 客户端的 AIREQ_CONTRACT_VERSION 与服务端 bootstrap 业务契约版本不匹配
+- **THEN** 服务端拒绝装配 bootstrap，各版本标识保持各自独立用途而不互相替代。
+
+**相互独立的版本的适用规则与边界**
 
 | 版本或标识                    | 含义                                                                         |
 | ----------------------------- | ---------------------------------------------------------------------------- |
@@ -98,7 +155,16 @@ Web 命令以外层请求的工作区为准，拒绝 `envelope.workspace`；服�
 
 AIReq 事件和 bootstrap 不提供全局事件水位，不承诺持久重放或跨重启 exactly-once。在线人员快照的 `revision` 只用于在线人员投影排序。
 
-## 4. CAS 与幂等
+### Requirement: 4. CAS 与幂等
+
+服务端 SHALL 按操作身份和内容识别重复提交。
+
+#### Scenario: 编号复用
+
+- **WHEN** 以相同操作编号修改业务参数后再次提交 command
+- **THEN** 服务端拒绝复用该编号。
+
+**CAS 与幂等的适用规则与边界**
 
 - `command` 按 employee/client/operationId 保存回执，摘要包含业务目标（`projectId`／`irId`）与参数，不包含阅读选择或第三参 `expectedRevision`。同 ID 同内容显式重试返回原回执，同 ID 改内容拒绝。普通写入首次接纳时比对 workflow revision。
 - `projects.saveRepository` 以当前页快照中的现有项目 ID 为目标，不接收项目名或创建参数。按实际工号、clientId 和 operationId 去重；同 ID 同配置先复用结果，同 ID 不同配置拒绝。`expectedRevision` 不进入摘要，只在首次写入时比对被编辑项目的配置 revision。Skill 预览另用会话、目标、预览 revision 与 operationId，不共享全局事务号。
@@ -113,7 +179,16 @@ accepted 表示已接纳命令，后台执行结果由会话投影提供。无�
 
 确认版本不比对 workflow revision：提交预检返回的 `snapshot`，只在相同版本及文件仍未定版时按当前规则复核、固定预检范围内的文件并记录确认人及时间。材料漂移或已定版时 RPC 拒绝；快照仍匹配但复核未通过时，`result.documentValidation` 与 `receipt` 同级。评审也不比较 workflow revision，但不提交预检快照，而是捕获接纳时最新已保存材料供独立评审。两者均沿用操作编号去重。
 
-## 5. 失效通知与重连
+### Requirement: 5. 失效通知与重连
+
+重连 SHALL 恢复订阅并重读事实，不自动重放写入。
+
+#### Scenario: 重连后不自动重放变更操作
+
+- **WHEN** 连接在已接纳 create/send/save/confirm 类变更后断开并重新连接
+- **THEN** 重连只替换 accessor、attachment 与订阅并重新绑定广播、重读投影，保留同工号生命周期的草稿，不自动重放先前变更。
+
+**失效通知与重连的适用规则与边界**
 
 `createRemoteAIReqDataSource` 先订阅 onDidChange，再读 bootstrap 和项目 workspace。读取捕获失效代次，期间有事件则丢弃并补读；初始化失败释放订阅。后续 metadata 刷新单 flight，读取期间再失效则继续补读。
 
@@ -124,20 +199,45 @@ accepted 表示已接纳命令，后台执行结果由会话投影提供。无�
 
 连接关闭或出错终结旧 pending 请求。重连替换 accessor、attachment 和订阅，保留同一工号生命周期中的组件挂载、store、正文与附件草稿，重新绑定广播且入站偏好只应用一次。有限退避后可显式重连，退出工号终止旧连接尝试。重连只订阅与重读，不自动重放 create/send/save/confirm mutation。
 
-## 6. 原生 topic
+### Requirement: 6. 原生 topic
+
+服务端 SHALL 按连接校验订阅归属。
+
+#### Scenario: 跨连接重订阅被拒
+
+- **WHEN** 一条连接对属于另一连接的订阅发起 resync 或 unsubscribe
+- **THEN** resync 返回 fault.subscription.notOwned，非本连接 unsubscribe 被幂等忽略且不删除他人订阅。
+
+**原生 topic的适用规则与边界**
 
 - conversation 的 seq/logEpoch 属于 SessionRecord。
 - 快照 fromSeq=0、toSeq=当前水位，不推进；增量 `(fromSeq,toSeq]` 每条发布推进一次，同 topic 订阅者使用相同区间。
 - conversation 随投影推进，即使暂无订阅者。
 - 每次订阅生成新 subscriptionId；`createZCodeAgentConnectionScope` 只路由本连接所属帧。同一连接对同一目标的新订阅在确认后替换投影并释放不同 ID 的旧订阅，不等待旧订阅退订才交付新首帧；同一 ID 不退订。重连重新订阅，不复用旧 ID。
 - 跨连接 resync 为 `fault.subscription.notOwned`，未知订阅为 `fault.subscription.unknownSubscription`；非本连接 unsubscribe 幂等忽略，不删除他人订阅。
-- conversation 按会话及 workspace 隔离。服务端释放工作区后，迟到 turn 不重新创建会话或启动下一队列项。只有[个人 Chat](../web-agent-chat.md#装配接口与状态) 的空闲主会话可确认后永久删除，AIReq 讨论和子对话不提供删除命令。
+- conversation 按会话及 workspace 隔离。服务端释放工作区后，迟到 turn 不重新创建会话或启动下一队列项。只有[个人 Chat](../web-agent-chat/spec.md#requirement-装配接口与状态) 的空闲主会话可确认后永久删除，AIReq 讨论和子对话不提供删除命令。
 
-## 7. 浏览器 ID 与附件摘要
+### Requirement: 7. 浏览器 ID 与附件摘要
+
+浏览器 SHALL 在非回环局域网 HTTP 环境中仍能生成标识与完整附件摘要。
 
 局域网非 loopback HTTP 不能依赖 crypto.randomUUID/subtle。普通浏览器 UUID 使用 shared createUuid 的 getRandomValues 路径，不改写全局 crypto，不改变命令／操作 ID 分配和显式重试时点。附件仍提交完整字节 `sha256:<hex>`：安全上下文用 WebCrypto，其他支持环境用浏览器 SHA-256 实现，不放宽服务端校验。
 
-## 8. 二进制与协议接线
+#### Scenario: 非安全上下文下的 UUID 与附件摘要生成
+
+- **WHEN** 客户端通过局域网非 loopback HTTP 访问且无法使用 crypto.randomUUID/subtle
+- **THEN** UUID 经 shared createUuid 的 getRandomValues 路径生成、全局 crypto 与命令／操作 ID 分配不变，附件摘要仍为完整字节 sha256:<hex> 且服务端校验不放宽。
+
+### Requirement: 8. 二进制与协议接线
+
+客户端和服务端 SHALL 使用相同的二进制协议与帧组装规则。
+
+#### Scenario: v4 首帧经通知路径发送
+
+- **WHEN** v4 hello/initialize 完成后客户端订阅 conversation
+- **THEN** ACK 与 owned notification 分离，首帧经现有 response 后通知路径发送且客户端重组 wire 帧后才应用逻辑帧。
+
+**二进制与协议接线的适用规则与边界**
 
 同源 `/ws` 使用 `@zcode/rpc` 的 SocketProtocol。`connectViaWebSocket` 用 ArrayBuffer 包装 ISocket，收到 Channel Initialize 后返回 RemoteServiceAccess。替换后端须实现相同字节格式：
 
@@ -149,14 +249,17 @@ accepted 表示已接纳命令，后台执行结果由会话投影提供。无�
 
 v4 hello/initialize 后订阅 conversation，ACK 与 owned notification 分离；首帧经现有 response 后通知路径发送。wire complete/fragment 使用 shared wire-codec/wire-reassembly 的尺寸、校验与 typed fault，客户端重组后才应用逻辑帧。
 
-## 9. 附件传输
+### Requirement: 9. 附件传输
+
+附件服务 SHALL 校验分块、完整性和读取权限。
+
+#### Scenario: 超过分块上限
+
+- **WHEN** 上传声明 4097 块而其余元数据有效
+- **THEN** 服务端在开始阶段拒绝上传。
+
+**附件传输的适用规则与边界**
 
 附件通过 begin/chunk/commit/abort/read，不经宿主路径转移。begin 绑定 actor、session、workspace、文件名、MIME、总字节／块数及 SHA-256；协议和原生会话服务统一限制为每个附件最多 20 MiB、4096 块，每块不超过 512 KiB。其余元数据有效时，声明 4096 块可开始上传，4097 块须在开始时拒绝。块按序提交，相同已接纳块可复用但不可改写；commit 校验完整大小与 `sha256:<hex>` 后返回 ref。
 
 发送采用同一真实字节。abort 不删除已被行、队列或提升项采用的字节；读取核实 workspace／会话／采用行和可见性。其他操作者只可读取已发布共享会话真实采用的附件，不可读取私人暂存。`attachmentReadV4` 的 `offset` 非负、`limit` 为 1—512 KiB，返回 `dataBase64`、`mediaType` 和 `totalBytes`。请求偏移加分片解码后的字节数小于总字节数时继续读取；到达或超过末尾则没有下一片。会话已删除不能因读取重建。
-
-## 10. 源码依据
-
-- 身份与业务分派：[`identity.ts`](../../../packages/server/src/aireq/identity.ts)、[`service.ts`](../../../packages/server/src/aireq/service.ts)、[`remote-operations.ts`](../../../packages/services/src/aireq/remote-operations.ts)。
-- 浏览器连接、装配与失效：[`main.tsx`](../../../packages/web/src/main.tsx)、[`websocket.ts`](../../../packages/client/src/websocket.ts)、[`remote-data-source.ts`](../../../packages/ui/src/aireq/shell/remote-data-source.ts)。
-- 传输：`packages/rpc/src/{protocol,serialization,proxy-channel,channelClient,channelServer}.ts`。原生 CAS 与 topic：`packages/server/src/native/{runtime,zcodeAgent}.ts`。协议版本及会话投影：`packages/shared/src/zcode-protocol-v4/{core,snapshot,sessions-index}.ts`。

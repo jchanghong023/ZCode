@@ -1,8 +1,23 @@
-# 公开服务与 AIReq 契约
+# 公开服务与 AIReq 契约 Specification
 
-本文件是当前对接目录，不以内部类成员、旧页面、纯 DTO 或协议 schema 扩大服务能力。[后端拓扑](../../architecture/backend-topology.md)记录实现限制，[连接身份](connection-identity.md)记录身份、版本、幂等与二进制接线。
+## Purpose
 
-## 1. 权威契约与公开范围
+明确浏览器与服务端之间可调用的公开接口、权限约束及发布边界。
+
+本文件是当前对接目录，不以内部类成员、旧页面、纯 DTO 或协议 schema 扩大服务能力。[后端拓扑](../../../docs/architecture/backend-topology.md)记录实现限制，[连接身份](../aireq-connection-identity/spec.md)记录身份、版本、幂等与二进制接线。
+
+## Requirements
+
+### Requirement: 1. 权威契约与公开范围
+
+Web SHALL 只装配白名单指定的频道和成员。
+
+#### Scenario: 频道白名单
+
+- **WHEN** 浏览器装配 AIReq 公开服务
+- **THEN** 只提供指定的七个频道，不装配通用桌面成员。
+
+**权威契约与公开范围的适用规则与边界**
 
 - `packages/services/src/aireq/contract.ts` 定义 `IAIReqService` descriptor；公开子入口 `@zcode/services/aireq`。
 - `remote-operations.ts` 定义 correlated path/args/result；`AIReqRemotePath` 是 operation map 的键，不接受任意字符串或万能 unknown[] 代理。
@@ -22,7 +37,7 @@
 | setting         | get、update                                                                  | 无          |
 | model-selection | getView                                                                      | 无          |
 
-AIReq 的七个频道在 `/ws` 连接上复用同一二进制传输。独立聊天 `/chat` 通过 `/ws/chat` 连接，只公开 Agent、ModelSelection 的 Web 成员，以及[提及候选](../web-agent-chat.md#装配接口与状态)使用的 `file.searchWorkspaceFiles` 和 `project.readTree`。文件查询除 `rootPath`、`query`、`limit` 外，续聊可带 `sessionId`、`workspaceIdentity`，本机历史项目草稿可带 `historyProjectSessionId`；按原生会话目录规则校验后只返回相对路径，不开放其他文件方法。该连接的 `project.readTree()` 只返回个人 Chat 可访问的目录分组及会话，不受侧栏最近列表的条目数限制，也不读取 AIReq 项目或会话。父会话范围内的子对话能力见[发布边界](#发布边界)。
+AIReq 的七个频道在 `/ws` 连接上复用同一二进制传输。独立聊天 `/chat` 通过 `/ws/chat` 连接，只公开 Agent、ModelSelection 的 Web 成员，以及[提及候选](../web-agent-chat/spec.md#requirement-装配接口与状态)使用的 `file.searchWorkspaceFiles` 和 `project.readTree`。文件查询除 `rootPath`、`query`、`limit` 外，续聊可带 `sessionId`、`workspaceIdentity`，本机历史项目草稿可带 `historyProjectSessionId`；按原生会话目录规则校验后只返回相对路径，不开放其他文件方法。该连接的 `project.readTree()` 只返回个人 Chat 可访问的目录分组及会话，不受侧栏最近列表的条目数限制，也不读取 AIReq 项目或会话。父会话范围内的子对话能力见[发布边界](#requirement-发布边界)。
 
 浏览器构建只提供 AIReq `/` 与个人 `/chat`。旧 `/remote` 路径和 `remote` 查询参数不触发专门的跳转、登录或远端连接。
 
@@ -42,16 +57,25 @@ Web 的 `project.resolveSessionDirectories` 只接收一个会话引用对象，
 
 Web 的 `project.readTree()` 不接收参数；传入 `hostId` 或其他实参时拒绝请求。顶层只返回 `{ projects, tasks }`。`projects` 条目只包含 `id` 和 `name`；`tasks` 条目只包含 `taskId`、`title`、`workspacePath`、`workspaceIdentity`、`createdAt`、`updatedAt` 和 `projectId`。会话提及按 `projectId` 分组，搜索关键词使用前端当前 Agent 类型；会话范围、排序和权限校验不变。
 
-## 2. 原生 Agent 精确公开成员
+### Requirement: 2. 原生 Agent 精确公开成员
+
+原生会话服务 SHALL 在执行前校验公开成员的参数范围。
+
+#### Scenario: 握手字段校验
+
+- **WHEN** 握手请求包含未约定字段
+- **THEN** 服务端拒绝请求。
+
+**原生 Agent 精确公开成员的适用规则与边界**
 
 方法按用途列出，名称是 Channel 包装方法，不是 wire 路径：
 
 - 目录：`getSkillReferenceCatalog`、`getConversationCommandCatalog`。
-- AIReq 最近讨论：`listRecentAIReqDiscussions()`，无参，读取当前连接工号可访问且已有实际讨论的本区会话。每项包含项目和 IR 标识、Release、讨论类型、标题、最近活动时间、讨论是否仍在处理及本人参与标记。正在处理包括前台讨论及该会话仍在运行的调研子代理（黄区 `scan`、红区 `scout`），供[顶栏入口](section-navigation.md#页面与正文)使用。
+- AIReq 最近讨论：`listRecentAIReqDiscussions()`，无参，读取当前连接工号可访问且已有实际讨论的本区会话。每项包含项目和 IR 标识、Release、讨论类型、标题、最近活动时间、讨论是否仍在处理及本人参与标记。正在处理包括前台讨论及该会话仍在运行的调研子代理（黄区 `scan`、红区 `scout`），供[顶栏入口](../aireq-section-navigation/spec.md#requirement-页面与正文)使用。
 - 握手／会话：`helloConversationV4`、`initializeConversationV4`、`subscribeConversationV4`、`resyncConversationV4`、`unsubscribeConversationV4`、`conversationRowsRangeV4`、`sendConversationCommandV4`、`queryConversationCommandsV4`。
 - 附件：`attachmentBeginV4`、`attachmentChunkV4`、`attachmentCommitV4`、`attachmentAbortV4`、`attachmentReadV4`。
 
-独立聊天复用上述附件上传事务（begin、chunk、commit、abort），不公开 `getSkillReferenceCatalog`；`/` 和 `$` 使用 `getConversationCommandCatalog` 中的 OMP Skill 事实。侧栏使用 `listRecentChatSessions()` 读取含主回合 `running` 标记的条目；仅 `/ws/chat` 允许已完成握手的客户端无参监听 `onDynamicRecentChatSessionsChanged`，通知不含数据。仅已握手的 `/ws/chat` 可按主会话 ID 监听 `onDynamicChatTurnState` 获取回合完成状态，见[安卓 App](../web-agent-chat.md#安卓-app)。提及使用 `project.readTree`，不返回运行标记；两者遵守相同的个人 Chat 历史隔离。
+独立聊天复用上述附件上传事务（begin、chunk、commit、abort），不公开 `getSkillReferenceCatalog`；`/` 和 `$` 使用 `getConversationCommandCatalog` 中的 OMP Skill 事实。侧栏使用 `listRecentChatSessions()` 读取含主回合 `running` 标记的条目；仅 `/ws/chat` 允许已完成握手的客户端无参监听 `onDynamicRecentChatSessionsChanged`，通知不含数据。仅已握手的 `/ws/chat` 可按主会话 ID 监听 `onDynamicChatTurnState` 获取回合完成状态，见[安卓 App](../web-agent-chat/spec.md#requirement-安卓-app)。提及使用 `project.readTree`，不返回运行标记；两者遵守相同的个人 Chat 历史隔离。
 
 AIReq 与 `/chat` 的 `getConversationCommandCatalog` 按已选连接定位目录。请求对象接收 `workspacePath`、可选的 `workspaceIdentity` 和可选的 `sessionId`；仅 `/chat` 的新会话草稿可另带 `historyProjectSessionId`，由原生会话服务按首发规则校验本机历史项目与目录的一致性。`remoteSessionId` 等额外字段在读取目录前拒绝。已有会话仍校验会话归属。
 
@@ -95,11 +119,20 @@ AIReq 的 `attachmentReadV4` 在读取前拒绝 `remoteSessionId`，按当前连
 
 精确请求／结果由 `packages/services/src/zcode-agent/zcodeAgent.ts` 和 shared `zcode-protocol-v4` 的 schemas 定义。当前服务接口不提供 Host 流控、按工作区或全局销毁、旧 Plan／子代理查询、选区批注探测及独立会话生命周期查询或事件。WebSocket 关闭由服务端释放该连接的订阅；不清除共享会话、其他连接的订阅或历史。原生帧 schema 和 workspace-config 通用 wire 类型不变。
 
-AIReq 与 `/chat` 的发送、停止和状态使用 [OMP 对齐的聊天语义](conversation.md#聊天命令和会话配置)。`/chat` 白名单包含 `queryConversationCommandsV4`，回执与会话同受匿名归属约束。现有二进制传输、时间线行和其他 Agent 消费者的契约保持不变。
+AIReq 与 `/chat` 的发送、停止和状态使用 [OMP 对齐的聊天语义](../aireq-conversation/spec.md#requirement-聊天命令和会话配置)。`/chat` 白名单包含 `queryConversationCommandsV4`，回执与会话同受匿名归属约束。现有二进制传输、时间线行和其他 Agent 消费者的契约保持不变。
 
-AIReq 会话命令接纳创建、发送、目标停止、确认退回输入和会话标题更新。`/chat` 通过 OMP 拼写 `/rename <title>` 更新标题。`deleteSession` 仅用于[个人 Chat 主会话](../web-agent-chat.md#装配接口与状态)，不适用于 AIReq 讨论或子对话。个人 Chat 和 AIReq 需求／方案讨论都支持既有 `switchModelConfig` 和[会话级角色模型覆盖](conversation.md#聊天命令和会话配置)，不属于桌面运行时设置同步。会话队列投影的 `returnedInputs` 只发给原提交者，重订可恢复尚未确认的原文、附件与引用。客户端应用草稿后通过 `acknowledgeReturnedInputs` 提交已回填的原命令编号，服务端只移除当前可信提交身份的对应记录。不向两端暴露旧 Plan 目录、子代理目录与控制、选区批注或桌面运行时设置同步。移除队列编辑与提升、单条选模、协作模式、分叉、文件回滚、后台任务恢复、回复反馈及原生工具交互裁决。手写已移除的 RPC/命令不可执行；不删通用消费者需要的共享类型、组件及协议值。
+AIReq 会话命令接纳创建、发送、目标停止、确认退回输入和会话标题更新。`/chat` 通过 OMP 拼写 `/rename <title>` 更新标题。`deleteSession` 仅用于[个人 Chat 主会话](../web-agent-chat/spec.md#requirement-装配接口与状态)，不适用于 AIReq 讨论或子对话。个人 Chat 和 AIReq 需求／方案讨论都支持既有 `switchModelConfig` 和[会话级角色模型覆盖](../aireq-conversation/spec.md#requirement-聊天命令和会话配置)，不属于桌面运行时设置同步。会话队列投影的 `returnedInputs` 只发给原提交者，重订可恢复尚未确认的原文、附件与引用。客户端应用草稿后通过 `acknowledgeReturnedInputs` 提交已回填的原命令编号，服务端只移除当前可信提交身份的对应记录。不向两端暴露旧 Plan 目录、子代理目录与控制、选区批注或桌面运行时设置同步。移除队列编辑与提升、单条选模、协作模式、分叉、文件回滚、后台任务恢复、回复反馈及原生工具交互裁决。手写已移除的 RPC/命令不可执行；不删通用消费者需要的共享类型、组件及协议值。
 
-## 3. AIReq 服务入口
+### Requirement: 3. AIReq 服务入口
+
+AIReq SHALL 通过无创建副作用的 bootstrap 提供初始化信息。
+
+#### Scenario: 初始化工作台
+
+- **WHEN** 浏览器首次初始化 AIReq
+- **THEN** 只读取一次 bootstrap，不创建业务对象。
+
+**AIReq 服务入口的适用规则与边界**
 
 ```ts
 bootstrap(identity: AIReqIdentity): Promise<AIReqRemoteBootstrap>;
@@ -133,7 +166,7 @@ AIReq bootstrap 业务契约版本为 `49`，预检返回签字范围及对应�
 
 `proposalTable.readPreferences` 和 `proposalTable.savePreferences` 只访问当前连接工号的列配置。列键由共享契约定义，必须至少一个且不能重复。排序字段必须可见，默认排序允许在创建时间降序时隐藏该列。列配置键 `owner` 保留为当前责任人列，继续应用已保存的可见性和顺序；需求提出人使用独立键 `requester`。迁移写入使用 `initializeOnly`，服务端已有记录时返回该记录。可选 `autoFit` 标记精简配置会按表格宽度显示进展、停留时间、工作量和开发及测试责任人，显式为 false 表示自定义配置。
 
-`projects.refreshSnapshot` 以 `[workflowTarget]` 请求更新当前页面的云龙快照，并按当前目标返回与 `readWorkflow` 相同的投影。普通工作流读取、详情读取和通知造成的重读复用该页旧目录，叠加当前本地业务状态，不因刷新在途而切换。只有项目目录及其全部项目的 IR 均读取成功，刷新才替换该页快照；失败拒绝请求并保留原快照。首次普通读取可展示部分成功的目录和项目，所选项目读取失败且没有可用数据时返回错误。云龙读取共享并发请求及完成后 3 秒结果缓存，但各页面独立采纳版本。WebSocket 的可选 `pageId` 与重连保留窗口见[连接身份](connection-identity.md#1-身份来源)。
+`projects.refreshSnapshot` 以 `[workflowTarget]` 请求更新当前页面的云龙快照，并按当前目标返回与 `readWorkflow` 相同的投影。普通工作流读取、详情读取和通知造成的重读复用该页旧目录，叠加当前本地业务状态，不因刷新在途而切换。只有项目目录及其全部项目的 IR 均读取成功，刷新才替换该页快照；失败拒绝请求并保留原快照。首次普通读取可展示部分成功的目录和项目，所选项目读取失败且没有可用数据时返回错误。云龙读取共享并发请求及完成后 3 秒结果缓存，但各页面独立采纳版本。WebSocket 的可选 `pageId` 与重连保留窗口见[连接身份](../aireq-connection-identity/spec.md#requirement-1-身份来源)。
 
 `readRequirementDetails` 按项目组 ID 和 IR 业务号返回页面快照中的原始描述、字段名和可读值。数组和对象以 JSON 字符串返回。详情及字段编辑回执的 `detail.operationHistory` 按时间倒序返回本区平台操作，包含操作类型、实际操作者账号、可用的姓名与工号和时间，以及字段变更列表或需求文档版本号。新写入的属性编辑及定版快照保存操作当时的姓名和工号，旧记录在详情投影时使用平台目录补齐。目录快照仅用于校验 IR 归属和读取详情字段，历史由服务端读取平台持久化记录。属性编辑使用云龙本次写入回执的 `before` 和 `changed`，需求文档定版复用黄区确认快照。历史不会随黄区到红区交接。同一项目的 `ir list --all` 可返回多个需求域，目录保留每条 IR 自己的需求域。评论使用独立的 `requirementComments.list`、`requirementComments.add` 和 `requirementComments.delete`；服务端按当前页快照校验项目与 IR 归属并取得该 IR 的需求域，再调用云龙。评论列表按云龙返回顺序投影，缺少有效 ID 的条目以 `id: null` 返回。评论新增和删除只由用户显式操作发起。
 
@@ -163,7 +196,16 @@ AIReq 工作区 `kind` 仅为 `proposal`（已登记项目）或 `unavailable`�
 
 `readPresence` 和 `presence` 事件复用 `{ revision, rows }` 快照。在线人数由前端按 `rows[].employeeId` 去重计算，不随快照重复下发。
 
-## 4. AIReq 操作登记
+### Requirement: 4. AIReq 操作登记
+
+服务端 SHALL 按登记的参数、目标和权限执行操作。
+
+#### Scenario: 私有技能会话
+
+- **WHEN** 用户切换项目再打开技能设计
+- **THEN** 不会复用其他项目的私有会话。
+
+**AIReq 操作登记的适用规则与边界**
 
 当前 operation map、wire argumentSchemas 与服务分派对应以下操作。`args` 是有序 tuple；`workflowTarget` 表示 `AIReqWorkflowTarget`。省略的结构字段、可选性及联合类型以源码为准。
 
@@ -216,7 +258,16 @@ AIReq 工作区 `kind` 仅为 `proposal`（已登记项目）或 `unavailable`�
 - Skill target 仅 project/user；会话归属、预览版本、路径与同名冲突均由 owner 校验。prompt 只是准备正文，不发送；saveDraft 不等于保存产物。
 - `skillDesign.saveDraft` 和 `skillDesign.prompt` 的说明入参只包含 `goal`、`when`、`inputs`、`outputs`、`boundaries`、`references`、`example`，拒绝 `notes`。原生对话完成时由服务端追加 `notes`，表单保存不改写它。草稿读取仍返回补充记录；`skillDesign.prompt` 使用提交的表单字段和当前会话已提交的 `notes` 生成正文。
 
-## 5. command 动作与领域门禁
+### Requirement: 5. command 动作与领域门禁
+
+业务命令 SHALL 校验操作编号、业务目标与首次提交的版本基线。
+
+#### Scenario: 幂等回执
+
+- **WHEN** 同一身份以相同操作编号和相同业务参数重试已接纳的命令
+- **THEN** 返回原回执，不重复执行。
+
+**command 动作与领域门禁的适用规则与边界**
 
 `command` 通过 `receipt.operationId`、`receipt.status` 和 `receipt.error` 返回操作编号、处理状态和已接纳操作的失败说明。RPC 拒绝仍通过 Promise 错误返回。唯一 CAS 值是第三参：编辑命令使用表单开始编辑时的基线，普通命令使用发起时当前视图的版本。`action` 拒绝 `expectedRevision`。同一操作编号和同一业务目标及参数，先返回已接纳回执，再考虑版本校验；编号复用但业务参数不同则拒绝。切换阅读视图不改变请求目标或幂等摘要；直接发送阅读字段在写入前拒绝。首次接纳的编辑命令直接读取 workflow owner 的版本。客户端不自动重发，命令摘要不进入公开投影。
 
@@ -258,13 +309,29 @@ Agent 回合由 OMP 保存项目文件。预览和评审读取实际文件，评
 
 黄区 `readRequirementImage` 接收当前页面目录中的项目、IR 和原文图片引用。服务端只读取云龙图片目录 `/cd-cloud-cloudreq-obp/images/` 中对应的 HTTP(S) 图片，默认来源为 `https://cloudreq-obp.cd-cloud-cloudreq.tools.huawei.com`。部署可通过 `ZCODE_CLOUDDRAGON_IMAGE_ORIGIN` 指定使用同一路径的镜像来源，值为完整 origin。请求不携带凭据，不跟随重定向，按现有附件大小上限读取并校验栅格图片字节。其他来源、非该 IR 原文图片或读取失败均返回错误。
 
-## 项目工作目录
+### Requirement: 项目工作目录
+
+项目工作目录配置 SHALL 按项目独立校验并串行保存。
 
 `projects.saveRepository` 校验服务端绝对路径 `workDirectory`、项目归属及独立的配置 revision。保存串行处理；同一身份、同一操作编号及同一配置的显式重试复用成功结果，比较内容时不含 `expectedRevision`，同编号不同配置则拒绝。准备共享目录期间继续读取既有配置。项目摘要返回 `workDirectory`，客户端由此生成项目级链接。两区 OMP 都在该目录写文件；最新版直接从目录读取，已定版的历史从数据库快照读取。
 
 黄区保存工作目录不登记红区正文投递，也不迁移或删除既有记录；已保存需求仍通过手动或自动全量交接送往红区。红区首次配置或切换实际工作目录时，在同一保存事务中登记已接纳正文的投递；成功写入后才移除对应待投递项，失败保留供重试。
 
-## 6. 拒绝、文件与设置
+#### Scenario: 配置重试
+
+- **WHEN** 同一身份使用相同操作编号提交不同的工作目录配置
+- **THEN** 服务端拒绝复用操作编号。
+
+### Requirement: 6. 拒绝、文件与设置
+
+服务端 SHALL 在访问或写入前拒绝非法请求。
+
+#### Scenario: 非法读取范围
+
+- **WHEN** readFileRange 请求使用负偏移量
+- **THEN** 读取前拒绝请求。
+
+**拒绝、文件与设置的适用规则与边界**
 
 未知 path/action、额外封闭字段、非法 tuple／身份／归属／版本在 owner 执行前拒绝；不返回占位成功。请求失败通过原 RPC 的 Promise 错误语义返回，不走 `onDidChange`，不新增统一结果 envelope，也不依赖 Error 自定义属性必定跨 RPC 保留。只有显式安全业务说明对用户保留，未知异常留服务端诊断，不下发内部堆栈。
 
@@ -314,9 +381,18 @@ Web 回读和补丁均排除旧端点覆盖字段 `zcodeEndpointOrigin`。AIReq 
 
 Web 的 `broadcast.send` 只接收一个含 `channel` 和 `payload` 的对象，事件 `broadcast.onMessage` 返回同一形状。额外实参、`sourceWindowId` 及其他额外字段在广播前拒绝，不产生事件。来源由服务端按连接确定，不向接收端下发；发送连接不接收自己的广播。
 
-参数版本、幂等和事件时序见[连接身份](connection-identity.md)，不得为表中没有版本／操作标识的接口添加虚构保证。
+参数版本、幂等和事件时序见[连接身份](../aireq-connection-identity/spec.md)，不得为表中没有版本／操作标识的接口添加虚构保证。
 
-## 发布边界
+### Requirement: 发布边界
+
+离线包 SHALL 保持公开协议一致，不向 Web 暴露桌面专用能力。
+
+#### Scenario: Web 订阅边界
+
+- **WHEN** Web 建立原生会话订阅
+- **THEN** 只订阅 conversation，不订阅 sessions-index 或 workspace-config。
+
+**发布边界的适用规则与边界**
 
 服务按 Windows x64、Linux x64 分别发布离线 ZIP，在对应平台用同版本 OMP SDK 和 Bun 编译。解压目录包含宿主程序、Web 构建和许可证。宿主按同源 HTTP 提供两个 Web 入口，独立于解压目录保存各区的持久数据。
 
@@ -334,7 +410,7 @@ Web 两个入口均不装配桌面 `browser-use` 浏览器操作服务、`extens
 
 产品页面、HTTP/API 和 WebSocket 不使用请求的 `Host` 或 `Origin` 作为访问条件，也不执行部署令牌或 cookie 认证。服务监听接口由 `ZCODE_SERVER_HOST` 配置，根启动命令默认 `0.0.0.0`；实际可达性受部署路由与防火墙约束。Web 页面仍按同源地址请求，不因此新增浏览器跨源 HTTP 读取能力。AIReq 工号白名单、业务权限、OMP／云龙凭据规则及黄红区数据隔离不变。
 
-发布[代理切换与子对话](conversation.md#代理切换与子对话)时，AIReq 与 `/chat` 各在原生会话服务按当前父会话公开三项能力：列出完整会话的全部真实分配记录，不受浏览器历史尾窗限制；在同一父会话内按名册中的分配标识有界分页读取真实子对话；将正文转交该分配关联的原生子对话。三项能力复用已打开的父会话连接、入口和工作区。ZCode 按真实分配定位，依据 OMP 的实际可对话状态开放输入，不另设聊天权限、工具白名单、审批或恢复策略，不改变 AIReq 材料规则或其他端点。
+发布[代理切换与子对话](../aireq-conversation/spec.md#requirement-代理切换与子对话)时，AIReq 与 `/chat` 各在原生会话服务按当前父会话公开三项能力：列出完整会话的全部真实分配记录，不受浏览器历史尾窗限制；在同一父会话内按名册中的分配标识有界分页读取真实子对话；将正文转交该分配关联的原生子对话。三项能力复用已打开的父会话连接、入口和工作区。ZCode 按真实分配定位，依据 OMP 的实际可对话状态开放输入，不另设聊天权限、工具白名单、审批或恢复策略，不改变 AIReq 材料规则或其他端点。
 
 公开发送只接受父会话目标、不透明的代理分配标识、正文和原生幂等回执标识；服务端按当前父会话的真实分配关联解析目标，由原生会话接纳正文后返回决定。幂等裁决沿用当前连接的原提交标识及目标；按原标识核对结果不执行或重放发送。浏览器仅在确认接纳后清理对应草稿。公开读取、投影与回执不下发原生子会话标识、原始日志、日志路径或权限令牌；不接受外部子会话标识或宿主路径直接打开，不跨入口或会话存储根，不开放子会话独立订阅或通用控制。浏览器沿用父会话的既有投影事件更新名册与状态，选中子代理时读取最新可用内容；尚未开始、日志不可读或原生无法接收或恢复时如实说明，不用摘要替代。
 
@@ -342,4 +418,4 @@ Web 两个入口均不装配桌面 `browser-use` 浏览器操作服务、`extens
 
 通过真实公开接口验证当前文档、按需评审、确认版本和项目代码只读访问。材料摘要和字节数以实际正文为准，确认人和时间以已提交的操作为准。
 
-发布验收关联前端构建、公开契约、测试版本和实际服务入口，按[测试说明](../../testing/unit-test-quality.md)记录实际环境、结果和限制。
+发布验收关联前端构建、公开契约、测试版本和实际服务入口，按[测试说明](../../../docs/testing/unit-test-quality.md)记录实际环境、结果和限制。

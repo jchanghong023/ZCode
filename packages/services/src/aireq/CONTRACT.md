@@ -4,4 +4,4 @@
 
 **公开入口。** 通过 `@zcode/services/aireq` 使用 `IAIReqService`：`bootstrap` 读取元数据（契约版本 `49`），`call` 承载已登记的业务操作，`onDidChange` 通知投影失效。
 
-**浏览器安全。** 此入口不依赖 React、Node 或实际传输实现。操作登记、校验、权限、持久化与回执规则以 [AIReq 公开契约](../../../../docs/specs/aireq/contract-design.md) 为准。
+**浏览器安全。** 此入口不依赖 React、Node 或实际传输实现。操作登记、校验、权限、持久化与回执规则以 [AIReq 公开契约](../../../../openspec/specs/aireq-contract-design/spec.md) 为准。

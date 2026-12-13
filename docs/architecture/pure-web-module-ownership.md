@@ -16,7 +16,7 @@ Web 入口负责浏览器装配、界面交互和平台操作。client／rpc 负
 
 UI 选择、会话目标绑定、分配关联和连接水位用于正确展示、路由及重订阅，不是 Agent 权限或恢复策略。Agent 运行状态和错误以 SDK 返回为准；Web 与宿主不独立判定工具可用性、权限、限制、审批或运行恢复。工作流负责 AIReq 材料和业务规则，不据此改写 Agent 运行能力。
 
-工作流校验原生执行的项目、需求和会话，再接纳材料变更。普通命令以工作流修订号做 CAS；定版使用预检返回的版本与文件快照，核对后按当前规则复核；评审直接捕获接纳时最新已保存材料，只返回意见。确认历史与读取权限见[需求共创](../specs/aireq/proposals.md)。
+工作流校验原生执行的项目、需求和会话，再接纳材料变更。普通命令以工作流修订号做 CAS；定版使用预检返回的版本与文件快照，核对后按当前规则复核；评审直接捕获接纳时最新已保存材料，只返回意见。确认历史与读取权限见[需求共创](../../openspec/specs/aireq-proposals/spec.md)。
 
 ```mermaid
 flowchart LR
@@ -30,11 +30,11 @@ flowchart LR
   W -->|提交后通知重读| UI
 ```
 
-黄区和红区可[分别启动](../../README.md#开发与产品入口)，使用同一后端实现、真实 OMP SDK 与[发布边界](../specs/aireq/contract-design.md#发布边界)规定的公开契约。
+黄区和红区可[分别启动](../../README.md#开发与产品入口)，使用同一后端实现、真实 OMP SDK 与[发布边界](../../openspec/specs/aireq-contract-design/spec.md#requirement-发布边界)规定的公开契约。
 
 VidaiMock 和可选的离线云龙 CLI 仅替代各自的外部依赖，不承载应用业务或会话状态。
 
-`web-agent-chat` 与 `aireq-ui` 管理各自的 UI 装配。独立聊天通过[公开入口](../../packages/ui/package.json)使用 ZCode 通用会话部件，其运行行为见[聊天规格](../specs/web-agent-chat.md)。
+`web-agent-chat` 与 `aireq-ui` 管理各自的 UI 装配。独立聊天通过[公开入口](../../packages/ui/package.json)使用 ZCode 通用会话部件，其运行行为见[聊天规格](../../openspec/specs/web-agent-chat/spec.md)。
 
 ## 检查范围
 

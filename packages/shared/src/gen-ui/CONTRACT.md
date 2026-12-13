@@ -1,6 +1,6 @@
 # gen-ui-protocol
 
-Web does not mount a Gen UI host; see the [release boundary](../../../../docs/specs/aireq/contract-design.md#发布边界).
+Web does not mount a Gen UI host; see the [release boundary](../../../../openspec/specs/aireq-contract-design/spec.md#requirement-发布边界).
 
 A reference identifies an executor-side file without granting access. Path authorization
 and normalization remain the executor's responsibility.
