@@ -328,7 +328,9 @@ body {
   --color-destructive-foreground: var(--color-foreground-inverse);
   --color-warning: var(--color-yellow-600);
   --color-feedback-privacy-hint: var(--color-yellow-600);
-  --color-warning-foreground: var(--color-foreground-inverse);
+  /* Bugfix：白色文字在 yellow-600 上仅约 2.9:1，达不到按钮普通标签 ≥4.5:1 的验收要求；
+   * warning 实色按钮（如 AIReq 文档恢复确认）改用深色前景，与 zai-dark 既有做法一致。 */
+  --color-warning-foreground: #000000;
   --color-warning-surface: color-mix(in srgb, var(--color-warning) 12%, transparent);
   --color-warning-surface-foreground: var(--color-yellow-800);
   --color-destructive-surface: color-mix(in srgb, var(--color-destructive) 10%, transparent);
@@ -498,7 +500,8 @@ body {
   --color-destructive-foreground: var(--color-foreground-inverse);
   --color-warning: var(--color-yellow-500);
   --color-feedback-privacy-hint: var(--color-yellow-300);
-  --color-warning-foreground: var(--color-foreground-inverse);
+  /* Bugfix：暗色基础主题此前仍是白字配 yellow-500（约 1.9:1），一并改为深色前景。 */
+  --color-warning-foreground: #000000;
   --color-warning-surface: color-mix(in srgb, var(--color-warning) 16%, transparent);
   --color-warning-surface-foreground: var(--color-yellow-400);
   --color-destructive-surface: color-mix(in srgb, var(--color-destructive) 16%, transparent);
@@ -660,7 +663,8 @@ body {
   --color-destructive-foreground: #ffffff;
   --color-warning: #e07b00;
   --color-feedback-privacy-hint: var(--color-yellow-600);
-  --color-warning-foreground: #ffffff;
+  /* Bugfix：白字在 #e07b00 上仅约 3.0:1，warning 实色按钮标签不达标，改深色前景。 */
+  --color-warning-foreground: #000000;
   --color-warning-surface: color-mix(in srgb, var(--color-warning) 12%, transparent);
   --color-warning-surface-foreground: #914e00;
   --color-destructive-surface: color-mix(in srgb, var(--color-destructive) 10%, transparent);
@@ -2096,14 +2100,11 @@ body {
   width: 50%;
 }
 
-/* 键盘焦点不能只靠主题色差：非钴蓝主题没有补丁时，输入类控件的焦点会隐身。
- * 用一条与主题无关的 outline 作为形状线索，颜色仍取当前主题的 focused 边框色。 */
-:where(
-  [data-slot="input"],
-  [data-slot="select-trigger"],
-  [role="combobox"],
-  textarea
-):focus-visible {
+/* 键盘焦点不能只靠主题色差。Bugfix：这里原先把 Input/Select/组合框也纳入全局 outline，
+ * 未分层的规则压过了组件自身的 outline-none，在 border 焦点色之外又叠一圈 outline，
+ * 形成 DESIGN 禁止的双框。输入类组件都已有 focus-visible 边框样式，不再需要全局兜底；
+ * 只给没写焦点样式的裸 textarea（无 data-slot，如语音核对弹窗）保留唯一一条焦点线索。 */
+:where(textarea:not([data-slot])):focus-visible {
   outline: 2px solid var(--color-input-border-focused);
   outline-offset: 2px;
 }

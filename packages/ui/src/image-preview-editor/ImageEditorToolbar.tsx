@@ -59,8 +59,8 @@ export function ImageEditorToolbar({
             onClick={() => onTool(value)}
             className={
               tool === value
-                ? "bg-accent text-foreground ring-1 ring-inset ring-border"
-                : "text-foreground-subtle"
+                ? "bg-accent text-foreground ring-1 ring-inset ring-border pointer-coarse:size-12"
+                : "text-foreground-subtle pointer-coarse:size-12"
             }
             variant="ghost"
             size="icon-lg"
@@ -92,6 +92,7 @@ export function ImageEditorToolbar({
           aria-label={intl.formatMessage({ id: "imageEditor.undo" })}
           disabled={disabled || !canUndo}
           onClick={undo}
+          className="pointer-coarse:size-12"
           variant="ghost"
           size="icon-lg"
         >
@@ -102,6 +103,7 @@ export function ImageEditorToolbar({
           aria-label={intl.formatMessage({ id: "imageEditor.redo" })}
           disabled={disabled || !canRedo}
           onClick={redo}
+          className="pointer-coarse:size-12"
           variant="ghost"
           size="icon-lg"
         >

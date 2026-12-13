@@ -56,14 +56,16 @@ export function toFileUrl(path: string): string {
     return `file:///${encodeUriPathForFileUrl(normalizedPath)}`;
   }
 
-  if (normalizedPath.startsWith("/")) {
-    return `file://${encodeUriPathForFileUrl(normalizedPath)}`;
-  }
-
+  // Bugfix：UNC 归一化后以 `//` 开头，必须先于下面的 `/` 分支判断；
+  // 否则会拼成 file:////server/share/...（空主机），预览卡片打不开。
   if (UNC_PATH_RE.test(path)) {
     // UNC 的主机名与共享名之间只能有一个斜杠：file://server/share/file。
     // 直接拼 `file:` + `//server/...` 会得到 file:////server/...，下游解析把前两段当空主机。
     return `file://${encodeUriPathForFileUrl(normalizedPath.replace(/^\/+/, "").replace(/\/{2,}/g, "/"))}`;
+  }
+
+  if (normalizedPath.startsWith("/")) {
+    return `file://${encodeUriPathForFileUrl(normalizedPath)}`;
   }
 
   return encodeUriPathForFileUrl(normalizedPath);

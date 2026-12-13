@@ -276,6 +276,8 @@ export const CodeBlock = ({
   const { intl } = useZCodeIntl();
   const [isWrapped, setIsWrapped] = useState(wrapLongLines);
   const [mermaidPreviewSvg, setMermaidPreviewSvg] = useState<string | null>(null);
+  // 文档内容更新时上一步会先把 svg 置空；保留上一张图可避免预览在更新期间被卸载再重开。
+  const [mermaidPreviewFallbackSvg, setMermaidPreviewFallbackSvg] = useState<string | null>(null);
   const [mermaidPreviewOpen, setMermaidPreviewOpen] = useState(false);
   const canRenderMermaidCode = renderMermaid && shouldRenderMermaidCodeBlock(language, code);
   useDocumentVisibilityUpdates(canRenderMermaidCode);
@@ -295,6 +297,7 @@ export const CodeBlock = ({
   const mermaidTooLarge =
     mermaidAutoRenderDecision?.shouldRender === false &&
     mermaidAutoRenderDecision.reason !== "document-hidden";
+  const mermaidPreviewDisplaySvg = mermaidPreviewSvg ?? mermaidPreviewFallbackSvg;
 
   useEffect(() => {
     setIsWrapped(wrapLongLines);
@@ -309,8 +312,15 @@ export const CodeBlock = ({
   }, []);
 
   useEffect(() => {
+    if (mermaidPreviewSvg) {
+      setMermaidPreviewFallbackSvg(mermaidPreviewSvg);
+    }
+  }, [mermaidPreviewSvg]);
+
+  useEffect(() => {
     if (!shouldRenderMermaid) {
       setMermaidPreviewSvg(null);
+      setMermaidPreviewFallbackSvg(null);
       setMermaidPreviewOpen(false);
     }
   }, [shouldRenderMermaid]);
@@ -399,11 +409,11 @@ export const CodeBlock = ({
             />
           )}
         </div>
-        {shouldRenderMermaid && mermaidPreviewSvg ? (
+        {shouldRenderMermaid && mermaidPreviewDisplaySvg ? (
           <DiagramPreviewDialog
             open={mermaidPreviewOpen}
             onOpenChange={setMermaidPreviewOpen}
-            svg={mermaidPreviewSvg}
+            svg={mermaidPreviewDisplaySvg}
             title={intl.formatMessage({ id: "codeBlock.mermaid.ariaLabel" })}
           />
         ) : null}

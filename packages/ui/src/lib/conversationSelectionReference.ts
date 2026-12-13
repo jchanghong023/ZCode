@@ -387,7 +387,20 @@ export function restoreConversationSelectionReferenceInScope(
   const current = getConversationSelectionReferenceScope(sessionId, workspaceKey, draftScopeKey);
   const appended = appendConversationSelectionReference(current, removed.reference);
   if (!appended.ok) return false;
-  if (appended.duplicate) return true;
+  if (appended.duplicate) {
+    // Bugfix：撤销窗口内重新选中同一段文字会先落地一条同键的无评论引用，
+    // 此时 append 已按规则把原评论合并进现有条目；若直接返回成功，
+    // 这份更新不会写回作用域，恢复出来的引用评论静默丢失。
+    if (appended.references !== current) {
+      setConversationSelectionReferenceScope(
+        sessionId,
+        workspaceKey,
+        appended.references,
+        draftScopeKey,
+      );
+    }
+    return true;
+  }
   const next = [...current];
   next.splice(Math.min(removed.index, next.length), 0, removed.reference);
   setConversationSelectionReferenceScope(sessionId, workspaceKey, next, draftScopeKey);

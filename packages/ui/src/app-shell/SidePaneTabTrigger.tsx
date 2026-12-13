@@ -120,6 +120,9 @@ export function SortableSidePaneTabPresentation({
           onActivateTab(id);
         }}
         onPointerDown={(event) => {
+          // 拖拽在别的标签或列表外松开、或被取消时，源 Tab 收不到收尾 click，
+          // 残留标记会吞掉下一次真实点击；在下一次按压开始时清除。
+          wasDraggingRef.current = false;
           listeners?.onPointerDown?.(event);
           // side pane tab 里有独立关闭按钮，外层不能再渲染成 button。
           // 否则会形成 button 嵌套 button，生产包里浏览器会修正 DOM，导致 tab/close/drag 事件错位。

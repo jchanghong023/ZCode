@@ -1,3 +1,7 @@
+import {
+  findMarkdownCodeRanges,
+  type AssistantTextRange,
+} from "@/lib/assistantDirectiveParser.js";
 import { resolveMarkdownFileLink } from "@/lib/markdownFileLink.js";
 import { extractConversationPreviewFileReferences } from "@zcode/shared";
 import { decodeFilePathUriEscapes, joinFilePath } from "@/lib/path.js";
@@ -141,7 +145,7 @@ function normalizeMarkdownHref(href: string): string {
   return stripBalancedAssistantPathQuotes(href.trim().replace(/^<|>$/g, ""));
 }
 
-function overlapsRanges(start: number, end: number, ranges: readonly [number, number][]): boolean {
+function overlapsRanges(start: number, end: number, ranges: readonly AssistantTextRange[]): boolean {
   return ranges.some(([rangeStart, rangeEnd]) => start < rangeEnd && end > rangeStart);
 }
 
@@ -153,11 +157,16 @@ export function extractAssistantFileReferences(
 
   const references: AssistantFileReference[] = [];
   const protectedRanges: Array<[number, number]> = [];
+  const codeRanges = findMarkdownCodeRanges(content);
 
   for (const citation of extractZCodeFileCitationDirectives(content)) {
     // Citation 必须占用完整保护区间，否则内部 path 会再次被普通文件正则抽取，
     // 从而绕过 citation 只允许 Office/PDF 卡片的产品边界。
     protectedRanges.push([citation.start, citation.end]);
+    // Bugfix：代码围栏/inline code 里的 citation 只是协议样例，应原样显示；
+    // 遗漏此过滤会让示例路径生成预览卡（remark 插件与流式投影对样例均按代码区排除）。
+    // 仍保留上面的保护区间，避免样例里的 path 被裸路径正则再次抽出。
+    if (overlapsRanges(citation.start, citation.end, codeRanges)) continue;
     if (!citation.path) continue;
     const path = resolveAssistantRawFilePath(workspacePath, citation.path);
     const kind = path

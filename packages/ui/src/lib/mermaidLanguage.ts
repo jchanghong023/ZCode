@@ -5,8 +5,9 @@ export function isMermaidLanguage(language: string): boolean {
 
 const MERMAID_AUTODETECT_LANGUAGES = new Set(["", "text", "txt", "plain"]);
 const MERMAID_LEADING_DIRECTIVE_PATTERN = /^---[\s\S]*?---\s*/;
+// graph/flowchart 后必须跟空白或行尾，其余关键字须到词尾，避免把 "graphite"/"timelineX" 之类的普通文本首行误判成图表。
 const MERMAID_DIAGRAM_START_PATTERN =
-  /^(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|quadrantChart|requirementDiagram|gitGraph|mindmap|timeline|sankey-beta|xychart-beta|block-beta|packet-beta|architecture-beta|c4(?:Context|Container|Component|Dynamic|Deployment))/i;
+  /^(?:(?:flowchart|graph)(?=\s|$)|sequenceDiagram\b|classDiagram\b|stateDiagram(?:-v2)?\b|erDiagram\b|journey\b|gantt\b|pie\b|quadrantChart\b|requirementDiagram\b|gitGraph\b|mindmap\b|timeline\b|sankey-beta\b|xychart-beta\b|block-beta\b|packet-beta\b|architecture-beta\b|c4(?:Context|Container|Component|Dynamic|Deployment)\b)/i;
 
 export function isLikelyMermaidCode(code: string): boolean {
   const firstMeaningfulLine = code

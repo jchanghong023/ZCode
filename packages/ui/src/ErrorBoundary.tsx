@@ -69,7 +69,10 @@ function ErrorFallback({ onReset, onReload }: { onReset: () => void; onReload: (
         <div
           role="alert"
           // 卡片从顶部开始，低视口下可滚动到“重试／刷新”。
-          className="w-full max-w-xl self-start rounded-3xl border border-destructive/20 bg-surface-alt p-6 shadow-sm"
+          // Bugfix: surface-alt / on-surface-muted 未在 @theme 声明，Tailwind v4 不生成对应类，
+          // 卡片会透明透底、说明文字继承主前景；改用已定义的 surface / foreground-subtle。
+          // 圆角按 DESIGN.md 业务卡片约定统一为 rounded-xl，不再单独发明更大半径。
+          className="w-full max-w-xl self-start rounded-xl border border-destructive/20 bg-surface p-6 shadow-sm"
         >
           <div className="flex size-10 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
             <AlertTriangleIcon className="size-5" />
@@ -78,7 +81,7 @@ function ErrorFallback({ onReset, onReload }: { onReset: () => void; onReload: (
           <h1 className="mt-4 text-ui-lg font-semibold text-foreground">
             {formatBoundaryMessage("appError.title")}
           </h1>
-          <p className="mt-2 text-ui-base leading-6 text-on-surface-muted">
+          <p className="mt-2 text-ui-base leading-6 text-foreground-subtle">
             {formatBoundaryMessage("appError.description")}
           </p>
 
@@ -92,7 +95,7 @@ function ErrorFallback({ onReset, onReload }: { onReset: () => void; onReload: (
             </Button>
           </div>
 
-          <p className="mt-4 text-ui-base leading-5 text-on-surface-muted">
+          <p className="mt-4 text-ui-base leading-5 text-foreground-subtle">
             {formatBoundaryMessage("appError.hint")}
           </p>
 

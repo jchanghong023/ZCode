@@ -4,6 +4,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
   getPatchPreviewLineContent,
   parseTruncatedMarkerOmittedLineCount,
+  type PatchPreviewLineNumbers,
 } from "@/lib/patchDiffPreview.js";
 import type { CodePreviewSettings } from "@/store/index.js";
 
@@ -31,6 +32,11 @@ export interface LightweightDiffPreviewProps extends Omit<
     "fontSizePx" | "showLineNumbers" | "wrapLongLines"
   >;
   lines: readonly string[];
+  /**
+   * 与 `lines` 对齐的旧/新文件行号。缺失或为 null 时不显示该侧序号，
+   * 不能用预览里的第几行冒充文件行号。
+   */
+  lineNumbers?: readonly PatchPreviewLineNumbers[];
   renderLineContent?: (line: LightweightDiffLineParts, index: number) => ReactNode;
 }
 
@@ -114,6 +120,7 @@ export function LightweightDiffPreview({
   className,
   codePreviewSettings,
   lines,
+  lineNumbers,
   renderLineContent,
   ...props
 }: LightweightDiffPreviewProps) {
@@ -147,23 +154,50 @@ export function LightweightDiffPreview({
             );
           }
 
+          // Bugfix：统一 diff 里以 `\ ` 开头的行是「文件末尾无换行」的协议标记，
+          // 不是代码内容。此前会被当成上下文行参与行号和语法高亮，误导用户；
+          // 这里与截断标记同样渲染为弱化提示行，不占行号、不走高亮。
+          if (line.startsWith("\\ ")) {
+            return (
+              <div className="px-3 py-1 text-foreground-subtle" key={index}>
+                {intl.formatMessage({ id: "diff.preview.noNewline" })}
+              </div>
+            );
+          }
+
           const lineParts = getLightweightDiffLineParts(line);
           const lineStyles = getLightweightDiffLineStyles(lineParts.kind);
+          const lineNumber = lineNumbers?.[index];
 
           return (
-            <div className="flex min-w-full w-full" key={index} style={lineStyles.rowStyle}>
+            <div
+              className="flex min-w-full w-full"
+              data-diff-line-kind={lineParts.kind}
+              data-diff-new-line={lineNumber?.newLineNumber ?? undefined}
+              data-diff-old-line={lineNumber?.oldLineNumber ?? undefined}
+              key={index}
+              style={lineStyles.rowStyle}
+            >
               {/* 不换行时由内层滚动面统一计算 max-content 宽度。
               如果每行各自 w-max，横向滚动到右侧时短行背景会提前结束，产生黑色断层。 */}
               {codePreviewSettings.showLineNumbers ? (
+                // 删除行只标原文件行号，新增行只标修改后文件行号，上下文两列都有；
+                // 这样灰度色块和行号都指向真实文件位置，跨 hunk 时按新 hunk 重新定位。
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "sticky left-0 z-[1] w-12 shrink-0 select-none border-r border-border px-2 text-right tabular-nums",
+                    "sticky left-0 z-[1] flex w-20 shrink-0 select-none border-r border-border tabular-nums",
                     lineStyles.lineNumberClassName,
                   )}
+                  data-diff-line-gutter
                   style={lineStyles.gutterStyle}
                 >
-                  {index + 1}
+                  <span className="w-10 px-1.5 text-right">
+                    {lineNumber?.oldLineNumber ?? ""}
+                  </span>
+                  <span className="w-10 px-1.5 text-right">
+                    {lineNumber?.newLineNumber ?? ""}
+                  </span>
                 </span>
               ) : null}
               <code

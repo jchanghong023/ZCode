@@ -19,15 +19,21 @@ export default plugin(({ matchUtilities, theme, addBase, addUtilities }) => {
         }
         // Tailwind 将 /50 等颜色修饰符传成 color-mix；保留它的额外 alpha。
         const mixed = value.match(
-          /^color-mix\(in oklab, (var\(--color-foreground-subt(?:le|lest)\)) ([\d.]+)%, transparent\)$/,
+          /^color-mix\(in oklab, (var\(--color-[a-z-]+\)) ([\d.]+)%, transparent\)$/,
         );
         const color = mixed?.[1] ?? value;
-        const tone =
-          color === "var(--color-foreground-subtle)"
-            ? "0.6"
-            : color === "var(--color-foreground-subtlest)"
-              ? "var(--lucide-subtlest-opacity)"
-              : null;
+        // muted-foreground / placeholder 在 styles.css 中只是 foreground-subtle 的别名。
+        // Bugfix: 只按 foreground-subtle 身份判断会漏掉这些别名，图标描边跳过 alpha 合成，
+        // 路径交叉处比同屏 subtle 图标更深。
+        const subtle =
+          color === "var(--color-foreground-subtle)" ||
+          color === "var(--color-muted-foreground)" ||
+          color === "var(--color-placeholder)";
+        const tone = subtle
+          ? "0.6"
+          : color === "var(--color-foreground-subtlest)"
+            ? "var(--lucide-subtlest-opacity)"
+            : null;
         const alpha = mixed ? `calc(${tone} * ${Number(mixed[2]) / 100})` : tone;
         return {
           "--lucide-stroke": tone ? "rgb(from currentColor r g b / 1)" : "currentColor",

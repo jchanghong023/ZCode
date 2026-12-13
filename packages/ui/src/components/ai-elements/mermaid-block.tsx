@@ -20,6 +20,8 @@ type MermaidRenderState =
     }
   | {
       status: "plaintext";
+      /** 区分真正空源码与解析失败，二者都回退源码但需要不同的可读说明。 */
+      reason: "empty" | "error";
     };
 
 export interface MermaidBlockProps extends HTMLAttributes<HTMLDivElement> {
@@ -274,6 +276,7 @@ export function MermaidBlock({
     if (!trimmedCode) {
       setRenderState({
         status: "plaintext",
+        reason: "empty",
       });
       onPreviewSvgChange?.(null);
       return;
@@ -284,6 +287,8 @@ export function MermaidBlock({
     const renderId = `zcode-mermaid-${renderIdPrefix}-${hashMermaidCode(renderKey)}`;
 
     void enqueueMermaidRender(async () => {
+      // 串行队列里排到已卸载/已变更的任务时直接跳过，避免旧图表占用渲染、拖慢当前图表。
+      if (cancelled) return { svg: "" };
       const renderer = mermaidPlugin.getMermaid(mermaidConfig);
       return renderer.render(renderId, trimmedCode);
     })
@@ -302,7 +307,7 @@ export function MermaidBlock({
         if (!cancelled) {
           // Mermaid 解析失败常见于模型流式输出未完成或用户粘贴了非标准语法。
           // 退回纯文本能保留内容可读，避免用错误面板打断聊天阅读。
-          setRenderState({ status: "plaintext" });
+          setRenderState({ status: "plaintext", reason: "error" });
           onPreviewSvgChange?.(null);
         }
       });
@@ -327,9 +332,27 @@ export function MermaidBlock({
           </div>
         ) : null}
         {renderState.status === "plaintext" ? (
-          <pre className="m-0 min-h-28 min-w-max bg-transparent font-mono text-foreground text-ui-base leading-relaxed">
-            {code}
-          </pre>
+          <div className="min-h-28">
+            <p
+              className={cn(
+                "m-0 text-ui-base",
+                renderState.reason === "error" ? "text-destructive" : "text-foreground-subtle",
+              )}
+              role={renderState.reason === "error" ? "alert" : undefined}
+            >
+              {intl.formatMessage({
+                id:
+                  renderState.reason === "empty"
+                    ? "codeBlock.mermaid.empty"
+                    : "codeBlock.mermaid.error",
+              })}
+            </p>
+            {code.trim() ? (
+              <pre className="m-0 min-w-max bg-transparent font-mono text-foreground text-ui-base leading-relaxed">
+                {code}
+              </pre>
+            ) : null}
+          </div>
         ) : null}
         {renderState.status === "ready" ? (
           <div

@@ -403,9 +403,12 @@ function StatusRow({ row }: { row: Extract<VirtualRow, { kind: "status" }> }) {
   }
 
   if (row.content === "error") {
+    // 虚拟行固定 STATUS_ROW_HEIGHT，长 error.message 换行会溢出被下一行遮住；
+    // 与 notice 行一致改为单行截断，全文留在 title 上可悬停查看。
     return (
       <div
-        className="rounded-xl bg-destructive px-5 py-2 text-ui-base text-destructive-foreground"
+        className="truncate rounded-xl bg-destructive px-5 py-2 text-ui-base text-destructive-foreground"
+        title={row.text}
         data-testid={testId(TID_PROMPT_SUGGESTION_STATUS, row.sectionId)}
         data-section-id={row.sectionId}
         data-status="error"

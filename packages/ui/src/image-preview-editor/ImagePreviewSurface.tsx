@@ -44,6 +44,7 @@ import {
   updateHistory,
   undoHistory,
   redoHistory,
+  commitAnnotationDraft,
   type Point,
   type Annotation,
   type AnnotationTool,
@@ -359,12 +360,14 @@ export function ImagePreviewSurface({
     // 真正的 cancel / 按住时失去捕获仍丢弃草稿，后续重复结束事件由 pointer 集合过滤。
     const completed =
       event.type === "pointerup" || (event.type === "lostpointercapture" && event.buttons === 0);
-    if (completed && mark)
-      commit(
-        gestureRef.current?.moving
-          ? history.present.map((a) => (a.id === mark.id ? mark : a))
-          : [...history.present, mark],
+    if (completed && mark) {
+      const next = commitAnnotationDraft(
+        history.present,
+        mark,
+        Boolean(gestureRef.current?.moving),
       );
+      if (next) commit(next);
+    }
     setCurrentDraft(null);
     gestureRef.current = null;
     pinch.current = null;
@@ -406,16 +409,12 @@ export function ImagePreviewSurface({
       if (dirty) {
         // Esc 可能发生在按住绘图期间：先固定可见笔画并释放捕获，防止弹窗背后继续移动或重复提交。
         const mark = draftRef.current;
-        const moving = gestureRef.current?.moving;
+        const moving = Boolean(gestureRef.current?.moving);
         if (mark)
-          setHistory((current) =>
-            updateHistory(
-              current,
-              moving
-                ? current.present.map((item) => (item.id === mark.id ? mark : item))
-                : [...current.present, mark],
-            ),
-          );
+          setHistory((current) => {
+            const next = commitAnnotationDraft(current.present, mark, moving);
+            return next ? updateHistory(current, next) : current;
+          });
         setCurrentDraft(null);
         gestureRef.current = null;
         pinch.current = null;
@@ -529,7 +528,7 @@ export function ImagePreviewSurface({
               type="button"
               title={intl.formatMessage({ id: "preview.image.resetZoom" })}
               onClick={() => setTransform({ scale: 1, offset: ZERO })}
-              className="min-w-10 text-center text-ui-sm"
+              className="min-w-10 rounded-md text-center text-ui-sm focus-visible:ring-2 focus-visible:ring-brand"
             >
               {Math.round(transform.scale * 100)}%
             </button>
@@ -562,7 +561,7 @@ export function ImagePreviewSurface({
               }),
             );
           }}
-          className="absolute inset-x-14 bottom-24 top-20 overflow-hidden sm:inset-x-16"
+          className="absolute inset-x-14 bottom-24 top-20 overflow-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand sm:inset-x-16"
           data-image-preview-viewport=""
           ref={viewportRef}
           onClick={(event) => {
@@ -656,6 +655,7 @@ export function ImagePreviewSurface({
           <Button
             variant="ghost"
             size="icon-lg"
+            className="pointer-coarse:size-12"
             title={intl.formatMessage({ id: "preview.image.annotate" })}
             aria-label={intl.formatMessage({ id: "preview.image.annotate" })}
             aria-expanded={editing}
@@ -702,7 +702,7 @@ export function ImagePreviewSurface({
             data-image-preview-save=""
             variant="outline"
             size="lg"
-            className="h-9 gap-2 whitespace-nowrap rounded-lg border-popover-border bg-popover px-4 text-ui-base font-medium text-foreground shadow-md hover:bg-menu-hover"
+            className="h-9 gap-2 whitespace-nowrap rounded-lg border-popover-border bg-popover px-4 text-ui-base font-medium text-foreground shadow-md hover:bg-menu-hover pointer-coarse:min-h-12"
             disabled={actionBusy || saving || crossOriginBlocked}
             title={
               crossOriginBlocked

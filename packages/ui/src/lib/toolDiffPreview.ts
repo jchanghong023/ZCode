@@ -16,9 +16,11 @@ function findStringField(value: unknown, keys: readonly string[]): string | unde
     return undefined;
   }
 
+  // Bugfix：删除型编辑的 new_string 常为空字符串/纯空白。字段在场就是有效的一侧，
+  // 不能因为内容为空而丢掉 before/after，否则删除选区无法显示红删差异（与 shared 实现一致）。
   for (const key of keys) {
     const candidate = value[key];
-    if (typeof candidate === "string" && candidate.trim()) {
+    if (typeof candidate === "string") {
       return candidate;
     }
   }

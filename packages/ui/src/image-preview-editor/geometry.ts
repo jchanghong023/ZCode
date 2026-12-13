@@ -45,6 +45,37 @@ export function zoomAtPoint(transform: Transform, scale: number, anchor: Point):
 export function updateHistory<T>(history: History<T>, present: T[]): History<T> {
   return { past: [...history.past, history.present], present, future: [] };
 }
+/**
+ * 松手提交草稿时的历史决策；返回 null 表示不应产生新历史。
+ * Bugfix: 矩形／椭圆／箭头只点击不拖动时包围盒为零、渲染不可见，过去仍无条件压栈，
+ * 使 dirty 误为 true（关闭时弹未保存确认、可能导出无变化的图片）；
+ * 选择模式拖动标注但指针实际未位移时，也不应留下一次"撤销后画面不变"的空历史。
+ */
+export function commitAnnotationDraft(
+  present: readonly Annotation[],
+  mark: Annotation,
+  moving: boolean,
+): Annotation[] | null {
+  if (moving) {
+    const current = present.find((item) => item.id === mark.id);
+    if (
+      !current ||
+      current.points.length !== mark.points.length ||
+      current.points.every((point, index) => {
+        const moved = mark.points[index]!;
+        return point.x === moved.x && point.y === moved.y;
+      })
+    )
+      return null;
+    return present.map((item) => (item.id === mark.id ? mark : item));
+  }
+  if (mark.tool !== "pen") {
+    const start = mark.points[0];
+    const end = mark.points.at(-1);
+    if (start && end && start.x === end.x && start.y === end.y) return null;
+  }
+  return [...present, mark];
+}
 export function undoHistory<T>(history: History<T>): History<T> {
   const previous = history.past.at(-1);
   return previous

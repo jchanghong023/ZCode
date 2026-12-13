@@ -51,12 +51,12 @@ export function formatShortcutBindingLabelParts(
   }
 
   const parts: string[] = [];
-  if (parsed.cmdOrCtrl || parsed.ctrl) {
+  // AltGr 在 Windows/Linux 上被报为 ctrl+alt 同按（bindings.ts 的匹配器要求两者都按下），
+  // 展示必须同时给出 Ctrl，否则用户按左 Alt+B 无响应，提示与实际绑定不符。
+  if (parsed.cmdOrCtrl || parsed.ctrl || parsed.altGr) {
     parts.push("Ctrl");
   }
-  if (parsed.altGr) {
-    parts.push("Alt");
-  } else if (parsed.alt) {
+  if (parsed.altGr || parsed.alt) {
     parts.push("Alt");
   }
   if (parsed.shift) {

@@ -56,13 +56,15 @@ export function getToolCallErrorText(
 ): string | undefined {
   const directError = readNonEmptyString(toolCall.error);
   if (directError) {
-    return directError;
+    // Bugfix：error/output.error 字段可能直接带着 <tool_use_error> 包装到达，
+    // 与 output 正文路径使用同一解包规则，避免同一张卡有的报错带标签、有的不带。
+    return normalizeWrappedErrorText(directError);
   }
 
   if (isRecord(toolCall.output)) {
     const outputError = readFirstStringField(toolCall.output, ["error", "message"]);
     if (outputError) {
-      return outputError;
+      return normalizeWrappedErrorText(outputError);
     }
   }
 
@@ -80,7 +82,7 @@ export function getToolCallErrorText(
     ? readFirstStringField(rawOutput, ["error", "message"])
     : undefined;
   if (rawOutputError) {
-    return rawOutputError;
+    return normalizeWrappedErrorText(rawOutputError);
   }
 
   const rawStatus = readNonEmptyString(toolCall.raw.status);

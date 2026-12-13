@@ -255,6 +255,11 @@
       color 160ms ease-out,
       border-color 160ms ease-out;
   }
+
+  /* 顶栏主题切换保护（ID 选择器）会覆盖上面的颜色过渡，钴蓝动效下显式恢复短过渡。 */
+  .theme-aireq-cobalt [data-aireq-color-motion] #aireq-navigation button {
+    transition-property: background-color, color, border-color, --aireq-control-wash, transform;
+  }
 }
 
 /* 工号入口、工作台与挂在 body 上的菜单／弹窗共用同一个性能模式开关。 */
@@ -323,7 +328,10 @@
       display: inline-block;
     }
 
-    & [data-aireq-motion-row]:hover [data-aireq-motion-cell] > button:not(:active, :disabled) {
+    /* 标题按钮嵌在单元格内的排版容器中，只匹配直属子元素永远命中不到标题。 */
+    & [data-aireq-motion-row]:hover
+      [data-aireq-motion-cell]
+      button:not(:active, :disabled):has([data-aireq-control-label]) {
       --aireq-control-shift: 2px 0;
     }
   }

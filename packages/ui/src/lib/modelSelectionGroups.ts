@@ -11,14 +11,11 @@ import { encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
 import { shouldShowModelVisionBadge } from "@/lib/modelVisionBadge.js";
 
 export interface ModelProviderGroupLabelOptions {
-  apiKeyLabel?: string;
   apiKeyBadgeLabel?: string;
-  codingPlanLabel?: string;
   codingPlanBadgeLabel?: string;
   startPlanLabel?: string;
   startPlanBadgeLabel?: string;
   teamPlanBadgeLabel?: string;
-  teamPlanFallbackLabel?: string;
 }
 
 export function buildRegistryModelSelectGroups(

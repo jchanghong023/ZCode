@@ -63,21 +63,15 @@ export interface SessionOpenResultFields extends SessionOpenTimingFields {
   mcpPendingAtInteractive?: boolean;
 }
 
-let reporter: SessionOpenArmsReporter | null = null;
-
+// 时间与计数指标都按非负取整发布；原先两个同体函数分别命名，易误以为计数有额外约束。
 function roundedNonNegative(value: number | undefined): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
-  return Math.round(value);
-}
-
-function positiveOrZeroInteger(value: number | undefined): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
   return Math.round(value);
 }
 
 function emit(
   payload: ArmsCustomEventPayload,
-  targetReporter: SessionOpenArmsReporter | null | undefined = reporter,
+  targetReporter: SessionOpenArmsReporter | null | undefined,
 ): void {
   if (!targetReporter) return;
   try {
@@ -133,13 +127,13 @@ export function buildSessionOpenResultArmsPayload(
     paint_to_interactive_ms: roundedNonNegative(identity.paintToInteractiveMs),
     cli_process_state: identity.cliProcessState,
     session_runtime_state: identity.sessionRuntimeState,
-    attempt_count: positiveOrZeroInteger(identity.attemptCount),
-    persisted_message_count: positiveOrZeroInteger(identity.persistedMessageCount),
-    snapshot_row_count: positiveOrZeroInteger(identity.snapshotRowCount),
-    snapshot_bytes: positiveOrZeroInteger(identity.snapshotBytes),
-    plugin_count: positiveOrZeroInteger(identity.pluginCount),
-    skill_count: positiveOrZeroInteger(identity.skillCount),
-    mcp_server_count: positiveOrZeroInteger(identity.mcpServerCount),
+    attempt_count: roundedNonNegative(identity.attemptCount),
+    persisted_message_count: roundedNonNegative(identity.persistedMessageCount),
+    snapshot_row_count: roundedNonNegative(identity.snapshotRowCount),
+    snapshot_bytes: roundedNonNegative(identity.snapshotBytes),
+    plugin_count: roundedNonNegative(identity.pluginCount),
+    skill_count: roundedNonNegative(identity.skillCount),
+    mcp_server_count: roundedNonNegative(identity.mcpServerCount),
     mcp_pending_at_interactive: identity.mcpPendingAtInteractive,
   };
   return {

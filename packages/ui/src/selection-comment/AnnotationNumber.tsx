@@ -33,7 +33,7 @@ export function AnnotationNumber({
       aria-hidden="true"
       data-annotation-number-variant={variant}
       className={cn(
-        "inline-flex size-4 shrink-0 select-none items-center justify-center rounded-full text-[10px] font-semibold leading-none tabular-nums transition-shadow",
+        "inline-flex size-4 shrink-0 select-none items-center justify-center rounded-full text-ui-xs font-semibold leading-none tabular-nums transition-shadow",
         variant === "comment" && "bg-icon-blue text-white",
         variant === "quote" && "border border-icon-blue bg-background text-icon-blue",
         variant === "sent-comment" && "bg-foreground-subtlest text-background",

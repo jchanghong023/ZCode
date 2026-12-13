@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type HTMLAttributes } from "react";
 import type { BundledTheme, ThemedToken } from "shiki";
+import type { PatchPreviewLineNumbers } from "@/lib/patchDiffPreview.js";
 import {
   getLightweightDiffLineParts,
   LightweightDiffPreview,
@@ -125,6 +126,7 @@ export interface HighlightedLightweightDiffPreviewProps extends Omit<
   >;
   language: string;
   lines: readonly string[];
+  lineNumbers?: readonly PatchPreviewLineNumbers[];
   path?: string;
   theme: BundledTheme;
 }
@@ -133,6 +135,7 @@ export function HighlightedLightweightDiffPreview({
   codePreviewSettings,
   language,
   lines,
+  lineNumbers,
   path,
   theme,
   ...props
@@ -151,6 +154,7 @@ export function HighlightedLightweightDiffPreview({
       data-lightweight-diff-highlight-language={language}
       data-lightweight-diff-highlight-theme={theme}
       data-lightweight-diff-highlighted={tokenizedCode ? "true" : "false"}
+      lineNumbers={lineNumbers}
       lines={lines}
       renderLineContent={(line, index) => (
         <HighlightedLightweightDiffCodeLine

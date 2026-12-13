@@ -289,6 +289,10 @@ export function MarkdownImage({
   }
 
   const openPreview = (event: MouseEvent<HTMLButtonElement>) => {
+    // 链接图片 [![alt](img)](href) 的内层预览按钮嵌在外层 <a> 里：不阻断冒泡和默认动作时，
+    // 一次单击会同时打开预览并触发外链跳转/文件打开。预览按钮自带完整语义，故在此收口。
+    event.preventDefault();
+    event.stopPropagation();
     const items = readPreviewGroup(event.currentTarget);
     setPreviewItems(items);
     setPreviewIndex(

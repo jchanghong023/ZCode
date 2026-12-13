@@ -314,7 +314,8 @@ export function MentionPlugin({
                   <span className="shrink-0 whitespace-nowrap text-ui-base font-medium text-foreground">
                     {item.label}
                   </span>
-                  <span className="min-w-0 truncate text-ui-xs text-foreground-subtlest">
+                  {/* subtlest 仅 40% 混合，不满足菜单浮层上次级文字 ≥4.5:1；描述升到 subtle 层级。 */}
+                  <span className="min-w-0 truncate text-ui-xs text-foreground-subtle">
                     {item.description}
                   </span>
                 </span>

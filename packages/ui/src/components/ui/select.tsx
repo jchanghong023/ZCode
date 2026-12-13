@@ -17,12 +17,15 @@ const selectTriggerVariants = cva(
         input:
           "border-input-border bg-input text-foreground hover:border-input-border-hover focus-visible:border-input-border-focused focus-visible:bg-input-focused focus-visible:ring-0",
         default: "border-transparent bg-primary text-primary-foreground hover:bg-primary/80",
+        // Bugfix：全局输入类控件不再叠加第二套 outline（见 styles.css），
+        // 非 input 变体必须自带焦点边框，否则键盘聚焦时看不到焦点
+        // （DESIGN「焦点表达由组件自有 border token 承担」）。
         outline:
-          "border-border bg-transparent text-foreground hover:bg-input/50 hover:text-foreground aria-expanded:bg-selected aria-expanded:text-foreground",
+          "border-border bg-transparent text-foreground hover:bg-input/50 hover:text-foreground focus-visible:border-input-border-focused aria-expanded:bg-selected aria-expanded:text-foreground",
         secondary:
-          "border-transparent bg-secondary text-foreground hover:bg-secondary/80 aria-expanded:bg-secondary aria-expanded:text-foreground",
+          "border-transparent bg-secondary text-foreground hover:bg-secondary/80 focus-visible:border-input-border-focused aria-expanded:bg-secondary aria-expanded:text-foreground",
         ghost:
-          "border-transparent bg-transparent text-foreground hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground",
+          "border-transparent bg-transparent text-foreground hover:bg-hover hover:text-foreground focus-visible:border-input-border-focused aria-expanded:bg-hover aria-expanded:text-foreground",
         destructive:
           "border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 aria-expanded:bg-destructive aria-expanded:text-destructive-foreground",
       },

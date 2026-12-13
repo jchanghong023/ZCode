@@ -11,14 +11,15 @@ export interface IntlInstance {
 function createIntl(): IntlInstance {
   return {
     formatMessage({ id }, values) {
-      let msg = UI_MESSAGES[id] ?? id;
-      if (values) {
-        for (const [key, val] of Object.entries(values)) {
-          // 参数是字面文本，不能把其中的 $&、$$ 等当作替换指令。
-          msg = msg.replaceAll(`{${key}}`, () => String(val));
-        }
+      const msg = UI_MESSAGES[id] ?? id;
+      if (!values) {
+        return msg;
       }
-      return msg;
+      // 参数是字面文本：单趟扫描占位符查表替换，已插入的值不会被后续参数再次当成占位符；
+      // 也不把参数里的 $&、$$ 当作替换指令。未提供的占位符保持原样。
+      return msg.replace(/\{([^{}]+)\}/g, (placeholder, key: string) =>
+        Object.hasOwn(values, key) ? String(values[key]) : placeholder,
+      );
     },
   };
 }

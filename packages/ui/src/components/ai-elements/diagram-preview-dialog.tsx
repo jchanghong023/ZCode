@@ -287,6 +287,8 @@ export function DiagramPreviewDialog({
     transform: DiagramViewportTransform;
   } | null>(null);
   const pinchGestureRef = useRef<PinchGestureState | null>(null);
+  // 用户手动缩放/平移后，窗口尺寸变化（含移动端浏览器栏收放）不再无条件回到整图。
+  const manuallyAdjustedRef = useRef(false);
   const [transform, setTransform] = useState<DiagramViewportTransform>(defaultTransform);
   const bindViewport = useCallback((viewport: HTMLDivElement | null) => {
     viewportRef.current = viewport;
@@ -294,6 +296,7 @@ export function DiagramPreviewDialog({
 
     const handleWheel = (event: WheelEvent) => {
       event.preventDefault();
+      manuallyAdjustedRef.current = true;
       if (event.ctrlKey) {
         const point = getViewportPoint(viewport, event.clientX, event.clientY);
         const factor = Math.exp(-event.deltaY * 0.01);
@@ -313,6 +316,7 @@ export function DiagramPreviewDialog({
   }, []);
 
   const fitToViewport = useCallback(() => {
+    manuallyAdjustedRef.current = false;
     const viewport = viewportRef.current;
     const content = contentRef.current;
     const svgElement = content?.querySelector("svg");
@@ -344,6 +348,7 @@ export function DiagramPreviewDialog({
       return;
     }
 
+    manuallyAdjustedRef.current = true;
     const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
     setTransform((current) => zoomDiagramAtPoint(current, center, current.scale * factor));
   }, []);
@@ -354,11 +359,13 @@ export function DiagramPreviewDialog({
       return;
     }
 
+    manuallyAdjustedRef.current = true;
     const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
     setTransform((current) => zoomDiagramAtPoint(current, center, scale));
   }, []);
 
   const reset = useCallback(() => {
+    manuallyAdjustedRef.current = false;
     const viewport = viewportRef.current;
     const content = contentRef.current;
     const svgElement = content?.querySelector("svg");
@@ -397,7 +404,11 @@ export function DiagramPreviewDialog({
       return;
     }
 
-    const handleResize = () => fitToViewport();
+    const handleResize = () => {
+      if (!manuallyAdjustedRef.current) {
+        fitToViewport();
+      }
+    };
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, [fitToViewport, open]);
@@ -469,20 +480,24 @@ export function DiagramPreviewDialog({
       const nextCenter = getPointerCenter(activePointers);
       const nextDistance = getPointerDistance(activePointers);
       const gesture = pinchGestureRef.current;
-      const viewportCenter = getViewportPoint(viewport, nextCenter.x, nextCenter.y);
+      // 以手势起始中心作缩放锚点，再整体平移当前中心与起始中心之差；
+      // 若改用当前中心作锚点又把位移加一次，内容会按 (1 - 缩放比) 漂离手指。
+      const anchor = getViewportPoint(viewport, gesture.center.x, gesture.center.y);
       const panDelta = {
         x: nextCenter.x - gesture.center.x,
         y: nextCenter.y - gesture.center.y,
       };
       const nextScale =
         gesture.transform.scale * (gesture.distance > 0 ? nextDistance / gesture.distance : 1);
-      const zoomed = zoomDiagramAtPoint(gesture.transform, viewportCenter, nextScale);
+      const zoomed = zoomDiagramAtPoint(gesture.transform, anchor, nextScale);
+      manuallyAdjustedRef.current = true;
       setTransform(panDiagram(zoomed, panDelta));
       return;
     }
 
     if (dragOriginRef.current) {
       const point = getViewportPoint(viewport, event.clientX, event.clientY);
+      manuallyAdjustedRef.current = true;
       setTransform(
         panDiagram(dragOriginRef.current.transform, {
           x: point.x - dragOriginRef.current.point.x,
@@ -492,11 +507,23 @@ export function DiagramPreviewDialog({
     }
   }, []);
 
-  const handlePointerEnd = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    activePointersRef.current.delete(event.pointerId);
-    dragOriginRef.current = null;
-    pinchGestureRef.current = null;
-  }, []);
+  const handlePointerEnd = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      activePointersRef.current.delete(event.pointerId);
+      pinchGestureRef.current = null;
+      const viewport = viewportRef.current;
+      const remainingPointer = activePointersRef.current.values().next().value;
+      // 捏合后先松开一根手指时，余指要能继续拖动，不能要求重新触摸。
+      dragOriginRef.current =
+        viewport && remainingPointer
+          ? {
+              point: getViewportPoint(viewport, remainingPointer.clientX, remainingPointer.clientY),
+              transform,
+            }
+          : null;
+    },
+    [transform],
+  );
 
   const transformStyle = useMemo(
     () => ({

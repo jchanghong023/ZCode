@@ -39,10 +39,28 @@ export function getComposerDraftStorageKey(workspacePath: string, workspaceIdent
   return `${STORAGE_KEY_PREFIX}${encodeURIComponent(workspaceKey)}`;
 }
 
+function parsePersistedDraftFile(rawValue: string): PersistedComposerDraftFile | null {
+  try {
+    const parsed = JSON.parse(rawValue) as Partial<PersistedComposerDraftFile>;
+    // scopes 必须是对象；数组也能通过 typeof "object"，会在这里被误当成键值表。
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.scopes !== "object" ||
+      parsed.scopes === null ||
+      Array.isArray(parsed.scopes)
+    ) {
+      return null;
+    }
+    return { version: 1, scopes: parsed.scopes };
+  } catch {
+    return null;
+  }
+}
+
 function readPersistedDraftFile(
   storage: StorageLike | null,
   key: string,
-): PersistedComposerDraftFile | null {
+): { file: PersistedComposerDraftFile | null; hasRawValue: boolean } {
   let rawValue: string | null = null;
   try {
     rawValue = storage?.getItem(key) ?? null;
@@ -53,18 +71,9 @@ function readPersistedDraftFile(
     });
   }
   if (!rawValue) {
-    return null;
+    return { file: null, hasRawValue: false };
   }
-
-  try {
-    const parsed = JSON.parse(rawValue) as Partial<PersistedComposerDraftFile>;
-    if (parsed.version !== 1 || typeof parsed.scopes !== "object" || parsed.scopes === null) {
-      return null;
-    }
-    return { version: 1, scopes: parsed.scopes };
-  } catch {
-    return null;
-  }
+  return { file: parsePersistedDraftFile(rawValue), hasRawValue: true };
 }
 
 export function clearPersistedComposerDraft(
@@ -74,8 +83,19 @@ export function clearPersistedComposerDraft(
   storage: StorageLike | null = getBrowserStorage(),
 ) {
   const key = getComposerDraftStorageKey(workspacePath, workspaceIdentity);
-  const file = readPersistedDraftFile(storage, key);
+  const { file, hasRawValue } = readPersistedDraftFile(storage, key);
   if (!file) {
+    // 键存在却解析/结构校验失败时也是“残留”，删除而非永久保留。
+    if (hasRawValue) {
+      try {
+        storage?.removeItem(key);
+      } catch (error) {
+        logger.warn("[chatComposerDraftStorage] 清理损坏的 composer 草稿持久化失败", {
+          error: error instanceof Error ? error.message : String(error),
+          key,
+        });
+      }
+    }
     return;
   }
   delete file.scopes[taskId ?? ROOT_COMPOSER_DRAFT_SCOPE_ID];

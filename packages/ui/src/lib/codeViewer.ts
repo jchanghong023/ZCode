@@ -22,7 +22,6 @@ import {
 
 export { buildUnifiedDiff } from "@/lib/toolDiffPreview.js";
 
-export const FILE_VIEWER_MAX_TEXT_BYTES = 256 * 1024;
 export interface FileCodeViewerSource extends CodeViewerWorkspaceScope {
   type: "file";
   title: string;
@@ -58,6 +57,11 @@ export interface PatchCodeViewerSource extends CodeViewerWorkspaceScope {
   title: string;
   path?: string;
   patch: string;
+  /**
+   * 补丁是否带可信文件坐标。由 old_string/new_string 等片段合成的补丁只有片段内序号，
+   * 标记为 false 后预览不显示虚构的文件行号。
+   */
+  lineNumbersKnown?: boolean;
 }
 
 export interface MultiFileDiffCodeViewerSource extends CodeViewerWorkspaceScope {

@@ -368,6 +368,7 @@ const zhCN: Record<string, string> = {
   "diff.preview.added": "新增行",
   "diff.preview.removed": "删除行",
   "diff.preview.truncatedLines": "Diff 预览已截断：为保持界面流畅，省略了 {count} 行。",
+  "diff.preview.noNewline": "文件末尾无换行",
   "sidePane.tabOverview": "搜索标签页",
   "sidePane.searchTabs": "搜索标签页...",
   "sidePane.openTabs": "打开的标签页",
@@ -726,7 +727,7 @@ const zhCN: Record<string, string> = {
   "chat.history.loadOlderMessages": "加载更早消息",
   "chat.pendingCommand.discarded": "CLI 重启前已提交的输入没有进入对话。请确认是否重新发送。",
   "chat.pendingCommand.resend": "重新发送",
-  "chat.pendingCommand.dismiss": "稍后",
+  "chat.pendingCommand.dismiss": "放弃",
   // 后台运行时（app-server）意外退出的会话横幅；0xE0000008 为系统内存不足。
   "chat.runtimeExit.outOfMemory":
     "后台运行时异常退出：系统内存不足，可能是其他程序占用了大量内存。正在运行的任务和子代理已中断。",
@@ -1390,6 +1391,7 @@ const zhCN: Record<string, string> = {
   "chat.send": "发送",
   "chat.scrollToBottom": "滚动到底部",
   "chat.message.sentByScheduledTask": "由定时任务发送",
+  "chat.message.sentByManualAutomation": "由自动化手动运行",
   "chat.message.restore": "恢复",
   "chat.message.copy": "复制",
   "chat.message.copy.copied": "已复制",
@@ -1578,7 +1580,7 @@ const zhCN: Record<string, string> = {
   "chat.composer.backgroundWorks.tooltipWorkflow": "打开运行中的工作流",
   // 唯一在跑的工作流直达详情页时，徽标如实说出落点。
   "chat.composer.backgroundWorks.tooltipWorkflowDetails": "打开工作流详情",
-  "chat.composer.backgroundWorks.tooltipMixed": "打开运行中的终端与智能体",
+  "chat.composer.backgroundWorks.tooltipMixed": "打开运行中的后台任务",
   "chat.composer.backgroundWorks.ariaLabel":
     "打开运行中的后台任务：Bash {bashCount} 个，工作流 {workflowCount} 个，子智能体 {subagentCount} 个，共 {count} 个",
   "chat.summaryPanel.goalIterationValue": "第 {count} 次迭代",
@@ -1749,9 +1751,6 @@ const zhCN: Record<string, string> = {
   "chat.toolCall.kind.webFetch": "网页抓取",
   "chat.toolCall.webFetch.fetching": "正在抓取",
   "chat.toolCall.kind.search": "搜索",
-  "chat.toolCall.kind.write": "写入",
-  "chat.toolCall.kind.edit": "编辑",
-  "chat.toolCall.kind.delete": "删除",
   "chat.toolCall.kind.terminal": "终端",
   "chat.toolCall.kind.skill": "技能",
   "chat.toolCall.kind.sessionContext": "会话上下文",
@@ -1764,7 +1763,6 @@ const zhCN: Record<string, string> = {
   "chat.toolCall.goal.label": "Goal",
   "chat.toolCall.edit.writing": "正在写入",
   "chat.toolCall.edit.wrote": "已写入",
-  "chat.toolCall.edit.updating": "更新中",
   "chat.toolCall.edit.updated": "已更新",
   "chat.toolCall.edit.deleting": "正在删除",
   "chat.toolCall.edit.deleted": "已删除",
@@ -2025,6 +2023,7 @@ const zhCN: Record<string, string> = {
   "chat.toolCall.workflow.list.empty": "这个项目里还没有保存过工作流",
   "chat.toolCall.workflow.list.invalid": "{count} 个文件无法解析",
   "chat.toolCall.workflow.list.invalidOne": "{count} 个文件无法解析",
+  "chat.toolCall.workflow.list.truncated": "只显示前 50 个工作流",
   // ListModels 的目录卡。
   "chat.toolCall.workflow.models.listing": "正在列出模型",
   "chat.toolCall.workflow.models.listed": "可用模型",
@@ -2697,6 +2696,7 @@ const zhCN: Record<string, string> = {
   "chat.permission.workflow.settings.model.noCatalogReason": "当前 agent 没有模型目录",
   "chat.permission.workflow.settings.model.leadDefault": "子代理默认运行在",
   "chat.permission.workflow.settings.model.noCatalogDefault": "子代理默认沿用会话模型",
+  "chat.permission.workflow.settings.model.catalogUnavailable": "模型目录读取失败",
   "chat.permission.workflow.settings.limit.lead": "最多",
   "chat.permission.workflow.settings.limit.trail": "个子代理同时运行",
   "chat.permission.workflow.settings.limit.none": "不设上限",

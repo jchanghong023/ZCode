@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/components/lib/utils.js";
+import { usePerformanceMode } from "@/hooks/usePerformanceMode.js";
 
 const FLIP_TRANSITION = {
   duration: 0.16,
@@ -114,7 +115,10 @@ export function FlipMetricValue({
   className?: string;
   animateInitial?: boolean;
 }) {
-  const reducedMotion = usePrefersReducedMotion();
+  const performanceMode = usePerformanceMode();
+  // Bugfix：应用内性能模式此前被忽略，数字仍以 rotateX 翻页；DESIGN「动效与性能边界」
+  // 要求性能模式停用空间动效，因此与系统 reducedMotion 取或，翻页开关仍看 animateInitial。
+  const reducedMotion = usePrefersReducedMotion() || performanceMode;
   const characters = useMemo(() => Array.from(value), [value]);
 
   return (

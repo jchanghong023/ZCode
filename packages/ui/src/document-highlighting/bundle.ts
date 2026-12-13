@@ -12,8 +12,13 @@ export { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 export async function createOnigurumaEngine(
   loadWasm?: Parameters<typeof createShikiOnigurumaEngine>[0],
 ): Promise<RegexEngine> {
+  // 调用方自带 WASM loader 时直接交给 Shiki：预取同源资产的失败不应让自定义加载链整链拒绝，
+  // 也不该在不用该资产时多编译一次。默认路径仍需先预编译，避免 Shiki 一次性缓存永久失败。
+  if (loadWasm) {
+    return createShikiOnigurumaEngine(loadWasm);
+  }
   await prepareOnigurumaWasm();
-  return createShikiOnigurumaEngine(loadWasm ?? import("shiki/wasm"));
+  return createShikiOnigurumaEngine(import("shiki/wasm"));
 }
 
 // 第三方 diff 库也从 shiki 根入口读取注册表；构建统一指向此受限 bundle，
@@ -38,7 +43,7 @@ export const bundledThemes = {
 export const createHighlighter = createBundledHighlighter({
   langs: bundledLanguages,
   themes: bundledThemes,
-  engine: () => createOnigurumaEngine(import("shiki/wasm")),
+  engine: () => createOnigurumaEngine(),
 });
 
 export const { codeToTokens, codeToHast, codeToHtml } =

@@ -27,8 +27,6 @@ export interface MentionItemData {
   /** 只用于候选展示；执行路径与 canonical 链接不依赖 root 名。 */
   rootName?: string;
   scope?: "built-in" | "workspace" | "user" | "plugin";
-  source?: "built-in" | "user" | "plugin";
-  model?: string;
 }
 
 export interface MentionItem {

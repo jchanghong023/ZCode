@@ -101,14 +101,15 @@ type MentionTextPart =
 
 /**
  * 将技能 slug（如 code-review）格式化为聊天气泡中的可读标题（Code Review）。
- * 已是包含空格的短语时原样返回，避免破坏用户自定义展示名。
+ * 含空白的展示名一律原样返回——`Code-Review Pro` 这类自定义名同时含空格与连字符，
+ * 旧守卫会把它当作 slug 拆词并压低后续单词大小写，破坏用户自定义展示名。
  */
 export function formatSkillMentionDisplayLabel(label: string): string {
   const t = label.trim();
   if (!t) {
     return label;
   }
-  if (t.includes(" ") && !t.includes("-") && !t.includes("_")) {
+  if (/\s/.test(t)) {
     return t;
   }
   const words = t.split(/[-_]/).filter(Boolean);

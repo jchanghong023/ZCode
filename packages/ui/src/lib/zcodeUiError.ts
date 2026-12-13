@@ -138,7 +138,8 @@ function collectMessageCandidates(error: unknown): string[] {
     return result;
   }
 
-  push(String(error));
+  // null/undefined/数字等标量不是可展示的错误文案；原先 String(error) 会让 "null"
+  // 抢先成为主提示，盖住 fallbackMessage 与 "Internal error"。
   return result;
 }
 

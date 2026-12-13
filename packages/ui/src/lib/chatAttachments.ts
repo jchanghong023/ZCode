@@ -35,6 +35,8 @@ const INLINE_VIDEO_ATTACHMENT_MAX_BYTES = Math.min(
   PROTOCOL_V4_LIMITS.attachmentMaxBytes,
 );
 const INLINE_TEXT_ATTACHMENT_MAX_CHARS = 64 * 1024;
+// UTF-8 一个码位最多 4 字节；有界读取按字符上限的 4 倍取字节，保证截断后仍能取满字符上限。
+const INLINE_TEXT_ATTACHMENT_MAX_BYTES = INLINE_TEXT_ATTACHMENT_MAX_CHARS * 4;
 
 export type ChatComposerAttachmentSourceKind = "clipboard-text" | "topic-history";
 
@@ -290,8 +292,10 @@ export function isMediaChatComposerAttachment(attachment: ChatComposerAttachment
 }
 
 async function readAttachmentText(file: File): Promise<string> {
-  const text = await file.text();
-  return text.length > INLINE_TEXT_ATTACHMENT_MAX_CHARS
-    ? `${text.slice(0, INLINE_TEXT_ATTACHMENT_MAX_CHARS)}\n\n[内容过长，已截断]`
-    : text;
+  // Bugfix: 过去直接 file.text() 读完整个文件再截断，附加 GB 级 .log/.txt 会先把全部内容
+  // 读进标签页内存；改为按上限字节切片后再按字符截断，保留原有截断后缀语义。
+  const bounded = file.size > INLINE_TEXT_ATTACHMENT_MAX_BYTES;
+  const text = await (bounded ? file.slice(0, INLINE_TEXT_ATTACHMENT_MAX_BYTES) : file).text();
+  if (!bounded && text.length <= INLINE_TEXT_ATTACHMENT_MAX_CHARS) return text;
+  return `${text.slice(0, INLINE_TEXT_ATTACHMENT_MAX_CHARS)}\n\n[内容过长，已截断]`;
 }

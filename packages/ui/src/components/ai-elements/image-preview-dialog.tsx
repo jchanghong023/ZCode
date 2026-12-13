@@ -96,8 +96,9 @@ export function ImagePreviewDialog({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
+        // 视频控件聚焦时方向键属于播放器原生快退/快进，不能同时切到上一条/下一条媒体。
         (event.target instanceof Element &&
-          event.target.closest("input,textarea,[contenteditable=true]"))
+          event.target.closest("input,textarea,[contenteditable=true],video"))
       )
         return;
       if (event.key === "ArrowLeft") navigate(-1);
