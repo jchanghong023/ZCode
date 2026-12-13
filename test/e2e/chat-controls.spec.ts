@@ -51,6 +51,13 @@ function controls(page: Page, isMobile: boolean) {
 
 type Chat = ReturnType<typeof controls>;
 
+async function clearDraft(chat: Chat) {
+  // fill("") 直接改 DOM 选区再发 Delete，Lexical 可能仍按编辑前的光标删除单字。
+  await chat.composer.press("ControlOrMeta+a");
+  await chat.composer.press("Backspace");
+  await expect(chat.composer).toBeEmpty();
+}
+
 async function chooseModel(chat: Chat, id: string) {
   await selectModel(chat.page, chat.isMobile, id);
   await expect(chat.model).toContainText(id);
@@ -281,12 +288,6 @@ test("OMP 下一条消息建议只填入草稿，手机点按只聚焦且空格�
     await expect(chat.composer).toHaveText("");
     await expect(suggestion).toBeVisible();
   };
-  const clearDraft = async () => {
-    // fill("") 直接改 DOM 选区再发 Delete，Lexical 可能仍按编辑前的光标删除单字。
-    await chat.composer.press("ControlOrMeta+a");
-    await chat.composer.press("Backspace");
-    await expect(chat.composer).toHaveText("");
-  };
 
   await expect(group).toBeHidden();
   await send(chat, prompt);
@@ -306,7 +307,7 @@ test("OMP 下一条消息建议只填入草稿，手机点按只聚焦且空格�
   await page.keyboard.insertText(isMobile ? " " : "!");
   await expect(group).toBeHidden();
   await expect(chat.composer).toHaveText(isMobile ? "M y own draft" : "M!y own draft");
-  await clearDraft();
+  await clearDraft(chat);
   await expect(suggestion).toBeVisible();
 
   await openRecent(page, isMobile);
@@ -347,7 +348,7 @@ test("OMP 下一条消息建议只填入草稿，手机点按只聚焦且空格�
         () => suggestion.click(),
       ];
   for (const accept of acceptWith) {
-    await clearDraft();
+    await clearDraft(chat);
     await expect(suggestion).toBeVisible();
     if (!isMobile) await chat.composer.focus();
     await accept();
@@ -625,8 +626,17 @@ test("触控选项或桌面 Enter 只补全；显式发送斜杠命令后获得�
   await chat.composer.pressSequentially("/ren");
   const completion = page.getByRole("option", { name: /^\/rename(?:\s|$)/ });
   await expect(completion).toBeVisible();
-  if (isMobile) await activate(completion, isMobile);
-  else await chat.composer.press("Enter");
+  if (isMobile) {
+    await activate(completion, isMobile);
+  } else {
+    await page.keyboard.press("Shift+Tab");
+    await expect(chat.composer).not.toBeFocused();
+    await expect(chat.composer).toHaveText("/ren");
+    await clearDraft(chat);
+    await chat.composer.pressSequentially("/ren");
+    await expect(completion).toBeVisible();
+    await chat.composer.press("Enter");
+  }
   await expect(completion).toBeHidden();
   await expect(chat.composer).toHaveText("/rename");
   await expect(heading).toHaveText(originalTitle);
@@ -860,7 +870,7 @@ test("真实项目 Skill 补全不发送，同一 SDK 命令可首发及继续�
   const anySkill = page.getByRole("option", { name: /^\/skill:/ }).first();
   await chat.composer.pressSequentially("/");
   await expect(anySkill).toBeVisible();
-  await chat.composer.fill("");
+  await clearDraft(chat);
   await chooseWorkspace(page, isMobile, workspace);
   const command = `/skill:${name}`;
   const namespacedCommand = `/skill:agents/${name}`;
@@ -871,10 +881,14 @@ test("真实项目 Skill 补全不发送，同一 SDK 命令可首发及继续�
   await chat.composer.pressSequentially("/");
   await expect(option).toBeVisible();
   await expect(namespacedOption).toBeVisible();
-  await chat.composer.pressSequentially("skill:chat-command");
+  await expect(page.getByText("暂无可用命令", { exact: true })).toBeVisible();
+  await chat.composer.pressSequentially("no-such-skill");
+  await expect(page.getByText("没有匹配的技能", { exact: true })).toBeVisible();
+  await clearDraft(chat);
+  await chat.composer.pressSequentially("/skill:chat-command");
   await expect(option).toBeVisible();
   if (isMobile) await activate(option, isMobile);
-  else await chat.composer.press("Enter");
+  else await chat.composer.press("Tab");
   await expect(chat.composer).toHaveText(command);
   await expect(option).toBeHidden();
   await expect(chat.turns).toHaveCount(0);
@@ -889,7 +903,9 @@ test("真实项目 Skill 补全不发送，同一 SDK 命令可首发及继续�
   await waitForReply(chat, later, "Chat Skill later activation verified.");
   await expect(chat.turns).toHaveCount(2);
   await expect(chat.composer).toBeEmpty();
-  await chat.composer.pressSequentially("/");
+  await chat.composer.focus();
+  await page.keyboard.insertText("、");
+  await expect(chat.composer).toHaveText("/");
   await expect(option).toBeVisible();
   await expect(namespacedOption).toBeVisible();
   await expect(page.getByRole("option", { name: /^\/session(?:\s|$)/ })).toBeVisible();

@@ -221,6 +221,21 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
         adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
         adb("shell", "wm", "dismiss-keyguard");
       }
+      adb("shell", "cmd", "statusbar", "expand-notifications");
+      try {
+        await expect
+          .poll(() => adb("exec-out", "uiautomator", "dump", "/dev/tty"))
+          .toContain('text="会话已完成"');
+        // 保留系统通知栏实际渲染的气泡；只看通知是否存在无法检出不透明圆底。
+        await test.info().attach("安卓系统完成通知图标", {
+          body: execFileSync("adb", ["-s", serial, "exec-out", "screencap", "-p"], {
+            timeout: 30_000,
+          }),
+          contentType: "image/png",
+        });
+      } finally {
+        adb("shell", "cmd", "statusbar", "collapse");
+      }
       stopReminder();
       await expect.poll(hasCompletion).toBe(false);
       const copy = timeline.getByRole("button", { name: "复制", exact: true }).last();

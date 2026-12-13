@@ -241,7 +241,9 @@ test("删除云龙需求先核对归属，取消无变化，确认后本页移�
 
     const row = page.getByRole("row").filter({ has: requirement(page, title) });
     await row.getByRole("button", { name: `更多操作 · ${title}`, exact: true }).click();
-    await page.getByRole("button", { name: "删除云龙需求", exact: true }).click();
+    const remove = page.getByRole("button", { name: "删除云龙需求", exact: true });
+    await expect(remove).toBeEnabled();
+    await remove.click();
     const confirm = page.getByRole("alertdialog", { name: "删除云龙需求？", exact: true });
     await expect(confirm).toContainText(fixture.project.name);
     await expect(confirm).toContainText(irId);
@@ -253,7 +255,7 @@ test("删除云龙需求先核对归属，取消无变化，确认后本页移�
     await expect(requirement(page, title)).toBeVisible();
 
     await row.getByRole("button", { name: `更多操作 · ${title}`, exact: true }).click();
-    await page.getByRole("button", { name: "删除云龙需求", exact: true }).click();
+    await remove.click();
     await confirm.getByRole("button", { name: "确认删除", exact: true }).click();
     await expect(confirm).toHaveCount(0);
     await expect(page).toHaveURL(url);

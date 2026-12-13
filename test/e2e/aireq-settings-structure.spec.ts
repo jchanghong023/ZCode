@@ -71,6 +71,41 @@ test("设置分区标题树一级、二级、三级不跳级", async ({ page }) 
   expectNoSkippedLevels(await headingOutline(instructions));
 });
 
+test("设置目录随窗口调整且紧凑布局保留分区导航", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await openSettings(page, "外观");
+  const settings = page.getByTestId("aireq-settings");
+  const sidebar = settings.getByRole("complementary");
+  const content = settings.locator("[data-settings-content-frame]");
+  const navigation = settings.getByRole("navigation", exact("设置分区"));
+  const sidebarWidth = () => sidebar.evaluate((node) => node.getBoundingClientRect().width);
+
+  await expect.poll(sidebarWidth).toBe(256);
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect.poll(sidebarWidth).toBe(68);
+
+  await page.setViewportSize({ width: 600, height: 700 });
+  await expect.poll(sidebarWidth).toBe(600);
+  await expect.poll(() => content.evaluate((node) => node.getBoundingClientRect().width)).toBe(600);
+  await expect
+    .poll(async () => (await navigation.boundingBox())!.y < (await content.boundingBox())!.y)
+    .toBe(true);
+  await navigation.getByRole("button", exact("项目配置")).click();
+  await expect(settings.getByRole("heading", { ...exact("项目配置"), level: 1 })).toBeVisible();
+});
+
+test("项目总览的项目选择器保持页面标题字号", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await page.getByRole("button", exact("项目总览")).click();
+  const picker = page.getByRole("heading", { level: 1 }).getByRole("combobox", exact("项目"));
+  for (const [width, size] of [[1280, "30px"], [900, "24px"]] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(picker).toHaveCSS("font-size", size);
+  }
+});
+
 test("设置搜索可选择目录分区，齿轮刷新后恢复最后选择", async ({ page }) => {
   await signIn(page);
   await openSettings(page, "外观");

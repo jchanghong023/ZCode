@@ -153,8 +153,17 @@ test("红区项目配置拒绝无效分支，确认丢弃后恢复原配置", as
   await expect(branch).toBeFocused();
   await expect(branch).toHaveValue("invalid branch");
 
+  await branch.fill("another invalid branch");
+  await branch.press("Escape");
+  const gate = page.getByRole("dialog", exact("保存更改？"));
+  await gate.getByRole("button", exact("保存并离开")).press("Enter");
+  await expect(gate).toBeHidden();
+  await expect(form.getByRole("alert")).toHaveText("请输入有效的默认分支名称。");
+  await expect(branch).toBeFocused();
+  await expect(branch).toHaveValue("another invalid branch");
+
   await form.getByRole("button", exact("取消")).click();
-  await page.getByRole("dialog", exact("保存更改？")).getByRole("button", exact("丢弃")).click();
+  await gate.getByRole("button", exact("丢弃")).click();
   await expect(form).toBeHidden();
   await expect(edit).toBeFocused();
   await edit.click();

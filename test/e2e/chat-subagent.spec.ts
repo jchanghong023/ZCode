@@ -6,6 +6,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { connectWebChatAgent, type WebChatAgent } from "@zcode/client/agent";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
 import {
+  PROTOCOL_V4_LIMITS,
   conversationTopicWireFrameSchema,
   webCommandAckSchema,
   webCommandsQueryResultSchema,
@@ -840,6 +841,9 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
       await expect(paired.getByText("Task", { exact: true })).toBeVisible();
       await expect(paired.getByText(summary, { exact: true })).toHaveCount(1);
     }
+    const finishedAvatar = task("agent-second-task").locator("[data-subagent-avatar]");
+    await expect(finishedAvatar).toHaveAttribute("data-expression", "happy");
+    await expect(finishedAvatar.locator("[data-subagent-completion-badge]")).toBeAttached();
   } finally {
     await independent.close();
   }
@@ -926,6 +930,122 @@ test("真实子代理失败和取消的终态、原对话刷新后仍可恢复",
   await expect(cancelledInput).toBeVisible();
   await expect(failedInput).toBeHidden();
   await expect(verified).toBeHidden();
+});
+
+test("子对话未知回执可确认结束，保留编辑且只在主动发送时使用新命令", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  const paths = e2ePaths("yellow");
+  const workspace = await createTaskWorkspace(paths.workspace);
+  const chat = taskChat(page, isMobile, workspace);
+  const edited = "E2E next child assignment. This is my edited draft.";
+  const sent: ChildInput[] = [];
+  let delayed: { id: number; deliver: () => void } | undefined;
+  let lateAck: WebCommandAck | undefined;
+  let queryId: number | undefined;
+  let lookup: WebCommandsQueryResult | undefined;
+
+  await page.clock.install();
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws/chat",
+    (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => {
+        const frame = rpcFrame(message);
+        if (frame?.tag === RequestType.Promise) {
+          if (frame.method === "sendConversationSubagentTextV4") {
+            const [request] = deserialize(frame.reader) as [ChildInput];
+            sent.push(request);
+            if (sent.length === 1) {
+              // 延迟真实请求，先让服务端如实返回未知，再让原命令的实际回执迟到。
+              delayed = { id: frame.id, deliver: () => server.send(message) };
+              return;
+            }
+          } else if (frame.method === "queryConversationCommandsV4" && delayed) {
+            const [request] = deserialize(frame.reader) as [ReceiptQuery];
+            if (request.commands.some(({ commandId }) => commandId === sent[0]?.commandId)) {
+              queryId = frame.id;
+            }
+          }
+        }
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        const frame = rpcFrame(message);
+        if (frame?.tag === ResponseType.PromiseSuccess) {
+          if (frame.id === delayed?.id) {
+            lateAck = webCommandAckSchema.parse(deserialize(frame.reader));
+          } else if (frame.id === queryId) {
+            lookup = webCommandsQueryResultSchema.parse(deserialize(frame.reader));
+          }
+        }
+        socket.send(message);
+      });
+    },
+  );
+
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  await chat.sendParent(parentPrompt);
+  await expect(chat.line(parentReply)).toBeVisible({ timeout: 45_000 });
+  await activate(chat.agent("task 1 · 已执行"), isMobile);
+  await expect(chat.line(childReply)).toBeVisible();
+  await chat.childInput.fill(followupPrompt);
+  await activate(chat.sendChild, isMobile);
+  await expect.poll(() => sent.length).toBe(1);
+  await page.clock.fastForward(PROTOCOL_V4_LIMITS.conversationQueryTimeoutMs);
+
+  const status = chat.main.getByRole("status").filter({ hasText: "发送结果待确认，草稿已保留。" });
+  const check = chat.main.getByRole("button", { name: "核对发送回执", exact: true });
+  const end = chat.main.getByRole("button", { name: "结束核对", exact: true });
+  await expect(status).toBeVisible();
+  await activate(check, isMobile);
+  const { sessionId, commandId } = sent[0]!;
+  await expect.poll(() => lookup).toEqual({
+    results: [{ key: { sessionId, commandId }, result: "unknown" }],
+  });
+  await expect(status).toBeVisible();
+  await chat.childInput.fill(edited);
+
+  const confirm = page.getByRole("alertdialog", { name: "结束发送回执核对？" });
+  await activate(end, isMobile);
+  await expect(confirm).toContainText("原消息可能已送达，再次发送可能造成重复。");
+  await activate(confirm.getByRole("button", { name: "取消", exact: true }), isMobile);
+  await expect(confirm).toBeHidden();
+  await expect(status).toBeVisible();
+  await expect(chat.childInput).toHaveText(edited);
+  await expect(chat.sendChild).toBeHidden();
+  expect(sent).toHaveLength(1);
+
+  await activate(end, isMobile);
+  await activate(confirm.getByRole("button", { name: "确认结束核对", exact: true }), isMobile);
+  await expect(confirm).toBeHidden();
+  await expect(status).toBeHidden();
+  await expect(chat.sendChild).toBeEnabled();
+  await expect(chat.childInput).toHaveText(edited);
+  expect(sent).toHaveLength(1);
+
+  delayed!.deliver();
+  await expect.poll(() => lateAck).toMatchObject({ commandId, status: "accepted" });
+  const parentJournal = await findParentJournal(paths.agentSessions, workspace, parentPrompt);
+  const childJournal = await childJournalForResult(parentJournal, "e2e-agent-task");
+  await expect
+    .poll(async () =>
+      (await journalMessages(childJournal)).some(({ text }) => text === followupReply),
+    )
+    .toBe(true);
+  await expect(chat.childInput).toHaveText(edited);
+  await expect(check).toBeHidden();
+  expect(sent).toHaveLength(1);
+
+  await activate(chat.sendChild, isMobile);
+  await expect(chat.childInput).toBeEmpty();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toMatchObject({ text: edited, sessionId, agentId: sent[0]!.agentId });
+  expect(sent[1]!.commandId).not.toBe(commandId);
+  await expect(chat.line(edited)).toHaveCount(1);
 });
 
 test("独立浏览器续写原生子对话；回执丢失后仅查询，不重复发送或泄露给其他父会话和入口", async ({

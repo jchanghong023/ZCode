@@ -306,8 +306,11 @@ for (const [zone, agent] of [
       if ((await toggle.getAttribute("aria-expanded", options)) !== "true") await toggle.click();
       await expect(summary.getByRole("button", { name: "撤销", exact: true })).toHaveCount(0);
       const review = summary.getByRole("button", { name: "审查", exact: true });
-      if ((await review.getAttribute("aria-expanded", options)) !== "true") await review.click();
-      await expect(summary.locator("[data-inline-diff-preview]")).toContainText("修改验收预览");
+      await review.press("Space");
+      const reviewDiff = summary.locator("[data-inline-diff-preview]");
+      await expect(reviewDiff).toContainText("修改验收预览");
+      await review.press("Enter");
+      await expect(reviewDiff).toHaveCount(0);
     }
     await expectReadOnlyDiff();
     await page.reload();

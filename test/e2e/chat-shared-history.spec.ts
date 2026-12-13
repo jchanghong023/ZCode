@@ -205,6 +205,48 @@ test("冷重读个人历史可查看 Markdown，普通附件仍只展示且拒�
   }
 });
 
+test("个人聊天历史的多网页元素附件显示完整名称和数量", async ({ page, isMobile }) => {
+  test.setTimeout(60_000);
+  const directory = await realpath(
+    await mkdtemp(join(e2ePaths("yellow").workspace, "chat-web-elements-")),
+  );
+  const chat = chatPage(page, isMobile, directory);
+  const title = "Chat history with page references";
+  const prompt = "Compare these page elements";
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, directory);
+  await chat.send(title);
+  await chat.expectTurn(title, 1);
+
+  // 通过真实会话写入旧版网页元素尾块，重开后走历史消息还原，不恢复旧采集入口。
+  const lines = [
+    prompt,
+    "",
+    "# Web page elements:",
+    "",
+    "## Element 1",
+    "URL: https://example.test/",
+    "Tag: button",
+    "## Element 2",
+    "URL: https://example.test/",
+    "Tag: a",
+  ];
+  await chat.composer.fill(prompt);
+  for (const line of lines.slice(1)) {
+    await chat.composer.press("Shift+Enter");
+    if (line) await page.keyboard.insertText(line);
+  }
+  await activate(page.getByRole("button", { name: "发送消息", exact: true }), isMobile);
+  await chat.expectTurn(prompt, 2);
+
+  await page.reload();
+  await chat.open(title);
+  const label = page.getByTestId("web-element-context-chip").getByText("2 个网页元素", {
+    exact: true,
+  });
+  await expect(label).toBeVisible();
+});
+
 test("删除会话可取消，确认后删除 OMP 日志并返回新会话", async ({ page, isMobile }) => {
   const { workspace, agentSessions } = e2ePaths("yellow");
   const directory = await realpath(await mkdtemp(join(workspace, "delete-chat-")));

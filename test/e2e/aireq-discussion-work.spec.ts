@@ -121,6 +121,17 @@ for (const [zone, agent] of [
     await page.setViewportSize({ width: 1440, height: 900 });
     await startDiscussionProject(page, zone, project);
     const chat = await openDiscussion(page, agent, todoIR);
+    // 浏览器上下文隔离不清除已共享的 IR 讨论；用产品入口从空历史开始验证未知用量。
+    const clear = chat.composerGroup.getByRole("button", { name: "清空聊天记录", exact: true });
+    if (await clear.isEnabled()) {
+      await clear.click();
+      await page
+        .getByRole("alertdialog", { name: "清空这场讨论的聊天记录？", exact: true })
+        .getByRole("button", { name: "清空聊天记录", exact: true })
+        .click();
+      await expect(clear).toBeDisabled();
+      await expect(chat.composer).toBeEditable();
+    }
     const ring = sessionStatusTrigger(chat.composerGroup);
     const panel = page
       .locator('[data-slot="hover-card-content"]')

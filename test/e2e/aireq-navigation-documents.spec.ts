@@ -1742,6 +1742,36 @@ test("两条 IR 独立文档、真实分栏拖动、滚动和路径经标签切�
       await expect.poll(async () => (await box(pane)).width).toBeGreaterThan(paneBox.width + 35);
       await expect(requirement(page, titles[0])).toBeInViewport();
 
+      const expandedDivider = await box(divider);
+      const dividerCenterY = expandedDivider.y + expandedDivider.height / 2;
+      await page.mouse.move(expandedDivider.x + expandedDivider.width / 2, dividerCenterY);
+      await page.mouse.down();
+      await page.mouse.move(leftBox.x + 360, dividerCenterY, { steps: 5 });
+      await page.mouse.up();
+      const progressFilter = table.getByRole("button", { name: "筛选 进展", exact: true });
+      const titleHeading = table
+        .getByRole("columnheader")
+        .filter({ has: table.getByRole("button", { name: "标题", exact: true }) });
+      const foldedProgressFilter = titleHeading.getByRole("button", {
+        name: "筛选 进展",
+        exact: true,
+      });
+      await expect(foldedProgressFilter).toBeVisible();
+      const firstRow = table.getByRole("row").filter({ has: requirement(page, titles[0]) });
+      const titleCell = firstRow.getByRole("rowheader");
+      await expect(titleCell.getByText("分析", { exact: true })).toBeVisible();
+      await expect(titleCell.getByText("停留时间", { exact: true })).toBeAttached();
+
+      const narrowDivider = await box(divider);
+      await page.mouse.move(narrowDivider.x + narrowDivider.width / 2, dividerCenterY);
+      await page.mouse.down();
+      await page.mouse.move(expandedDivider.x + expandedDivider.width / 2, dividerCenterY, {
+        steps: 5,
+      });
+      await page.mouse.up();
+      await expect(progressFilter).toBeVisible();
+      await expect(foldedProgressFilter).toHaveCount(0);
+
       const materialPath = `docs/areq/${records[0].businessNo}/requirements.md`;
       const path = pane.getByRole("button", { name: "文件路径", exact: true });
       await path.click();
@@ -1841,6 +1871,9 @@ test("已关闭文档的迟到响应不接管活跃 IR；云龙原文读取失�
         exact: true,
       });
       await expect(originalTabPanel.getByText(`${titles[0]}原文`, { exact: true })).toBeVisible();
+      const divider = page.getByRole("separator", { name: "调整讨论区与文档宽度", exact: true });
+      await divider.focus();
+      await expect(divider).toBeFocused();
       await workspace.getByRole("button", { name: "返回需求共创", exact: true }).click();
       await expect(total(page, "共 2 条需求")).toBeVisible();
       const read = hold("readWorkflow");

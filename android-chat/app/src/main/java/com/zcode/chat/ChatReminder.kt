@@ -34,7 +34,8 @@ private const val STOP = "com.zcode.chat.STOP_REMINDER"
 
 private fun Context.notification(title: String) =
     NotificationCompat.Builder(this, CHANNEL)
-        .setSmallIcon(R.drawable.ic_chat)
+        // 系统按透明度着色；使用带圆底的启动器图标会盖住气泡轮廓。
+        .setSmallIcon(R.drawable.ic_chat_notification)
         .setContentTitle(title)
         .setSilent(true)
         .setContentIntent(PendingIntent.getActivity(
@@ -49,7 +50,7 @@ private fun Context.completion(id: String): android.app.Notification {
     )
     return notification("会话已完成")
         .setDeleteIntent(cancel)
-        .addAction(R.drawable.ic_chat, "停止提醒", cancel)
+        .addAction(R.drawable.ic_chat_notification, "停止提醒", cancel)
         .build()
 }
 

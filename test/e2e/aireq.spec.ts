@@ -221,11 +221,16 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     const ownerCell = row.getByRole("button", { name: "编辑当前责任人", exact: true });
     await ownerCell.click();
     const ownerEditor = page.getByRole("dialog", { name: "编辑当前责任人", exact: true });
-    await pickDirectoryPerson(
-      page,
-      ownerEditor.getByRole("button", { name: "当前责任人", exact: true }),
-      "a00000008",
+    await ownerEditor.getByRole("button", { name: "当前责任人", exact: true }).click();
+    const ownerSearch = page.getByRole("combobox", { name: "搜索人员", exact: true });
+    await expect(ownerSearch).toHaveAccessibleDescription(
+      "可用 8 位数字或 wx 加 7 位数字搜索工号。",
     );
+    await ownerSearch.fill("00000008");
+    await page
+      .getByRole("option")
+      .filter({ has: page.getByText("00000008", { exact: true }) })
+      .click();
     await ownerEditor.getByRole("button", { name: "保存", exact: true }).click();
     await expect(ownerEditor).toBeHidden();
     await expect(ownerCell).toHaveText("00000008");

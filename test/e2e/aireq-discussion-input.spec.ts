@@ -25,6 +25,11 @@ const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=",
   "base64",
 );
+// 最小的单页 PDF；验证附件仍能发送，但不再承诺没有阅读器的预览。
+const pdf = Buffer.from(
+  "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAxMDAgMTAwXSA+PgplbmRvYmoKeHJlZgowIDQKMDAwMDAwMDAwMCA2NTUzNSBmCjAwMDAwMDAwMDkgMDAwMDAgbiAKMDAwMDAwMDA1OCAwMDAwMCBuIAowMDAwMDAwMTE1IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNCAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKMTg2CiUlRU9GCg==",
+  "base64",
+);
 const largePng = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAl0lEQVR4nO3QMREAIBDAsPeFO0SzgowMdMje66x97s9GB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoD1wkSKGOtOOZgAAAABJRU5ErkJggg==",
   "base64",
@@ -512,6 +517,7 @@ for (const [zone, agent, reader] of [
     const chat = await openDiscussion(page, agent, imageIR);
     const draft = "AIReq E2E PNG attachment";
     const fileName = "discussion-browser.png";
+    const pdfName = "discussion-reference.pdf";
     await chat.composer.fill(draft);
     const add = chat.workspace.getByRole("button", { name: "添加", exact: true });
     await add.click();
@@ -520,11 +526,12 @@ for (const [zone, agent, reader] of [
       page.waitForEvent("filechooser"),
       page.getByRole("button", { name: "上传文件", exact: true }).press("Enter"),
     ]);
-    await chooser.setFiles({
-      name: fileName,
-      mimeType: "image/png",
-      buffer: png,
-    });
+    await chooser.setFiles([
+      { name: fileName, mimeType: "image/png", buffer: png },
+      { name: pdfName, mimeType: "application/pdf", buffer: pdf },
+    ]);
+    await expect(chat.composerGroup.getByText(pdfName, { exact: true })).toBeVisible();
+    await expect(chat.composerGroup.getByRole("button").filter({ hasText: pdfName })).toHaveCount(0);
     const draw = chat.composerGroup.getByRole("button", { name: "画图", exact: true });
     await expect(draw).toBeVisible();
     const drawBox = (await draw.boundingBox())!;
@@ -584,6 +591,8 @@ for (const [zone, agent, reader] of [
 
       await chat.send.click();
       await expect(submitted).toHaveCount(1);
+      await expect(submitted.getByText(pdfName, { exact: true })).toBeVisible();
+      await expect(submitted.getByRole("button").filter({ hasText: pdfName })).toHaveCount(0);
       await expect(
         other.timeline.getByText("AIReq PNG attachment received.", { exact: true }),
       ).toBeVisible({ timeout: 30_000 });
@@ -628,7 +637,12 @@ for (const [zone, agent, reader] of [
       expect(editedBytes.slice(0, 8)).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
       expect(editedBytes).not.toEqual(sketchBytes);
       await expect(other.timeline.getByAltText(editedName, { exact: true })).toHaveCount(0);
-      await chat.composerGroup.getByRole("button", { name: `移除附件：${editedName}` }).click();
+      await chat.composerGroup
+        .locator("[data-composer-attachment-kind]")
+        .filter({ has: page.getByAltText(editedName, { exact: true }) })
+        .getByRole("button", { name: "移除附件", exact: true })
+        .click();
+      await expect(editedImage).toHaveCount(0);
 
       // 单附件真实断链：只让目标 ref 的读取失败，正常重连后必须显式点击同一引用才重试。
       arm();
@@ -692,6 +706,19 @@ for (const [zone, agent, reader] of [
   });
 
   if (zone === "yellow") {
+    test("黄区讨论：不支持浏览器语音识别时不显示语音入口", async ({ page }) => {
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "SpeechRecognition", { value: undefined });
+        Object.defineProperty(window, "webkitSpeechRecognition", { value: undefined });
+      });
+      await startDiscussionProject(page, zone, project);
+      const chat = await openDiscussion(page, agent, commandIR);
+      await expect(chat.composer).toBeEditable();
+      await expect(
+        chat.composerGroup.getByRole("button", { name: "语音输入", exact: true }),
+      ).toHaveCount(0);
+    });
+
     // 真实识别服务在离线 E2E 不可用；成功、迟到、失败、切换由 voice-transcript UT 覆盖并如实报告。
     test("黄区讨论：语音入口可取消且不改动草稿、不自动发送", async ({ page }) => {
       await startDiscussionProject(page, zone, project);

@@ -118,7 +118,10 @@ test("最近讨论跨项目显示本人和他人的讨论，按运行与参与�
     await active.click();
     await expect(page).toHaveURL((url) => url.searchParams.get("aireqIr") === runningIR.id);
     await expect(discussionControls(page, "需求").composer).toBeEditable();
-    await page.reload();
+    const sharedLink = new URL(page.url());
+    sharedLink.searchParams.delete("aireqAgent");
+    await page.goto(sharedLink.href);
+    await expect(discussionControls(page, "需求").composer).toBeEditable();
     const reloaded = await openRecent(page);
     const current = reloaded.getByRole("menuitem", { name: /导出 DRC 分类摘要/ });
     await expect(current).toHaveAttribute("aria-current", "page");
@@ -135,7 +138,8 @@ test("最近讨论跨项目显示本人和他人的讨论，按运行与参与�
     await expect(previous).toBeFocused();
     await expect(current).toBeVisible();
     const next = holdReply("listRecentAIReqDiscussions");
-    await reloaded.getByRole("menuitem", { name: "重试刷新", exact: true }).click();
+    // 用键盘重试，不把鼠标留在即将卸载的菜单项上。
+    await reloaded.getByRole("menuitem", { name: "重试刷新", exact: true }).press("Enter");
     const retry = await next;
     await expect(status).toContainText("正在重试");
     await expect(current).toBeVisible();
@@ -146,9 +150,11 @@ test("最近讨论跨项目显示本人和他人的讨论，按运行与参与�
 
     // 不点击重试，失败后保留成功列表、焦点和原更新时间，直到自动重读恢复。
     await previous.focus();
+    await expect(previous).toBeFocused();
     const failedAgain = await holdReply("listRecentAIReqDiscussions");
     failedAgain.fail();
     await expect(status).toContainText("刷新失败。上次更新");
+    await expect(previous).toBeFocused();
     const lastRead = await status.locator("time").getAttribute("datetime");
     const automatic = await holdReply("listRecentAIReqDiscussions");
     await expect(status).toContainText("正在重试");

@@ -197,6 +197,13 @@ test("SR 对象链接定位对应文档，筛选、展开和详情仍指向原 I
     "时序数据采集 · 规格 · 技术方案",
   );
 
+  // 旧链接省略 Agent 时仍进入红区方案讨论，并保留 SR 定位。
+  link.searchParams.delete("aireqAgent");
+  await page.goto(link.href);
+  await expect(chat.composer).toBeEditable();
+  await expect(page).toHaveURL((url) => url.searchParams.get("aireqAgent") === "solution");
+  await expect(material).toHaveAttribute("data-material-path", designPath);
+
   // 展开完整视图仍定位同一对象文档。
   await page.getByRole("button", exact("完整视图")).click();
   await expect(material).toHaveAttribute("data-material-path", designPath);

@@ -63,7 +63,9 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
   const { workspace: root, home, configRoot, agentSessions } = e2ePaths("yellow");
   const workspace = await realpath(await mkdtemp(join(root, "tools-")));
   const readToken = `E2E_PARENT_TOOL_PROOF_${randomBytes(16).toString("hex")}`;
-  await writeFile(join(workspace, "parent-tool.txt"), `${readToken}\n`);
+  await writeFile(join(workspace, "parent-tool.txt"), readToken);
+  await mkdir(join(workspace, "parent-directory"));
+  await writeFile(join(workspace, "parent-directory", "child.txt"), "Directory read fixture.");
   const assistantMessage = `VidaiMock E2E tool finished. ${readToken}`;
   await page.goto("/chat");
 
@@ -89,9 +91,7 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
   await expect(stop).toBeHidden();
   await expect(modelPicker).toBeEnabled();
   await expect(chat.getByRole("group", { name: "代理对话", exact: true })).toHaveCount(0);
-  expect((await readFile(join(workspace, "parent-tool.txt"), "utf8")).trim()).toBe(
-    "E2E_PARENT_TOOLS_EDITED_SEED",
-  );
+  expect(await readFile(join(workspace, "parent-tool.txt"), "utf8")).toBe("");
   expect((await readFile(join(workspace, "parent-tools-output.txt"), "utf8")).trim()).toBe(
     "E2E_PARENT_TOOLS_EDITED_OUTPUT",
   );
@@ -111,6 +111,7 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
   await thinking.click();
   await expect(timeline.getByText(reasoning, { exact: true })).toBeVisible();
   const read = timeline.getByTestId("chat-tool-call-block-e2e-parent-read");
+  const readDirectory = timeline.getByTestId("chat-tool-call-block-e2e-parent-read-directory");
   const write = timeline.getByTestId("chat-tool-call-block-e2e-parent-write");
   const edit = timeline.getByTestId("chat-tool-call-block-e2e-parent-edit");
   // Compact conversation layouts hide the kind labels, not the native records.
@@ -120,6 +121,10 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
   }
   async function expectFilePaths() {
     await expect(read.getByText("parent-tool.txt", { exact: true })).toBeVisible();
+    await expect(readDirectory.getByText("parent-directory", { exact: true })).toBeVisible();
+    // 文件夹图标必须与普通文本文件不同；实时及重开后的 Read 都来自这次原生目录读取。
+    const fileIcon = await read.locator("img").getAttribute("src");
+    await expect(readDirectory.locator("img")).not.toHaveAttribute("src", fileIcon!);
     await expect(write.getByText("parent-tools-output.txt", { exact: true })).toBeVisible();
     await expect(edit.getByText("parent-tool.txt", { exact: true })).toBeVisible();
     await expect(edit.getByText("parent-tools-output.txt", { exact: true })).toBeVisible();
@@ -130,10 +135,13 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
     );
     await expandControl(edit.getByRole("button", { name: toolToggle }).first());
     for (const [path, text, other] of [
-      ["parent-tool.txt", "E2E_PARENT_TOOLS_EDITED_SEED", "E2E_PARENT_TOOLS_EDITED_OUTPUT"],
-      ["parent-tools-output.txt", "E2E_PARENT_TOOLS_EDITED_OUTPUT", "E2E_PARENT_TOOLS_EDITED_SEED"],
+      ["parent-tool.txt", readToken, "E2E_PARENT_TOOLS_EDITED_OUTPUT"],
+      ["parent-tools-output.txt", "E2E_PARENT_TOOLS_EDITED_OUTPUT", readToken],
     ] as const) {
       const toggle = edit.getByRole("button", { name: toolToggle }).filter({ hasText: path });
+      if (path === "parent-tool.txt") {
+        await expect(toggle.getByText("-1", { exact: true })).toBeVisible();
+      }
       await expandControl(toggle);
       const detail = edit.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
       await expect(detail.locator("[data-inline-diff-preview]")).toContainText(text);
@@ -149,10 +157,14 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
       .locator("[title]")
       .filter({ hasText: "parent-tools-output.txt" })
       .getByRole("button", { name: "审查", exact: true });
-    await expandControl(review);
-    await expect(summary.locator("[data-inline-diff-preview]")).toContainText(
-      "E2E_PARENT_TOOLS_EDITED_OUTPUT",
-    );
+    if (isMobile) await expandControl(review);
+    else await review.press("Enter");
+    const reviewDiff = summary.locator("[data-inline-diff-preview]");
+    await expect(reviewDiff).toContainText("E2E_PARENT_TOOLS_EDITED_OUTPUT");
+    if (!isMobile) {
+      await review.press("Space");
+      await expect(reviewDiff).toHaveCount(0);
+    }
   }
   await expectFilePaths();
 
@@ -206,8 +218,15 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
       if (id === "e2e-parent-bash") {
         const scroll = detail.getByTestId("bash-output-scroll");
         await scroll.focus();
+        await scroll.press("Home");
+        await expect(scroll).toHaveAttribute("data-scroll-mask", "bottom");
+        const bottomFade = await scroll.evaluate((element) => getComputedStyle(element).maskImage);
+        expect(bottomFade).toContain("linear-gradient");
         await scroll.press("End");
         await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+        await expect(scroll).toHaveAttribute("data-scroll-mask", "top");
+        await expect(scroll).toHaveCSS("mask-image", /linear-gradient/);
+        await expect(scroll).not.toHaveCSS("mask-image", bottomFade);
       }
     }
   }
@@ -252,6 +271,9 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
     await activate(readSummary, isMobile);
   }
   await expect(readSummary).not.toHaveAccessibleName(/路径未知/);
+  // TUI 日志可能没有计时，但重开仍须能读到同一轮保存的思考正文。
+  await expandControl(toolTurn.getByRole("button", { name: /^思考(?: 持续了.*)?$/ }));
+  await expect(toolTurn.getByText(reasoning, { exact: true })).toBeVisible();
   await expectFilePaths();
   await expectBashOutput();
 });

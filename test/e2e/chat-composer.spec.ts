@@ -437,7 +437,8 @@ test("@ 打开文件提及，持续输入相对路径并按项目搜索", async 
   await mkdir(join(first, "src", "deep"), { recursive: true });
   await writeFile(join(first, "src", "deep", filename), "Nested file");
   await writeFile(join(first, filename), "Same name outside src");
-  await writeFile(join(second, "mention-reference-other.txt"), "Second workspace");
+  const otherFilename = "mention-reference (other).txt";
+  await writeFile(join(second, otherFilename), "Second workspace");
 
   const sends = observeSends(page);
   await page.goto("/chat");
@@ -453,7 +454,10 @@ test("@ 打开文件提及，持续输入相对路径并按项目搜索", async 
 
   await page.keyboard.press("Backspace");
   await page.keyboard.insertText("@src");
-  const option = panel.getByRole("option").filter({ hasText: "src/deep/mention-reference.txt" });
+  const option = panel.getByRole("option", {
+    name: `${filename} src/deep/ ${basename(first)}`,
+    exact: true,
+  });
   await expect(option).toBeInViewport();
   await page.keyboard.insertText("/");
   await expect(chat.composer).toHaveText("@src/");
@@ -462,17 +466,29 @@ test("@ 打开文件提及，持续输入相对路径并按项目搜索", async 
   await expect(chat.composer).toHaveText("@src/deep/mention-ref");
   await expect(option).toBeInViewport();
   await expect(panel.getByRole("option")).toHaveCount(1);
+  // 在路径中间重新键入字符：候选按光标前缀搜索，点选须吃掉光标后的同一 token。
+  for (let index = 0; index < "/deep/mention-ref".length; index++) {
+    await page.keyboard.press("ArrowLeft");
+  }
+  await page.keyboard.press("Backspace");
+  await page.keyboard.insertText("c");
+  await expect(chat.composer).toHaveText("@src/deep/mention-ref");
+  await expect(option).toBeInViewport();
   if (isMobile) await option.tap();
   else await page.keyboard.press("Enter");
   await expect(panel).toBeHidden();
   await expect(chat.composer.locator('[data-mention-category="files"]')).toHaveText(filename);
+  await expect(chat.composer).toHaveText(filename);
   expect(sends).toEqual([]);
 
   await applyProject(page, chat, isMobile, second);
-  await chat.composer.fill("");
+  await chat.composer.press("ControlOrMeta+a");
+  await chat.composer.press("Backspace");
+  await expect(chat.composer).toBeEmpty();
   await page.keyboard.insertText("@mention-ref");
-  const otherFilename = "mention-reference-other.txt";
-  const otherOption = panel.getByRole("option").filter({ hasText: otherFilename });
+  const otherOption = panel.getByRole("option").filter({
+    has: page.getByText(otherFilename, { exact: true }),
+  });
   await expect(otherOption).toBeInViewport();
   await expect(panel.getByRole("option")).toHaveCount(1);
   await activate(otherOption, isMobile);
@@ -480,6 +496,11 @@ test("@ 打开文件提及，持续输入相对路径并按项目搜索", async 
   expect(sends).toEqual([]);
   await activate(chat.send, isMobile);
   await expect(turnReply(chat, otherFilename)).toBeVisible({ timeout: 30_000 });
+  const bubble = chat.timeline.locator("[data-v4-user-input-bubble]").filter({
+    hasText: otherFilename,
+  });
+  await expect(bubble.getByText(otherFilename, { exact: true })).toBeVisible();
+  await expect(bubble).toHaveText(otherFilename);
   expect(sends).toEqual(["createSession"]);
 });
 
@@ -521,6 +542,33 @@ test("@ 和 # 插入真实对话引用，$ 使用当前 OMP Skill 目录", async
   await startDraft(page, chat, isMobile);
   await applyProject(page, chat, isMobile, first);
   await selectMention("$", "mention-skill", "mention-skill-first", "mention-skill-second");
+});
+
+test("# 会话候选的无标题回退使用中文", async ({ page, isMobile }) => {
+  const workspace = await createProject();
+  const chat = chatControls(page);
+  const prefixOnlyTitle = `#sess_prefix_only_${basename(workspace)}`;
+  const sends = observeSends(page);
+  await page.goto("/chat");
+  await applyProject(page, chat, isMobile, workspace);
+  await chat.composer.fill(prefixOnlyTitle);
+  await activate(chat.send, isMobile);
+  await expect(chat.timeline.getByText(modelReply, { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  await startDraft(page, chat, isMobile);
+  await activate(chat.composer, isMobile);
+  await page.keyboard.insertText(prefixOnlyTitle);
+  const panel = chat.main.locator('[data-trigger="#"]');
+  // 保留原标题供搜索，并检验刚创建的会话（而非其他同样无标题的会话）。
+  const option = panel.getByRole("option").filter({
+    has: page.getByText(basename(workspace), { exact: true }),
+  });
+  await expect(option.getByText("新任务", { exact: true })).toBeVisible();
+  await activate(option, isMobile);
+  await expect(chat.composer.locator('[data-mention-category="sessions"]')).toHaveText("新任务");
+  expect(sends).toEqual(["createSession"]);
 });
 
 test("真实 Skill 候选随项目切换，/ren 补全独立保留且不发送", async ({ page, isMobile }) => {
