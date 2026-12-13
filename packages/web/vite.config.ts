@@ -122,7 +122,6 @@ export default defineConfig(({ mode }) => {
       // 修复：在依赖预构建阶段显式加入 react 相关入口，避免 rolldown 解析 `react/jsx-runtime`
       // / `react/jsx-dev-runtime` 时返回无后缀路径导致的加载失败（UNLOADABLE_DEPENDENCY）。
       include: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"],
-      // 当成依赖预构建并崩溃，pdf-viewer 动态导入随之 504；排除后直接按源文件提供。
     },
     worker: {
       rollupOptions: {

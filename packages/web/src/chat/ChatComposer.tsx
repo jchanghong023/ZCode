@@ -132,7 +132,11 @@ export function ChatComposer({
       enableMentionPanel={Boolean(mentionSources)}
       mentionSources={mentionSources}
       conversationCommands={conversationCommands}
-      composerPredictions={!disabled && !draft.text && !draft.receipt ? predictions : undefined}
+      // Bugfix：建议只属于空草稿。此前只判正文，已添加附件（正文仍为空）时仍显示建议并可填入，
+      // 与「空草稿」口径不符；files 已在函数上方解构，直接并入同一门禁。
+      composerPredictions={
+        !disabled && !draft.text && files.length === 0 && !draft.receipt ? predictions : undefined
+      }
       submitDisabled={!canSend}
       submitLabel="发送消息"
       submitControl={showStop ? stopButton : submitControl}

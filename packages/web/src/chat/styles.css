@@ -719,6 +719,11 @@ button.workspace-chip:focus-visible,
   .request-error button,
   .chat-main [data-v4-message-actions] button,
   .chat-main button[data-history-open],
+  /* Bugfix：手机端「回到底部」沿用桌面 28px 图标尺寸，附件移除芯片只有 24px 高，
+     滚离底部或删除附件时都低于主要触控目标、容易点空；与清单内其他控件同法只放大热区，
+     图标和芯片文字尺寸不变。 */
+  .chat-main [data-v4-back-to-bottom-anchor="composer-dock"] > button,
+  .chat-main .chat-composer-frame button[aria-label^="移除附件"],
   .composer [data-composer-action-menu] > button,
   .composer [data-composer-trailing-actions] > button,
   .composer-model .chat-model-trigger,

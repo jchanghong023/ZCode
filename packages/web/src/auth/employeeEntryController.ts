@@ -77,8 +77,10 @@ export function createEmployeeEntry(): EmployeeEntryContract {
       const next = typeof value === "string" ? value.trim().toLowerCase() : null;
       // 退出、换号或外部非法值都投影为未登录；旧连接由 main.tsx 的订阅代次撤销。
       if (next === null || !AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(next)) {
-        if (employeeNumber !== null) {
+        // 他标签退出后存储已清除，本标签残留的保存失败提示不再成立，须与换号分支一致撤下。
+        if (employeeNumber !== null || persistenceError !== null) {
           employeeNumber = null;
+          persistenceError = null;
           publish();
         }
         return;
