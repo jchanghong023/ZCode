@@ -24,7 +24,8 @@ it("shows startup usage even when the environment would prevent startup", () => 
   const result = spawnSync(process.execPath, ["--no-env-file", launcher, "--help"], {
     encoding: "utf8",
     env: { ...process.env, PORT: "not-a-port" },
-    timeout: 3000,
+    // 真实冷启动 bun 并载入 concurrently 模块图可达 3 秒以上，超时会以 status=null 误报失败。
+    timeout: 20000,
   });
   expect(result.status).toBe(0);
   expect(result.stdout).toMatch(/^prod .*--apiPort.*--webPort/m);
@@ -55,6 +56,11 @@ it.each([
 it("resolves each port independently from CLI, environment, then mode defaults", () => {
   const options = { env: { PORT: "8200", ZCODE_WEB_PORT: "8201" } };
   expect(deploymentOptions([], options)).toMatchObject({ port: 8200, webPort: 8201 });
+  // 部署模板注入空端口变量时按未设置取默认，而不是 Number("")=0 拒绝启动。
+  expect(deploymentOptions([], { env: { PORT: "", ZCODE_WEB_PORT: "" } })).toMatchObject({
+    port: 9336,
+    webPort: 9335,
+  });
   expect(deploymentOptions(["--webPort", "8301"], options)).toMatchObject({
     port: 8200,
     webPort: 8301,

@@ -375,6 +375,7 @@ describe("co-creation agents through the public API", () => {
             { type: "reviewDocuments", ...selection, agent: "solution" },
             selection,
           ),
+          "此操作需要当前项目的开发或测试角色。",
         );
 
         const {

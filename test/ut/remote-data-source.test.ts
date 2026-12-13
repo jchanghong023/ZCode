@@ -14,8 +14,8 @@ import {
 import type { AIReqSelection } from "../../packages/ui/src/aireq/contract.js";
 import { createRemoteAIReqDataSource } from "../../packages/ui/src/aireq/shell/remote-data-source.js";
 
-// Expectations follow connection-identity.md §4–5: explicit targets, invalidation,
-// unsaved edits and disposal belong to the frontend independently of the backend.
+// Expectations follow openspec/specs/aireq-connection-identity/spec.md §4–5: explicit
+// targets, invalidation, unsaved edits and disposal belong to the frontend independently of the backend.
 const identity: AIReqIdentity = { employeeId: "a12345678", clientId: "browser-a" };
 const admin = { ...identity, employeeId: AIREQ_ROLE_ADMINISTRATOR };
 

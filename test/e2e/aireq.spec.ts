@@ -261,6 +261,12 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await expect.poll(border).not.toBe(restingBorder);
     await tableEditor.getByRole("button", { name: "JSON", exact: true }).click();
     await expect(serviceDraft).toHaveValue("待保存微服务");
+    // 非法 JSON 只是尚未格式化的文本，切回文本时要保留输入而不是拒绝切换。
+    await tableEditor.getByRole("button", { name: "JSON", exact: true }).click();
+    await serviceDraft.fill("非法 JSON 文本");
+    await tableEditor.getByRole("button", { name: "JSON", exact: true }).click();
+    await expect(serviceDraft).toHaveValue("非法 JSON 文本");
+    await serviceDraft.fill("待保存微服务");
     await fieldSearch.fill("PI");
     await tableEditor.getByRole("button", { name: "编辑PI", exact: true }).click();
     await fieldSearch.fill("微服务");

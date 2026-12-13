@@ -44,12 +44,16 @@ async function settings(page: Page, section: string) {
   await button(page, section).click();
 }
 
-async function saveSetting(page: Page, name: string, receipt: string) {
+async function saveSetting(page: Page, name: string, receipt: string, restore = false) {
   const save = button(page, name);
-  if (await save.isEnabled()) {
-    await save.click();
-    await expect(page.getByRole("status").filter({ hasText: receipt })).toBeVisible();
+  if (restore && !(await save.isEnabled())) {
+    // 只有恢复原内容时草稿可能已无差异、保存按钮合法禁用；其余路径按钮禁用即是回归，必须失败而不是静默跳过。
+    await button(page, "返回工作区").click();
+    return;
   }
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByRole("status").filter({ hasText: receipt })).toBeVisible();
   await button(page, "返回工作区").click();
 }
 
@@ -256,7 +260,7 @@ async function reviewLatestFromHistory(page: Page, editor: Page) {
   } finally {
     const restore = await openInstruction(editor);
     await restore.fill(original);
-    await saveSetting(editor, "保存", "追加指令已保存。");
+    await saveSetting(editor, "保存", "追加指令已保存。", true);
   }
   await review.click();
   await expect(

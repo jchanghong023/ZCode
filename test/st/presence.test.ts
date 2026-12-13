@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AIReqPresenceSnapshot } from "@zcode/services/aireq";
 import { stPresenceAccounts } from "../anonymous-allowlist.js";
 import { connectST, type STClient } from "./client.js";
+import { config } from "./config.js";
 
 describe("online people through real connection lifecycle", () => {
   it("pushes unique employees and source IPs, retaining other tabs when one closes", async () => {
@@ -18,7 +19,9 @@ describe("online people through real connection lifecycle", () => {
       const first = await connectST(firstId);
       clients.push(first);
       await expect
-        .poll(() => events.at(-1)?.rows.some((row) => row.employeeId === firstId))
+        .poll(() => events.at(-1)?.rows.some((row) => row.employeeId === firstId), {
+          timeout: config.timeoutMs,
+        })
         .toBe(true);
       const firstSnapshot = await observer.call("readPresence", []);
       const firstRows = firstSnapshot.rows.filter((row) => row.employeeId === firstId);
@@ -33,7 +36,9 @@ describe("online people through real connection lifecycle", () => {
       const second = await connectST(secondId);
       clients.push(second);
       await expect
-        .poll(() => events.at(-1)?.rows.map((row) => row.employeeId))
+        .poll(() => events.at(-1)?.rows.map((row) => row.employeeId), {
+          timeout: config.timeoutMs,
+        })
         .toEqual(expect.arrayContaining([firstId, secondId]));
       await first.close();
       expect(
@@ -41,16 +46,22 @@ describe("online people through real connection lifecycle", () => {
       ).toEqual(firstRows);
       await duplicate.close();
       await expect
-        .poll(async () =>
-          (await observer.call("readPresence", [])).rows.some((row) => row.employeeId === firstId),
+        .poll(
+          async () =>
+            (await observer.call("readPresence", [])).rows.some(
+              (row) => row.employeeId === firstId,
+            ),
+          { timeout: config.timeoutMs },
         )
         .toBe(false);
       await second.close();
       await expect
-        .poll(() =>
-          events
-            .at(-1)
-            ?.rows.some((row) => row.employeeId === firstId || row.employeeId === secondId),
+        .poll(
+          () =>
+            events
+              .at(-1)
+              ?.rows.some((row) => row.employeeId === firstId || row.employeeId === secondId),
+          { timeout: config.timeoutMs },
         )
         .toBe(false);
       expect(

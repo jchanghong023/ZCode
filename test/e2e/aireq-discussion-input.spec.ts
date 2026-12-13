@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
 import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
+import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 import {
   discussionWorkDirectory,
   openDiscussion,
@@ -45,16 +46,15 @@ async function imageBytes(locator: Locator) {
   });
 }
 
-const rpcHeaderLength = 13;
 function readRegularRpcFrame(message: string | Buffer) {
   if (
     typeof message === "string" ||
-    message.length <= rpcHeaderLength ||
+    message.length <= HEADER_SIZE ||
     message[0] !== ProtocolMessageType.Regular ||
-    message.readUInt32BE(9) !== message.length - rpcHeaderLength
+    message.readUInt32BE(9) !== message.length - HEADER_SIZE
   )
     return;
-  return new BufferReader(VSBuffer.wrap(message.subarray(rpcHeaderLength)));
+  return new BufferReader(VSBuffer.wrap(message.subarray(HEADER_SIZE)));
 }
 
 // 本轮独占传输：只在显式布防后让一条真实 attachmentReadV4 所在连接断开；帧内容原样转发。
@@ -781,18 +781,39 @@ for (const [zone, agent, reader] of [
       await preview.getByRole("button", { name: "图片操作", exact: true }).click();
       await page.getByRole("menuitem", { name: "复制图片", exact: true }).click();
       await expect(page.getByText("图片已复制", { exact: true })).toBeVisible();
-      const copied = await page.evaluate(async () => {
-        const entries = await navigator.clipboard.read();
-        const item = entries.find((entry) => entry.types.includes("image/png"));
-        if (!item) return null;
-        const blob = await item.getType("image/png");
-        const image = new Image();
-        image.src = URL.createObjectURL(blob);
-        await image.decode();
-        return { width: image.naturalWidth, height: image.naturalHeight };
-      });
-      // 原始 64×64 图：带标注的合成图不会只是原图字节与尺寸。
-      expect([copied?.width, copied?.height]).toEqual([64, 64]);
+      // 标注画布与原图同尺寸，复制若误走带标注的合成图，尺寸断言照样通过；
+      // 这里逐像素比对原始 PNG（下载路径已有字节相等断言），才能证明复制的是未标注原图。
+      const copied = await page.evaluate(
+        async (reference) => {
+          const pixels = async (source: string) => {
+            const image = new Image();
+            image.src = source;
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = image.naturalWidth;
+            canvas.height = image.naturalHeight;
+            const context = canvas.getContext("2d")!;
+            context.drawImage(image, 0, 0);
+            return {
+              width: canvas.width,
+              height: canvas.height,
+              data: context.getImageData(0, 0, canvas.width, canvas.height).data,
+            };
+          };
+          const entries = await navigator.clipboard.read();
+          const item = entries.find((entry) => entry.types.includes("image/png"));
+          if (!item) return null;
+          const actual = await pixels(URL.createObjectURL(await item.getType("image/png")));
+          const original = await pixels(reference);
+          const same =
+            actual.width === original.width &&
+            actual.height === original.height &&
+            actual.data.every((value, index) => value === original.data[index]);
+          return { width: actual.width, height: actual.height, same };
+        },
+        `data:image/png;base64,${largePng.toString("base64")}`,
+      );
+      expect(copied).toEqual({ width: 64, height: 64, same: true });
     });
   }
 

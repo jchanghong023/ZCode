@@ -2,7 +2,10 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const runId = process.env.ST_RUN_ID;
+// 启动器把账本放进本轮临时根并随根目录一起清理；外置模式没有该变量时沿用系统临时目录。
+const resourcesFile = process.env.ST_RESOURCES_FILE;
 function resourceFile(): string {
+  if (resourcesFile) return resourcesFile;
   if (!runId) throw new Error("ST 配置错误：请通过 test:st 运行以分配本轮资源标识");
   return join(tmpdir(), `zcode-st-resources-${runId}.jsonl`);
 }

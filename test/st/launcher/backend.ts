@@ -402,6 +402,7 @@ export async function withManagedStBackends(
         ...env,
         ST_BASE_URL: yellow.url,
         ST_RED_BASE_URL: red.url,
+        ST_RESOURCES_FILE: join(root, "st-resources.jsonl"),
         ST_ISOLATED_RED_ZONE_SYNC: "1",
         ST_WORK_DIRECTORY_ROOT: workRoot,
         ZCODE_SERVER_WORKSPACE: yellowEnv.ZCODE_SERVER_WORKSPACE,

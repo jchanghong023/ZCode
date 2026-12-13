@@ -152,11 +152,13 @@ test("最近讨论跨项目显示本人和他人的讨论，按运行与参与�
     await previous.focus();
     await expect(previous).toBeFocused();
     const failedAgain = await holdReply("listRecentAIReqDiscussions");
+    // 先 arm 自动重读但不要等待命中，否则失败未注入时永远不会发出自动重试；命中前再注入失败可避免竞态。
+    const automaticRequest = holdReply("listRecentAIReqDiscussions");
     failedAgain.fail();
     await expect(status).toContainText("刷新失败。上次更新");
     await expect(previous).toBeFocused();
     const lastRead = await status.locator("time").getAttribute("datetime");
-    const automatic = await holdReply("listRecentAIReqDiscussions");
+    const automatic = await automaticRequest;
     await expect(status).toContainText("正在重试");
     await expect(status.locator("time")).toHaveAttribute("datetime", lastRead!);
     await expect(previous).toBeFocused();

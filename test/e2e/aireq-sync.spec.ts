@@ -170,31 +170,34 @@ test("手动交接只允许开发成员执行，取消确认不会提交", async
   await expect(send(page)).toBeDisabled();
   await expect(page.getByText("只有开发成员可以手动同步。", { exact: true })).toBeVisible();
 
-  // 管理员与页面同源，必须用独立 context，否则登录状态被共享。
+  // 管理员与页面同源，必须用独立 context，否则登录状态被共享；失败时也要回收，避免泄漏到后续用例。
   const administratorContext = await browser.newContext({ baseURL, locale: "zh-CN" });
-  const administrator = await administratorContext.newPage();
-  const rpc = await holdAIReqReply(administrator, "proposals.syncToRedZone");
-  await administrator.goto("/");
-  await signIn(administrator, redAdministrator);
-  await openProject(administrator, collaborative);
-  await handoff(administrator).click();
-  await send(administrator).click();
-  const confirmation = administrator.getByRole("alertdialog", exact("同步全部项目到红区？"));
-  const cancel = confirmation.getByRole("button", exact("取消"));
-  await expect(cancel).toBeFocused();
-  await cancel.click();
-  await expect(confirmation).toBeHidden();
-  await expect(handoff(administrator)).toBeFocused();
-  expect(rpc.requests()).toBe(0);
+  try {
+    const administrator = await administratorContext.newPage();
+    const rpc = await holdAIReqReply(administrator, "proposals.syncToRedZone");
+    await administrator.goto("/");
+    await signIn(administrator, redAdministrator);
+    await openProject(administrator, collaborative);
+    await handoff(administrator).click();
+    await send(administrator).click();
+    const confirmation = administrator.getByRole("alertdialog", exact("同步全部项目到红区？"));
+    const cancel = confirmation.getByRole("button", exact("取消"));
+    await expect(cancel).toBeFocused();
+    await cancel.click();
+    await expect(confirmation).toBeHidden();
+    await expect(handoff(administrator)).toBeFocused();
+    expect(rpc.requests()).toBe(0);
 
-  await submitHandoff(administrator);
-  await rpc.captured;
-  expect(rpc.requests()).toBe(1);
-  rpc.release();
-  await expect(
-    administrator.getByRole("status").filter({ hasText: /^已提交交接：/ }),
-  ).toBeVisible();
-  await administratorContext.close();
+    await submitHandoff(administrator);
+    await rpc.captured;
+    expect(rpc.requests()).toBe(1);
+    rpc.release();
+    await expect(
+      administrator.getByRole("status").filter({ hasText: /^已提交交接：/ }),
+    ).toBeVisible();
+  } finally {
+    await administratorContext.close();
+  }
 });
 
 test("从指定 Release 交接全项目及未分配 IR；切换范围保持待定、拒绝重复并保留失败，不新增评论", async ({

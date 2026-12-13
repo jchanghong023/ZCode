@@ -144,8 +144,25 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
       }
       await expandControl(toggle);
       const detail = edit.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
-      await expect(detail.locator("[data-inline-diff-preview]")).toContainText(text);
+      const inlineDiff = detail.locator("[data-inline-diff-preview]");
+      await expect(inlineDiff).toContainText(text);
       await expect(detail).not.toContainText(other);
+      // 同一处改动在旧/新文件里都是第 1 行：删除行标原文件 1，新增行标修改后文件 1。
+      // 按预览序号递增会把新增行错标成 2，这里同时约束两侧坐标。
+      const removed = inlineDiff.locator('[data-diff-line-kind="removed"]');
+      await expect(removed).toHaveCount(1);
+      await expect(removed).toHaveAttribute("data-diff-old-line", "1");
+      await expect(removed).not.toHaveAttribute("data-diff-new-line", /.+/);
+      await expect(removed.locator("[data-diff-line-gutter]")).toHaveText("1");
+      if (path === "parent-tools-output.txt") {
+        const added = inlineDiff.locator('[data-diff-line-kind="added"]');
+        await expect(added).toHaveCount(1);
+        await expect(added).toHaveAttribute("data-diff-new-line", "1");
+        await expect(added).not.toHaveAttribute("data-diff-old-line", /.+/);
+        await expect(added.locator("[data-diff-line-gutter]")).toHaveText("1");
+      } else {
+        await expect(inlineDiff.locator('[data-diff-line-kind="added"]')).toHaveCount(0);
+      }
     }
     const summary = toolTurn.getByTestId("chat-tool-file-summary");
     await expect(summary.getByText("2 个文件已更改")).toBeVisible();
@@ -161,6 +178,14 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
     else await review.press("Enter");
     const reviewDiff = summary.locator("[data-inline-diff-preview]");
     await expect(reviewDiff).toContainText("E2E_PARENT_TOOLS_EDITED_OUTPUT");
+    await expect(reviewDiff.locator('[data-diff-line-kind="removed"]')).toHaveAttribute(
+      "data-diff-old-line",
+      "1",
+    );
+    await expect(reviewDiff.locator('[data-diff-line-kind="added"]')).toHaveAttribute(
+      "data-diff-new-line",
+      "1",
+    );
     if (!isMobile) {
       await review.press("Space");
       await expect(reviewDiff).toHaveCount(0);

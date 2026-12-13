@@ -13,8 +13,8 @@ import {
   reviewInvocation,
 } from "./proposal-flow.js";
 
-// Assertions come from section-navigation.md, tools-settings.md,
-// connection-identity.md and the public services/aireq contract, not backend samples.
+// Assertions come from openspec/specs/aireq-section-navigation/spec.md, aireq-tools-settings/spec.md,
+// aireq-connection-identity/spec.md and the public services/aireq contract, not backend samples.
 async function usingClient(run: (client: STClient) => Promise<void>) {
   const client = await connectST();
   try {

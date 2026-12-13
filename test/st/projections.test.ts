@@ -21,6 +21,7 @@ import {
 import { openNative } from "./native.js";
 import {
   completeBusinessMaterial,
+  discuss,
   expectBusinessRejection,
   getMaterials,
   getProposal,
@@ -107,7 +108,10 @@ describe("ST same-owner workflow projections", () => {
             throw new Error("ST 前置阻塞：专用角色测试工号不得在两个测试项目中已有角色");
           }
           expect(baseline.roleAdministrator).toBe(false);
-          await expectBusinessRejection(client.command(add, selection));
+          await expectBusinessRejection(
+            client.command(add, selection),
+            "只有管理员可以修改项目角色名单。",
+          );
           expect((await client.read(selection)).view.revision).toBe(baseline.revision);
 
           const ownedRoles = new Set<AIReqProjectRole>();
@@ -124,12 +128,16 @@ describe("ST same-owner workflow projections", () => {
               actorEmployeeId: admin.identity.employeeId,
             });
             expect(await admin.command(request, selection)).toEqual(accepted);
-            await expectBusinessRejection(admin.command(add, selection));
+            await expectBusinessRejection(
+              admin.command(add, selection),
+              "该工号已在当前角色名单中。",
+            );
             await expectBusinessRejection(
               admin.command(
                 { type: "addProjectRoleMember", ...testing, expectedRevision: baseline.revision },
                 selection,
               ),
+              "需求版本已变化，请重新读取当前版本。",
             );
             const addedTesting = await admin.command(
               { type: "addProjectRoleMember", ...testing },
@@ -144,9 +152,13 @@ describe("ST same-owner workflow projections", () => {
             expect(list((await admin.read(selection)).view)).toEqual(list(shared));
             expect(list(shared, other.id)).toEqual(otherMembers);
 
-            await expectBusinessRejection(member.command(remove, selection));
+            await expectBusinessRejection(
+              member.command(remove, selection),
+              "只有管理员可以修改项目角色名单。",
+            );
             await expectBusinessRejection(
               admin.command({ ...remove, projectId: other.id }, otherSelection),
+              "该工号已不在当前角色名单中，请重新读取。",
             );
             const removed = await admin.command(remove, selection);
             if (removed.receipt.status === "completed") ownedRoles.delete("development");
@@ -155,7 +167,10 @@ describe("ST same-owner workflow projections", () => {
               ...initial,
               expectedTesting,
             ]);
-            await expectBusinessRejection(admin.command(remove, selection));
+            await expectBusinessRejection(
+              admin.command(remove, selection),
+              "该工号已不在当前角色名单中，请重新读取。",
+            );
           } catch (error) {
             failures.push(error);
           } finally {
@@ -214,9 +229,29 @@ describe("ST same-owner workflow projections", () => {
           requireRelease: true,
         });
         await withProjectRepository(client, target.projectId, async (configured) => {
-          const before = await completeBusinessMaterial(client, target);
+          // 当前定版在公开投影里属于 documentVersion；先真实定版再保存 V2 草稿，
+          // 才能以正确入口核对历史，并验证目录迁移没有删除确认记录。
+          await completeBusinessMaterial(client, target);
+          const validation = await client.call("validateDocumentVersion", [target.selection]);
+          expect(validation.issues).toEqual([]);
+          const confirmation = await client.command(
+            {
+              type: "confirmDocumentVersion",
+              ...target.selection,
+              snapshot: validation.snapshot,
+              operationId: unique("confirm-migration"),
+            },
+            target.selection,
+          );
+          expect(confirmation.receipt.status).toBe("completed");
+          await discuss(client, target, "## 迁移补充\n确认 V1 后保留讨论草稿，供目录迁移核对。");
+          const before = await client.read(target.selection);
+          const drafted = getProposal(before, target);
+          expect(drafted.documentVersion).toEqual({ number: 2 });
+          expect(drafted.documentHistory.map(({ number }) => number)).toEqual([1]);
           const release = summary(before.view, target.projectId, target.releaseId);
           expect(release.requirementCount).toBeGreaterThan(0);
+          expect(release.confirmedRequirementCount).toBe(1);
           const materials = getMaterials(before, target);
           expect(materials.length).toBeGreaterThan(0);
           const directory = requireConfig(configured.workDirectory, "迁移前的隔离工作目录");
@@ -255,9 +290,11 @@ describe("ST same-owner workflow projections", () => {
               ),
             );
           expect(stableProposal(afterProposal)).toEqual(stableProposal(beforeProposal));
-          // Yellow-zone documentVersion and irDocument are derived from the current working directory's files.
-          expect(afterProposal.documentVersion).toBeUndefined();
-          expect(afterProposal.irDocument).toBeUndefined();
+          // 迁移只更换工作目录，确认历史必须仍可从公开投影读到。
+          expect(afterProposal.documentHistory.map(({ number }) => number)).toEqual([1]);
+          // 新目录为空：当前材料不在，投影出未确认的 V2，已确认记录仍停在 V1。
+          expect(afterProposal.documentVersion).toEqual({ number: 2 });
+          expect(afterProposal.irDocument).toEqual({ version: 2, lastConfirmedVersion: 1 });
           // The new working directory is prepared empty; its own current materials are read, not the old files.
           expect(getMaterials(after, target)).toEqual([]);
           const originalMaterial = materials.at(0);
@@ -382,6 +419,8 @@ describe("ST same-owner workflow projections", () => {
           client.call("retryMaterial", [{ ...request, sha256: staleSha }]),
         ).rejects.toThrow("材料版本已变化，请重新读取当前版本。");
         for (const wrong of [
+          { ...request, projectId: unique("missing-project") },
+          { ...request, irId: unique("missing-ir") },
           { ...request, releaseId: unique("missing-release") },
           { ...request, path: `${documentPath}.missing` },
         ]) {

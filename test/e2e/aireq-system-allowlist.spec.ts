@@ -263,6 +263,10 @@ test("浏览器缺少中止信号快捷接口时，首次连接失败后可重�
   await page.route(/\/ws\?/, (route) => route.abort());
 
   await page.goto("/");
+  // 覆盖依赖快捷接口确实缺失；删除被浏览器拒绝时显式失败，避免回退路径静默失效。
+  expect(
+    await page.evaluate(() => [typeof AbortSignal.any, typeof AbortSignal.timeout]),
+  ).toEqual(["undefined", "undefined"]);
   await signIn(page, redAdministrator);
   await expect(page.getByRole("alert")).toContainText("暂时无法连接工作台");
   const retry = page.getByRole("button", exact("重新连接"));

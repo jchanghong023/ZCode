@@ -81,6 +81,34 @@ function fixtureFile(): STFixtures {
   return fixtures as STFixtures;
 }
 
+// 前置形状必须在加载时校验；缺字段会退化成 Buffer.from(undefined) 等泛化 TypeError，
+// 定位不到究竟是哪项只读文件前置不满足。
+function fileFixture(raw: string) {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("ST 配置错误：ST_FILE_JSON 不是有效 JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new Error("ST 配置错误：ST_FILE_JSON 必须为对象");
+  const record = parsed as Record<string, unknown>;
+  const path = (name: string) => {
+    const value = record[name];
+    if (typeof value !== "string" || !value.trim())
+      throw new Error(`ST 配置错误：ST_FILE_JSON.${name} 必须是非空路径`);
+    return value;
+  };
+  const workspacePath = path("workspacePath");
+  const filePath = path("path");
+  const directoryPath = path("directoryPath");
+  const missingPath = path("missingPath");
+  const bytesBase64 = record.bytesBase64;
+  if (typeof bytesBase64 !== "string" || Buffer.from(bytesBase64, "base64").length === 0)
+    throw new Error("ST 配置错误：ST_FILE_JSON.bytesBase64 必须是可解码的非空 Base64");
+  return { workspacePath, path: filePath, directoryPath, missingPath, bytesBase64 };
+}
+
 const base = parseStBaseOrigin(requireConfig(process.env.ST_BASE_URL, "ST_BASE_URL"));
 export const config = {
   baseUrl: base.url.origin,
@@ -105,13 +133,7 @@ export const config = {
         bytesBase64: string;
       },
 };
-if (process.env.ST_FILE_JSON) {
-  try {
-    config.file = JSON.parse(process.env.ST_FILE_JSON);
-  } catch {
-    throw new Error("ST 配置错误：ST_FILE_JSON 不是有效 JSON");
-  }
-}
+if (process.env.ST_FILE_JSON) config.file = fileFixture(process.env.ST_FILE_JSON);
 export function requireConfig<T>(value: T | null | undefined, label: string): NonNullable<T> {
   if (value === undefined || value === null || value === "")
     throw new Error(`ST 前置阻塞：缺少 ${label}`);

@@ -354,6 +354,24 @@ describe("frontend pending message recovery", () => {
     expect(registry.list("session-a")[0]!.replayRetry).toBeUndefined();
   });
 
+  it("settles restart-discarded interaction receipts instead of offering a resend", () => {
+    const registry = new PendingCommandRegistry({ storage });
+    const envelope: CommandEnvelope = {
+      commandId: "interaction-a",
+      sessionId: "session-a",
+      clientId: "browser-a",
+      type: "resolveInteraction",
+      payload: { interactionId: "question-a", answer: { optionId: "allow" } },
+      issuedAt: 1_700_000_000_000,
+    };
+    registry.record(envelope, { workspace });
+    const key = { sessionId: "session-a", commandId: "interaction-a" };
+    // 摘要不可重发：查询返回重启丢弃时必须与 ACK 路径一样清账，不能进恢复横幅。
+    registry.applyQuery({ results: [{ key, result: discardedAck(envelope) }] });
+    expect(registry.listRecoverable("session-a")).toEqual([]);
+    expect(registry.list("session-a")).toEqual([]);
+  });
+
   it("ambiguous query results never open a retry; explicit discard and late acceptance do", () => {
     const registry = new PendingCommandRegistry({ storage });
     const original = command();

@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { decodeHTMLStrict } from "entities";
 import { describe, expect, it } from "vitest";
 import {
   AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH,
@@ -112,16 +113,20 @@ describe("ST public AIReq catalogue", () => {
           const value = fields.get(name)?.trim();
           return value === "null" ? "" : (value ?? "");
         };
-        expect(requirement.title).toBe(detailText("name") || irId);
+        // 云龙标题缺失时服务端不伪造业务号，列表标题就是裁剪后的 name。
+        expect(requirement.title).toBe(detailText("name"));
         expect(requirement.releaseId).toBe(detailText("pi"));
         expect(requirement.process ?? "").toBe(detailText("process"));
-        // 列表使用清理后的文案，详情保留带换行和标记的原始描述；用完整正文比对列表投影。
-        const displayText = details.description
-          .replace(/<br\s*\/?\s*>|<\/(?:p|div|li)>/gi, "\n")
-          .replace(/<\/?[a-z][^>]*>/gi, "")
-          .replace(/&nbsp;/gi, " ")
+        // 与服务端同口径派生：先剥标签，再完整解码 HTML 实体（含数字实体），
+        // 最后把不换行空格替换为普通空格；空描述回退到标题而不是业务号。
+        const displayText = decodeHTMLStrict(
+          details.description
+            .replace(/<br\s*\/?\s*>|<\/(?:p|div|li)>/gi, "\n")
+            .replace(/<\/?[a-z][^>]*>/gi, ""),
+        )
+          .replaceAll("\u00a0", " ")
           .trim();
-        expect(requirement.originalText).toBe(displayText || requirement.title);
+        expect(requirement.originalText).toBe(displayText || detailText("name"));
         await expect(
           c.call("readRequirementDetails", [{ projectId: unique("missing-project"), irId }]),
         ).rejects.toThrow();

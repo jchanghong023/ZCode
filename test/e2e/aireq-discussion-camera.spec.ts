@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type JSHandle } from "@playwright/test";
 import { openDiscussion, startDiscussionProject } from "./aireq-discussion-browser.ts";
 
 // 本文件全部用例使用 Chromium 自带的假摄像头与自动授权，不注入任何页面夹具。
@@ -11,6 +11,11 @@ test.use({
 
 const project = "工作台开发";
 const commandIR = { id: "IR20990101000004", title: "展示最近访问的项目" };
+
+// 弹窗关闭后 <video> 会被卸载，用 Playwright 句柄持有原生媒体流，不向页面注入任何全局属性。
+function cameraTrackStates(stream: JSHandle<MediaStream>) {
+  return stream.evaluate((media) => media.getTracks().map((track) => track.readyState));
+}
 
 for (const [zone, agent] of [
   ["yellow", "需求"],
@@ -33,8 +38,14 @@ for (const [zone, agent] of [
     await expect
       .poll(() => preview.evaluate((video: HTMLVideoElement) => video.videoWidth))
       .toBeGreaterThan(0);
+    const cancelledStream = await preview.evaluateHandle(
+      (video: HTMLVideoElement) => video.srcObject as MediaStream,
+    );
     await camera.getByRole("button", { name: "取消", exact: true }).click();
     await expect(camera).toBeHidden();
+    // 只隐藏弹窗不停止采集时 track 仍是 live；相机占用类回归必须在这里失败。
+    await expect.poll(() => cameraTrackStates(cancelledStream)).toEqual(["ended"]);
+    await cancelledStream.dispose();
     await expect(chat.composerGroup.getByAltText(/^camera-\d+\.png$/)).toHaveCount(0);
     await expect(chat.composer).toHaveText("拍照正文");
 
@@ -43,8 +54,13 @@ for (const [zone, agent] of [
     await expect
       .poll(() => preview.evaluate((video: HTMLVideoElement) => video.videoWidth))
       .toBeGreaterThan(0);
+    const capturedStream = await preview.evaluateHandle(
+      (video: HTMLVideoElement) => video.srcObject as MediaStream,
+    );
     await camera.getByRole("button", { name: "拍摄", exact: true }).click();
     await expect(camera).toBeHidden();
+    await expect.poll(() => cameraTrackStates(capturedStream)).toEqual(["ended"]);
+    await capturedStream.dispose();
     const captured = chat.composerGroup.getByAltText(/^camera-\d+\.png$/);
     await expect(captured).toBeVisible();
     await expect(chat.composer).toHaveText("拍照正文");

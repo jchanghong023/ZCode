@@ -156,6 +156,16 @@ describe("工作台自报账号跨标签生命周期", () => {
     entry.enter("b00000002");
     expect(entry.persistenceError).toBeNull();
 
+    // 他标签已退出并清除存储，本标签的保存失败提示必须随未登录状态一起撤下。
+    vi.spyOn(browser.store, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    entry.enter("c00000003");
+    expect(entry.persistenceError).toBe("无法保存当前账号，刷新后可能需要重新输入。");
+    browser.otherTab.leave();
+    expect(entry.employeeNumber).toBeNull();
+    expect(entry.persistenceError).toBeNull();
+
     const uncleared = openBrowser("a00000001");
     const removeItem = uncleared.store.removeItem.bind(uncleared.store);
     vi.spyOn(uncleared.store, "removeItem").mockImplementation((key) => {

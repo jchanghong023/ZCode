@@ -56,7 +56,7 @@ it("rejects red and base aliases with the same numeric port, even when URL strip
 });
 
 it.each(["https://localhost:9401", "http://red.example:9401"])(
-  "rejects non-loopback HTTP red origins (%s)",
+  "rejects red origins that are not loopback HTTP (%s)",
   (red) => {
     expect(() =>
       selectStLaunchMode({ ST_BASE_URL: "http://localhost:9400", ST_RED_BASE_URL: red }),

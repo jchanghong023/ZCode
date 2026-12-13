@@ -9,18 +9,18 @@ import {
 } from "@zcode/rpc";
 
 import { ResponseType } from "../../packages/rpc/src/channels.shared.ts";
+import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 
-const headerLength = 13;
-
+// 帧头长度只认协议常量：硬编码会在协议变更后静默失配、hold 永不触发。
 function regularFrame(frame: string | Buffer) {
   if (
     typeof frame === "string" ||
-    frame.length <= headerLength ||
+    frame.length <= HEADER_SIZE ||
     frame[0] !== ProtocolMessageType.Regular ||
-    frame.readUInt32BE(9) !== frame.length - headerLength
+    frame.readUInt32BE(9) !== frame.length - HEADER_SIZE
   )
     return;
-  return new BufferReader(VSBuffer.wrap(frame.subarray(headerLength)));
+  return new BufferReader(VSBuffer.wrap(frame.subarray(HEADER_SIZE)));
 }
 
 /** Hold exactly one reply on a real socket, with optional transport fault injection. */
@@ -128,7 +128,7 @@ export async function holdAIReqReply(page: Page) {
                 serialize(writer, [ResponseType.PromiseErrorObj, header[1]]);
                 serialize(writer, { message: "E2E transport read failed" });
                 const payload = writer.buffer.buffer;
-                const failed = Buffer.concat([frame.subarray(0, headerLength), payload]);
+                const failed = Buffer.concat([frame.subarray(0, HEADER_SIZE), payload]);
                 failed.writeUInt32BE(payload.byteLength, 9);
                 browser.send(failed);
               },

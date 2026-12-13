@@ -62,6 +62,8 @@ test("技能目录不可读时仍能打开原生历史和补全内置命令", as
     await expect(main.getByTestId("v4-timeline")).toContainText("VidaiMock E2E response.");
     await main.getByRole("textbox", { name: "消息内容" }).pressSequentially("/ren");
     await expect(page.getByRole("option", { name: /^\/rename(?:\s|$)/ })).toBeVisible();
+    // 技能目录不可读不能误报模型不可用（aireq-tools-settings：读取不到技能目录不应提示检查模型配置）。
+    await expect(main.getByText(/模型不可用|检查模型配置/)).toHaveCount(0);
   } finally {
     await rm(config, { recursive: true, force: true });
   }

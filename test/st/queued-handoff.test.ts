@@ -208,15 +208,27 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       { env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: cloudDragonDb } },
     );
     await writeFile(documentPath, currentBody);
-    // 刷新必须跨过真实目录缓存窗口；发布闸门仍关着，与机器快慢无关。
-    await setTimeout(3_000);
-    await service.call(
-      identity,
-      "projects.refreshSnapshot",
-      [{ projectId: target.projectId }],
-      queuedPage,
-    );
-    const refreshed = await service.call(identity, "readRequirementDetails", [target], queuedPage);
+    // 目录缓存窗口未在源码中导出，固定等待会在慢机器上假失败；轮询到服务端事实为止。
+    const refreshed = await (async () => {
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        await service.call(
+          identity,
+          "projects.refreshSnapshot",
+          [{ projectId: target.projectId }],
+          queuedPage,
+        );
+        const details = await service.call(
+          identity,
+          "readRequirementDetails",
+          [target],
+          queuedPage,
+        );
+        if (details.description === refreshedDescription) return details;
+        if (Date.now() >= deadline) throw new Error("ST 超时：目录刷新未越过缓存窗口");
+        await setTimeout(100);
+      }
+    })();
     expect(refreshed.description).toBe(refreshedDescription);
     expect(published).toHaveLength(1);
 

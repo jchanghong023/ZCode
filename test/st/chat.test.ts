@@ -647,10 +647,11 @@ it("shares live chat across anonymous connections and isolates AIReq histories i
 });
 
 // 排名依赖每轮开始与完成的活动时间，13 轮串行执行需要超过全局默认的 120 秒。
+// ST_TIMEOUT_MS 是单次 RPC 等待口径，不能直接当作整例总时限，否则较小配置会误伤本例。
 it(
   "lists the five most active directories and five most active sessions per directory",
   {
-    timeout: process.env.ST_TIMEOUT_MS ? config.timeoutMs : 180_000,
+    timeout: Math.max(180_000, config.timeoutMs),
   },
   async () => {
     const client = await connectChatST();

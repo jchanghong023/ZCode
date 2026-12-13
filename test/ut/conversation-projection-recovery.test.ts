@@ -23,7 +23,10 @@ const header = {
   createdAtSeq: 1,
 } satisfies WireConversationRow;
 
-async function openColdProjection(rowsRange: ConversationTransport["rowsRange"]) {
+async function openColdProjection(
+  rowsRange: ConversationTransport["rowsRange"],
+  subscribeImpl?: ConversationTransport["subscribe"],
+) {
   const rows: WireConversationRow[] = [
     header,
     ...Array.from({ length: 60 }, (_, i) => ({
@@ -70,9 +73,9 @@ async function openColdProjection(rowsRange: ConversationTransport["rowsRange"])
     throw new Error("Unexpected transport operation");
   };
   const store = new ConversationProjectionStore(topic, {
-    async subscribe() {
-      return { ack: { subscriptionId, mode: "snapshot", logEpoch } };
-    },
+    subscribe:
+      subscribeImpl ??
+      (async () => ({ ack: { subscriptionId, mode: "snapshot", logEpoch } })),
     activate() {
       store.handleFrame(
         {
@@ -127,6 +130,44 @@ it("does not spin when older history returns an empty page", async () => {
   try {
     await store.loadOlder({ retryOnFailure: true });
     expect(rowsRange).toHaveBeenCalledTimes(1);
+  } finally {
+    await store.close();
+  }
+});
+
+it("returns to live when the retained subscription still delivers a frame after a failed reconnect", async () => {
+  const subscribe = vi
+    .fn<ConversationTransport["subscribe"]>()
+    .mockResolvedValueOnce({ ack: { subscriptionId, mode: "snapshot", logEpoch } })
+    .mockRejectedValueOnce(new Error("Connection briefly unavailable"));
+  const rowsRange = vi
+    .fn<ConversationTransport["rowsRange"]>()
+    .mockResolvedValue({ rows: [], atRevision: 1, atLogEpoch: logEpoch, hasMore: false });
+  const store = await openColdProjection(rowsRange, subscribe);
+  try {
+    const snapshot = store.getState().snapshot!;
+    await store.retry();
+    expect(store.getState()).toMatchObject({
+      status: "error",
+      lastError: "Connection briefly unavailable",
+    });
+    // 旧订阅仍被保留，合法帧到达时必须让状态与续流的数据一致。
+    store.handleFrame(
+      {
+        topic,
+        subscriptionId,
+        fromSeq: 0,
+        toSeq: snapshot.seq,
+        sentAt: snapshot.seq,
+        payload: { kind: "snapshot", snapshot },
+      },
+      { deliveryKind: "online" },
+    );
+    expect(store.getState()).toMatchObject({
+      status: "live",
+      lastError: null,
+      projectionReady: true,
+    });
   } finally {
     await store.close();
   }

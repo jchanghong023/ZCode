@@ -1222,8 +1222,8 @@ test("列预设、显隐、键盘重排和空值后置排序按工号跨项目�
     await expect(handle).toBeFocused();
     await page.keyboard.press("Space");
     await expect(handle).toHaveAttribute("aria-pressed", "true");
-    const dragStatus = dialog.getByRole("status").filter({ hasText: /^Draggable item date/ });
-    await expect(dragStatus).toHaveText("Draggable item date was moved over droppable area date.");
+    const dragStatus = dialog.getByRole("status").filter({ hasText: /创建时间/ });
+    await expect(dragStatus).toHaveText("创建时间已移到创建时间的上方。");
     // aria-pressed only signals pickup; the keyboard sensor attaches keydown on a later task.
     await page.evaluate(
       () =>
@@ -1232,7 +1232,7 @@ test("列预设、显隐、键盘重排和空值后置排序按工号跨项目�
         }),
     );
     await page.keyboard.press("ArrowUp");
-    await expect(dragStatus).toHaveText("Draggable item date was moved over droppable area id.");
+    await expect(dragStatus).toHaveText("创建时间已移到需求编号的上方。");
     await page.keyboard.press("Space");
     await expect(selected.first()).toContainText("创建时间");
     await dialog.getByRole("button", { name: "下移 创建时间", exact: true }).press("Enter");

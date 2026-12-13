@@ -71,12 +71,40 @@ function allocatePorts(): E2EPorts {
 }
 
 const root = await mkdtemp(join(resolve(tmpdir()), "aireq-e2e-"));
+
+async function removeRoot(): Promise<boolean> {
+  try {
+    await rm(root, { recursive: true, force: true });
+    return true;
+  } catch (error) {
+    console.error(`Failed to remove the E2E temporary root (${root}):`, error);
+    return false;
+  }
+}
+
+let runner: { kill(): void; exited: Promise<number> } | null = null;
+
+// 原因：默认信号处理会立刻终止进程，跳过下面的 finally，Ctrl+C 或 CI 取消后整个
+// aireq-e2e-* 隔离根（工作区/种子/会话）残留在临时目录；先结束子进程再走同一套清理。
+const abort = async (signal: NodeJS.Signals) => {
+  try {
+    runner?.kill();
+  } catch {
+    // 子进程已经自行退出时无需处理。
+  }
+  await runner?.exited.catch(() => {});
+  await removeRoot();
+  process.exit(128 + (signal === "SIGINT" ? 2 : 15));
+};
+process.once("SIGINT", () => void abort("SIGINT"));
+process.once("SIGTERM", () => void abort("SIGTERM"));
+
 try {
   seedAnonymousAllowlist(developmentPaths(root, "yellow").data);
   seedAnonymousAllowlist(developmentPaths(root, "red").data);
   const args = process.argv.slice(2);
   const hasConfig = args.some((arg) => /^(?:-c|--config)(?:=|$)/.test(arg));
-  const runner = Bun.spawn(
+  runner = Bun.spawn(
     [
       process.execPath,
       "--no-env-file",
@@ -100,10 +128,5 @@ try {
   );
   process.exitCode = await runner.exited;
 } finally {
-  try {
-    await rm(root, { recursive: true, force: true });
-  } catch (error) {
-    console.error(`Failed to remove the E2E temporary root (${root}):`, error);
-    if (!process.exitCode) process.exitCode = 1;
-  }
+  if (!(await removeRoot()) && !process.exitCode) process.exitCode = 1;
 }

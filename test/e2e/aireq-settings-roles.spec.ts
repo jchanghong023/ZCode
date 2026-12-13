@@ -406,6 +406,8 @@ test("设置键盘入口使工作台 inert，历史取消保留草稿，保存�
 });
 
 test("Agent 指令按 UTF-8 字节限制保存，超限保留草稿且上限值可持久化", async ({ page }) => {
+  // 规格 Scenario 明确在 1100×700 下核对超限提示与吸底操作区可见。
+  await page.setViewportSize({ width: 1100, height: 700 });
   await signIn(page);
   const openInstructions = (target: Page) => openSettings(target, "AI 配置");
   const instructions = (target: Page) => target.getByRole("textbox", exact("追加指令"));
@@ -421,6 +423,7 @@ test("Agent 指令按 UTF-8 字节限制保存，超限保留草稿且上限值�
     await editor.fill(overLimit);
     const warning = /需求 Agent（超出 2 字节）/;
     await expect(page.getByRole("alert")).toHaveText(warning);
+    await expect(page.getByRole("button", exact("编辑超限指令"))).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("button", exact("保存"))).toBeDisabled();
     await page.getByRole("button", exact("返回工作区")).click();
     const gate = page.getByRole("dialog", exact("保存更改？"));

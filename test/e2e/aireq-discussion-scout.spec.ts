@@ -270,6 +270,12 @@ for (const [zone, agent] of [
     const secondProof = join(cwd, secondProofFile);
     await writeFile(secondProof, proof);
     using pendingProof = await holdLinuxRead(secondProof);
+    // 文件租约只有 Linux 可用；非 Linux 时下面的工具执行中读取断言整段不执行，标注出来避免绿灯被当成已覆盖。
+    if (!pendingProof)
+      test.info().annotations.push({
+        type: "platform-skip",
+        description: `仅 Linux 覆盖 ${subagent} 工具执行中的读取状态`,
+      });
     const chat = await openDiscussion(page, agent, ir);
     const configureRoles = chat.workspace.getByRole("button", {
       name: "配置角色模型",
@@ -841,8 +847,13 @@ test(`黄区需求讨论：${timingScenario.Agent} 计时递增，完整回复�
     );
   const staticPositions = await dotPositions();
   expect(staticPositions).not.toHaveLength(0);
-  const previousTime = await working.innerText();
-  await expect.poll(() => working.innerText()).not.toBe(previousTime);
+  const elapsedSeconds = async () =>
+    Number(/工作中\s*(\d+)\s*秒/.exec(await working.innerText())?.[1]);
+  const previousSeconds = await elapsedSeconds();
+  // 标题承诺计时递增：只比对文本变化会让回退或跳变蒙混过关，必须核对秒数确实变大。
+  await expect
+    .poll(elapsedSeconds, { timeout: 10_000 })
+    .toBeGreaterThanOrEqual(previousSeconds + 1);
   // 性能模式只停用点阵旋转，等待状态与真实计时仍会更新。
   expect(await dotPositions()).toEqual(staticPositions);
 

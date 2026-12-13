@@ -296,6 +296,24 @@ test("OMP 下一条消息建议只填入草稿，手机点按只聚焦且空格�
   await expect(chat.composer).toHaveText("");
   await expect(chat.send).toBeDisabled();
 
+  // Bugfix 验收：建议只属于空草稿；仅附件、正文为空时不得显示，移除附件后恢复。
+  await activate(chat.main.getByRole("button", { name: "添加", exact: true }), isMobile, 48);
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    activate(page.getByRole("button", { name: "上传文件", exact: true }), isMobile),
+  ]);
+  await chooser.setFiles({
+    name: "prediction-context.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("prediction attachment"),
+  });
+  await expect(group).toBeHidden();
+  await activate(
+    chat.main.getByRole("button", { name: "移除附件：prediction-context.txt" }),
+    isMobile,
+  );
+  await expect(suggestion).toBeVisible();
+
   if (isMobile) {
     await tapEmptyComposer();
     await page.keyboard.insertText("My own draft");

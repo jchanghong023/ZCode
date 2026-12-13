@@ -71,7 +71,11 @@ function addFixture(label: string, seededTitle: string): Fixture {
   const suffix = randomUUID().slice(0, 8);
   const populatedDomain = { id: "990001", name: `${label}已有需求域` };
   const emptyDomain = { id: "990002", name: `${label}空需求域` };
-  const project = { id: `e2e${suffix}`, name: `${label}开发 ${suffix}`, domains: [populatedDomain, emptyDomain] };
+  const project = {
+    id: `e2e${suffix}`,
+    name: `${label}开发 ${suffix}`,
+    domains: [populatedDomain, emptyDomain],
+  };
   const releaseName = `${label}版本`;
   const record = {
     id: String(parseInt(suffix, 16)),
@@ -211,9 +215,9 @@ test("黄区可从列表新建云龙需求，取消不写入，成功后本页�
     await expect(details.getByRole("region", { name: "描述和评论", exact: true })).toContainText(
       "暂无评论",
     );
-    await expect(details.getByRole("region", { name: "描述和评论", exact: true })).not.toContainText(
-      "讨论消息不应进入原文",
-    );
+    await expect(
+      details.getByRole("region", { name: "描述和评论", exact: true }),
+    ).not.toContainText("讨论消息不应进入原文");
     await page.keyboard.press("Escape");
 
     await page.getByRole("button", { name: "项目总览", exact: true }).click();
@@ -282,9 +286,7 @@ test("创建回执失败时保留输入，用户核对后重试不重复创建",
     const dialog = await fillCreate(page, fixture, title);
     await dialog.getByRole("button", { name: "确认创建", exact: true }).click();
     const reply = await held;
-    await expect(
-      dialog.getByRole("button", { name: "提交中…", exact: true }),
-    ).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "提交中…", exact: true })).toBeDisabled();
     reply.fail();
     await expect(dialog.getByRole("alert")).toBeVisible();
     await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).toHaveValue(title);
@@ -297,6 +299,134 @@ test("创建回执失败时保留输入，用户核对后重试不重复创建",
     await expect(dialog).toHaveCount(0);
     await expect(requirement(page, title)).toBeVisible();
     expect(fixture.count(title)).toBe(1);
+  } finally {
+    fixture.remove();
+  }
+});
+
+test("断网未收到创建回执时，放弃核对需二次确认，保留输入且不重发", async ({ page }) => {
+  test.setTimeout(120_000);
+  const fixture = addFixture("放弃创建", "放弃核对时保留的需求");
+  const title = "断网后放弃核对再创建的需求";
+  try {
+    const transport = await holdAIReqReply(page);
+    await openFixtureRequirements(page, fixture);
+    const interrupted = transport.interruptBefore("requirements.create");
+    const dialog = await fillCreate(page, fixture, title);
+    await dialog.getByRole("button", { name: "确认创建", exact: true }).click();
+    const restore = await interrupted;
+    try {
+      await expect(dialog.getByRole("alert")).toBeVisible();
+    } finally {
+      restore();
+    }
+    expect(fixture.count(title)).toBe(0);
+    // 未收到回执时可先刷新核对，不重发创建。
+    await expect(dialog.getByRole("button", { name: "刷新项目", exact: true })).toBeEnabled();
+
+    // 放弃核对先二次确认；继续核对只回到原来的待核对状态。
+    await dialog.getByRole("button", { name: "放弃核对", exact: true }).click();
+    await expect(dialog.getByText("原创建请求可能已经生效", { exact: false })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "确认创建", exact: true })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "继续核对", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "放弃核对", exact: true })).toBeVisible();
+    await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).toHaveValue(title);
+    expect(fixture.count(title)).toBe(0);
+
+    await dialog.getByRole("button", { name: "放弃核对", exact: true }).click();
+    await dialog.getByRole("button", { name: "确认放弃核对", exact: true }).click();
+    // 只结束本次核对：输入保留且恢复可编辑，没有撤销或重发写入。
+    await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).toHaveValue(title);
+    await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).toBeEditable();
+    await expect(dialog.getByRole("combobox", { name: "需求空间", exact: true })).toBeEnabled();
+    await expect(dialog.getByRole("button", { name: "确认创建", exact: true })).toBeEnabled();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    expect(fixture.count(title)).toBe(0);
+
+    await dialog.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    // 等原会话恢复后再显式创建，沿用保留的输入且只写入一次。
+    await expect(page.getByRole("button", { name: /^在线人数\s*\d+ 人$/ })).toBeVisible({
+      timeout: 15_000,
+    });
+    await createButton(page).click();
+    await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).toHaveValue(title);
+    const created = transport("requirements.create");
+    await dialog.getByRole("button", { name: "确认创建", exact: true }).click();
+    const reply = await created;
+    reply.release();
+    await expect(dialog).toHaveCount(0);
+    await expect(requirement(page, title)).toBeVisible();
+    expect(fixture.count(title)).toBe(1);
+  } finally {
+    fixture.remove();
+  }
+});
+
+test("删除结果待核对时放弃核对需二次确认，之后删除仍需正常确认", async ({ page }) => {
+  test.setTimeout(120_000);
+  const fixture = addFixture("放弃删除", "放弃核对时保留的需求");
+  const title = "待核对删除的需求";
+  try {
+    const hold = await holdAIReqReply(page);
+    await openFixtureRequirements(page, fixture);
+    const created = await fillCreate(page, fixture, title);
+    await created.getByRole("button", { name: "确认创建", exact: true }).click();
+    await expect(requirement(page, title)).toBeVisible();
+    const irId = fixture.ids(title)[0]!;
+    // 把云龙记录挪到另一个需求域，工作台仍按已加载的快照从原需求域删除：
+    // 删除命令找不到目标，回查却仍能列出该 IR，服务端按“已受理但结果不明”保留待核对。
+    updateCatalogue((state) => {
+      const issue = state.issues.find(
+        ({ projectId, record }) => projectId === fixture.project.id && record.businessNo === irId,
+      );
+      if (!issue) throw new Error("新增需求应写入测试云龙目录。");
+      issue.record.domain = fixture.populatedDomain.id;
+    });
+
+    const row = page.getByRole("row").filter({ has: requirement(page, title) });
+    const openDelete = async () => {
+      await row.getByRole("button", { name: `更多操作 · ${title}`, exact: true }).click();
+      await page.getByRole("button", { name: "删除云龙需求", exact: true }).click();
+    };
+    const confirm = page.getByRole("alertdialog", { name: "删除云龙需求？", exact: true });
+    await openDelete();
+    await confirm.getByRole("button", { name: "确认删除", exact: true }).click();
+    await expect(confirm.getByRole("status")).toContainText("待核对");
+    expect(fixture.count(title)).toBe(1);
+
+    await confirm.getByRole("button", { name: "放弃核对", exact: true }).click();
+    await expect(confirm.getByText("原删除请求可能已经生效", { exact: false })).toBeVisible();
+    await expect(confirm.getByRole("button", { name: "确认删除", exact: true })).toHaveCount(0);
+    await confirm.getByRole("button", { name: "继续核对", exact: true }).click();
+    await expect(confirm.getByRole("status")).toContainText("待核对");
+    await confirm.getByRole("button", { name: "放弃核对", exact: true }).click();
+    await confirm.getByRole("button", { name: "确认放弃核对", exact: true }).click();
+    await expect(confirm).toHaveCount(0);
+    // 放弃核对不撤销、不重发：云龙记录仍在，列表保留该需求。
+    expect(fixture.count(title)).toBe(1);
+    await expect(requirement(page, title)).toBeVisible();
+
+    // 恢复归属后刷新目录，再次删除从普通确认开始。
+    updateCatalogue((state) => {
+      const issue = state.issues.find(
+        ({ projectId, record }) => projectId === fixture.project.id && record.businessNo === irId,
+      );
+      if (!issue) throw new Error("待核对期间云龙记录不应被删除。");
+      issue.record.domain = fixture.emptyDomain.id;
+    });
+    const refreshed = hold("projects.refreshSnapshot");
+    await page.getByRole("button", { name: "刷新项目", exact: true }).click();
+    const reply = await refreshed;
+    reply.release();
+    await expect(page.getByRole("button", { name: "刷新项目", exact: true })).toBeEnabled();
+    await openDelete();
+    await expect(confirm.getByRole("status")).toHaveCount(0);
+    await confirm.getByRole("button", { name: "确认删除", exact: true }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect(requirement(page, title)).toHaveCount(0);
+    expect(fixture.count(title)).toBe(0);
   } finally {
     fixture.remove();
   }
@@ -319,6 +449,11 @@ test("云龙增删已成功但列表刷新失败时，重开后只允许刷新�
     await expect(dialog).toHaveCount(0);
     await createButton(page).click();
     await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).toHaveValue(title);
+    // 已有回执期间锁定标题与需求域，改输入会换幂等键并以新操作号再建一条。
+    await expect(dialog.getByRole("textbox", { name: "需求标题", exact: true })).not.toBeEditable();
+    await expect(dialog.getByRole("combobox", { name: "需求空间", exact: true })).toBeDisabled();
+    // 已确认写入时只能刷新，不提供放弃后重新写入的入口。
+    await expect(dialog.getByRole("button", { name: "放弃核对", exact: true })).toHaveCount(0);
     await dialog.getByRole("button", { name: "刷新项目", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(requirement(page, title)).toBeVisible();
@@ -336,6 +471,7 @@ test("云龙增删已成功但列表刷新失败时，重开后只允许刷新�
     (await deleteRefresh).fail();
     await expect(confirm.getByRole("status")).toContainText("已删除云龙需求，但列表未更新");
     expect(fixture.count(title)).toBe(0);
+    await expect(confirm.getByRole("button", { name: "放弃核对", exact: true })).toHaveCount(0);
     await confirm.getByRole("button", { name: "关闭", exact: true }).click();
     await openDelete();
     await confirm.getByRole("button", { name: "刷新项目", exact: true }).click();

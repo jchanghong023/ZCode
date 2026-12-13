@@ -150,7 +150,7 @@ describe("co-creation document versions through the public API", () => {
           const { originalText, documentVersion } = getProposal(target.remote, target);
           expect(documentVersion).toBeUndefined();
           expect(getProposal(redEmpty, target).documentVersion).toBeUndefined();
-          // 无定版依据时交接只携带目录，草稿正文与来源活动记录都不进入红区。
+          // 无定版依据时交接只携带目录；此时尚未生成草稿，草稿排除由下方 V2 交接断言。
           expect(getProposal(redEmpty, target).irDocument).toBeUndefined();
           expect(getMaterials(redEmpty, target).filter(({ kind }) => kind === "ir")).toEqual([]);
           await expect(check(business)).rejects.toThrow();
@@ -224,6 +224,7 @@ describe("co-creation document versions through the public API", () => {
             });
             await expectBusinessRejection(
               ordinary.command(action(validation.snapshot, latest.view.revision), selection),
+              "此操作需要当前项目的开发或测试角色。",
             );
             expect((await author.read(selection)).view.revision).toBe(latest.view.revision);
           };

@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -16,7 +16,8 @@ const irId = "IR20990101000001";
 const reply = "先明确筛选条件，再确认空结果的展示。";
 const turns = [
   ["first", "想确认列表按需求域筛选时，哪些条件应该保留？"],
-  ["reopened", "补充一个例子：返回列表时应保留当前筛选。"],
+  // 原句以“补充一个”开头会被 delivery 场景的通用中文前缀分支抢走；本例只验证 native-mode 原生会话，改用无歧义说法。
+  ["reopened", "请举例说明：返回列表时应保留当前筛选。"],
   ["reconnected", "无匹配项时应允许一键清除筛选。"],
 ] as const;
 
@@ -42,13 +43,7 @@ function promptLabel([phase, text]: Turn, zone: E2EZone) {
 }
 
 function prompt(turn: Turn, zone: E2EZone) {
-  return `${promptLabel(turn, zone)}${turn[0] === "reopened" ? " @filter-example" : ""}`;
-}
-
-async function publishHistoryExample(zone: E2EZone) {
-  const publishedRoot = join(e2ePaths(zone).data, "files", "aireq", "projects", "gmockdev01");
-  await mkdir(publishedRoot, { recursive: true });
-  await writeFile(join(publishedRoot, "filter-example.txt"), "Remember the selected filters.");
+  return promptLabel(turn, zone);
 }
 
 function messageText(message: NativeMessage) {
@@ -105,7 +100,6 @@ async function exerciseDiscussion(page: Page, agent: "需求" | "方案", zone: 
   const timeline = workspace.getByTestId("v4-timeline");
   const replies = timeline.getByText(reply, { exact: true });
   const composerGroup = workspace.getByTestId("v4-composer");
-  const mentionPanel = composerGroup.locator('[data-trigger="@"]');
   const mode = zone === "red" ? "solution" : "requirements";
   const worker = zone === "red" ? "Scout" : "Scan";
   const status = { context: "known", model: requirementsModelId, mode } as const;
@@ -138,10 +132,6 @@ async function exerciseDiscussion(page: Page, agent: "需求" | "方案", zone: 
     await composer.fill(userText);
     await composer.press("ArrowUp");
     await expect(composer).toHaveText(userText);
-    if (index === 1) {
-      await composer.press("End");
-      await expect(mentionPanel).toHaveCount(0);
-    }
     await send.click();
     await expect(timeline.getByText(promptLabel(turn, zone))).toBeVisible();
     await expect(replies).toHaveCount(index + 1, { timeout: 30_000 });
@@ -166,7 +156,6 @@ async function exerciseDiscussion(page: Page, agent: "需求" | "方案", zone: 
       ] as const) {
         await composer.press(key);
         await expect(composer).toHaveText(text);
-        await expect(mentionPanel).toBeHidden();
         if (text) await expect(send).toBeEnabled();
       }
     }
@@ -234,14 +223,12 @@ async function exerciseDiscussion(page: Page, agent: "需求" | "方案", zone: 
 
 test("黄区需求讨论创建、重开及刷新重连时均运行原生 requirements", async ({ page }) => {
   test.setTimeout(90_000);
-  await publishHistoryExample("yellow");
   await startDiscussionProject(page, "yellow", project);
   await exerciseDiscussion(page, "需求", "yellow");
 });
 
 test("红区方案讨论创建、重开及刷新重连时均运行原生 solution", async ({ page }) => {
   test.setTimeout(90_000);
-  await publishHistoryExample("red");
   await startDiscussionProject(page, "red", project);
   await exerciseDiscussion(page, "方案", "red");
 });

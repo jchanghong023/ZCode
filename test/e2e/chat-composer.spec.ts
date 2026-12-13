@@ -504,6 +504,69 @@ test("@ 打开文件提及，持续输入相对路径并按项目搜索", async 
   expect(sends).toEqual(["createSession"]);
 });
 
+test("@ 文件提及跳过版本控制、依赖和缓存目录，保留相似目录和同名文件", async ({ page, isMobile }) => {
+  const project = await createProject();
+  const fixtures = [
+    ["src", "mention-scan-source.txt"],
+    [".github", "mention-scan-hidden.txt"],
+    [".github/node_modules", "mention-scan-nested.txt"],
+    ["node_modules_extra", "mention-scan-similar.txt"],
+    ["node_modules", "mention-scan-dependency.txt"],
+    [".git", "mention-scan-git.txt"],
+    [".cache", "mention-scan-cache.txt"],
+    ["__pycache__", "mention-scan-pycache.txt"],
+  ] as const;
+  for (const [directory, name] of fixtures) {
+    await mkdir(join(project, directory), { recursive: true });
+    await writeFile(join(project, directory, name), "mention scan fixture");
+  }
+  // 与依赖目录同名的普通文件仍应出现在候选中。
+  await writeFile(join(project, "src", "node_modules"), "A regular file named like a directory");
+
+  await page.goto("/chat");
+  const chat = chatControls(page);
+  await applyProject(page, chat, isMobile, project);
+  await activate(chat.composer, isMobile);
+  await page.keyboard.insertText("@mention-scan");
+  const panel = chat.main.locator('[data-trigger="@"]');
+  const root = basename(project);
+  await expect(panel.getByRole("option")).toHaveCount(3);
+  for (const [name, directory] of [
+    ["mention-scan-source.txt", "src/"],
+    ["mention-scan-hidden.txt", ".github/"],
+    ["mention-scan-similar.txt", "node_modules_extra/"],
+  ] as const) {
+    await expect(
+      panel.getByRole("option", { name: `${name} ${directory} ${root}`, exact: true }),
+    ).toBeInViewport();
+  }
+  for (const name of [
+    "mention-scan-nested.txt",
+    "mention-scan-dependency.txt",
+    "mention-scan-git.txt",
+    "mention-scan-cache.txt",
+    "mention-scan-pycache.txt",
+  ]) {
+    await expect(panel.getByText(name, { exact: true })).toHaveCount(0);
+  }
+
+  // 只存在于跳过目录的匹配不产生候选。
+  await chat.composer.press("ControlOrMeta+a");
+  await chat.composer.press("Backspace");
+  await page.keyboard.insertText("@mention-scan-git");
+  await expect(panel.getByText("没有匹配的提及结果", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("option")).toHaveCount(0);
+
+  // 同名普通文件仍可被搜索并选中。
+  await chat.composer.press("ControlOrMeta+a");
+  await chat.composer.press("Backspace");
+  await page.keyboard.insertText("@src/node_modules");
+  await expect(
+    panel.getByRole("option", { name: `node_modules src/ ${root}`, exact: true }),
+  ).toBeInViewport();
+  await expect(panel.getByRole("option")).toHaveCount(1);
+});
+
 test("@ 和 # 插入真实对话引用，$ 使用当前 OMP Skill 目录", async ({ page, isMobile }) => {
   const [first, second] = await Promise.all([
     createProject("mention-skill-first"),
