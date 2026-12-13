@@ -57,7 +57,10 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
   const setMode = (mode: string) => adb("shell", "cmd", "audio", "set-ringer-mode", mode);
   adb("install", "-g", apk);
   try {
-    // 仅本次启动使用 NO_HISTORY，退到桌面时由 Android 销毁页面，不修改模拟器全局设置。
+    // 切换输入法会重新绑定窗口。先选好键盘再启动 WebView，否则首个显示请求会被系统拒绝。
+    adb("shell", "settings", "put", "secure", keyboardSetting, "1");
+    if (latinIme && latinIme !== originalIme) adb("shell", "ime", "set", latinIme);
+    // 仅本次启动使用 NO_HISTORY，退到桌面时由 Android 销毁页面。
     adb(
       "shell",
       "am",
@@ -112,40 +115,15 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(address).toHaveValue("");
       await expect(address).toHaveAccessibleDescription(/同一 Wi-Fi.*含端口/);
 
-      const box = (await address.boundingBox())!;
-      const scale = await page.evaluate(() => devicePixelRatio);
       const fullViewportHeight = await page.evaluate(() => visualViewport!.height);
-      const top = Number(
-        adb("shell", "dumpsys", "window", "displays").match(
-          /type=statusBars frame=\[0,0\]\[\d+,(\d+)\]/,
-        )?.[1],
-      );
-      expect(Number.isFinite(top)).toBe(true);
-      // 模拟器接有物理键盘时，输入法可报告已启动却没有显示软键盘窗口。
-      adb("shell", "settings", "put", "secure", keyboardSetting, "1");
-      try {
-        // 第三方键盘可能尚未完成首次设置；使用模拟器已启用的系统键盘验证真实窗口。
-        if (latinIme && latinIme !== originalIme) adb("shell", "ime", "set", latinIme);
-        adb(
-          "shell",
-          "input",
-          "tap",
-          String(Math.round((box.x + box.width / 2) * scale)),
-          String(Math.round((box.y + box.height / 2) * scale + top)),
-        );
-        const viewportHeight = () => page.evaluate(() => visualViewport!.height);
-        await expect.poll(viewportHeight).toBeLessThan(fullViewportHeight - 100);
-        back();
-        await expect.poll(viewportHeight).toBeGreaterThan(fullViewportHeight - 100);
-        await expect(settings).toBeVisible();
-      } finally {
-        if (latinIme && latinIme !== originalIme && originalIme !== "null") {
-          adb("shell", "ime", "set", originalIme);
-        }
-        if (originalKeyboardSetting === "null")
-          adb("shell", "settings", "delete", "secure", keyboardSetting);
-        else adb("shell", "settings", "put", "secure", keyboardSetting, originalKeyboardSetting);
-      }
+      // Android WebView 的无障碍树并不总是公开网页输入框；由浏览器按实际布局点击。
+      await address.click();
+      await expect(address).toBeFocused();
+      const viewportHeight = () => page.evaluate(() => visualViewport!.height);
+      await expect.poll(viewportHeight).toBeLessThan(fullViewportHeight - 100);
+      back();
+      await expect.poll(viewportHeight).toBeGreaterThan(fullViewportHeight - 100);
+      await expect(settings).toBeVisible();
 
       await address.fill("http://invalid:abc/chat");
       await save.click();
@@ -217,17 +195,26 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(composer).toHaveText(draft);
     });
 
-    await test.step("复制回复并由 Android 系统粘贴", async () => {
+    await test.step("前台解锁完成仅发通知，复制回复并由 Android 系统粘贴", async () => {
       const reply = "VidaiMock E2E response.";
       const timeline = chat.getByTestId("v4-timeline");
       await composer.fill("Chat E2E restore anonymous conversation 01");
       await send.click();
       await expect(timeline.getByText(reply, { exact: true })).toBeVisible({ timeout: 30_000 });
       await expect.poll(hasCompletion).toBe(true);
-      await expect.poll(ringing).toBe(true);
-      setMode("SILENT");
-      await expect.poll(ringerMode).toBe("SILENT");
-      await expect.poll(ringing).toBe(false);
+      expect(ringerMode()).toBe("NORMAL");
+      expect(ringing()).toBe(false);
+      expect(adb("shell", "cmd", "notification", "list")).not.toContain(`|${appId}|41|`);
+      // 这次完成已通知，之后息屏不能把静默通知升级为响铃。
+      adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
+      try {
+        await expect.poll(() => adb("shell", "dumpsys", "power")).toContain("mWakefulness=Asleep");
+        expect(hasCompletion()).toBe(true);
+        expect(ringing()).toBe(false);
+      } finally {
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
+        adb("shell", "wm", "dismiss-keyguard");
+      }
       stopReminder();
       await expect.poll(hasCompletion).toBe(false);
       const copy = timeline.getByRole("button", { name: "复制", exact: true }).last();
@@ -271,6 +258,27 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(running).toHaveCount(0);
       expect(hasCompletion()).toBe(false);
       back();
+    });
+
+    await test.step("息屏完成响铃，解锁回到应用继续响，切换静音才停声", async () => {
+      await composer.fill("Chat E2E controls slow turn");
+      await send.click();
+      await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeVisible();
+      adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
+      try {
+        await expect.poll(hasCompletion, { timeout: 30_000 }).toBe(true);
+        await expect.poll(ringing).toBe(true);
+      } finally {
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
+        adb("shell", "wm", "dismiss-keyguard");
+      }
+      await expect(chat).toBeVisible();
+      expect(ringing()).toBe(true);
+      setMode("SILENT");
+      await expect.poll(ringerMode).toBe("SILENT");
+      await expect.poll(ringing).toBe(false);
+      stopReminder();
+      await expect.poll(hasCompletion).toBe(false);
     });
 
     await test.step("Android 返回收起待办，不退出聊天", async () => {
@@ -353,6 +361,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
         adb("shell", "wm", "dismiss-keyguard");
       }
       adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
+      expect(ringing()).toBe(true);
       stopReminder();
       await expect.poll(hasCompletion).toBe(false);
       await expect.poll(ringing).toBe(false);
@@ -362,6 +371,12 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await browser?.close();
       if (port) adb("forward", "--remove", `tcp:${port}`);
     } finally {
+      if (latinIme && latinIme !== originalIme && originalIme !== "null") {
+        adb("shell", "ime", "set", originalIme);
+      }
+      if (originalKeyboardSetting === "null")
+        adb("shell", "settings", "delete", "secure", keyboardSetting);
+      else adb("shell", "settings", "put", "secure", keyboardSetting, originalKeyboardSetting);
       setMode(originalMode);
       adb("uninstall", appId);
     }

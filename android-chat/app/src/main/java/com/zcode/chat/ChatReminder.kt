@@ -1,5 +1,6 @@
 package com.zcode.chat
 
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -91,6 +92,7 @@ class ChatMessageService : Service() {
 internal class ChatReminder(private val app: ChatApplication) {
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val audio = app.getSystemService(AudioManager::class.java)
+    var chatInForeground = false
     private val service = Intent(app, ChatMessageService::class.java)
     private var waiting: String? = null
     val awaitingCompletion: Boolean get() = waiting != null
@@ -177,13 +179,22 @@ internal class ChatReminder(private val app: ChatApplication) {
             return
         }
 
+        // 前台服务不代表用户正在使用界面。只在完成时判断，避免解锁后停掉已有铃声或退后台补响。
+        val mode = audio.ringerMode
+        val quiet = mode == AudioManager.RINGER_MODE_NORMAL && chatInForeground &&
+            app.getSystemService(PowerManager::class.java).isInteractive &&
+            !app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        if (quiet && playing) {
+            alerting = id
+            syncService()
+            return
+        }
         stop()
         alerting = id
         stopButton?.visibility = View.VISIBLE
-        val mode = audio.ringerMode
         playing = manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
             (mode == AudioManager.RINGER_MODE_VIBRATE ||
-                (mode == AudioManager.RINGER_MODE_NORMAL && audio.getStreamVolume(AudioManager.STREAM_RING) > 0))
+                (mode == AudioManager.RINGER_MODE_NORMAL && !quiet && audio.getStreamVolume(AudioManager.STREAM_RING) > 0))
         // 等待直接切换到播放，避免在锁屏时先退出前台、再被系统禁止启动。
         syncService()
         if (!playing) {

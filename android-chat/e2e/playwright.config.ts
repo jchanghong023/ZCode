@@ -7,6 +7,7 @@ export default defineConfig({
   outputDir: "../../.zcode-runtime/playwright-android",
   reporter: [["list"], ["json", { outputFile: "../../.tmp/e2e-android.json" }]],
   workers: 1,
-  timeout: 120_000,
+  // 整机流程包含多轮生成、息屏唤醒、断网重连和深度休眠，各步仍独立限时。
+  timeout: 240_000,
   webServer: { ...zoneServer("yellow"), cwd: fileURLToPath(new URL("../..", import.meta.url)) },
 });

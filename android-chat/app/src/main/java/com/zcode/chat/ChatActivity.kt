@@ -294,6 +294,16 @@ class ChatActivity : Activity() {
         callback?.onReceiveValue(selected)
     }
 
+    override fun onResume() {
+        super.onResume()
+        chat.reminder.chatInForeground = true
+    }
+
+    override fun onPause() {
+        chat.reminder.chatInForeground = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
         fileCallback?.onReceiveValue(null)
         captures.forEach { it.delete() }
