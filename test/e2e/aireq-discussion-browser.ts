@@ -11,7 +11,23 @@ export type DiscussionAgent = "需求" | "方案";
 export type DiscussionIR = { id: string; title: string };
 
 export async function signIn(page: Page, employee: string) {
-  await page.getByRole("textbox", { name: "账号", exact: true }).fill(employee);
+  const field = page.getByRole("textbox", { name: "账号", exact: true });
+  const menu = page.getByRole("button", { name: /^工号与界面菜单，/ });
+  await field.or(menu).first().waitFor();
+  // 同源账号会跨标签带入：可能是正在连接、已连接，或被拒后重新可编辑。
+  await expect
+    .poll(async () => (await menu.count()) > 0 || (await field.isEditable()), {
+      timeout: 30_000,
+    })
+    .toBe(true);
+  if ((await menu.count()) > 0) {
+    const stored = await page.evaluate(() => localStorage.getItem("zcode:employee-number"));
+    if (stored === employee.toLowerCase()) return;
+    // 同源换号会同步所有标签；需要两个不同身份时必须用独立浏览器 context。
+    await menu.click();
+    await page.getByRole("menuitem", { name: "切换账号", exact: true }).click();
+  }
+  await field.fill(employee);
   await page.getByRole("button", { name: "进入工作台", exact: true }).click();
 }
 
@@ -35,20 +51,43 @@ export async function configureDiscussionWorkspace(
     .filter({ has: page.getByRole("heading", { name: project, exact: true }) });
   await expect(card).toBeVisible();
   if (!(await card.getByText(workDirectory, { exact: true }).isVisible())) {
-    // The normal settings form supplies the online catalogue ID and CAS revision to projects.saveRepository.
-    await card.getByRole("button", { name: "编辑配置", exact: true }).click();
-    const form = page.getByRole("dialog", { name: "编辑项目配置", exact: true });
-    if (zone === "red") {
-      const repository = form.getByRole("textbox", { name: "仓库地址", exact: true });
-      if (!(await repository.inputValue())) {
-        await repository.fill("https://example.invalid/e2e/red-discussion.git");
+    // 配置写入只由固定管理员执行；独立 context 避免同源跨标签账号同步改写原页面身份。
+    const origin = e2eWebOrigin(zone);
+    const context = await page.context().browser()!.newContext({
+      baseURL: origin,
+      locale: "zh-CN",
+    });
+    const admin = await context.newPage();
+    try {
+      await admin.goto(origin);
+      await signIn(admin, redAdministrator);
+      await admin.getByRole("button", { name: "设置", exact: true }).click();
+      const adminSettings = admin.getByTestId("aireq-settings");
+      await adminSettings.getByRole("button", { name: "项目配置", exact: true }).click();
+      await adminSettings.getByRole("textbox", { name: "搜索项目", exact: true }).fill(project);
+      const adminCard = adminSettings
+        .getByRole("article")
+        .filter({ has: admin.getByRole("heading", { name: project, exact: true }) });
+      await expect(adminCard).toBeVisible();
+      await adminCard.getByRole("button", { name: "编辑配置", exact: true }).click();
+      const form = admin.getByRole("dialog", { name: "编辑项目配置", exact: true });
+      if (zone === "red") {
+        const repository = form.getByRole("textbox", { name: "仓库地址", exact: true });
+        if (!(await repository.inputValue())) {
+          await repository.fill("https://example.invalid/e2e/red-discussion.git");
+        }
       }
+      await form.getByRole("textbox", { name: "工作目录", exact: true }).fill(workDirectory);
+      await form.getByRole("button", { name: "保存配置", exact: true }).click();
+      await expect(
+        adminSettings.getByRole("status").filter({ hasText: "项目配置已保存。" }),
+      ).toBeVisible();
+      await expect(adminCard.getByText(workDirectory, { exact: true })).toBeVisible();
+    } finally {
+      await context.close();
     }
-    await form.getByRole("textbox", { name: "工作目录", exact: true }).fill(workDirectory);
-    await form.getByRole("button", { name: "保存配置", exact: true }).click();
-    await expect(
-      settings.getByRole("status").filter({ hasText: "项目配置已保存。" }),
-    ).toBeVisible();
+    // 原页面按当前身份重读共享配置，不继承管理员会话。
+    await settings.getByRole("button", { name: "刷新项目", exact: true }).click();
     await expect(card.getByText(workDirectory, { exact: true })).toBeVisible();
   }
   await page.getByRole("button", { name: "返回工作区", exact: true }).click();

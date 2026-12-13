@@ -6,7 +6,8 @@
     "lib": ["es2025", "dom", "dom.iterable"],
     "jsx": "react-jsx",
     "paths": {
-      "@/*": ["../../packages/ui/src/*"]
+      "@/*": ["../../packages/ui/src/*"],
+      "@zcode/ui": ["../../packages/ui/src/index.ts"]
     },
     "types": ["node", "bun"]
   },

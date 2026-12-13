@@ -262,13 +262,18 @@ async function openCommentsWithSavedDocument(page: Page) {
   return openComments(page);
 }
 
+function batchIdOf(comment: string) {
+  const title = comment.split("\n\n", 1)[0]!;
+  return title.slice(title.lastIndexOf(" · ") + 3, -1);
+}
+
 function verifyDeliveredBatch(comments: string[], state?: "草稿" | "已确认") {
   expect(comments).toHaveLength(2);
   const [first, second] = comments.map((comment) => comment.split("\n\n", 1)[0]!);
   const versionState = state ?? (first!.includes(" · 已确认 · ") ? "已确认" : "草稿");
   const prefix = `【${commentIr.id} · V1 · ${versionState} · `;
   expect(first).toMatch(new RegExp(`^${prefix}第1条／共2条 · [\\da-f-]+】$`));
-  const batch = first!.slice(first!.lastIndexOf(" · ") + 3, -1);
+  const batch = batchIdOf(first!);
   expect(second).toBe(`${prefix}第2条／共2条 · ${batch}】`);
   expect(comments.map((comment) => comment.slice(comment.indexOf("\n\n") + 2)).join("")).toBe(
     longBody,
@@ -276,38 +281,48 @@ function verifyDeliveredBatch(comments: string[], state?: "草稿" | "已确认"
   return batch;
 }
 
-test("长正文定版前后写入真实云龙；已确认批次部分失败后仅补发剩余原文", async ({ page }) => {
+test("草稿不能发送；定版后按版本与批次写入真实云龙，部分失败只补发剩余原文", async ({
+  page,
+}) => {
   test.setTimeout(90_000);
   const previous = await readDeliveredComments();
+  const previousBatches = new Set(previous.map(batchIdOf));
+  // 按实际批次标题识别本次新增评论，避免依赖其他用例留下的回读位置。
+  const freshComments = async () =>
+    (await readDeliveredComments()).filter((comment) => !previousBatches.has(batchIdOf(comment)));
   let comments = await openCommentsWithSavedDocument(page);
   expect(await readDeliveredComments()).toEqual(previous);
   const send = comments.getByRole("button", { name: sendDocument, exact: true });
   const confirmation = documentSendConfirmation(page);
   const cancel = confirmation.getByRole("button", { name: "取消", exact: true });
 
+  // 普通评论在草稿期照常可用，且不会被定版全文发送覆盖。
+  const ordinary = `草稿期普通评论 ${Date.now()}`;
+  await comments.getByRole("textbox", { name: "评论内容", exact: true }).fill(ordinary);
+  await comments.getByRole("button", { name: "发表评论", exact: true }).click();
+  await expect(comments.getByText(ordinary, { exact: true })).toBeVisible();
+  expect(await readDeliveredComments()).toEqual(previous);
+
+  // 草稿没有可读定版快照：确认框说明原因且确认按钮不可用。
   await send.click();
   await expect(cancel).toBeFocused();
-  expect(await readDeliveredComments()).toEqual(previous);
+  await expect(
+    confirmation.getByText("此 IR 尚无已定版的需求正文，不能发送。", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    confirmation.getByRole("button", { name: "确认发送", exact: true }),
+  ).toBeDisabled();
   await cancel.click();
   await expect(confirmation).toBeHidden();
   await expect(send).toBeFocused();
   expect(await readDeliveredComments()).toEqual(previous);
 
   await send.click();
-  await expect(confirmation).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(confirmation).toBeHidden();
   expect(await readDeliveredComments()).toEqual(previous);
 
-  await send.click();
-  await confirmDocumentSend(page);
-  await expect(
-    comments.getByText("需求文档 V1 已发送，共 2 条评论。", { exact: true }),
-  ).toBeVisible();
-  const draft = (await readDeliveredComments()).slice(previous.length);
-  const draftBatch = verifyDeliveredBatch(draft, "草稿");
   await page.keyboard.press("Escape");
-
   await page.getByRole("button", { name: `查看文档 · ${commentIr.title}`, exact: true }).click();
   const reader = documentPane(page).getByRole("region", { name: "业务需求", exact: true });
   const acceptance = reader.getByRole("heading", { name: "业务验收标准", exact: true });
@@ -320,16 +335,37 @@ test("长正文定版前后写入真实云龙；已确认批次部分失败后�
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await confirmButton(page, 1).click();
   await verifyConfirmedByAdministrator(page);
-  expect(await readDeliveredComments()).toEqual([...previous, ...draft]);
+  expect(await readDeliveredComments()).toEqual(previous);
 
-  // Reopening from the list must show the real read-back, not just the successful send message.
+  // 从列表重开必须显示真实回读，不能沿用发送成功的本地提示。
   comments = await openComments(page);
+  await expect(comments.getByText(ordinary, { exact: true })).toBeVisible();
+  await comments.getByRole("button", { name: sendDocument, exact: true }).click();
   await expect(
-    comments.getByText(`【${commentIr.id} · V1 · 草稿 · 第1条／共2条 · ${draftBatch}】`, {
-      exact: false,
-    }),
+    confirmation.getByText("将本需求已定版 V1 的正文全文发送为云龙评论。", { exact: false }),
   ).toBeVisible();
+  await confirmDocumentSend(page);
+  await expect(
+    comments.getByText("需求文档 V1 已发送，共 2 条评论。", { exact: true }),
+  ).toBeVisible();
+  await expect.poll(async () => (await freshComments()).length, { timeout: 20_000 }).toBe(2);
+  const firstBatch = await freshComments();
+  const firstBatchId = verifyDeliveredBatch(firstBatch, "已确认");
+
+  // 同版本再次发送创建新批次，原评论保留且只追加。
+  await comments.getByRole("button", { name: sendDocument, exact: true }).click();
+  await expect(
+    confirmation.getByText("将本需求已定版 V1 的正文全文发送为云龙评论。", { exact: false }),
+  ).toBeVisible();
+  await confirmDocumentSend(page);
+  await expect.poll(async () => (await freshComments()).length, { timeout: 20_000 }).toBe(4);
+  const secondBatch = (await freshComments()).slice(firstBatch.length);
+  const secondBatchId = verifyDeliveredBatch(secondBatch, "已确认");
+  expect(secondBatchId).not.toBe(firstBatchId);
+
   const target = { projectId: "gmockdev01", irId: commentIr.id };
+  const delivered = previous.length + firstBatch.length + secondBatch.length;
+  // 只允许本批第一条写入：第二条由离线云龙明确拒绝，才能验证按批次补发。
   const restoreWrites = rejectYunlongCommentAddsAfter(target, 1);
   try {
     await comments.getByRole("button", { name: sendDocument, exact: true }).click();
@@ -338,10 +374,14 @@ test("长正文定版前后写入真实云龙；已确认批次部分失败后�
   } finally {
     restoreWrites();
   }
-  const partial = (await readDeliveredComments()).slice(previous.length + draft.length);
+  const partial = (await readDeliveredComments()).slice(delivered);
   expect(partial).toHaveLength(1);
   const confirmedPrefix = `【${commentIr.id} · V1 · 已确认 · 第1条／共2条 · `;
   expect(partial[0]).toContain(confirmedPrefix);
+  // 同版本已有多批「第1条／第2条」，按本批唯一批次号精确定位补发前后的评论。
+  const partialBatchId = batchIdOf(partial[0]!);
+  const partialFirstTitle = `【${commentIr.id} · V1 · 已确认 · 第1条／共2条 · ${partialBatchId}】`;
+  const partialSecondTitle = `【${commentIr.id} · V1 · 已确认 · 第2条／共2条 · ${partialBatchId}】`;
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: `${reviewIr.title} · 查看需求详情`, exact: true }).click();
@@ -365,19 +405,24 @@ test("长正文定版前后写入真实云龙；已确认批次部分失败后�
   }
 
   await comments.getByRole("button", { name: "重新加载评论", exact: true }).click();
-  const firstConfirmed = comments.getByText(confirmedPrefix, { exact: false });
+  const firstConfirmed = comments.getByText(partialFirstTitle, { exact: false });
   await expect(firstConfirmed).toHaveCount(1);
   await comments.getByRole("button", { name: "补发剩余 1 条", exact: true }).click();
   await expect(
     comments.getByText("需求文档 V1 已发送，共 2 条评论。", { exact: true }),
   ).toBeVisible();
   await expect(firstConfirmed).toHaveCount(1);
-  await expect(
-    comments.getByText(`【${commentIr.id} · V1 · 已确认 · 第2条／共2条 · `, { exact: false }),
-  ).toHaveCount(1);
-  const sent = (await readDeliveredComments()).slice(previous.length);
-  expect(sent.slice(0, 3)).toEqual([...draft, ...partial]);
-  expect(verifyDeliveredBatch(sent.slice(2), "已确认")).not.toBe(draftBatch);
+  await expect(comments.getByText(partialSecondTitle, { exact: false })).toHaveCount(1);
+  const sent = await freshComments();
+  expect(sent.slice(0, 5)).toEqual([...firstBatch, ...secondBatch, ...partial]);
+  // 补发沿用原批次的第二条，不创建新批次，也不改变同版本早先的两批评论。
+  expect(sent.slice(5)).toHaveLength(1);
+  expect(sent[5]).toContain(partialSecondTitle);
+  expect(
+    partial[0]!.slice(partial[0]!.indexOf("\n\n") + 2) +
+      sent[5]!.slice(sent[5]!.indexOf("\n\n") + 2),
+  ).toBe(longBody);
+  expect(partialBatchId).not.toBe(secondBatchId);
 });
 
 test("云龙分条回执丢失且原写入迟到：同页重连空回读不补发，命中后只发送后续分条", async ({
@@ -389,7 +434,20 @@ test("云龙分条回执丢失且原写入迟到：同页重连空回读不补�
     "requirementComments.addDocumentPart",
   );
   const previous = await readDeliveredComments();
-  const comments = await openCommentsWithSavedDocument(page);
+  let comments = await openCommentsWithSavedDocument(page);
+  // 草稿不可发送；先定版 V1，再验证回执丢失后的补发门禁。
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: `查看文档 · ${commentIr.title}`, exact: true }).click();
+  const docs = documentPane(page);
+  await expect(docs.getByRole("heading", { name: commentTitle, exact: true })).toBeVisible();
+  // 同批用例可能已定版 V1；历史定版不重复确认，未定版时才检查并确认。
+  if (!(await docs.getByText("确认人 00000000", { exact: true }).isVisible())) {
+    await checkVersion(page, 1);
+    await confirmButton(page, 1).click();
+    await verifyConfirmedByAdministrator(page);
+  }
+  await page.keyboard.press("Escape");
+  comments = await openComments(page);
   const send = comments.getByRole("button", { name: sendDocument, exact: true });
   await send.click();
   await confirmDocumentSend(page);
@@ -490,14 +548,23 @@ test("没有可读需求正文时说明原因且不提交空评论", async ({ pa
   await expect(send).toBeEnabled();
   await expect(comments.getByText("暂无评论", { exact: true })).toBeVisible();
   await send.click();
-  await confirmDocumentSend(page);
   await expect(
-    comments.getByRole("alert").filter({ hasText: "此 IR 尚无可发送的需求文档正文。" }),
-  ).toHaveText("此 IR 尚无可发送的需求文档正文。", { timeout: 30_000 });
+    documentSendConfirmation(page).getByText("此 IR 尚无已定版的需求正文，不能发送。", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    documentSendConfirmation(page).getByRole("button", { name: "确认发送", exact: true }),
+  ).toBeDisabled();
+  // 确认框提示只在弹窗内可读；关闭弹窗后同一原因以内联 alert 呈现。
+  await page.keyboard.press("Escape");
+  await expect(documentSendConfirmation(page)).toBeHidden();
+  await expect(
+    comments.getByRole("alert").filter({ hasText: "此 IR 尚无已定版的需求正文，不能发送。" }),
+  ).toHaveText("此 IR 尚无已定版的需求正文，不能发送。", { timeout: 30_000 });
   await expect(comments.getByText("评论已发布。", { exact: true })).toHaveCount(0);
   await expect(comments.getByText("暂无评论", { exact: true })).toBeVisible();
   await expect(post).toBeDisabled();
-  await page.keyboard.press("Escape");
   expect(await readIrComments(noDocumentIr.id, "gmockdev02", "900004")).toEqual(before);
 });
 

@@ -50,6 +50,7 @@ function chatPage(page: Page, isMobile: boolean, workspace: string) {
   return {
     composer,
     message,
+    conversation,
     async newConversation() {
       await openRecent(page, isMobile);
       await activate(page.getByRole("button", { name: "新建会话", exact: true }), isMobile);
@@ -223,6 +224,10 @@ test("删除会话可取消，确认后删除 OMP 日志并返回新会话", asy
   const removedJournal = journals.find(({ userTexts }) => userTexts.includes(original))!;
   const keptJournal = journals.find(({ userTexts }) => userTexts.includes(kept))!;
   await activate(remove, isMobile);
+  // 删除提示必须说明网页与命令行（TUI）两端都会失去这段共享历史。
+  await expect(page.getByRole("alertdialog")).toContainText(
+    "网页和命令行（OMP TUI）两端都会失去这段历史",
+  );
   await activate(page.getByRole("button", { name: "取消", exact: true }), isMobile);
   await expect(chat.message(original)).toBeVisible();
   await activate(remove, isMobile);
@@ -327,6 +332,59 @@ test("两个独立浏览器共享会话历史和实时消息，不串入另一�
     await expect(second.message(original)).toBeVisible();
     await expect(second.message(firstLive)).toBeVisible();
     await expect(second.message(separate)).toBeHidden();
+  } finally {
+    await independent.close();
+  }
+});
+
+test("另一匿名浏览器可永久删除共享会话，两端历史和原生日志同时消失", async ({
+  page,
+  browser,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const { agentSessions } = e2ePaths("yellow");
+  const workspace = await realpath(
+    await mkdtemp(join(e2ePaths("yellow").workspace, "delete-shared-")),
+  );
+  const first = chatPage(page, isMobile, workspace);
+  const independent = await newChatContext(browser, testInfo);
+  try {
+    const [secondPage] = await Promise.all([independent.newPage(), page.goto("/chat")]);
+    await chooseWorkspace(page, isMobile, workspace);
+    await first.send(original);
+    await first.expectTurn(original, 1);
+    // 同名会话可能存在于其他工作区；只认本工作区里这条会话对应的原生日志。
+    const removedJournal = (
+      await readNativeJournals(agentSessions, [workspace])
+    ).find(({ userTexts }) => userTexts.includes(original));
+    expect(removedJournal, "the shared conversation must have a native journal").toBeDefined();
+    const second = chatPage(secondPage, isMobile, workspace);
+    await secondPage.goto("/chat");
+    await second.open(original);
+    await expect(second.message(original)).toBeVisible();
+
+    await activate(
+      secondPage.getByRole("button", { name: "删除会话", exact: true }),
+      isMobile,
+    );
+    await expect(secondPage.getByRole("alertdialog")).toContainText(
+      "网页和命令行（OMP TUI）两端都会失去这段历史",
+    );
+    await activate(secondPage.getByRole("button", { name: "确认删除" }), isMobile);
+    await expect(secondPage.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+    await expect(
+      secondPage.getByRole("button", { name: "删除会话", exact: true }),
+    ).toHaveCount(0);
+
+    // 另一匿名客户端刷新后也不再看到这条工作区里的会话，对应原生日志已真正删除。
+    await page.reload();
+    await openRecent(page, isMobile);
+    await expect(first.conversation(original)).toHaveCount(0);
+    await expect(stat(toNamespacedPath(removedJournal!.file))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await readNativeJournals(agentSessions, [workspace])).toEqual([]);
   } finally {
     await independent.close();
   }

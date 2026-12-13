@@ -3,6 +3,7 @@ import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
 import {
   openProjectRoles as openRolesNavigation,
   pickDirectoryPerson,
+  signIn as signInShared,
 } from "./aireq-discussion-browser.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -25,14 +26,38 @@ const exact = (name: string) => ({ name, exact: true });
 
 async function signIn(page: Page, employee = administrator, url = "/") {
   await page.goto(url);
-  await page.getByRole("textbox", exact("账号")).fill(employee);
-  await page.getByRole("button", exact("进入工作台")).click();
+  // 同源账号会跨标签带入；不同账号由共享 helper 走换号流程。
+  await signInShared(page, employee);
+}
+
+async function leaveSettings(page: Page) {
+  // 设置页使工作台 inert，顶栏的「设置」「权限管理」入口在设置打开时不可见。
+  if (await page.getByTestId("aireq-settings").isVisible()) {
+    await page.getByRole("button", exact("返回工作区")).click();
+  }
 }
 
 async function openSettings(page: Page, section: string) {
+  await leaveSettings(page);
   const settings = page.getByTestId("aireq-settings");
   await page.getByRole("button", exact("设置")).click();
   await settings.getByRole("button", exact(section)).click();
+}
+
+async function withCleanup<T>(action: () => Promise<T>, cleanup: () => Promise<void>): Promise<T> {
+  let result!: T;
+  try {
+    result = await action();
+  } catch (error) {
+    try {
+      await cleanup();
+    } catch {
+      // 清理失败不能覆盖测试主体的原始异常。
+    }
+    throw error;
+  }
+  await cleanup();
+  return result;
 }
 
 async function selectOption(page: Page, field: Locator, name: string | RegExp) {
@@ -41,13 +66,21 @@ async function selectOption(page: Page, field: Locator, name: string | RegExp) {
 }
 
 async function withFreshAdmin(page: Page, action: (fresh: Page) => Promise<void>) {
-  const fresh = await page.context().newPage();
-  try {
-    await signIn(fresh);
-    await action(fresh);
-  } finally {
-    await fresh.close();
-  }
+  // 同源标签共享账号：管理员若与原页面身份不同，必须在独立 context，避免换号同步原页面。
+  const browser = page.context().browser();
+  if (!browser) throw new Error("独立管理员需要浏览器 context。");
+  const context = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    locale: "zh-CN",
+  });
+  return withCleanup(
+    async () => {
+      const fresh = await context.newPage();
+      await signIn(fresh);
+      await action(fresh);
+    },
+    () => context.close(),
+  );
 }
 
 async function saveAndExpectReceipt(page: Page, button: string, receipt: string) {
@@ -60,6 +93,7 @@ async function chooseProject(page: Page) {
 }
 
 async function openRoles(page: Page) {
+  await leaveSettings(page);
   await openRolesNavigation(page);
   await chooseProject(page);
 }
@@ -178,6 +212,126 @@ test("黄区只编辑工作目录，保存失败时保留草稿，修正后保�
   }
 });
 
+test("项目配置编辑入口按本项目开发角色授权，普通成员只读且名单变更即时生效", async ({ page }) => {
+  const editFor = (target: Page) =>
+    target
+      .getByRole("article")
+      .filter({ has: target.getByRole("heading", exact(project)) })
+      .getByRole("button", exact("编辑配置"));
+  const openConfig = async (target: Page) => {
+    await openSettings(target, "项目配置");
+    await target.getByRole("textbox", exact("搜索项目")).fill(project);
+    await expect(editFor(target)).toBeVisible();
+  };
+  await withCleanup(
+    async () => {
+      await signIn(page, member);
+      await openConfig(page);
+      await expect(editFor(page)).toBeDisabled();
+      // 只读成员仍能看到项目配置事实，不因缺少开发角色丢失查阅能力。
+      await expect(
+        page
+          .getByRole("article")
+          .filter({ has: page.getByRole("heading", exact(project)) }),
+      ).toContainText("工作目录");
+
+      await withFreshAdmin(page, async (fresh) => {
+        await openRoles(fresh);
+        await addDeveloper(fresh).click();
+        await pickDirectoryPerson(
+          fresh,
+          developerList(fresh).getByRole("button", exact("选择成员")),
+          member,
+        );
+        await developerList(fresh).getByRole("button", exact("确认添加")).click();
+        await expect(memberRow(fresh)).toBeVisible();
+      });
+
+      // 名单广播后原页面按当前工号重读角色，无需换号或重登。
+      await openConfig(page);
+      await expect(editFor(page)).toBeEnabled();
+
+      await withFreshAdmin(page, async (fresh) => {
+        await openRoles(fresh);
+        await deleteDeveloper(fresh);
+      });
+
+      await openConfig(page);
+      await expect(editFor(page)).toBeDisabled();
+    },
+    async () => {
+      await withFreshAdmin(page, async (fresh) => {
+        await openRoles(fresh);
+        if (await memberRow(fresh).isVisible()) await deleteDeveloper(fresh);
+      });
+    },
+  );
+});
+
+test("红区项目配置仅开发或管理员可编辑，仅测试成员只读", async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  const actor = "a00000274";
+  const red = e2eWebOrigin("red");
+  const testerRow = (target: Page) =>
+    target
+      .getByRole("table", exact("测试名单"))
+      .getByRole("row")
+      .filter({ hasText: fixtureEmployeeNumber(actor) });
+  const editFor = (target: Page) =>
+    target
+      .getByRole("article")
+      .filter({ has: target.getByRole("heading", exact(project)) })
+      .getByRole("button", exact("编辑配置"));
+
+  await signIn(page);
+  await openProject(page, project);
+  await page.getByRole("button", exact("项目交接")).click();
+  await page.getByRole("menuitem", exact("同步全部项目到红区")).click();
+  await confirmRedZoneSync(page);
+  await expect(page.getByText(/^已提交交接：/)).toBeVisible();
+
+  await signIn(page, administrator, red);
+  await openRolesNavigation(page);
+  await chooseProject(page);
+  await page.getByRole("button", exact("添加测试成员")).click();
+  await pickDirectoryPerson(
+    page,
+    page.getByRole("table", exact("测试名单")).getByRole("button", exact("选择成员")),
+    actor,
+  );
+  await page.getByRole("table", exact("测试名单")).getByRole("button", exact("确认添加")).click();
+  await expect(testerRow(page)).toBeVisible();
+
+  const testerContext = await browser.newContext({ baseURL: red, locale: "zh-CN" });
+  const tester = await testerContext.newPage();
+  await withCleanup(
+    async () => {
+      await openSettings(page, "项目配置");
+      await page.getByRole("textbox", exact("搜索项目")).fill(project);
+      await expect(editFor(page)).toBeEnabled();
+
+      await signIn(tester, actor, red);
+      await openSettings(tester, "项目配置");
+      await tester.getByRole("textbox", exact("搜索项目")).fill(project);
+      await expect(editFor(tester)).toBeDisabled();
+    },
+    async () => {
+      await testerContext.close();
+      await openRoles(page);
+      if (await testerRow(page).isVisible()) {
+        await testerRow(page)
+          .getByRole("button", exact(`从测试名单删除 ${fixtureEmployeeNumber(actor)}`))
+          .click();
+        await page
+          .getByRole("dialog", exact("删除角色成员"))
+          .getByRole("button", exact("确认删除"))
+          .click();
+        await expect(testerRow(page)).toHaveCount(0);
+      }
+    },
+  );
+});
+
 test("设置键盘入口使工作台 inert，历史取消保留草稿，保存后恢复入口焦点", async ({ page }) => {
   await signIn(page);
   const navigation = page.getByTestId("aireq-workflow-root");
@@ -273,6 +427,13 @@ test("Agent 指令按 UTF-8 字节限制保存，超限保留草稿且上限值�
     const saved = await instructions(page).inputValue();
     expect(Buffer.byteLength(saved)).toBe(USER_INSTRUCTIONS_MAX_BYTES);
     expect(saved === atLimit, "刷新后应保留完整的多字节指令").toBe(true);
+
+    // 显式保存空值后刷新仍为空，不用默认模板回填。
+    await editor.fill("");
+    await saveInstructions(page);
+    await page.reload();
+    await openInstructions(page);
+    await expect(instructions(page)).toHaveValue("");
   } finally {
     await withFreshAdmin(page, async (fresh) => {
       await openInstructions(fresh);
@@ -305,6 +466,12 @@ test("Agent 指令跨角色保留独立草稿，键盘校验和放弃确认不�
   expect(firstOriginal).toContain(historyRule);
   expect(firstOriginal).toContain(scoutBudget);
   expect(firstOriginal).toContain("已授权的知识库、公开网页搜索和当前项目工作目录内的文件");
+  const detail = firstOriginal.slice(
+    firstOriginal.indexOf("## 需求详情"),
+    firstOriginal.indexOf("## 验收标准"),
+  );
+  expect(detail).toContain("业务场景");
+  expect(detail).toContain("待确认事项");
   await selectOption(page, agent, "方案 Agent");
   const solutionDefault = await editor.inputValue();
   expect(solutionDefault.match(/^## .+$/gm)).toEqual([
@@ -463,63 +630,101 @@ test("Agent 指令版本冲突后重读新基线并保留草稿，显式重试�
   }
 });
 
-test("管理员添加和删除开发成员，普通成员看到本人角色且名单操作只读", async ({ page }) => {
+test("普通准入成员保存团队指令后刷新仍保留，摘要列出改动角色", async ({ page }) => {
+  await signIn(page, member);
+  const openInstructions = (target: Page) => openSettings(target, "AI 配置");
+  const instructions = (target: Page) => target.getByRole("textbox", exact("追加指令"));
+  await openInstructions(page);
+  const original = await instructions(page).inputValue();
+  const edited = "普通成员追加的团队指令。";
+  try {
+    await instructions(page).fill(edited);
+    await expect(
+      page.getByRole("status").filter({ hasText: "保存适用于全部草稿" }),
+    ).toContainText("需求 Agent");
+    await saveAndExpectReceipt(page, "保存", "追加指令已保存。");
+    await page.reload();
+    await openInstructions(page);
+    await expect(instructions(page)).toHaveValue(edited);
+  } finally {
+    await withFreshAdmin(page, async (fresh) => {
+      await openInstructions(fresh);
+      const field = instructions(fresh);
+      if ((await field.inputValue()) === original) return;
+      await field.fill(original);
+      await saveAndExpectReceipt(fresh, "保存", "追加指令已保存。");
+    });
+  }
+});
+
+test("管理员添加和删除开发成员，普通成员看到本人角色且名单操作只读", async ({
+  page,
+  browser,
+}) => {
   // 只暂扣一条真实的 bootstrap 回读；不断连接、不造错误回包。
   const transport = await holdAIReqReply(page);
   await signIn(page);
   await openRoles(page);
   await expect(roleSummary(page)).toContainText("我的项目角色：管理员（拥有开发与测试权限）");
-  const memberPage = await page.context().newPage();
-  try {
-    await addDeveloper(page).click();
-    await pickDirectoryPerson(
-      page,
-      developerList(page).getByRole("button", exact("选择成员")),
-      member,
-    );
-    const heldBootstrap = transport("bootstrap");
-    await developerList(page).getByRole("button", exact("确认添加")).click();
-    const bootstrap = await heldBootstrap;
-    // 命令真实回执已交付，原表单按成功收起且无提交失败提示。
-    await expect(developerList(page).getByRole("button", exact("选择成员"))).toHaveCount(0);
-    await expect(page.locator("#role-member-error")).toHaveCount(0);
-    bootstrap.release();
-    await expect(memberRow(page)).toBeVisible();
-    await expect(developerList(page).getByRole("columnheader")).toHaveText(["名称", "工号"]);
-    await expect(memberRow(page).getByRole("cell").first()).toHaveText("测试成员 31");
-    await expect(memberRow(page).getByRole("cell").nth(1)).toContainText(
-      fixtureEmployeeNumber(member),
-    );
+  // 普通成员与管理员同时在线，必须独立 context；同源换号会同步管理员标签。
+  const memberContext = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    locale: "zh-CN",
+  });
+  const memberPage = await memberContext.newPage();
+  await withCleanup(
+    async () => {
+      await addDeveloper(page).click();
+      await pickDirectoryPerson(
+        page,
+        developerList(page).getByRole("button", exact("选择成员")),
+        member,
+      );
+      const heldBootstrap = transport("bootstrap");
+      await developerList(page).getByRole("button", exact("确认添加")).click();
+      const bootstrap = await heldBootstrap;
+      // 命令真实回执已交付，原表单按成功收起且无提交失败提示。
+      await expect(developerList(page).getByRole("button", exact("选择成员"))).toHaveCount(0);
+      await expect(page.locator("#role-member-error")).toHaveCount(0);
+      bootstrap.release();
+      await expect(memberRow(page)).toBeVisible();
+      await expect(developerList(page).getByRole("columnheader")).toHaveText(["名称", "工号"]);
+      await expect(memberRow(page).getByRole("cell").first()).toHaveText("测试成员 31");
+      await expect(memberRow(page).getByRole("cell").nth(1)).toContainText(
+        fixtureEmployeeNumber(member),
+      );
 
-    await signIn(memberPage, member);
-    await openRoles(memberPage);
-    await expect(
-      roleSummary(memberPage).getByText("我的项目角色：开发", { exact: true }),
-    ).toBeVisible();
-    await expect(memberRow(memberPage).getByText("本人", { exact: true })).toBeVisible();
-    await expect(addDeveloper(memberPage)).toBeDisabled();
-    await expect(removeMember(memberPage)).toBeDisabled();
+      await signIn(memberPage, member);
+      await openRoles(memberPage);
+      await expect(
+        roleSummary(memberPage).getByText("我的项目角色：开发", { exact: true }),
+      ).toBeVisible();
+      await expect(memberRow(memberPage).getByText("本人", { exact: true })).toBeVisible();
+      await expect(addDeveloper(memberPage)).toBeDisabled();
+      await expect(removeMember(memberPage)).toBeDisabled();
 
-    const remove = removeMember(page);
-    const dialog = page.getByRole("dialog", exact("删除角色成员"));
-    await remove.press("Enter");
-    await dialog.getByRole("button", exact("取消")).click();
-    await expect(remove).toBeFocused();
-    await remove.press("Enter");
-    await expect(dialog).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(remove).toBeFocused();
-    await deleteDeveloper(page);
-    await expect(addDeveloper(page)).toBeFocused();
-    await memberPage.reload();
-    await openRoles(memberPage);
-    await expect(roleSummary(memberPage)).toContainText("我的项目角色：未加入开发或测试名单");
-    await expect(memberPage.getByText(/向项目负责人提供工号和所需角色/)).toBeVisible();
-    await expect(memberRow(memberPage)).toHaveCount(0);
-  } finally {
-    await memberPage.close();
-    if (await memberRow(page).isVisible()) await deleteDeveloper(page);
-  }
+      const remove = removeMember(page);
+      const dialog = page.getByRole("dialog", exact("删除角色成员"));
+      await remove.press("Enter");
+      await dialog.getByRole("button", exact("取消")).click();
+      await expect(remove).toBeFocused();
+      await remove.press("Enter");
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(remove).toBeFocused();
+      await deleteDeveloper(page);
+      await expect(addDeveloper(page)).toBeFocused();
+      await memberPage.reload();
+      await openRoles(memberPage);
+      await expect(roleSummary(memberPage)).toContainText("我的项目角色：未加入开发或测试名单");
+      await expect(memberPage.getByText(/向项目负责人提供工号和所需角色/)).toBeVisible();
+      await expect(memberRow(memberPage)).toHaveCount(0);
+    },
+    async () => {
+      await memberContext.close();
+      if (await memberRow(page).isVisible()) await deleteDeveloper(page);
+    },
+  );
 });
 
 test("需求讨论从画布添加 PNG 到现有草稿，不自动发送", async ({ page }) => {

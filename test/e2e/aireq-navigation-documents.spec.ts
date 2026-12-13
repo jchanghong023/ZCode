@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
 import {
   configureDiscussionWorkspace,
   discussionControls,
@@ -568,7 +569,7 @@ test("总览原位切换版本并更新四项指标，历史版本和未分配�
     );
     await expect(metric("需求总数")).toHaveText("1");
     await expect(metric("已完成")).toHaveText(/(?=.*100%)(?=.*1\s*条)/);
-    await expect(metric("已有正式定版文档")).toHaveText("0");
+    await expect(metric("曾定版")).toHaveText("0");
     await expect(metric("停留 ≥30 天")).toHaveText("0");
     await expect(choices.getByRole("button", { name: /历史验证/ })).toHaveCount(0);
 
@@ -578,7 +579,7 @@ test("总览原位切换版本并更新四项指标，历史版本和未分配�
     await expect(recentChoice).toHaveAttribute("aria-pressed", "true");
     await expect(metric("需求总数")).toHaveText("3");
     await expect(metric("已完成")).toHaveText(/(?=.*33\.3%)(?=.*1\s*条)/);
-    await expect(metric("已有正式定版文档")).toHaveText("0");
+    await expect(metric("曾定版")).toHaveText("0");
     await expect(metric("停留 ≥30 天")).toHaveText("1");
     const stayEntry = overview.locator(`[data-aireq-overview-entry="${records[0].businessNo}"]`);
     await expect(stayEntry).toHaveAccessibleName(/分析.*00000001.*\d+ 天/);
@@ -663,14 +664,14 @@ test("总览原位切换版本并更新四项指标，历史版本和未分配�
     await sideWorkspace(page).getByRole("button", { name: "收起文档", exact: true }).click();
     await page.getByRole("button", { name: "项目总览", exact: true }).press("Enter");
     await expect(stayEntry).toBeFocused();
-    await expect(metric("已有正式定版文档")).toHaveText("1");
+    await expect(metric("曾定版")).toHaveText("1");
     await expect(
       overview.getByRole("heading", { name: "最近文档更新", exact: true }),
     ).toBeVisible();
     await page.setViewportSize({ width: 1100, height: 700 });
     await expect(metric("需求总数")).toBeVisible();
     await expect(metric("已完成")).toBeVisible();
-    await expect(metric("已有正式定版文档")).toBeVisible();
+    await expect(metric("曾定版")).toBeVisible();
     await expect(metric("停留 ≥30 天")).toBeVisible();
 
     await overview
@@ -681,11 +682,32 @@ test("总览原位切换版本并更新四项指标，历史版本和未分配�
     await expect(total(page, "共 3 条需求")).toBeVisible();
     await expect(requirement(page, rows[2].title)).toBeVisible();
     const list = page.getByRole("main", { name: "需求共创", exact: true });
+    const tableRegion = list.getByRole("region", { name: "需求表格", exact: true });
+    // 首次进入默认优先显示进展和开发、测试分工，窄窗不隐藏这些列。
+    // 这些列带筛选入口：按钮的可访问名称是“筛选 <列名>”，列名字段只是按钮正文；
+    // 标题列本身没有筛选按钮，不能用列名直接匹配按钮来证明进展列存在。
+    for (const label of ["进展", "开发责任人", "测试责任人", "文档版本"]) {
+      await expect(
+        tableRegion.getByRole("button", { name: `筛选 ${label}`, exact: true }),
+      ).toBeVisible();
+    }
+    // 精简列默认只优先展示分工列，编号与当前责任人按宽度补充；显式启用全部字段后核对真实值。
+    await list.getByRole("button", { name: "列配置", exact: true }).click();
+    const columns = page.getByRole("dialog", { name: "列配置", exact: true });
+    await columns.getByRole("button", { name: "全部字段", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(columns).toBeHidden();
     const businessRow = list.getByRole("row").filter({ has: requirement(page, rows[0].title) });
     await expect(
       businessRow.getByRole("cell", { name: records[0].businessNo, exact: true }),
     ).toBeVisible();
-    await expect(businessRow.getByRole("cell", { name: employee, exact: true })).toBeVisible();
+    // 人员列显示去掉账号前缀后的工号，责任人单元格的按钮承载可访问名称。
+    await expect(
+      businessRow.getByRole("button", { name: "编辑当前责任人", exact: true }),
+    ).toHaveText(employee.slice(1));
+    await expect(
+      businessRow.getByRole("button", { name: `V1 · 已定版 · ${rows[0].title}`, exact: true }),
+    ).toBeVisible();
     await expectBusinessDisplay(list);
     await page.goBack();
     await overview.getByRole("button", { name: "未分配到版本 · 1 条需求", exact: true }).click();
@@ -891,6 +913,9 @@ for (const viewport of [
     await expect(workflow).toContainText("IR（云龙中的原始需求）");
     await expect(workflow).toContainText("SR（从需求拆出的方案条目）");
     await expect(workflow).toContainText("可从顶栏「最近讨论」继续之前的讨论");
+    await expect(workflow).toContainText("未定版的需求只交接目录，草稿不进入交接");
+    await expect(workflow).toContainText("已定版文档作为评论追加到云龙对应需求");
+    await expect(workflow).toContainText("至少确认过一次");
     await page.keyboard.press("Escape");
     await expect(help).toBeFocused();
   });
@@ -920,8 +945,8 @@ test("跳过链接、帮助、列表与会话之间恢复键盘焦点", async ({
   const help = page.getByRole("button", { name: "帮助", exact: true });
   await help.press("Enter");
   const helpDialog = page.getByRole("dialog");
-  await expect(helpDialog.getByText(/单向交接全部项目的 IR/)).toContainText(
-    "作为评论发布到云龙中对应的需求下",
+  await expect(helpDialog.getByText(/单向交接给红区/)).toContainText(
+    "作为评论追加到云龙对应需求，不覆盖原评论",
   );
   await expect(helpDialog.getByText(/在右侧检查定版条件/)).toContainText(
     "黄区核对需求正文，红区核对需求依据和各 SR 材料",
@@ -1281,6 +1306,11 @@ test("列预设、显隐、键盘重排和空值后置排序按工号跨项目�
       );
       await expect(otherDialog.getByText("正在保存列配置…", { exact: true })).toBeHidden();
       await other.keyboard.press("Escape");
+      for (const label of ["进展", "开发责任人", "测试责任人"]) {
+        await expect(
+          table(other).getByRole("button", { name: `筛选 ${label}`, exact: true }),
+        ).toBeVisible();
+      }
       await expect(table(other).locator("tbody tr").first()).toContainText(rows[1].title);
     } finally {
       await fresh.close();
@@ -1947,8 +1977,9 @@ test("列配置保存真实断线保留本次编辑，手动重试后新浏览�
     await expect(presence).toBeVisible({ timeout: 15_000 });
     await presence.click();
     const roster = page.getByRole("dialog", { name: /^当前在线 · \d+ 人$/ });
+    // 在线名单按系统白名单工号显示，而不是登录账号；直连回环地址为 127.0.0.1。
     const ownerRow = roster.getByRole("row").filter({
-      has: page.getByRole("cell", { name: owner, exact: true }),
+      has: page.getByRole("cell", { name: fixtureEmployeeNumber(owner), exact: true }),
     });
     await expect(ownerRow.getByRole("cell", { name: "127.0.0.1", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");

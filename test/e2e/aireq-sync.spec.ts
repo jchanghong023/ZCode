@@ -106,6 +106,18 @@ async function submitHandoff(page: Page) {
   await confirmRedZoneSync(page);
 }
 
+async function confirmRequirementVersion(page: Page, version: number) {
+  const preview = documents(page).getByRole("region", { name: "定版核对", exact: true });
+  await preview.getByRole("button", { name: "检查定版条件", exact: true }).click();
+  await expect(preview.getByRole("status")).toHaveText(`需求 V${version} · 1 个文件`);
+  await preview
+    .getByRole("button", { name: `确认需求 V${version} 定版（1 个文件）`, exact: true })
+    .click();
+  // 定版核对区会卸载，历史版本出现后版本选择器取代单一版本标签。
+  await expect(documents(page)).toContainText(`V${version} · 已定版`);
+  await expect(documents(page)).toContainText("确认人 00000000");
+}
+
 type Source = { businessNo: string; pi: string | null; description: string };
 type Catalogue = {
   projects: { id: string; name: string }[];
@@ -113,7 +125,14 @@ type Catalogue = {
 };
 type Transfer = {
   sequence: number;
-  projects: { id: string; requirements: { source: Source; markdown?: string }[] }[];
+  projects: {
+    id: string;
+    requirements: {
+      source: Source;
+      markdown?: string;
+      irDocument?: { version: number; lastConfirmedVersion: number; updatedAt: string };
+    }[];
+  }[];
 };
 
 async function publishedPacket(): Promise<Transfer> {
@@ -123,9 +142,13 @@ async function publishedPacket(): Promise<Transfer> {
   return data;
 }
 
-function transferredMarkdown(packet: Transfer) {
+function transferredEntry(packet: Transfer) {
   const project = packet.projects.find(({ id }) => id === "gmocklander");
-  return project?.requirements.find(({ source }) => source.businessNo === syncIr.id)?.markdown;
+  return project?.requirements.find(({ source }) => source.businessNo === syncIr.id);
+}
+
+function transferredMarkdown(packet: Transfer) {
+  return transferredEntry(packet)?.markdown;
 }
 
 function catalogue(): Catalogue {
@@ -139,7 +162,7 @@ function catalogue(): Catalogue {
   }
 }
 
-test("手动交接只允许开发成员执行，取消确认不会提交", async ({ page, context }) => {
+test("手动交接只允许开发成员执行，取消确认不会提交", async ({ page, browser, baseURL }) => {
   await page.goto("/");
   await signIn(page, yellowEmployee);
   await openProject(page, collaborative);
@@ -147,7 +170,9 @@ test("手动交接只允许开发成员执行，取消确认不会提交", async
   await expect(send(page)).toBeDisabled();
   await expect(page.getByText("只有开发成员可以手动同步。", { exact: true })).toBeVisible();
 
-  const administrator = await context.newPage();
+  // 管理员与页面同源，必须用独立 context，否则登录状态被共享。
+  const administratorContext = await browser.newContext({ baseURL, locale: "zh-CN" });
+  const administrator = await administratorContext.newPage();
   const rpc = await holdAIReqReply(administrator, "proposals.syncToRedZone");
   await administrator.goto("/");
   await signIn(administrator, redAdministrator);
@@ -169,7 +194,7 @@ test("手动交接只允许开发成员执行，取消确认不会提交", async
   await expect(
     administrator.getByRole("status").filter({ hasText: /^已提交交接：/ }),
   ).toBeVisible();
-  await administrator.close();
+  await administratorContext.close();
 });
 
 test("从指定 Release 交接全项目及未分配 IR；切换范围保持待定、拒绝重复并保留失败，不新增评论", async ({
@@ -188,6 +213,8 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   await openProject(page, lander);
   const yellowChat = await openSyncDiscussion(page, "需求");
   await expectRequirementDocument(page, first);
+  // 交接只携带定版快照；V1 未经确认时交接包不会带正文。
+  await confirmRequirementVersion(page, 1);
   await yellowChat.back.click();
   await chooseProject(page, collaborative);
   await chooseRelease(page, "体验优化");
@@ -258,6 +285,11 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
     "<p>梳理延期时需要通知的项目角色。</p>",
   ]);
   expect(transferredMarkdown(data)).toBe(markdown(first));
+  expect(transferredEntry(data)?.irDocument).toMatchObject({
+    version: 1,
+    lastConfirmedVersion: 1,
+    updatedAt: expect.any(String),
+  });
   // This case independently created one real source document; other cases may already
   // have added documents, so assert the observed lower bound, not a packet-derived count.
   await expect(receipt).toHaveText(
@@ -287,8 +319,7 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   await expectRequirementDocument(red, first, 1 + redFiles.length);
   await expectRedFiles(red);
 
-  // Change the original requirements.md before resubmitting; a stale/no-op import
-  // must not pass the preservation assertions just by keeping the old red projection.
+  // V2 草稿尚未定版：交接仍携带 V1 的定版正文，红区已有正文与方案不被草稿覆盖。
   await chooseProject(page, lander);
   await writeFile(sourceDocument, markdown(updated));
   await openSyncDiscussion(page, "需求");
@@ -300,8 +331,33 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   await expect(receipt).toHaveText(firstReceipt);
   expect(reply.requests()).toBe(3);
   await expect.poll(async () => (await publishedPacket()).sequence).toBeGreaterThan(data.sequence);
+  const draftPacket = await publishedPacket();
+  expect(transferredMarkdown(draftPacket)).toBe(markdown(first));
+  expect(transferredEntry(draftPacket)?.irDocument).toMatchObject({
+    version: 1,
+    lastConfirmedVersion: 1,
+  });
+  await expectRequirementDocument(red, first, 1 + redFiles.length);
+  await expectRedFiles(red);
+
+  // 确认 V2 后再次交接，红区才收到新正文；已有方案仍保留。
+  await chooseProject(page, lander);
+  await openSyncDiscussion(page, "需求");
+  await confirmRequirementVersion(page, 2);
+  await yellowChat.back.click();
+  await chooseProject(page, collaborative);
+  await chooseRelease(page, "体验优化");
+  await submitHandoff(page);
+  await expect.poll(async () => (await publishedPacket()).sequence).toBeGreaterThan(
+    draftPacket.sequence,
+  );
   const repeated = await publishedPacket();
   expect(transferredMarkdown(repeated)).toBe(markdown(updated));
+  expect(transferredEntry(repeated)?.irDocument).toMatchObject({
+    version: 2,
+    lastConfirmedVersion: 2,
+  });
+  expect(reply.requests()).toBe(4);
   expect(catalogue().issues.map(({ comments }) => comments)).toEqual(
     before.issues.map(({ comments }) => comments),
   );

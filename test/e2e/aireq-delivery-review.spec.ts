@@ -235,6 +235,15 @@ async function reviewLatestFromHistory(page: Page, editor: Page) {
   const original = await instructions.inputValue();
   try {
     await instructions.fill(`${original}\nE2E review provider failure`);
+    // 改动角色清单列出本次涉及的角色，保存后才影响随后接纳的评审。
+    await expect(
+      editor.getByRole("status").filter({ hasText: "保存适用于全部草稿" }),
+    ).toContainText("方案评审 Agent");
+    // 放弃确认也列出本次涉及的角色；取消后草稿仍在，才交给保存流程。
+    const discardDialog = editor.getByRole("alertdialog", exact("放弃全部草稿？"));
+    await button(editor, "放弃全部草稿").click();
+    await expect(discardDialog).toContainText("方案评审 Agent");
+    await discardDialog.getByRole("button", exact("继续编辑")).click();
     await saveSetting(editor, "保存", "追加指令已保存。");
     await review.click();
     await expect(page.getByText("V2 的评审失败，可重新发起。", exactOptions)).toBeVisible({
