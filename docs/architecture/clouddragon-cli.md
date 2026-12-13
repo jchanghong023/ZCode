@@ -272,7 +272,9 @@ clouddragon ir list --project gexample0001 --all --compact |
 
 ## 创建、更新和删除 IR
 
-工作台在黄区由本项目开发、测试或管理员提交需求。创建后按返回的业务号核对；只有内部 ID 时保留该 ID 待查，不重新创建。[需求共创规则](../../openspec/specs/aireq-proposals/spec.md#requirement-黄区需求澄清与云龙对接)
+工作台在黄区由本项目开发、测试或管理员提交需求。创建后按返回的业务号核对；只有内部 ID 时保留该 ID 待查，不自动重新创建。[需求共创规则](../../openspec/specs/aireq-proposals/spec.md#requirement-黄区需求澄清与云龙对接)
+
+创建或删除结果不明时，先刷新列表核对。仍无法确认时，可以确认风险后放弃本次核对。放弃不会撤销云龙中的操作，也不会重新提交。创建时填写的内容会保留；再次提交前请检查云龙，避免重复创建。若写入已确认、只是列表刷新失败，请直接刷新。
 
 **删除 IR：待正式确认。** 独立离线云龙 Mock 按项目、需求域和业务号验证删除与目录回读。正式命令及回执未确认，不把离线成功当作正式环境支持。删除评论与删除 IR 是不同操作。
 
@@ -351,4 +353,4 @@ pip install -e . pytest
 pytest
 ```
 
-在 ZCode 仓库运行 `bun test test/ut/clouddragon-mock-fields.test.ts` 可验证离线 CLI 的空变更回执、ISO 日期回读及标签缺失场景。
+在 ZCode 仓库运行 `bun run test:ut`（含 `test/ut/clouddragon-mock-fields.test.ts`）可验证离线 CLI 的空变更回执、ISO 日期回读及标签缺失场景。

@@ -1,6 +1,6 @@
 # 服务开发规则
 
-本文件补充[根规则](../../AGENTS.md)。修改 Agent/session/runtime 或进程职责时，先读 [runtime 边界](../../docs/agents/runtime-boundaries.md)，同时考虑桌面本地和手机远控。
+本文件补充[根规则](../../AGENTS.md)。修改 Agent/session/runtime 或进程职责时，先读 [runtime 边界](../../docs/architecture/backend-topology.md#2-权威状态)，同时考虑桌面本地和手机远控。
 
 ## 日志
 

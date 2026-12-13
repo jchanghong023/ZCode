@@ -2,7 +2,7 @@
 
 | 自动化测试 | 范围                                                                                  | 运行               | 检查用例类型                |
 | ---------- | ------------------------------------------------------------------------------------- | ------------------ | --------------------------- |
-| 前端 UT    | `test/ut/`，独立验证 Web 前端函数、状态逻辑与共享业务规则                             | `bun run test:ut`  | `bun run test:ut:typecheck` |
+| 前端 UT    | `test/ut/`，独立验证 Web 前端函数、状态逻辑、共享业务规则及服务端独立逻辑与部署脚本     | `bun run test:ut`  | `bun run test:ut:typecheck` |
 | 浏览器 E2E | `test/e2e/`，无头 Chromium：Chat 覆盖桌面及 Galaxy S9+ Android 触控模拟，AIReq 仅桌面 | `bun run test:e2e` | —                           |
 | 后端 ST    | `test/st/`，通过 HTTP、WebSocket 和 Channel RPC 验证已启动的后端服务                  | `bun run test:st`  | `bun run test:st:typecheck` |
 
@@ -33,7 +33,9 @@ E2E 单用例默认 30 秒；包含多轮对话、重连或跨区交接的用例
 
 共享开发场景只在验收需要可观察的流式、运行中或竞态窗口时保留模型延迟。只等待最终结果的回合不额外等待；排队与流式布局使用较短的完成窗口，停止、回执恢复及同版编辑触发评审过期的场景保留各自的操作窗口。共享可变业务夹具的用例继续串行执行。
 
-Chat 多文件编辑场景使用共享开发模型 `vidaimock-e2e/zcode-tools` 的原生 Hashline 编辑模式。VidaiMock 从真实 `read` 结果提取文件快照标签后发出 `edit`；桌面与 Galaxy S9+ 分别核对实际文件、差异预览及重开历史。
+Chat 多文件编辑场景使用共享开发模型 `vidaimock-e2e/zcode-tools` 的原生 Hashline 编辑模式。VidaiMock 从真实 `read` 结果提取文件快照标签后发出 `edit`；桌面与 Galaxy S9+ 分别核对实际文件、差异预览中的文件行号及重开历史。
+
+[个人聊天文件提及](../../test/e2e/chat-composer.spec.ts)在临时项目中验证 `@` 搜索跳过各层级的 `.git`、`node_modules`、`.cache` 和 `__pycache__` 目录，同时保留普通源码和相似目录名的匹配。
 
 局部运行直接使用 Playwright 的选择器，不需要启动全量套件：
 
@@ -151,6 +153,8 @@ VidaiMock 的场景配置随普通开发入口提供。E2E 只选择共同场景
 ## HTTP／WebSocket ST
 
 ST 走实际 HTTP、WebSocket 和二进制 Channel RPC，以业务规格及公开服务契约为断言依据。单 worker 串行验证业务操作，等待服务端事实后读取结果。
+
+`test/st/queued-handoff.test.ts` 与 `test/st/requirement-mutations.test.ts` 为独占控制排队闸门和离线云龙回执，在进程内直接构造服务并注入发布桩及本机离线库，不经 HTTP／WebSocket／Channel RPC；其余 ST 用例均以线上边界取证。
 
 `bun run test:st:typecheck` 检查用例、ST 启动器及其后端启动支持代码，不启动服务。
 
