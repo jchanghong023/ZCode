@@ -14,7 +14,7 @@
 /**
  * 帧内容通过了 checksum/JSON，却没过 zod schema 的 reason code。
  *
- * 常量化而不是各处写字面量：判定这一侧与产出这一侧（wire-assembler、wire-reassembly）必须永远
+ * 常量化而不是各处写字面量：判定这一侧与产出这一侧（wire-assembler / UI topicWireDecoder）必须永远
  * 是同一个词——两处分叉的症状正是本模块要修的那类静默失配。
  */
 export const WIRE_FAULT_INVALID_PAYLOAD = "proto.frameAssemblyInvalidPayload";

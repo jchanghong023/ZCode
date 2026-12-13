@@ -5,8 +5,9 @@
 // 并把确定性问题降级成 deferred。仓库纪律（AGENTS.md「不依赖错误文本做流程判断」）
 // 要求用稳定错误码，本模块即该契约的单一来源。
 //
-// 传输路径：CLI 侧抛出的 Error 带 `code` 字段，`toProtocolError` 会把 string code
-// 透传到 JSON-RPC `error.data.code`；客户端读回时用 readZCodeAttachmentFaultCode。
+// 传输路径：CLI 侧抛出的 Error 带 `code` 字段。仓内 Host 通道由 serializePublicError 把 string
+// code 写进 RPC 响应顶层 `code`，channelClient 再透传到客户端 Error.code；外部 JSON-RPC 的
+// `error.data.code` 也由 readZCodeAttachmentFaultCode 兼容读取。
 
 export const ZCODE_ATTACHMENT_FAULT_CODES = {
   /** host 未实现 stat 能力。 */
@@ -43,8 +44,9 @@ export function isZCodeAttachmentFaultCode(value: unknown): value is ZCodeAttach
 }
 
 /**
- * 带稳定错误码的附件错误。`code` 是 string，`toProtocolError` 会把它放进
- * JSON-RPC `error.data.code`，因此同进程与跨进程都能按码分类。
+ * 带稳定错误码的附件错误。`code` 是 string；仓内 Host 通道的 serializePublicError 会把它写进
+ * RPC 响应顶层 `code`，客户端按 Error.code 读回，外部 JSON-RPC 的 `error.data.code` 也兼容，
+ * 因此同进程与跨进程都能按码分类。
  */
 export class ZCodeAttachmentFaultError extends Error {
   readonly code: ZCodeAttachmentFaultCode;

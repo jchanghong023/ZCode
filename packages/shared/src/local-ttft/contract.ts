@@ -204,17 +204,24 @@ export function createLocalTtftLogQueue(
 ) {
   let entries: { path: string; line: string }[] = [];
   let chars = 0;
+  // Bug 原因：drain 每批都把累计 dropped 当批参数传给 adapter，成功落盘后也不清零，
+  // 队列一旦溢出，后续每批都重复上报同一个累计值，诊断方无法判断实际丢弃规模。
+  // 这里拆成累计值（getter）与尚未上报的增量（批参数）：成功即清零，失败时把本批条目补回增量。
   let dropped = 0;
+  let unreportedDropped = 0;
   let draining: Promise<void> | undefined;
   const drain = async () => {
     while (entries.length) {
       const batch = entries;
       entries = [];
       chars = 0;
+      const batchDropped = unreportedDropped;
+      unreportedDropped = 0;
       try {
-        await write(batch, dropped);
+        await write(batch, batchDropped);
       } catch {
         dropped += batch.length;
+        unreportedDropped += batchDropped + batch.length;
       }
     }
   };
@@ -231,6 +238,7 @@ export function createLocalTtftLogQueue(
     enqueue(entry: { path: string; line: string }): void {
       if (chars + entry.line.length > maxChars) {
         dropped++;
+        unreportedDropped++;
         return;
       }
       entries.push(entry);

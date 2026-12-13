@@ -42,6 +42,10 @@ function readSubagentModel(value: unknown): string | undefined {
  * settle、新实例的 queued），不清零等于把两世「没进表的步数」加在一起。见 workflow-runs-caps.ts。
  * 同理由清掉 `unlistedByPhase`（那是上一世的界花在哪里），并且**溢出过的 run 连两张表一起清空**
  * ——规则与理由在 workflow-runs-eviction.ts 的 workflowRunTablesForNewLife。
+ * `truncated` 也一起剥掉：它说的是「上一世有条目没进表」，新一世的两张表已经按它清空（上面的
+ * 调用仍读原 run，顺序不变）。留着它会让之后每一次普通 resume 都空表重开、并永久收紧
+ * `admitsNewEntry`，与 eviction 的「没溢出过的 run 原样保留」冲突；新一世再溢出时，各条拒绝
+ * 分支会重新置位。
  *
  * `concurrency` **不**在剥除之列：它不是上一世的残影，而是这个 run 跑在什么并发下的事实
  * （两条界都是），而共享桶那一侧甚至是进程级的现状。规则在 workflow-runs-concurrency.ts。
@@ -57,6 +61,7 @@ export function reduceRunStarted(
     pendingQuestions: staleQuestions,
     resumable: staleResumable,
     stopReason: staleStopReason,
+    truncated: staleTruncated,
     unlistedByPhase: staleUnlisted,
     ...rebased
   } = run;
@@ -66,6 +71,7 @@ export function reduceRunStarted(
     staleQuestions,
     staleResumable,
     staleStopReason,
+    staleTruncated,
     staleUnlisted,
   ];
   // lineage 指针随 `run-started` 到达（CLI 从 launch 入参或 journal 行派生）；重臂带同一个值，搬运即可。

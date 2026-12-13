@@ -79,12 +79,36 @@ export function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/** 引擎的 `InstanceRef` / `ActorRef` 同构：站点 id × 序号。缺任一即无法定位，返回 null。 */
+/** actor / node / report / hole 的 `siteId` 在 schema 上的上界。 */
+const MAX_SITE_ID_LENGTH = 64;
+
+/**
+ * 站点 id 的线上界。超界整条丢弃而不是截断：一个被砍短的站点 id 指向另一个实例。
+ * 与 {@link boundedSessionId} 同族——生产者按 schema 界收口，否则一个畸形结构字段会让
+ * 渲染端拒掉整帧、订阅恢复失败。
+ */
+export function boundedSiteId(value: unknown): string | undefined {
+  const text = nonEmptyString(value);
+  return text !== undefined && text.length <= MAX_SITE_ID_LENGTH ? text : undefined;
+}
+
+/**
+ * 引擎的 `InstanceRef` / `ActorRef` 同构：站点 id × 序号。缺任一即无法定位，返回 null。
+ * 两道界照 schema（`workflowRunActorSchema` / `workflowRunNodeSchema` / `workflowRunReportSchema`）：
+ * siteId ≤ 64，ordinal 是非负整数——负数或小数会被渲染端整帧拒收。
+ */
 export function workflowInstanceRef(value: unknown): { siteId: string; ordinal: number } | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  const siteId = nonEmptyString(record.siteId);
+  const siteId = boundedSiteId(record.siteId);
   const ordinal = record.ordinal;
-  if (siteId === undefined || typeof ordinal !== "number") return null;
+  if (
+    siteId === undefined ||
+    typeof ordinal !== "number" ||
+    !Number.isInteger(ordinal) ||
+    ordinal < 0
+  ) {
+    return null;
+  }
   return { siteId, ordinal };
 }

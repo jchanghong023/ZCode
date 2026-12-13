@@ -11,8 +11,9 @@ import { WORKFLOW_RUNS_LIMITS } from "./workflow-runs.js";
  * 命令载荷。两项设置守工具的同一条三态规则：省略 = 沿用，`null` = 回到默认（会话模型 / 默认并发），
  * 值 = 设定。GUI 只发用户改过的那几项。刻意不携 baseRevision：与 cancelBackgroundWork /
  * resumeWorkflowRun 同类（workflowRuns 面免 revision）。
+ * 与同表其它命令一致用 strictObject：封闭命令的额外键必须拒绝，不能先剥离再执行业务。
  */
-export const amendWorkflowRunSettingsPayloadSchema = z.object({
+export const amendWorkflowRunSettingsPayloadSchema = z.strictObject({
   /** ≡ runId，与取消、恢复同一个身份等式。 */
   workId: z.string(),
   /** 规范串 `providerId/modelId[$level]`；`null` = 子代理回到会话模型。 */

@@ -57,7 +57,12 @@ export const workspaceHookTrustRevokeTargetSchema = z
   })
   .strict()
   .superRefine((target, context) => {
-    addDuplicateItemIssue(target.hookDeclarationDigests, context, ["hookDeclarationDigests"]);
+    addDuplicateItemIssue(
+      target.hookDeclarationDigests,
+      context,
+      ["hookDeclarationDigests"],
+      "hook declaration digests must be unique",
+    );
   });
 export type WorkspaceHookTrustRevokeTarget = z.infer<typeof workspaceHookTrustRevokeTargetSchema>;
 
@@ -200,11 +205,12 @@ function addDuplicateItemIssue(
   values: readonly string[],
   context: z.RefinementCtx,
   path: PropertyKey[],
+  message = "review item ids must be unique",
 ): void {
   if (new Set(values).size === values.length) return;
   context.addIssue({
     code: z.ZodIssueCode.custom,
     path,
-    message: "review item ids must be unique",
+    message,
   });
 }

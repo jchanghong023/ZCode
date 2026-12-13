@@ -130,33 +130,9 @@ export const zcodeToolExecResourceSchema = z
 
 export const zcodeProcessResourceSampleSchema = z
   .object({
-    platform: z.enum([
-      "aix",
-      "android",
-      "darwin",
-      "freebsd",
-      "haiku",
-      "linux",
-      "netbsd",
-      "openbsd",
-      "sunos",
-      "win32",
-      "cygwin",
-    ]),
-    arch: z.enum([
-      "arm",
-      "arm64",
-      "ia32",
-      "loong64",
-      "mips",
-      "mipsel",
-      "ppc",
-      "ppc64",
-      "riscv64",
-      "s390",
-      "s390x",
-      "x64",
-    ]),
+    // 复用同一份平台/架构枚举，避免新增 OS/架构时只改一处导致样本在 validation 被拒。
+    platform: zcodeMcpTelemetryPlatformSchema,
+    arch: zcodeMcpTelemetryArchSchema,
     logicalCpuCount: z.number().int().positive().max(4_096),
     intervalMs: z
       .number()

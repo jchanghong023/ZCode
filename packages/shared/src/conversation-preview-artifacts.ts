@@ -182,7 +182,9 @@ export function resolveConversationPreviewPath(
   if (!cleaned || /^https?:\/\//iu.test(cleaned)) return null;
   // Shell 展示用的 Home-relative 路径不是稳定的预览卡片引用；只有明确 citation 或
   // Markdown/file URL 才能成为候选，避免把正文里的 `~/...` 当成 workspace 文件分享。
-  if (/^~[\\/]/u.test(cleaned)) return null;
+  // Bug 原因：旧正则只拦 `~/`，`~user/...` 会被当相对路径拼成 workspace/~user/...，
+  // 生成点开即失败的预览卡；与 UI 的 `^~[^\\/]*[\\/]` 判定保持一致。
+  if (/^~[^\\/]*[\\/]/u.test(cleaned)) return null;
   const filePath = /^file:\/\//iu.test(cleaned) ? parseFileUrlPath(cleaned) : cleaned;
   if (!filePath) return null;
   if (isAbsolutePath(filePath)) return normalizeAbsolutePath(filePath);

@@ -69,7 +69,8 @@ export interface WorkspaceFileEntry {
 
 /**
  * 支持的界面语言（BCP-47）。顺序即设置页下拉的展示顺序。
- * 新增语言的步骤见 相邻实现。
+ * 注意：当前 Web 界面实际只装配 zh-CN（IntlProvider 固定 DEFAULT_LOCALE、localeMessages 只导入 zh-CN）；
+ * 新增语言除在此登记外，还必须恢复 UI 侧按 Locale 取表映射，单改本数组不会生效。
  */
 export const SUPPORTED_LOCALES = ["zh-CN", "en-US", "ja-JP", "ru-RU", "ko-KR"] as const;
 

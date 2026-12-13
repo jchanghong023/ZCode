@@ -1,5 +1,5 @@
 // V4 physical wire schema：logical topic frame 保持原子 seq 语义，超大帧只在
-// UTF-8 byte 层分片。codec/reassembly 纯函数见 wire-codec.ts。
+// UTF-8 byte 层分片。编码见 wire-codec.ts，重组见 wire-assembler.ts（UI 侧由 topicWireDecoder 驱动）。
 import { z } from "zod";
 import { PROTOCOL_V4_LIMITS, V4_WIRE_PROTOCOL_VERSION } from "./core.js";
 import { topicWireBase64Schema } from "./wire-binary.js";

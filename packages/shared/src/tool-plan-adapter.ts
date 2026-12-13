@@ -109,39 +109,6 @@ export function isTodoPlanToolName(value: string | null | undefined): boolean {
   return typeof value === "string" && TODO_TOOL_NAME_PATTERN.test(value.trim());
 }
 
-function readClaudeParentToolUseId(value: Record<string, unknown>): string | undefined {
-  const meta = value._meta;
-  if (!isRecord(meta)) {
-    return undefined;
-  }
-  const claudeCode = meta.claudeCode;
-  if (!isRecord(claudeCode)) {
-    return undefined;
-  }
-  return readString(claudeCode.parentToolUseId);
-}
-
-export function isMainAgentToolProjectionSource(...candidates: unknown[]): boolean {
-  for (const candidate of candidates) {
-    if (!isRecord(candidate)) {
-      continue;
-    }
-    // subagent / workflow 会把子工具镜像进父 session；这些 TodoWrite
-    // 只属于对应父工具树，不能覆盖主任务顶部 todo 摘要。
-    if (readString(candidate.source) === "subagent") {
-      return false;
-    }
-    if (
-      readString(candidate.parentToolCallId) ||
-      readString(candidate.parentToolUseId) ||
-      readClaudeParentToolUseId(candidate)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 export function extractPlanStepsFromToolInput(params: {
   title?: string;
   kind?: string;

@@ -1,7 +1,7 @@
 import { createUuid } from "./uuid.js";
 import type { TraceId } from "./zcode-task-types-core.js";
 
-/** 创建 ZCode session 级观测 traceId；后续 prompt 只继承，不重新生成。 */
+/** 创建一次会话打开（session open）遥测的 traceId；当前作为 sessionOpenId 上报，不复用为 prompt trace。 */
 export function createSessionTraceId(): TraceId {
   return createUuid();
 }

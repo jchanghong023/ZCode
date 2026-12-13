@@ -118,13 +118,6 @@ export function getZCodeToolFamilyForName(
   return toolName ? TOOL_FAMILY_BY_NAME[toolName] : null;
 }
 
-export function isZCodeToolFamily(
-  value: string | null | undefined,
-  family: ZCodeToolFamily,
-): boolean {
-  return getZCodeToolFamilyForName(value) === family;
-}
-
 export function isZCodeFileContentWriteToolName(value: string | null | undefined): boolean {
   return normalizeZCodeToolName(value) === "Write";
 }

@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import { toolCallCreateWorkflowDisplaySchema } from "./create-workflow-display.js";
+import { WORKFLOW_RUN_STOP_REASONS } from "./workflow-observation-display.js";
 import { WORKFLOW_RUNS_LIMITS } from "./workflow-runs.js";
 
 // workflow 通知的结构化载荷。
@@ -18,7 +19,7 @@ export const workflowNotificationMetaSchema = z.discriminatedUnion("kind", [
     kind: z.literal("terminal"),
     status: z.enum(["completed", "errored", "stopped"]),
     // `status === "stopped"` 才在场。
-    stopReason: z.enum(["user", "model", "provider", "interrupted", "superseded"]).optional(),
+    stopReason: z.enum(WORKFLOW_RUN_STOP_REASONS).optional(),
     summary: z.string().min(1).max(500),
     result: z.string().max(4000).optional(),
     resultForm: z.enum(["prose", "json"]).optional(),
@@ -185,12 +186,13 @@ export const workflowLaunchMetaSchema = z.object({
   scope: z.enum(["project", "global"]).optional(),
   // 命中的脚本落盘路径；仅供详情 / 诊断，卡片不显示。1024 覆盖深层全局 / 项目路径。
   path: z.string().min(1).max(1024).optional(),
-  // 实参键值表（卡片渲染源）。有界：序列化 ≤ 4KB，与 contracts 侧 TurnStartedPayload 同界，
-  // 防止把整个大对象塞进每条持久消息与活事件。
+  // 实参键值表（卡片渲染源）。有界：序列化 ≤ 4096 个 UTF-16 字符（与 contracts 侧 TurnStartedPayload
+  // 同一条 `.length` 判定），防止把整个大对象塞进每条持久消息与活事件。含 CJK 时 UTF-8 字节数最多
+  // 约 3 倍，仍远小于消息帧上限；界按字符计，报错文案也如实说字符。
   args: z
     .record(z.string(), z.unknown())
     .refine((value) => JSON.stringify(value).length <= 4096, {
-      message: "workflowLaunch.args JSON must be ≤ 4096 bytes",
+      message: "workflowLaunch.args JSON must be ≤ 4096 characters",
     })
     .optional(),
   // 说明行（若有）；与实参窗 / 中枢卡同一段文案，500 与通知 summary 同界。

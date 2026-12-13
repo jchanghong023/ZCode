@@ -9,7 +9,7 @@ import {
   type WorkflowRunHole,
   type WorkflowRunState,
 } from "./workflow-runs.js";
-import { boundedPhaseName, nonEmptyString } from "./workflow-runs-entries.js";
+import { boundedPhaseName, boundedSiteId, nonEmptyString } from "./workflow-runs-entries.js";
 
 /**
  * 留白的站点 id：`hole#` 加 8 位十六进制，键是留白的**名字**，与嵌套深度无关。
@@ -76,9 +76,14 @@ export function reduceHoleReached(
 ): WorkflowRunState {
   const instance = payload.instance;
   if (typeof instance !== "object" || instance === null) return run;
-  const siteId = nonEmptyString((instance as Record<string, unknown>).siteId);
+  // 与 actor / node 同两道 schema 界：siteId 超界按缺席；ordinal 缺失或越界（负数、小数）按 0，
+  // 否则渲染端会因结构字段越界拒掉整帧。留白按站点 id upsert，ordinal 只是展示细节。
+  const siteId = boundedSiteId((instance as Record<string, unknown>).siteId);
   const ordinalRaw = (instance as Record<string, unknown>).ordinal;
-  const ordinal = typeof ordinalRaw === "number" && Number.isInteger(ordinalRaw) ? ordinalRaw : 0;
+  const ordinal =
+    typeof ordinalRaw === "number" && Number.isInteger(ordinalRaw) && ordinalRaw >= 0
+      ? ordinalRaw
+      : 0;
   const name = boundedPhaseName(nonEmptyString(payload.name));
   if (siteId === undefined || name === undefined) return run;
   const type = nonEmptyString(payload.type)?.slice(0, WORKFLOW_RUNS_LIMITS.maxHoleTypeLength);

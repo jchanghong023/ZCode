@@ -5,7 +5,9 @@ function splitIntoLogicalLines(content: string | null): string[] {
     return [];
   }
 
-  const lines = content.split("\n");
+  // Bug 原因：before/after 只要一侧来自 CRLF 文件，行内容会带尾随 \r，与同文 LF 版本逐行不等，
+  // LCS 退化成整文件增删，卡片显示全文件行数而非真实改动。按逻辑行比较时剥掉行尾 \r。
+  const lines = content.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
   if (lines[lines.length - 1] === "") {
     lines.pop();
   }
