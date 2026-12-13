@@ -6,6 +6,7 @@ import { useAIReq } from "../AIReqContext.js";
 import { AIReqSketchButton } from "../tools/AIReqSketchButton.js";
 import type { AIReqSketchButtonProps } from "../tools/contract.js";
 import { AIReqClearDiscussionButton } from "./AIReqClearDiscussionButton.js";
+import { AIReqVoiceInputButton } from "./AIReqVoiceInputButton.js";
 import { useAIReqWorkspaceActive } from "../shell/AIReqWorkspaceActiveContext.js";
 
 /** AIReq owns admission/selection; native v4 remains the only draft and message owner. */
@@ -76,6 +77,32 @@ export function AIReqSessionPane({
       onReturnToComposer={port.focusInput}
     />
   );
+  // 语音入口只属于两个业务讨论主输入器；换会话时换 key，旧识别的迟到结果不会进入新草稿。
+  // 必须保留调用方已有的评审／插入原文工具，不能整段替换。
+  const callerComposerTools = props.composerTools;
+  const renderTools = useMemo(
+    () =>
+      businessSession
+        ? (port: ComposerToolsPort) => (
+            <>
+              {callerComposerTools?.(port)}
+              <AIReqVoiceInputButton
+                key={JSON.stringify([props.workspaceIdentity ?? props.workspacePath, sessionId])}
+                disabled={port.disabled}
+                appendText={port.appendText}
+                focusInput={port.focusInput}
+              />
+            </>
+          )
+        : callerComposerTools,
+    [
+      businessSession,
+      callerComposerTools,
+      props.workspaceIdentity,
+      props.workspacePath,
+      sessionId,
+    ],
+  );
   return (
     <SessionPane
       {...props}
@@ -93,6 +120,7 @@ export function AIReqSessionPane({
       interactionEnabled={interactionEnabled}
       autoFocusEnabled={workspaceActive && (props.autoFocusEnabled ?? true)}
       composerSketch={businessSession ? renderSketch : undefined}
+      composerTools={renderTools}
       renderBeforeOmpSessionStatus={
         businessSession && showConversationAgents && aireq
           ? ({ snapshot, disabled }) => (

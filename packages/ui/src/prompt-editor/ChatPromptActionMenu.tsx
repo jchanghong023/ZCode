@@ -7,7 +7,10 @@ import {
 } from "@/mentions/mentionSearch.js";
 import { getSessionMentionWorkspaceScope } from "@/mentions/mentionPanelRouting.js";
 import { useConversationActiveTaskProvider } from "@/v4/activeTaskProvider.js";
-import { useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { detectCameraAvailability } from "@/lib/cameraAvailability.js";
+import { useIsCoarseTouchDevice } from "@/lib/mobileTextInput.js";
+import { CameraCaptureDialog } from "./CameraCaptureDialog.js";
 import type { EditorState } from "lexical";
 import { Camera, File, Images, Info, PaperclipIcon, PlusIcon } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
@@ -24,6 +27,22 @@ const attachmentChoices = [
 ] as const;
 
 export type AttachmentChoice = (typeof attachmentChoices)[number]["kind"];
+
+/** 电脑端只有真实摄像头存在时才把「拍照」列为独立入口；手机系统相机不在此探测。 */
+function useCameraAvailable(enabled: boolean): boolean {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    void detectCameraAvailability().then((result) => {
+      if (alive) setAvailable(result);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [enabled]);
+  return available;
+}
 
 export function openAttachmentPicker(input: HTMLInputElement, kind: AttachmentChoice) {
   input.accept = kind === "file" ? "" : "image/*";
@@ -50,6 +69,7 @@ export function ChatPromptActionMenu({
   attachmentAction?: {
     label: string;
     onSelect: (kind: AttachmentChoice) => void;
+    onCameraCapture?: (files: File[]) => void;
     testId?: string;
     menuItemTestId?: string;
   };
@@ -64,6 +84,14 @@ export function ChatPromptActionMenu({
   showContext: boolean;
 }) {
   const { intl } = useZCodeIntl();
+  const coarseTouch = useIsCoarseTouchDevice();
+  const cameraAvailable = useCameraAvailable(
+    attachmentOnly && Boolean(attachmentAction) && !coarseTouch,
+  );
+  const visibleAttachmentChoices = attachmentChoices.filter(
+    ({ kind }) => kind !== "camera" || coarseTouch || cameraAvailable,
+  );
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const selectionStateRef = useRef<EditorState | undefined>(undefined);
@@ -219,7 +247,7 @@ export function ChatPromptActionMenu({
             skipTriggerFocusRef.current = false;
           }}
         >
-          {attachmentChoices.map(({ kind, label, Icon }) => (
+          {visibleAttachmentChoices.map(({ kind, label, Icon }) => (
             <Button
               key={kind}
               type="button"
@@ -229,7 +257,9 @@ export function ChatPromptActionMenu({
               data-testid={kind === "file" ? attachmentAction.menuItemTestId : undefined}
               onClick={() => {
                 setOpen(false);
-                attachmentAction.onSelect(kind);
+                if (kind === "camera" && !coarseTouch && attachmentAction.onCameraCapture)
+                  setCameraOpen(true);
+                else attachmentAction.onSelect(kind);
               }}
             >
               <Icon aria-hidden="true" />
@@ -315,6 +345,11 @@ export function ChatPromptActionMenu({
           </PopoverContent>
         </>
       )}
+      <CameraCaptureDialog
+        open={cameraOpen && Boolean(attachmentAction?.onCameraCapture)}
+        onOpenChange={setCameraOpen}
+        onCapture={(file) => attachmentAction?.onCameraCapture?.([file])}
+      />
     </Popover>
   );
 }

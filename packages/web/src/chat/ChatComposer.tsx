@@ -122,6 +122,9 @@ export function ChatComposer({
         onSelect: (kind) => {
           if (picker.current) openAttachmentPicker(picker.current, kind);
         },
+        onCameraCapture: (files) => {
+          if (files.length) setFiles((previous) => [...previous, ...files]);
+        },
       }}
       inputApiRef={editor}
       onOpenSession={onOpenSession}
@@ -311,7 +314,7 @@ export function DeleteChatButton({
         <AlertDialogHeader>
           <AlertDialogTitle>删除当前会话？</AlertDialogTitle>
           <AlertDialogDescription>
-            将永久删除此会话的 OMP 原始记录和关联文件，无法撤销。
+            将永久删除此会话的 OMP 原始记录和关联文件，网页和命令行（OMP TUI）两端都会失去这段历史，无法撤销。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

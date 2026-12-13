@@ -80,57 +80,6 @@ async function waitForReply(chat: Chat, prompt: string, reply = defaultReply) {
   await expect(chat.model).toBeEnabled();
 }
 
-test("加号选择拍照、上传照片和上传文件，附件首发及续发", async ({ page, isMobile }) => {
-  const chat = await startChat(page, isMobile);
-  const choose = async (name: string) => {
-    await activate(chat.main.getByRole("button", { name: "添加", exact: true }), isMobile, 48);
-    const [chooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      activate(page.getByRole("button", { name, exact: true }), isMobile),
-    ]);
-    expect(chooser.isMultiple()).toBe(name !== "拍照");
-    expect(await chooser.element().getAttribute("capture")).toBe(
-      name === "拍照" ? "environment" : null,
-    );
-    expect(await chooser.element().getAttribute("accept")).toBe(
-      name === "上传文件" ? "" : "image/*",
-    );
-    return chooser;
-  };
-  await (await choose("拍照")).setFiles([]);
-  await expect(chat.send).toBeDisabled();
-  const photo = {
-    name: "photo.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=",
-      "base64",
-    ),
-  };
-  await (await choose("上传照片")).setFiles(photo);
-  await activate(chat.main.getByRole("button", { name: "移除附件：photo.png" }), isMobile);
-  await expect(chat.send).toBeDisabled();
-  await (
-    await choose("上传文件")
-  ).setFiles({
-    name: "notes.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from("chat attachment"),
-  });
-  await expect(chat.turns).toHaveCount(0);
-  await activate(chat.send, isMobile);
-  await expect(chat.timeline.getByText(defaultReply, { exact: true })).toBeVisible({
-    timeout: 30000,
-  });
-  await expect(chat.main.getByRole("button", { name: "移除附件：notes.txt" })).toBeHidden();
-  await expect(chat.model).toBeEnabled();
-  await (await choose("上传照片")).setFiles(photo);
-  await send(chat, "Chat photo follow-up");
-  await expect(chat.timeline.getByText(defaultReply, { exact: true })).toHaveCount(2, {
-    timeout: 30000,
-  });
-});
-
 test("多附件上传失败释放本次副本，重发丢回执时保留已接纳附件", async ({ page, isMobile }) => {
   test.setTimeout(60_000);
   type Upload = Parameters<WebChatAgent["attachmentCommitV4"]>[0];
@@ -345,6 +294,14 @@ test("OMP 下一条消息建议只填入草稿，手机点按只聚焦且空格�
   const viewport = page.viewportSize()!;
   const acceptOnMobile = async () => {
     await tapEmptyComposer();
+    // 手机只接受空格：桌面快捷键不得填入建议，点按提示文字也只聚焦。
+    await chat.composer.press("ArrowRight");
+    await expect(chat.composer).toHaveText("");
+    await expect(suggestion).toBeVisible();
+    await chat.composer.press("Tab");
+    await expect(chat.composer).toHaveText("");
+    await expect(suggestion).toBeVisible();
+    await chat.composer.focus();
     // insertText 走浏览器 beforeinput，不依赖软键盘发出 keydown。
     await page.keyboard.insertText(" ");
   };

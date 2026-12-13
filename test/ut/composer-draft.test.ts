@@ -101,8 +101,8 @@ describe("composer draft persistence", () => {
     expect(readV4ComposerDraft(path, identity, V4_DRAFT_SCOPE_ROOT, scope)?.text).toBe("我的草稿");
   });
 
-  it("keeps the live Skill draft when removing its old persisted copy", () => {
-    const skillSession = "skill-design:yellow:private-session";
+  it("keeps the live draft when removing its old persisted copy", () => {
+    const skillSession = "private-session";
     persistV4ComposerDraft(path, identity, skillSession, { text: "旧版落盘草稿" }, scope);
     persistV4ComposerDraft(path, identity, "other-session", { text: "其他会话草稿" }, scope);
     expect(readV4ComposerDraft(path, identity, skillSession, scope, true)).toBeNull();

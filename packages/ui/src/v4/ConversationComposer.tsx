@@ -1852,9 +1852,10 @@ function ConversationComposerImpl({
       label: intl.formatMessage({ id: "chat.composer.attachment" }),
       menuItemTestId: TID_CHAT_ATTACHMENT_MENU_ITEM,
       onSelect: attachmentsApi.openAttachmentPicker,
+      onCameraCapture: attachmentsApi.addAttachmentFiles,
       testId: TID_CHAT_ATTACHMENT_BUTTON,
     }),
-    [intl, attachmentsApi.openAttachmentPicker],
+    [intl, attachmentsApi.openAttachmentPicker, attachmentsApi.addAttachmentFiles],
   );
 
   // ── 附件预览网格 ──

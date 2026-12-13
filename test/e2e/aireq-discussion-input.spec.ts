@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
 import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
@@ -23,6 +23,10 @@ const commandIR = { id: "IR20990101000004", title: "展示最近访问的项目"
 const imageIR = { id: "IR20990101000010", title: "定位版图差异" };
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=",
+  "base64",
+);
+const largePng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAl0lEQVR4nO3QMREAIBDAsPeFO0SzgowMdMje66x97s9GB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoD1wkSKGOtOOZgAAAABJRU5ErkJggg==",
   "base64",
 );
 
@@ -511,7 +515,6 @@ for (const [zone, agent, reader] of [
     await chat.composer.fill(draft);
     const add = chat.workspace.getByRole("button", { name: "添加", exact: true });
     await add.click();
-    await expect(page.getByRole("button", { name: "拍照", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "上传照片", exact: true })).toBeVisible();
     const [chooser] = await Promise.all([
       page.waitForEvent("filechooser"),
@@ -672,4 +675,98 @@ for (const [zone, agent, reader] of [
       await peer.close();
     }
   });
+
+  test(`${zone} ${agent}讨论：无相机时不以图片选择器冒充拍照`, async ({ page }) => {
+    await startDiscussionProject(page, zone, project);
+    const chat = await openDiscussion(page, agent, commandIR);
+    await chat.workspace.getByRole("button", { name: "添加", exact: true }).click();
+    await expect(page.getByRole("button", { name: "拍照", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "上传照片", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "上传文件", exact: true })).toBeVisible();
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByRole("button", { name: "上传照片", exact: true }).press("Enter"),
+    ]);
+    await chooser.setFiles({ name: "no-camera.png", mimeType: "image/png", buffer: png });
+    await expect(chat.composerGroup.getByAltText("no-camera.png", { exact: true })).toBeVisible();
+  });
+
+  if (zone === "yellow") {
+    // 真实识别服务在离线 E2E 不可用；成功、迟到、失败、切换由 voice-transcript UT 覆盖并如实报告。
+    test("黄区讨论：语音入口可取消且不改动草稿、不自动发送", async ({ page }) => {
+      await startDiscussionProject(page, zone, project);
+      const chat = await openDiscussion(page, agent, commandIR);
+      const messages = chat.timeline.locator("[data-v4-user-input-bubble]");
+      const draft = "原始正文";
+      await chat.composer.fill(draft);
+      const voice = chat.composerGroup.getByRole("button", { name: "语音输入", exact: true });
+      await expect(voice).toBeVisible();
+      await voice.click();
+      const dialog = page.getByRole("dialog", { name: "核对语音文字", exact: true });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "确认追加", exact: true })).toBeDisabled();
+      await dialog.getByRole("button", { name: "取消", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(chat.composer).toHaveText(draft);
+      // 历史里已有用户输入气泡；只按实际发送（草稿文本）核对，不假设历史为空。
+      await expect(messages.getByText(draft, { exact: true })).toHaveCount(0);
+    });
+
+    test("黄区讨论：原图复制与浏览器下载不含未导出的标注", async ({ page }) => {
+      test.setTimeout(90_000);
+      await startDiscussionProject(page, zone, project);
+      const chat = await openDiscussion(page, agent, imageIR);
+      const fileName = "original-without-annotation.png";
+      await chat.workspace.getByRole("button", { name: "添加", exact: true }).click();
+      const [chooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        page.getByRole("button", { name: "上传文件", exact: true }).press("Enter"),
+      ]);
+      await chooser.setFiles({ name: fileName, mimeType: "image/png", buffer: largePng });
+      await chat.composer.fill("原图下载核对");
+      await chat.send.click();
+      const row = chat.timeline.locator("[data-row-id]").filter({
+        has: page.locator("[data-v4-user-input-bubble]").getByText("原图下载核对", { exact: true }),
+      });
+      await row.getByRole("button", { name: "打开图片预览", exact: true }).click();
+      const preview = page.getByRole("dialog", { name: fileName, exact: true });
+      const image = preview.getByRole("img", { name: fileName, exact: true });
+      await expect(image).toBeVisible();
+      await preview.getByRole("button", { name: "圈画", exact: true }).click();
+      await preview.getByRole("button", { name: "矩形", exact: true }).click();
+      const box = (await image.boundingBox())!;
+      await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7);
+      await page.mouse.up();
+
+      // 标注只停在画布，原图下载仍是原始字节；浏览器下载事件只证明已交给浏览器。
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        preview.getByRole("button", { name: "下载图片", exact: true }).click(),
+      ]);
+      expect(download.suggestedFilename()).toBe(fileName);
+      expect([...(await readFile(await download.path()))]).toEqual([...largePng]);
+
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+        origin: e2eWebOrigin(zone),
+      });
+      await preview.getByRole("button", { name: "图片操作", exact: true }).click();
+      await page.getByRole("menuitem", { name: "复制图片", exact: true }).click();
+      await expect(page.getByText("图片已复制", { exact: true })).toBeVisible();
+      const copied = await page.evaluate(async () => {
+        const entries = await navigator.clipboard.read();
+        const item = entries.find((entry) => entry.types.includes("image/png"));
+        if (!item) return null;
+        const blob = await item.getType("image/png");
+        const image = new Image();
+        image.src = URL.createObjectURL(blob);
+        await image.decode();
+        return { width: image.naturalWidth, height: image.naturalHeight };
+      });
+      // 原始 64×64 图：带标注的合成图不会只是原图字节与尺寸。
+      expect([copied?.width, copied?.height]).toEqual([64, 64]);
+    });
+  }
+
 }

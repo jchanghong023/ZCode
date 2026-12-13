@@ -114,6 +114,7 @@ export function ChatPromptEditor({
   attachmentAction?: {
     label: string;
     onSelect: (kind: AttachmentChoice) => void;
+    onCameraCapture?: (files: File[]) => void;
     testId?: string;
     menuItemTestId?: string;
   };
