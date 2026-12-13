@@ -1,11 +1,15 @@
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { SummaryPreviewContext, SummaryIconOnlyContext } from "@/v4/conversationRowContext.js";
 import { memo, useContext, type ReactNode, useEffect, useRef, useState } from "react";
-import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible.js";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible.js";
 import { Button } from "@/components/ui/button.js";
 import { toast } from "@/components/ui/toast.js";
 import { cn } from "@/components/lib/utils.js";
-import { CheckIcon, CircleAlert, CopyIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CircleAlert, CopyIcon } from "lucide-react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
   Tooltip,
@@ -66,6 +70,95 @@ interface ToolLayoutProps {
   summaryAction?: ToolSummaryAction;
 }
 
+function CopyStatusTextButton({ text }: { text: string }) {
+  const { writeClipboardText } = usePlatform();
+  const { intl } = useZCodeIntl();
+  const [copied, setCopied] = useState(false);
+  const resetRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (resetRef.current !== null) window.clearTimeout(resetRef.current);
+    },
+    [],
+  );
+
+  const label = intl.formatMessage({
+    id: copied ? "chat.toolCall.copyError.copied" : "chat.toolCall.copyError",
+  });
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-md"
+      className="shrink-0 pointer-coarse:size-12"
+      title={label}
+      aria-label={label}
+      onClick={async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          await writeClipboardText(text);
+        } catch {
+          toast(intl.formatMessage({ id: "chat.toolCall.fallback.copyFailed" }), {
+            variant: "warning",
+          });
+          return;
+        }
+        toast(intl.formatMessage({ id: "chat.toolCall.copyError.copied" }));
+        setCopied(true);
+        if (resetRef.current !== null) window.clearTimeout(resetRef.current);
+        resetRef.current = window.setTimeout(() => {
+          setCopied(false);
+          resetRef.current = null;
+        }, 1500);
+      }}
+    >
+      {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+    </Button>
+  );
+}
+
+function ToolFailureDisclosure({ reason }: { reason: ReactNode }) {
+  const { intl } = useZCodeIntl();
+  const recovery = intl.formatMessage({ id: "chat.toolCall.failureRecovery" });
+  const text = typeof reason === "string" && reason.trim() ? reason : undefined;
+
+  return (
+    <Collapsible className="min-w-0 text-ui-caption text-foreground-subtle">
+      <div className="flex flex-wrap items-center gap-x-2">
+        {reason ? (
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="group h-auto min-h-6 px-1.5 pointer-coarse:min-h-12"
+            >
+              <ChevronRightIcon className="size-3.5 group-data-[state=open]:rotate-90" aria-hidden />
+              {intl.formatMessage({ id: "chat.toolCall.viewFailureReason" })}
+            </Button>
+          </CollapsibleTrigger>
+        ) : null}
+        <p>{recovery}</p>
+      </div>
+      {reason ? (
+        <CollapsibleContent>
+          <div className="flex items-start gap-2 rounded-md bg-destructive/10 p-2 text-destructive">
+            <div
+              className="max-h-60 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap wrap-anywhere focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-input-border-focused"
+              tabIndex={0}
+            >
+              {reason}
+            </div>
+            {text ? <CopyStatusTextButton text={text} /> : null}
+          </div>
+        </CollapsibleContent>
+      ) : null}
+    </Collapsible>
+  );
+}
+
 function ToolLayoutComponent({
   toolId,
   persistOpenKey,
@@ -104,8 +197,8 @@ function ToolLayoutComponent({
   renderContent,
   summaryAction,
 }: ToolLayoutProps) {
-  const { writeClipboardText } = usePlatform();
   const { intl } = useZCodeIntl();
+  const preview = useContext(SummaryPreviewContext);
   const resolvedPersistOpenKey = persistOpenKey ?? toolId;
   const [isOpen, setIsOpen] = useState(
     () => toolLayoutOpenState.get(resolvedPersistOpenKey) ?? false,
@@ -113,12 +206,14 @@ function ToolLayoutComponent({
   const hasSummaryAction = summaryAction !== undefined;
   const isExpanded = !hasSummaryAction && (forceOpen || (canToggle && isOpen));
   const [shouldRenderContent, setShouldRenderContent] = useState(isExpanded);
-  const [isFailureTooltipCopied, setIsFailureTooltipCopied] = useState(false);
-  const failureTooltipCopyResetRef = useRef<number | null>(null);
   const contentUnmountDelayRef = useRef<number | null>(null);
   const hasAutoOpenedRef = useRef(false);
   const previousIsRunningRef = useRef(isRunning);
-  const shouldShowStatusLabel = (showStatusLabel || showFailureStatus) && statusLabel != null;
+  const visibleStatusLabel = showFailureStatus
+    ? (statusLabel ?? intl.formatMessage({ id: "chat.toolCall.status.failed" }))
+    : showStatusLabel
+      ? statusLabel
+      : undefined;
   const shouldRenderResolvedContent = !hasSummaryAction && (isExpanded || shouldRenderContent);
   const resolvedContent = shouldRenderResolvedContent
     ? (renderContent?.() ?? content ?? null)
@@ -213,95 +308,30 @@ function ToolLayoutComponent({
     };
   }, [isExpanded, shouldRenderContent]);
 
-  useEffect(() => {
-    return () => {
-      if (failureTooltipCopyResetRef.current !== null) {
-        window.clearTimeout(failureTooltipCopyResetRef.current);
-      }
-      if (contentUnmountDelayRef.current !== null) {
-        window.clearTimeout(contentUnmountDelayRef.current);
-      }
-    };
-  }, []);
-
-  const handleCopyFailureTooltip = async () => {
-    if (typeof statusTooltip !== "string" || statusTooltip.trim().length === 0) {
-      return;
-    }
-
-    try {
-      await writeClipboardText(statusTooltip);
-    } catch {
-      toast(intl.formatMessage({ id: "chat.toolCall.fallback.copyFailed" }), {
-        variant: "warning",
-      });
-      return;
-    }
-    toast(intl.formatMessage({ id: "chat.toolCall.copyError.copied" }));
-    setIsFailureTooltipCopied(true);
-    if (failureTooltipCopyResetRef.current !== null) {
-      window.clearTimeout(failureTooltipCopyResetRef.current);
-    }
-    failureTooltipCopyResetRef.current = window.setTimeout(() => {
-      setIsFailureTooltipCopied(false);
-      failureTooltipCopyResetRef.current = null;
-    }, 1500);
-  };
-
   const statusWordNode =
-    shouldShowStatusLabel && statusLabel != null ? (
-      statusTooltip ? (
-        // 失败态不再强制展开内容，错误详情改挂到状态文字 tooltip 上，
-        // 这样 edit 卡片保持和成功态一致的展开逻辑，同时仍然能在 hover 时拿到报错原因。
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="whitespace-nowrap underline decoration-dotted underline-offset-2 cursor-help">
-                {statusLabel}
+    visibleStatusLabel == null ? null : !showFailureStatus && statusTooltip ? (
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="whitespace-nowrap underline decoration-dotted underline-offset-2 cursor-help">
+              {visibleStatusLabel}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="start" className="max-w-96">
+            <div className="flex max-w-96 items-center gap-2">
+              <span className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-words">
+                {statusTooltip}
               </span>
-            </TooltipTrigger>
-            <TooltipContent side="top" align="start" className="max-w-96">
-              <div className="flex max-w-96 items-center gap-2">
-                <span className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-words">
-                  {statusTooltip}
-                </span>
-                {typeof statusTooltip === "string" && statusTooltip.trim().length > 0 ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-md"
-                    className="shrink-0"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      void handleCopyFailureTooltip();
-                    }}
-                    title={intl.formatMessage({
-                      id: isFailureTooltipCopied
-                        ? "chat.toolCall.copyError.copied"
-                        : "chat.toolCall.copyError",
-                    })}
-                    aria-label={intl.formatMessage({
-                      id: isFailureTooltipCopied
-                        ? "chat.toolCall.copyError.copied"
-                        : "chat.toolCall.copyError",
-                    })}
-                  >
-                    {isFailureTooltipCopied ? (
-                      <CheckIcon className="size-3" />
-                    ) : (
-                      <CopyIcon className="size-3" />
-                    )}
-                  </Button>
-                ) : null}
-              </div>
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      ) : (
-        <span className="whitespace-nowrap">{statusLabel}</span>
-      )
-    ) : null;
+              {typeof statusTooltip === "string" && statusTooltip.trim() ? (
+                <CopyStatusTextButton text={statusTooltip} />
+              ) : null}
+            </div>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    ) : (
+      <span className="whitespace-nowrap">{visibleStatusLabel}</span>
+    );
   const indicator =
     statusIndicator ??
     (showFailureStatus ? <CircleAlert aria-hidden="true" className="size-3.5" /> : null);
@@ -361,6 +391,8 @@ function ToolLayoutComponent({
         })}
         toolId={toolId}
       />
+      {/* 失败恢复入口独立于摘要动作：即使卡片不能展开或摘要用于打开子会话，仍能用触摸或键盘查看原因。 */}
+      {showFailureStatus && !preview ? <ToolFailureDisclosure reason={statusTooltip} /> : null}
       {!hasSummaryAction && canToggle ? (
         <CollapsibleContent className={TOOL_CONTENT_SHELL_CLASSNAME}>
           {/* padding 直接挂在高度动画节点上时，主体归零后仍会停在 8px，

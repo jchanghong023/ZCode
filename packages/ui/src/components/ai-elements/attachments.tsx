@@ -29,6 +29,7 @@ import type {
   ReactNode,
 } from "react";
 import { createContext, useCallback, useContext, useMemo } from "react";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 // ============================================================================
 // Types
@@ -107,23 +108,11 @@ export const getAttachmentLabel = (data: AttachmentData): string => {
   return data.filename || (category === "image" ? "Image" : "Attachment");
 };
 
-const renderAttachmentImage = (url: string, filename: string | undefined, isGrid: boolean) =>
+const renderAttachmentImage = (url: string, alt: string, isGrid: boolean) =>
   isGrid ? (
-    <img
-      alt={filename || "Image"}
-      className="size-full object-cover"
-      height={96}
-      src={url}
-      width={96}
-    />
+    <img alt={alt} className="size-full object-cover" height={96} src={url} width={96} />
   ) : (
-    <img
-      alt={filename || "Image"}
-      className="size-full rounded object-cover"
-      height={20}
-      src={url}
-      width={20}
-    />
+    <img alt={alt} className="size-full rounded object-cover" height={20} src={url} width={20} />
   );
 
 // ============================================================================
@@ -309,6 +298,7 @@ export const AttachmentPreview = ({
   ...props
 }: AttachmentPreviewProps) => {
   const { data, mediaCategory, variant } = useAttachmentContext();
+  const { intl } = useZCodeIntl();
 
   const iconSize = variant === "inline" ? "size-3" : "size-4";
 
@@ -318,7 +308,14 @@ export const AttachmentPreview = ({
 
   const renderContent = () => {
     if (mediaCategory === "image" && data.type === "file" && data.url) {
-      return renderAttachmentImage(data.url, data.filename, variant === "grid");
+      // 历史附件允许空文件名，缩略图的无障碍名称仍要使用界面语言。
+      return renderAttachmentImage(
+        data.url,
+        data.displayName ||
+          data.filename ||
+          intl.formatMessage({ id: "chat.attachments.imageFallback" }),
+        variant === "grid",
+      );
     }
 
     // Composer 的 video objectUrl 曾让 inline chip 嵌入一个静音播放器，

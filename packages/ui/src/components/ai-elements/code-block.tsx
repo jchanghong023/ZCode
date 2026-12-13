@@ -71,6 +71,7 @@ interface CodeBlockContextType {
   code: string;
   showExportActions: boolean;
   renderingMermaid: boolean;
+  mermaidTooLarge: boolean;
   mermaidPreviewAvailable: boolean;
   openMermaidPreview: () => void;
   toggleWrapLongLines: () => void;
@@ -145,6 +146,7 @@ const CodeBlockContext = createContext<CodeBlockContextType>({
   code: "",
   showExportActions: true,
   renderingMermaid: false,
+  mermaidTooLarge: false,
   mermaidPreviewAvailable: false,
   openMermaidPreview: () => {},
   toggleWrapLongLines: () => {},
@@ -186,7 +188,7 @@ export const CodeBlockHeader = ({
   showWrapButton = true,
   ...props
 }: CodeBlockHeaderProps) => {
-  const { renderingMermaid } = useContext(CodeBlockContext);
+  const { renderingMermaid, mermaidTooLarge } = useContext(CodeBlockContext);
   const languageLabel = language?.trim() || "text";
   const descriptor = resolveFileDisplayDescriptor(
     resolveCodeBlockDisplayFile(languageLabel, displayFile),
@@ -210,7 +212,7 @@ export const CodeBlockHeader = ({
           )}
           <CodeBlockActions className="ml-auto">
             {isMermaidLanguage(languageLabel) ? (
-              <CodeBlockMermaidPreviewButton />
+              mermaidTooLarge ? null : <CodeBlockMermaidPreviewButton />
             ) : showWrapButton ? (
               <CodeBlockWrapButton />
             ) : null}
@@ -290,6 +292,9 @@ export const CodeBlock = ({
   );
   const shouldRenderMermaid =
     canRenderMermaidCode && mermaidAutoRenderDecision?.shouldRender === true;
+  const mermaidTooLarge =
+    mermaidAutoRenderDecision?.shouldRender === false &&
+    mermaidAutoRenderDecision.reason !== "document-hidden";
 
   useEffect(() => {
     setIsWrapped(wrapLongLines);
@@ -326,6 +331,7 @@ export const CodeBlock = ({
       code,
       showExportActions,
       renderingMermaid: shouldRenderMermaid,
+      mermaidTooLarge,
       mermaidPreviewAvailable: Boolean(mermaidPreviewSvg),
       openMermaidPreview,
       toggleWrapLongLines,
@@ -335,6 +341,7 @@ export const CodeBlock = ({
       code,
       showExportActions,
       isWrapped,
+      mermaidTooLarge,
       mermaidPreviewSvg,
       openMermaidPreview,
       shouldRenderMermaid,
@@ -355,6 +362,12 @@ export const CodeBlock = ({
       >
         {children}
         <div className={cn("p-2 pt-0 pb-3", contentClassName)}>
+          {mermaidTooLarge ? (
+            // 自动渲染门禁用于防止浏览器内存耗尽；超限只读源码，并说明没有预览的原因。
+            <p className="px-1 pb-2 text-ui-base text-foreground-subtle">
+              {intl.formatMessage({ id: "codeBlock.mermaid.tooLarge" })}
+            </p>
+          ) : null}
           {shouldRenderMermaid ? (
             <MermaidBlock
               code={code}

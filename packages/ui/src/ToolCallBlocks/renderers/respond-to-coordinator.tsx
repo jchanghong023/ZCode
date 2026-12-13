@@ -77,7 +77,7 @@ export function RespondToCoordinatorToolCallBlock(context: ToolCallBlockRenderCo
         primaryText={primaryText}
         statusLabel={statusLabelId ? intl.formatMessage({ id: statusLabelId }) : undefined}
         showStatusLabel={statusLabelId != null}
-        statusTooltip={isExecutionFailed ? context.errorText : undefined}
+        statusTooltip={isFailed ? context.errorText : undefined}
         showFailureStatus={isFailed}
         isRunning={context.isRunning}
         title={toolCall.title}

@@ -2,8 +2,10 @@
 
 import { usePlatform } from "@/hooks/usePlatform.js";
 
+import { decodeMarkdownArtifactImageSource } from "@zcode/shared";
 import type {
   ComponentProps,
+  KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
   ReactNode,
   WheelEvent as ReactWheelEvent,
@@ -112,6 +114,97 @@ export function buildCsvTableText(rows: MarkdownTableRows): string {
   // Blob 的 charset 不会写入文件字节，Excel 会把无 BOM 的 UTF-8 CSV
   // 按本地代码页解析，导致中文乱码；显式添加 UTF-8 BOM 让表格软件可靠识别编码。
   return `\uFEFF${csv}`;
+}
+
+type MarkdownTableAstNode = {
+  type?: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: MarkdownTableAstNode[];
+};
+
+function escapeTableInlineText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/[\\`*_~[\]<>|$]/g, "\\$&");
+}
+
+function serializeTableInline(node: MarkdownTableAstNode): string {
+  if (node.type === "text") return escapeTableInlineText(node.value ?? "");
+  if (node.type !== "element") return "";
+  const properties = node.properties;
+  if (node.tagName === "br") return "<br>";
+  if (node.tagName === "code") {
+    const text = node.children?.map((child) => child.value ?? "").join("") ?? "";
+    let fenceLength = 1;
+    for (const match of text.matchAll(/`+/g)) {
+      fenceLength = Math.max(fenceLength, match[0].length + 1);
+    }
+    const fence = "`".repeat(fenceLength);
+    const pad = /^`|`$|^ .* $/.test(text) && text.trim() ? " " : "";
+    return `${fence}${pad}${text.replace(/\|/g, "\\|")}${pad}${fence}`;
+  }
+  const content = node.children?.map(serializeTableInline).join("") ?? "";
+  if (node.tagName === "a" || node.tagName === "img") {
+    const image = node.tagName === "img";
+    const address = properties?.[image ? "src" : "href"];
+    const label =
+      image && typeof properties?.alt === "string"
+        ? escapeTableInlineText(properties.alt)
+        : content;
+    if (typeof address !== "string" || !address) return label;
+    // 复制保留可复用的制品引用而不是渲染占位地址；本地路径和行号已在阅读器中规整。
+    const source = (image ? decodeMarkdownArtifactImageSource(address) : null) ?? address;
+    const destination = source.replace(/[\s<>]/g, encodeURIComponent).replace(/[\\|]/g, "\\$&");
+    const title =
+      typeof properties?.title === "string"
+        ? ` "${properties.title.replace(/[\\"|]/g, "\\$&")}"`
+        : "";
+    return `${image ? "!" : ""}[${label}](<${destination}>${title})`;
+  }
+  if (!content) return content;
+  switch (node.tagName) {
+    case "strong":
+      return `**${content}**`;
+    case "em":
+      return `*${content}*`;
+    case "del":
+      return `~~${content}~~`;
+    default:
+      return content;
+  }
+}
+
+function serializeMarkdownTableNode(node: MarkdownTableAstNode | undefined): string | null {
+  if (node?.tagName !== "table") return null;
+  // 从阅读器的语义节点导出，而不是从 DOM 读取按钮、加载占位或 blob 图片的文本。
+  const rows: string[] = [];
+  for (const section of node.children ?? []) {
+    if (section.tagName !== "thead" && section.tagName !== "tbody") continue;
+    for (const row of section.children ?? []) {
+      if (row.tagName !== "tr") continue;
+      const cells =
+        row.children?.filter((cell) => cell.tagName === "th" || cell.tagName === "td") ?? [];
+      if (!cells.length) continue;
+      const content = cells.map((cell) =>
+        (cell.children?.map(serializeTableInline).join("") ?? "").trim().replace(/\r?\n/g, "<br>"),
+      );
+      rows.push(`| ${content.join(" | ")} |`);
+      if (rows.length === 1) {
+        const separators = cells.map((cell) => {
+          const align = cell.properties?.align;
+          return align === "center"
+            ? ":---:"
+            : align === "right"
+              ? "---:"
+              : align === "left"
+                ? ":---"
+                : "---";
+        });
+        rows.push(`| ${separators.join(" | ")} |`);
+      }
+    }
+  }
+  return rows.length ? rows.join("\n") : null;
 }
 
 function readRowsFromTable(table: HTMLTableElement | null): MarkdownTableRows {
@@ -403,7 +496,7 @@ export type MarkdownTableProps = ComponentProps<"table"> &
 export function MarkdownTable({
   className,
   children,
-  node: _node,
+  node,
   showExportActions = true,
   ...props
 }: MarkdownTableProps) {
@@ -1084,6 +1177,21 @@ export function MarkdownTable({
     [commitVirtualScrollLeft, measureViewportMaxWidth, resolveVirtualScrollMax],
   );
 
+  const handleViewportKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget || event.defaultPrevented) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      if (resolveVirtualScrollMax(event.currentTarget) <= 1) return;
+      event.preventDefault();
+      // 增强滚动先移动表格视口，再滚动其内容；键盘与滚轮使用同一份位置。
+      const delta = event.key === "ArrowRight" ? 40 : -40;
+      commitVirtualScrollLeft(virtualScrollLeftRef.current + delta);
+      measureViewportMaxWidth();
+      latestMeasureEdgeShadowStateRef.current();
+    },
+    [commitVirtualScrollLeft, measureViewportMaxWidth, resolveVirtualScrollMax],
+  );
+
   const handleCopyMarkdown = useCallback(async () => {
     if (!showExportActions) return;
     if (typeof navigator === "undefined") {
@@ -1094,7 +1202,8 @@ export function MarkdownTable({
     }
 
     try {
-      await writeClipboardText(buildMarkdownTableText(getRows()));
+      const markdown = serializeMarkdownTableNode(node as MarkdownTableAstNode | undefined);
+      await writeClipboardText(markdown ?? buildMarkdownTableText(getRows()));
       toast(intl.formatMessage({ id: "markdownTable.copySucceeded" }));
     } catch (error) {
       toast(
@@ -1104,7 +1213,7 @@ export function MarkdownTable({
         ),
       );
     }
-  }, [getRows, intl, showExportActions, writeClipboardText]);
+  }, [getRows, intl, node, showExportActions, writeClipboardText]);
 
   const handleDownloadCsv = useCallback(() => {
     if (!showExportActions) return;
@@ -1168,6 +1277,7 @@ export function MarkdownTable({
       : "markdownTable.expandScrollMode",
   });
   const previewTitle = intl.formatMessage({ id: "markdownTable.previewTitle" });
+  const scrollRegionLabel = intl.formatMessage({ id: "markdownTable.scrollRegion" });
   const previewDescription = intl.formatMessage({
     id: "markdownTable.previewDescription",
   });
@@ -1245,10 +1355,15 @@ export function MarkdownTable({
           <div
             // 表格已有边缘阴影提示横向溢出，显示系统滚动条会在消息块底部产生额外视觉噪音；
             // 外层宽度容器按 frame 宽度 + rightDistance 计算最大宽度，滚动 viewport 只占满该容器。
-            className="relative w-full overflow-hidden rounded-xl border border-border"
+            className="relative w-full overflow-hidden rounded-xl border border-border has-[:focus-visible[data-markdown-table-viewport]]:border-input-border-focused has-[:focus-visible[data-markdown-table-viewport]]:forced-colors:outline"
           >
             <div
               ref={scrollViewportRef}
+              role={virtualScrollbarVisible ? "region" : undefined}
+              aria-label={virtualScrollbarVisible ? scrollRegionLabel : undefined}
+              tabIndex={virtualScrollbarVisible ? 0 : undefined}
+              data-markdown-table-viewport=""
+              onKeyDown={handleViewportKeyDown}
               className="!scrollbar-hide w-full overflow-x-auto overflow-y-visible"
             >
               <table
@@ -1281,7 +1396,7 @@ export function MarkdownTable({
           className={cn(
             "pointer-events-none py-1 opacity-0 transition-opacity duration-200 ease-out motion-reduce:transition-none",
             virtualScrollbarVisible
-              ? "visible group-hover/markdown-table-frame:pointer-events-auto group-hover/markdown-table-frame:opacity-100"
+              ? "visible group-hover/markdown-table-frame:pointer-events-auto group-hover/markdown-table-frame:opacity-100 group-focus-within/markdown-table-frame:opacity-100"
               : "invisible",
             virtualScrollbarSticky && "relative z-20",
           )}
@@ -1314,7 +1429,12 @@ export function MarkdownTable({
             <DialogTitle>{previewTitle}</DialogTitle>
             <DialogDescription>{previewDescription}</DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 overflow-auto rounded-xl border border-border bg-background">
+          <div
+            role="region"
+            aria-label={scrollRegionLabel}
+            tabIndex={0}
+            className="min-h-0 overflow-auto rounded-xl border border-border bg-background focus-visible:border-input-border-focused focus-visible:forced-colors:outline"
+          >
             <table
               className={cn(
                 "w-max min-w-full border-separate border-spacing-0 text-ui-base [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-background",

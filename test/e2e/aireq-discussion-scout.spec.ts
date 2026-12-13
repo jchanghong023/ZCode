@@ -784,6 +784,8 @@ test(`黄区需求讨论：${timingScenario.Agent} 计时递增，完整回复�
     timingScenario;
   test.skip(process.platform !== "linux", `使用 Linux 文件租约保持 ${Agent} 正在读取`);
   test.setTimeout(75_000);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => localStorage.setItem("zcode-performance-mode", "true"));
   let shortTail = false;
   await page.routeWebSocket(
     (url) => url.pathname === "/ws",
@@ -832,8 +834,17 @@ test(`黄区需求讨论：${timingScenario.Agent} 计时递增，完整回复�
   const working = chat.timeline.getByTestId(TID_CHAT_LOADING);
   await expect(working).toBeVisible();
   await expect(working).toContainText(/工作中\s*\d+\s*秒/);
+  const loadingDots = working.locator("[data-chat-loading-icon] circle:not([opacity='0'])");
+  const dotPositions = () =>
+    loadingDots.evaluateAll((dots) =>
+      dots.map((dot) => [dot.getAttribute("cx"), dot.getAttribute("cy")]),
+    );
+  const staticPositions = await dotPositions();
+  expect(staticPositions).not.toHaveLength(0);
   const previousTime = await working.innerText();
   await expect.poll(() => working.innerText()).not.toBe(previousTime);
+  // 性能模式只停用点阵旋转，等待状态与真实计时仍会更新。
+  expect(await dotPositions()).toEqual(staticPositions);
 
   shortTail = true;
   pendingProof?.release();
@@ -1092,14 +1103,21 @@ test("黄区需求讨论：子代理分配失败显示安全的重试指引", as
   if ((await history.getAttribute("aria-expanded")) === "false") await history.click();
   const card = chat.timeline.locator('[data-tool-call-id="e2e-scout-rejected-spawn"]');
   await expect(card.getByText("执行失败", { exact: true })).toBeVisible();
-  const trigger = card.getByTestId(testId(TID_TOOL_SUMMARY_TRIGGER, "e2e-scout-rejected-spawn"));
-  if ((await trigger.getAttribute("aria-expanded")) === "false") await trigger.click();
-  await expect(card.getByText("未能启动子代理。请确认所选子代理可用，再重试调研。")).toBeVisible();
+  const failureReason = card.getByRole("button", { name: "查看失败原因", exact: true });
+  const recovery = card.getByText("未能启动子代理。请确认所选子代理可用，再重试调研。");
+  const details = card.getByTestId(testId(TID_TOOL_SUMMARY_TRIGGER, "e2e-scout-rejected-spawn"));
+  await expect(card.getByText("继续前先核对本次操作，确认不会重复执行。")).toBeVisible();
+  const toolExpansion = await details.getAttribute("aria-expanded");
+  await failureReason.focus();
+  await failureReason.press("Enter");
+  await expect(failureReason).toHaveAttribute("aria-expanded", "true");
+  expect(await details.getAttribute("aria-expanded")).toBe(toolExpansion);
+  await expect(recovery).toBeVisible();
   await expect(card.getByText(/e2e-invalid-agent|Validation failed/)).toHaveCount(0);
 
   await page.reload();
   await expect(chat.timeline.getByText("子代理分配失败，调研尚未开始。")).toBeVisible();
   if ((await history.getAttribute("aria-expanded")) === "false") await history.click();
-  if ((await trigger.getAttribute("aria-expanded")) === "false") await trigger.click();
-  await expect(card.getByText("未能启动子代理。请确认所选子代理可用，再重试调研。")).toBeVisible();
+  await failureReason.click();
+  await expect(recovery).toBeVisible();
 });

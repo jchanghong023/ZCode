@@ -155,44 +155,6 @@ function applyPreviewSvgLayout(
   return rootBounds;
 }
 
-function readRect(element: Element | null): null | {
-  height: number;
-  width: number;
-  x: number;
-  y: number;
-} {
-  if (!element) {
-    return null;
-  }
-
-  const rect = element.getBoundingClientRect();
-  return {
-    height: rect.height,
-    width: rect.width,
-    x: rect.x,
-    y: rect.y,
-  };
-}
-
-function readSvgBBox(svgElement: SVGSVGElement): null | {
-  height: number;
-  width: number;
-  x: number;
-  y: number;
-} {
-  try {
-    const box = svgElement.getBBox();
-    return {
-      height: box.height,
-      width: box.width,
-      x: box.x,
-      y: box.y,
-    };
-  } catch {
-    return null;
-  }
-}
-
 function mergeBounds(
   current: DiagramViewportBounds | null,
   box: Pick<DOMRect, "height" | "width" | "x" | "y">,
@@ -318,7 +280,6 @@ export function DiagramPreviewDialog({
   title,
 }: DiagramPreviewDialogProps) {
   const { intl } = useZCodeIntl();
-  const dialogContentRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const activePointersRef = useRef(new Map<number, PointerEvent>());
@@ -350,53 +311,8 @@ export function DiagramPreviewDialog({
       viewportWidth: viewportRect.width,
     });
 
-    const viewBox = svgElement.viewBox.baseVal;
-    const computedStyle = getComputedStyle(svgElement);
-    logger.info("[DiagramPreviewDialog] preview layout measured", {
-      content: {
-        rect: readRect(content),
-        transform: content.style.transform,
-      },
-      dialog: {
-        rect: readRect(dialogContentRef.current),
-      },
-      fit: {
-        bounds: diagramBounds,
-        rootBounds,
-        transform: nextTransform,
-      },
-      svg: {
-        attributes: {
-          height: svgElement.getAttribute("height"),
-          style: svgElement.getAttribute("style"),
-          viewBox: svgElement.getAttribute("viewBox"),
-          width: svgElement.getAttribute("width"),
-        },
-        bbox: readSvgBBox(svgElement),
-        client: {
-          height: svgElement.clientHeight,
-          width: svgElement.clientWidth,
-        },
-        computedStyle: {
-          height: computedStyle.height,
-          maxHeight: computedStyle.maxHeight,
-          maxWidth: computedStyle.maxWidth,
-          width: computedStyle.width,
-        },
-        rect: readRect(svgElement),
-        rootBounds: readRootSvgBounds(svgElement),
-        viewBox: {
-          height: viewBox.height,
-          width: viewBox.width,
-          x: viewBox.x,
-          y: viewBox.y,
-        },
-      },
-      transform: nextTransform,
-      viewport: {
-        rect: readRect(viewport),
-      },
-    });
+    // 调整窗口时会反复执行；诊断只复用定位所需的测量结果，不额外读取 DOM 布局。
+    logger.debug("[DiagramPreviewDialog] preview layout measured", diagramBounds, nextTransform);
     setTransform(nextTransform);
   }, []);
 
@@ -593,7 +509,6 @@ export function DiagramPreviewDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="flex h-[100dvh] max-h-[100dvh] w-screen max-w-none grid-rows-none flex-col gap-0 rounded-2xl border-0 p-0 sm:h-[86vh] sm:max-h-[86vh] sm:w-[90vw] sm:border sm:border-popover-border"
-        ref={dialogContentRef}
         showCloseButton={false}
       >
         <DialogTitle className="sr-only">{title}</DialogTitle>

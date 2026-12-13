@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from "react";
 import { cn } from "@/components/lib/utils.js";
+import { usePerformanceMode } from "@/hooks/usePerformanceMode.js";
 import { formatRunningWorkDuration } from "@/lib/workDuration.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
@@ -57,9 +58,10 @@ const ORB_SPHERE = Array.from({ length: ORB_POINT_COUNT }, (_, index) => {
 });
 const easeOrbMorph = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
-export function ChatLoadingOrbs() {
+function ChatLoadingOrbs({ animate }: { animate: boolean }) {
   const groupRef = useRef<SVGGElement>(null);
   useEffect(() => {
+    if (!animate) return;
     const dots = Array.from(groupRef.current?.querySelectorAll("circle") ?? []);
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frameId = 0;
@@ -133,7 +135,7 @@ export function ChatLoadingOrbs() {
       window.cancelAnimationFrame(frameId);
       reducedMotion.removeEventListener("change", updateMotion);
     };
-  }, []);
+  }, [animate]);
   return (
     <svg
       aria-hidden="true"
@@ -141,6 +143,8 @@ export function ChatLoadingOrbs() {
       className="size-5 shrink-0 overflow-visible text-brand"
     >
       <g
+        // 旋转会直接改写点阵属性；停用时重挂静态字形，避免留下上一帧的位置。
+        key={animate ? "animated" : "static"}
         ref={groupRef}
         fill="currentColor"
         style={{
@@ -172,6 +176,7 @@ export function ChatLoading({
   ...props
 }: ChatLoadingProps) {
   const { intl, locale } = useZCodeIntl();
+  const animate = !usePerformanceMode();
   const [elapsedMs, setElapsedMs] = useState(initialElapsedMs);
   const baselineRef = useRef<{ elapsedMs: number; startedAt: number } | null>(null);
   useEffect(() => {
@@ -205,13 +210,13 @@ export function ChatLoading({
     <div
       role="status"
       aria-label={intl.formatMessage({ id: "common.loading" })}
-      data-zcode-chat-loading-animate="true"
+      data-zcode-chat-loading-animate={animate ? "true" : undefined}
       {...props}
       className={cn("inline-flex w-fit items-center gap-2", className)}
     >
       {/* 与摘要保持相同的 16px 图标槽，替换动效时不改变文字对齐。 */}
       <span data-chat-loading-icon className="flex size-4 shrink-0 items-center justify-center">
-        <ChatLoadingOrbs />
+        <ChatLoadingOrbs animate={animate} />
       </span>
       <span className="text-ui-base font-normal text-foreground">
         {intl.formatMessage({ id: "chat.loading.working" })}

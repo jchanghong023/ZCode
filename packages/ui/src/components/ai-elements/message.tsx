@@ -2090,7 +2090,8 @@ export const MessageResponse = memo(
     return (
       <MessageResponseMarkdownBoundary
         className={fallbackClassName}
-        fallbackText={targetMarkdown}
+        // 纯文本不需要图片内部地址和公式转义，但仍遵守流式文件引用的可见范围。
+        fallbackText={projectedCitationMarkdown}
         resetKey={boundaryResetKey}
         scope={boundaryScope}
       >
