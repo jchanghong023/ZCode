@@ -67,6 +67,45 @@ describe("shiki highlighter cache", () => {
     expect(highlightCode(second, "ts", "github-light")).toEqual(secondCallback.mock.calls[0]![0]);
   });
 
+  it("浏览超过缓存容量的 diff 后保留近期使用的高亮，淘汰项仍可重新高亮", async () => {
+    const { highlightCode } = await loadHighlighter();
+    createHighlighter.mockImplementation(async () => fakeHighlighter());
+    const codes = Array.from({ length: 64 }, (_, i) => `const value = ${i};`);
+    const tokenize = (code: string) =>
+      new Promise<string>((resolve) => {
+        highlightCode(code, "ts", "github-light", ({ tokens }) => {
+          resolve(tokens[0]![0]!.content);
+        });
+      });
+    await Promise.all(codes.map(tokenize));
+    const recent = codes[0]!;
+    const oldest = codes[1]!;
+
+    expect(highlightCode(recent, "ts", "github-light")).not.toBeNull();
+    await tokenize("const newDiff = true;");
+    expect(highlightCode(recent, "ts", "github-light")?.tokens[0]?.[0]?.content).toBe(recent);
+    expect(highlightCode(oldest, "ts", "github-light")).toBeNull();
+    expect(await tokenize(oldest)).toBe(oldest);
+  });
+
+  it("少量大 diff 超出正文预算时仍会淘汰旧高亮", async () => {
+    const { highlightCode } = await loadHighlighter();
+    createHighlighter.mockImplementation(async () => fakeHighlighter());
+    const codes = Array.from({ length: 6 }, (_, i) => `${i}${" ".repeat(99_999)}`);
+
+    await Promise.all(
+      codes.map(
+        (code) =>
+          new Promise<void>((resolve) => {
+            highlightCode(code, "ts", "github-light", () => resolve());
+          }),
+      ),
+    );
+
+    expect(highlightCode(codes[0]!, "ts", "github-light")).toBeNull();
+    expect(highlightCode(codes[5]!, "ts", "github-light")?.tokens[0]?.[0]?.content).toBe(codes[5]);
+  });
+
   it("高亮器初始化拒绝后不驻留，下一次正常触发可重试", async () => {
     const { highlightCode } = await loadHighlighter();
     createHighlighter

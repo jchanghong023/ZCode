@@ -39,7 +39,7 @@ export function stationStatus(
 }
 
 /**
- * 阶段的灯与流的墨（docs/dynamic-workflow/presentation.md「Station status」「Ink」）。
+ * 从实际运行状态派生站点灯和阶段流的墨色。
  *
  * 一个 **stage** = 有 `alongside` 伙伴或有流、且至少有一个成员 step 的站。stage 的 future 一开跑就先
  * 执行自己的 `phase()` 标记，所以「进入过」「是 currentPhase」对它什么都没说：触发它的那次 run 里

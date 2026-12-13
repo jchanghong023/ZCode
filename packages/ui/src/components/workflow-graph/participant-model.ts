@@ -53,7 +53,7 @@ export function withImplicitPhase(graph: WorkflowCausalityGraphData): WorkflowCa
 
 /**
  * 一个阶段的参与者，保持载荷顺序（= 交接序）。主代理的车道（`main`）不算：它唯一的一步是开着的留白，
- * 而留白自己是一站（presentation.md「Pills」）。
+ * 而留白自己是一站。
  *
  * 修复原因（2026-09-29 testfield 实测）：分析器把开着的留白放在含 `hole()` 调用的阶段里、并为它发一个
  * `main` 车道的参与者；这里原样交出去，时间线就把它画成一个没名字的子代理，那一站多一枚「未命名子代理」。

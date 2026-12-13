@@ -10,7 +10,7 @@
  */
 
 /**
- * 一条阶段流（docs/dynamic-workflow/presentation.md「Streams」）：`from` 站在两者都在跑时把东西交给
+ * 一条阶段流：`from` 站在两者都在跑时把东西交给
  * `to` 站。只有下标，与 `alongside` 同一个下标空间。
  */
 export interface StreamSpec {

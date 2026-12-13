@@ -253,7 +253,7 @@ function computeWorkflowTimeline(
     seen.add(key);
     edges.push({ from, to });
   }
-  // 阶段流（spec「Streams」）：同样按下标去重；它们把一条线上的 stage 从带里拿出来。
+  // 阶段流同样按下标去重；它们把一条线上的 stage 从带里拿出来。
   const streams = phaseStreamIndexes(graph.phaseStreams, index);
   const alongsideIndexes = phases.map((phase) =>
     (phase.alongside ?? []).flatMap((id) => {

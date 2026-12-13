@@ -36,8 +36,7 @@ function isUsableLayout(layout: Layout | undefined): layout is Layout {
 }
 
 /**
- * 带 localStorage 持久化的 PanelGroup 封装。
- * 传入 layoutId 即可自动保存/恢复布局；不传则不持久化。
+ * PanelGroup 使用必填的 layoutId 作为 localStorage 保存与恢复布局的键。
  * panelIds 用于支持条件渲染的面板（面板数量会变化时必须传）。
  */
 function ResizablePanelGroup({

@@ -1,4 +1,4 @@
-// Conversation row 结构共享（docs/performance/conversation-row-structural-sharing.md）。
+// 会话投影在 UI 层共享消息行的结构，避免多份历史快照重复保留相同的大载荷。
 //
 // Bug 原因：store 收到整份 snapshot / row.upserted 时换上新反序列化的行对象，历史
 // snapshot 之间零共享；SessionPane 闭包链又会留住上百份历史 snapshot，同一个 200KB

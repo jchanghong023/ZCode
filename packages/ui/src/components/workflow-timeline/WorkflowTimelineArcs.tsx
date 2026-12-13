@@ -108,7 +108,7 @@ export function WorkflowTimelineArcs({
         const ya = fromBand ? rowY[0]! - 3 : rowOf(trackOf(arc.from)) - 7;
         const yb = toBand ? rowY[0]! - 4 : rowOf(trackOf(arc.to)) - 9;
         const tail = `V${yb}`;
-        // 流弧（presentation.md「Stream rails」）：横段在正中断开，让出朝弧的方向的一组 chevron。
+        // 流弧的横段在正中断开，让出朝弧的方向的一组 chevron。
         const mid = (xa + xb) / 2;
         const across = arc.stream
           ? `H${mid - (STREAM_GAP / 2) * sign} M${mid + (STREAM_GAP / 2) * sign},${ly} H${xb - 8 * sign}`

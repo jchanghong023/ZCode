@@ -4,7 +4,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { TimelineHole } from "./timeline-holes.js";
 
 /**
- * 留白的小零件（docs/dynamic-workflow/presentation.md「Holes on the timeline」），卡、侧板与工具行共用：
+ * 卡、侧板与工具行共用的留白状态：
  * 无阶段补全后站名旁的笔标（它的头）、等待中的元数据词「等待补全」、表头与侧板的「{n} 处留白待补全」芯片。
  *
  * 留白的类型（`hole<T>` 的 T）**不在任何界面上出现**：它是编译器与主代理之间的契约，不是用户要读
@@ -12,7 +12,7 @@ import type { TimelineHole } from "./timeline-holes.js";
  * 这样的原文把站头撑满、站名被挤到零宽——所以这里只剩名字。
  */
 export function HoleFillMark({ className, holeId }: { className?: string; holeId: string }) {
-  // 笔标就是无阶段补全的头（presentation.md「Filled without phases」）：指针落在它上面，时间线与侧板
+  // 笔标就是无阶段补全的头：指针落在它上面，时间线与侧板
   // 画出这一站的框（`data-fill-head`）。
   return (
     <span

@@ -634,8 +634,7 @@ export function MentionPlugin({
       COMMAND_PRIORITY_CRITICAL,
     );
 
-    // 调试说明：先注释掉 blur 自动关闭逻辑，方便观察 panel 在焦点切换时的实际行为。
-    // 当前只移除“失焦即消失”这一路径，Esc / 选中项 / trigger 失效等关闭逻辑仍然保留。
+    // 离开编辑器时关闭候选并清除本次触发；候选行按下时保留编辑器焦点，仍可正常点选。
     const unregisterBlur = editor.registerCommand(
       BLUR_COMMAND,
       () => {

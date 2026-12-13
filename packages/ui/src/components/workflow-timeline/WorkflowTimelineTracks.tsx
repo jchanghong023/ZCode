@@ -188,7 +188,7 @@ export function timelineRailPieces(
     const x1 = lx(rail.from) + 8;
     const x2 = lx(rail.to) - 8;
     if (rail.kind === "stream") {
-      // 流轨（presentation.md「Stream rails」）：一条直线两笔，中间让出 chevron 的缺口。
+      // 流轨分两段画，中间让出 chevron 的缺口。
       const mid = (x1 + x2) / 2;
       pieces.push({
         ...ends,

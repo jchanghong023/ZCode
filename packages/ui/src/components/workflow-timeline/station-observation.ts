@@ -4,8 +4,7 @@ import { phaseNameMatches } from "@/components/workflow-graph/phase-name.js";
 import type { WorkflowCausalityGraphData } from "@/components/workflow-graph/types.js";
 
 /**
- * 一站观察到的东西（docs/dynamic-workflow/presentation.md「The timeline model」「Past six
- * participants」）：落在这一站站点上的实例，加上界在这一站花掉的**表外**条目。
+ * 一站观察到的实例数包含该站点上的实例，也包含达到上限后归入该站的**表外**条目。
  *
  * 住在时间线模型之外，与 timeline-bands.ts 同一个理由（主文件的 max-lines 门），也同一条纪律：
  * 纯函数、无 React、无 DOM、无时间。
@@ -21,7 +20,7 @@ export interface ObservedPhase {
 }
 
 /**
- * 归约列不出来的那些（`run.unlistedByPhase`，presentation.md「Reduction」）。`actors` 是这一站
+ * 投影无法逐一列出的条目（`run.unlistedByPhase`）。`actors` 是这一站
  * 出生、此刻不在表里的子代理——出生就被拒的、排队时被淘汰的、跑完被淘汰的都算，它们没有药丸、
  * 没有脸、没有转录；`settled` 是其中已知跑完的，`failed ⊆ settled`；`nodesSettled` 是记在这一格
  * 上的表外已结算**节点**数。缺席 = 这一站一条都没少。
@@ -60,9 +59,8 @@ export function stationUnlisted(
 type WorkflowRunPhaseEntry = NonNullable<WorkflowRunState["phases"]>[number];
 
 /**
- * 一站的进入记录：按名字关联（`phaseNameMatches`，docs/dynamic-workflow/presentation.md
- * 追记 2026-09-05；规则 2026-09-09 抽到 phase-name.ts，与实例绑定共用一条）。同一个 128 字
- * 前缀下可能有两条记录，精确的那条优先。
+ * 一站的进入记录与实例绑定共用名称规则（`phaseNameMatches`）。
+ * 同一个 128 字前缀下可能有两条记录，精确的那条优先。
  */
 export function phaseEntryFor(
   run: WorkflowRunState | undefined,

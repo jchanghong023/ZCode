@@ -45,7 +45,7 @@ export function StationHead({
   onSelect?: () => void;
 }) {
   const pending = station.status === undefined || station.status === "pending";
-  // 留白站（docs/dynamic-workflow/presentation.md「Holes on the timeline」）：名字到达前 subtle，
+  // 留白站在到达之前用次级文字显示名称，
   // 等待时元数据位写「等待补全」；无阶段的补全在名字之后放一枚笔标。类型不上界面。
   const hole = station.hole;
   const head = (
@@ -209,12 +209,12 @@ export function WorkflowStationRow({
                 aria-hidden
                 className={cn(
                   "wf-ink relative h-0 flex-1 rounded-full border-t border-foreground-subtlest",
-                  // 流轨（presentation.md「Stream rails」）：线在正中让出 chevron 的缺口（`::before`
+                  // 流轨在正中让出 chevron 的缺口（`::before`
                   // 画线、border 透明），至少 42px 宽，三枚两侧各留得下一段线；它从不叠行进的光。
                   stream ? "wf-rail-stream min-w-[42px]" : "min-w-3",
                   landing && "wf-rail-grow",
                   rail === undefined && "invisible",
-                  // 触到开着的留白的段是虚线：那里还不是代码（docs/dynamic-workflow/presentation.md）。
+                  // 触到开着的留白的段是虚线：那里还不是代码。
                   rail?.dashed && "border-dashed",
                   // 行进的段照常画底线，再叠一道不动的光（`.wf-rail-march::after`）：朝着灯渐亮。
                   !stream && rail?.ink === "march" && "wf-rail-march",
