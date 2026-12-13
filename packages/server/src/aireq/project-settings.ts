@@ -188,11 +188,3 @@ async function prepareAndSaveRepository(
   repositories.set(id, entry);
   return true;
 }
-
-/** 返回平台管理的项目工作区标识，不暴露服务端磁盘目录。 */
-export function readLocalDevelopmentRoot(
-  projectId: string,
-  _employeeId?: string,
-): string | undefined {
-  return readProjectSetting(projectId)?.root;
-}

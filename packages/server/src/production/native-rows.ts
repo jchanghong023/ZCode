@@ -95,11 +95,14 @@ export function ompFileToolInput(
     });
     if (changes.length) return { changes: Object.fromEntries(changes) };
   }
-  const path = result?.path ?? input?.path;
+  const readResult = name === "read" ? record(details) : undefined;
+  const path = result?.path ?? input?.path ?? readResult?.resolvedPath;
   if (typeof path !== "string" || !path) return;
   const content = input?.content;
   return {
     path: displayPath(path),
+    // OMP 的目录正文是树形列表，不含类型标签；只投影 SDK 明确给出的目录事实。
+    ...(readResult?.isDirectory === true && { entryType: "directory" as const }),
     ...(name === "write" &&
       includePreview &&
       typeof content === "string" &&
@@ -127,11 +130,17 @@ export function ompBashOutput(content: unknown): ToolCallRow["output"] {
   if (!text.trim()) return;
   // 仅投影 OMP 返回的文本，不传结果元数据、图片或日志文件位置。
   const { toolOutputFinalHeadBytes: head, toolOutputFinalTailBytes: tail } = PROTOCOL_V4_LIMITS;
-  const bytes = Buffer.from(text);
-  const truncated = bytes.length > head + tail;
-  const output = truncated
-    ? `${bytes.subarray(0, head).toString()}\n…（输出已截断）…\n${bytes.subarray(-tail).toString()}`
-    : text;
+  const truncated = text.length > head + tail || Buffer.byteLength(text) > head + tail;
+  let output = text;
+  if (truncated) {
+    const bytes = Buffer.from(text);
+    let headEnd = head;
+    let tailStart = bytes.length - tail;
+    // 切点落在 UTF-8 续字节上时，向保留片段内侧移动，避免半个字符变成替换符。
+    while ((bytes[headEnd]! & 0xc0) === 0x80) headEnd--;
+    while ((bytes[tailStart]! & 0xc0) === 0x80) tailStart++;
+    output = `${bytes.toString("utf8", 0, headEnd)}\n…（输出已截断）…\n${bytes.toString("utf8", tailStart)}`;
+  }
   return { text: "", display: { kind: "bash_output", output, truncated } };
 }
 

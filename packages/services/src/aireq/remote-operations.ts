@@ -30,7 +30,7 @@ import type {
   AIReqRequirementListSyncReceipt,
 } from "./types.js";
 /** Typed operations on the existing binary Channel RPC. */
-export const AIREQ_CONTRACT_VERSION = 50;
+export const AIREQ_CONTRACT_VERSION = 51;
 export type AIReqCommandTarget = Pick<AIReqWorkflowTarget, "projectId" | "irId">;
 export interface AIReqRemoteWorkflow {
   view: AIReqWorkflowView;

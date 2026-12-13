@@ -165,18 +165,7 @@ export function projectLiveDocuments(requirements: readonly RequirementGroup[]) 
       });
     }
   }
-  function isConfirmed(requirement: RequirementGroup): boolean {
-    const live = liveFacts.get(requirement);
-    if (productionStore().zone === "red") {
-      // 红区按黄区交接来的需求正文确认统计，不用本区方案定版冒充「曾定版」。
-      return (live?.irDocument ?? requirement.irDocument)?.lastConfirmedVersion !== undefined;
-    }
-    // 黄区按 IR 统计：当前版本或任一历史快照确认过即算一次；新草稿不撤销记录。
-    if (requirement.documentHistory.some((snapshot) => Boolean(snapshot.confirmation))) return true;
-    // 跨项目统计也采用隔离读取，一个异常目录不会打断整个工作流。
-    return Boolean((live ? live.documentVersion : read(requirement).version)?.confirmation);
-  }
-  return { liveFacts, materials, srs, isConfirmed };
+  return { liveFacts, materials, srs };
 }
 
 function emptyRequirementCounts(): AIReqRequirementCounts {
@@ -193,17 +182,21 @@ function countRequirement(
   if (confirmed) counts.confirmedRequirementCount++;
 }
 
-export function projectRequirementSummaries(
-  { projects, requirements }: Pick<WorkflowState, "projects" | "requirements">,
-  isConfirmed: (requirement: RequirementGroup) => boolean,
-) {
+export function projectRequirementSummaries({
+  projects,
+  requirements,
+}: Pick<WorkflowState, "projects" | "requirements">) {
   const projectCounts = new Map(projects.map(({ id }) => [id, emptyRequirementCounts()]));
   const releases = new Map<string, AIReqReleaseSummary>();
+  const imported = productionStore().zone === "red";
   for (const requirement of requirements) {
     const { projectId, releaseId, releaseName } = requirement;
     const counts = projectCounts.get(projectId);
     if (!counts) continue;
-    const confirmed = isConfirmed(requirement);
+    // 红区用交接来的正文定版记录；黄区当前确认也源于历史快照，无须为统计再读文件。
+    const confirmed = imported
+      ? requirement.irDocument?.lastConfirmedVersion !== undefined
+      : requirement.documentHistory.some((snapshot) => Boolean(snapshot.confirmation));
     countRequirement(counts, requirement, confirmed);
     if (!releaseId) continue;
     const key = JSON.stringify([projectId, releaseId]);

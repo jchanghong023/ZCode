@@ -619,11 +619,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   private replaceTuiProjection(session: SessionRecord, snapshot: TuiSnapshot): void {
     const prior = session.tuiSource;
     const next = snapshot.source;
-    // 只升级工具投影且原生日志未变时，保留实时读取到的 OMP 状态。
+    // 只升级历史投影且原生日志未变时，保留实时读取到的 OMP 状态。
+    const previousStatusJournal = /^v(?:[789]|10):(.+)$/.exec(prior?.statusVersion ?? "")?.[1];
     const sameJournal =
-      next.version?.startsWith("v10:") &&
-      /^v[789]:/.test(prior?.statusVersion ?? "") &&
-      prior?.statusVersion?.slice(3) === next.version.slice(4);
+      next.version?.startsWith("v11:") && previousStatusJournal === next.version.slice(4);
     const retainStatus =
       prior !== undefined &&
       next.version !== undefined &&

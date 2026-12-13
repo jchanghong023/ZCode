@@ -113,11 +113,8 @@ function serializePublicError(error: unknown): PublicRpcError {
 
 export class ChannelServer<TContext = string> implements IChannelServer<TContext>, IDisposable {
   private channels = new Map<string, IServerChannel<TContext>>();
-  private activeRequests = new Map<number, IDisposable>();
-  private pendingRequests = new Map<
-    string,
-    { request: InvocationRequest; timer: ReturnType<typeof setTimeout> }[]
-  >();
+  private requestDisposables = new Map<number, IDisposable>();
+  private pendingRequests = new Map<string, Map<number, InvocationRequest>>();
   private protocolListener: IDisposable | null;
 
   constructor(
@@ -138,7 +135,9 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 
   registerChannel(channelName: string, channel: IServerChannel<TContext>): void {
     this.channels.set(channelName, channel);
-    setTimeout(() => this.flushPendingRequests(channelName), 0);
+    if (this.pendingRequests.has(channelName)) {
+      setTimeout(() => this.flushPendingRequests(channelName), 0);
+    }
   }
 
   private sendResponse(response: IRawResponse): void {
@@ -191,7 +190,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
         return;
       case RequestType.PromiseCancel:
       case RequestType.EventDispose:
-        this.disposeActiveRequest(request.id);
+        this.disposeRequest(request.id);
         return;
     }
   }
@@ -212,30 +211,30 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       promise = Promise.reject(error);
     }
 
-    const disposable = toDisposable(() => cts.cancel());
-    this.activeRequests.set(request.id, disposable);
-
-    promise
-      .then(
-        (data) => {
-          this.sendResponse({
-            id: request.id,
-            data,
-            type: ResponseType.PromiseSuccess,
-          });
-        },
-        (error) => {
-          this.sendResponse({
-            id: request.id,
-            data: serializePublicError(error),
-            type: ResponseType.PromiseError,
-          });
-        },
-      )
-      .finally(() => {
-        disposable.dispose();
-        this.activeRequests.delete(request.id);
-      });
+    this.requestDisposables.set(request.id, toDisposable(() => cts.cancel()));
+    // 正常完成只释放令牌监听器，不应把已完成的调用标记为取消。
+    const complete = () => {
+      this.requestDisposables.delete(request.id);
+      cts.dispose();
+    };
+    promise.then(
+      (data) => {
+        complete();
+        this.sendResponse({
+          id: request.id,
+          data,
+          type: ResponseType.PromiseSuccess,
+        });
+      },
+      (error) => {
+        complete();
+        this.sendResponse({
+          id: request.id,
+          data: serializePublicError(error),
+          type: ResponseType.PromiseError,
+        });
+      },
+    );
   }
 
   private onEventListen(request: InvocationRequest): void {
@@ -257,7 +256,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
           type: ResponseType.EventFire,
         });
       });
-      this.activeRequests.set(request.id, disposable);
+      this.requestDisposables.set(request.id, disposable);
     } catch (error) {
       // 已结束的终端等资源会拒绝迟到订阅；该拒绝属于本次请求，不能逃逸并退出整个 Host。
       // 独立失败帧不会被旧客户端当作业务事件，也不会建立无法释放的活动订阅。
@@ -269,22 +268,24 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     }
   }
 
-  private disposeActiveRequest(id: number): void {
-    const disposable = this.activeRequests.get(id);
-    if (!disposable) {
-      return;
-    }
+  private disposeRequest(id: number): void {
+    const disposable = this.requestDisposables.get(id);
+    if (!disposable) return;
+    this.requestDisposables.delete(id);
     disposable.dispose();
-    this.activeRequests.delete(id);
   }
 
   private collectPendingRequest(request: InvocationRequest): void {
-    const pendingRequests = this.pendingRequests.get(request.channelName) ?? [];
-    if (pendingRequests.length === 0) {
-      this.pendingRequests.set(request.channelName, pendingRequests);
+    let pending = this.pendingRequests.get(request.channelName);
+    if (!pending) {
+      pending = new Map();
+      this.pendingRequests.set(request.channelName, pending);
     }
+    pending.set(request.id, request);
 
     const timer = setTimeout(() => {
+      // 超时是最终失败；先移出队列，避免之后注册频道又执行这笔调用或订阅。
+      this.disposeRequest(request.id);
       console.error(`Unknown channel: ${request.channelName}`);
       const data = {
         name: "Error",
@@ -299,7 +300,11 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       }
     }, this.timeoutDelay);
 
-    pendingRequests.push({ request, timer });
+    this.requestDisposables.set(request.id, toDisposable(() => {
+      clearTimeout(timer);
+      pending.delete(request.id);
+      if (pending.size === 0) this.pendingRequests.delete(request.channelName);
+    }));
   }
 
   private flushPendingRequests(channelName: string): void {
@@ -308,8 +313,8 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       return;
     }
 
-    for (const { request, timer } of requests) {
-      clearTimeout(timer);
+    for (const request of requests.values()) {
+      this.disposeRequest(request.id);
       switch (request.type) {
         case RequestType.Promise:
           this.onPromise(request);
@@ -319,19 +324,13 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
           break;
       }
     }
-    this.pendingRequests.delete(channelName);
   }
 
   dispose(): void {
     this.protocolListener?.dispose();
     this.protocolListener = null;
-    for (const requests of this.pendingRequests.values()) {
-      for (const { timer } of requests) clearTimeout(timer);
+    for (const id of this.requestDisposables.keys()) {
+      this.disposeRequest(id);
     }
-    this.pendingRequests.clear();
-    for (const disposable of this.activeRequests.values()) {
-      disposable.dispose();
-    }
-    this.activeRequests.clear();
   }
 }

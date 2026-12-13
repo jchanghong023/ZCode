@@ -73,6 +73,11 @@ export interface OmpTuiMessage {
   cancelled?: boolean;
   details?: {
     name?: string;
+    isDirectory?: boolean;
+    resolvedPath?: string;
+    path?: string;
+    oldText?: string;
+    newText?: string;
     prompt?: string;
     args?: string;
     __synthetic?: boolean;
@@ -112,7 +117,7 @@ export async function tuiChatFileVersion(
 ): Promise<{ key: string; modifiedAt: number }> {
   const { mtimeNs, ctimeNs, size, mtimeMs } = await stat(file, { bigint: true });
   // Changing the projection version replays journals with the current transcript reader.
-  return { key: `v10:${mtimeNs}:${ctimeNs}:${size}`, modifiedAt: Number(mtimeMs) };
+  return { key: `v11:${mtimeNs}:${ctimeNs}:${size}`, modifiedAt: Number(mtimeMs) };
 }
 
 async function sessionFileWithin(root: string, file: string): Promise<string> {
@@ -701,11 +706,11 @@ export function projectTranscript(
         for (const block of message.content ?? []) {
           if (
             block.type === "text" ||
-            (childTranscript && block.type === "thinking" && block.narration)
+            (block.type === "thinking" && block.narration === true)
           ) {
-            const value = block.text ?? block.thinking ?? "";
-            text = text === undefined ? value : `${text}\n${value}`;
-          } else if (childTranscript && block.type === "thinking" && block.thinking) {
+            const value = block.type === "text" ? block.text : block.thinking;
+            if (value) text = text === undefined ? value : `${text}\n${value}`;
+          } else if (block.type === "thinking" && block.thinking) {
             appendText(text);
             text = undefined;
             rows.push({
@@ -713,7 +718,7 @@ export function projectTranscript(
               kind: "reasoning",
               rowId: rows.length,
               text: block.thinking,
-              // 子对话从快照重建，不经过主会话的计时事件；只转交 SDK 实测的分段毫秒数。
+              // 历史与子对话快照不经过实时计时事件；只转交 SDK 保存在块内的分段毫秒数。
               ...(block.duration !== undefined ? { durationMs: block.duration } : {}),
               state: state === "failed" ? "interrupted" : state,
             });
@@ -742,7 +747,7 @@ export function projectTranscript(
                 : childTranscript
                   ? block.name === "read"
                     ? {
-                        input: ompFileToolInput("read", block.arguments),
+                        input: ompFileToolInput("read", block.arguments, result?.details),
                         output: ompToolTextExcerpt(result?.content),
                       }
                     : undefined

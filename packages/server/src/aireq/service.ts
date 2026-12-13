@@ -63,6 +63,7 @@ import { addDocumentCommentPart } from "./document-comment-parts.js";
 import { saveProjectRepository } from "./project-settings.js";
 import {
   addCloudDragonComment,
+  cloudDragonDeleteSupported,
   createCloudDragonRequirement,
   deleteCloudDragonRequirement,
   deleteCloudDragonComment,
@@ -553,6 +554,8 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
           canSendToRedZone: this.store.zone === "yellow",
           canAccessCloudComments: this.store.zone === "yellow",
           canEditCloudRequirements: this.store.zone === "yellow",
+          // 正式云龙可以编辑 IR，但删除接口尚未确认，必须沿用删除端口的能力判断。
+          canDeleteCloudRequirements: this.store.zone === "yellow" && cloudDragonDeleteSupported(),
           canConfigureProjectRepository: this.store.zone === "red",
         },
         prompts: prompts.readAgentPrompts(),

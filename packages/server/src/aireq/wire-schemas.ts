@@ -124,7 +124,8 @@ export const argumentSchemas = {
   "proposalTable.readPreferences": z.tuple([]),
   "proposalTable.savePreferences": z.tuple([proposalTablePreferencesSchema, z.boolean()]),
   command: z.tuple([actionSchema, commandTargetSchema, revision]),
-  retryMaterial: z.tuple([target.extend({ releaseId: text, path: id, sha256: id }).strict()]),
+  // 读取失败可能没有内容摘要；空摘要仍须在工作流中与当前故障的归属和路径匹配。
+  retryMaterial: z.tuple([target.extend({ releaseId: text, path: id, sha256: text }).strict()]),
   retrySession: z.tuple([workflowTargetSchema, id]),
   clearDiscussionHistory: z.tuple([workflowTargetSchema, id, id, revision]),
   "projects.saveRepository": z.tuple([

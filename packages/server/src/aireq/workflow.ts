@@ -20,12 +20,12 @@ import {
   type AIReqWorkflowView,
   type AIReqWorkspace,
 } from "@zcode/services/aireq";
+import { Emitter } from "@zcode/rpc";
 import { businessRule } from "./errors.js";
 import { onProductionOpen, productionStore, type ProductionStore } from "./production-store.js";
 import { createRedZoneReceiver } from "./zone-receiver.js";
 import { createServiceLogger } from "@zcode/services/logger";
 import type { RequirementGroup, WorkflowState } from "./workflow-state.js";
-import { createEventEmitter } from "./events.js";
 import {
   projectNativeContext,
   projectDirectory,
@@ -92,7 +92,7 @@ let state: WorkflowState = {
   projectRoleMembers: [],
   requirements: [],
 };
-export const workflowChanges = createEventEmitter<void>();
+export const workflowChanges = new Emitter<void>();
 const exchangeLog = createServiceLogger("aireq.exchange");
 
 onProductionOpen((store) => {
@@ -579,7 +579,7 @@ export function readWorkflowState(
   const requirements = visible
     ? source.requirements.filter((item) => item.projectId === projectId)
     : [];
-  const { liveFacts, materials, srs, isConfirmed } = projectLiveDocuments(requirements);
+  const { liveFacts, materials, srs } = projectLiveDocuments(requirements);
   const view: AIReqWorkflowView = {
     revision: source.revision,
     roleAdministrator: getEmployeeId() === AIREQ_ROLE_ADMINISTRATOR,
@@ -594,7 +594,7 @@ export function readWorkflowState(
       const domains = catalogue.domains?.get(project.id);
       return domains ? { ...summary, domains: domains.map((domain) => ({ ...domain })) } : summary;
     }),
-    ...projectRequirementSummaries(source, isConfirmed),
+    ...projectRequirementSummaries(source),
     ...(catalogue?.failures.length ? { releaseReadFailures: catalogue.failures } : {}),
     requirements: requirements.map((item) =>
       projectRequirement(item, solution, liveFacts.get(item)),
@@ -619,11 +619,15 @@ export function retryWorkflowMaterial(request: AIReqMaterialReadRequest): boolea
   );
   if (!requirement) throw businessRule("材料不属于当前需求版本。");
   const snapshot = readDocumentSnapshot(requirement);
-  if (!sha256 && snapshot.directoryIssues.some((issue) => issue.path === path)) return false;
   const material = snapshot.materials.find((item) => item.path === path);
-  if (!material) throw businessRule("材料不属于当前需求版本。");
-  if (material.sha256 !== sha256) throw businessRule("材料版本已变化，请重新读取当前版本。");
-  return !material.error;
+  if (material) {
+    if (material.sha256 !== sha256)
+      throw businessRule("材料版本已变化，请重新读取当前版本。");
+    return !material.error;
+  }
+  // 目录故障没有摘要；只接受当前需求投影中仍存在的同路径故障，不借空值重试其他路径。
+  if (sha256 === "" && snapshot.directoryIssues.some((issue) => issue.path === path)) return false;
+  throw businessRule("材料不属于当前需求版本。");
 }
 
 export function settleDocumentReview(

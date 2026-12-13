@@ -239,8 +239,12 @@ export class CancellationTokenSource implements IDisposable {
 
   get token(): CancellationToken {
     if (!this._token) {
+      const source = this;
       this._token = {
-        isCancellationRequested: false,
+        // 已交给调用方的同一个令牌也要反映后续取消。
+        get isCancellationRequested() {
+          return source._isCancelled;
+        },
         onCancellationRequested: this.emitter.event,
       };
     }

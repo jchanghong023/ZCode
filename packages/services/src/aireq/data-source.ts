@@ -68,6 +68,7 @@ export interface AIReqDataSource {
     canSendToRedZone: boolean;
     canAccessCloudComments: boolean;
     canEditCloudRequirements: boolean;
+    canDeleteCloudRequirements: boolean;
     canConfigureProjectRepository: boolean;
     workflowCommands: readonly AIReqAction["type"][];
   };

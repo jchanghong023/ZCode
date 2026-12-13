@@ -158,9 +158,11 @@ export class ChannelClient implements IChannelClient, IDisposable {
         if (!this.pendingRejections.has(id)) {
           return;
         }
-        this.sendCancelOrDispose(RequestType.PromiseCancel, id);
-        this.handlers.delete(id);
         this.pendingRejections.delete(id);
+        // Initialize 前取消的请求尚未发送，不需要通知服务端。
+        if (this.handlers.delete(id)) {
+          this.sendCancelOrDispose(RequestType.PromiseCancel, id);
+        }
         reject(new Error("Cancelled"));
       });
       this.activeRequests.add(disposable);
@@ -175,47 +177,60 @@ export class ChannelClient implements IChannelClient, IDisposable {
   }
 
   private requestEvent(channelName: string, name: string, arg?: any): Event<any> {
-    const id = this.lastRequestId++;
+    let requestId: number | undefined;
+    let waitingForInitialize: IDisposable | undefined;
+    const doRequest = () => {
+      if (this.isDisposed) return;
+      const id = this.lastRequestId++;
+      requestId = id;
+      this.handlers.set(id, (response) => {
+        if (response.type === ResponseType.EventFire) {
+          emitter.fire(response.data);
+        } else if (response.type === ResponseType.EventError) {
+          // 订阅失败必须结束其监听器，不能把错误对象写入正常事件流。
+          requestId = undefined;
+          this.handlers.delete(id);
+          this.activeRequests.delete(emitter);
+          emitter.dispose();
+          const error = new Error(response.data.message);
+          error.name = response.data.name;
+          if (response.data.stack) error.stack = response.data.stack.join("\n");
+          console.error(`RPC event subscription failed: ${channelName}.${name}`, error);
+        }
+      });
+      this.sendRequest(RequestType.EventListen, id, channelName, name, arg);
+    };
+
     const emitter = new Emitter<any>({
       onWillAddFirstListener: () => {
-        const doRequest = () => {
-          // dispose 可能发生在 Initialize 之前；排队中的订阅不能再发到已终结的传输上。
-          if (this.isDisposed) {
-            return;
-          }
-          this.activeRequests.add(emitter);
-          this.sendRequest(RequestType.EventListen, id, channelName, name, arg);
-        };
-
+        if (this.isDisposed) return;
+        this.activeRequests.add(emitter);
         if (this.state === State.Idle) {
           doRequest();
         } else {
-          this.whenInitialized().then(doRequest);
+          const listener = Event.once(this.onDidInitialize)(() => {
+            queueMicrotask(() => {
+              // 等待初始化时若已退订，不能在连接就绪后建立旧订阅或覆盖后来的订阅。
+              if (waitingForInitialize !== listener) return;
+              waitingForInitialize = undefined;
+              doRequest();
+            });
+          });
+          waitingForInitialize = listener;
         }
       },
       onDidRemoveLastListener: () => {
         this.activeRequests.delete(emitter);
-        // dispose 触发的批量清理不再向已关闭传输发 EventDispose。
+        waitingForInitialize?.dispose();
+        waitingForInitialize = undefined;
+        const id = requestId;
+        requestId = undefined;
+        if (id === undefined) return;
+        this.handlers.delete(id);
         if (!this.isDisposed) {
           this.sendCancelOrDispose(RequestType.EventDispose, id);
         }
-        this.handlers.delete(id);
       },
-    });
-
-    this.handlers.set(id, (response) => {
-      if (response.type === ResponseType.EventFire) {
-        emitter.fire(response.data);
-      } else if (response.type === ResponseType.EventError) {
-        // 订阅失败必须结束其监听器，不能把错误对象写入终端等正常事件流，也不能继续保留旧请求。
-        this.handlers.delete(id);
-        this.activeRequests.delete(emitter);
-        emitter.dispose();
-        const error = new Error(response.data.message);
-        error.name = response.data.name;
-        if (response.data.stack) error.stack = response.data.stack.join("\n");
-        console.error(`RPC event subscription failed: ${channelName}.${name}`, error);
-      }
     });
 
     return emitter.event;
