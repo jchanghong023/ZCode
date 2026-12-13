@@ -1,3 +1,5 @@
+// 与 AIReq 一样，聊天加载共享工具记录前先补齐旧浏览器缺少的排序 API。
+import "core-js/stable/array/to-sorted";
 import { useMemo } from "react";
 import type { IPlatformService } from "@zcode/shared";
 import {

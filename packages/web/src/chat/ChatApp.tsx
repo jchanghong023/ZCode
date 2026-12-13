@@ -592,34 +592,26 @@ export function ChatApp({
   const { clientId, connection, status, reconnect } = useAgentConnection(connect);
   const recent = useRecentSessions(connection);
   const draftClient = draftScope ? JSON.stringify([clientId, draftScope]) : clientId;
-  const createdSession = useRef<string | undefined>(undefined);
-  const { invalidate } = recent;
-  const onAccepted = useCallback(
-    (createdId?: string) => {
-      createdSession.current = createdId;
-      invalidate();
-    },
-    [invalidate],
-  );
-  const input = useChatInput(draftClient, connection, onAccepted);
-  const { target: selected } = input;
+  const onActivity = recent.invalidate;
+  const input = useChatInput(draftClient, connection, onActivity);
+  const { target: selected, openedByFirstSend } = input;
   const selectedId = selected?.sessionId;
+  const observedFirstSend = useRef<typeof selected>(null);
   useEffect(() => {
     if (!onTurnState) return;
-    if (!selectedId) {
+    if (!selected) {
       onTurnState(null);
       return;
     }
     if (!connection) return;
-    const subscription = connection.agent.onDynamicChatTurnState(selectedId)((value) => {
-      // 首发回执给出 ID 后才能订阅；快速回合的首帧可能已完成，不能当作历史重开。
-      const newlyCreated = createdSession.current === selectedId;
-      createdSession.current = undefined;
+    const subscription = connection.agent.onDynamicChatTurnState(selected.sessionId)((value) => {
+      // 快速首发的首帧可能已经完成；只对自动打开的这次选择认领首帧，重连不重复提醒。
+      const newlyCreated = openedByFirstSend === true && observedFirstSend.current !== selected;
+      if (newlyCreated) observedFirstSend.current = selected;
       onTurnState(value, newlyCreated);
     });
     return () => subscription.dispose();
-  }, [connection, selectedId, onTurnState]);
-  const onActivity = recent.invalidate;
+  }, [connection, selected, openedByFirstSend, onTurnState]);
   const { compact, shellRef } = useChatViewport();
   const [showSessions, setShowSessions] = useState(false);
   const openSessionsButton = useRef<HTMLButtonElement>(null);
@@ -722,7 +714,8 @@ export function ChatApp({
               </button>
             </p>
           )}
-          {recent.status === "loading" && status !== "offline" && (
+          {/* 尚未配置服务器时不会发起读取，侧栏底部已有「连接电脑」入口。 */}
+          {recent.status === "loading" && status !== "offline" && status !== "unconfigured" && (
             <p className="sidebar-notice">正在读取会话…</p>
           )}
           {recent.status === "ready" && recent.list.length === 0 && (

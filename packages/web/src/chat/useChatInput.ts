@@ -52,6 +52,7 @@ const promptHistoryKeyOf = (clientId: string, draftKey: string) =>
 
 interface InputState {
   target: ZCodeAgentSessionTarget | null;
+  openedByFirstSend?: boolean;
   viewVersion: number;
   drafts: Record<string, ChatDraft>;
   directory: string;
@@ -142,7 +143,7 @@ function updateDraft(current: InputState, key: string, update: (draft: ChatDraft
 export function useChatInput(
   clientId: string,
   connection: AgentConnection | null,
-  onActivity: (createdId?: string) => void,
+  onActivity: () => void,
 ) {
   const [state, setState] = useState<InputState>({
     target: null,
@@ -279,7 +280,9 @@ export function useChatInput(
         const previous = current.drafts[send.key] ?? emptyDraft;
         const matchesText = previous.text === send.text;
         const matchesDraft = matchesText && previous.files === send.files;
-        const openCreated = created && matchesDraft && current.viewVersion === send.viewVersion;
+        // 附件首发先创建上传目标；消息被拒时不能切到空会话，错误和原文件仍属于新草稿。
+        const openCreated =
+          accepted && created && matchesDraft && current.viewVersion === send.viewVersion;
         const next = updateDraft(current, send.key, (draft) => ({
           ...draft,
           files: accepted ? remainingFiles(send, draft.files) : draft.files,
@@ -292,6 +295,8 @@ export function useChatInput(
           ? {
               ...next,
               target: created,
+              // 只有首发消息获接纳且实际打开会话才允许用首帧完成态触发提醒。
+              openedByFirstSend: true,
               viewVersion: current.viewVersion + 1,
               draftModel: null,
               draftRoleModels: undefined,
@@ -307,7 +312,7 @@ export function useChatInput(
         }, renameNoticeDurationMs);
         timers.add(timer);
       }
-      if (accepted) onActivity(created?.sessionId);
+      if (accepted) onActivity();
     },
     [
       dismissLocalResult,
@@ -468,6 +473,7 @@ export function useChatInput(
 
   return {
     target: state.target,
+    openedByFirstSend: state.openedByFirstSend,
     draftKey: key,
     draft,
     dismissLocalResult: () => {
@@ -493,6 +499,7 @@ export function useChatInput(
         return {
           ...current,
           target,
+          openedByFirstSend: false,
           ...(inherited && {
             directory: inherited.workspacePath,
             historyProjectSessionId: undefined,

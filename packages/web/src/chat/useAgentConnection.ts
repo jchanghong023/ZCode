@@ -73,18 +73,18 @@ export function useAgentConnection(connect: ChatConnectionFactory | null = conne
 
   useEffect(() => {
     if (!connect) return;
-    const lifetime = new AbortController();
+    let disposed = false;
+    let activeTransport: AbortController | undefined;
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const delays = [500, 1000, 2000, 4000, 8000];
     const start = async (): Promise<void> => {
       timer = undefined;
-      const transport = new AbortController();
-      const signal = AbortSignal.any([lifetime.signal, transport.signal]);
-      let disconnected = false;
+      // 每次只有一个连接；换连接和卸载都取消它，无需旧浏览器没有的 AbortSignal.any。
+      const transport = (activeTransport = new AbortController());
+      const { signal } = transport;
       const reconnect = () => {
-        if (disconnected || lifetime.signal.aborted) return;
-        disconnected = true;
+        if (disposed || signal.aborted) return;
         transport.abort();
         const delay = delays[attempt++];
         setView({ connection: null, status: delay === undefined ? "offline" : "reconnecting" });
@@ -106,8 +106,9 @@ export function useAgentConnection(connect: ChatConnectionFactory | null = conne
 
     void start();
     return () => {
-      lifetime.abort();
+      disposed = true;
       clearTimeout(timer);
+      activeTransport?.abort();
     };
   }, [clientId, connect, retry]);
 

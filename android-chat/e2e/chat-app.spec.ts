@@ -96,6 +96,12 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
     await test.step("首次退出设置有恢复入口，输入法和连接错误不关闭设置", async () => {
       await settings.getByRole("button", { name: "关闭设置" }).click();
       await expect(settings).toBeHidden();
+      await chat.getByRole("button", { name: "打开会话列表", exact: true }).click();
+      const sidebar = page.getByRole("complementary", { name: "会话列表", exact: true });
+      await expect(sidebar.getByRole("navigation", { name: "最近会话" })).toBeVisible();
+      await expect(sidebar.getByText("正在读取会话…", { exact: true })).toHaveCount(0);
+      await expect(sidebar.getByRole("button", { name: "连接电脑", exact: true })).toBeVisible();
+      await sidebar.getByRole("button", { name: "返回聊天", exact: true }).click();
       await chat.getByRole("button", { name: "连接电脑", exact: true }).click();
       const address = settings.getByRole("textbox", { name: "服务器地址" });
       const save = settings.getByRole("button", { name: "连接并保存" });

@@ -20,6 +20,24 @@ const assistantMessage = "VidaiMock E2E response.";
 // cached token, and 8 output tokens. Native input is 18; output is not in the denominator.
 const status = { context: "known", model, cache: "5.26%" } as const;
 
+test("浏览器缺少 AbortSignal.any 时仍可重试并连接聊天", async ({ page, isMobile }) => {
+  await page.addInitScript(() => Reflect.deleteProperty(AbortSignal, "any"));
+  let first = true;
+  await page.routeWebSocket(/\/ws\/chat(?:\?|$)/, async (socket) => {
+    if (first) {
+      first = false;
+      await socket.close({ code: 1011 });
+    } else {
+      socket.connectToServer();
+    }
+  });
+  await page.goto("/chat");
+
+  await openRecent(page, isMobile);
+  const sidebar = page.getByRole("complementary", { name: "会话列表", exact: true });
+  await expect(sidebar.getByRole("status")).toHaveText("已连接");
+});
+
 test("匿名发送聊天消息，刷新后从最近会话恢复同一轮消息", async ({ page, isMobile }) => {
   test.setTimeout(60_000);
   const workspace = await realpath(await mkdtemp(join(e2ePaths("yellow").workspace, "chat-")));
