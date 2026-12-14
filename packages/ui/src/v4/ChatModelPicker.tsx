@@ -56,7 +56,7 @@ export function ChatModelPicker({
       triggerClassName="chat-model-trigger max-w-full"
       triggerLabelClassName={
         compactLabel
-          ? "inline-block min-w-0 truncate text-left @max-[36rem]/composer:max-w-14"
+          ? "inline-block min-w-0 truncate text-left @max-[36rem]/composer:max-w-14 group-data-[composer-model-icon=true]/toolbar:hidden"
           : "inline-block min-w-0 truncate text-left"
       }
       contentAlign="end"

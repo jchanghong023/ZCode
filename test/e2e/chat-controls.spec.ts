@@ -89,6 +89,7 @@ async function waitForReply(chat: Chat, prompt: string, reply = defaultReply) {
 
 test("不支持的二进制附件不会生成消息，移除后可原样重发正文", async ({ page, isMobile }) => {
   const chat = await startChat(page, isMobile);
+  await expect(chat.main.getByRole("button", { name: "语音输入", exact: true })).toHaveCount(0);
   const setup = "Chat binary attachment setup";
   await send(chat, setup);
   await waitForReply(chat, setup);

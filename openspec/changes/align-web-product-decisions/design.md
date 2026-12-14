@@ -80,7 +80,9 @@ sequenceDiagram
   end
 ```
 
-桌面工作台主输入使用浏览器实际可用的语音识别和麦克风授权；识别结果先展示，取消、错误、卸载或换目标后丢弃迟到结果，不把语音当附件或自动发送。拍照区分真实相机能力与普通图片选择。两种入口保留原有画图、标注和附件行为。手机接受建议只处理空草稿且不处于输入法组合中的空格，不增加触控入口。
+移除聊天框的内置语音入口和专用识别逻辑；不限制系统输入法听写。拍照区分真实相机能力与普通图片选择，保留原有画图、标注和附件行为。手机接受建议只处理空草稿且不处于输入法组合中的空格，不增加触控入口。
+
+AIReq 按输入框所在分栏的可用宽度排布工具。优先收起模型名称，再按组换行；附件和评审操作靠左，清空与会话状态保持相邻，画图和发送／停止保持在末尾靠右。宽度恢复后工具回到同一行。只调整布局，不改变控件顺序、草稿或会话行为。
 
 公开契约同批升版并删去制作专用操作、事件、预览和页面；调用已有技能使用原目录。列表新默认值仅在没有显式偏好或恢复默认时采用。所有技术排除项集中在接口契约，详细验收程序见[测试说明](../../../docs/testing/unit-test-quality.md)。
 
@@ -123,7 +125,7 @@ sequenceDiagram
 | 安卓应用与转发 | apk、offsite、remote、Personal15、Personal16、Personal17、Personal19、Personal21、alerts、Personal12、Personal11、Personal13、Personal14 | [chat-android](../../../test/e2e/chat-android.spec.ts)。网页布局模拟不证明 APK 功能；局域网地址发现、验证、直连、旧设备、通知、锁屏及可选外部转发需独立系统验收。 |
 | 设置与项目权限 | Config0、Config3、Config4、Config5、Config6、Config10、Config12 | [aireq-settings-structure](../../../test/e2e/aireq-settings-structure.spec.ts)、[aireq-settings-roles](../../../test/e2e/aireq-settings-roles.spec.ts)。主题重置、阅读样式、分区、离开门禁及两区项目配置；系统关闭提示取决于浏览器。 |
 | 模型与团队指令 | Config13、modelScope、Config15、Config19、editPrompts、Config21、Config22、noHistory、Config23 | [aireq-settings-roles](../../../test/e2e/aireq-settings-roles.spec.ts)、[aireq-delivery-review](../../../test/e2e/aireq-delivery-review.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)。显式空值、跨角色编辑、权限、冲突、模板与新旧会话；执行选择另见 project-agent-config ST。 |
-| 附件与识别 | Config24、Config25、Config28、Config36 | [aireq-settings-sketch](../../../test/e2e/aireq-settings-sketch.spec.ts)、[aireq-discussion-input](../../../test/e2e/aireq-discussion-input.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)。画图、选图、相机与主输入入口；成功识别、真实麦克风、系统相机及独立图片下载另验。 |
+| 附件与输入工具 | Config24、Config25、Config28、Config36 | [aireq-settings-sketch](../../../test/e2e/aireq-settings-sketch.spec.ts)、[aireq-discussion-input](../../../test/e2e/aireq-discussion-input.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)。画图、选图、相机、语音入口移除和窄分栏操作；系统相机及独立图片下载另验。 |
 | 调用已有技能 | Config29、useSkills | [aireq-discussion-input](../../../test/e2e/aireq-discussion-input.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)、[chat-tools](../../../test/e2e/chat-tools.spec.ts)。目录补全、显式调用、读取失败阻止首发；退役路径由 ST 拒绝。 |
 | 跨设备验收 | mobileQa | [chat-android](../../../test/e2e/chat-android.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)。桌面与安卓模拟浏览器分别运行；软键盘、锁屏、通知需真机证据。 |
 
@@ -349,7 +351,7 @@ sequenceDiagram
 | --- | --- |
 | Config24 · 电脑浏览器里的“画图”要做成什么入口？ | 保持独立入口和草稿预览 |
 | Config25 · 电脑端团队讨论还需要单独的“拍照”吗？ | 电脑工作台以选图、选文件和粘贴为主，有可用相机才单列拍照 |
-| Config28 · 语音转文字还属于网页的正式需求吗？ | 团队黄区需求与红区方案两个讨论主入口支持语音输入，个人 Chat 与手机不提供。 |
+| Config28 · 语音转文字还属于网页的正式需求吗？ | 所有聊天框均不提供应用内语音输入，不影响系统输入法听写。 |
 | Config36 · 图片标注完成后，结果去哪儿？ | 保留按入口区分，标注图和原图分开 |
 | Config29 · 网页还需要让用户制作可复用的助手技能吗？ | 取消制作能力的产品要求，仅保留调用已有技能；不再承诺维护制作流程 |
 | useSkills · 个人聊天首次发送时，若读不到项目技能清单怎么办？ | 继续拦住首次发送，恢复后由用户重试 |

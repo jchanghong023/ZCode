@@ -178,7 +178,8 @@ for (const [zone, agent, reader] of [
         await composer.fill("");
       }
     } finally {
-      for (const [root, name] of skills) await rm(join(root, name), { recursive: true, force: true });
+      for (const [root, name] of skills)
+        await rm(join(root, name), { recursive: true, force: true });
     }
   });
 
@@ -257,15 +258,79 @@ for (const [zone, agent, reader] of [
     await expect(roles).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(roles).toBeHidden();
+    await page.setViewportSize({ width: 1100, height: 700 });
     await chat.composer.fill("AIReq E2E 停止前的进行中回合");
+
+    const divider = page.getByRole("separator", { name: "调整讨论区与文档宽度" });
+    const dividerBox = (await divider.boundingBox())!;
+    const dividerY = dividerBox.y + dividerBox.height / 2;
+    const dividerX = dividerBox.x + dividerBox.width / 2;
+    const toolbar = chat.composerGroup.locator("[data-composer-toolbar]");
+    const moveDivider = async (from: number, to: number) => {
+      await page.mouse.move(from, dividerY);
+      await page.mouse.down();
+      await page.mouse.move(to, dividerY, { steps: 5 });
+      await page.mouse.up();
+    };
+    const fits = (action: Locator) =>
+      action.evaluate((button) => {
+        const toolbar = button.closest("[data-composer-toolbar]")!;
+        const bounds = toolbar.getBoundingClientRect();
+        const primary = button.getBoundingClientRect();
+        const buttons = [...toolbar.querySelectorAll("button")]
+          .map((control) => control.getBoundingClientRect())
+          .filter(({ width, height }) => width > 0 && height > 0);
+        return (
+          Math.abs(primary.right - bounds.right) <= 1 &&
+          buttons.every(
+            (box, index) =>
+              box.left >= bounds.left - 1 &&
+              box.right <= bounds.right + 1 &&
+              box.top >= bounds.top - 1 &&
+              box.bottom <= bounds.bottom + 1 &&
+              buttons
+                .slice(index + 1)
+                .every(
+                  (other) =>
+                    box.right <= other.left + 1 ||
+                    other.right <= box.left + 1 ||
+                    box.bottom <= other.top + 1 ||
+                    other.bottom <= box.top + 1,
+                ),
+          )
+        );
+      });
+    const add = chat.composerGroup.getByRole("button", { name: "添加", exact: true });
+    const rowGap = async () => (await chat.send.boundingBox())!.y - (await add.boundingBox())!.y;
+    const normalWidth = (await toolbar.boundingBox())!.width;
+    await moveDivider(dividerX, 260);
+    await expect
+      .poll(async () => (await toolbar.boundingBox())!.width)
+      .toBeLessThan(normalWidth - 50);
+    await expect.poll(rowGap).toBeGreaterThan(20);
+    await expect.poll(() => fits(chat.send)).toBe(true);
+    await expect(picker).toHaveAccessibleName(defaultModel);
+    await expect(picker.getByText(requirementsModelId, { exact: true })).toBeHidden();
+    await picker.click();
+    await expect(page.getByRole("menuitem", { name: /^供应商:/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(chat.composer).toHaveText("AIReq E2E 停止前的进行中回合");
     await chat.send.click();
     await expect(chat.stop).toBeVisible();
+    await expect.poll(() => fits(chat.stop)).toBe(true);
     await expect(picker).toBeDisabled();
     await expect(configureRoles).toBeDisabled();
     await expectSingleModelControls();
     await chat.stop.click();
     await expect(chat.stop).toBeHidden();
 
+    const narrow = (await divider.boundingBox())!;
+    await chat.composer.fill("调整分栏时保留这条草稿");
+    await moveDivider(narrow.x + narrow.width / 2, 690);
+    await expect.poll(rowGap).toBeLessThan(6);
+    await expect.poll(() => fits(chat.send)).toBe(true);
+    await expect(chat.composer).toHaveText("调整分栏时保留这条草稿");
+    await chat.composer.fill("");
     await picker.click();
     await page.getByRole("menuitem", { name: /^供应商:/ }).click();
     await page.getByRole("menuitemradio", { name: "vidaimock-e2e-alternate", exact: true }).click();
@@ -515,6 +580,9 @@ for (const [zone, agent, reader] of [
     test.setTimeout(90_000);
     await startDiscussionProject(page, zone, project);
     const chat = await openDiscussion(page, agent, imageIR);
+    await expect(
+      chat.composerGroup.getByRole("button", { name: "语音输入", exact: true }),
+    ).toHaveCount(0);
     const draft = "AIReq E2E PNG attachment";
     const fileName = "discussion-browser.png";
     const pdfName = "discussion-reference.pdf";
@@ -531,7 +599,9 @@ for (const [zone, agent, reader] of [
       { name: pdfName, mimeType: "application/pdf", buffer: pdf },
     ]);
     await expect(chat.composerGroup.getByText(pdfName, { exact: true })).toBeVisible();
-    await expect(chat.composerGroup.getByRole("button").filter({ hasText: pdfName })).toHaveCount(0);
+    await expect(chat.composerGroup.getByRole("button").filter({ hasText: pdfName })).toHaveCount(
+      0,
+    );
     const draw = chat.composerGroup.getByRole("button", { name: "画图", exact: true });
     await expect(draw).toBeVisible();
     const drawBox = (await draw.boundingBox())!;
@@ -706,39 +776,6 @@ for (const [zone, agent, reader] of [
   });
 
   if (zone === "yellow") {
-    test("黄区讨论：不支持浏览器语音识别时不显示语音入口", async ({ page }) => {
-      await page.addInitScript(() => {
-        Object.defineProperty(window, "SpeechRecognition", { value: undefined });
-        Object.defineProperty(window, "webkitSpeechRecognition", { value: undefined });
-      });
-      await startDiscussionProject(page, zone, project);
-      const chat = await openDiscussion(page, agent, commandIR);
-      await expect(chat.composer).toBeEditable();
-      await expect(
-        chat.composerGroup.getByRole("button", { name: "语音输入", exact: true }),
-      ).toHaveCount(0);
-    });
-
-    // 真实识别服务在离线 E2E 不可用；成功、迟到、失败、切换由 voice-transcript UT 覆盖并如实报告。
-    test("黄区讨论：语音入口可取消且不改动草稿、不自动发送", async ({ page }) => {
-      await startDiscussionProject(page, zone, project);
-      const chat = await openDiscussion(page, agent, commandIR);
-      const messages = chat.timeline.locator("[data-v4-user-input-bubble]");
-      const draft = "原始正文";
-      await chat.composer.fill(draft);
-      const voice = chat.composerGroup.getByRole("button", { name: "语音输入", exact: true });
-      await expect(voice).toBeVisible();
-      await voice.click();
-      const dialog = page.getByRole("dialog", { name: "核对语音文字", exact: true });
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByRole("button", { name: "确认追加", exact: true })).toBeDisabled();
-      await dialog.getByRole("button", { name: "取消", exact: true }).click();
-      await expect(dialog).toBeHidden();
-      await expect(chat.composer).toHaveText(draft);
-      // 历史里已有用户输入气泡；只按实际发送（草稿文本）核对，不假设历史为空。
-      await expect(messages.getByText(draft, { exact: true })).toHaveCount(0);
-    });
-
     test("黄区讨论：原图复制与浏览器下载不含未导出的标注", async ({ page }) => {
       test.setTimeout(90_000);
       await startDiscussionProject(page, zone, project);
@@ -816,5 +853,4 @@ for (const [zone, agent, reader] of [
       expect(copied).toEqual({ width: 64, height: 64, same: true });
     });
   }
-
 }

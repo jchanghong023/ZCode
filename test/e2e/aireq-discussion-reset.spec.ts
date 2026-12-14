@@ -92,6 +92,16 @@ for (const [zone, agent, reader, guide, file] of [
     expect(saved).toContain(zone === "yellow" ? "切换验收暂存正文" : "{}");
     const review = chat.workspace.getByTestId("aireq-review-documents");
     await expect(review).toContainText("最新 V");
+    const divider = page.getByRole("separator", { name: "调整讨论区与文档宽度" });
+    const dividerBox = (await divider.boundingBox())!;
+    const dividerY = dividerBox.y + dividerBox.height / 2;
+    await page.mouse.move(dividerBox.x + dividerBox.width / 2, dividerY);
+    await page.mouse.down();
+    await page.mouse.move(260, dividerY, { steps: 5 });
+    await page.mouse.up();
+    await expect(review).toBeInViewport({ ratio: 0.99 });
+    await expect(review).toHaveAccessibleName(/(?:评审需求|审查方案) · 最新 V\d+/);
+    await assertToolbarPlacement();
     const reviewLabel = await review.innerText();
     const failedReview = page.getByRole("alert").filter({ hasText: "请先生成要评审的文档。" });
     if (zone === "yellow") {

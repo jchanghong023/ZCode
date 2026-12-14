@@ -56,6 +56,7 @@ export function ChatPromptEditor({
   predictionAcceptOnTab = true,
   inputLeadingContent,
   leadingActions,
+  wrapToolbar = false,
   attachmentAction,
   attachmentOnlyMenu = false,
   betweenCancelAndSubmitAction,
@@ -111,6 +112,7 @@ export function ChatPromptEditor({
   /** 与输入正文同一行的前置内容；模型入口使用紧凑 Fast 标签。 */
   inputLeadingContent?: ReactNode;
   leadingActions?: ReactNode;
+  wrapToolbar?: boolean;
   attachmentAction?: {
     label: string;
     onSelect: (kind: AttachmentChoice) => void;
@@ -410,13 +412,23 @@ export function ChatPromptEditor({
         <div
           ref={toolbarRef}
           data-composer-toolbar
-          className="group/toolbar flex items-end gap-3 has-[[data-composer-bound-model]]:flex-wrap"
+          className={cn(
+            "group/toolbar flex gap-3",
+            wrapToolbar ? "flex-wrap items-center gap-y-1.5" : "items-end",
+          )}
         >
           <div
-            className="flex min-w-0 flex-1 items-center group-has-[[data-composer-bound-model]]/toolbar:min-w-max"
+            // 按操作组的实际宽度决定换行；不能由模型是否已加载决定，也不能让最小宽度撑破窄分栏。
+            className={cn("flex min-w-0 items-center", wrapToolbar ? "grow basis-max" : "flex-1")}
             data-composer-leading-actions
           >
-            <div className="flex shrink-0 items-center gap-1" data-composer-leading-content>
+            <div
+              className={cn(
+                "flex shrink-0 items-center gap-1",
+                wrapToolbar && "max-w-full flex-wrap",
+              )}
+              data-composer-leading-content
+            >
               {actionMenuNode}
               {/* Bugfix：权限/模式选择曾作为 leadingActions 先于动作菜单渲染，导致常驻顺序与产品规范相反。 */}
               {leadingActions}
@@ -426,8 +438,10 @@ export function ChatPromptEditor({
             </div>
           </div>
           <div
-            // 会话模型区被压缩成比按钮总宽更窄时，按钮会越过自身边界盖住评审入口。
-            className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1.5"
+            className={cn(
+              "ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1.5",
+              wrapToolbar && "max-w-full",
+            )}
             data-composer-trailing-actions
           >
             {onCancel && cancelLabel ? (

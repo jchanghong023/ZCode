@@ -1371,9 +1371,7 @@ export function SessionPane({
       try {
         const ack = await dispatchCommand("cancelBackgroundWork", { workId }, sessionId);
         if (ack.status === "accepted" || ack.status === "noop") return true;
-        logger.warn(
-          `[v4-pane] cancelBackgroundWork 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`,
-        );
+        logger.warn(`[v4-pane] cancelBackgroundWork 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
         toast(formatUserFacingError(ack, intl.formatMessage({ id: "chat.error.operationFailed" })));
         return false;
       } catch (error) {
@@ -3324,7 +3322,7 @@ export function SessionPane({
         runtimeReady &&
         sessionId !== null &&
         snapshot?.sessionId === sessionId ? (
-          <>
+          <div className="flex shrink-0 items-center gap-1">
             {renderBeforeOmpSessionStatus?.({
               snapshot,
               disabled:
@@ -3336,7 +3334,7 @@ export function SessionPane({
               snapshot={snapshot}
               runningSubagents={agentView.runningSubagentCount}
             />
-          </>
+          </div>
         ) : undefined
       }
       composerSketch={composerSketch}
@@ -3385,7 +3383,9 @@ export function SessionPane({
       }
       externalTextInsertRequest={focused ? externalTextInsertRequest : null}
       externalTextInsertRetry={externalTextInsertRetry}
-      onExternalTextInsertApplied={externalTextInsertRequest ? onExternalTextInsertApplied : undefined}
+      onExternalTextInsertApplied={
+        externalTextInsertRequest ? onExternalTextInsertApplied : undefined
+      }
       autoFocusEnabled={focused && autoFocusEnabled}
       disabled={
         viewingSubagent ||

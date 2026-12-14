@@ -602,7 +602,8 @@ function ConversationComposerImpl({
       ),
     [promptHistoryScopeKey],
   );
-  const refreshPromptHistory = () => setPromptHistory(readPromptHistoryEntries(promptHistoryScopeKey));
+  const refreshPromptHistory = () =>
+    setPromptHistory(readPromptHistoryEntries(promptHistoryScopeKey));
   const [textPresence, setTextPresence] = useState({ raw: false, trimmed: false });
   const textPresenceRef = useRef(textPresence);
   textPresenceRef.current = textPresence;
@@ -704,11 +705,7 @@ function ConversationComposerImpl({
     disabled: disabled || runtimeBlocked,
     listenAddToChatEvents: listenAddToChatEvents && !disabled && !runtimeBlocked,
   });
-  const {
-    handleDragOverComposer,
-    handleDragLeaveComposer,
-    handleDropComposer,
-  } = attachmentsApi;
+  const { handleDragOverComposer, handleDragLeaveComposer, handleDropComposer } = attachmentsApi;
   // 窗口级 dragover 在指针进入会话面板前就能点亮投放区域。
   const externalFileDragging = useAttachmentFileDragging();
   const handleConversationDrop = useCallback(
@@ -2109,7 +2106,12 @@ function ConversationComposerImpl({
   const trailingToolsNode = composerTrailingTools?.(toolsPort);
   const submitControlNode = useMemo(
     () => (
-      <div className="flex min-w-0 items-center gap-1">
+      <div
+        className={cn(
+          "flex min-w-0 items-center gap-1",
+          sessionBoundInput && "flex-wrap justify-end",
+        )}
+      >
         {!remoteAvailable ? (
           <span
             data-testid="remote-send-unavailable"
@@ -2121,15 +2123,11 @@ function ConversationComposerImpl({
         {composerSessionStatus}
         {roleModelControl}
         {remoteAvailable && boundModelPicker ? (
-          // 主模型也要进入工具栏的宽度约束；缺少标记时评审与会话状态会重叠。
-          <div className="shrink-0" data-composer-bound-model="">
-            {boundModelPicker}
-          </div>
+          <div className="max-w-full shrink-0">{boundModelPicker}</div>
         ) : null}
         {remoteAvailable && sessionBoundInput && !boundModelPicker && boundModel ? (
           <span
             className="min-w-0 truncate text-ui-caption text-foreground-subtle"
-            data-composer-bound-model=""
             title={`${boundModelLabel}: ${boundModel}`}
           >
             {boundModel}
@@ -2535,6 +2533,7 @@ function ConversationComposerImpl({
               </>
             }
             submitControl={submitControlNode}
+            wrapToolbar={sessionBoundInput}
             className="p-0"
             onChange={handleEditorChange}
             onUserInputPresenceChange={handleUserInputPresenceChange}
