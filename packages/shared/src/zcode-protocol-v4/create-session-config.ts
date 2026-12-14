@@ -4,6 +4,8 @@ import { roleModelsSchema } from "./session-config.js";
 
 export const createSessionRequestedConfigSchema = z.object({
   modelSelection: modelSelectionSchema.optional(),
+  /** 个人 Chat: true 明确选择，false 明确继承目录默认，缺省保留原生行为。 */
+  modelOverridden: z.boolean().optional(),
   roleModels: roleModelsSchema.optional(),
   provider: z.string().optional(),
   model: z.string().optional(),

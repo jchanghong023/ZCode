@@ -52,7 +52,6 @@ const promptHistoryKeyOf = (clientId: string, draftKey: string) =>
 
 interface InputState {
   target: ZCodeAgentSessionTarget | null;
-  openedByFirstSend?: boolean;
   viewVersion: number;
   drafts: Record<string, ChatDraft>;
   directory: string;
@@ -295,8 +294,6 @@ export function useChatInput(
           ? {
               ...next,
               target: created,
-              // 只有首发消息获接纳且实际打开会话才允许用首帧完成态触发提醒。
-              openedByFirstSend: true,
               viewVersion: current.viewVersion + 1,
               draftModel: null,
               draftRoleModels: undefined,
@@ -373,6 +370,7 @@ export function useChatInput(
     text: string,
     model: ModelSelection | null,
     streamingOptions?: StreamingOptions,
+    useModelLevels?: boolean,
   ) {
     if (!connection || pending.has(key) || (!text.trim() && !draft.files?.length)) return;
     const target = state.target;
@@ -380,7 +378,15 @@ export function useChatInput(
       ? { workspacePath: target.workspacePath, workspaceIdentity: target.workspaceIdentity }
       : { workspacePath: state.directory.trim() };
     if (!workspace.workspacePath || (!target && !model)) return;
-    const config = { modelSelection: model, roleModels: state.draftRoleModels };
+    const config = {
+      ...(useModelLevels
+        ? {
+            modelOverridden: state.draftModel !== null,
+            modelSelection: state.draftModel ?? undefined,
+          }
+        : { modelSelection: model }),
+      roleModels: state.draftRoleModels,
+    };
     const create = {
       config,
       ...(state.historyProjectSessionId && {
@@ -473,7 +479,6 @@ export function useChatInput(
 
   return {
     target: state.target,
-    openedByFirstSend: state.openedByFirstSend,
     draftKey: key,
     draft,
     dismissLocalResult: () => {
@@ -499,7 +504,6 @@ export function useChatInput(
         return {
           ...current,
           target,
-          openedByFirstSend: false,
           ...(inherited && {
             directory: inherited.workspacePath,
             historyProjectSessionId: undefined,
@@ -534,7 +538,7 @@ export function useChatInput(
           return { ...draft, files, error: undefined };
         }),
       ),
-    setDraftModel: (draftModel: ModelSelection) =>
+    setDraftModel: (draftModel: ModelSelection | null) =>
       setState((current) => ({ ...current, draftModel })),
     setText: (text: string) =>
       setState((current) =>

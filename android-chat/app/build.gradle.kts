@@ -20,8 +20,8 @@ android {
         applicationId = "com.zcode.chat"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.1.5"
+        versionCode = 10
+        versionName = "0.1.9"
     }
 
     compileOptions {
@@ -48,9 +48,11 @@ tasks.named("preBuild") {
 
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     val exportApk = tasks.register<Copy>("exportDebugApk") {
+        val apkName = "omp-${variant.outputs.single().versionName.get()}.apk"
+        inputs.property("apkName", apkName)
         from(variant.artifacts.get(SingleArtifact.APK)) {
             include("*.apk")
-            rename { "omp.apk" }
+            rename { apkName }
         }
         into(rootProject.layout.buildDirectory)
     }

@@ -24,6 +24,8 @@ export type RoleModels = z.infer<typeof roleModelsSchema>;
 export const sessionConfigStateSchema = z.object({
   /** Session 接受并持久化的稀疏选择意图；provider/model/thought 仅为 UI effective 投影。 */
   modelSelection: modelSelectionSchema.optional(),
+  /** 个人 Chat: true 显式覆盖，false 继承目录默认，缺省沿用原生会话配置。 */
+  modelOverridden: z.boolean().optional(),
   roleModels: roleModelsSchema.optional(),
   provider: z.string(),
   model: z.string(),

@@ -44,6 +44,13 @@ async function resolveChatDirectory(root: string, input: string): Promise<string
   });
 }
 
+const levelsInput = z.strictObject({
+  workspacePath: z.string().min(1),
+  workspaceIdentity: z.string().optional(),
+  sessionId: z.string().min(1).optional(),
+  historyProjectSessionId: z.string().min(1).optional(),
+});
+
 const chatFileSearchSchema = workspaceFileSearchInputSchema.extend({
   sessionId: z.string().min(1).optional(),
   workspaceIdentity: z.string().optional(),
@@ -116,7 +123,24 @@ export function createWebChatServices(
       },
     })
     .register(IZCodeAgentService, agent)
-    .register(IModelSelectionService, production.engine);
+    .register(IModelSelectionService, {
+      getView: (...args) => production.engine.getView(...args),
+      setModelLevel: (...args) => production.engine.setModelLevel(...args),
+      async getModelLevels(...args) {
+        if (!args.length) return production.engine.getModelLevels();
+        requireSingleFileRequest(args.length);
+        const { workspacePath, workspaceIdentity, sessionId, historyProjectSessionId } =
+          levelsInput.parse(args[0]);
+        const directory = await agent.resolveChatMentionDirectory(
+          { workspacePath, workspaceIdentity },
+          sessionId,
+          historyProjectSessionId,
+        );
+        if ((await production.engine.prepareChatModelCatalogue(directory)) === false)
+          throw new Error("无法读取项目模型目录。");
+        return production.engine.getModelLevels({ workspacePath: directory });
+      },
+    });
 }
 
 export function bindWebChatConnection<T extends object>(service: T, clientId: string): T {

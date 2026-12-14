@@ -389,6 +389,9 @@ test("个人 Chat 同一模型从高档恢复 OMP 默认档，原生子会话仍
   // 验证宿主仍有可追问的 OMP 父实例，不依赖子代理任务的回复措辞或派发数量。
   const firstChild = chat.agents.getByRole("button", { name: /^task(?: 1)? · 已执行$/ });
   await expect(firstChild).toBeVisible({ timeout: 30_000 });
+  // 首个子任务结束不代表主回合结束：同一场景还会派发一个持续 8 秒的子任务。
+  // 先核对主代理的最终回复，再检查停止按钮和下一轮模型配置。
+  await expect(chat.line(parentReply)).toBeVisible({ timeout: 30_000 });
   await expect(chat.stop).toBeHidden();
   await firstChild.click();
   await expect(chat.childInput).toBeEditable();

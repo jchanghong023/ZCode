@@ -20,6 +20,7 @@ export {
   type ChatConnectionFactory,
 } from "./useAgentConnection.js";
 
+export type {ChatLevelPickerProps} from "./ChatLevelControl.js";
 export interface WebChatProps extends ChatAppProps {
   writeClipboardText?: IPlatformService["writeClipboardText"];
 }

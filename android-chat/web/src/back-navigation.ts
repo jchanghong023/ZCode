@@ -16,7 +16,9 @@ function openOverlayContains(target: EventTarget | null): boolean {
 
 function closeCurrentSurface(): boolean {
   // 合成 Esc 会走 Radix 的关闭链路，但不会触发浏览器原生 dialog 的默认取消操作。
-  const settings = document.querySelector<HTMLDialogElement>(".android-chat-settings[open]");
+  const settings =
+    document.querySelector<HTMLDialogElement>(".android-chat-settings[open]") ??
+    document.querySelector<HTMLDialogElement>(".level-dialog[open]");
   if (settings) {
     if (settings.dispatchEvent(new Event("cancel", { cancelable: true }))) settings.close();
     return true;

@@ -93,10 +93,25 @@ class ChatMessageService : Service() {
 internal class ChatReminder(private val app: ChatApplication) {
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val audio = app.getSystemService(AudioManager::class.java)
+    private val power = app.getSystemService(PowerManager::class.java)
+    private val keyguard = app.getSystemService(KeyguardManager::class.java)
+    private val inUse: Boolean
+        get() = chatInForeground && power.isInteractive && !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked
+
     var chatInForeground = false
+        set(value) {
+            if (field == value) return
+            field = value
+            // 在 Activity 尚可启动前台服务的 onPause 阶段接管等待，不能等网页收到下一个数据包。
+            if (awaitingCompletion && !playing) syncService()
+        }
+
+    private var offline = false
     private val service = Intent(app, ChatMessageService::class.java)
     private var waiting: String? = null
-    val awaitingCompletion: Boolean get() = waiting != null
+    private var starting = false
+    private var lastCompleted: String? = null
+    val awaitingCompletion: Boolean get() = starting || waiting != null
     private var connected = false
     private var playing = false
     private var alerting: String? = null
@@ -120,6 +135,9 @@ internal class ChatReminder(private val app: ChatApplication) {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == STOP) {
                 if (intent.getStringExtra("turn") == alerting) stop()
+            } else if (intent.action == Intent.ACTION_SCREEN_OFF || intent.action == Intent.ACTION_USER_PRESENT) {
+                // 部分系统锁屏和 Activity 切换顺序不同，按真实屏幕状态更新接收服务。
+                if (awaitingCompletion && !playing) syncService()
             } else if (alerting != null) {
                 silence()
             }
@@ -134,19 +152,28 @@ internal class ChatReminder(private val app: ChatApplication) {
         }
         ContextCompat.registerReceiver(app, receiver, IntentFilter().apply {
             addAction(STOP)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    fun waitForLan(offline: Boolean) {
-        if (waiting != null && !playing) syncService(offline)
+    fun setStarting(value: Boolean) {
+        if (starting == value) return
+        starting = value
+        syncService()
     }
 
-    private fun syncService(offline: Boolean = false) {
+    fun waitForLan(offline: Boolean) {
+        this.offline = offline
+        if (awaitingCompletion && !playing) syncService()
+    }
+
+    private fun syncService() {
         val intent = Intent(service).putExtra("offline", offline)
         if (playing) intent.putExtra("turn", alerting)
-        else if (!connected || waiting == null) {
+        else if (inUse || (!starting && (!connected || waiting == null))) {
             app.stopService(service)
             return
         }
@@ -163,14 +190,15 @@ internal class ChatReminder(private val app: ChatApplication) {
         if (!playing) syncService()
     }
 
-    fun update(id: String, state: String, newlyCreated: Boolean) {
+    fun update(id: String, state: String, firstSnapshot: Boolean) {
         connected = true
+        offline = false
         if (state == "busy" && id.isNotEmpty()) {
             waiting = id
             syncService()
             return
         }
-        val completed = (waiting == id || newlyCreated) && state == "completed"
+        val completed = state == "completed" && lastCompleted != id && (waiting == id || firstSnapshot)
         waiting = null
         if (!completed || !manager.areNotificationsEnabled() ||
             (Build.VERSION.SDK_INT >= 26 &&
@@ -180,22 +208,20 @@ internal class ChatReminder(private val app: ChatApplication) {
             return
         }
 
-        // 前台服务不代表用户正在使用界面。只在完成时判断，避免解锁后停掉已有铃声或退后台补响。
-        val mode = audio.ringerMode
-        val quiet = mode == AudioManager.RINGER_MODE_NORMAL && chatInForeground &&
-            app.getSystemService(PowerManager::class.java).isInteractive &&
-            !app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        if (quiet && playing) {
-            alerting = id
-            syncService()
+        lastCompleted = id
+        // 之前只跳过播放，仍会发送通知、显示停止按钮，振动模式还会振动。
+        // 先记录已结清，再按完成当刻分流；不改写另一轮已响起的提醒，也不在锁屏后补发。
+        if (inUse) {
+            if (!playing) syncService()
             return
         }
+        val mode = audio.ringerMode
         stop()
         alerting = id
         stopButton?.visibility = View.VISIBLE
         playing = manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
             (mode == AudioManager.RINGER_MODE_VIBRATE ||
-                (mode == AudioManager.RINGER_MODE_NORMAL && !quiet && audio.getStreamVolume(AudioManager.STREAM_RING) > 0))
+                (mode == AudioManager.RINGER_MODE_NORMAL && audio.getStreamVolume(AudioManager.STREAM_RING) > 0))
         // 等待直接切换到播放，避免在锁屏时先退出前台、再被系统禁止启动。
         syncService()
         if (!playing) {
@@ -212,7 +238,12 @@ internal class ChatReminder(private val app: ChatApplication) {
                     sound.setAudioAttributes(attributes)
                     sound.setDataSource(app, uri)
                     sound.isLooping = true
-                    sound.setOnPreparedListener { if (player === it) it.start() }
+                    sound.setOnPreparedListener {
+                        // 只拦截尚未起声的异步准备结果，不中断已经播放的后台铃声。
+                        if (player === it) {
+                            if (inUse) stop() else runCatching { it.start() }.onFailure { silence() }
+                        }
+                    }
                     sound.setOnErrorListener { failed, _, _ ->
                         if (player === failed) silence()
                         true

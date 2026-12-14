@@ -346,6 +346,7 @@ export const commandPayloadSchemas = {
     provider: z.string(),
     model: z.string(),
     thought: z.string(),
+    restoreDefault: z.boolean().optional(),
   }),
   switchRoleModels: z.strictObject({ roleModels: roleModelsSchema }),
   // additive（冻结面按黄金测试背书演进）：agent 协作模式切换。

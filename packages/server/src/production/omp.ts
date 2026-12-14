@@ -5,14 +5,20 @@ import {
 } from "./omp-errors.js";
 import { mkdir } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import { z } from "zod";
 import { createServiceLogger } from "@zcode/services/logger";
-import type { WebModelSelectionService, WebModelSelectionView } from "@zcode/services";
+import type { ModelLevelChange, WebModelSelectionService } from "@zcode/services";
 import type { AIReqDiscussionAgent } from "@zcode/services/aireq";
 import { redactTelemetryText, type SkillSummary } from "@zcode/shared";
-import { modelSelectionSchema, type ModelSelection } from "@zcode/shared/model-selection";
+import type { ModelSelection } from "@zcode/shared/model-selection";
 import type { RoleModels, SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import { setOmpDefaultModel, type ProductionStore } from "../aireq/contract.js";
+import {
+  OmpChatModelLevels,
+  chatDefaultSelection,
+  projectModelSelectionView,
+  supportsRoleSelector,
+  type OmpModelCatalogue,
+} from "./omp-chat-model-levels.js";
 import { OmpDocumentModeLease, resetDiscussionJournal } from "./omp-discussion-turn.js";
 import {
   hasOmpBackgroundWork,
@@ -77,6 +83,7 @@ export interface OmpTurn extends OmpInput {
   options?: Record<string, unknown>;
   workMode?: AIReqDiscussionAgent;
   selection?: ModelSelection;
+  useChatDefaultModel?: boolean;
   roleModels?: RoleModels;
   tuiSource?: TuiChatSource;
   transcriptParent?: { sessionId: string; turnId: string };
@@ -99,16 +106,12 @@ export interface OmpTurn extends OmpInput {
   onComposerPredictions?: (choices: readonly string[]) => void;
 }
 
-export interface OmpModelCatalogue {
-  models: Model[];
-  preferred?: ModelSelection;
-}
+export type { OmpModelCatalogue } from "./omp-chat-model-levels.js";
 interface ActiveSession {
   session: Session;
   input: OmpInputDispatch;
   userMessages?: Map<object | string, NonNullable<OmpTurn["onUserMessageStored"]>>;
 }
-const viewInput = z.strictObject({ selection: modelSelectionSchema.nullable() }).optional();
 const logger = createServiceLogger("omp");
 
 function logStartupError(
@@ -135,12 +138,20 @@ export class OmpEngine implements WebModelSelectionService {
   private turns = new Map<string, Promise<string>>();
   private readonly subagents: OmpSubagents;
   private readonly reviews: OmpReviews;
+  private readonly chatModels: OmpChatModelLevels;
   constructor(
     private sdk: SdkModules,
     private store: ProductionStore,
   ) {
     this.subagents = new OmpSubagents(sdk, store);
     this.reviews = new OmpReviews(sdk, store, (key) => this.subagents.getOwner(key));
+    this.chatModels = new OmpChatModelLevels(
+      sdk,
+      (cwd, read) => this.probe(cwd, read, false),
+      () => this.defaultDirectory,
+      (cwd) => this.catalogues.has(resolve(cwd)),
+      (cwd, session) => this.inspectCatalogue(cwd, session),
+    );
   }
   tuiChatHistory(): TuiChatHistory {
     return new TuiChatHistory(this.sdk);
@@ -206,7 +217,11 @@ export class OmpEngine implements WebModelSelectionService {
     return release;
   }
 
-  private async probe<T>(cwd: string, read: (session: Session) => T): Promise<T> {
+  private async probe<T>(
+    cwd: string,
+    read: (session: Session) => T | Promise<T>,
+    bindProcessState = true,
+  ): Promise<T> {
     // 探测使用 SDK 的内存会话。仅发送时才建立可恢复的 OMP 会话文件。
     const manager = this.sdk.SessionManager.inMemory(cwd);
     const { session } = await this.sdk.createAgentSession({
@@ -216,9 +231,10 @@ export class OmpEngine implements WebModelSelectionService {
       settings: await this.sdk.loadSessionSettings(cwd),
       enableMCP: false,
       enableLsp: false,
+      bindProcessState,
     });
     try {
-      return read(session);
+      return await read(session);
     } finally {
       await session.dispose();
     }
@@ -229,7 +245,7 @@ export class OmpEngine implements WebModelSelectionService {
     const models = [...session.modelRegistry.getAvailable()];
     if (model && !models.some((m) => m.provider === model.provider && m.id === model.id))
       models.push(model);
-    const catalogue = { models, preferred };
+    const catalogue = { models, preferred, chatDefault: chatDefaultSelection(this.sdk, session) };
     this.catalogues.set(resolve(cwd), catalogue);
     return catalogue;
   }
@@ -276,8 +292,11 @@ export class OmpEngine implements WebModelSelectionService {
   }
   supportsRoleModels(roles: RoleModels, cwd = this.defaultDirectory ?? ""): boolean {
     const { models } = this.catalogues.get(resolve(cwd)) ?? this.catalogue();
-    const choices = models.map(({ provider, id }) => `${provider}/${id}`);
-    return Object.values(roles).every((id) => id !== undefined && choices.includes(id));
+    return Object.values(roles).every((id) => supportsRoleSelector(this.sdk, models, id));
+  }
+  chatDefaultConfig(cwd?: string) {
+    const selection = this.catalogue(cwd).chatDefault;
+    return selection ? this.config(selection, cwd) : null;
   }
   private levels(model: Model) {
     return model.reasoning
@@ -301,43 +320,15 @@ export class OmpEngine implements WebModelSelectionService {
       modelSelection: wanted,
     };
   }
-  async getView(
-    input?: Parameters<WebModelSelectionService["getView"]>[0],
-  ): Promise<WebModelSelectionView> {
-    if (arguments.length > 1)
-      throw Object.assign(new Error("模型目录查询最多接收一个参数。"), {
-        code: "INVALID_ARGUMENT",
-      });
-    const { models, preferred } = this.catalogue();
-    const wanted = viewInput.parse(input)?.selection ?? preferred;
-    const effective = this.config(wanted)?.modelSelection;
-    return {
-      revision: 1,
-      providers: [...new Set(models.map((m) => m.provider))].map((providerId) => ({
-        providerId,
-        providerName: providerId,
-        config: {},
-        models: models
-          .filter((m) => m.provider === providerId)
-          .map((m) => ({
-            modelId: m.id,
-            config: {
-              properties: { inputFormat: { supportsImage: m.input?.includes("image") ?? false } },
-              optionSpecs: { reasoningLevel: { values: this.levels(m) } },
-            },
-          })),
-      })),
-      ...(preferred && { preferredSelection: preferred }),
-      effectiveSelection: effective ?? null,
-      ...(!effective && {
-        selectionIssue: !wanted
-          ? "selection-missing"
-          : models.some((m) => m.id === wanted.modelId && m.provider === wanted.providerId)
-            ? "reasoning-level-not-supported"
-            : "model-not-found",
-      }),
-    };
-  }
+  getModelLevels = (...args: [input?: { workspacePath: string }]) => this.chatModels.read(args);
+  setModelLevel = (...args: [ModelLevelChange]) => this.chatModels.write(args);
+  getView: WebModelSelectionService["getView"] = async (...args) =>
+    projectModelSelectionView(
+      args,
+      this.catalogue(),
+      (model) => this.levels(model),
+      (wanted) => this.config(wanted)?.modelSelection,
+    );
 
   async steer(
     key: string,
@@ -508,6 +499,8 @@ export class OmpEngine implements WebModelSelectionService {
     let session: Session;
     let bus: OmpSubagentEventBus | undefined;
     let prePromptLeaf: string | null | undefined;
+    const reloadChatRoles =
+      owner && turn.scope === "chat" && (turn.roleModels || turn.useChatDefaultModel);
     if (owner) {
       ({ session, bus } = owner);
       if (turn.roleModels)
@@ -602,8 +595,6 @@ export class OmpEngine implements WebModelSelectionService {
     const unsubscribeSubagents = turn.onSubagent
       ? bus?.on("task:subagent:lifecycle", turn.onSubagent)
       : undefined;
-    const selection = turn.selection;
-    const requestedEffort = selection && (selection.options?.reasoningLevel ?? "default");
     let foregroundPrompt = false;
     let pendingUserMessage = turn.onUserMessageStored;
     const unsubscribe = session.subscribe((event) => {
@@ -646,6 +637,14 @@ export class OmpEngine implements WebModelSelectionService {
       turn.signal.addEventListener("abort", abort, { once: true });
       turn.signal.throwIfAborted();
       if (session.isStreaming) await session.waitForIdle?.();
+      // 常驻 Chat 的独立 settings 不会自动跟随磁盘；恢复某行时要先读最新项目/全局层。
+      if (reloadChatRoles) await session.settings.reloadFromDisk();
+      turn.signal.throwIfAborted();
+      const selection =
+        turn.scope === "chat" && turn.useChatDefaultModel
+          ? await this.chatModels.turnSelection(turn.cwd)
+          : turn.selection;
+      const requestedEffort = selection && (selection.options?.reasoningLevel ?? "default");
       turn.signal.throwIfAborted();
       if (selection) {
         const model = session.modelRegistry.find(selection.providerId, selection.modelId);

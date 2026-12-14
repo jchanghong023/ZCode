@@ -95,6 +95,7 @@ import { businessRule } from "../aireq/errors.js";
 import { readSkills } from "../aireq/skills.js";
 import {
   buildConversationSnapshot,
+  projectSessionConfig,
   projectSessionExecution,
   projectSessionQueue,
   workspaceKeyOf,
@@ -605,7 +606,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   private applyTuiModel(session: SessionRecord, snapshot: TuiSnapshot): void {
-    if (session.explicitModelSelection) return;
+    if (session.explicitModelSelection || session.useChatDefaultModel) return;
     const engine = this.production.engine;
     const selection = snapshot.selection;
     const config =
@@ -614,6 +615,45 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       engine.config(undefined, session.chatDirectory) ||
       engine.config();
     if (config) Object.assign(session.config, config);
+  }
+
+  private async prepareChatModels(directory: string, refreshDefaults: boolean): Promise<boolean> {
+    const engine = this.production.engine;
+    const prepared = engine.prepareChatModelCatalogue(directory);
+    if (prepared && !(await prepared)) return false;
+    if (refreshDefaults) {
+      try {
+        const view = await engine.getModelLevels({ workspacePath: directory });
+        return view.levels.default !== null;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private async refreshInheritedChatModel(session: SessionRecord): Promise<void> {
+    if (!session.chatDirectory || !session.useChatDefaultModel || session.activeTurn) return;
+    const revision = session.revision;
+    if (!(await this.prepareChatModels(session.chatDirectory, true))) return;
+    if (session.revision !== revision || this.runtime.sessions.get(session.sessionId) !== session)
+      return;
+    const config = this.production.engine.chatDefaultConfig(session.chatDirectory);
+    if (!config) return;
+    const previous = session.config;
+    if (
+      previous.provider === config.provider &&
+      previous.model === config.model &&
+      previous.thought === config.thought &&
+      previous.thoughtLevels.length === config.thoughtLevels.length &&
+      previous.thoughtLevels.every((level, index) => level === config.thoughtLevels[index])
+    )
+      return;
+    this.storage.transaction(() => {
+      this.storage.checkpoint(session);
+      session.config = { ...previous, ...config };
+      this.patchState(session, { config: session.config });
+    });
   }
 
   private replaceTuiProjection(session: SessionRecord, snapshot: TuiSnapshot): void {
@@ -850,7 +890,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     deltas: ConversationDelta[] = [],
   ): void {
     session.revision += 1;
-    const fullPatch: StatePatch = { ...patch, revision: session.revision };
+    const fullPatch: StatePatch = {
+      ...patch,
+      ...(patch.config && { config: projectSessionConfig(session) }),
+      revision: session.revision,
+    };
     this.emitConversationFrame(
       session,
       { kind: "deltas", deltas: [{ op: "state.updated", patch: fullPatch }, ...deltas] },
@@ -1365,6 +1409,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             }
           },
           selection,
+          useChatDefaultModel: session.useChatDefaultModel,
           roleModels: session.config.roleModels,
           onReady: (config) => {
             if (!current()) return;
@@ -1826,16 +1871,23 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   ): CommandAck {
     const payload = envelope.payload as WebCreateSessionPayload;
     const selection = payload.config?.modelSelection;
+    const requestedOverride = payload.config?.modelOverridden;
+    if (requestedOverride !== undefined && (!this.standalone || (requestedOverride && !selection)))
+      return this.rejectUnsupported(envelope, null);
     const globalDefault = this.production.engine.config()?.modelSelection;
-    const selectedExplicitly =
+    const legacyOverride =
       selection !== undefined &&
       (selection.providerId !== globalDefault?.providerId ||
         selection.modelId !== globalDefault?.modelId ||
         (selection.options?.reasoningLevel ?? "default") !==
           (globalDefault?.options?.reasoningLevel ?? "default"));
-    const chatConfig = this.standalone
-      ? this.production.engine.config(selectedExplicitly ? selection : undefined, directory)
-      : null;
+    const selectedExplicitly = requestedOverride ?? legacyOverride;
+    const engine = this.production.engine;
+    const chatConfig = !this.standalone
+      ? null
+      : requestedOverride === false
+        ? engine.chatDefaultConfig(directory)
+        : engine.config(selectedExplicitly ? selection : undefined, directory);
     if (this.standalone && !chatConfig && payload.config?.modelSelection)
       return this.rejectUnsupported(envelope, null);
     if (
@@ -1933,6 +1985,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     }
     if (chatConfig) Object.assign(session.config, chatConfig);
     if (this.standalone) session.explicitModelSelection = selectedExplicitly;
+    if (requestedOverride === false) session.useChatDefaultModel = true;
     const attachmentError = this.inputAttachmentsError(session, firstInput?.attachments ?? []);
     if (attachmentError)
       return this.reject(envelope, null, "fault.command.invalidAttachment", attachmentError);
@@ -2259,12 +2312,16 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         if (!this.supportsModelSwitch(session)) return this.rejectUnsupported(envelope, session);
         this.business?.assertNativeWritable(session.sessionId);
         const payload = envelope.payload as CommandPayloadMap["switchModelConfig"];
+        if (payload.restoreDefault && !this.standalone)
+          return this.rejectUnsupported(envelope, session);
         const selected = {
           providerId: payload.provider,
           modelId: payload.model,
           options: { reasoningLevel: payload.thought },
         };
-        const chatConfig = this.production.engine.config(selected, session.chatDirectory);
+        const chatConfig = payload.restoreDefault
+          ? this.production.engine.chatDefaultConfig(session.chatDirectory)
+          : this.production.engine.config(selected, session.chatDirectory);
         if (!chatConfig) return this.rejectUnsupported(envelope, session);
         if (session.activeTurn)
           return this.reject(envelope, session, "guard.session.busy", "当前回合结束后可切换模型。");
@@ -2272,7 +2329,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         this.applyNativeBinding(session);
         const previous = session.config;
         session.config = { ...session.config, ...chatConfig };
-        session.explicitModelSelection = true;
+        if (payload.restoreDefault) {
+          delete session.explicitModelSelection;
+          session.useChatDefaultModel = true;
+        } else {
+          session.explicitModelSelection = true;
+          delete session.useChatDefaultModel;
+        }
         const { contextWindow } = session.usage;
         const modelChanged =
           previous.provider !== chatConfig.provider || previous.model !== chatConfig.model;
@@ -2374,6 +2437,14 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const workspaceKey = workspaceKeyOf(params);
     const session = this.ensureOrSeedDraftSession(params, workspaceKey);
     this.applyNativeBinding(session);
+    if (session.useChatDefaultModel) {
+      await this.refreshInheritedChatModel(session);
+      if (
+        this.ensureSession({ workspace: params, sessionId: session.sessionId, allowSeed: false }) !==
+        session
+      )
+        throw this.sessionUnavailable();
+    }
     const subscriptionId = `sub-${createUuid()}`;
     const canRead = this.business?.captureNativeReadPermission(session.sessionId);
     if (canRead?.() === false) throw this.sessionUnavailable();
@@ -2514,6 +2585,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     }
     this.ensureSession({ sessionId: session.sessionId, workspace: params, allowSeed: false });
     await this.openTuiChat({ ...session.workspaceRef, sessionId: session.sessionId });
+    if (session.useChatDefaultModel) {
+      await this.refreshInheritedChatModel(session);
+      if (this.conversationSubs.get(params.subscriptionId) !== sub)
+        throw new Error("fault.subscription.unknownSubscription");
+    }
     const snapshot = buildConversationSnapshot(session, this.supportsModelSwitch(session));
     this.emitConversationFrame(
       session,
@@ -3092,7 +3168,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           return replay() ?? remember(this.reject(envelope, null, error.code, error.message));
         }
       }
-      if (this.standalone && envelope.type === "switchModelConfig" && envelope.sessionId) {
+      if (
+        this.standalone &&
+        (envelope.type === "switchModelConfig" || envelope.type === "switchRoleModels") &&
+        envelope.sessionId
+      ) {
         const session = this.ensureSession({
           sessionId: envelope.sessionId,
           workspace: requestWorkspace,
@@ -3103,8 +3183,25 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           envelope.baseRevision === session.revision &&
           !session.activeTurn
         ) {
-          const prepared = this.production.engine.prepareChatModelCatalogue(session.chatDirectory);
-          if (prepared && !(await prepared)) {
+          const refreshDefaults =
+            envelope.type === "switchModelConfig" &&
+            (envelope.payload as CommandPayloadMap["switchModelConfig"]).restoreDefault === true;
+          const roleModels =
+            envelope.type === "switchRoleModels"
+              ? (envelope.payload as CommandPayloadMap["switchRoleModels"]).roleModels
+              : undefined;
+          const needsCatalogue =
+            envelope.type === "switchModelConfig" ||
+            (roleModels &&
+              TEXT_MODEL_ROLES.some(
+                (role) =>
+                  roleModels[role] !== undefined &&
+                  roleModels[role] !== session.config.roleModels?.[role],
+              ));
+          if (
+            needsCatalogue &&
+            !(await this.prepareChatModels(session.chatDirectory, refreshDefaults))
+          ) {
             return (
               replay() ??
               remember(

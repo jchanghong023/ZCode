@@ -13,6 +13,7 @@ import type {
   QueueItem,
   ReturnedConversationInput,
   RoleModels,
+  SessionConfigState,
   SessionMetaState,
   SessionPhase,
   SessionUsageState,
@@ -95,6 +96,8 @@ export interface SessionRecord {
   nativeBindingApplied?: boolean;
   /** 用户显式选择才覆盖个人 OMP 工作目录的默认模型。 */
   explicitModelSelection?: boolean;
+  /** 用户明确恢复目录默认，不再从同一原生日志继承过去执行所用的模型。 */
+  useChatDefaultModel?: true;
   /** 会话配置由创建及后续带版本的模型命令更新。 */
   config: {
     provider: string;
@@ -153,6 +156,13 @@ export function projectSessionQueue(session: SessionRecord): QueueState {
   };
 }
 
+export function projectSessionConfig(session: SessionRecord): SessionConfigState {
+  if (!session.chatDirectory) return session.config;
+  if (session.explicitModelSelection) return { ...session.config, modelOverridden: true };
+  if (session.useChatDefaultModel) return { ...session.config, modelOverridden: false };
+  return session.config;
+}
+
 export function projectSessionExecution(
   session: SessionRecord,
   switchModelConfigAllowed: boolean,
@@ -198,7 +208,7 @@ export function buildConversationSnapshot(
     revision: session.revision,
     ...projectSessionExecution(session, switchModelConfigAllowed),
     meta: session.meta,
-    config: session.config,
+    config: projectSessionConfig(session),
     modelTransition: null,
     usage: session.usage,
     composerPredictions:

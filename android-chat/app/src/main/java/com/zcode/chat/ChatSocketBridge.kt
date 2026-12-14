@@ -9,7 +9,9 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.Buffer
 import okio.ByteString
+import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import org.json.JSONException
 import org.json.JSONObject
@@ -38,7 +40,12 @@ internal class ChatSocketBridge(
     private val sockets = mutableMapOf<UInt, WebSocket>()
     private var turnSocket: UInt? = null
     private var turnHeader: ByteString? = null
+    private var turnDispose: ByteString? = null
     private var recovery: TurnRecovery? = null
+    private var observedTurnId: String? = null
+    private var expectedTurn: ExpectedTurn? = null
+    private var input: InputReceipt? = null
+    private var detachedSocket: UInt? = null
     private val discoveries = mutableMapOf<UInt, Future<*>>()
     private val discoveryWorker = Executors.newFixedThreadPool(2)
 
@@ -66,16 +73,32 @@ internal class ChatSocketBridge(
         }
     }
 
+    private fun disposeNativeListener() {
+        turnDispose?.let { sockets[turnSocket]?.send(it) }
+        turnDispose = null
+    }
+
     private fun detachTurn() {
+        disposeNativeListener()
         recovery?.close()
         recovery = null
         turnSocket = null
         turnHeader = null
+        observedTurnId = null
+        expectedTurn = null
         reminder.disconnect()
+        syncStarting()
     }
+
+    private fun syncStarting() = reminder.setStarting(input != null || expectedTurn != null)
 
     private fun connectionLost(id: UInt) {
         sockets.remove(id)
+        if (detachedSocket == id) detachedSocket = null
+        if (input?.socketId == id) {
+            input = null
+            syncStarting()
+        }
         if (id != turnSocket) return
         // 不能等网页重新获得焦点才恢复提醒。断线只恢复握手及当前回合监听，不恢复写命令。
         turnSocket = null
@@ -83,16 +106,27 @@ internal class ChatSocketBridge(
     }
 
     private fun dropSocket(id: UInt): WebSocket? {
+        if (input?.socketId == id) {
+            input = null
+            syncStarting()
+        }
+        if (detachedSocket == id) detachedSocket = null
         if (turnSocket == id) detachTurn()
         return sockets.remove(id)
     }
 
     fun closeConnections() {
-        // 页面销毁时丢弃所有 WebView 回调；只读监听与 UI socket 分开，避免重建后复用旧连接编号。
-        val active = sockets.values.toList()
-        turnSocket?.let(::connectionLost)
-        sockets.clear()
-        active.forEach(WebSocket::cancel)
+        // 页面先销毁时保留正在等待回执或新回合的连接，但不再投递给旧 WebView。
+        val keep = input?.socketId ?: turnSocket.takeIf { expectedTurn != null } ?: detachedSocket
+        detachedSocket = keep
+        turnSocket?.takeIf { it != keep }?.let { sockets[it]?.cancel(); connectionLost(it) }
+        val iterator = sockets.iterator()
+        while (iterator.hasNext()) {
+            val (id, socket) = iterator.next()
+            if (id == keep) continue
+            iterator.remove()
+            socket.cancel()
+        }
         discoveries.values.forEach { it.cancel(true) }
         discoveries.clear()
     }
@@ -109,20 +143,24 @@ internal class ChatSocketBridge(
 
         when (message.optString("type")) {
             "turn-listen" -> {
-                val socket = sockets[id] ?: return
-                val header = message.optJSONArray("header") ?: return
-                recovery?.close()
-                turnHeader = header.toBytes()
-                turnSocket = id
-                recovery = TurnRecovery(socket.request(), message)
+                val sessionId = message.getString("sessionId")
+                if (input?.registration?.optString("sessionId") != sessionId) input = null
+                watchTurn(id, message, sessionId, message.getJSONArray("header").toBytes(),
+                    message.getJSONArray("listen").toBytes())
+                syncStarting()
+                detachedSocket?.let(::closeDetachedIfDone)
             }
-            "turn-dispose" -> if (turnSocket == id) detachTurn()
-            "turn-state" -> {
-                // 新页面初始没有选中会话，不能清掉上一页仍在等待的回合。
-                if (message.optString("turnId").isEmpty() && turnSocket == null) return
-                reminder.update(
-                    message.optString("turnId"), message.optString("state"), message.optBoolean("newlyCreated"),
-                )
+            "turn-dispose" -> if (turnSocket == id && turnDispose == null) detachTurn()
+            "turn-input" -> {
+                if (sockets[id] == null) return
+                // 发出输入前先登记等待，即使在回执到来前锁屏，也能在 Activity 暂停时接管接收。
+                val failures = message.getJSONArray("errors")
+                val previousTurnId = observedTurnId.takeIf {
+                    message.optString("sessionId") == recovery?.sessionId
+                }
+                input = InputReceipt(id, message, message.getJSONArray("success").toBytes(),
+                    failures.getJSONArray(0).toBytes(), failures.getJSONArray(1).toBytes(), previousTurnId)
+                syncStarting()
             }
             "copy" -> {
                 val text = message.opt("text") as? String ?: return
@@ -172,9 +210,134 @@ internal class ChatSocketBridge(
     private fun org.json.JSONArray.toBytes(): ByteString =
         ByteArray(length()) { optInt(it).toByte() }.toByteString()
 
+    private fun watchTurn(
+        id: UInt,
+        registration: JSONObject,
+        sessionId: String,
+        header: ByteString,
+        listen: ByteString,
+        dispose: ByteString? = null,
+    ) {
+        val socket = sockets[id] ?: return
+        disposeNativeListener()
+        if (sessionId != recovery?.sessionId) {
+            observedTurnId = null
+            expectedTurn = null
+        }
+        recovery?.close()
+        recovery = TurnRecovery(socket.request(), registration, sessionId, listen)
+        turnSocket = id
+        turnHeader = header
+        turnDispose = dispose
+    }
+
+    private data class ExpectedTurn(val previousId: String?)
+
+    private data class InputReceipt(
+        val socketId: UInt,
+        val registration: JSONObject,
+        val success: ByteString,
+        val error: ByteString,
+        val errorObject: ByteString,
+        val previousTurnId: String?,
+    )
+
+    private fun receiveInputReceipt(id: UInt, bytes: ByteString) {
+        val receipt = input?.takeIf { it.socketId == id } ?: return
+        val registration = receipt.registration
+        val response = bytes.rpcJson(receipt.success)
+        if (response == null && !bytes.hasRpcHeader(receipt.error) && !bytes.hasRpcHeader(receipt.errorObject)) return
+
+        val ack = response?.let(::readObject)
+        if (ack != null && ack.optString("commandId") != registration.getString("commandId")) return
+        val result = ack?.optJSONObject("result")
+        val sessionId = when (ack?.optString("status")) {
+            "accepted", "duplicate" -> when (result?.optString("type")) {
+                "createSession" -> result.optJSONObject("input")?.let { result.getString("sessionId") }
+                "inputAccepted" -> registration.getString("sessionId")
+                else -> null
+            }
+            else -> null
+        }
+        input = null
+        if (sessionId != null) {
+            val sameSession = sessionId == recovery?.sessionId
+            val needsSubscription = !sameSession || turnSocket != id
+            val engineStarted = sameSession && observedTurnId != receipt.previousTurnId
+            val listen = if (needsSubscription) {
+                val body = Buffer().write(registration.getJSONArray("listenHeader").toBytes())
+                val argument = sessionId.encodeUtf8()
+                body.writeByte(1)
+                body.writeVql(argument.size)
+                body.write(argument)
+                val frame = body.rpcFrame()
+                val dispose = Buffer().write(registration.getJSONArray("disposeHeader").toBytes()).rpcFrame()
+                watchTurn(id, registration, sessionId, registration.getJSONArray("eventHeader").toBytes(), frame, dispose)
+                frame
+            } else null
+            // 续聊 ACK 同样不能代替 busy。保留接收服务直到看见新回合；重订阅返回的旧回合不能结清这次等待。
+            val startsTurn = result?.optString("delivery") == "startNow" || result?.optString("type") == "createSession"
+            if (!engineStarted && startsTurn && (ack?.optString("status") == "accepted" || !sameSession)) {
+                expectedTurn = ExpectedTurn(receipt.previousTurnId)
+            }
+            if (listen != null && sockets[id]?.send(listen) == false) connectionLost(id)
+        }
+        syncStarting()
+        closeDetachedIfDone(id)
+    }
+
+    private fun closeDetachedIfDone(id: UInt) {
+        if (detachedSocket != id || input?.socketId == id ||
+            (turnSocket == id && reminder.awaitingCompletion)
+        ) return
+        sockets[id]?.cancel()
+        connectionLost(id)
+    }
+
+    private fun Buffer.rpcFrame(): ByteString {
+        val frame = Buffer().writeByte(1).writeInt(0).writeInt(0).writeInt(size.toInt())
+        frame.write(this, size)
+        return frame.readByteString()
+    }
+
+    private fun Buffer.writeVql(size: Int) {
+        var rest = size
+        while (rest >= 128) {
+            writeByte(rest or 128)
+            rest = rest ushr 7
+        }
+        writeByte(rest)
+    }
+
+    private fun ByteString.hasRpcHeader(header: ByteString): Boolean =
+        size > SOCKET_HEADER + header.size &&
+            this[0].toInt() == 1 &&
+            asByteBuffer().getInt(9) == size - SOCKET_HEADER &&
+            rangeEquals(SOCKET_HEADER, header, 0, header.size)
+
+    private fun ByteString.rpcJson(header: ByteString): String? {
+        if (!hasRpcHeader(header)) return null
+        var offset = SOCKET_HEADER + header.size
+        if (this[offset++].toInt() != 5) return null
+        var length = 0
+        for (shift in 0..28 step 7) {
+            if (offset == size) return null
+            val next = this[offset++].toInt() and 255
+            if (shift == 28 && next > 7) return null
+            length = length or ((next and 127) shl shift)
+            if (next < 128) return if (size - offset == length) substring(offset).utf8() else null
+        }
+        return null
+    }
+
+    private fun readObject(json: String): JSONObject? =
+        try { JSONObject(json) } catch (_: JSONException) { null }
+
     private inner class TurnRecovery(
         val request: Request,
-        val registration: JSONObject,
+        private val registration: JSONObject,
+        val sessionId: String,
+        private val listen: ByteString,
     ) : WebSocketListener() {
         private val steps = registration.getJSONArray("handshake")
         private val delays = longArrayOf(500, 1000, 2000, 4000, 8000)
@@ -222,8 +385,9 @@ internal class ChatSocketBridge(
             main.post {
                 if (socket !== webSocket || recovery !== this) return@post
                 if (step > steps.length()) {
-                    receiveTurn(bytes)
-                    if (!reminder.awaitingCompletion) detachTurn() else attempt = 0
+                    if (receiveTurn(bytes)) {
+                        if (!reminder.awaitingCompletion) detachTurn() else attempt = 0
+                    }
                     return@post
                 }
                 // 服务端先发 Initialize；之后每次只在上一条握手成功时发送下一帧。
@@ -234,10 +398,10 @@ internal class ChatSocketBridge(
                         return@post
                     }
                 }
-                val next = if (step < steps.length()) steps.getJSONObject(step).getJSONArray("request")
-                    else registration.getJSONArray("listen")
+                val next = if (step < steps.length()) steps.getJSONObject(step).getJSONArray("request").toBytes()
+                    else listen
                 step++
-                if (!webSocket.send(next.toBytes())) retry()
+                if (!webSocket.send(next)) retry()
             }
         }
 
@@ -276,27 +440,27 @@ internal class ChatSocketBridge(
 
     // 锁屏可能冻结 WebView 的脚本。每次服务端 socket.write 对应一条二进制消息，
     // 只读取已登记的 EventFire；普通会话帧仍原样交给 WebView。
-    private fun receiveTurn(bytes: ByteString) {
-        val header = turnHeader ?: return
-        val body = SOCKET_HEADER + header.size
-        if (bytes.size <= body + 2 || bytes[0].toInt() != 1 ||
-            !bytes.rangeEquals(SOCKET_HEADER, header, 0, header.size) ||
-            bytes.asByteBuffer().getInt(9) != bytes.size - SOCKET_HEADER ||
-            bytes[body].toInt() != 5
-        ) return
-        // ChatTurnState 是短 JSON 对象，长度为 RPC 的 VQL 编码。
-        val size = bytes[body + 1].toInt()
-        if (size <= 0 || bytes.size != body + 2 + size) return
-        val json = bytes.substring(body + 2).utf8()
+    private fun receiveTurn(bytes: ByteString): Boolean {
+        val header = turnHeader ?: return false
+        val json = bytes.rpcJson(header) ?: return false
         if (json == "null") {
-            reminder.update("", "", false)
-            return
+            if (expectedTurn == null) {
+                observedTurnId = null
+                reminder.update("", "", false)
+            }
+            return true
         }
-        val event = try { JSONObject(json) } catch (_: JSONException) { return }
-        val turnId = event.opt("turnId") as? String ?: return
+        val event = readObject(json) ?: return false
+        val turnId = event.opt("turnId") as? String ?: return false
         val state = event.optString("state")
-        if (turnId.isNotEmpty() && state in listOf("busy", "completed", "interrupted"))
-            reminder.update(turnId, state, false)
+        if (turnId.isEmpty() || (state != "busy" && state != "completed" && state != "interrupted")) return false
+        val expected = expectedTurn
+        if (expected != null && turnId == expected.previousId) return true
+        observedTurnId = turnId
+        reminder.update(turnId, state, expected != null)
+        expectedTurn = null
+        syncStarting()
+        return true
     }
 
     private fun listener(id: UInt, reply: ChatSocketReply) = object : WebSocketListener() {
@@ -306,10 +470,14 @@ internal class ChatSocketBridge(
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
             onCurrent(id, webSocket) {
-                if (id == turnSocket) receiveTurn(bytes)
-                val frame = ByteBuffer.allocate(ID_BYTES + bytes.size).putInt(id.toInt())
-                frame.put(bytes.asByteBuffer())
-                reply.frame(frame.array())
+                val detached = id == detachedSocket
+                receiveInputReceipt(id, bytes)
+                if (id == turnSocket && receiveTurn(bytes)) closeDetachedIfDone(id)
+                if (!detached) {
+                    val frame = ByteBuffer.allocate(ID_BYTES + bytes.size).putInt(id.toInt())
+                    frame.put(bytes.asByteBuffer())
+                    reply.frame(frame.array())
+                }
             }
         }
 
@@ -327,7 +495,9 @@ internal class ChatSocketBridge(
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             onCurrent(id, webSocket) {
+                val detached = id == detachedSocket
                 connectionLost(id)
+                if (detached) return@onCurrent
                 reply.event(id, "close") {
                     put("code", code)
                     put("reason", reason)
@@ -338,7 +508,9 @@ internal class ChatSocketBridge(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             onCurrent(id, webSocket) {
+                val detached = id == detachedSocket
                 connectionLost(id)
+                if (detached) return@onCurrent
                 reply.event(id, "error") {
                     put("message", when {
                         response != null -> "服务器拒绝连接（HTTP " + response.code + "），请确认地址支持 Chat 并允许 WebSocket 转发。"

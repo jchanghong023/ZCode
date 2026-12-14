@@ -23,7 +23,38 @@ export interface WebModelSelectionView extends Omit<ModelSelectionView, "provide
   >;
 }
 
+export type ModelLevelRole = "default" | "slow" | "task" | "smol";
+export interface ModelLevelChoice {
+  providerId: string;
+  modelId: string;
+  thought: string;
+}
+export interface ModelLevelsView {
+  revision: string;
+  levels: Record<ModelLevelRole, ModelLevelChoice | null>;
+  /** 无独立角色时，SDK 随当前主模型选择的子代理及各候选对应的实际档位。 */
+  followsMain?: ModelLevelRole[];
+  models: {
+    providerId: string;
+    modelId: string;
+    thoughts: string[];
+    defaultThought: string;
+    inheritedThoughts?: Partial<Record<ModelLevelRole, string>>;
+  }[];
+}
+export interface ModelLevelChange {
+  revision: string;
+  role: ModelLevelRole;
+  selection: ModelLevelChoice;
+}
 export interface WebModelSelectionService {
+  getModelLevels(input?: {
+    workspacePath: string;
+    workspaceIdentity?: string;
+    sessionId?: string;
+    historyProjectSessionId?: string;
+  }): Promise<ModelLevelsView>;
+  setModelLevel(change: ModelLevelChange): Promise<ModelLevelsView>;
   getView(input?: ModelSelectionViewInput): Promise<WebModelSelectionView>;
 }
 
@@ -31,6 +62,11 @@ export const WEB_MODEL_SELECTION_METHODS = [
   "getView",
 ] as const satisfies readonly (keyof WebModelSelectionService)[];
 
+export const CHAT_MODEL_METHODS = [
+  ...WEB_MODEL_SELECTION_METHODS,
+  "getModelLevels",
+  "setModelLevel",
+] as const satisfies readonly (keyof WebModelSelectionService)[];
 export const IModelSelectionService = createServiceDescriptor<WebModelSelectionService>(
   ServiceChannels.ModelSelection,
 );

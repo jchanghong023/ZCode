@@ -9,8 +9,8 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type ComponentType,
 } from "react";
-import type { ChatTurnState } from "@zcode/client/agent";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import { Button } from "@zcode/ui/button";
 import {
@@ -27,6 +27,7 @@ import {
   useReturnedConversationInputs,
   type ConversationRowRenderContext,
 } from "@zcode/ui/web-chat-view";
+import { ChatLevelControl, type ChatLevelPickerProps } from "./ChatLevelControl.js";
 import { ChatComposer, ChatRoleModels, DeleteChatButton } from "./ChatComposer.js";
 import { ChatDirectory } from "./ChatDirectory.js";
 import { ChatLocalResult } from "./ChatLocalResult.js";
@@ -62,6 +63,7 @@ function ChatPane({
   projectPaths,
   compact,
   mobileNavigation,
+  LevelPicker,
   headerActions,
 }: {
   input: ReturnType<typeof useChatInput>;
@@ -71,6 +73,7 @@ function ChatPane({
   projectPaths: readonly string[];
   compact: boolean;
   mobileNavigation: ReactNode;
+  LevelPicker?: ComponentType<ChatLevelPickerProps>;
   headerActions?: ReactNode;
 }) {
   const { target, directory, draft, draftModel, setDraftModel } = input;
@@ -268,9 +271,11 @@ function ChatPane({
         routing === "streamingChoice"
           ? { streamingBehavior: "steer", expectedForegroundExecutionId: stopTarget }
           : undefined,
+        Boolean(LevelPicker),
       );
     },
     [
+      LevelPicker,
       canRouteInput,
       switchingModel,
       target,
@@ -352,14 +357,16 @@ function ChatPane({
         )
       }
       roleModelControl={
-        <ChatRoleModels
-          connection={connection}
-          input={input}
-          roleModels={conversation.roleModels}
-          revision={conversation.revision}
-          ready={conversation.ready}
-          busy={busy}
-        />
+        !LevelPicker && (
+          <ChatRoleModels
+            connection={connection}
+            input={input}
+            roleModels={conversation.roleModels}
+            revision={conversation.revision}
+            ready={conversation.ready}
+            busy={busy}
+          />
+        )
       }
       submitControl={
         draft.receipt === "unknown" ? (
@@ -382,15 +389,26 @@ function ChatPane({
         (target ? !conversation.ready : !selectedModel)
       }
       modelPicker={
-        connection && (
-          <ChatModelPicker
-            catalog={connection.modelCatalog}
-            selection={selectedModel}
-            pending={switchingModel}
+        LevelPicker ? (
+          <ChatLevelControl
+            Picker={LevelPicker}
+            input={input}
+            connection={connection}
+            conversation={conversation}
             disabled={busy || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)}
-            focusSelectorOnClose={chatInputSelector}
-            onSelect={selectModel}
+            setPending={setSwitchingModel}
           />
+        ) : (
+          connection && (
+            <ChatModelPicker
+              catalog={connection.modelCatalog}
+              selection={selectedModel}
+              pending={switchingModel}
+              disabled={busy || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)}
+              focusSelectorOnClose={chatInputSelector}
+              onSelect={selectModel}
+            />
+          )
         )
       }
     />
@@ -573,17 +591,19 @@ function ChatPane({
 }
 
 export interface ChatAppProps {
-  onTurnState?: (value: ChatTurnState | null, newlyCreated?: boolean) => void;
+  observeTurn?: boolean;
   /** 默认使用浏览器同源连接；null 表示宿主尚未提供连接。 */
   connect?: ChatConnectionFactory | null;
-  headerActions?: ReactNode;
+  LevelPicker?: ComponentType<ChatLevelPickerProps>;
+  headerActions?: ReactNode | ((models: AgentConnection["models"] | undefined) => ReactNode);
   onConfigureConnection?: () => void;
   /** 用独立范围装配不同服务端的草稿和提示历史。 */
   draftScope?: string;
 }
 
 export function ChatApp({
-  onTurnState,
+  observeTurn,
+  LevelPicker,
   connect,
   headerActions,
   onConfigureConnection,
@@ -594,24 +614,15 @@ export function ChatApp({
   const draftClient = draftScope ? JSON.stringify([clientId, draftScope]) : clientId;
   const onActivity = recent.invalidate;
   const input = useChatInput(draftClient, connection, onActivity);
-  const { target: selected, openedByFirstSend } = input;
+  const { target: selected } = input;
   const selectedId = selected?.sessionId;
-  const observedFirstSend = useRef<typeof selected>(null);
   useEffect(() => {
-    if (!onTurnState) return;
-    if (!selected) {
-      onTurnState(null);
-      return;
-    }
-    if (!connection) return;
-    const subscription = connection.agent.onDynamicChatTurnState(selected.sessionId)((value) => {
-      // 快速首发的首帧可能已经完成；只对自动打开的这次选择认领首帧，重连不重复提醒。
-      const newlyCreated = openedByFirstSend === true && observedFirstSend.current !== selected;
-      if (newlyCreated) observedFirstSend.current = selected;
-      onTurnState(value, newlyCreated);
+    if (!observeTurn || !selectedId || !connection) return;
+    const subscription = connection.agent.onDynamicChatTurnState(selectedId)(() => {
+      // 安卓原生传输层在 WebView 收到事件之前处理提醒。
     });
     return () => subscription.dispose();
-  }, [connection, selected, openedByFirstSend, onTurnState]);
+  }, [connection, selectedId, observeTurn]);
   const { compact, shellRef } = useChatViewport();
   const [showSessions, setShowSessions] = useState(false);
   const openSessionsButton = useRef<HTMLButtonElement>(null);
@@ -750,7 +761,10 @@ export function ChatApp({
         onActivity={onActivity}
         projectPaths={recent.projectPaths}
         compact={compact}
-        headerActions={headerActions}
+        LevelPicker={LevelPicker}
+        headerActions={
+          typeof headerActions === "function" ? headerActions(connection?.models) : headerActions
+        }
         mobileNavigation={
           <div className="mobile-chat-navigation">
             <Button

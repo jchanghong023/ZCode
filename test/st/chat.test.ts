@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { IAIReqService, IZCodeAgentService } from "@zcode/services";
+import type { ModelLevelChoice, ModelLevelsView } from "@zcode/client/agent";
+import { IAIReqService, IModelSelectionService, IZCodeAgentService } from "@zcode/services";
 import {
   PROTOCOL_V4_LIMITS,
   conversationTopicWireFrameSchema,
@@ -11,6 +12,7 @@ import {
   type CommandKey,
   type ConversationTopicWireFrame,
   type ModelSelection,
+  type RoleModels,
 } from "@zcode/shared/zcode-protocol-v4";
 import { readRequirement } from "./business.js";
 import {
@@ -21,7 +23,7 @@ import {
   unique,
   waitUntil,
 } from "./client.js";
-import { config, requireRedOrigin } from "./config.js";
+import { config, requireConfig, requireRedOrigin } from "./config.js";
 import {
   expectNativeLocalCommands,
   expectNativeSkillInput,
@@ -43,6 +45,7 @@ function chatCreateRequest(
   workspacePath: string,
   text?: string,
   modelSelection?: ModelSelection,
+  roleModels?: RoleModels,
 ) {
   return {
     workspacePath,
@@ -54,7 +57,14 @@ function chatCreateRequest(
       type: "createSession" as const,
       payload: {
         ...(text ? { firstInput: { text } } : {}),
-        ...(modelSelection ? { config: { modelSelection } } : {}),
+        ...(modelSelection || roleModels
+          ? {
+              config: {
+                ...(modelSelection && { modelSelection }),
+                ...(roleModels && { roleModels }),
+              },
+            }
+          : {}),
       },
     },
   };
@@ -65,12 +75,13 @@ async function createChatSession(
   workspacePath: string,
   text?: string,
   modelSelection?: ModelSelection,
+  roleModels?: RoleModels,
 ) {
   const ack = webCommandAckSchema
     .strict()
     .parse(
       await client.services.zcodeAgentService.sendConversationCommandV4(
-        chatCreateRequest(client, workspacePath, text, modelSelection),
+        chatCreateRequest(client, workspacePath, text, modelSelection, roleModels),
       ),
     );
   requireAccepted(ack);
@@ -455,6 +466,299 @@ it("uses the draft model on first send and keeps a switched model in native hist
     }
   } finally {
     await client.close();
+  }
+});
+
+const modelLevelProvider = "vidaimock-e2e";
+const modelLevelPrompt = "Chat E2E controls selected model";
+const toolsHigh: ModelLevelChoice = {
+  providerId: modelLevelProvider,
+  modelId: "zcode-tools",
+  thought: "high",
+};
+
+it("reads and writes only the four shared Chat model levels through the isolated OMP profile", async () => {
+  requireConfig(
+    config.isolatedRedZoneSync ? true : undefined,
+    "ST_ISOLATED_RED_ZONE_SYNC=1（当前服务必须使用隔离的 VidaiMock OMP 配置）",
+  );
+  const author = await connectChatST();
+  const models = author.services.modelSelectionService;
+  const agent = author.services.zcodeAgentService;
+  let reader: ChatClient | undefined;
+  let active: NativeSession | undefined;
+  let baseline: ModelLevelsView | undefined;
+  try {
+    const initial = await models.getModelLevels();
+    expect(initial.revision).toEqual(expect.stringMatching(/\S/));
+    expect(initial.levels).toEqual({
+      default: {
+        providerId: modelLevelProvider,
+        modelId: "zcode-chat",
+        thought: expect.any(String),
+      },
+      slow: {
+        providerId: modelLevelProvider,
+        modelId: "zcode-requirements",
+        thought: expect.any(String),
+      },
+      task: { providerId: modelLevelProvider, modelId: "zcode-child", thought: expect.any(String) },
+      smol: { providerId: modelLevelProvider, modelId: "zcode-child", thought: expect.any(String) },
+    });
+    expect(initial.models).toContainEqual(
+      expect.objectContaining({
+        providerId: toolsHigh.providerId,
+        modelId: toolsHigh.modelId,
+        thoughts: expect.arrayContaining([toolsHigh.thought]),
+        defaultThought: expect.any(String),
+      }),
+    );
+    baseline = initial;
+
+    reader = await connectChatST();
+    expect(await reader.services.modelSelectionService.getModelLevels()).toEqual(initial);
+    const readerId = reader.clientId;
+    await reader.close();
+    reader = undefined;
+
+    const selection = {
+      revision: initial.revision,
+      role: "default",
+      selection: toolsHigh,
+    } as const;
+    const saved = await models.setModelLevel(selection);
+    expect(saved.revision).not.toBe(initial.revision);
+    expect(saved.levels).toEqual({ ...initial.levels, default: toolsHigh });
+
+    reader = await connectChatST(readerId);
+    const observed = reader.services.modelSelectionService;
+    expect(await observed.getModelLevels()).toEqual(saved);
+    await expect(
+      observed.setModelLevel({
+        ...selection,
+        role: "slow",
+      }),
+    ).rejects.toThrow(/设置已变化.*刷新/);
+    expect(await observed.getModelLevels()).toEqual(saved);
+
+    await initializeNative(agent, author.clientId);
+    const fresh = await createChatSession(author, ".", modelLevelPrompt);
+    active = await openNativeSession(agent, author.clientId, fresh.sessionId, fresh);
+    const finished = await active.waitIdle();
+    expect(finished.control.phase).toBe("completedSuccess");
+    expect(finished.config).toMatchObject({
+      provider: toolsHigh.providerId,
+      model: toolsHigh.modelId,
+      thought: toolsHigh.thought,
+    });
+    expect(finished.rows.window).toContainEqual(
+      expect.objectContaining({
+        kind: "assistantText",
+        model: toolsHigh.modelId,
+        state: "complete",
+      }),
+    );
+    const taskDefault = await models.setModelLevel({
+      revision: saved.revision,
+      role: "task",
+      selection: toolsHigh,
+    });
+    expect(taskDefault.levels).toEqual({ ...saved.levels, task: toolsHigh });
+    expect(await observed.getModelLevels()).toEqual(taskDefault);
+
+    const automatic = { ...toolsHigh, thought: "auto" };
+    const autoDefault = await models.setModelLevel({
+      revision: taskDefault.revision,
+      role: "default",
+      selection: automatic,
+    });
+    expect(autoDefault.levels).toEqual({ ...taskDefault.levels, default: automatic });
+    expect(await observed.getModelLevels()).toEqual(autoDefault);
+    await active.close();
+    active = undefined;
+    const autoChat = await createChatSession(author, ".", modelLevelPrompt);
+    active = await openNativeSession(agent, author.clientId, autoChat.sessionId, autoChat);
+    const autoTurn = await active.waitIdle();
+    expect(autoTurn.control.phase).toBe("completedSuccess");
+    expect(autoTurn.config).toMatchObject({
+      provider: automatic.providerId,
+      model: automatic.modelId,
+      thought: automatic.thought,
+    });
+  } finally {
+    try {
+      if (baseline) {
+        let current = await models.getModelLevels();
+        for (const role of ["default", "task"] as const) {
+          const selection = baseline.levels[role];
+          if (selection && !Bun.deepEquals(selection, current.levels[role])) {
+            current = await models.setModelLevel({ revision: current.revision, role, selection });
+          }
+        }
+        expect(current.levels).toEqual(baseline.levels);
+      }
+    } finally {
+      try {
+        await active?.close();
+      } finally {
+        await Promise.all([author.close(), reader?.close()]);
+      }
+    }
+  }
+});
+
+it("rejects forged model level changes and keeps their RPC off the AIReq connection", async () => {
+  requireConfig(
+    config.isolatedRedZoneSync ? true : undefined,
+    "ST_ISOLATED_RED_ZONE_SYNC=1（当前服务必须使用隔离的 VidaiMock OMP 配置）",
+  );
+  const chat = await connectChatST();
+  let aiReq: Awaited<ReturnType<typeof connectST>> | undefined;
+  try {
+    const models = chat.services.modelSelectionService;
+    const baseline = await models.getModelLevels();
+    expect(baseline.levels.default?.providerId).toBe(modelLevelProvider);
+    const channel = IModelSelectionService.channelName;
+    const intent = { revision: baseline.revision, role: "default", selection: toolsHigh };
+    const invalid = [
+      { ...intent, role: "vision" },
+      { ...intent, selection: { ...toolsHigh, modelId: "missing-model" } },
+      { ...intent, selection: { ...toolsHigh, thought: "unsupported" } },
+      { ...intent, selection: { ...toolsHigh, apiKey: "not-a-secret" } },
+      { ...intent, path: "../config.yml" },
+    ];
+    for (const input of invalid) {
+      const reply = await chat.probeRpc("call", channel, "setModelLevel", [input]);
+      expect(reply.type, JSON.stringify(input)).toBe(202);
+    }
+    expect(
+      await chat.probeRpc("call", channel, "getModelLevels", [{ path: "../config.yml" }]),
+    ).toMatchObject({ type: 202 });
+    expect(
+      await chat.probeRpc("call", channel, "getModelLevels", [{ workspacePath: "package.json" }]),
+    ).toMatchObject({ type: 202 });
+    expect(await models.getModelLevels()).toEqual(baseline);
+
+    aiReq = await connectST();
+    expect(await aiReq.services.modelSelectionService.getView()).toHaveProperty("providers");
+    await expectRpcUnavailable(aiReq.probeRpc, "call", channel, "getModelLevels", []);
+    await expectRpcUnavailable(aiReq.probeRpc, "call", channel, "setModelLevel", [intent]);
+    expect(await models.getModelLevels()).toEqual(baseline);
+  } finally {
+    await Promise.all([chat.close(), aiReq?.close()]);
+  }
+});
+
+it("applies Chat model level overrides only to the current native session and restores each row", async () => {
+  const client = await connectChatST();
+  const agent = client.services.zcodeAgentService;
+  const models = client.services.modelSelectionService;
+  const opened: NativeSession[] = [];
+  try {
+    await initializeNative(agent, client.clientId);
+    const inherited = await models.getModelLevels();
+    expect(inherited.levels.default?.providerId).toBe(modelLevelProvider);
+    const task = `${modelLevelProvider}/zcode-tools:high`;
+    const slow = `${modelLevelProvider}/zcode-agent:high`;
+    const first = await createChatSession(client, ".", modelLevelPrompt, undefined, { task });
+    const second = await createChatSession(client, ".", modelLevelPrompt);
+    expect(await models.getModelLevels(first)).toEqual(inherited);
+    const native = await openNativeSession(agent, client.clientId, first.sessionId, first);
+    opened.push(native);
+    const other = await openNativeSession(agent, client.clientId, second.sessionId, second);
+    opened.push(other);
+    const base = await native.waitIdle();
+    const unchanged = await other.waitIdle();
+    expect(base.control.phase).toBe("completedSuccess");
+    expect(unchanged.control.phase).toBe("completedSuccess");
+    expect(base.config.roleModels).toEqual({ task });
+    expect(base.config.modelOverridden).toBeFalsy();
+
+    const chosen = {
+      provider: toolsHigh.providerId,
+      model: toolsHigh.modelId,
+      thought: toolsHigh.thought,
+    };
+    requireAccepted(await native.send("switchModelConfig", chosen));
+    requireRejected(
+      await native.send(
+        "switchRoleModels",
+        { roleModels: { task, slow } },
+        {
+          baseRevision: base.revision,
+        },
+      ),
+    );
+    expect((await native.snapshot()).config).toMatchObject({
+      ...chosen,
+      modelOverridden: true,
+      roleModels: { task },
+    });
+    requireRejected(
+      await native.send("switchRoleModels", {
+        roleModels: { task: `${modelLevelProvider}/zcode-tools:unsupported` },
+      }),
+    );
+    expect((await native.snapshot()).config.roleModels).toEqual({ task });
+    requireAccepted(await native.send("switchRoleModels", { roleModels: { task, slow } }));
+    requireAccepted(await native.send("sendText", { text: modelLevelPrompt }));
+    expect((await native.waitIdle()).control.phase).toBe("completedSuccess");
+    await native.close();
+
+    const reopened = await openNativeSession(agent, client.clientId, first.sessionId, first);
+    opened.push(reopened);
+    expect((await reopened.snapshot()).config).toMatchObject({
+      ...chosen,
+      modelOverridden: true,
+      roleModels: { task, slow },
+    });
+    requireAccepted(await reopened.send("switchRoleModels", { roleModels: { slow } }));
+    expect((await reopened.snapshot()).config).toMatchObject({
+      ...chosen,
+      modelOverridden: true,
+      roleModels: { slow },
+    });
+    requireAccepted(await reopened.send("switchModelConfig", { ...chosen, restoreDefault: true }));
+    const restored = await reopened.snapshot();
+    expect(restored.config).toMatchObject({
+      provider: base.config.provider,
+      model: base.config.model,
+      thought: base.config.thought,
+      roleModels: { slow },
+    });
+    expect(restored.config.modelOverridden).toBe(false);
+    requireAccepted(await reopened.send("switchRoleModels", { roleModels: {} }));
+    requireAccepted(await reopened.send("sendText", { text: modelLevelPrompt }));
+    const history = await reopened.waitIdle();
+    expect(history.control.phase).toBe("completedSuccess");
+    expect(history.config.roleModels ?? {}).toEqual({});
+    expect(history.config.modelOverridden).toBe(false);
+    expect(
+      history.rows.window.filter((row) => row.kind === "assistantText").map((row) => row.model),
+    ).toEqual([base.config.model, chosen.model, base.config.model]);
+
+    requireAccepted(await reopened.send("sendText", { text: "Chat E2E controls slow turn" }));
+    const running = await waitUntil("模型会话保持忙碌", reopened.snapshot, ({ control }) =>
+      control.activeWorks.some(({ kind }) => kind === "primaryTurn"),
+    );
+    const expectedForegroundExecutionId = requireConfig(
+      running.control.activeWorks.find(({ kind }) => kind === "primaryTurn")?.foregroundExecutionId,
+      "模型会话当前执行标识",
+    );
+    requireRejected(await reopened.send("switchModelConfig", chosen));
+    requireRejected(await reopened.send("switchRoleModels", { roleModels: { task } }));
+    requireAccepted(await reopened.send("stop", { expectedForegroundExecutionId }));
+    const stopped = await reopened.waitIdle();
+    expect(stopped.control.phase).toBe("completedInterrupted");
+    expect(stopped.config).toEqual(history.config);
+    expect((await other.snapshot()).config).toEqual(unchanged.config);
+    expect(await models.getModelLevels()).toEqual(inherited);
+  } finally {
+    try {
+      await Promise.all(opened.map((session) => session.close()));
+    } finally {
+      await client.close();
+    }
   }
 });
 

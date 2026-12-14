@@ -51,6 +51,24 @@ export const SDK_MODULE_SPECS = {
     "@oh-my-pi/pi-coding-agent/config/model-resolver",
     "resolveModelOverride",
   ),
+  resolveEffectiveAgentModelSelection: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/config/model-resolver",
+    "resolveEffectiveAgentModelSelection",
+  ),
+  getBundledAgent: exportedFunction("@oh-my-pi/pi-coding-agent/task/agents", "getBundledAgent"),
+  getAgentModelOverrides: {
+    id: "@oh-my-pi/pi-coding-agent/task/settings",
+    read(namespace) {
+      const setting = namespace?.cfgTaskAgentModelOverrides;
+      checkedFunction(setting, "get");
+      return (settings: Parameters<SdkModules["getAgentModelOverrides"]>[0]) =>
+        setting.get(settings);
+    },
+  },
+  resolveConfiguredThinkingLevel: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/thinking/levels",
+    "resolveConfiguredThinkingLevel",
+  ),
   getDefaultThinkingLevel: {
     id: "@oh-my-pi/pi-coding-agent/session/settings",
     read(namespace) {
@@ -101,9 +119,21 @@ export const SDK_MODULE_SPECS = {
       const settings = namespace?.Settings;
       checkedFunction(settings, "loadIsolated");
       checkedFunction(settings?.prototype, "overrideModelRolesWhole");
+      for (const method of [
+        "getModelRole",
+        "getGlobalModelRole",
+        "getProjectModelRole",
+        "getModelRoleProvenance",
+        "setModelRole",
+        "flush",
+        "cancelPendingSaves",
+        "reloadFromDisk",
+      ])
+        checkedFunction(settings?.prototype, method);
       return async (cwd: string, roles?: RoleModels) => {
         const scoped = await settings.loadIsolated({ cwd });
-        // 浏览器只覆写路由，不得向 OMP 申请额外的模型授权。
+        // 稀疏表只覆盖运行时层；未提交的角色回落项目/全局，不得写入 null 遮蔽下层，
+        // 也不得把会话临时选择变成 OMP 的授权来源。
         if (roles) scoped.overrideModelRolesWhole(roles, { untrusted: true });
         return scoped;
       };

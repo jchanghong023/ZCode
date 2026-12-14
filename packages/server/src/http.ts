@@ -27,6 +27,7 @@ import {
   ISettingService,
   IZCodeAgentService,
   WEB_MODEL_SELECTION_METHODS,
+  CHAT_MODEL_METHODS,
   type ServiceDescriptor,
   type ServiceExposurePolicy,
   type WebBroadcastMessage,
@@ -152,7 +153,7 @@ const chatExposure: ServiceExposurePolicy = {
   allowedMembers: new Map([
     publicService(IFileService, ["searchWorkspaceFiles"]),
     publicService(IProjectService, ["readTree"]),
-    publicService(IModelSelectionService, WEB_MODEL_SELECTION_METHODS),
+    publicService(IModelSelectionService, CHAT_MODEL_METHODS),
     publicService(IZCodeAgentService, WEB_CHAT_AGENT_METHODS, WEB_CHAT_AGENT_EVENTS),
   ]),
 };
@@ -590,6 +591,13 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
             );
             const overrides = new Map<string, unknown>([
               [IZCodeAgentService.channelName, agent],
+              [
+                IModelSelectionService.channelName,
+                bindWebChatConnection(
+                  options.chatServices.get(IModelSelectionService),
+                  ws.data.clientId,
+                ),
+              ],
               [
                 IFileService.channelName,
                 bindWebChatConnection(options.chatServices.get(IFileService), ws.data.clientId),

@@ -10,7 +10,7 @@
       "@zcode/web/chat": ["../../packages/web/src/chat/index.tsx"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "../../packages/web/src/env.d.ts"],
   "references": [
     { "path": "../../packages/client" },
     { "path": "../../packages/rpc" },

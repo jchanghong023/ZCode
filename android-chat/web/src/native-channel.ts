@@ -1,4 +1,3 @@
-import type { ChatTurnState } from "@zcode/client/agent";
 import {
   BufferReader,
   BufferWriter,
@@ -90,10 +89,12 @@ function getMessageSender() {
   return sendNativeMessage;
 }
 
-export function reportTurnState(value: ChatTurnState | null, newlyCreated = false) {
-  // 正常回合由原生层直接接收。解锁后不能把 WebView 积压的 busy/completed 再播放一遍。
-  if (value && !(newlyCreated && value.state === "completed")) return;
-  getMessageSender()(JSON.stringify({ id: 0, type: "turn-state", newlyCreated, ...value }));
+// 临时原生监听只占用连接生命周期内 ChannelClient 从 0 递增不会用到的编号。
+const nativeTurnRequest = 0x7fff_ffff;
+function rpcHeader(...fields: (string | number)[]) {
+  const writer = new BufferWriter();
+  serialize(writer, fields);
+  return Array.from(writer.buffer.buffer);
 }
 
 export async function writeNativeClipboard(text: string): Promise<void> {
@@ -196,9 +197,9 @@ export function connectNativeChannel(
       onEnd: closed.event,
       write(buffer: VSBuffer) {
         if (!opened || finished) throw new Error("Android WebSocket is not open");
-        // SocketProtocol 的 13 字节头之后是 Channel RPC 头；只登记当前回合的 EventFire，
-        // 事件编号由真实 ChannelClient 分配，不能缓存或重发其他 RPC（尤其是写命令）。
-        const [kind, requestId, channel, event] = deserialize(new BufferReader(buffer.slice(13)));
+        // 只登记回执与回合事件的 RPC 头；重连可复用只读订阅和握手，不能重发输入。
+        const reader = new BufferReader(buffer.slice(13));
+        const [kind, requestId, channel, event] = deserialize(reader);
         if (
           kind === 100 &&
           channel === "zcode-agent" &&
@@ -211,19 +212,43 @@ export function connectNativeChannel(
             success: Array.from(success.buffer.buffer),
           });
         } else if (
+          kind === 100 &&
+          channel === "zcode-agent" &&
+          event === "sendConversationCommandV4"
+        ) {
+          const [{ envelope }] = deserialize(reader);
+          if (
+            envelope.type === "sendText" ||
+            (envelope.type === "createSession" && envelope.payload.firstInput)
+          ) {
+            send(
+              JSON.stringify({
+                id,
+                type: "turn-input",
+                commandId: envelope.commandId,
+                sessionId: envelope.sessionId,
+                success: rpcHeader(201, requestId),
+                errors: [rpcHeader(202, requestId), rpcHeader(203, requestId)],
+                eventHeader: rpcHeader(204, nativeTurnRequest),
+                listenHeader: rpcHeader(102, nativeTurnRequest, channel, "onDynamicChatTurnState"),
+                disposeHeader: [...rpcHeader(103, nativeTurnRequest), 0],
+                directLan,
+                handshake,
+              }),
+            );
+          }
+        } else if (
           kind === 102 &&
           channel === "zcode-agent" &&
           event === "onDynamicChatTurnState"
         ) {
           turnListener = requestId;
-          const writer = new BufferWriter();
-          serialize(writer, [204, requestId]);
-          const header = Array.from(writer.buffer.buffer);
           send(
             JSON.stringify({
               id,
               type: "turn-listen",
-              header,
+              sessionId: deserialize(reader),
+              header: rpcHeader(204, requestId),
               directLan,
               handshake,
               listen: Array.from(buffer.buffer),

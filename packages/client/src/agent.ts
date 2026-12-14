@@ -13,7 +13,7 @@ import {
 } from "@zcode/services/zcode-agent";
 import {
   IModelSelectionService,
-  WEB_MODEL_SELECTION_METHODS,
+  CHAT_MODEL_METHODS,
   type WebModelSelectionService,
   type WebModelSelectionView,
 } from "@zcode/services/model-selection";
@@ -26,7 +26,14 @@ export type {
   WebChatAgent,
   ZCodeAgentSessionTarget,
 } from "@zcode/services/zcode-agent";
-export type { WebModelSelectionView } from "@zcode/services/model-selection";
+export type {
+  WebModelSelectionView,
+  ModelLevelsView,
+  ModelLevelChange,
+  ModelLevelChoice,
+  ModelLevelRole,
+  WebModelSelectionService,
+} from "@zcode/services/model-selection";
 export interface ChatMentionSources {
   searchWorkspaceFiles(
     request: Parameters<WebFileService["searchWorkspaceFiles"]>[0] & {
@@ -39,10 +46,11 @@ export interface ChatMentionSources {
 }
 
 const agentMembers = new Set([...WEB_CHAT_AGENT_METHODS, ...WEB_CHAT_AGENT_EVENTS]);
-const modelSelectionMembers = new Set(WEB_MODEL_SELECTION_METHODS);
+const modelSelectionMembers = new Set(CHAT_MODEL_METHODS);
 
 export function createWebChatAgent(client: IChannelClient): {
   agent: WebChatAgent;
+  models: WebModelSelectionService;
   getModelCatalog: () => Promise<WebModelSelectionView>;
   mentions: ChatMentionSources;
 } {
@@ -62,6 +70,7 @@ export function createWebChatAgent(client: IChannelClient): {
     agent: ProxyChannel.toService<WebChatAgent>(client.getChannel(IZCodeAgentService.channelName), {
       members: agentMembers,
     }),
+    models,
     getModelCatalog: () => models.getView(),
     mentions: {
       searchWorkspaceFiles: (request) => files.searchWorkspaceFiles(request),

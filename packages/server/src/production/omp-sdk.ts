@@ -22,6 +22,14 @@ export interface Model {
 }
 
 export interface OmpRoleSettings {
+  getModelRole(role: string): string | undefined;
+  getGlobalModelRole(role: string): string | undefined;
+  getProjectModelRole(role: string): string | undefined;
+  getModelRoleProvenance(role: string): string;
+  setModelRole(role: string, selector: string): void;
+  flush(): Promise<void>;
+  cancelPendingSaves(): void;
+  reloadFromDisk(): Promise<void>;
   overrideModelRolesWhole(roles: RoleModels, options: { untrusted: true }): void;
 }
 
@@ -73,6 +81,7 @@ export interface Session extends DocumentModeSession, OmpInputSession {
   sessionFile?: string;
   sessionManager: OmpSessionManager;
   modelRegistry: { getAvailable(): Model[]; find(provider: string, id: string): Model | undefined };
+  getAvailableModels(): Model[];
   configuredThinkingLevel(): string | undefined;
   getAvailableEffortSelectors(): readonly string[];
   resolveRoleModelWithThinking(role: string): {
@@ -100,6 +109,15 @@ export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
   ComposerPredictionController?: OmpComposerPredictionController;
   loadSessionSettings(cwd: string, roles?: RoleModels): Promise<OmpRoleSettings>;
   getDefaultThinkingLevel(settings: OmpRoleSettings): string;
+  getBundledAgent(name: string): { model?: string | string[]; thinkingLevel?: string } | undefined;
+  getAgentModelOverrides(settings: OmpRoleSettings): Record<string, string | string[]>;
+  resolveEffectiveAgentModelSelection(options: {
+    agentModel?: string | string[];
+    settingsOverride?: string | string[];
+    settings: OmpRoleSettings;
+    activeModelPattern?: string;
+  }): { source?: string | string[]; patterns: string[] };
+  resolveConfiguredThinkingLevel(model: Model, thought: string): string | undefined;
   newSessionThinkingLevel(
     model: Model,
     roleLevel: string | undefined,
@@ -109,7 +127,7 @@ export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
     patterns: string[],
     registry: { getAvailable(): Model[] },
     settings: OmpRoleSettings,
-  ): { model?: Model; thinkingLevel?: string };
+  ): { model?: Model; thinkingLevel?: string; explicitThinkingLevel: boolean };
   createAgentSession(options: Record<string, unknown>): Promise<{
     session: Session;
     subagentEventBus?: OmpSubagentEventBus;

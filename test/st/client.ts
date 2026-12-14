@@ -235,7 +235,7 @@ type ChatAgentConnection = Awaited<ReturnType<typeof connectWebChatAgent>>;
 interface ChatSTClient {
   services: {
     zcodeAgentService: ChatAgentConnection["agent"];
-    modelSelectionService: { getView: ChatAgentConnection["getModelCatalog"] };
+    modelSelectionService: ChatAgentConnection["models"];
   };
   close(): Promise<void>;
   clientId: string;
@@ -250,8 +250,8 @@ export function connectChatST(
   url.searchParams.set("clientId", clientId);
 
   return connectSTTransport(url.toString(), async (target) => {
-    const { agent, getModelCatalog } = await connectWebChatAgent(target);
-    return { zcodeAgentService: agent, modelSelectionService: { getView: getModelCatalog } };
+    const { agent, models } = await connectWebChatAgent(target);
+    return { zcodeAgentService: agent, modelSelectionService: models };
   }).then(({ guardedServices, close, probeRpc }) => ({
     services: guardedServices,
     close,

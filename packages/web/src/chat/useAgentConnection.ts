@@ -23,6 +23,7 @@ export function getWebChatClientId(): string {
 }
 
 export interface AgentConnection {
+  models: Awaited<ReturnType<typeof connectWebChatAgent>>["models"];
   agent: WebChatAgent;
   mentions: ChatMentionSources;
   clientId: string;
@@ -37,7 +38,7 @@ export type ChatConnectionFactory = (options: {
 
 export async function initializeChatConnection(
   clientId: string,
-  { agent, getModelCatalog, mentions }: Awaited<ReturnType<typeof connectWebChatAgent>>,
+  { agent, models, getModelCatalog, mentions }: Awaited<ReturnType<typeof connectWebChatAgent>>,
 ): Promise<AgentConnection> {
   const hello = webHelloMessageSchema.parse(await agent.helloConversationV4());
   if (hello.protocolVersion !== V4_WIRE_PROTOCOL_VERSION)
@@ -48,7 +49,7 @@ export async function initializeChatConnection(
     clientId,
   });
   const modelCatalog = await getModelCatalog();
-  return { agent, clientId, modelCatalog, mentions };
+  return { agent, models, clientId, modelCatalog, mentions };
 }
 
 const connectBrowserChat: ChatConnectionFactory = async ({ clientId, signal, onClose }) => {
