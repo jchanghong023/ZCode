@@ -1,8 +1,10 @@
+import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN } from "@zcode/services/aireq";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const VIDAI_MOCK_PORT = 9337;
-const singlePortFlags = "[--zone yellow|red] [--apiPort <port>] [--use-clouddragon]";
+const singlePortFlags =
+  "[--zone yellow|red] [--apiPort <port>] [--use-clouddragon] [--append-admin <公司账号>]";
 const proxyFlags = `${singlePortFlags} [--webPort <port>]`;
 
 function isTcpPort(port: number): boolean {
@@ -15,6 +17,7 @@ export function parseDeploymentArgs(args: string[], singlePort = false) {
     strict: true,
     options: {
       zone: { type: "string" },
+      "append-admin": { type: "string", multiple: true },
       ...(!singlePort && { webPort: { type: "string" } as const }),
       apiPort: { type: "string" },
       "use-clouddragon": { type: "boolean" },
@@ -50,7 +53,20 @@ export function deploymentOptions(
     throw new Error(
       singlePort ? "请用 --apiPort 指定有效的监听端口。" : "请为前后端指定不同且有效的监听端口。",
     );
+  const appendAdmins = [
+    ...new Set(
+      (values["append-admin"] ?? []).map((value) => {
+        const account = value.trim().toLowerCase();
+        if (!AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(account))
+          throw new Error(
+            "--append-admin 需要有效公司账号：1 个英文字母加完整工号，或 9 位纯数字。",
+          );
+        return account;
+      }),
+    ),
+  ];
   return {
+    appendAdmins,
     zone: zone as "yellow" | "red",
     root,
     port,

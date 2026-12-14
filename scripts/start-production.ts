@@ -54,7 +54,8 @@ async function launch(args: string[]) {
   const { result } = concurrently(
     [
       {
-        command: `${bun} packages/server/src/production/entry.ts`,
+        // 账号已按严格格式校验，只含字母和数字，不允许 shell 元字符。
+        command: `${bun} packages/server/src/production/entry.ts${options.appendAdmins.map((account) => ` --append-admin ${account}`).join("")}`,
         name: options.zone + "-server",
         env: options.profile === undefined ? env : { ...env, OMP_PROFILE: options.profile },
       },

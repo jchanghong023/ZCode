@@ -16,13 +16,9 @@ import { Label } from "@/components/ui/label.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { formatUserFacingError } from "@/lib/errorMessage.js";
-import {
-  AIREQ_ALLOWLIST_UPLOAD_LIMIT,
-  AIREQ_ROLE_ADMINISTRATOR,
-  type AIReqAllowlist,
-} from "../contract.js";
+import { AIREQ_ALLOWLIST_UPLOAD_LIMIT, type AIReqAllowlist } from "../contract.js";
 import { useAIReqDataSource } from "../data-source.js";
-import { getEmployeeId } from "../identity.js";
+import { useAIReq } from "../AIReqContext.js";
 import { AIReqEmployeeAvatar } from "../AIReqEmployeeAvatar.js";
 import { AIREQ_PAGE_CONTENT_CLASSNAME, AIREQ_PAGE_TITLE_CLASSNAME } from "./pageLayout.js";
 
@@ -41,7 +37,7 @@ export function AIReqAllowlistPage() {
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
   const title = zh ? "系统白名单" : "System allowlist";
-  const admin = getEmployeeId() === AIREQ_ROLE_ADMINISTRATOR;
+  const admin = useAIReq()?.view?.roleAdministrator === true;
   const dialogId = useId();
   const [snapshot, setSnapshot] = useState<AIReqAllowlist>();
   const [attempt, setAttempt] = useState(0);
@@ -388,8 +384,8 @@ export function AIReqAllowlistPage() {
                                 ? "没有匹配人员。"
                                 : "No matching people."
                               : zh
-                                ? "名单为空，当前只有内置管理员可以进入工作台。"
-                                : "The list is empty. Only the built-in administrator can enter."}
+                                ? "名单为空，当前只有管理员可以进入工作台。"
+                                : "The list is empty. Only administrators can enter."}
                           </td>
                         </tr>
                       )}

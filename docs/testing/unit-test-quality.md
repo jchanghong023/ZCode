@@ -146,6 +146,8 @@ VidaiMock 的场景配置随普通开发入口提供。E2E 只选择共同场景
 
 默认隔离 E2E 不覆盖开发者当前地址。只有显式指定可安全使用的真实开发 origin 和区时，才按[当前地址验收说明](live-dev-acceptance.md)单独验收：记录实例身份、黄区 Chat 在桌面和 Galaxy S9+ 的普通发送与真实 Task，以及安全可达的黄区需求／红区方案桌面入口和实际默认状态。[取证浏览器](../../test/live-dev/capture.ts)只记录所见页面，不判定通过，也不属于默认 E2E。不能安全使用实例或目标区时记为阻塞，不换用隔离地址报作通过。逐项结果写入 `.zcode-runtime/live-dev-acceptance/<运行标识>/result.md`，注明 origin、区、Playwright 项目、用例、通过／失败／阻塞和证据路径，证据文件放入同目录下的 `<区>-<项目>/`。物理手机、系统软键盘和 OEM 行为另行验收，不属于 Playwright 模拟。
 
+新增管理员验收见 [启动追加管理员 E2E](../../test/e2e/aireq-startup-administrators.spec.ts)：实际追加账号登录、白名单导入导出、项目角色添加删除、普通账号只读，以及未配置的另一部署区拒绝追加账号。启动参数、全项目权限与无参数配置撤销追加授权另由 [参数 UT](../../test/ut/deployment-options.test.ts) 和 [权限 UT](../../test/ut/startup-administrators.test.ts) 覆盖。
+
 ## React Hooks 检查
 
 `bun run lint` 使用 Oxlint 检查 Hook 调用顺序和闭包依赖。修改根配置忽略的 `components/ui`、`components/ai-elements` 时，用临时配置显式检查目标文件的 `react/rules-of-hooks` 和 `react/exhaustive-deps`。调整依赖后复核订阅的创建、清理及重读时机。规则见[根配置](../../.oxlintrc.json)。

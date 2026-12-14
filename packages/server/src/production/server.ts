@@ -40,9 +40,15 @@ export async function startProduction(options: {
   // 准备 SDK 可能阻塞在安装或跨实例锁上，需在监听前先反馈启动阶段。
   logger.info(undefined, "正在准备 OMP SDK");
   const sdk = await options.sdk();
-  const { openProduction, fileTransfer, startRedZoneImport, AIReqService } =
-    await import("../aireq/contract.js");
+  const {
+    openProduction,
+    fileTransfer,
+    startRedZoneImport,
+    AIReqService,
+    configureAIReqAdministrators,
+  } = await import("../aireq/contract.js");
   const { OmpEngine } = await import("./omp.js");
+  configureAIReqAdministrators(config.appendAdmins);
   const store = openProduction(config.zone, config.root, config.exchange);
   let stopImport: (() => void) | undefined;
   const closeStore = () => {

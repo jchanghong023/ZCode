@@ -33,3 +33,5 @@ export { AIReqService, getConnectionServices, registerAIReqConnection } from "./
 export { withAIReqIdentity, validateAIReqIdentity } from "./identity.js";
 export { productionSkillRoots } from "./published-skills.js";
 export { readProjectDirectory } from "./workflow.js";
+
+export { configureAIReqAdministrators } from "./system-allowlist.js";

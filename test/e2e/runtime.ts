@@ -1,6 +1,8 @@
 import { isAbsolute, join } from "node:path";
 import { developmentPaths } from "../../scripts/start-production.ts";
 
+export const appendedAdministrator = "g76543210";
+
 export type E2EZone = "yellow" | "red";
 export type E2EPorts = Record<E2EZone, { host: string; backend: number; web: number }> & {
   originalImage: number;

@@ -33,3 +33,5 @@ Web 入口通过可选的 `employeeAvatarUrlTemplate` 提供头像地址模板�
 在线人员由服务端连接投影提供。主题使用既有 store，仅接收钴蓝日间和动效主题。顶栏右侧按钮在两者之间切换，外观设置共用这两个选项。AIReq 每次打开或重新加载网页时默认使用钴蓝日间。Sketch 复用原生聊天的附件端口。平台操作由 `IPlatformService` 提供。
 
 公开服务及发布边界见[契约设计](../../../../openspec/specs/aireq-contract-design/spec.md)。
+
+管理员专用入口、白名单操作与全项目权限读取当前账号的服务端 `roleAdministrator` 投影，覆盖内置账号与启动参数追加的管理员；浏览器不维护管理员账号列表。

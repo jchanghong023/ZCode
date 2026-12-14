@@ -1,5 +1,4 @@
 import {
-  AIREQ_ROLE_ADMINISTRATOR,
   hasDevelopmentOrTestingRole,
   hasDevelopmentAccess,
   type AIReqAllowlist,
@@ -52,6 +51,7 @@ import {
 } from "./catalogue-source.js";
 import {
   assertDirectoryAccount,
+  isAIReqAdministrator,
   readAllowlistWorkbook,
   readDirectoryAccount,
   readDirectoryEmployeeNumber,
@@ -480,7 +480,7 @@ export async function importProjectRoleMembers(
   role: AIReqProjectRole,
   bytes: Uint8Array,
 ): Promise<AIReqProjectRoleImportResult> {
-  if (getEmployeeId() !== AIREQ_ROLE_ADMINISTRATOR)
+  if (!isAIReqAdministrator(getEmployeeId()))
     throw businessRule("只有管理员可以修改项目角色名单。");
   if (!readProjectSetting(projectId)) throw businessRule("请选择已有项目。");
   const rows = await readAllowlistWorkbook(bytes);
@@ -508,7 +508,10 @@ export async function importProjectRoleMembers(
 export function requireDevelopmentAccess(projectId?: string): void {
   if (
     !hasDevelopmentAccess(
-      { projectRoleMembers: activeProjectRoleMembers(state) },
+      {
+        projectRoleMembers: activeProjectRoleMembers(state),
+        roleAdministrator: isAIReqAdministrator(getEmployeeId()),
+      },
       getEmployeeId(),
       projectId,
     )
@@ -517,7 +520,10 @@ export function requireDevelopmentAccess(projectId?: string): void {
 }
 export function canAccessSolution(projectId: string): boolean {
   return hasDevelopmentOrTestingRole(
-    { projectRoleMembers: activeProjectRoleMembers(state) },
+    {
+      projectRoleMembers: activeProjectRoleMembers(state),
+      roleAdministrator: isAIReqAdministrator(getEmployeeId()),
+    },
     projectId,
     getEmployeeId(),
   );
@@ -582,7 +588,7 @@ export function readWorkflowState(
   const { liveFacts, materials, srs } = projectLiveDocuments(requirements);
   const view: AIReqWorkflowView = {
     revision: source.revision,
-    roleAdministrator: getEmployeeId() === AIREQ_ROLE_ADMINISTRATOR,
+    roleAdministrator: isAIReqAdministrator(getEmployeeId()),
     employeeName: readEmployeeName(getEmployeeId()),
     employeeNumber: readDirectoryEmployeeNumber(getEmployeeId()),
     projectRoleMembers: activeProjectRoleMembers(source).map((member) => ({
@@ -660,11 +666,11 @@ export function applyWorkflowAction(
   const targetProjectId = action.projectId ?? selection.projectId ?? "";
   let roleEmployeeNumber: string | undefined;
   if (action.type === "addProjectRoleMember" || action.type === "removeProjectRoleMember") {
-    if (getEmployeeId() !== AIREQ_ROLE_ADMINISTRATOR)
+    if (!isAIReqAdministrator(getEmployeeId()))
       throw businessRule("只有管理员可以修改项目角色名单。");
     if (!readProjectSetting(action.projectId) || !isEmployeeId(action.employeeId))
       throw businessRule("请选择已有项目并输入有效工号。");
-    if (action.employeeId === AIREQ_ROLE_ADMINISTRATOR)
+    if (isAIReqAdministrator(action.employeeId))
       throw businessRule("管理员已拥有所有项目的开发和测试权限。");
     roleEmployeeNumber = assertDirectoryAccount(action.employeeId);
     const exists = state.projectRoleMembers.some(

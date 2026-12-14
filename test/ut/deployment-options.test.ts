@@ -148,3 +148,34 @@ it.each([
   expect(deploymentOptions([], { env }).localTuiHistory).toBe(true);
   expect(deploymentOptions(["--zone", "red"], { env }).localTuiHistory).toBe(false);
 });
+
+it("accepts repeated startup administrators in both entry modes without environment grants", () => {
+  for (const singlePort of [false, true]) {
+    const options = { env: {}, singlePort };
+    expect(
+      deploymentOptions(
+        [
+          "--append-admin",
+          " G12345678 ",
+          "--append-admin",
+          "g12345678",
+          "--append-admin",
+          "100001002",
+          "--append-admin",
+          "g00000000",
+        ],
+        options,
+      ).appendAdmins,
+    ).toEqual(["g12345678", "100001002", "g00000000"]);
+    expect(deploymentOptions([], options).appendAdmins).toEqual([]);
+  }
+});
+
+it.each(["", "   ", "12345678", "g123", "g12345678,g87654321", "g12345678;exit"])(
+  "rejects an invalid startup administrator %j",
+  (account) => {
+    expect(() => deploymentOptions(["--append-admin", account], { env: {} })).toThrow(
+      "--append-admin",
+    );
+  },
+);

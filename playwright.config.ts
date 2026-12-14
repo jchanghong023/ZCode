@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { employeeAvatarOrigin } from "./test/e2e/employee-avatar-fixture.ts";
 import {
+  appendedAdministrator,
   e2eOriginalImageOrigin,
   e2ePorts,
   e2eRoot,
@@ -12,7 +13,7 @@ export function zoneServer(zone: E2EZone) {
   const { host, backend, web } = e2ePorts(zone);
   return {
     name: `bun run dev（${zone === "yellow" ? "黄区" : "红区"}）`,
-    command: `bun --no-env-file run dev --zone ${zone} --webPort ${web} --apiPort ${backend}`,
+    command: `bun --no-env-file run dev --zone ${zone} --webPort ${web} --apiPort ${backend}${zone === "yellow" ? ` --append-admin ${appendedAdministrator}` : ""}`,
     // Check the API through the same Vite origin used by the browser, not a static page.
     url: `${e2eWebOrigin(zone)}/api/v1/client/configs`,
     reuseExistingServer: false,

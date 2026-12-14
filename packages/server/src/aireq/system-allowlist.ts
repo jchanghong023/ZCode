@@ -36,6 +36,20 @@ const columns = [
   ["department", "部门"],
 ] as const;
 
+let administrators = new Set([AIREQ_ROLE_ADMINISTRATOR]);
+
+/** 启动入口在监听前配置；只保留进程内事实，不写入持久化白名单。 */
+export function configureAIReqAdministrators(accounts: readonly string[]) {
+  const normalized = accounts.map((value) => value.trim().toLowerCase());
+  if (normalized.some((account) => !AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(account)))
+    throw new Error("--append-admin 需要有效公司账号。");
+  administrators = new Set([AIREQ_ROLE_ADMINISTRATOR, ...normalized]);
+}
+
+export function isAIReqAdministrator(employeeId: string) {
+  return administrators.has(employeeId);
+}
+
 let snapshot: AIReqAllowlist = { revision: 0, members: [] };
 let accounts = new Map<string, AIReqAllowlistMember>();
 let employeeNumbers = new Map<string, AIReqAllowlistMember>();
@@ -53,7 +67,7 @@ onProductionOpen((store) => {
 });
 
 export function isAIReqEmployeeAllowed(employeeId: string) {
-  return employeeId === AIREQ_ROLE_ADMINISTRATOR || accounts.has(employeeId);
+  return isAIReqAdministrator(employeeId) || accounts.has(employeeId);
 }
 
 export function readDirectoryEmployeeNumber(account: string) {
@@ -90,8 +104,7 @@ export function assertAIReqEmployeeAllowed(employeeId: string) {
 }
 
 function assertAdministrator() {
-  if (getEmployeeId() !== AIREQ_ROLE_ADMINISTRATOR)
-    throw businessRule("只有管理员可以管理系统白名单。");
+  if (!isAIReqAdministrator(getEmployeeId())) throw businessRule("只有管理员可以管理系统白名单。");
 }
 
 export function readSystemAllowlist() {

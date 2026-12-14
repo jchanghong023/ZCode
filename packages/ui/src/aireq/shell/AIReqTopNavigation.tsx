@@ -10,8 +10,7 @@ import {
 import aireqMarkUrl from "@/assets/aireq-mark.png";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useAIReq } from "../AIReqContext.js";
-import { AIREQ_ROLE_ADMINISTRATOR, type AIReqMainView } from "../contract.js";
-import { getEmployeeId } from "../identity.js";
+import { type AIReqMainView } from "../contract.js";
 import { AIReqRecentDiscussions } from "./AIReqRecentDiscussions.js";
 
 export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: string }) {
@@ -89,7 +88,7 @@ export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: 
             >
               {zh ? "项目角色" : "Project roles"}
             </DropdownMenuItem>
-            {getEmployeeId() === AIREQ_ROLE_ADMINISTRATOR && (
+            {ai.view?.roleAdministrator === true && (
               <DropdownMenuItem
                 onSelect={() => go("allowlist")}
                 aria-current={selected === "allowlist" ? "page" : undefined}

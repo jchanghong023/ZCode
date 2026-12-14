@@ -7,14 +7,16 @@ import type {
 
 export const AIREQ_ROLE_ADMINISTRATOR = "g00000000";
 
+/** view 是 employeeId 当前连接的权限投影，不用于查询其他人员的权限。 */
 export function hasProjectRole(
-  view: Pick<AIReqWorkflowView, "projectRoleMembers"> | undefined,
+  view: Pick<AIReqWorkflowView, "projectRoleMembers" | "roleAdministrator"> | undefined,
   projectId: string | undefined,
   employeeId: string,
   role: AIReqProjectRole,
 ): boolean {
   return (
-    (Boolean(projectId) && employeeId === AIREQ_ROLE_ADMINISTRATOR) ||
+    (Boolean(projectId) &&
+      (employeeId === AIREQ_ROLE_ADMINISTRATOR || view?.roleAdministrator === true)) ||
     Boolean(
       view?.projectRoleMembers.some(
         (entry) =>
@@ -25,7 +27,7 @@ export function hasProjectRole(
 }
 
 export function hasDevelopmentOrTestingRole(
-  view: Pick<AIReqWorkflowView, "projectRoleMembers"> | undefined,
+  view: Pick<AIReqWorkflowView, "projectRoleMembers" | "roleAdministrator"> | undefined,
   projectId: string,
   employeeId: string,
 ): boolean {
@@ -36,12 +38,13 @@ export function hasDevelopmentOrTestingRole(
 }
 
 export function hasDevelopmentAccess(
-  view: Pick<AIReqWorkflowView, "projectRoleMembers"> | undefined,
+  view: Pick<AIReqWorkflowView, "projectRoleMembers" | "roleAdministrator"> | undefined,
   employeeId: string,
   projectId?: string,
 ): boolean {
   return (
     employeeId === AIREQ_ROLE_ADMINISTRATOR ||
+    view?.roleAdministrator === true ||
     Boolean(
       view?.projectRoleMembers.some(
         (entry) =>

@@ -16,6 +16,8 @@ web/main.tsx → @zcode/client → 同源 /ws 二进制 Channel RPC
 
 服务使用 `createHttpServer`，按监听地址配置绑定；HTTP 与 WebSocket 不校验请求的 `Host`、`Origin` 或部署令牌。每条 WebSocket 独占 socket、协议、ChannelServer、固定身份 facade 和 agent connection scope；关闭只释放连接资源和订阅，不销毁共享业务 owner。HTTP 层不复制业务或重放账本；server 返回可由调用者 `stop()` 的 Bun server。
 
+服务端可用可重复的 `--append-admin <公司账号>` 启动参数为本进程追加管理员，保留内置 `g00000000`；配置只在内存中生效，未传参数重启后撤销追加权限。根 dev/prod 启动器与离线前台入口共用参数校验，系统服务安装配置不保存追加名单。权限来源和准入由 AIReq 服务统一判断，浏览器读取当前账号的权限投影。
+
 AIReq 页面使用 `/ws` 和工号身份。独立聊天页面 `/chat` 使用 `/ws/chat` 和匿名客户端身份，单独装配 Agent 与模型目录，不访问 AIReq 公开频道。
 
 项目录入来自云龙。只有页面目录中已登记且仍有效的项目可更新配置。两区均校验服务端绝对工作目录与项目配置版本，并按操作编号幂等裁决。黄区只接受工作目录修改，拒绝非空仓库地址或默认分支；红区同时校验仓库地址和默认分支。本地服务准备共享文档目录，红区接收黄区定版的需求正文。详见[项目工作目录](../../openspec/specs/aireq-contract-design/spec.md#requirement-项目工作目录)。
