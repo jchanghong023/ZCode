@@ -161,7 +161,7 @@ export class TuiChatHistory {
     return source.root === this.root;
   }
 
-  async list(limit: number): Promise<TuiChatSummary[]> {
+  async list(projectLimit: number, sessionLimit: number): Promise<TuiChatSummary[]> {
     const root = await realpath(this.root).catch(() => undefined);
     if (!root) return [];
     // SDK 的 TUI 列表会将置顶提到最前；Web 按实际活动排序，不沿用置顶。
@@ -184,7 +184,7 @@ export class TuiChatHistory {
       const directory = paths.get(info.cwd);
       if (!directory) continue;
       const count = projects.get(directory);
-      if (count === limit || (count === undefined && projects.size === limit)) continue;
+      if (count === sessionLimit || (count === undefined && projects.size === projectLimit)) continue;
       const file = await sessionFileWithin(root, info.path).catch(() => undefined);
       if (!file) continue;
       const customTitle = info.title?.trim();
@@ -199,7 +199,7 @@ export class TuiChatHistory {
       });
       seen.add(sessionId);
       projects.set(directory, (count ?? 0) + 1);
-      if (list.length === limit * limit) break;
+      if (list.length === projectLimit * sessionLimit) break;
     }
     return list;
   }

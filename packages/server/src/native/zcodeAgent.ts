@@ -151,7 +151,8 @@ type ParsedInput =
 
 // 单次请求可超过物理帧上限，但队列全量投影仍须给逻辑帧的其他字段留空间。
 const CHAT_COMMAND_MAX_BYTES = PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes / 4;
-const RECENT_CHAT_LIMIT = 5;
+const RECENT_CHAT_PROJECTS = 10;
+const RECENT_CHAT_SESSIONS_PER_PROJECT = 4;
 const OMP_IMAGE_TYPES: ReadonlySet<string> = new Set([
   "image/png",
   "image/jpeg",
@@ -344,7 +345,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   async listRecentChatSessions(): Promise<RecentChatDirectory[]> {
-    const directories = await this.chatSessionDirectories(RECENT_CHAT_LIMIT);
+    const directories = await this.chatSessionDirectories(true);
     return directories.map(({ sessions: [first, ...rest] }) => ({
       sessions: [
         { ...first.entry, running: first.running },
@@ -448,13 +449,15 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
 
   async listChatMentionDirectories() {
     // 补全必须能搜索完整可见历史，不受侧栏最近会话数量限制，也不替换侧栏打开索引。
-    return this.chatSessionDirectories(Number.POSITIVE_INFINITY);
+    return this.chatSessionDirectories(false);
   }
 
-  private async chatSessionDirectories(limit: number) {
+  private async chatSessionDirectories(recentOnly: boolean) {
+    const projectLimit = recentOnly ? RECENT_CHAT_PROJECTS : Infinity;
+    const sessionLimit = recentOnly ? RECENT_CHAT_SESSIONS_PER_PROJECT : Infinity;
     if (!this.standalone) throw new Error("当前连接不支持聊天最近列表。");
     const history = this.standalone.tuiHistory;
-    const tui = await history?.list(limit);
+    const tui = await history?.list(projectLimit, sessionLimit);
     const byNativeId = new Map<string, SessionRecord>();
     const candidates: Array<{
       sessionId: string;
@@ -512,15 +515,15 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     for (const candidate of candidates) {
       const { directory, entry, source } = candidate;
       const group = directories.get(directory);
-      if (group ? group.sessions.length === limit : directories.size === limit) continue;
+      if (group ? group.sessions.length === sessionLimit : directories.size === projectLimit) continue;
       if (group) group.sessions.push(candidate);
       else directories.set(directory, { sessions: [candidate] });
       if (source) index.set(entry.sessionId, source);
     }
-    // 根因：完整提及列表（limit=Infinity）构造的索引此前只在局部保留，侧栏最近列表
-    // 又以 5×5 覆盖同一索引，未在 /chat 打开过的较旧 TUI 会话既无运行时记录也无
+    // 根因：完整提及列表（不限量）构造的索引此前只在局部保留，侧栏最近列表
+    // 又以局部结果覆盖同一索引，未在 /chat 打开过的较旧 TUI 会话既无运行时记录也无
     // 索引目标，订阅时只能报「会话不存在」。全量列表刷新索引，最近列表只补充命中项。
-    if (limit === RECENT_CHAT_LIMIT) {
+    if (recentOnly) {
       for (const [sessionId, source] of index) this.tuiChatIndex.set(sessionId, source);
     } else {
       this.tuiChatIndex = index;

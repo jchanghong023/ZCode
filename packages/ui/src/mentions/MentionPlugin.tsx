@@ -322,7 +322,7 @@ export function MentionPlugin({
               ) : item.category === "sessions" ? (
                 <ContextMentionOptionContent item={item} workspacePath={workspacePath} />
               ) : undefined,
-            // 根因：旧 TUI 会话在最近 5×5 之外无法打开；只有独立 /chat 的 `#` 候选提供该动作。
+            // 根因：旧 TUI 会话在最近 10×4 之外无法打开；只有独立 /chat 的 `#` 候选提供该动作。
             // 点选/Enter 仍由 selectOption 只插入；打开动作只由按钮或 Alt+Enter 触发。
             action:
               onOpenSession && isSessionTrigger && item.category === "sessions" && openTarget

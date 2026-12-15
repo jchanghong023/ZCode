@@ -214,25 +214,17 @@ test("Windows：跨项目恢复 259/260 字符原生桶中的会话并续写原�
   });
 });
 
-test("最近会话按活动只展示五个项目及每项目五条会话，较新的空草稿不占名额", async ({
+test("最近会话按活动只展示十个项目及每项目四条会话，较新的空草稿不占名额", async ({
   page,
   isMobile,
 }) => {
   test.setTimeout(90_000);
   const { workspace, agentSessions, configRoot } = e2ePaths("yellow");
   const root = await realpath(await mkdtemp(join(workspace, "recent-cap-")));
-  const paths = [
-    "project-0",
-    "project-1",
-    "project-2",
-    "project-3",
-    "project-4",
-    "project-5",
-    "empty",
-  ].map((name) => join(root, name));
-  await Promise.all(paths.map((path) => mkdir(path)));
+  const paths = Array.from({ length: 11 }, (_, index) => join(root, `project-${index}`));
+  const empty = join(root, "empty");
+  await Promise.all([...paths, empty].map((path) => mkdir(path)));
   const primary = paths[0]!;
-  const empty = paths[6]!;
   // 根因：`#` 查询解析不接受空白；仅给最旧种子追加无空格唯一标记，历史定位仍用完整标题。
   const oldestMarker = `ChatCap${randomUUID().replaceAll("-", "")}`;
   const primaryPrompts = Array.from({ length: 6 }, (_, index) =>
@@ -259,7 +251,7 @@ test("最近会话按活动只展示五个项目及每项目五条会话，较�
       }
     }
     // 最近列表按真实活动时间排序；并行写入有消息的夹具会破坏预期顺序。
-    for (let index = 1; index <= 5; index++) {
+    for (let index = 1; index < paths.length; index++) {
       await save(paths[index]!, `Chat cap other project ${index}`);
     }
     for (const prompt of primaryPrompts) await save(primary, prompt);
@@ -290,8 +282,8 @@ test("最近会话按活动只展示五个项目及每项目五条会话，较�
     })
     .getByRole("list")
     .getByRole("button");
-  const projectOrder = [primary, ...paths.slice(2, 6).reverse()];
-  const sessionOrder = primaryPrompts.slice(1).reverse();
+  const projectOrder = [primary, ...paths.slice(2).reverse()];
+  const sessionOrder = primaryPrompts.slice(2).reverse();
   const chat = page.getByRole("main");
   const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
   const savedDraft = "Chat cap unsent task draft";
@@ -362,7 +354,7 @@ test("最近会话按活动只展示五个项目及每项目五条会话，较�
   await openRecent(page, isMobile);
   await expect(sessions).toHaveText([firstTaskMessage, resumed, ...sessionOrder.slice(0, -2)]);
 
-  await test.step("不在最近 5×5 的旧 # 候选可显式打开并看到原日志正文", async () => {
+  await test.step("不在最近 10×4 的旧 # 候选可显式打开并看到原日志正文", async () => {
     expect(sessionOrder).not.toContain(primaryPrompts[0]);
     // 移动端侧栏打开时主区被隐藏，先关闭再操作提及输入框。
     await closeRecent(page, isMobile);
@@ -371,7 +363,7 @@ test("最近会话按活动只展示五个项目及每项目五条会话，较�
     await page.keyboard.insertText(`#${oldestMarker}`);
     const panel = chat.locator('[data-trigger="#"]');
     const oldOption = panel.getByRole("option").filter({ hasText: primaryPrompts[0] });
-    // 候选项来自真实 project.readTree 全量提及列表，而不是最近 5×5。
+    // 候选项来自真实 project.readTree 全量提及列表，而不是最近 10×4。
     await expect(oldOption).toBeVisible();
     if (isMobile) {
       await activate(oldOption.getByRole("button", { name: /打开会话/ }), isMobile);

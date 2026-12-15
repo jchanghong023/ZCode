@@ -241,7 +241,19 @@ async function prepareZone(
   const directories = [data, workspace, roaming, local, temporary];
   // 自动启动的工作区起初为空；只在本轮独占的黄区补齐 Chat 用例需要的目录。
   if (zone === "yellow") {
-    for (const name of ["docs", "packages", "test", "scripts", "patches", "config"])
+    for (const name of [
+      "docs",
+      "packages",
+      "test",
+      "scripts",
+      "patches",
+      "config",
+      "assets",
+      "examples",
+      "tools",
+      "lib",
+      "src",
+    ])
       directories.push(join(workspace, name));
   }
   const prepared = await Promise.allSettled([

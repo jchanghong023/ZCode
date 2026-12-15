@@ -434,13 +434,13 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await composer.blur();
       await expect.poll(() => page.evaluate(() => visualViewport!.height)).toBe(fullHeight);
       const history = chat.locator("[data-v4-timeline-scroll]");
-      await swipe(composer, "left");
+      await swipe(composer, "right");
       await expect(recent).toBeHidden();
-      await swipe(history, "right");
+      await swipe(history, "left");
       await expect(recent).toBeHidden();
       await swipe(history, "up");
       await expect(recent).toBeHidden();
-      await swipe(history, "left");
+      await swipe(history, "right");
       await expect(recent).toBeVisible();
       back();
       await expect(recent).toBeHidden();
@@ -485,7 +485,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       expect(ringerMode()).toBe("NORMAL");
       expect(ringing()).toBe(false);
       expect(adb("shell", "cmd", "notification", "list")).not.toContain(`|${appId}|41|`);
-      await swipe(timeline.getByText(reply, { exact: true }), "left");
+      await swipe(timeline.getByText(reply, { exact: true }), "right");
       const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
       await expect(recent).toBeVisible();
       back();

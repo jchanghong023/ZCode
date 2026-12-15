@@ -16,7 +16,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 type SessionMentionTask = Omit<WebProjectTree["tasks"][number], "projectId">;
 
 interface SessionMentionItem extends MentionItem {
-  /** 根因：最近 5×5 不覆盖较旧 TUI 会话；显式打开动作按候选原工作区定位，不写进 mention。 */
+  /** 根因：最近 10×4 不覆盖较旧 TUI 会话；显式打开动作按候选原工作区定位，不写进 mention。 */
   openSessionTarget: SessionOpenTarget;
 }
 

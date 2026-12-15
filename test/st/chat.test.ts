@@ -978,10 +978,10 @@ it("shares live chat across anonymous connections and isolates AIReq histories i
   }
 });
 
-// 排名依赖每轮开始与完成的活动时间，13 轮串行执行需要超过全局默认的 120 秒。
+// 排名依赖每轮开始与完成的活动时间，多轮串行执行需要超过全局默认的 120 秒。
 // ST_TIMEOUT_MS 是单次 RPC 等待口径，不能直接当作整例总时限，否则较小配置会误伤本例。
 it(
-  "lists the five most active directories and five most active sessions per directory",
+  "lists the ten most active directories and four most active sessions per directory",
   {
     timeout: Math.max(180_000, config.timeoutMs),
   },
@@ -997,6 +997,11 @@ it(
         "scripts",
         "patches",
         "config",
+        "assets",
+        "examples",
+        "tools",
+        "lib",
+        "src",
       ];
       const primarySessions = [];
       for (let index = 0; index < 6; index++) {
@@ -1033,13 +1038,13 @@ it(
       const after = await service.listRecentChatSessions();
       expect(after.map(({ sessions }) => sessions[0].workspacePath)).toEqual([
         oldest.workspacePath,
-        ...[...otherDirectories].reverse().slice(0, 4),
+        ...[...otherDirectories].reverse().slice(0, 9),
       ]);
       for (const group of after) expect(group).not.toHaveProperty("workspacePath");
       expect(after[0]?.sessions.map((item) => item.sessionId)).toEqual([
         oldest.sessionId,
         ...primarySessions
-          .slice(2)
+          .slice(3)
           .reverse()
           .map((item) => item.sessionId),
       ]);

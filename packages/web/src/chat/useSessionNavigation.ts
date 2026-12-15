@@ -54,8 +54,8 @@ export function useSessionNavigation(compact: boolean, swipeToOpenSessions = fal
           swipeStart.current = null;
           const end = changedTouches[0];
           if (!start || !end || touches.length) return;
-          const left = start.x - end.clientX;
-          if (left >= 56 && left > 2 * Math.abs(end.clientY - start.y)) setShowSessions(true);
+          const right = end.clientX - start.x;
+          if (right >= 56 && right > 2 * Math.abs(end.clientY - start.y)) setShowSessions(true);
         },
       }
     : {};

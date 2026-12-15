@@ -208,7 +208,7 @@ export interface RecentChatDirectory {
 
 export interface IZCodeAgentService {
   listRecentAIReqDiscussions?(): Promise<AIReqRecentDiscussion[]>;
-  /** 独立聊天连接中有历史的最近目录与会话，各取前五。 */
+  /** 独立聊天连接中有历史的最近目录与会话，最多十个目录、每组四条。 */
   listRecentChatSessions?(): Promise<RecentChatDirectory[]>;
   /** 独立聊天连接在握手后监听；通知仅使最近列表失效。 */
   onDynamicChatTurnState?(sessionId: string): Event<ChatTurnState | null>;
