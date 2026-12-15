@@ -29,8 +29,7 @@ export interface OmpRoleSettings {
   setModelRole(role: string, selector: string): void;
   flush(): Promise<void>;
   cancelPendingSaves(): void;
-  reloadFromDisk(): Promise<void>;
-  overrideModelRolesWhole(roles: RoleModels, options: { untrusted: true }): void;
+  reloadFromDisk(options?: { includeParents: true }): Promise<void>;
 }
 
 type DocumentSessionManager = DocumentModeSession["sessionManager"];
@@ -109,6 +108,7 @@ export interface Session extends DocumentModeSession, OmpInputSession {
 export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
   ComposerPredictionController?: OmpComposerPredictionController;
   loadSessionSettings(cwd: string, roles?: RoleModels): Promise<OmpRoleSettings>;
+  replaceSessionRoles(settings: OmpRoleSettings, roles: RoleModels): void;
   getDefaultThinkingLevel(settings: OmpRoleSettings): string;
   getBundledAgent(name: string): { model?: string | string[]; thinkingLevel?: string } | undefined;
   getAgentModelOverrides(settings: OmpRoleSettings): Record<string, string | string[]>;

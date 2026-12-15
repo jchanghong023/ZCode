@@ -342,7 +342,7 @@ export class OmpEngine implements WebModelSelectionService {
 
   switchLiveChatRoles(sessionId: string, roles: RoleModels): void {
     const active = this.live.get(JSON.stringify(["chat", sessionId, null]));
-    active?.session.settings.overrideModelRolesWhole(roles, { untrusted: true });
+    if (active) this.sdk.replaceSessionRoles(active.session.settings, roles);
   }
 
   async steer(
@@ -518,8 +518,7 @@ export class OmpEngine implements WebModelSelectionService {
       owner && turn.scope === "chat" && (turn.roleModels || turn.useChatDefaultModel);
     if (owner) {
       ({ session, bus } = owner);
-      if (turn.roleModels)
-        session.settings.overrideModelRolesWhole(turn.roleModels, { untrusted: true });
+      if (turn.roleModels) this.sdk.replaceSessionRoles(session.settings, turn.roleModels);
     } else {
       try {
         // 两个原生文档模式沿用已有会话历史，工具使用当前项目根目录。
@@ -533,7 +532,7 @@ export class OmpEngine implements WebModelSelectionService {
           sessionManager: manager,
           settings:
             turn.options?.settings ??
-            (await this.sdk.loadSessionSettings(turn.cwd, turn.roleModels)),
+            (await this.sdk.loadSessionSettings(turn.cwd, turn.roleModels ?? {})),
           // Keep each root addressable in the shared registry, including after journal reopen.
           agentId: `zcode-${turn.scope}-${manager.getSessionId()}`,
         }));
@@ -653,7 +652,7 @@ export class OmpEngine implements WebModelSelectionService {
       turn.signal.throwIfAborted();
       if (session.isStreaming) await session.waitForIdle?.();
       // 常驻 Chat 的独立 settings 不会自动跟随磁盘；恢复某行时要先读最新项目/全局层。
-      if (reloadChatRoles) await session.settings.reloadFromDisk();
+      if (reloadChatRoles) await session.settings.reloadFromDisk({ includeParents: true });
       turn.signal.throwIfAborted();
       const selection =
         turn.scope === "chat" && turn.useChatDefaultModel

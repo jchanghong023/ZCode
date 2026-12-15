@@ -113,13 +113,24 @@ export const SDK_MODULE_SPECS = {
       return (overrides: Record<string, unknown>) => settings.isolated(overrides);
     },
   },
+  replaceSessionRoles: {
+    id: "@oh-my-pi/pi-coding-agent/config/model-settings",
+    read(namespace) {
+      const setting = namespace?.cfgModelRoles;
+      checkedFunction(setting, "override");
+      // overrideModelRoles 只合并，已移除的角色会残留；整表替换才能恢复继承。
+      const replace: SdkModules["replaceSessionRoles"] = (settings, roles) =>
+        setting.override(settings, roles);
+      return replace;
+    },
+  },
   loadSessionSettings: {
     id: settingsId,
     read(namespace) {
       const settings = namespace?.Settings;
       checkedFunction(settings, "loadIsolated");
-      checkedFunction(settings?.prototype, "overrideModelRolesWhole");
       for (const method of [
+        "overlay",
         "getModelRole",
         "getGlobalModelRole",
         "getProjectModelRole",
@@ -132,10 +143,8 @@ export const SDK_MODULE_SPECS = {
         checkedFunction(settings?.prototype, method);
       return async (cwd: string, roles?: RoleModels) => {
         const scoped = await settings.loadIsolated({ cwd });
-        // 稀疏表只覆盖运行时层；未提交的角色回落项目/全局，不得写入 null 遮蔽下层，
-        // 也不得把会话临时选择变成 OMP 的授权来源。
-        if (roles) scoped.overrideModelRolesWhole(roles, { untrusted: true });
-        return scoped;
+        // 探测需要可持久化的原设置；会话即使初始没有选择，也须隔离后续切换，避免临时角色成为授权来源。
+        return roles ? scoped.overlay({ modelRoles: roles }, { derived: true }) : scoped;
       };
     },
   },
