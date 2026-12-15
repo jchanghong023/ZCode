@@ -411,7 +411,7 @@ export const ReasoningTrigger = memo(
         // 全局去除了原生描边；仅在真实折叠触发器的键盘焦点上补环。
         className={cn(
           summaryClassName,
-          "rounded-sm focus-visible:ring-2 focus-visible:ring-input-border-focused",
+          "pointer-coarse:min-h-12 pointer-coarse:min-w-12 rounded-sm focus-visible:ring-2 focus-visible:ring-input-border-focused",
         )}
         {...props}
       >

@@ -1,20 +1,47 @@
 import { Folder, MessageSquare, MessageSquarePlus } from "lucide-react";
+import { useSyncExternalStore } from "react";
 import type { RecentChatDirectory } from "@zcode/client/agent";
 import { Button } from "@zcode/ui/button";
+import { formatSessionActivityTime } from "./sessionActivityTime.js";
+
+function localDay() {
+  return new Date().setHours(0, 0, 0, 0);
+}
+
+function watchDay(change: () => void) {
+  let timer: number;
+  const refresh = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(refresh, new Date().setHours(24, 0, 0, 0) - Date.now());
+    change();
+  };
+  refresh();
+  document.addEventListener("visibilitychange", refresh);
+  return () => {
+    window.clearTimeout(timer);
+    document.removeEventListener("visibilitychange", refresh);
+  };
+}
+
+const noSubscription = () => () => {};
 
 export function ChatRecentSessionGroups({
   groups,
   selectedId,
   showRunning,
+  showActivityTime,
   onCreate,
   onSelect,
 }: {
   groups: readonly RecentChatDirectory[];
   selectedId: string | undefined;
   showRunning: boolean;
+  showActivityTime?: boolean;
   onCreate: (workspacePath: string, historyProjectSessionId: string) => void;
   onSelect: (session: RecentChatDirectory["sessions"][number]) => void;
 }) {
+  const day = useSyncExternalStore(showActivityTime ? watchDay : noSubscription, localDay);
+  const today = new Date(day);
   return groups.map(({ sessions }) => {
     const { workspacePath, sessionId: historyProjectSessionId } = sessions[0];
     return (
@@ -45,18 +72,36 @@ export function ChatRecentSessionGroups({
               showRunning && session.running
                 ? `chat-session-running-${session.sessionId}`
                 : undefined;
+            const time =
+              showActivityTime && !runningId
+                ? formatSessionActivityTime(session.lastActivityAt, today)
+                : "";
+            const timeId = time ? `chat-session-time-${session.sessionId}` : undefined;
             return (
               <li key={session.sessionId}>
                 <button
                   type="button"
                   title={session.title}
                   aria-label={title}
-                  aria-describedby={runningId}
+                  aria-describedby={runningId ?? timeId}
                   aria-current={session.sessionId === selectedId ? "true" : undefined}
                   onClick={() => onSelect(session)}
                 >
                   <MessageSquare size={14} aria-hidden="true" />
-                  <span className="chat-session-title">{title}</span>
+                  <span
+                    className={showActivityTime ? "min-w-0 flex-1 truncate" : "chat-session-title"}
+                  >
+                    {title}
+                  </span>
+                  {time && (
+                    <time
+                      id={timeId}
+                      dateTime={new Date(session.lastActivityAt).toISOString()}
+                      className="shrink-0 whitespace-nowrap text-ui-sm font-normal tabular-nums text-foreground-subtle"
+                    >
+                      {time}
+                    </time>
+                  )}
                   {runningId && (
                     <span className="chat-session-status" id={runningId}>
                       运行中

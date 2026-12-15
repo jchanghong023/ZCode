@@ -363,7 +363,7 @@ button.workspace-chip:focus-visible,
   align-items: center;
 }
 /* 旧版的固定顶部留白会让贴底的长草稿盖住问候。让问候区只分配输入坞剩下的高度。 */
-@media (min-width: 768px) {
+:where(html:not([data-chat-compact])) {
   .chat-main [data-v4-timeline-scroll] > :has(.chat-draft-empty)::before {
     display: none;
   }
@@ -497,10 +497,8 @@ button.workspace-chip:focus-visible,
   color: var(--error);
 }
 
-@media (max-width: 767px) {
-  :root {
-    --chat-touch-target: 48px;
-  }
+:where(html[data-chat-compact]) {
+  --chat-touch-target: 48px;
 
   .chat-shell {
     position: fixed;

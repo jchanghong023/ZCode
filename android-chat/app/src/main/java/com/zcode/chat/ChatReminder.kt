@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -115,6 +117,7 @@ internal class ChatReminder(private val app: ChatApplication) {
     private var connected = false
     private var playing = false
     private var alerting: String? = null
+    val isAlerting: Boolean get() = alerting != null
     private var player: MediaPlayer? = null
     private val attributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
@@ -122,13 +125,41 @@ internal class ChatReminder(private val app: ChatApplication) {
         .build()
 
     private var stopButton: Button? = null
+    private var host: ChatActivity? = null
 
-    fun attach(activity: ChatActivity) = Button(activity).apply {
-        stopButton = this
-        text = "停止提醒"
-        visibility = if (alerting == null) View.GONE else View.VISIBLE
-        layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-        setOnClickListener { stop() }
+    fun attach(activity: ChatActivity): Button {
+        host = activity
+        val density = activity.resources.displayMetrics.density
+        val touch = (48 * density).toInt()
+        val button = Button(activity).apply {
+            stopButton = this
+            text = "停止提醒"
+            minWidth = touch
+            minHeight = touch
+            minimumWidth = touch
+            minimumHeight = touch
+            setTextColor(Color.rgb(24, 38, 56))
+            setPadding((16 * density).toInt(), 0, (16 * density).toInt(), 0)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 24 * density
+                setColor(Color.rgb(232, 240, 250))
+                setStroke((1 * density).toInt(), Color.rgb(188, 203, 222))
+            }
+            // 顶部独立保留 48dp 的提醒条；WebView 通过 android-reminder-visible 让出同一高度。
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                WRAP_CONTENT, touch, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            )
+            setOnClickListener { stop() }
+        }
+        stopButton = button
+        activity.refreshReminderBar()
+        return button
+    }
+
+    internal fun setStopButtonVisible(visible: Boolean) {
+        stopButton?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     private val receiver = object : BroadcastReceiver() {
@@ -218,7 +249,7 @@ internal class ChatReminder(private val app: ChatApplication) {
         val mode = audio.ringerMode
         stop()
         alerting = id
-        stopButton?.visibility = View.VISIBLE
+        host?.refreshReminderBar()
         playing = manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
             (mode == AudioManager.RINGER_MODE_VIBRATE ||
                 (mode == AudioManager.RINGER_MODE_NORMAL && audio.getStreamVolume(AudioManager.STREAM_RING) > 0))
@@ -280,11 +311,12 @@ internal class ChatReminder(private val app: ChatApplication) {
         if (alerting == null) return
         alerting = null
         silence()
-        stopButton?.visibility = View.GONE
+        host?.refreshReminderBar()
         manager.cancel(COMPLETE)
     }
 
     fun detach(activity: ChatActivity) {
+        if (host === activity) host = null
         if (stopButton?.context === activity) stopButton = null
     }
 }

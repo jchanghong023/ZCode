@@ -1036,6 +1036,14 @@ it(
         await native.close();
       }
       const after = await service.listRecentChatSessions();
+      const newest = after[0]!.sessions[0];
+      expect(newest.lastActivityAt).toBeGreaterThan(before[0]!.sessions[0].lastActivityAt);
+      expect(newest).not.toHaveProperty("remoteSessionId");
+      for (const { sessions } of after) {
+        const times = sessions.map(({ lastActivityAt }) => lastActivityAt);
+        expect(times.every((time) => Number.isSafeInteger(time) && time > 0)).toBe(true);
+        expect(times).toEqual([...times].sort((a, b) => b - a));
+      }
       expect(after.map(({ sessions }) => sessions[0].workspacePath)).toEqual([
         oldest.workspacePath,
         ...[...otherDirectories].reverse().slice(0, 9),

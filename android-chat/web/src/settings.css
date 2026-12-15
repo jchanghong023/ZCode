@@ -95,7 +95,7 @@
 .android-chat-discovery {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: 4px;
 }
 
 .android-chat-discovery-header span,
@@ -115,9 +115,14 @@
   min-height: 48px;
   padding: 0 8px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--focus);
   cursor: pointer;
+}
+
+.android-chat-discovery-header button {
+  margin-inline-end: -8px;
 }
 
 .android-chat-manual {
@@ -162,7 +167,7 @@
 .android-chat-address-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: 8px;
 }
 
 .android-chat-address-field input {
@@ -175,6 +180,11 @@
 
 .android-chat-address-field input::placeholder {
   color: var(--subtle);
+}
+
+.android-chat-address-field input:focus-visible {
+  border-color: var(--focus);
+  background: var(--color-input-focused);
 }
 
 .android-chat-address-field input[aria-invalid="true"] {
@@ -202,8 +212,12 @@
   cursor: pointer;
 }
 
-.android-chat-settings button:active:not(:disabled) {
-  filter: brightness(0.85);
+.android-chat-settings button:active:not(:disabled, .android-chat-save, [aria-pressed="true"]) {
+  background: var(--hover);
+}
+
+.android-chat-save:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-primary) 88%, var(--foreground));
 }
 
 .android-chat-settings :disabled {
@@ -211,8 +225,241 @@
   cursor: default;
 }
 
-.android-chat-settings :focus-visible,
+.android-chat-settings button:focus-visible,
 .android-chat-icon:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* Android App 专属的聊天适配。共享聊天样式同时服务电脑和手机浏览器，
+   这里统一以根节点 .android-chat 限定，避免改变其他端的布局与交互。 */
+.android-chat {
+  --chat-touch-target: 48px;
+}
+
+/* 短横屏用侧栏整体滚动，内容不足一屏时仍让连接状态贴底。 */
+@container chat-shell (max-height: 360px) {
+  .android-chat .chat-sidebar {
+    grid-template-rows: max-content minmax(max-content, 1fr) max-content;
+  }
+}
+
+.android-chat .chat-appearance {
+  border-radius: var(--radius-lg);
+  outline-offset: -2px;
+}
+
+/* 原生「停止提醒」显示时，WebView 在顶部让出同一高度的独立提醒条，避免任何重叠。 */
+.android-chat.android-reminder-visible .chat-shell {
+  top: calc(var(--chat-viewport-top, 0px) + 48px);
+  height: calc(var(--chat-viewport-height, 100dvh) - 48px);
+}
+
+.android-chat .chat-main [data-v4-user-input-bubble] {
+  overflow-wrap: anywhere;
+}
+
+/* 助手正文中的长 URL、token 与路径需要可断行；代码块和表格保持各自滚动方式。 */
+.android-chat .chat-main [data-conversation-selectable] :is(p, li, blockquote, h1, h2, h3, h4, h5, h6) {
+  overflow-wrap: anywhere;
+}
+
+/* 触屏没有悬停，横屏/宽屏下复制和时间也不能隐藏，并保持 48px 触达。 */
+.android-chat .chat-main [data-v4-message-actions] {
+  opacity: 1;
+}
+
+.android-chat .chat-main [data-v4-message-actions] button,
+.android-chat .chat-main [data-chat-work-status],
+.android-chat .chat-main button[data-history-open],
+.android-chat .chat-main [data-v4-back-to-bottom-anchor="composer-dock"] > button,
+.android-chat .composer [data-composer-action-menu] > button,
+.android-chat .composer [data-composer-leading-actions] button,
+.android-chat .composer [data-composer-trailing-actions] > button,
+.android-chat .composer-model .chat-model-trigger,
+.android-chat .chat-agent-strip button,
+.android-chat .chat-project-trigger,
+.android-chat [role="alertdialog"] button,
+.android-chat [role="dialog"] button,
+.android-chat [role="menu"] :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]),
+.android-chat .chat-project-popover :is(button, input) {
+  min-inline-size: 48px;
+  min-block-size: 48px;
+}
+
+/* 回到底部按钮参与输入坞排版，不再覆盖正在阅读的代码或正文。 */
+.android-chat .chat-main [data-v4-back-to-bottom-anchor="composer-dock"] > button[data-testid="v4-timeline-bottom"] {
+  position: static;
+  inset: auto;
+  display: flex;
+  margin: 0 auto 8px;
+  transform: none;
+  translate: none;
+}
+
+/* 展开的工具参数、分组工作过程与差异直接跟随页面滚动，只保留必要的横向滚动，避免多层纵向滚动条。 */
+.android-chat .chat-main [data-tool-input-scroll],
+.android-chat .chat-main [data-inline-diff-preview],
+.android-chat .chat-main [data-summary-group-scroll] {
+  max-height: none;
+}
+
+/* 默认浮层比侧栏触发器窄，手输长路径时尽量使用同宽空间，仍受碰撞边界约束。 */
+.android-chat .chat-project-popover {
+  width: min(var(--radix-popover-trigger-width), 36rem);
+  padding: 12px;
+  border-radius: 14px;
+}
+
+.android-chat .chat-project-popover button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--foreground);
+}
+
+.android-chat .chat-project-popover button[aria-pressed="true"] svg:last-child {
+  color: var(--focus);
+}
+
+.android-chat .chat-project-popover input {
+  font-size: var(--text-ui-lg);
+}
+
+/* 手动填写工作目录时补充提示和明确的取消操作。 */
+.android-chat .chat-project-manual-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.android-chat .chat-project-hint {
+  margin: 0;
+  color: var(--subtle);
+  font-size: var(--text-ui-caption);
+  line-height: 1.5;
+}
+
+.android-chat .chat-project-cancel {
+  min-block-size: 48px;
+  min-inline-size: 48px;
+  justify-content: center;
+  padding-inline: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--focus);
+}
+
+/* 手机横屏等短视口：收紧页头和输入区，把高度留给当前消息，同时保留 48px 触控。
+   输入坞按内容自然撑开（max-height:none），由滚动区自行收缩，避免按钮/代理条被裁切。 */
+@media (orientation: landscape) and (max-height: 520px) {
+  .android-chat .conversation-header {
+    min-height: 48px;
+    padding-block: 0;
+  }
+
+  .android-chat .chat-main :has(> [data-v4-timeline-scroll]) {
+    padding-block-end: 0;
+  }
+
+  .android-chat .chat-main [data-testid="v4-timeline"] section.pb-5 {
+    padding-bottom: 8px;
+  }
+
+  .android-chat .chat-main [data-v4-turn-unit][data-index="0"] {
+    padding-top: 8px;
+  }
+
+  .android-chat .composer [data-composer-shell] {
+    padding-block: 4px;
+    row-gap: 4px;
+  }
+
+  .android-chat .composer [contenteditable] {
+    min-height: 32px;
+    max-height: 48px;
+  }
+
+  .android-chat .chat-main [data-v4-live-tail] > [data-turn-key] {
+    padding-block-end: 0;
+  }
+
+  .android-chat .chat-main [data-v4-live-tail] > [data-turn-key] > :has([data-conversation-selectable]) {
+    row-gap: 0;
+  }
+
+  .android-chat .chat-main [data-v4-back-to-bottom-anchor="composer-dock"] {
+    max-height: none;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 768px) and (max-height: 520px) {
+  .android-chat .conversation-header {
+    padding-inline: 16px;
+  }
+}
+
+/* 超短横屏（如 658×250）下再收紧可编辑行与输入坞间距，优先保证全部操作控件完整可见。 */
+@media (orientation: landscape) and (max-height: 320px) {
+  .android-chat .composer [data-composer-shell] {
+    padding-block: 2px;
+    row-gap: 2px;
+  }
+
+  .android-chat .composer [contenteditable] {
+    min-height: 24px;
+    max-height: 24px;
+  }
+
+  .android-chat .chat-main [data-v4-back-to-bottom-anchor="composer-dock"] > button[data-testid="v4-timeline-bottom"] {
+    margin-bottom: 4px;
+  }
+}
+
+/* 超矮横屏叠加软键盘（如横屏键盘展开后仅 60–110px 高）：隐藏页头/代理条/通知行，
+   把输入区压成单行并只保留发送/停止，保证输入框与主操作完整可见且不与提醒条/键盘重叠。 */
+@media (orientation: landscape) and (max-height: 200px) {
+  .android-chat .conversation-header,
+  .android-chat .chat-agent-strip,
+  .android-chat .chat-main .composer-notices,
+  .android-chat .chat-main .chat-dock-notice,
+  .android-chat .chat-main [data-v4-back-to-bottom-anchor="composer-dock"] > button[data-testid="v4-timeline-bottom"] {
+    display: none;
+  }
+
+  .android-chat .composer [data-composer-shell] {
+    flex-direction: row;
+    align-items: center;
+    padding: 0 6px;
+    gap: 4px;
+    row-gap: 0;
+  }
+
+  .android-chat .composer [data-composer-shell] > div:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .android-chat .composer [contenteditable] {
+    min-height: 24px;
+    max-height: 24px;
+  }
+
+  .android-chat .composer [data-composer-toolbar] {
+    flex: none;
+    align-items: center;
+    margin: 0;
+  }
+
+  .android-chat .composer [data-composer-leading-actions] {
+    display: none;
+  }
+
+  .android-chat .composer [data-composer-trailing-actions] {
+    margin: 0;
+    gap: 0;
+  }
+
+  .android-chat .composer [data-composer-trailing-actions] > *:not(button[type="submit"]):not(button[aria-label="停止当前任务"]):not([data-subagent-receipt-action]):not(.chat-receipt-action) {
+    display: none;
+  }
 }

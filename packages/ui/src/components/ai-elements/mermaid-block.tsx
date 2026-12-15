@@ -258,10 +258,6 @@ export function MermaidBlock({
   const trimmedCode = code.trim();
   const resolvedTheme = resolveBrowserTheme(theme);
   const themeKey = `${theme}:${resolvedTheme}:${systemThemeRevision}`;
-  const mermaidConfig = useMemo(
-    () => createMermaidConfig(resolvedTheme),
-    [resolvedTheme, themeKey],
-  );
   const renderKey = useMemo(
     () => `${themeKey}:${hashMermaidCode(trimmedCode)}`,
     [themeKey, trimmedCode],
@@ -285,6 +281,9 @@ export function MermaidBlock({
     setRenderState({ status: "loading" });
     onPreviewSvgChange?.(null);
     const renderId = `zcode-mermaid-${renderIdPrefix}-${hashMermaidCode(renderKey)}`;
+    // 主题 class 由上层的 layout effect 写入根节点；在 render 阶段解析 CSS 变量会读到
+    // 切换前的旧主题颜色，导致 Mermaid SVG 与当前页面主题相反。延迟到 effect 执行时再解析。
+    const mermaidConfig = createMermaidConfig(resolvedTheme);
 
     void enqueueMermaidRender(async () => {
       // 串行队列里排到已卸载/已变更的任务时直接跳过，避免旧图表占用渲染、拖慢当前图表。
@@ -316,7 +315,7 @@ export function MermaidBlock({
       cancelled = true;
       onPreviewSvgChange?.(null);
     };
-  }, [intl, mermaidConfig, onPreviewSvgChange, renderIdPrefix, renderKey, trimmedCode]);
+  }, [intl, onPreviewSvgChange, renderIdPrefix, renderKey, resolvedTheme, trimmedCode]);
 
   return (
     <div

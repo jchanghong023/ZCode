@@ -211,7 +211,7 @@ sequenceDiagram
 重开历史时，后台终态来自 OMP 日志中的结构化作业交付，只归到此前唯一匹配的真实 Task 分配。聊天文字、孤立的作业 ID 和未终结进度不作为完成证据；后台交付也不覆盖已记录的明确子代理结果。
 
 - Web 提供独立 HTML、页面装配和会话列表。`/ws/chat` 复用 Channel RPC 和 v4 握手、命令、回执查询、订阅、快照和分页。`listRecentChatSessions` 获取共享的服务端分组。AIReq 使用 `/ws`、工号和业务服务，两端的会话存储独立。
-- `listRecentChatSessions()` 不接收参数；额外实参在读取列表前拒绝。每组只包含非空的 `sessions`。会话条目只返回 `sessionId`、`title`、`workspacePath`、主回合运行标记 `running` 和可选的 `workspaceIdentity`，不返回 `remoteSessionId` 或活动时间戳。侧栏用首条会话的 `workspacePath` 显示目录标题，打开会话时仍使用所选条目自己的工作区标识；前端沿用服务端按活动时间排列的顺序。
+- `listRecentChatSessions()` 不接收参数；额外实参在读取列表前拒绝。每组只包含非空的 `sessions`。会话条目只返回 `sessionId`、`title`、`workspacePath`、主回合运行标记 `running`、可选的 `workspaceIdentity` 以及用于排序的最后活动时间 `lastActivityAt`（Unix 毫秒），不返回 `remoteSessionId`。侧栏用首条会话的 `workspacePath` 显示目录标题，打开会话时仍使用所选条目自己的工作区标识；前端沿用服务端按活动时间排列的顺序。
 - 原生会话服务拥有主回合状态，提交列表相关变化后通过 `/ws/chat` 的 `onDynamicRecentChatSessionsChanged` 发送无数据的失效通知。客户端先监听再读列表，不逐条订阅历史；断线不展示过时的运行标记，重连重新监听并读取列表。
 - 空闲和执行中共用输入框及右侧主操作位置。当前回合可停止且草稿为空（含纯空白）时，该位置显示「停止当前任务」，不另显示发送按钮；有可编辑草稿时切回「发送消息」，不另显示停止按钮。Enter 发送，Shift + Enter 换行。会话投影的 `inputRouting` 为 `streamingChoice` 时，页面发送 `sendText` 并携带 `streamingBehavior: "steer"`。按 OMP 返回的接纳、交付、排队与停止结果更新用户气泡、正式消息、按钮和草稿；多个浏览器同时提交也由 OMP 决定实际投递，不在 Web 或宿主重新排队。输入框上方省略通用的执行和排队说明，不提供宿主工具执行入口。详见[聊天命令](../aireq-conversation/spec.md#requirement-聊天命令和会话配置)。
 - 主会话输入历史由浏览器按客户端、工作区和会话保存，只记录本客户端获确认接纳的输入，含首发，不从共享时间线导入他人的消息。在空输入框按 ↑ 调出最近输入（按 ↓ 也可从最近输入开始），连续按 ↑／↓ 浏览较旧／较新的输入，越过最新一条回到空输入。只回填，不自动发送；未处于历史浏览态时，上下键不接管非空草稿。
@@ -636,3 +636,15 @@ sequenceDiagram
 #### Scenario: 其他方向不导航
 - **WHEN** 用户在聊天区左滑或上下滑动
 - **THEN** 聊天保持可见，不打开列表
+
+### Requirement: 安卓手机会话布局与时间
+
+安卓 App SHALL 在横竖屏都使用手机单栏和侧栏项目选择，保留输入栏全部操作、触控区域、软键盘和安全区适配。优化消息、工作过程、Markdown 与弹层的间距、对比和反馈，不改变业务操作。侧栏沿用服务端顺序与数量，在标题同行右侧显示本地最后更新时间，不增加行高。浏览器断点不变。
+
+#### Scenario: 查看最近会话
+- **WHEN** 用户在安卓 App 打开最近会话
+- **THEN** 当天显示 HH:mm，昨天显示“昨天”，同年更早显示 MM/DD，跨年显示 YYYY/MM/DD；缺失或无效时间留空。运行中优先显示“运行中”，结束重读后显示时间。
+
+#### Scenario: 手机横屏
+- **WHEN** 安卓 App 旋转至宽度达到 768 CSS 像素的横屏
+- **THEN** 仍从页头打开会话列表，项目选择留在列表，返回保留草稿，聊天和输入可用。

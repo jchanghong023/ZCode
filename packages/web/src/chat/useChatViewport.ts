@@ -12,9 +12,17 @@ function getSnapshot() {
   return window.matchMedia(compactQuery).matches;
 }
 
-export function useChatViewport() {
-  const compact = useSyncExternalStore(subscribe, getSnapshot);
+export function useChatViewport(phoneApp: boolean) {
+  const narrow = useSyncExternalStore(subscribe, getSnapshot);
+  const compact = phoneApp || narrow;
   const shellRef = useRef<HTMLDivElement>(null);
+
+  // 手机横屏也沿用单栏；挂在 body 下的浮层与聊天内容共用同一布局判定。
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-chat-compact", compact);
+    return () => root.removeAttribute("data-chat-compact");
+  }, [compact]);
 
   useLayoutEffect(() => {
     const shell = shellRef.current;

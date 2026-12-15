@@ -199,6 +199,8 @@ export interface RecentChatSession extends Pick<
   "sessionId" | "workspacePath" | "workspaceIdentity"
 > {
   title: string;
+  /** 最近列表排序使用的最后活动时间（Unix 毫秒）。 */
+  lastActivityAt: number;
   running: boolean;
 }
 

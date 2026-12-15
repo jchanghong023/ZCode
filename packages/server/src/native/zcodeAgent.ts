@@ -348,8 +348,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const directories = await this.chatSessionDirectories(true);
     return directories.map(({ sessions: [first, ...rest] }) => ({
       sessions: [
-        { ...first.entry, running: first.running },
-        ...rest.map(({ entry, running }) => ({ ...entry, running })),
+        { ...first.entry, running: first.running, lastActivityAt: first.lastActivityAt },
+        ...rest.map(({ entry, running, lastActivityAt }) => ({
+          ...entry,
+          running,
+          lastActivityAt,
+        })),
       ],
     }));
   }
@@ -464,7 +468,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       directory: string;
       createdAt: number;
       lastActivityAt: number;
-      entry: Omit<RecentChatSession, "running">;
+      entry: Omit<RecentChatSession, "running" | "lastActivityAt">;
       running: boolean;
       source?: TuiChatSummary;
     }> = [];

@@ -1,0 +1,57 @@
+/* 工具栏比编辑正文稍宽，让圆形按钮与输入框圆角对齐，保留完整触控区。 */
+@media (min-width: 351px) and (min-height: 201px) {
+  .android-chat form.composer [data-composer-toolbar] {
+    margin-inline: -4px;
+    column-gap: 0;
+  }
+}
+
+.android-chat .composer-model .level-trigger {
+  gap: 4px;
+  border-radius: var(--radius-lg);
+  font-size: var(--text-ui-base);
+}
+
+.android-chat .composer-model .level-trigger span {
+  font-weight: 500;
+}
+
+.android-chat .composer-model .level-trigger small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.android-chat .composer-model .level-trigger svg {
+  color: var(--subtle);
+}
+
+.android-chat .composer [data-composer-action-menu] > button svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.android-chat
+  .composer
+  [data-composer-toolbar]
+  button:not([type="submit"], [aria-label="停止当前任务"]):enabled:active {
+  background-color: var(--selected);
+  color: var(--foreground);
+}
+
+/* 停止与空草稿的发送原来同用 secondary，运行时容易看成不可用。 */
+.android-chat .composer [data-composer-trailing-actions] > button[aria-label="停止当前任务"] {
+  background-color: var(--foreground);
+  color: var(--panel);
+}
+
+.android-chat .composer [data-composer-trailing-actions] > button[type="submit"]:disabled {
+  background-color: var(--hover);
+  color: var(--subtle);
+}
+
+.android-chat
+  .composer
+  [data-composer-trailing-actions]
+  > button:is([type="submit"], [aria-label="停止当前任务"]):enabled:active {
+  filter: brightness(0.88);
+}

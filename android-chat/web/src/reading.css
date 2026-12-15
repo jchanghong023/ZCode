@@ -1,0 +1,82 @@
+/* 手机正文沿用编辑区字号。长英文和路径不额外拉开字距，避免窄屏提前折行。 */
+.android-chat .chat-main [data-conversation-selectable] :is(p, li, th, td) {
+  letter-spacing: normal;
+  line-height: 1.65;
+}
+
+.android-chat .chat-main [data-streamdown^="heading-"] {
+  letter-spacing: normal;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+
+.android-chat .chat-main [data-v4-message-actions] :is(button, span),
+.android-chat .chat-main [data-chat-work-status] {
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.android-chat .chat-main [data-v4-message-actions] button svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.android-chat .chat-main [data-chat-work-status] {
+  font-size: var(--text-ui-caption);
+}
+
+/* 触屏没有持续悬停，展开提示必须常显。收紧组内缩进，给文件名和差异计数让位。 */
+.android-chat .chat-main [data-summary-chevron] {
+  opacity: 1;
+  color: var(--subtle);
+}
+
+.android-chat
+  .chat-main
+  [data-summary-group-trigger][aria-expanded="true"]
+  [data-summary-group-statistics] {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.android-chat .chat-main [data-conversation-work-items="group"] {
+  padding-inline-start: 12px;
+  margin-inline-start: 4px;
+  gap: 4px;
+}
+
+.android-chat .chat-main [data-tool-input-scroll] {
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+/* 图表和相邻降级源码是独立内容块。给图表留出明确边界，不改变滚动与预览。 */
+.android-chat .chat-main [data-language]:has([data-mermaid-block]) {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+}
+
+.android-chat .chat-main [data-markdown-table-viewport] th {
+  background: var(--hover);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.android-chat .chat-main [data-markdown-table-toolbar] {
+  flex-wrap: wrap;
+}
+
+.android-chat .chat-main :is([data-markdown-table-toolbar], [data-language]) button {
+  min-inline-size: 48px;
+  min-block-size: 48px;
+  color: var(--subtle);
+}
+
+.android-chat
+  .chat-main
+  :is([data-v4-message-actions], [data-markdown-table-toolbar], [data-language])
+  button:enabled:active,
+.android-chat .chat-main button[data-chat-work-status]:enabled:active {
+  color: var(--focus);
+  background: var(--hover);
+}

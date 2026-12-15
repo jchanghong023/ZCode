@@ -445,6 +445,26 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       back();
       await expect(recent).toBeHidden();
       await expect(composer).toHaveText(draft);
+      await test.step("手机横屏保持单栏，项目入口留在侧栏", async () => {
+        const rotation = adb("shell", "wm", "user-rotation").split(/\s+/);
+        try {
+          adb("shell", "wm", "user-rotation", "lock", "1");
+          await expect.poll(() => page.evaluate(() => innerWidth)).toBeGreaterThanOrEqual(768);
+          await expect(recent).toBeHidden();
+          await expect(chat.getByRole("button", { name: "选择项目" })).toHaveCount(0);
+          await assertTouchTarget(send);
+          await expect(send).toBeInViewport({ ratio: 1 });
+          await attachAndroidScreenshot("横屏草稿与工具栏");
+          await chat.getByRole("button", { name: "打开会话列表" }).click();
+          await expect(recent).toBeVisible();
+          await expect(page.getByRole("button", { name: "选择项目", exact: true })).toBeVisible();
+          back();
+          await expect(composer).toHaveText(draft);
+        } finally {
+          adb("shell", "wm", "user-rotation", ...rotation);
+        }
+        await expect.poll(() => page.evaluate(() => visualViewport!.height)).toBe(fullHeight);
+      });
       await chat.getByRole("button", { name: "打开会话列表", exact: true }).click();
       await expect(recent).toBeVisible();
       const folder = realpathSync(
@@ -592,8 +612,9 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
         await expect(chatModels).toBeHidden();
         await composer.fill("Chat E2E controls selected model");
         await send.click();
-        await expect(chat.getByText("Chat controls selected model: zcode-tools.", { exact: true }))
-          .toBeVisible({ timeout: 30_000 });
+        await expect(
+          chat.getByText("Chat controls selected model: zcode-tools.", { exact: true }),
+        ).toBeVisible({ timeout: 30_000 });
         await chatModelButton.click();
         await expect(primary).toContainText("高");
         await expect(modified(primary)).toBeVisible();
@@ -657,6 +678,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       const running = session.getByText("运行中", { exact: true });
       await expect(chat.getByText(/^Chat controls(?:\s|$)/)).toBeVisible();
       await expect(stop).toBeEnabled();
+      await attachAndroidScreenshot("运行中停止按钮");
       await chatModelButton.click();
       const main = picker("主代理");
       await modelRow(chatModels, "主代理").click();
@@ -677,6 +699,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       expect(adb("shell", "cmd", "notification", "list")).not.toContain(`|${appId}|41|`);
       await openRecent.click();
       await expect(running).toBeVisible();
+      await expect(session.locator("time")).toHaveCount(0);
       await expect(session).toHaveAccessibleDescription("运行中");
       expect((await session.boundingBox())!.height).toBeGreaterThanOrEqual(48);
       await test.info().attach("安卓最近会话运行标记", {
@@ -699,6 +722,15 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await openRecent.click();
       await expect(session).toBeVisible();
       await expect(running).toHaveCount(0);
+      const updated = session.locator("time");
+      await expect(updated).toBeVisible();
+      const expectedTime = await updated.evaluate((element) => {
+        const date = new Date(element.getAttribute("datetime")!);
+        return date.toTimeString().slice(0, 5);
+      });
+      await expect(updated).toHaveText(expectedTime);
+      await expect(updated).toBeInViewport({ ratio: 1 });
+      await attachAndroidScreenshot("最近会话最后更新时间");
       expect(hasCompletion()).toBe(false);
       back();
     });
@@ -880,6 +912,48 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
     await test.step("在同一会话连续续聊，每次发送后立即切到其他 App 仍会响铃", async () => {
       await finishInSettings(2);
       await finishInSettings(3);
+    });
+
+    await test.step("安卓手机宽表操作区与深色会话日期", async () => {
+      const open = activeChat.getByRole("button", { name: "打开会话列表" });
+      await open.click();
+      await active.getByRole("button", { name: "新建会话", exact: true }).click();
+      await activeChat
+        .getByRole("textbox", { name: "消息内容" })
+        .fill("Chat E2E Markdown wide table and large diagram");
+      await activeChat.getByRole("button", { name: "发送消息" }).click();
+      const table = activeChat.getByRole("region", { name: "表格滚动区" });
+      await expect(table).toBeVisible({ timeout: 20_000 });
+      await expect(activeChat.getByRole("button", { name: "停止当前任务" })).toBeHidden();
+      await table.scrollIntoViewIfNeeded();
+      await expect(table).toBeInViewport();
+      await attachAndroidScreenshot("安卓宽表和输入区");
+      await open.click();
+      const recent = active.getByRole("navigation", { name: "最近会话" });
+      const time = recent.locator('button[aria-current="true"] time');
+      await expect(time).toBeVisible();
+      await active.getByLabel("聊天外观").selectOption("dark");
+      // 仅推进测试 WebView 的本地日历，服务端排序与日志时间不变。
+      const dates = await time.evaluate((element) => {
+        const date = new Date(element.getAttribute("datetime")!);
+        const year = date.getFullYear();
+        const month = date.getMonth();
+        const day = date.getDate();
+        const md = [month + 1, day].map((n) => String(n).padStart(2, "0")).join("/");
+        return [
+          { now: +new Date(year, month, day + 1, 12), label: "昨天" },
+          { now: +new Date(year, 11, 31, 12), label: md },
+          { now: +new Date(year + 1, 0, 3, 12), label: year + "/" + md },
+        ].filter((entry, index, all) => index !== 1 || entry.now > all[0]!.now);
+      });
+      for (const { now, label } of dates) {
+        await active.getByRole("button", { name: "返回聊天" }).click();
+        await active.clock.setFixedTime(new Date(now));
+        await open.click();
+        await expect(time).toHaveText(label);
+        await expect(time).toBeInViewport({ ratio: 1 });
+      }
+      await attachAndroidScreenshot("深色侧栏跨年日期");
     });
   } finally {
     try {

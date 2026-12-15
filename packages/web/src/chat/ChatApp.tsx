@@ -594,6 +594,7 @@ function ChatPane({
 }
 
 export interface ChatAppProps {
+  phoneApp?: boolean;
   swipeToOpenSessions?: boolean;
   observeTurn?: boolean;
   /** 默认使用浏览器同源连接；null 表示宿主尚未提供连接。 */
@@ -606,6 +607,7 @@ export interface ChatAppProps {
 }
 
 export function ChatApp({
+  phoneApp = false,
   swipeToOpenSessions,
   observeTurn,
   LevelPicker,
@@ -629,7 +631,7 @@ export function ChatApp({
     return () => subscription.dispose();
   }, [connection, selectedId, observeTurn]);
   const appearance = useChatAppearance();
-  const { compact, shellRef } = useChatViewport();
+  const { compact, shellRef } = useChatViewport(phoneApp);
   const { showSessions, setShowSessions, openSessionsButton, closeSessionsButton, gestures } =
     useSessionNavigation(compact, swipeToOpenSessions);
   const connectionAction =
@@ -729,6 +731,7 @@ export function ChatApp({
             <p className="sidebar-notice">发送消息后，会话会显示在这里。</p>
           )}
           <ChatRecentSessionGroups
+            showActivityTime={phoneApp && showSessions}
             groups={recent.list}
             selectedId={selectedId}
             showRunning={recent.showRunning}

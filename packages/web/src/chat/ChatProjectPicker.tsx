@@ -118,27 +118,46 @@ export function ChatProjectPicker({
             </Button>
           </>
         ) : (
-          <form
-            className="flex shrink-0 gap-1.5"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const selected = path.trim();
-              if (selected) select(selected);
-            }}
-          >
-            <Input
-              ref={focusPathField}
-              className="max-md:text-ui-lg"
-              aria-label="工作目录路径"
-              placeholder="输入目录路径"
-              spellCheck={false}
-              value={path}
-              onChange={(event) => setPath(event.target.value)}
-            />
-            <Button type="submit" className="shrink-0" disabled={!path.trim()}>
-              应用
-            </Button>
-          </form>
+          <div className="min-w-0 space-y-1.5">
+            <form
+              className="flex shrink-0 gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const selected = path.trim();
+                if (selected) select(selected);
+              }}
+            >
+              <Input
+                ref={focusPathField}
+                className="max-md:text-ui-lg"
+                aria-label="工作目录路径"
+                placeholder="输入目录路径"
+                spellCheck={false}
+                value={path}
+                onChange={(event) => setPath(event.target.value)}
+              />
+              <Button type="submit" className="shrink-0" disabled={!path.trim()}>
+                应用
+              </Button>
+            </form>
+            <div className="chat-project-manual-actions hidden">
+              <p className="chat-project-hint">
+                输入工作目录路径，支持默认工作目录下的相对目录或绝对目录。
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="chat-project-cancel w-full"
+                onClick={() => {
+                  restoreTriggerFocus.current = true;
+                  setPopup(null);
+                }}
+              >
+                取消
+              </Button>
+            </div>
+          </div>
         )}
       </PopoverContent>
     </Popover>

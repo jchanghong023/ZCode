@@ -482,7 +482,7 @@ function AssistantHistoryStatus({
         data-testid={testId(TID_CHAT_ASSISTANT_HISTORY_TRIGGER, segment.key)}
         data-chat-work-status=""
         data-history-open={collapsible ? String(open) : undefined}
-        className="group/history-message inline-flex max-w-full items-center gap-2 text-left text-ui-base text-foreground-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]"
+        className="group/history-message inline-flex max-w-full items-center gap-2 text-left text-ui-base text-foreground-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)] pointer-coarse:min-h-12 pointer-coarse:min-w-12"
       >
         <span className="truncate">{label}</span>
         {collapsible && !segment.assistantHistoryDefaultOpen ? (

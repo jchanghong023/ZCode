@@ -19,6 +19,8 @@ import {
 } from "./native-channel.js";
 import { chatSocketUrl, LocalAddressError, normalizeChatAddress } from "./server-address.js";
 import "./settings.css";
+import "./reading.css";
+import "./composer.css";
 import { AndroidLevelPicker, DefaultModels, LevelContext } from "./ModelLevels.js";
 
 const preferencesKey = "zcode-android-chat-addresses";
@@ -270,6 +272,7 @@ function AndroidChat() {
           connect={connect}
           draftScope={chatScope}
           observeTurn
+          phoneApp
           swipeToOpenSessions
           writeClipboardText={writeNativeClipboard}
           onConfigureConnection={openSettings}

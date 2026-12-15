@@ -121,7 +121,7 @@ export function ConversationFileSummaryPanel({
         data-testid={readOnlyPatches ? "chat-tool-file-summary" : undefined}
         className="border-y border-border"
       >
-        <div className="flex h-10 items-center justify-between gap-3 transition-colors hover:bg-hover">
+        <div className="flex h-10 items-center justify-between gap-3 transition-colors hover:bg-hover pointer-coarse:h-12">
           <CollapsibleTrigger asChild>
             <button
               type="button"
@@ -169,7 +169,7 @@ export function ConversationFileSummaryPanel({
                     <div
                       aria-disabled={readOnly ? undefined : !canReview}
                       className={cn(
-                        "flex w-full items-center gap-1 px-2 py-2 text-left transition-colors",
+                        "flex w-full items-center gap-1 px-2 py-2 text-left transition-colors pointer-coarse:min-h-12",
                         canReview ? "cursor-pointer hover:bg-hover/30" : "cursor-default",
                       )}
                       // Bug 根因：行容器内已有「审查 / 打开」两个真实按钮，再给容器 role=button
@@ -208,6 +208,7 @@ export function ConversationFileSummaryPanel({
                           type="button"
                           variant="outline"
                           size="sm"
+                          className="pointer-coarse:min-h-12 pointer-coarse:min-w-12"
                           aria-expanded={reviewPath === item.path}
                           onClick={() =>
                             setReviewPath(reviewPath === item.path ? undefined : item.path)
@@ -229,7 +230,7 @@ export function ConversationFileSummaryPanel({
                                 id: "chat.changeSummary.review",
                               })}
                               disabled={!canReview}
-                              className="h-7 gap-1.5 rounded-lg bg-input px-2 text-ui-base"
+                              className="h-7 gap-1.5 rounded-lg bg-input px-2 text-ui-base pointer-coarse:min-h-12 pointer-coarse:min-w-12"
                               onClick={(event) => {
                                 event.stopPropagation();
                                 openDiff(item, context);
