@@ -1,8 +1,4 @@
-import {
-  modelUnavailable,
-  SkillCatalogueUnavailable,
-  unsupportedThinkingLevel,
-} from "./omp-errors.js";
+import { modelUnavailable, SkillCatalogueUnavailable } from "./omp-errors.js";
 import { mkdir } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { createServiceLogger } from "@zcode/services/logger";
@@ -13,6 +9,8 @@ import type { ModelSelection } from "@zcode/shared/model-selection";
 import type { RoleModels, SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import { setOmpDefaultModel, type ProductionStore } from "../aireq/contract.js";
 import {
+  applyOmpEffort,
+  applyTemporaryModel,
   OmpChatModelLevels,
   chatDefaultSelection,
   projectModelSelectionView,
@@ -108,6 +106,7 @@ export interface OmpTurn extends OmpInput {
 
 export type { OmpModelCatalogue } from "./omp-chat-model-levels.js";
 interface ActiveSession {
+  switching?: Promise<void>;
   session: Session;
   input: OmpInputDispatch;
   userMessages?: Map<object | string, NonNullable<OmpTurn["onUserMessageStored"]>>;
@@ -329,6 +328,22 @@ export class OmpEngine implements WebModelSelectionService {
       (model) => this.levels(model),
       (wanted) => this.config(wanted)?.modelSelection,
     );
+
+  async switchLiveChatModel(sessionId: string, config: OmpModelConfig): Promise<void> {
+    const active = this.live.get(JSON.stringify(["chat", sessionId, null]));
+    if (!active) throw modelUnavailable();
+    active.switching = applyTemporaryModel(this.sdk, active.session, config);
+    try {
+      await active.switching;
+    } finally {
+      delete active.switching;
+    }
+  }
+
+  switchLiveChatRoles(sessionId: string, roles: RoleModels): void {
+    const active = this.live.get(JSON.stringify(["chat", sessionId, null]));
+    active?.session.settings.overrideModelRolesWhole(roles, { untrusted: true });
+  }
 
   async steer(
     key: string,
@@ -655,28 +670,7 @@ export class OmpEngine implements WebModelSelectionService {
       turn.signal.throwIfAborted();
       const configuredModel = session.model;
       if (!configuredModel) throw modelUnavailable();
-      if (requestedEffort === "default") {
-        // SDK 切换模型会携带旧档位，恢复日志也会优先读旧档位；用 SDK 的新会话规则重算。
-        const role = session.resolveRoleModelWithThinking("default");
-        const roleLevel =
-          role.explicitThinkingLevel &&
-          role.model?.provider === configuredModel.provider &&
-          role.model.id === configuredModel.id
-            ? role.thinkingLevel
-            : undefined;
-        session.setThinkingLevel(
-          this.sdk.newSessionThinkingLevel(
-            configuredModel,
-            roleLevel,
-            this.sdk.getDefaultThinkingLevel(session.settings),
-          ),
-          false,
-        );
-      } else if (requestedEffort !== undefined) {
-        if (!session.getAvailableEffortSelectors().includes(requestedEffort))
-          throw unsupportedThinkingLevel();
-        session.setThinkingLevel(requestedEffort, false);
-      }
+      applyOmpEffort(this.sdk, session, configuredModel, requestedEffort);
       // Preserve the selected model; SDK preflight or retries may change the active one.
       const thought = requestedEffort ?? session.configuredThinkingLevel() ?? "default";
       initialConfig = {
@@ -746,6 +740,8 @@ export class OmpEngine implements WebModelSelectionService {
     } finally {
       turn.signal.removeEventListener("abort", abort);
       if (this.live.get(turn.key) === active) this.live.delete(turn.key);
+      // 释放日志写入权前等已开始的临时切换结束；错误由命令回执报告。
+      if (active.switching) await active.switching.catch(() => undefined);
       unsubscribe();
       const projectedLeaf = prompted ? manager.getLeafId() : prePromptLeaf;
       const sharedProjection =

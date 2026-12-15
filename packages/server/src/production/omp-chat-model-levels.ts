@@ -7,7 +7,7 @@ import type {
   WebModelSelectionService,
 } from "@zcode/services";
 import { modelSelectionSchema, type ModelSelection } from "@zcode/shared/model-selection";
-import { modelUnavailable } from "./omp-errors.js";
+import { modelUnavailable, unsupportedThinkingLevel } from "./omp-errors.js";
 import type { Model, SdkModules, Session } from "./omp-sdk.js";
 
 const roles = ["default", "slow", "task", "smol"] as const satisfies readonly ModelLevelRole[];
@@ -79,6 +79,51 @@ export function chatDefaultSelection(
     modelId: model.id,
     options: { reasoningLevel: thought },
   };
+}
+
+export function applyOmpEffort(
+  sdk: SdkModules,
+  session: Session,
+  configuredModel: Model,
+  requestedEffort?: string,
+) {
+  if (requestedEffort === "default") {
+    // SDK 切换模型会携带旧档位，恢复日志也会优先读旧档位；用 SDK 的新会话规则重算。
+    const role = session.resolveRoleModelWithThinking("default");
+    const roleLevel =
+      role.explicitThinkingLevel &&
+      role.model?.provider === configuredModel.provider &&
+      role.model.id === configuredModel.id
+        ? role.thinkingLevel
+        : undefined;
+    session.setThinkingLevel(
+      sdk.newSessionThinkingLevel(
+        configuredModel,
+        roleLevel,
+        sdk.getDefaultThinkingLevel(session.settings),
+      ),
+      false,
+    );
+  } else if (requestedEffort !== undefined) {
+    if (!session.getAvailableEffortSelectors().includes(requestedEffort))
+      throw unsupportedThinkingLevel();
+    session.setThinkingLevel(requestedEffort, false);
+  }
+}
+
+export async function applyTemporaryModel(
+  sdk: SdkModules,
+  session: Session,
+  config: { provider: string; model: string; thought: string },
+) {
+  const model = session.modelRegistry.find(config.provider, config.model);
+  if (!model) throw modelUnavailable();
+  // 与 TUI 临时选择共用当前 AgentSession；不能只改下次 prompt 的参数。
+  if (session.model?.id !== model.id || session.model.provider !== model.provider)
+    await session.setModelTemporary(model);
+  if (session.model?.id !== model.id || session.model.provider !== model.provider)
+    throw modelUnavailable();
+  applyOmpEffort(sdk, session, session.model, config.thought);
 }
 
 function readLevels(sdk: SdkModules, session: Session): ModelLevelsView {

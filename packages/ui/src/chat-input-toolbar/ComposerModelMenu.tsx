@@ -37,6 +37,7 @@ const HIGHSPEED_BUBBLES = Array.from({ length: 32 }, (_, index) => ({
 
 export interface ComposerModelOptions {
   modelOnly?: boolean;
+  browseOnly?: boolean;
   keepThoughtLabel?: boolean;
   providerMenu?: {
     groups: readonly ComposerPlanGroup[];
@@ -148,7 +149,9 @@ export function ComposerModelMenu({
   const effectiveLevel = options.levels[effectiveIndex];
   const headingLabel = currentGroupSelected && effectiveLevel ? effectiveLevel.label : "—";
   const sliderDisabled =
-    Boolean(options.providerMenu?.pending) || !currentGroupSelected || options.levels.length < 2;
+    Boolean(options.browseOnly || options.providerMenu?.pending) ||
+    !currentGroupSelected ||
+    options.levels.length < 2;
   const sliderProgress =
     options.levels.length > 1 && effectiveIndex >= 0 && currentGroupSelected
       ? (effectiveIndex / (options.levels.length - 1)) * 100

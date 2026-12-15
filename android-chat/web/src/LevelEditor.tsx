@@ -43,10 +43,12 @@ export function LevelEditor({
   // 点选后不重排手指下方的列表，下次进入再显示新的最近使用顺序。
   const [pinned] = useState(recent);
   const list = useRef<HTMLDivElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const key = value && modelKey(value);
   const active = view.models.find((m) => modelKey(m) === key);
-  const providers = [...new Set(view.models.map((m) => m.providerId))];
+  const providers = ["", ...new Set(view.models.map((m) => m.providerId))];
   const tokens = query.trim().toLowerCase().split(/\s+/);
   const matches = view.models.filter(
     (m) =>
@@ -60,6 +62,13 @@ export function LevelEditor({
     setProvider(id);
     setLimit(50);
     list.current?.scrollTo(0, 0);
+    if (id !== provider) {
+      tabs.current?.children[providers.indexOf(id)]?.scrollIntoView({
+        block: "nearest",
+        inline: "center",
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      });
+    }
   }
   function renderModel(m: Model) {
     const id = modelKey(m);
@@ -113,8 +122,8 @@ export function LevelEditor({
             </button>
           )}
         </div>
-        <div className="level-providers" role="group" aria-label="供应商筛选">
-          {["", ...providers].map((id) => (
+        <div ref={tabs} className="level-providers" role="group" aria-label="供应商筛选">
+          {providers.map((id) => (
             <button
               type="button"
               key={id}
@@ -127,7 +136,31 @@ export function LevelEditor({
           ))}
         </div>
       </div>
-      <div ref={list} className="level-results">
+      <div
+        ref={list}
+        className="level-results"
+        onTouchStart={({ touches }) => {
+          const first = touches[0];
+          swipe.current =
+            touches.length === 1 && first ? { x: first.clientX, y: first.clientY } : null;
+        }}
+        onTouchCancel={() => {
+          swipe.current = null;
+        }}
+        onTouchEnd={(event) => {
+          const start = swipe.current;
+          swipe.current = null;
+          const end = event.changedTouches[0];
+          if (!start || !end || event.touches.length) return;
+          const dx = end.clientX - start.x;
+          const dy = end.clientY - start.y;
+          if (Math.abs(dx) < Math.max(48, Math.abs(dy) * 1.5)) return;
+          // 模型点按立即生效。横滑即便到达首尾，也不能让松手合成一次选中。
+          event.preventDefault();
+          const next = providers[providers.indexOf(provider) + (dx < 0 ? 1 : -1)];
+          if (next !== undefined) filter(query, next);
+        }}
+      >
         {favorites.length > 0 && (
           <>
             <h3>最近使用</h3>

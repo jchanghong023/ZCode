@@ -99,6 +99,7 @@ export interface Session extends DocumentModeSession, OmpInputSession {
   abort(): Promise<void>;
   dispose(): Promise<void>;
   setSessionName(title: string, source: "user"): Promise<boolean>;
+  setModelTemporary(model: Model): Promise<void>;
   setModel(model: Model, role: string, options: { persist: boolean }): Promise<unknown>;
   setThinkingLevel(level: string | undefined, persist?: boolean): void;
   getPrewalkState(): unknown;

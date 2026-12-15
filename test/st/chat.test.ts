@@ -738,19 +738,47 @@ it("applies Chat model level overrides only to the current native session and re
     ).toEqual([base.config.model, chosen.model, base.config.model]);
 
     requireAccepted(await reopened.send("sendText", { text: "Chat E2E controls slow turn" }));
-    const running = await waitUntil("模型会话保持忙碌", reopened.snapshot, ({ control }) =>
-      control.activeWorks.some(({ kind }) => kind === "primaryTurn"),
+    const running = await waitUntil(
+      "模型会话保持忙碌",
+      reopened.snapshot,
+      ({ control, rows }) =>
+        control.activeWorks.some(({ kind }) => kind === "primaryTurn") &&
+        rows.window.filter((row) => row.kind === "assistantText").length === 4,
     );
     const expectedForegroundExecutionId = requireConfig(
       running.control.activeWorks.find(({ kind }) => kind === "primaryTurn")?.foregroundExecutionId,
       "模型会话当前执行标识",
     );
-    requireRejected(await reopened.send("switchModelConfig", chosen));
-    requireRejected(await reopened.send("switchRoleModels", { roleModels: { task } }));
+    requireAccepted(await reopened.send("switchModelConfig", chosen));
+    const switched = await reopened.snapshot();
+    expect(switched.usage.activeModel?.modelId).toBe(chosen.model);
+    expect(switched.usage.effectiveThinkingLevel).toBe(chosen.thought);
+    requireRejected(
+      await reopened.send(
+        "switchModelConfig",
+        { ...chosen, restoreDefault: true },
+        {
+          baseRevision: running.revision,
+        },
+      ),
+    );
+    requireAccepted(await reopened.send("switchModelConfig", { ...chosen, restoreDefault: true }));
+    expect((await reopened.snapshot()).usage.activeModel?.modelId).toBe(base.config.model);
+    requireAccepted(await reopened.send("switchModelConfig", chosen));
+    requireAccepted(await reopened.send("switchRoleModels", { roleModels: { task } }));
     requireAccepted(await reopened.send("stop", { expectedForegroundExecutionId }));
     const stopped = await reopened.waitIdle();
     expect(stopped.control.phase).toBe("completedInterrupted");
-    expect(stopped.config).toEqual(history.config);
+    expect(stopped.config).toMatchObject({ ...chosen, roleModels: { task } });
+    requireAccepted(await reopened.send("sendText", { text: modelLevelPrompt }));
+    const next = await reopened.waitIdle();
+    expect(next.control.phase).toBe("completedSuccess");
+    expect(
+      next.rows.window
+        .filter((row) => row.kind === "assistantText")
+        .slice(-2)
+        .map((row) => row.model),
+    ).toEqual([base.config.model, chosen.model]);
     expect((await other.snapshot()).config).toEqual(unchanged.config);
     expect(await models.getModelLevels()).toEqual(inherited);
   } finally {

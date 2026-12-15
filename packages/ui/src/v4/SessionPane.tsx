@@ -1359,6 +1359,7 @@ export function SessionPane({
   const chatLoadingBlockedByActiveWork = hasChatLoadingBlockingActiveWork(
     snapshot?.control.activeWorks ?? [],
   );
+  const modelBusy = snapshot?.control.phase === "running" || snapshot?.control.phase === "prewarming";
   const reviewActive = snapshot?.control.activeWorks.some(
     ({ kind }) => kind === "foregroundSubagent",
   );
@@ -3261,13 +3262,13 @@ export function SessionPane({
             selection={snapshot.config.modelSelection ?? null}
             pending={modelSelectionPending}
             compactLabel
+            browseOnly={modelBusy}
             disabled={
               !runtimeReady ||
               !remoteAvailable ||
               !interactionEnabled ||
               readOnly ||
-              pendingSend ||
-              !snapshot.availability.switchModelConfig.allowed
+              (!modelBusy && (pendingSend || !snapshot.availability.switchModelConfig.allowed))
             }
             focusSelectorOnClose={`[data-testid="${TID_V4_COMPOSER_INPUT}"]`}
             onSelect={(next) =>
@@ -3290,14 +3291,13 @@ export function SessionPane({
             value={snapshot?.config.roleModels}
             revision={snapshot?.revision}
             lockedRole={reviewActive ? "slow" : undefined}
+            browseOnly={modelBusy && !reviewActive}
             disabled={
               !runtimeReady ||
               !remoteAvailable ||
               !interactionEnabled ||
               readOnly ||
-              snapshot?.sessionId !== sessionId ||
-              snapshot.control.phase === "prewarming" ||
-              (snapshot.control.phase === "running" && !reviewActive)
+              snapshot?.sessionId !== sessionId
             }
             onApply={async (roleModels, revision) => {
               if (revision === undefined) throw new Error("当前会话不可用。");

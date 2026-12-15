@@ -21,6 +21,7 @@ interface RoleModelsProps {
   value?: RoleModels;
   revision?: number;
   disabled?: boolean;
+  browseOnly?: boolean;
   lockedRole?: keyof RoleModels;
   onApply: (roles: RoleModels, revision: number | undefined) => Promise<void>;
 }
@@ -44,6 +45,7 @@ function RoleModelPicker({
   batch = false,
   selected,
   disabled,
+  browseOnly,
   onSelect,
 }: {
   groups: readonly ModelSelectGroup[];
@@ -51,6 +53,7 @@ function RoleModelPicker({
   batch?: boolean;
   selected?: string;
   disabled: boolean;
+  browseOnly: boolean;
   onSelect: (model: string | undefined) => void;
 }) {
   const split = selected?.indexOf("/") ?? -1;
@@ -68,7 +71,7 @@ function RoleModelPicker({
     <div className="grid min-w-0 gap-1 text-ui-caption">
       <span>{label}</span>
       <ModelConfigSelect
-        composerOptions={modelOnlyOptions}
+        composerOptions={{ ...modelOnlyOptions, browseOnly }}
         modelGroups={groups}
         normalizedValue={normalizedValue}
         triggerLabel={triggerLabel}
@@ -103,10 +106,13 @@ export function ConversationRoleModels({
   value,
   revision,
   disabled,
+  browseOnly = false,
   lockedRole,
   onApply,
 }: RoleModelsProps) {
-  const [edit, setEdit] = useState<{ roles: RoleModels; revision?: number } | null>(null);
+  // 回复中版本持续推进。仅浏览时跟随快照，实际编辑后再固定草稿和版本。
+  const [draft, setEdit] = useState<{ roles: RoleModels; revision?: number } | "view" | null>(null);
+  const edit = draft === "view" ? { roles: value ?? {}, revision } : draft;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const groups = useMemo(
@@ -117,7 +123,8 @@ export function ConversationRoleModels({
     [catalog],
   );
 
-  const fieldsDisabled = saving || disabled === true;
+  const pickerDisabled = saving || disabled === true;
+  const fieldsDisabled = pickerDisabled || browseOnly;
 
   function setEditableRoles(model?: string) {
     if (!edit) return;
@@ -150,7 +157,7 @@ export function ConversationRoleModels({
       onOpenChange={(open) => {
         if (saving) return;
         setError("");
-        setEdit(open ? { roles: value ?? {}, revision } : null);
+        setEdit(open ? "view" : null);
       }}
     >
       <DialogTrigger asChild>
@@ -172,7 +179,7 @@ export function ConversationRoleModels({
           <DialogHeader>
             <DialogTitle>配置角色模型</DialogTitle>
             <DialogDescription>
-              仅影响此会话的后续回合，不改变主模型。
+              {browseOnly ? "回复中仅可查看，结束后可修改。" : "仅影响此会话的后续回合，不改变主模型。"}
               {lockedRole ? `当前评审正在使用 ${lockedRole.toUpperCase()}，结束后可修改。` : null}
             </DialogDescription>
           </DialogHeader>
@@ -181,7 +188,8 @@ export function ConversationRoleModels({
               groups={groups}
               label="批量选择"
               batch
-              disabled={fieldsDisabled}
+              disabled={pickerDisabled}
+              browseOnly={browseOnly}
               onSelect={(model) => {
                 if (model) setEditableRoles(model);
               }}
@@ -193,7 +201,8 @@ export function ConversationRoleModels({
                   groups={groups}
                   label={role.toUpperCase()}
                   selected={edit.roles[role]}
-                  disabled={fieldsDisabled || role === lockedRole}
+                  disabled={pickerDisabled || role === lockedRole}
+                  browseOnly={browseOnly}
                   onSelect={(model) => {
                     const roles = { ...edit.roles };
                     if (model) roles[role] = model;

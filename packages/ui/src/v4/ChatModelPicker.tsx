@@ -16,6 +16,7 @@ export function ChatModelPicker({
   selection,
   pending,
   disabled,
+  browseOnly = false,
   focusSelectorOnClose,
   onSelect,
 }: {
@@ -24,6 +25,7 @@ export function ChatModelPicker({
   selection: ModelSelection | null;
   pending: boolean;
   disabled: boolean;
+  browseOnly?: boolean;
   focusSelectorOnClose: string;
   onSelect: (selection: ModelSelection) => void;
 }) {
@@ -62,6 +64,7 @@ export function ChatModelPicker({
       contentAlign="end"
       focusSelectorOnClose={focusSelectorOnClose}
       composerOptions={{
+        browseOnly,
         keepThoughtLabel: compactLabel,
         providerLabel: intl.formatMessage({ id: "chat.toolbar.combined.provider" }),
         modelsLabel: intl.formatMessage({ id: "chat.toolbar.combined.models" }),

@@ -4,9 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
   type ComponentType,
@@ -41,7 +39,9 @@ import {
 import { conversationCommand, submitConversationCommand, useChatInput } from "./useChatInput.js";
 import { useCommandCatalog } from "./useCommandCatalog.js";
 import { useConversation } from "./useConversation.js";
+import { ChatSidebarFooter, useChatAppearance } from "./ChatAppearance.js";
 import { useChatViewport } from "./useChatViewport.js";
+import { useSessionNavigation } from "./useSessionNavigation.js";
 import { useRecentSessions } from "./useRecentSessions.js";
 
 const connectionLabels = {
@@ -56,6 +56,7 @@ const ChildComposer = memo(ConversationAgentComposer);
 const chatInputSelector = '[data-testid="web-chat-input"]';
 
 function ChatPane({
+  theme,
   input,
   connection,
   draftNamespace,
@@ -66,6 +67,7 @@ function ChatPane({
   LevelPicker,
   headerActions,
 }: {
+  theme: ReturnType<typeof useChatAppearance>["theme"];
   input: ReturnType<typeof useChatInput>;
   connection: AgentConnection | null;
   draftNamespace: string;
@@ -122,7 +124,7 @@ function ChatPane({
       // 子视图只展示行；不提供可定位普通会话的运行或命令上下文。
       sessionId: viewingChild ? undefined : sessionId,
       logEpoch: viewingChild ? undefined : logEpoch,
-      theme: "zai-dark",
+      theme,
       codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
       messageStreamShowTodos: true,
       messageStreamShowReasoning: true,
@@ -137,7 +139,7 @@ function ChatPane({
               )
           : undefined,
     }),
-    [connection, workspacePath, workspaceIdentity, viewingChild, sessionId, logEpoch],
+    [connection, workspacePath, workspaceIdentity, viewingChild, sessionId, logEpoch, theme],
   );
   const [error, setError] = useState("");
   const [switchingModel, setSwitchingModel] = useState(false);
@@ -335,7 +337,7 @@ function ChatPane({
             disabled={!conversation.ready || busy || switchingModel || Boolean(draft.receipt)}
             setError={setError}
             onDeleted={() => {
-              input.select(null);
+              input.returnAfterDelete(target, conversation.statusSnapshot?.config);
               onActivity();
             }}
           />
@@ -395,7 +397,7 @@ function ChatPane({
             input={input}
             connection={connection}
             conversation={conversation}
-            disabled={busy || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)}
+            disabled={target ? !canSwitchModel : Boolean(draft.receipt)}
             setPending={setSwitchingModel}
           />
         ) : (
@@ -404,7 +406,8 @@ function ChatPane({
               catalog={connection.modelCatalog}
               selection={selectedModel}
               pending={switchingModel}
-              disabled={busy || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)}
+              browseOnly={busy}
+              disabled={!busy && (Boolean(draft.receipt) || Boolean(target && !canSwitchModel))}
               focusSelectorOnClose={chatInputSelector}
               onSelect={selectModel}
             />
@@ -591,6 +594,7 @@ function ChatPane({
 }
 
 export interface ChatAppProps {
+  swipeToOpenSessions?: boolean;
   observeTurn?: boolean;
   /** 默认使用浏览器同源连接；null 表示宿主尚未提供连接。 */
   connect?: ChatConnectionFactory | null;
@@ -602,6 +606,7 @@ export interface ChatAppProps {
 }
 
 export function ChatApp({
+  swipeToOpenSessions,
   observeTurn,
   LevelPicker,
   connect,
@@ -623,11 +628,10 @@ export function ChatApp({
     });
     return () => subscription.dispose();
   }, [connection, selectedId, observeTurn]);
+  const appearance = useChatAppearance();
   const { compact, shellRef } = useChatViewport();
-  const [showSessions, setShowSessions] = useState(false);
-  const openSessionsButton = useRef<HTMLButtonElement>(null);
-  const closeSessionsButton = useRef<HTMLButtonElement>(null);
-  const sessionsWereVisible = useRef(false);
+  const { showSessions, setShowSessions, openSessionsButton, closeSessionsButton, gestures } =
+    useSessionNavigation(compact, swipeToOpenSessions);
   const connectionAction =
     status === "unconfigured" && onConfigureConnection ? (
       <button type="button" onClick={onConfigureConnection}>
@@ -641,20 +645,12 @@ export function ChatApp({
   const showMobileConnectionLabel =
     status !== "connected" && !(status === "unconfigured" && connectionAction);
 
-  useLayoutEffect(() => {
-    if (compact && showSessions) {
-      closeSessionsButton.current?.focus();
-    } else if (compact && sessionsWereVisible.current) {
-      openSessionsButton.current?.focus();
-    }
-    sessionsWereVisible.current = compact && showSessions;
-  }, [compact, showSessions]);
-
   return (
     <div
       ref={shellRef}
       className="chat-shell"
       data-mobile-view={showSessions ? "sessions" : "chat"}
+      {...gestures}
     >
       <aside
         className="chat-sidebar"
@@ -747,13 +743,16 @@ export function ChatApp({
             }}
           />
         </nav>
-        <div className="connection-status" role="status">
-          <span className={`status-dot ${status}`} aria-hidden="true" />
-          {connectionLabels[status]}
-          {connectionAction}
-        </div>
+        <ChatSidebarFooter appearance={appearance}>
+          <div className="connection-status" role="status">
+            <span className={`status-dot ${status}`} aria-hidden="true" />
+            {connectionLabels[status]}
+            {connectionAction}
+          </div>
+        </ChatSidebarFooter>
       </aside>
       <ChatPane
+        theme={appearance.theme}
         key={input.draftKey}
         input={input}
         connection={connection}

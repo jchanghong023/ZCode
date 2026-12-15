@@ -12,6 +12,7 @@ import {
   type CommandKey,
   type CommandPayloadMap,
   type CommandEnvelope,
+  type ConversationSnapshot,
   type ReturnedConversationInput,
   type RoleModels,
 } from "@zcode/shared/zcode-protocol-v4";
@@ -492,6 +493,33 @@ export function useChatInput(
     draftRoleModels: state.draftRoleModels,
     setDraftRoleModels: (draftRoleModels: RoleModels) =>
       setState((current) => ({ ...current, draftRoleModels })),
+    returnAfterDelete: (
+      deleted: ZCodeAgentSessionTarget,
+      config?: ConversationSnapshot["config"],
+    ) =>
+      setState((current) => {
+        // 删除后返回原草稿，不走顶部「新建会话」的目录继承逻辑。否则「新建任务」
+        // 选中的根外项目只剩路径，模型读取和首发都会因缺少原历史标识被拒绝。
+        if (draftKeyOf(current.target) !== draftKeyOf(deleted)) return current;
+        const draft = current.drafts[""];
+        const hasInput = draft?.text || draft?.files?.length || draft?.receipt;
+        return {
+          ...current,
+          target: null,
+          viewVersion: current.viewVersion + 1,
+          // 只复制已确认的临时选择；继承默认的行仍由目录解析，不覆盖另一份待发草稿。
+          ...(!hasInput &&
+            config && {
+              draftModel: config.modelOverridden === false ? null : (config.modelSelection ?? null),
+              draftRoleModels: config.roleModels,
+            }),
+          // 若被删的正是项目来源，不能再用该记录证明目录可用，也不能让待发内容悄悄换目录。
+          ...(current.historyProjectSessionId === deleted.sessionId && {
+            directory: hasInput ? current.directory : ".",
+            historyProjectSessionId: undefined,
+          }),
+        };
+      }),
     select: (target: ZCodeAgentSessionTarget | null) =>
       setState((current) => {
         if (draftKeyOf(current.target) === draftKeyOf(target)) return current;

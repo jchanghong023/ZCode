@@ -249,6 +249,11 @@ function hasRealUserInput(session: SessionRecord): boolean {
 
 export class NativeZCodeAgentService implements IZCodeAgentService {
   private readonly storage: NativeStorage;
+  private readonly chatReady = new WeakMap<
+    ActiveTurn,
+    ReturnType<typeof Promise.withResolvers<void>>
+  >();
+  private readonly modelWrites = new WeakMap<SessionRecord, Promise<void>>();
   private readonly guideDispatch = new WeakMap<SessionRecord, () => void>();
   private readonly renames = new Map<
     string,
@@ -1414,6 +1419,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           onReady: (config) => {
             if (!current()) return;
             Object.assign(session.config, config);
+            this.chatReady.get(owner)?.resolve();
             this.patchState(session, { config: { ...session.config } });
             // 引导输入在 SDK 确认已交付前始终停留于原队列。
             const send = () => {
@@ -1772,6 +1778,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       },
     };
     session.activeTurn = owner;
+    if (this.standalone) this.chatReady.set(owner, Promise.withResolvers<void>());
     void this.runTurn(session, input, owner)
       .catch((error: unknown) => {
         ompLog.warn(undefined, "OMP turn rejected outside settlement", {
@@ -1780,6 +1787,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       })
       .finally(async () => {
         try {
+          this.chatReady.get(owner)?.resolve();
           await input.writer?.close();
         } catch {
           // 关闭失败不改变已结算的回合。
@@ -2204,6 +2212,20 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     this.startTurn(session, input);
   }
 
+  private resolveModelConfig(
+    session: SessionRecord,
+    payload: CommandPayloadMap["switchModelConfig"],
+  ) {
+    const selected = {
+      providerId: payload.provider,
+      modelId: payload.model,
+      options: { reasoningLevel: payload.thought },
+    };
+    return payload.restoreDefault
+      ? this.production.engine.chatDefaultConfig(session.chatDirectory)
+      : this.production.engine.config(selected, session.chatDirectory);
+  }
+
   private handleEnvelope(
     envelope: CommandEnvelope,
     directory?: string,
@@ -2277,6 +2299,20 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         this.renameSession(session, payload.title);
         return this.ackAccepted(envelope);
       }
+      case "switchRoleModels":
+      case "switchModelConfig":
+        return this.commitModelCommand(session, envelope);
+      default:
+        throw new Error("未装配已公开的 Web 会话命令。");
+    }
+  }
+
+  private commitModelCommand(
+    session: SessionRecord,
+    envelope: CommandEnvelope,
+    liveConfig?: NonNullable<ReturnType<OmpEngine["config"]>>,
+  ): CommandAck {
+    switch (envelope.type) {
       case "switchRoleModels": {
         this.business?.assertNativeWritable(session.sessionId);
         const { roleModels } = envelope.payload as CommandPayloadMap["switchRoleModels"];
@@ -2288,7 +2324,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           const model = roleModels[role];
           if (model === previous?.[role]) continue;
           // 普通回合可在工具调用中选用任意角色；独立评审仅消费 slow。
-          if (active && (!active.documentReview || role === "slow"))
+          if (active && !this.standalone && (!active.documentReview || role === "slow"))
             return this.reject(
               envelope,
               session,
@@ -2304,6 +2340,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         if (!changed) return this.ackAccepted(envelope);
         if (!this.production.engine.supportsRoleModels(changedOverrides, session.chatDirectory))
           return this.rejectUnsupported(envelope, session);
+        if (this.standalone && active)
+          this.production.engine.switchLiveChatRoles(session.sessionId, roleModels);
         session.config = { ...session.config, roleModels };
         this.patchState(session, { config: session.config });
         return this.ackAccepted(envelope);
@@ -2314,16 +2352,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         const payload = envelope.payload as CommandPayloadMap["switchModelConfig"];
         if (payload.restoreDefault && !this.standalone)
           return this.rejectUnsupported(envelope, session);
-        const selected = {
-          providerId: payload.provider,
-          modelId: payload.model,
-          options: { reasoningLevel: payload.thought },
-        };
-        const chatConfig = payload.restoreDefault
-          ? this.production.engine.chatDefaultConfig(session.chatDirectory)
-          : this.production.engine.config(selected, session.chatDirectory);
+        const chatConfig = liveConfig ?? this.resolveModelConfig(session, payload);
         if (!chatConfig) return this.rejectUnsupported(envelope, session);
-        if (session.activeTurn)
+        if (session.activeTurn && !liveConfig)
           return this.reject(envelope, session, "guard.session.busy", "当前回合结束后可切换模型。");
         this.business?.prepareNativeInput(session.sessionId);
         this.applyNativeBinding(session);
@@ -2340,22 +2371,23 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         const modelChanged =
           previous.provider !== chatConfig.provider || previous.model !== chatConfig.model;
         const thoughtChanged = previous.thought !== chatConfig.thought;
-        session.usage = {
-          ...session.usage,
-          activeModel: modelChanged ? undefined : session.usage.activeModel,
-          effectiveThinkingLevel:
-            modelChanged || thoughtChanged ? undefined : session.usage.effectiveThinkingLevel,
-          contextWindow: modelChanged
-            ? contextWindow?.cache
-              ? {
-                  usedTokens: null,
-                  maxTokens: null,
-                  autoCompactThresholdTokens: null,
-                  cache: contextWindow.cache,
-                }
-              : null
-            : contextWindow,
-        };
+        if (!liveConfig)
+          session.usage = {
+            ...session.usage,
+            activeModel: modelChanged ? undefined : session.usage.activeModel,
+            effectiveThinkingLevel:
+              modelChanged || thoughtChanged ? undefined : session.usage.effectiveThinkingLevel,
+            contextWindow: modelChanged
+              ? contextWindow?.cache
+                ? {
+                    usedTokens: null,
+                    maxTokens: null,
+                    autoCompactThresholdTokens: null,
+                    cache: contextWindow.cache,
+                  }
+                : null
+              : contextWindow,
+          };
         this.patchState(session, { config: { ...session.config }, usage: session.usage });
         // 重选同一配置以前也会追加边界；只记录实际变化，档位变化必须有真实来源。
         if (!modelChanged && !thoughtChanged) return this.ackAccepted(envelope);
@@ -3178,11 +3210,15 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           workspace: requestWorkspace,
           allowSeed: false,
         });
-        if (
-          session.chatDirectory &&
-          envelope.baseRevision === session.revision &&
-          !session.activeTurn
-        ) {
+        const pending = this.modelWrites.get(session);
+        if (pending) {
+          await pending;
+          const duplicate = replay();
+          if (duplicate) return duplicate;
+        }
+        if (session.chatDirectory && envelope.baseRevision === session.revision) {
+          const owner = session.activeTurn;
+          const configBefore = session.config;
           const refreshDefaults =
             envelope.type === "switchModelConfig" &&
             (envelope.payload as CommandPayloadMap["switchModelConfig"]).restoreDefault === true;
@@ -3213,6 +3249,62 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
                 ),
               )
             );
+          }
+          if (owner) {
+            // 启动期等同一回合发布原生会话。流式用量也会推进 revision；
+            // 入场已核对版本，等待期间再核对回合和配置归属，不把用量刷新当作配置冲突。
+            await this.chatReady.get(owner)?.promise;
+            const pendingWrite = this.modelWrites.get(session);
+            if (pendingWrite) await pendingWrite;
+            const duplicate = replay();
+            if (duplicate) return duplicate;
+            if (
+              session.activeTurn !== owner ||
+              session.config !== configBefore ||
+              this.runtime.sessions.get(session.sessionId) !== session ||
+              owner.controller.signal.aborted
+            )
+              return remember(
+                this.reject(
+                  envelope,
+                  session,
+                  "proto.staleRevision",
+                  "会话状态已变化，请重新选择。",
+                ),
+              );
+            const done = Promise.withResolvers<void>();
+            this.modelWrites.set(session, done.promise);
+            try {
+              let liveConfig: ReturnType<OmpEngine["config"]> | undefined;
+              if (envelope.type === "switchModelConfig") {
+                liveConfig = this.resolveModelConfig(
+                  session,
+                  envelope.payload as CommandPayloadMap["switchModelConfig"],
+                );
+                if (!liveConfig) return remember(this.rejectUnsupported(envelope, session));
+                try {
+                  await this.production.engine.switchLiveChatModel(session.sessionId, liveConfig);
+                } catch {
+                  return remember(
+                    this.reject(
+                      envelope,
+                      session,
+                      "fault.omp.modelUnavailable",
+                      "OMP 未能切换模型，请重新读取。",
+                    ),
+                  );
+                }
+              }
+              return this.storage.transaction(() => {
+                this.storage.checkpoint(session);
+                return remember(
+                  this.commitModelCommand(session, envelope, liveConfig ?? undefined),
+                );
+              });
+            } finally {
+              this.modelWrites.delete(session);
+              done.resolve();
+            }
           }
         }
       }

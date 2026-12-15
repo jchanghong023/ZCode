@@ -20,6 +20,7 @@ import {
   newChatContext,
   openRecent,
   projectPicker,
+  selectModel,
 } from "./chat-browser.ts";
 import {
   loadNativeTerminal,
@@ -427,6 +428,40 @@ test("另一匿名浏览器可永久删除共享会话，两端历史和原生�
     expect(await readNativeJournals(agentSessions, [workspace])).toEqual([]);
   } finally {
     await independent.close();
+  }
+});
+
+test("历史项目新建任务连续删除后，不刷新即可按当前模型在原目录首发", async ({ page, isMobile }) => {
+  test.setTimeout(90_000);
+  const { home, workspace, configRoot } = e2ePaths("yellow");
+  const { start } = await loadNativeTerminal();
+  const outside = await realpath(await mkdtemp(join(dirname(workspace), "delete-outside-")));
+  const terminal = start({ cwd: outside, home, configRoot, prompt: "Keep project history" });
+  try {
+    await terminal.expectOutput(reply);
+    await terminal.quit();
+  } finally {
+    await terminal.dispose();
+  }
+  await page.goto("/chat");
+  const chat = chatPage(page, isMobile, outside);
+  await openRecent(page, isMobile);
+  await activate(page.getByRole("button", { name: `新建任务：${outside}`, exact: true }), isMobile);
+  await chat.send(original);
+  await chat.expectTurn(original, 1);
+  await selectModel(page, isMobile, "zcode-tools");
+  const model = page.getByRole("main").getByRole("button", { name: /^选择模型(?: |$)/ });
+  await expect(model).toContainText("zcode-tools");
+  for (let round = 0; round < 2; round++) {
+    await activate(page.getByRole("button", { name: "删除会话", exact: true }), isMobile);
+    await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
+    await expect(page.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+    await expect(model).toContainText("zcode-tools");
+    await chat.send("Chat E2E controls selected model");
+    await expect(chat.message("Chat controls selected model: zcode-tools.")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByRole("main").locator(":scope > header")).toContainText(outside);
   }
 });
 

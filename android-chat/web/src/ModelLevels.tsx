@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useContext, createContext } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useContext, createContext } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronDown, ChevronRight, Monitor, RefreshCw, X } from "lucide-react";
 import type {
@@ -92,19 +92,23 @@ function ModelLevels(props: LevelProps) {
     }
   }
   const [recent, setRecent] = useState(readRecent);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const node = dialog.current!;
     node.showModal();
     return () => node.close();
   }, [open]);
+  // 同一会话打开面板时只在后台核对目录。原先每次点按都清空已预读的四行，
+  // 弹层会先缩成加载提示，再等 OMP 返回后撑开。只有读取范围或默认版本变化才丢弃旧值。
+  useLayoutEffect(() => {
+    setData(undefined);
+    setPending(false);
+  }, [service, workspacePath, workspaceIdentity, sessionId, historyProjectSessionId, modelVersion]);
   useEffect(() => {
     const controller = new AbortController();
     current.current = controller;
-    setPending(false);
     setError("");
     setReading(false);
-    setData(undefined);
     if (service && !chatScopeMissing(workspacePath)) {
       setReading(true);
       const request =
@@ -140,7 +144,7 @@ function ModelLevels(props: LevelProps) {
     reload,
   ]);
 
-  const busy = pending || reading;
+  const busy = pending || !data;
   const selected = (role: ModelLevelRole) => (data ? resolveChoice(data, role, chat) : undefined);
   const modified = (role: ModelLevelRole) =>
     !!chat && (role === "default" ? chat.mainOverridden : !!chat.roles[role]);
@@ -197,9 +201,7 @@ function ModelLevels(props: LevelProps) {
           aria-label="当前会话模型"
           aria-haspopup="dialog"
           className="chat-model-trigger level-trigger"
-          disabled={blocked}
           onClick={() => {
-            setRecent(readRecent());
             setOpen(true);
             if (!reading) setReload((n) => n + 1);
           }}
@@ -267,7 +269,7 @@ function ModelLevels(props: LevelProps) {
                 )}
               </div>
             )}
-            {reading && (
+            {reading && !data && (
               <p role="status" className="level-loading">
                 读取模型中…
               </p>
@@ -304,7 +306,10 @@ function ModelLevels(props: LevelProps) {
                           className="level-row"
                           key={role}
                           disabled={busy || blocked || !!error}
-                          onClick={() => edit(role)}
+                          onClick={() => {
+                            setRecent(readRecent());
+                            edit(role);
+                          }}
                         >
                           <span className="level-role">
                             {labels[role]}

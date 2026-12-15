@@ -167,7 +167,8 @@ export function projectSessionExecution(
   session: SessionRecord,
   switchModelConfigAllowed: boolean,
 ): Pick<ConversationSnapshot, "control" | "availability" | "inputRouting" | "queue"> {
-  const canSwitchModel = switchModelConfigAllowed && session.activeTurn === null;
+  const canSwitchModel =
+    switchModelConfigAllowed && (session.activeTurn === null || !!session.chatDirectory);
   const unsupported = {
     allowed: false,
     reasonCode: "fault.command.capabilityUnsupported",

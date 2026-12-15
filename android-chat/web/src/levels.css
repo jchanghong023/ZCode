@@ -14,7 +14,7 @@
   font-size: 16px;
   line-height: 1.4;
   overscroll-behavior: contain;
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 .level-dialog[open] {
   display: flex;
@@ -46,6 +46,7 @@
 }
 .level-dialog button:active:not(:disabled) {
   background: var(--selected);
+  color: var(--foreground);
 }
 .level-dialog svg,
 .level-trigger svg {
@@ -250,7 +251,8 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 0 0 0 14px;
+  padding-inline: 14px 4px;
+  box-shadow: inset 0 0 0 1px var(--color-input-border);
   color: var(--subtle);
   background: var(--panel);
   border-radius: 13px;
@@ -298,14 +300,24 @@
   border-color: transparent;
   font-weight: 600;
 }
+.level-providers button:focus-visible {
+  border-radius: 18px;
+}
 .level-results {
   flex: 1;
+  touch-action: pan-y pinch-zoom;
   padding-bottom: 12px;
 }
 .level-results h3 {
   margin: 12px 4px 5px;
   color: var(--subtle);
   font-size: 14px;
+}
+.level-results > p {
+  padding: 24px 12px;
+  text-align: center;
+  line-height: 1.5;
+  text-wrap: balance;
 }
 .level-option {
   padding: 11px 12px;
@@ -352,13 +364,22 @@
 .level-efforts {
   margin-top: 12px;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 7px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
-.level-efforts:is([data-count="2"], [data-count="4"], [data-count="7"], [data-count="8"]) {
+.level-efforts:is([data-count="1"], [data-count="2"], [data-count="4"], [data-count="7"], [data-count="8"]) {
   grid-template-columns: repeat(auto-fit, minmax(max(58px, 22%), 1fr));
 }
+/* 五档在普通手机上排成一行，小屏或大字时按可用宽度换行。 */
+.level-efforts[data-count="5"] {
+  display: flex;
+  flex-wrap: wrap;
+}
+.level-efforts[data-count="5"] button {
+  flex: 1 0 3.5em;
+}
 .level-efforts button {
+  overflow-wrap: anywhere;
   border-radius: 10px;
   background: var(--panel);
   font-size: 15px;
@@ -385,11 +406,28 @@
   .level-providers {
     padding-block: 0;
   }
-  .level-dialog:has(.level-search:focus-within) .level-footer {
-    display: none;
+  /* 收起软键盘后搜索框仍可保持焦点，不能据此隐藏档位和恢复操作。 */
+  .level-footer {
+    padding-block: 6px max(6px, env(safe-area-inset-bottom));
+    max-height: 32dvh;
+  }
+  .level-efforts {
+    margin-top: 6px;
+  }
+}
+@media (max-height: 340px) {
+  /* 横屏叠加输入法时允许整个面板滚动，保留可点按的结果区。 */
+  .level-dialog {
+    overflow-y: auto;
+  }
+  .level-results,
+  .level-body {
+    min-height: 112px;
+    overscroll-behavior: auto;
   }
   .level-footer {
-    max-height: 32dvh;
+    flex: none;
+    max-height: none;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

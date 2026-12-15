@@ -223,7 +223,8 @@ export function ChatRoleModels({
       catalog={connection?.modelCatalog ?? null}
       value={target ? roleModels : input.draftRoleModels}
       revision={revision}
-      disabled={!connection || busy || Boolean(input.draft.receipt) || (Boolean(target) && !ready)}
+      browseOnly={busy}
+      disabled={!connection || (!busy && Boolean(input.draft.receipt)) || (Boolean(target) && !ready)}
       onApply={async (roleModels, revision) => {
         if (!target) {
           input.setDraftRoleModels(roleModels);

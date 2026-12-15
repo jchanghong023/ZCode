@@ -282,7 +282,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
       const itemKey = item.key;
       const commonProps = {
         // 保留面板时必须禁用选项，避免 ACK 在途的点击被上层屏障静默丢弃。
-        disabled: Boolean(pending),
+        disabled: Boolean(pending || composerOptions?.browseOnly),
         "data-model-option-locked": itemLocked ? "true" : undefined,
         "data-model-option-selected": itemSelected ? "true" : undefined,
         "data-testid": testId(TID_CHAT_MODEL_SELECT_ITEM, item.value),

@@ -477,7 +477,7 @@ async function waitForStream(chat: Chat, prompt: string) {
     timeout: 30_000,
   });
   await expect(chat.stop).toBeEnabled();
-  await expect(chat.model).toBeDisabled();
+  await expect(chat.model).toBeEnabled();
 }
 
 function rpcFrame(frame: string | Buffer) {
@@ -533,6 +533,21 @@ test("触控发送或桌面发送与 Enter 依次接纳忙时引导；停止按�
   await waitForReply(chat, title);
   await send(chat, slowPrompt);
   await waitForStream(chat, slowPrompt);
+  await activate(chat.model, isMobile);
+  await expect(page.getByRole("slider", { name: "思考强度" })).toBeDisabled();
+  await openModelProvider(page, isMobile, "vidaimock-e2e-alternate");
+  await expect(page.getByRole("menuitemradio", { name: "zcode-tools" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await activate(chat.main.getByRole("button", { name: "配置角色模型" }), isMobile);
+  const roles = page.getByRole("dialog", { name: "配置角色模型" });
+  await expect(roles.getByRole("button", { name: "应用", exact: true })).toBeDisabled();
+  await activate(roles.getByRole("button", { name: "批量选择" }), isMobile);
+  await openModelProvider(page, isMobile, "vidaimock-e2e");
+  await expect(page.getByRole("menuitemradio", { name: "zcode-tools" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(roles).toBeHidden();
+  await expect(chat.stop).toBeEnabled();
 
   await send(chat, first);
   await expect(chat.pending.getByText(first, { exact: true })).toBeVisible();

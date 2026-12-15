@@ -27,9 +27,10 @@
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--line);
-  border-bottom: 0;
-  border-radius: 16px 16px 0 0;
+  border: 0;
+  border-radius: 22px 22px 0 0;
+  font-size: var(--text-ui-lg);
+  line-height: 1.4;
   background: var(--panel);
   color: var(--foreground);
 }
@@ -40,26 +41,32 @@
 
 .android-chat-settings-form {
   display: grid;
-  gap: 16px;
-  padding: 12px 20px max(20px, env(safe-area-inset-bottom));
+  /* 长主机名和连接错误不能撑宽整张表单，把保存按钮挤出屏幕。 */
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: 12px;
+  padding: 8px 20px max(20px, env(safe-area-inset-bottom));
 }
 
 .android-chat-settings-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-inline-end: -12px;
 }
 
 .android-chat-settings-header h2 {
   margin: 0;
-  font-size: var(--text-ui-lg);
+  font-size: var(--text-ui-xl);
   font-weight: 600;
 }
 
 .android-chat-profiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  padding: 4px;
+  background: var(--sidebar);
+  border-radius: 14px;
 }
 
 .android-chat-profiles button,
@@ -67,26 +74,33 @@
 .android-chat-address-field input {
   min-height: 48px;
   padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--subtle) 60%, var(--panel));
-  border-radius: 8px;
+  border: 1px solid var(--color-input-border);
+  border-radius: 10px;
   font: inherit;
 }
 
 .android-chat-profiles button {
+  border-color: transparent;
   background: transparent;
   color: var(--subtle);
   cursor: pointer;
 }
 
 .android-chat-profiles button[aria-pressed="true"] {
-  border-color: var(--focus);
   background: var(--selected);
-  color: var(--foreground);
+  color: var(--focus);
+  font-weight: 600;
 }
 
 .android-chat-discovery {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+}
+
+.android-chat-discovery-header span,
+.android-chat-address-field label {
+  font-weight: 600;
 }
 
 .android-chat-discovery-header {
@@ -114,13 +128,15 @@
 .android-chat-discovery p {
   margin: 0;
   color: var(--subtle);
+  font-size: var(--text-ui-base);
 }
 
 .android-chat-found-server {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
   min-height: 48px;
   padding: 8px 12px;
   border: 1px solid var(--line);
@@ -136,28 +152,23 @@
   background: var(--selected);
 }
 
-.android-chat-found-server strong {
-  overflow-wrap: anywhere;
-}
-
 .android-chat-found-server span {
-  flex: none;
+  min-width: 0;
+  font-size: var(--text-ui-base);
   color: var(--subtle);
   font-variant-numeric: tabular-nums;
 }
 
 .android-chat-address-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-}
-
-.android-chat-address-field label {
-  font-weight: 500;
 }
 
 .android-chat-address-field input {
   width: 100%;
   min-width: 0;
+  caret-color: var(--focus);
   background: var(--background);
   color: var(--foreground);
 }
@@ -173,20 +184,26 @@
 .android-chat-address-field p,
 .android-chat-connection-error {
   margin: 0;
+  font-size: var(--text-ui-base);
+  line-height: 1.5;
   color: var(--error);
 }
 
 .android-chat-address-field .android-chat-address-hint {
   color: var(--subtle);
-  font-size: 0.875rem;
 }
 
 .android-chat-save {
+  margin-top: 4px;
   border-color: transparent;
   background: var(--color-primary);
   color: var(--color-primary-foreground);
   font-weight: 600;
   cursor: pointer;
+}
+
+.android-chat-settings button:active:not(:disabled) {
+  filter: brightness(0.85);
 }
 
 .android-chat-settings :disabled {

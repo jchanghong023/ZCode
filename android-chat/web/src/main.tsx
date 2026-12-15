@@ -270,6 +270,7 @@ function AndroidChat() {
           connect={connect}
           draftScope={chatScope}
           observeTurn
+          swipeToOpenSessions
           writeClipboardText={writeNativeClipboard}
           onConfigureConnection={openSettings}
           headerActions={(models) => (
