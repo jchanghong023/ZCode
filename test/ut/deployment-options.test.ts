@@ -29,6 +29,7 @@ it("shows startup usage even when the environment would prevent startup", () => 
   });
   expect(result.status).toBe(0);
   expect(result.stdout).toMatch(/^prod .*--apiPort.*--webPort/m);
+  expect(result.stdout).toContain("--computer");
 });
 
 it.each([

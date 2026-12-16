@@ -41,7 +41,7 @@ import { useConversation } from "./useConversation.js";
 import { ChatSidebarFooter, useChatAppearance } from "./ChatAppearance.js";
 import { useChatViewport } from "./useChatViewport.js";
 import { useSessionNavigation } from "./useSessionNavigation.js";
-import { useRecentSessions } from "./useRecentSessions.js";
+import { useRecentSessionFilter, useRecentSessions } from "./useRecentSessions.js";
 
 const connectionLabels = {
   connecting: "正在连接",
@@ -548,6 +548,7 @@ export function ChatApp({
   const { compact, shellRef } = useChatViewport(phoneApp);
   const { showSessions, setShowSessions, openSessionsButton, closeSessionsButton, gestures } =
     useSessionNavigation(compact, swipeToOpenSessions);
+  const filter = useRecentSessionFilter(recent.list, !compact || showSessions);
   const connectionAction =
     status === "unconfigured" && onConfigureConnection ? (
       <button type="button" onClick={onConfigureConnection}>
@@ -641,12 +642,14 @@ export function ChatApp({
           {recent.status === "loading" && status !== "offline" && status !== "unconfigured" && (
             <p className="sidebar-notice">正在读取会话…</p>
           )}
-          {recent.status === "ready" && recent.list.length === 0 && (
-            <p className="sidebar-notice">发送消息后，会话会显示在这里。</p>
+          {recent.status === "ready" && filter.groups.length === 0 && (
+            <p className="sidebar-notice">
+              {filter.enabled ? "近 2 小时没有更新的会话" : "发送消息后，会话会显示在这里。"}
+            </p>
           )}
           <ChatRecentSessionGroups
             showActivityTime={phoneApp && showSessions}
-            groups={recent.list}
+            groups={filter.groups}
             selectedId={selectedId}
             showRunning={recent.showRunning}
             onCreate={(workspacePath, historyProjectSessionId) => {
@@ -660,7 +663,12 @@ export function ChatApp({
             }}
           />
         </nav>
-        <ChatSidebarFooter appearance={appearance} models={connection?.models}>
+        <ChatSidebarFooter
+          appearance={appearance}
+          models={connection?.models}
+          recentOnly={filter.enabled}
+          onToggleRecent={filter.toggle}
+        >
           <div className="connection-status" role="status">
             <span className={`status-dot ${status}`} aria-hidden="true" />
             {connectionLabels[status]}

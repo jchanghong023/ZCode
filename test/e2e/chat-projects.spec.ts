@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, toNamespacedPath } from "node:path";
+import { connectWebChatAgent } from "@zcode/client/agent";
 import { loadOmpSdk } from "../../packages/server/src/production/load-sdk.ts";
 import {
   activate,
@@ -14,7 +15,7 @@ import {
   revealByTouch,
 } from "./chat-browser.ts";
 import { readNativeJournals, type NativeJournal } from "./chat-native-terminal.ts";
-import { e2ePaths } from "./runtime.ts";
+import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
 
 const alphaPrompts = ["Chat projects E2E Alpha 1", "Chat projects E2E Alpha 2"] as const;
 const betaPrompts = ["Chat projects E2E Beta 1", "Chat projects E2E Beta 2"] as const;
@@ -216,8 +217,9 @@ test("Windows：跨项目恢复 259/260 字符原生桶中的会话并续写原�
 
 test("最近会话按活动只展示十个项目及每项目四条会话，较新的空草稿不占名额", async ({
   page,
+  browser,
   isMobile,
-}) => {
+}, testInfo) => {
   test.setTimeout(90_000);
   const { workspace, agentSessions, configRoot } = e2ePaths("yellow");
   const root = await realpath(await mkdtemp(join(workspace, "recent-cap-")));
@@ -293,6 +295,59 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
   await openRecent(page, isMobile);
   await expect(projects).toHaveText(projectOrder);
   await expect(sessions).toHaveText(sessionOrder);
+
+  // 只推进观察端时钟，续写端仍使用真实时间。
+  await using observerContext = await newChatContext(browser, testInfo);
+  const observer = await observerContext.newPage();
+  const filter = observer.getByRole("button", { name: "近 2 小时", exact: true });
+  const filtered = observer.getByRole("navigation", { name: "最近会话", exact: true });
+  const filteredProjects = filtered.getByRole("heading", { level: 3 });
+  const filteredSessions = filtered.getByRole("list").getByRole("button");
+  await test.step("近 2 小时含边界，过期后隐藏空项目，不影响草稿和目录", async () => {
+    const lifetime = new AbortController();
+    let latest: number;
+    try {
+      const url = new URL("/ws/chat", e2eWebOrigin("yellow"));
+      url.protocol = "ws:";
+      const clientId = randomUUID();
+      url.searchParams.set("clientId", clientId);
+      const { agent } = await connectWebChatAgent(url.href, { signal: lifetime.signal });
+      const { protocolVersion } = await agent.helloConversationV4();
+      await agent.initializeConversationV4({ kind: "clientHello", protocolVersion, clientId });
+      const [group] = await agent.listRecentChatSessions();
+      expect(group!.sessions[0].title).toBe(sessionOrder[0]);
+      latest = group!.sessions[0].lastActivityAt;
+    } finally {
+      lifetime.abort();
+    }
+    await observer.clock.install();
+    await observer.goto("/chat");
+    await chooseWorkspace(observer, isMobile, empty);
+    const editor = observer.getByRole("textbox", { name: "消息内容", exact: true });
+    await editor.fill(savedDraft);
+    await openRecent(observer, isMobile);
+    await expect(filteredProjects).toHaveText(projectOrder);
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
+    await filter.focus();
+    await observer.clock.pauseAt(new Date(latest + 2 * 60 * 60 * 1000));
+    await observer.keyboard.press("Space");
+    await expect(filter).toHaveAttribute("aria-pressed", "true");
+    await expect(filteredProjects).toHaveText([primary]);
+    await expect(filteredSessions).toHaveText([sessionOrder[0]!]);
+    await observer.clock.fastForward(1);
+    await observer.clock.resume();
+    await expect(filtered.getByText("近 2 小时没有更新的会话")).toBeVisible();
+    await expect(filteredProjects).toHaveCount(0);
+    await activate(filter, isMobile, 48);
+    await expect(filteredProjects).toHaveText(projectOrder);
+    await activate(filter, isMobile, 48);
+    await closeRecent(observer, isMobile);
+    await expect(editor).toHaveText(savedDraft);
+    await openRecent(observer, isMobile);
+    await expect(projectPicker(observer, isMobile)).toHaveAccessibleName(`选择项目：${empty}`);
+    await expect(filter).toHaveAttribute("aria-pressed", "true");
+  });
+
   // Resume the oldest visible conversation and let its actual new activity move it to the top.
   const resumed = sessionOrder.at(-1)!;
   const oldestSession = sessions.and(recent.getByRole("button", { name: resumed, exact: true }));
@@ -310,6 +365,16 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
   await openRecent(page, isMobile);
   await expect(projects).toHaveText(projectOrder);
   await expect(sessions).toHaveText([resumed, ...sessionOrder.slice(0, -1)]);
+
+  await test.step("旧会话有新活动后重新进入筛选结果，刷新恢复默认列表", async () => {
+    await expect(filteredProjects).toHaveText([primary]);
+    await expect(filteredSessions).toHaveText([resumed]);
+    await observer.reload();
+    await openRecent(observer, isMobile);
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
+    await expect(filteredProjects).toHaveText(projectOrder);
+    await observer.close();
+  });
 
   // A real continuation must also re-rank projects, independently of creation time.
   const promotedProject = projectOrder.at(-1)!;

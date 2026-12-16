@@ -269,17 +269,25 @@ button.workspace-chip:focus-visible,
   justify-content: space-between;
   border-top: 1px solid var(--line);
 }
-.chat-sidebar .provider-usage-trigger {
-  flex: 0 0 calc(100% - 24px);
-  justify-content: flex-start;
+.sidebar-actions {
+  display: flex;
+  flex: 0 0 100%;
+  justify-content: space-between;
+  padding: 0 8px 6px;
+}
+.sidebar-actions > button {
   min-block-size: var(--chat-touch-target, 36px);
-  margin: 0 12px 6px;
-  padding-inline: 8px;
+  padding-inline: 5px;
+  gap: 4px;
   color: var(--subtle);
 }
-.chat-sidebar .provider-usage-trigger:is(:hover, :active) {
+.sidebar-actions > button:is(:hover, :active) {
   background: var(--hover);
   color: var(--foreground);
+}
+.sidebar-actions > button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--focus);
 }
 
 .provider-usage-dialog {

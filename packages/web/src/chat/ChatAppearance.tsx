@@ -1,3 +1,5 @@
+import { Check, Clock } from "lucide-react";
+import { Button } from "@zcode/ui/button";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { ChatProviderUsage } from "./ChatProviderUsage.js";
 import type { AgentConnection } from "./useAgentConnection.js";
@@ -66,10 +68,14 @@ export function useChatAppearance() {
 export function ChatSidebarFooter({
   appearance,
   models,
+  recentOnly,
+  onToggleRecent,
   children,
 }: {
   appearance: ReturnType<typeof useChatAppearance>;
   models: AgentConnection["models"] | undefined;
+  recentOnly: boolean;
+  onToggleRecent: () => void;
   children: React.ReactNode;
 }) {
   return (
@@ -87,7 +93,13 @@ export function ChatSidebarFooter({
           <option value="dark">深色模式</option>
         </select>
       )}
-      <ChatProviderUsage models={models} compact={appearance.isMobile} />
+      <div className="sidebar-actions">
+        <ChatProviderUsage models={models} compact={appearance.isMobile} />
+        <Button type="button" variant="ghost" aria-pressed={recentOnly} onClick={onToggleRecent}>
+          {recentOnly ? <Check aria-hidden="true" /> : <Clock aria-hidden="true" />}
+          近 2 小时
+        </Button>
+      </div>
     </div>
   );
 }

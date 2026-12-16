@@ -51,11 +51,20 @@ test("项目列表滚动不移走额度入口；按账号查周期、手动刷�
     const sessions = recent.getByRole("button", { name: /^额度验收项目 \d+$/ });
     await expect(sessions).toHaveCount(10);
     const before = await expectTouchTarget(trigger, isMobile ? 48 : 0);
+    const filter = sidebar.getByRole("button", { name: "近 2 小时", exact });
+    const position = await expectTouchTarget(filter, isMobile ? 48 : 0);
+    expect(position.y).toBe(before.y);
+    expect(position.x).toBeGreaterThan(before.x);
+    await test.info().attach("项目列表底部操作", {
+      body: await sidebar.screenshot(),
+      contentType: "image/png",
+    });
     const bottom = sessions.last();
     if (isMobile) await revealByTouch(recent, bottom);
     else await bottom.scrollIntoViewIfNeeded();
     expect(await recent.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     expect(await expectTouchTarget(trigger, isMobile ? 48 : 0)).toEqual(before);
+    expect(await expectTouchTarget(filter, isMobile ? 48 : 0)).toEqual(position);
     expect(calls()).toBe(0);
 
     await activate(trigger, isMobile, 48);

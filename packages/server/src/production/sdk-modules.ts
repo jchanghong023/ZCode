@@ -22,6 +22,13 @@ export function optionalSdkModuleAvailable(from: string): boolean {
 type SdkNamespace = Record<string, any>;
 type Binding = { id: string; read: (namespace: SdkNamespace | undefined) => unknown };
 
+function computerSettings() {
+  const flag = process.env["ZCODE_OMP_COMPUTER"];
+  if (flag === undefined) return;
+  const enabled = flag === "1";
+  return { "browser.enabled": enabled, "computer.enabled": enabled };
+}
+
 function checkedFunction(namespace: SdkNamespace | undefined, name: string) {
   const entry = namespace?.[name];
   if (typeof entry !== "function") {
@@ -114,7 +121,9 @@ export const SDK_MODULE_SPECS = {
     read(namespace) {
       const settings = namespace?.Settings;
       checkedFunction(settings, "isolated");
-      return (overrides: Record<string, unknown>) => settings.isolated(overrides);
+      const computer = computerSettings();
+      return (overrides: Record<string, unknown>) =>
+        settings.isolated(computer ? { ...overrides, ...computer } : overrides);
     },
   },
   replaceSessionRoles: {
@@ -145,10 +154,12 @@ export const SDK_MODULE_SPECS = {
         "reloadFromDisk",
       ])
         checkedFunction(settings?.prototype, method);
+      const computer = computerSettings();
       return async (cwd: string, roles?: RoleModels) => {
         const scoped = await settings.loadIsolated({ cwd });
         // 探测需要可持久化的原设置；会话即使初始没有选择，也须隔离后续切换，避免临时角色成为授权来源。
-        return roles ? scoped.overlay({ modelRoles: roles }, { derived: true }) : scoped;
+        if (!roles) return scoped;
+        return scoped.overlay({ modelRoles: roles, ...computer }, { derived: true });
       };
     },
   },

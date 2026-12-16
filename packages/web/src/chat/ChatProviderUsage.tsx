@@ -152,7 +152,7 @@ export function ChatProviderUsage({
       }}
     >
       <DialogTrigger asChild>
-        <Button type="button" variant="ghost" className="provider-usage-trigger">
+        <Button type="button" variant="ghost">
           <Gauge aria-hidden="true" />
           提供商额度
         </Button>

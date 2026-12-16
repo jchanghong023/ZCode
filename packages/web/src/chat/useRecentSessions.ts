@@ -4,6 +4,50 @@ import type { AgentConnection } from "./useAgentConnection.js";
 
 const emptyRecentSessions: RecentChatDirectory[] = [];
 
+const twoHours = 2 * 60 * 60 * 1000;
+
+export function useRecentSessionFilter(list: RecentChatDirectory[], visible: boolean) {
+  const [enabled, setEnabled] = useState(false);
+  const [, refresh] = useState(0);
+  const active = enabled && visible;
+  const groups: RecentChatDirectory[] = active ? [] : list;
+  let expiresAt = Infinity;
+  if (active) {
+    const cutoff = Date.now() - twoHours;
+    for (const { sessions } of list) {
+      let matching: RecentChatDirectory | undefined;
+      for (const session of sessions) {
+        if (session.lastActivityAt < cutoff) continue;
+        if (matching) matching.sessions.push(session);
+        else matching = { sessions: [session] };
+        // 两小时前的那一毫秒仍在范围内，下一毫秒才移出。
+        expiresAt = Math.min(expiresAt, session.lastActivityAt + twoHours + 1);
+      }
+      if (matching) groups.push(matching);
+    }
+  }
+
+  useEffect(() => {
+    if (!active) return;
+    let timer: number | undefined;
+    const update = () => refresh((value) => value + 1);
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden && Number.isFinite(expiresAt)) {
+        timer = window.setTimeout(update, expiresAt - Date.now());
+      }
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [active, expiresAt]);
+
+  return { groups, enabled, toggle: () => setEnabled((value) => !value) };
+}
+
 export function useRecentSessions(connection: AgentConnection | null) {
   const [snapshot, setSnapshot] = useState<{
     connection: AgentConnection;

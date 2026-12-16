@@ -32,7 +32,7 @@ if (import.meta.main) await launch(process.argv.slice(2));
 async function launch(args: string[]) {
   const localDev = args[0] === "--vidaimock";
   if (localDev) args.shift();
-  const values = parseDeploymentArgs(args);
+  const values = parseDeploymentArgs(args, false, !localDev);
   // 查看用法不依赖能否用当前环境启动。
   if (values.help) {
     process.stdout.write((localDev ? developmentHelp : productionHelp) + "\n");
@@ -50,6 +50,13 @@ async function launch(args: string[]) {
     ZCODE_INTERNAL_WEB_PROXY_TOKEN: randomBytes(32).toString("hex"),
   };
   if (localDev) await prepareDevelopment(env, options);
+  const serverEnv = { ...env };
+  if (!localDev) {
+    if (options.profile !== undefined) serverEnv.OMP_PROFILE = options.profile;
+    serverEnv.ZCODE_OMP_COMPUTER = values.computer ? "1" : "0";
+    const state = values.computer ? "开启" : "关闭";
+    process.stdout.write(`OMP 浏览器操作：${state}，计算机操作：${state}\n`);
+  }
   const bun = localDev ? "bun --no-env-file" : "bun";
   const { result } = concurrently(
     [
@@ -57,7 +64,7 @@ async function launch(args: string[]) {
         // 账号已按严格格式校验，只含字母和数字，不允许 shell 元字符。
         command: `${bun} packages/server/src/production/entry.ts${options.appendAdmins.map((account) => ` --append-admin ${account}`).join("")}`,
         name: options.zone + "-server",
-        env: options.profile === undefined ? env : { ...env, OMP_PROFILE: options.profile },
+        env: serverEnv,
       },
       { command: `${bun} run --cwd packages/web dev`, name: options.zone + "-web", env },
     ],

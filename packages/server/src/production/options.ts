@@ -11,12 +11,13 @@ function isTcpPort(port: number): boolean {
   return Number.isInteger(port) && port > 0 && port <= 65535;
 }
 
-export function parseDeploymentArgs(args: string[], singlePort = false) {
+export function parseDeploymentArgs(args: string[], singlePort = false, prodLauncher = false) {
   const { values } = parseArgs({
     args,
     strict: true,
     options: {
       zone: { type: "string" },
+      ...(prodLauncher && { computer: { type: "boolean" } as const }),
       "append-admin": { type: "string", multiple: true },
       ...(!singlePort && { webPort: { type: "string" } as const }),
       apiPort: { type: "string" },
@@ -84,6 +85,7 @@ export function deploymentOptions(
           : "mock",
   };
 }
-export const productionHelp = `prod ${proxyFlags} [-P <profile>]`;
+export const productionHelp = `prod ${proxyFlags} [-P <profile>] [--computer]
+  --computer  同时开启 OMP 浏览器操作和计算机操作（默认均关闭）`;
 export const developmentHelp = `dev ${proxyFlags}`;
 export const offlineHelp = `aireq ${singlePortFlags} [-P <profile>]`;

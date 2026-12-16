@@ -48,6 +48,8 @@ bun x --bun --package pnpm@10.33.2 pnpm install
 
 用 `bun run prod -P <profile>` 选择 OMP profile，例如 `bun run prod -P work`。未指定时沿用 OMP 的环境或默认 profile；`-P default` 显式选择默认 profile。离线版的 `aireq.exe`／`aireq` 前台启动时也接受这一选项。
 
+`bun run prod` 默认关闭 OMP 浏览器操作和计算机操作。用 `bun run prod --computer` 同时开启，也可与 `-P` 组合，例如 `bun run prod -P glm --computer`。终端会显示两项启动状态，仅对本次运行生效，不改写 OMP 配置。开启后 OMP 可操作服务端的真实浏览器和桌面，请仅在可信环境中使用。
+
 生产入口只运行黄区或红区后端；开发与发布使用同一服务和真实 **OMP SDK**。两区均从 `/` 进入 AIReq，从 `/chat` 进入个人聊天。本地开发默认读取 `.zcode-runtime/sdk/omp-sdk-win32-x64.zip` 或 `.zcode-runtime/sdk/omp-sdk-linux-x64.zip`，也可通过 `OMP_SDK_ZIP` 指定归档路径、`OMP_SDK_SHA256` 指定校验值。发布版使用由同一类 SDK ZIP 编入的运行时，解压应用包即可启动。部署的模型和凭据沿用本机 OMP TUI 配置。
 
 开发启动首次遇到新的 ZIP 时，会按归档内的锁文件准备依赖并生成 SDK 资源，需要本机已有依赖缓存或可访问包源。相同 SHA-256 的后续启动复用已准备的缓存；发布包启动无需这一步。
