@@ -1,3 +1,33 @@
+.android-chat .directory-group > div {
+  background: var(--hover);
+  border-radius: var(--radius-md);
+}
+
+.android-chat .directory-group h3 {
+  font-size: var(--text-ui-lg);
+  font-weight: 700;
+}
+
+.android-chat .directory-group h3 svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--focus);
+}
+
+.android-chat .directory-group li button {
+  padding-inline-start: 32px;
+  gap: 8px;
+}
+
+.android-chat .chat-session-status {
+  padding: 3px 8px;
+  border-radius: var(--radius-md);
+  background: var(--focus);
+  color: var(--background);
+  font-size: var(--text-ui-caption);
+  font-weight: 700;
+}
+
 /* 手机正文沿用编辑区字号。长英文和路径不额外拉开字距，避免窄屏提前折行。 */
 .android-chat .chat-main [data-conversation-selectable] :is(p, li, th, td) {
   letter-spacing: normal;

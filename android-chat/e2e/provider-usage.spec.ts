@@ -70,6 +70,10 @@ test("安卓额度触控及分层返回：切换服务器后不显示迟到的�
             async function openQuota() {
               await tap(openRecent);
               await expect(sidebar.getByText("已连接", { exact })).toBeVisible();
+              const appearance = sidebar.getByRole("combobox", { name: "聊天外观" });
+              await expect(quota).toBeInViewport({ ratio: 1 });
+              const themeBox = (await appearance.boundingBox())!;
+              expect((await quota.boundingBox())!.y).toBeGreaterThanOrEqual(themeBox.y + themeBox.height);
               await tap(quota);
               await expect(panel).toBeVisible();
               await expectTouchTarget(panel.getByRole("button", { name: "关闭提供商额度", exact }), 48);

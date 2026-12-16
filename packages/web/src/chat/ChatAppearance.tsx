@@ -74,7 +74,6 @@ export function ChatSidebarFooter({
 }) {
   return (
     <div className="sidebar-footer">
-      <ChatProviderUsage models={models} compact={appearance.isMobile} />
       {children}
       {appearance.isMobile && (
         <select
@@ -88,6 +87,7 @@ export function ChatSidebarFooter({
           <option value="dark">深色模式</option>
         </select>
       )}
+      <ChatProviderUsage models={models} compact={appearance.isMobile} />
     </div>
   );
 }
