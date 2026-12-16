@@ -1,4 +1,3 @@
-import { coordinateTaskNames } from "./omp-task-names.js";
 import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
 import {
@@ -152,7 +151,6 @@ export class OmpSubagents {
     )
       return;
     const registry = this.sdk.AgentRegistry?.global();
-    const releaseNames = coordinateTaskNames(session.agentOutputManager, registry);
     const children: OmpParentOwner["children"] = new Map();
     const scouts = documentMode ? new Map<string, ScoutAssignment>() : undefined;
     const scoutFrames = documentMode ? new Map<string, SubagentRow["status"]>() : undefined;
@@ -232,7 +230,6 @@ export class OmpSubagents {
       onScout: turn.onScout,
       scoutFrames,
       detach: () => {
-        releaseNames?.();
         offLifecycle();
         offMessages?.();
         offRoster?.();

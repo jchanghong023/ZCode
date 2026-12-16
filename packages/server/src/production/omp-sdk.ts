@@ -72,7 +72,6 @@ export interface OmpSessionManager extends DocumentSessionManager {
 }
 
 export interface Session extends DocumentModeSession, OmpInputSession {
-  readonly agentOutputManager?: import("./omp-task-names.js").TaskNames;
   readonly settings: OmpRoleSettings;
   readonly asyncJobManager: { getJob?(id: string): OmpAsyncJob | undefined } | undefined;
   getAgentId?(): string | undefined;
