@@ -7,6 +7,7 @@ import type { OmpRoleSettings, OmpSessionManager, SdkModules } from "./omp-sdk.j
 import { openNativeReviewJournal, runNativeReview, type OmpReviewRequest } from "./omp-review.js";
 import { modelUnavailable, reviewNotRecoverable } from "./omp-errors.js";
 import { sameJournal, type OmpSubagents } from "./omp-subagents.js";
+import { actualChildModel } from "./omp-native-events.js";
 import { projectTranscript } from "./tui-chat-history.js";
 
 type ReviewAssignment = { agentId: string; journal: { file: string; nativeId: string } };
@@ -46,13 +47,8 @@ export class OmpReviews {
     { models, preferred }: OmpModelCatalogue,
     slowOverride?: string,
   ): ModelSelection {
-    if (slowOverride) {
-      const model = models.find(({ provider, id }) => `${provider}/${id}` === slowOverride);
-      if (!model) throw modelUnavailable();
-      return { providerId: model.provider, modelId: model.id };
-    }
     const { model, thinkingLevel } = this.sdk.resolveModelOverride(
-      ["@slow"],
+      [slowOverride ?? "@slow"],
       { getAvailable: () => models },
       settings,
     );
@@ -63,7 +59,7 @@ export class OmpReviews {
         ...(thinkingLevel !== undefined && { options: { reasoningLevel: thinkingLevel } }),
       };
     }
-    if (!preferred) throw modelUnavailable();
+    if (slowOverride || !preferred) throw modelUnavailable();
     return preferred;
   }
 
@@ -171,11 +167,9 @@ export class OmpReviews {
     try {
       const nativeId = opened.manager.getHeader()?.id;
       if (!nativeId) return null;
-      const { rows } = projectTranscript(
-        opened.manager.buildSessionContext({ transcript: true }).messages,
-        0,
-      );
-      return { rows, nativeId, revision: opened.revision };
+      const messages = opened.manager.buildSessionContext({ transcript: true }).messages;
+      const { rows } = projectTranscript(messages, 0);
+      return { rows, actualModel: actualChildModel(messages), nativeId, revision: opened.revision };
     } finally {
       await opened.manager.close();
     }

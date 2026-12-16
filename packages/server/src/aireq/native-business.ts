@@ -3,6 +3,7 @@ import { aireqMaterialPath } from "@zcode/services/aireq";
 import type { BusinessOmpTurn } from "./workflow-state.js";
 import {
   readNativeSessionContext,
+  readAIReqProjectWorkspace,
   ensureProductionDiscussionBinding,
   prepareDocumentWorkspace,
   workflowChanges,
@@ -47,6 +48,14 @@ export class AIReqNativeBusiness {
     const ref = readNativeSessionContext(sessionId)?.ref;
     if (!ref) return;
     return configuredStorageDirectory(ref.projectId);
+  }
+  getDiscussionWorkspace(sessionId: string) {
+    const ref = readNativeSessionContext(sessionId)?.ref;
+    if (!ref) return;
+    return {
+      ...readAIReqProjectWorkspace(ref.projectId),
+      directory: configuredStorageDirectory(ref.projectId),
+    };
   }
   recentDiscussionTarget(sessionId: string) {
     const target = readNativeSessionContext(sessionId);

@@ -346,7 +346,6 @@ export interface ConversationComposerProps {
   composerInputPreview?: ComposerInputPreview;
   onInputPreview?: (preview: { text: string }) => void;
   composerTrailingTools?: (port: ComposerToolsPort) => ReactNode;
-  roleModelControl?: ReactNode;
   boundModelPicker?: ReactNode;
   composerSessionStatus?: ReactNode;
   composerSketch?: (
@@ -503,7 +502,6 @@ function ConversationComposerImpl({
   composerInputPreview,
   onInputPreview,
   composerTrailingTools,
-  roleModelControl,
   boundModelPicker,
   composerSessionStatus,
   composerSketch,
@@ -2121,8 +2119,7 @@ function ConversationComposerImpl({
           </span>
         ) : null}
         {composerSessionStatus}
-        {roleModelControl}
-        {remoteAvailable && boundModelPicker ? (
+        {boundModelPicker ? (
           <div className="max-w-full shrink-0">{boundModelPicker}</div>
         ) : null}
         {remoteAvailable && sessionBoundInput && !boundModelPicker && boundModel ? (
@@ -2248,7 +2245,6 @@ function ConversationComposerImpl({
       composerUsage,
       composerSessionStatus,
       composerSketch,
-      roleModelControl,
       disabled,
       modelSelectionPending,
       runtimeBlocked,

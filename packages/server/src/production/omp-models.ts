@@ -1,0 +1,214 @@
+import { resolve } from "node:path";
+import type {
+  ModelLevelChange,
+  ModelLevelsView,
+  ProviderUsageView,
+  WebModelSelectionService,
+} from "@zcode/services";
+import { createServiceLogger } from "@zcode/services/logger";
+import type { ModelSelection } from "@zcode/shared/model-selection";
+import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
+import { setOmpDefaultModel } from "../aireq/contract.js";
+import type { Model, SdkModules, Session } from "./omp-sdk.js";
+import { modelUnavailable } from "./omp-errors.js";
+import { getProviderUsage } from "./omp-provider-usage.js";
+import {
+  OmpChatModelLevels,
+  chatDefaultSelection,
+  projectModelSelectionView,
+  readSessionModelLevels,
+  supportsRoleSelector,
+  type OmpModelCatalogue,
+} from "./omp-chat-model-levels.js";
+
+const logger = createServiceLogger("omp-models");
+
+export interface OmpModelConfig {
+  provider: string;
+  model: string;
+  thought: string;
+  thoughtLevels: string[];
+  modelSelection: ModelSelection;
+}
+
+export class OmpModels {
+  private readonly catalogues = new Map<string, OmpModelCatalogue>();
+  private defaultDirectory?: string;
+  private modelsMtime?: number | null;
+  readonly chatModels: OmpChatModelLevels;
+
+  constructor(private readonly sdk: SdkModules) {
+    this.chatModels = new OmpChatModelLevels(
+      sdk,
+      (cwd, read) => this.probe(cwd, read, false),
+      () => this.defaultDirectory,
+      (cwd) => this.catalogues.has(resolve(cwd)),
+      (cwd, session) => this.inspectCatalogue(cwd, session),
+    );
+  }
+
+  async probe<T>(
+    cwd: string,
+    read: (session: Session) => T | Promise<T>,
+    bindProcessState = true,
+    roles?: RoleModels,
+  ): Promise<T> {
+    // 探测使用 SDK 的内存会话。仅发送时才建立可恢复的 OMP 会话文件。
+    // 同路径的新注册表会复用 SDK 的文件缓存，但初始时间戳取自当前磁盘。
+    // 必须在构造会话前使旧缓存失效，否则终端新增的模型会被误报为不可用。
+    const file = this.sdk.ModelsConfigFile;
+    const mtime = file.getMtimeMs();
+    if (mtime !== this.modelsMtime) {
+      file.invalidate();
+      this.modelsMtime = mtime;
+    }
+    const manager = this.sdk.SessionManager.inMemory(cwd);
+    const { session } = await this.sdk.createAgentSession({
+      cwd,
+      sessionManager: manager,
+      agentId: `zcode-probe-${manager.getSessionId()}`,
+      settings: await this.sdk.loadSessionSettings(cwd, roles),
+      enableMCP: false,
+      enableLsp: false,
+      bindProcessState,
+    });
+    try {
+      return await read(session);
+    } finally {
+      await session.dispose();
+    }
+  }
+  inspectCatalogue(cwd: string, session: Session): OmpModelCatalogue {
+    const model = session.model;
+    const preferred = model ? { providerId: model.provider, modelId: model.id } : undefined;
+    const models = [...session.modelRegistry.getAvailable()];
+    if (model && !models.some((m) => m.provider === model.provider && m.id === model.id))
+      models.push(model);
+    const catalogue = { models, preferred, chatDefault: chatDefaultSelection(this.sdk, session) };
+    this.catalogues.set(resolve(cwd), catalogue);
+    return catalogue;
+  }
+  async discover(cwd: string): Promise<void> {
+    this.defaultDirectory = resolve(cwd);
+    try {
+      await this.probe(cwd, (session) => this.inspectCatalogue(cwd, session));
+    } catch {
+      // 区内目录、文档与评论可独立使用。SDK 缺少供应商配置时，仅禁用模型操作。
+      logger.warn(
+        undefined,
+        "OMP model discovery unavailable; check the deployed provider configuration.",
+      );
+      this.catalogues.set(this.defaultDirectory, { models: [] });
+    }
+    const { preferred } = this.catalogue();
+    setOmpDefaultModel(preferred && { ...preferred, reasoning: "default" });
+  }
+  prepareChatModelCatalogue(cwd: string): Promise<boolean> | undefined {
+    if (this.catalogues.has(resolve(cwd))) return;
+    // SQLite 恢复会话但不恢复进程内目录缓存，切换模型前须探测该项目。
+    return this.refreshSessionModelCatalogue(cwd);
+  }
+
+  refreshSessionModelCatalogue(cwd: string): Promise<boolean> {
+    return this.probe(cwd, (session) => this.inspectCatalogue(cwd, session), false).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  async getSessionModelLevels(
+    cwd: string,
+    defaultSelection?: ModelSelection,
+    roleModels?: RoleModels,
+  ): Promise<ModelLevelsView> {
+    return this.probe(
+      cwd,
+      (session) => {
+        const inherited = readSessionModelLevels(this.sdk, session);
+        if (!defaultSelection && !roleModels) return { ...inherited, inherited: inherited.levels };
+        if (roleModels) this.sdk.replaceSessionRoles(session.settings, roleModels);
+        const effective = readSessionModelLevels(this.sdk, session, defaultSelection);
+        return { ...effective, inherited: inherited.levels };
+      },
+      false,
+      {},
+    );
+  }
+
+  private catalogue(cwd?: string): OmpModelCatalogue {
+    return (
+      this.catalogues.get(cwd ? resolve(cwd) : (this.defaultDirectory ?? "")) ?? { models: [] }
+    );
+  }
+  supportsRoleModels(roles: RoleModels, cwd: string): Promise<boolean> {
+    return this.probe(
+      cwd,
+      (session) => {
+        const known = new Set(this.sdk.getKnownRoleIds(session.settings));
+        const models = session.modelRegistry.getAvailable("all");
+        return Object.entries(roles).every(
+          ([role, selector]) =>
+            role !== "default" &&
+            known.has(role) &&
+            supportsRoleSelector(
+              this.sdk,
+              models.filter(this.sdk.getRoleInfo(role, session.settings).accepts),
+              selector,
+            ),
+        );
+      },
+      false,
+    );
+  }
+  chatDefaultConfig(cwd?: string) {
+    const selection = this.catalogue(cwd).chatDefault;
+    return selection ? this.config(selection, cwd) : null;
+  }
+  private levels(model: Model) {
+    return model.reasoning
+      ? ["default", "off", "auto", ...this.sdk.getSupportedEfforts(model)]
+      : ["default"];
+  }
+  config(selection?: ModelSelection, cwd?: string): OmpModelConfig | null {
+    const { models, preferred } = this.catalogue(cwd);
+    const wanted = selection ?? preferred;
+    if (!wanted) return null;
+    const model = models.find((m) => m.provider === wanted.providerId && m.id === wanted.modelId);
+    if (!model) return null;
+    const thought = wanted.options?.reasoningLevel ?? "default";
+    const thoughtLevels = this.levels(model);
+    if (!thoughtLevels.includes(thought)) return null;
+    return {
+      provider: model.provider,
+      model: model.id,
+      thought,
+      thoughtLevels,
+      modelSelection: wanted,
+    };
+  }
+  private usageQuery?: Promise<ProviderUsageView>;
+  providerUsage() {
+    if (!this.defaultDirectory) throw modelUnavailable();
+    // 多个页面同时打开时只探测一次，后续刷新间隔和缓存仍由 OMP 决定。
+    return (this.usageQuery ??= this.probe(
+      this.defaultDirectory,
+      (session) => getProviderUsage(session.modelRegistry),
+      false,
+    )
+      .catch(() => {
+        throw new Error("无法读取提供商额度。");
+      })
+      .finally(() => {
+        this.usageQuery = undefined;
+      }));
+  }
+  getModelLevels = (...args: [input?: { workspacePath: string }]) => this.chatModels.read(args);
+  setModelLevel = (...args: [ModelLevelChange]) => this.chatModels.write(args);
+  getView: WebModelSelectionService["getView"] = async (...args) =>
+    projectModelSelectionView(
+      args,
+      this.catalogue(),
+      (model) => this.levels(model),
+      (wanted) => this.config(wanted)?.modelSelection,
+    );
+}

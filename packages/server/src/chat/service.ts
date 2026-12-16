@@ -18,6 +18,7 @@ import {
 } from "../web-file-contract.js";
 import { searchChatWorkspaceFiles } from "./file-search.js";
 import { SessionRuntime } from "../native/runtime.js";
+import { draftModelTarget, sessionModelService } from "../production/model-selection.js";
 import { NativeZCodeAgentService, type ProductionNativeOptions } from "../native/zcodeAgent.js";
 
 const browser = new AsyncLocalStorage<string>();
@@ -44,12 +45,6 @@ async function resolveChatDirectory(root: string, input: string): Promise<string
   });
 }
 
-const levelsInput = z.strictObject({
-  workspacePath: z.string().min(1),
-  workspaceIdentity: z.string().optional(),
-  sessionId: z.string().min(1).optional(),
-  historyProjectSessionId: z.string().min(1).optional(),
-});
 
 const chatFileSearchSchema = workspaceFileSearchInputSchema.extend({
   sessionId: z.string().min(1).optional(),
@@ -124,21 +119,25 @@ export function createWebChatServices(
     })
     .register(IZCodeAgentService, agent)
     .register(IModelSelectionService, {
-      getView: (...args) => production.engine.getView(...args),
-      setModelLevel: (...args) => production.engine.setModelLevel(...args),
+      ...sessionModelService(production.engine, agent),
+      async getProviderUsage(...args: unknown[]) {
+        if (args.length) throw new Error("提供商额度查询不接收参数。");
+        return production.engine.models.providerUsage();
+      },
+      setModelLevel: (...args) => production.engine.models.setModelLevel(...args),
       async getModelLevels(...args) {
-        if (!args.length) return production.engine.getModelLevels();
+        if (!args.length) return production.engine.models.getModelLevels();
         requireSingleFileRequest(args.length);
         const { workspacePath, workspaceIdentity, sessionId, historyProjectSessionId } =
-          levelsInput.parse(args[0]);
+          draftModelTarget.parse(args[0]);
         const directory = await agent.resolveChatMentionDirectory(
           { workspacePath, workspaceIdentity },
           sessionId,
           historyProjectSessionId,
         );
-        if ((await production.engine.prepareChatModelCatalogue(directory)) === false)
+        if ((await production.engine.models.prepareChatModelCatalogue(directory)) === false)
           throw new Error("无法读取项目模型目录。");
-        return production.engine.getModelLevels({ workspacePath: directory });
+        return production.engine.models.getModelLevels({ workspacePath: directory });
       },
     });
 }

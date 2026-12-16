@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { mkdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import type { ModelLevelChoice, ModelLevelsView } from "@zcode/client/agent";
+import type { ModelLevelChoice } from "@zcode/client/agent";
 import { IAIReqService, IModelSelectionService, IZCodeAgentService } from "@zcode/services";
 import {
   PROTOCOL_V4_LIMITS,
@@ -477,21 +478,61 @@ const toolsHigh: ModelLevelChoice = {
   thought: "high",
 };
 
-it("reads and writes only the four shared Chat model levels through the isolated OMP profile", async () => {
+it("round-trips OMP global roles with terminal config and respects the project layer", async () => {
   requireConfig(
     config.isolatedRedZoneSync ? true : undefined,
     "ST_ISOLATED_RED_ZONE_SYNC=1（当前服务必须使用隔离的 VidaiMock OMP 配置）",
   );
+  const workspace = requireConfig(
+    process.env["ZCODE_SERVER_WORKSPACE"],
+    "ZCODE_SERVER_WORKSPACE（必须是与隔离后端共享的本地工作目录）",
+  );
+  const profile = resolve(workspace, "../omp/agent");
+  const configFile = resolve(profile, "config.yml");
+  const projectConfigFile = resolve(workspace, ".omp/config.yml");
+  const originalConfig = await readFile(configFile, "utf8");
+  const terminalConfig = Bun.YAML.parse(originalConfig) as {
+    modelRoles: Record<string, string>;
+  };
+  const customRole = "summarize";
+  const imageChoice: ModelLevelChoice = {
+    providerId: modelLevelProvider,
+    modelId: "zcode-image",
+    thought: "default",
+  };
   const author = await connectChatST();
   const models = author.services.modelSelectionService;
   const agent = author.services.zcodeAgentService;
   let reader: ChatClient | undefined;
   let active: NativeSession | undefined;
-  let baseline: ModelLevelsView | undefined;
+  let createdProjectConfig = false;
   try {
     const initial = await models.getModelLevels();
+    expect(initial.roles.slice(0, 4)).toEqual(["default", "smol", "slow", "task"]);
+    expect(initial.roles).toEqual(
+      expect.arrayContaining([
+        "vision",
+        "plan",
+        "commit",
+        "tiny",
+        "memory",
+        "advisor",
+        "widget",
+        "image",
+        "web",
+        "speech",
+        "dictation",
+        "judge",
+        customRole,
+      ]),
+    );
+    expect(initial.roleGroups).toMatchObject({
+      vision: "chat",
+      image: "special",
+      [customRole]: "custom",
+    });
     expect(initial.revision).toEqual(expect.stringMatching(/\S/));
-    expect(initial.levels).toEqual({
+    expect(initial.levels).toMatchObject({
       default: {
         providerId: modelLevelProvider,
         modelId: "zcode-chat",
@@ -504,16 +545,25 @@ it("reads and writes only the four shared Chat model levels through the isolated
       },
       task: { providerId: modelLevelProvider, modelId: "zcode-child", thought: expect.any(String) },
       smol: { providerId: modelLevelProvider, modelId: "zcode-child", thought: expect.any(String) },
+      [customRole]: { providerId: modelLevelProvider, modelId: "zcode-child", thought: "high" },
     });
+    expect(initial.models).toContainEqual(
+      expect.objectContaining({
+        providerId: imageChoice.providerId,
+        modelId: imageChoice.modelId,
+        roles: ["image"],
+        thoughts: ["default"],
+      }),
+    );
     expect(initial.models).toContainEqual(
       expect.objectContaining({
         providerId: toolsHigh.providerId,
         modelId: toolsHigh.modelId,
-        thoughts: expect.arrayContaining([toolsHigh.thought]),
-        defaultThought: expect.any(String),
+        roles: expect.arrayContaining(["default", "vision", customRole]),
+        thoughts: expect.arrayContaining(["default", toolsHigh.thought]),
+        defaultThought: "medium",
       }),
     );
-    baseline = initial;
 
     reader = await connectChatST();
     expect(await reader.services.modelSelectionService.getModelLevels()).toEqual(initial);
@@ -521,14 +571,31 @@ it("reads and writes only the four shared Chat model levels through the isolated
     await reader.close();
     reader = undefined;
 
-    const selection = {
+    await expect(
+      models.setModelLevel({ revision: initial.revision, role: "default", selection: imageChoice }),
+    ).rejects.toThrow(/不兼容/);
+    const withImage = await models.setModelLevel({
       revision: initial.revision,
+      role: "image",
+      selection: imageChoice,
+    });
+    expect(withImage.levels.image).toEqual(imageChoice);
+    const withCustom = await models.setModelLevel({
+      revision: withImage.revision,
+      role: customRole,
+      selection: { ...toolsHigh, thought: "default" },
+    });
+    const customEffective = { ...toolsHigh, thought: "medium" };
+    expect(withCustom.levels[customRole]).toEqual(customEffective);
+
+    const selection = {
+      revision: withCustom.revision,
       role: "default",
       selection: toolsHigh,
     } as const;
     const saved = await models.setModelLevel(selection);
-    expect(saved.revision).not.toBe(initial.revision);
-    expect(saved.levels).toEqual({ ...initial.levels, default: toolsHigh });
+    expect(saved.revision).not.toBe(withCustom.revision);
+    expect(saved.levels.default).toEqual(toolsHigh);
 
     reader = await connectChatST(readerId);
     const observed = reader.services.modelSelectionService;
@@ -563,7 +630,7 @@ it("reads and writes only the four shared Chat model levels through the isolated
       role: "task",
       selection: toolsHigh,
     });
-    expect(taskDefault.levels).toEqual({ ...saved.levels, task: toolsHigh });
+    expect(taskDefault.levels).toMatchObject({ task: toolsHigh, [customRole]: customEffective });
     expect(await observed.getModelLevels()).toEqual(taskDefault);
 
     const automatic = { ...toolsHigh, thought: "auto" };
@@ -572,7 +639,7 @@ it("reads and writes only the four shared Chat model levels through the isolated
       role: "default",
       selection: automatic,
     });
-    expect(autoDefault.levels).toEqual({ ...taskDefault.levels, default: automatic });
+    expect(autoDefault.levels.default).toEqual(automatic);
     expect(await observed.getModelLevels()).toEqual(autoDefault);
     await active.close();
     active = undefined;
@@ -585,18 +652,45 @@ it("reads and writes only the four shared Chat model levels through the isolated
       model: automatic.modelId,
       thought: automatic.thought,
     });
+
+    const persisted = Bun.YAML.parse(await readFile(configFile, "utf8")) as typeof terminalConfig;
+    expect(persisted.modelRoles).toEqual({
+      ...terminalConfig.modelRoles,
+      [customRole]: `${modelLevelProvider}/zcode-tools`,
+      image: `${modelLevelProvider}/zcode-image`,
+      default: `${modelLevelProvider}/zcode-tools:auto`,
+      task: `${modelLevelProvider}/zcode-tools:high`,
+    });
+
+    // 终端只改自定义角色；此前全局 revision 也必须失效。
+    persisted.modelRoles[customRole] = terminalConfig.modelRoles[customRole]!;
+    await writeFile(configFile, JSON.stringify(persisted));
+    await expect(
+      models.setModelLevel({ ...selection, revision: autoDefault.revision }),
+    ).rejects.toThrow(/设置已变化.*刷新/);
+    expect((await observed.getModelLevels()).levels[customRole]).toEqual(initial.levels[customRole]);
+
+    await mkdir(resolve(projectConfigFile, ".."), { recursive: true });
+    await writeFile(
+      projectConfigFile,
+      JSON.stringify({ modelRoles: { default: `${modelLevelProvider}/zcode-tools:high` } }),
+      { flag: "wx" },
+    );
+    createdProjectConfig = true;
+    const project = await observed.getModelLevels();
+    expect(project.levels.default).toEqual(toolsHigh);
+    await expect(
+      models.setModelLevel({ ...selection, revision: project.revision }),
+    ).rejects.toThrow(/更高优先级/);
+    expect(
+      (Bun.YAML.parse(await readFile(configFile, "utf8")) as typeof terminalConfig).modelRoles,
+    ).toEqual(persisted.modelRoles);
   } finally {
     try {
-      if (baseline) {
-        let current = await models.getModelLevels();
-        for (const role of ["default", "task"] as const) {
-          const selection = baseline.levels[role];
-          if (selection && !Bun.deepEquals(selection, current.levels[role])) {
-            current = await models.setModelLevel({ revision: current.revision, role, selection });
-          }
-        }
-        expect(current.levels).toEqual(baseline.levels);
-      }
+      await Promise.all([
+        writeFile(configFile, originalConfig),
+        createdProjectConfig && unlink(projectConfigFile),
+      ]);
     } finally {
       try {
         await active?.close();
@@ -621,7 +715,8 @@ it("rejects forged model level changes and keeps their RPC off the AIReq connect
     const channel = IModelSelectionService.channelName;
     const intent = { revision: baseline.revision, role: "default", selection: toolsHigh };
     const invalid = [
-      { ...intent, role: "vision" },
+      { ...intent, role: "not-a-known-omp-role" },
+      { ...intent, role: "image" },
       { ...intent, selection: { ...toolsHigh, modelId: "missing-model" } },
       { ...intent, selection: { ...toolsHigh, thought: "unsupported" } },
       { ...intent, selection: { ...toolsHigh, apiKey: "not-a-secret" } },
@@ -642,6 +737,17 @@ it("rejects forged model level changes and keeps their RPC off the AIReq connect
     aiReq = await connectST();
     expect(await aiReq.services.modelSelectionService.getView()).toHaveProperty("providers");
     await expectRpcUnavailable(aiReq.probeRpc, "call", channel, "getModelLevels", []);
+    await expectRpcUnavailable(aiReq.probeRpc, "call", channel, "getProviderUsage", []);
+    expect(await chat.probeRpc("call", channel, "getProviderUsage", [{}])).toMatchObject({
+      type: 202,
+    });
+    for (const client of [aiReq, chat]) {
+      expect(
+        await client.probeRpc("call", channel, "getSessionModelLevels", [
+          { workspacePath: ".", sessionId: "missing", historyProjectSessionId: "forged" },
+        ]),
+      ).toMatchObject({ type: 202 });
+    }
     await expectRpcUnavailable(aiReq.probeRpc, "call", channel, "setModelLevel", [intent]);
     expect(await models.getModelLevels()).toEqual(baseline);
   } finally {
@@ -662,7 +768,9 @@ it("applies Chat model level overrides only to the current native session and re
     const slow = `${modelLevelProvider}/zcode-agent:high`;
     const first = await createChatSession(client, ".", modelLevelPrompt, undefined, { task });
     const second = await createChatSession(client, ".", modelLevelPrompt);
-    expect(await models.getModelLevels(first)).toEqual(inherited);
+    const initial = await models.getSessionModelLevels(first);
+    expect(initial.roles).toEqual(["default", "smol", "slow", "task"]);
+    expect(initial.levels.task).toEqual(toolsHigh);
     const native = await openNativeSession(agent, client.clientId, first.sessionId, first);
     opened.push(native);
     const other = await openNativeSession(agent, client.clientId, second.sessionId, second);
@@ -790,6 +898,97 @@ it("applies Chat model level overrides only to the current native session and re
   }
 });
 
+it("restores the latest project model and keeps hidden session roles on reconnect", async () => {
+  const root = requireConfig(
+    config.isolatedRedZoneSync ? process.env["ZCODE_SERVER_WORKSPACE"] : undefined,
+    "ST_ISOLATED_RED_ZONE_SYNC=1 and its shared Chat workspace",
+  );
+  const workspacePath = unique("st-model-project");
+  const directory = resolve(root, workspacePath);
+  const configDirectory = resolve(directory, ".omp");
+  const file = resolve(configDirectory, "config.yml");
+  const chat = await connectChatST();
+  let reconnected: ChatClient | undefined;
+  let native: NativeSession | undefined;
+  try {
+    await mkdir(configDirectory, { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({ modelRoles: { default: `${modelLevelProvider}/zcode-chat` } }),
+      { flag: "wx" },
+    );
+    const agent = chat.services.zcodeAgentService;
+    const models = chat.services.modelSelectionService;
+    await initializeNative(agent, chat.clientId);
+    const plan = `${modelLevelProvider}/zcode-agent`;
+    const target = await createChatSession(chat, workspacePath, modelLevelPrompt, undefined, { plan });
+    native = await openNativeSession(agent, chat.clientId, target.sessionId, target);
+    await native.waitIdle();
+    expect((await models.getSessionModelLevels(target)).levels.default?.modelId).toBe("zcode-chat");
+
+    const alternate = { provider: modelLevelProvider, model: "zcode-agent", thought: "high" };
+    requireAccepted(await native.send("switchModelConfig", alternate));
+    const explicit = await models.getSessionModelLevels(target);
+    expect(explicit.levels.default).toEqual({
+      providerId: alternate.provider,
+      modelId: alternate.model,
+      thought: alternate.thought,
+    });
+    expect(explicit.inherited?.default?.modelId).toBe("zcode-chat");
+    requireAccepted(
+      await native.send("switchRoleModels", {
+        roleModels: { plan, task: `${modelLevelProvider}/zcode-tools:high` },
+      }),
+    );
+
+    await writeFile(
+      file,
+      JSON.stringify({ modelRoles: { default: `${modelLevelProvider}/zcode-tools:low` } }),
+    );
+    requireAccepted(await native.send("switchModelConfig", { ...alternate, thought: "default" }));
+    expect((await native.snapshot()).config).toMatchObject({
+      modelOverridden: true,
+      modelSelection: {
+        providerId: alternate.provider,
+        modelId: alternate.model,
+        options: { reasoningLevel: "default" },
+      },
+    });
+    expect((await models.getSessionModelLevels(target)).levels.default?.modelId).toBe(alternate.model);
+    requireAccepted(await native.send("switchRoleModels", { roleModels: { plan } }));
+    const commandId = unique("restore-model-row");
+    requireAccepted(
+      await native.send("switchModelConfig", { ...alternate, restoreDefault: true }, { commandId }),
+    );
+    const restored = await native.snapshot();
+    expect(restored.config).toMatchObject({
+      model: "zcode-tools",
+      thought: "low",
+      modelOverridden: false,
+      roleModels: { plan },
+    });
+    await native.close();
+    native = undefined;
+
+    reconnected = await connectChatST(chat.clientId);
+    const resumed = reconnected.services.zcodeAgentService;
+    native = await openNativeSession(resumed, reconnected.clientId, target.sessionId, target);
+    const reopened = await native.snapshot();
+    expect(reopened.config).toEqual(restored.config);
+    expect(reopened.rows.window).toEqual(restored.rows.window);
+    const view = await reconnected.services.modelSelectionService.getSessionModelLevels(target);
+    expect(view.levels.default).toEqual(view.inherited?.default);
+    expect(view.levels.default).toEqual({ ...toolsHigh, thought: "low" });
+  } finally {
+    await native?.close();
+    await Promise.all([
+      chat.close(),
+      reconnected?.close(),
+      rm(directory, { recursive: true, force: true }),
+    ]);
+  }
+});
+
 async function completeChatSession(client: ChatClient, directory: string, text: string) {
   const target = await createChatSession(client, directory, text);
   const native = await openNativeSession(
@@ -805,6 +1004,33 @@ async function completeChatSession(client: ChatClient, directory: string, text: 
   }
   return target;
 }
+
+it("isolates four-row model reads by session, workspace identity and product", async () => {
+  const [chat, aiReq] = await Promise.all([connectChatST(), connectST()]);
+  let business: NativeSession | undefined;
+  try {
+    await initializeNative(chat.services.zcodeAgentService, chat.clientId);
+    const personal = await createChatSession(chat, ".", modelLevelPrompt);
+    business = await openNative(aiReq, (await readRequirement(aiReq)).remote);
+    const discussion = { ...business.workspace, sessionId: business.sessionId };
+    const personalModels = chat.services.modelSelectionService;
+    const businessModels = aiReq.services.modelSelectionService;
+    const current = await personalModels.getSessionModelLevels(personal);
+    expect(current.roles).toEqual(["default", "smol", "slow", "task"]);
+    expect(current.levels).not.toHaveProperty("summarize");
+    await expect(personalModels.getSessionModelLevels(discussion)).rejects.toThrow();
+    await expect(businessModels.getSessionModelLevels(personal)).rejects.toThrow();
+    await expect(
+      businessModels.getSessionModelLevels({ ...discussion, workspaceIdentity: unique("other") }),
+    ).rejects.toThrow();
+    await expect(
+      personalModels.getSessionModelLevels({ ...personal, workspaceIdentity: unique("other") }),
+    ).rejects.toThrow();
+  } finally {
+    await business?.close();
+    await Promise.all([chat.close(), aiReq.close()]);
+  }
+});
 
 it("shares live chat across anonymous connections and isolates AIReq histories in both directions", async () => {
   const [chat, aiReq, other] = await Promise.all([connectChatST(), connectST(), connectChatST()]);

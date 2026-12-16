@@ -9,6 +9,7 @@ import type {
   ConversationAgentDisplayItem,
   ConversationAgentItem,
 } from "./ConversationAgentStrip.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { mergeOlderRows } from "./conversationProjectionStore.js";
 
 type ConversationAgentReader = Pick<
@@ -33,7 +34,29 @@ function describeConversationAgents(
   });
 }
 
+function failureMessage(reason: ConversationAgentItem["failureReason"], zh: boolean) {
+  switch (reason) {
+    case "nameConflict":
+      return zh
+        ? "子代理名称已被占用，任务未启动。请让主代理换个名称重新分配。"
+        : "This agent name is in use. The task did not start. Ask the main agent to retry with another name.";
+    case "invalidResult":
+      return zh
+        ? "子代理返回的结果不符合任务要求。请核对输出格式后重新分配。"
+        : "The agent returned an invalid result. Check the required output format before retrying.";
+    case "modelUnavailable":
+      return zh
+        ? "子代理模型不可用。请检查模型配置后重新分配。"
+        : "The agent model is unavailable. Check its configuration before retrying.";
+    default:
+      return zh
+        ? "子代理执行失败，未记录可确认的具体原因。"
+        : "The agent failed. No verified reason is available.";
+  }
+}
+
 export interface ConversationAgentView {
+  failureMessage?: string;
   agents: readonly ConversationAgentDisplayItem[];
   runningSubagentCount: number | undefined;
   selectedAgentId: string | null;
@@ -62,7 +85,7 @@ function getSubagentSignal(parentRows: readonly ConversationRow[]): string {
   let signal = "";
   for (const row of parentRows) {
     if (row.kind === "subagent") {
-      signal += `${JSON.stringify([row.rowId, row.childSessionId, row.status])}\n`;
+      signal += `${JSON.stringify([row.rowId, row.childSessionId, row.status, row.actualModel, row.failureReason])}\n`;
     }
   }
   return signal;
@@ -165,13 +188,27 @@ export function useConversationAgentView<Agent extends ConversationAgentReader>(
         }
         const list = await scope.agent.listConversationSubagentsV4(scope.target);
         if (!active) return;
-        const agents = list.map(({ id, name, status, canSend, sendDisabledReason }) => ({
-          id,
-          label: name,
-          status,
-          canSend,
-          sendDisabledReason,
-        }));
+        const agents = list.map(
+          ({
+            id,
+            name,
+            status,
+            canSend,
+            sendDisabledReason,
+            actualModel,
+            taskName,
+            failureReason,
+          }) => ({
+            failureReason,
+            actualModel,
+            taskName,
+            id,
+            label: name,
+            status,
+            canSend,
+            sendDisabledReason,
+          }),
+        );
         setRoster({ scope, agents: describeConversationAgents(agents), error: null });
         setSelection((previous) =>
           previous?.parent === scope.parent && !list.some(({ id }) => id === previous.id)
@@ -206,7 +243,9 @@ export function useConversationAgentView<Agent extends ConversationAgentReader>(
     [scope, rosterError, selectedAgentId],
   );
   const selectedIndex = currentRoster?.agents.findIndex(({ id }) => id === selectedAgentId) ?? -1;
-  const selectedStatus = currentRoster?.agents[selectedIndex]?.status;
+  const { locale } = useZCodeIntl();
+  const selected = currentRoster?.agents[selectedIndex];
+  const selectedStatus = selected?.status;
   const [view, setView] = useState<{
     child: NonNullable<typeof child>;
     result: ZCodeAgentSubagentRowsRangeResult | null;
@@ -402,6 +441,10 @@ export function useConversationAgentView<Agent extends ConversationAgentReader>(
 
   return {
     agents,
+    failureMessage:
+      selected?.status === "failed"
+        ? failureMessage(selected.failureReason, locale === "zh-CN")
+        : undefined,
     runningSubagentCount,
     selectedAgentId,
     selectAgent,

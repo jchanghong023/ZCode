@@ -69,7 +69,7 @@ test("Windows：跨项目恢复 259/260 字符原生桶中的会话并续写原�
   const picker = projectPicker(page, isMobile);
   const pickerDialog = page.getByRole("dialog", { name: "选择项目", exact: true });
   const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
-  const modelPicker = chat.getByRole("button", { name: /^选择模型(?: |$)/ });
+  const modelPicker = chat.getByRole("button", { name: "模型", exact: true });
   const send = chat.getByRole("button", { name: "发送消息", exact: true });
   const stop = chat.getByRole("button", { name: "停止当前任务", exact: true });
   const timeline = chat.getByTestId("v4-timeline");
@@ -456,7 +456,7 @@ test("两个项目并发首发时可读取原生 Skill 目录，回复、子代�
       cases.map(async ([view, project]) => {
         await view.tab.goto("/chat");
         await chooseWorkspace(view.tab, isMobile, project.cwd);
-        await expect(view.main.getByRole("button", { name: /^选择模型/ })).toContainText(
+        await expect(view.main.getByRole("button", { name: "模型", exact: true })).toContainText(
           "zcode-chat",
         );
         await view.composer.fill(project.first);
@@ -542,11 +542,15 @@ test("两个项目并发首发时可读取原生 Skill 目录，回复、子代�
       await expect(view.line(other.first)).toHaveCount(0);
       await expect(view.line(other.reply)).toHaveCount(0);
       await expect(view.line(skillReply)).toHaveCount(project === beta ? 1 : 0);
-      const children = view.agents.getByRole("button", { name: /^task(?: \d+)? · 已执行$/ });
+      const toggle = view.agents.locator('button[aria-haspopup="dialog"]');
+      const collapsed = await toggle.isVisible();
+      if (collapsed) await activate(toggle, isMobile);
+      const container = collapsed
+        ? view.tab.getByRole("dialog", { name: "代理对话" })
+        : view.agents;
+      const children = container.getByRole("button", { name: /^task(?: \d+)? · 已执行 ·/ });
       await expect(children).toHaveCount(project.childCount);
-      const firstChild = children.first();
-      if (isMobile) await revealByTouch(view.agents, firstChild, "horizontal");
-      await activate(firstChild, isMobile);
+      await activate(children.first(), isMobile);
       await expect(view.line(project.child)).toBeVisible();
       await expect(view.line(other.child)).toHaveCount(0);
       await expect(view.line(project.reply)).toHaveCount(0);

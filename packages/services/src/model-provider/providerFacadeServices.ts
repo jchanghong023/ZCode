@@ -31,23 +31,51 @@ export interface ModelLevelChoice {
 }
 export interface ModelLevelsView {
   revision: string;
-  levels: Record<ModelLevelRole, ModelLevelChoice | null>;
-  /** 无独立角色时，SDK 随当前主模型选择的子代理及各候选对应的实际档位。 */
-  followsMain?: ModelLevelRole[];
+  roles: string[];
+  levels: Record<string, ModelLevelChoice | null>;
+  roleGroups?: Record<string, "chat" | "special" | "custom">;
+  inherited?: Record<string, ModelLevelChoice | null>;
+  unavailable?: Record<string, "unconfigured" | "unavailable" | "unknown">;
   models: {
+    roles: string[];
     providerId: string;
     modelId: string;
     thoughts: string[];
     defaultThought: string;
-    inheritedThoughts?: Partial<Record<ModelLevelRole, string>>;
   }[];
 }
 export interface ModelLevelChange {
   revision: string;
-  role: ModelLevelRole;
+  role: string;
   selection: ModelLevelChoice;
 }
+
+export interface ProviderUsageView {
+  accounts: {
+    provider: string;
+    /** 仅限服务端生成的脱敏标识。 */
+    account: string;
+    status: "ok" | "unsupported" | "unavailable" | "failed";
+    fetchedAt?: number;
+    limits: {
+      label: string;
+      remaining?: number;
+      remainingFraction?: number;
+      limit?: number;
+      unit: string;
+      resetsAt?: number;
+      shared?: boolean;
+    }[];
+  }[];
+}
+
 export interface WebModelSelectionService {
+  getSessionModelLevels(input: {
+    workspacePath: string;
+    workspaceIdentity?: string;
+    sessionId: string;
+  }): Promise<ModelLevelsView>;
+  getProviderUsage(): Promise<ProviderUsageView>;
   getModelLevels(input?: {
     workspacePath: string;
     workspaceIdentity?: string;
@@ -60,10 +88,17 @@ export interface WebModelSelectionService {
 
 export const WEB_MODEL_SELECTION_METHODS = [
   "getView",
+  "getSessionModelLevels",
 ] as const satisfies readonly (keyof WebModelSelectionService)[];
+
+export type SessionModelService = Pick<
+  WebModelSelectionService,
+  (typeof WEB_MODEL_SELECTION_METHODS)[number]
+>;
 
 export const CHAT_MODEL_METHODS = [
   ...WEB_MODEL_SELECTION_METHODS,
+  "getProviderUsage",
   "getModelLevels",
   "setModelLevel",
 ] as const satisfies readonly (keyof WebModelSelectionService)[];

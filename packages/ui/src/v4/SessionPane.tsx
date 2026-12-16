@@ -6,9 +6,12 @@ import {
   getRemoteConnectionFailureCode,
 } from "@/lib/remoteWorkspaceServiceError.js";
 import type { SessionCreateSource } from "@zcode/shared";
+import type { ModelLevelChoice, ModelLevelRole } from "@zcode/services/model-selection";
 import { reportSessionCreate } from "@/lib/sessionCreateTelemetry.js";
 import { formatUserFacingError } from "@/lib/errorMessage.js";
 import { OmpSessionStatus } from "@/chat-input-toolbar/contextUsage.js";
+import { thoughtLevelLabelId } from "@/chat-input-toolbar/thoughtLevelLabels.js";
+import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 /* oxlint-disable eslint(max-lines) -- SessionPane 是单 pane 竖切的命令编排收口（订阅/发送/停止/fork/edit/retry/queue/slash 全集），与旧 ChatView 同粒度；HEAD 已超限（693 行计数），拆散命令组会打散 dispatchCommand/snapshotRef 的闭包纪律。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import {
@@ -22,7 +25,12 @@ import {
 } from "react";
 import { Hand, X } from "lucide-react";
 import { isRemoteWorkspaceIdentity } from "@zcode/shared";
-import { TID_CHAT_EMPTY, TID_V4_SESSION_PANE, testId } from "@zcode/shared/test-ids";
+import {
+  TID_CHAT_EMPTY,
+  TID_CHAT_MODEL_SELECT_TRIGGER,
+  TID_V4_SESSION_PANE,
+  testId,
+} from "@zcode/shared/test-ids";
 import type {
   GitChangeSourceId,
   GitRepositorySummary,
@@ -135,9 +143,7 @@ import {
 } from "@/v4/assistantPreviewPptxAutoOpen.js";
 import { shouldResyncForStaleAuthority } from "@/v4/staleAuthorityRecovery.js";
 import { createCommandEnvelope } from "@/v4/commandFactory.js";
-import { ConversationRoleModels } from "@/v4/ConversationRoleModels.js";
-import { ChatModelPicker } from "@/v4/ChatModelPicker.js";
-import { TID_V4_COMPOSER_INPUT } from "@zcode/shared/test-ids";
+import { ChatLevelPicker, type ChatLevelPickerProps } from "@/v4/ChatLevelPicker.js";
 import { createConfigCommandBarrier } from "@/v4/configCommandBarrier.js";
 import {
   pagePendingCommandRegistry,
@@ -329,7 +335,45 @@ function isSessionBoundConversationCommand(type: CommandType): boolean {
     type === "sendText" ||
     type === "stop" ||
     type === "renameSession" ||
-    type === "switchModelConfig"
+    type === "switchModelConfig" ||
+    type === "switchRoleModels"
+  );
+}
+
+function BoundSessionModelControl({
+  label,
+  model,
+  thought,
+  ...picker
+}: Omit<ChatLevelPickerProps, "open" | "close" | "mode"> & {
+  label: string;
+  model?: string;
+  thought?: string;
+}) {
+  const { intl } = useZCodeIntl();
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const thoughtLabelId = thought && thoughtLevelLabelId(thought);
+  const effort = thoughtLabelId ? intl.formatMessage({ id: thoughtLabelId }) : thought;
+  return (
+    <>
+      <ControlHintTooltip
+        title={intl.formatMessage({ id: "chat.toolbar.model.label" })}
+        description={model && effort ? `${model} · ${effort}` : model}
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          data-testid={TID_CHAT_MODEL_SELECT_TRIGGER}
+          onClick={() => setOpen(true)}
+        >
+          {label}
+        </Button>
+      </ControlHintTooltip>
+      <ChatLevelPicker {...picker} open={open} close={close} mode="dialog" />
+    </>
   );
 }
 
@@ -1358,10 +1402,6 @@ export function SessionPane({
     !sessionBoundInput && hasChatLoadingBlockingInteraction(snapshot?.pendingInteractions ?? []);
   const chatLoadingBlockedByActiveWork = hasChatLoadingBlockingActiveWork(
     snapshot?.control.activeWorks ?? [],
-  );
-  const modelBusy = snapshot?.control.phase === "running" || snapshot?.control.phase === "prewarming";
-  const reviewActive = snapshot?.control.activeWorks.some(
-    ({ kind }) => kind === "foregroundSubagent",
   );
   // 启动卡和后台任务卡共用取消入口；只读限制在行上下文和状态面板绑定回调时生效。
   // 返回值告诉 run 卡的 Stop 按钮是否已被接纳：拒绝/提交失败时按钮必须复位可重试，
@@ -2521,6 +2561,126 @@ export function SessionPane({
     snapshotSessionId,
   ]);
 
+  const loadSessionModelLevels = useMemo(
+    () =>
+      sessionId !== null && remoteAvailable
+        ? () =>
+            modelSelectionService.getSessionModelLevels({
+              workspacePath,
+              workspaceIdentity,
+              sessionId,
+            })
+        : undefined,
+    [modelSelectionService, remoteAvailable, sessionId, workspaceIdentity, workspacePath],
+  );
+
+  const sessionModelProvider = snapshot?.config.provider;
+  const sessionModel = snapshot?.config.model;
+  const sessionModelThought = snapshot?.config.thought;
+  const sessionModelOverridden = snapshot?.config.modelOverridden;
+  const sessionModelSelection = snapshot?.config.modelSelection;
+  const sessionModelEffortIntent = sessionModelSelection?.options?.reasoningLevel;
+  const sessionRoleModels = snapshot?.config.roleModels;
+  // 用模型事实触发重读，避免普通回复的快照版本变化打断正在选模型的用户。
+  const sessionModelsRefreshKey = useMemo(
+    () =>
+      JSON.stringify([
+        sessionModelProvider,
+        sessionModel,
+        sessionModelThought,
+        sessionModelOverridden,
+        sessionModelEffortIntent,
+        sessionRoleModels && Object.entries(sessionRoleModels).sort(),
+      ]),
+    [
+      sessionModelProvider,
+      sessionModel,
+      sessionModelThought,
+      sessionModelOverridden,
+      sessionModelEffortIntent,
+      sessionRoleModels,
+    ],
+  );
+  const isSessionRoleOverridden = useCallback(
+    (role: ModelLevelRole) =>
+      snapshotSessionId === sessionId &&
+      (role === "default" ? sessionModelOverridden === true : Boolean(sessionRoleModels?.[role])),
+    [sessionId, sessionModelOverridden, sessionRoleModels, snapshotSessionId],
+  );
+  const isSessionRoleThoughtDefault = useCallback(
+    (role: ModelLevelRole, choice: ModelLevelChoice) => {
+      if (!isSessionRoleOverridden(role)) return false;
+      if (role !== "default") {
+        return sessionRoleModels?.[role] === `${choice.providerId}/${choice.modelId}`;
+      }
+      if (
+        sessionModelSelection?.providerId !== choice.providerId ||
+        sessionModelSelection.modelId !== choice.modelId
+      ) {
+        return false;
+      }
+      const effort = sessionModelSelection.options?.reasoningLevel;
+      return !effort || effort === "default";
+    },
+    [isSessionRoleOverridden, sessionModelSelection, sessionRoleModels],
+  );
+
+  const applySessionModelLevel = useCallback(
+    (role: ModelLevelRole, choice: ModelLevelChoice | null) =>
+      configCommandBarrier.enqueue(async () => {
+        const current = snapshotRef.current;
+        const fallback = intl.formatMessage({ id: "chat.toolbar.connection.switchFailed" });
+        if (sessionId === null || current?.sessionId !== sessionId) throw new Error(fallback);
+
+        // 同一屏障保证首发采用先提交的选择。每次只写当前行，保留包括隐藏角色在内的覆盖；
+        // 使用当前投影的 revision 提交一次，陈旧请求交给用户重读，不自动覆盖其他客户端。
+        let ack: CommandAck;
+        if (role === "default") {
+          const payload = choice
+            ? {
+                provider: choice.providerId,
+                model: choice.modelId,
+                thought: choice.thought || "default",
+              }
+            : {
+                provider: current.config.provider,
+                model: current.config.model,
+                thought: current.config.thought,
+                restoreDefault: true,
+              };
+          ack = await dispatchCommand("switchModelConfig", payload, sessionId, current.revision);
+        } else {
+          const roleModels = { ...current.config.roleModels };
+          if (choice) {
+            const selector = `${choice.providerId}/${choice.modelId}`;
+            roleModels[role] =
+              choice.thought && choice.thought !== "default"
+                ? `${selector}:${choice.thought}`
+                : selector;
+          } else {
+            delete roleModels[role];
+          }
+          ack = await dispatchCommand(
+            "switchRoleModels",
+            { roleModels },
+            sessionId,
+            current.revision,
+          );
+        }
+        if (ack.status === "stale") {
+          throw new Error(
+            locale === "zh-CN"
+              ? "会话已更新，请重新读取后再修改模型。"
+              : "The session has changed. Reload its models before editing.",
+          );
+        }
+        if (ack.status !== "accepted" && ack.status !== "duplicate" && ack.status !== "noop") {
+          throw new Error(formatUserFacingError(ack, fallback));
+        }
+      }),
+    [configCommandBarrier, dispatchCommand, intl, locale, sessionId],
+  );
+
   const modelSelectionFlightsRef = useRef(new Map<string, symbol>());
   const [, refreshModelSelectionPending] = useState(0);
   const modelSelectionOwnerKey = JSON.stringify([workspaceKey, sessionId]);
@@ -2584,14 +2744,11 @@ export function SessionPane({
           thought: selection.options.reasoningLevel,
         });
         if (modelSelectionOwnerRef.current.key !== modelSelectionOwnerKey) return;
-        // 业务会话只读服务端投影；只有独立提交配置的 Composer 才需要确认本地草稿选择。
-        if (!sessionBoundInput) {
-          modelSelectionOwnerRef.current.confirm(
-            selection.providerId,
-            selection.modelId,
-            selection.options.reasoningLevel,
-          );
-        }
+        modelSelectionOwnerRef.current.confirm(
+          selection.providerId,
+          selection.modelId,
+          selection.options.reasoningLevel,
+        );
         showModelChangeNotice(sourceModel, {
           provider: selection.providerId,
           model: selection.modelId,
@@ -2619,7 +2776,6 @@ export function SessionPane({
       intl,
       modelSelectionDisplayView,
       modelSelectionOwnerKey,
-      sessionBoundInput,
       sessionId,
       showModelChangeNotice,
     ],
@@ -3169,7 +3325,8 @@ export function SessionPane({
     subagentDisconnected || agentView.unavailable || agentView.error !== null;
   const zh = locale === "zh-CN";
   const subagentStatus =
-    viewingSubagent && (subagentNeedsStatus || agentView.rows.length === 0) ? (
+    viewingSubagent &&
+    (subagentNeedsStatus || agentView.failureMessage || agentView.rows.length === 0) ? (
       <div className="flex flex-wrap items-center gap-2 px-3 py-3 text-ui-caption text-foreground-subtle">
         <p role={agentView.error ? "alert" : "status"}>
           {subagentDisconnected
@@ -3180,17 +3337,18 @@ export function SessionPane({
               ? zh
                 ? "无法读取子代理对话。"
                 : "Could not load the subagent conversation."
-              : agentView.unavailable
-                ? zh
-                  ? "子代理对话暂不可用。"
-                  : "The subagent conversation is unavailable."
-                : agentView.loading
+              : (agentView.failureMessage ??
+                (agentView.unavailable
                   ? zh
-                    ? "正在读取子代理对话…"
-                    : "Loading subagent conversation…"
-                  : zh
-                    ? "此子代理对话尚无消息。"
-                    : "There are no messages in this subagent conversation yet."}
+                    ? "子代理对话暂不可用。"
+                    : "The subagent conversation is unavailable."
+                  : agentView.loading
+                    ? zh
+                      ? "正在读取子代理对话…"
+                      : "Loading subagent conversation…"
+                    : zh
+                      ? "此子代理对话尚无消息。"
+                      : "There are no messages in this subagent conversation yet."))}
         </p>
         {!subagentDisconnected && (agentView.error || agentView.unavailable) ? (
           <Button
@@ -3210,12 +3368,13 @@ export function SessionPane({
   const parentComposerHostRef = useRef<HTMLDivElement | null>(null);
   const [parentComposerShellHeight, setParentComposerShellHeight] = useState<number>();
   useLayoutEffect(() => {
+    // Switching to a child hides or removes parent-only controls, changing the hidden shell's height.
+    if (viewingSubagent) return;
     const shell =
       parentComposerHostRef.current?.querySelector<HTMLElement>("[data-composer-shell]");
     if (!shell) return;
     const updateHeight = () => {
       const height = Math.ceil(shell.getBoundingClientRect().height);
-      // Keep the last measured parent size while its composer is visually hidden for a child.
       if (height > 0) {
         setParentComposerShellHeight((current) => (current === height ? current : height));
       }
@@ -3225,7 +3384,7 @@ export function SessionPane({
     const observer = new ResizeObserver(updateHeight);
     observer.observe(shell);
     return () => observer.disconnect();
-  }, [sessionId, showComposer, hasConversationAgentView]);
+  }, [sessionId, showComposer, hasConversationAgentView, viewingSubagent]);
   const acknowledgeReturnedInputs = useCallback(
     (commandIds: string[]) =>
       sendCommand(
@@ -3253,66 +3412,26 @@ export function SessionPane({
       boundModelPicker={
         sessionBoundInput &&
         conversationAgentView &&
-        modelSelectionDisplayView &&
-        sessionId !== null &&
-        snapshot?.sessionId === sessionId ? (
-          <ChatModelPicker
-            key={`main-model:${sessionId}`}
-            catalog={modelSelectionDisplayView}
-            selection={snapshot.config.modelSelection ?? null}
-            pending={modelSelectionPending}
-            compactLabel
-            browseOnly={modelBusy}
+        !viewingSubagent &&
+        !readOnly &&
+        sessionId !== null ? (
+          <BoundSessionModelControl
+            key={paneBindingKey}
+            scopeKey={paneBindingKey}
+            refreshKey={sessionModelsRefreshKey}
+            label={zh ? "模型" : "Model"}
+            model={snapshotSessionId === sessionId ? sessionModel : undefined}
+            thought={snapshotSessionId === sessionId ? sessionModelThought : undefined}
+            load={loadSessionModelLevels}
+            apply={applySessionModelLevel}
+            overridden={isSessionRoleOverridden}
+            thoughtIsDefault={isSessionRoleThoughtDefault}
             disabled={
               !runtimeReady ||
               !remoteAvailable ||
               !interactionEnabled ||
-              readOnly ||
-              (!modelBusy && (pendingSend || !snapshot.availability.switchModelConfig.allowed))
+              snapshotSessionId !== sessionId
             }
-            focusSelectorOnClose={`[data-testid="${TID_V4_COMPOSER_INPUT}"]`}
-            onSelect={(next) =>
-              void handleSelectModel(
-                next.providerId,
-                next.modelId,
-                { provider: snapshot.config.provider, model: snapshot.config.model },
-                next.options?.reasoningLevel,
-              )
-            }
-          />
-        ) : undefined
-      }
-      roleModelControl={
-        sessionBoundInput && conversationAgentView && sessionId !== null ? (
-          <ConversationRoleModels
-            // 两个模型控件在工具栏中是兄弟节点；同 key 会让 React 保留多余按钮。
-            key={`role-models:${sessionId}`}
-            catalog={modelSelectionDisplayView}
-            value={snapshot?.config.roleModels}
-            revision={snapshot?.revision}
-            lockedRole={reviewActive ? "slow" : undefined}
-            browseOnly={modelBusy && !reviewActive}
-            disabled={
-              !runtimeReady ||
-              !remoteAvailable ||
-              !interactionEnabled ||
-              readOnly ||
-              snapshot?.sessionId !== sessionId
-            }
-            onApply={async (roleModels, revision) => {
-              if (revision === undefined) throw new Error("当前会话不可用。");
-              const ack = await sendCommand(
-                createCommandEnvelope({
-                  type: "switchRoleModels",
-                  sessionId,
-                  baseRevision: revision,
-                  payload: { roleModels },
-                }),
-              );
-              if (ack.status !== "accepted" && ack.status !== "duplicate") {
-                throw new Error(ack.message ?? "会话已变化，请重新打开角色模型配置。");
-              }
-            }}
           />
         ) : undefined
       }
@@ -3538,7 +3657,6 @@ export function SessionPane({
         <div className="mb-2">
           <ConversationAgentStrip
             agents={agentView.agents}
-            manageOverflow={showSubagentRecipient}
             parentRows={rowsPartition?.tail}
             foregroundRunning={transcriptAgent !== null && snapshot?.control.phase === "running"}
             runningSubagents={agentView.runningSubagentCount}

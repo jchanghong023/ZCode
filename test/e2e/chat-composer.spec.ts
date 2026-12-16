@@ -106,7 +106,7 @@ function turnReply(chat: ChatControls, prompt: string) {
 }
 
 async function sendTurn(chat: ChatControls, prompt: string, isMobile: boolean) {
-  const model = chat.main.getByRole("button", { name: /^选择模型(?: |$)/ });
+  const model = chat.main.getByRole("button", { name: "模型", exact: true });
   await expect(model).toContainText("zcode-chat");
   await chat.composer.fill(prompt);
   await activate(chat.send, isMobile);
@@ -367,7 +367,7 @@ for (const { fixtureSize, desktop, mobile } of [
       await page.goto("/chat");
       await applyProject(page, chat, isMobile, workspace);
       await page.setViewportSize({ width, height });
-      await expect(chat.main.getByRole("button", { name: /^选择模型(?: |$)/ })).toContainText(
+      await expect(chat.main.getByRole("button", { name: "模型", exact: true })).toContainText(
         "zcode-chat",
       );
       await expect(chat.composer).toBeInViewport({ ratio: 1 });

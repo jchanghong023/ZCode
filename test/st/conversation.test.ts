@@ -14,7 +14,9 @@ import {
   expectNativeSkillInput,
   expectNativeTurnWork,
   expectRetiredConversationCommands,
+  initializeNative,
   openNative,
+  openNativeSession,
   readNativeCommandCatalog,
   requireAccepted,
   requireRejected,
@@ -209,6 +211,58 @@ it("rejects retired RPC members and commands without changing the business conve
     } finally {
       await c.close();
     }
+  }
+});
+
+it("does not admit model overrides on an unpublished native draft", async () => {
+  const client = await connectST();
+  let native: Awaited<ReturnType<typeof openNative>> | undefined;
+  try {
+    const { remote } = await takeRequirement(client);
+    const workspacePath = remote.workspace.path!;
+    const workspaceIdentity = remote.workspace.identity;
+    const service = client.services.zcodeAgentService;
+    const { clientId } = client.identity;
+    await initializeNative(service, clientId);
+    const created = await service.sendConversationCommandV4({
+      workspacePath,
+      workspaceIdentity,
+      envelope: {
+        sessionId: null,
+        commandId: unique("private-draft"),
+        clientId,
+        type: "createSession",
+        issuedAt: Date.now(),
+        payload: {},
+      },
+    });
+    requireAccepted(created);
+    if (created.result?.type !== "createSession") throw new Error("未收到私有草稿会话编号");
+    native = await openNativeSession(service, clientId, created.result.sessionId, {
+      workspacePath,
+      workspaceIdentity,
+    });
+    const initial = await native.snapshot();
+    expect(initial.availability.switchModelConfig.allowed).toBe(false);
+    expectCapabilityRejected(
+      await native.send("switchModelConfig", {
+        provider: "",
+        model: "",
+        thought: "default",
+        restoreDefault: true,
+      }),
+    );
+    expectCapabilityRejected(
+      await native.send("switchRoleModels", {
+        roleModels: { slow: "vidaimock-e2e/zcode-tools" },
+      }),
+    );
+    const after = await native.snapshot();
+    expect(after.config).toEqual(initial.config);
+    expect(after.revision).toBe(initial.revision);
+  } finally {
+    await native?.close();
+    await client.close();
   }
 });
 

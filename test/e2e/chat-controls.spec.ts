@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import {
   connectWebChatAgent,
   type WebChatAgent,
-  type WebModelSelectionView,
+  type ModelLevelsView,
 } from "@zcode/client/agent";
 import { IModelSelectionService } from "@zcode/services/model-selection";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
@@ -12,12 +12,19 @@ import { RequestType, ResponseType } from "../../packages/rpc/src/channels.share
 import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 import {
   activate,
+  chatModelRoles,
   chooseWorkspace,
   closeRecent,
+  closeSessionModelRow,
+  modelRow,
   newChatContext,
-  openModelProvider,
+  openModelRow,
   openRecent,
+  openSessionModelRow,
+  pickModel,
+  revealByTouch,
   selectModel,
+  sessionModels,
 } from "./chat-browser.ts";
 import { e2ePaths } from "./runtime.ts";
 
@@ -41,7 +48,7 @@ function controls(page: Page, isMobile: boolean) {
     composer: main.getByRole("textbox", { name: "消息内容", exact: true }),
     send: main.getByRole("button", { name: "发送消息", exact: true }),
     stop: main.getByRole("button", { name: "停止当前任务", exact: true }),
-    model: main.getByRole("button", { name: /^选择模型(?: |$)/ }),
+    model: main.getByRole("button", { name: "模型", exact: true }),
     drawer: page.getByRole("complementary", { name: "会话列表", exact: true }),
     recent: page.getByRole("navigation", { name: "最近会话", exact: true }),
     turn: (prompt: string) => turns.filter({ has: page.getByText(prompt, { exact: true }) }),
@@ -533,20 +540,9 @@ test("触控发送或桌面发送与 Enter 依次接纳忙时引导；停止按�
   await waitForReply(chat, title);
   await send(chat, slowPrompt);
   await waitForStream(chat, slowPrompt);
-  await activate(chat.model, isMobile);
-  await expect(page.getByRole("slider", { name: "思考强度" })).toBeDisabled();
-  await openModelProvider(page, isMobile, "vidaimock-e2e-alternate");
-  await expect(page.getByRole("menuitemradio", { name: "zcode-tools" })).toBeDisabled();
-  await page.keyboard.press("Escape");
-  await activate(chat.main.getByRole("button", { name: "配置角色模型" }), isMobile);
-  const roles = page.getByRole("dialog", { name: "配置角色模型" });
-  await expect(roles.getByRole("button", { name: "应用", exact: true })).toBeDisabled();
-  await activate(roles.getByRole("button", { name: "批量选择" }), isMobile);
-  await openModelProvider(page, isMobile, "vidaimock-e2e");
-  await expect(page.getByRole("menuitemradio", { name: "zcode-tools" })).toBeDisabled();
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await expect(roles).toBeHidden();
+  const picker = await openSessionModelRow(page, isMobile, "task");
+  await expect(picker.getByRole("button", { name: "vidaimock-e2e/zcode-tools" })).toBeEnabled();
+  await closeSessionModelRow(picker, isMobile);
   await expect(chat.stop).toBeEnabled();
 
   await send(chat, first);
@@ -739,6 +735,224 @@ test("触控选项或桌面 Enter 只补全；显式发送斜杠命令后获得�
   await expect(chat.turns).toHaveCount(2);
 });
 
+test("全局默认模型按 OMP 角色展示，浏览不写入，型号和思考档位立即保存", async ({
+  page,
+  isMobile,
+}) => {
+  let submitted = 0;
+  const chatSocket = Promise.withResolvers<string>();
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname !== "/ws/chat") return;
+    chatSocket.resolve(socket.url());
+    socket.on("framesent", ({ payload }) => {
+      const header = rpcFrame(payload)?.header;
+      if (
+        header?.[0] === RequestType.Promise &&
+        header[2] === IModelSelectionService.channelName &&
+        header[3] === "setModelLevel"
+      ) {
+        submitted++;
+      }
+    });
+  });
+  await page.goto("/chat");
+  const lifetime = new AbortController();
+  try {
+    const { models } = await connectWebChatAgent(await chatSocket.promise, {
+      signal: lifetime.signal,
+    });
+    const before = await models.getModelLevels();
+    const original = before.levels.task!;
+    const gear = page.getByRole("button", { name: "设置", exact: true });
+    const settings = page.getByRole("dialog", { name: "默认模型", exact: true });
+    await activate(gear, isMobile);
+    await expect(settings.getByText(/写入所连电脑的 OMP 配置.*运行账号共享/)).toBeVisible();
+    await expect(settings.getByRole("button", { name: "服务器设置", exact: true })).toHaveCount(0);
+    const core = settings.getByRole("button", { name: /^(default|smol|slow|task)$/ });
+    await expect(core).toHaveCount(4);
+    for (const [index, role] of chatModelRoles.entries()) {
+      const value = before.levels[role]!;
+      await expect(core.nth(index)).toHaveAccessibleName(role);
+      await expect(core.nth(index)).toContainText(value.modelId);
+      await expect(core.nth(index)).toContainText(value.providerId);
+      await expect(core.nth(index)).toContainText(/无思考|关闭|自动|默认|最低|低|中|高/);
+    }
+    const otherRoles = before.roles.filter((role) => !chatModelRoles.some((core) => core === role));
+    for (const role of otherRoles) await expect(modelRow(settings, role)).toHaveCount(1);
+    await expect(modelRow(settings, "image")).toBeAttached();
+    await expect(modelRow(settings, "summarize")).toContainText("zcode-child");
+    await expect(modelRow(settings, "summarize")).toContainText("高");
+
+    const picker = await openModelRow(settings, isMobile, "task");
+    const search = picker.getByRole("searchbox", { name: "搜索模型或供应商" });
+    const provider = picker.getByRole("button", { name: "供应商 vidaimock-e2e", exact: true });
+    await activate(provider, isMobile);
+    await search.fill("zcode-tools");
+    await expect(
+      picker.getByRole("button", { name: "vidaimock-e2e-alternate/zcode-tools", exact: true }),
+    ).toHaveCount(0);
+    expect(submitted).toBe(0);
+    expect((await models.getModelLevels()).revision).toBe(before.revision);
+
+    try {
+      await pickModel(picker, isMobile, "zcode-tools");
+      const high = picker.getByRole("group", { name: "思考强度" }).getByRole("button", {
+        name: "高",
+        exact: true,
+      });
+      await activate(high, isMobile);
+      await expect(high).toHaveAttribute("aria-pressed", "true");
+      await expect(picker.getByRole("button", { name: /恢复默认模型|^保存$/ })).toHaveCount(0);
+      expect(submitted).toBe(2);
+      const savedLevels = (await models.getModelLevels()).levels;
+      expect(savedLevels.task).toEqual({
+        providerId: "vidaimock-e2e",
+        modelId: "zcode-tools",
+        thought: "high",
+      });
+      for (const role of ["default", "smol", "slow", "summarize"]) {
+        expect(savedLevels[role]).toEqual(before.levels[role]);
+      }
+      await activate(picker.getByRole("button", { name: "返回", exact: true }), isMobile);
+      const closeSettings = settings.getByRole("button", { name: "关闭", exact: true });
+      await activate(closeSettings, isMobile);
+      await expect(settings).toBeHidden();
+      await activate(gear, isMobile);
+      await expect(modelRow(settings, "task")).toContainText("zcode-tools");
+      await expect(modelRow(settings, "task")).toContainText("高");
+
+      const image = modelRow(settings, "image");
+      if (isMobile) await revealByTouch(settings.locator(".level-body"), image);
+      const imagePicker = await openModelRow(settings, isMobile, "image");
+      await expect(imagePicker.getByRole("button", { name: "vidaimock-e2e/zcode-image", exact: true })).toBeVisible();
+      await expect(imagePicker.getByRole("button", { name: "vidaimock-e2e/zcode-chat", exact: true })).toHaveCount(0);
+      await activate(imagePicker.getByRole("button", { name: "返回", exact: true }), isMobile);
+      const speech = modelRow(settings, "speech");
+      if (isMobile) await revealByTouch(settings.locator(".level-body"), speech);
+      const speechPicker = await openModelRow(settings, isMobile, "speech");
+      await expect(speechPicker.getByText(/暂无可用模型/)).toBeVisible();
+      await expect(speechPicker.getByRole("button", { name: /^vidaimock-e2e\// })).toHaveCount(0);
+      await activate(speechPicker.getByRole("button", { name: "返回", exact: true }), isMobile);
+      await activate(closeSettings, isMobile);
+
+      await activate(controls(page, isMobile).model, isMobile);
+      const panel = sessionModels(page);
+      const inherited = modelRow(panel, "task");
+      await expect(inherited).toContainText("zcode-tools");
+      await expect(inherited.getByRole("img", { name: "本次会话已修改" })).toHaveCount(0);
+      await expect(modelRow(panel, "summarize")).toHaveCount(0);
+    } finally {
+      const latest = await models.getModelLevels();
+      if (latest.revision !== before.revision) {
+        await models.setModelLevel({ revision: latest.revision, role: "task", selection: original });
+      }
+    }
+  } finally {
+    lifetime.abort();
+  }
+});
+
+test("会话模型四行显示项目实际值与不可用提示，不将主模型误作角色模型", async ({
+  page,
+  isMobile,
+}) => {
+  const workspace = await realpath(
+    await mkdtemp(join(e2ePaths("yellow").workspace, "role-resolution-")),
+  );
+  const omp = join(workspace, ".omp");
+  await mkdir(omp);
+  await writeFile(
+    join(omp, "config.yml"),
+    JSON.stringify({
+      modelRoles: {
+        task: "vidaimock-e2e/zcode-tools:high",
+        slow: "vidaimock-e2e/nonexistent-model",
+      },
+    }),
+  );
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  const chat = controls(page, isMobile);
+  await expect(chat.model).toHaveCount(1);
+  await expect(chat.main.getByRole("button", { name: "配置角色模型", exact: true })).toHaveCount(0);
+  await activate(chat.model, isMobile, 48);
+  const panel = sessionModels(page);
+  const rows = panel.getByRole("button", { name: /^(default|smol|slow|task)$/ });
+  await expect(rows).toHaveCount(4);
+  for (const [index, role] of chatModelRoles.entries()) {
+    await expect(rows.nth(index)).toHaveAccessibleName(role);
+  }
+  await expect(modelRow(panel, "default")).toContainText(defaultModel);
+  await expect(modelRow(panel, "smol")).toContainText("zcode-child");
+  await expect(modelRow(panel, "task")).toContainText("vidaimock-e2e");
+  await expect(modelRow(panel, "task")).toContainText("zcode-tools");
+  await expect(modelRow(panel, "task")).toContainText("高");
+  await expect(modelRow(panel, "slow")).toContainText("不可用");
+  await expect(modelRow(panel, "slow")).not.toContainText(defaultModel);
+  await expect(panel.getByRole("button", { name: "批量选择", exact: true })).toHaveCount(0);
+  await expect(panel.getByRole("img", { name: "本次会话已修改" })).toHaveCount(0);
+});
+
+test("会话模型草稿首发生效，回复中提交、重开保留并可恢复", async ({
+  page,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const title = `Live model ${testInfo.project.name}`;
+  const probe = "Chat E2E controls selected model";
+  const projectDefault = "zcode-agent";
+  const workspace = await realpath(
+    await mkdtemp(join(e2ePaths("yellow").workspace, "live-model-")),
+  );
+  const omp = join(workspace, ".omp");
+  await mkdir(omp);
+  await writeFile(
+    join(omp, "config.yml"),
+    JSON.stringify({ modelRoles: { default: `vidaimock-e2e/${projectDefault}` } }),
+  );
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  const chat = controls(page, isMobile);
+  await expect(chat.model).toContainText(projectDefault);
+  await chooseModel(chat, defaultModel);
+  await send(chat, probe);
+  await waitForReply(chat, probe, "Chat controls selected model: zcode-chat.");
+  await send(chat, `/rename ${title}`);
+  await expect(chat.main.getByRole("heading", { name: title, exact: true })).toBeVisible();
+
+  await send(chat, slowPrompt);
+  await waitForStream(chat, slowPrompt);
+  await chooseModel(chat, "zcode-tools");
+  await expect(chat.stop).toBeEnabled();
+  await expect(chat.turn(slowPrompt)).toHaveCount(1);
+  await activate(chat.stop, isMobile);
+  await expect(chat.stop).toBeHidden();
+
+  await send(chat, probe);
+  await waitForReply(chat, probe, "Chat controls selected model: zcode-tools.");
+  await page.reload();
+  await reopenConversation(chat, title);
+  await activate(chat.model, isMobile);
+  const panel = sessionModels(page);
+  const primary = modelRow(panel, "default");
+  await expect(primary).toContainText("zcode-tools");
+  await expect(primary.getByRole("img", { name: "本次会话已修改" })).toBeVisible();
+  const row = await openModelRow(panel, isMobile, "default");
+  const restore = row.getByRole("button", { name: "恢复默认模型", exact: true });
+  await expect(restore).toContainText(projectDefault);
+  await activate(restore, isMobile);
+  await expect(restore).toBeHidden();
+  await activate(row.getByRole("button", { name: "返回", exact: true }), isMobile);
+  await expect(primary).toContainText(projectDefault);
+  await expect(primary.getByRole("img", { name: "本次会话已修改" })).toHaveCount(0);
+  await activate(panel.getByRole("button", { name: "关闭", exact: true }), isMobile);
+  await expect(chat.turn(slowPrompt)).toHaveCount(1);
+  await expect(chat.turn(probe)).toHaveText([
+    /Chat controls selected model: zcode-chat\./,
+    /Chat controls selected model: zcode-tools\./,
+  ]);
+});
+
 test("真实开发模型目录缺省 API 元数据时仍可首发，并可切换模型及重开续聊", async ({
   page,
   isMobile,
@@ -750,7 +964,7 @@ test("真实开发模型目录缺省 API 元数据时仍可首发，并可切换
   const initialReply = `Chat controls selected model: ${defaultModel}.`;
   const nextReply = `Chat controls selected model: ${nextModel}.`;
   // Observe the actual catalog used by this page, without intercepting or changing transport.
-  const catalog = Promise.withResolvers<WebModelSelectionView>();
+  const catalog = Promise.withResolvers<ModelLevelsView>();
   page.on("websocket", (socket) => {
     if (new URL(socket.url()).pathname !== "/ws/chat") return;
     const requests = new Set<number>();
@@ -759,7 +973,7 @@ test("真实开发模型目录缺省 API 元数据时仍可首发，并可切换
       if (
         header?.[0] === RequestType.Promise &&
         header[2] === IModelSelectionService.channelName &&
-        header[3] === "getView"
+        header[3] === "getModelLevels"
       ) {
         requests.add(header[1]);
       }
@@ -767,22 +981,30 @@ test("真实开发模型目录缺省 API 元数据时仍可首发，并可切换
     socket.on("framereceived", ({ payload }) => {
       const rpc = rpcFrame(payload);
       if (rpc?.header?.[0] === ResponseType.PromiseSuccess && requests.delete(rpc.header[1])) {
-        catalog.resolve(deserialize(rpc.reader) as WebModelSelectionView);
+        catalog.resolve(deserialize(rpc.reader) as ModelLevelsView);
       }
     });
   });
   const chat = await startChat(page, isMobile);
-  const provider = (await catalog.promise).providers.find(
-    ({ providerId }) => providerId === "vidaimock-e2e",
+  const model = (await catalog.promise).models.find(
+    ({ providerId, modelId }) => providerId === "vidaimock-e2e" && modelId === defaultModel,
   );
-  expect(provider?.models).toContainEqual(expect.objectContaining({ modelId: defaultModel }));
-  expect(provider!.config).not.toHaveProperty("api");
+  expect(model?.roles).toContain("default");
+  expect(model).not.toHaveProperty("api");
   await send(chat, prompt);
   await waitForReply(chat, prompt, initialReply);
-  await activate(chat.model, isMobile);
-  await openModelProvider(page, isMobile, "vidaimock-e2e-alternate");
-  await expect(page.getByRole("menuitemradio", { name: nextModel })).toBeVisible();
-  await page.keyboard.press("Escape");
+  const picker = await openSessionModelRow(page, isMobile);
+  const filters = picker.getByRole("group", { name: "供应商筛选", exact: true });
+  const alternate = filters.getByRole("button", {
+    name: "供应商 vidaimock-e2e-alternate",
+    exact: true,
+  });
+  if (isMobile) await revealByTouch(filters, alternate, "horizontal");
+  await activate(alternate, isMobile);
+  await expect(
+    picker.getByRole("button", { name: `vidaimock-e2e-alternate/${nextModel}`, exact: true }),
+  ).toBeVisible();
+  await closeSessionModelRow(picker, isMobile);
   await expect(chat.model).toContainText(defaultModel);
   await expect(chat.timeline.getByText(/模型已切换/)).toHaveCount(0);
   await chooseModel(chat, nextModel);

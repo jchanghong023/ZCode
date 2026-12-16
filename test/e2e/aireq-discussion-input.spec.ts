@@ -5,6 +5,8 @@ import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode
 import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
 import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 import {
+  discussionModelRoles,
+  discussionModels,
   discussionWorkDirectory,
   openDiscussion,
   openProject,
@@ -188,28 +190,51 @@ for (const [zone, agent, reader] of [
     await page.setViewportSize({ width: 1100, height: 700 });
     await startDiscussionProject(page, zone, project);
     const chat = await openDiscussion(page, agent, commandIR);
-    const picker = chat.composerGroup.getByRole("button", { name: /^选择模型(?: |$)/ });
-    const configureRoles = chat.composerGroup.getByRole("button", {
-      name: "配置角色模型",
-      exact: true,
-    });
-    const expectSingleModelControls = async () => {
+    const models = discussionModels(page, chat.composerGroup);
+    const picker = models.trigger;
+    const expectSingleModelControl = async () => {
       await expect(picker).toHaveCount(1);
-      await expect(configureRoles).toHaveCount(1);
+      await expect(
+        chat.composerGroup.getByRole("button", { name: "配置角色模型", exact: true }),
+      ).toHaveCount(0);
     };
     const nextModel = "zcode-tools";
-    const reasoning = page.getByRole("slider", { name: "思考强度", exact: true });
-    const chooseModel = async (model: string) => {
-      await picker.click();
-      await page.getByRole("menuitem", { name: /^供应商:/ }).click();
-      await page.getByRole("menuitemradio", { name: "vidaimock-e2e", exact: true }).click();
-      await page.getByRole("menuitemradio", { name: new RegExp(`^${model}(?: |$)`) }).click();
-      await page.keyboard.press("Escape");
-      await expect(picker).toContainText(model);
-      await expect(picker).toBeEnabled();
-    };
+    const beforeFirstSend = "zcode-agent";
+    const slowPrompt = "AIReq E2E 停止前的进行中回合";
+    const liveRoles = [
+      ["smol", nextModel, "zcode-child"],
+      ["slow", "zcode-agent", "zcode-requirements"],
+      ["task", nextModel, "zcode-child"],
+    ] as const;
+    const defaultThought = (details: Locator) =>
+      details.getByRole("button", { name: "默认思考档位", exact: true });
+    const highThought = (details: Locator) =>
+      details.getByRole("group", { name: "思考强度", exact: true }).getByRole("button", {
+        name: "高",
+        exact: true,
+      });
 
-    await expect(picker).toContainText(requirementsModelId);
+    await expectSingleModelControl();
+    await picker.click();
+    await expect(models.row("default")).toContainText(requirementsModelId);
+    const rowButtons = models.dialog.getByRole("button", { name: /^(default|smol|slow|task)$/ });
+    await expect(rowButtons).toHaveCount(4);
+    for (const [index, role] of discussionModelRoles.entries())
+      await expect(rowButtons.nth(index)).toHaveAccessibleName(role);
+    await expect(
+      models.dialog.getByRole("button", { name: /批量选择|模型设置|默认模型|提供商额度/ }),
+    ).toHaveCount(0);
+    await expect(models.row("smol")).toContainText("zcode-child");
+    await models.choose("smol", beforeFirstSend);
+    await models.close();
+    const personalEntries = page.getByRole("button", {
+      name: /^(默认模型|模型设置|提供商额度)$/,
+    });
+    await expect(personalEntries).toHaveCount(0);
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await expect(page.getByTestId("aireq-settings")).toBeVisible();
+    await expect(personalEntries).toHaveCount(0);
+    await page.getByRole("button", { name: "返回工作区", exact: true }).click();
     if (zone === "yellow") {
       await expect(chat.workspace.getByText("暂无文档", { exact: true })).toBeVisible();
       await expect(
@@ -220,8 +245,7 @@ for (const [zone, agent, reader] of [
     await expect(
       page.getByRole("complementary", { name: "右侧工作区", exact: true }),
     ).toBeVisible();
-    await expectSingleModelControls();
-    const defaultModel = new RegExp(`^选择模型 ${requirementsModelId}(?: |$)`);
+    await expectSingleModelControl();
     const reviewLabel = agent === "需求" ? "评审需求" : "审查方案";
     const review = chat.composerGroup.getByRole("button", { name: reviewLabel, exact: true });
     for (const [width, height] of [
@@ -241,25 +265,15 @@ for (const [zone, agent, reader] of [
           insert.getByText(/^插入(?:云龙)?原文$/).filter({ visible: true }),
         ).toBeVisible();
       }
-      await expect(picker).toHaveAccessibleName(defaultModel);
+      await expect(picker).toHaveAccessibleName("模型");
       await picker.hover();
-      await expect(page.getByRole("tooltip", { name: /^选择模型/ })).toContainText(
+      await expect(page.getByRole("tooltip", { name: /^选择模型(?: |$)/ })).toContainText(
         requirementsModelId,
       );
       await chat.composer.hover();
     }
-    await configureRoles.click();
-    const roles = page.getByRole("dialog", { name: "配置角色模型", exact: true });
-    await roles.getByRole("button", { name: "批量选择", exact: true }).click();
-    await page.getByRole("menuitem", { name: /^供应商:/ }).click();
-    await page.getByRole("menuitemradio", { name: "vidaimock-e2e", exact: true }).click();
-    await expect(page.getByRole("menuitemradio", { name: nextModel, exact: true })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(roles).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(roles).toBeHidden();
     await page.setViewportSize({ width: 1100, height: 700 });
-    await chat.composer.fill("AIReq E2E 停止前的进行中回合");
+    await chat.composer.fill(slowPrompt);
 
     const divider = page.getByRole("separator", { name: "调整讨论区与文档宽度" });
     const dividerBox = (await divider.boundingBox())!;
@@ -309,33 +323,46 @@ for (const [zone, agent, reader] of [
       .toBeLessThan(normalWidth - 50);
     await expect.poll(rowGap).toBeGreaterThan(20);
     await expect.poll(() => fits(chat.send)).toBe(true);
-    await expect(picker).toHaveAccessibleName(defaultModel);
+    await expect(picker).toHaveAccessibleName("模型");
     await expect(picker.getByText(requirementsModelId, { exact: true })).toBeHidden();
     await picker.click();
-    await expect(page.getByRole("menuitem", { name: /^供应商:/ })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(chat.composer).toHaveText("AIReq E2E 停止前的进行中回合");
+    await expect(models.row("smol")).toContainText(beforeFirstSend);
+    await models.close();
+    await expect(chat.composer).toHaveText(slowPrompt);
     await chat.send.click();
     await expect(chat.stop).toBeVisible();
     await expect.poll(() => fits(chat.stop)).toBe(true);
+    // Wait for actual model output rather than only the optimistic running state.
+    const inFlight = chat.timeline.getByText("正在核对需求边界。", { exact: true });
+    await expect(inFlight).toBeVisible();
     await picker.click();
-    await expect(reasoning).toBeDisabled();
-    await page.getByRole("menuitem", { name: /^供应商:/ }).click();
-    await page.getByRole("menuitemradio", { name: "vidaimock-e2e-alternate", exact: true }).click();
-    await expect(page.getByRole("menuitemradio", { name: nextModel })).toBeDisabled();
-    await page.keyboard.press("Escape");
-    await configureRoles.click();
-    await expect(roles.getByRole("button", { name: "应用", exact: true })).toBeDisabled();
-    await roles.getByRole("button", { name: "批量选择", exact: true }).click();
-    await page.getByRole("menuitem", { name: /^供应商:/ }).click();
-    await page.getByRole("menuitemradio", { name: "vidaimock-e2e", exact: true }).click();
-    await expect(page.getByRole("menuitemradio", { name: nextModel })).toBeDisabled();
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await expect(roles).toBeHidden();
-    await expectSingleModelControls();
+    const browse = await models.openRole("default");
+    await models.filterProvider(browse, "vidaimock-e2e-alternate");
+    await browse.getByRole("searchbox", { name: "搜索模型或供应商", exact: true }).fill(nextModel);
+    await expect(
+      browse.getByRole("button", { name: `vidaimock-e2e-alternate/${nextModel}`, exact: true }),
+    ).toBeEnabled();
+    await models.back(browse);
+    await expect(models.row("default")).toContainText(requirementsModelId);
+    await expect(chat.timeline.getByText(/模型已切换/)).toHaveCount(0);
+
+    await models.choose("default", nextModel);
+    const reasoning = await models.openRole("default");
+    await highThought(reasoning).click();
+    await models.back(reasoning);
+    await expect(models.row("default")).toContainText("高");
+    for (const [role, model] of liveRoles) await models.choose(role, model);
+    await models.close();
+    const modelMarker = chat.timeline.getByText(/模型已切换 .*zcode-tools/);
+    const thoughtMarker = chat.timeline.getByText(/^思考强度已切换：.+ → 高$/);
+    await expect(modelMarker).toHaveCount(1);
+    await expect(thoughtMarker).toHaveCount(1);
+    await expect(inFlight).toHaveCount(1);
+    await expect(chat.stop).toBeVisible();
+    await expectSingleModelControl();
     await chat.stop.click();
     await expect(chat.stop).toBeHidden();
+    await expect(chat.timeline.getByText("需求边界核对完毕。", { exact: true })).toHaveCount(0);
 
     const narrow = (await divider.boundingBox())!;
     await chat.composer.fill("调整分栏时保留这条草稿");
@@ -345,26 +372,10 @@ for (const [zone, agent, reader] of [
     await expect(chat.composer).toHaveText("调整分栏时保留这条草稿");
     await chat.composer.fill("");
     await picker.click();
-    await page.getByRole("menuitem", { name: /^供应商:/ }).click();
-    await page.getByRole("menuitemradio", { name: "vidaimock-e2e-alternate", exact: true }).click();
-    await expect(page.getByRole("menuitemradio", { name: nextModel })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(picker).toContainText(requirementsModelId);
-    await expect(chat.timeline.getByText(/模型已切换/)).toHaveCount(0);
-
-    await chooseModel(nextModel);
-    const modelMarker = chat.timeline.getByText(/模型已切换 .*zcode-tools/);
-    await expect(modelMarker).toHaveCount(1);
-    await expectSingleModelControls();
-    await picker.click();
-    await reasoning.press("End");
-    await expect(reasoning).toHaveAttribute("aria-valuetext", "高");
-    await page.keyboard.press("Escape");
-    const thoughtMarker = chat.timeline.getByText(/^思考强度已切换：.+ → 高$/);
-    await expect(thoughtMarker).toHaveCount(1);
-    await picker.click();
-    await reasoning.press("End");
-    await page.keyboard.press("Escape");
+    const same = await models.openRole("default");
+    await highThought(same).click();
+    await models.back(same);
+    await models.close();
     await expect(thoughtMarker).toHaveCount(1);
     await expect(modelMarker).toHaveCount(1);
     const prompt = "Chat E2E controls selected model";
@@ -377,23 +388,33 @@ for (const [zone, agent, reader] of [
     await expect(chat.stop).toBeHidden();
 
     await page.reload();
-    await expect(picker).toContainText(nextModel);
     await expect(thoughtMarker).toHaveCount(1);
     await expect(modelMarker).toHaveCount(1);
-    await expectSingleModelControls();
+    await expectSingleModelControl();
     await picker.click();
-    await expect(reasoning).toHaveAttribute("aria-valuetext", "高");
-    await reasoning.press("Home");
-    await expect(reasoning).toHaveAttribute("aria-valuetext", "默认");
-    await page.keyboard.press("Escape");
+    await expect(models.row("default")).toContainText(nextModel);
+    await expect(models.row("default")).toContainText("高");
+    for (const [role, model] of liveRoles) await expect(models.row(role)).toContainText(model);
+    const explicitThought = await models.openRole("default");
+    await defaultThought(explicitThought).click();
+    await expect(defaultThought(explicitThought)).toHaveAttribute("aria-pressed", "true");
+    await models.back(explicitThought);
+    await expect(models.row("default")).toContainText("中");
+    await models.close();
     const restoredMarker = chat.timeline.getByText("思考强度已切换：高 → 默认", { exact: true });
     await expect(restoredMarker).toHaveCount(1);
 
     await page.reload();
-    await expect(picker).toContainText(nextModel);
     await picker.click();
-    await expect(reasoning).toHaveAttribute("aria-valuetext", "默认");
-    await page.keyboard.press("Escape");
+    await expect(models.row("default")).toContainText(nextModel);
+    await expect(models.row("default")).toContainText("中");
+    const inheritedThought = await models.openRole("default");
+    await expect(defaultThought(inheritedThought)).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      inheritedThought.getByRole("button", { name: "恢复默认模型", exact: true }),
+    ).toBeVisible();
+    await models.back(inheritedThought);
+    await models.close();
     await chat.composer.fill(prompt);
     await chat.send.click();
     await expect(reply).toHaveCount(2, { timeout: 30_000 });
@@ -409,12 +430,20 @@ for (const [zone, agent, reader] of [
 
     await chat.back.click();
     await openDiscussion(page, agent, imageIR);
-    await expect(picker).toContainText(requirementsModelId);
+    await picker.click();
+    await expect(models.row("default")).toContainText(requirementsModelId);
+    for (const [role, , inherited] of liveRoles)
+      await expect(models.row(role)).toContainText(inherited);
+    await models.close();
     await chat.back.click();
     await openDiscussion(page, agent, commandIR);
-    await expect(picker).toContainText(nextModel);
-    // 其余讨论用例复用同一后端和 IR，恢复 OMP 默认模型。
-    await chooseModel(requirementsModelId);
+    await picker.click();
+    await expect(models.row("default")).toContainText(nextModel);
+    for (const [role, model] of liveRoles) await expect(models.row(role)).toContainText(model);
+    // 其余讨论用例复用同一后端和 IR，逐行恢复 OMP 默认模型。
+    await models.restore("default", requirementsModelId);
+    for (const [role, , inherited] of liveRoles) await models.restore(role, inherited);
+    await models.close();
   });
 
   test(`${zone} ${agent}讨论：OMP 下一条消息建议只填草稿且不跨 IR`, async ({ page }) => {

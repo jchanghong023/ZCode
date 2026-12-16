@@ -94,7 +94,7 @@ export interface SessionRecord {
   composerPrediction?: { turnId: string; choices: string[] };
   lastError?: SessionErrorInfo;
   nativeBindingApplied?: boolean;
-  /** 用户显式选择才覆盖个人 OMP 工作目录的默认模型。 */
+  /** 显式选择覆盖会话的初始模型。 */
   explicitModelSelection?: boolean;
   /** 用户明确恢复目录默认，不再从同一原生日志继承过去执行所用的模型。 */
   useChatDefaultModel?: true;
@@ -157,7 +157,6 @@ export function projectSessionQueue(session: SessionRecord): QueueState {
 }
 
 export function projectSessionConfig(session: SessionRecord): SessionConfigState {
-  if (!session.chatDirectory) return session.config;
   if (session.explicitModelSelection) return { ...session.config, modelOverridden: true };
   if (session.useChatDefaultModel) return { ...session.config, modelOverridden: false };
   return session.config;
@@ -167,24 +166,17 @@ export function projectSessionExecution(
   session: SessionRecord,
   switchModelConfigAllowed: boolean,
 ): Pick<ConversationSnapshot, "control" | "availability" | "inputRouting" | "queue"> {
-  const canSwitchModel =
-    switchModelConfigAllowed && (session.activeTurn === null || !!session.chatDirectory);
   const unsupported = {
     allowed: false,
     reasonCode: "fault.command.capabilityUnsupported",
   } as const;
-  const switchModelConfig = canSwitchModel
-    ? { allowed: true as const }
-    : switchModelConfigAllowed
-      ? { allowed: false as const, reasonCode: "guard.session.busy" }
-      : unsupported;
   return {
     queue: projectSessionQueue(session),
     control: projectSessionControl(session),
     availability: {
       fork: { allowed: false, reasonCode: "fault.command.capabilityUnsupported" },
       compact: { allowed: false, reasonCode: "fault.command.capabilityUnsupported" },
-      switchModelConfig,
+      switchModelConfig: switchModelConfigAllowed ? { allowed: true } : unsupported,
       setFollowupMode: unsupported,
       queueEdit: unsupported,
       sendQueuedNow: unsupported,

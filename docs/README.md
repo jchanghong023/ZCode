@@ -14,6 +14,10 @@ AIReq 面向芯片团队，使用电脑浏览器。业务在黄区澄清 IR，�
 
 ## 产品与交互
 
+个人聊天和 AIReq 需求、方案讨论的输入框下方只有一个模型按钮。打开后按 `default`、`smol`、`slow`、`task` 四行查看实际模型、提供商和思考强度。蓝点表示当前会话的临时选择；逐行恢复时按所属项目最新的 OMP 配置重新解析。回复和评审中也可以修改，已经发出的请求和已启动的子代理、评审继续执行。
+
+个人聊天页头的齿轮管理所连电脑上 OMP 的全部内置和已有自定义角色，点选即写入运行账号的配置，所有连接者共享。项目列表底部的「提供商额度」按提供商和脱敏账号列出可查询的剩余额度、周期和重置时间，可手动刷新。AIReq 讨论不提供这两个入口。
+
 - [业务背景与 FDTH 案例](briefings/business-context-and-usage.md)。
 - [项目／版本／导航](../openspec/specs/aireq-section-navigation/spec.md)。
 - [原生会话](../openspec/specs/aireq-conversation/spec.md)。

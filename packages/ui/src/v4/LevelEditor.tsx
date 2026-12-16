@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Check, Search, RotateCcw, X } from "lucide-react";
-import type { ModelLevelChoice, ModelLevelsView } from "@zcode/client/agent";
+import type { ModelLevelChoice, ModelLevelsView } from "@zcode/services/model-selection";
 
 const efforts: Record<string, string> = {
   off: "关闭",
@@ -18,23 +18,25 @@ export function thoughtLabel(level: string) {
   return efforts[level] ?? level;
 }
 type Model = ModelLevelsView["models"][number];
-export function modelKey(m: Pick<Model, "providerId" | "modelId">) {
+function modelKey(m: Pick<Model, "providerId" | "modelId">) {
   return m.providerId + "/" + m.modelId;
 }
 
 export function LevelEditor({
-  view,
+  models,
   value,
   recent,
   disabled,
   restore,
+  thoughtIsDefault,
   apply,
 }: {
-  view: ModelLevelsView;
+  models: Model[];
   value: ModelLevelChoice | null;
   recent: string[];
   disabled: boolean;
   restore?: ModelLevelChoice | null;
+  thoughtIsDefault?: boolean;
   apply: (choice: ModelLevelChoice | null) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
@@ -47,10 +49,10 @@ export function LevelEditor({
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const key = value && modelKey(value);
-  const active = view.models.find((m) => modelKey(m) === key);
-  const providers = ["", ...new Set(view.models.map((m) => m.providerId))];
+  const active = models.find((m) => modelKey(m) === key);
+  const providers = ["", ...new Set(models.map((m) => m.providerId))];
   const tokens = query.trim().toLowerCase().split(/\s+/);
-  const matches = view.models.filter(
+  const matches = models.filter(
     (m) =>
       (!provider || m.providerId === provider) &&
       tokens.every((token) => modelKey(m).toLowerCase().includes(token)),
@@ -83,7 +85,11 @@ export function LevelEditor({
         onClick={() => {
           search.current?.blur();
           if (key !== id)
-            void apply({ providerId: m.providerId, modelId: m.modelId, thought: m.defaultThought });
+            void apply({
+              providerId: m.providerId,
+              modelId: m.modelId,
+              thought: "default",
+            });
         }}
       >
         <span className="level-model">
@@ -114,7 +120,7 @@ export function LevelEditor({
           {query && (
             <button
               type="button"
-              className="android-chat-icon"
+              className="level-icon"
               aria-label="清空搜索"
               onClick={() => filter("", provider)}
             >
@@ -182,7 +188,7 @@ export function LevelEditor({
         )}
         {!matches.length && (
           <p>
-            {view.models.length
+            {models.length
               ? "没有匹配的模型，试试其他名称或供应商。"
               : "暂无可用模型，请在电脑上检查 OMP 供应商配置。"}
           </p>
@@ -201,16 +207,26 @@ export function LevelEditor({
             className="level-efforts"
             role="group"
             aria-label="思考强度"
-            data-count={thoughts.length}
+            data-count={thoughts.length + 1}
           >
+            <button
+              type="button"
+              disabled={disabled}
+              aria-pressed={thoughtIsDefault}
+              onClick={() => {
+                if (!thoughtIsDefault) void apply({ ...value, thought: "default" });
+              }}
+            >
+              默认思考档位
+            </button>
             {thoughts.map((id) => (
               <button
                 type="button"
                 key={id}
                 disabled={disabled}
-                aria-pressed={id === value.thought}
+                aria-pressed={!thoughtIsDefault && id === value.thought}
                 onClick={() => {
-                  if (id !== value.thought) void apply({ ...value, thought: id });
+                  if (thoughtIsDefault || id !== value.thought) void apply({ ...value, thought: id });
                 }}
               >
                 {thoughtLabel(id)}
@@ -223,14 +239,15 @@ export function LevelEditor({
             className="level-restore"
             type="button"
             disabled={disabled}
-            onClick={() => apply(null)}
+            aria-label="恢复默认模型"
+            onClick={() => void apply(null)}
           >
-            <RotateCcw size={16} />
+            <RotateCcw size={16} aria-hidden="true" />
             <span>
-              恢复默认
+              恢复默认模型
               {restore
-                ? "：" + restore.modelId + " · " + thoughtLabel(restore.thought)
-                : "（暂无可用模型）"}
+                ? `：${restore.modelId} · ${restore.providerId} · ${thoughtLabel(restore.thought)}`
+                : "（目标暂无法确定）"}
             </span>
           </button>
         )}

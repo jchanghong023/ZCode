@@ -4,6 +4,8 @@ import type { SdkModules } from "./omp-sdk.js";
 const dirsId = "@oh-my-pi/pi-utils/dirs";
 const sdkId = "@oh-my-pi/pi-coding-agent/sdk";
 const settingsId = "@oh-my-pi/pi-coding-agent/config/settings";
+const modelRolesId = "@oh-my-pi/pi-coding-agent/config/model-roles";
+const modelResolverId = "@oh-my-pi/pi-coding-agent/config/model-resolver";
 export const OPTIONAL_SDK_MODULE_ID =
   "@oh-my-pi/pi-coding-agent/modes/controllers/composer-prediction-controller";
 
@@ -47,24 +49,26 @@ function exportedWithMethods(id: string, name: string, ...methods: string[]): Bi
 // 每条同时声明模块入口、装载后返回的符号以及运行时校验；类型检查覆盖 SdkModules 的全部键。
 export const SDK_MODULE_SPECS = {
   createAgentSession: exportedFunction(sdkId, "createAgentSession"),
-  resolveModelOverride: exportedFunction(
-    "@oh-my-pi/pi-coding-agent/config/model-resolver",
-    "resolveModelOverride",
+  ModelsConfigFile: exportedWithMethods(
+    "@oh-my-pi/pi-coding-agent/config/models-config",
+    "ModelsConfigFile",
+    "getMtimeMs",
+    "invalidate",
   ),
-  resolveEffectiveAgentModelSelection: exportedFunction(
-    "@oh-my-pi/pi-coding-agent/config/model-resolver",
-    "resolveEffectiveAgentModelSelection",
-  ),
-  getBundledAgent: exportedFunction("@oh-my-pi/pi-coding-agent/task/agents", "getBundledAgent"),
-  getAgentModelOverrides: {
-    id: "@oh-my-pi/pi-coding-agent/task/settings",
+  resolveModelOverride: exportedFunction(modelResolverId, "resolveModelOverride"),
+  resolveModelRoleValue: exportedFunction(modelResolverId, "resolveModelRoleValue"),
+  builtinModelRoleIds: {
+    id: modelRolesId,
     read(namespace) {
-      const setting = namespace?.cfgTaskAgentModelOverrides;
-      checkedFunction(setting, "get");
-      return (settings: Parameters<SdkModules["getAgentModelOverrides"]>[0]) =>
-        setting.get(settings);
+      const ids = namespace?.MODEL_ROLE_IDS;
+      if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
+        throw new Error("OMP SDK 的公开接口与此版本的服务不兼容：MODEL_ROLE_IDS。");
+      }
+      return ids;
     },
   },
+  getKnownRoleIds: exportedFunction(modelRolesId, "getKnownRoleIds"),
+  getRoleInfo: exportedFunction(modelRolesId, "getRoleInfo"),
   resolveConfiguredThinkingLevel: exportedFunction(
     "@oh-my-pi/pi-coding-agent/thinking/levels",
     "resolveConfiguredThinkingLevel",

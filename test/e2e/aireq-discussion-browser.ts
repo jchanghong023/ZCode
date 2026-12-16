@@ -7,6 +7,53 @@ export const yellowEmployee = "a00000001";
 export const redAdministrator = "g00000000";
 export const requirementsModelId = "zcode-chat";
 
+export const discussionModelRoles = ["default", "smol", "slow", "task"] as const;
+type DiscussionModelRole = (typeof discussionModelRoles)[number];
+
+export function discussionModels(page: Page, composer: Locator) {
+  const trigger = composer.getByRole("button", { name: "模型", exact: true });
+  const dialog = page.getByRole("dialog", { name: "会话模型", exact: true });
+  const row = (role: DiscussionModelRole) => dialog.getByRole("button", { name: role, exact: true });
+  const openRole = async (role: DiscussionModelRole) => {
+    await row(role).click();
+    return page.getByRole("dialog", { name: `${role}模型`, exact: true });
+  };
+  const back = async (details: Locator) => {
+    await details.getByRole("button", { name: "返回", exact: true }).click();
+    await expect(dialog).toBeVisible();
+  };
+  const filterProvider = (details: Locator, provider: string) =>
+    details.getByRole("button", { name: `供应商 ${provider}`, exact: true }).click();
+  const choose = async (
+    role: DiscussionModelRole,
+    model: string,
+    provider = "vidaimock-e2e",
+  ) => {
+    const details = await openRole(role);
+    await filterProvider(details, provider);
+    const option = details.getByRole("button", { name: `${provider}/${model}`, exact: true });
+    await option.click();
+    await expect(option).toHaveAttribute("aria-pressed", "true");
+    await back(details);
+    await expect(row(role)).toContainText(model);
+    await expect(row(role)).toHaveAccessibleDescription(/本次会话已修改$/);
+  };
+  const restore = async (role: DiscussionModelRole, inheritedModel: string) => {
+    const details = await openRole(role);
+    const reset = details.getByRole("button", { name: "恢复默认模型", exact: true });
+    await reset.click();
+    await expect(reset).toHaveCount(0);
+    await back(details);
+    await expect(row(role)).toContainText(inheritedModel);
+    await expect(row(role).getByRole("img", { name: "本次会话已修改", exact: true })).toHaveCount(0);
+  };
+  const close = async () => {
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await expect(dialog).toBeHidden();
+  };
+  return { trigger, dialog, row, openRole, back, filterProvider, choose, restore, close };
+}
+
 export type DiscussionAgent = "需求" | "方案";
 export type DiscussionIR = { id: string; title: string };
 

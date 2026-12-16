@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { selectRoleModel } from "./chat-browser.ts";
 import { connectWebChatAgent } from "@zcode/client/agent";
 import {
   BufferReader,
@@ -27,6 +26,7 @@ import {
 import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
 import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 import {
+  discussionModels,
   discussionWorkDirectory,
   openDiscussion,
   startDiscussionProject,
@@ -36,6 +36,8 @@ import { sessionStatusTrigger } from "./session-status-browser.ts";
 const project = "协作平台开发";
 const ir = { id: "IR20990101000006", title: "比较不同工艺角的时序报告" };
 const otherIR = { id: "IR20990101000005", title: "批量汇总时序违例" };
+const inheritedSmol = "zcode-agent";
+const scoutRoleConfig = `modelRoles:\n  smol: vidaimock-e2e/${inheritedSmol}\n`;
 
 type E2ETarget = "yellow" | "red";
 
@@ -197,6 +199,90 @@ for (const [zone, agent] of [
     secondProofFile,
     secondReasoning,
   } = s;
+  test(`${zone} ${agent}讨论：代理栏随分栏宽度收放并保留模型和草稿`, async ({ page }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const cwd = join(discussionWorkDirectory(zone, project), "scout-layout");
+    await mkdir(join(cwd, ".omp"), { recursive: true });
+    await writeFile(join(cwd, ".omp", "config.yml"), scoutRoleConfig);
+    await startDiscussionProject(page, zone, project, cwd);
+    await writeFile(join(cwd, proofFile), proof);
+    await writeFile(join(cwd, secondProofFile), proof);
+    const chat = await openDiscussion(page, agent, {
+      id: "IR20990101000003",
+      title: "明确需求延期的通知范围",
+    });
+    const models = discussionModels(page, chat.composerGroup);
+    await models.trigger.click();
+    await expect(models.row("smol")).toContainText(inheritedSmol);
+    await models.choose("smol", "zcode-child");
+    await models.close();
+    await chat.workspace.getByRole("button", { name: "查看云龙原文", exact: true }).click();
+    const strip = chat.workspace.getByRole("group", { name: "代理对话" });
+    await expect(strip).toHaveCount(0);
+    await chat.composer.fill(prompt);
+    await chat.send.click();
+    const buttons = strip.getByRole("button");
+    const selected = strip.getByRole("button", { name: new RegExp("^" + subagent + " 2 ·") });
+    await expect(selected).toContainText("zcode-child", { timeout: 30000 });
+    await expect(buttons.nth(1)).toHaveAccessibleName(new RegExp("^" + subagent + " 2 · 执行中"));
+    await expect(buttons.nth(2)).toContainText("zcode-child");
+    await expect(chat.timeline.getByText(dispatch, { exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    await chat.composer.fill("主对话草稿");
+    await selected.click();
+    await expect(chat.timeline.getByText(secondReport, { exact: true })).toBeVisible();
+    const divider = page.locator('[data-aireq-split="chat"]').getByRole("separator");
+    const moveTo = async (width: number) => {
+      const handle = (await divider.boundingBox())!;
+      const y = handle.y + handle.height / 2;
+      const x = handle.x + handle.width / 2;
+      const current = (await strip.boundingBox())!.width;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + width - current, y, { steps: 6 });
+      await page.mouse.up();
+      await expect(selected).toHaveAttribute("aria-pressed", "true");
+      await expect(selected).toContainText("zcode-child");
+      expect(
+        await strip.evaluate(
+          (el) =>
+            el.scrollWidth <= el.clientWidth &&
+            new Set(
+              [...el.querySelectorAll(":scope > button")].map((b) => b.getBoundingClientRect().top),
+            ).size === 1,
+        ),
+      ).toBe(true);
+    };
+    await moveTo(340);
+    await expect(buttons.last()).toHaveAccessibleName("其余 1 个");
+    const menu = page.getByRole("dialog", { name: "代理对话" });
+    await buttons.last().click();
+    await expect(menu.getByRole("button")).toHaveCount(1);
+    await expect(menu.getByRole("button")).toContainText("zcode-child");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await moveTo(245);
+    await expect(buttons).toHaveCount(2);
+    await selected.click();
+    await expect(menu.getByRole("button")).toHaveCount(2);
+    await expect(menu.getByRole("button").first()).toHaveAttribute("aria-pressed", "true");
+    await menu.getByRole("button").last().click();
+    await expect(chat.timeline.getByText(firstReport, { exact: true })).toBeVisible();
+    {
+      const handle = (await divider.boundingBox())!;
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + 40);
+      await page.mouse.down();
+      await page.mouse.move(handle.x + 380, handle.y + 40, { steps: 6 });
+      await page.mouse.up();
+      await expect(buttons).toHaveCount(3);
+      await expect(buttons.nth(1)).toHaveAttribute("aria-pressed", "true");
+      await buttons.first().click();
+      await expect(chat.composer).toHaveText("主对话草稿");
+    }
+  });
+
   test(`${zone} ${agent}讨论：原生 ${Agent} 运行中与结束后续聊、独立历史及边界恢复`, async ({
     page,
   }) => {
@@ -258,12 +344,10 @@ for (const [zone, agent] of [
     const cwd = join(discussionWorkDirectory(zone, project), "agent-composer");
     await mkdir(join(cwd, ".omp"), { recursive: true });
     // 这条原生续聊用例在同一轮额外发一次读请求；只在隔离测试项目内提高 Scan 的低默认预算。
-    if (zone === "yellow") {
-      await writeFile(
-        join(cwd, ".omp", "config.yml"),
-        "task:\n  agentSoftRequestBudget:\n    scan: 8\n",
-      );
-    }
+    await writeFile(
+      join(cwd, ".omp", "config.yml"),
+      scoutRoleConfig + (zone === "yellow" ? "task:\n  agentSoftRequestBudget:\n    scan: 8\n" : ""),
+    );
     await startDiscussionProject(page, zone, project, cwd);
     // 原生研究子代理继承已配置的项目工作目录；只有真实读到证据，首个子代理才会触发第二个。
     await writeFile(join(cwd, proofFile), proof);
@@ -277,21 +361,14 @@ for (const [zone, agent] of [
         description: `仅 Linux 覆盖 ${subagent} 工具执行中的读取状态`,
       });
     const chat = await openDiscussion(page, agent, ir);
-    const configureRoles = chat.workspace.getByRole("button", {
-      name: "配置角色模型",
-      exact: true,
-    });
-    const roleDialog = page.getByRole("dialog", { name: "配置角色模型" });
-    await configureRoles.click();
-    const smolRole = roleDialog.getByRole("button", { name: "SMOL", exact: true });
-    await selectRoleModel(smolRole, false, "zcode-child");
-    await roleDialog.getByRole("button", { name: "应用", exact: true }).click();
-    await expect(roleDialog).toBeHidden();
-    await configureRoles.click();
-    await expect(smolRole).toContainText("zcode-child");
-    await page.keyboard.press("Escape");
+    const models = discussionModels(page, chat.composerGroup);
+    await models.trigger.click();
+    await expect(models.row("smol")).toContainText(inheritedSmol);
+    await models.choose("smol", "zcode-child");
+    await models.close();
     const strip = chat.workspace.getByRole("group", { name: "代理对话", exact: true });
-    const chip = (name: string) => strip.getByRole("button", { name, exact: true });
+    const chip = (name: string) =>
+      strip.getByRole("button", { name: new RegExp("^" + name + "(?: ·|$)") });
     const main = chip("主代理");
     const firstRunning = chip(`${subagent} 1 · 执行中`);
     const first = chip(`${subagent} 1 · 已执行`);
@@ -310,7 +387,7 @@ for (const [zone, agent] of [
       const chips = strip.getByRole("button");
       await expect(chips).toHaveCount(names.length);
       for (const [index, name] of names.entries())
-        await expect(chips.nth(index)).toHaveAccessibleName(name);
+        await expect(chips.nth(index)).toHaveAccessibleName(new RegExp("^" + name + "(?: ·|$)"));
     };
     const expectChildInput = async (ordinal: number) => {
       await expect(childComposer).toBeEditable();
@@ -322,6 +399,7 @@ for (const [zone, agent] of [
           .getByText(`发给：${subagent} ${ordinal}`, { exact: true }),
       ).toBeVisible();
       await expect(chat.workspace.getByRole("button", { name: "添加", exact: true })).toBeHidden();
+      await expect(models.trigger).toHaveCount(0);
       await expect(chat.stop).toBeHidden();
       await expect(sessionStatusTrigger(chat.workspace)).toBeHidden();
     };
@@ -375,7 +453,7 @@ for (const [zone, agent] of [
     await chat.composer.fill(prompt);
     await chat.send.click();
     await expect(secondRunning).toBeVisible({ timeout: 45_000 });
-    await expect(strip).toHaveCSS("scrollbar-width", "none");
+    expect(await strip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect
       .poll(async () => {
         const [history, agents] = await Promise.all([
@@ -415,6 +493,10 @@ for (const [zone, agent] of [
       }
       await expect(read).toHaveAttribute("data-status", "completed");
     }
+    // 查阅和思考属于同一折叠组；没有 Linux 文件租约时，前面的读取步骤并未展开它。
+    const evidence = chat.timeline.getByRole("button", { name: /^(?:已)?查阅 1 项/ });
+    await expect(evidence).toBeVisible();
+    if ((await evidence.getAttribute("aria-expanded")) === "false") await evidence.click();
     await expect(
       chat.timeline.locator("[data-reasoning-streaming-text]").filter({
         hasText: secondReasoning,
@@ -430,6 +512,13 @@ for (const [zone, agent] of [
     const initialSecond = [...childPages.entries()].find(([, history]) =>
       hasRead(history, "e2e-scout-read-second"),
     )!;
+    // 恢复父会话的 smol 后，已启动的子代理仍使用其原模型并继续同一个原生会话。
+    await main.click();
+    await models.trigger.click();
+    await models.restore("smol", inheritedSmol);
+    await models.close();
+    await expect(secondRunning).toContainText("zcode-child");
+    await secondRunning.click();
     await childComposer.fill(runningFollowup);
     await expect(secondRunning).toHaveAttribute("aria-pressed", "true");
     await expect(line(secondReport)).toHaveCount(0);
@@ -438,7 +527,7 @@ for (const [zone, agent] of [
     const running = await submitChild(runningFollowup, 0, runningReport);
     expect(running.request.agentId).toBe(initialSecond[0]);
     await expect(secondDone).toHaveAttribute("aria-pressed", "true");
-    await expectOrder(["主代理", `${subagent} 1 · 已执行`, `${subagent} 2 · 已执行`]);
+    await expectOrder(["主代理", `${subagent} 2 · 已执行`, `${subagent} 1 · 已执行`]);
     await expectChildInput(2);
 
     await main.click();
@@ -504,9 +593,10 @@ for (const [zone, agent] of [
     await expect(chat.composer).toBeEditable();
     await expect(chat.composer).toBeEmpty();
     await chat.composer.fill(draft);
-    await configureRoles.click();
-    await expect(smolRole).toContainText("zcode-child");
-    await page.keyboard.press("Escape");
+    await models.trigger.click();
+    await expect(models.row("smol")).toContainText(inheritedSmol);
+    await models.choose("smol", "zcode-child");
+    await models.close();
     await first.click();
     await expectChildInput(1);
     await expect(line(firstReport)).toHaveCount(1);
@@ -524,7 +614,8 @@ for (const [zone, agent] of [
       hasText: "上下文容量",
     });
     const runningScouts = statusPanel.getByText("运行中的子代理", { exact: true });
-    await sessionStatusTrigger(chat.composerGroup).focus();
+    // 指针停在真实状态入口，避免代理结算时重排让指针落到其他提示控件。
+    await sessionStatusTrigger(chat.composerGroup).hover();
     await expect(statusPanel).toBeVisible();
     await expect(runningScouts.locator("xpath=following-sibling::*[1]")).toHaveText("1");
     await expect(first).toBeVisible({ timeout: 30_000 });
@@ -573,9 +664,14 @@ for (const [zone, agent] of [
     watchOther = true;
     const other = await openDiscussion(page, agent, otherIR);
     watchOther = false;
-    await other.workspace.getByRole("button", { name: "配置角色模型", exact: true }).click();
-    await expect(smolRole).toContainText("沿用 OMP 配置");
-    await page.keyboard.press("Escape");
+    await models.trigger.click();
+    await expect(models.row("smol")).toContainText(inheritedSmol);
+    const otherSmol = await models.openRole("smol");
+    await expect(
+      otherSmol.getByRole("button", { name: "恢复默认模型", exact: true }),
+    ).toHaveCount(0);
+    await models.back(otherSmol);
+    await models.close();
     await expect(strip).toHaveCount(0);
     await expect(other.timeline.getByText(runningReport, { exact: true })).toHaveCount(0);
     if (!otherTarget || !connection) throw new Error("未捕获原生连接或另一真实 IR 的订阅目标。");
@@ -717,7 +813,7 @@ for (const [zone, agent] of [
     await expect(line(rejectedText)).toHaveCount(0);
     expect(exchanges).toHaveLength(3);
 
-    // 拖窄时当前代理保持可见，滚动按钮可以找回主代理。
+    // 拖窄时主代理与当前子代理均不离开可视区。
     await page.getByRole("switch", { name: "动效主题", exact: true }).click();
     for (const [width, height] of [
       [1100, 700],
@@ -725,7 +821,7 @@ for (const [zone, agent] of [
     ] as const) {
       await page.setViewportSize({ width, height });
       await expectChildInput(2);
-      const status = secondDone.getByText("已执行", { exact: true });
+      const status = secondDone.getByText(/zcode-/);
       // 动效主题切换时按钮颜色正在过渡，读取稳定后的可见对比度。
       const contrast = () =>
         status.evaluate((label) => {
@@ -768,16 +864,21 @@ for (const [zone, agent] of [
       await page.mouse.down();
       await page.mouse.move(x - 300, y, { steps: 6 });
       await page.mouse.up();
-      const toStart = chat.workspace.getByRole("button", { name: "回到代理列表开头", exact: true });
-      const more = chat.workspace.getByRole("button", { name: "查看更多代理", exact: true });
-      await expect(toStart).toBeVisible();
-      await expect(secondDone).toBeInViewport({ ratio: 0.99 });
-      await toStart.click();
-      await expect(more).toBeVisible();
       await expect(main).toBeInViewport({ ratio: 0.99 });
-      await more.click();
       await expect(secondDone).toBeInViewport({ ratio: 0.99 });
       await expect(secondDone).toHaveAttribute("aria-pressed", "true");
+      await expect(secondDone).toContainText("zcode-");
+      expect(await strip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const toggle = strip.locator('button[aria-haspopup="dialog"]');
+      if (await toggle.isVisible()) {
+        await toggle.click();
+        const menu = page.getByRole("dialog", { name: "代理对话" });
+        await expect(
+          menu.getByRole("button", { name: new RegExp("^" + subagent + " 1 ·") }),
+        ).toContainText("zcode-");
+        await page.keyboard.press("Escape");
+        await expect(secondDone).toHaveAttribute("aria-pressed", "true");
+      }
     }
   });
 }
@@ -832,8 +933,7 @@ test(`黄区需求讨论：${timingScenario.Agent} 计时递增，完整回复�
   await chat.send.click();
 
   const running = chat.workspace.getByRole("button", {
-    name: `${subagent} 2 · 执行中`,
-    exact: true,
+    name: new RegExp("^" + `${subagent} 2 · 执行中` + " ·"),
   });
   await expect(running).toBeVisible({ timeout: 35_000 });
   await running.click();
@@ -867,7 +967,7 @@ test(`黄区需求讨论：${timingScenario.Agent} 计时递增，完整回复�
     timeout: 15_000,
   });
   await expect(
-    chat.workspace.getByRole("button", { name: `${subagent} 2 · 已执行`, exact: true }),
+    chat.workspace.getByRole("button", { name: new RegExp("^" + `${subagent} 2 · 已执行` + " ·") }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(working).toBeHidden();
   await chat.workspace.getByRole("button", { name: "主代理", exact: true }).click();
@@ -920,9 +1020,10 @@ test(`黄区需求讨论：同一个 ${volumeYellow.Agent} 完成多批工具调
     chat.workspace.getByRole("button", { name: "插入云龙原文", exact: true }),
   ).toBeVisible();
   await expect(chat.workspace.getByRole("button", { name: "画图", exact: true })).toBeVisible();
-  await expect(
-    chat.workspace.getByRole("button", { name: /^选择模型/ }).getByText("默认", { exact: true }),
-  ).toBeVisible();
+  const models = discussionModels(page, chat.composerGroup);
+  await models.trigger.click();
+  await expect(models.row("default")).toContainText("zcode-chat");
+  await models.close();
   const toolbar = chat.workspace.locator("[data-composer-toolbar]:visible");
   await expect
     .poll(() =>
@@ -942,8 +1043,12 @@ test(`黄区需求讨论：同一个 ${volumeYellow.Agent} 完成多批工具调
   await chat.send.click();
 
   const strip = chat.workspace.getByRole("group", { name: "代理对话", exact: true });
-  const running = strip.getByRole("button", { name: `${subagent} · 执行中`, exact: true });
-  const completed = strip.getByRole("button", { name: `${subagent} · 已执行`, exact: true });
+  const running = strip.getByRole("button", {
+    name: new RegExp("^" + `${subagent} · 执行中` + " ·"),
+  });
+  const completed = strip.getByRole("button", {
+    name: new RegExp("^" + `${subagent} · 已执行` + " ·"),
+  });
   const main = strip.getByRole("button", { name: "主代理", exact: true });
   const waiting = main.getByText("等待子代理", { exact: true });
   const started = chat.timeline.getByText(volumeReportStart, { exact: true });
@@ -1035,7 +1140,9 @@ test(`红区方案讨论：主代理回复后保持 ${volumeRed.Agent} 后台状
   await chat.send.click();
 
   const strip = chat.workspace.getByRole("group", { name: "代理对话", exact: true });
-  const background = strip.getByText("1 个子代理在后台运行", { exact: true });
+  const background = strip
+    .getByRole("button", { name: "主代理", exact: true })
+    .getByText("1 个子代理在后台运行", { exact: true });
   await expect(chat.timeline.getByText("已安排 Scout 在后台调研。", { exact: true })).toBeVisible();
   await expect(background).toBeVisible();
   await expect(chat.composer).toBeEditable();
@@ -1047,7 +1154,9 @@ test(`红区方案讨论：主代理回复后保持 ${volumeRed.Agent} 后台状
   await expect(entry.getByText("正在处理", { exact: true })).toBeHidden({ timeout: 18_000 });
   await page.keyboard.press("Escape");
   await expect(background).toBeHidden();
-  await strip.getByRole("button", { name: `${subagent} · 已执行`, exact: true }).click();
+  await strip
+    .getByRole("button", { name: new RegExp("^" + `${subagent} · 已执行` + " ·") })
+    .click();
   await expect(chat.timeline.getByText(volumeReportEnd, { exact: true })).toBeVisible();
 });
 

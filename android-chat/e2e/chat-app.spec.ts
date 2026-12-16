@@ -1,7 +1,7 @@
 import { connectWebChatAgent } from "@zcode/client/agent";
 import { chromium, expect, test, type Browser, type Locator } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { e2ePaths, e2ePorts, e2eWebOrigin } from "../../test/e2e/runtime.ts";
@@ -92,16 +92,16 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
     const send = chat.getByRole("button", { name: "发送消息", exact: true });
     const settings = page.getByRole("dialog", { name: "连接电脑" });
     const back = () => adb("shell", "input", "keyevent", "KEYCODE_BACK");
-    const gear = chat.getByRole("button", { name: "服务器设置", exact: true });
-    const allSettings = page.getByRole("dialog", { name: "设置", exact: true });
-    const chatModelButton = chat.getByRole("button", { name: "当前会话模型", exact: true });
-    const chatModels = page.getByRole("dialog", { name: "当前会话模型", exact: true });
+    const gear = chat.getByRole("button", { name: "设置", exact: true });
+    const allSettings = page.getByRole("dialog", { name: "默认模型", exact: true });
+    const chatModelButton = chat.getByRole("button", { name: "模型", exact: true });
+    const chatModels = page.getByRole("dialog", { name: "会话模型", exact: true });
     const modelRow = (dialog: Locator, role: string) =>
       dialog.getByRole("button", { name: role, exact: true });
     const picker = (role: string) => page.getByRole("dialog", { name: `${role}模型`, exact: true });
     const pickedModel = (dialog: Locator, id: string) =>
       dialog.getByRole("button", { name: id, exact: true }).first();
-    const modified = (row: Locator) => row.locator('[aria-label="本次会话已修改"]');
+    const modified = (row: Locator) => row.getByRole("img", { name: "本次会话已修改" });
     const closePicker = (dialog: Locator) =>
       dialog.getByRole("button", { name: "返回", exact: true }).click();
     const androidModelSession = "安卓四级模型验收会话";
@@ -137,6 +137,21 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       expect(box.height).toBeGreaterThanOrEqual(48);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth + 1));
+    }
+
+    async function tapTwice(target: Locator) {
+      await assertTouchTarget(target);
+      const box = (await target.boundingBox())!;
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        for (let tap = 0; tap < 2; tap++) {
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        }
+      } finally {
+        await cdp.detach();
+      }
     }
 
     async function attachAndroidScreenshot(label: string) {
@@ -224,25 +239,32 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(chat.getByRole("button", { name: "连接电脑", exact: true })).toBeHidden();
     });
 
-    await test.step("齿轮直接显示四级默认值，筛选不写入，点选型号和档位立即生效", async () => {
+    await test.step("齿轮显示 OMP 默认角色，筛选不写入，点选型号和档位立即生效", async () => {
       await gear.click();
-      for (const [role, model] of [
-        ["主代理", "zcode-chat"],
-        ["审查", "zcode-requirements"],
-        ["执行", "zcode-child"],
-        ["轻量", "zcode-child"],
-      ] as const) {
-        const row = modelRow(allSettings, role);
+      const core = allSettings.getByRole("button", { name: /^(default|smol|slow|task)$/ });
+      const expected = [
+        ["default", "zcode-chat"],
+        ["smol", "zcode-child"],
+        ["slow", "zcode-requirements"],
+        ["task", "zcode-child"],
+      ] as const;
+      for (const [index, [role, model]] of expected.entries()) {
+        const row = core.nth(index);
+        await expect(row).toHaveAccessibleName(role);
         await assertTouchTarget(row);
         await expect(row).toContainText(model);
         await expect(row).toContainText("vidaimock-e2e");
         await expect(row).toContainText(/无思考|关闭|自动|默认|最低|低|中|高/);
         await expect(modified(row)).toHaveCount(0);
       }
-      await attachAndroidScreenshot("安卓设置：共享四级默认模型");
+      await expect(modelRow(allSettings, "image")).toBeAttached();
+      const custom = modelRow(allSettings, "summarize");
+      await expect(custom).toContainText("zcode-child");
+      await expect(custom).toContainText("高");
+      await attachAndroidScreenshot("安卓设置：OMP 默认模型");
 
-      const execution = modelRow(allSettings, "执行");
-      const models = picker("执行");
+      const execution = modelRow(allSettings, "task");
+      const models = picker("task");
       const provider = models.getByRole("button", { name: "供应商 vidaimock-e2e", exact: true });
       await execution.click();
       await assertTouchTarget(provider);
@@ -264,16 +286,16 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       const search = models.getByRole("searchbox");
       await search.fill("zcode-tools");
       const tools = pickedModel(models, "vidaimock-e2e/zcode-tools");
-      await assertTouchTarget(tools);
       await expect(pickedModel(models, "vidaimock-e2e-alternate/zcode-tools")).toHaveCount(0);
       await expect(pickedModel(models, "vidaimock-e2e/zcode-child")).toHaveCount(0);
-      await tools.click();
+      await tapTwice(tools);
       await expect(tools).toHaveAttribute("aria-pressed", "true");
       const high = models.getByRole("button", { name: "高", exact: true });
-      await assertTouchTarget(high);
-      await high.click();
+      await tapTwice(high);
       await expect(high).toHaveAttribute("aria-pressed", "true");
-      await expect(models.getByRole("button", { name: "保存", exact: true })).toHaveCount(0);
+      await expect(high).toBeEnabled();
+      await expect(models.getByRole("alert")).toHaveCount(0);
+      await expect(models.getByRole("button", { name: /恢复默认模型|^保存$/ })).toHaveCount(0);
       await closePicker(models);
       await expect(execution).toContainText("zcode-tools");
       await expect(execution).toContainText("高");
@@ -289,14 +311,42 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(allSettings).toBeHidden();
     });
 
+    await test.step("角色选型时断网禁写，恢复连接只读取、不重放", async () => {
+      await gear.click();
+      const task = modelRow(allSettings, "task");
+      await expect(task).toContainText("zcode-tools");
+      await task.click();
+      const models = picker("task");
+      const child = pickedModel(models, "vidaimock-e2e/zcode-child");
+      await expect(child).toBeEnabled();
+      adb("shell", "svc", "wifi", "disable");
+      try {
+        await expect(child).toBeDisabled();
+        await expect(models.getByText("连接暂不可用，重连后将读取最新配置。")).toBeVisible();
+        await expect(child).toHaveAttribute("aria-pressed", "false");
+      } finally {
+        adb("shell", "svc", "wifi", "enable");
+      }
+      await expect(child).toBeEnabled({ timeout: 20_000 });
+      await expect(child).toHaveAttribute("aria-pressed", "false");
+      await expect(pickedModel(models, "vidaimock-e2e/zcode-tools")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      back();
+      await expect(task).toContainText("zcode-tools");
+      await expect(task).toContainText("高");
+      back();
+      await expect(allSettings).toBeHidden();
+    });
+
     await test.step("单一会话入口显示继承；长选择器、临时覆盖、恢复及系统返回", async () => {
       await chat.getByRole("button", { name: "打开会话列表", exact: true }).click();
       await page.getByRole("button", { name: "新建会话", exact: true }).click();
       await assertTouchTarget(chatModelButton);
       await expect(chatModelButton).toContainText("zcode-chat");
-      await expect(
-        chat.getByRole("button", { name: /^选择模型(?: |$)|^配置角色模型$/ }),
-      ).toHaveCount(0);
+      await expect(chatModelButton).toHaveCount(1);
+      await expect(chat.getByRole("button", { name: "配置角色模型", exact: true })).toHaveCount(0);
       await chatModelButton.click();
       // 触发器已显示真实模型，预读已完成。不能用自动重试掩盖刷新时先清空、再重建列表的闪烁。
       const availableRows = await chatModels.evaluate(async (dialog) => {
@@ -307,18 +357,20 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
         return [first, count()];
       });
       expect(availableRows).toEqual([4, 4]);
-      await expect(
-        chatModels.getByRole("button", { name: /^(主代理|审查|执行|轻量)$/ }),
-      ).toHaveCount(4);
-      const execution = modelRow(chatModels, "执行");
+      const rows = chatModels.getByRole("button", { name: /^(default|smol|slow|task)$/ });
+      await expect(rows).toHaveCount(4);
+      for (const [index, role] of ["default", "smol", "slow", "task"].entries()) {
+        await expect(rows.nth(index)).toHaveAccessibleName(role);
+      }
+      const execution = modelRow(chatModels, "task");
       await expect(execution).toContainText("zcode-tools");
       await expect(execution).toContainText("vidaimock-e2e");
       await expect(execution).toContainText("高");
       await expect(modified(execution)).toHaveCount(0);
 
-      const primary = modelRow(chatModels, "主代理");
+      const primary = modelRow(chatModels, "default");
       await primary.click();
-      const mainModels = picker("主代理");
+      const mainModels = picker("default");
       await mainModels.getByRole("searchbox").fill("vidaimock-e2e-alternate");
       await swipeModels(mainModels, "left");
       await expect(mainModels.getByRole("button", { name: "全部供应商" })).toHaveAttribute(
@@ -352,7 +404,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(modified(primary)).toHaveCount(0);
 
       await execution.click();
-      const models = picker("执行");
+      const models = picker("task");
       await pickedModel(models, "vidaimock-e2e/zcode-agent").click();
       const high = models.getByRole("button", { name: "高", exact: true });
       await high.click();
@@ -378,10 +430,10 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
           signal: lifetime.signal,
         });
         await gear.click();
-        const review = modelRow(allSettings, "审查");
+        const review = modelRow(allSettings, "slow");
         await expect(review).toContainText("zcode-requirements");
         await review.click();
-        const reviewModels = picker("审查");
+        const reviewModels = picker("slow");
         await expect(reviewModels.getByRole("searchbox")).toBeVisible();
         const before = await models.getModelLevels();
         const original = before.levels.slow;
@@ -470,6 +522,12 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       const folder = realpathSync(
         mkdtempSync(join(e2ePaths("yellow").workspace, "android-project-")),
       );
+      const omp = join(folder, ".omp");
+      mkdirSync(omp);
+      writeFileSync(
+        join(omp, "config.yml"),
+        JSON.stringify({ modelRoles: { slow: "vidaimock-e2e/nonexistent-model" } }),
+      );
       await page.getByRole("button", { name: "选择项目", exact: true }).click();
       const project = page.getByRole("dialog", { name: "选择项目", exact: true });
       await project.getByRole("button", { name: "选择其他目录…", exact: true }).click();
@@ -491,6 +549,13 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(details).toHaveText(folder);
       back();
       await expect(details).toBeHidden();
+      await chatModelButton.click();
+      const slow = modelRow(chatModels, "slow");
+      await expect(slow).toContainText("不可用");
+      await expect(slow).not.toContainText("zcode-chat");
+      await expect(modified(slow)).toHaveCount(0);
+      back();
+      await expect(chatModels).toBeHidden();
       await expect(composer).toHaveText(draft);
     });
 
@@ -538,9 +603,9 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       const openRecent = chat.getByRole("button", { name: "打开会话列表", exact: true });
       const recent = page.getByRole("navigation", { name: "最近会话", exact: true });
       const savedSession = recent.getByRole("button", { name: androidModelSession, exact: true });
-      const execution = modelRow(chatModels, "执行");
-      const primary = modelRow(chatModels, "主代理");
-      const mainModels = picker("主代理");
+      const execution = modelRow(chatModels, "task");
+      const primary = modelRow(chatModels, "default");
+      const mainModels = picker("default");
 
       async function switchToNewChat() {
         await openRecent.click();
@@ -564,7 +629,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(execution).toContainText("高");
       await expect(modified(execution)).toBeVisible();
       await execution.click();
-      const models = picker("执行");
+      const models = picker("task");
       await pickedModel(models, "vidaimock-e2e/zcode-tools").click();
       const medium = models.getByRole("button", { name: "中", exact: true });
       await medium.click();
@@ -645,7 +710,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(chatModelButton).toContainText("zcode-chat");
 
       await gear.click();
-      const defaultExecution = modelRow(allSettings, "执行");
+      const defaultExecution = modelRow(allSettings, "task");
       await expect(defaultExecution).toContainText("zcode-tools");
       await expect(defaultExecution).toContainText("高");
       await defaultExecution.click();
@@ -656,11 +721,6 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(defaultExecution).toContainText("zcode-child");
       back();
       await expect(allSettings).toBeHidden();
-      await chatModelButton.click();
-      await expect(execution).toContainText("zcode-child");
-      await expect(modified(execution)).toHaveCount(0);
-      back();
-      await expect(chatModels).toBeHidden();
     });
 
     await test.step("安卓会话列表显示运行中，停止后移除标记", async () => {
@@ -680,18 +740,18 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(stop).toBeEnabled();
       await attachAndroidScreenshot("运行中停止按钮");
       await chatModelButton.click();
-      const main = picker("主代理");
-      await modelRow(chatModels, "主代理").click();
+      const main = picker("default");
+      await modelRow(chatModels, "default").click();
       const tools = pickedModel(main, "vidaimock-e2e/zcode-tools");
       await tools.click();
       await expect(tools).toHaveAttribute("aria-pressed", "true");
       await closePicker(main);
-      const task = modelRow(chatModels, "执行");
+      const task = modelRow(chatModels, "task");
       await task.click();
-      const agent = pickedModel(picker("执行"), "vidaimock-e2e/zcode-agent");
+      const agent = pickedModel(picker("task"), "vidaimock-e2e/zcode-agent");
       await agent.click();
       await expect(agent).toHaveAttribute("aria-pressed", "true");
-      await closePicker(picker("执行"));
+      await closePicker(picker("task"));
       await expect(modified(task)).toBeVisible();
       back();
       await expect(chatModelButton).toContainText("zcode-tools");
@@ -712,7 +772,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(stop).toBeHidden();
       await expect(chatModelButton).toContainText("zcode-tools");
       await chatModelButton.click();
-      await modelRow(chatModels, "主代理").click();
+      await modelRow(chatModels, "default").click();
       const restore = main.getByRole("button", { name: /恢复默认/ });
       await restore.click();
       await expect(restore).toBeHidden();

@@ -11,7 +11,7 @@
 
 ## 记录实例身份
 
-在某个运行标识的 `result.md` 中记录每个区的 origin、启动时间及已保存的启动日志中 Vite 的 Web 地址、后端「Web 服务已启动」区与端口。记录该进程启动所用 checkout 的提交和 `package.json` 版本（开发服务器还要注明是否有未提交改动），以及实际加载 OMP SDK 归档的 SHA-256 和其 `omp-sdk.json` 的 `version`。本地 SDK 准备目录是 `.zcode-runtime/sdk/cache/<sha256>/runtime/`；只用能和这次启动对应的归档与缓存，不用最新修改的归档猜测。记录开发 OMP profile 的隔离根、`agent/config.yml` 的默认／Task 模型角色、`agent/models.json` 的供应商和回环模型地址，以及实际使用的 VidaiMock 版本证据。`127.0.0.1:9337` 是整机共用的模型地址，不是待验收的 Web origin；模型进程可能早于当前应用启动并在应用退出后继续运行，不能用应用启动记录推断模型已经重启或加载了新配置。只摘录上述非敏感字段，不复制完整配置、环境或日志，不新增或使用调试端点。
+在某个运行标识的 `result.md` 中记录每个区的 origin、启动时间及已保存的启动日志中 Vite 的 Web 地址、后端「Web 服务已启动」区与端口。记录该进程启动所用 checkout 的提交和 `package.json` 版本（开发服务器还要注明是否有未提交改动），以及实际加载 OMP SDK 归档的 SHA-256 和其 `omp-sdk.json` 的 `version`。本地 SDK 准备目录是 `.zcode-runtime/sdk/cache/<sha256>/runtime/`；只用能和这次启动对应的归档与缓存，不用最新修改的归档猜测。记录开发 OMP profile 的隔离根、`agent/config.yml` 的默认／Task 模型角色、`agent/models.yml` 的供应商和回环模型地址，以及实际使用的 VidaiMock 版本证据。`127.0.0.1:9337` 是整机共用的模型地址，不是待验收的 Web origin；模型进程可能早于当前应用启动并在应用退出后继续运行，不能用应用启动记录推断模型已经重启或加载了新配置。只摘录上述非敏感字段，不复制完整配置、环境或日志，不新增或使用调试端点。
 
 在同一实际 origin 的 DevTools Network 中，确认页面主文档、本次加载的前端入口以及已有 `/ws/chat` 或 `/ws` 连接的地址对应上述启动记录；记录请求路径及可见连接结果，不导出包含载荷的 HAR。`/api/v1/client/configs` 可作为已有的 API 连通性佐证，它不证明构建、SDK 或 profile 版本。仅看到相同端口、代码里的版本或页面能打开都不能证明运行身份；证据对不上则身份记「阻塞」，且不提交任何内容。
 

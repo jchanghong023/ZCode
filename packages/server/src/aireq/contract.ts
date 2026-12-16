@@ -12,6 +12,10 @@ export interface AIReqNativeBridge {
   getNativeBinding(sessionId: string): NativeRuntimeModel | undefined;
   /** Resolve the configured OMP directory for an accessible discussion, without preparing files. */
   getDiscussionSkillDirectory(sessionId: string): string | undefined;
+  /** Canonical workspace for the published discussion, never a caller-supplied directory. */
+  getDiscussionWorkspace(sessionId: string):
+    | { path?: string; identity?: string; directory?: string }
+    | undefined;
   /** Verify the published discussion or native draft target is still readable. */
   captureNativeReadPermission(sessionId: string): () => boolean;
   recentDiscussionTarget(

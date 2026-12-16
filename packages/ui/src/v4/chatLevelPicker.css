@@ -1,17 +1,29 @@
 .level-dialog {
+  --foreground: var(--color-foreground);
+  --subtle: var(--color-foreground-subtle);
+  --background: var(--color-popover);
+  --panel: var(--color-card);
+  --sidebar: var(--color-panel);
+  --line: var(--color-popover-border, var(--color-input-border));
+  --hover: var(--color-hover);
+  --selected: var(--color-selected);
+  --focus: var(--color-primary);
+  --error: var(--color-destructive);
+  --level-target: 36px;
+
   position: fixed;
   inset: 0;
-  width: min(100%, 36rem);
-  height: 100dvh;
+  width: min(calc(100% - 24px), 36rem);
   max-width: none;
-  max-height: 100dvh;
+  max-height: calc(100dvh - 24px);
   padding: 0;
   margin: auto;
-  border: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
   color: var(--foreground);
   background: var(--background);
   overflow: hidden;
-  font-size: var(--text-ui-lg);
+  font-size: var(--text-ui-base);
   line-height: 1.4;
   overscroll-behavior: contain;
   color-scheme: inherit;
@@ -20,39 +32,44 @@
   display: flex;
   flex-direction: column;
 }
+.level-dialog.level-mobile {
+  --level-target: 48px;
+
+  width: min(100%, 36rem);
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  font-size: var(--text-ui-lg);
+}
 .level-dialog::backdrop {
   background: rgb(0 0 0 / 55%);
 }
-.level-dialog :is(button, input),
-.level-trigger {
+.level-dialog :is(button, input) {
   font: inherit;
 }
-.level-dialog button,
-.level-trigger {
-  min-height: 48px;
-  min-width: 48px;
+.level-dialog button {
+  min-height: var(--level-target);
+  min-width: var(--level-target);
   cursor: pointer;
   touch-action: manipulation;
 }
-.level-dialog button:disabled,
-.level-trigger:disabled {
+.level-dialog button:disabled {
   opacity: 0.6;
   cursor: default;
 }
-.level-dialog button:focus-visible,
-.level-trigger:focus-visible {
+.level-dialog button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 /* 行按压不是模型选中：只给短暂的中性反馈，选中底色留给真实配置。 */
-.level-dialog button:active:not(:disabled, [aria-pressed="true"]) {
+.level-dialog button:is(:hover, :active):not(:disabled, [aria-pressed="true"]) {
   background: var(--hover);
 }
 .level-dialog .level-row:active {
   border-radius: 10px;
 }
-.level-dialog svg,
-.level-trigger svg {
+.level-dialog svg {
   flex: none;
 }
 .level-dialog h2,
@@ -82,7 +99,7 @@
   inset: auto 0 0;
   height: auto;
   max-height: calc(100dvh - 12px);
-  border-radius: 22px 22px 0 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   background: var(--panel);
 }
 .level-handle {
@@ -107,6 +124,12 @@
 .level-header p {
   margin-top: 3px;
 }
+.level-icon {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  color: var(--subtle);
+}
 .level-sheet .level-header {
   padding: 12px 8px 12px 20px;
 }
@@ -118,11 +141,8 @@
   padding: 0 16px max(20px, env(safe-area-inset-bottom));
   scrollbar-width: thin;
 }
-.level-body h3 {
+.level-body :is(section, .level-list + .level-list) {
   margin-top: 16px;
-}
-.level-body .level-list + h3 {
-  margin-top: 24px;
 }
 .level-body p {
   margin: 0 0 12px;
@@ -145,6 +165,13 @@
   padding: 12px;
   color: var(--foreground);
 }
+.level-row {
+  display: grid;
+  grid-template-columns: minmax(0, 25%) minmax(0, 1fr) auto auto;
+}
+.level-row > svg {
+  grid-column: 4;
+}
 .level-row + .level-row,
 .level-option + .level-option,
 .level-sheet .level-row:first-child {
@@ -161,20 +188,17 @@
   padding-inline: 4px;
 }
 .level-role {
-  position: relative;
-  flex: none;
-  min-width: 3.85em;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .level-role i {
-  position: absolute;
-  right: 3px;
-  top: calc(50% - 3.5px);
-  display: block;
+  display: inline-block;
+  margin-inline-start: 5px;
+  vertical-align: middle;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--focus);
+  background: var(--color-blue-500);
 }
 .level-model {
   flex: 1;
@@ -227,25 +251,6 @@
   gap: 6px;
   color: var(--focus);
 }
-.level-trigger {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  color: var(--foreground);
-  border: 0;
-  background: transparent;
-  padding: 0 4px;
-  font-size: var(--text-ui-base);
-}
-.level-trigger span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.level-trigger small {
-  font-size: inherit;
-  color: var(--subtle);
-}
 .level-filters {
   padding: 6px 16px 0;
   flex: none;
@@ -264,7 +269,7 @@
   box-shadow: inset 0 0 0 1.5px var(--focus);
 }
 .level-search input {
-  height: 48px;
+  height: var(--level-target);
   min-width: 0;
   flex: 1;
   outline: none;
@@ -308,6 +313,7 @@
 }
 .level-results {
   flex: 1;
+  min-height: min(112px, 25dvh);
   touch-action: pan-y pinch-zoom;
   padding-bottom: 12px;
 }
@@ -400,7 +406,7 @@
   .level-header h2 {
     font-size: var(--text-ui-lg);
   }
-  .level-header p {
+  .level-mobile[open]:not(.level-sheet) .level-header:has(.level-icon:first-child) p {
     display: none;
   }
   .level-filters {

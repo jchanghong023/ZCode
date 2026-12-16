@@ -1,18 +1,17 @@
-import { ChevronLeft, CircleAlert, Folder, List, MessageSquare, Plus, Square } from "lucide-react";
 import {
-  memo,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useState,
-  type ReactNode,
-  type ComponentType,
-} from "react";
-import type { ModelSelection } from "@zcode/shared/model-selection";
+  ChevronLeft,
+  CircleAlert,
+  Folder,
+  List,
+  MessageSquare,
+  Plus,
+  Settings,
+  Square,
+} from "lucide-react";
+import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@zcode/ui/button";
 import {
-  ChatModelPicker,
+  DefaultModels,
   ConversationAgentComposer,
   ConversationAgentStrip,
   ConversationTimeline,
@@ -25,8 +24,8 @@ import {
   useReturnedConversationInputs,
   type ConversationRowRenderContext,
 } from "@zcode/ui/web-chat-view";
-import { ChatLevelControl, type ChatLevelPickerProps } from "./ChatLevelControl.js";
-import { ChatComposer, ChatRoleModels, DeleteChatButton } from "./ChatComposer.js";
+import { ChatLevelControl } from "./ChatLevelControl.js";
+import { ChatComposer, DeleteChatButton } from "./ChatComposer.js";
 import { ChatDirectory } from "./ChatDirectory.js";
 import { ChatLocalResult } from "./ChatLocalResult.js";
 import { ChatProjectPicker } from "./ChatProjectPicker.js";
@@ -64,7 +63,8 @@ function ChatPane({
   projectPaths,
   compact,
   mobileNavigation,
-  LevelPicker,
+  recentScope,
+  showDefaults,
   headerActions,
 }: {
   theme: ReturnType<typeof useChatAppearance>["theme"];
@@ -75,10 +75,11 @@ function ChatPane({
   projectPaths: readonly string[];
   compact: boolean;
   mobileNavigation: ReactNode;
-  LevelPicker?: ComponentType<ChatLevelPickerProps>;
-  headerActions?: ReactNode;
+  recentScope?: string;
+  showDefaults: boolean;
+  headerActions: ReactNode;
 }) {
-  const { target, directory, draft, draftModel, setDraftModel } = input;
+  const { target, directory, draft } = input;
   const [statusPanelVariant, setStatusPanelVariant] = useState<"panel" | "mini" | null>(null);
   const conversation = useConversation(connection, target);
   const agentView = useConversationAgentView(
@@ -145,9 +146,6 @@ function ChatPane({
   const [switchingModel, setSwitchingModel] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [composing, setComposing] = useState(false);
-  const selectedModel = target
-    ? (conversation.modelSelection ?? null)
-    : (draftModel ?? connection?.modelCatalog.effectiveSelection ?? null);
   const busy = phase === "running" || phase === "prewarming";
   const routing = target ? conversation.inputRouting?.mode : "startNow";
   const canRouteInput = routing === "startNow" || routing === "streamingChoice";
@@ -210,83 +208,18 @@ function ChatPane({
     }
   }, [connection, target, stopTarget, stopping, workspacePath, workspaceIdentity]);
 
-  const selectModel = useCallback(
-    async (next: ModelSelection) => {
-      if (!target) {
-        setDraftModel(next);
-        return;
-      }
-      if (
-        !connection ||
-        !canSwitchModel ||
-        conversation.revision === undefined ||
-        switchingModel ||
-        Boolean(draft.receipt) ||
-        busy
-      )
-        return;
-      setError("");
-      setSwitchingModel(true);
-      try {
-        const request = conversationCommand(
-          connection,
-          { workspacePath, workspaceIdentity },
-          target.sessionId,
-          "switchModelConfig",
-          {
-            provider: next.providerId,
-            model: next.modelId,
-            thought: next.options?.reasoningLevel ?? "",
-          },
-          conversation.revision,
-        );
-        const ack = await submitConversationCommand(connection, request);
-        if (ack.status !== "accepted" && ack.status !== "duplicate") {
-          setError(ack.message ?? "会话状态已变化，请重试切换模型。");
-        }
-      } catch {
-        setError("暂时无法确认模型切换结果，请核对当前模型。");
-      } finally {
-        setSwitchingModel(false);
-      }
-    },
-    [
-      target,
-      setDraftModel,
-      connection,
-      canSwitchModel,
-      conversation.revision,
-      switchingModel,
-      draft.receipt,
-      busy,
-      workspacePath,
-      workspaceIdentity,
-    ],
-  );
   const send = useCallback(
     (text: string) => {
       if (!canRouteInput || switchingModel || (target && !conversation.ready)) return;
       // 执行中的普通发送直接引导当前回合，发送键与 Enter 共用这条路径。
       void input.send(
         text,
-        selectedModel,
         routing === "streamingChoice"
           ? { streamingBehavior: "steer", expectedForegroundExecutionId: stopTarget }
           : undefined,
-        Boolean(LevelPicker),
       );
     },
-    [
-      LevelPicker,
-      canRouteInput,
-      switchingModel,
-      target,
-      conversation.ready,
-      input,
-      selectedModel,
-      routing,
-      stopTarget,
-    ],
+    [canRouteInput, switchingModel, target, conversation.ready, input, routing, stopTarget],
   );
 
   // input 每次渲染都会生成新对象，原来的 JSX useMemo 无法命中。
@@ -358,18 +291,6 @@ function ChatPane({
           </Button>
         )
       }
-      roleModelControl={
-        !LevelPicker && (
-          <ChatRoleModels
-            connection={connection}
-            input={input}
-            roleModels={conversation.roleModels}
-            revision={conversation.revision}
-            ready={conversation.ready}
-            busy={busy}
-          />
-        )
-      }
       submitControl={
         draft.receipt === "unknown" ? (
           <Button
@@ -385,34 +306,19 @@ function ChatPane({
         ) : undefined
       }
       disabled={
-        !canRouteInput ||
-        !connection ||
-        switchingModel ||
-        (target ? !conversation.ready : !selectedModel)
+        !canRouteInput || !connection || switchingModel || Boolean(target && !conversation.ready)
       }
       modelPicker={
-        LevelPicker ? (
-          <ChatLevelControl
-            Picker={LevelPicker}
-            input={input}
-            connection={connection}
-            conversation={conversation}
-            disabled={target ? !canSwitchModel : Boolean(draft.receipt)}
-            setPending={setSwitchingModel}
-          />
-        ) : (
-          connection && (
-            <ChatModelPicker
-              catalog={connection.modelCatalog}
-              selection={selectedModel}
-              pending={switchingModel}
-              browseOnly={busy}
-              disabled={!busy && (Boolean(draft.receipt) || Boolean(target && !canSwitchModel))}
-              focusSelectorOnClose={chatInputSelector}
-              onSelect={selectModel}
-            />
-          )
-        )
+        <ChatLevelControl
+          input={input}
+          connection={connection}
+          conversation={conversation}
+          disabled={switchingModel || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)}
+          setPending={setSwitchingModel}
+          compact={compact}
+          recentScope={recentScope}
+          showDefaults={showDefaults}
+        />
       }
     />
   );
@@ -532,6 +438,16 @@ function ChatPane({
                   重新加载
                 </button>
               </div>
+            ) : viewingChild && connection && agentView.failureMessage ? (
+              <div role="status" className="request-error px-4 py-2">
+                <CircleAlert size={16} aria-hidden="true" />
+                <div>
+                  <p>{agentView.failureMessage}</p>
+                  {agentView.unavailable && (
+                    <p className="text-foreground-subtle">此子代理的对话记录不可用。</p>
+                  )}
+                </div>
+              </div>
             ) : undefined
           }
           emptyState={
@@ -558,7 +474,6 @@ function ChatPane({
                 <div className="chat-agent-strip min-w-0 shrink-0">
                   <ConversationAgentStrip
                     agents={agentView.agents}
-                    manageOverflow={!compact}
                     parentRows={conversation.rows}
                     foregroundRunning={connection !== null && phase === "running"}
                     runningSubagents={agentView.runningSubagentCount}
@@ -599,9 +514,8 @@ export interface ChatAppProps {
   observeTurn?: boolean;
   /** 默认使用浏览器同源连接；null 表示宿主尚未提供连接。 */
   connect?: ChatConnectionFactory | null;
-  LevelPicker?: ComponentType<ChatLevelPickerProps>;
-  headerActions?: ReactNode | ((models: AgentConnection["models"] | undefined) => ReactNode);
   onConfigureConnection?: () => void;
+  connectionSettings?: ReactNode;
   /** 用独立范围装配不同服务端的草稿和提示历史。 */
   draftScope?: string;
 }
@@ -610,13 +524,13 @@ export function ChatApp({
   phoneApp = false,
   swipeToOpenSessions,
   observeTurn,
-  LevelPicker,
   connect,
-  headerActions,
   onConfigureConnection,
+  connectionSettings,
   draftScope,
 }: ChatAppProps) {
   const { clientId, connection, status, reconnect } = useAgentConnection(connect);
+  const [showDefaults, setShowDefaults] = useState(false);
   const recent = useRecentSessions(connection);
   const draftClient = draftScope ? JSON.stringify([clientId, draftScope]) : clientId;
   const onActivity = recent.invalidate;
@@ -746,7 +660,7 @@ export function ChatApp({
             }}
           />
         </nav>
-        <ChatSidebarFooter appearance={appearance}>
+        <ChatSidebarFooter appearance={appearance} models={connection?.models}>
           <div className="connection-status" role="status">
             <span className={`status-dot ${status}`} aria-hidden="true" />
             {connectionLabels[status]}
@@ -763,9 +677,34 @@ export function ChatApp({
         onActivity={onActivity}
         projectPaths={recent.projectPaths}
         compact={compact}
-        LevelPicker={LevelPicker}
+        recentScope={draftScope}
+        showDefaults={showDefaults}
         headerActions={
-          typeof headerActions === "function" ? headerActions(connection?.models) : headerActions
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="chat-settings-button"
+              aria-label="设置"
+              aria-haspopup="dialog"
+              onClick={() => {
+                if (status === "unconfigured" && onConfigureConnection) onConfigureConnection();
+                else setShowDefaults(true);
+              }}
+            >
+              <Settings size={18} aria-hidden="true" />
+            </Button>
+            {showDefaults && (
+              <DefaultModels
+                service={connection?.models}
+                close={() => setShowDefaults(false)}
+                connectionSettings={connectionSettings}
+                recentScope={draftScope}
+                mode={compact ? "sheet" : "dialog"}
+              />
+            )}
+          </>
         }
         mobileNavigation={
           <div className="mobile-chat-navigation">

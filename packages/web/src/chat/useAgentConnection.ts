@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import {
   connectWebChatAgent,
   type WebChatAgent,
-  type WebModelSelectionView,
   type ChatMentionSources,
 } from "@zcode/client/agent";
 import { createUuid } from "@zcode/shared/uuid";
@@ -27,7 +26,6 @@ export interface AgentConnection {
   agent: WebChatAgent;
   mentions: ChatMentionSources;
   clientId: string;
-  modelCatalog: WebModelSelectionView;
 }
 
 export type ChatConnectionFactory = (options: {
@@ -38,7 +36,7 @@ export type ChatConnectionFactory = (options: {
 
 export async function initializeChatConnection(
   clientId: string,
-  { agent, models, getModelCatalog, mentions }: Awaited<ReturnType<typeof connectWebChatAgent>>,
+  { agent, models, mentions }: Awaited<ReturnType<typeof connectWebChatAgent>>,
 ): Promise<AgentConnection> {
   const hello = webHelloMessageSchema.parse(await agent.helloConversationV4());
   if (hello.protocolVersion !== V4_WIRE_PROTOCOL_VERSION)
@@ -48,8 +46,7 @@ export async function initializeChatConnection(
     protocolVersion: hello.protocolVersion,
     clientId,
   });
-  const modelCatalog = await getModelCatalog();
-  return { agent, models, clientId, modelCatalog, mentions };
+  return { agent, models, clientId, mentions };
 }
 
 const connectBrowserChat: ChatConnectionFactory = async ({ clientId, signal, onClose }) => {

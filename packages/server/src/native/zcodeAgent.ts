@@ -16,7 +16,6 @@ import {
   COMMAND_QUERY_UNAVAILABLE_REASON,
   COMMANDS_REQUIRING_BASE_REVISION,
   PROTOCOL_V4_LIMITS,
-  TEXT_MODEL_ROLES,
   commandEnvelopeSchema,
   commandPayloadSchemas,
   conversationRowSchema,
@@ -44,7 +43,6 @@ import {
   type HelloMessage,
   type QueueItem,
   type ReturnedConversationInput,
-  type RoleModels,
   type StatePatch,
   type SubagentRow,
   type WebCommandAck,
@@ -52,6 +50,7 @@ import {
   type WebCreateSessionPayload,
   type WireConversationRow,
 } from "@zcode/shared/zcode-protocol-v4";
+import type { ModelLevelsView } from "@zcode/services";
 import type {
   IZCodeAgentService,
   ChatTurnState,
@@ -78,6 +77,7 @@ import {
   type OmpSubagentTarget,
   type OmpTurn,
 } from "../production/omp.js";
+import type { OmpModelConfig } from "../production/omp-models.js";
 import type { OmpSessionManager } from "../production/omp-sdk.js";
 import { SkillCatalogueUnavailable } from "../production/omp-errors.js";
 import { DEFAULT_RESEARCH_AGENT } from "../production/research-agent.js";
@@ -105,6 +105,7 @@ import {
   type QueuedInput,
   type SessionRuntime,
   type SessionRecord,
+  type WorkspaceRef,
 } from "./runtime.js";
 
 type P<M> = M extends (first: infer A, ...rest: never) => unknown ? A : never;
@@ -209,7 +210,10 @@ const subagentSendInputSchema = zcodeAgentSendSubagentTextParamsSchema
   .omit({ remoteSessionId: true })
   .extend(workspaceTargetShape);
 type AssignedSubagent = {
-  summary: Pick<ZCodeAgentSubagentSummary, "id" | "name" | "status">;
+  summary: Pick<
+    ZCodeAgentSubagentSummary,
+    "id" | "name" | "status" | "actualModel" | "taskName" | "failureReason"
+  >;
   agentId: string;
   parentToolCallId?: string;
   turnId: string;
@@ -250,7 +254,7 @@ function hasRealUserInput(session: SessionRecord): boolean {
 
 export class NativeZCodeAgentService implements IZCodeAgentService {
   private readonly storage: NativeStorage;
-  private readonly chatReady = new WeakMap<
+  private readonly turnReady = new WeakMap<
     ActiveTurn,
     ReturnType<typeof Promise.withResolvers<void>>
   >();
@@ -303,6 +307,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           prepareOmpTurn: AIReqNativeBridge["prepareOmpTurn"];
           getNativeBinding: AIReqNativeBridge["getNativeBinding"];
           getDiscussionSkillDirectory: AIReqNativeBridge["getDiscussionSkillDirectory"];
+          getDiscussionWorkspace: AIReqNativeBridge["getDiscussionWorkspace"];
           captureNativeReadPermission: AIReqNativeBridge["captureNativeReadPermission"];
           recentDiscussionTarget: AIReqNativeBridge["recentDiscussionTarget"];
           isPublishedNativeSession(sessionId: string): boolean;
@@ -519,7 +524,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     for (const candidate of candidates) {
       const { directory, entry, source } = candidate;
       const group = directories.get(directory);
-      if (group ? group.sessions.length === sessionLimit : directories.size === projectLimit) continue;
+      if (group ? group.sessions.length === sessionLimit : directories.size === projectLimit)
+        continue;
       if (group) group.sessions.push(candidate);
       else directories.set(directory, { sessions: [candidate] });
       if (source) index.set(entry.sessionId, source);
@@ -623,34 +629,30 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const selection = snapshot.selection;
     const config =
       (selection &&
-        (engine.config(selection, session.chatDirectory) ?? engine.config(selection))) ||
-      engine.config(undefined, session.chatDirectory) ||
-      engine.config();
+        (engine.models.config(selection, session.chatDirectory) ??
+          engine.models.config(selection))) ||
+      engine.models.config(undefined, session.chatDirectory) ||
+      engine.models.config();
     if (config) Object.assign(session.config, config);
   }
 
-  private async prepareChatModels(directory: string, refreshDefaults: boolean): Promise<boolean> {
-    const engine = this.production.engine;
-    const prepared = engine.prepareChatModelCatalogue(directory);
-    if (prepared && !(await prepared)) return false;
-    if (refreshDefaults) {
-      try {
-        const view = await engine.getModelLevels({ workspacePath: directory });
-        return view.levels.default !== null;
-      } catch {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private async refreshInheritedChatModel(session: SessionRecord): Promise<void> {
-    if (!session.chatDirectory || !session.useChatDefaultModel || session.activeTurn) return;
+  private async refreshInheritedModel(session: SessionRecord): Promise<void> {
+    if (!session.useChatDefaultModel || session.activeTurn || this.modelWrites.has(session)) return;
+    const directory = this.sessionModelDirectory(session, session.workspaceRef);
     const revision = session.revision;
-    if (!(await this.prepareChatModels(session.chatDirectory, true))) return;
-    if (session.revision !== revision || this.runtime.sessions.get(session.sessionId) !== session)
+    if (
+      !directory ||
+      !(await this.production.engine.models.refreshSessionModelCatalogue(directory))
+    )
       return;
-    const config = this.production.engine.chatDefaultConfig(session.chatDirectory);
+    if (
+      session.revision !== revision ||
+      this.modelWrites.has(session) ||
+      this.runtime.sessions.get(session.sessionId) !== session ||
+      directory !== this.sessionModelDirectory(session, session.workspaceRef)
+    )
+      return;
+    const config = this.production.engine.models.chatDefaultConfig(directory);
     if (!config) return;
     const previous = session.config;
     if (
@@ -672,9 +674,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const prior = session.tuiSource;
     const next = snapshot.source;
     // 只升级历史投影且原生日志未变时，保留实时读取到的 OMP 状态。
-    const previousStatusJournal = /^v(?:[789]|10):(.+)$/.exec(prior?.statusVersion ?? "")?.[1];
+    const previousStatusJournal = /^v(?:[789]|10|11):(.+)$/.exec(prior?.statusVersion ?? "")?.[1];
     const sameJournal =
-      next.version?.startsWith("v11:") && previousStatusJournal === next.version.slice(4);
+      next.version?.startsWith("v12:") && previousStatusJournal === next.version.slice(4);
     const retainStatus =
       prior !== undefined &&
       next.version !== undefined &&
@@ -926,6 +928,17 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
 
   private upsertRow(session: SessionRecord, row: WireConversationRow): void {
     const index = session.rows.findIndex((existing) => existing.rowId === row.rowId);
+    const prior = session.rows[index];
+    // Task 生命周期独立于执行消息，后续状态更新不能抹去已确认的模型。
+    if (
+      prior?.kind === "subagent" &&
+      row.kind === "subagent" &&
+      !row.actualModel &&
+      prior.actualModel &&
+      prior.agentId === row.agentId &&
+      prior.parentToolCallId === row.parentToolCallId
+    )
+      row = { ...row, actualModel: prior.actualModel };
     if (index >= 0) session.rows[index] = row;
     this.emitConversationFrame(
       session,
@@ -1124,9 +1137,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   private ompInput(input: NativeInput, prompt: string) {
-    const skillName = this.standalone
-      ? input.context?.skill?.name
-      : input.context?.nativeSkillName;
+    const skillName = this.standalone ? input.context?.skill?.name : input.context?.nativeSkillName;
     // 原始命令用于选择 Skill；附件和引用作为 SDK 的独立上下文，不进入历史里的原始命令。
     const selectionPrompt = buildPromptWithConversationSelections(
       skillName ? "" : prompt,
@@ -1170,6 +1181,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     session: SessionRecord,
     owner: ActiveTurn,
     review: AIReqNativeReviewWork,
+    slowOverride?: string,
   ): Promise<void> {
     const { signal } = owner.controller;
     const turnId = owner.work.foregroundExecutionId;
@@ -1185,7 +1197,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         engine.reviewChild(session.sessionId, row.turnId)?.journal;
       if (parentJournal) break;
     }
-    const selection = await engine.reviewSelection(context.cwd, session.config.roleModels?.slow);
+    const selection = await engine.reviewSelection(context.cwd, slowOverride);
     signal.throwIfAborted();
     let projected: SubagentRow | undefined;
     const report = await engine.runReview({
@@ -1195,7 +1207,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       parentJournal,
       selection,
       signal,
-      onChild: ({ id, name, status, report }) => {
+      onChild: ({ id, name, status, report, actualModel }) => {
         if (session.activeTurn !== owner) return;
         const prior = projected;
         const now = Date.now();
@@ -1208,6 +1220,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           createdAtSeq: prior?.createdAtSeq ?? session.seq,
           agentId: id,
           subagentType: name,
+          actualModel: actualModel ?? prior?.actualModel,
           status,
           summaryText: report ?? prior?.summaryText ?? "",
           startedAt: prior?.startedAt ?? now,
@@ -1240,12 +1253,14 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     onUserMessageStored?: OmpTurn["onUserMessageStored"],
     onSkillDelivered?: OmpTurn["onSkillDelivered"],
   ): Promise<void> {
+    // 评审启动时冻结 slow；后续主会话切换只影响下一次评审。
+    const slowOverride = input.documentReview ? session.config.roleModels?.slow : undefined;
     // 输入行与回执一并落库之后才能交给 SDK，防止事务回滚后仍产生外部工具副作用。
     await this.storage.waitForCommit();
     const { engine } = this.production;
     const { signal } = owner.controller;
     if (input.documentReview) {
-      await this.runOmpReview(session, owner, input.documentReview);
+      await this.runOmpReview(session, owner, input.documentReview, slowOverride);
       return;
     }
     const key = JSON.stringify([this.standalone ? "chat" : "aireq", session.sessionId, null]);
@@ -1426,7 +1441,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           onReady: (config) => {
             if (!current()) return;
             Object.assign(session.config, config);
-            this.chatReady.get(owner)?.resolve();
+            this.turnReady.get(owner)?.resolve();
             this.patchState(session, { config: { ...session.config } });
             // 引导输入在 SDK 确认已交付前始终停留于原队列。
             const send = () => {
@@ -1439,6 +1454,24 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           },
           onEvent: (event) => {
             if (current()) rows.event(event);
+          },
+          onChildModel: (call, id, model, scout) => {
+            if (
+              this.runtime.sessions.get(session.sessionId) !== session ||
+              session.logEpoch !== logEpoch
+            )
+              return;
+            const previous = session.rows.find(
+              (row): row is SubagentRow =>
+                row.kind === "subagent" &&
+                row.parentToolCallId === call &&
+                (scout
+                  ? this.production.engine.scoutAssignment(session.sessionId, row.turnId, call)
+                      ?.agentId === id
+                  : row.agentId === id),
+            );
+            if (previous && previous.actualModel !== model)
+              this.upsertRow(session, { ...previous, actualModel: model });
           },
           onSubagent: (event) => {
             if (session.activeTurn === owner) rows.subagent(event);
@@ -1747,7 +1780,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       text: `已发起${documentReview.title} · V${documentReview.version}`,
       documentReview,
     };
-    if (!session.activeTurn) {
+    if (!session.activeTurn && !this.modelWrites.has(session)) {
       this.startTurn(session, input);
       return;
     }
@@ -1785,7 +1818,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       },
     };
     session.activeTurn = owner;
-    if (this.standalone) this.chatReady.set(owner, Promise.withResolvers<void>());
+    if (!input.documentReview) this.turnReady.set(owner, Promise.withResolvers<void>());
     void this.runTurn(session, input, owner)
       .catch((error: unknown) => {
         ompLog.warn(undefined, "OMP turn rejected outside settlement", {
@@ -1794,7 +1827,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       })
       .finally(async () => {
         try {
-          this.chatReady.get(owner)?.resolve();
+          this.turnReady.get(owner)?.resolve();
           await input.writer?.close();
         } catch {
           // 关闭失败不改变已结算的回合。
@@ -1803,7 +1836,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   private maybeStartFollowUp(session: SessionRecord): void {
-    if (this.runtime.sessions.get(session.sessionId) !== session || session.activeTurn) return;
+    if (
+      this.runtime.sessions.get(session.sessionId) !== session ||
+      session.activeTurn ||
+      this.modelWrites.has(session)
+    )
+      return;
     const index = session.queuedInputs.findIndex(({ item }) => item.delivery.admitted === "queue");
     if (index < 0) return;
     const [next] = session.queuedInputs.splice(index, 1);
@@ -1889,7 +1927,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const requestedOverride = payload.config?.modelOverridden;
     if (requestedOverride !== undefined && (!this.standalone || (requestedOverride && !selection)))
       return this.rejectUnsupported(envelope, null);
-    const globalDefault = this.production.engine.config()?.modelSelection;
+    const globalDefault = this.production.engine.models.config()?.modelSelection;
     const legacyOverride =
       selection !== undefined &&
       (selection.providerId !== globalDefault?.providerId ||
@@ -1901,15 +1939,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const chatConfig = !this.standalone
       ? null
       : requestedOverride === false
-        ? engine.chatDefaultConfig(directory)
-        : engine.config(selectedExplicitly ? selection : undefined, directory);
+        ? engine.models.chatDefaultConfig(directory)
+        : engine.models.config(selectedExplicitly ? selection : undefined, directory);
     if (this.standalone && !chatConfig && payload.config?.modelSelection)
       return this.rejectUnsupported(envelope, null);
-    if (
-      payload.config?.roleModels &&
-      (!this.standalone ||
-        !this.production.engine.supportsRoleModels(payload.config.roleModels, directory))
-    )
+    if (payload.config?.roleModels && !this.standalone)
       return this.rejectUnsupported(envelope, null);
     if (!envelope.workspace) throw new Error("创建会话缺少请求工作区。");
     // 对客户端保留它选择的路径，规范身份由已校验的真实目录生成，不回传真实宿主路径。
@@ -2219,18 +2253,15 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     this.startTurn(session, input);
   }
 
-  private resolveModelConfig(
-    session: SessionRecord,
-    payload: CommandPayloadMap["switchModelConfig"],
-  ) {
+  private resolveModelConfig(directory: string, payload: CommandPayloadMap["switchModelConfig"]) {
     const selected = {
       providerId: payload.provider,
       modelId: payload.model,
       options: { reasoningLevel: payload.thought },
     };
     return payload.restoreDefault
-      ? this.production.engine.chatDefaultConfig(session.chatDirectory)
-      : this.production.engine.config(selected, session.chatDirectory);
+      ? this.production.engine.models.chatDefaultConfig(directory)
+      : this.production.engine.models.config(selected, directory);
   }
 
   private handleEnvelope(
@@ -2247,22 +2278,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const session = this.ensureSession({
       sessionId: envelope.sessionId!,
       workspace: envelope.workspace,
-      allowSeed:
-        envelope.type !== "switchModelConfig" &&
-        envelope.type !== "switchRoleModels" &&
-        envelope.type !== "acknowledgeReturnedInputs",
+      allowSeed: envelope.type !== "acknowledgeReturnedInputs",
     });
-    if (
-      (envelope.type === "switchModelConfig" || envelope.type === "switchRoleModels") &&
-      envelope.baseRevision !== session.revision
-    ) {
-      return {
-        commandId: envelope.commandId,
-        status: "rejected",
-        reasonCode: "proto.staleRevision",
-        revisionAtDecision: session.revision,
-      };
-    }
     // 校验目标会话仍由当前身份持有。
     if (envelope.type === "stop" || envelope.type === "renameSession")
       this.business?.assertNativeWritable(session.sessionId);
@@ -2306,120 +2323,68 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         this.renameSession(session, payload.title);
         return this.ackAccepted(envelope);
       }
-      case "switchRoleModels":
-      case "switchModelConfig":
-        return this.commitModelCommand(session, envelope);
       default:
         throw new Error("未装配已公开的 Web 会话命令。");
     }
   }
 
-  private commitModelCommand(
+  private commitModelConfig(
     session: SessionRecord,
     envelope: CommandEnvelope,
-    liveConfig?: NonNullable<ReturnType<OmpEngine["config"]>>,
+    chatConfig: OmpModelConfig,
+    restoreDefault: boolean,
+    appliedLive: boolean,
   ): CommandAck {
-    switch (envelope.type) {
-      case "switchRoleModels": {
-        this.business?.assertNativeWritable(session.sessionId);
-        const { roleModels } = envelope.payload as CommandPayloadMap["switchRoleModels"];
-        const previous = session.config.roleModels;
-        const active = session.activeTurn;
-        const changedOverrides: RoleModels = {};
-        let changed = false;
-        for (const role of TEXT_MODEL_ROLES) {
-          const model = roleModels[role];
-          if (model === previous?.[role]) continue;
-          // 普通回合可在工具调用中选用任意角色；独立评审仅消费 slow。
-          if (active && !this.standalone && (!active.documentReview || role === "slow"))
-            return this.reject(
-              envelope,
-              session,
-              "guard.session.busy",
-              active.documentReview
-                ? "当前评审结束后可配置 SLOW 角色模型。"
-                : "当前回合结束后可配置角色模型。",
-            );
-          changed = true;
-          // 外部配置变更可能使未编辑的覆盖失效；它不能阻止保存其他角色。
-          if (model !== undefined) changedOverrides[role] = model;
-        }
-        if (!changed) return this.ackAccepted(envelope);
-        if (!this.production.engine.supportsRoleModels(changedOverrides, session.chatDirectory))
-          return this.rejectUnsupported(envelope, session);
-        if (this.standalone && active)
-          this.production.engine.switchLiveChatRoles(session.sessionId, roleModels);
-        session.config = { ...session.config, roleModels };
-        this.patchState(session, { config: session.config });
-        return this.ackAccepted(envelope);
-      }
-      case "switchModelConfig": {
-        if (!this.supportsModelSwitch(session)) return this.rejectUnsupported(envelope, session);
-        this.business?.assertNativeWritable(session.sessionId);
-        const payload = envelope.payload as CommandPayloadMap["switchModelConfig"];
-        if (payload.restoreDefault && !this.standalone)
-          return this.rejectUnsupported(envelope, session);
-        const chatConfig = liveConfig ?? this.resolveModelConfig(session, payload);
-        if (!chatConfig) return this.rejectUnsupported(envelope, session);
-        if (session.activeTurn && !liveConfig)
-          return this.reject(envelope, session, "guard.session.busy", "当前回合结束后可切换模型。");
-        this.business?.prepareNativeInput(session.sessionId);
-        this.applyNativeBinding(session);
-        const previous = session.config;
-        session.config = { ...session.config, ...chatConfig };
-        if (payload.restoreDefault) {
-          delete session.explicitModelSelection;
-          session.useChatDefaultModel = true;
-        } else {
-          session.explicitModelSelection = true;
-          delete session.useChatDefaultModel;
-        }
-        const { contextWindow } = session.usage;
-        const modelChanged =
-          previous.provider !== chatConfig.provider || previous.model !== chatConfig.model;
-        const thoughtChanged = previous.thought !== chatConfig.thought;
-        if (!liveConfig)
-          session.usage = {
-            ...session.usage,
-            activeModel: modelChanged ? undefined : session.usage.activeModel,
-            effectiveThinkingLevel:
-              modelChanged || thoughtChanged ? undefined : session.usage.effectiveThinkingLevel,
-            contextWindow: modelChanged
-              ? contextWindow?.cache
-                ? {
-                    usedTokens: null,
-                    maxTokens: null,
-                    autoCompactThresholdTokens: null,
-                    cache: contextWindow.cache,
-                  }
-                : null
-              : contextWindow,
-          };
-        this.patchState(session, { config: { ...session.config }, usage: session.usage });
-        // 重选同一配置以前也会追加边界；只记录实际变化，档位变化必须有真实来源。
-        if (!modelChanged && !thoughtChanged) return this.ackAccepted(envelope);
-        this.appendRow(session, {
-          kind: "timelineMarker",
-          rowId: this.nextRowId(session),
-          turnId: `turn_${createUuid()}`,
-          createdAt: Date.now(),
-          createdAtSeq: session.seq,
-          lane: "lightBoundary",
-          marker: {
-            type: "modelChange",
-            fromProvider: previous.provider,
-            fromModel: previous.model,
-            ...(thoughtChanged ? { fromThought: previous.thought } : {}),
-            toProvider: chatConfig.provider,
-            toModel: chatConfig.model,
-            toThought: chatConfig.thought,
-          },
-        });
-        return this.ackAccepted(envelope);
-      }
-      default:
-        throw new Error("未装配已公开的 Web 会话命令。");
+    const previous = session.config;
+    session.config = { ...previous, ...chatConfig };
+    if (restoreDefault) {
+      delete session.explicitModelSelection;
+      session.useChatDefaultModel = true;
+    } else {
+      session.explicitModelSelection = true;
+      delete session.useChatDefaultModel;
     }
+    const modelChanged =
+      previous.provider !== chatConfig.provider || previous.model !== chatConfig.model;
+    const thoughtChanged = previous.thought !== chatConfig.thought;
+    if (!appliedLive && !session.activeTurn && (modelChanged || thoughtChanged)) {
+      const { contextWindow } = session.usage;
+      session.usage = {
+        ...session.usage,
+        activeModel: modelChanged ? undefined : session.usage.activeModel,
+        effectiveThinkingLevel: undefined,
+        contextWindow: modelChanged
+          ? contextWindow?.cache
+            ? {
+                usedTokens: null,
+                maxTokens: null,
+                autoCompactThresholdTokens: null,
+                cache: contextWindow.cache,
+              }
+            : null
+          : contextWindow,
+      };
+    }
+    this.patchState(session, { config: session.config, usage: session.usage });
+    if (modelChanged || thoughtChanged)
+      this.appendRow(session, {
+        kind: "timelineMarker",
+        rowId: this.nextRowId(session),
+        turnId: `turn_${createUuid()}`,
+        createdAt: Date.now(),
+        createdAtSeq: session.seq,
+        lane: "lightBoundary",
+        marker: {
+          type: "modelChange",
+          fromProvider: previous.provider,
+          fromModel: previous.model,
+          ...(thoughtChanged ? { fromThought: previous.thought } : {}),
+          toProvider: chatConfig.provider,
+          toModel: chatConfig.model,
+          toThought: chatConfig.thought,
+        },
+      });
+    return this.ackAccepted(envelope);
   }
 
   // ── v4 握手与订阅 ──
@@ -2450,7 +2415,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
 
   private applyNativeBinding(session: SessionRecord): void {
     // 工作流绑定提供初始模型，不能在续聊、重订时覆盖原生会话已提交的选择。
-    if (!this.business || session.nativeBindingApplied || session.explicitModelSelection) return;
+    if (
+      !this.business ||
+      session.nativeBindingApplied ||
+      session.explicitModelSelection ||
+      session.useChatDefaultModel
+    )
+      return;
     const binding = this.business.getNativeBinding(session.sessionId);
     if (binding) {
       session.nativeBindingApplied = true;
@@ -2477,12 +2448,24 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const session = this.ensureOrSeedDraftSession(params, workspaceKey);
     this.applyNativeBinding(session);
     if (session.useChatDefaultModel) {
-      await this.refreshInheritedChatModel(session);
+      await this.refreshInheritedModel(session);
       if (
-        this.ensureSession({ workspace: params, sessionId: session.sessionId, allowSeed: false }) !==
-        session
+        this.ensureSession({
+          workspace: params,
+          sessionId: session.sessionId,
+          allowSeed: false,
+        }) !== session
       )
         throw this.sessionUnavailable();
+    }
+    if (
+      !session.activeTurn &&
+      session.rows.some((row) => row.kind === "subagent" && !row.actualModel)
+    ) {
+      const epoch = session.logEpoch;
+      const recovered = await this.restoreChildModels(session);
+      this.assertSubagentParentCurrent(session, params, epoch);
+      for (const row of recovered) this.upsertRow(session, row);
     }
     const subscriptionId = `sub-${createUuid()}`;
     const canRead = this.business?.captureNativeReadPermission(session.sessionId);
@@ -2529,8 +2512,15 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       }
       return existing;
     }
-    if (this.business && !this.business.getNativeBinding(params.sessionId))
-      throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
+    if (this.business) {
+      const workspace = this.business.getDiscussionWorkspace(params.sessionId);
+      if (
+        workspace?.path !== params.workspacePath ||
+        workspace?.identity !== params.workspaceIdentity ||
+        !this.business.getNativeBinding(params.sessionId)
+      )
+        throw this.sessionUnavailable();
+    }
     const now = Date.now();
     const session: SessionRecord = {
       sessionId: params.sessionId,
@@ -2580,7 +2570,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     if (session.logEpoch !== logEpoch || session.seq !== seq)
       throw businessRule("讨论记录已更新，请重新确认是否清空。");
     const busy = () => businessRule("请等待当前讨论和子代理结束后再清空聊天记录。");
-    if (session.activeTurn || session.queuedInputs.length) throw busy();
+    if (session.activeTurn || session.queuedInputs.length || this.modelWrites.has(session))
+      throw busy();
     if (!session.rows.length) return;
 
     this.storage.transaction(() => {
@@ -2625,7 +2616,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     this.ensureSession({ sessionId: session.sessionId, workspace: params, allowSeed: false });
     await this.openTuiChat({ ...session.workspaceRef, sessionId: session.sessionId });
     if (session.useChatDefaultModel) {
-      await this.refreshInheritedChatModel(session);
+      await this.refreshInheritedModel(session);
       if (this.conversationSubs.get(params.subscriptionId) !== sub)
         throw new Error("fault.subscription.unknownSubscription");
     }
@@ -2706,9 +2697,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       status: SubagentRow["status"],
       agentId: string,
       toolCallId?: string,
+      actualModel?: string,
       journal?: OmpJournal,
-      scout = false,
+      failureReason?: SubagentRow["failureReason"],
     ) => {
+      const scout = journal !== undefined;
       const assignmentKey = toolCallId ?? ["review", turnId];
       const id = createHash("sha256")
         .update(
@@ -2717,7 +2710,16 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         .digest("hex");
       if (assignments.has(id)) return;
       assignments.set(id, {
-        summary: { id, name, status },
+        summary: {
+          id,
+          name,
+          status,
+          actualModel,
+          failureReason,
+          ...(!scout &&
+            toolCallId &&
+            /^[\p{L}\p{N}_-]{1,100}$/u.test(agentId) && { taskName: agentId }),
+        },
         agentId,
         parentToolCallId: toolCallId,
         turnId,
@@ -2726,6 +2728,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       });
     };
     const engine = this.production.engine;
+    const scoutModels = new Map<string, string>();
+    if (scope === "aireq")
+      for (const row of session.rows)
+        if (row.kind === "subagent" && row.parentToolCallId && row.actualModel && !row.agentId)
+          scoutModels.set(JSON.stringify([row.turnId, row.parentToolCallId]), row.actualModel);
     for (const row of session.rows) {
       if (row.kind === "toolCall") {
         if (scope === "aireq" && row.toolName === "vibe_spawn" && row.status === "success") {
@@ -2738,8 +2745,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
               scout.status,
               scout.agentId,
               row.toolCallId,
+              scoutModels.get(JSON.stringify([row.turnId, row.toolCallId])),
               journal,
-              true,
             );
         }
       } else if (
@@ -2748,7 +2755,16 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         row.agentId &&
         row.parentToolCallId
       ) {
-        add(row.turnId, row.subagentType, row.status, row.agentId, row.parentToolCallId);
+        add(
+          row.turnId,
+          row.subagentType,
+          row.status,
+          row.agentId,
+          row.parentToolCallId,
+          row.actualModel,
+          undefined,
+          row.failureReason,
+        );
       } else if (
         scope === "aireq" &&
         row.kind === "subagent" &&
@@ -2757,7 +2773,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       ) {
         const review = engine.reviewChild(session.sessionId, row.turnId);
         if (review?.agentId === row.agentId)
-          add(row.turnId, row.subagentType, row.status, row.agentId);
+          add(row.turnId, row.subagentType, row.status, row.agentId, undefined, row.actualModel);
       }
     }
     return assignments;
@@ -2810,6 +2826,54 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     };
   }
 
+  // 旧会话和从 TUI 导入的分配行没有模型字段。首次快照前只补齐有绑定证据的行，
+  // 不写原生日志；读盘期间若已有新帧或切换代际，不能让旧结果覆盖新状态。
+  private async restoreChildModels(session: SessionRecord) {
+    const { revision, logEpoch, rows } = session;
+    const assignments = await this.assignedSubagents(session);
+    const engine = this.production.engine;
+    const models = new Map<number, string>();
+    await Promise.all(
+      [...assignments.values()].map(async (assignment) => {
+        if (assignment.summary.actualModel) return;
+        const row = rows.find(
+          (child) =>
+            child.kind === "subagent" &&
+            child.turnId === assignment.turnId &&
+            child.parentToolCallId === assignment.parentToolCallId &&
+            (assignment.scout || child.agentId === assignment.agentId),
+        );
+        if (!row) return;
+        const target = this.nativeSubagentTarget(engine, session, assignment, assignments);
+        const model = target
+          ? (await engine.subagentCapability(target)).actualModel
+          : !assignment.parentToolCallId
+            ? (
+                await engine.readReviewChildTranscript(
+                  session.sessionId,
+                  assignment.turnId,
+                  assignment.agentId,
+                )
+              )?.actualModel
+            : undefined;
+        if (model) models.set(row.rowId, model);
+      }),
+    );
+    if (
+      !models.size ||
+      session.rows !== rows ||
+      session.revision !== revision ||
+      session.logEpoch !== logEpoch ||
+      session.activeTurn
+    )
+      return [];
+    return rows.flatMap((row) =>
+      row.kind === "subagent" && models.has(row.rowId)
+        ? [{ ...row, actualModel: models.get(row.rowId) }]
+        : [],
+    );
+  }
+
   async listConversationSubagentsV4(
     params: ZCodeAgentSessionTarget,
   ): Promise<ZCodeAgentSubagentSummary[]> {
@@ -2826,6 +2890,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         const capability = target ? await engine.subagentCapability(target) : undefined;
         return {
           ...assignment.summary,
+          actualModel: capability?.actualModel ?? assignment.summary.actualModel,
           status: capability?.status ?? assignment.summary.status,
           canSend: capability?.canSend ?? false,
           ...((assignment.scout || !assignment.parentToolCallId) &&
@@ -3082,6 +3147,176 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     return session.chatDirectory;
   }
 
+  private sessionModelDirectory(
+    session: SessionRecord,
+    workspace: WorkspaceRef,
+  ): string | undefined {
+    if (!this.business) return session.chatDirectory;
+    const target = this.business.getDiscussionWorkspace(session.sessionId);
+    if (
+      !target ||
+      target.path !== workspace.workspacePath ||
+      target.identity !== workspace.workspaceIdentity
+    )
+      throw this.sessionUnavailable();
+    return target.directory;
+  }
+
+  async getSessionModelLevels(input: ZCodeAgentSessionTarget): Promise<ModelLevelsView> {
+    const target = { sessionId: input.sessionId, workspace: input, allowSeed: false };
+    const session = this.ensureSession(target);
+    const directory = this.sessionModelDirectory(session, input);
+    if (!directory) throw businessRule("未找到 OMP 会话的工作目录。");
+    const logEpoch = session.logEpoch;
+    const { engine } = this.production;
+    for (;;) {
+      const { modelSelection, roleModels } = session.config;
+      const useDefault = session.useChatDefaultModel;
+      const binding =
+        !useDefault && !modelSelection && this.business?.getNativeBinding(session.sessionId);
+      const selection = useDefault
+        ? undefined
+        : (modelSelection ??
+          (binding
+            ? {
+                providerId: binding.providerId,
+                modelId: binding.modelId,
+                options: { reasoningLevel: binding.reasoning },
+              }
+            : undefined));
+      const view = await engine.models.getSessionModelLevels(directory, selection, roleModels);
+      if (
+        this.ensureSession(target) !== session ||
+        session.logEpoch !== logEpoch ||
+        directory !== this.sessionModelDirectory(session, input)
+      )
+        throw this.sessionUnavailable();
+      if (
+        modelSelection === session.config.modelSelection &&
+        roleModels === session.config.roleModels &&
+        useDefault === session.useChatDefaultModel
+      )
+        return view;
+    }
+  }
+
+  private async applyModelCommand(
+    envelope: CommandEnvelope,
+    workspace: WorkspaceRef,
+    replay: () => CommandAck | undefined,
+    remember: (decision: CommandAck) => CommandAck,
+  ): Promise<CommandAck> {
+    const input = { ...workspace, sessionId: envelope.sessionId! };
+    const target = { sessionId: input.sessionId, workspace, allowSeed: false };
+    const session = this.ensureSession(target);
+    while (this.modelWrites.has(session)) await this.modelWrites.get(session);
+    const duplicate = replay();
+    if (duplicate) return duplicate;
+    if (this.ensureSession(target) !== session) throw this.sessionUnavailable();
+    if (envelope.baseRevision !== session.revision)
+      return remember(
+        this.reject(envelope, session, "proto.staleRevision", "会话状态已变化，请重新选择。"),
+      );
+    if (!this.supportsModelSwitch(session))
+      return remember(this.rejectUnsupported(envelope, session));
+    this.business?.assertNativeWritable(session.sessionId);
+    const directory = this.sessionModelDirectory(session, input);
+    if (!directory) return remember(this.rejectUnsupported(envelope, session));
+    const done = Promise.withResolvers<void>();
+    this.modelWrites.set(session, done.promise);
+    const { engine } = this.production;
+    const scope = this.standalone ? "chat" : "aireq";
+    const unavailable = () =>
+      remember(
+        this.reject(
+          envelope,
+          session,
+          "fault.omp.modelUnavailable",
+          "无法应用当前项目的模型配置，请重新读取。",
+        ),
+      );
+    const assertTarget = () => {
+      if (
+        this.ensureSession(target) !== session ||
+        this.sessionModelDirectory(session, input) !== directory
+      )
+        throw this.sessionUnavailable();
+      this.business?.assertNativeWritable(session.sessionId);
+    };
+    const waitForLiveTurn = async () => {
+      const owner = session.activeTurn;
+      if (!owner || owner.documentReview || owner.controller.signal.aborted) return false;
+      await this.turnReady.get(owner)?.promise;
+      return session.activeTurn === owner && !owner.controller.signal.aborted;
+    };
+    try {
+      if (envelope.type === "switchRoleModels") {
+        const { roleModels } = envelope.payload as CommandPayloadMap["switchRoleModels"];
+        const previous = session.config.roleModels ?? {};
+        const entries = Object.entries(roleModels);
+        const changed = entries.filter(
+          ([role, selector]) => !Object.hasOwn(previous, role) || previous[role] !== selector,
+        );
+        if (changed.length === 0 && entries.length === Object.keys(previous).length)
+          return remember(this.ackAccepted(envelope));
+        if (changed.length) {
+          const supported = await engine.models
+            .supportsRoleModels(Object.fromEntries(changed), directory)
+            .catch(() => null);
+          if (supported === null) return unavailable();
+          if (!supported) return remember(this.rejectUnsupported(envelope, session));
+        }
+        const switchLive = await waitForLiveTurn();
+        assertTarget();
+        if (switchLive) {
+          try {
+            await engine.switchLiveSessionRoles(scope, session.sessionId, roleModels);
+          } catch {
+            return unavailable();
+          }
+        }
+        return this.storage.transaction(() => {
+          this.storage.checkpoint(session);
+          session.config = { ...session.config, roleModels };
+          this.patchState(session, { config: session.config });
+          return remember(this.ackAccepted(envelope));
+        });
+      }
+
+      const payload = envelope.payload as CommandPayloadMap["switchModelConfig"];
+      const restoreDefault = payload.restoreDefault === true;
+      if (!(await engine.models.refreshSessionModelCatalogue(directory))) return unavailable();
+      const config = this.resolveModelConfig(directory, payload);
+      if (!config)
+        return restoreDefault ? unavailable() : remember(this.rejectUnsupported(envelope, session));
+      const switchLive = await waitForLiveTurn();
+      assertTarget();
+      let appliedLive = false;
+      if (switchLive) {
+        try {
+          appliedLive = await engine.switchLiveSessionModel(
+            scope,
+            session.sessionId,
+            config,
+            restoreDefault,
+          );
+        } catch {
+          return unavailable();
+        }
+      }
+      return this.storage.transaction(() => {
+        this.storage.checkpoint(session);
+        return remember(
+          this.commitModelConfig(session, envelope, config, restoreDefault, appliedLive),
+        );
+      });
+    } finally {
+      this.modelWrites.delete(session);
+      done.resolve();
+      this.maybeStartFollowUp(session);
+    }
+  }
+
   async sendConversationCommandV4(
     params: P<IZCodeAgentService["sendConversationCommandV4"]>,
   ): Promise<CommandAck> {
@@ -3144,7 +3379,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         workspace: requestWorkspace,
         allowSeed: false,
       });
-      if (!session.chatDirectory || session.activeTurn || this.openingTuiChats.has(sessionId))
+      if (
+        !session.chatDirectory ||
+        session.activeTurn ||
+        this.modelWrites.has(session) ||
+        this.openingTuiChats.has(sessionId)
+      )
         return remember(this.reject(envelope, session, "guard.session.busy", "会话正在使用中。"));
       if (session.revision !== envelope.baseRevision)
         return remember(
@@ -3201,120 +3441,20 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       if (directory) {
         try {
           directorySkills = await this.production.engine.skills(directory);
+          const { config } = envelope.payload as WebCreateSessionPayload;
+          if (
+            config?.roleModels &&
+            !(await this.production.engine.models.supportsRoleModels(config.roleModels, directory))
+          )
+            return replay() ?? remember(this.rejectUnsupported(envelope, null));
         } catch (error) {
           if (!(error instanceof SkillCatalogueUnavailable)) throw error;
           // 技能目录失败发生在首发接纳之前；明确拒绝并保留草稿，不进入未知回执恢复。
           return replay() ?? remember(this.reject(envelope, null, error.code, error.message));
         }
       }
-      if (
-        this.standalone &&
-        (envelope.type === "switchModelConfig" || envelope.type === "switchRoleModels") &&
-        envelope.sessionId
-      ) {
-        const session = this.ensureSession({
-          sessionId: envelope.sessionId,
-          workspace: requestWorkspace,
-          allowSeed: false,
-        });
-        const pending = this.modelWrites.get(session);
-        if (pending) {
-          await pending;
-          const duplicate = replay();
-          if (duplicate) return duplicate;
-        }
-        if (session.chatDirectory && envelope.baseRevision === session.revision) {
-          const owner = session.activeTurn;
-          const configBefore = session.config;
-          const refreshDefaults =
-            envelope.type === "switchModelConfig" &&
-            (envelope.payload as CommandPayloadMap["switchModelConfig"]).restoreDefault === true;
-          const roleModels =
-            envelope.type === "switchRoleModels"
-              ? (envelope.payload as CommandPayloadMap["switchRoleModels"]).roleModels
-              : undefined;
-          const needsCatalogue =
-            envelope.type === "switchModelConfig" ||
-            (roleModels &&
-              TEXT_MODEL_ROLES.some(
-                (role) =>
-                  roleModels[role] !== undefined &&
-                  roleModels[role] !== session.config.roleModels?.[role],
-              ));
-          if (
-            needsCatalogue &&
-            !(await this.prepareChatModels(session.chatDirectory, refreshDefaults))
-          ) {
-            return (
-              replay() ??
-              remember(
-                this.reject(
-                  envelope,
-                  session,
-                  "fault.omp.modelUnavailable",
-                  "无法读取当前项目的模型目录，请稍后重试。",
-                ),
-              )
-            );
-          }
-          if (owner) {
-            // 启动期等同一回合发布原生会话。流式用量也会推进 revision；
-            // 入场已核对版本，等待期间再核对回合和配置归属，不把用量刷新当作配置冲突。
-            await this.chatReady.get(owner)?.promise;
-            const pendingWrite = this.modelWrites.get(session);
-            if (pendingWrite) await pendingWrite;
-            const duplicate = replay();
-            if (duplicate) return duplicate;
-            if (
-              session.activeTurn !== owner ||
-              session.config !== configBefore ||
-              this.runtime.sessions.get(session.sessionId) !== session ||
-              owner.controller.signal.aborted
-            )
-              return remember(
-                this.reject(
-                  envelope,
-                  session,
-                  "proto.staleRevision",
-                  "会话状态已变化，请重新选择。",
-                ),
-              );
-            const done = Promise.withResolvers<void>();
-            this.modelWrites.set(session, done.promise);
-            try {
-              let liveConfig: ReturnType<OmpEngine["config"]> | undefined;
-              if (envelope.type === "switchModelConfig") {
-                liveConfig = this.resolveModelConfig(
-                  session,
-                  envelope.payload as CommandPayloadMap["switchModelConfig"],
-                );
-                if (!liveConfig) return remember(this.rejectUnsupported(envelope, session));
-                try {
-                  await this.production.engine.switchLiveChatModel(session.sessionId, liveConfig);
-                } catch {
-                  return remember(
-                    this.reject(
-                      envelope,
-                      session,
-                      "fault.omp.modelUnavailable",
-                      "OMP 未能切换模型，请重新读取。",
-                    ),
-                  );
-                }
-              }
-              return this.storage.transaction(() => {
-                this.storage.checkpoint(session);
-                return remember(
-                  this.commitModelCommand(session, envelope, liveConfig ?? undefined),
-                );
-              });
-            } finally {
-              this.modelWrites.delete(session);
-              done.resolve();
-            }
-          }
-        }
-      }
+      if (envelope.type === "switchModelConfig" || envelope.type === "switchRoleModels")
+        return this.applyModelCommand(envelope, requestWorkspace, replay, remember);
       let discussionSkills: readonly SkillSummary[] | undefined;
       if (
         this.business &&
@@ -3385,8 +3525,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       }
       let writer: TuiWrite | undefined;
       try {
-        if (envelope.sessionId)
+        if (envelope.sessionId) {
           writer = await this.prepareTuiWrite(envelope.sessionId, requestWorkspace, envelope);
+          if (envelope.type === "sendText") {
+            const session = this.runtime.sessions.get(envelope.sessionId);
+            if (session) while (this.modelWrites.has(session)) await this.modelWrites.get(session);
+          }
+        }
         const concurrent = replay();
         if (concurrent) return concurrent;
         const decide = () => {
@@ -3808,7 +3953,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     }
     // 历史项目的根外草稿与首发共用目录验证；普通路径不能借读取目录绕过限制。
     try {
-      const skills = await this.workspaceSkills(params.workspacePath, params.historyProjectSessionId);
+      const skills = await this.workspaceSkills(
+        params.workspacePath,
+        params.historyProjectSessionId,
+      );
       return { commands: this.skillCommands(skills) };
     } catch (error) {
       if (!(error instanceof SkillCatalogueUnavailable)) throw error;

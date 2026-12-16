@@ -8,6 +8,7 @@ import type {
   OmpRateMessage,
   OmpSubagentEventBus,
 } from "./omp-native-events.js";
+import type { OmpProviderUsageRegistry } from "./omp-provider-usage.js";
 import type { ReviewSdk } from "./omp-review.js";
 import type { OmpInputSession, OmpSkillSdk } from "./omp-skill-command.js";
 import type { OmpTokenStatistics } from "./omp-usage.js";
@@ -19,6 +20,7 @@ export interface Model {
   name: string;
   input?: string[];
   reasoning?: boolean;
+  thinking?: { unverified?: boolean };
 }
 
 export interface OmpRoleSettings {
@@ -70,6 +72,7 @@ export interface OmpSessionManager extends DocumentSessionManager {
 }
 
 export interface Session extends DocumentModeSession, OmpInputSession {
+  readonly agentOutputManager?: import("./omp-task-names.js").TaskNames;
   readonly settings: OmpRoleSettings;
   readonly asyncJobManager: { getJob?(id: string): OmpAsyncJob | undefined } | undefined;
   getAgentId?(): string | undefined;
@@ -79,7 +82,10 @@ export interface Session extends DocumentModeSession, OmpInputSession {
   readonly messages: readonly OmpRateMessage[];
   sessionFile?: string;
   sessionManager: OmpSessionManager;
-  modelRegistry: { getAvailable(): Model[]; find(provider: string, id: string): Model | undefined };
+  modelRegistry: Omit<OmpProviderUsageRegistry, "getAvailable"> & {
+    getAvailable(kind?: "all"): Model[];
+    find(provider: string, id: string): Model | undefined;
+  };
   getAvailableModels(): Model[];
   configuredThinkingLevel(): string | undefined;
   getAvailableEffortSelectors(): readonly string[];
@@ -107,17 +113,21 @@ export interface Session extends DocumentModeSession, OmpInputSession {
 
 export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
   ComposerPredictionController?: OmpComposerPredictionController;
+  ModelsConfigFile: { getMtimeMs(): number | null; invalidate(): void };
   loadSessionSettings(cwd: string, roles?: RoleModels): Promise<OmpRoleSettings>;
   replaceSessionRoles(settings: OmpRoleSettings, roles: RoleModels): void;
   getDefaultThinkingLevel(settings: OmpRoleSettings): string;
-  getBundledAgent(name: string): { model?: string | string[]; thinkingLevel?: string } | undefined;
-  getAgentModelOverrides(settings: OmpRoleSettings): Record<string, string | string[]>;
-  resolveEffectiveAgentModelSelection(options: {
-    agentModel?: string | string[];
-    settingsOverride?: string | string[];
-    settings: OmpRoleSettings;
-    activeModelPattern?: string;
-  }): { source?: string | string[]; patterns: string[] };
+  builtinModelRoleIds: readonly string[];
+  getKnownRoleIds(settings: OmpRoleSettings): string[];
+  getRoleInfo(role: string, settings: OmpRoleSettings): {
+    section: "chat" | "kind";
+    accepts(model: Model): boolean;
+  };
+  resolveModelRoleValue(
+    value: string,
+    models: Model[],
+    options: { settings: OmpRoleSettings },
+  ): { model?: Model; thinkingLevel?: string; explicitThinkingLevel: boolean };
   resolveConfiguredThinkingLevel(model: Model, thought: string): string | undefined;
   newSessionThinkingLevel(
     model: Model,

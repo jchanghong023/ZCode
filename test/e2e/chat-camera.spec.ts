@@ -24,7 +24,7 @@ function controls(page: Page, isMobile: boolean) {
     turns,
     composer: main.getByRole("textbox", { name: "消息内容", exact: true }),
     send: main.getByRole("button", { name: "发送消息", exact: true }),
-    model: main.getByRole("button", { name: /^选择模型(?: |$)/ }),
+    model: main.getByRole("button", { name: "模型", exact: true }),
     turn: (prompt: string) => turns.filter({ has: page.getByText(prompt, { exact: true }) }),
   };
 }

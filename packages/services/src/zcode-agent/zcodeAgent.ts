@@ -99,6 +99,9 @@ export interface ZCodeAgentSubagentSummary {
   /** 父会话分配名册中的不透明 ID，不是原生 sessionId。 */
   id: string;
   name: string;
+  taskName?: string;
+  actualModel?: string;
+  failureReason?: SubagentRow["failureReason"];
   status: SubagentRow["status"];
   /** 当前连接身份、父会话写权限及原生交付条件的服务端判定。 */
   canSend: boolean;

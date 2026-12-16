@@ -25,12 +25,13 @@ test("Chat 首发无法读取技能目录时保留原稿，目录恢复后可用
     await mkdtemp(join(e2ePaths("yellow").workspace, "skills-error-")),
   );
   const unreadableConfig = join(workspace, ".omp", "config.yml");
-  // 正常模型不变；令 SDK 的项目技能探测真实遇到不可作为文件读取的配置路径。
-  await mkdir(unreadableConfig, { recursive: true });
   try {
     await page.goto("/chat");
     await chooseWorkspace(page, isMobile, workspace);
     await selectModel(page, isMobile, model);
+    // 四行选择器也读取项目配置；在选好模型后破坏目录，才能单独验证首发的技能读取失败。
+    await expect(page.getByRole("button", { name: "模型", exact: true })).toContainText(model);
+    await mkdir(unreadableConfig, { recursive: true });
 
     const chat = page.getByRole("main");
     const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
@@ -71,7 +72,7 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
 
   const chat = page.getByRole("main");
   const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
-  const modelPicker = chat.getByRole("button", { name: /^选择模型(?: |$)/ });
+  const modelPicker = chat.getByRole("button", { name: "模型", exact: true });
   const send = chat.getByRole("button", { name: "发送消息", exact: true });
   const stop = chat.getByRole("button", { name: "停止当前任务", exact: true });
   const timeline = chat.getByTestId("v4-timeline");

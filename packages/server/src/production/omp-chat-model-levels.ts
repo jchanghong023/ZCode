@@ -10,11 +10,11 @@ import { modelSelectionSchema, type ModelSelection } from "@zcode/shared/model-s
 import { modelUnavailable, unsupportedThinkingLevel } from "./omp-errors.js";
 import type { Model, SdkModules, Session } from "./omp-sdk.js";
 
-const roles = ["default", "slow", "task", "smol"] as const satisfies readonly ModelLevelRole[];
+const sessionRoles = ["default", "smol", "slow", "task"] as const satisfies readonly ModelLevelRole[];
 const modelId = z.string().min(1).max(1024).trim();
 const changeSchema = z.strictObject({
   revision: z.string().regex(/^[a-f0-9]{64}$/),
-  role: z.enum(roles),
+  role: z.string().min(1).max(1024),
   selection: z.strictObject({
     providerId: modelId,
     modelId,
@@ -34,10 +34,12 @@ class ChatModelLevelsError extends Error {
   readonly publicMessage = true;
 }
 
-function chatThoughts(sdk: SdkModules, model: Model): string[] {
-  return model.reasoning
-    ? [...new Set(["off", "auto", ...sdk.getSupportedEfforts(model)])]
-    : ["default"];
+function chatThoughts(sdk: SdkModules, model: Model, persistedRole = false): string[] {
+  if (!model.reasoning) return ["default"];
+  const thoughts = new Set<string>(persistedRole ? ["default", "off"] : ["off"]);
+  if (!persistedRole || !model.thinking?.unverified) thoughts.add("auto");
+  for (const effort of sdk.getSupportedEfforts(model)) thoughts.add(effort);
+  return [...thoughts];
 }
 
 export function supportsRoleSelector(sdk: SdkModules, models: readonly Model[], value?: string) {
@@ -81,6 +83,17 @@ export function chatDefaultSelection(
   };
 }
 
+function defaultRoleEffort(sdk: SdkModules, session: Session, model: Model): string | undefined {
+  const role = session.resolveRoleModelWithThinking("default");
+  const roleLevel =
+    role.explicitThinkingLevel &&
+    role.model?.provider === model.provider &&
+    role.model.id === model.id
+      ? role.thinkingLevel
+      : undefined;
+  return sdk.newSessionThinkingLevel(model, roleLevel, sdk.getDefaultThinkingLevel(session.settings));
+}
+
 export function applyOmpEffort(
   sdk: SdkModules,
   session: Session,
@@ -89,21 +102,7 @@ export function applyOmpEffort(
 ) {
   if (requestedEffort === "default") {
     // SDK 切换模型会携带旧档位，恢复日志也会优先读旧档位；用 SDK 的新会话规则重算。
-    const role = session.resolveRoleModelWithThinking("default");
-    const roleLevel =
-      role.explicitThinkingLevel &&
-      role.model?.provider === configuredModel.provider &&
-      role.model.id === configuredModel.id
-        ? role.thinkingLevel
-        : undefined;
-    session.setThinkingLevel(
-      sdk.newSessionThinkingLevel(
-        configuredModel,
-        roleLevel,
-        sdk.getDefaultThinkingLevel(session.settings),
-      ),
-      false,
-    );
+    session.setThinkingLevel(defaultRoleEffort(sdk, session, configuredModel), false);
   } else if (requestedEffort !== undefined) {
     if (!session.getAvailableEffortSelectors().includes(requestedEffort))
       throw unsupportedThinkingLevel();
@@ -126,8 +125,17 @@ export async function applyTemporaryModel(
   applyOmpEffort(sdk, session, session.model, config.thought);
 }
 
-function readLevels(sdk: SdkModules, session: Session): ModelLevelsView {
-  const { settings } = session;
+function readLevels(
+  sdk: SdkModules,
+  session: Session,
+  scope: "global" | "session",
+  defaultSelection?: ModelSelection,
+): ModelLevelsView {
+  const { settings, modelRegistry } = session;
+  const roles =
+    scope === "global"
+      ? [...new Set([...sessionRoles, ...sdk.getKnownRoleIds(settings)])]
+      : [...sessionRoles];
   const configuredThinking = sdk.getDefaultThinkingLevel(settings);
   const defaultThought = (model: Model, configured?: string) =>
     effectiveThought(
@@ -135,57 +143,60 @@ function readLevels(sdk: SdkModules, session: Session): ModelLevelsView {
       model,
       sdk.newSessionThinkingLevel(model, configured, configuredThinking),
     );
-  const models = session.getAvailableModels();
-  const main = chatDefaultSelection(sdk, session);
-  const overrides = sdk.getAgentModelOverrides(settings);
-  const followedRoles = new Map<ModelLevelRole, string | undefined>();
-  function resolveRole(role: Exclude<ModelLevelRole, "default">): ModelLevelChoice | null {
-    // 与 SDK 的子代理启动相同：内置执行/评审采用其定义的角色和档位，
-    // 未配置的别名是否沿用主代理由 SDK 的选择器决定。
-    const name = role === "slow" ? "reviewer" : role;
-    const agent = role === "smol" ? undefined : sdk.getBundledAgent(name);
-    const selection =
-      agent &&
-      sdk.resolveEffectiveAgentModelSelection({
-        agentModel: agent.model,
-        settingsOverride: overrides[name],
-        settings,
-        activeModelPattern: session.model && selector(session.model),
+  const catalogue = modelRegistry.getAvailable("all");
+  const candidates = new Map<Model, string[]>();
+  const unavailable: NonNullable<ModelLevelsView["unavailable"]> = Object.create(null);
+  const roleGroups: NonNullable<ModelLevelsView["roleGroups"]> = Object.create(null);
+  const levels = Object.fromEntries(
+    roles.map((role): [string, ModelLevelChoice | null] => {
+      const { accepts, section } = sdk.getRoleInfo(role, settings);
+      const pool = catalogue.filter((model) => {
+        if (!accepts(model)) return false;
+        const compatible = candidates.get(model);
+        if (compatible) compatible.push(role);
+        else candidates.set(model, [role]);
+        return true;
       });
-    if (selection && selection.source === undefined && session.model) {
-      followedRoles.set(role, agent?.thinkingLevel);
-      return choice(session.model, defaultThought(session.model, agent?.thinkingLevel));
-    }
-    const resolved = sdk.resolveModelOverride(
-      selection?.patterns ?? [`@${role}`],
-      session.modelRegistry,
-      settings,
-    );
-    if (!resolved.model) return null;
-    const thought = resolved.explicitThinkingLevel
-      ? resolved.thinkingLevel
-      : (agent?.thinkingLevel ?? resolved.thinkingLevel);
-    return choice(resolved.model, defaultThought(resolved.model, thought));
-  }
-
-  const levels: ModelLevelsView["levels"] = {
-    default: main
-      ? {
-          providerId: main.providerId,
-          modelId: main.modelId,
-          thought: main.options?.reasoningLevel ?? "default",
+      if (scope === "global") {
+        roleGroups[role] = sdk.builtinModelRoleIds.includes(role)
+          ? section === "kind"
+            ? "special"
+            : "chat"
+          : "custom";
+      }
+      if (scope === "session" && role === "default") {
+        const selection = defaultSelection ?? chatDefaultSelection(sdk, session);
+        if (selection) {
+          const model = pool.find(
+            (candidate) =>
+              candidate.provider === selection.providerId && candidate.id === selection.modelId,
+          );
+          if (model) {
+            const thought = selection.options?.reasoningLevel;
+            const configured =
+              !thought || thought === "default" ? defaultRoleEffort(sdk, session, model) : thought;
+            return [role, choice(model, effectiveThought(sdk, model, configured))];
+          }
+          unavailable[role] = "unavailable";
+          return [role, null];
         }
-      : null,
-    slow: resolveRole("slow"),
-    task: resolveRole("task"),
-    smol: resolveRole("smol"),
-  };
-  // 只对四个角色的配置和继承档位取版本；模型目录刷新不构成配置写入。
+      }
+      const configured = settings.getModelRole(role);
+      // 用 OMP 的角色选择器解析别名、候选链和显式档位，不把子代理声明当成角色绑定。
+      const resolved = sdk.resolveModelRoleValue(configured ?? `@${role}`, pool, { settings });
+      if (resolved.model) {
+        return [role, choice(resolved.model, defaultThought(resolved.model, resolved.thinkingLevel))];
+      }
+      unavailable[role] = configured ? "unavailable" : "unconfigured";
+      return [role, null];
+    }),
+  );
   const state = [
+    scope,
+    session.sessionManager.getCwd(),
     configuredThinking,
-    overrides["reviewer"],
-    overrides["task"],
     roles.map((role) => [
+      role,
       settings.getGlobalModelRole(role),
       settings.getProjectModelRole(role),
       settings.getModelRole(role),
@@ -194,27 +205,28 @@ function readLevels(sdk: SdkModules, session: Session): ModelLevelsView {
   ];
   return {
     revision: createHmac("sha256", revisionKey).update(JSON.stringify(state)).digest("hex"),
+    roles,
     levels,
-    ...(followedRoles.size > 0 && { followsMain: [...followedRoles.keys()] }),
-    models: models
-      .map((model) => ({
-        providerId: model.provider,
-        modelId: model.id,
-        thoughts: chatThoughts(sdk, model),
-        defaultThought: defaultThought(model),
-        ...(followedRoles.size > 0 && {
-          inheritedThoughts: Object.fromEntries(
-            [...followedRoles].map(([role, configured]) => [
-              role,
-              defaultThought(model, configured),
-            ]),
-          ),
-        }),
-      }))
-      .sort(
-        (a, b) => a.providerId.localeCompare(b.providerId) || a.modelId.localeCompare(b.modelId),
-      ),
+    unavailable,
+    ...(scope === "global" && { roleGroups }),
+    models: Array.from(candidates, ([model, roles]) => ({
+      roles,
+      providerId: model.provider,
+      modelId: model.id,
+      thoughts: chatThoughts(sdk, model, scope === "global"),
+      defaultThought: defaultThought(model),
+    })).sort(
+      (a, b) => a.providerId.localeCompare(b.providerId) || a.modelId.localeCompare(b.modelId),
+    ),
   };
+}
+
+export function readSessionModelLevels(
+  sdk: SdkModules,
+  session: Session,
+  defaultSelection?: ModelSelection,
+): ModelLevelsView {
+  return readLevels(sdk, session, "session", defaultSelection);
 }
 
 type Probe = <T>(cwd: string, read: (session: Session) => T | Promise<T>) => Promise<T>;
@@ -263,27 +275,41 @@ export class OmpChatModelLevels {
           change &&
           (await this.probe(cwd, async (session) => {
             const { role, selection } = change;
-            const view = readLevels(this.sdk, session);
+            const view = readLevels(this.sdk, session, "global");
             if (view.revision !== change.revision)
               throw new ChatModelLevelsError("OMP 设置已变化，请刷新后重试。");
+            if (!view.roles.includes(role))
+              throw new ChatModelLevelsError("OMP 模型角色不可用。");
             const model = view.models.find(
               (item) =>
-                item.providerId === selection.providerId && item.modelId === selection.modelId,
+                item.providerId === selection.providerId &&
+                item.modelId === selection.modelId &&
+                item.roles.includes(role),
             );
             if (!model?.thoughts.includes(selection.thought))
-              throw new ChatModelLevelsError("模型或思考档位不可用。");
+              throw new ChatModelLevelsError("模型或思考档位与此角色不兼容。");
             const base = `${selection.providerId}/${selection.modelId}`;
             const value = selection.thought === "default" ? base : `${base}:${selection.thought}`;
-            const { settings } = session;
+            const { settings, modelRegistry } = session;
             const source = settings.getModelRoleProvenance(role);
-            if (
-              source !== "default" &&
-              source !== "global" &&
-              settings.getModelRole(role) !== value
-            ) {
+            if (source !== "default" && source !== "global") {
               throw new ChatModelLevelsError(
                 "此角色受更高优先级的项目或 OMP 配置控制，不能在此覆盖。",
               );
+            }
+            // OMP 将相同拼法的字面模型 ID 优先于思考后缀。
+            const { accepts } = this.sdk.getRoleInfo(role, settings);
+            const resolved = this.sdk.resolveModelRoleValue(
+              value,
+              modelRegistry.getAvailable("all").filter(accepts),
+              { settings },
+            );
+            if (
+              resolved.model?.provider !== selection.providerId ||
+              resolved.model.id !== selection.modelId ||
+              (selection.thought !== "default" && !resolved.explicitThinkingLevel)
+            ) {
+              throw new ChatModelLevelsError("OMP 无法按此模型和思考档位解析该角色。");
             }
             try {
               settings.setModelRole(role, value);
@@ -303,7 +329,7 @@ export class OmpChatModelLevels {
           ) {
             throw new ChatModelLevelsError("未能确认已保存，请重新读取 OMP 设置。");
           }
-          const view = readLevels(this.sdk, session);
+          const view = readLevels(this.sdk, session, directory ? "session" : "global");
           this.updateCatalogue(cwd, session);
           return view;
         });

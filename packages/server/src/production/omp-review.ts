@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import type { ModelSelection } from "@zcode/shared";
-import type { OmpSubagentEventBus } from "./omp-native-events.js";
+import {
+  modelFromChildEvent,
+  nativeRecord,
+  type OmpSubagentEventBus,
+} from "./omp-native-events.js";
 import type { OmpJournal } from "./omp-subagents.js";
 import type { OmpSessionManager, SdkModules } from "./omp-sdk.js";
 
@@ -11,6 +15,7 @@ export type OmpReviewChild = {
   name: string;
   status: "running" | "success" | "failed" | "cancelled";
   report?: string;
+  actualModel?: string;
 };
 
 export type OmpReviewRequest = {
@@ -98,6 +103,16 @@ export async function runNativeReview(
     started = true;
     request.onChild({ id, name: reviewName, status: "running" });
   });
+  let actualModel: string | undefined;
+  const detachMessages = parent.eventBus.on("task:subagent:event", (value) => {
+    const frame = nativeRecord(value);
+    if (!started || frame?.id !== id) return;
+    const model = modelFromChildEvent(frame.event);
+    if (model && model !== actualModel) {
+      actualModel = model;
+      request.onChild({ id, name: reviewName, status: "running", actualModel });
+    }
+  });
   try {
     const result = await sdk.runSubprocess({
       id,
@@ -156,6 +171,7 @@ export async function runNativeReview(
       request.onChild({ id, name: reviewName, status: signal.aborted ? "cancelled" : "failed" });
     throw error;
   } finally {
+    detachMessages();
     detach();
   }
 }

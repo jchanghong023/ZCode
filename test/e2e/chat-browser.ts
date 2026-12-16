@@ -269,55 +269,60 @@ export async function chooseWorkspace(
   await closeRecent(page, isMobile);
 }
 
+export const chatModelRoles = ["default", "smol", "slow", "task"] as const;
+
+export function sessionModelButton(page: Page) {
+  return page.getByRole("main").getByRole("button", { name: "模型", exact: true });
+}
+
+export function sessionModels(page: Page) {
+  return page.getByRole("dialog", { name: "会话模型", exact: true });
+}
+
+export function modelRow(panel: Locator, role: string) {
+  return panel.getByRole("button", { name: role, exact: true });
+}
+
+export async function openModelRow(panel: Locator, isMobile: boolean, role: string) {
+  await activate(modelRow(panel, role), isMobile);
+  return panel.page().getByRole("dialog", { name: `${role}模型`, exact: true });
+}
+
+export async function openSessionModelRow(page: Page, isMobile: boolean, role = "default") {
+  await activate(sessionModelButton(page), isMobile);
+  return openModelRow(sessionModels(page), isMobile, role);
+}
+
+export async function pickModel(
+  picker: Locator,
+  isMobile: boolean,
+  model: string,
+  provider = "vidaimock-e2e",
+) {
+  const id = `${provider}/${model}`;
+  await picker.getByRole("searchbox", { name: "搜索模型或供应商" }).fill(id);
+  const option = picker.getByRole("button", { name: id, exact: true });
+  await activate(option, isMobile);
+  await expect(option).toHaveAttribute("aria-pressed", "true");
+}
+
+export async function closeSessionModelRow(picker: Locator, isMobile: boolean) {
+  await activate(picker.getByRole("button", { name: "返回", exact: true }), isMobile);
+  await expect(picker).toBeHidden();
+  const panel = sessionModels(picker.page());
+  await activate(panel.getByRole("button", { name: "关闭", exact: true }), isMobile);
+  await expect(panel).toBeHidden();
+}
+
 export async function selectModel(
   page: Page,
   isMobile: boolean,
   model: string,
   provider = "vidaimock-e2e",
 ): Promise<void> {
-  await activate(
-    page.getByRole("main").getByRole("button", { name: /^选择模型(?: |$)/ }),
-    isMobile,
-  );
-  await openModelProvider(page, isMobile, provider);
-  await activate(
-    page.getByRole("menuitemradio").filter({ has: page.getByText(model, { exact: true }) }),
-    isMobile,
-  );
-  await page.keyboard.press("Escape");
-}
-
-export async function openModelProvider(page: Page, isMobile: boolean, provider: string) {
-  const providerMenu = page.getByRole("menuitem", { name: /^供应商:/ });
-  // A narrow viewport uses an in-menu provider page instead of a desktop submenu.
-  // Mobile viewport math can clip this pinned menu item by a fractional CSS pixel.
-  await activate(providerMenu, isMobile, 0, 0.999);
-  await activate(page.getByRole("menuitemradio", { name: provider, exact: true }), isMobile);
-}
-
-export async function selectRoleModel(
-  trigger: Locator,
-  isMobile: boolean,
-  model?: string,
-  provider = "vidaimock-e2e",
-): Promise<void> {
-  const page = trigger.page();
-  if (isMobile) {
-    await revealByTouch(
-      page.getByRole("dialog", { name: "配置角色模型" }).locator("[data-role-model-fields]"),
-      trigger,
-    );
-  }
-  await activate(trigger, isMobile);
-  if (!model) {
-    await activate(
-      page.getByRole("menuitemradio", { name: "沿用 OMP 配置", exact: true }),
-      isMobile,
-    );
-    return;
-  }
-  await openModelProvider(page, isMobile, provider);
-  await activate(page.getByRole("menuitemradio", { name: model, exact: true }), isMobile);
+  const picker = await openSessionModelRow(page, isMobile);
+  await pickModel(picker, isMobile, model, provider);
+  await closeSessionModelRow(picker, isMobile);
 }
 
 export function newChatContext(

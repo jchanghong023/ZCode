@@ -278,6 +278,8 @@ export const subagentRowSchema = z.object({
   // 真实 SDK Task 分配 ID；旧行和模拟记录不携带此字段。
   agentId: z.string().min(1).optional(),
   subagentType: z.string(),
+  actualModel: z.string().trim().min(1).max(200).optional(),
+  failureReason: z.enum(["nameConflict", "invalidResult", "modelUnavailable"]).optional(),
   // 历史分配没有运行或终态证据时，不推断执行结果。
   status: z.enum(["running", "success", "failed", "cancelled", "unknown"]),
   summaryText: z.string(),

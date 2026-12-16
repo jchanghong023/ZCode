@@ -8,7 +8,7 @@ import {
 } from "./business.js";
 import { connectRedST, connectST, unique, waitUntil } from "./client.js";
 import { config, requireConfig } from "./config.js";
-import { openNative } from "./native.js";
+import { openNative, requireAccepted } from "./native.js";
 import {
   completeBusinessMaterial,
   completeSolutionMaterial,
@@ -154,10 +154,45 @@ describe("co-creation agents through the public API", () => {
           phase: "solution",
         });
         expect(srSession.sessionId).not.toBe(irSession.sessionId);
+        const otherProject = await tester.read({ ...solution, projectId: other.id });
+        expect(otherProject.session).toBeUndefined();
         const shared = await openNative(redBusiness, beforeRole);
-        await shared.close();
+        try {
+          const before = await shared.snapshot();
+          const current = await redBusiness.services.modelSelectionService.getSessionModelLevels({
+            ...shared.workspace,
+            sessionId: shared.sessionId,
+          });
+          expect(current.roles).toEqual(["default", "smol", "slow", "task"]);
+          expect(current.levels.default?.modelId).toBe(before.config.model);
+          expect(current.levels).not.toHaveProperty("summarize");
+          await expect(
+            shared.send(
+              "switchModelConfig",
+              { provider: "", model: "", thought: "default", restoreDefault: true },
+              { sessionId: irSession.sessionId, baseRevision: before.revision },
+            ),
+          ).rejects.toThrow();
+          await expect(
+            redBusiness.services.zcodeAgentService.sendConversationCommandV4({
+              workspacePath: requireConfig(otherProject.workspace.path, "different project workspace"),
+              workspaceIdentity: otherProject.workspace.identity,
+              envelope: {
+                commandId: unique("foreign-project-model-switch"),
+                clientId: redBusiness.identity.clientId,
+                sessionId: srSession.sessionId,
+                issuedAt: Date.now(),
+                type: "switchRoleModels",
+                baseRevision: before.revision,
+                payload: { roleModels: { slow: "vidaimock-e2e/zcode-tools" } },
+              },
+            }),
+          ).rejects.toThrow();
+          expect((await shared.snapshot()).config).toEqual(before.config);
+        } finally {
+          await shared.close();
+        }
         expect((await redBusiness.read(solution)).session).toEqual(srSession);
-        expect((await tester.read({ ...solution, projectId: other.id })).session).toBeUndefined();
 
         const reqText = usesOfflineWriteSeed
           ? unique("AIReq E2E review Write and Edit. [yellow] 登录前验收条件")
@@ -208,6 +243,63 @@ describe("co-creation agents through the public API", () => {
         await discuss(business, target, reqText);
         const beforeSiblingEdit = await business.read(requirements);
         await discuss(business, sibling, siblingText);
+        if (usesOfflineWriteSeed) {
+          for (const [actor, targetSelection] of [
+            [business, requirements],
+            [redBusiness, solution],
+          ] as const) {
+            const active = await openNative(actor, await actor.read(targetSelection));
+            try {
+              const provider = "vidaimock-e2e";
+              const model = "zcode-tools";
+              const prompt = "AIReq E2E 停止前的进行中回合";
+              const commandId = unique("in-flight-model-switch");
+              requireAccepted(await active.send("sendText", { text: prompt }, { commandId }));
+              const running = await waitUntil(
+                "VidaiMock in-flight discussion",
+                active.snapshot,
+                ({ rows }) =>
+                  rows.window.some(
+                    (row) => row.kind === "assistantText" && row.text.includes("正在核对需求边界。"),
+                  ),
+              );
+              const work = requireConfig(
+                running.control.activeWorks[0]?.foregroundExecutionId,
+                "native in-flight discussion",
+              );
+              requireAccepted(await active.send("switchModelConfig", { provider, model, thought: "high" }));
+              requireAccepted(
+                await active.send("switchRoleModels", { roleModels: { slow: `${provider}/${model}:high` } }),
+              );
+              const switched = await active.snapshot();
+              expect(switched.usage.activeModel?.modelId).toBe(model);
+              expect(switched.usage.effectiveThinkingLevel).toBe("high");
+              expect(
+                switched.control.activeWorks.map(({ foregroundExecutionId }) => foregroundExecutionId),
+              ).toEqual([work]);
+              expect(
+                switched.rows.window.filter(
+                  (row) => row.kind === "userInput" && row.sourceCommandId === commandId,
+                ),
+              ).toHaveLength(1);
+              requireAccepted(await active.send("stop", { expectedForegroundExecutionId: work }));
+              expect((await active.waitIdle()).control.phase).toBe("completedInterrupted");
+              requireAccepted(await active.send("sendText", { text: "Chat E2E controls selected model" }));
+              expect((await active.waitIdle()).rows.window).toContainEqual(
+                expect.objectContaining({
+                  kind: "assistantText",
+                  text: `Chat controls selected model: ${model}.`,
+                }),
+              );
+              requireAccepted(await active.send("switchRoleModels", { roleModels: {} }));
+              requireAccepted(
+                await active.send("switchModelConfig", { provider, model, thought: "high", restoreDefault: true }),
+              );
+            } finally {
+              await active.close();
+            }
+          }
+        }
         const readHistory = async (actor: typeof business, remote: typeof initial) => {
           const native = await openNative(actor, remote);
           try {

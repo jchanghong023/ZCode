@@ -1,30 +1,14 @@
 import { z } from "zod";
 import { modelSelectionSchema } from "../model-selection.js";
 
-export const TEXT_MODEL_ROLES = [
-  "smol",
-  "slow",
-  "vision",
-  "plan",
-  "commit",
-  "tiny",
-  "memory",
-  "task",
-  "advisor",
-  "widget",
-  "judge",
-] as const;
-export const roleModelsSchema = z.partialRecord(
-  z.enum(TEXT_MODEL_ROLES),
-  z.string().min(3).max(320),
-);
+export const roleModelsSchema = z.record(z.string().min(1).max(128), z.string().min(3).max(320));
 export type RoleModels = z.infer<typeof roleModelsSchema>;
 
 // ── config──
 export const sessionConfigStateSchema = z.object({
   /** Session 接受并持久化的稀疏选择意图；provider/model/thought 仅为 UI effective 投影。 */
   modelSelection: modelSelectionSchema.optional(),
-  /** 个人 Chat: true 显式覆盖，false 继承目录默认，缺省沿用原生会话配置。 */
+  /** true 显式覆盖，false 继承目录默认，缺省沿用原生会话或工作流初始配置。 */
   modelOverridden: z.boolean().optional(),
   roleModels: roleModelsSchema.optional(),
   provider: z.string(),

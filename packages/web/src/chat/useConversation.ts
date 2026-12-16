@@ -227,8 +227,6 @@ export function useConversation(
     totalCount: view?.snapshot.rows.totalCount ?? 0,
     plan: view?.snapshot.plan ?? null,
     logEpoch: view?.snapshot.logEpoch,
-    modelSelection: view?.snapshot.config.modelSelection,
-    roleModels: view?.snapshot.config.roleModels,
     revision: view?.snapshot.revision,
     subagentDirectoryRevision: ready ? (view?.subagentDirectoryRevision ?? 0) : 0,
     error,

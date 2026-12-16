@@ -450,7 +450,7 @@ test("历史项目新建任务连续删除后，不刷新即可按当前模型�
   await chat.send(original);
   await chat.expectTurn(original, 1);
   await selectModel(page, isMobile, "zcode-tools");
-  const model = page.getByRole("main").getByRole("button", { name: /^选择模型(?: |$)/ });
+  const model = page.getByRole("main").getByRole("button", { name: "模型", exact: true });
   await expect(model).toContainText("zcode-tools");
   for (let round = 0; round < 2; round++) {
     await activate(page.getByRole("button", { name: "删除会话", exact: true }), isMobile);

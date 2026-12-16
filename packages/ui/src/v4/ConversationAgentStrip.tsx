@@ -3,8 +3,7 @@ import type { ConversationRow, SubagentRow } from "@zcode/shared/zcode-protocol-
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   Activity,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
   CircleCheck,
   CircleHelp,
   CircleMinus,
@@ -12,12 +11,16 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
-import { ControlHintTooltip } from "@/ControlHintTooltip.js";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
+import { orderAgents, visibleAgentCount } from "./agentStripLayout.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 export interface ConversationAgentItem {
   id: string;
   label: string;
+  actualModel?: string;
+  failureReason?:SubagentRow["failureReason"];
+  taskName?: string;
   status: SubagentRow["status"];
   /** Server-reported capability; connection and interaction still gate sending. */
   canSend: boolean;
@@ -35,7 +38,6 @@ export interface ConversationAgentStripProps {
   parentRows?: readonly ConversationRow[];
   foregroundRunning?: boolean;
   runningSubagents?: number;
-  manageOverflow?: boolean;
   /** null selects the parent conversation. */
   selectedAgentId: string | null;
   onSelect: (agentId: string | null) => void;
@@ -66,7 +68,7 @@ export function formatConversationSubagentStatus(
   return intl.formatMessage({ id: SUBAGENT_STATUS_MESSAGE[status] });
 }
 
-const AGENT_BUTTON_CLASS = "max-w-56 aria-pressed:bg-selected aria-pressed:font-semibold";
+const AGENT_BUTTON_CLASS = "min-w-0 aria-pressed:bg-selected";
 const STATUS_CLASS =
   "text-ui-caption font-normal text-foreground-subtle group-aria-pressed/button:text-foreground";
 
@@ -75,50 +77,21 @@ export function ConversationAgentStrip({
   parentRows,
   foregroundRunning,
   runningSubagents = 0,
-  manageOverflow = false,
   selectedAgentId,
   onSelect,
 }: ConversationAgentStripProps) {
   const messages = useZCodeIntl();
   const activityId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
-  const viewportRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState(false);
-  const [atEnd, setAtEnd] = useState(false);
-  const orderedAgents = [
-    ...agents.filter(({ status }) => status === "running"),
-    ...agents.filter(({ status }) => status !== "running"),
-  ];
-  const order = JSON.stringify(orderedAgents.map(({ id }) => id));
-
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    const viewport = viewportRef.current;
-    const track = trackRef.current;
-    if (!manageOverflow || !root || !viewport || !track) return;
-
-    const revealSelection = () => {
-      // 与完整行宽比较，防止滚动按钮占位后让溢出状态无法解除。
-      setOverflow(track.scrollWidth > root.clientWidth);
-      const selected = track.querySelector('[aria-pressed="true"]');
-      if (selected) {
-        const item = selected.getBoundingClientRect();
-        const bounds = viewport.getBoundingClientRect();
-        if (item.left < bounds.left) viewport.scrollLeft -= bounds.left - item.left;
-        else if (item.right > bounds.right) viewport.scrollLeft += item.right - bounds.right;
-      }
-      setAtEnd(viewport.scrollLeft + viewport.clientWidth >= viewport.scrollWidth - 1);
-    };
-    revealSelection();
-    const observer = new ResizeObserver(revealSelection);
-    observer.observe(root);
-    observer.observe(track);
-    return () => observer.disconnect();
-  }, [manageOverflow, order, overflow, selectedAgentId]);
-
-  if (agents.length === 0) return null;
-
+  const [open, setOpen] = useState(false);
+  const [layout, setLayout] = useState({
+    count: 0,
+    details: false,
+    activity: false,
+    menuDetails: false,
+  });
+  const ordered = orderAgents(agents, selectedAgentId);
   const zh = messages.locale === "zh-CN";
   const { intl } = messages;
   const parentLabel = zh ? "主代理" : "Main agent";
@@ -137,86 +110,238 @@ export function ConversationAgentStrip({
       : runningSubagents > 0
         ? intl.formatMessage({ id: "chat.agentStrip.background" }, { count: runningSubagents })
         : undefined;
-  function renderAgent({ id, label, status, ordinal, displayLabel }: ConversationAgentDisplayItem) {
-    const StatusIcon = SUBAGENT_ICON[status];
-    const statusLabel = formatConversationSubagentStatus(status, messages);
-    const fullLabel = `${displayLabel} · ${statusLabel}`;
+  const more = (n: number) => (zh ? "其余 " + n + " 个" : n + " more");
+  const items = ordered.map((agent) => {
+    const status = formatConversationSubagentStatus(agent.status, messages);
+    const model = agent.actualModel || (zh ? "未确认" : "Unconfirmed");
+    const name = agent.taskName || agent.displayLabel;
+    return {
+      ...agent,
+      model,
+      name,
+      statusText: status,
+      fullLabel: [
+        agent.displayLabel,
+        status,
+        ...(name === agent.displayLabel ? [] : [name]),
+        model,
+      ].join(" · "),
+    };
+  });
+  const measureKey = JSON.stringify([
+    parentLabel,
+    parentActivity,
+    items.map((item) => item.fullLabel),
+  ]);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const track = trackRef.current;
+    if (!root || !track) return;
+    const measure = () => {
+      const gap = parseFloat(getComputedStyle(root).columnGap) || 0;
+      const [small = 0, large = 0, ...widths] = Array.from(
+        track.children,
+        (child) => child.getBoundingClientRect().width + gap,
+      );
+      const n = widths.length / 3;
+      const available = root.getBoundingClientRect().width;
+      const minimal = widths.slice(0, n);
+      const detailed = widths.slice(n, n * 2);
+      const moreWidths = widths.slice(n * 2);
+      const fit = (parent: number, children: number[]) =>
+        visibleAgentCount(available - parent + gap, children, moreWidths);
+      const count = fit(small, minimal);
+      const activity = count > 0 && fit(large, minimal) === count;
+      const details = count > 0 && fit(activity ? large : small, detailed) === count;
+      // 浮层与整栏等宽，两边各有 1px 边框和 p-1 内边距。
+      const menuDetails = detailed
+        .slice(count)
+        .every((width) => width - gap <= available - 2 * (gap + 1));
+      if (count === n) setOpen(false);
+      setLayout((old) =>
+        old.count === count &&
+        old.activity === activity &&
+        old.details === details &&
+        old.menuDetails === menuDetails
+          ? old
+          : { count, activity, details, menuDetails },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    for (const el of track.children) observer.observe(el);
+    return () => observer.disconnect();
+  }, [measureKey]);
+  if (!agents.length) return null;
+  const shown = items.slice(0, layout.count);
+  const hidden = items.slice(layout.count);
+  const selected = items.find((item) => item.id === selectedAgentId);
+  const failed = items.filter((item) => item.status === "failed").length;
+  const summary = zh
+    ? "子代理 " + items.length + (failed ? " · " + failed + " 失败" : "")
+    : items.length + " agents" + (failed ? " · " + failed + " failed" : "");
+  const choose = (id: string | null) => {
+    setOpen(false);
+    onSelect(id);
+  };
+  const title = zh ? "代理对话" : "Agent conversations";
+  function content(item: (typeof items)[number], details = false, flexible = false) {
+    const Icon = SUBAGENT_ICON[item.status];
     return (
-      <ControlHintTooltip key={id} title={fullLabel}>
-        <Button
-          type="button"
-          variant="ghost"
-          className={AGENT_BUTTON_CLASS}
-          aria-pressed={selectedAgentId === id}
-          aria-label={fullLabel}
-          onClick={() => onSelect(id)}
-        >
-          <StatusIcon aria-hidden="true" />
-          <span className="min-w-0 truncate" data-aireq-control-label="">
-            {label}
-          </span>
-          {ordinal === undefined ? null : <span className="shrink-0">{ordinal}</span>}
-          <span aria-hidden="true" className={`shrink-0 ${STATUS_CLASS}`}>
-            {statusLabel}
-          </span>
-        </Button>
-      </ControlHintTooltip>
+      <>
+        <Icon aria-hidden="true" />
+        <span className={flexible ? "min-w-[2ch] flex-1 truncate text-left" : "shrink-0"}>
+          {item.name}
+        </span>
+        {details && item.taskName && <span className={STATUS_CLASS}>{item.label}</span>}
+        <span className="min-w-0 truncate text-ui-caption text-foreground">{item.model}</span>
+        {details && <span className={STATUS_CLASS}>{item.statusText}</span>}
+      </>
     );
   }
-
-  const moreLabel = zh ? "查看更多代理" : "Show more agents";
-  const startLabel = zh ? "回到代理列表开头" : "Return to first agent";
-
+  const parent = (activity: boolean) => (
+    <>
+      {parentLabel}
+      {parentActivity &&
+        (activity ? (
+          <span className={STATUS_CLASS}>{parentActivity}</span>
+        ) : (
+          <Activity aria-hidden="true" />
+        ))}
+    </>
+  );
   return (
-    <div ref={rootRef} className="flex w-full min-w-0 items-start">
-      <div
-        ref={viewportRef}
-        role="group"
-        aria-label={zh ? "代理对话" : "Agent conversations"}
-        className="conversation-agent-scroll min-w-0 flex-1 overflow-x-auto overscroll-x-contain"
-        onScroll={({ currentTarget }) =>
-          setAtEnd(
-            currentTarget.scrollLeft + currentTarget.clientWidth >= currentTarget.scrollWidth - 1,
-          )
-        }
-      >
-        <div ref={trackRef} className="flex w-max min-w-full gap-1">
+    <Popover open={open && hidden.length > 0} onOpenChange={setOpen}>
+      <PopoverAnchor asChild>
+        <div
+          ref={rootRef}
+          role="group"
+          aria-label={title}
+          className="relative flex w-full min-w-0 flex-nowrap items-center gap-1 overflow-hidden whitespace-nowrap"
+        >
+          <div
+            aria-hidden="true"
+            inert
+            className="invisible pointer-events-none absolute size-0 overflow-hidden"
+          >
+            <div ref={trackRef} className="flex w-max">
+              <Button type="button" variant="ghost">
+                {parent(false)}
+              </Button>
+              <Button type="button" variant="ghost">
+                {parent(true)}
+              </Button>
+              {items.map((item) => (
+                <Button key={item.id} type="button" variant="ghost">
+                  {content(item)}
+                </Button>
+              ))}
+              {items.map((item) => (
+                <Button key={item.id} type="button" variant="ghost">
+                  {content(item, true)}
+                </Button>
+              ))}
+              {items.map((item, i) => (
+                <Button key={item.id} type="button" variant="ghost">
+                  {more(i + 1)}
+                  <ChevronDown />
+                </Button>
+              ))}
+            </div>
+          </div>
           <Button
             type="button"
             variant="ghost"
             className={AGENT_BUTTON_CLASS}
-            aria-pressed={selectedAgentId === null}
+            aria-pressed={!selectedAgentId}
             aria-label={parentLabel}
             aria-describedby={parentActivity ? activityId : undefined}
-            onClick={() => onSelect(null)}
+            title={parentActivity}
+            onClick={() => choose(null)}
           >
-            {parentLabel}
-            {parentActivity ? (
-              <span id={activityId} className={`min-w-0 truncate ${STATUS_CLASS}`}>
-                {parentActivity}
-              </span>
-            ) : null}
+            {parent(layout.activity)}
           </Button>
-          {orderedAgents.map(renderAgent)}
+          {parentActivity && (
+            <span hidden id={activityId}>
+              {parentActivity}
+            </span>
+          )}
+          {shown.map((item) => (
+            <Button
+              key={item.id}
+              type="button"
+              variant="ghost"
+              className={AGENT_BUTTON_CLASS}
+              aria-label={item.fullLabel}
+              title={item.fullLabel}
+              aria-pressed={item.id === selectedAgentId}
+              onClick={() => choose(item.id)}
+            >
+              {content(item, layout.details)}
+            </Button>
+          ))}
+          {hidden.length > 0 && (
+            <>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className={
+                    AGENT_BUTTON_CLASS +
+                    " " +
+                    (!shown.length ? "flex-1 justify-between" : "ml-auto")
+                  }
+                  aria-label={
+                    !shown.length ? (selected?.fullLabel ?? summary) : more(hidden.length)
+                  }
+                  aria-pressed={!shown.length && !!selected}
+                >
+                  {shown.length ? (
+                    more(hidden.length)
+                  ) : selected ? (
+                    content(selected, false, true)
+                  ) : (
+                    <span className="truncate">{summary}</span>
+                  )}
+                  <ChevronDown aria-hidden="true" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                side="top"
+                avoidCollisions={false}
+                aria-label={title}
+                className="w-(--radix-popover-trigger-width) max-h-[min(60dvh,var(--radix-popover-content-available-height))] gap-0 overflow-y-auto overscroll-contain p-1"
+                onOpenAutoFocus={(event) => {
+                  const panel = event.currentTarget as HTMLElement;
+                  const current = panel.querySelector<HTMLButtonElement>(
+                    'button[aria-pressed="true"]',
+                  );
+                  if (current) {
+                    event.preventDefault();
+                    current.focus();
+                  }
+                }}
+              >
+                {hidden.map((item) => (
+                  <Button
+                    key={item.id}
+                    type="button"
+                    variant="ghost"
+                    className={AGENT_BUTTON_CLASS + " h-12 w-full justify-start"}
+                    aria-label={item.fullLabel}
+                    title={item.fullLabel}
+                    aria-pressed={item.id === selectedAgentId}
+                    onClick={() => choose(item.id)}
+                  >
+                    {content(item, layout.menuDetails, true)}
+                  </Button>
+                ))}
+              </PopoverContent>
+            </>
+          )}
         </div>
-      </div>
-      {manageOverflow && overflow ? (
-        <ControlHintTooltip title={atEnd ? startLabel : moreLabel}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={atEnd ? startLabel : moreLabel}
-            onClick={() => {
-              const viewport = viewportRef.current;
-              if (!viewport) return;
-              viewport.scrollLeft = atEnd ? 0 : viewport.scrollLeft + viewport.clientWidth;
-            }}
-          >
-            {atEnd ? <ChevronLeft aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
-          </Button>
-        </ControlHintTooltip>
-      ) : null}
-    </div>
+      </PopoverAnchor>
+    </Popover>
   );
 }

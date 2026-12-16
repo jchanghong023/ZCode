@@ -30,6 +30,7 @@ import {
   projectTaskChild,
   vibeSendMessage,
 } from "./native-rows.js";
+import { deliveredTaskFailure } from "./omp-task-failure.js";
 import {
   isOmpUserSkillMessage,
   journalInputIdentity,
@@ -121,7 +122,7 @@ export async function tuiChatFileVersion(
 ): Promise<{ key: string; modifiedAt: number }> {
   const { mtimeNs, ctimeNs, size, mtimeMs } = await stat(file, { bigint: true });
   // Changing the projection version replays journals with the current transcript reader.
-  return { key: `v11:${mtimeNs}:${ctimeNs}:${size}`, modifiedAt: Number(mtimeMs) };
+  return { key: `v12:${mtimeNs}:${ctimeNs}:${size}`, modifiedAt: Number(mtimeMs) };
 }
 
 export async function sessionFileWithin(root: string, file: string): Promise<string> {
@@ -184,7 +185,8 @@ export class TuiChatHistory {
       const directory = paths.get(info.cwd);
       if (!directory) continue;
       const count = projects.get(directory);
-      if (count === sessionLimit || (count === undefined && projects.size === projectLimit)) continue;
+      if (count === sessionLimit || (count === undefined && projects.size === projectLimit))
+        continue;
       const file = await sessionFileWithin(root, info.path).catch(() => undefined);
       if (!file) continue;
       const customTitle = info.title?.trim();
@@ -275,7 +277,6 @@ export class TuiChatHistory {
     }
   }
 
-
   private snapshot(
     manager: OmpSessionManager,
     at: number,
@@ -297,8 +298,7 @@ export class TuiChatHistory {
       onUserRow:
         entryIds && userEntryRows
           ? (message, index) => {
-              const identity =
-                message.role === "user" ? message : webSkillInputId(message.details);
+              const identity = message.role === "user" ? message : webSkillInputId(message.details);
               const id = identity && entryIds?.get(identity);
               if (id) userEntryRows.set(id, index);
             }
@@ -411,6 +411,7 @@ function assignedTaskChildren(details: OmpTuiMessage["details"]) {
         children.set(child.id, { ...child, index: readIndex(value, position) });
       } else if (!isSettledTaskChild(previous.status) && isSettledTaskChild(child.status)) {
         previous.status = child.status;
+        previous.failureReason = child.failureReason;
         previous.summaryText = child.summaryText ?? previous.summaryText;
       } else {
         previous.summaryText ??= child.summaryText;
@@ -425,6 +426,7 @@ function assignedTaskChildren(details: OmpTuiMessage["details"]) {
       if (previous?.hasResult) continue;
       if (previous) {
         previous.status = child.status;
+        previous.failureReason = child.failureReason;
         previous.summaryText = child.summaryText ?? previous.summaryText;
         previous.hasResult = true;
       } else {
@@ -514,7 +516,9 @@ function appendTool(
     if (deferred && children.has(id))
       backgroundTasks.set(
         id,
-        backgroundTasks.has(id) || isSettledTaskChild(status) ? null : rows.length,
+        backgroundTasks.has(id) || status === "success" || status === "cancelled"
+          ? null
+          : rows.length,
       );
     rows.push({
       kind: "subagent",
@@ -524,6 +528,10 @@ function appendTool(
       createdAtSeq: base.createdAtSeq,
       parentToolCallId: toolCallId,
       agentId: id,
+      ...(status === "failed" && {
+        failureReason: children.get(id)?.failureReason ?? prior?.failureReason,
+      }),
+      ...(prior?.actualModel && { actualModel: prior.actualModel }),
       subagentType,
       summaryText,
       status,
@@ -552,6 +560,7 @@ function applyBackgroundTaskResults(
   rows: WireConversationRow[],
   pending: Map<string, number | null>,
   jobs: unknown,
+  content: unknown,
   endedAt: number,
 ) {
   if (!Array.isArray(jobs)) return;
@@ -571,7 +580,12 @@ function applyBackgroundTaskResults(
     if (rowId == null) continue;
     const child = rows[rowId];
     if (child?.kind !== "subagent") continue;
-    rows[rowId] = { ...child, status, endedAt };
+    if (child.status === "failed" && status !== "failed") continue;
+    const failureReason =
+      status === "failed"
+        ? (child.failureReason ?? deliveredTaskFailure(job.agentId, content))
+        : undefined;
+    rows[rowId] = { ...child, status, endedAt, failureReason };
     pending.set(job.agentId, null);
   }
 }
@@ -636,7 +650,7 @@ export function projectTranscript(
     if (!user && !assistant && !background) continue;
     const at = transcriptTimestamp(message.timestamp) ?? turn?.endedAt ?? createdAt;
     if (background) {
-      applyBackgroundTaskResults(rows, backgroundTasks, message.details?.jobs, at);
+      applyBackgroundTaskResults(rows, backgroundTasks, message.details?.jobs, message.content, at);
       // OMP may fold queued results into a still-running request. Only treat
       // a delivery after a settled turn as an independent assistant turn.
       if (!awaitingAssistant) backgroundAt ??= at;
@@ -732,10 +746,7 @@ export function projectTranscript(
       } else {
         let text: string | undefined;
         for (const block of message.content ?? []) {
-          if (
-            block.type === "text" ||
-            (block.type === "thinking" && block.narration === true)
-          ) {
+          if (block.type === "text" || (block.type === "thinking" && block.narration === true)) {
             const value = block.type === "text" ? block.text : block.thinking;
             if (value) text = text === undefined ? value : `${text}\n${value}`;
           } else if (block.type === "thinking" && block.thinking) {

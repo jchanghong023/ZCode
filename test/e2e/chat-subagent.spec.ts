@@ -19,11 +19,17 @@ import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 import {
   activate,
   chooseWorkspace,
+  closeSessionModelRow,
+  modelRow,
   newChatContext,
+  openModelRow,
   openRecent,
+  openSessionModelRow,
+  pickModel,
   revealByTouch,
   selectModel,
-  selectRoleModel,
+  sessionModelButton,
+  sessionModels,
 } from "./chat-browser.ts";
 import { e2ePaths, e2eWebOrigin } from "./runtime.ts";
 import { expectSessionStatus, sessionStatusTrigger } from "./session-status-browser.ts";
@@ -187,12 +193,25 @@ async function createTaskWorkspace(root: string) {
   return workspace;
 }
 
-async function seedPagedTask(workspace: string, lastPrompt: string) {
+async function seedPagedTask(
+  workspace: string,
+  lastPrompt: string,
+  childFile?: string,
+  prompt = parentPrompt,
+) {
   const { configRoot, home } = e2ePaths("yellow");
   // The SDK snapshots its directory resolver on first import, including in other specs.
   const script = fileURLToPath(new URL("./chat-paged-task-seed.ts", import.meta.url));
   const child = Bun.spawn(
-    [process.execPath, "--no-env-file", script, workspace, parentPrompt, lastPrompt],
+    [
+      process.execPath,
+      "--no-env-file",
+      script,
+      workspace,
+      prompt,
+      lastPrompt,
+      ...(childFile ? [childFile] : []),
+    ],
     {
       env: {
         ...process.env,
@@ -269,7 +288,7 @@ function taskChat(page: Page, isMobile: boolean, workspace: string) {
     main,
     timeline,
     agents,
-    agent: (name: string) => agents.getByRole("button", { name, exact: true }),
+    agent: (name: string) => agentButton(agents, name),
     line: (text: string) => timeline.getByText(text, { exact: true }),
     parentInput: main.getByRole("textbox", { name: "消息内容", exact: true }),
     childInput: main.getByRole("textbox", { name: "发给：task", exact: true }),
@@ -321,51 +340,27 @@ async function openTaskProtocol(
   return agent;
 }
 
-async function scrollAgentStrip(page: Page, strip: Locator, isMobile: boolean, overflow: number) {
-  if (!isMobile) {
-    await strip.hover();
-    await page.mouse.wheel(overflow, 0);
-    return;
+function agentMenu(strip: Locator) {
+  return strip.page().getByRole("dialog", { name: "代理对话", exact: true });
+}
+function agentButton(strip: Locator, name: string | RegExp) {
+  const option = { name: typeof name === "string" ? new RegExp("^" + name + "(?: ·|$)") : name };
+  return strip.getByRole("button", option).or(agentMenu(strip).getByRole("button", option));
+}
+async function openAgents(strip: Locator, mobile: boolean) {
+  const toggle = strip.locator('button[aria-haspopup="dialog"]');
+  if ((await toggle.isVisible()) && !(await agentMenu(strip).isVisible())) {
+    await activate(toggle, mobile);
+    await expect(agentMenu(strip)).toBeVisible();
   }
-  const box = await strip.boundingBox();
-  if (!box) throw new Error("No visible strip for the horizontal touch gesture.");
-  const x = box.x + box.width - 8;
-  const y = box.y + box.height / 2;
-  const travel = box.width - 16;
-  const before = await strip.evaluate((element) => element.scrollLeft);
-  const cdp = await page.context().newCDPSession(page);
-  try {
-    // Verify the pan with the finger down, then release after a slow final movement.
-    // A fling can consume the immediately following tap instead of activating the chip.
-    const startedAt = Date.now() / 1000 - 0.5;
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchStart",
-      timestamp: startedAt,
-      touchPoints: [{ x, y, id: 0 }],
-    });
-    for (let step = 1; step <= 5; step++) {
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        timestamp: startedAt + step * 0.025,
-        touchPoints: [{ x: x - Math.round(((travel - 1) * step) / 5), y, id: 0 }],
-      });
-    }
-    await expect
-      .poll(() => strip.evaluate((element) => element.scrollLeft))
-      .toBeGreaterThan(before);
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchMove",
-      timestamp: startedAt + 0.325,
-      touchPoints: [{ x: x - travel, y, id: 0 }],
-    });
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchEnd",
-      timestamp: startedAt + 0.425,
-      touchPoints: [],
-    });
-  } finally {
-    await cdp.detach();
-  }
+}
+async function chooseAgent(strip: Locator, button: Locator, mobile: boolean) {
+  await expect(strip).toBeVisible();
+  if (await strip.locator('button[aria-expanded="false"]').count())
+    await expect(agentMenu(strip)).toBeHidden();
+  if (!(await button.isVisible())) await openAgents(strip, mobile);
+  await activate(button, mobile);
+  await expect(agentMenu(strip)).toBeHidden();
 }
 
 test("个人 Chat 同一模型从高档恢复 OMP 默认档，原生子会话仍可追问 @desktop-chat-layout", async ({
@@ -379,15 +374,16 @@ test("个人 Chat 同一模型从高档恢复 OMP 默认档，原生子会话仍
   await chooseWorkspace(page, isMobile, workspace);
   const chat = taskChat(page, isMobile, workspace);
   await selectModel(page, isMobile, model);
-  const picker = chat.main.getByRole("button", { name: /^选择模型(?: |$)/ });
-  const effort = page.getByRole("slider", { name: "思考强度", exact: true });
-  await picker.click();
-  await effort.press("End");
-  await expect(effort).toHaveAttribute("aria-valuetext", "高");
-  await page.keyboard.press("Escape");
+  const picker = await openSessionModelRow(page, isMobile);
+  const high = picker
+    .getByRole("group", { name: "思考强度" })
+    .getByRole("button", { name: "高", exact: true });
+  await activate(high, isMobile);
+  await expect(high).toHaveAttribute("aria-pressed", "true");
+  await closeSessionModelRow(picker, isMobile);
   await chat.sendParent(parentPrompt);
   // 验证宿主仍有可追问的 OMP 父实例，不依赖子代理任务的回复措辞或派发数量。
-  const firstChild = chat.agents.getByRole("button", { name: /^task(?: 1)? · 已执行$/ });
+  const firstChild = chat.agents.getByRole("button", { name: /^task(?: 1)? · 已执行 ·/ });
   await expect(firstChild).toBeVisible({ timeout: 30_000 });
   // 首个子任务结束不代表主回合结束：同一场景还会派发一个持续 8 秒的子任务。
   // 先核对主代理的最终回复，再检查停止按钮和下一轮模型配置。
@@ -402,10 +398,12 @@ test("个人 Chat 同一模型从高档恢复 OMP 默认档，原生子会话仍
     (await journalEntries(journal)).findLast(({ type }) => type === "thinking_level_change")
       ?.thinkingLevel;
   await expect.poll(lastEffort).toBe("high");
-  await picker.click();
-  await effort.press("Home");
-  await expect(effort).toHaveAttribute("aria-valuetext", "默认");
-  await page.keyboard.press("Escape");
+  await openSessionModelRow(page, isMobile);
+  await activate(picker.getByRole("button", { name: "默认思考档位", exact: true }), isMobile);
+  await expect(high).toHaveAttribute("aria-pressed", "false");
+  await expect(picker.getByRole("button", { name: "恢复默认模型", exact: true })).toBeVisible();
+  await closeSessionModelRow(picker, isMobile);
+  await expect(sessionModelButton(page)).toContainText(model);
   await chat.sendParent("默认档继续同一讨论");
   await expect(chat.line("VidaiMock E2E response.")).toBeVisible();
   await expect(chat.stop).toBeHidden();
@@ -434,23 +432,11 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
     .getByText(followupPrompt, { exact: true });
   const parentComposer = chat.getByRole("textbox", { name: "消息内容", exact: true });
   const agentStrip = chat.getByRole("group", { name: "代理对话", exact: true });
-  const selectAgent = async (button: Locator) => {
-    if (isMobile) await revealByTouch(agentStrip, button, "horizontal");
-    await activate(button, isMobile);
-  };
-  const parentAgent = agentStrip.getByRole("button", { name: "主代理", exact: true });
-  const firstChildDone = agentStrip.getByRole("button", {
-    name: `${child} 1 · 已执行`,
-    exact: true,
-  });
-  const secondChildRunning = agentStrip.getByRole("button", {
-    name: `${child} 2 · 执行中`,
-    exact: true,
-  });
-  const secondChildDone = agentStrip.getByRole("button", {
-    name: `${child} 2 · 已执行`,
-    exact: true,
-  });
+  const selectAgent = (button: Locator) => chooseAgent(agentStrip, button, isMobile);
+  const parentAgent = agentButton(agentStrip, "主代理");
+  const firstChildDone = agentButton(agentStrip, "task 1 · 已执行");
+  const secondChildRunning = agentButton(agentStrip, "task 2 · 执行中");
+  const secondChildDone = agentButton(agentStrip, "task 2 · 已执行");
   const stripButtons = agentStrip.getByRole("button");
   const work = timeline.getByRole("button", { name: /^工作过程(?: · |$)/ });
   const thought = timeline.getByRole("button", { name: /^思考 持续了/ });
@@ -496,39 +482,49 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
 
   await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
   await expect(agentStrip).toHaveCount(0);
-  const modelPicker = chat.getByRole("button", { name: /^选择模型(?: |$)/ });
-  await expect(modelPicker).toContainText(defaultModel);
-  const configureRoles = chat.getByRole("button", { name: "配置角色模型", exact: true });
-  const roleDialog = page.getByRole("dialog", { name: "配置角色模型" });
-  await activate(configureRoles, isMobile);
-  const taskRole = roleDialog.getByRole("button", { name: "TASK", exact: true });
-  const batch = roleDialog.getByRole("button", { name: "批量选择", exact: true });
-  await activate(batch, isMobile);
-  await activate(page.getByRole("menuitem", { name: /^供应商:/ }), isMobile, 0, 0.999);
-  await activate(page.getByRole("menuitemradio", { name: "vidaimock-e2e", exact: true }), isMobile);
-  await page.keyboard.press("Escape");
-  await expect(roleDialog).toBeVisible();
-  await expect(taskRole).toContainText("沿用 OMP 配置");
-  await selectRoleModel(batch, isMobile, "zcode-child");
+  const modelPicker = sessionModelButton(page);
+  const roleDialog = sessionModels(page);
+  const taskRole = modelRow(roleDialog, "task");
+  const slowRole = modelRow(roleDialog, "slow");
+  const overridden = (row: Locator) => row.getByRole("img", { name: "本次会话已修改" });
+  await activate(modelPicker, isMobile);
+  await expect(modelRow(roleDialog, "default")).toContainText(defaultModel);
   await expect(taskRole).toContainText("zcode-child");
-  await activate(roleDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
-  await expect(roleDialog).toBeHidden();
+  await expect(overridden(taskRole)).toHaveCount(0);
+  const taskPicker = await openModelRow(roleDialog, isMobile, "task");
+  // 选用区别于继承高档的真实覆盖，才能验证切换或重开后仍保留配置。
+  const low = taskPicker
+    .getByRole("group", { name: "思考强度" })
+    .getByRole("button", { name: "低", exact: true });
+  await activate(low, isMobile);
+  await expect(low).toHaveAttribute("aria-pressed", "true");
+  await closeSessionModelRow(taskPicker, isMobile);
 
   await parentComposer.fill(parentPrompt);
   await activate(chat.getByRole("button", { name: "发送消息", exact: true }), isMobile);
   await expect(line(parentPrompt)).toBeVisible();
   // A later real assignment must move ahead of its earlier, already completed sibling.
-  await expect(secondChildRunning).toBeVisible({ timeout: 45_000 });
-  await expect(stripButtons).toHaveCount(3);
-  await expect(stripButtons.nth(0)).toHaveAccessibleName("主代理");
-  await expect(stripButtons.nth(1)).toHaveAccessibleName(`${child} 2 · 执行中`);
-  await expect(stripButtons.nth(2)).toHaveAccessibleName(`${child} 1 · 已执行`);
+  if (isMobile) {
+    await expect(stripButtons.last()).toHaveAccessibleName("子代理 2", { timeout: 45000 });
+    await openAgents(agentStrip, true);
+  }
+  await expect(secondChildRunning).toBeVisible({ timeout: 45000 });
+  const children = isMobile ? agentMenu(agentStrip).getByRole("button") : stripButtons;
+  await expect(children.nth(isMobile ? 0 : 1)).toHaveAccessibleName(/^task 2 · 执行中/);
+  await expect(children.nth(isMobile ? 1 : 2)).toHaveAccessibleName(
+    /^task 1 · 已执行 .*zcode-child/,
+  );
   await expect(parentAgent).toHaveAttribute("aria-pressed", "true");
+  if (isMobile) {
+    await page.keyboard.press("Escape");
+    await expect(agentMenu(agentStrip)).toBeHidden();
+  }
   const composerShell = chat.locator("[data-composer-shell]:visible");
   const runningParentHeight = (await composerShell.boundingBox())!.height;
   await parentComposer.fill(parentDraft);
 
   await selectAgent(secondChildRunning);
+  await expect(secondChildRunning).toContainText(childModel);
   await expect(secondChildRunning).toHaveAttribute("aria-pressed", "true");
   await expect(childComposer).toBeEditable();
   await expect(chat.getByText(`发给：${child}`, { exact: true })).toBeHidden();
@@ -550,19 +546,17 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
 
   await expect(line(secondReply)).toBeVisible({ timeout: 30_000 });
   await expect(secondChildDone).toHaveAttribute("aria-pressed", "true");
-  await expect(stripButtons.nth(1)).toHaveAccessibleName(`${child} 1 · 已执行`);
-  await expect(stripButtons.nth(2)).toHaveAccessibleName(`${child} 2 · 已执行`);
-
+  await expect(stripButtons.nth(1)).toHaveAccessibleName(/^task 2 · 已执行/);
   await selectAgent(parentAgent);
   await expect(line(parentReply)).toBeVisible({ timeout: 30_000 });
   await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
   await expect(parentComposer).toHaveText(parentDraft);
-  await activate(configureRoles, isMobile);
+  await activate(modelPicker, isMobile);
   await expect(taskRole).toContainText("zcode-child");
-  const advisorRole = roleDialog.getByRole("button", { name: "ADVISOR", exact: true });
-  await selectRoleModel(advisorRole, isMobile, "zcode-tools");
-  await activate(roleDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
-  await expect(roleDialog).toBeHidden();
+  await expect(overridden(taskRole)).toBeVisible();
+  const slowPicker = await openModelRow(roleDialog, isMobile, "slow");
+  await pickModel(slowPicker, isMobile, "zcode-tools");
+  await closeSessionModelRow(slowPicker, isMobile);
   await expectSessionStatus(page, chat, isMobile, { model: defaultModel, context: "known" });
   await openDisclosure(work);
   await openToolGroup();
@@ -680,9 +674,20 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
   await expectSessionStatus(page, chat, isMobile, { model: defaultModel, context: "known" });
 
+  if (!isMobile) {
+    await page.setViewportSize({ width: 460, height: 700 });
+    await expect(stripButtons.last()).toHaveAccessibleName("其余 1 个");
+    await expect(stripButtons.nth(1)).toContainText(childModel);
+    await openAgents(agentStrip, false);
+    await expect(agentMenu(agentStrip).getByRole("button")).toHaveCount(1);
+    await expect(agentMenu(agentStrip).getByRole("button")).toContainText(childModel);
+    await page.keyboard.press("Escape");
+    await expect(agentMenu(agentStrip)).toBeHidden();
+    await expect(parentComposer).toHaveText(parentDraft);
+  }
   await page.setViewportSize({ width: 320, height: 640 });
   await expect(agentStrip).toBeVisible();
-  await expect(agentStrip).toHaveCSS("scrollbar-width", "none");
+  await expect(stripButtons).toHaveCount(2);
   await selectAgent(secondChildDone);
   await expect(line(secondReply)).toBeVisible();
   await expect(line(followupReply)).toBeHidden();
@@ -692,19 +697,12 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(320);
 
-  // The real three-item bar overflows at this width without adding fake assignments.
-  await page.setViewportSize({ width: 160, height: 640 });
-  const stripLayout = await agentStrip.evaluate((el) => ({
-    overflow: el.scrollWidth - el.clientWidth,
-    buttonTops: Array.from(
-      el.querySelectorAll("button"),
-      (button) => button.getBoundingClientRect().top,
-    ),
-  }));
-  expect(stripLayout.overflow).toBeGreaterThan(0);
-  expect(new Set(stripLayout.buttonTops).size).toBe(1);
-  await scrollAgentStrip(page, agentStrip, isMobile, stripLayout.overflow);
-  await expect.poll(() => agentStrip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await agentStrip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await openAgents(agentStrip, isMobile);
+  await expect(agentMenu(agentStrip).getByRole("button")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(agentMenu(agentStrip)).toBeHidden();
+  await expect(parentAgent).toHaveAttribute("aria-pressed", "true");
   await selectAgent(secondChildDone);
   await expect(secondChildDone).toHaveAttribute("aria-pressed", "true");
   await expect(line(secondReply)).toBeVisible();
@@ -742,8 +740,9 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   );
   await page.reload();
   await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
-  await activate(configureRoles, isMobile);
-  await expect(advisorRole).toContainText("沿用 OMP 配置");
+  await activate(modelPicker, isMobile);
+  await expect(slowRole).toContainText("zcode-requirements");
+  await expect(overridden(slowRole)).toHaveCount(0);
   await page.keyboard.press("Escape");
   await openRecent(page, isMobile);
   const original = recentConversation(page, workspace, parentPrompt);
@@ -752,13 +751,18 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   await expect(parentAgent).toHaveAttribute("aria-pressed", "true");
   await expect(line(parentReply)).toBeVisible();
   await expect(line(followupReply)).toBeHidden();
-  await activate(configureRoles, isMobile);
-  await expect(advisorRole).toContainText("zcode-tools");
-  await activate(roleDialog.getByRole("button", { name: "恢复继承", exact: true }), isMobile);
-  await activate(roleDialog.getByRole("button", { name: "应用", exact: true }), isMobile);
-  await expect(roleDialog).toBeHidden();
-  await activate(configureRoles, isMobile);
-  await expect(advisorRole).toContainText("沿用 OMP 配置");
+  await activate(modelPicker, isMobile);
+  await expect(slowRole).toContainText("zcode-tools");
+  await expect(overridden(slowRole)).toBeVisible();
+  const reopenedSlowPicker = await openModelRow(roleDialog, isMobile, "slow");
+  await activate(
+    reopenedSlowPicker.getByRole("button", { name: "恢复默认模型", exact: true }),
+    isMobile,
+  );
+  await activate(reopenedSlowPicker.getByRole("button", { name: "返回", exact: true }), isMobile);
+  await expect(slowRole).toContainText("zcode-requirements");
+  await expect(overridden(slowRole)).toHaveCount(0);
+  await expect(overridden(taskRole)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect
     .poll(() => reopenedUsage, { message: "Reopened parent usage snapshot" })
@@ -770,6 +774,7 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
       contextWindow?.usedTokens != null && contextWindow.maxTokens != null ? "known" : "unknown",
   });
   await selectAgent(firstChildDone);
+  await expect(firstChildDone).toContainText(childModel);
   await expect(line(childReply)).toBeVisible();
   await expectSessionStatus(page, chat, isMobile, { context: "absent" });
   await expect(followupRow).toBeVisible();
@@ -795,12 +800,31 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
   const main = page.getByRole("main");
   const chat = main.getByTestId("v4-timeline");
   const agents = main.getByRole("group", { name: "代理对话", exact: true });
-  const agent = (name: string) => agents.getByRole("button", { name, exact: true });
+  const agent = (name: string) => agentButton(agents, name);
   const expectOrder = async (names: string[]) => {
-    const buttons = agents.getByRole("button");
-    await expect(buttons).toHaveCount(names.length);
+    // SDK 分配名长度可变，宽屏也可能将末项收进菜单。
+    const direct = agents.getByRole("button").and(agents.locator("button:not([aria-haspopup])"));
+    const count = await direct.count();
+    await expect(direct.first()).toHaveAccessibleName("主代理");
+    if (count < names.length) {
+      const toggle = agents.locator('button[aria-haspopup="dialog"]');
+      if (count > 1)
+        await expect(toggle).toHaveAccessibleName("其余 " + (names.length - count) + " 个");
+      await openAgents(agents, isMobile);
+      await expect(agentMenu(agents).getByRole("button")).toHaveCount(names.length - count);
+    }
     for (const [index, name] of names.entries()) {
-      await expect(buttons.nth(index)).toHaveAccessibleName(name);
+      const button =
+        index < count
+          ? direct.nth(index)
+          : agentMenu(agents)
+              .getByRole("button")
+              .nth(index - count);
+      await expect(button).toHaveAccessibleName(new RegExp("^" + name + "(?: ·|$)"));
+    }
+    if (count > 1 && count < names.length) {
+      await page.keyboard.press("Escape");
+      await expect(agentMenu(agents)).toBeHidden();
     }
   };
 
@@ -809,14 +833,39 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
   await selectModel(page, isMobile, model);
   await main.getByRole("textbox", { name: "消息内容", exact: true }).fill(prompt);
   await activate(main.getByRole("button", { name: "发送消息", exact: true }), isMobile);
+  if (isMobile) {
+    await expect(agents.getByRole("button").last()).toHaveAccessibleName(/子代理 4/, {
+      timeout: 45000,
+    });
+    await openAgents(agents, true);
+  }
   await expect(agent(active)).toBeVisible({ timeout: 45_000 });
   await expectOrder(["主代理", active, ...settled.slice(0, 3)]);
   await activate(agent(active), isMobile);
   await expect(childAssignment(chat, secondAssignment)).toBeVisible();
   await expect(chat.getByText(secondReply, { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(agent(settled[3]!)).toHaveAttribute("aria-pressed", "true");
-  await expectOrder(["主代理", ...settled]);
-  await activateInScroll(agents, agent("主代理"), isMobile, "horizontal");
+  if (isMobile) await openAgents(agents, true);
+  await expectOrder(["主代理", settled[3]!, ...settled.slice(0, 3)]);
+  if (isMobile) {
+    const original = page.viewportSize()!;
+    await page.setViewportSize({ width: 320, height: 320 });
+    const panel = agentMenu(agents);
+    await expect
+      .poll(() =>
+        panel.evaluate(
+          (el) => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth,
+        ),
+      )
+      .toBe(true);
+    const last = panel.getByRole("button").last();
+    await revealByTouch(panel, last);
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+    await page.setViewportSize(original);
+    await page.keyboard.press("Escape");
+    await expect(agentMenu(agents)).toBeHidden();
+  }
+  await activate(agent("主代理"), isMobile);
   await expect(chat.getByText(reply, { exact: true })).toBeVisible();
 
   const independent = await newChatContext(browser, testInfo);
@@ -855,7 +904,7 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
   const stoppedJournal = await childJournalForResult(parent, "e2e-agent-recover-cancelled-task");
   const unloaded = `${stoppedJournal}.offline`;
   const stopped = agent(settled[1]!);
-  await activateInScroll(agents, stopped, isMobile, "horizontal");
+  await chooseAgent(agents, stopped, isMobile);
   await expect(stopped).toHaveAttribute("aria-pressed", "true");
   await expect(childAssignment(chat, cancelledAssignment)).toBeVisible();
   // The last Task yield stopped; the live native child still accepts input.
@@ -872,7 +921,7 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
       await reopened.reopen(prompt);
       await expect(reopened.line(reply)).toBeVisible();
       const unavailable = reopened.agent(settled[1]!);
-      await activateInScroll(reopened.agents, unavailable, isMobile, "horizontal");
+      await chooseAgent(reopened.agents, unavailable, isMobile);
       await expect(unavailable).toHaveAttribute("aria-pressed", "true");
       await expect(reopened.line("此子代理的对话记录不可用。")).toBeVisible();
       await expect(childAssignment(reopened.timeline, cancelledAssignment)).toBeHidden();
@@ -898,21 +947,28 @@ test("真实子代理失败和取消的终态、原对话刷新后仍可恢复",
   const timeline = chat.getByTestId("v4-timeline");
   const group = chat.getByRole("group", { name: "代理对话", exact: true });
   const main = group.getByRole("button", { name: "主代理", exact: true });
-  const failed = group.getByRole("button", { name: `${child} 1 · 执行失败`, exact: true });
-  const cancelled = group.getByRole("button", { name: `${child} 2 · 已停止`, exact: true });
+  const failed = agentButton(group, `${child} 1 · 执行失败`);
+  const cancelled = agentButton(group, `${child} 2 · 已停止`);
   const failedInput = childAssignment(timeline, failedAssignment);
   const cancelledInput = childAssignment(timeline, cancelledAssignment);
   const verified = timeline.getByText(outcomesReply, { exact: true });
 
   await selectModel(page, isMobile, model);
-  await expect(chat.getByRole("button", { name: /^选择模型(?: |$)/ })).toContainText(model);
+  await expect(chat.getByRole("button", { name: "模型", exact: true })).toContainText(model);
   await chat.getByRole("textbox", { name: "消息内容", exact: true }).fill(outcomesPrompt);
   await activate(chat.getByRole("button", { name: "发送消息", exact: true }), isMobile);
   // The provider only sends this parent reply after receiving both native Task results.
   await expect(verified).toBeVisible({ timeout: 60_000 });
+  await openAgents(group, isMobile);
   await expect(failed).toBeVisible();
   await expect(cancelled).toBeVisible();
+  const reason = chat.getByText("子代理返回的结果不符合任务要求。请核对输出格式后重新分配。", {
+    exact: true,
+  });
   await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
+  await chooseAgent(group, failed, isMobile);
+  await expect(reason).toBeVisible();
+  await expect(failedInput).toBeVisible();
 
   await page.reload();
   await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
@@ -924,21 +980,20 @@ test("真实子代理失败和取消的终态、原对话刷新后仍可恢复",
   await expect(timeline.getByText(outcomesPrompt, { exact: true })).toBeVisible();
   await expect(verified).toBeVisible();
   await expect(main).toHaveAttribute("aria-pressed", "true");
-  await activateInScroll(group, failed, isMobile, "horizontal");
+  await chooseAgent(group, failed, isMobile);
   await expect(failed).toHaveAttribute("aria-pressed", "true");
   await expect(failedInput).toBeVisible();
+  await expect(reason).toBeVisible();
   await expect(cancelledInput).toBeHidden();
-  await activateInScroll(group, cancelled, isMobile, "horizontal");
+  await chooseAgent(group, cancelled, isMobile);
   await expect(cancelled).toHaveAttribute("aria-pressed", "true");
   await expect(cancelledInput).toBeVisible();
+  await expect(reason).toBeHidden();
   await expect(failedInput).toBeHidden();
   await expect(verified).toBeHidden();
 });
 
-test("子对话未知回执可确认结束，保留编辑且只在主动发送时使用新命令", async ({
-  page,
-  isMobile,
-}) => {
+test("子对话未知回执可确认结束，保留编辑且只在主动发送时使用新命令", async ({ page, isMobile }) => {
   test.setTimeout(60_000);
   const paths = e2ePaths("yellow");
   const workspace = await createTaskWorkspace(paths.workspace);
@@ -993,7 +1048,7 @@ test("子对话未知回执可确认结束，保留编辑且只在主动发送�
   await chooseWorkspace(page, isMobile, workspace);
   await chat.sendParent(parentPrompt);
   await expect(chat.line(parentReply)).toBeVisible({ timeout: 45_000 });
-  await activate(chat.agent("task 1 · 已执行"), isMobile);
+  await chooseAgent(chat.agents, chat.agent("task 1 · 已执行"), isMobile);
   await expect(chat.line(childReply)).toBeVisible();
   await chat.childInput.fill(followupPrompt);
   await activate(chat.sendChild, isMobile);
@@ -1006,9 +1061,11 @@ test("子对话未知回执可确认结束，保留编辑且只在主动发送�
   await expect(status).toBeVisible();
   await activate(check, isMobile);
   const { sessionId, commandId } = sent[0]!;
-  await expect.poll(() => lookup).toEqual({
-    results: [{ key: { sessionId, commandId }, result: "unknown" }],
-  });
+  await expect
+    .poll(() => lookup)
+    .toEqual({
+      results: [{ key: { sessionId, commandId }, result: "unknown" }],
+    });
   await expect(status).toBeVisible();
   await chat.childInput.fill(edited);
 
@@ -1172,7 +1229,7 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
   const siblingJournal = await childJournalForResult(parentJournal, "e2e-agent-second-task");
   const originalSibling = await journalMessages(siblingJournal);
   const originalFirst = original.agent("task 1 · 已执行");
-  await activate(originalFirst, isMobile);
+  await chooseAgent(original.agents, originalFirst, isMobile);
   await expect(original.line(childReply)).toBeVisible();
   await expect(sessionStatusTrigger(original.main)).toBeHidden();
   const unsent = "This unsent draft belongs to the first browser only.";
@@ -1263,7 +1320,7 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
       model: defaultModel,
     });
     const secondFirst = second.agent("task 1 · 已执行");
-    await activate(secondFirst, isMobile);
+    await chooseAgent(second.agents, secondFirst, isMobile);
     await expect(second.line(childReply)).toBeVisible();
     await expect(second.childInput).toBeEmpty();
     await expect(second.childInput).toBeEditable();
@@ -1306,7 +1363,7 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
       }
     }
     await activate(second.agent("主代理"), isMobile);
-    await activate(secondFirst, isMobile);
+    await chooseAgent(second.agents, secondFirst, isMobile);
     await expect(second.line(childReply)).toBeVisible();
     await expect(second.childInput).toBeEditable();
     await second.childInput.fill(followupPrompt, { timeout: 5_000 });
@@ -1502,7 +1559,7 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
     expect(await journalMessages(siblingJournal)).toEqual(originalSibling);
 
     await original.reopen(parentPrompt);
-    await activate(originalFirst, isMobile);
+    await chooseAgent(original.agents, originalFirst, isMobile);
     await expect(sessionStatusTrigger(original.main)).toBeHidden();
     await expect(original.line(childReply)).toBeVisible();
     await expect(original.line(followupReply)).toBeVisible();
@@ -1520,6 +1577,7 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
     await expect(original.line("VidaiMock E2E next agent turn finished.")).toBeVisible({
       timeout: 30_000,
     });
+    await openAgents(original.agents, isMobile);
     await expect(original.agent("task 3 · 已执行")).toBeVisible();
     expect(await readFile(join(workspace, "child-next-agent-output.txt"), "utf8")).toBe(
       "E2E_NEXT_CHILD_WROTE\n",
@@ -1527,12 +1585,7 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
     expect(await readFile(join(workspace, "parent-agent-output.txt"), "utf8")).toBe(
       "E2E_PARENT_AGENT_NEXT_WROTE\n",
     );
-    await activateInScroll(
-      original.agents,
-      original.agent("task 3 · 已执行"),
-      isMobile,
-      "horizontal",
-    );
+    await chooseAgent(original.agents, original.agent("task 3 · 已执行"), isMobile);
     await expect(original.line("VidaiMock E2E next child finished.")).toBeVisible();
     await expect(original.line(followupReply)).toBeHidden();
   } finally {
@@ -1540,6 +1593,71 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
     lifetime.abort();
     await independent.close();
   }
+});
+
+test("失败分配没有独立执行记录时保留失败状态且不引用同组模型 @desktop-chat-layout", async ({
+  page,
+  isMobile,
+}) => {
+  const paths = e2ePaths("yellow");
+  const workspace = await createTaskWorkspace(paths.workspace);
+  await seedPagedTask(workspace, "End of outcomes.", undefined, outcomesPrompt);
+  const parent = await findParentJournal(paths.agentSessions, workspace);
+  const file = await childJournalForResult(parent, "e2e-agent-recover-failed-task");
+  // 保留真实失败分配，只让首次读取时没有可核实的子日志；不修改或伪造 SDK 帧。
+  const offline = file + ".offline";
+  await rename(toNamespacedPath(file), toNamespacedPath(offline));
+  try {
+    const chat = taskChat(page, isMobile, workspace);
+    await page.goto("/chat");
+    await chat.reopen(outcomesPrompt);
+    await expect(chat.agent("task 1 · 执行失败")).toContainText("未确认");
+    await expect(chat.agent("task 2 · 已停止")).toContainText(childModel);
+    await chat.agent("task 1 · 执行失败").click();
+    await expect(
+      chat.line("子代理返回的结果不符合任务要求。请核对输出格式后重新分配。"),
+    ).toBeVisible();
+    await expect(chat.line("此子代理的对话记录不可用。")).toBeVisible();
+  } finally {
+    await rename(toNamespacedPath(offline), toNamespacedPath(file));
+  }
+});
+
+test("模型记录缺失时不猜测，恢复和原生换模后按独立记录更新 @desktop-chat-layout", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(75000);
+  const paths = e2ePaths("yellow");
+  const workspace = await createTaskWorkspace(paths.workspace);
+  await seedPagedTask(workspace, "End of the parent history.");
+  const parent = await findParentJournal(paths.agentSessions, workspace);
+  const file = await childJournalForResult(parent, "e2e-agent-task");
+  expect(assistantModels(await journalEntries(file))).toEqual(new Set([childModel]));
+  const offline = file + ".offline";
+  const chat = taskChat(page, isMobile, workspace);
+  const first = chat.agent("task 1 · 已执行");
+  const second = chat.agent("task 2 · 已执行");
+  const reopen = async () => {
+    await page.goto("/chat");
+    await chat.reopen(parentPrompt);
+    await expect(second).toContainText(childModel);
+  };
+  await rename(toNamespacedPath(file), toNamespacedPath(offline));
+  try {
+    await reopen();
+    await expect(first).toContainText("未确认");
+  } finally {
+    await rename(toNamespacedPath(offline), toNamespacedPath(file));
+  }
+  await reopen();
+  await expect(first).toContainText(childModel);
+  await page.goto("about:blank");
+  await seedPagedTask(workspace, "Report your current progress.", file);
+  expect(assistantModels(await journalEntries(file))).toEqual(new Set([childModel, defaultModel]));
+  await reopen();
+  await expect(first).toContainText(defaultModel);
+  await expect(second).toContainText(childModel);
 });
 
 test("长原生日志向上翻页后保留首轮 Task、配对结果和独立子对话", async ({ page, isMobile }) => {
@@ -1650,7 +1768,7 @@ test("长原生日志向上翻页后保留首轮 Task、配对结果和独立子
   await expect(task.getByText(`task · 已执行 — ${childReply}`, { exact: true })).toHaveCount(1);
   const composerShell = chat.main.locator("[data-composer-shell]:visible");
   const parentHeight = (await composerShell.boundingBox())!.height;
-  await activate(chat.agent("task 1 · 已执行"), isMobile);
+  await chooseAgent(chat.agents, chat.agent("task 1 · 已执行"), isMobile);
   await expect(chat.line(childReply)).toBeVisible();
   await expect(chat.line(parentReply)).toBeHidden();
   await expect(chat.childInput).not.toBeEditable();
@@ -1707,13 +1825,20 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
   await chat.sendParent(stopPrompt);
   const parent = chat.agent("主代理");
   const running = chat.agent("task 2 · 执行中");
-  const second = chat.agents.getByRole("button", { name: /^task 2 · /u });
+  const second = agentButton(chat.agents, /^task 2 · /u);
   const first = chat.agent("task 1 · 已执行");
   const stoppedTask = chat.timeline
     .getByTestId("chat-tool-call-block-e2e-agent-second-task")
     .locator("..");
   const pairedStop = stoppedTask.getByText(/^task · 已停止(?: — .*)?$/u);
+  if (isMobile) {
+    await expect(chat.agents.getByRole("button").last()).toHaveAccessibleName("子代理 2", {
+      timeout: 35000,
+    });
+    await openAgents(chat.agents, true);
+  }
   await expect(running).toBeVisible({ timeout: 35_000 });
+  if (isMobile) await page.keyboard.press("Escape");
   const parentJournal = await findParentJournal(paths.agentSessions, workspace, stopPrompt);
   const thinking = (await journalEntries(parentJournal)).findLast(
     ({ type }) => type === "thinking_level_change",
@@ -1748,7 +1873,7 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
     )
     .toBe(true);
   await chat.parentInput.fill(parentDraft);
-  await activate(running, isMobile);
+  await chooseAgent(chat.agents, running, isMobile);
   await expect(childAssignment(chat.timeline, stopAssignment)).toBeVisible();
   await expect(chat.childInput).toBeEditable();
   await chat.childInput.fill(queued);
@@ -1766,6 +1891,7 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
   await expect(chat.parentInput).toHaveText("");
   await activate(chat.stop, isMobile);
   await expect(chat.stop).toBeHidden();
+  await openAgents(chat.agents, isMobile);
   await expect(first).toBeVisible();
   await expect(pairedStop).toBeVisible();
   await expect(chat.parentInput).toBeEmpty();
@@ -1777,7 +1903,7 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
       commandId: request!.commandId,
       status: "accepted",
     });
-  await activate(second, isMobile);
+  await chooseAgent(chat.agents, second, isMobile);
   await expect(chat.childInput).toBeEmpty();
   await expect(
     chat.main.getByRole("status").getByText("消息未发送，草稿已保留。", { exact: true }),
@@ -1787,7 +1913,7 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
   await expect(historyLine(queued)).toHaveCount(1);
   await expect(historyLine(continuedReply)).toBeVisible({ timeout: 15_000 });
   await expect(historyLine(secondReply)).toBeHidden();
-  await expect(second).toHaveAccessibleName("task 2 · 已停止");
+  await expect(second).toHaveAccessibleName(/^task 2 · 已停止/);
   await activate(parent, isMobile);
   await expect(chat.parentInput).toBeEmpty();
   if (isMobile) await ring.tap();
@@ -1796,7 +1922,7 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
   await expect(panel.getByText("运行中的子代理", { exact: true })).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
-  await activate(first, isMobile);
+  await chooseAgent(chat.agents, first, isMobile);
   await expect(historyLine(childReply)).toBeVisible();
   await expect(historyLine(queued)).toHaveCount(0);
   await expect(historyLine(continuedReply)).toHaveCount(0);
@@ -1804,15 +1930,16 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
 
   await page.reload();
   await chat.reopen(stopPrompt);
+  await openAgents(chat.agents, isMobile);
   await expect(first).toBeVisible();
-  await expect(second).toHaveAccessibleName("task 2 · 已停止");
+  await expect(second).toHaveAccessibleName(/^task 2 · 已停止/);
   await expect(chat.timeline.getByRole("button", { name: "已停止", exact: true })).toHaveAttribute(
     "aria-expanded",
     "true",
   );
   await expect(stoppedTask.getByText("已停止", { exact: true })).toBeVisible();
   await expect(pairedStop).toHaveCount(1);
-  await activate(second, isMobile);
+  await chooseAgent(chat.agents, second, isMobile);
   await expect(childAssignment(chat.timeline, stopAssignment)).toBeVisible();
   await expect(historyLine(queued)).toBeVisible();
   await expect(historyLine(queued)).toHaveCount(1);
@@ -1863,8 +1990,10 @@ test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重�
   await chat.sendParent(prompt);
   await expect(chat.line(dispatched)).toBeVisible({ timeout: 20_000 });
   await expect(chat.stop).toBeHidden();
+  await expect(chat.agent("主代理")).toHaveAccessibleDescription("1 个子代理在后台运行");
+  await openAgents(chat.agents, isMobile);
   await expect(chat.agent(running)).toBeVisible();
-  await expect(chat.agents.getByText("1 个子代理在后台运行", { exact: true })).toBeVisible();
+  if (await agentMenu(chat.agents).isVisible()) await page.keyboard.press("Escape");
   const journal = await findParentJournal(paths.agentSessions, workspace, prompt);
 
   // 最后一个浏览器订阅消失时，父回合已结束，但真实后台子任务尚未交付。
@@ -1885,9 +2014,11 @@ test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重�
   await expect(reopened.line(acknowledged)).toBeVisible();
   await expect(reopened.line(acknowledged)).toHaveCount(1);
   await expect(reopened.agents.getByRole("button")).toHaveCount(2);
+  await openAgents(reopened.agents, isMobile);
   await expect(reopened.agent(running)).toHaveCount(0);
   await expect(reopened.agent(completed)).toBeVisible();
-  await expect(reopened.agents.getByText("1 个子代理在后台运行", { exact: true })).toHaveCount(0);
+  await expect(reopened.agent("主代理")).not.toHaveAccessibleDescription("1 个子代理在后台运行");
+  if (await agentMenu(reopened.agents).isVisible()) await reopenedPage.keyboard.press("Escape");
   await activateInScroll(
     reopened.timeline,
     reopened.timeline.getByRole("button", { name: /^工作过程(?: · |$)/ }).first(),
@@ -1897,7 +2028,7 @@ test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重�
   await expect(task).toBeVisible();
   await expect(task.locator("..").getByText(/^task · 已执行(?: — .*)?$/u)).toHaveCount(1);
 
-  await activate(reopened.agent(completed), isMobile);
+  await chooseAgent(reopened.agents, reopened.agent(completed), isMobile);
   await expect(childAssignment(reopened.timeline, assignment)).toBeVisible();
   await expect(reopened.line(childReply)).toBeVisible();
   await expect(reopened.line(childReply)).toHaveCount(1);
@@ -1917,7 +2048,7 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
 
   const chat = page.getByRole("main");
   const newChat = chat.getByRole("heading", { name: "新会话", exact: true });
-  const modelPicker = chat.getByRole("button", { name: /^选择模型(?: |$)/ });
+  const modelPicker = chat.getByRole("button", { name: "模型", exact: true });
   const send = chat.getByRole("button", { name: "发送消息", exact: true });
   const stop = chat.getByRole("button", { name: "停止当前任务", exact: true });
   const dock = chat.locator("[data-v4-composer-dock]");
@@ -1932,8 +2063,8 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
   const projectPicker = { name: /^选择项目(?:：|$)/, includeHidden: true };
   const strip = chat.getByRole("group", { name: "代理对话", exact: true, includeHidden: true });
   const parent = strip.getByRole("button", { name: "主代理", exact: true });
-  const first = strip.getByRole("button", { name: `${child} 1 · 已执行`, exact: true });
-  const second = strip.getByRole("button", { name: `${child} 2 · 已执行`, exact: true });
+  const first = strip.getByRole("button", { name: /^task 1 · 已执行 ·/ });
+  const second = strip.getByRole("button", { name: /^task 2 · 已执行 ·/ });
   const expectNoChatProjectPicker = async () => {
     await expect(dock.getByRole("button", projectPicker)).toHaveCount(0);
     await expect(chat.getByRole("button", projectPicker)).toHaveCount(0);
@@ -1954,7 +2085,7 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
   };
 
   await expect(newChat).toBeVisible();
-  await expect(modelPicker).toContainText(defaultModel);
+  await expect(modelPicker).toBeVisible();
   await expect(composer).toBeInViewport({ ratio: 1 });
   await expect(strip).toHaveCount(0);
   if (isMobile) {
@@ -1988,7 +2119,7 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
     await openRecent(page, isMobile);
     await activate(sidebar.getByRole("button", { name: "新建会话", exact: true }), isMobile);
     await expect(newChat).toBeVisible();
-    await expect(modelPicker).toContainText(defaultModel);
+    await expect(modelPicker).toBeVisible();
     await expect(line(plainReply)).toBeHidden();
     await expectNoChatProjectPicker();
     await expect(strip).toHaveCount(0);
@@ -2013,8 +2144,9 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
   await expect(line(parentReply)).toBeVisible({ timeout: 45_000 });
   await expect(stop).toBeHidden();
   await expectTaskOutputs(workspace);
+  await expect(modelPicker).toContainText(defaultModel);
 
-  await expect(strip.getByRole("button")).toHaveCount(3);
+  await expect(strip.getByRole("button")).toHaveCount(isMobile ? 2 : 3);
   await expect(strip.getByRole("button").first()).toHaveAccessibleName("主代理");
   await expect(parent).toHaveAttribute("aria-pressed", "true");
   for (const button of isMobile ? [parent] : [parent, first, second]) {
@@ -2035,22 +2167,29 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
         return row && input ? input.y - row.y - row.height : Infinity;
       })
       .toBeLessThanOrEqual(1);
-    await expect
-      .poll(controlsAboveComposer)
-      .toEqual(["主代理", `${child} 1 · 已执行`, `${child} 2 · 已执行`]);
+    await expect.poll(controlsAboveComposer).toEqual(["主代理", "子代理 2"]);
   }
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(viewport.width);
 
-  for (const [button, reply] of [
-    [first, childReply],
-    [second, secondReply],
+  for (const [button, reply, ordinal] of [
+    [first, childReply, 1],
+    [second, secondReply, 2],
   ] as const) {
     if (isMobile) {
-      await revealByTouch(strip, button, "horizontal");
-    }
-    await activate(button, isMobile, 48);
+      const trigger = strip.getByRole("button").last();
+      await activate(trigger, true, 48);
+      const menu = page.getByRole("dialog", { name: "代理对话" });
+      const options = menu.getByRole("button");
+      await expect(options).toHaveCount(2);
+      for (const option of await options.all()) {
+        await expect(option).not.toContainText("未确认");
+        await expect(option).toHaveCSS("white-space", "nowrap");
+      }
+      await activate(options.nth(ordinal - 1), true, 48);
+      await expect(menu).toBeHidden();
+    } else await activate(button, false);
     await expect(button).toHaveAttribute("aria-pressed", "true");
     await expect(line(reply)).toBeVisible();
     await expect(line(parentReply)).toBeHidden();

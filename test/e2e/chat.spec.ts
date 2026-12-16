@@ -47,7 +47,7 @@ test("匿名发送聊天消息，刷新后从最近会话恢复同一轮消息",
   const toolbar = chat.locator("[data-composer-shell] [data-composer-trailing-actions]");
   const newChat = chat.getByRole("heading", { name: "新会话", exact: true });
   const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
-  const modelPicker = toolbar.getByRole("button", { name: /^选择模型(?: |$)/ });
+  const modelPicker = toolbar.getByRole("button", { name: "模型", exact: true });
   const send = toolbar.getByRole("button", { name: "发送消息", exact: true });
   const stop = toolbar.getByRole("button", { name: "停止当前任务", exact: true });
   const recent = page.getByRole("navigation", { name: "最近会话", exact: true });

@@ -269,6 +269,131 @@ button.workspace-chip:focus-visible,
   justify-content: space-between;
   border-top: 1px solid var(--line);
 }
+.chat-sidebar .provider-usage-trigger {
+  flex: 0 0 calc(100% - 24px);
+  justify-content: flex-start;
+  min-block-size: var(--chat-touch-target, 36px);
+  margin: 6px 12px 0;
+  padding-inline: 8px;
+  color: var(--subtle);
+}
+.chat-sidebar .provider-usage-trigger:is(:hover, :active) {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+.provider-usage-dialog {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(32rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  gap: 0;
+  padding: 0;
+  border-color: var(--line);
+}
+.provider-usage-dialog[data-compact] {
+  inset: auto 0 0;
+  translate: none;
+  width: 100%;
+  max-width: none;
+  max-block-size: calc(100dvh - max(1rem, env(safe-area-inset-top)));
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  padding-block-end: env(safe-area-inset-bottom);
+}
+.provider-usage-header,
+.provider-usage-body,
+.provider-usage-actions {
+  padding-inline: 16px;
+}
+.provider-usage-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.provider-usage-header > p {
+  grid-column: 1 / -1;
+}
+.provider-usage-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.provider-usage-body > [role="status"]:not(:empty) {
+  margin-block: 12px;
+}
+.provider-usage-accounts,
+.provider-usage-limits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.provider-usage-account {
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.provider-usage-account + .provider-usage-account {
+  border-top: 1px solid var(--line);
+}
+.provider-usage-account h3 {
+  margin: 0;
+  font-weight: 650;
+}
+.provider-usage-account h3 span {
+  margin-inline-start: 4px;
+  color: var(--subtle);
+  font-weight: 400;
+}
+.provider-usage-limits {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 8px;
+}
+.provider-usage-limit {
+  display: grid;
+  gap: 4px;
+}
+.provider-usage-window,
+.provider-usage-amount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+}
+.provider-usage-window {
+  font-weight: 550;
+}
+.provider-usage-amount,
+.provider-usage-meta {
+  font-size: var(--text-ui-caption);
+  font-variant-numeric: tabular-nums;
+}
+.provider-usage-meta {
+  color: var(--subtle);
+  font-weight: 400;
+}
+.provider-usage-percent {
+  margin-inline-start: auto;
+}
+.provider-usage-limit progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--focus);
+}
+.provider-usage-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.provider-usage-actions button[aria-disabled="true"] {
+  color: var(--subtle);
+  cursor: default;
+}
+.provider-usage-dialog[data-compact] button {
+  min-inline-size: 48px;
+  min-block-size: 48px;
+}
 .chat-appearance {
   min-height: 48px;
   margin-right: 12px;
@@ -422,6 +547,11 @@ button.workspace-chip:focus-visible,
   align-items: center;
   flex: none;
 }
+.chat-header-actions .chat-settings-button {
+  min-inline-size: var(--chat-touch-target, 32px);
+  min-block-size: var(--chat-touch-target, 32px);
+  color: var(--subtle);
+}
 .workspace-chip {
   display: flex;
   align-items: center;
@@ -474,8 +604,35 @@ button.workspace-chip:focus-visible,
 .composer-model {
   min-width: 0;
 }
-.composer-model .chat-model-trigger {
+.composer-model .chat-level-trigger {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   max-width: 100%;
+  /* 主子代理共用 28px 工具栏；模型按钮不能把主输入框单独撑高 4px。手机热区由窄屏规则保证。 */
+  min-height: 28px;
+  padding-inline: 6px;
+  border-radius: var(--radius-md);
+  color: var(--foreground);
+  font-size: var(--text-ui-base);
+  cursor: pointer;
+}
+.chat-level-trigger span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-level-trigger svg {
+  flex: none;
+  color: var(--subtle);
+}
+.chat-level-trigger:hover {
+  background: var(--hover);
+}
+.chat-level-trigger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .chat-dock-notice {
   margin-bottom: 10px;
@@ -784,7 +941,7 @@ button.workspace-chip:focus-visible,
   .chat-main .chat-composer-frame button[aria-label^="移除附件"],
   .composer [data-composer-action-menu] > button,
   .composer [data-composer-trailing-actions] > button,
-  .composer-model .chat-model-trigger,
+  .composer-model .chat-level-trigger,
   .chat-agent-strip button,
   .chat-project-trigger,
   .chat-project-popover :is(button, input),
@@ -902,7 +1059,8 @@ button.workspace-chip:focus-visible,
     margin-inline-end: auto;
   }
 
-  .composer-model .chat-model-trigger {
+  .composer-model .chat-level-trigger {
+    min-height: var(--chat-touch-target);
     padding-inline: 4px;
   }
 

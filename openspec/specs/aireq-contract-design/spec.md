@@ -35,9 +35,9 @@ Web SHALL 只装配白名单指定的频道和成员。
 | project         | resolveSessionDirectories、readTree                                          | 无          |
 | broadcast       | send                                                                         | onMessage   |
 | setting         | get、update                                                                  | 无          |
-| model-selection | getView                                                                      | 无          |
+| model-selection | getView、getSessionModelLevels                                                | 无          |
 
-AIReq 的七个频道在 `/ws` 连接上复用同一二进制传输。独立聊天 `/chat` 通过 `/ws/chat` 连接，只公开 Agent、ModelSelection 的 Web 成员，以及[提及候选](../web-agent-chat/spec.md#requirement-装配接口与状态)使用的 `file.searchWorkspaceFiles` 和 `project.readTree`。文件查询除 `rootPath`、`query`、`limit` 外，续聊可带 `sessionId`、`workspaceIdentity`，本机历史项目草稿可带 `historyProjectSessionId`；按原生会话目录规则校验后只返回相对路径，不开放其他文件方法。该连接的 `project.readTree()` 只返回个人 Chat 可访问的目录分组及会话，不受侧栏最近列表的条目数限制，也不读取 AIReq 项目或会话。父会话范围内的子对话能力见[发布边界](#requirement-发布边界)。
+AIReq 的七个频道在 `/ws` 连接上复用同一二进制传输。独立聊天 `/chat` 通过 `/ws/chat` 连接，公开 Agent 和 ModelSelection 的个人聊天成员（模型目录、会话四行、getModelLevels、setModelLevel、getProviderUsage），以及[提及候选](../web-agent-chat/spec.md#requirement-装配接口与状态)使用的 `file.searchWorkspaceFiles` 和 `project.readTree`。文件查询除 `rootPath`、`query`、`limit` 外，续聊可带 `sessionId`、`workspaceIdentity`，本机历史项目草稿可带 `historyProjectSessionId`；按原生会话目录规则校验后只返回相对路径，不开放其他文件方法。该连接的 `project.readTree()` 只返回个人 Chat 可访问的目录分组及会话，不受侧栏最近列表的条目数限制，也不读取 AIReq 项目或会话。父会话范围内的子对话能力见[发布边界](#requirement-发布边界)。
 
 浏览器构建只提供 AIReq `/` 与个人 `/chat`。旧 `/remote` 路径和 `remote` 查询参数不触发专门的跳转、登录或远端连接。
 
@@ -117,11 +117,22 @@ AIReq 的 `attachmentReadV4` 在读取前拒绝 `remoteSessionId`，按当前连
 
 `/ws/chat` 同样要求完成连接握手，并沿用工作区、会话、附件引用与分片规则。只返回可访问的个人主会话用户消息实际采用的 Markdown 附件；不读取排队、暂存、已退回的草稿附件，也不接受本机路径作为读取目标。其它附件格式不因本接口而开放；AIReq 的既有读取能力不变。
 
-精确请求／结果由 `packages/services/src/zcode-agent/zcodeAgent.ts` 和 shared `zcode-protocol-v4` 的 schemas 定义。当前服务接口不提供 Host 流控、按工作区或全局销毁、旧 Plan／子代理查询、选区批注探测及独立会话生命周期查询或事件。WebSocket 关闭由服务端释放该连接的订阅；不清除共享会话、其他连接的订阅或历史。原生帧 schema 和 workspace-config 通用 wire 类型不变。
+精确请求／结果由 `packages/services/src/zcode-agent/zcodeAgent.ts` 和 shared `zcode-protocol-v4` 的 schemas 定义。当前服务接口不提供 Host 流控、按工作区或全局销毁、旧 Plan／子代理查询、选区批注探测及独立会话生命周期查询或事件。WebSocket 关闭由服务端释放该连接的订阅；不清除共享会话、其他连接的订阅或历史。原生 v4 父会话子代理行可选携带 actualModel（非空模型名称字符串）；子代理行和 listConversationSubagentsV4 名册可选携带 failureReason（nameConflict、invalidResult、modelUnavailable）；其他帧字段与 workspace-config 通用 wire 类型不变。
 
-AIReq 与 `/chat` 的发送、停止和状态使用 [OMP 对齐的聊天语义](../aireq-conversation/spec.md#requirement-聊天命令和会话配置)。`/chat` 白名单包含 `queryConversationCommandsV4`，回执与会话同受匿名归属约束。现有二进制传输、时间线行和其他 Agent 消费者的契约保持不变。
+AIReq 与 `/chat` 的发送、停止和状态使用 [OMP 对齐的聊天语义](../aireq-conversation/spec.md#requirement-聊天命令和会话配置)。`/chat` 白名单包含 `queryConversationCommandsV4`，回执与会话同受匿名归属约束。现有二进制传输、其余时间线字段和其他 Agent 消费者的契约保持不变。
 
 AIReq 会话命令接纳创建、发送、目标停止、确认退回输入和会话标题更新。`/chat` 通过 OMP 拼写 `/rename <title>` 更新标题。`deleteSession` 仅用于[个人 Chat 主会话](../web-agent-chat/spec.md#requirement-装配接口与状态)，不适用于 AIReq 讨论或子对话。个人 Chat 和 AIReq 需求／方案讨论都支持既有 `switchModelConfig` 和[会话级角色模型覆盖](../aireq-conversation/spec.md#requirement-聊天命令和会话配置)，不属于桌面运行时设置同步。会话队列投影的 `returnedInputs` 只发给原提交者，重订可恢复尚未确认的原文、附件与引用。客户端应用草稿后通过 `acknowledgeReturnedInputs` 提交已回填的原命令编号，服务端只移除当前可信提交身份的对应记录。不向两端暴露旧 Plan 目录、子代理目录与控制、选区批注或桌面运行时设置同步。移除队列编辑与提升、单条选模、协作模式、分叉、文件回滚、后台任务恢复、回复反馈及原生工具交互裁决。手写已移除的 RPC/命令不可执行；不删通用消费者需要的共享类型、组件及协议值。
+
+#### Scenario: 子代理模型仅来自对应分配的执行事实
+
+- **WHEN** 实时更新或恢复历史时，该分配有可核实的子代理任务模型调用
+- **THEN** 父会话子代理行 SHALL 返回最近一次实际调用的模型名，不包含路由地址、凭据或原始日志；不依赖当前选中项，不以名称、序号或时间邻近关联。
+- **WHEN** 没有可核实的执行模型
+- **THEN** 省略 actualModel；缺少此字段的旧行仍可读取，状态和子对话可用性独立判断。
+
+#### Scenario: 子代理失败分类隔离
+- **WHEN** 已确认失败的分配有可信原生原因
+- **THEN** 服务 SHALL 仅在对应分配返回白名单分类，不发送原始异常、凭据、路径或栈，不根据普通消息、其他分配或缺失日志推断。旧行可缺省该字段。
 
 ### Requirement: 3. AIReq 服务入口
 
@@ -419,3 +430,19 @@ Web 两个入口均不装配桌面 `browser-use` 浏览器操作服务、`extens
 通过真实公开接口验证当前文档、按需评审、确认版本和项目代码只读访问。材料摘要和字节数以实际正文为准，确认人和时间以已提交的操作为准。
 
 发布验收关联前端构建、公开契约、测试版本和实际服务入口，按[测试说明](../../../docs/testing/unit-test-quality.md)记录实际环境、结果和限制。
+
+### Requirement: 个人模型服务与会话选择隔离
+
+系统 SHALL 仅在个人 Chat 开放全部角色默认配置读写及提供商额度查询。个人与 AIReq 的会话模型事实仅按当前可访问会话及其真实工作目录解析；会话临时修改和恢复均不写全局配置。
+
+#### Scenario: 两区讨论读取配置
+- **WHEN** 在需求或方案讨论查看四行或尝试访问个人接口
+- **THEN** 可获取本会话实际模型、提供商、思考强度、覆盖状态及恢复目标，拒绝访问个人额度及全局设置，不允许通过指定其他目录绕过会话隔离。
+
+#### Scenario: 个人额度安全投影
+- **WHEN** 个人客户端查询所有已配置提供商的额度
+- **THEN** 只返回展示所需的匿名账号标识、提供商、周期、用量和时间状态，不返回原始账号、凭据、内部地址、上游原始载荷或未裁剪错误。
+
+#### Scenario: 两个客户端并行改动
+- **WHEN** 旧版本客户端提交角色配置或断线后恢复
+- **THEN** 不覆盖已提交的新配置；版本冲突明确失败，重连只重读，不自动重放写入。

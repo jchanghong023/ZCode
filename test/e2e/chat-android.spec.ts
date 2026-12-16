@@ -27,7 +27,7 @@ function controls(page: Page) {
     editor: main.getByRole("textbox", { name: "消息内容", exact: true }),
     send: main.getByRole("button", { name: "发送消息", exact: true }),
     stop: main.getByRole("button", { name: "停止当前任务", exact: true }),
-    model: main.getByRole("button", { name: /^选择模型(?: |$)/ }),
+    model: main.getByRole("button", { name: "模型", exact: true }),
     openRecent: main.getByRole("button", { name: "打开会话列表", exact: true }),
     turn: (prompt: string) => timeline.locator("[data-v4-turn-unit]").filter({ hasText: prompt }),
   };

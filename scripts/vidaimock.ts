@@ -41,25 +41,36 @@ export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<vo
         api: "openai-completions",
         baseUrl,
         apiKey: `${provider}-not-a-secret`,
-        models: models.map((model) => ({
-          ...model,
-          contextWindow: 32_768,
-          maxTokens: 4_096,
-          supportsTools: true,
-          ...(model.id !== defaultModel && {
-            reasoning: true,
-            thinking: {
-              mode: "effort",
-              efforts: ["low", "medium", "high"],
-              supportsDisplay: true,
-              // 用不同于显式高档的模型默认值验证续聊确实恢复了默认档位。
-              ...((model.id === "zcode-tools" || model.id === "zcode-agent") && {
-                defaultLevel: "medium",
-              }),
-            },
-            compat: { reasoningContentField: "reasoning_content" },
-          }),
-        })),
+        models: [
+          ...models.map((model) => ({
+            ...model,
+            contextWindow: 32_768,
+            maxTokens: 4_096,
+            supportsTools: true,
+            ...(model.id !== defaultModel && {
+              reasoning: true,
+              thinking: {
+                mode: "effort",
+                efforts: ["low", "medium", "high"],
+                supportsDisplay: true,
+                // 用不同于显式高档的模型默认值验证续聊确实恢复了默认档位。
+                ...((model.id === "zcode-tools" || model.id === "zcode-agent") && {
+                  defaultLevel: "medium",
+                }),
+              },
+              compat: { reasoningContentField: "reasoning_content" },
+            }),
+          })),
+          {
+            id: "zcode-image",
+            name: "VidaiMock E2E Image",
+            api: "openai-images",
+            kind: "image",
+            reasoning: false,
+            contextWindow: 32_768,
+            maxTokens: 4_096,
+          },
+        ],
       },
       // 第二个目录分组走相同的隔离模型端点，用于证明浏览分组不提交选择。
       [alternateProvider]: {
@@ -95,6 +106,7 @@ export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<vo
       slow: selector("zcode-requirements"),
       task: selector(childModel),
       smol: selector(childModel),
+      summarize: "@smol:high",
     },
     task: { structured: true },
     // 多文件补丁场景使用 read 返回的真实快照标签；OMP 默认的 sloppy 模式不返回它。
@@ -108,7 +120,7 @@ export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<vo
   await mkdir(agents, { recursive: true });
   await Promise.all([
     writeFile(join(agents, "task.md"), vidaiMockTaskAgent(true)),
-    writeFile(join(agent, "models.json"), JSON.stringify(registry)),
+    writeFile(join(agent, "models.yml"), JSON.stringify(registry)),
     writeFile(join(agent, "config.yml"), JSON.stringify(settings)),
   ]);
 }

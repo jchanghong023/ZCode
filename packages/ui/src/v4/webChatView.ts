@@ -12,6 +12,8 @@ export {
 export { ConversationStatusPanel } from "./ConversationStatusPanel.js";
 export { OmpSessionStatus } from "../chat-input-toolbar/contextUsage.js";
 export { ConversationDraftEmptyState } from "./ConversationDraftEmptyState.js";
+export { ChatLevelPicker, DefaultModels, type ChatLevelPickerProps } from "./ChatLevelPicker.js";
+export { thoughtLabel } from "./LevelEditor.js";
 export type { ConversationRowRenderContext } from "./conversationRowContext.js";
 export { readConversationAttachment } from "./agentConversationTransport.js";
 export { createTopicWireDecoder } from "./topicWireDecoder.js";
@@ -24,8 +26,6 @@ export {
   persistPromptHistoryEntries,
   readPromptHistoryEntries,
 } from "../lib/promptHistoryStorage.js";
-export { ConversationRoleModels } from "./ConversationRoleModels.js";
-export { ChatModelPicker } from "./ChatModelPicker.js";
 export { TooltipProvider } from "../components/ui/tooltip.js";
 export { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
 export { PlatformProvider } from "../hooks/usePlatform.js";
@@ -39,6 +39,14 @@ export {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "../components/ui/alert-dialog.js";
+export {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "../components/ui/dialog.js";
 export { ServiceProvider } from "../hooks/useServices.js";
 export { getDisconnectedRemoteServices } from "../hooks/useWorkspaceServices.js";
 export { ZCodeIntlProvider } from "../i18n/IntlProvider.js";

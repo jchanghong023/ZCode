@@ -1,4 +1,6 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { ChatProviderUsage } from "./ChatProviderUsage.js";
+import type { AgentConnection } from "./useAgentConnection.js";
 
 const storageKey = "zcode.chat.appearance";
 const mobile = matchMedia("(max-width: 767px), (pointer: coarse)");
@@ -63,13 +65,16 @@ export function useChatAppearance() {
 
 export function ChatSidebarFooter({
   appearance,
+  models,
   children,
 }: {
   appearance: ReturnType<typeof useChatAppearance>;
+  models: AgentConnection["models"] | undefined;
   children: React.ReactNode;
 }) {
   return (
     <div className="sidebar-footer">
+      <ChatProviderUsage models={models} compact={appearance.isMobile} />
       {children}
       {appearance.isMobile && (
         <select

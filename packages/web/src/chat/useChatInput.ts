@@ -367,25 +367,16 @@ export function useChatInput(
     for (const send of pendingReleases) releaseRejectedUploads(send, connection);
   }, [checkReceipt, connection, pending, pendingReleases, releaseRejectedUploads]);
 
-  async function send(
-    text: string,
-    model: ModelSelection | null,
-    streamingOptions?: StreamingOptions,
-    useModelLevels?: boolean,
-  ) {
+  async function send(text: string, streamingOptions?: StreamingOptions) {
     if (!connection || pending.has(key) || (!text.trim() && !draft.files?.length)) return;
     const target = state.target;
     const workspace = target
       ? { workspacePath: target.workspacePath, workspaceIdentity: target.workspaceIdentity }
       : { workspacePath: state.directory.trim() };
-    if (!workspace.workspacePath || (!target && !model)) return;
+    if (!workspace.workspacePath) return;
     const config = {
-      ...(useModelLevels
-        ? {
-            modelOverridden: state.draftModel !== null,
-            modelSelection: state.draftModel ?? undefined,
-          }
-        : { modelSelection: model }),
+      modelOverridden: state.draftModel !== null,
+      modelSelection: state.draftModel ?? undefined,
       roleModels: state.draftRoleModels,
     };
     const create = {

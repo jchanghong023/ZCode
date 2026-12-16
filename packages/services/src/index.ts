@@ -7,9 +7,11 @@ export {
   WEB_MODEL_SELECTION_METHODS,
   CHAT_MODEL_METHODS,
   type ModelLevelsView,
+  type ProviderUsageView,
   type ModelLevelChange,
   type ModelLevelChoice,
   type ModelLevelRole,
+  type SessionModelService,
   type WebModelSelectionService,
   type WebModelSelectionView,
 } from "./model-provider/providerFacadeServices.js";

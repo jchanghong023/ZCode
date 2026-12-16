@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { ConversationCommandCatalogEntry, RoleModels } from "@zcode/shared/zcode-protocol-v4";
+import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
 import type { ChatMentionSources, ZCodeAgentSessionTarget } from "@zcode/client/agent";
 import {
   AlertDialog,
@@ -12,7 +12,6 @@ import {
   AlertDialogTrigger,
   ChatPromptEditor,
   openAttachmentPicker,
-  ConversationRoleModels,
   type LexicalChatInputHandle,
   type SessionOpenTarget,
 } from "@zcode/ui/web-chat-view";
@@ -42,7 +41,6 @@ export function ChatComposer({
   setFiles,
   disabled,
   modelPicker,
-  roleModelControl,
   sessionStatus,
   send,
   conversationCommands,
@@ -64,7 +62,6 @@ export function ChatComposer({
   setText: (text: string) => void;
   disabled: boolean;
   modelPicker?: ReactNode;
-  roleModelControl?: ReactNode;
   sessionStatus?: ReactNode;
   send: (text: string) => void;
   conversationCommands: readonly ConversationCommandCatalogEntry[];
@@ -142,7 +139,6 @@ export function ChatComposer({
       submitControl={showStop ? stopButton : submitControl}
       betweenCancelAndSubmitAction={
         <>
-          {roleModelControl}
           {modelPicker && <div className="composer-model">{modelPicker}</div>}
           {sessionStatus}
           {showStop && submitControl}
@@ -199,52 +195,6 @@ export function ChatComposer({
       )}
       {prompt}
     </div>
-  );
-}
-
-export function ChatRoleModels({
-  connection,
-  input,
-  roleModels,
-  revision,
-  ready,
-  busy,
-}: {
-  connection: AgentConnection | null;
-  input: ReturnType<typeof useChatInput>;
-  roleModels?: RoleModels;
-  revision?: number;
-  ready: boolean;
-  busy: boolean;
-}) {
-  const { target } = input;
-  return (
-    <ConversationRoleModels
-      catalog={connection?.modelCatalog ?? null}
-      value={target ? roleModels : input.draftRoleModels}
-      revision={revision}
-      browseOnly={busy}
-      disabled={!connection || (!busy && Boolean(input.draft.receipt)) || (Boolean(target) && !ready)}
-      onApply={async (roleModels, revision) => {
-        if (!target) {
-          input.setDraftRoleModels(roleModels);
-          return;
-        }
-        if (!connection || revision === undefined) throw new Error("当前会话不可用。");
-        const request = conversationCommand(
-          connection,
-          target,
-          target.sessionId,
-          "switchRoleModels",
-          { roleModels },
-          revision,
-        );
-        const ack = await submitConversationCommand(connection, request);
-        if (ack.status !== "accepted" && ack.status !== "duplicate") {
-          throw new Error(ack.message ?? "会话已变化，请重新打开角色模型配置。");
-        }
-      }}
-    />
   );
 }
 

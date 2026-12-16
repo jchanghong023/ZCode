@@ -291,7 +291,7 @@ for (const editDraft of [false, true]) {
     const send = chat.getByRole("button", { name: "发送消息", exact: true });
     const check = chat.getByRole("button", { name: "核对发送回执", exact: true });
     const checking = chat.getByRole("status").filter({ hasText: "正在核对发送回执…" });
-    const model = chat.getByRole("button", { name: /^选择模型(?: |$)/ });
+    const model = chat.getByRole("button", { name: "模型", exact: true });
     await expect(model).toContainText("zcode-chat");
     await page.setViewportSize(
       isMobile ? { width: 390, height: 200 } : { width: 1100, height: 320 },

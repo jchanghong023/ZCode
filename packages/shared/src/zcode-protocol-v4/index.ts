@@ -55,6 +55,6 @@ export {
 
 export { bashOutputDisplaySchema } from "../bash-output-display.js";
 export { modelSelectionSchema, type ModelSelection } from "../model-selection.js";
-export { TEXT_MODEL_ROLES, type RoleModels } from "./session-config.js";
+export type { RoleModels } from "./session-config.js";
 
 export * from "../local-ttft/contract.js";

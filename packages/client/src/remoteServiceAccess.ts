@@ -11,7 +11,7 @@ import {
   type IServiceAccessor,
   type WebBroadcastService,
   type WebFileService,
-  type WebModelSelectionService,
+  type SessionModelService,
   type WebProjectService,
   type WebSettingService,
 } from "@zcode/services";
@@ -36,7 +36,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly broadcastService: WebBroadcastService;
   readonly zcodeAgentService: WebAIReqAgent;
   readonly projectService: WebProjectService;
-  readonly modelSelectionService: WebModelSelectionService;
+  readonly modelSelectionService: SessionModelService;
 
   constructor(channelClient: IChannelClient) {
     this.aiReqService = ProxyChannel.toService<IAIReqService>(
@@ -58,7 +58,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.projectService = ProxyChannel.toService<WebProjectService>(
       channelClient.getChannel(IProjectService.channelName),
     );
-    this.modelSelectionService = ProxyChannel.toService<WebModelSelectionService>(
+    this.modelSelectionService = ProxyChannel.toService<SessionModelService>(
       channelClient.getChannel(IModelSelectionService.channelName),
       { members: modelSelectionMembers },
     );

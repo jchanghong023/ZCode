@@ -74,6 +74,64 @@ it("keeps the original Task pairing and restores a structured background result 
   ]);
 });
 
+it("重建父会话时保留已确认模型，迟到结果和同名新分配不能串用", () => {
+  const priorRows = projectTranscript(start, 1).rows.map((row) =>
+    row.kind === "subagent" && row.agentId === "finished" ? { ...row, actualModel: "flash" } : row,
+  );
+  const late = delivery([
+    { type: "task", jobId: "finished", agentId: "finished", status: "failed", model: "configured" },
+  ]);
+  const next: OmpTuiMessage[] = [
+    { role: "user", content: "Review another task." },
+    { role: "assistant", content: [{ type: "toolCall", id: "task-2", name: "task" }] },
+    {
+      role: "toolResult",
+      toolCallId: "task-2",
+      isError: true,
+      toolName: "task",
+      details: {
+        results: [{ id: "finished", agent: "task", exitCode: 1, output: "Launch failed" }],
+      },
+    },
+  ];
+  const rows = projectTranscript([...start, late, ...next], 1, { priorRows }).rows.filter(
+    (row) => row.kind === "subagent",
+  );
+  expect(
+    rows.map((row) => [row.parentToolCallId, row.agentId, row.status, row.actualModel]),
+  ).toEqual([
+    ["task-1", "pending", "unknown", undefined],
+    ["task-1", "finished", "success", "flash"],
+    ["task-2", "finished", "failed", undefined],
+  ]);
+});
+
+it("先匹配后台作业，再解析本项失败原因；重建时也保留，不能把其他任务的异常当成原因", () => {
+  const failed = delivery([
+    { type: "task", jobId: "pending", agentId: "pending", status: "failed" },
+  ]);
+  const block = (id: string) =>
+    '<task-result id="' +
+    id +
+    '" agent="reviewer" status="failed (exit 1)" duration="136ms">\n<output>\nError: Agent "' +
+    id +
+    '" is already owned by another session generation.\n    at private/path\n</output>\n</task-result>';
+  const content = block("other") + "\n" + block("pending");
+  const messages = [...start, { ...failed, content }];
+  const { rows } = projectTranscript(messages, 1);
+  const replay = projectTranscript(messages, 1, { priorRows: rows });
+  for (const list of [rows, replay.rows]) {
+    const assigned = list.filter((row) => row.kind === "subagent");
+    expect(assigned[0]).toMatchObject({ status: "failed", failureReason: "nameConflict" });
+    expect(assigned[1]?.failureReason).toBeUndefined();
+    expect(JSON.stringify(list)).not.toContain("private/path");
+  }
+  expect(
+    children([...start, { ...failed, content: block("other") }])[0]?.failureReason,
+  ).toBeUndefined();
+  expect(children([...start, { role: "user", content }])[0]?.status).toBe("unknown");
+});
+
 it("ignores unbound reports and restores cancellation from the exact Task job", () => {
   const unrelated = delivery([
     { type: "bash", jobId: "pending", agentId: "pending", status: "completed" },

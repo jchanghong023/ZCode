@@ -33,6 +33,7 @@ import {
   type WebBroadcastMessage,
   type WebBroadcastService,
   type WebProjectService,
+  type SessionModelService,
   createZCodeAgentConnectionScope,
 } from "@zcode/services";
 import {
@@ -54,6 +55,7 @@ import type { AIReqIdentity } from "@zcode/services/aireq";
 import { bindWebChatConnection } from "./chat/service.js";
 import { isInsideDirectory } from "./web-file-contract.js";
 import {
+  assertAIReqEmployeeAllowed,
   isAIReqEmployeeAllowed,
   onSystemAllowlistChanged,
   readDirectoryEmployeeNumber,
@@ -206,6 +208,16 @@ function setupAIReqChannelServer(
   // 项目读取复用 AIReq 的可信连接身份，防止 mention 投影越权读取他人的私有会话。
   const project = services.get(IProjectService);
   const connectionIdentity = Object.freeze(validateAIReqIdentity(identity));
+  const models = services.get(IModelSelectionService);
+  const connectionModels: SessionModelService = {
+    getView: (...args) => models.getView(...args),
+    getSessionModelLevels: (...args) =>
+      withAIReqIdentity(connectionIdentity, () => {
+        assertAIReqEmployeeAllowed(connectionIdentity.employeeId);
+        return models.getSessionModelLevels(...args);
+      }),
+  };
+  overrides.set(IModelSelectionService.channelName, connectionModels);
   const connectionProject: WebProjectService = {
     resolveSessionDirectories: (request, ...extra: unknown[]) => {
       if (extra.length !== 0) {

@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import {
   ServiceCollection,
+  type SessionModelService,
   IBroadcastService,
   IModelSelectionService,
   IZCodeAgentService,
@@ -10,6 +11,7 @@ import { createServiceLogger } from "@zcode/services/logger";
 import { deploymentOptions, offlineHelp, parseDeploymentArgs, productionHelp } from "./options.js";
 import { startChatDiscovery } from "./chat-discovery.js";
 import type { SdkModules } from "./omp-sdk.js";
+import { sessionModelService } from "./model-selection.js";
 
 const logger = createServiceLogger("production");
 export async function startProduction(options: {
@@ -57,7 +59,7 @@ export async function startProduction(options: {
   };
   process.once("exit", closeStore);
   const engine = new OmpEngine(sdk, store);
-  await engine.discover(config.workspace);
+  await engine.models.discover(config.workspace);
   const { createHttpServer } = await import("../http.js");
   const { SessionRuntime } = await import("../native/runtime.js");
   const { NativeZCodeAgentService } = await import("../native/zcodeAgent.js");
@@ -74,7 +76,7 @@ export async function startProduction(options: {
   );
   services.register(IAIReqService, business.remote);
   services.register(IZCodeAgentService, native);
-  services.register(IModelSelectionService, engine);
+  services.register<SessionModelService>(IModelSelectionService, sessionModelService(engine, native));
   services.register(IBroadcastService, new InMemoryBroadcastService());
   await registerProductionPlatformServices(services, runtime, store);
   if (config.zone === "red") stopImport = startRedZoneImport(store);

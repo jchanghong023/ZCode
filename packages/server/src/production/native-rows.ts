@@ -10,8 +10,10 @@ import type {
   WireConversationRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import { ompKnowledgeOutput } from "./omp-knowledge-output.js";
+import { deliveredTaskFailure, taskFailureReason } from "./omp-task-failure.js";
 
 type TextRow = AssistantTextRow | ReasoningRow;
+
 type End = "complete" | "failed" | "interrupted";
 interface Sink {
   turnId: string;
@@ -325,7 +327,11 @@ export function projectTaskChild(value: unknown, result: boolean) {
   return {
     id: child.id,
     subagentType: child.agent,
-    summaryText: (result ? taskSummary(child.output) : undefined) ?? taskSummary(child.description),
+    failureReason:
+      status === "failed" ? taskFailureReason(child.id, child.error ?? child.output) : undefined,
+    summaryText:
+      (result && status !== "failed" ? taskSummary(child.output) : undefined) ??
+      taskSummary(child.description),
     status,
   };
 }
@@ -358,6 +364,42 @@ export class NativeRows {
     }
     if (event.type === "todo_auto_clear") this.sink.setPlan?.(null);
     const message = record(event.message);
+    if (
+      event.type === "message_end" &&
+      message?.role === "custom" &&
+      message.customType === "async-result"
+    ) {
+      const jobs = record(message.details)?.jobs;
+      if (Array.isArray(jobs))
+        for (const value of jobs) {
+          const job = record(value);
+          if (
+            job?.type !== "task" ||
+            job.status !== "failed" ||
+            typeof job.agentId !== "string" ||
+            job.agentId !== job.jobId
+          )
+            continue;
+          const matches = [...this.children.entries()].filter(
+            ([, child]) => child.agentId === job.agentId,
+          );
+          const entry = matches.length === 1 ? matches[0] : undefined;
+          if (!entry) continue;
+          const [key, child] = entry;
+          if (child.status === "success" || child.status === "cancelled" || child.failureReason)
+            continue;
+          const failureReason = deliveredTaskFailure(job.agentId, message.content);
+          if (!failureReason) continue;
+          const row: SubagentRow = {
+            ...child,
+            status: "failed",
+            failureReason,
+            endedAt: child.endedAt ?? Date.now(),
+          };
+          this.children.set(key, row);
+          this.sink.upsert(row);
+        }
+    }
     if (message?.role !== "assistant") return;
     if (typeof message.model === "string") this.model = message.model;
     if (event.type === "message_start") {
@@ -566,13 +608,21 @@ export class NativeRows {
       return;
     if (result) (this.childResults ??= new Set()).add(key);
     const summaryText = child.summaryText ?? previous?.summaryText ?? "";
-    if (previous?.status === status && previous.summaryText === summaryText) return;
+    const failureReason =
+      status === "failed" ? (child.failureReason ?? previous?.failureReason) : undefined;
+    if (
+      previous?.status === status &&
+      previous.summaryText === summaryText &&
+      previous.failureReason === failureReason
+    )
+      return;
     const row: SubagentRow = {
       ...(previous ?? this.base()),
       kind: "subagent",
       parentToolCallId: toolId,
       agentId: child.id,
       subagentType: child.subagentType,
+      failureReason,
       summaryText,
       status,
       ...(status === "running"

@@ -1,9 +1,12 @@
 import { mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { decodeCustomModelValue } from "@zcode/shared";
-import { openDiscussion, startDiscussionProject } from "./aireq-discussion-browser.ts";
-import { selectRoleModel } from "./chat-browser.ts";
+import {
+  discussionModels,
+  openDiscussion,
+  requirementsModelId,
+  startDiscussionProject,
+} from "./aireq-discussion-browser.ts";
 import { e2ePaths, type E2EZone } from "./runtime.ts";
 
 const project = "工作台开发";
@@ -23,8 +26,9 @@ function journalHeader(journal: string): JournalHeader | undefined {
   return undefined;
 }
 
-async function reviewJournal(zone: E2EZone, cwd: string, model: string) {
+async function reviewJournals(zone: E2EZone, cwd: string) {
   const root = e2ePaths(zone).aireqSessions;
+  const reviews: { parent: string; model: string }[] = [];
   for (const name of await readdir(root, { recursive: true })) {
     if (!/^review-.*\.jsonl$/.test(basename(name))) continue;
     const journal = await readFile(join(root, name), "utf8");
@@ -37,14 +41,15 @@ async function reviewJournal(zone: E2EZone, cwd: string, model: string) {
       .split(/\r?\n/)
       .map((line) => JSON.parse(line))
       .find((entry) => entry.type === "message" && entry.message?.role === "assistant");
-    if (parent?.cwd === cwd && response?.message.model === model) return child.parentSession;
+    if (parent?.cwd === cwd && typeof response?.message.model === "string")
+      reviews.push({ parent: child.parentSession, model: response.message.model });
   }
-  return null;
+  return reviews;
 }
 
 async function configureExternalReviewModel(zone: E2EZone) {
   const agentDir = join(e2ePaths(zone).configRoot, "agent");
-  const modelsPath = join(agentDir, "models.json");
+  const modelsPath = join(agentDir, "models.yml");
   const settingsPath = join(agentDir, "config.yml");
   const [originalModels, originalSettings] = await Promise.all([
     readFile(modelsPath, "utf8"),
@@ -97,17 +102,9 @@ for (const [zone, agent, action, filename] of [
     await writeFile(agents, agentsText, { flag: "wx" });
     await writeFile(material, materialText, { flag: "wx" });
     let restoreProfile: (() => Promise<void>) | undefined;
-    let restoreRoles: (() => Promise<void>) | undefined;
     try {
       const chat = await openDiscussion(page, agent, ir);
-      const openRoles = chat.composerGroup.getByRole("button", {
-        name: "配置角色模型",
-        exact: true,
-      });
-      const dialog = page.getByRole("dialog", { name: "配置角色模型" });
-      const slow = dialog.getByRole("button", { name: "SLOW", exact: true });
-      const smol = dialog.getByRole("button", { name: "SMOL", exact: true });
-      const apply = dialog.getByRole("button", { name: "应用", exact: true });
+      const models = discussionModels(page, chat.composerGroup);
       const clear = chat.composerGroup.getByRole("button", { name: "清空聊天记录", exact: true });
       if (await clear.isEnabled()) {
         await clear.click();
@@ -117,25 +114,10 @@ for (const [zone, agent, action, filename] of [
           .click();
         await expect(clear).toBeDisabled();
       }
-      if (zone === "yellow") {
-        await openRoles.click();
-        const originalSlow = decodeCustomModelValue(
-          (await slow.getAttribute("data-model-current-value")) ?? "",
-        );
-        const originalSmol = decodeCustomModelValue(
-          (await smol.getAttribute("data-model-current-value")) ?? "",
-        );
-        await selectRoleModel(slow, false, "zcode-tools");
-        await apply.click();
-        await expect(dialog).toBeHidden();
-        restoreRoles = async () => {
-          await openRoles.click();
-          await selectRoleModel(slow, false, originalSlow?.modelName, originalSlow?.providerId);
-          await selectRoleModel(smol, false, originalSmol?.modelName, originalSmol?.providerId);
-          await apply.click();
-          await expect(dialog).toBeHidden();
-        };
-      }
+      await models.trigger.click();
+      await expect(models.row("slow")).toContainText("zcode-requirements");
+      await models.choose("slow", "zcode-tools");
+      await models.close();
       await chat.composer.fill("AIReq E2E check review project rules");
       await chat.send.click();
       await expect(
@@ -149,39 +131,53 @@ for (const [zone, agent, action, filename] of [
         exact: true,
       });
       await expect(review).toBeEnabled();
-      if (zone === "red") restoreProfile = await configureExternalReviewModel(zone);
       await review.click();
-      if (zone === "yellow") {
-        await expect(chat.stop).toBeVisible();
-        await openRoles.click();
-        await expect(slow).toBeDisabled();
-        await expect(slow).toContainText("zcode-tools");
-        await expect(smol).toBeEnabled();
-        await selectRoleModel(smol, false, "zcode-child");
-        await apply.click();
-        await expect(dialog).toBeHidden();
-        // 回读已提交值，同时验证评审并没有为了配置角色而提前结束。
-        await expect(chat.stop).toBeVisible();
-        await openRoles.click();
-        await expect(smol).toContainText("zcode-child");
-        await page.keyboard.press("Escape");
-      }
-      await expect(chat.timeline.getByText(reviewReport, { exact: true })).toBeVisible({
-        timeout: 30_000,
+      const strip = chat.workspace.getByRole("group", { name: "代理对话", exact: true });
+      const initialRunningReview = strip.getByRole("button", {
+        name: /^aireq-document-review · 执行中 ·/,
       });
-      const match: { parent?: string | null } = {};
+      await expect(initialRunningReview).toBeVisible();
+      await expect(chat.stop).toBeVisible();
+      if (zone === "red") restoreProfile = await configureExternalReviewModel(zone);
+      await models.trigger.click();
+      await expect(models.row("slow")).toContainText("zcode-tools");
+      const nextSlow = zone === "yellow" ? "zcode-agent" : externalReviewModel;
+      if (zone === "yellow") await models.choose("slow", nextSlow);
+      else await models.restore("slow", nextSlow);
+      const otherRoles = [
+        ["default", "zcode-agent", requirementsModelId],
+        ["smol", "zcode-tools", "zcode-child"],
+        ["task", "zcode-agent", "zcode-child"],
+      ] as const;
+      for (const [role, model] of otherRoles) await models.choose(role, model);
+      await models.close();
+      // 第一次独立评审保留启动时的模型；下一次读取刚提交的 slow（包括红区最新继承值）。
+      await expect(chat.stop).toBeVisible();
+      const report = chat.timeline.getByText(reviewReport, { exact: true });
+      await expect(report).toHaveCount(1, { timeout: 30_000 });
       await expect
-        .poll(async () => {
-          match.parent = await reviewJournal(
-            zone,
-            cwd,
-            zone === "yellow" ? "zcode-tools" : externalReviewModel,
-          );
-          return match.parent;
-        })
-        .not.toBeNull();
-      if (zone === "yellow" && match.parent) {
-        const journal = match.parent;
+        .poll(async () => (await reviewJournals(zone, cwd)).map(({ model }) => model))
+        .toEqual(["zcode-tools"]);
+      const [{ parent: journal }] = await reviewJournals(zone, cwd);
+      await strip
+        .getByRole("button", { name: /^aireq-document-review · 已执行 · zcode-tools$/ })
+        .click();
+      await expect(report).toHaveCount(1);
+      await expect(chat.workspace.getByRole("textbox", { name: /^发给：/ })).not.toBeEditable();
+      await expect(chat.workspace.getByRole("button", { name: /^发送给/ })).toBeDisabled();
+      await expect(
+        chat.workspace.getByRole("button", { name: "模型", exact: true }),
+      ).toHaveCount(0);
+      await strip.getByRole("button", { name: "主代理", exact: true }).click();
+      await expect(review).toBeEnabled();
+      await review.click();
+      await expect(report).toHaveCount(2, { timeout: 30_000 });
+      await expect
+        .poll(async () =>
+          (await reviewJournals(zone, cwd)).sort((a, b) => a.model.localeCompare(b.model)),
+        )
+        .toEqual([nextSlow, "zcode-tools"].sort().map((model) => ({ parent: journal, model })));
+      if (zone === "yellow") {
         const moved = journal + ".temporarily-unavailable";
         await expect(review).toBeEnabled();
         await rename(journal, moved);
@@ -195,11 +191,14 @@ for (const [zone, agent, action, filename] of [
           await rename(moved, journal);
         }
       }
+      await models.trigger.click();
+      for (const [role, , inherited] of otherRoles) await models.restore(role, inherited);
+      if (zone === "yellow") await models.restore("slow", "zcode-requirements");
+      await models.close();
       expect(await readFile(agents, "utf8")).toBe(agentsText);
       expect(await readFile(material, "utf8")).toBe(materialText);
     } finally {
       try {
-        await restoreRoles?.();
         await restoreProfile?.();
       } finally {
         await Promise.all([rm(agents, { force: true }), rm(material, { force: true })]);

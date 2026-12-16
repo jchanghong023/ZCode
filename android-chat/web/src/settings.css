@@ -276,7 +276,7 @@
 .android-chat .composer [data-composer-action-menu] > button,
 .android-chat .composer [data-composer-leading-actions] button,
 .android-chat .composer [data-composer-trailing-actions] > button,
-.android-chat .composer-model .chat-model-trigger,
+.android-chat .composer-model .chat-level-trigger,
 .android-chat .chat-agent-strip button,
 .android-chat .chat-project-trigger,
 .android-chat [role="alertdialog"] button,

@@ -203,6 +203,25 @@ function hasRunningOmpScout(
   return false;
 }
 
+/** 只认子任务助手消息，不把分配参数、标题等辅助调用当成执行证据。 */
+export function actualChildModel(messages: readonly Pick<OmpTuiMessage, "role" | "model">[]) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.role !== "assistant") continue;
+    const model = message.model?.trim();
+    if (model) return /^[\p{L}\p{N}][\p{L}\p{N}_.+:-]{0,199}$/u.test(model) ? model : undefined;
+  }
+  return undefined;
+}
+
+export function modelFromChildEvent(event: unknown) {
+  const source = nativeRecord(event);
+  if (source?.type !== "message_start" && source?.type !== "message_end") return;
+  const message = nativeRecord(source.message);
+  if (message?.role === "assistant" && typeof message.model === "string")
+    return actualChildModel([{ role: "assistant", model: message.model }]);
+}
+
 export function readOmpChildTranscriptState(ref: OmpAgentRef | undefined) {
   if (!hasOmpChildRun(ref)) return;
   const session = ref?.session;

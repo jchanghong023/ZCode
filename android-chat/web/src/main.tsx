@@ -2,7 +2,7 @@ import "./webview-abort-compat.js";
 import "./back-navigation.js";
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Settings, X } from "lucide-react";
+import { ChevronRight, Monitor, X } from "lucide-react";
 import { createWebChatAgent } from "@zcode/client/agent";
 import {
   WebChat,
@@ -21,7 +21,6 @@ import { chatSocketUrl, LocalAddressError, normalizeChatAddress } from "./server
 import "./settings.css";
 import "./reading.css";
 import "./composer.css";
-import { AndroidLevelPicker, DefaultModels, LevelContext } from "./ModelLevels.js";
 
 const preferencesKey = "zcode-android-chat-addresses";
 const defaultRelayAddress = "http://8.137.101.112:443";
@@ -84,8 +83,6 @@ async function findLanAddress(id: string, signal: AbortSignal) {
 }
 
 function AndroidChat() {
-  const [showDefaults, setShowDefaults] = useState(false);
-  const [levelVersion, setLevelVersion] = useState(0);
   const [saved, setSaved] = useState(readPreferences);
   const [profile, setProfile] = useState(saved.active);
   const [drafts, setDrafts] = useState(() => addressDrafts(saved));
@@ -166,11 +163,6 @@ function AndroidChat() {
     else discovery.current?.abort();
   }
 
-  function openSettings() {
-    if (activeAddress) setShowDefaults(true);
-    else openConnection();
-  }
-
   function openConnection() {
     setDrafts(addressDrafts(saved));
     setLanId(saved.lanId);
@@ -242,7 +234,6 @@ function AndroidChat() {
         setError({ kind: "connection", message: "无法保存地址，请检查手机可用存储空间后重试。" });
         return;
       }
-      setShowDefaults(false);
       setSaved(next);
       discovery.current?.abort();
       dialog.current?.close();
@@ -265,41 +256,24 @@ function AndroidChat() {
 
   return (
     <>
-      <LevelContext.Provider value={{ scope: chatScope ?? "", version: levelVersion }}>
-        <WebChat
-          LevelPicker={AndroidLevelPicker}
-          key={chatScope ?? ""}
-          connect={connect}
-          draftScope={chatScope}
-          observeTurn
-          phoneApp
-          swipeToOpenSessions
-          writeClipboardText={writeNativeClipboard}
-          onConfigureConnection={openSettings}
-          headerActions={(models) => (
-            <>
-              {showDefaults && (
-                <DefaultModels
-                  service={models}
-                  close={() => setShowDefaults(false)}
-                  openConnection={openConnection}
-                  connectionName={directLan ? "局域网" : "远程连接"}
-                  changed={() => setLevelVersion((value) => value + 1)}
-                />
-              )}
-              <button
-                type="button"
-                className="android-chat-icon"
-                aria-label="服务器设置"
-                aria-haspopup="dialog"
-                onClick={openSettings}
-              >
-                <Settings size={18} aria-hidden="true" />
-              </button>
-            </>
-          )}
-        />
-      </LevelContext.Provider>
+      <WebChat
+        key={JSON.stringify([saved.active, chatScope])}
+        connect={connect}
+        draftScope={chatScope}
+        observeTurn
+        phoneApp
+        swipeToOpenSessions
+        writeClipboardText={writeNativeClipboard}
+        onConfigureConnection={openConnection}
+        connectionSettings={
+          <button type="button" className="level-server" aria-label="服务器设置" onClick={openConnection}>
+            <Monitor size={20} aria-hidden="true" />
+            <span>服务器设置</span>
+            <small>{directLan ? "局域网" : "远程连接"}</small>
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+        }
+      />
       <dialog
         ref={dialog}
         className="android-chat-settings"

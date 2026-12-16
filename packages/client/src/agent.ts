@@ -15,7 +15,6 @@ import {
   IModelSelectionService,
   CHAT_MODEL_METHODS,
   type WebModelSelectionService,
-  type WebModelSelectionView,
 } from "@zcode/services/model-selection";
 import { connectWebSocketChannel, type WebSocketConnectionOptions } from "./channelWebSocket.js";
 
@@ -29,6 +28,7 @@ export type {
 export type {
   WebModelSelectionView,
   ModelLevelsView,
+  ProviderUsageView,
   ModelLevelChange,
   ModelLevelChoice,
   ModelLevelRole,
@@ -51,7 +51,6 @@ const modelSelectionMembers = new Set(CHAT_MODEL_METHODS);
 export function createWebChatAgent(client: IChannelClient): {
   agent: WebChatAgent;
   models: WebModelSelectionService;
-  getModelCatalog: () => Promise<WebModelSelectionView>;
   mentions: ChatMentionSources;
 } {
   const models = ProxyChannel.toService<WebModelSelectionService>(
@@ -71,7 +70,6 @@ export function createWebChatAgent(client: IChannelClient): {
       members: agentMembers,
     }),
     models,
-    getModelCatalog: () => models.getView(),
     mentions: {
       searchWorkspaceFiles: (request) => files.searchWorkspaceFiles(request),
       readSessionTree: () => projects.readTree(),

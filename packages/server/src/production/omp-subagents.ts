@@ -1,5 +1,12 @@
-import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { coordinateTaskNames } from "./omp-task-names.js";
+import { realpath } from "node:fs/promises";
+import { relative } from "node:path";
+import {
+  scoutId,
+  openSubagentTranscript,
+  readJournal,
+  type OmpSubagentIdentity,
+} from "./omp-child-journal.js";
 import type { SubagentRow } from "@zcode/shared/zcode-protocol-v4";
 import type { ProductionStore } from "../aireq/contract.js";
 import { appendedLocalCommandOutput } from "./omp-child-command.js";
@@ -11,9 +18,10 @@ import {
 } from "./omp-child-input.js";
 import type { OmpDocumentModeLease } from "./omp-discussion-turn.js";
 import {
+  actualChildModel,
+  modelFromChildEvent,
   getOwnedOmpChild,
   hasOmpChildRun,
-  matchesParentJournal,
   nativeChildTerminalStatus,
   nativeRecord,
   ompHasPendingWork,
@@ -57,22 +65,11 @@ function scoutKey(sessionId: string, turnId: string, callId: string) {
   return "omp-scout:" + JSON.stringify([sessionId, turnId, callId]);
 }
 
-const scoutId = /^[A-Za-z0-9_-]+$/;
-
 export interface OmpSubagentTarget extends SubagentAssignment {
   scope: OmpTurn["scope"];
   sessionId: string;
   journal: OmpJournal;
   tui: boolean;
-}
-
-interface OmpSubagentIdentity {
-  agentId: string;
-  rootSessionId: string;
-  rootSessionFile: string;
-  sessionId: string;
-  sessionFile: string;
-  leaf: string | null;
 }
 
 export interface OmpParentOwner {
@@ -154,6 +151,8 @@ export class OmpSubagents {
       (!documentMode && !session.promptSubagent)
     )
       return;
+    const registry = this.sdk.AgentRegistry?.global();
+    const releaseNames = coordinateTaskNames(session.agentOutputManager, registry);
     const children: OmpParentOwner["children"] = new Map();
     const scouts = documentMode ? new Map<string, ScoutAssignment>() : undefined;
     const scoutFrames = documentMode ? new Map<string, SubagentRow["status"]>() : undefined;
@@ -194,18 +193,30 @@ export class OmpSubagents {
         children.set(frame.id, { parentToolCallId: frame.parentToolCallId, status });
       turn.onChatWorkChanged?.();
     });
-    const offMessages =
-      scouts &&
-      bus.on("task:subagent:event", (value) => {
-        const frame = nativeRecord(value);
-        const id = frame?.id;
-        if (typeof id !== "string" || !this.isOwnerJournal(owner)) return;
-        const scout = scouts.get(id);
-        if (!scout || nativeRecord(frame?.event)?.type !== "message_end") return;
-        const ref = this.nativeChild(owner, id);
-        if (!ref?.sessionFile || relative(ref.sessionFile, scoutFile(file, id))) return;
-        owner.onScout?.(scout, true);
-      });
+    const models = new Map<string, string>();
+    const offMessages = bus.on("task:subagent:event", (value) => {
+      const frame = nativeRecord(value);
+      const id = frame?.id;
+      if (typeof id !== "string" || !this.isOwnerJournal(owner)) return;
+      const event = nativeRecord(frame?.event);
+      if (event?.type !== "message_start" && event?.type !== "message_end") return;
+      const scout = scouts?.get(id);
+      const task = children.get(id);
+      if (!task && !scout) return;
+      const ref = this.nativeChild(owner, id);
+      if (!ref?.sessionFile || relative(ref.sessionFile, scoutFile(file, id))) return;
+      const model = modelFromChildEvent(event);
+      const call = scout?.parentToolCallId ?? task?.parentToolCallId;
+      if (model && call) {
+        const key = JSON.stringify([call, id]);
+        if (models.get(key) !== model) {
+          models.set(key, model);
+          turn.onChildModel?.(call, id, model, Boolean(scout));
+        }
+      }
+      if (!scout || event.type !== "message_end") return;
+      owner.onScout?.(scout, true);
+    });
     const owner: OmpParentOwner = {
       key: turn.key,
       scope: turn.scope,
@@ -221,6 +232,7 @@ export class OmpSubagents {
       onScout: turn.onScout,
       scoutFrames,
       detach: () => {
+        releaseNames?.();
         offLifecycle();
         offMessages?.();
         offRoster?.();
@@ -229,11 +241,8 @@ export class OmpSubagents {
       inUse: turn.isParentInUse ?? (() => false),
       active: true,
     };
-    const offRoster = watchOmpChildStatus(
-      this.sdk.AgentRegistry?.global(),
-      owner,
-      turn.onSubagentDirectoryChanged,
-      () => this.isOwnerJournal(owner),
+    const offRoster = watchOmpChildStatus(registry, owner, turn.onSubagentDirectoryChanged, () =>
+      this.isOwnerJournal(owner),
     );
     const offWork = watchChatWork(owner, turn.onChatWorkChanged, () =>
       this.disposeOwner(owner.key, owner, true),
@@ -481,105 +490,8 @@ export class OmpSubagents {
     );
   }
 
-  private readJournal(file: string) {
-    return this.sdk.SessionManager.open(file, undefined, undefined, {
-      readOnly: true,
-      throwIfMissing: true,
-      suppressBreadcrumb: true,
-    });
-  }
-
-  private async canonicalJournal(scope: OmpTurn["scope"], file: string, tui: boolean) {
-    const root = await realpath(
-      tui ? this.sdk.getSessionsDir() : join(this.store.root, "omp-sessions", scope),
-    );
-    const actual = await realpath(file);
-    const fromRoot = relative(root, actual);
-    if (
-      !fromRoot ||
-      fromRoot === ".." ||
-      fromRoot.startsWith(".." + sep) ||
-      isAbsolute(fromRoot) ||
-      !actual.endsWith(".jsonl") ||
-      !(await stat(actual)).isFile()
-    )
-      return;
-    return actual;
-  }
-
-  private async openSubagentTranscript(
-    scope: OmpTurn["scope"],
-    journal: OmpJournal,
-    tui: boolean,
-    assignment: SubagentAssignment,
-  ) {
-    // SDK AgentId 是 basename，而 RPC 名册 ID 永远不会进入文件路径。
-    if (!/^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/.test(assignment.agentId)) return null;
-    try {
-      const parent = await this.canonicalJournal(scope, journal.file, tui);
-      if (!parent) return null;
-      const direct = join(parent.slice(0, -".jsonl".length), `${assignment.agentId}.jsonl`);
-      const child = await realpath(direct);
-      if (relative(direct, child)) return null;
-      const childInfo = await stat(child);
-      if (!childInfo.isFile()) return null;
-      const parentManager = await this.readJournal(parent);
-      let parentId: string;
-      try {
-        const header = parentManager.getHeader();
-        if (!header || (journal.nativeId && header.id !== journal.nativeId)) return null;
-        if (
-          assignment.scout &&
-          (assignment.ambiguous ||
-            journal.nativeId !== header.id ||
-            !scoutId.test(assignment.agentId) ||
-            !scoutJournalStatus(parentManager.getEntries(), assignment.agentId, header.id))
-        )
-          return null;
-        parentId = header.id;
-      } finally {
-        await parentManager.close();
-      }
-      const manager = await this.readJournal(child);
-      let handedOff = false;
-      try {
-        const header = manager.getHeader();
-        if (!header?.id || header.id === parentId || !header.parentSession) return null;
-        if (!(await matchesParentJournal(header.parentSession, parentId, parent))) return null;
-        let hasCallLink = false;
-        for (const entry of manager.getEntries()) {
-          if (entry.type !== "session_init" || entry.parentToolCallId === undefined) continue;
-          if (entry.parentToolCallId !== assignment.parentToolCallId) return null;
-          hasCallLink = true;
-        }
-        // 可重用的 AgentId 在缺少调用级凭据时无法安全绑定多个实际分配。
-        if (!hasCallLink && assignment.ambiguous) return null;
-        const identity: OmpSubagentIdentity = {
-          agentId: assignment.agentId,
-          rootSessionId: parentId,
-          rootSessionFile: parent,
-          sessionId: header.id,
-          leaf: manager.getLeafId(),
-          sessionFile: child,
-        };
-        handedOff = true;
-        return { manager, identity, childInfo };
-      } finally {
-        if (!handedOff) await manager.close();
-      }
-    } catch {
-      // 日志尚未落地、正在切换或不可读：只返回不可用，不传播含路径的 SDK 错误。
-      return null;
-    }
-  }
-
   async readSubagentTranscript(target: OmpSubagentTarget) {
-    const opened = await this.openSubagentTranscript(
-      target.scope,
-      target.journal,
-      target.tui,
-      target,
-    );
+    const opened = await openSubagentTranscript(this.sdk, this.store.root, target);
     if (!opened) return null;
     const { manager, identity, childInfo } = opened;
     try {
@@ -649,16 +561,35 @@ export class OmpSubagents {
 
   async subagentCapability(
     target: OmpSubagentTarget,
-  ): Promise<{ canSend: boolean; status?: SubagentRow["status"] }> {
-    const resolved = await this.targetOwner(target);
-    if (!resolved) return { canSend: false };
-    const { owner, ref } = resolved;
-    const recorded = (target.scout ? owner.scouts : owner.children)?.get(target.agentId)?.status;
-    const status = projectOmpChildStatus(ref, recorded, target.scout);
-    return {
-      canSend: this.canPromptChild(owner, ref, Boolean(target.scout)),
-      ...(status ? { status } : {}),
-    };
+  ): Promise<{ canSend: boolean; status?: SubagentRow["status"]; actualModel?: string }> {
+    const opened = await openSubagentTranscript(this.sdk, this.store.root, target);
+    if (!opened) return { canSend: false };
+    try {
+      const resolved = await this.targetOwner(target, opened.identity);
+      const live = readOmpChildTranscriptState(resolved?.ref);
+      // 只取当前分支的助手消息；辅助调用另记为 model_usage，不参与选择。
+      const actualModel =
+        (live?.message && actualChildModel([live.message])) ||
+        actualChildModel(
+          live?.messages ??
+            opened.manager
+              .getBranchView()
+              .flatMap((entry) =>
+                entry.type === "message" && entry.message ? [entry.message] : [],
+              ),
+        );
+      if (!resolved) return { canSend: false, actualModel };
+      const { owner, ref } = resolved;
+      const recorded = (target.scout ? owner.scouts : owner.children)?.get(target.agentId)?.status;
+      const status = projectOmpChildStatus(ref, recorded, target.scout);
+      return {
+        actualModel,
+        canSend: this.canPromptChild(owner, ref, Boolean(target.scout)),
+        ...(status ? { status } : {}),
+      };
+    } finally {
+      await opened.manager.close().catch(() => {});
+    }
   }
 
   /** 可发送与发送共用同一门禁，已终止的子代理不能被当成未知回执结算。 */
@@ -783,7 +714,7 @@ export class OmpSubagents {
                 if (status) listener(status === "cancelled");
               }),
             readAdmission: async (matches) => {
-              const manager = await this.readJournal(identity.sessionFile);
+              const manager = await readJournal(this.sdk, identity.sessionFile);
               try {
                 if (manager.getHeader()?.id !== identity.sessionId) return;
                 const entries = manager.getBranchView();
@@ -804,7 +735,7 @@ export class OmpSubagents {
         }),
         readLocalOutput: async () => {
           if (!matchesChild()) return;
-          const manager = await this.readJournal(identity.sessionFile);
+          const manager = await readJournal(this.sdk, identity.sessionFile);
           try {
             if (matchesChild() && manager.getHeader()?.id === identity.sessionId)
               return appendedLocalCommandOutput(manager.getBranchView(), identity.leaf);
@@ -827,12 +758,7 @@ export class OmpSubagents {
   private async subagentIdentity(
     target: OmpSubagentTarget,
   ): Promise<OmpSubagentIdentity | undefined> {
-    const opened = await this.openSubagentTranscript(
-      target.scope,
-      target.journal,
-      target.tui,
-      target,
-    );
+    const opened = await openSubagentTranscript(this.sdk, this.store.root, target);
     if (!opened) return;
     try {
       await opened.manager.close();
