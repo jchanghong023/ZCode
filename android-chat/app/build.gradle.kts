@@ -20,8 +20,8 @@ android {
         applicationId = "com.zcode.chat"
         minSdk = 24
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.1.14"
+        versionCode = 16
+        versionName = "0.1.15"
     }
 
     compileOptions {

@@ -8,7 +8,17 @@ import {
   Settings,
   Square,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@zcode/ui/button";
 import {
   DefaultModels,
@@ -41,7 +51,11 @@ import { useConversation } from "./useConversation.js";
 import { ChatSidebarFooter, useChatAppearance } from "./ChatAppearance.js";
 import { useChatViewport } from "./useChatViewport.js";
 import { useSessionNavigation } from "./useSessionNavigation.js";
-import { useRecentSessionFilter, useRecentSessions } from "./useRecentSessions.js";
+import {
+  useRecentSessionFilter,
+  useRecentSessions,
+  useUnreadSessions,
+} from "./useRecentSessions.js";
 
 const connectionLabels = {
   connecting: "正在连接",
@@ -537,6 +551,7 @@ export function ChatApp({
   const input = useChatInput(draftClient, connection, onActivity);
   const { target: selected } = input;
   const selectedId = selected?.sessionId;
+  const unread = useUnreadSessions(connection, selectedId, onActivity);
   useEffect(() => {
     if (!observeTurn || !selectedId || !connection) return;
     const subscription = connection.agent.onDynamicChatTurnState(selectedId)(() => {
@@ -549,6 +564,11 @@ export function ChatApp({
   const { showSessions, setShowSessions, openSessionsButton, closeSessionsButton, gestures } =
     useSessionNavigation(compact, swipeToOpenSessions);
   const filter = useRecentSessionFilter(recent.list, !compact || showSessions);
+  const recentNav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // 反向滚动容器以底部为零点。只在打开或切换筛选时复位，重读列表不打断翻阅。
+    if ((!compact || showSessions) && recentNav.current) recentNav.current.scrollTop = 0;
+  }, [compact, showSessions, filter.enabled]);
   const connectionAction =
     status === "unconfigured" && onConfigureConnection ? (
       <button type="button" onClick={onConfigureConnection}>
@@ -628,40 +648,48 @@ export function ChatApp({
             </div>
           )}
         </div>
-        <nav className="recent-sessions" aria-label="最近会话" tabIndex={compact ? -1 : undefined}>
-          <h2>最近会话</h2>
-          {recent.status === "error" && (
-            <p className="sidebar-notice">
-              无法读取最近会话。
-              <button type="button" onClick={onActivity}>
-                重试
-              </button>
-            </p>
-          )}
-          {/* 尚未配置服务器时不会发起读取，侧栏底部已有「连接电脑」入口。 */}
-          {recent.status === "loading" && status !== "offline" && status !== "unconfigured" && (
-            <p className="sidebar-notice">正在读取会话…</p>
-          )}
-          {recent.status === "ready" && filter.groups.length === 0 && (
-            <p className="sidebar-notice">
-              {filter.enabled ? "近 2 小时没有更新的会话" : "发送消息后，会话会显示在这里。"}
-            </p>
-          )}
-          <ChatRecentSessionGroups
-            showActivityTime={phoneApp && showSessions}
-            groups={filter.groups}
-            selectedId={selectedId}
-            showRunning={recent.showRunning}
-            onCreate={(workspacePath, historyProjectSessionId) => {
-              input.select(null);
-              input.setDirectory(workspacePath, historyProjectSessionId);
-              setShowSessions(false);
-            }}
-            onSelect={(session) => {
-              input.select(session);
-              setShowSessions(false);
-            }}
-          />
+        <nav
+          ref={recentNav}
+          className="recent-sessions"
+          aria-label="最近会话"
+          tabIndex={compact ? -1 : undefined}
+        >
+          <div>
+            <h2>最近会话</h2>
+            {recent.status === "error" && (
+              <p className="sidebar-notice">
+                无法读取最近会话。
+                <button type="button" onClick={onActivity}>
+                  重试
+                </button>
+              </p>
+            )}
+            {/* 尚未配置服务器时不会发起读取，侧栏底部已有「连接电脑」入口。 */}
+            {recent.status === "loading" && status !== "offline" && status !== "unconfigured" && (
+              <p className="sidebar-notice">正在读取会话…</p>
+            )}
+            {recent.status === "ready" && filter.groups.length === 0 && (
+              <p className="sidebar-notice">
+                {filter.enabled ? "近 2 小时没有更新的会话" : "发送消息后，会话会显示在这里。"}
+              </p>
+            )}
+            <ChatRecentSessionGroups
+              showActivityTime={phoneApp && showSessions}
+              groups={filter.groups}
+              selectedId={selectedId}
+              showRunning={recent.showRunning}
+              unread={unread}
+              onCreate={(workspacePath, historyProjectSessionId) => {
+                input.select(null);
+                input.setDirectory(workspacePath, historyProjectSessionId);
+                setShowSessions(false);
+              }}
+              onSelect={(session) => {
+                input.select(session);
+                setShowSessions(false);
+              }}
+            />
+          </div>
         </nav>
         <ChatSidebarFooter
           appearance={appearance}

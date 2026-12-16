@@ -16,6 +16,7 @@ request_mapping:
           {%- if prompt == "Chat E2E controls slow turn" -%}chat-slow
           {%- elif prompt == "Chat E2E Android layout slow turn" -%}chat-layout-slow
           {%- elif prompt == "Chat E2E controls finite stream" -%}chat-finite-stream
+          {%- elif prompt == "Chat E2E unread failed turn" -%}chat-unread-error
           {%- elif prompt == "Chat E2E Markdown artifact examples" -%}chat-markdown-artifact-examples
           {%- elif prompt == "Chat E2E Markdown wide table and large diagram" -%}chat-markdown-wide-table
           {%- elif prompt == "Chat E2E later receipt slow turn" -%}chat-receipt-slow
@@ -69,7 +70,9 @@ scenarios:
   dir: openai
   key: >-
     {%- import "response.j2" as response -%}
-    {%- if browser_observable | default(value="") != "" -%}
+    {%- if browser_observable == "chat-unread-error" -%}
+      unexpected
+    {%- elif browser_observable | default(value="") != "" -%}
       browser-observables
     {%- elif json.stream | default(value=false) -%}
       {%- set stage = response::stage(req=json) -%}

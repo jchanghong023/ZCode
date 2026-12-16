@@ -992,6 +992,11 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       const recent = active.getByRole("navigation", { name: "最近会话" });
       const time = recent.locator('button[aria-current="true"] time');
       await expect(time).toBeVisible();
+      await expect(recent.getByRole("listitem").last().getByRole("button")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+      await expect(time).toBeInViewport({ ratio: 1 });
       await active.getByLabel("聊天外观").selectOption("dark");
       // 仅推进测试 WebView 的本地日历，服务端排序与日志时间不变。
       const dates = await time.evaluate((element) => {

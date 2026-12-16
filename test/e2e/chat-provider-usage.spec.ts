@@ -59,10 +59,15 @@ test("项目列表滚动不移走额度入口；按账号查周期、手动刷�
       body: await sidebar.screenshot(),
       contentType: "image/png",
     });
-    const bottom = sessions.last();
-    if (isMobile) await revealByTouch(recent, bottom);
-    else await bottom.scrollIntoViewIfNeeded();
-    expect(await recent.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    const latest = sessions.last();
+    const oldest = sessions.first();
+    await expect(latest).toHaveAccessibleName("额度验收项目 10");
+    await expect(latest).toBeInViewport({ ratio: 1 });
+    await expect(oldest).not.toBeInViewport();
+    if (isMobile) await revealByTouch(recent, oldest);
+    else await oldest.scrollIntoViewIfNeeded();
+    await expect(oldest).toBeInViewport({ ratio: 1 });
+    await expect(latest).not.toBeInViewport();
     expect(await expectTouchTarget(trigger, isMobile ? 48 : 0)).toEqual(before);
     expect(await expectTouchTarget(filter, isMobile ? 48 : 0)).toEqual(position);
     expect(calls()).toBe(0);

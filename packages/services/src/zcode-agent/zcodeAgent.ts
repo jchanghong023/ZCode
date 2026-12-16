@@ -207,6 +207,9 @@ export interface RecentChatSession extends Pick<
   running: boolean;
 }
 
+/** 仅正常完成携带会话标识；开始、中断和删除仍只通知重读。 */
+export type RecentChatChange = { completedSessionId: string } | void;
+
 export interface RecentChatDirectory {
   sessions: [RecentChatSession, ...RecentChatSession[]];
 }
@@ -215,9 +218,9 @@ export interface IZCodeAgentService {
   listRecentAIReqDiscussions?(): Promise<AIReqRecentDiscussion[]>;
   /** 独立聊天连接中有历史的最近目录与会话，最多十个目录、每组四条。 */
   listRecentChatSessions?(): Promise<RecentChatDirectory[]>;
-  /** 独立聊天连接在握手后监听；通知仅使最近列表失效。 */
+  /** 独立聊天连接在握手后监听。 */
   onDynamicChatTurnState?(sessionId: string): Event<ChatTurnState | null>;
-  onDynamicRecentChatSessionsChanged?(): Event<void>;
+  onDynamicRecentChatSessionsChanged?(): Event<RecentChatChange>;
   /** Composer Skill 引用 catalog；带 sessionId 时读取该 runtime 的冻结快照。 */
   getSkillReferenceCatalog(
     params: ZCodeAgentSkillReferenceCatalogParams,

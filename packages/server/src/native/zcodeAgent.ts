@@ -54,6 +54,7 @@ import type { ModelLevelsView } from "@zcode/services";
 import type {
   IZCodeAgentService,
   ChatTurnState,
+  RecentChatChange,
   RecentChatDirectory,
   RecentChatSession,
   WebAIReqAgent,
@@ -275,7 +276,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   private readonly conversationSubs = new Map<string, ConversationSubscription>();
   private readonly chatTurns = new WeakMap<SessionRecord, ChatTurnState>();
   private readonly chatTurnChanged = new Emitter<SessionRecord>();
-  private readonly recentChatSessionsChanged: Emitter<void> | undefined;
+  private readonly recentChatSessionsChanged: Emitter<RecentChatChange> | undefined;
 
   private readonly commandResults = new Map<string, { digest: string; ack: CommandAck }>();
   private readonly subagentDecisions = new Map<
@@ -319,7 +320,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     private readonly production: ProductionNativeOptions,
   ) {
     this.storage = new NativeStorage(production.store, standalone ? "chat" : "team");
-    this.recentChatSessionsChanged = standalone ? new Emitter<void>() : undefined;
+    this.recentChatSessionsChanged = standalone ? new Emitter<RecentChatChange>() : undefined;
     this.storage.restore(runtime.sessions, this.commandResults, this.uploads, this.attachments);
     if (!business) return;
     for (const session of runtime.sessions.values()) {
@@ -413,9 +414,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     return emitter.event;
   }
 
-  private invalidateRecentChatSessions(): void {
+  private invalidateRecentChatSessions(change?: RecentChatChange): void {
     const emitter = this.recentChatSessionsChanged;
-    if (emitter) this.storage.afterCommit(() => emitter.fire());
+    if (emitter) this.storage.afterCommit(() => emitter.fire(change));
   }
 
   async listRecentAIReqDiscussions(...args: unknown[]) {
@@ -1639,7 +1640,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     this.patchExecution(session);
     this.maybeStartFollowUp(session);
     this.publishChatTurn(session);
-    this.invalidateRecentChatSessions();
+    this.invalidateRecentChatSessions({ completedSessionId: session.sessionId });
   }
 
   // ── 会话与命令 ──

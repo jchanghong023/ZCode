@@ -165,8 +165,15 @@ button.workspace-chip:focus-visible,
   border-color: var(--focus);
 }
 .recent-sessions {
+  /* 仅滚动起点在底部；内容保持正常文档流，键盘顺序和显示顺序一致。 */
+  display: flex;
+  flex-direction: column-reverse;
   overflow: auto;
-  padding: 3px 12px 20px;
+  padding: 3px 12px 12px;
+}
+.recent-sessions > div {
+  flex: none;
+  min-width: 0;
 }
 .recent-sessions h2 {
   margin: 8px 8px 15px;
@@ -222,6 +229,9 @@ button.workspace-chip:focus-visible,
   color: var(--focus);
   font-size: var(--text-ui-sm);
   white-space: nowrap;
+}
+.chat-session-status[data-unread="true"] {
+  color: var(--success);
 }
 /* 相同的长路径前缀会淹没项目名。只反转省略方向，路径本身仍从左向右读。 */
 .chat-path {
@@ -1168,15 +1178,14 @@ button.workspace-chip:focus-visible,
   }
 
   @container chat-shell (max-height: 360px) {
-    /* 顶部操作和连接状态不能挤没列表；矮屏改由侧栏统一滚动。 */
+    /* 至少留出一条两行标题的触控空间，放不下的底部操作仍可滚动到达。 */
     .chat-sidebar {
-      grid-template-rows: none;
-      grid-auto-rows: max-content;
+      grid-template-rows: auto minmax(80px, 1fr) auto;
       overflow-y: auto;
     }
 
     .recent-sessions {
-      overflow: visible;
+      padding-bottom: 6px;
     }
   }
 }

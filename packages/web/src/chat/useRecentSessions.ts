@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from "react";
 import type { RecentChatDirectory } from "@zcode/client/agent";
 import type { AgentConnection } from "./useAgentConnection.js";
 
 const emptyRecentSessions: RecentChatDirectory[] = [];
 
 const twoHours = 2 * 60 * 60 * 1000;
+const filterKey = "zcode.chat.recentOnly";
 
 export function useRecentSessionFilter(list: RecentChatDirectory[], visible: boolean) {
-  const [enabled, setEnabled] = useState(false);
+  // 重启会重建页面，只恢复开关，时间范围仍按当前时刻计算。
+  const [enabled, setEnabled] = useState(() => {
+    try {
+      return localStorage.getItem(filterKey) === "true";
+    } catch {
+      return false;
+    }
+  });
   const [, refresh] = useState(0);
   const active = enabled && visible;
   const groups: RecentChatDirectory[] = active ? [] : list;
@@ -45,7 +53,51 @@ export function useRecentSessionFilter(list: RecentChatDirectory[], visible: boo
     };
   }, [active, expiresAt]);
 
-  return { groups, enabled, toggle: () => setEnabled((value) => !value) };
+  function toggle() {
+    const next = !enabled;
+    setEnabled(next);
+    try {
+      localStorage.setItem(filterKey, String(next));
+    } catch {
+      // 浏览器禁用本地存储时，仍保留本页选择。
+    }
+  }
+
+  return { groups, enabled, toggle };
+}
+
+export function useUnreadSessions(
+  connection: AgentConnection | null,
+  selectedId: string | undefined,
+  invalidate: () => void,
+) {
+  const [unread, setUnread] = useState(() => new Set<string>());
+  const completed = useEffectEvent((id: string) => {
+    if (id !== selectedId) {
+      setUnread((current) => (current.has(id) ? current : new Set(current).add(id)));
+    }
+  });
+
+  // 在最近列表首次读取前订阅。切换会话只改变已读判断，不重建订阅。
+  useLayoutEffect(() => {
+    if (!connection) return;
+    const listener = connection.agent.onDynamicRecentChatSessionsChanged()((change) => {
+      if (change) completed(change.completedSessionId);
+      invalidate();
+    });
+    return () => listener.dispose();
+  }, [connection, invalidate]);
+
+  useLayoutEffect(() => {
+    if (!selectedId) return;
+    setUnread((current) => {
+      if (!current.has(selectedId)) return current;
+      const next = new Set(current);
+      next.delete(selectedId);
+      return next;
+    });
+  }, [selectedId]);
+  return unread;
 }
 
 export function useRecentSessions(connection: AgentConnection | null) {
@@ -62,12 +114,6 @@ export function useRecentSessions(connection: AgentConnection | null) {
     return [...paths];
   }, [list]);
   const invalidate = useCallback(() => refresh((previous) => previous + 1), []);
-  useEffect(() => {
-    if (!connection) return;
-    // 先监听再读；不订阅各会话的正文，也不靠当前会话的回合状态推断列表。
-    const listener = connection.agent.onDynamicRecentChatSessionsChanged()(invalidate);
-    return () => listener.dispose();
-  }, [connection, invalidate]);
   useEffect(() => {
     if (!connection) return;
     let active = true;

@@ -237,13 +237,6 @@
   --chat-touch-target: 48px;
 }
 
-/* 短横屏用侧栏整体滚动，内容不足一屏时仍让连接状态贴底。 */
-@container chat-shell (max-height: 360px) {
-  .android-chat .chat-sidebar {
-    grid-template-rows: max-content minmax(max-content, 1fr) max-content;
-  }
-}
-
 .android-chat .chat-appearance {
   border-radius: var(--radius-lg);
   outline-offset: -2px;

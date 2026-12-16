@@ -146,6 +146,7 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
   const target = session(page, targetTitle);
   const idle = session(page, idleTitle);
   const running = (row: Locator) => row.getByText("运行中", { exact: true });
+  const unread = target.getByText("未阅读", { exact: true });
 
   async function expectRows(active: boolean) {
     await expect(target).toBeVisible();
@@ -198,6 +199,8 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
     await openRecent(page, isMobile);
     await expect(idle).toHaveAttribute("aria-current", "true");
     await expectRows(false);
+    await expect(unread).toHaveCount(0);
+    await expect(idle).not.toHaveAccessibleDescription("未阅读");
 
     try {
       // Use the 60s stream for reload and the screenshot, then stop it explicitly.
@@ -225,6 +228,13 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
       await expect(executor.stop).toBeHidden();
       await expect(stoppedTurn.getByText(terminal)).toHaveCount(0);
       await expectRows(false);
+      await expect(unread).toHaveCount(0);
+
+      const failedPrompt = "Chat E2E unread failed turn";
+      await pressSend(executor, failedPrompt, isMobile);
+      await expect(executor.turn(failedPrompt).getByText(/本轮执行未完成/)).toBeVisible();
+      await expectRows(false);
+      await expect(unread).toHaveCount(0);
 
       // The same subscribed list must also clear on natural completion.
       await pressSend(executor, slowPrompt, isMobile);
@@ -233,6 +243,44 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
       await expect(completedTurn.getByText(terminal)).toBeVisible({ timeout: 30_000 });
       await expect(executor.stop).toBeHidden();
       await expectRows(false);
+      await expect(target).toHaveAccessibleDescription("未阅读");
+      await expect(unread).toBeInViewport({ ratio: 1 });
+      await openRecent(executionPage, isMobile);
+      await expect(session(executionPage, targetTitle)).toHaveAttribute("aria-current", "true");
+      await expect(session(executionPage, targetTitle)).not.toHaveAccessibleDescription("未阅读");
+      await closeRecent(executionPage, isMobile);
+      const filter = page.getByRole("button", { name: "近 2 小时", exact: true });
+      await activate(filter, isMobile, 48);
+      await expect(unread).toBeVisible();
+      await testInfo.attach("未阅读", { body: await project(page).screenshot(), contentType: "image/png" });
+
+      // 同一会话再次运行时，运行标记优先，不丢失上一条未读回复。
+      await pressSend(executor, layoutSlowPrompt, isMobile);
+      await expectRows(true);
+      await expect(unread).toHaveCount(0);
+      await activate(executor.stop, isMobile, 48);
+      await expect(executor.stop).toBeHidden();
+      await expect(target).toHaveAccessibleDescription("未阅读");
+      await activate(target, isMobile, 48);
+      await expect(observer.turn(slowPrompt).getByText(terminal)).toBeVisible();
+      await openRecent(page, isMobile);
+      await expect(unread).toHaveCount(0);
+      await closeRecent(page, isMobile);
+
+      // 本页发出后切换到另一会话，列表关闭期间也能收到完成通知。
+      await pressSend(observer, finiteStreamPrompt, isMobile);
+      await waitForStream(observer, finiteStreamPrompt);
+      await openRecent(page, isMobile);
+      await activate(idle, isMobile, 48);
+      await expect(observer.turn(idleTitle).getByText(ordinaryReply)).toBeVisible();
+      await openRecent(page, isMobile);
+      await expect(unread).toBeVisible({ timeout: 20_000 });
+      await activate(target, isMobile, 48);
+      await expect(observer.turn(finiteStreamPrompt).getByText(terminal)).toBeVisible();
+      await openRecent(page, isMobile);
+      await activate(idle, isMobile, 48);
+      await openRecent(page, isMobile);
+      await expect(unread).toHaveCount(0);
     } finally {
       if (await executor.stop.isVisible()) {
         await activate(executor.stop, isMobile);

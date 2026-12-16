@@ -29,6 +29,7 @@ export function ChatRecentSessionGroups({
   groups,
   selectedId,
   showRunning,
+  unread,
   showActivityTime,
   onCreate,
   onSelect,
@@ -36,13 +37,15 @@ export function ChatRecentSessionGroups({
   groups: readonly RecentChatDirectory[];
   selectedId: string | undefined;
   showRunning: boolean;
+  unread: ReadonlySet<string>;
   showActivityTime?: boolean;
   onCreate: (workspacePath: string, historyProjectSessionId: string) => void;
   onSelect: (session: RecentChatDirectory["sessions"][number]) => void;
 }) {
   const day = useSyncExternalStore(showActivityTime ? watchDay : noSubscription, localDay);
   const today = new Date(day);
-  return groups.map(({ sessions }) => {
+  // 只反转渲染结果，保留服务端选出的最近范围及新建任务的来源会话。
+  const projects = groups.map(({ sessions }) => {
     const { workspacePath, sessionId: historyProjectSessionId } = sessions[0];
     return (
       <section className="directory-group" key={workspacePath}>
@@ -66,53 +69,61 @@ export function ChatRecentSessionGroups({
           </Button>
         </div>
         <ul>
-          {sessions.map((session) => {
-            const title = session.title || "会话";
-            const runningId =
-              showRunning && session.running
-                ? `chat-session-running-${session.sessionId}`
-                : undefined;
-            const time =
-              showActivityTime && !runningId
-                ? formatSessionActivityTime(session.lastActivityAt, today)
-                : "";
-            const timeId = time ? `chat-session-time-${session.sessionId}` : undefined;
-            return (
-              <li key={session.sessionId}>
-                <button
-                  type="button"
-                  title={session.title}
-                  aria-label={title}
-                  aria-describedby={runningId ?? timeId}
-                  aria-current={session.sessionId === selectedId ? "true" : undefined}
-                  onClick={() => onSelect(session)}
-                >
-                  <MessageSquare size={14} aria-hidden="true" />
-                  <span
-                    className={showActivityTime ? "min-w-0 flex-1 truncate" : "chat-session-title"}
+          {sessions
+            .map((session) => {
+              const title = session.title || "会话";
+              const running = showRunning && session.running;
+              const status = running ? "运行中" : unread.has(session.sessionId) ? "未阅读" : "";
+              const time =
+                showActivityTime && !status
+                  ? formatSessionActivityTime(session.lastActivityAt, today)
+                  : "";
+              const descriptionId =
+                status || time ? `chat-session-status-${session.sessionId}` : undefined;
+              return (
+                <li key={session.sessionId}>
+                  <button
+                    type="button"
+                    title={session.title}
+                    aria-label={title}
+                    aria-describedby={descriptionId}
+                    aria-current={session.sessionId === selectedId ? "true" : undefined}
+                    onClick={() => onSelect(session)}
                   >
-                    {title}
-                  </span>
-                  {time && (
-                    <time
-                      id={timeId}
-                      dateTime={new Date(session.lastActivityAt).toISOString()}
-                      className="shrink-0 whitespace-nowrap text-ui-sm font-normal tabular-nums text-foreground-subtle"
+                    <MessageSquare size={14} aria-hidden="true" />
+                    <span
+                      className={
+                        showActivityTime ? "min-w-0 flex-1 truncate" : "chat-session-title"
+                      }
                     >
-                      {time}
-                    </time>
-                  )}
-                  {runningId && (
-                    <span className="chat-session-status" id={runningId}>
-                      运行中
+                      {title}
                     </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
+                    {time && (
+                      <time
+                        id={descriptionId}
+                        dateTime={new Date(session.lastActivityAt).toISOString()}
+                        className="shrink-0 whitespace-nowrap text-ui-sm font-normal tabular-nums text-foreground-subtle"
+                      >
+                        {time}
+                      </time>
+                    )}
+                    {status && (
+                      <span
+                        className="chat-session-status"
+                        data-unread={!running}
+                        id={descriptionId}
+                      >
+                        {status}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })
+            .reverse()}
         </ul>
       </section>
     );
   });
+  return projects.reverse();
 }
