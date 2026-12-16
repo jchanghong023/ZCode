@@ -16,6 +16,8 @@ UT 从消费者可观察的行为编写断言，通过可控 Promise 和公开�
 
 ## 无头浏览器 E2E
 
+待验收：[OMP SDK 跨会话同名子代理专项清单（6 项）](omp-cross-session/tasks.md)。普通子代理用例通过不代表跨会话同名并发已验证。
+
 首次准备：
 
 1. 安装工程依赖，执行 `bun run test:e2e:install` 安装 Chromium Headless Shell。Linux 主机还需 [Playwright 系统依赖](https://playwright.dev/docs/browsers#install-system-dependencies)。
