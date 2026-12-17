@@ -40,6 +40,8 @@ binding.Makefile
 
 # 本地临时下载缓存
 /.tmp/
+# 全仓功能审查报告
+/build/review/
 # Python 字节码
 __pycache__/
 *.pyc
