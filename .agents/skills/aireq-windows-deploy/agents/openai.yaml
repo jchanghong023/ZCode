@@ -1,0 +1,4 @@
+interface:
+  display_name: "AIReq Windows 服务部署"
+  short_description: "打包 AIReq，首次安装或升级 Windows 服务，验证运行并支持回退"
+  default_prompt: "请用 $aireq-windows-deploy 打包当前代码，检测目标机上的 AIReq 服务，首次安装或保留配置升级，并验证启动结果。"
