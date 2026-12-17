@@ -12,6 +12,12 @@ import type { ReactNode } from "react";
 import { getV4ClientId, logger } from "@zcode/ui";
 import "./styles.css";
 import { connectViaWebSocket } from "@zcode/client";
+import { connectFreeDiscussion } from "@zcode/client/agent";
+import {
+  FreeDiscussion,
+  initializeChatConnection,
+  type ChatConnectionFactory,
+} from "./chat/index.js";
 import { createUuid } from "@zcode/shared";
 
 import { EmployeeEntry, createEmployeeEntry, type EmployeeEntryConnection } from "./auth/index.js";
@@ -143,6 +149,17 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
   // 修复原因：断线只替换 accessor 并重读，不卸载未发送草稿与业务工作区。
   let currentServices: Awaited<ReturnType<typeof connectViaWebSocket>> | undefined;
 
+  const connectDiscussion: ChatConnectionFactory = async ({ clientId, signal, onClose }) => {
+    const url = new URL(bootstrap.wsUrl);
+    url.searchParams.set("employeeId", employeeNumber);
+    url.searchParams.set("clientId", clientId);
+    url.searchParams.set("pageId", pageId);
+    return initializeChatConnection(
+      clientId,
+      await connectFreeDiscussion(url.toString(), { signal, onClose }),
+    );
+  };
+
   const renderApp = (connected: boolean) => {
     if (!currentServices) return;
     connectionNotice = null;
@@ -150,6 +167,16 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
       <AIReqWebApplication
         key={employeeNumber}
         services={currentServices}
+        freeDiscussion={(active, newSessionKey, theme) => (
+          <FreeDiscussion
+            clientId={webClientId}
+            theme={theme}
+            active={active}
+            newSessionKey={newSessionKey}
+            connect={connectDiscussion}
+            employeeId={employeeNumber}
+          />
+        )}
         platform={platform}
         clientId={webClientId}
         connected={connected}

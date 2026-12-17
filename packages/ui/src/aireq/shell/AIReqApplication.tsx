@@ -103,7 +103,10 @@ export function AIReqApplication(props: AIReqApplicationProps) {
                             <EmployeeAvatarTemplate.Provider
                               value={props.employeeAvatarUrlTemplate}
                             >
-                              <AIReqShell onLogout={props.operator.leave} />
+                              <AIReqShell
+                                onLogout={props.operator.leave}
+                                freeDiscussion={props.freeDiscussion}
+                              />
                             </EmployeeAvatarTemplate.Provider>
                           </V4BaseConnectionContext.Provider>
                         </AIReqProvider>

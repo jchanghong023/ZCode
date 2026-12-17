@@ -101,6 +101,7 @@ export interface TuiChatSummary {
   file: string;
   directory: string;
   title: string;
+  customTitle: boolean;
   createdAt: number;
   lastActivityAt: number;
 }
@@ -162,7 +163,11 @@ export class TuiChatHistory {
     return source.root === this.root;
   }
 
-  async list(projectLimit: number, sessionLimit: number): Promise<TuiChatSummary[]> {
+  async list(
+    projectLimit: number,
+    sessionLimit: number,
+    onlyDirectory?: string,
+  ): Promise<TuiChatSummary[]> {
     const root = await realpath(this.root).catch(() => undefined);
     if (!root) return [];
     // SDK 的 TUI 列表会将置顶提到最前；Web 按实际活动排序，不沿用置顶。
@@ -183,7 +188,7 @@ export class TuiChatHistory {
       if (seen.has(sessionId)) continue;
       if (!paths.has(info.cwd)) paths.set(info.cwd, await projectDirectory(info.cwd));
       const directory = paths.get(info.cwd);
-      if (!directory) continue;
+      if (!directory || (onlyDirectory !== undefined && directory !== onlyDirectory)) continue;
       const count = projects.get(directory);
       if (count === sessionLimit || (count === undefined && projects.size === projectLimit))
         continue;
@@ -196,6 +201,7 @@ export class TuiChatHistory {
         file,
         directory,
         title: (customTitle || info.firstMessage.trim()).replace(/\s+/gu, " ").slice(0, 120),
+        customTitle: Boolean(customTitle),
         createdAt,
         lastActivityAt,
       });

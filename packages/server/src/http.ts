@@ -39,6 +39,8 @@ import {
 import {
   WEB_AIREQ_AGENT_EVENTS,
   WEB_AIREQ_AGENT_METHODS,
+  FREE_DISCUSSION_AGENT_EVENTS,
+  FREE_DISCUSSION_PROTOCOL,
   WEB_CHAT_AGENT_EVENTS,
   WEB_CHAT_AGENT_METHODS,
 } from "@zcode/services/zcode-agent";
@@ -64,6 +66,7 @@ import {
 type ConnectionData = (
   | {
       kind: "aireq";
+      discussion: boolean;
       identity: AIReqIdentity;
       ip: string | null;
       pageId?: string;
@@ -159,6 +162,40 @@ const chatExposure: ServiceExposurePolicy = {
     publicService(IZCodeAgentService, WEB_CHAT_AGENT_METHODS, WEB_CHAT_AGENT_EVENTS),
   ]),
 };
+
+const discussionExposure: ServiceExposurePolicy = {
+  allowedMembers: new Map([
+    publicService(IFileService, ["searchWorkspaceFiles"]),
+    publicService(IProjectService, ["readTree"]),
+    publicService(IModelSelectionService, [...WEB_MODEL_SELECTION_METHODS, "getModelLevels"]),
+    publicService(IZCodeAgentService, WEB_CHAT_AGENT_METHODS, FREE_DISCUSSION_AGENT_EVENTS),
+  ]),
+};
+
+function setupChatChannelServer(
+  socket: ISocket,
+  services: ServiceCollection,
+  connection: Parameters<typeof bindWebChatConnection>[1],
+) {
+  const overrides = new Map<string, unknown>();
+  for (const descriptor of [
+    IZCodeAgentService,
+    IModelSelectionService,
+    IFileService,
+    IProjectService,
+  ]) {
+    overrides.set(
+      descriptor.channelName,
+      bindWebChatConnection(services.get<object>(descriptor), connection),
+    );
+  }
+  setupChannelServer(
+    socket,
+    services,
+    overrides,
+    connection.discussion ? discussionExposure : chatExposure,
+  );
+}
 
 let nextBroadcastSourceId = 0;
 
@@ -287,6 +324,8 @@ export interface HttpServerOptions {
   host?: string;
   port?: number;
   chatServices: ServiceCollection;
+  discussionServices: ServiceCollection;
+  discussionDirectory: string;
   /** 启动时颁发给同实例 Vite 的转发凭据，仅用于在线名单 IP。 */
   webProxyToken?: string;
   /** 生产模式：托管 packages/web 构建产物并开启 SPA fallback。 */
@@ -469,6 +508,7 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
   app.get("/ws", (c) => {
     const query = new URL(c.req.url).searchParams;
     const allowedQuery = new Set(["employeeId", "clientId", "pageId"]);
+    const discussion = c.req.header("Sec-WebSocket-Protocol") === FREE_DISCUSSION_PROTOCOL;
     const pageId = query.get("pageId") ?? undefined;
     if ([...query.keys()].some((key) => !allowedQuery.has(key) || query.getAll(key).length !== 1)) {
       return c.json({ error: { code: "INVALID_ARGUMENT", message: "连接参数无效。" } }, 400);
@@ -504,10 +544,12 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
         peer = proxyPeer;
     }
     const ip = presenceIP(peer);
+    if (discussion) c.header("Sec-WebSocket-Protocol", FREE_DISCUSSION_PROTOCOL);
     if (
       c.env.server.upgrade(c.req.raw, {
         data: {
           kind: "aireq",
+          discussion,
           identity,
           ip,
           pageId,
@@ -597,25 +639,9 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
         ws.data.transport = transport;
         try {
           if (ws.data.kind === "chat") {
-            const agent = bindWebChatConnection(
-              options.chatServices.get(IZCodeAgentService),
-              ws.data.clientId,
-            );
-            const overrides = new Map<string, unknown>([
-              [IZCodeAgentService.channelName, agent],
-              [
-                IModelSelectionService.channelName,
-                bindWebChatConnection(
-                  options.chatServices.get(IModelSelectionService),
-                  ws.data.clientId,
-                ),
-              ],
-              [
-                IFileService.channelName,
-                bindWebChatConnection(options.chatServices.get(IFileService), ws.data.clientId),
-              ],
-            ]);
-            setupChannelServer(transport.socket, options.chatServices, overrides, chatExposure);
+            setupChatChannelServer(transport.socket, options.chatServices, {
+              clientId: ws.data.clientId,
+            });
           } else {
             const { identity, ip, pageId, employeeNumber } = ws.data;
             const checkAdmission = () => {
@@ -630,6 +656,17 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
             if (!checkAdmission()) return;
             const listener = onSystemAllowlistChanged(checkAdmission);
             ws.data.leaveAllowlist = () => listener.dispose();
+            if (ws.data.discussion) {
+              // 同一工作台的第二条连接只观察会话，不重复登记在线人数。
+              setupChatChannelServer(transport.socket, options.discussionServices, {
+                clientId: identity.clientId,
+                discussion: {
+                  employeeId: identity.employeeId,
+                  directory: options.discussionDirectory,
+                },
+              });
+              return;
+            }
             ws.data.leavePresence = registerAIReqConnection(services, identity, ip);
             setupAIReqChannelServer(transport.socket, services, identity, pageId);
           }

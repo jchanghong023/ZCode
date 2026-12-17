@@ -98,8 +98,8 @@ test("Windows：跨项目恢复 259/260 字符原生桶中的会话并续写原�
   async function assertRecent(order: string[], alphaOrder: string[]) {
     await openRecent(page, isMobile);
     await expect(directoryHeading(alpha).or(directoryHeading(beta))).toHaveText(order);
-    await expect(directorySessions(alpha)).toHaveText(alphaOrder);
-    await expect(directorySessions(beta)).toHaveText([...betaPrompts]);
+    await expect(directorySessions(alpha).locator(".chat-session-title")).toHaveText(alphaOrder);
+    await expect(directorySessions(beta).locator(".chat-session-title")).toHaveText([...betaPrompts]);
     await closeRecent(page, isMobile);
   }
 
@@ -294,7 +294,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
   await composer.fill(savedDraft);
   await openRecent(page, isMobile);
   await expect(projects).toHaveText(projectOrder);
-  await expect(sessions).toHaveText(sessionOrder);
+  await expect(sessions.locator(".chat-session-title")).toHaveText(sessionOrder);
   await expect(sessions.last()).toBeInViewport({ ratio: 1 });
   await expect(projects.first()).not.toBeInViewport();
   await testInfo.attach("最新项目和会话在底部", {
@@ -339,7 +339,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
     await observer.keyboard.press("Space");
     await expect(filter).toHaveAttribute("aria-pressed", "true");
     await expect(filteredProjects).toHaveText([primary]);
-    await expect(filteredSessions).toHaveText([sessionOrder.at(-1)!]);
+    await expect(filteredSessions).toHaveAccessibleName(sessionOrder.at(-1)!);
     await expect(filteredSessions).toBeInViewport({ ratio: 1 });
     await observer.clock.fastForward(1);
     await observer.clock.resume();
@@ -372,19 +372,19 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
   await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
   await openRecent(page, isMobile);
   await expect(projects).toHaveText(projectOrder);
-  await expect(sessions).toHaveText(afterResume);
+  await expect(sessions.locator(".chat-session-title")).toHaveText(afterResume);
 
   const unfiltered =
     await test.step("旧会话更新后重新出现，刷新和重开保留筛选选择而非旧结果", async () => {
       await expect(filteredProjects).toHaveText([primary]);
       await expect(filteredSessions).toHaveCount(1);
       await expect(filteredSessions).toHaveAccessibleName(resumed);
-      await expect(filteredSessions).toHaveAccessibleDescription("未阅读");
+      await expect(filteredSessions).toHaveAccessibleDescription(/^未阅读(?: |$)/);
       await observer.reload();
       await openRecent(observer, isMobile);
       await expect(filter).toHaveAttribute("aria-pressed", "true");
-      await expect(filteredSessions).toHaveText([resumed]);
-      await expect(filteredSessions).not.toHaveAccessibleDescription("未阅读");
+      await expect(filteredSessions).toHaveAccessibleName(resumed);
+      await expect(filteredSessions).not.toHaveAccessibleDescription(/^未阅读/);
       await observer.close();
 
       await observerContext.clock.fastForward(2 * 60 * 60 * 1000);
@@ -431,7 +431,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
   await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
   await openRecent(page, isMobile);
   await expect(projects).toHaveText([...projectOrder.slice(1), promotedProject]);
-  await expect(oldest).toHaveAccessibleDescription("未阅读");
+  await expect(oldest).toHaveAccessibleDescription(/^未阅读(?: |$)/);
   await expect(history.getByRole("heading", { level: 3 }).last()).toHaveText(promotedProject);
   await expect(earlier).toBeInViewport();
   await expect(oldest).not.toBeInViewport();
@@ -441,7 +441,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
     await expect(oldest).toBeInViewport({ ratio: 1 });
   }
   await unfiltered.close();
-  await expect(sessions).toHaveText(afterResume);
+  await expect(sessions.locator(".chat-session-title")).toHaveText(afterResume);
 
   await activate(page.getByRole("button", { name: "新建会话", exact: true }), isMobile);
   if (isMobile) await expect(recent).toBeHidden();
@@ -457,7 +457,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
   await expect(composer).toHaveText(savedDraft);
   await openRecent(page, isMobile);
   await expect(projectPicker(page, isMobile)).toHaveAccessibleName(`选择项目：${primary}`);
-  await expect(sessions).toHaveText(afterResume);
+  await expect(sessions.locator(".chat-session-title")).toHaveText(afterResume);
   await closeRecent(page, isMobile);
 
   const firstTaskMessage = "Chat cap primary 7";
@@ -465,7 +465,10 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
   await activate(chat.getByRole("button", { name: "发送消息", exact: true }), isMobile);
   await expect(timeline.getByText(replyText, { exact: true })).toBeVisible();
   await openRecent(page, isMobile);
-  await expect(sessions).toHaveText([...afterResume.slice(1), firstTaskMessage]);
+  await expect(sessions.locator(".chat-session-title")).toHaveText([
+    ...afterResume.slice(1),
+    firstTaskMessage,
+  ]);
 
   await test.step("不在最近 10×4 的旧 # 候选可显式打开并看到原日志正文", async () => {
     expect(sessionOrder).not.toContain(primaryPrompts[0]);

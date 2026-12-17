@@ -4,13 +4,10 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { get } from "node:http";
 import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-// 启动器与 ST 一并检查，静态导入沿用 NodeNext 的 JS 扩展名。
-import { developmentPaths } from "../../../scripts/start-production.js";
-import { prepareVidaiMockOmpProfile } from "../../../scripts/vidaimock.js";
-import { seedAnonymousAllowlist } from "../../anonymous-allowlist.js";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const host = "127.0.0.1";
@@ -234,6 +231,13 @@ async function prepareZone(
   zone: Zone,
   env: NodeJS.ProcessEnv,
 ): Promise<NodeJS.ProcessEnv> {
+  // 测试进程复用启动器，但仅原生 Bun 启动路径才能加载依赖 import.meta.dir 的配置生成器。
+  const [{ developmentPaths }, { prepareVidaiMockOmpProfile }, { seedAnonymousAllowlist }] =
+    await Promise.all([
+      import("../../../scripts/start-production.js"),
+      import("../../../scripts/vidaimock.js"),
+      import("../../anonymous-allowlist.js"),
+    ]);
   const { data, home, workspace, configRoot, exchange, sandbox } = developmentPaths(root, zone);
   const roaming = join(home, "AppData", "Roaming");
   const local = join(home, "AppData", "Local");
@@ -290,10 +294,21 @@ async function prepareZone(
   };
 }
 
-function startBackend(env: NodeJS.ProcessEnv, { api, web }: { api: number; web: number }) {
+interface StBackend {
+  child: ChildProcess;
+  exited: Promise<number>;
+  url: string;
+  isBound(): boolean;
+}
+
+function startBackend(
+  env: NodeJS.ProcessEnv,
+  { api, web }: { api: number; web: number },
+  pwd?: string,
+): StBackend {
   const child = spawn(
     process.execPath,
-    ["--no-env-file", "packages/server/src/production/entry.ts"],
+    ["--no-env-file", "packages/server/src/production/entry.ts", ...(pwd ? ["--pwd", pwd] : [])],
     {
       cwd: repo,
       env: { ...env, PORT: String(api), ZCODE_WEB_PORT: String(web) },
@@ -347,7 +362,7 @@ function configsRespond(url: string, signal: AbortSignal): Promise<boolean> {
 
 async function waitForBackend(
   zone: Zone,
-  { url, isBound }: ReturnType<typeof startBackend>,
+  { url, isBound }: StBackend,
   signal: AbortSignal,
 ): Promise<void> {
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
@@ -363,6 +378,79 @@ async function waitForBackend(
   throw new Error(`ST ${zone} 后端启动超时：${url}/api/v1/client/configs。`);
 }
 
+/** Restart a dedicated service without changing its SDK configuration or journals. */
+export async function withManagedStDiscussion<T>(
+  sdkFixture: string,
+  run: (fixture: {
+    root: string;
+    sdkEnv: NodeJS.ProcessEnv;
+    restart(pwd: string): Promise<string>;
+  }) => Promise<T>,
+): Promise<T> {
+  await ensureSharedModel(process.env);
+  const temporary = await mkdtemp(join(tmpdir(), "zcode-st-discussion-"));
+  let backend: StBackend | undefined;
+  let daemon: { child: ChildProcess; exited: Promise<number> } | undefined;
+  try {
+    const root = await realpath(temporary);
+    await mkdir(join(root, "exchange"));
+    // 配置生成器依赖 Bun 的原生 import.meta.dir，不经 Vitest 转译。
+    const { stdout } = await execute(
+      process.execPath,
+      ["--no-env-file", fileURLToPath(import.meta.url), "--prepare-discussion", root],
+      { cwd: repo, timeout: 30_000, windowsHide: true },
+    );
+    const sdkEnv = JSON.parse(stdout) as NodeJS.ProcessEnv;
+    sdkEnv.OMP_DAEMON_DIR = join(root, "omp-daemon");
+    sdkEnv.OMP_DAEMON_IDLE_GRACE_MS = "180000";
+    const child = spawn(process.execPath, ["--no-env-file", sdkFixture, "daemon"], {
+      cwd: repo,
+      env: sdkEnv,
+      detached: !windows,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const exited = childExitCode(child);
+    daemon = { child, exited };
+    const lines = createInterface({ input: child.stdout });
+    const ready = Promise.withResolvers<void>();
+    lines.on("line", (line) => {
+      if (line === "daemon-ready") ready.resolve();
+    });
+    const timer = setTimeout(
+      () => ready.reject(new Error("ST 独占 OMP 租约守护进程启动超时。")),
+      20_000,
+    );
+    void exited.then(
+      (status) => ready.reject(new Error(`ST OMP 租约守护进程退出：${status}`)),
+      ready.reject,
+    );
+    try {
+      await ready.promise;
+    } finally {
+      clearTimeout(timer);
+      lines.close();
+      child.stdout.resume();
+    }
+    const restart = async (pwd: string) => {
+      if (backend) await stopManagedChild(backend.child, backend.exited);
+      const next = (backend = startBackend(sdkEnv, allocatePorts().yellow, pwd));
+      const stopped = new AbortController();
+      void next.exited.then(
+        (code) => stopped.abort(new Error(`ST 自由讨论后端意外退出（退出码 ${code}）。`)),
+        (error: unknown) => stopped.abort(error),
+      );
+      await waitForBackend("yellow", next, stopped.signal);
+      return next.url;
+    };
+    return await run({ root, sdkEnv, restart });
+  } finally {
+    if (backend) await stopManagedChild(backend.child, backend.exited);
+    if (daemon) await stopManagedChild(daemon.child, daemon.exited);
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
 export async function withManagedStBackends(
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
@@ -375,7 +463,7 @@ export async function withManagedStBackends(
   const temporary = await mkdtemp(join(tmpdir(), "zcode-st-"));
   const failed = new AbortController();
   const lifetime = AbortSignal.any([signal, failed.signal]);
-  const backends: ReturnType<typeof startBackend>[] = [];
+  const backends: StBackend[] = [];
   let status: number;
   let cleanupFailure: { error: unknown } | undefined;
   try {
@@ -438,4 +526,10 @@ export async function withManagedStBackends(
   }
   if (status === 0 && cleanupFailure) throw cleanupFailure.error;
   return status;
+}
+
+if (import.meta.main) {
+  const [action, root] = process.argv.slice(2);
+  if (action !== "--prepare-discussion" || !root) throw new Error("ST 自由讨论缺少隔离目录。");
+  process.stdout.write(JSON.stringify(await prepareZone(root, "yellow", process.env)));
 }

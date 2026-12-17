@@ -1,0 +1,101 @@
+import { Plus } from "lucide-react";
+import { Activity, useEffect, useState } from "react";
+import type { ConversationRowRenderContext } from "@zcode/ui/web-chat-view";
+import { ChatPane, connectionLabels } from "./ChatApp.js";
+import { ChatRecentSessionGroups } from "./ChatRecentSessionGroups.js";
+import { useAgentConnection, type ChatConnectionFactory } from "./useAgentConnection.js";
+import { useChatInput } from "./useChatInput.js";
+import { useRecentSessions, useUnreadSessions } from "./useRecentSessions.js";
+
+interface FreeDiscussionProps {
+  active: boolean;
+  newSessionKey: number;
+  connect: ChatConnectionFactory;
+  employeeId: string;
+  clientId: string;
+  theme?: ConversationRowRenderContext["theme"];
+}
+
+export function FreeDiscussion({
+  active,
+  newSessionKey,
+  connect,
+  employeeId,
+  clientId,
+  theme = "aireq-cobalt",
+}: FreeDiscussionProps) {
+  const recentScope = `free-discussion:${employeeId}`;
+  const draftNamespace = JSON.stringify([recentScope, clientId]);
+  const { connection, status, reconnect } = useAgentConnection(connect, clientId);
+  const recent = useRecentSessions(connection);
+  const input = useChatInput(draftNamespace, connection, recent.invalidate, true);
+  const [lastNewSessionKey, setLastNewSessionKey] = useState(newSessionKey);
+  if (lastNewSessionKey !== newSessionKey) {
+    setLastNewSessionKey(newSessionKey);
+    input.select(null);
+  }
+  const selectedId = input.target?.sessionId;
+  const unread = useUnreadSessions(connection, active ? selectedId : undefined, recent.invalidate);
+  const invalidate = recent.invalidate;
+  useEffect(() => {
+    if (active) invalidate();
+  }, [active, invalidate]);
+
+  return (
+    <Activity mode={active ? "visible" : "hidden"}>
+      <div className="chat-shell free-discussion">
+        <aside className="chat-sidebar" aria-label="会话列表">
+          <div className="sidebar-top">
+            <button className="new-chat" type="button" onClick={() => input.select(null)}>
+              <Plus size={17} aria-hidden="true" />
+              新建会话
+            </button>
+          </div>
+          <nav className="recent-sessions" aria-label="最近会话">
+            {recent.status === "error" ? (
+              <p className="sidebar-notice">
+                无法读取最近会话。
+                <button type="button" onClick={recent.invalidate}>
+                  重试
+                </button>
+              </p>
+            ) : recent.status === "loading" && status !== "offline" ? (
+              <p className="sidebar-notice">正在读取会话…</p>
+            ) : recent.status === "ready" && recent.list.length === 0 ? (
+              <p className="sidebar-notice">发送消息后，会话会显示在这里。</p>
+            ) : null}
+            <ChatRecentSessionGroups
+              groups={recent.list}
+              presentation="desktop"
+              selectedId={selectedId}
+              showRunning={recent.showRunning}
+              unread={unread}
+              onSelect={input.select}
+            />
+          </nav>
+          {status !== "connected" && (
+            <div className="connection-status" role="status">
+              {connectionLabels[status]}
+              {status === "offline" && (
+                <button type="button" onClick={reconnect}>
+                  重试
+                </button>
+              )}
+            </div>
+          )}
+        </aside>
+        <ChatPane
+          key={input.draftKey}
+          theme={theme}
+          input={input}
+          connection={connection}
+          draftNamespace={draftNamespace}
+          onActivity={recent.invalidate}
+          compact={false}
+          recentScope={recentScope}
+          discussion
+        />
+      </div>
+    </Activity>
+  );
+}

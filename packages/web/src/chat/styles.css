@@ -1,7 +1,7 @@
 @import "@zcode/ui/styles.css";
 @source "./**/*.{ts,tsx}";
 
-:root {
+:root:where([data-chat-page], .android-chat) {
   color-scheme: dark;
   --background: #10151d;
   --sidebar: #151c26;
@@ -50,7 +50,7 @@
   scrollbar-color: var(--color-input-border) transparent;
 }
 
-:root.theme-zai-light {
+:root.theme-zai-light:where([data-chat-page], .android-chat) {
   color-scheme: light;
   --background: #f7f9fc;
   --sidebar: #eef3f9;
@@ -72,35 +72,29 @@
   --selection: #bcd9ff;
 }
 
-::selection {
+:where(html[data-chat-page], html.android-chat) ::selection {
   color: var(--foreground);
   background: var(--selection, #335981);
 }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-body {
+:where(html[data-chat-page], html.android-chat) body {
   margin: 0;
   font-size: var(--text-ui-base);
 }
 .chat-sidebar button,
-.request-error button {
+.chat-main .request-error button {
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 .chat-sidebar :focus-visible,
-button.workspace-chip:focus-visible,
-.request-error button:focus-visible {
+.chat-main button.workspace-chip:focus-visible,
+.chat-main .request-error button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 .chat-sidebar svg,
-.conversation-header svg,
-.request-error svg {
+.chat-main :is(.conversation-header, .request-error) svg {
   flex: none;
 }
 
@@ -113,7 +107,7 @@ button.workspace-chip:focus-visible,
   background: var(--background);
 }
 
-.mobile-chat-navigation,
+:where(.chat-shell) .mobile-chat-navigation,
 .chat-shell .mobile-nav-button {
   display: none;
 }
@@ -128,10 +122,10 @@ button.workspace-chip:focus-visible,
   border-right: 1px solid var(--line);
 }
 
-.sidebar-top {
+:where(.chat-shell) .sidebar-top {
   padding: 22px 16px 15px;
 }
-.app-name {
+:where(.chat-shell) .app-name {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -164,42 +158,40 @@ button.workspace-chip:focus-visible,
   background: var(--selected);
   border-color: var(--focus);
 }
-.recent-sessions {
+:where(.chat-shell) .recent-sessions {
   /* 仅滚动起点在底部；内容保持正常文档流，键盘顺序和显示顺序一致。 */
   display: flex;
   flex-direction: column-reverse;
   overflow: auto;
   padding: 3px 12px 12px;
 }
-.recent-sessions > div {
+:where(.chat-shell) .recent-sessions > div {
   flex: none;
   min-width: 0;
 }
-.recent-sessions h2 {
+:where(.chat-shell) .recent-sessions h2 {
   margin: 8px 8px 15px;
   font-size: var(--text-ui-caption);
   font-weight: 600;
   color: var(--subtle);
 }
-.sidebar-notice {
+:where(.chat-shell) .sidebar-notice {
   color: var(--subtle);
   margin: 0 8px;
   font-size: var(--text-ui-caption);
   line-height: 1.65;
 }
-.sidebar-notice button,
-.connection-status button,
-.request-error button {
+:where(.chat-shell) :is(.sidebar-notice, .connection-status, .request-error) button {
   border: 0;
   background: none;
   padding: 3px 5px;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.directory-group + .directory-group {
+:where(.chat-shell) .directory-group + .directory-group {
   margin-top: 14px;
 }
-.directory-group h3 {
+:where(.chat-shell) .directory-group h3 {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -209,12 +201,12 @@ button.workspace-chip:focus-visible,
   font-weight: 600;
   color: var(--subtle);
 }
-.directory-group h3 svg,
-.directory-group li button svg {
+:where(.chat-shell) .directory-group h3 svg,
+.chat-session-list li button svg {
   color: var(--subtle);
 }
 .chat-session-title,
-.conversation-title,
+.chat-main .conversation-title,
 .chat-path {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -238,12 +230,12 @@ button.workspace-chip:focus-visible,
   direction: rtl;
   text-align: left;
 }
-.directory-group ul {
+.chat-session-list {
   padding: 0;
   margin: 3px 0 0;
   list-style: none;
 }
-.directory-group li button {
+.chat-session-list li button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -257,19 +249,19 @@ button.workspace-chip:focus-visible,
   text-align: left;
 }
 @media (hover: hover) {
-  .directory-group li button:hover {
+  .chat-session-list li button:hover {
     background: var(--hover);
   }
 }
-.directory-group li button:active {
+.chat-session-list li button:active {
   background: var(--hover);
 }
-.directory-group li button[aria-current] {
+.chat-session-list li button[aria-current] {
   background: var(--selected);
   border-color: color-mix(in srgb, var(--focus) 30%, var(--selected));
   font-weight: 550;
 }
-.directory-group li button[aria-current] svg {
+.chat-session-list li button[aria-current] svg {
   color: var(--focus);
 }
 .sidebar-footer {
@@ -424,7 +416,7 @@ button.workspace-chip:focus-visible,
 .chat-appearance option {
   background: var(--panel);
 }
-.connection-status {
+:where(.chat-shell) .connection-status {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -433,7 +425,7 @@ button.workspace-chip:focus-visible,
   color: var(--subtle);
   font-size: var(--text-ui-caption);
 }
-.status-dot {
+:where(.chat-shell) .status-dot {
   display: inline-block;
   flex: none;
   width: 7px;
@@ -441,10 +433,10 @@ button.workspace-chip:focus-visible,
   border-radius: 50%;
   background: var(--subtle);
 }
-.status-dot.connected {
+:where(.chat-shell) .status-dot.connected {
   background: var(--success);
 }
-.status-dot.offline {
+:where(.chat-shell) .status-dot.offline {
   background: var(--error);
 }
 
@@ -539,12 +531,12 @@ button.workspace-chip:focus-visible,
   flex-direction: column;
   max-height: 100cqh;
 }
-.composer-notices {
+:where(.chat-main) .composer-notices {
   max-height: calc(var(--chat-viewport-height, 100dvh) * 0.2);
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
-.conversation-header {
+:where(.chat-main) .conversation-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -554,7 +546,7 @@ button.workspace-chip:focus-visible,
   padding: 10px 24px;
   border-bottom: 1px solid var(--line);
 }
-.conversation-title {
+:where(.chat-main) .conversation-title {
   min-width: 0;
   margin: 0;
   font-size: var(--text-ui-lg);
@@ -570,7 +562,7 @@ button.workspace-chip:focus-visible,
   min-block-size: var(--chat-touch-target, 32px);
   color: var(--subtle);
 }
-.workspace-chip {
+:where(.chat-main) .workspace-chip {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -580,42 +572,51 @@ button.workspace-chip:focus-visible,
 }
 .chat-composer-frame,
 .chat-composer-frame > form,
-.composer,
-.composer [data-composer-shell],
+:where(.chat-main) .composer,
+:where(.chat-main) .composer [data-composer-shell],
 /* 编辑区外壳的自动最小高度会把长草稿的高度传给操作行，导致发送按钮在输入坞底部被裁切。 */
-.composer [data-composer-shell] > div:has([contenteditable]),
-.composer div:has(> div > [contenteditable]) {
+:where(.chat-main) .composer [data-composer-shell] > div:has([contenteditable]),
+:where(.chat-main) .composer div:has(> div > [contenteditable]) {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
-.composer div:has(> [contenteditable]) {
+:where(.chat-main) .composer div:has(> [contenteditable]) {
   display: grid;
   grid-template-rows: minmax(0, auto);
   min-height: 0;
 }
-.composer [data-composer-shell] > div:has(> [data-composer-trailing-actions]) {
+:where(.chat-main) .composer [data-composer-shell] > div:has(> [data-composer-trailing-actions]) {
   flex: none;
 }
-.composer [data-composer-trailing-actions] {
+:where(.chat-main) .composer [data-composer-trailing-actions] {
   flex-shrink: 1;
 }
-.composer [contenteditable] {
+:where(.chat-main) .composer [contenteditable] {
   caret-color: var(--focus);
 }
-.composer [data-composer-trailing-actions] > [data-chat-toolbar-popover-trigger] circle {
+:where(.chat-main)
+  .composer
+  [data-composer-trailing-actions]
+  > [data-chat-toolbar-popover-trigger]
+  circle {
   opacity: 0.65;
 }
-.composer [data-composer-trailing-actions] > [data-chat-toolbar-popover-trigger] circle + circle {
+:where(.chat-main)
+  .composer
+  [data-composer-trailing-actions]
+  > [data-chat-toolbar-popover-trigger]
+  circle
+  + circle {
   opacity: 1;
   stroke: var(--focus);
 }
-.composer [type="submit"]:disabled {
+:where(.chat-main) .composer [type="submit"]:disabled {
   opacity: 1;
   background: var(--color-secondary);
   color: var(--subtle);
 }
-.composer [data-composer-trailing-actions] > button {
+:where(.chat-main) .composer [data-composer-trailing-actions] > button {
   /* 模型名可收缩，发送和停止不得被工具栏内容挤出视口。 */
   flex: none;
 }
@@ -664,7 +665,7 @@ button.workspace-chip:focus-visible,
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.request-error {
+:where(.chat-main) .request-error {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -672,7 +673,36 @@ button.workspace-chip:focus-visible,
   color: var(--error);
 }
 
-:where(html[data-chat-compact]) {
+.free-discussion {
+  --background: var(--color-background);
+  --sidebar: var(--color-sidebar);
+  --line: var(--color-border);
+  --panel: var(--color-panel);
+  --foreground: var(--color-foreground);
+  --subtle: var(--color-foreground-subtle);
+  --hover: var(--color-hover);
+  --selected: var(--color-selected);
+  --focus: var(--color-primary);
+  --success: var(--color-success);
+  --error: var(--color-destructive);
+  flex: 1;
+  height: auto;
+  grid-template-columns: clamp(15rem, 22vw, 18rem) minmax(0, 1fr);
+}
+.free-discussion .sidebar-top {
+  padding: 12px;
+}
+.free-discussion .new-chat {
+  margin: 0;
+}
+.free-discussion .recent-sessions {
+  display: block;
+}
+.free-discussion .chat-session-list li button {
+  padding-inline-start: 8px;
+}
+
+:where(html[data-chat-page][data-chat-compact]) {
   --chat-touch-target: 48px;
 
   .chat-shell {

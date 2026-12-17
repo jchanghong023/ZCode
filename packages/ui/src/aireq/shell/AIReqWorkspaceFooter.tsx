@@ -41,7 +41,7 @@ export function AIReqWorkspaceFooter({
         size="lg"
         aria-haspopup="dialog"
         data-testid="aireq-workflow-help-open"
-        className="gap-1.5 text-foreground-subtle hover:text-foreground focus-visible:border-input-border-focused"
+        className="gap-1.5 max-xl:px-1.5 text-foreground-subtle hover:text-foreground focus-visible:border-input-border-focused"
         onClick={(event) => onHelp(event.currentTarget)}
       >
         <CircleHelp aria-hidden="true" className="size-4" />
@@ -71,7 +71,7 @@ export function AIReqWorkspaceFooter({
         </Button>
       </ControlHintTooltip>
       <WorkspaceSidebarFooter
-        className="border-l border-border py-0 pr-0 pl-3"
+        className="border-l border-border py-0 pr-0 pl-1 xl:pl-3"
         onSettingsButtonClick={onOpenSettings}
         profileAvatar={<AIReqEmployeeAvatar employeeNumber={view?.employeeNumber} size="default" />}
         profileAriaLabel={
@@ -81,7 +81,7 @@ export function AIReqWorkspaceFooter({
           <span className="inline-flex items-baseline gap-1 whitespace-nowrap" title={profile}>
             {employeeName && (
               <>
-                <span className="max-w-16 truncate xl:max-w-28">{employeeName}</span>{" "}
+                <span className="hidden max-w-28 truncate 2xl:inline-block">{employeeName}</span>{" "}
               </>
             )}
             <span className="shrink-0">{employeeNumber}</span>

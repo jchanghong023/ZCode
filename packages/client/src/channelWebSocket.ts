@@ -57,10 +57,11 @@ function wrapBrowserWebSocket(ws: WebSocket): ISocket {
 export function connectWebSocketChannel(
   wsUrl: string,
   options?: WebSocketConnectionOptions,
+  protocol?: string,
 ): Promise<ChannelClient> {
   return new Promise((resolve, reject) => {
     options?.signal?.throwIfAborted();
-    const ws = new WebSocket(wsUrl);
+    const ws = new WebSocket(wsUrl, protocol);
     let settled = false;
     const abort = () => ws.close();
     options?.signal?.addEventListener("abort", abort, { once: true });

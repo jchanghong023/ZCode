@@ -35,12 +35,17 @@ export function restoreNavigationOverlay(saved: unknown): NavigationOverlay {
   return null;
 }
 
+const MAIN_VIEWS = [
+  "chat",
+  "freeDiscussion",
+  "projectProgress",
+  "proposals",
+  "roles",
+  "allowlist",
+] as const;
+
 export function restoreMainView(saved: unknown): AIReqMainView {
-  return (
-    (["chat", "projectProgress", "proposals", "roles", "allowlist"] as const).find(
-      (view) => view === saved,
-    ) ?? "projectProgress"
-  );
+  return MAIN_VIEWS.find((view) => view === saved) ?? "projectProgress";
 }
 
 export function requirementScopeFallback(

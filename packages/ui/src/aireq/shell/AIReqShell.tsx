@@ -24,17 +24,21 @@ import { AIReqAllowlistPage } from "./AIReqAllowlistPage.js";
 import { AIReqMotion } from "./AIReqMotion.js";
 import { AIReqProposalWorkspace } from "./AIReqProposalWorkspace.js";
 import { AIReqWorkspaceActiveContext } from "./AIReqWorkspaceActiveContext.js";
+import type { AIReqApplicationProps } from "../contract.js";
 
-export function AIReqShell(props: { onLogout(): void }) {
+type AIReqShellProps = Pick<AIReqApplicationProps, "freeDiscussion"> & { onLogout(): void };
+
+export function AIReqShell(props: AIReqShellProps) {
   return (
     <AIReqSidePaneProvider>
       <AIReqShellContent {...props} />
     </AIReqSidePaneProvider>
   );
 }
-function AIReqShellContent({ onLogout }: { onLogout(): void }) {
+function AIReqShellContent({ onLogout, freeDiscussion }: AIReqShellProps) {
   const motionRoot = useRef<HTMLDivElement>(null);
   const performanceMode = useZCodeStore((state) => state.performanceMode);
+  const theme = useZCodeStore((state) => state.theme);
   const mainContent = useRef<HTMLDivElement>(null);
   const ai = useAIReq()!;
   const { locale } = useZCodeIntl();
@@ -42,6 +46,8 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
   const { setNavigationGuard } = ai;
   const overview = useRecentReleaseOverview();
   const settingsOpen = ai.settingsOpen;
+  const discussionOpen = ai.mainView === "freeDiscussion";
+  const discussionActive = discussionOpen && !settingsOpen;
   const skipTargetId = settingsOpen ? AIREQ_SETTINGS_MAIN_ID : "aireq-main";
   const pane = useAIReqSidePane();
   const fullView =
@@ -78,7 +84,8 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
       };
     }
     const target = pendingMainFocus.current;
-    if (!target || !ai.selectionReady || settingsOpen || !mainContent.current) return;
+    if (!target || (!discussionOpen && !ai.selectionReady) || settingsOpen || !mainContent.current)
+      return;
     // 页面切换会卸载原按钮。返回列表优先恢复原行；被筛选掉时读列表标题。
     const heading = [...mainContent.current.querySelectorAll("h1")].find(
       (element) => !element.closest("[hidden], [inert]"),
@@ -103,12 +110,20 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
       entrances.find(
         (element) => element.dataset.aireqAgent === (target.agent ?? "requirements"),
       ) ?? entrances[0];
-    const focusTarget = row ?? heading;
+    const focusTarget = row ?? heading ?? (discussionOpen ? mainContent.current : null);
     if (!focusTarget) return;
     pendingMainFocus.current = null;
     if (heading && focusTarget === heading) heading.tabIndex = -1;
     focusTarget.focus({ preventScroll: !row });
-  }, [ai.mainView, ai.selectionReady, focusRoute, proposalId, focusAgent, settingsOpen]);
+  }, [
+    ai.mainView,
+    ai.selectionReady,
+    discussionOpen,
+    focusRoute,
+    proposalId,
+    focusAgent,
+    settingsOpen,
+  ]);
   const settingsReturnFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (settingsOpen || !settingsReturnFocus.current) return;
@@ -187,7 +202,7 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
     content = <AIReqProjectDocumentsPage overview={overview} />;
   else if (ai.mainView === "roles") content = <AIReqRolesPage />;
   else if (ai.mainView === "allowlist") content = <AIReqAllowlistPage />;
-  else if (!project && ai.view && ai.selectionReady)
+  else if (!discussionOpen && !project && ai.view && ai.selectionReady)
     content = (
       <div className="m-auto space-y-3 p-6 text-foreground-subtle">
         <p>{zh ? "请选择一个云龙项目。" : "Select a CloudDragon project."}</p>
@@ -235,9 +250,12 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
           id="aireq-navigation"
           aria-label={zh ? "AIReq 工作台导航" : "AIReq workspace navigation"}
           data-testid="aireq-workflow-root"
-          className="relative z-10 flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border bg-card px-4 py-1.5 text-ui-base xl:px-6"
+          className="relative z-10 flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-b border-border bg-card px-2 py-1.5 text-ui-base xl:gap-1 xl:px-4 2xl:px-6"
         >
-          <AIReqTopNavigation overviewReleaseId={overview.release?.id} />
+          <AIReqTopNavigation
+            overviewReleaseId={overview.release?.id}
+            hasFreeDiscussion={Boolean(freeDiscussion)}
+          />
           <AIReqWorkspaceFooter
             onOpenSettings={() => openSettings()}
             onLogout={() =>
@@ -254,78 +272,99 @@ function AIReqShellContent({ onLogout }: { onLogout(): void }) {
           ref={mainContent}
           id="aireq-main"
           tabIndex={-1}
-          data-aireq-themed-page={ai.mainView === "proposals" ? "proposals" : undefined}
-          className="flex min-h-0 min-w-0 flex-1 flex-col px-4 pt-4 pb-3 outline-none has-data-[aireq-split]:bg-border/50 has-data-[aireq-split=chat]:pt-2 has-data-[aireq-split]:pb-2 xl:px-6"
+          className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
         >
-          {ai.mainView === "proposals" && (project || listLoading) && !fullView && (
-            <header className="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <ScopedPageTitle
-                withRelease
-                title={zh ? "需求共创" : "Co-creation"}
-                showCount={!listLoading}
-              />
-              {!listLoading && <AIReqProposalListActions zh={zh} />}
-            </header>
-          )}
-          {!fullView && ai.linkError && (
+          {freeDiscussion && ai.freeDiscussionKey > 0 && (
             <div
-              role="alert"
-              className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-ui-sm text-destructive"
+              hidden={!discussionActive}
+              inert={!discussionActive}
+              className={
+                discussionActive ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" : "hidden"
+              }
             >
-              {ai.linkError}
-              <Button variant="ghost" onClick={ai.clearLinkError}>
-                {zh ? "关闭" : "Dismiss"}
-              </Button>
+              {freeDiscussion(discussionActive, ai.freeDiscussionKey, theme)}
             </div>
           )}
-          {!fullView && ai.error && (
-            <div
-              role="alert"
-              className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-ui-sm text-destructive"
-            >
-              {ai.error}
-              <Button variant="ghost" onClick={() => void ai.refresh()}>
-                {zh ? "重试" : "Retry"}
-              </Button>
-            </div>
-          )}
-          <AIReqSidePaneHost>
-            <div
-              data-aireq-motion-main=""
-              className="@container/conversation flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none"
-            >
-              <AIReqWorkspaceActiveContext.Provider value={!settingsOpen}>
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  {!ai.view && ai.pending ? (
-                    <div role="status" className="m-auto">
-                      {zh ? "正在读取项目…" : "Loading projects…"}
-                    </div>
-                  ) : (
-                    content
-                  )}
-                  {(proposalsMounted || ai.mainView === "proposals") && (
-                    <>
-                      {ai.mainView === "proposals" && listLoading && listFeedback}
-                      <div
-                        hidden={ai.mainView !== "proposals" || !project || listLoading}
-                        inert={
-                          ai.mainView !== "proposals" || !project || listLoading || settingsOpen
-                        }
-                        aria-hidden={ai.mainView !== "proposals" || !project || listLoading}
-                        className={
-                          ai.mainView === "proposals" && project && !listLoading
-                            ? "flex min-h-0 flex-1 flex-col"
-                            : "hidden"
-                        }
-                      >
-                        <AIReqProposalTable key={ai.selection.projectId} />
+          <div
+            hidden={discussionOpen}
+            inert={discussionOpen}
+            data-aireq-themed-page={ai.mainView === "proposals" ? "proposals" : undefined}
+            className={
+              discussionOpen
+                ? "hidden"
+                : "flex min-h-0 min-w-0 flex-1 flex-col px-4 pt-4 pb-3 has-data-[aireq-split]:bg-border/50 has-data-[aireq-split=chat]:pt-2 has-data-[aireq-split]:pb-2 xl:px-6"
+            }
+          >
+            {ai.mainView === "proposals" && (project || listLoading) && !fullView && (
+              <header className="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <ScopedPageTitle
+                  withRelease
+                  title={zh ? "需求共创" : "Co-creation"}
+                  showCount={!listLoading}
+                />
+                {!listLoading && <AIReqProposalListActions zh={zh} />}
+              </header>
+            )}
+            {!fullView && ai.linkError && (
+              <div
+                role="alert"
+                className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-ui-sm text-destructive"
+              >
+                {ai.linkError}
+                <Button variant="ghost" onClick={ai.clearLinkError}>
+                  {zh ? "关闭" : "Dismiss"}
+                </Button>
+              </div>
+            )}
+            {!fullView && ai.error && (
+              <div
+                role="alert"
+                className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-ui-sm text-destructive"
+              >
+                {ai.error}
+                <Button variant="ghost" onClick={() => void ai.refresh()}>
+                  {zh ? "重试" : "Retry"}
+                </Button>
+              </div>
+            )}
+            <AIReqSidePaneHost>
+              <div
+                data-aireq-motion-main=""
+                className="@container/conversation flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none"
+              >
+                <AIReqWorkspaceActiveContext.Provider value={!settingsOpen && !discussionOpen}>
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    {!ai.view && ai.pending ? (
+                      <div role="status" className="m-auto">
+                        {zh ? "正在读取项目…" : "Loading projects…"}
                       </div>
-                    </>
-                  )}
-                </div>
-              </AIReqWorkspaceActiveContext.Provider>
-            </div>
-          </AIReqSidePaneHost>
+                    ) : (
+                      content
+                    )}
+                    {(proposalsMounted || ai.mainView === "proposals") && (
+                      <>
+                        {ai.mainView === "proposals" && listLoading && listFeedback}
+                        <div
+                          hidden={ai.mainView !== "proposals" || !project || listLoading}
+                          inert={
+                            ai.mainView !== "proposals" || !project || listLoading || settingsOpen
+                          }
+                          aria-hidden={ai.mainView !== "proposals" || !project || listLoading}
+                          className={
+                            ai.mainView === "proposals" && project && !listLoading
+                              ? "flex min-h-0 flex-1 flex-col"
+                              : "hidden"
+                          }
+                        >
+                          <AIReqProposalTable key={ai.selection.projectId} />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </AIReqWorkspaceActiveContext.Provider>
+              </div>
+            </AIReqSidePaneHost>
+          </div>
         </div>
       </div>
       {settingsMounted && (

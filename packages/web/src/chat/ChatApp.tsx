@@ -57,7 +57,7 @@ import {
   useUnreadSessions,
 } from "./useRecentSessions.js";
 
-const connectionLabels = {
+export const connectionLabels = {
   connecting: "正在连接",
   connected: "已连接",
   reconnecting: "正在重新连接",
@@ -68,7 +68,7 @@ const connectionLabels = {
 const ChildComposer = memo(ConversationAgentComposer);
 const chatInputSelector = '[data-testid="web-chat-input"]';
 
-function ChatPane({
+export function ChatPane({
   theme,
   input,
   connection,
@@ -78,20 +78,22 @@ function ChatPane({
   compact,
   mobileNavigation,
   recentScope,
-  showDefaults,
+  showDefaults = false,
   headerActions,
+  discussion = false,
 }: {
-  theme: ReturnType<typeof useChatAppearance>["theme"];
+  theme: ConversationRowRenderContext["theme"];
   input: ReturnType<typeof useChatInput>;
   connection: AgentConnection | null;
   draftNamespace: string;
   onActivity: () => void;
-  projectPaths: readonly string[];
+  projectPaths?: readonly string[];
   compact: boolean;
-  mobileNavigation: ReactNode;
+  mobileNavigation?: ReactNode;
   recentScope?: string;
-  showDefaults: boolean;
-  headerActions: ReactNode;
+  showDefaults?: boolean;
+  headerActions?: ReactNode;
+  discussion?: boolean;
 }) {
   const { target, directory, draft } = input;
   const [statusPanelVariant, setStatusPanelVariant] = useState<"panel" | "mini" | null>(null);
@@ -162,7 +164,9 @@ function ChatPane({
   const [composing, setComposing] = useState(false);
   const busy = phase === "running" || phase === "prewarming";
   const routing = target ? conversation.inputRouting?.mode : "startNow";
-  const canRouteInput = routing === "startNow" || routing === "streamingChoice";
+  const canRouteInput = routing === "startNow" || (!discussion && routing === "streamingChoice");
+  const blockedByRunning =
+    discussion && busy && !canRouteInput && Boolean(draft.text.trim() || draft.files?.length);
   const stopTarget =
     conversation.control?.canStop && conversation.control.stopState === "stoppable"
       ? conversation.control.activeWorks.find((work) => work.foregroundExecutionId)
@@ -244,9 +248,9 @@ function ChatPane({
       : undefined;
   const composer = (
     <ChatComposer
-      directory={target ? undefined : directory}
+      directory={target || discussion ? undefined : directory}
       projectPicker={
-        !target && !compact ? (
+        !target && !compact && projectPaths ? (
           <ChatProjectPicker
             directory={directory}
             projectPaths={projectPaths}
@@ -259,7 +263,7 @@ function ChatPane({
       sessionId={sessionId}
       predictions={predictions}
       mentionSources={mentionSources}
-      onOpenSession={input.select}
+      onOpenSession={discussion ? undefined : input.select}
       sessionStatus={
         config && usage ? (
           <OmpSessionStatus
@@ -275,6 +279,7 @@ function ChatPane({
       send={send}
       conversationCommands={commands}
       deleteButton={
+        !discussion &&
         target &&
         connection && (
           <DeleteChatButton
@@ -290,6 +295,7 @@ function ChatPane({
           />
         )
       }
+      showStopWithDraft={discussion && !canRouteInput}
       stopButton={
         stopTarget && (
           <Button
@@ -341,6 +347,7 @@ function ChatPane({
     !viewingChild &&
     (draft.localResult ||
       draft.receipt ||
+      blockedByRunning ||
       conversation.control?.lastError ||
       draft.error ||
       error ||
@@ -367,6 +374,11 @@ function ChatPane({
                 : "发送结果待确认，已保留草稿。"}
           </div>
         )}
+        {blockedByRunning && (
+          <div className="chat-dock-notice" role="status">
+            当前回合正在运行，结束后可发送；草稿已保留。
+          </div>
+        )}
         {conversation.control?.lastError && (
           <div role="alert" className="request-error">
             <CircleAlert size={16} aria-hidden="true" />
@@ -387,10 +399,11 @@ function ChatPane({
       </div>
     ) : null;
 
+  const Pane = discussion ? "section" : "main";
   return (
-    <main
+    <Pane
       className="chat-main"
-      id="chat-main"
+      id={discussion ? undefined : "chat-main"}
       onCompositionStart={viewingChild ? undefined : () => setComposing(true)}
       onCompositionEnd={viewingChild ? undefined : () => setComposing(false)}
     >
@@ -399,18 +412,19 @@ function ChatPane({
         <h1 className="conversation-title" title={conversation.title}>
           {target ? conversation.title || "会话" : "新会话"}
         </h1>
-        {compact ? (
-          <ChatDirectory directory={workspacePath} draft={!target} />
-        ) : target ? (
-          <div className="workspace-chip" title={target.workspacePath}>
-            <Folder size={15} aria-hidden="true" />
-            <span className="chat-path">
-              <bdi dir="ltr">
-                {target.workspacePath === "." ? "默认目录" : target.workspacePath}
-              </bdi>
-            </span>
-          </div>
-        ) : null}
+        {!discussion &&
+          (compact ? (
+            <ChatDirectory directory={workspacePath} draft={!target} />
+          ) : target ? (
+            <div className="workspace-chip" title={target.workspacePath}>
+              <Folder size={15} aria-hidden="true" />
+              <span className="chat-path">
+                <bdi dir="ltr">
+                  {target.workspacePath === "." ? "默认目录" : target.workspacePath}
+                </bdi>
+              </span>
+            </div>
+          ) : null)}
         {compact && composerNotices}
         {headerActions && <div className="chat-header-actions">{headerActions}</div>}
       </header>
@@ -518,7 +532,7 @@ function ChatPane({
           }
         />
       </div>
-    </main>
+    </Pane>
   );
 }
 
@@ -546,6 +560,12 @@ export function ChatApp({
   const { clientId, connection, status, reconnect } = useAgentConnection(connect);
   const [showDefaults, setShowDefaults] = useState(false);
   const recent = useRecentSessions(connection);
+  const { list } = recent;
+  const projectPaths = useMemo(() => {
+    const paths = new Set(["."]);
+    for (const { sessions } of list) paths.add(sessions[0].workspacePath);
+    return [...paths];
+  }, [list]);
   const draftClient = draftScope ? JSON.stringify([clientId, draftScope]) : clientId;
   const onActivity = recent.invalidate;
   const input = useChatInput(draftClient, connection, onActivity);
@@ -642,7 +662,7 @@ export function ChatApp({
             <div className="mt-2 min-w-0">
               <ChatProjectPicker
                 directory={input.directory}
-                projectPaths={recent.projectPaths}
+                projectPaths={projectPaths}
                 onSelect={input.setDirectory}
               />
             </div>
@@ -674,7 +694,7 @@ export function ChatApp({
               </p>
             )}
             <ChatRecentSessionGroups
-              showActivityTime={phoneApp && showSessions}
+              presentation={compact ? (phoneApp && showSessions ? "phoneApp" : "mobile") : "desktop"}
               groups={filter.groups}
               selectedId={selectedId}
               showRunning={recent.showRunning}
@@ -711,7 +731,7 @@ export function ChatApp({
         connection={connection}
         draftNamespace={`chat:${draftClient}`}
         onActivity={onActivity}
-        projectPaths={recent.projectPaths}
+        projectPaths={projectPaths}
         compact={compact}
         recentScope={draftScope}
         showDefaults={showDefaults}

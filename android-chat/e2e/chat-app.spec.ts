@@ -791,6 +791,22 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(updated).toHaveText(expectedTime);
       await expect(updated).toBeInViewport({ ratio: 1 });
       await attachAndroidScreenshot("最近会话最后更新时间");
+      const portraitHeight = (await session.boundingBox())!.height;
+      const portraitWidth = await page.evaluate(() => innerWidth);
+      const rotation = adb("shell", "wm", "user-rotation").split(/\s+/);
+      try {
+        adb("shell", "wm", "user-rotation", "lock", "1");
+        await expect.poll(() => page.evaluate(() => innerWidth)).toBeGreaterThanOrEqual(768);
+        await expect(updated).toHaveText(expectedTime);
+        await expect(updated).toBeInViewport({ ratio: 1 });
+        await expect(running).toHaveCount(0);
+        await assertTouchTarget(session);
+        expect((await session.boundingBox())!.height).toBe(portraitHeight);
+        await attachAndroidScreenshot("横屏最近会话最后更新时间");
+      } finally {
+        adb("shell", "wm", "user-rotation", ...rotation);
+      }
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(portraitWidth);
       expect(hasCompletion()).toBe(false);
       back();
     });

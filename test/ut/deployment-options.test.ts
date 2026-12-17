@@ -1,9 +1,13 @@
 import { spawnSync } from "node:child_process";
+import { mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
   deploymentOptions as resolveOptions,
   parseDeploymentArgs,
+  prepareDiscussionDirectory,
 } from "../../packages/server/src/production/options.js";
 
 function deploymentOptions(
@@ -30,6 +34,89 @@ it("shows startup usage even when the environment would prevent startup", () => 
   expect(result.status).toBe(0);
   expect(result.stdout).toMatch(/^prod .*--apiPort.*--webPort/m);
   expect(result.stdout).toContain("--computer");
+  expect(result.stdout).toContain("--pwd <目录>");
+});
+
+it.each([
+  { development: true },
+  { development: false },
+  { singlePort: true },
+])("sets only the free-discussion directory from --pwd (%j)", (mode) => {
+  const workspace = resolve("personal chat");
+  const options = { ...mode, env: { ZCODE_SERVER_WORKSPACE: workspace } };
+  expect(deploymentOptions([], options)).toMatchObject({
+    workspace,
+    discussionDirectory: process.cwd(),
+  });
+  expect(deploymentOptions(["--pwd", "Team Files/exports"], options)).toMatchObject({
+    workspace,
+    discussionDirectory: resolve("Team Files", "exports"),
+  });
+  expect(() => deploymentOptions(["--pwd", ""], options)).toThrow("--pwd");
+});
+
+it("creates a missing discussion directory and resolves its canonical path", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aireq-pwd-"));
+  try {
+    const target = join(root, "Team Files", "exports");
+    const requested = deploymentOptions(["--pwd", target], { env: {} }).discussionDirectory;
+    const directory = await prepareDiscussionDirectory(requested);
+    expect((await stat(target)).isDirectory()).toBe(true);
+    expect(directory).toBe(await realpath(target));
+
+    const alias = join(root, "Alias");
+    await symlink(target, alias, "junction");
+    expect(await prepareDiscussionDirectory(alias)).toBe(directory);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("rejects an uncreatable discussion directory and reports its path and cause", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aireq-pwd-"));
+  try {
+    const path = join(root, "existing-file");
+    await writeFile(path, "not a directory");
+    const nested = join(path, "exports");
+    await expect(prepareDiscussionDirectory(nested)).rejects.toMatchObject({
+      message: expect.stringContaining(nested),
+      cause: expect.objectContaining({ code: expect.any(String) }),
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("forwards --pwd as a single argument relative to the launch directory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aireq-pwd-"));
+  try {
+    const launcher = fileURLToPath(new URL("../../scripts/start-production.ts", import.meta.url));
+    const file = "Team %ZCODE_PWD_TEST% & Files";
+    await writeFile(join(root, file), "not a directory");
+    const listener = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+    const webPort = listener.port!;
+    await listener.stop(true);
+    const result = spawnSync(process.execPath, ["--no-env-file", launcher, "--pwd", file], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PORT: webPort === 9336 ? "9335" : "9336",
+        ZCODE_WEB_PORT: String(webPort),
+        ZCODE_SERVER_HOST: "127.0.0.1",
+        ZCODE_ZONE: "yellow",
+        ZCODE_PWD_TEST: "expanded",
+        OMP_SDK_ZIP: join(root, "missing.zip"),
+      },
+      timeout: 20000,
+    });
+    expect(result.status).toBe(1);
+    const output = result.stdout + result.stderr;
+    expect(output).toContain("自由讨论工作目录不可用（--pwd）");
+    expect(output).toContain(file);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it.each([

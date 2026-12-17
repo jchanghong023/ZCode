@@ -1,10 +1,11 @@
 import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN } from "@zcode/services/aireq";
+import { access, constants, mkdir, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const VIDAI_MOCK_PORT = 9337;
 const singlePortFlags =
-  "[--zone yellow|red] [--apiPort <port>] [--use-clouddragon] [--append-admin <公司账号>]";
+  "[--zone yellow|red] [--apiPort <port>] [--use-clouddragon] [--append-admin <公司账号>] [--pwd <目录>]";
 const proxyFlags = `${singlePortFlags} [--webPort <port>]`;
 
 function isTcpPort(port: number): boolean {
@@ -22,6 +23,7 @@ export function parseDeploymentArgs(args: string[], singlePort = false, prodLaun
       ...(!singlePort && { webPort: { type: "string" } as const }),
       apiPort: { type: "string" },
       "use-clouddragon": { type: "boolean" },
+      pwd: { type: "string" },
       profile: { type: "string", short: "P" },
       help: { type: "boolean", short: "h" },
     },
@@ -36,6 +38,7 @@ export function deploymentOptions(
   if (development && values.profile !== undefined)
     throw new Error("-P 仅支持 prod 启动；dev 使用隔离的 OMP 配置。");
   if (values.profile === "") throw new Error("-P 需要 OMP profile 名称。");
+  if (values.pwd === "") throw new Error("--pwd 需要自由讨论的工作目录。");
   // 环境变量留空表示未配置；显式传入空 --zone 仍然是无效参数。
   const zone = values.zone ?? (env["ZCODE_ZONE"] || "yellow");
   if (zone !== "yellow" && zone !== "red") throw new Error("--zone 应为 yellow 或 red。");
@@ -77,6 +80,7 @@ export function deploymentOptions(
     localTuiHistory: local,
     exchange: resolve(env["ZCODE_EXCHANGE_DIR"] || resolve(root, local ? "outbox" : "inbox")),
     workspace: resolve(env["ZCODE_SERVER_WORKSPACE"] || process.cwd()),
+    discussionDirectory: resolve(values.pwd ?? "."),
     cloud:
       zone === "red"
         ? "disabled"
@@ -85,6 +89,19 @@ export function deploymentOptions(
           : "mock",
   };
 }
+
+export async function prepareDiscussionDirectory(path: string): Promise<string> {
+  try {
+    await mkdir(path, { recursive: true });
+    const directory = await realpath(path);
+    await access(directory, constants.R_OK | constants.W_OK | constants.X_OK);
+    return directory;
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`自由讨论工作目录不可用（--pwd）：${path}。${detail}`, { cause });
+  }
+}
+
 export const productionHelp = `prod ${proxyFlags} [-P <profile>] [--computer]
   --computer  同时开启 OMP 浏览器操作和计算机操作（默认均关闭）`;
 export const developmentHelp = `dev ${proxyFlags}`;

@@ -144,6 +144,7 @@ export function useChatInput(
   clientId: string,
   connection: AgentConnection | null,
   onActivity: () => void,
+  fixedDirectory = false,
 ) {
   const [state, setState] = useState<InputState>({
     target: null,
@@ -513,8 +514,21 @@ export function useChatInput(
       }),
     select: (target: ZCodeAgentSessionTarget | null) =>
       setState((current) => {
-        if (draftKeyOf(current.target) === draftKeyOf(target)) return current;
         const firstDraft = current.drafts[""];
+        if (fixedDirectory && !target) {
+          return {
+            ...current,
+            target: null,
+            viewVersion: current.viewVersion + 1,
+            // 新讨论不继承上次输入或临时配置；未确认的回执仍须在原草稿上核对。
+            ...(!firstDraft?.receipt && {
+              drafts: { ...current.drafts, "": emptyDraft },
+              draftModel: null,
+              draftRoleModels: undefined,
+            }),
+          };
+        }
+        if (draftKeyOf(current.target) === draftKeyOf(target)) return current;
         // 只有空草稿才继承当前目录；顶部入口不继承项目旁「新建任务」的根外授权。
         const inherited =
           !target && !firstDraft?.text && !firstDraft?.files?.length && !firstDraft?.receipt

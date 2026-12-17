@@ -1,4 +1,4 @@
-import { ProxyChannel, type IChannelClient } from "@zcode/rpc";
+import { ProxyChannel, type IChannel, type IChannelClient } from "@zcode/rpc";
 import {
   IFileService,
   IProjectService,
@@ -7,6 +7,7 @@ import {
 } from "@zcode/services";
 import {
   IZCodeAgentService,
+  FREE_DISCUSSION_PROTOCOL,
   WEB_CHAT_AGENT_EVENTS,
   WEB_CHAT_AGENT_METHODS,
   type WebChatAgent,
@@ -48,7 +49,10 @@ export interface ChatMentionSources {
 const agentMembers = new Set([...WEB_CHAT_AGENT_METHODS, ...WEB_CHAT_AGENT_EVENTS]);
 const modelSelectionMembers = new Set(CHAT_MODEL_METHODS);
 
-export function createWebChatAgent(client: IChannelClient): {
+function chatServices(
+  client: IChannelClient,
+  channel: IChannel,
+): {
   agent: WebChatAgent;
   models: WebModelSelectionService;
   mentions: ChatMentionSources;
@@ -66,7 +70,7 @@ export function createWebChatAgent(client: IChannelClient): {
     { members: new Set(["readTree"]) },
   );
   return {
-    agent: ProxyChannel.toService<WebChatAgent>(client.getChannel(IZCodeAgentService.channelName), {
+    agent: ProxyChannel.toService<WebChatAgent>(channel, {
       members: agentMembers,
     }),
     models,
@@ -77,6 +81,23 @@ export function createWebChatAgent(client: IChannelClient): {
   };
 }
 
+export function createWebChatAgent(client: IChannelClient) {
+  return chatServices(client, client.getChannel(IZCodeAgentService.channelName));
+}
+
 export async function connectWebChatAgent(url: string, options?: WebSocketConnectionOptions) {
   return createWebChatAgent(await connectWebSocketChannel(url, options));
+}
+
+export async function connectFreeDiscussion(url: string, options?: WebSocketConnectionOptions) {
+  const client = await connectWebSocketChannel(url, options, FREE_DISCUSSION_PROTOCOL);
+  const channel = client.getChannel(IZCodeAgentService.channelName);
+  return chatServices(client, {
+    call: channel.call.bind(channel),
+    listen: (event, arg) =>
+      channel.listen(
+        event === "onDynamicRecentChatSessionsChanged" ? "onDynamicFreeDiscussionChanged" : event,
+        arg,
+      ),
+  });
 }

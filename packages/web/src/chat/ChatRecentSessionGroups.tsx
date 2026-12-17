@@ -1,8 +1,11 @@
 import { Folder, MessageSquare, MessageSquarePlus } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useId, useSyncExternalStore } from "react";
 import type { RecentChatDirectory } from "@zcode/client/agent";
 import { Button } from "@zcode/ui/button";
 import { formatSessionActivityTime } from "./sessionActivityTime.js";
+
+type Session = RecentChatDirectory["sessions"][number];
+type Presentation = "desktop" | "mobile" | "phoneApp";
 
 function localDay() {
   return new Date().setHours(0, 0, 0, 0);
@@ -30,7 +33,7 @@ export function ChatRecentSessionGroups({
   selectedId,
   showRunning,
   unread,
-  showActivityTime,
+  presentation,
   onCreate,
   onSelect,
 }: {
@@ -38,14 +41,68 @@ export function ChatRecentSessionGroups({
   selectedId: string | undefined;
   showRunning: boolean;
   unread: ReadonlySet<string>;
-  showActivityTime?: boolean;
-  onCreate: (workspacePath: string, historyProjectSessionId: string) => void;
-  onSelect: (session: RecentChatDirectory["sessions"][number]) => void;
+  presentation: Presentation;
+  onCreate?: (workspacePath: string, historyProjectSessionId: string) => void;
+  onSelect: (session: Session) => void;
 }) {
-  const day = useSyncExternalStore(showActivityTime ? watchDay : noSubscription, localDay);
+  const desktop = presentation === "desktop";
+  const phoneApp = presentation === "phoneApp";
+  const day = useSyncExternalStore(desktop || phoneApp ? watchDay : noSubscription, localDay);
   const today = new Date(day);
+  const listId = useId();
+
+  function renderRow(session: Session) {
+    const title = session.title || "会话";
+    const running = showRunning && session.running;
+    const status = running ? "运行中" : unread.has(session.sessionId) ? "未阅读" : "";
+    const time =
+      desktop || (phoneApp && !status)
+        ? formatSessionActivityTime(session.lastActivityAt, today)
+        : "";
+    const rowId = `${listId}-${session.sessionId}`;
+    const statusId = status ? `${rowId}-status` : undefined;
+    const timeId = time ? `${rowId}-time` : undefined;
+    return (
+      <li key={session.sessionId}>
+        <button
+          type="button"
+          title={session.title}
+          aria-label={title}
+          aria-describedby={statusId && timeId ? `${statusId} ${timeId}` : statusId ?? timeId}
+          aria-current={session.sessionId === selectedId ? "true" : undefined}
+          onClick={() => onSelect(session)}
+        >
+          <MessageSquare size={14} aria-hidden="true" />
+          <span className={phoneApp ? "min-w-0 flex-1 truncate" : "chat-session-title"}>
+            {title}
+          </span>
+          {status && (
+            <span className="chat-session-status" data-unread={!running} id={statusId}>
+              {status}
+            </span>
+          )}
+          {time && (
+            <time
+              id={timeId}
+              dateTime={new Date(session.lastActivityAt).toISOString()}
+              className="shrink-0 whitespace-nowrap text-ui-sm font-normal tabular-nums text-foreground-subtle"
+            >
+              {time}
+            </time>
+          )}
+        </button>
+      </li>
+    );
+  }
+
+  // 自由讨论由服务端返回单组，保持最新在前，不展示目录。
+  if (!onCreate) {
+    const sessions = groups[0]?.sessions;
+    return sessions?.length ? <ul className="chat-session-list">{sessions.map(renderRow)}</ul> : null;
+  }
+
   // 只反转渲染结果，保留服务端选出的最近范围及新建任务的来源会话。
-  const projects = groups.map(({ sessions }) => {
+  return groups.map(({ sessions }) => {
     const { workspacePath, sessionId: historyProjectSessionId } = sessions[0];
     return (
       <section className="directory-group" key={workspacePath}>
@@ -68,62 +125,8 @@ export function ChatRecentSessionGroups({
             <MessageSquarePlus size={15} aria-hidden="true" />
           </Button>
         </div>
-        <ul>
-          {sessions
-            .map((session) => {
-              const title = session.title || "会话";
-              const running = showRunning && session.running;
-              const status = running ? "运行中" : unread.has(session.sessionId) ? "未阅读" : "";
-              const time =
-                showActivityTime && !status
-                  ? formatSessionActivityTime(session.lastActivityAt, today)
-                  : "";
-              const descriptionId =
-                status || time ? `chat-session-status-${session.sessionId}` : undefined;
-              return (
-                <li key={session.sessionId}>
-                  <button
-                    type="button"
-                    title={session.title}
-                    aria-label={title}
-                    aria-describedby={descriptionId}
-                    aria-current={session.sessionId === selectedId ? "true" : undefined}
-                    onClick={() => onSelect(session)}
-                  >
-                    <MessageSquare size={14} aria-hidden="true" />
-                    <span
-                      className={
-                        showActivityTime ? "min-w-0 flex-1 truncate" : "chat-session-title"
-                      }
-                    >
-                      {title}
-                    </span>
-                    {time && (
-                      <time
-                        id={descriptionId}
-                        dateTime={new Date(session.lastActivityAt).toISOString()}
-                        className="shrink-0 whitespace-nowrap text-ui-sm font-normal tabular-nums text-foreground-subtle"
-                      >
-                        {time}
-                      </time>
-                    )}
-                    {status && (
-                      <span
-                        className="chat-session-status"
-                        data-unread={!running}
-                        id={descriptionId}
-                      >
-                        {status}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })
-            .reverse()}
-        </ul>
+        <ul className="chat-session-list">{sessions.map(renderRow).reverse()}</ul>
       </section>
     );
-  });
-  return projects.reverse();
+  }).reverse();
 }

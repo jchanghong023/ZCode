@@ -166,6 +166,23 @@ test("最近讨论跨项目显示本人和他人的讨论，按运行与参与�
     automatic.release();
     await expect(status).toBeHidden();
     await expect(previous).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    const free = page.getByRole("button", { name: "自由讨论", exact: true });
+    await free.click();
+    await expect(free).toHaveAttribute("aria-current", "page");
+    const composer = page.getByRole("textbox", { name: "消息内容", exact: true });
+    const prompt = "自由讨论记录不进入最近讨论";
+    await composer.fill(prompt);
+    await composer.press("Enter");
+    await expect(
+      page.getByRole("navigation", { name: "最近会话", exact: true })
+        .getByRole("button", { name: prompt, exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    const irOnly = await openRecent(page);
+    await expect(irOnly.getByRole("menuitem", { name: /导出 DRC 分类摘要/ })).toBeVisible();
+    await expect(irOnly.getByRole("menuitem", { name: /明确需求延期的通知范围/ })).toBeVisible();
+    await expect(irOnly.getByRole("menuitem", { name: new RegExp(prompt) })).toHaveCount(0);
   } finally {
     await other.close();
   }

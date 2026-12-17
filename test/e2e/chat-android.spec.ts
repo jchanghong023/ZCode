@@ -134,7 +134,7 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
     await mkdtemp(join(e2ePaths("yellow").workspace, "recent-running-")),
   );
   const targetPrompt = "Chat E2E shared history original";
-  const targetTitle = "最近会话运行标记验收";
+  const targetTitle = "最近会话运行标记验收：这是一个需要省略但能读取完整名称的很长标题";
   const idleTitle = "Chat E2E shared history separate conversation";
   const project = (client: Page) =>
     client
@@ -147,19 +147,34 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
   const idle = session(page, idleTitle);
   const running = (row: Locator) => row.getByText("运行中", { exact: true });
   const unread = target.getByText("未阅读", { exact: true });
+  const time = target.locator("time");
 
   async function expectRows(active: boolean) {
     await expect(target).toBeVisible();
     await expect(target).not.toHaveAttribute("aria-current", "true");
     await expect(idle).toBeVisible();
     await expect(running(idle)).toHaveCount(0);
+    if (isMobile) {
+      await expect(time).toHaveCount(0);
+      await expectTouchTarget(target, 48);
+    } else {
+      await expect(time).toBeVisible();
+      await expect(time).toBeInViewport({ ratio: 1 });
+      const title = target.getByText(targetTitle, { exact: true });
+      await expect.poll(() => title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+      const row = (await target.boundingBox())!;
+      const timestamp = (await time.boundingBox())!;
+      expect(timestamp.x + timestamp.width).toBeLessThan(row.x + row.width);
+    }
     if (active) {
       await expect(running(target)).toBeVisible();
       await expect(running(target)).toBeInViewport({ ratio: 1 });
-      await expect(target).toHaveAccessibleDescription("运行中");
+      await expect(target).toHaveAccessibleDescription(
+        isMobile ? "运行中" : `运行中 ${await time.textContent()}`,
+      );
     } else {
       await expect(running(target)).toHaveCount(0);
-      await expect(target).not.toHaveAccessibleDescription("运行中");
+      await expect(target).not.toHaveAccessibleDescription(/^运行中/);
     }
   }
 
@@ -200,7 +215,7 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
     await expect(idle).toHaveAttribute("aria-current", "true");
     await expectRows(false);
     await expect(unread).toHaveCount(0);
-    await expect(idle).not.toHaveAccessibleDescription("未阅读");
+    await expect(idle).not.toHaveAccessibleDescription(/^未阅读/);
 
     try {
       // Use the 60s stream for reload and the screenshot, then stop it explicitly.
@@ -240,14 +255,18 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
       await pressSend(executor, slowPrompt, isMobile);
       const completedTurn = await waitForStream(executor, slowPrompt);
       await expectRows(true);
+      const activeTime = isMobile ? null : await time.getAttribute("datetime");
       await expect(completedTurn.getByText(terminal)).toBeVisible({ timeout: 30_000 });
       await expect(executor.stop).toBeHidden();
       await expectRows(false);
-      await expect(target).toHaveAccessibleDescription("未阅读");
+      if (activeTime) await expect(time).not.toHaveAttribute("datetime", activeTime);
+      await expect(target).toHaveAccessibleDescription(
+        isMobile ? "未阅读" : `未阅读 ${await time.textContent()}`,
+      );
       await expect(unread).toBeInViewport({ ratio: 1 });
       await openRecent(executionPage, isMobile);
       await expect(session(executionPage, targetTitle)).toHaveAttribute("aria-current", "true");
-      await expect(session(executionPage, targetTitle)).not.toHaveAccessibleDescription("未阅读");
+      await expect(session(executionPage, targetTitle)).not.toHaveAccessibleDescription(/^未阅读/);
       await closeRecent(executionPage, isMobile);
       const filter = page.getByRole("button", { name: "近 2 小时", exact: true });
       await activate(filter, isMobile, 48);
@@ -260,11 +279,15 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
       await expect(unread).toHaveCount(0);
       await activate(executor.stop, isMobile, 48);
       await expect(executor.stop).toBeHidden();
-      await expect(target).toHaveAccessibleDescription("未阅读");
+      await expect(target).toHaveAccessibleDescription(
+        isMobile ? "未阅读" : `未阅读 ${await time.textContent()}`,
+      );
+      const stoppedTime = isMobile ? null : await time.getAttribute("datetime");
       await activate(target, isMobile, 48);
       await expect(observer.turn(slowPrompt).getByText(terminal)).toBeVisible();
       await openRecent(page, isMobile);
       await expect(unread).toHaveCount(0);
+      if (stoppedTime) await expect(time).toHaveAttribute("datetime", stoppedTime);
       await closeRecent(page, isMobile);
 
       // 本页发出后切换到另一会话，列表关闭期间也能收到完成通知。
@@ -281,6 +304,22 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
       await activate(idle, isMobile, 48);
       await openRecent(page, isMobile);
       await expect(unread).toHaveCount(0);
+      if (!isMobile) {
+        // 跨午夜时历史可能已超出两小时；先恢复全部会话再推进时钟。
+        await activate(filter, false);
+        await expect(filter).toHaveAttribute("aria-pressed", "false");
+        const midnight = await time.evaluate((element) =>
+          new Date((element as HTMLTimeElement).dateTime).setHours(24, 0, 0, 0),
+        );
+        // 只推进观察端的本地日历；打开列表后跨午夜，不再导航或读取新活动。
+        await page.clock.install({ time: new Date(midnight - 60_000) });
+        await page.reload();
+        await expect(time).toHaveText(/^\d{2}:\d{2}$/);
+        const datetime = (await time.getAttribute("datetime"))!;
+        await page.clock.fastForward(60_000);
+        await expect(time).toHaveText("昨天");
+        await expect(time).toHaveAttribute("datetime", datetime);
+      }
     } finally {
       if (await executor.stop.isVisible()) {
         await activate(executor.stop, isMobile);

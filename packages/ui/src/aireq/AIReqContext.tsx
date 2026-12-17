@@ -87,6 +87,7 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
     overlay: null,
   }));
   const navigationRef = useRef(navigation);
+  const [freeDiscussionKey, setFreeDiscussionKey] = useState(0);
   const historyInitialized = useRef(false);
   const proposalQueries = useRef(new Map<number, AIReqProposalQuery>());
   const [proposalQuery, setProposalQuery] = useState(EMPTY_PROPOSAL_QUERY);
@@ -394,12 +395,20 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
     },
     [error, load, loadedSelection, pending, recordNavigation],
   );
-  const { setMainView, openProject, switchProject } = useAIReqNavigationActions({
+  const { setMainView: setBusinessView, openProject, switchProject } = useAIReqNavigationActions({
     navigationRef,
     selectionRef,
     viewRef,
     select,
   });
+  const setMainView = useCallback(
+    (mainView: WorkspaceMainView) => {
+      // 自由讨论只重置聊天选择；清空业务范围会让返回共创时跳到默认项目。
+      setBusinessView(mainView);
+      if (mainView === "freeDiscussion") setFreeDiscussionKey((key) => key + 1);
+    },
+    [setBusinessView],
+  );
   useEffect(() => {
     const link = pendingObjectLink.current;
     if (!link || !view || !loadedSelection) return;
@@ -617,6 +626,7 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         pending,
         selectionReady: Boolean(view && loadedSelection === selection),
         mainView: navigation.mainView,
+        freeDiscussionKey,
         discussionFromOverview: navigation.discussionFromOverview === true,
         proposalQuery,
         updateProposalQuery,

@@ -221,6 +221,8 @@ export interface IZCodeAgentService {
   /** 独立聊天连接在握手后监听。 */
   onDynamicChatTurnState?(sessionId: string): Event<ChatTurnState | null>;
   onDynamicRecentChatSessionsChanged?(): Event<RecentChatChange>;
+  /** 仅向通过 AIReq 准入的固定目录连接发布。 */
+  onDynamicFreeDiscussionChanged?(): Event<RecentChatChange>;
   /** Composer Skill 引用 catalog；带 sessionId 时读取该 runtime 的冻结快照。 */
   getSkillReferenceCatalog(
     params: ZCodeAgentSkillReferenceCatalogParams,
@@ -312,6 +314,13 @@ export const WEB_AIREQ_AGENT_METHODS = [
 
 export const WEB_AIREQ_AGENT_EVENTS = [
   "onDynamicConversationFrame",
+] as const satisfies readonly (keyof IZCodeAgentService)[];
+
+export const FREE_DISCUSSION_PROTOCOL = "aireq.free-discussion";
+
+export const FREE_DISCUSSION_AGENT_EVENTS = [
+  ...WEB_AIREQ_AGENT_EVENTS,
+  "onDynamicFreeDiscussionChanged",
 ] as const satisfies readonly (keyof IZCodeAgentService)[];
 
 export const WEB_CHAT_AGENT_EVENTS = [

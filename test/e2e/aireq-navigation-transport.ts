@@ -24,7 +24,7 @@ function regularFrame(frame: string | Buffer) {
 }
 
 /** Hold exactly one reply on a real socket, with optional transport fault injection. */
-export async function holdAIReqReply(page: Page) {
+export async function holdAIReqReply(page: Page, subprotocol?: string) {
   type Restore = () => void;
   type Held = {
     release: () => void;
@@ -38,6 +38,7 @@ export async function holdAIReqReply(page: Page) {
   };
   let armed: Armed | undefined;
   let disconnected = false;
+  let disconnectCurrent: Held["disconnect"] | undefined;
   let interruption:
     | { method: string; ready: (restore: Restore) => void; reject: (cause: unknown) => void }
     | undefined;
@@ -45,6 +46,10 @@ export async function holdAIReqReply(page: Page) {
   await page.routeWebSocket(
     (url) => url.pathname === "/ws",
     async (browser) => {
+      if (subprotocol && !browser.protocols().includes(subprotocol)) {
+        browser.connectToServer();
+        return;
+      }
       if (disconnected) {
         await browser.close(close);
         return;
@@ -81,6 +86,7 @@ export async function holdAIReqReply(page: Page) {
           disconnected = false;
         };
       };
+      disconnectCurrent = disconnect;
       let pending: { id: number; ready: (held: Held) => void } | undefined;
       browser.onMessage((frame) => {
         const reader = (armed || interruption) && regularFrame(frame);
@@ -151,5 +157,9 @@ export async function holdAIReqReply(page: Page) {
       if (interruption) throw new Error(`Already waiting to interrupt ${interruption.method}`);
       interruption = { method, ready, reject };
     });
-  return Object.assign(hold, { interruptBefore });
+  const disconnect = () => {
+    if (!disconnectCurrent) throw new Error("No real AIReq socket to disconnect");
+    return disconnectCurrent();
+  };
+  return Object.assign(hold, { disconnect, interruptBefore });
 }

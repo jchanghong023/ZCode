@@ -136,6 +136,8 @@ type StandaloneChat = {
   actorKey(): string;
   resolveDirectory(path: string): Promise<string>;
   tuiHistory?: TuiChatHistory;
+  discussionDirectory?: () => string | undefined;
+  discussionOnly?: boolean;
 };
 const BUILTIN_COMMANDS = [
   {
@@ -155,6 +157,7 @@ type ParsedInput =
 const CHAT_COMMAND_MAX_BYTES = PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes / 4;
 const RECENT_CHAT_PROJECTS = 10;
 const RECENT_CHAT_SESSIONS_PER_PROJECT = 4;
+const RECENT_DISCUSSION_SESSIONS = 20;
 const OMP_IMAGE_TYPES: ReadonlySet<string> = new Set([
   "image/png",
   "image/jpeg",
@@ -242,6 +245,7 @@ interface ConversationSubscription {
   sessionId: string;
   ordinal: number;
   actor: string;
+  discussionDirectory?: string;
   canRead?: () => boolean;
 }
 
@@ -272,11 +276,14 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   private readonly deletingChats = new Set<string>();
   private tuiChatIndex = new Map<string, TuiChatSummary>();
   private readonly openingTuiChats = new Map<string, Promise<void>>();
+  private readonly admittingChatInputs = new WeakMap<SessionRecord, Promise<void>>();
   private readonly conversationFrameEmitter = new Emitter<ConversationTopicWireFrame>();
   private readonly conversationSubs = new Map<string, ConversationSubscription>();
   private readonly chatTurns = new WeakMap<SessionRecord, ChatTurnState>();
   private readonly chatTurnChanged = new Emitter<SessionRecord>();
-  private readonly recentChatSessionsChanged: Emitter<RecentChatChange> | undefined;
+  private readonly recentChatSessionsChanged:
+    | Emitter<{ directory: string; change?: RecentChatChange }>
+    | undefined;
 
   private readonly commandResults = new Map<string, { digest: string; ack: CommandAck }>();
   private readonly subagentDecisions = new Map<
@@ -319,8 +326,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     private readonly standalone: StandaloneChat | undefined,
     private readonly production: ProductionNativeOptions,
   ) {
-    this.storage = new NativeStorage(production.store, standalone ? "chat" : "team");
-    this.recentChatSessionsChanged = standalone ? new Emitter<RecentChatChange>() : undefined;
+    this.storage = new NativeStorage(
+      production.store,
+      standalone?.discussionOnly ? "discussion" : standalone ? "chat" : "team",
+    );
+    this.recentChatSessionsChanged = standalone ? new Emitter() : undefined;
     this.storage.restore(runtime.sessions, this.commandResults, this.uploads, this.attachments);
     if (!business) return;
     for (const session of runtime.sessions.values()) {
@@ -350,6 +360,33 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     );
   }
 
+  private discussionDirectory(): string | undefined {
+    const directory = this.standalone?.discussionDirectory?.();
+    if (!directory && this.standalone?.discussionOnly) throw this.sessionUnavailable();
+    return directory;
+  }
+
+  private assertDiscussionWorkspace(
+    directory: string,
+    workspace: WorkspaceRef,
+    draft = false,
+  ): void {
+    if (
+      (workspace.workspacePath !== directory && !(draft && workspace.workspacePath === ".")) ||
+      (workspace.workspaceIdentity !== undefined &&
+        workspace.workspaceIdentity !== workspaceKeyOf({ workspacePath: directory }))
+    )
+      throw this.sessionUnavailable();
+  }
+
+  private ownsDiscussionSession(session: SessionRecord, directory: string): boolean {
+    return (
+      session.chatDirectory === directory &&
+      session.tuiSource !== undefined &&
+      this.standalone?.tuiHistory?.owns(session.tuiSource) === true
+    );
+  }
+
   async listRecentChatSessions(): Promise<RecentChatDirectory[]> {
     const directories = await this.chatSessionDirectories(true);
     return directories.map(({ sessions: [first, ...rest] }) => ({
@@ -365,7 +402,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   onDynamicChatTurnState(sessionId: string) {
-    if (!this.standalone) throw this.sessionUnavailable();
+    if (!this.standalone || this.discussionDirectory()) throw this.sessionUnavailable();
     return (listener: (value: ChatTurnState | null) => void) => {
       const current = this.runtime.sessions.get(sessionId);
       listener((current && this.chatTurns.get(current)) ?? null);
@@ -411,12 +448,18 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   onDynamicRecentChatSessionsChanged() {
     const emitter = this.recentChatSessionsChanged;
     if (!emitter) throw new Error("当前连接不支持聊天最近列表。");
-    return emitter.event;
+    const directory = this.discussionDirectory();
+    return (listener: (change: RecentChatChange) => void) =>
+      emitter.event((event) => {
+        if (directory === undefined || event.directory === directory) listener(event.change);
+      });
   }
 
-  private invalidateRecentChatSessions(change?: RecentChatChange): void {
+  private invalidateRecentChatSessions(session: SessionRecord, change?: RecentChatChange): void {
     const emitter = this.recentChatSessionsChanged;
-    if (emitter) this.storage.afterCommit(() => emitter.fire(change));
+    const directory = session.chatDirectory;
+    if (emitter && directory && !session.draftCreatorActor)
+      this.storage.afterCommit(() => emitter.fire({ directory, change }));
   }
 
   async listRecentAIReqDiscussions(...args: unknown[]) {
@@ -463,11 +506,18 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   private async chatSessionDirectories(recentOnly: boolean) {
-    const projectLimit = recentOnly ? RECENT_CHAT_PROJECTS : Infinity;
-    const sessionLimit = recentOnly ? RECENT_CHAT_SESSIONS_PER_PROJECT : Infinity;
     if (!this.standalone) throw new Error("当前连接不支持聊天最近列表。");
+    const discussion = this.discussionDirectory();
+    const fixedWorkspace = discussion ? workspaceRefOf({ workspacePath: discussion }) : undefined;
+    const projectLimit = discussion ? 1 : recentOnly ? RECENT_CHAT_PROJECTS : Infinity;
+    const sessionLimit = !recentOnly
+      ? Infinity
+      : discussion
+        ? RECENT_DISCUSSION_SESSIONS
+        : RECENT_CHAT_SESSIONS_PER_PROJECT;
     const history = this.standalone.tuiHistory;
-    const tui = await history?.list(projectLimit, sessionLimit);
+    // 原生日志与活跃 Web 投影合并后才限量，避免同一原生日志占用两个名额。
+    const tui = await history?.list(projectLimit, discussion ? Infinity : sessionLimit, discussion);
     const byNativeId = new Map<string, SessionRecord>();
     const candidates: Array<{
       sessionId: string;
@@ -476,23 +526,29 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       lastActivityAt: number;
       entry: Omit<RecentChatSession, "running" | "lastActivityAt">;
       running: boolean;
+      nativeId?: string;
       source?: TuiChatSummary;
     }> = [];
     for (const session of this.runtime.sessions.values()) {
-      if (!session.chatDirectory || (session.tuiSource && !history?.owns(session.tuiSource)))
+      if (
+        !session.chatDirectory ||
+        (session.tuiSource && !history?.owns(session.tuiSource)) ||
+        (discussion && !this.ownsDiscussionSession(session, discussion))
+      )
         continue;
       if (session.tuiSource?.file) {
         if (session.tuiSource.nativeId) byNativeId.set(session.tuiSource.nativeId, session);
         if (!session.activeTurn) continue;
       }
-      if (!hasRealUserInput(session)) continue;
-      const { workspacePath, workspaceIdentity } = session.workspaceRef;
+      if (!hasRealUserInput(session) || (discussion && !session.activeTurn)) continue;
+      const { workspacePath, workspaceIdentity } = fixedWorkspace ?? session.workspaceRef;
       candidates.push({
         sessionId: session.sessionId,
         directory: session.chatDirectory,
         createdAt: session.createdAt,
         lastActivityAt: session.lastActivityAt,
         running: session.activeTurn !== null,
+        nativeId: session.tuiSource?.nativeId,
         entry: {
           workspacePath,
           ...(workspaceIdentity === undefined ? {} : { workspaceIdentity }),
@@ -503,17 +559,23 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     }
     for (const source of tui ?? []) {
       const paired = byNativeId.get(source.nativeId) ?? this.runtime.sessions.get(source.sessionId);
-      if (paired?.activeTurn) continue;
-      const local = paired?.chatDirectory === source.directory ? paired : undefined;
+      const local =
+        paired?.chatDirectory === source.directory &&
+        (!discussion || this.ownsDiscussionSession(paired, discussion))
+          ? paired
+          : undefined;
+      if ((discussion ? local : paired)?.activeTurn) continue;
       const sessionId = local?.sessionId ?? source.sessionId;
       candidates.push({
         ...source,
         sessionId,
         running: false,
         entry: {
-          ...(local?.workspaceRef ?? workspaceRefOf({ workspacePath: source.directory })),
+          ...(fixedWorkspace ??
+            local?.workspaceRef ??
+            workspaceRefOf({ workspacePath: source.directory })),
           sessionId,
-          title: source.title,
+          title: local ? chatHistoryTitle(source, local.rows) : source.title,
         },
         source,
       });
@@ -522,19 +584,23 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     type Candidate = (typeof candidates)[number];
     const directories = new Map<string, { sessions: [Candidate, ...Candidate[]] }>();
     const index = new Map<string, TuiChatSummary>();
+    const seen = discussion ? new Set<string>() : undefined;
     for (const candidate of candidates) {
-      const { directory, entry, source } = candidate;
+      const { directory, entry, nativeId, source } = candidate;
+      const key = nativeId ?? entry.sessionId;
+      if (seen?.has(key)) continue;
       const group = directories.get(directory);
       if (group ? group.sessions.length === sessionLimit : directories.size === projectLimit)
         continue;
       if (group) group.sessions.push(candidate);
       else directories.set(directory, { sessions: [candidate] });
+      seen?.add(key);
       if (source) index.set(entry.sessionId, source);
     }
     // 根因：完整提及列表（不限量）构造的索引此前只在局部保留，侧栏最近列表
     // 又以局部结果覆盖同一索引，未在 /chat 打开过的较旧 TUI 会话既无运行时记录也无
     // 索引目标，订阅时只能报「会话不存在」。全量列表刷新索引，最近列表只补充命中项。
-    if (recentOnly) {
+    if (recentOnly || discussion) {
       for (const [sessionId, source] of index) this.tuiChatIndex.set(sessionId, source);
     } else {
       this.tuiChatIndex = index;
@@ -548,9 +614,18 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     workspaceIdentity?: string;
   }): Promise<void> {
     const history = this.standalone?.tuiHistory;
-    const source = this.tuiChatIndex.get(params.sessionId);
     const existing = this.runtime.sessions.get(params.sessionId);
+    const source = existing?.tuiSource?.file ? undefined : this.tuiChatIndex.get(params.sessionId);
     if (this.deletingChats.has(params.sessionId)) throw this.sessionUnavailable();
+    const discussion = this.discussionDirectory();
+    if (discussion) {
+      this.assertDiscussionWorkspace(discussion, params);
+      if (
+        (existing && !this.ownsDiscussionSession(existing, discussion)) ||
+        (source && source.directory !== discussion)
+      )
+        throw this.sessionUnavailable();
+    }
     if (!history || existing?.activeTurn || (existing && !existing.tuiSource)) return;
     if (existing?.tuiSource && !history.owns(existing.tuiSource)) return;
     const target =
@@ -565,7 +640,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     if (
       existing
         ? !this.matchesWorkspace(existing, params)
-        : params.workspacePath !== directory || workspaceKeyOf(params) !== workspaceKey
+        : params.workspacePath !== directory ||
+          ((!discussion || params.workspaceIdentity !== undefined) &&
+            workspaceKeyOf(params) !== workspaceKey)
     )
       throw this.sessionUnavailable();
     const opening = this.openingTuiChats.get(params.sessionId);
@@ -583,11 +660,16 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       const snapshot = opened?.snapshot;
       if (!snapshot) return;
       if (existing) {
-        if (!existing.activeTurn && existing.revision === revision)
+        if (
+          this.runtime.sessions.get(params.sessionId) === existing &&
+          !existing.activeTurn &&
+          existing.revision === revision
+        )
           this.replaceTuiProjection(existing, snapshot);
         return;
       }
       const skills = await this.discoverCommandSkills(directory);
+      if (this.runtime.sessions.has(params.sessionId)) return;
       const session: SessionRecord = {
         sessionId: params.sessionId,
         workspaceRef,
@@ -708,7 +790,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       };
     }
     session.meta = {
-      title: snapshot.title,
+      title: chatHistoryTitle(snapshot, session.rows),
       titleSource: snapshot.customTitle ? "custom" : "generated",
     };
     session.phase = snapshot.phase;
@@ -794,7 +876,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       !source?.file ||
       !directory ||
       session.activeTurn ||
-      !payload.text.trim() ||
+      (!payload.text.trim() && !payload.attachments?.length) ||
       payload.expectedForegroundExecutionId ||
       this.parseConversationInput(payload.text, session.skills).kind !== "text"
     )
@@ -811,6 +893,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       );
       writer = opened?.manager;
       if (!writer) throw this.sessionUnavailable();
+      if (session.activeTurn) {
+        await writer.close();
+        return;
+      }
       if (opened?.snapshot) this.replaceTuiProjection(session, opened.snapshot);
       return { manager: writer };
     } catch (error) {
@@ -991,10 +1077,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const publishRecentStart = () => {
       if (!recentStartPending) return;
       recentStartPending = false;
-      this.invalidateRecentChatSessions();
+      this.invalidateRecentChatSessions(session);
     };
     const enter = (submitted: NativeInput, fromPendingGuide = false) => {
       const entityId = `entity_${createUuid()}`;
+      if (this.standalone) delete session.draftCreatorActor;
       this.appendRow(
         session,
         {
@@ -1570,7 +1657,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     });
     this.patchExecution(session);
     this.publishChatTurn(session);
-    this.invalidateRecentChatSessions();
+    this.invalidateRecentChatSessions(session);
   }
 
   private returnPendingInputs(session: SessionRecord, includeFollowUps: boolean): void {
@@ -1640,7 +1727,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     this.patchExecution(session);
     this.maybeStartFollowUp(session);
     this.publishChatTurn(session);
-    this.invalidateRecentChatSessions({ completedSessionId: session.sessionId });
+    this.invalidateRecentChatSessions(session, { completedSessionId: session.sessionId });
   }
 
   // ── 会话与命令 ──
@@ -1662,6 +1749,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         workspaceKeyOf(params.workspace),
       );
     if (!session || this.deletingChats.has(params.sessionId)) throw this.sessionUnavailable();
+    const discussion = this.discussionDirectory();
+    if (discussion && !this.ownsDiscussionSession(session, discussion))
+      throw this.sessionUnavailable();
     if (session.tuiSource && !this.standalone?.tuiHistory?.owns(session.tuiSource))
       throw this.sessionUnavailable();
     if (this.business?.captureNativeReadPermission(session.sessionId)() === false)
@@ -1681,6 +1771,14 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     session: SessionRecord,
     workspace: { workspacePath: string; workspaceIdentity?: string },
   ): boolean {
+    const discussion = this.discussionDirectory();
+    if (discussion)
+      return (
+        session.chatDirectory === discussion &&
+        workspace.workspacePath === discussion &&
+        (workspace.workspaceIdentity === undefined ||
+          workspace.workspaceIdentity === session.workspaceKey)
+      );
     return (
       session.workspaceRef.workspacePath === workspace.workspacePath &&
       ((this.standalone && workspace.workspaceIdentity === undefined) ||
@@ -1905,6 +2003,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   private renameSession(session: SessionRecord, title: string): void {
     session.meta = { title, titleSource: "custom" };
     this.patchState(session, { meta: session.meta });
+    if (hasRealUserInput(session)) this.invalidateRecentChatSessions(session);
   }
 
   private initialConfig(): SessionRecord["config"] {
@@ -1947,7 +2046,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     if (payload.config?.roleModels && !this.standalone)
       return this.rejectUnsupported(envelope, null);
     if (!envelope.workspace) throw new Error("创建会话缺少请求工作区。");
-    // 对客户端保留它选择的路径，规范身份由已校验的真实目录生成，不回传真实宿主路径。
+    // 个人 Chat 保留输入路径；自由讨论的请求已转换成固定规范路径。
+    const discussion = this.discussionDirectory();
     const sessionRef =
       directory === undefined
         ? workspaceRefOf(envelope.workspace)
@@ -1957,13 +2057,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           };
     const sessionId = payload.sessionId ?? this.runtime.newSessionId();
     if (sessionId.startsWith("tui-")) return this.rejectUnsupported(envelope, null);
-    const actor = this.business?.actorKey();
+    const actor = this.business || discussion ? this.actorKey() : undefined;
     const existing = this.runtime.sessions.get(sessionId);
     // 刷新/重复准备不能用新 createSession 覆盖已接纳 rows；首发重放由 commandId 收据对账。
     if (existing) {
       if (
-        existing.workspaceKey !== workspaceKeyOf(sessionRef) ||
-        existing.workspaceRef.workspacePath !== sessionRef.workspacePath ||
+        (discussion && !this.ownsDiscussionSession(existing, discussion)) ||
+        !this.matchesWorkspace(existing, sessionRef) ||
         (existing.tuiSource && !this.standalone?.tuiHistory?.owns(existing.tuiSource)) ||
         (existing.draftCreatorActor && existing.draftCreatorActor !== actor)
       )
@@ -1979,7 +2079,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       return this.ackAccepted(envelope, {
         type: "createSession",
         sessionId,
-        workspace: existing.workspaceRef,
+        workspace: discussion ? sessionRef : existing.workspaceRef,
       });
     }
     const skills = directorySkills ?? this.readEnabledSkills(sessionRef.workspacePath);
@@ -2146,6 +2246,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   ): CommandAck {
     if (session.activeTurn?.controller.signal.aborted)
       return this.reject(envelope, session, "guard.session.busy", "当前执行正在停止，草稿已保留。");
+    if (session.activeTurn && this.discussionDirectory())
+      return this.reject(envelope, session, "guard.session.busy", "会话正在运行，草稿已保留。");
     const payload = envelope.payload as TextSubmission;
     if (
       payload.expectedForegroundExecutionId &&
@@ -2469,12 +2571,19 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       for (const row of recovered) this.upsertRow(session, row);
     }
     const subscriptionId = `sub-${createUuid()}`;
-    const canRead = this.business?.captureNativeReadPermission(session.sessionId);
+    const actor = this.actorKey();
+    const discussion = this.discussionDirectory();
+    const canRead = discussion
+      ? () =>
+          this.ownsDiscussionSession(session, discussion) &&
+          (!session.draftCreatorActor || session.draftCreatorActor === actor)
+      : this.business?.captureNativeReadPermission(session.sessionId);
     if (canRead?.() === false) throw this.sessionUnavailable();
     this.conversationSubs.set(subscriptionId, {
       sessionId: session.sessionId,
       ordinal: 0,
-      actor: this.actorKey(),
+      actor,
+      discussionDirectory: discussion,
       canRead,
     });
     try {
@@ -2486,7 +2595,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         subscriptionId,
       );
     } catch (error) {
-      await this.unsubscribeConversationV4({ ...session.workspaceRef, subscriptionId });
+      await this.unsubscribeConversationV4({ ...params, subscriptionId });
       throw error;
     }
     return { ack: { subscriptionId, mode: "snapshot" as const, logEpoch: session.logEpoch } };
@@ -2611,16 +2720,25 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   async resyncConversationV4(params: P<WebAIReqAgent["resyncConversationV4"]>) {
     const sub = this.conversationSubs.get(params.subscriptionId);
     const session = sub ? this.runtime.sessions.get(sub.sessionId) : undefined;
-    if (!sub || !session || sub.canRead?.() === false) {
+    const discussion = this.discussionDirectory();
+    if (
+      !sub ||
+      !session ||
+      sub.discussionDirectory !== discussion ||
+      (discussion && sub.actor !== this.actorKey()) ||
+      sub.canRead?.() === false
+    )
       throw new Error("fault.subscription.unknownSubscription");
-    }
     this.ensureSession({ sessionId: session.sessionId, workspace: params, allowSeed: false });
-    await this.openTuiChat({ ...session.workspaceRef, sessionId: session.sessionId });
+    await this.openTuiChat({ ...params, sessionId: session.sessionId });
     if (session.useChatDefaultModel) {
       await this.refreshInheritedModel(session);
-      if (this.conversationSubs.get(params.subscriptionId) !== sub)
-        throw new Error("fault.subscription.unknownSubscription");
     }
+    if (
+      this.conversationSubs.get(params.subscriptionId) !== sub ||
+      this.ensureSession({ sessionId: session.sessionId, workspace: params }) !== session
+    )
+      throw new Error("fault.subscription.unknownSubscription");
     const snapshot = buildConversationSnapshot(session, this.supportsModelSwitch(session));
     this.emitConversationFrame(
       session,
@@ -2649,6 +2767,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   ): Promise<void> {
     const sub = this.conversationSubs.get(params.subscriptionId);
     if (!sub) return;
+    const discussion = this.discussionDirectory();
+    if (sub.discussionDirectory !== discussion || (discussion && sub.actor !== this.actorKey()))
+      throw this.sessionUnavailable();
+    if (discussion) this.assertDiscussionWorkspace(discussion, params);
     this.conversationSubs.delete(params.subscriptionId);
     const engine = this.production.engine;
     if (!this.hasParentSubscription(sub.sessionId)) {
@@ -2659,8 +2781,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   async conversationRowsRangeV4(params: P<WebAIReqAgent["conversationRowsRangeV4"]>) {
     conversationRowsRangeInputSchema.parse(params);
     // 原因：ensureSession 会补建有业务引用的缺失会话；只读驻留查询必须先拒绝，不能产生历史。
-    if (params.residency === "resident-only" && !this.runtime.sessions.has(params.sessionId)) {
-      throw new Error("proto.sessionNotResident");
+    if (params.residency === "resident-only") {
+      if (this.discussionDirectory())
+        this.ensureSession({ sessionId: params.sessionId, workspace: params, allowSeed: false });
+      else if (!this.runtime.sessions.has(params.sessionId))
+        throw new Error("proto.sessionNotResident");
     }
     await this.openTuiChat(params);
     const session = this.ensureSession({ sessionId: params.sessionId, workspace: params });
@@ -3102,9 +3227,16 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
 
   private async resolveNewChatDirectory(
     standalone: StandaloneChat,
-    path: string,
+    workspace: WorkspaceRef,
     historyProjectSessionId?: string,
   ) {
+    const discussion = this.discussionDirectory();
+    if (discussion) {
+      if (historyProjectSessionId !== undefined) throw this.sessionUnavailable();
+      this.assertDiscussionWorkspace(discussion, workspace, true);
+      return discussion;
+    }
+    const path = workspace.workspacePath;
     try {
       return await standalone.resolveDirectory(path);
     } catch (error) {
@@ -3136,12 +3268,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     historyProjectSessionId?: string,
   ): Promise<string> {
     if (!this.standalone) throw this.sessionUnavailable();
-    if (!sessionId) {
-      return this.resolveNewChatDirectory(
-        this.standalone,
-        workspace.workspacePath,
-        historyProjectSessionId,
-      );
+    if (!sessionId)
+      return this.resolveNewChatDirectory(this.standalone, workspace, historyProjectSessionId);
+    if (this.discussionDirectory()) {
+      if (historyProjectSessionId !== undefined) throw this.sessionUnavailable();
+      await this.openTuiChat({ ...workspace, sessionId });
     }
     const session = this.ensureSession({ workspace, sessionId, allowSeed: false });
     if (!session.chatDirectory) throw this.sessionUnavailable();
@@ -3164,6 +3295,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   async getSessionModelLevels(input: ZCodeAgentSessionTarget): Promise<ModelLevelsView> {
+    if (this.discussionDirectory()) await this.openTuiChat(input);
     const target = { sessionId: input.sessionId, workspace: input, allowSeed: false };
     const session = this.ensureSession(target);
     const directory = this.sessionModelDirectory(session, input);
@@ -3210,13 +3342,21 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const input = { ...workspace, sessionId: envelope.sessionId! };
     const target = { sessionId: input.sessionId, workspace, allowSeed: false };
     const session = this.ensureSession(target);
-    while (this.modelWrites.has(session)) await this.modelWrites.get(session);
+    for (;;) {
+      const pending = this.admittingChatInputs.get(session) ?? this.modelWrites.get(session);
+      if (!pending) break;
+      await pending;
+    }
     const duplicate = replay();
     if (duplicate) return duplicate;
     if (this.ensureSession(target) !== session) throw this.sessionUnavailable();
     if (envelope.baseRevision !== session.revision)
       return remember(
         this.reject(envelope, session, "proto.staleRevision", "会话状态已变化，请重新选择。"),
+      );
+    if (this.discussionDirectory() && session.activeTurn)
+      return remember(
+        this.reject(envelope, session, "guard.session.busy", "会话正在运行，无法切换模型。"),
       );
     if (!this.supportsModelSwitch(session))
       return remember(this.rejectUnsupported(envelope, session));
@@ -3330,7 +3470,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         revisionAtDecision: 0,
       };
     }
-    const supported = (this.standalone ? CHAT_COMMANDS : AIREQ_COMMANDS).has(parsed.data.type);
+    const discussion = this.discussionDirectory();
+    const supported =
+      (this.standalone ? CHAT_COMMANDS : AIREQ_COMMANDS).has(parsed.data.type) &&
+      !(discussion && parsed.data.type === "deleteSession");
     const payloadSchema =
       parsed.data.type === "createSession"
         ? webCreateSessionPayloadSchema
@@ -3338,10 +3481,19 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const payload = supported ? payloadSchema.safeParse(parsed.data.payload) : undefined;
     const envelope = payload?.success ? { ...parsed.data, payload: payload.data } : parsed.data;
     // 执行与查询使用同一可信 actor 和请求工作区。
-    const requestWorkspace = {
-      workspacePath: params.workspacePath,
-      workspaceIdentity: params.workspaceIdentity,
-    };
+    if (discussion)
+      this.assertDiscussionWorkspace(discussion, params, envelope.type === "createSession");
+    const requestWorkspace = discussion
+      ? workspaceRefOf({ workspacePath: discussion })
+      : { workspacePath: params.workspacePath, workspaceIdentity: params.workspaceIdentity };
+    const target =
+      discussion && supported && payload?.success && envelope.sessionId
+        ? { sessionId: envelope.sessionId, ...requestWorkspace }
+        : undefined;
+    if (target) {
+      await this.openTuiChat(target);
+      this.ensureSession({ sessionId: target.sessionId, workspace: target, allowSeed: false });
+    }
     const actor = this.actorKey();
     const key = this.receiptKey(actor, requestWorkspace, envelope);
     const serialized = JSON.stringify(envelope);
@@ -3368,7 +3520,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       ack = this.reject(envelope, null, "fault.command.invalidEnvelope", "命令信封无效。");
     } else if (
       !this.allowsWebPayload(envelope) ||
-      (!this.standalone &&
+      ((!this.standalone || discussion) &&
         envelope.type === "createSession" &&
         (envelope.payload as WebCreateSessionPayload).historyProjectSessionId !== undefined)
     ) {
@@ -3384,6 +3536,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         !session.chatDirectory ||
         session.activeTurn ||
         this.modelWrites.has(session) ||
+        this.admittingChatInputs.has(session) ||
         this.openingTuiChats.has(sessionId)
       )
         return remember(this.reject(envelope, session, "guard.session.busy", "会话正在使用中。"));
@@ -3413,7 +3566,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             for (const key of uploads) this.uploads.delete(key);
             this.runtime.sessions.delete(sessionId);
             this.tuiChatIndex.delete(sessionId);
-            this.invalidateRecentChatSessions();
+            this.invalidateRecentChatSessions(session);
           });
           return accepted;
         });
@@ -3434,7 +3587,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         this.standalone && envelope.type === "createSession"
           ? await this.resolveNewChatDirectory(
               this.standalone,
-              params.workspacePath,
+              requestWorkspace,
               (envelope.payload as WebCreateSessionPayload).historyProjectSessionId,
             )
           : undefined;
@@ -3489,6 +3642,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             sessionId: envelope.sessionId,
             workspace: requestWorkspace,
           });
+          if (discussion && session.activeTurn)
+            return remember(
+              this.reject(envelope, session, "guard.session.busy", "会话正在运行，草稿已保留。"),
+            );
           this.business?.assertNativeWritable(session.sessionId);
           const pending = this.renames.get(key);
           if (pending && pending.digest !== digest)
@@ -3525,13 +3682,37 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         }
       }
       let writer: TuiWrite | undefined;
+      let releaseAdmission: (() => void) | undefined;
       try {
-        if (envelope.sessionId) {
-          writer = await this.prepareTuiWrite(envelope.sessionId, requestWorkspace, envelope);
-          if (envelope.type === "sendText") {
-            const session = this.runtime.sessions.get(envelope.sessionId);
-            if (session) while (this.modelWrites.has(session)) await this.modelWrites.get(session);
+        if (envelope.sessionId && envelope.type === "sendText") {
+          if (this.standalone && !this.runtime.sessions.has(envelope.sessionId))
+            await this.openTuiChat({ ...requestWorkspace, sessionId: envelope.sessionId });
+          const session = this.runtime.sessions.get(envelope.sessionId);
+          if (session) {
+            for (;;) {
+              const pending = this.admittingChatInputs.get(session) ?? this.modelWrites.get(session);
+              if (!pending) break;
+              await pending;
+            }
+            const prior = replay();
+            if (prior) return prior;
+            if (
+              this.ensureSession({ sessionId: envelope.sessionId, workspace: requestWorkspace }) !==
+              session
+            )
+              throw this.sessionUnavailable();
+            if (discussion && session.activeTurn)
+              return remember(
+                this.reject(envelope, session, "guard.session.busy", "会话正在运行，草稿已保留。"),
+              );
+            const done = Promise.withResolvers<void>();
+            this.admittingChatInputs.set(session, done.promise);
+            releaseAdmission = () => {
+              this.admittingChatInputs.delete(session);
+              done.resolve();
+            };
           }
+          writer = await this.prepareTuiWrite(envelope.sessionId, requestWorkspace, envelope);
         }
         const concurrent = replay();
         if (concurrent) return concurrent;
@@ -3565,7 +3746,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           remember(this.reject(envelope, session ?? null, "guard.session.busy", error.message))
         );
       } finally {
-        if (writer && !writer.taken) await writer.manager.close();
+        try {
+          if (writer && !writer.taken) await writer.manager.close();
+        } finally {
+          releaseAdmission?.();
+        }
       }
     }
     return remember(ack);
@@ -3596,18 +3781,30 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     params: P<WebAIReqAgent["queryConversationCommandsV4"]>,
   ): Promise<WebCommandsQueryResult> {
     const { commands } = commandsQueryParamsSchema.parse({ commands: params.commands });
+    const discussion = this.discussionDirectory();
+    if (discussion) this.assertDiscussionWorkspace(discussion, params, true);
+    const workspace = discussion ? workspaceRefOf({ workspacePath: discussion }) : params;
     const actor = this.actorKey();
     return {
       results: commands.map((key) => {
+        if (discussion && key.sessionId) {
+          if (params.workspacePath !== discussion) return { key, result: "unknown" };
+          try {
+            this.ensureSession({ sessionId: key.sessionId, workspace, allowSeed: false });
+          } catch (error) {
+            if (isBusinessRule(error)) return { key, result: "unknown" };
+            throw error;
+          }
+        }
         const source = key.sessionId && this.runtime.sessions.get(key.sessionId)?.tuiSource;
         if (source && !this.standalone?.tuiHistory?.owns(source)) return { key, result: "unknown" };
-        const prior = this.commandResults.get(this.receiptKey(actor, params, key));
+        const prior = this.commandResults.get(this.receiptKey(actor, workspace, key));
         if (!prior) return { key, result: "unknown" };
         if (prior.digest.startsWith(SUBAGENT_RECEIPT_PREFIX)) {
           if (!key.sessionId || prior.ack.reasonCode === COMMAND_QUERY_UNAVAILABLE_REASON)
             return { key, result: "unknown" };
           try {
-            this.ensureSession({ sessionId: key.sessionId, workspace: params, allowSeed: false });
+            this.ensureSession({ sessionId: key.sessionId, workspace, allowSeed: false });
             this.business?.getNativeBinding(key.sessionId);
           } catch (error) {
             if (isBusinessRule(error)) return { key, result: "unknown" };
@@ -3620,8 +3817,18 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   onDynamicConversationFrame(
-    _params: P<IZCodeAgentService["onDynamicConversationFrame"]>,
+    params: P<IZCodeAgentService["onDynamicConversationFrame"]>,
   ): ReturnType<IZCodeAgentService["onDynamicConversationFrame"]> {
+    const discussion = this.discussionDirectory();
+    if (discussion) this.assertDiscussionWorkspace(discussion, params, true);
+    if (this.standalone?.discussionDirectory) {
+      const actor = this.actorKey();
+      return (listener) =>
+        this.conversationFrameEmitter.event((frame) => {
+          const sub = this.conversationSubs.get(frame.subscriptionId);
+          if (sub && sub.discussionDirectory === discussion && sub.actor === actor) listener(frame);
+        });
+    }
     return this.conversationFrameEmitter.event as unknown as ReturnType<
       IZCodeAgentService["onDynamicConversationFrame"]
     >;
@@ -3631,6 +3838,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
 
   async attachmentBeginV4(params: P<WebAIReqAgent["attachmentBeginV4"]>) {
     const actor = this.actorKey();
+    if (this.discussionDirectory()) await this.openTuiChat(params);
     // 未知会话不能取得上传归属；合法业务 provisional 仍走现有会话 owner。
     const session = this.ensureSession({ sessionId: params.sessionId, workspace: params });
     if (
@@ -3751,6 +3959,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     return { ref };
   }
   async attachmentAbortV4(params: P<WebAIReqAgent["attachmentAbortV4"]>): Promise<void> {
+    const discussion = this.discussionDirectory();
+    if (discussion) this.assertDiscussionWorkspace(discussion, params);
     const key = `${this.actorKey()}:${params.uploadId}`;
     const value = this.uploads.get(key);
     // 原连接回执丢失时允许重试；已删除的上传不需要重建会话。
@@ -3792,13 +4002,14 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     workspacePath: string;
     workspaceIdentity?: string;
   }) {
+    // 历史附件不能补建会话，也不能让其他目录借错误差异探测附件。
+    const session = this.ensureSession({
+      sessionId: params.sessionId,
+      workspace: params,
+      allowSeed: false,
+    });
     const value = this.attachments.get(params.ref);
     if (!value) throw new Error("附件不存在。");
-    // 原因：历史附件可能在会话移除后才读取，不能通过 ensureSession 重建空会话。
-    if (!this.runtime.sessions.has(params.sessionId)) {
-      throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
-    }
-    const session = this.ensureSession({ sessionId: params.sessionId, workspace: params });
     const own = value.actor === this.actorKey();
     if (value.sessionId !== session.sessionId || value.workspaceKey !== session.workspaceKey)
       throw new Error("附件不属于当前会话投影。");
@@ -3892,8 +4103,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     if (params.sessionId === undefined)
       return {
         authority: "workspace",
-        skills: this.skillReferences(await this.workspaceSkills(params.workspacePath)),
+        skills: this.skillReferences(await this.workspaceSkills(params)),
       };
+    if (this.discussionDirectory()) await this.openTuiChat({ ...params, sessionId: params.sessionId });
     // 目录必须属于已驻留且可访问的会话；补建或回退 workspace 会让新技能进入旧对话。
     const session = this.ensureSession({
       sessionId: params.sessionId,
@@ -3954,10 +4166,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     }
     // 历史项目的根外草稿与首发共用目录验证；普通路径不能借读取目录绕过限制。
     try {
-      const skills = await this.workspaceSkills(
-        params.workspacePath,
-        params.historyProjectSessionId,
-      );
+      const skills = await this.workspaceSkills(params, params.historyProjectSessionId);
       return { commands: this.skillCommands(skills) };
     } catch (error) {
       if (!(error instanceof SkillCatalogueUnavailable)) throw error;
@@ -3983,18 +4192,18 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   private async workspaceSkills(
-    workspacePath: string,
+    workspace: WorkspaceRef,
     historyProjectSessionId?: string,
   ): Promise<SkillSummary[]> {
     if (this.standalone) {
       const directory = await this.resolveNewChatDirectory(
         this.standalone,
-        workspacePath,
+        workspace,
         historyProjectSessionId,
       );
       return this.production.engine.skills(directory);
     }
-    return this.readEnabledSkills(workspacePath);
+    return this.readEnabledSkills(workspace.workspacePath);
   }
 
   private skillCommands(skills: readonly SkillSummary[]): ConversationCommandCatalogEntry[] {
@@ -4064,6 +4273,18 @@ function fitSnapshotTail(frame: ConversationTopicFrame): ConversationTopicFrame 
   if (start === 0) return frame;
   emptyTail.window = rows.window.slice(start);
   return emptyFrame;
+}
+
+function chatHistoryTitle(
+  source: { title: string; customTitle: boolean },
+  rows: readonly WireConversationRow[],
+): string {
+  // SDK 首条提示含序列化的附件正文；有原始提交时只用用户输入，原生改名仍优先。
+  if (source.customTitle) return source.title;
+  const first = rows.find((row) => row.kind === "userInput");
+  return first?.attachments?.length
+    ? textToTitle(first.text || first.attachments[0]!.fileName)
+    : source.title;
 }
 
 function textToTitle(text: string): string {

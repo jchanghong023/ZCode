@@ -1,6 +1,7 @@
 import type { IServiceAccessor } from "@zcode/services";
-import type { IPlatformService } from "@zcode/shared";
+import type { AppTheme as Theme, IPlatformService } from "@zcode/shared";
 import type { AIReqWorkflowTarget } from "@zcode/services/aireq";
+import type { ReactNode } from "react";
 
 // 本模块 UI 的具名业务 port；类型与纯派生仍由 services 公共契约唯一维护。
 export type { IServiceAccessor } from "@zcode/services";
@@ -88,8 +89,16 @@ export interface AIReqApplicationProps {
   connected: boolean;
   employeeAvatarUrlTemplate?: string;
   operator: { employeeNumber: string; leave(): void };
+  /** Keep the discussion mounted after entry; only accepted top-bar clicks request a new draft. */
+  freeDiscussion?: (active: boolean, newSessionKey: number, theme: Theme) => ReactNode;
 }
-export type AIReqMainView = "chat" | "projectProgress" | "proposals" | "roles" | "allowlist";
+export type AIReqMainView =
+  | "chat"
+  | "freeDiscussion"
+  | "projectProgress"
+  | "proposals"
+  | "roles"
+  | "allowlist";
 
 /** Shared draft commands; the Settings page remains the only pending-navigation owner. */
 export interface AIReqSettingsDraftActions {

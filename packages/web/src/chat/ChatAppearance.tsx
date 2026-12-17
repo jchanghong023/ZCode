@@ -40,12 +40,14 @@ export function useChatAppearance() {
 
   useLayoutEffect(() => {
     const root = document.documentElement;
+    root.setAttribute("data-chat-page", "");
     root.classList.toggle("dark", isDark);
     root.classList.toggle("theme-zai-dark", isDark);
     root.classList.toggle("theme-zai-light", !isDark);
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", getComputedStyle(root).getPropertyValue("--background").trim());
+    return () => root.removeAttribute("data-chat-page");
   }, [isDark]);
 
   function choose(value: string) {

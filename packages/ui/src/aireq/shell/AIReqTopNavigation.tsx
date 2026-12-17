@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, Folders, MessagesSquare, ShieldCheck } from "lucide-react";
+import { ChevronDown, Folders, MessageCircle, MessagesSquare, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import {
   DropdownMenu,
@@ -13,7 +13,13 @@ import { useAIReq } from "../AIReqContext.js";
 import { type AIReqMainView } from "../contract.js";
 import { AIReqRecentDiscussions } from "./AIReqRecentDiscussions.js";
 
-export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: string }) {
+export function AIReqTopNavigation({
+  overviewReleaseId,
+  hasFreeDiscussion,
+}: {
+  overviewReleaseId?: string;
+  hasFreeDiscussion: boolean;
+}) {
   const ai = useAIReq()!;
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
@@ -47,7 +53,7 @@ export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: 
           (!projectId || (ai.mainView === "projectProgress" && !ai.selectionReady))
         }
         onClick={() => go(view)}
-        className="h-9 gap-2 px-3 text-foreground-subtle focus-visible:border-input-border-focused data-aireq-nav-selected:bg-selected data-aireq-nav-selected:font-semibold data-aireq-nav-selected:text-foreground"
+        className="h-9 gap-1 px-1.5 xl:gap-2 xl:px-3 text-foreground-subtle focus-visible:border-input-border-focused data-aireq-nav-selected:bg-selected data-aireq-nav-selected:font-semibold data-aireq-nav-selected:text-foreground"
       >
         <Icon aria-hidden="true" className="size-4" />
         <span data-aireq-motion-label="">{label}</span>
@@ -63,6 +69,8 @@ export function AIReqTopNavigation({ overviewReleaseId }: { overviewReleaseId?: 
       {page("projectProgress", zh ? "项目总览" : "Project overview", Folders)}
       {page("proposals", zh ? "需求共创" : "Co-creation", MessagesSquare)}
       <AIReqRecentDiscussions key={JSON.stringify([ai.mainView, ai.settingsOpen, ai.selection])} />
+      {hasFreeDiscussion &&
+        page("freeDiscussion", zh ? "自由讨论" : "Free discussion", MessageCircle)}
       <div className="ml-auto shrink-0 border-r border-border pr-1 xl:pr-2">
         <DropdownMenu modal={false} open={permissionsOpen} onOpenChange={setPermissionsOpen}>
           <DropdownMenuTrigger asChild>

@@ -1,4 +1,13 @@
-import concurrently from "concurrently";
+import {
+  createConcurrently,
+  KillOnSignal,
+  KillOthers,
+  LogError,
+  LogExit,
+  LogOutput,
+  Logger,
+} from "concurrently";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -57,18 +66,45 @@ async function launch(args: string[]) {
     const state = values.computer ? "开启" : "关闭";
     process.stdout.write(`OMP 浏览器操作：${state}，计算机操作：${state}\n`);
   }
-  const bun = localDev ? "bun --no-env-file" : "bun";
-  const { result } = concurrently(
-    [
-      {
-        // 账号已按严格格式校验，只含字母和数字，不允许 shell 元字符。
-        command: `${bun} packages/server/src/production/entry.ts${options.appendAdmins.map((account) => ` --append-admin ${account}`).join("")}`,
-        name: options.zone + "-server",
-        env: serverEnv,
-      },
-      { command: `${bun} run --cwd packages/web dev`, name: options.zone + "-web", env },
+  const bunFlags = localDev ? ["--no-env-file"] : [];
+  const commands = {
+    server: [
+      ...bunFlags,
+      "packages/server/src/production/entry.ts",
+      "--pwd",
+      options.discussionDirectory,
+      ...options.appendAdmins.flatMap((account) => ["--append-admin", account]),
     ],
-    { cwd: root, killOthersOn: ["success", "failure"] },
+    web: [...bunFlags, "run", "--cwd", "packages/web", "dev"],
+  };
+  const logger = new Logger({});
+  const abortController = new AbortController();
+  const { result } = createConcurrently(
+    [
+      { command: "server", name: options.zone + "-server", env: serverEnv },
+      { command: "web", name: options.zone + "-web", env },
+    ],
+    {
+      cwd: root,
+      logger,
+      outputStream: process.stdout,
+      abortSignal: abortController.signal,
+      // --pwd 已相对启动目录解析；路径作为独立参数传递，不经过子进程 shell。
+      spawn: (command, spawnOptions) =>
+        spawn(process.execPath, commands[command as keyof typeof commands], spawnOptions),
+      controllers: [
+        new LogError({ logger }),
+        new LogOutput({ logger }),
+        new LogExit({ logger }),
+        new KillOnSignal({ process, abortController }),
+        new KillOthers({
+          logger,
+          abortController,
+          conditions: ["success", "failure"],
+          killSignal: undefined,
+        }),
+      ],
+    },
   );
   await result.catch(() => {
     process.exitCode = 1;

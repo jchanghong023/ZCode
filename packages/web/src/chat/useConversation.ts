@@ -217,7 +217,8 @@ export function useConversation(
   return {
     rows,
     pendingGuides,
-    phase: view?.snapshot.control.phase,
+    // 断线时旧快照可供阅读，但只有当前连接重新确认后才能展示运行状态。
+    phase: ready ? view.snapshot.control.phase : undefined,
     statusSnapshot: ready ? view?.snapshot : undefined,
     control: ready ? view?.snapshot.control : undefined,
     inputRouting: ready ? view?.snapshot.inputRouting : undefined,

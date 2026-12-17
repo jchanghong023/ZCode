@@ -6,6 +6,7 @@ import {
   e2ePorts,
   e2eRoot,
   e2eWebOrigin,
+  freeDiscussionDirectory,
   type E2EZone,
 } from "./test/e2e/runtime.ts";
 
@@ -13,7 +14,7 @@ export function zoneServer(zone: E2EZone) {
   const { host, backend, web } = e2ePorts(zone);
   return {
     name: `bun run dev（${zone === "yellow" ? "黄区" : "红区"}）`,
-    command: `bun --no-env-file run dev --zone ${zone} --webPort ${web} --apiPort ${backend}${zone === "yellow" ? ` --append-admin ${appendedAdministrator}` : ""}`,
+    command: `bun --no-env-file run dev --zone ${zone} --webPort ${web} --apiPort ${backend} --pwd "${freeDiscussionDirectory(zone)}"${zone === "yellow" ? ` --append-admin ${appendedAdministrator}` : ""}`,
     // Check the API through the same Vite origin used by the browser, not a static page.
     url: `${e2eWebOrigin(zone)}/api/v1/client/configs`,
     reuseExistingServer: false,

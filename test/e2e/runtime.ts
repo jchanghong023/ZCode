@@ -32,6 +32,10 @@ export function e2eRoot() {
   return root;
 }
 
+export function freeDiscussionDirectory(zone: E2EZone) {
+  return join(e2eRoot(), `${zone}-free-discussion`);
+}
+
 export function e2ePaths(zone: E2EZone) {
   const paths = developmentPaths(e2eRoot(), zone);
   return {

@@ -64,8 +64,11 @@ type ConnectionView = {
   status: "connecting" | "connected" | "reconnecting" | "offline";
 };
 
-export function useAgentConnection(connect: ChatConnectionFactory | null = connectBrowserChat) {
-  const [clientId] = useState(getWebChatClientId);
+export function useAgentConnection(
+  connect: ChatConnectionFactory | null = connectBrowserChat,
+  clientIdOverride?: string,
+) {
+  const [clientId] = useState(() => clientIdOverride ?? getWebChatClientId());
   const [retry, setRetry] = useState(0);
   const [view, setView] = useState<ConnectionView>({ connection: null, status: "connecting" });
 

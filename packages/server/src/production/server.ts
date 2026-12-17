@@ -8,7 +8,13 @@ import {
 } from "@zcode/services";
 import { IAIReqService } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
-import { deploymentOptions, offlineHelp, parseDeploymentArgs, productionHelp } from "./options.js";
+import {
+  deploymentOptions,
+  offlineHelp,
+  parseDeploymentArgs,
+  prepareDiscussionDirectory,
+  productionHelp,
+} from "./options.js";
 import { startChatDiscovery } from "./chat-discovery.js";
 import type { SdkModules } from "./omp-sdk.js";
 import { sessionModelService } from "./model-selection.js";
@@ -30,6 +36,7 @@ export async function startProduction(options: {
     return;
   }
   const config = deploymentOptions(args, { singlePort });
+  config.discussionDirectory = await prepareDiscussionDirectory(config.discussionDirectory);
   // 横幅要记录真正生效的 profile：未传 -P 时可能是环境值或 OMP 默认值。
   const ompProfile = config.profile ?? process.env["OMP_PROFILE"] ?? "default";
   const webProxyToken = singlePort ? undefined : process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
@@ -81,15 +88,20 @@ export async function startProduction(options: {
   await registerProductionPlatformServices(services, runtime, store);
   if (config.zone === "red") stopImport = startRedZoneImport(store);
   const staticRoot = options.staticRoot ?? process.env["ZCODE_WEB_STATIC_ROOT"]?.trim();
+  const chatServices = createWebChatServices(
+    config.workspace,
+    { engine, store },
+    config.localTuiHistory,
+  );
   const server = createHttpServer(services, {
     port: config.port,
     host: config.host,
     webProxyToken,
-    chatServices: createWebChatServices(
-      config.workspace,
-      { engine, store },
-      config.localTuiHistory,
-    ),
+    chatServices,
+    discussionDirectory: config.discussionDirectory,
+    discussionServices: config.localTuiHistory
+      ? chatServices
+      : createWebChatServices(config.discussionDirectory, { engine, store }, true, true),
     ...(staticRoot && { staticRoot, spaFallback: true }),
   });
   const webPort = webProxyToken ? config.webPort : server.port!;

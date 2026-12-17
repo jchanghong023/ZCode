@@ -21,7 +21,12 @@ import { SessionRuntime } from "../native/runtime.js";
 import { draftModelTarget, sessionModelService } from "../production/model-selection.js";
 import { NativeZCodeAgentService, type ProductionNativeOptions } from "../native/zcodeAgent.js";
 
-const browser = new AsyncLocalStorage<string>();
+interface ChatConnection {
+  clientId: string;
+  discussion?: { employeeId: string; directory: string };
+}
+
+const browser = new AsyncLocalStorage<ChatConnection>();
 
 async function resolveChatDirectory(root: string, input: string): Promise<string> {
   try {
@@ -44,7 +49,6 @@ async function resolveChatDirectory(root: string, input: string): Promise<string
     publicMessage: true,
   });
 }
-
 
 const chatFileSearchSchema = workspaceFileSearchInputSchema.extend({
   sessionId: z.string().min(1).optional(),
@@ -79,6 +83,7 @@ export function createWebChatServices(
   workspacePath: string,
   production: ProductionNativeOptions,
   localTuiHistory = false,
+  discussionOnly = false,
 ): ServiceCollection {
   const runtime = new SessionRuntime();
   const agent = new NativeZCodeAgentService(
@@ -86,10 +91,13 @@ export function createWebChatServices(
     undefined,
     {
       actorKey: () => {
-        const id = browser.getStore();
-        if (!id) throw new Error("聊天连接身份无效。");
-        return id;
+        const connection = browser.getStore();
+        if (!connection) throw new Error("聊天连接身份无效。");
+        const { clientId, discussion } = connection;
+        return discussion ? `discussion:${discussion.employeeId}:${clientId}` : clientId;
       },
+      discussionOnly,
+      discussionDirectory: () => browser.getStore()?.discussion?.directory,
       resolveDirectory: (path) => resolveChatDirectory(workspacePath, path),
       tuiHistory: localTuiHistory ? production.engine.tuiChatHistory() : undefined,
     },
@@ -142,17 +150,17 @@ export function createWebChatServices(
     });
 }
 
-export function bindWebChatConnection<T extends object>(service: T, clientId: string): T {
+export function bindWebChatConnection<T extends object>(service: T, connection: ChatConnection): T {
   return new Proxy(service, {
     get(target, key) {
       const value = Reflect.get(target, key, target);
       if (typeof value !== "function") return value;
       return (...args: unknown[]) =>
-        browser.run(clientId, () => {
+        browser.run(connection, () => {
           if (
             key === "sendConversationCommandV4" &&
             (args[0] as { envelope?: { clientId?: string } } | undefined)?.envelope?.clientId !==
-              clientId
+              connection.clientId
           )
             throw new Error("聊天连接身份已变化，请刷新页面。");
           return Reflect.apply(value, target, args);

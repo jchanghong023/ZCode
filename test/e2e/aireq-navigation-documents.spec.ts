@@ -152,6 +152,26 @@ test("关键词与多列筛选取交集，变更筛选回到首页且可逐项�
   await expect(releasePicker(page)).toHaveText("全部需求");
 });
 
+test("自由讨论返回需求共创和项目总览时保留原项目与共创版本", async ({ page }) => {
+  await enterWorkbench(page);
+  await openProjectRequirements(page, lander);
+  await chooseRelease(page, release2);
+  const top = page.getByRole("navigation", { name: "AIReq 工作台导航", exact: true });
+  const discussion = top.getByRole("button", { name: "自由讨论", exact: true });
+  const fresh = page.getByRole("heading", { name: "新会话", exact: true });
+  await discussion.click();
+  await expect(fresh).toBeVisible();
+  await top.getByRole("button", { name: "需求共创", exact: true }).click();
+  await expect(projectPicker(page)).toHaveText(lander);
+  await expect(releasePicker(page)).toHaveText(release2);
+  await expect(requirement(page, report(release2, 76))).toBeVisible();
+
+  await discussion.click();
+  await expect(fresh).toBeVisible();
+  await top.getByRole("button", { name: "项目总览", exact: true }).click();
+  await expect(projectPicker(page)).toHaveText(lander);
+});
+
 test("历史前进后退恢复各范围的关键词和列筛选，但不恢复页码", async ({ page }) => {
   await enterWorkbench(page);
   await openProjectRequirements(page, lander);
@@ -849,13 +869,20 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await enterWorkbench(page);
     const navigation = page.getByRole("navigation", { name: "AIReq 工作台导航" });
+    const recent = navigation.getByRole("button", { name: "最近讨论", exact: true });
+    const free = navigation.getByRole("button", { name: "自由讨论", exact: true });
+    await expect(recent).toBeInViewport({ ratio: 1 });
+    await expect(free).toBeInViewport({ ratio: 1 });
+    await recent.focus();
+    await page.keyboard.press("Tab");
+    await expect(free).toBeFocused();
     const profile = navigation.getByRole("button", { name: /^工号与界面菜单/ });
     await expect(profile.locator("svg.lucide-chevron-down")).toBeVisible();
     const theme = navigation.getByRole("switch", { name: "动效主题", exact: true });
     await theme.click();
     await expect(theme).toHaveAttribute("aria-checked", "true");
     for (const button of [
-      navigation.getByRole("button", { name: "最近讨论", exact: true }),
+      recent,
       navigation.getByRole("button", { name: "帮助", exact: true }),
       navigation.getByRole("button", { name: "设置", exact: true }),
     ]) {

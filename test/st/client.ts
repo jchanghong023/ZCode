@@ -1,5 +1,9 @@
 import { connectViaWebSocket, type RemoteServiceAccess } from "@zcode/client";
-import { connectWebChatAgent } from "@zcode/client/agent";
+import {
+  connectFreeDiscussion,
+  connectWebChatAgent,
+  type ChatMentionSources,
+} from "@zcode/client/agent";
 import {
   BufferReader,
   BufferWriter,
@@ -260,6 +264,31 @@ export function connectChatST(
   }));
 }
 
+export interface DiscussionSTClient {
+  agent: ChatSTClient["services"]["zcodeAgentService"];
+  models: ChatSTClient["services"]["modelSelectionService"];
+  mentions: ChatMentionSources;
+  clientId: string;
+  close(): Promise<void>;
+  probeRpc: RpcProbe;
+}
+
+export function connectDiscussionST(
+  origin: string,
+  employeeId: string,
+  clientId: string = crypto.randomUUID(),
+): Promise<DiscussionSTClient> {
+  return connectSTTransport(wsUrl({ employeeId, clientId }, undefined, origin), async (target) => {
+    const { agent, models, mentions } = await connectFreeDiscussion(target);
+    return { agent, models, mentions };
+  }).then(({ guardedServices, close, probeRpc }) => ({
+    ...guardedServices,
+    clientId,
+    close,
+    probeRpc,
+  }));
+}
+
 async function connectZone(
   origin: string,
   employeeId: string,
@@ -317,6 +346,10 @@ export function connectST(
   pageId = crypto.randomUUID(),
 ): Promise<STClient> {
   return connectZone(config.baseUrl, employeeId, clientId, pageId);
+}
+
+export function connectSTAt(origin: string, employeeId: string): Promise<STClient> {
+  return connectZone(origin, employeeId, crypto.randomUUID(), crypto.randomUUID());
 }
 
 export function connectRedST(
