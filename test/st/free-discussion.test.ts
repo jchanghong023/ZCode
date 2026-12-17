@@ -36,13 +36,14 @@ const execute = promisify(execFile);
 const sdkFixture = fileURLToPath(new URL("./free-discussion-sdk.ts", import.meta.url));
 const alice = "s00000001";
 const bob = "s00000002";
+const temporaryAdministrator = "s00000003";
 const channel = IZCodeAgentService.channelName;
 const draft = { workspacePath: "." };
 const mockReply = "VidaiMock E2E response.";
 const firstText = "自由讨论首发写入原生日志";
 const retryText = "终端退出后显式续聊";
 const terminalText = "终端恢复后追加的会话内容";
-const busyText = "不同浏览器的重复提交不能排队";
+const busyText = "另一工号从空闲快照提交的跟进消息";
 const slowText = "Chat E2E controls slow turn";
 const modelText = "Chat E2E controls selected model";
 const nativeTitles = Array.from({ length: 25 }, (_, index) => `自由讨论原生历史 ${index + 1}`);
@@ -179,7 +180,9 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
         windowsHide: true,
         timeout: 60_000,
       });
-      const result = stdout.split("\n").findLast((line) => line.startsWith(discussionFixtureResult));
+      const result = stdout
+        .split("\n")
+        .findLast((line) => line.startsWith(discussionFixtureResult));
       if (!result) throw new Error(`ST SDK ${mode} 未返回隔离日志结果。`);
       return JSON.parse(result.slice(discussionFixtureResult.length)) as T;
     }
@@ -187,11 +190,19 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
     await sdk("seed", childOfA, "目录 A 的子目录历史");
     await sdk("seed", similarToA, "与目录 A 同前缀的历史");
     const tui = journals.at(-1)!;
-    const originA = await restart(a);
+    const { origin: originA, output: closedOperations } = await restart({
+      pwd: a,
+      appendAdmins: [temporaryAdministrator],
+    });
+    expect(closedOperations).toContain("浏览器操作：关闭，计算机操作：关闭");
+
+    await expectAdministrator(originA, temporaryAdministrator, true);
 
     const clients: { close(): Promise<void> }[] = [];
     const natives: NativeSession[] = [];
-    const trackClient = async <T extends { close(): Promise<void> }>(connect: Promise<T>): Promise<T> => {
+    const trackClient = async <T extends { close(): Promise<void> }>(
+      connect: Promise<T>,
+    ): Promise<T> => {
       const client = await connect;
       clients.push(client);
       return client;
@@ -235,12 +246,41 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
       await initializeNative(personal.services.zcodeAgentService, personal.clientId);
       await expect(connectDiscussionST(originA, "s99999999")).rejects.toThrow();
       await Promise.all([
-        expectRpcUnavailable(first.probeRpc, "listen", channel, "onDynamicRecentChatSessionsChanged"),
-        expectRpcUnavailable(first.probeRpc, "listen", channel, "onDynamicChatTurnState", "missing"),
+        expectRpcUnavailable(
+          first.probeRpc,
+          "listen",
+          channel,
+          "onDynamicRecentChatSessionsChanged",
+        ),
+        expectRpcUnavailable(
+          first.probeRpc,
+          "listen",
+          channel,
+          "onDynamicChatTurnState",
+          "missing",
+        ),
         expectRpcUnavailable(first.probeRpc, "call", channel, "listRecentAIReqDiscussions", []),
-        expectRpcUnavailable(first.probeRpc, "call", IAIReqService.channelName, "bootstrap", [], true),
-        expectRpcUnavailable(first.probeRpc, "call", IModelSelectionService.channelName, "setModelLevel", []),
-        expectRpcUnavailable(personal.probeRpc, "listen", channel, "onDynamicFreeDiscussionChanged"),
+        expectRpcUnavailable(
+          first.probeRpc,
+          "call",
+          IAIReqService.channelName,
+          "bootstrap",
+          [],
+          true,
+        ),
+        expectRpcUnavailable(
+          first.probeRpc,
+          "call",
+          IModelSelectionService.channelName,
+          "setModelLevel",
+          [],
+        ),
+        expectRpcUnavailable(
+          personal.probeRpc,
+          "listen",
+          channel,
+          "onDynamicFreeDiscussionChanged",
+        ),
       ]);
       const rowsA = await recent(first, a);
       expect(rowsA.map(({ title }) => title)).toEqual(nativeTitles.slice(5).reverse());
@@ -249,14 +289,21 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
       );
       expect(await recent(second, a)).toEqual(rowsA);
       const normal = await personal.services.zcodeAgentService.listRecentChatSessions();
-      expect(normal.find(({ sessions }) => sessions[0].workspacePath === a)?.sessions).toHaveLength(4);
-      const prefix = normal.find(({ sessions }) => sessions[0].workspacePath === similarToA)?.sessions[0];
-      const child = normal.find(({ sessions }) => sessions[0].workspacePath === childOfA)?.sessions[0];
+      expect(normal.find(({ sessions }) => sessions[0].workspacePath === a)?.sessions).toHaveLength(
+        4,
+      );
+      const prefix = normal.find(({ sessions }) => sessions[0].workspacePath === similarToA)
+        ?.sessions[0];
+      const child = normal.find(({ sessions }) => sessions[0].workspacePath === childOfA)
+        ?.sessions[0];
       expect(prefix?.title).toBe("与目录 A 同前缀的历史");
       expect(child?.title).toBe("目录 A 的子目录历史");
       for (const foreign of [target(prefix!), target(child!)]) {
         await expectCannotOpen(first, foreign);
-        await expectCannotOpen(first, { ...target(rowsA[0]!), workspacePath: foreign.workspacePath });
+        await expectCannotOpen(first, {
+          ...target(rowsA[0]!),
+          workspacePath: foreign.workspacePath,
+        });
       }
       await first.agent.getConversationCommandCatalog(draft);
       expect(
@@ -318,21 +365,47 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
         try {
           const runningAck = await active.send("sendText", { text: slowText });
           requireAccepted(runningAck);
-          await waitUntil("另一工号看到主回合运行", () => recent(second, a), (sessions) =>
-            sessions.some(({ sessionId, running }) => sessionId === created.target.sessionId && running),
+          await waitUntil(
+            "另一工号看到主回合运行",
+            () => recent(second, a),
+            (sessions) =>
+              sessions.some(
+                ({ sessionId, running }) => sessionId === created.target.sessionId && running,
+              ),
           );
           const execution = (await received.snapshot()).control.activeWorks.find(
             (work) => work.kind === "primaryTurn",
           )?.foregroundExecutionId;
           expect(execution).toEqual(expect.any(String));
-          const refused = await received.send("sendText", { text: busyText });
-          requireRejected(refused);
-          requireAccepted(await received.send("stop", { expectedForegroundExecutionId: execution }));
+          const queued = await received.send("sendText", { text: busyText });
+          requireAccepted(queued);
+          expect(queued.result).toMatchObject({ type: "inputAccepted", delivery: "queue" });
+          requireAccepted(
+            await received.send("stop", { expectedForegroundExecutionId: execution }),
+          );
           const stopped = await active.waitIdle();
           expect(stopped.control.phase).toBe("completedInterrupted");
           expect(prompts(stopped.rows.window)).not.toContain(busyText);
-          await waitUntil("停止通知及列表都已刷新", () => recent(second, a), (sessions) =>
-            sessions.some(({ sessionId, running }) => sessionId === created.target.sessionId && !running),
+          expect(stopped.queue.returnedInputs).toBeUndefined();
+          expect((await received.snapshot()).queue.returnedInputs).toEqual([
+            { sourceCommandId: queued.commandId, text: busyText, attachments: [] },
+          ]);
+          requireAccepted(
+            await received.send("acknowledgeReturnedInputs", { commandIds: [queued.commandId] }),
+          );
+          const late = await received.send("sendText", {
+            text: busyText,
+            streamingBehavior: "steer",
+            expectedForegroundExecutionId: execution,
+          });
+          expect(late).toMatchObject({ status: "rejected", reasonCode: "guard.chat.executionChanged" });
+          await waitUntil(
+            "停止通知及列表都已刷新",
+            () => recent(second, a),
+            (sessions) =>
+              sessions.some(
+                ({ sessionId, running }) => sessionId === created.target.sessionId && !running,
+              ),
           );
 
           requireAccepted(
@@ -344,7 +417,11 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
           );
           const resumed = await received.send("sendText", { text: modelText });
           requireAccepted(resumed);
-          const reply = await waitCompleted(active, resumed.commandId, "Chat controls selected model: zcode-tools.");
+          const reply = await waitCompleted(
+            active,
+            resumed.commandId,
+            "Chat controls selected model: zcode-tools.",
+          );
           expect(reply.config.modelSelection?.modelId).toBe("zcode-tools");
           const otherKey = { sessionId: created.target.sessionId, commandId: resumed.commandId };
           expect(
@@ -353,8 +430,10 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
               commands: [otherKey],
             }),
           ).toEqual({ results: [{ key: otherKey, result: "unknown" }] });
-          await waitUntil("接收自由讨论正常完成事件", async () => changes, (events) =>
-            events.includes(created.target.sessionId),
+          await waitUntil(
+            "接收自由讨论正常完成事件",
+            async () => changes,
+            (events) => events.includes(created.target.sessionId),
           );
         } finally {
           notice.dispose();
@@ -377,7 +456,10 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
           connect(originA, bob, first.clientId),
         ]);
         expect(
-          await reconnected.agent.queryConversationCommandsV4({ ...draft, commands: [created.key] }),
+          await reconnected.agent.queryConversationCommandsV4({
+            ...draft,
+            commands: [created.key],
+          }),
         ).toEqual({ results: [{ key: created.key, result: created.ack }] });
         expect(
           await switchedEmployee.agent.queryConversationCommandsV4({
@@ -387,7 +469,9 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
         ).toEqual({ results: [{ key: created.key, result: "unknown" }] });
         const restoredSession = await open(reconnected, created.target);
         expect(
-          prompts((await restoredSession.snapshot()).rows.window).filter((text) => text === firstText),
+          prompts((await restoredSession.snapshot()).rows.window).filter(
+            (text) => text === firstText,
+          ),
         ).toEqual([firstText]);
         const personalAgent = personal.services.zcodeAgentService;
         const shared = (await personalAgent.listRecentChatSessions())
@@ -402,8 +486,17 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
       }
 
       await closeClients();
-      const originB = await restart(b);
+      const pwdFile = join(root, "not a discussion directory");
+      await writeFile(pwdFile, "must not be changed");
+      await expect(restart({ pwd: pwdFile })).rejects.toThrow(/后端意外退出/);
+      expect(await readFile(pwdFile, "utf8")).toBe("must not be changed");
+      const { origin: originB, output: enabledOperations } = await restart({
+        pwd: b,
+        computer: true,
+      });
+      expect(enabledOperations).toContain("浏览器操作：开启，计算机操作：开启");
       expect(await realpath(b)).toBe(b);
+      await expectAdministrator(originB, temporaryAdministrator, false);
       const replacement = await connect(originB, alice);
       expect(await replacement.agent.listRecentChatSessions()).toEqual([]);
       await expectCannotOpen(replacement, tuiTarget);
@@ -411,7 +504,9 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
       const createdB = await firstSend(replacement, "目录 B 独享的首发");
       expect(createdB.target.workspacePath).toBe(b);
       await waitCompleted(await open(replacement, createdB.target), createdB.key.commandId);
-      expect((await recent(replacement, b)).map(({ sessionId }) => sessionId)).toEqual([createdB.target.sessionId]);
+      expect((await recent(replacement, b)).map(({ sessionId }) => sessionId)).toEqual([
+        createdB.target.sessionId,
+      ]);
       await closeClients();
 
       // 后端已切到 B，CLI 可在原文件上恢复并继续。文件路径、SDK 标识及全部用户消息均不变。
@@ -420,32 +515,55 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
       expect(aJournals).toHaveLength(26);
       const firstJournal = aJournals.find(({ firstMessage }) => firstMessage === firstText)!;
       expect(firstJournal).toBeDefined();
-      const nativeFromFree = await sdk<DiscussionJournal>("resume", a, firstJournal.path, terminalText);
+      const nativeFromFree = await sdk<DiscussionJournal>(
+        "resume",
+        a,
+        firstJournal.path,
+        terminalText,
+      );
       expect(nativeFromFree).toMatchObject({ id: firstJournal.id, file: firstJournal.path });
       expect(nativeFromFree.userTexts).toContain(firstText);
       expect(nativeFromFree.userTexts.at(-1)).toBe(terminalText);
       expect(await sdk<DiscussionJournal>("resume", a, tui.file, "终端再次核对原会话")).toEqual({
-        ...tui, userTexts: [...tui.userTexts, terminalText, retryText, "终端再次核对原会话"],
+        ...tui,
+        userTexts: [...tui.userTexts, terminalText, retryText, "终端再次核对原会话"],
       });
       await sdk("resume", a, journals[0]!.file, "刷新二十名之外的原会话");
 
-      const restored = await connect(await restart(a), bob);
+      const { origin: restoredOrigin } = await restart({ pwd: a });
+      const restored = await connect(restoredOrigin, bob);
       const restoredRows = await recent(restored, a);
       expect(restoredRows).toHaveLength(20);
       expect(restoredRows[0]?.title).toBe(nativeTitles[0]);
       expect(restoredRows.some(({ sessionId }) => sessionId === tuiTarget.sessionId)).toBe(true);
       expect(prompts(await history(restored.agent, tuiTarget))).toEqual([
-        ...tui.userTexts, terminalText, retryText, "终端再次核对原会话",
+        ...tui.userTexts,
+        terminalText,
+        retryText,
+        "终端再次核对原会话",
       ]);
       const fromFree = restoredRows.find(({ title }) => title === firstText);
       expect(fromFree).toBeDefined();
-      expect(prompts(await history(restored.agent, target(fromFree!)))).toEqual(nativeFromFree.userTexts);
+      expect(prompts(await history(restored.agent, target(fromFree!)))).toEqual(
+        nativeFromFree.userTexts,
+      );
       await expectCannotOpen(restored, createdB.target);
     } finally {
       await closeClients();
     }
   });
 });
+
+async function expectAdministrator(origin: string, employee: string, expected: boolean) {
+  const client = await connectSTAt(origin, employee);
+  try {
+    await client.bootstrap();
+    const { view } = await client.read();
+    expect(view.roleAdministrator === true).toBe(expected);
+  } finally {
+    await client.close();
+  }
+}
 
 async function checkBusinessIsolation(
   origin: string,
@@ -480,7 +598,12 @@ async function checkBusinessIsolation(
   try {
     const remote = await business.read({ projectId, irId });
     const service = business.services.zcodeAgentService;
-    await expectRpcUnavailable(business.probeRpc, "listen", channel, "onDynamicFreeDiscussionChanged");
+    await expectRpcUnavailable(
+      business.probeRpc,
+      "listen",
+      channel,
+      "onDynamicFreeDiscussionChanged",
+    );
     const session = await openNative(business, remote);
     try {
       const text = "AIReq E2E 再确认一次范围";
@@ -490,7 +613,10 @@ async function checkBusinessIsolation(
       expect(entries).toMatchObject([{ projectId, irId }]);
       await expect(service.subscribeConversationV4(free)).rejects.toThrow();
       await expect(service.conversationRowsRangeV4({ ...free, limit: 5 })).rejects.toThrow();
-      await expectCannotOpen(discussion, target({ ...session.workspace, sessionId: session.sessionId }));
+      await expectCannotOpen(
+        discussion,
+        target({ ...session.workspace, sessionId: session.sessionId }),
+      );
       await expectCannotOpen(discussion, { ...free, sessionId: session.sessionId });
     } finally {
       await session.close();

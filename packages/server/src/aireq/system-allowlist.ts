@@ -42,7 +42,7 @@ let administrators = new Set([AIREQ_ROLE_ADMINISTRATOR]);
 export function configureAIReqAdministrators(accounts: readonly string[]) {
   const normalized = accounts.map((value) => value.trim().toLowerCase());
   if (normalized.some((account) => !AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(account)))
-    throw new Error("--append-admin 需要有效公司账号。");
+    throw new Error("appendAdmins 需要有效公司账号。");
   administrators = new Set([AIREQ_ROLE_ADMINISTRATOR, ...normalized]);
 }
 

@@ -5,8 +5,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "dev": "bun --no-env-file scripts/start-production.ts --vidaimock",
-    "prod": "bun scripts/start-production.ts",
+    "dev": "bun --no-env-file scripts/start-development.ts",
+    "prod": "bun --no-env-file scripts/start-production.ts",
     "updateOmpSdk": "bun scripts/update-omp-sdk.ts",
     "clouddragon": "bun scripts/mock-clouddragon/cli.mjs",
     "build": "bun run build:server && bun run build:web",

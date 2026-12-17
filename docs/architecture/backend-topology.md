@@ -16,7 +16,7 @@ web/main.tsx → @zcode/client → 同源 /ws 二进制 Channel RPC
 
 服务使用 `createHttpServer`，按监听地址配置绑定；HTTP 与 WebSocket 不校验请求的 `Host`、`Origin` 或部署令牌。每条 WebSocket 独占 socket、协议、ChannelServer、固定身份 facade 和 agent connection scope；关闭只释放连接资源和订阅，不销毁共享业务 owner。HTTP 层不复制业务或重放账本；server 返回可由调用者 `stop()` 的 Bun server。
 
-服务端可用可重复的 `--append-admin <公司账号>` 启动参数为本进程追加管理员，保留内置 `g00000000`；配置只在内存中生效，未传参数重启后撤销追加权限。根 dev/prod 启动器与离线前台入口共用参数校验，系统服务安装配置不保存追加名单。权限来源和准入由 AIReq 服务统一判断，浏览器读取当前账号的权限投影。
+启动配置的 `appendAdmins` 列表为本进程追加管理员，保留内置 `g00000000`，不写业务数据库。名单保留在文件中时每次启动都会重新授权；撤销临时权限须从对应区的文件中删除账号并重启。权限来源和准入由 AIReq 服务统一判断，浏览器读取当前账号的权限投影。
 
 AIReq 页面使用 `/ws` 和工号身份。独立聊天页面 `/chat` 使用 `/ws/chat` 和匿名客户端身份，单独装配 Agent 与模型目录，不访问 AIReq 公开频道。
 
@@ -24,32 +24,34 @@ AIReq 页面使用 `/ws` 和工号身份。独立聊天页面 `/chat` 使用 `/w
 
 运行时为 Bun，pnpm 管理依赖；`node:*` 为 Bun 兼容 API，不是独立 Node.js 后端。联调使用服务启动入口；具体命令见[开发与产品入口](../../README.md#开发与产品入口)及[构建与部署](../../README.md#构建与部署)。
 
-生产启动接受 `-P <profile>`（`--profile`）。显式值覆盖继承的 profile，只传给后端进程，在加载 OMP SDK 前设置；未指定时沿用 OMP 的环境和默认规则。Profile 的名称校验、配置、凭据与原生会话目录由 OMP 决定；`-P default` 选择默认 profile。无值或名称非法时启动失败，不回退到默认 profile。AIReq 分区、持久目录和 Web 接口不变；`bun run dev` 不接受此选项，仍使用隔离的 VidaiMock 配置。
-
-验收：在隔离的配置根中为默认及命名 profile 设置不同的本地模型目录，通过 `bun run prod -P <profile>` 启动时，Chat 目录显示命名 profile 的模型而非默认模型，即使环境已指定其他 profile；不传该选项则沿用环境。`-P` 缺值或名称非法时不启动服务。
+根 `dev`、`prod` 启动命令默认读取仓库根的 `aireq.yaml`；用 `--config <路径>` 显式选择另一份文件，不叠加其他配置。`host` 缺省绑定所有网卡（`0.0.0.0`），`apiPort` 和 `webPort` 分别控制后端和 Web 监听。生产可用 `profile` 和 `ompConfigRoot` 选择 OMP 配置；显式值优先，缺省沿用运行账号的 OMP 原生规则。凭据由 OMP 自身管理，不放进部署文件。开发只使用隔离的 VidaiMock 和 OMP 配置。
 
 ### 离线包与系统服务
 
-Windows x64 和 Linux x64 的离线发布物为 `aireq-<版本>-win32-x64.zip` 和 `aireq-<版本>-linux-x64.zip`，应用版本为 `0.0.1`。包内分别以 `aireq.exe` 和 `aireq` 为 CLI，内置 Bun 和 OMP SDK，静态资源仍从可执行文件同级的 `web/` 加载。`--version` 分别报告应用与 SDK 版本。保留前台启动和内置 `clouddragon` 命令；开发及源码生产命令不改。
+Windows x64 和 Linux x64 的离线发布物为 `aireq-<版本>-win32-x64.zip` 和 `aireq-<版本>-linux-x64.zip`。包内分别以 `aireq.exe` 和 `aireq` 为 CLI，内置 Bun 和 OMP SDK，从同级 `web/` 提供页面。ZIP 只包含 `aireq.example.yaml`，不包含本机 `aireq.yaml`。初次部署从示例另存运行配置；升级时保留这份文件和程序目录外的数据，不要用新版示例替换自己的配置。
 
-| 命令        | 行为                                                                                                                                                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `install`   | 用管理员权限或 root 为指定区注册系统服务并启用开机自启，不立即启动。必须显式指定非特权运行账号、绝对数据目录、绝对工作目录和 OMP profile。安装路径须稳定，且只有管理员可修改程序和 `web/`；数据目录与程序分开放置。 |
-| `start`     | 由系统服务管理器后台启动，Web 服务监听就绪才成功；重复启动不会创建第二个进程。启动不受控制终端关闭影响，也不需要登录。                                                                                              |
-| `status`    | 从系统服务管理器读取安装和运行状态，并报告账号、当前监听地址（运行时）和日志位置；未安装不能报告为运行。                                                                                                            |
-| `stop`      | 只请求指定区停止，关闭监听并释放本区持久存储，保留开机自启。                                                                                                                                                        |
-| `uninstall` | 停止并移除指定区系统服务，取消开机自启，保留安装文件和持久数据。                                                                                                                                                    |
+前台直接执行 `aireq.exe`（Windows）或 `./aireq`（Linux），默认读取程序同级的 `aireq.yaml`，与终端所在目录无关。也可传 `--config "<路径>"`：相对参数从终端所在目录解析，文件里的相对路径从该文件的目录解析。离线配置须填写 `workspace` 和位于程序目录之外的 `dataDir`；只用 `apiPort`（默认 `9336`）同时提供网页、HTTP API 和 WebSocket，填写 `webPort` 会报错。`--help`、`--version`、`--licenses` 和独立 `clouddragon` 工具不要求启动配置。`--version` 报告应用及 SDK 版本。用包内 `clouddragon` 操作黄区的离线库时，把 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向该实例 `dataDir` 下的 `clouddragon.sqlite`；这是独立工具的库位置，不是服务启动参数。
 
-`--zone` 选中 `yellow`（默认）或 `red`。两区使用独立服务名、数据目录和端口。离线包前台启动和 `install` 都只用 `--apiPort` 指定网页、HTTP API 与 WebSocket 的同源监听端口；未指定时读取 `PORT`，默认 `9336`。`--webPort` 和 `ZCODE_WEB_PORT` 只用于仓库根目录的双端口启动。安装指定的端口、监听地址和身份在手工启动及开机启动时一致；不从执行 `start` 的终端继承临时配置。旧版服务注册不必重装，仍按原 API 端口启动并可正常管理。Windows 使用 SCM，Linux 需要 systemd；是否安装、是否自启以及运行状态以系统服务管理器为准，不使用 PID 文件。Windows 的日志写入本区数据目录，Linux 使用该服务的 journal。管理命令不新增浏览器/RPC 接口。
+服务命令用同样的 `--config` 规则选择部署文件。例如 Windows 在程序目录执行 `.\aireq.exe install --config "D:\AIReq Config\yellow.yaml"`，Linux 执行 `sudo ./aireq install --config /etc/aireq/yellow.yaml`。后续操作使用同一登记路径；两区不得共用登记路径、数据目录或端口。
+
+- `install`：用管理员权限或 root 注册文件的绝对路径、区及 `account` 指定的非特权服务账号，启用开机自启但不立即启动。程序和 `web/` 仅允许受信任的管理员修改；先准备服务账号可读写的工作与数据目录，并授予配置文件读取权限。Linux 配置文件和各级父目录须归 root 所有、群组和其他用户不可写，路径不得经过符号链接（建议放在 `/etc/aireq/`）。Windows 配置文件和各级父目录仅允许管理员修改，路径不得经过重解析点；服务账号须已具备「作为服务登录」权限，密码由系统交互提示，不写进配置。
+- `start`：系统服务管理器以登记账号重新读取文件，Web 监听就绪才成功；文件损坏、身份变化或冲突都会阻止本次启动。重复启动不重启已运行的服务。
+- `status`：显示安装和运行状态、登记路径、账号、实际监听地址（运行时）和日志位置；不会把未重启的配置变化当成已生效。
+- `stop`：仅关闭选中服务的监听和本区持久存储，保留开机自启。
+- `uninstall`：停止并移除选中服务，取消开机自启，不删除程序、配置或业务数据。
+
+修改端口、`pwd` 等运行值后须重启才生效；更换区、账号或配置路径须重新注册。配置文件损坏或丢失时仍可按原登记路径执行 `status`、`stop` 和 `uninstall`。旧版快照注册继续按原值启动；用区匹配的有效 YAML 选中它，`status` 会标示旧模式。迁移时先停止并卸载旧注册，再用保留原数据目录的文件重新安装。回滚时停止并卸载新注册，恢复旧程序和原注册，沿用业务数据目录。两区若使用相同的 OMP 根及自由讨论目录，可能共享原生日志，需隔离时分别指定。
+
+Windows 使用 SCM。正常运行日志为生效的 `dataDir` 下的 `aireq-service.log`；配置无法读取等早期故障查 `%ProgramData%\AIReq-<区>\startup.log`。Linux 使用 systemd，日志通过该服务的 journal 查询。
 
 ```mermaid
 sequenceDiagram
     participant CLI as aireq CLI
     participant OS as SCM / systemd
     participant Web as AIReq 服务
-    CLI->>OS: install 注册并启用开机自启
+    CLI->>OS: install 登记文件路径与账号并启用开机自启
     CLI->>OS: start （或由系统开机触发）
-    OS->>Web: 以安装时指定的账号启动
+    OS->>Web: 以登记账号启动并读取已登记的文件
     Web-->>OS: 监听就绪
     OS-->>CLI: 已运行
     CLI->>OS: stop
@@ -58,6 +60,142 @@ sequenceDiagram
 ```
 
 验收（Windows SCM 和 Linux systemd 各执行）：安装后查询为已安装、自动启动、尚未运行；启动后从另一终端查询监听状态，关闭原终端后 `/` 与 `/chat` 仍可访问；同区再次启动不创建第二个进程；端口冲突不得报告启动成功；停止后监听关闭，另一分区仍可用，重启宿主且不登录时服务自动恢复；卸载后状态为未安装，下次开机不再启动，原持久数据仍在。只允许在隔离且授权的验证主机启用开机自启或重启。
+
+#### 离线包隔离验收（不安装系统服务）
+
+在 Windows x64 和 Linux x64 分别使用对应 ZIP。打包时已用编译后的程序执行 `--check-embedded-sdk`；下面另外检查解压后的部署行为。把代码保存为临时文件 `offline-smoke.ts`，运行 `bun --no-env-file offline-smoke.ts "<ZIP 路径>"`。脚本只操作新建的临时目录和一个动态回环端口，独立配置 OMP，不发送模型请求、不注册服务。Windows 使用系统 `tar.exe`，Linux 需有 `unzip`。
+
+```ts
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const zip = resolve(Bun.argv[2]);
+const windows = process.platform === "win32";
+const root = await mkdtemp(join(tmpdir(), "aireq offline "));
+const app = join(root, "app");
+const caller = join(root, "caller");
+const other = join(caller, "other config");
+const active = join(app, "aireq.yaml");
+const executable = join(app, windows ? "aireq.exe" : "aireq");
+const env = {
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([key]) =>
+      /^(path|systemroot|windir|temp|tmp|tmpdir)$/i.test(key),
+    ),
+  ),
+  HOME: root,
+  USERPROFILE: root,
+  OMP_CONFIG_ROOT: join(root, "omp"),
+  PORT: "9337", // 旧部署环境变量不得覆盖 YAML
+};
+
+function command(program: string, args: string[]) {
+  const result = spawnSync(program, args, { cwd: caller, env, encoding: "utf8", timeout: 15_000 });
+  if (result.error) throw result.error;
+  return result;
+}
+
+function extract() {
+  const result = windows
+    ? command("tar.exe", ["-xf", zip, "-C", app])
+    : command("unzip", ["-oq", zip, "-d", app]);
+  assert.equal(result.status, 0, result.stderr);
+}
+
+function rejected(args: string[], expected: RegExp) {
+  const { status, stdout, stderr } = command(executable, args);
+  assert.ok(status !== null && status !== 0, `${stdout}\n${stderr}`);
+  assert.match(`${stdout}\n${stderr}`, expected);
+}
+
+async function websocket(url: string) {
+  const socket = new WebSocket(url);
+  try {
+    await new Promise<void>((ok, fail) => {
+      socket.addEventListener("open", () => ok(), { once: true });
+      socket.addEventListener("error", () => fail(new Error(url)), { once: true });
+      const timeout = AbortSignal.timeout(3_000);
+      timeout.addEventListener("abort", () => fail(new Error(url)), { once: true });
+    });
+  } finally {
+    socket.close();
+  }
+}
+
+try {
+  for (const dir of [other, join(root, "work"), env.OMP_CONFIG_ROOT, app]) {
+    await mkdir(dir, { recursive: true });
+  }
+  extract();
+  assert(await Bun.file(join(app, "aireq.example.yaml")).exists());
+  assert(!(await Bun.file(active).exists()));
+  await Bun.write(join(caller, "aireq.yaml"), "unexpected: true\n");
+  for (const args of [["--help"], ["--version"], ["clouddragon", "--help"]]) {
+    const result = command(executable, args);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  rejected([], /aireq\.yaml/); // 不读取调用目录的文件，也不使用示例
+
+  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = probe.port;
+  await probe.stop(true);
+  const config = (parent: string, data: string) =>
+    `host: 127.0.0.1\napiPort: ${port}\nworkspace: ${parent}/work\n` +
+    `ompConfigRoot: ${parent}/omp\ndataDir: ${data}\n`;
+  const defaults = config("..", "../default-data");
+  await Bun.write(active, defaults);
+  const selected = join("other config", "deploy.yaml");
+  await Bun.write(join(caller, selected), config("../..", "../../explicit-data"));
+
+  const origin = `http://127.0.0.1:${port}`;
+  async function foreground(args: string[], data: string) {
+    const child = Bun.spawn([executable, ...args], {
+      cwd: caller,
+      env,
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    const get = (path: string) => fetch(origin + path, { signal: AbortSignal.timeout(1_000) });
+    const api = "/api/v1/client/configs";
+    try {
+      for (let retry = 0; retry < 100 && child.exitCode === null; retry++) {
+        const response = await get(api).catch(() => undefined);
+        if (response?.ok) break;
+        await Bun.sleep(100);
+      }
+      assert.equal((await (await get(api)).json()).code, 0);
+      for (const [path, page] of [["/", "index.html"], ["/chat", "chat/index.html"]]) {
+        const response = await get(path);
+        assert.equal(response.status, 200);
+        assert.equal(await response.text(), await Bun.file(join(app, "web", page)).text());
+      }
+      const id = crypto.randomUUID();
+      await websocket(`ws://127.0.0.1:${port}/ws?employeeId=g00000000&clientId=${id}`);
+      await websocket(`ws://127.0.0.1:${port}/ws/chat?clientId=${id}`);
+      assert(await Bun.file(join(root, data, "aireq.sqlite")).exists());
+    } finally {
+      if (child.exitCode === null) child.kill();
+      await child.exited;
+    }
+  }
+
+  await foreground([], "default-data");
+  await Bun.write(active, defaults + "webPort: 9335\n");
+  rejected([], /webPort/);
+  await Bun.write(active, config("..", "./inside"));
+  rejected([], /dataDir/);
+  await foreground(["--config", selected], "explicit-data"); // 默认文件仍无效，不会合并
+  await Bun.write(active, defaults);
+  extract();
+  assert.equal(await Bun.file(active).text(), defaults);
+  console.log("离线包验收通过");
+} finally {
+  await rm(root, { recursive: true, force: true });
+}
+```
 
 ## 2. 权威状态
 
@@ -112,12 +250,7 @@ sequenceDiagram
 
 遥测 202 仅表示本服务诊断接纳，不表示第三方上传或持久化；无公开读取和重试队列。文件媒体返回字节或浏览器可达 URL，不能把服务器磁盘路径／`file://` 放入浏览器资源地址；跨源资源需 CORS，HTTPS 页面不能混用 HTTP 媒体。
 
-| 入口变量                 | 含义                                                                |
-| ------------------------ | ------------------------------------------------------------------- |
-| `ZCODE_SERVER_WORKSPACE` | 默认进程当前目录，不是产品本机目录入口                              |
-| `PORT`                   | HTTP 监听端口；开发入口见[启动说明](../../README.md#开发与产品入口) |
-| `ZCODE_SERVER_HOST`      | 控制监听接口；根启动命令默认 `0.0.0.0`（所有接口）                  |
-| `ZCODE_WEB_STATIC_ROOT`  | 静态目录，设置后启用 SPA fallback                                   |
+应用的监听地址、端口和工作目录取自所选启动文件，不由终端环境或 `.env` 覆盖。离线包的静态资源始终来自程序同级的 `web/`。
 
 页面、HTTP/API 与 WebSocket 的网络可达性由部署路由与防火墙约束。静态资源宿主与 Vite 入口均不限制请求 Host；服务端不因 Origin 拒绝请求。浏览器端仍按同源连接，AIReq 继续执行工号白名单和业务权限检查。详情见[连接身份](../../openspec/specs/aireq-connection-identity/spec.md#requirement-1-身份来源)及[发布边界](../../openspec/specs/aireq-contract-design/spec.md#requirement-发布边界)。
 

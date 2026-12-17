@@ -164,9 +164,7 @@ export function ChatPane({
   const [composing, setComposing] = useState(false);
   const busy = phase === "running" || phase === "prewarming";
   const routing = target ? conversation.inputRouting?.mode : "startNow";
-  const canRouteInput = routing === "startNow" || (!discussion && routing === "streamingChoice");
-  const blockedByRunning =
-    discussion && busy && !canRouteInput && Boolean(draft.text.trim() || draft.files?.length);
+  const canRouteInput = routing === "startNow" || routing === "streamingChoice";
   const stopTarget =
     conversation.control?.canStop && conversation.control.stopState === "stoppable"
       ? conversation.control.activeWorks.find((work) => work.foregroundExecutionId)
@@ -189,14 +187,15 @@ export function ChatPane({
     },
     [connection, sessionId, workspaceIdentity, workspacePath],
   );
+  // 停止后重读原生日志会更新 logEpoch，但未确认的退回消息仍是同一批，按原提交范围去重。
   useReturnedConversationInputs(
     conversation.ready && connection && sessionId
       ? JSON.stringify([
           "chat",
+          recentScope,
           connection.clientId,
-          workspaceIdentity ?? workspacePath,
+          workspaceIdentity?.trim() || workspacePath,
           sessionId,
-          logEpoch,
         ])
       : undefined,
     conversation.returnedInputs,
@@ -295,7 +294,6 @@ export function ChatPane({
           />
         )
       }
-      showStopWithDraft={discussion && !canRouteInput}
       stopButton={
         stopTarget && (
           <Button
@@ -347,7 +345,6 @@ export function ChatPane({
     !viewingChild &&
     (draft.localResult ||
       draft.receipt ||
-      blockedByRunning ||
       conversation.control?.lastError ||
       draft.error ||
       error ||
@@ -372,11 +369,6 @@ export function ChatPane({
               : draft.receipt === "checking"
                 ? "正在核对发送回执…"
                 : "发送结果待确认，已保留草稿。"}
-          </div>
-        )}
-        {blockedByRunning && (
-          <div className="chat-dock-notice" role="status">
-            当前回合正在运行，结束后可发送；草稿已保留。
           </div>
         )}
         {conversation.control?.lastError && (

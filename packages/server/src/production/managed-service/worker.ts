@@ -1,36 +1,35 @@
-import { notifyLinuxReady } from "./linux.js";
-import { decodeConfig } from "./shared.js";
+import { realpath } from "node:fs/promises";
+import { dirname } from "node:path";
+import { physicalPath, type Deployment } from "../options.js";
+import { linuxManager, notifyLinuxReady } from "./linux.js";
+import {
+  assertNoConflict,
+  publishRuntime,
+  serviceDeployment,
+  verifyLinuxConfigAccess,
+} from "./runtime.js";
+import { decodeConfig, peerZone, windowsLogPath } from "./shared.js";
+import { windowsManager } from "./windows.js";
 
 export async function runManagedService(
   payload: string,
-  start: (args: string[]) => Promise<{ stop(): Promise<void> } | undefined>,
+  start: (deployment: Deployment) => Promise<{ stop(): Promise<void> } | undefined>,
 ): Promise<void> {
   const config = decodeConfig(payload);
   const windows = process.platform === "win32";
+  const manager = windows ? windowsManager : linuxManager;
   const token = process.env.AIREQ_SCM_READY_TOKEN;
   if (windows ? !token || process.stdin.isTTY : !process.env.NOTIFY_SOCKET) {
     throw new Error("此入口必须由系统服务管理器启动。");
   }
+  const pid = windows ? Number(process.env.AIREQ_SCM_HOST_PID) : process.pid;
   delete process.env.AIREQ_SCM_READY_TOKEN;
-  process.chdir(config.workspace);
-  const env: Record<string, string | undefined> = {
-    OMP_CONFIG_ROOT: config.ompConfigRoot,
-    ZCODE_DATA_DIR: config.dataDir,
-    ZCODE_SERVER_WORKSPACE: config.workspace,
-    ZCODE_EXCHANGE_DIR: config.exchangeDir,
-    ZCODE_SERVER_HOST: config.host,
-    ZCODE_CLOUDDRAGON_MODE: config.useClouddragon ? "real" : undefined,
-  };
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  delete process.env.AIREQ_SCM_HOST_PID;
 
   const stopped = new AbortController();
   const stop = () => stopped.abort();
-  const shutdown = new Promise<void>((resolve) =>
-    stopped.signal.addEventListener("abort", () => resolve(), { once: true }),
-  );
+  const { promise: shutdown, resolve: signalShutdown } = Promise.withResolvers<void>();
+  stopped.signal.addEventListener("abort", () => signalShutdown(), { once: true });
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   if (windows) {
@@ -39,19 +38,40 @@ export async function runManagedService(
   }
 
   try {
-    const args = [
-      "--zone",
-      config.zone,
-      "--apiPort",
-      `${config.apiPort}`,
-      "-P",
-      config.profile,
-    ];
-    if (config.useClouddragon) args.push("--use-clouddragon");
-    const server = await start(args);
+    if (config.configPath !== undefined) {
+      if (windows) {
+        if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("缺少有效的 SCM 宿主进程 ID。");
+      } else {
+        await verifyLinuxConfigAccess(config);
+      }
+    }
+    const base = dirname(process.execPath);
+    const deployment = await serviceDeployment(config, base);
+    if (config.configPath !== undefined) {
+      await publishRuntime(config, pid, {
+        ...deployment,
+        root: await physicalPath(deployment.root),
+      });
+    }
+    await assertNoConflict(config, deployment, await manager.inspect(peerZone(config.zone)), base);
+    if (stopped.signal.aborted) return;
+    if (windows && config.configPath !== undefined) {
+      const log = Buffer.from(windowsLogPath(deployment.root)).toString("base64");
+      process.stdout.write(`${token}:log:${log}\n`);
+    }
+    process.chdir(deployment.workspace);
+    const server = await start(deployment);
     if (!server) throw new Error("受管服务未启动。");
     try {
       if (!stopped.signal.aborted) {
+        if (config.configPath !== undefined) {
+          await publishRuntime(config, pid, {
+            ...deployment,
+            root: await realpath(deployment.root),
+            workspace: await realpath(deployment.workspace),
+            discussionDirectory: await realpath(deployment.discussionDirectory),
+          });
+        }
         if (windows) process.stdout.write(`${token}\n`);
         else await notifyLinuxReady(config.zone);
         await shutdown;

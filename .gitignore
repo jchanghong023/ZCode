@@ -6,6 +6,7 @@ prebuilds/
 .DS_Store
 coverage/
 .env.local
+/aireq.yaml
 .env.*.local
 .env
 .VSCodeCounter

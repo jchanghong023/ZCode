@@ -6,7 +6,7 @@
 
 ### 家庭开发机
 
-在仓库根目录运行 `bun run clouddragon --help` 查看离线 CLI。后续示例中的 `clouddragon` 可替换为 `bun run clouddragon`。离线端独立维护本地模拟项目、需求域、IR 和评论；单独运行 CLI 默认使用 `.zcode-runtime/clouddragon.sqlite`。如需访问某个隔离黄区实例的离线数据，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向该实例的 `clouddragon.sqlite`。AIReq 自身的讨论与文档仍由工作流持有。
+在仓库根目录运行 `bun run clouddragon --help` 查看离线 CLI。后续示例中的 `clouddragon` 可替换为 `bun run clouddragon`、`aireq.exe clouddragon` 或 `./aireq clouddragon`。工具独立于 AIReq 启动配置，维护本地模拟项目、需求域、IR 和评论。源码命令默认使用 `.zcode-runtime/clouddragon.sqlite`，包内命令默认使用当前目录下的 `.zcode-runtime/yellow/clouddragon.sqlite`。要操作指定黄区实例的离线数据，将 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向其实际数据目录中的 `clouddragon.sqlite`。AIReq 自身的讨论与文档仍由工作流持有。
 
 验收时在同一项目按域、PI 和进展读取多条 IR，分页与全量结果应一致。在独立进程创建和更新 IR、添加和删除评论，再从另一进程回读。仅对本次创建的离线需求，使用 `bun run clouddragon ir delete <业务号> --project <项目组编号> --domain <需求域编号>` 后核对目录移除，正式删除命令待正式确认。未知参数返回退出码 2，找不到项目、需求或评论返回退出码 1。离线操作只使用本地模拟数据。
 

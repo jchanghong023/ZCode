@@ -1,9 +1,11 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { E2EPorts } from "./runtime.ts";
+import { appendedAdministrator, type E2EPorts } from "./runtime.ts";
 import { developmentPaths } from "../../scripts/start-production.ts";
 import { seedAnonymousAllowlist } from "../anonymous-allowlist.ts";
+import { childExitCode, startLeaseDaemon, stopManagedChild } from "../st/launcher/backend.ts";
 
 // Do not pass developer model credentials, OMP profiles, or application overrides to the E2E services.
 const forwarded = new Set([
@@ -51,9 +53,10 @@ function allocatePorts(): E2EPorts {
       }
     }
   };
-  const zone = (host: string) => ({ host, backend: pick(host), web: pick(host) });
+  const zone = (host: string, bind = host) => ({ host, backend: pick(bind), web: pick(bind) });
   try {
-    const yellow = zone("127.0.0.1");
+    // 黄区配置不填写 host；按默认全网卡绑定为它挑选端口，回环仍是测试的默认入口。
+    const yellow = zone("127.0.0.1", "0.0.0.0");
     const originalImage = pick("127.0.0.1");
     try {
       // 红区使用另一回环 IP 验证 HTTP 和 WebSocket 代理，不依赖默认监听地址。
@@ -82,51 +85,94 @@ async function removeRoot(): Promise<boolean> {
   }
 }
 
-let runner: { kill(): void; exited: Promise<number> } | null = null;
-
-// 原因：默认信号处理会立刻终止进程，跳过下面的 finally，Ctrl+C 或 CI 取消后整个
-// aireq-e2e-* 隔离根（工作区/种子/会话）残留在临时目录；先结束子进程再走同一套清理。
-const abort = async (signal: NodeJS.Signals) => {
-  try {
-    runner?.kill();
-  } catch {
-    // 子进程已经自行退出时无需处理。
-  }
-  await runner?.exited.catch(() => {});
-  await removeRoot();
-  process.exit(128 + (signal === "SIGINT" ? 2 : 15));
-};
-process.once("SIGINT", () => void abort("SIGINT"));
-process.once("SIGTERM", () => void abort("SIGTERM"));
+let stopRunner: (() => Promise<void>) | undefined;
+let stopDaemon: (() => Promise<void>) | undefined;
+let stopping: Promise<void> | undefined;
+let interrupted: number | undefined;
+function interrupt(status: number) {
+  if (interrupted !== undefined) return;
+  interrupted = status;
+  stopping = stopRunner?.();
+}
+const sigint = () => interrupt(130);
+const sigterm = () => interrupt(143);
+process.on("SIGINT", sigint);
+process.on("SIGTERM", sigterm);
 
 try {
   seedAnonymousAllowlist(developmentPaths(root, "yellow").data);
   seedAnonymousAllowlist(developmentPaths(root, "red").data);
-  const args = process.argv.slice(2);
-  const hasConfig = args.some((arg) => /^(?:-c|--config)(?:=|$)/.test(arg));
-  runner = Bun.spawn(
-    [
+  const ports = allocatePorts();
+  for (const zone of ["yellow", "red"] as const) {
+    const { host, backend, web } = ports[zone];
+    await writeFile(
+      join(root, `${zone}.yaml`),
+      JSON.stringify({
+        zone,
+        apiPort: backend,
+        webPort: web,
+        devRoot: ".",
+        pwd: `${zone}-free-discussion`,
+        ...(zone === "yellow"
+          ? { appendAdmins: [appendedAdministrator] }
+          : // Red still runs real model turns. An ordinary file cannot supply its OMP credentials.
+            { host, ompConfigRoot: "yellow.yaml" }),
+      }),
+      "utf8",
+    );
+  }
+  const canonicalRoot = await realpath(root);
+  if (process.platform === "win32" && interrupted === undefined) {
+    // 黄区 TUI 和后端使用同一原生租约目录，必须在清理本轮临时目录之前等守护进程退出。
+    const { home, configRoot } = developmentPaths(canonicalRoot, "yellow");
+    stopDaemon = await startLeaseDaemon(resolve("test/st/free-discussion-sdk.ts"), {
+      ...env,
+      HOME: home,
+      USERPROFILE: home,
+      OMP_CONFIG_ROOT: configRoot,
+      OMP_DAEMON_DIR: join(configRoot, "run", "daemon"),
+      OMP_DAEMON_IDLE_GRACE_MS: "3600000",
+    });
+  }
+  if (interrupted === undefined) {
+    const args = process.argv.slice(2);
+    const hasConfig = args.some((arg) => /^(?:-c|--config)(?:=|$)/.test(arg));
+    const child = spawn(
       process.execPath,
-      "--no-env-file",
-      "node_modules/@playwright/test/cli.js",
-      "test",
-      ...(hasConfig ? [] : ["--config", "playwright.config.ts"]),
-      ...args,
-    ],
-    {
-      env: {
-        ...env,
-        BUN_INSTALL_CACHE_DIR:
-          process.env.BUN_INSTALL_CACHE_DIR || join(homedir(), ".bun", "install", "cache"),
-        ZCODE_E2E_ROOT: await realpath(root),
-        ZCODE_E2E_PORTS: JSON.stringify(allocatePorts()),
+      [
+        "--no-env-file",
+        "node_modules/@playwright/test/cli.js",
+        "test",
+        ...(hasConfig ? [] : ["--config", "playwright.config.ts"]),
+        ...args,
+      ],
+      {
+        env: {
+          ...env,
+          BUN_INSTALL_CACHE_DIR:
+            process.env.BUN_INSTALL_CACHE_DIR || join(homedir(), ".bun", "install", "cache"),
+          ZCODE_E2E_ROOT: canonicalRoot,
+          ZCODE_E2E_PORTS: JSON.stringify(ports),
+        },
+        stdio: "inherit",
       },
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-    },
-  );
-  process.exitCode = await runner.exited;
+    );
+    const exited = childExitCode(child);
+    stopRunner = async () => {
+      // Windows 不向子进程交付 SIGTERM；Unix 让 Playwright 清理各自的服务进程组。
+      if (process.platform === "win32") await stopManagedChild(child, exited);
+      else child.kill("SIGTERM");
+    };
+    process.exitCode = await exited;
+  }
 } finally {
-  if (!(await removeRoot()) && !process.exitCode) process.exitCode = 1;
+  try {
+    await stopping;
+    await stopDaemon?.();
+  } finally {
+    if (interrupted !== undefined) process.exitCode = interrupted;
+    if (!(await removeRoot()) && !process.exitCode) process.exitCode = 1;
+    process.off("SIGINT", sigint);
+    process.off("SIGTERM", sigterm);
+  }
 }

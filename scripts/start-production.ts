@@ -11,87 +11,95 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  deploymentOptions,
+  type Deployment,
   developmentHelp,
+  developmentPaths,
+  loadDeployment,
   parseDeploymentArgs,
+  prepareDiscussionDirectory,
   productionHelp,
+  resolveConfigPath,
 } from "../packages/server/src/production/options.js";
 import { ensureVidaiMock, prepareVidaiMockOmpProfile, vidaiMockTaskAgent } from "./vidaimock.js";
 
-type Deployment = ReturnType<typeof deploymentOptions>;
+export { developmentPaths };
+
 const root = fileURLToPath(new URL("../", import.meta.url));
+const productionControls = [
+  "ZCODE_CLOUDDRAGON_IMAGE_ORIGIN",
+  "ZCODE_COMMIT",
+  "ZCODE_DEBUG",
+  "ZCODE_ENV",
+];
 
-export function developmentPaths(devRoot: string, zone: Deployment["zone"]) {
-  const sandbox = resolve(devRoot, zone);
-  return {
-    sandbox,
-    data: join(sandbox, "data"),
-    home: join(sandbox, "home"),
-    workspace: join(sandbox, "workspace"),
-    configRoot: join(sandbox, "omp"),
-    exchange: resolve(devRoot, "exchange"),
-  };
-}
+if (import.meta.main) await launch("prod");
 
-if (import.meta.main) await launch(process.argv.slice(2));
-
-async function launch(args: string[]) {
-  const localDev = args[0] === "--vidaimock";
-  if (localDev) args.shift();
-  const values = parseDeploymentArgs(args, false, !localDev);
-  // 查看用法不依赖能否用当前环境启动。
-  if (values.help) {
-    process.stdout.write((localDev ? developmentHelp : productionHelp) + "\n");
+export async function launch(mode: "dev" | "prod", args = process.argv.slice(2)) {
+  const { config, help } = parseDeploymentArgs(args);
+  // 查看用法不需要配置文件，也不启动任何依赖。
+  if (help) {
+    process.stdout.write((mode === "dev" ? developmentHelp : productionHelp) + "\n");
     return;
   }
-  const options = deploymentOptions(values, { development: localDev });
+  const deployment = await loadDeployment(resolveConfigPath(config, root), mode, root);
+  deployment.discussionDirectory = await prepareDiscussionDirectory(deployment.discussionDirectory);
 
-  const env: Record<string, string> = {
-    PORT: String(options.port),
-    ZCODE_WEB_PORT: String(options.webPort),
-    ZCODE_WEB_HOST: options.host,
-    ZCODE_SERVER_HOST: options.host,
-    ZCODE_ZONE: options.zone,
-    ZCODE_CLOUDDRAGON_MODE: options.cloud,
-    ZCODE_INTERNAL_WEB_PROXY_TOKEN: randomBytes(32).toString("hex"),
+  const homeEnv = mode === "dev" ? await prepareDevelopment(deployment) : {};
+  const proxyToken = randomBytes(32).toString("hex");
+  const serverEnv = { ...homeEnv, ZCODE_INTERNAL_WEB_PROXY_TOKEN: proxyToken };
+  const webEnv = {
+    ...serverEnv,
+    ZCODE_INTERNAL_WEB_HOST: deployment.host,
+    ZCODE_INTERNAL_WEB_PORT: String(deployment.webPort),
+    ZCODE_INTERNAL_WEB_API_PORT: String(deployment.port),
   };
-  if (localDev) await prepareDevelopment(env, options);
-  const serverEnv = { ...env };
-  if (!localDev) {
-    if (options.profile !== undefined) serverEnv.OMP_PROFILE = options.profile;
-    serverEnv.ZCODE_OMP_COMPUTER = values.computer ? "1" : "0";
-    const state = values.computer ? "开启" : "关闭";
-    process.stdout.write(`OMP 浏览器操作：${state}，计算机操作：${state}\n`);
-  }
-  const bunFlags = localDev ? ["--no-env-file"] : [];
   const commands = {
-    server: [
-      ...bunFlags,
-      "packages/server/src/production/entry.ts",
-      "--pwd",
-      options.discussionDirectory,
-      ...options.appendAdmins.flatMap((account) => ["--append-admin", account]),
-    ],
-    web: [...bunFlags, "run", "--cwd", "packages/web", "dev"],
+    server: ["--no-env-file", "packages/server/src/production/entry.ts", "--from-launcher"],
+    web: ["--no-env-file", "--bun", "run", "vite"],
   };
   const logger = new Logger({});
   const abortController = new AbortController();
   const { result } = createConcurrently(
     [
-      { command: "server", name: options.zone + "-server", env: serverEnv },
-      { command: "web", name: options.zone + "-web", env },
+      { command: "server", name: `${deployment.zone}-server` },
+      { command: "web", name: `${deployment.zone}-web`, cwd: join(root, "packages", "web") },
     ],
     {
       cwd: root,
       logger,
       outputStream: process.stdout,
       abortSignal: abortController.signal,
-      // --pwd 已相对启动目录解析；路径作为独立参数传递，不经过子进程 shell。
-      spawn: (command, spawnOptions) =>
-        spawn(process.execPath, commands[command as keyof typeof commands], spawnOptions),
+      spawn: (command, spawnOptions) => {
+        const isServer = command === "server";
+        // concurrently 默认继承父进程环境；部署字段只从本次解析结果传入。
+        const env: NodeJS.ProcessEnv = isServer ? { ...serverEnv } : { ...webEnv };
+        for (const [key, value] of Object.entries(spawnOptions.env ?? {})) {
+          const name = key.toUpperCase();
+          if (
+            name !== "PORT" &&
+            (!name.startsWith("ZCODE_") || productionControls.includes(name))
+          ) {
+            env[key] = value;
+          }
+        }
+        const child = spawn(process.execPath, commands[isServer ? "server" : "web"], {
+          ...spawnOptions,
+          env,
+        });
+        if (isServer) {
+          // 通过管道传递完整配置一次，后端不再读取可能已修改的文件。
+          const stdin = child.stdin!;
+          stdin.once("error", (error) => {
+            process.stderr.write(`无法向后端传递启动配置：${error.message}\n`);
+            process.exitCode = 1;
+          });
+          child.once("spawn", () => stdin.end(JSON.stringify(deployment)));
+        }
+        return child;
+      },
       controllers: [
         new LogError({ logger }),
         new LogOutput({ logger }),
@@ -111,17 +119,16 @@ async function launch(args: string[]) {
   });
 }
 
-async function prepareDevelopment(env: Record<string, string>, options: Deployment) {
-  const devRoot = process.env.ZCODE_DEV_ROOT || join(root, ".zcode-runtime", "dev");
-  const { data, home, workspace, configRoot, exchange } = developmentPaths(devRoot, options.zone);
+async function prepareDevelopment(deployment: Deployment) {
+  const { home, configRoot } = developmentPaths(deployment.devRoot!, deployment.zone);
   const bunCache = process.env.BUN_INSTALL_CACHE_DIR || join(homedir(), ".bun", "install", "cache");
   await Promise.all([
     mkdir(home, { recursive: true }),
-    prepareToolWorkspace(workspace),
+    prepareToolWorkspace(deployment.workspace),
     prepareVidaiMockOmpProfile(configRoot),
   ]);
 
-  const forwarded = new Set([
+  const forwarded = [
     "PATH",
     "SYSTEMROOT",
     "SYSTEMDRIVE",
@@ -136,23 +143,19 @@ async function prepareDevelopment(env: Record<string, string>, options: Deployme
     "VIDAIMOCK_BIN",
     "ZCODE_CLOUDDRAGON_IMAGE_ORIGIN",
     "VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE",
-  ]);
-  // concurrently 会继承父进程环境；开发分支只保留平台变量和明确支持的启动输入。
+  ];
+  // VidaiMock 也会继承父进程环境；开发只保留平台变量和明确支持的启动输入。
   for (const key of Object.keys(process.env)) {
-    if (!forwarded.has(key.toUpperCase())) delete process.env[key];
+    if (!forwarded.includes(key.toUpperCase())) delete process.env[key];
   }
-  Object.assign(env, {
+  await ensureVidaiMock(root);
+  return {
     HOME: home,
     USERPROFILE: home,
     BUN_INSTALL_CACHE_DIR: bunCache,
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
-    OMP_CONFIG_ROOT: configRoot,
-    ZCODE_DATA_DIR: data,
-    ZCODE_EXCHANGE_DIR: exchange,
-    ZCODE_SERVER_WORKSPACE: workspace,
-  });
-  await ensureVidaiMock(root);
+  };
 }
 
 async function prepareToolWorkspace(workspace: string) {

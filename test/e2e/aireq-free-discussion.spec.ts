@@ -5,7 +5,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from "@playwrigh
 import { FREE_DISCUSSION_PROTOCOL } from "@zcode/services/zcode-agent";
 import { signIn } from "./aireq-discussion-browser.ts";
 import type { DiscussionSeed } from "./aireq-free-discussion-seed.ts";
-import { holdAIReqReply } from "./aireq-navigation-transport.ts";
+import { deferSend, holdAIReqReply } from "./aireq-navigation-transport.ts";
 import { closeSessionModelRow, openModelRow, pickModel, sessionModels } from "./chat-browser.ts";
 import { readNativeJournals } from "./chat-native-terminal.ts";
 import { e2ePaths, e2eWebOrigin, freeDiscussionDirectory, type E2EZone } from "./runtime.ts";
@@ -264,14 +264,25 @@ test("自由讨论跨工号共享，可停止、切换模型和续聊，后台�
     await expect(shared.message(slowPrompt)).toBeVisible();
     await expect(shared.editor).toBeEmpty();
     await expect(shared.message("甲未提交的草稿")).toHaveCount(0);
-    await shared.send("乙应保留的争用草稿");
-    await expect(shared.main.getByText("当前回合正在运行，结束后可发送；草稿已保留。")).toBeVisible();
+    const first = "乙用发送按钮补充";
+    const second = "乙用回车继续补充";
+    const pending = shared.timeline.locator("[data-v4-pending-guide-list]");
+    await shared.editor.fill(first);
+    await expect(shared.sendButton).toBeEnabled();
+    await expect(shared.stop).toBeHidden();
+    await capture(peer, info, "free-discussion-steer");
+    await shared.sendButton.click();
+    await expect(pending.getByText(first, { exact: true })).toBeVisible();
+    await expect(shared.editor).toBeEmpty();
+    await shared.send(second);
+    await expect(pending.getByText(second, { exact: true })).toBeVisible();
+    await expect(shared.editor).toBeEmpty();
     await expect(shared.stop).toBeEnabled();
     await expect(shared.sendButton).toBeHidden();
-    await expect(shared.editor).toHaveText("乙应保留的争用草稿");
-    await expect(chat.message("乙应保留的争用草稿")).toHaveCount(0);
-    await shared.editor.fill("");
     await shared.stop.click();
+    await expect(pending).toHaveCount(0);
+    await expect(shared.editor.locator("p")).toHaveText([first, second]);
+    await shared.editor.fill("");
     await expect(row.getByText(running, { exact: true })).toHaveCount(0);
     await expect(row.getByText(unread, { exact: true })).toHaveCount(0);
     await expect(chat.editor).toHaveText("甲未提交的草稿");
@@ -320,6 +331,48 @@ test("自由讨论跨工号共享，可停止、切换模型和续聊，后台�
   }
 });
 
+test("自由讨论两工号从空闲状态同时发送，后到消息只在当前回合完成后交付一次", async ({ page, browser }) => {
+  test.setTimeout(60_000);
+  const title = "自由讨论：两个工号同时发送";
+  const queued = "Chat E2E controls queue";
+  const reply = "Chat controls queued reply.";
+  await page.goto("/");
+  await signIn(page, firstEmployee);
+  const chat = discussion(page);
+  await chat.enter();
+  await chat.model(model);
+  await chat.send(title);
+  await expect(chat.message(defaultReply)).toBeVisible();
+  await expect(chat.stop).toBeHidden();
+
+  const other = await browser.newContext({ viewport: viewports[0] });
+  try {
+    const peer = await other.newPage();
+    const deferred = await deferSend(peer, queued, FREE_DISCUSSION_PROTOCOL);
+    await peer.goto(e2eWebOrigin("yellow"));
+    await signIn(peer, secondEmployee);
+    const shared = discussion(peer);
+    await shared.enter();
+    await shared.open(title);
+    await expect(shared.message(defaultReply)).toBeVisible();
+    await shared.send(queued);
+    const release = await deferred.promise;
+    await chat.send(finitePrompt);
+    await expect(chat.stop).toBeEnabled();
+    release();
+    await expect(shared.editor).toBeEmpty();
+    await expect(shared.stop).toBeEnabled();
+    await expect(shared.message(queued)).toHaveCount(0);
+    for (const pane of [chat, shared]) {
+      await expect(pane.message(reply)).toBeVisible({ timeout: 15_000 });
+      await expect(pane.message(terminalReply).or(pane.message(queued)).or(pane.message(reply)))
+        .toHaveText([terminalReply, queued, reply]);
+    }
+  } finally {
+    await other.close();
+  }
+});
+
 test("自由讨论首发丢失回执和离线重连不重放，离开后仍完成已接纳回合", async ({ page }) => {
   test.setTimeout(60_000);
   const holdReply = await holdAIReqReply(page, FREE_DISCUSSION_PROTOCOL);
@@ -356,15 +409,12 @@ test("自由讨论首发丢失回执和离线重连不重放，离开后仍完�
   await expect(chat.stop).toBeEnabled();
   await expect(row.getByText(running, { exact: true })).toBeVisible();
   const draft = "断线期间保留这条草稿，不自动提交";
-  const runningNotice = chat.main.getByText("当前回合正在运行，结束后可发送；草稿已保留。", {
-    exact: true,
-  });
   await chat.editor.fill(draft);
-  await expect(runningNotice).toBeVisible();
+  await expect(chat.sendButton).toBeEnabled();
+  await expect(chat.stop).toBeHidden();
   const resume = await holdReply.disconnect();
   try {
     await expect(chat.list.getByText(running, { exact: true })).toHaveCount(0);
-    await expect(runningNotice).toBeHidden();
     await expect(chat.editor).toHaveText(draft);
     await expect(chat.sendButton).toBeDisabled();
   } finally {
@@ -374,7 +424,6 @@ test("自由讨论首发丢失回执和离线重连不重放，离开后仍完�
   await expect(row).toHaveAttribute("aria-current", "true");
   await expect(row.getByText(unread, { exact: true })).toHaveCount(0);
   await expect(chat.stop).toBeHidden();
-  await expect(runningNotice).toBeHidden();
   await expect(chat.editor).toHaveText(draft);
   await expect(chat.sendButton).toBeEnabled();
 

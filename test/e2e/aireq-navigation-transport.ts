@@ -8,7 +8,7 @@ import {
   VSBuffer,
 } from "@zcode/rpc";
 
-import { ResponseType } from "../../packages/rpc/src/channels.shared.ts";
+import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
 import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 
 // 帧头长度只认协议常量：硬编码会在协议变更后静默失配、hold 永不触发。
@@ -21,6 +21,31 @@ function regularFrame(frame: string | Buffer) {
   )
     return;
   return new BufferReader(VSBuffer.wrap(frame.subarray(HEADER_SIZE)));
+}
+
+// 让两个浏览器都从空闲快照发送，等第一条开始运行再原样放行第二条。
+export async function deferSend(page: Page, text: string, subprotocol?: string) {
+  const deferred = Promise.withResolvers<() => void>();
+  await page.routeWebSocket(
+    (url) => url.pathname === (subprotocol ? "/ws" : "/ws/chat"),
+    (browser) => {
+      const server = browser.connectToServer();
+      if (subprotocol && !browser.protocols().includes(subprotocol)) return;
+      browser.onMessage((frame) => {
+        const reader = regularFrame(frame);
+        const header = reader && deserialize(reader);
+        if (reader && header?.[0] === RequestType.Promise && header[3] === "sendConversationCommandV4") {
+          const envelope = deserialize(reader)?.[0]?.envelope;
+          if (envelope?.type === "sendText" && envelope.payload?.text === text) {
+            deferred.resolve(() => server.send(frame));
+            return;
+          }
+        }
+        server.send(frame);
+      });
+    },
+  );
+  return deferred;
 }
 
 /** Hold exactly one reply on a real socket, with optional transport fault injection. */

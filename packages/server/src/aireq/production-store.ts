@@ -30,7 +30,7 @@ export class ProductionStore {
       // 数据库锁随实例持有；启动冲突时指出目录和处理办法，不把其他 SQLite 错误归为锁冲突。
       if (error instanceof SQLiteError && error.code === "SQLITE_BUSY") {
         throw new Error(
-          `数据目录正在被占用：${this.root}。请停止占用它的实例，或用 ZCODE_DATA_DIR 指定其他目录。`,
+          `数据目录正在被占用：${this.root}。请停止占用它的实例，或在配置文件中用 dataDir 指定其他目录。`,
           { cause: error },
         );
       }

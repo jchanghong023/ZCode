@@ -114,6 +114,19 @@ function allocatePorts() {
 
 type Zone = "yellow" | "red";
 
+type ZoneDirectories = {
+  dataDir: string;
+  workspace: string;
+  exchangeDir: string;
+  ompConfigRoot: string;
+};
+
+type ZoneStartup = {
+  pwd?: string;
+  computer?: boolean;
+  appendAdmins?: string[];
+};
+
 type AutoRequirement = { projectId: string; irId: string; releaseId: string };
 type AutoCatalogue = {
   projects: { id: string }[];
@@ -122,7 +135,8 @@ type AutoCatalogue = {
 
 async function readAutoCatalogue(): Promise<AutoCatalogue> {
   // 纯数据生成器没有独立类型声明；以绝对 URL 动态导入，不依赖相对解析。
-  const specifier = new URL("../../../scripts/mock-clouddragon/catalogue.mjs", import.meta.url).href;
+  const specifier = new URL("../../../scripts/mock-clouddragon/catalogue.mjs", import.meta.url)
+    .href;
   const module = (await import(specifier)) as { initialCatalogue(): AutoCatalogue };
   return module.initialCatalogue();
 }
@@ -226,11 +240,7 @@ async function prepareAutoFileFixtures(data: string, root: string, workRoot: str
   };
 }
 
-async function prepareZone(
-  root: string,
-  zone: Zone,
-  env: NodeJS.ProcessEnv,
-): Promise<NodeJS.ProcessEnv> {
+async function prepareZone(root: string, zone: Zone, env: NodeJS.ProcessEnv, profile?: string) {
   // 测试进程复用启动器，但仅原生 Bun 启动路径才能加载依赖 import.meta.dir 的配置生成器。
   const [{ developmentPaths }, { prepareVidaiMockOmpProfile }, { seedAnonymousAllowlist }] =
     await Promise.all([
@@ -262,36 +272,53 @@ async function prepareZone(
   }
   const prepared = await Promise.allSettled([
     ...directories.map((dir) => mkdir(dir, { recursive: true })),
-    prepareVidaiMockOmpProfile(configRoot),
+    prepareVidaiMockOmpProfile(profile ? join(configRoot, "profiles", profile) : configRoot),
   ]);
   for (const result of prepared) if (result.status === "rejected") throw result.reason;
   seedAnonymousAllowlist(data);
   // 文件必须实际存在，才能验证拒绝的是普通文件而非不存在的路径。
   if (zone === "yellow") await writeFile(join(workspace, "package.json"), "{}\n", { flag: "wx" });
   return {
-    ...platformEnv(env),
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: roaming,
-    LOCALAPPDATA: local,
-    TMP: temporary,
-    TEMP: temporary,
-    TMPDIR: temporary,
-    XDG_CONFIG_HOME: join(home, ".config"),
-    XDG_DATA_HOME: join(home, ".local", "share"),
-    XDG_STATE_HOME: join(home, ".local", "state"),
-    XDG_CACHE_HOME: join(home, ".cache"),
-    BUN_INSTALL_CACHE_DIR: env.BUN_INSTALL_CACHE_DIR || join(homedir(), ".bun", "install", "cache"),
-    OMP_SDK_ZIP: env.OMP_SDK_ZIP,
-    OMP_SDK_SHA256: env.OMP_SDK_SHA256,
-    OMP_CONFIG_ROOT: configRoot,
-    ZCODE_DATA_DIR: data,
-    ZCODE_EXCHANGE_DIR: exchange,
-    ZCODE_SERVER_WORKSPACE: workspace,
-    ZCODE_SERVER_HOST: host,
-    ZCODE_ZONE: zone,
-    ZCODE_CLOUDDRAGON_MODE: zone === "yellow" ? "mock" : "disabled",
+    directories: {
+      dataDir: data,
+      workspace,
+      exchangeDir: exchange,
+      ompConfigRoot: configRoot,
+    },
+    env: {
+      ...platformEnv(env),
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: roaming,
+      LOCALAPPDATA: local,
+      TMP: temporary,
+      TEMP: temporary,
+      TMPDIR: temporary,
+      XDG_CONFIG_HOME: join(home, ".config"),
+      XDG_DATA_HOME: join(home, ".local", "share"),
+      XDG_STATE_HOME: join(home, ".local", "state"),
+      XDG_CACHE_HOME: join(home, ".cache"),
+      BUN_INSTALL_CACHE_DIR:
+        env.BUN_INSTALL_CACHE_DIR || join(homedir(), ".bun", "install", "cache"),
+      OMP_SDK_ZIP: env.OMP_SDK_ZIP,
+      OMP_SDK_SHA256: env.OMP_SDK_SHA256,
+    },
   };
+}
+
+async function writeZoneConfig(
+  configPath: string,
+  zone: Zone,
+  directories: ZoneDirectories,
+  { api, web }: { api: number; web: number },
+  startup?: ZoneStartup & { profile: string },
+) {
+  // JSON is valid YAML; quoted Windows paths, spaces and account strings survive unchanged.
+  await writeFile(
+    configPath,
+    JSON.stringify({ zone, host, apiPort: api, webPort: web, ...directories, ...startup }),
+    "utf8",
+  );
 }
 
 interface StBackend {
@@ -299,19 +326,16 @@ interface StBackend {
   exited: Promise<number>;
   url: string;
   isBound(): boolean;
+  startupOutput(): string;
 }
 
-function startBackend(
-  env: NodeJS.ProcessEnv,
-  { api, web }: { api: number; web: number },
-  pwd?: string,
-): StBackend {
+function startBackend(env: NodeJS.ProcessEnv, configPath: string, api: number): StBackend {
   const child = spawn(
     process.execPath,
-    ["--no-env-file", "packages/server/src/production/entry.ts", ...(pwd ? ["--pwd", pwd] : [])],
+    ["--no-env-file", "packages/server/src/production/entry.ts", "--config", configPath],
     {
       cwd: repo,
-      env: { ...env, PORT: String(api), ZCODE_WEB_PORT: String(web) },
+      env,
       stdio: ["ignore", "pipe", "inherit"],
       detached: !windows,
       windowsHide: true,
@@ -321,16 +345,13 @@ function startBackend(
   // A different listener could claim the port after release. Probe only after this
   // child reports that its own production server has bound successfully.
   const startupMessage = "Web 服务已启动";
-  let tail = "";
+  let output = "";
   let bound = false;
   const checkBound = (chunk: string) => {
-    const text = tail + chunk;
-    if (text.includes(startupMessage)) {
+    output = (output + chunk).slice(-8192);
+    if (output.includes(startupMessage)) {
       bound = true;
       child.stdout.off("data", checkBound);
-      tail = "";
-    } else {
-      tail = text.slice(1 - startupMessage.length);
     }
   };
   child.stdout.setEncoding("utf8").on("data", checkBound);
@@ -340,6 +361,7 @@ function startBackend(
     exited: childExitCode(child),
     url: `http://${host}:${api}`,
     isBound: () => bound,
+    startupOutput: () => output,
   };
 }
 
@@ -378,19 +400,52 @@ async function waitForBackend(
   throw new Error(`ST ${zone} 后端启动超时：${url}/api/v1/client/configs。`);
 }
 
+// TUI 的守护进程会在最后一个客户端退出后继续持有 SQLite；由验收进程持有并回收，避免 Windows 目录清理与空闲退出竞争。
+export async function startLeaseDaemon(sdkFixture: string, env: NodeJS.ProcessEnv) {
+  const child = spawn(process.execPath, ["--no-env-file", sdkFixture, "daemon"], {
+    cwd: repo,
+    env,
+    detached: !windows,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = childExitCode(child);
+  const lines = createInterface({ input: child.stdout });
+  const ready = Promise.withResolvers<void>();
+  lines.on("line", (line) => {
+    if (line === "daemon-ready") ready.resolve();
+  });
+  const timer = setTimeout(() => ready.reject(new Error("OMP 租约守护进程启动超时。")), 20_000);
+  void exited.then(
+    (status) => ready.reject(new Error(`OMP 租约守护进程退出：${status}`)),
+    ready.reject,
+  );
+  try {
+    await ready.promise;
+    return () => stopManagedChild(child, exited);
+  } catch (error) {
+    await stopManagedChild(child, exited);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    lines.close();
+    child.stdout.resume();
+  }
+}
+
 /** Restart a dedicated service without changing its SDK configuration or journals. */
 export async function withManagedStDiscussion<T>(
   sdkFixture: string,
   run: (fixture: {
     root: string;
     sdkEnv: NodeJS.ProcessEnv;
-    restart(pwd: string): Promise<string>;
+    restart(startup: ZoneStartup): Promise<{ origin: string; output: string }>;
   }) => Promise<T>,
 ): Promise<T> {
   await ensureSharedModel(process.env);
   const temporary = await mkdtemp(join(tmpdir(), "zcode-st-discussion-"));
   let backend: StBackend | undefined;
-  let daemon: { child: ChildProcess; exited: Promise<number> } | undefined;
+  let stopDaemon: (() => Promise<void>) | undefined;
   try {
     const root = await realpath(temporary);
     await mkdir(join(root, "exchange"));
@@ -400,53 +455,39 @@ export async function withManagedStDiscussion<T>(
       ["--no-env-file", fileURLToPath(import.meta.url), "--prepare-discussion", root],
       { cwd: repo, timeout: 30_000, windowsHide: true },
     );
-    const sdkEnv = JSON.parse(stdout) as NodeJS.ProcessEnv;
-    sdkEnv.OMP_DAEMON_DIR = join(root, "omp-daemon");
-    sdkEnv.OMP_DAEMON_IDLE_GRACE_MS = "180000";
-    const child = spawn(process.execPath, ["--no-env-file", sdkFixture, "daemon"], {
-      cwd: repo,
-      env: sdkEnv,
-      detached: !windows,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    const exited = childExitCode(child);
-    daemon = { child, exited };
-    const lines = createInterface({ input: child.stdout });
-    const ready = Promise.withResolvers<void>();
-    lines.on("line", (line) => {
-      if (line === "daemon-ready") ready.resolve();
-    });
-    const timer = setTimeout(
-      () => ready.reject(new Error("ST 独占 OMP 租约守护进程启动超时。")),
-      20_000,
-    );
-    void exited.then(
-      (status) => ready.reject(new Error(`ST OMP 租约守护进程退出：${status}`)),
-      ready.reject,
-    );
-    try {
-      await ready.promise;
-    } finally {
-      clearTimeout(timer);
-      lines.close();
-      child.stdout.resume();
-    }
-    const restart = async (pwd: string) => {
+    const prepared = JSON.parse(stdout) as { env: NodeJS.ProcessEnv; directories: ZoneDirectories };
+    const backendEnv = {
+      ...prepared.env,
+      OMP_DAEMON_DIR: join(root, "omp-daemon"),
+      OMP_DAEMON_IDLE_GRACE_MS: "180000",
+    };
+    const sdkEnv = {
+      ...backendEnv,
+      OMP_CONFIG_ROOT: prepared.directories.ompConfigRoot,
+      OMP_PROFILE: "glm",
+    };
+    stopDaemon = await startLeaseDaemon(sdkFixture, sdkEnv);
+    const configPath = join(root, "discussion deployment.yaml");
+    const restart = async (startup: ZoneStartup) => {
       if (backend) await stopManagedChild(backend.child, backend.exited);
-      const next = (backend = startBackend(sdkEnv, allocatePorts().yellow, pwd));
+      const ports = allocatePorts().yellow;
+      await writeZoneConfig(configPath, "yellow", prepared.directories, ports, {
+        ...startup,
+        profile: "glm",
+      });
+      const next = (backend = startBackend(backendEnv, configPath, ports.api));
       const stopped = new AbortController();
       void next.exited.then(
         (code) => stopped.abort(new Error(`ST 自由讨论后端意外退出（退出码 ${code}）。`)),
         (error: unknown) => stopped.abort(error),
       );
       await waitForBackend("yellow", next, stopped.signal);
-      return next.url;
+      return { origin: next.url, output: next.startupOutput() };
     };
     return await run({ root, sdkEnv, restart });
   } finally {
     if (backend) await stopManagedChild(backend.child, backend.exited);
-    if (daemon) await stopManagedChild(daemon.child, daemon.exited);
+    await stopDaemon?.();
     await rm(temporary, { recursive: true, force: true });
   }
 }
@@ -472,17 +513,21 @@ export async function withManagedStBackends(
     await mkdir(join(root, "exchange"));
     await mkdir(workRoot);
     // Wait for each zone's writes before proceeding or removing the tree after a setup error.
-    const yellowEnv = await prepareZone(root, "yellow", env);
-    const redEnv = await prepareZone(root, "red", env);
+    const yellowZone = await prepareZone(root, "yellow", env);
+    const redZone = await prepareZone(root, "red", env);
     lifetime.throwIfAborted();
     const autoFixtures =
       env.ST_FILE_JSON === undefined && env.ST_FIXTURES_FILE === undefined
-        ? await prepareAutoFileFixtures(yellowEnv.ZCODE_DATA_DIR!, root, workRoot)
+        ? await prepareAutoFileFixtures(yellowZone.directories.dataDir, root, workRoot)
         : undefined;
 
     const ports = allocatePorts();
+    const configs = { yellow: join(root, "yellow.yaml"), red: join(root, "red.yaml") };
+    await writeZoneConfig(configs.yellow, "yellow", yellowZone.directories, ports.yellow);
+    await writeZoneConfig(configs.red, "red", redZone.directories, ports.red);
+    lifetime.throwIfAborted();
     function launch(zone: Zone, zoneEnv: NodeJS.ProcessEnv) {
-      const backend = startBackend(zoneEnv, ports[zone]);
+      const backend = startBackend(zoneEnv, configs[zone], ports[zone].api);
       backends.push(backend);
       void backend.exited.then(
         (code) => failed.abort(new Error(`ST ${zone} 后端意外退出（退出码 ${code}）。`)),
@@ -490,8 +535,8 @@ export async function withManagedStBackends(
       );
       return backend;
     }
-    const yellow = launch("yellow", yellowEnv);
-    const red = launch("red", redEnv);
+    const yellow = launch("yellow", yellowZone.env);
+    const red = launch("red", redZone.env);
     await Promise.all([
       waitForBackend("yellow", yellow, lifetime),
       waitForBackend("red", red, lifetime),
@@ -505,7 +550,7 @@ export async function withManagedStBackends(
         ST_RESOURCES_FILE: join(root, "st-resources.jsonl"),
         ST_ISOLATED_RED_ZONE_SYNC: "1",
         ST_WORK_DIRECTORY_ROOT: workRoot,
-        ZCODE_SERVER_WORKSPACE: yellowEnv.ZCODE_SERVER_WORKSPACE,
+        ST_SERVER_WORKSPACE: yellowZone.directories.workspace,
         ...autoFixtures,
       },
       lifetime,
@@ -531,5 +576,6 @@ export async function withManagedStBackends(
 if (import.meta.main) {
   const [action, root] = process.argv.slice(2);
   if (action !== "--prepare-discussion" || !root) throw new Error("ST 自由讨论缺少隔离目录。");
-  process.stdout.write(JSON.stringify(await prepareZone(root, "yellow", process.env)));
+  const prepared = await prepareZone(root, "yellow", process.env, "glm");
+  process.stdout.write(JSON.stringify(prepared));
 }

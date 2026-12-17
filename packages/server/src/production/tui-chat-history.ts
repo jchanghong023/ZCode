@@ -115,6 +115,7 @@ export type TuiChatSource = {
 };
 type TuiChatTarget = { file: string; nativeId?: string; version?: string };
 export class TuiChatConflict extends Error {
+  static readonly busyMessage = "OMP TUI 正占用此会话，请切换或退出该会话后重试。";
   readonly publicMessage = true;
 }
 
@@ -243,7 +244,6 @@ export class TuiChatHistory {
     const file = await sessionFileWithin(await realpath(this.root), source.file);
     const version = await tuiChatFileVersion(file);
     if (!write && version.key === source.version) return;
-    const busyMessage = "OMP TUI 正占用此会话，请切换或退出该会话后重试。";
     const manager = await this.sdk.SessionManager.open(file, undefined, undefined, {
       readOnly: !write,
       throwIfMissing: true,
@@ -256,14 +256,14 @@ export class TuiChatHistory {
         error instanceof Error &&
         /another live omp (?:owner|process)/.test(error.message)
       )
-        throw new TuiChatConflict(busyMessage);
+        throw new TuiChatConflict(TuiChatConflict.busyMessage);
       throw error;
     });
     try {
       const nativeId = await this.validate(manager, source, directory, webId);
       // 新版 SDK 的 open 不再申请租约，直接写入遇占用会分叉。只让写模式用本
       // manager 显式申请原生租约；空闲时此调用会持有租约直到同一 manager 关闭。
-      if (write && manager.isOwnedElsewhere()) throw new TuiChatConflict(busyMessage);
+      if (write && manager.isOwnedElsewhere()) throw new TuiChatConflict(TuiChatConflict.busyMessage);
       if ((await tuiChatFileVersion(file)).key !== version.key)
         throw new TuiChatConflict("OMP 会话刚刚更新，请重试。");
       const binding = { root: this.root, file, nativeId, version: version.key };

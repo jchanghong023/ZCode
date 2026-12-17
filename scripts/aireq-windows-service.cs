@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
 using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -16,7 +17,8 @@ internal sealed class AireqWindowsService : ServiceBase
     private const int ErrorExceptionInService = 1064;
 
     private readonly string payload;
-    private readonly string logPath;
+    private readonly string legacyLogPath;
+    private readonly string expectedSid;
     private readonly string readyToken = Guid.NewGuid().ToString("N");
     private readonly ManualResetEvent ready = new ManualResetEvent(false);
     private readonly ManualResetEvent exited = new ManualResetEvent(false);
@@ -25,25 +27,27 @@ internal sealed class AireqWindowsService : ServiceBase
     private readonly object lifetime = new object();
     private readonly object logLock = new object();
     private Process worker;
+    private StreamWriter startupLog;
     private StreamWriter log;
+    private Exception logFailure;
     private bool running;
 
-    private AireqWindowsService(string name, string payload, string logPath)
+    private AireqWindowsService(string name, string payload, string argument)
     {
         ServiceName = name;
         CanStop = true;
         CanShutdown = true;
         AutoLog = false;
         this.payload = payload;
-        this.logPath = logPath;
+        if (argument.StartsWith("S-1-5-21-", StringComparison.Ordinal)) expectedSid = argument;
+        else legacyLogPath = argument;
     }
 
     public static int Main(string[] args)
     {
         if (args.Length != 4 || (args[0] != "aireq-yellow" && args[0] != "aireq-red") ||
             args[1] != "--managed-run" || !Regex.IsMatch(args[2], @"\A[A-Za-z0-9_-]+\z") ||
-            !Path.IsPathRooted(args[3]) || !String.Equals(args[3], Path.GetFullPath(args[3]), StringComparison.OrdinalIgnoreCase) ||
-            !String.Equals(Path.GetFileName(args[3]), "aireq-service.log", StringComparison.OrdinalIgnoreCase))
+            (!Regex.IsMatch(args[3], @"\AS-1-5-21(?:-\d+){4}\z") && !IsDataLogPath(args[3])))
         {
             Console.Error.WriteLine("Invalid AIReq Windows service launch arguments.");
             return 2;
@@ -56,13 +60,41 @@ internal sealed class AireqWindowsService : ServiceBase
         }
     }
 
+    private static bool IsDataLogPath(string path)
+    {
+        return Path.IsPathRooted(path) &&
+            String.Equals(path, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase) &&
+            String.Equals(Path.GetFileName(path), "aireq-service.log", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static StreamWriter OpenLog(string path)
+    {
+        return new StreamWriter(path, true, new UTF8Encoding(false)) { AutoFlush = true };
+    }
+
     protected override void OnStart(string[] args)
     {
         try
         {
             RequestAdditionalTime(StartupTimeoutMs + KillTimeoutMs + DrainTimeoutMs + 1000);
-            Directory.CreateDirectory(Path.GetDirectoryName(logPath));
-            log = new StreamWriter(logPath, true, new UTF8Encoding(false)) { AutoFlush = true };
+            if (legacyLogPath != null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(legacyLogPath));
+                log = OpenLog(legacyLogPath);
+            }
+            else
+            {
+                var control = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    ServiceName == "aireq-yellow" ? "AIReq-yellow" : "AIReq-red");
+                startupLog = OpenLog(Path.Combine(control, "startup.log"));
+                using (var identity = WindowsIdentity.GetCurrent())
+                {
+                    if (!String.Equals(identity.User.Value, expectedSid, StringComparison.Ordinal))
+                        throw new InvalidOperationException("SCM started AIReq under a different account from the registered SID.");
+                }
+                File.Delete(Path.Combine(control, "runtime.json"));
+                startupLog.WriteLine("AIReq service starting at " + DateTimeOffset.Now.ToString("o"));
+            }
             var directory = AppDomain.CurrentDomain.BaseDirectory;
             var info = new ProcessStartInfo
             {
@@ -78,6 +110,7 @@ internal sealed class AireqWindowsService : ServiceBase
                 StandardErrorEncoding = Encoding.UTF8
             };
             info.EnvironmentVariables["AIREQ_SCM_READY_TOKEN"] = readyToken;
+            info.EnvironmentVariables["AIREQ_SCM_HOST_PID"] = Process.GetCurrentProcess().Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var child = new Process { StartInfo = info };
             child.OutputDataReceived += OnWorkerOutput;
             child.ErrorDataReceived += OnWorkerError;
@@ -95,13 +128,19 @@ internal sealed class AireqWindowsService : ServiceBase
                     throw new InvalidOperationException("aireq.exe exited before reporting readiness (exit code " + child.ExitCode + ").");
                 if (signal != 0)
                     throw new System.TimeoutException("aireq.exe did not report readiness within 25 seconds.");
+                lock (logLock)
+                {
+                    if (logFailure != null) throw new IOException("Could not open the effective data directory log.", logFailure);
+                    if (log == null) throw new IOException("aireq.exe did not report its log path.");
+                    if (startupLog != null) startupLog.WriteLine("AIReq service ready.");
+                }
                 running = true;
             }
         }
         catch (Exception error)
         {
             ExitCode = ErrorExceptionInService;
-            WriteLog("AIReq service startup failed: " + error.Message);
+            WriteLog("AIReq service startup failed: " + error.Message, true);
             try { EndWorker(0); }
             finally { CloseLog(); }
             throw;
@@ -160,13 +199,29 @@ internal sealed class AireqWindowsService : ServiceBase
     {
         if (args.Data == null) stdoutClosed.Set();
         else if (String.Equals(args.Data, readyToken, StringComparison.Ordinal)) ready.Set();
-        else WriteLog(args.Data);
+        else if (legacyLogPath == null && args.Data.StartsWith(readyToken + ":log:", StringComparison.Ordinal))
+        {
+            lock (logLock)
+            {
+                if (log != null || logFailure != null) return;
+                try
+                {
+                    var path = Encoding.UTF8.GetString(Convert.FromBase64String(args.Data.Substring(readyToken.Length + 5)));
+                    if (!IsDataLogPath(path)) throw new IOException("aireq.exe reported an invalid log path.");
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    log = OpenLog(path);
+                    startupLog.WriteLine("AIReq data log: " + path);
+                }
+                catch (Exception error) { logFailure = error; ready.Set(); }
+            }
+        }
+        else WriteLog(args.Data, !ready.WaitOne(0));
     }
 
     private void OnWorkerError(object sender, DataReceivedEventArgs args)
     {
         if (args.Data == null) stderrClosed.Set();
-        else WriteLog(args.Data);
+        else WriteLog(args.Data, !ready.WaitOne(0));
     }
 
     private void OnWorkerExit(object sender, EventArgs args)
@@ -179,7 +234,7 @@ internal sealed class AireqWindowsService : ServiceBase
         }
         var child = (Process)sender;
         DrainOutput();
-        WriteLog("aireq.exe exited unexpectedly (exit code " + child.ExitCode + ").");
+        WriteLog("aireq.exe exited unexpectedly (exit code " + child.ExitCode + ").", true);
         CloseLog();
         // Exiting without reporting a clean STOPPED status lets SCM record the worker death as a failure.
         Environment.Exit(1);
@@ -190,13 +245,17 @@ internal sealed class AireqWindowsService : ServiceBase
         WaitHandle.WaitAll(new WaitHandle[] { stdoutClosed, stderrClosed }, DrainTimeoutMs);
     }
 
-    private void WriteLog(string line)
+    private void WriteLog(string line, bool diagnose = false)
     {
         lock (logLock)
         {
-            if (log == null) return;
-            try { log.WriteLine(line); }
+            try { if (log != null) log.WriteLine(line); }
             catch (IOException) { /* A log write failure must not strand the worker. */ }
+            if (diagnose || log == null)
+            {
+                try { if (startupLog != null) startupLog.WriteLine(line); }
+                catch (IOException) { /* Same rule for startup diagnostics. */ }
+            }
         }
     }
 
@@ -204,10 +263,12 @@ internal sealed class AireqWindowsService : ServiceBase
     {
         lock (logLock)
         {
-            if (log == null) return;
-            try { log.Dispose(); }
+            try { if (log != null) log.Dispose(); }
             catch (IOException) { /* AutoFlush already wrote all deliverable lines. */ }
             finally { log = null; }
+            try { if (startupLog != null) startupLog.Dispose(); }
+            catch (IOException) { /* AutoFlush already wrote all deliverable lines. */ }
+            finally { startupLog = null; }
         }
     }
 }

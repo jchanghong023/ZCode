@@ -6,13 +6,7 @@
 
 工作台在受信环境使用自报公司账号和系统白名单，不验证是否本人。首次配置用内置管理员 `g00000000`（或本次启动追加的管理员）进入「权限管理 → 系统白名单」导入公司 XLSX。浏览器同源标签页共用登录账号，直到退出，共用电脑请主动退出。
 
-可在启动时追加管理员，例如：
-
-```sh
-bun run prod -P glm --append-admin g12345678 --append-admin g87654321
-```
-
-`bun run dev` 和离线程序 `aireq` / `aireq.exe` 也支持同一参数。参数可重复传入，账号去除首尾空格、统一小写并去重，格式无效时拒绝启动。追加账号与内置 `g00000000` 均可直接登录、管理系统白名单和项目角色，并拥有全部项目的开发和测试权限。追加名单仅在本次进程生效，不写入数据库；下次启动不带参数时恢复为普通账号的准入及项目权限。红黄区分别配置。系统服务安装命令不保存此参数。
+启动配置可写 `appendAdmins: ['g12345678', 'g87654321']`，账号去除首尾空格、转小写并去重；纯数字账号也要用引号。非法账号会阻止启动。追加管理员可直接登录、管理白名单和项目角色，并拥有全部项目的开发和测试权限。名单不写入业务库，但**文件中保留的账号每次重启都会重新获得权限**。临时授权结束后删除相应账号并重启。
 
 **个人 Chat 不设用户或网络准入。** 能连接同一实例的访问者可查看、续写和永久删除共享历史。黄区与同一系统运行账号的 OMP TUI 共用原生记录；后台服务换运行账号后看到的记录不同。备份须包含相应账号的 OMP 数据，不能只备份工作台 SQLite。建议部署在可信局域网；需要远程连接时可用外部认证转发。[系统范围](docs/README.md#系统范围)
 
@@ -38,17 +32,26 @@ bun x --bun --package pnpm@10.33.2 pnpm install
 
 ## 开发与产品入口
 
-| 实例           | 仓库根目录启动命令                             | Web  | 后端 |
-| -------------- | ---------------------------------------------- | ---- | ---- |
-| 黄区，离线云龙 | `bun run prod`                                 | 9335 | 9336 |
-| 黄区，公司云龙 | `bun run prod --zone yellow --use-clouddragon` | 9335 | 9336 |
-| 红区           | `bun run prod --zone red`                      | 9335 | 9336 |
+首次启动将 [aireq.example.yaml](aireq.example.yaml) 复制为仓库根目录的 `aireq.yaml`，按注释修改。**从旧版升级时先核对原数据目录、工作目录、自由讨论目录和 OMP 根**；示例为离线包指定了外部数据和工作目录，若沿用源码生产默认目录，请删除示例中的 `dataDir` 和 `workspace`。已有实例不要覆盖配置。不要在文件中保存密码、模型密钥或令牌。
 
-仓库根目录的 `bun run dev` 和 `bun run prod` 都接受 `--webPort <端口>`、`--apiPort <端口>` 和 `--zone yellow|red`。区默认是 `yellow`，不影响端口默认值：开发 Web/API 为 `9332`/`9334`，`bun run prod` 的 Web/API 为 `9335`/`9336`。例如，使用默认端口启动黄区实例后，可用 `bun run prod --zone red --webPort 9435 --apiPort 9436` 同时启动红区实例。`bun run prod` 不管理开发模型服务，只使用应用自身配置的模型。
+```sh
+bun run dev
+bun run prod
+```
 
-用 `bun run prod -P <profile>` 选择 OMP profile，例如 `bun run prod -P work`。未指定时沿用 OMP 的环境或默认 profile；`-P default` 显式选择默认 profile。离线版的 `aireq.exe`／`aireq` 前台启动时也接受这一选项。
+二选一。开发 Web/API 默认 `9332`/`9334`，源码生产默认 `9335`/`9336`。默认黄区、所有网卡、离线云龙。换文件只需 `bun run prod --config ./configs/red.yaml` 或 `bun run dev --config ./configs/red.yaml`。显式路径相对调用目录；文件内路径相对文件目录。一次只读一份 UTF-8 YAML，不叠加环境变量、`.env` 或其他文件。只用默认值时可写 `{}`。配置更改须重启。查看 `--help` 不要求文件存在。
 
-`bun run prod` 默认关闭 OMP 浏览器操作和计算机操作。用 `bun run prod --computer` 同时开启，也可与 `-P` 组合，例如 `bun run prod -P glm --computer`。终端会显示两项启动状态，仅对本次运行生效，不改写 OMP 配置。开启后 OMP 可操作服务端的真实浏览器和桌面，请仅在可信环境中使用。
+| 旧参数或部署变量（不再生效） | 配置字段 |
+| --- | --- |
+| `--zone`、`ZCODE_ZONE`、`--host`、`ZCODE_SERVER_HOST` | `zone`（`yellow` 或 `red`）、`host` |
+| `--apiPort`、`PORT`、`--webPort`、`ZCODE_WEB_PORT` | `apiPort`、`webPort`（仅源码双端口） |
+| `--data-dir`、`ZCODE_DATA_DIR`、`--workspace`、`ZCODE_SERVER_WORKSPACE` | `dataDir`、`workspace` |
+| `--pwd`、`--exchange-dir`、`ZCODE_EXCHANGE_DIR` | `pwd`、`exchangeDir` |
+| `-P`、`--profile`、`--omp-config-root` | `profile`、`ompConfigRoot`（省略沿用 OMP 原生规则） |
+| `--computer`、`--use-clouddragon`、`ZCODE_CLOUDDRAGON_MODE` | `computer`、`useClouddragon`，默认 `false` |
+| `--append-admin`、`--account`、`ZCODE_DEV_ROOT` | `appendAdmins` 字符串列表、`account`、`devRoot` |
+
+原 `-P glm` 改写为 `profile: glm`。只有源码生产可以设置 `computer: true` 同时开启真实浏览器和桌面操作，状态在终端显示，不改写 OMP 配置。只在可信环境开启。开发使用隔离的本地模型，忽略 `profile`、`ompConfigRoot`、`computer`、`dataDir`、`workspace`、`exchangeDir`；生产不使用 `devRoot`。
 
 生产入口只运行黄区或红区后端；开发与发布使用同一服务和真实 **OMP SDK**。两区均从 `/` 进入 AIReq，从 `/chat` 进入个人聊天。本地开发默认读取 `.zcode-runtime/sdk/omp-sdk-win32-x64.zip` 或 `.zcode-runtime/sdk/omp-sdk-linux-x64.zip`，也可通过 `OMP_SDK_ZIP` 指定归档路径、`OMP_SDK_SHA256` 指定校验值。发布版使用由同一类 SDK ZIP 编入的运行时，解压应用包即可启动。部署的模型和凭据沿用本机 OMP TUI 配置。
 
@@ -60,9 +63,9 @@ bun x --bun --package pnpm@10.33.2 pnpm install
 
 交接包含全部项目及 IR 目录，只附最近一次已定版的需求正文。没有定版的需求只传云龙字段。红区只读需求依据；手动将全文追加到云龙评论也只取黄区定版快照。
 
-两套服务的数据库默认分别在 `.zcode-runtime/yellow/aireq.sqlite` 和 `.zcode-runtime/red/aireq.sqlite`。每个运行实例必须独占持久数据目录。用 `bun run prod` 或离线包前台并行启动同区实例时，除了指定不同的监听端口，还要用 `ZCODE_DATA_DIR` 为各实例设置不同的数据目录。
+源码生产默认数据库分别在 `.zcode-runtime/yellow/aireq.sqlite` 和 `.zcode-runtime/red/aireq.sqlite`。并行实例须分开 `dataDir`、工作目录及端口。
 
-黄区写入 `outbox/aireq-transfer.json`，红区读取 `inbox/aireq-transfer.json`，可分别用 `ZCODE_EXCHANGE_DIR` 指定公司工具的交接目录。本机联调将黄区完成的文件复制到红区收件目录，或将两边的交接目录指向同一测试目录。红区使用回滚日志模式，实际 NFS 挂载需支持 SQLite 文件锁与持久写入。
+黄区写入 `outbox/aireq-transfer.json`，红区读取 `inbox/aireq-transfer.json`，可分别用 `exchangeDir` 指定交接目录。本机联调将黄区完成的文件复制到红区收件目录，或将两边的交接目录指向同一测试目录。红区使用回滚日志模式，实际 NFS 挂载需支持 SQLite 文件锁与持久写入。
 
 业务会话和评审的原生日志保存在本区数据目录的 `omp-sessions/aireq/`；不与 TUI 共用的个人 Chat 日志在 `omp-sessions/chat/`。备份时停服并同时保存 SQLite 和这些日志目录。
 
@@ -70,25 +73,13 @@ bun x --bun --package pnpm@10.33.2 pnpm install
 
 ### 自由讨论的工作目录
 
-`bun run dev`、`bun run prod` 和离线包前台启动均支持 `--pwd <目录>`。它只设置 AIReq「自由讨论」的工作目录，不改个人 Chat、项目工具或 IR 讨论的目录。省略时使用启动命令所在的当前目录；相对路径也从该目录解析。服务会创建不存在的目录，路径是文件或目录不可用时会报错并停止启动。例如在 Windows PowerShell 中：
+`pwd` 只设置 AIReq「自由讨论」目录，不改个人 Chat、项目工具或 IR 讨论目录。默认跟随有效 `workspace`。例如 `pwd: 'D:\Team Files\exports'`。缺失时自动创建，路径是文件或不可用时停止启动。
 
-```powershell
-bun run prod --pwd "D:\Team Files\exports"
-```
-
-同一部署区内，所有获准进入 AIReq 的工号都能查看和续写该目录下服务运行账号及当前 OMP 配置可恢复的原生会话，包括已有的 TUI 和个人 Chat 记录；也能停止他人发起的运行。部署前请检查固定目录里已有的会话。工具沿用 Chat 的权限，按服务运行账号执行；`--pwd` 不限制工具访问目录外的文件。若多个部署共用运行账号、OMP 配置根和工作目录，即使使用不同的端口或 AIReq 数据库，也可能共用原生日志；不要依赖部署区或工号隔离这份历史。
+所有获准进入本区的工号都能查看和续写服务运行账号及当前 OMP 配置在此目录可恢复的原生会话，包括已有的 TUI 和个人 Chat 记录，也能停止他人发起的运行。**`pwd` 不是工具沙箱**，工具按服务账号权限执行。即使端口或数据库不同，共用运行账号、OMP 根和讨论目录也可能共享原生日志。
 
 ### 开发联调
 
-在仓库根目录按需运行：
-
-```bash
-bun run dev                                 # 黄区，离线云龙
-bun run dev --zone red                      # 红区
-bun run dev --zone yellow --use-clouddragon   # 黄区，已能独立认证的公司云龙 CLI
-```
-
-开发默认监听本机所有接口，Vite 同时输出 `http://localhost:9332/` 与含本机真实 IPv4 的 Network 地址（形如 `http://192.168.1.10:9332/`），API 端口为 `9334`，黄红区相同；真实 IP 与 `127.0.0.1` 访问页面、API 和 WebSocket 得到完全相同的内容。`bun run prod` 与开发一样默认监听本机所有接口，Vite 输出含真实 IPv4 的 Network 地址（端口 9335/9336），真实 IP 与 `127.0.0.1` 访问内容相同。用 `ZCODE_SERVER_HOST` 可指定其它监听地址。同时运行两区时，必须为其中一个实例通过 `--webPort` 和 `--apiPort` 指定另一对空闲端口（例如 `bun run dev --zone red --webPort 9433 --apiPort 9434`）。同区并行运行时，除不同的 Web/API 端口外，也必须为每个实例使用不同的 `ZCODE_DEV_ROOT`，避免共享可变开发数据。
+默认 Vite 输出本机真实 IPv4 与回环地址，两者的页面、API 和 WebSocket 访问范围相同。可用 `host` 限制监听地址。并行运行红区时另存一份配置，例如 `{zone: red, webPort: 9433, apiPort: 9434}`。同区并行开发还须使用不同的 `devRoot`。
 
 在仓库根目录的 `.env.local` 设置 `VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE` 可启用人员头像。值使用部署提供的 HTTPS 图片地址模板，工号位置写 `{工号}`。配置后重启 `bun run prod` 或 `bun run dev`。离线包在构建 Web 产物时读取同一配置。未配置或浏览器无法加载照片时显示通用头像。
 
@@ -96,9 +87,9 @@ bun run dev --zone yellow --use-clouddragon   # 黄区，已能独立认证的�
 
 首次启动模型时，优先使用 `VIDAIMOCK_BIN` 指定的本地官方可执行文件；未指定时使用 `.zcode-runtime/vidaimock/vidaimock.exe`（Windows）或 `.zcode-runtime/vidaimock/vidaimock`（Linux）。文件缺失或 `--version` 不符时启动失败，不自动下载。
 
-各区的开发数据、工作区、OMP 配置和用户目录默认位于 `.zcode-runtime/dev/<zone>/{data,workspace,omp,home}`，两区默认的开发交接目录为 `.zcode-runtime/dev/exchange`。黄区开发默认接入独立离线云龙。特定联调可用 `--use-clouddragon` 选择公司 CLI，但该 CLI 须能以隔离的身份环境认证；使用真实账号配置时按上表运行 `bun run prod`。公司 CLI 的安装、凭据和离线用法见[云龙 CLI 实现参考](docs/architecture/clouddragon-cli.md)。
+各区的开发数据、工作区、OMP 配置和用户目录默认位于 `.zcode-runtime/dev/<zone>/{data,workspace,omp,home}`，共享 `.zcode-runtime/dev/exchange`。黄区可用 `useClouddragon: true` 选择能在隔离环境认证的公司 CLI。见[云龙 CLI 实现参考](docs/architecture/clouddragon-cli.md)。
 
-从相应实例打开 `/chat` 即可匿名使用个人聊天，工作目录根沿用 `ZCODE_SERVER_WORKSPACE` 或服务工作目录；会话范围见[Web Agent 聊天](openspec/specs/web-agent-chat/spec.md)。
+从相应实例打开 `/chat` 即可匿名使用个人聊天，工作目录根为有效 `workspace`；会话范围见[Web Agent 聊天](openspec/specs/web-agent-chat/spec.md)。
 
 个人 Chat 的安卓 APK 独立构建，见[安卓 App 构建说明](android-chat/README.md)。APK 内置聊天界面，服务器地址在 App 内设置；AIReq 仍通过电脑浏览器使用。
 
@@ -116,7 +107,7 @@ bun run build
 
 Web 生产构建按依赖和页面模块分包，保持 Vite 默认的 500 kB JavaScript 分包告警阈值。代码高亮首次使用时从同源加载带内容哈希的 Oniguruma `.wasm`，与其他 `dist/assets/` 资源一同部署。验收以实际构建输出无分包体积告警、两个浏览器入口均可用且代码预览能加载高亮为准。
 
-PowerShell 先设置 `$env:ZCODE_WEB_STATIC_ROOT = (Resolve-Path packages/web/dist).Path`，再运行后端产物。`PORT` 控制后端端口，`ZCODE_SERVER_HOST` 控制监听地址（默认 `0.0.0.0`，与 `bun run dev`、`bun run prod` 相同）。产品页面、HTTP/API 和 WebSocket 不检查请求 `Host` 或 `Origin`，网络可达性由部署路由与防火墙约束。详见[服务端部署说明](docs/architecture/backend-topology.md)。
+PowerShell 先设置 `$env:ZCODE_WEB_STATIC_ROOT = (Resolve-Path packages/web/dist).Path`，再运行 `bun packages/server/dist/production.js`。配置中的 `apiPort`、`host` 控制后端监听。产品页面、HTTP/API 和 WebSocket 不检查请求 `Host` 或 `Origin`，网络可达性由部署路由与防火墙约束。详见[服务端部署说明](docs/architecture/backend-topology.md)。
 
 ### 服务离线 ZIP
 
@@ -130,33 +121,33 @@ bun run build:prod <omp-sdk.zip> <sha256> [output.zip] [--web-dist <前端构建
 
 默认生成 `dist/aireq-<版本>-win32-x64.zip` 或 `dist/aireq-<版本>-linux-x64.zip`。可先执行一次 `bun run build:web`，将同一份 `packages/web/dist` 作为两次打包的 `--web-dist` 输入。解压后是 `aireq.exe` 或 `aireq`、`web/` 与 `LICENSES.txt`；Windows 还包含 `aireq-service.exe`，仅由 SCM 调用。程序使用内置的 Bun 与 OMP SDK，从同级 `web/` 提供 `/` 和 `/chat`。
 
-如需前台启动，设置 `ZCODE_DATA_DIR` 指向本区持久目录，再运行 `.\aireq.exe --zone yellow`（Windows）或 `./aireq --zone red`（Linux）。网页、HTTP API 和 WebSocket 共用 `--apiPort` 指定的监听端口（未指定时取 `PORT`，默认 `9336`）；离线包不接受 `--webPort`。黄区默认使用离线云龙，可追加 `--use-clouddragon` 切换为已安装的公司 CLI。红区从文件接收数据。
+将包内 `aireq.example.yaml` 复制为可执行文件旁的 `aireq.yaml`，显式指定 `workspace` 和程序目录外的 `dataDir`。前台运行 `.\aireq.exe`（Windows）或 `./aireq`（Linux），也可用 `--config <路径>`。网页、HTTP API 和 WebSocket 共用 `apiPort`（默认 9336），不得填写 `webPort`。升级替换程序及资源，不覆盖本机配置。
 
-使用 `aireq.exe clouddragon project list` 或 `./aireq clouddragon project list` 可直接操作包内的离线云龙。与黄区服务使用相同的 `ZCODE_DATA_DIR` 和可选的 `ZCODE_CLOUDDRAGON_MOCK_DB`，即可读写同一模拟库。`--version` 显示应用与 SDK 版本。
+`aireq.exe clouddragon project list` 或 `./aireq clouddragon project list` 独立操作离线云龙，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向目标 `dataDir` 下的 `clouddragon.sqlite`。`--version` 显示应用与 SDK 版本。
 
 ### 系统服务与开机自启
 
-将 ZIP 解压到稳定的部署目录。只有管理员可修改程序目录（含 `web/`）；为运行账号预先准备可写的数据目录和工作目录，不要将数据放在程序目录中。Windows 使用 SCM，需要 .NET Framework 4.x 和 Windows PowerShell 5.1；服务账号应为有“作为服务登录”权限的非管理员账号，安装时由 PowerShell 安全提示输入该账号密码。Linux 使用系统级 systemd，需要预先创建非 root 账号。
+仅允许管理员修改程序、静态资源、配置及其父目录。为非特权服务账号准备可读配置和可写数据、工作目录，填写 `account`（Windows 例如 `'.\aireqsvc'`，Linux 例如 `aireqsvc`）。Windows SCM 需要 .NET Framework 4.x、Windows PowerShell 5.1 以及“作为服务登录”权限，密码只在系统提示中输入。Linux 需要系统级 systemd。后台使用服务账号的 OMP 配置，可显式指定 `ompConfigRoot`。Git、MCP 和公司 CLI 也须对该账号可用。
 
-在管理员 PowerShell 中（替换账号和目录）：
+管理员 PowerShell：
 
 ```powershell
-.\aireq.exe install --zone yellow --account '.\aireqsvc' --data-dir 'D:\aireq-data\yellow' --workspace 'D:\aireq-work\yellow' -P default --host 127.0.0.1
-.\aireq.exe start --zone yellow
-.\aireq.exe status --zone yellow
+.\aireq.exe install --config D:\aireq\yellow.yaml
+.\aireq.exe start --config D:\aireq\yellow.yaml
+.\aireq.exe status --config D:\aireq\yellow.yaml
 ```
 
-在 Linux（替换账号和目录）：
+Linux：
 
 ```sh
-sudo ./aireq install --zone red --account aireqsvc --data-dir /var/lib/aireq/red --workspace /srv/aireq-work/red -P default --host 127.0.0.1
-sudo ./aireq start --zone red
-./aireq status --zone red
+sudo ./aireq install --config /etc/aireq/red.yaml
+sudo ./aireq start --config /etc/aireq/red.yaml
+./aireq status --config /etc/aireq/red.yaml
 ```
 
-`install` 注册自启但不立即启动；`start` 等待服务就绪。手动执行 `stop --zone <区>` 不取消自启；`uninstall --zone <区>` 停止服务并取消注册和自启，不删除数据。日志位置见 `status`。与前台启动相同，`install` 用 `--apiPort` 配置唯一监听端口，不接受 `--webPort`。旧版注册的服务仍使用原 API 端口，无需重装。同时部署两区时，分别指定数据目录和 `--apiPort`，避免两区端口冲突。无反向代理要求时可先用示例中的回环地址；默认监听 `0.0.0.0`，可达范围仍由防火墙和部署路由控制。
+`install` 注册开机自启但不立即启动，`start` 等待就绪，重复启动不重载。`status` 查看实际监听与日志。修改端口、`pwd` 后须用同一配置路径 `stop` 再 `start`；改变区、账号或配置路径须 `uninstall` 再安装。两区不能共用配置路径、数据目录或端口。文件损坏或丢失时仍可使用原登记路径查询、停止或卸载。`stop` 保留自启，`uninstall` 停止并取消注册，保留配置及数据。
 
-后台实例使用服务账号的 OMP 配置，不使用执行 `start` 的用户配置；必要时在安装时加 `--omp-config-root <绝对路径>`。系统服务使用安装时的 `--workspace` 作为服务工作目录，因此自由讨论也默认使用该目录。红区 Git／MCP 及黄区公司 CLI 也须在服务账号下可访问。完整命令行为和双平台重启验收见[服务端部署说明](docs/architecture/backend-topology.md#离线包与系统服务)。
+旧服务仍按安装快照运行，用匹配区的有效配置选择旧服务。切换前备份配置和数据，停止并卸载旧注册，再用原数据目录安装新服务。回滚时停止并卸载新注册，恢复旧程序和原注册方式，沿用原持久目录。详见[服务端部署说明](docs/architecture/backend-topology.md#离线包与系统服务)。
 
 ## 依赖与清理
 

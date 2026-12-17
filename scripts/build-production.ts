@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { cp, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   OPTIONAL_SDK_MODULE_ID,
@@ -86,8 +86,9 @@ try {
   await mkdir(release);
   await cp(web, join(release, "web"), {
     recursive: true,
-    filter: (file) => !file.endsWith(".map"),
+    filter: (file) => !file.endsWith(".map") && basename(file).toLowerCase() !== "aireq.yaml",
   });
+  await cp(join(root, "aireq.example.yaml"), join(release, "aireq.example.yaml"));
 
   const licenses = [
     ["ZCode LICENSE", join(root, "LICENSE")],
@@ -164,20 +165,18 @@ if (args[0] === ${JSON.stringify(checkEmbeddedSdk)}) {
   if (!await runServiceCommand(args, process.execPath)) {
     process.env.ZCODE_EMBEDDED_CLOUDDRAGON = "1";
     const {startProduction} = await import(${JSON.stringify(productionServer)});
-    const start = (args: string[]) => startProduction({
+    const production = {
       sdk: () => loadEmbeddedSdk(process.env.OMP_PROFILE),
       staticRoot: resolve(installDir, "web"),
-      args,
       singlePort: true,
-      serviceHelp,
-    });
+    };
     if (args[0] === "--managed-run") {
       const {runManagedService} = await import(${JSON.stringify(managedWorker)});
       if (args.length !== 2) throw new Error("Expected one managed service configuration");
-      await runManagedService(args[1]!, start);
+      await runManagedService(args[1]!, (deployment) => startProduction({...production, deployment}));
       process.exit(0);
     } else {
-      await start(args);
+      await startProduction({...production, args, serviceHelp});
     }
   }
 }

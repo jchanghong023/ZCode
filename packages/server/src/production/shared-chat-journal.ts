@@ -151,7 +151,7 @@ export async function dropChatJournalFile(
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     // 与写模式 open 一致：TUI 正在使用时给出可理解的占用提示。
     if (error instanceof Error && /another live omp (?:owner|process)/.test(error.message))
-      throw new TuiChatConflict("OMP TUI 正占用此会话，请切换或退出该会话后重试。");
+      throw new TuiChatConflict(TuiChatConflict.busyMessage);
     throw error;
   });
   if (!manager) return;
@@ -168,7 +168,9 @@ export async function dropChatJournalFile(
       if (cwd !== undefined && cwd !== binding.directory)
         throw new TuiChatConflict("OMP 会话已变更，请刷新后重试。");
     }
-    if (manager.isOwnedElsewhere()) throw new TuiChatConflict("OMP 会话当前不可写。");
+    // 新版 SDK 在申请写租约时才报告占用，删除与续写都应提示用户先释放原会话。
+    if (manager.isOwnedElsewhere())
+      throw new TuiChatConflict(binding ? TuiChatConflict.busyMessage : "OMP 会话当前不可写。");
     await manager.dropSession(actual);
   } finally {
     await manager.close();

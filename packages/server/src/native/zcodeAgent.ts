@@ -2246,8 +2246,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   ): CommandAck {
     if (session.activeTurn?.controller.signal.aborted)
       return this.reject(envelope, session, "guard.session.busy", "当前执行正在停止，草稿已保留。");
-    if (session.activeTurn && this.discussionDirectory())
-      return this.reject(envelope, session, "guard.session.busy", "会话正在运行，草稿已保留。");
     const payload = envelope.payload as TextSubmission;
     if (
       payload.expectedForegroundExecutionId &&
@@ -2273,7 +2271,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     }
     if (!payload.text.trim() && !payload.attachments?.length)
       return this.reject(envelope, session, "fault.command.emptyInput", "请输入要发送的消息。");
-    // 两个浏览器都可能按空闲状态发出输入；独立聊天把后到输入交给现有跟进队列。
+    // 自由讨论与 Chat 的运行中回合不是外部写者占用；按空闲快照提交的后到输入走跟进队列。
     if (session.activeTurn && !payload.streamingBehavior && !this.standalone)
       return this.reject(
         envelope,
@@ -3701,10 +3699,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
               session
             )
               throw this.sessionUnavailable();
-            if (discussion && session.activeTurn)
-              return remember(
-                this.reject(envelope, session, "guard.session.busy", "会话正在运行，草稿已保留。"),
-              );
             const done = Promise.withResolvers<void>();
             this.admittingChatInputs.set(session, done.promise);
             releaseAdmission = () => {

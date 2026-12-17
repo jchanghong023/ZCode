@@ -1,52 +1,63 @@
-import { realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, relative, sep } from "node:path";
-import { parseArgs } from "node:util";
-import { deploymentOptions } from "../options.js";
+import { realpath } from "node:fs/promises";
+import { dirname } from "node:path";
+import { loadDeployment, parseDeploymentArgs, resolveConfigPath } from "../options.js";
 import { linuxManager } from "./linux.js";
+import { assertNoConflict, serviceDeployment } from "./runtime.js";
 import {
-  parseManagedConfig,
+  peerZone,
+  samePath,
   serviceName,
   windowsLogPath,
+  windowsStartupLog,
   type ServiceRegistration,
 } from "./shared.js";
 import { windowsManager } from "./windows.js";
 
-export const serviceHelp = `aireq install [--zone yellow|red] --account <账号> --data-dir <绝对路径> --workspace <绝对路径> -P <profile>
-              [--host <监听地址>] [--apiPort <端口>] [--use-clouddragon]
-              [--omp-config-root <绝对路径>] [--exchange-dir <绝对路径>]
-aireq start|status|stop|uninstall [--zone yellow|red]
-网页、HTTP API 和 WebSocket 共用 --apiPort 指定的监听端口。`;
+export const serviceHelp = `aireq install|start|status|stop|uninstall [--config <路径>]
+默认使用程序旁的 aireq.yaml；服务管理优先按已登记的配置路径定位。
+安装需在配置中填写 account、workspace 和 dataDir。网页、HTTP API 和 WebSocket 共用 apiPort。`;
 
-const installOptions = {
-  account: { type: "string" },
-  "data-dir": { type: "string" },
-  workspace: { type: "string" },
-  profile: { type: "string", short: "P" },
-  host: { type: "string" },
-  apiPort: { type: "string" },
-  "use-clouddragon": { type: "boolean" },
-  "omp-config-root": { type: "string" },
-  "exchange-dir": { type: "string" },
-} as const;
 const windows = process.platform === "win32";
+const manager = windows ? windowsManager : linuxManager;
 
-async function directory(path: string): Promise<string> {
-  const absolute = await realpath(path);
-  if (!(await stat(absolute)).isDirectory()) throw new Error(`不是目录：${absolute}`);
-  return absolute;
+function logLocation({ config, runtime, state }: ServiceRegistration): string {
+  if (!windows) return `journalctl -u ${serviceName(config.zone)}.service`;
+  if (config.configPath === undefined) return windowsLogPath(config.dataDir);
+  const startup = windowsStartupLog(config.zone);
+  return state === "running" && runtime
+    ? `${windowsLogPath(runtime.root)}\n启动诊断: ${startup}`
+    : startup;
 }
 
-function status(name: string, registration?: ServiceRegistration): void {
+function status(path: string, registration?: ServiceRegistration): void {
   if (!registration) {
-    process.stdout.write(`${name}: 未安装\n`);
+    process.stdout.write(`${path}: 未安装\n`);
     return;
   }
   const { config, state, enabled } = registration;
-  const host = config.host.includes(":") ? `[${config.host}]` : config.host;
-  const url = state === "running" ? `\n监听: http://${host}:${config.apiPort}` : "";
-  const log = windows ? windowsLogPath(config.dataDir) : `journalctl -u ${name}.service`;
+  let details = "";
+  if (state === "running") {
+    const runtime =
+      registration.runtime ??
+      (config.configPath === undefined && {
+        host: config.host,
+        port: config.apiPort,
+        root: config.dataDir,
+        workspace: config.workspace,
+        discussionDirectory: config.workspace,
+      });
+    if (runtime) {
+      const host =
+        runtime.host.includes(":") && !runtime.host.startsWith("[")
+          ? `[${runtime.host}]`
+          : runtime.host;
+      details = `\n监听: http://${host}:${runtime.port}\n数据目录: ${runtime.root}\n工作目录: ${runtime.workspace}\n自由讨论目录: ${runtime.discussionDirectory}`;
+    } else {
+      details = "\n实际运行配置: 不可用";
+    }
+  }
   process.stdout.write(
-    `${name}: ${state}\n开机启动: ${enabled ? "是" : "否"}\n账号: ${config.account}${url}\n日志: ${log}\n`,
+    `${serviceName(config.zone)}: ${state}\n开机启动: ${enabled ? "是" : "否"}\n账号: ${config.account}\n配置: ${config.configPath ?? "旧快照模式（未绑定文件）"}${details}\n日志: ${logLocation(registration)}\n`,
   );
 }
 
@@ -60,102 +71,73 @@ export async function runServiceCommand(args: string[], executable: string): Pro
     command !== "uninstall"
   )
     return false;
-  const install = command === "install";
-  const { values } = parseArgs({
-    args: flags,
-    options: {
-      zone: { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...installOptions,
-    },
-  });
-  if (!install) {
-    for (const key in values) {
-      if (Object.hasOwn(installOptions, key)) throw new Error(`--${key} 只能用于 install。`);
-    }
-  }
-  if (values.help) {
+  const parsed = parseDeploymentArgs(flags);
+  if (parsed.help) {
     process.stdout.write(`${serviceHelp}\n`);
     return true;
   }
-  const zone = values.zone ?? "yellow";
-  if (zone !== "yellow" && zone !== "red") throw new Error("--zone 必须是 yellow 或 red。");
-  const name = serviceName(zone);
-  const manager = windows ? windowsManager : linuxManager;
 
-  if (install) {
-    const env = process.env;
-    if (!values.account || !values["data-dir"] || !values.workspace || !values.profile) {
-      throw new Error("install 必须指定 --account、--data-dir、--workspace 和 -P <profile>。");
-    }
-    const deployment = deploymentOptions(
-      { zone, apiPort: values.apiPort, "use-clouddragon": values["use-clouddragon"] },
-      {
-        singlePort: true,
-        env: { ...env, ZCODE_SERVER_HOST: values.host ?? env.ZCODE_SERVER_HOST },
-      },
-    );
-    const config = parseManagedConfig({
-      zone,
-      account: values.account,
-      dataDir: values["data-dir"],
-      workspace: values.workspace,
-      profile: values.profile,
-      host: deployment.host,
-      apiPort: deployment.port,
-      useClouddragon: deployment.cloud === "real",
-      ompConfigRoot: (values["omp-config-root"] ?? env.OMP_CONFIG_ROOT) || undefined,
-      exchangeDir: (values["exchange-dir"] ?? env.ZCODE_EXCHANGE_DIR) || undefined,
-    });
-    config.dataDir = await directory(config.dataDir);
-    config.workspace = await directory(config.workspace);
+  const base = dirname(executable);
+  const path = resolveConfigPath(parsed.config, base);
+  if (command === "install") {
+    const deployment = await loadDeployment(path, "offline", base);
+    if (!deployment.account) throw new Error(`${path}: 安装服务必须填写 account。`);
+    const zone = deployment.zone;
     const program = await realpath(executable);
-    const fromProgram = relative(dirname(program), config.dataDir);
-    if (
-      !fromProgram ||
-      (fromProgram !== ".." && !fromProgram.startsWith(`..${sep}`) && !isAbsolute(fromProgram))
-    ) {
-      throw new Error("数据目录须与离线包分开放置，不能放在程序目录下。");
-    }
-    if (await manager.inspect(zone)) throw new Error(`${name} 已安装；如需修改配置，先卸载。`);
-    const other = await manager.inspect(zone === "yellow" ? "red" : "yellow");
-    if (other) {
-      const sameDir = windows
-        ? other.config.dataDir.toLowerCase() === config.dataDir.toLowerCase()
-        : other.config.dataDir === config.dataDir;
-      if (sameDir || other.config.apiPort === config.apiPort)
-        throw new Error("红区和黄区须使用独立的数据目录和监听端口。");
-    }
-    await manager.install(config, program);
+    if (await manager.inspect(zone))
+      throw new Error(`${serviceName(zone)} 已安装；如需更改注册身份，先卸载。`);
+    const config = { zone, account: deployment.account, configPath: path };
+    await assertNoConflict(config, deployment, await manager.inspect(peerZone(zone)), base);
+    await manager.install(config, program, deployment);
     const registered = await manager.inspect(zone);
-    if (!registered?.enabled) throw new Error(`${name} 未成功注册为开机自启服务。`);
-    status(name, registered);
+    if (!registered?.enabled) throw new Error(`${serviceName(zone)} 未成功注册为开机自启服务。`);
+    status(path, registered);
     return true;
   }
 
-  const current = await manager.inspect(zone);
-  if (command === "status") {
-    status(name, current);
-  } else if (!current) {
-    if (command === "start") throw new Error(`${name} 未安装；请先运行 install。`);
-    status(name);
-  } else {
-    const perform = current.state !== "running" || command !== "start";
-    try {
-      if (perform) await manager[command](zone);
-    } catch (cause) {
-      const log = windows
-        ? windowsLogPath(current.config.dataDir)
-        : `journalctl -u ${name}.service`;
-      throw new Error(`${name} ${command} 失败：${String(cause)}\n日志: ${log}`, { cause });
-    }
-    const updated = await manager.inspect(zone);
-    if (command === "start" && updated?.state !== "running") throw new Error(`${name} 未就绪。`);
-    if (command === "stop" && updated?.state !== "stopped" && updated?.state !== "failed") {
-      throw new Error(`${name} 未停止。`);
-    }
-    if (command === "uninstall" && updated) throw new Error(`${name} 仍已注册。`);
-    status(name, updated);
+  const registrations = await Promise.all([manager.inspect("yellow"), manager.inspect("red")]);
+  let current = registrations.find(
+    (item) => item?.config.configPath !== undefined && samePath(item.config.configPath, path),
+  );
+  if (!current && registrations.some((item) => item && item.config.configPath === undefined)) {
+    // A valid YAML selects a legacy registration only by zone, never by settings.
+    const { zone } = await loadDeployment(path, "offline", base);
+    current = registrations.find(
+      (item) => item?.config.zone === zone && item.config.configPath === undefined,
+    );
   }
+  if (command === "status" || !current) {
+    if (!current && command === "start") throw new Error(`${path}: 未安装；请先运行 install。`);
+    status(path, current);
+    return true;
+  }
+
+  const { config, state } = current;
+  const { zone } = config;
+  if (command === "start" && state === "running") {
+    status(path, current);
+    return true;
+  }
+  try {
+    if (command === "start" && state !== "starting") {
+      const deployment = await serviceDeployment(config, base);
+      const peer = registrations.find((item) => item?.config.zone === peerZone(zone));
+      await assertNoConflict(config, deployment, peer, base);
+    }
+    await manager[command](zone);
+  } catch (cause) {
+    throw new Error(
+      `${serviceName(zone)} ${command} 失败：${String(cause)}\n日志: ${logLocation(current)}`,
+      { cause },
+    );
+  }
+  const updated = await manager.inspect(zone);
+  if (command === "start" && updated?.state !== "running")
+    throw new Error(`${serviceName(zone)} 未就绪。`);
+  if (command === "stop" && updated?.state !== "stopped" && updated?.state !== "failed") {
+    throw new Error(`${serviceName(zone)} 未停止。`);
+  }
+  if (command === "uninstall" && updated) throw new Error(`${serviceName(zone)} 仍已注册。`);
+  status(path, updated);
   return true;
 }

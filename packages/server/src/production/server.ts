@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
   ServiceCollection,
   type SessionModelService,
@@ -9,7 +9,9 @@ import {
 import { IAIReqService } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
 import {
-  deploymentOptions,
+  type Deployment,
+  loadDeployment,
+  resolveConfigPath,
   offlineHelp,
   parseDeploymentArgs,
   prepareDiscussionDirectory,
@@ -24,30 +26,51 @@ export async function startProduction(options: {
   sdk: () => Promise<SdkModules>;
   staticRoot?: string;
   args?: string[];
+  deployment?: Deployment;
   singlePort?: boolean;
   serviceHelp?: string;
 }) {
   const { singlePort, serviceHelp } = options;
-  const args = parseDeploymentArgs(options.args ?? process.argv.slice(2), singlePort);
-  // 配置错误时也能查看启动用法；只有真实启动才校验端口、区等配置。
-  if (args.help) {
-    const usage = singlePort ? offlineHelp : productionHelp;
-    process.stdout.write(serviceHelp ? `${serviceHelp}\n${usage}\n` : `${usage}\n`);
-    return;
+  let config = options.deployment;
+  if (!config) {
+    const args = parseDeploymentArgs(options.args ?? process.argv.slice(2));
+    if (args.help) {
+      const usage = singlePort ? offlineHelp : productionHelp;
+      process.stdout.write(serviceHelp ? `${serviceHelp}\n${usage}\n` : `${usage}\n`);
+      return;
+    }
+    const base = singlePort
+      ? dirname(process.execPath)
+      : resolve(import.meta.dir, import.meta.dir.endsWith("dist") ? "../../.." : "../../../..");
+    config = await loadDeployment(
+      resolveConfigPath(args.config, base),
+      singlePort ? "offline" : "prod",
+      base,
+    );
   }
-  const config = deploymentOptions(args, { singlePort });
   config.discussionDirectory = await prepareDiscussionDirectory(config.discussionDirectory);
-  // 横幅要记录真正生效的 profile：未传 -P 时可能是环境值或 OMP 默认值。
+  const mode = singlePort ? "offline" : config.devRoot ? "dev" : "prod";
+  if (mode === "prod") {
+    const state = config.computer ? "开启" : "关闭";
+    process.stdout.write(`OMP 浏览器操作：${state}，计算机操作：${state}\n`);
+  }
+  process.env["ZCODE_OMP_COMPUTER"] = config.computer ? "1" : "0";
+  if (config.ompConfigRoot) process.env["OMP_CONFIG_ROOT"] = config.ompConfigRoot;
   const ompProfile = config.profile ?? process.env["OMP_PROFILE"] ?? "default";
-  const webProxyToken = singlePort ? undefined : process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
+  const webProxyToken =
+    !singlePort && options.deployment ? process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"] : undefined;
   delete process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
   if (config.profile !== undefined) process.env["OMP_PROFILE"] = config.profile;
   process.env["ZCODE_CLOUDDRAGON_MODE"] = config.cloud;
   if (config.zone === "yellow" && config.cloud === "mock") {
-    process.env["ZCODE_CLOUDDRAGON_MOCK_DB"] ||= resolve(config.root, "clouddragon.sqlite");
+    process.env["ZCODE_CLOUDDRAGON_MOCK_DB"] = resolve(config.root, "clouddragon.sqlite");
   }
   // 准备 SDK 可能阻塞在安装或跨实例锁上，需在监听前先反馈启动阶段。
-  logger.info(undefined, "正在准备 OMP SDK");
+  logger.info(undefined, "正在准备 OMP SDK", {
+    configPath: config.configPath,
+    mode,
+    zone: config.zone,
+  });
   const sdk = await options.sdk();
   const {
     openProduction,
@@ -83,7 +106,10 @@ export async function startProduction(options: {
   );
   services.register(IAIReqService, business.remote);
   services.register(IZCodeAgentService, native);
-  services.register<SessionModelService>(IModelSelectionService, sessionModelService(engine, native));
+  services.register<SessionModelService>(
+    IModelSelectionService,
+    sessionModelService(engine, native),
+  );
   services.register(IBroadcastService, new InMemoryBroadcastService());
   await registerProductionPlatformServices(services, runtime, store);
   if (config.zone === "red") stopImport = startRedZoneImport(store);

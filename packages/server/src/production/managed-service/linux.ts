@@ -4,8 +4,16 @@ import { constants } from "node:fs";
 import { access, lstat, open, readFile, unlink } from "node:fs/promises";
 import { posix } from "node:path";
 import { promisify } from "node:util";
+import { readRuntime, verifyLinuxConfigAccess } from "./runtime.js";
 import { encodeConfig, hasControlCharacters, registeredConfig, serviceName } from "./shared.js";
-import type { ManagedConfig, ServiceManager, ServiceRegistration, Zone } from "./shared.js";
+import type {
+  ManagedConfig,
+  RuntimeValues,
+  ServiceBinding,
+  ServiceManager,
+  ServiceRegistration,
+  Zone,
+} from "./shared.js";
 
 const exec = promisify(execFile);
 const unitDirectory = "/etc/systemd/system";
@@ -45,13 +53,20 @@ async function systemctl(action: string, ...args: string[]): Promise<string> {
   }
 }
 
-function unitContent(account: string, executable: string, managedRun: string): string {
+function unitContent(config: ManagedConfig, executable: string, managedRun: string): string {
   const quoted = `"${executable.replace(/[%"\\]/g, (character) => (character === "%" ? "%%" : `\\${character}`))}"`;
   // systemd rejects backslashes in its executable token. env passes the real absolute path
   // as argv and execs it without a shell or a PID change.
   return [
     "[Service]",
-    `User=${account}`,
+    `User=${config.account}`,
+    ...(config.configPath === undefined
+      ? []
+      : [
+          `RuntimeDirectory=${serviceName(config.zone)}`,
+          "RuntimeDirectoryMode=0755",
+          "UMask=0022",
+        ]),
     "Type=notify",
     "NotifyAccess=all",
     // The ':' prefix disables systemd's dollar expansion, including for env's executable argument.
@@ -67,7 +82,7 @@ function unitContent(account: string, executable: string, managedRun: string): s
 }
 
 export function getUnitDefinition(config: ManagedConfig, executable: string): string {
-  return unitContent(config.account, executable, `--managed-run ${encodeConfig(config)}`);
+  return unitContent(config, executable, `--managed-run ${encodeConfig(config)}`);
 }
 
 function foreignUnit(zone: Zone): Error {
@@ -102,7 +117,7 @@ async function queryUnit(zone: Zone): Promise<Map<string, string> | undefined> {
     output = await systemctl(
       "show",
       "--all",
-      "--property=LoadState,ActiveState,UnitFileState,FragmentPath,ExecStart,User,Type",
+      "--property=LoadState,ActiveState,UnitFileState,FragmentPath,ExecStart,User,Type,MainPID",
       name,
     );
   } catch (error) {
@@ -165,17 +180,17 @@ async function ownedUnit(
   // Refuse a replacement on disk even when systemd is still reporting the old loaded fragment.
   if (
     !identity?.isFile() ||
-    (await readFile(path, "utf8")) !== unitContent(config.account, match[1]!, match[2]!)
+    (await readFile(path, "utf8")) !== unitContent(config, match[1]!, match[2]!)
   ) {
     throw foreignUnit(zone);
   }
+  const state = activeState(values.get("ActiveState"));
+  const pid = Number(values.get("MainPID"));
+  const runtime =
+    config.configPath !== undefined && pid > 0 ? await readRuntime(config, pid) : undefined;
   return {
     identity,
-    registration: {
-      config,
-      state: activeState(values.get("ActiveState")),
-      enabled: values.get("UnitFileState") === "enabled",
-    },
+    registration: { config, runtime, state, enabled: values.get("UnitFileState") === "enabled" },
   };
 }
 
@@ -204,7 +219,11 @@ async function requireUnchangedUnit(zone: Zone, original: BigIntStats): Promise<
   }
 }
 
-async function createUnit(config: ManagedConfig, executable: string): Promise<void> {
+async function createUnit(
+  config: ServiceBinding,
+  executable: string,
+  runtime: RuntimeValues,
+): Promise<void> {
   const name = unitName(config.zone);
   const path = unitPath(config.zone);
   if (process.geteuid?.() !== 0) throw new Error(`不能安装 ${name}（${prerequisite}）。`);
@@ -232,6 +251,21 @@ async function createUnit(config: ManagedConfig, executable: string): Promise<vo
     throw new Error(`Linux 服务需要可执行的 ${envExecutable}（coreutils）：${execReason(error)}`, {
       cause: error,
     });
+  }
+  await verifyLinuxConfigAccess(config);
+  for (const [file, permissions] of [
+    [config.configPath, ["-r"]],
+    [executable, ["-x"]],
+    [runtime.root, ["-d", "-r", "-w", "-x"]],
+    [runtime.workspace, ["-d", "-r", "-w", "-x"]],
+  ] as const) {
+    try {
+      for (const permission of permissions) {
+        await exec("runuser", ["-u", config.account, "--", "/usr/bin/test", permission, file]);
+      }
+    } catch (cause) {
+      throw new Error(`服务账号 ${config.account} 无法按所需权限访问 ${file}。`, { cause });
+    }
   }
   if (await ownedUnit(config.zone)) throw new Error(`服务 ${name} 已安装。`);
 

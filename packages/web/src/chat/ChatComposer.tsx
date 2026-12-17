@@ -46,7 +46,6 @@ export function ChatComposer({
   conversationCommands,
   deleteButton,
   stopButton,
-  showStopWithDraft,
   submitControl,
   onOpenSession,
 }: {
@@ -68,7 +67,6 @@ export function ChatComposer({
   conversationCommands: readonly ConversationCommandCatalogEntry[];
   deleteButton?: ReactNode;
   stopButton?: ReactNode;
-  showStopWithDraft?: boolean;
   submitControl?: ReactNode;
   /** 仅独立 /chat 的 `#` 会话候选使用，走已有会话选择。 */
   onOpenSession?: (target: SessionOpenTarget) => void;
@@ -84,8 +82,7 @@ export function ChatComposer({
     hasDraft &&
     (directory === undefined || Boolean(directory.trim()));
   // 回执未知时草稿不能发送，保留停止和核对两项操作。
-  const showStop =
-    Boolean(stopButton) && (showStopWithDraft || !hasDraft || draft.receipt === "unknown");
+  const showStop = Boolean(stopButton) && (!hasDraft || draft.receipt === "unknown");
 
   const onChange = useCallback(
     (text: string) => {

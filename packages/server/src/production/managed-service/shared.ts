@@ -1,4 +1,4 @@
-import { isAbsolute, normalize } from "node:path";
+import { isAbsolute, join, normalize } from "node:path";
 import { z } from "zod";
 
 export function hasControlCharacters(text: string): boolean {
@@ -39,20 +39,41 @@ const configSchema = z
     publicOrigin: text.optional(),
     trustedProxyIPs: text.optional(),
   })
-  .transform(({ webPort: _webPort, publicOrigin: _origin, trustedProxyIPs: _ips, ...config }) =>
-    config,
+  .transform(
+    ({ webPort: _webPort, publicOrigin: _origin, trustedProxyIPs: _ips, ...config }) => config,
   );
 
+const bindingSchema = z.strictObject({
+  zone,
+  account: text,
+  configPath: absolutePath,
+  // Windows registers the canonical SID in addition to the YAML's account name.
+  sid: z
+    .string()
+    .regex(/^S-1-5-21(?:-\d+){4}$/)
+    .optional(),
+});
+
 export type Zone = z.infer<typeof zone>;
-export type ManagedConfig = z.infer<typeof configSchema>;
+export type LegacyConfig = z.infer<typeof configSchema> & { configPath?: never };
+export type ServiceBinding = z.infer<typeof bindingSchema>;
+export type ManagedConfig = LegacyConfig | ServiceBinding;
+export interface RuntimeValues {
+  host: string;
+  port: number;
+  root: string;
+  workspace: string;
+  discussionDirectory: string;
+}
 export interface ServiceRegistration {
   config: ManagedConfig;
+  runtime?: RuntimeValues;
   state: "running" | "starting" | "stopped" | "stopping" | "failed";
   enabled: boolean;
 }
 export interface ServiceManager {
   inspect(zone: Zone): Promise<ServiceRegistration | undefined>;
-  install(config: ManagedConfig, executable: string): Promise<void>;
+  install(config: ServiceBinding, executable: string, runtime: RuntimeValues): Promise<void>;
   start(zone: Zone): Promise<void>;
   stop(zone: Zone): Promise<void>;
   uninstall(zone: Zone): Promise<void>;
@@ -63,7 +84,10 @@ export function serviceName(zone: Zone): string {
 }
 
 export function parseManagedConfig(input: unknown): ManagedConfig {
-  const parsed = configSchema.safeParse(input);
+  const parsed =
+    input && typeof input === "object" && "configPath" in input
+      ? bindingSchema.safeParse(input)
+      : configSchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0]!;
     throw new Error(`无效的服务配置 (${issue.path.join(".")}): ${issue.message}`);
@@ -90,5 +114,30 @@ export function registeredConfig(command: string, zone: Zone): ManagedConfig {
 }
 
 export function windowsLogPath(dataDir: string): string {
-  return normalize(`${dataDir}/aireq-service.log`);
+  return join(dataDir, "aireq-service.log");
+}
+
+export function windowsControlDirectory(zone: Zone): string {
+  const programData = process.env.ProgramData;
+  if (!programData || !isAbsolute(programData))
+    throw new Error("无法定位 Windows ProgramData 服务诊断目录。");
+  return join(programData, `AIReq-${zone}`);
+}
+
+export function windowsStartupLog(zone: Zone): string {
+  return join(windowsControlDirectory(zone), "startup.log");
+}
+
+export function samePath(a: string, b: string): boolean {
+  if (process.platform === "win32") {
+    return (
+      normalize(a).replace(/\\+$/, "").toLowerCase() ===
+      normalize(b).replace(/\\+$/, "").toLowerCase()
+    );
+  }
+  return normalize(a).replace(/\/+$/, "") === normalize(b).replace(/\/+$/, "");
+}
+
+export function peerZone(zone: Zone): Zone {
+  return zone === "yellow" ? "red" : "yellow";
 }

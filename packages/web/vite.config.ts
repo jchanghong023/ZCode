@@ -25,18 +25,23 @@ function resolveZCodeEnv(value: string | undefined): "test" | "production" {
 }
 
 export default defineConfig(({ mode }) => {
-  const env = { ...loadEnv(mode, REPO_ROOT, ""), ...process.env };
+  const webProxyToken = process.env.ZCODE_INTERNAL_WEB_PROXY_TOKEN;
+  // 源码启动只接受启动器传入的监听与代理值；独立构建仍可读取构建环境。
+  const env = {
+    ...loadEnv(mode, REPO_ROOT, webProxyToken ? "VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE" : ""),
+    ...process.env,
+  };
   const zcodeEnv = resolveZCodeEnv(env.ZCODE_ENV);
-  const backendPort = Number(env.PORT || 3032);
+  const backendPort = Number(process.env.ZCODE_INTERNAL_WEB_API_PORT ?? 3032);
+  const bindAddress = process.env.ZCODE_INTERNAL_WEB_HOST ?? "0.0.0.0";
   // 指定网卡时后端不监听回环；Vite 必须代理到同一监听地址。
-  const bindAddress = env.ZCODE_SERVER_HOST?.trim() || "0.0.0.0";
   const proxyAddress =
     bindAddress === "0.0.0.0" ? "127.0.0.1" : bindAddress === "::" ? "::1" : bindAddress;
   const backendAuthority = `${proxyAddress.includes(":") ? `[${proxyAddress}]` : proxyAddress}:${backendPort}`;
-  const webPort = Number(env.ZCODE_WEB_PORT || 5175);
-  const webProxyToken = process.env.ZCODE_INTERNAL_WEB_PROXY_TOKEN;
+  const webPort = Number(process.env.ZCODE_INTERNAL_WEB_PORT ?? 5175);
 
   return {
+    ...(webProxyToken && { envDir: false as const }),
     cacheDir: resolve(HERE, "node_modules", `.vite-${webPort}`),
     plugins: [
       react(),
@@ -94,7 +99,7 @@ export default defineConfig(({ mode }) => {
     },
     // 局域网机器必须能直接通过 HTTP IP 访问，不能只绑定 loopback。
     server: {
-      host: env.ZCODE_WEB_HOST || "0.0.0.0",
+      host: bindAddress,
       allowedHosts: true,
       port: webPort,
       strictPort: true,

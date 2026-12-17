@@ -26,6 +26,7 @@ import {
   selectModel,
   sessionModels,
 } from "./chat-browser.ts";
+import { deferSend } from "./aireq-navigation-transport.ts";
 import { e2ePaths } from "./runtime.ts";
 
 const defaultModel = "zcode-chat";
@@ -497,33 +498,6 @@ function rpcFrame(frame: string | Buffer) {
     return;
   const reader = new BufferReader(VSBuffer.wrap(frame.subarray(HEADER_SIZE)));
   return { header: deserialize(reader), reader };
-}
-
-// Delay one real UI send so both clients can submit from an idle snapshot, but the server
-// admits the second only after the first has started. Forward every original frame unchanged.
-async function deferSend(page: Page, text: string) {
-  const deferred = Promise.withResolvers<() => void>();
-  await page.routeWebSocket(
-    (url) => url.pathname === "/ws/chat",
-    (browser) => {
-      const server = browser.connectToServer();
-      browser.onMessage((frame) => {
-        const rpc = rpcFrame(frame);
-        if (
-          rpc?.header?.[0] === RequestType.Promise &&
-          rpc.header[3] === "sendConversationCommandV4"
-        ) {
-          const envelope = deserialize(rpc.reader)?.[0]?.envelope;
-          if (envelope?.type === "sendText" && envelope.payload?.text === text) {
-            deferred.resolve(() => server.send(frame));
-            return;
-          }
-        }
-        server.send(frame);
-      });
-    },
-  );
-  return deferred;
 }
 
 test("触控发送或桌面发送与 Enter 依次接纳忙时引导；停止按序回填并可主动续发", async ({

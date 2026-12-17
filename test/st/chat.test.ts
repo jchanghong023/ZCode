@@ -484,8 +484,8 @@ it("round-trips OMP global roles with terminal config and respects the project l
     "ST_ISOLATED_RED_ZONE_SYNC=1（当前服务必须使用隔离的 VidaiMock OMP 配置）",
   );
   const workspace = requireConfig(
-    process.env["ZCODE_SERVER_WORKSPACE"],
-    "ZCODE_SERVER_WORKSPACE（必须是与隔离后端共享的本地工作目录）",
+    process.env["ST_SERVER_WORKSPACE"],
+    "ST_SERVER_WORKSPACE（必须是与隔离后端共享的本地工作目录）",
   );
   const profile = resolve(workspace, "../omp/agent");
   const configFile = resolve(profile, "config.yml");
@@ -900,7 +900,7 @@ it("applies Chat model level overrides only to the current native session and re
 
 it("restores the latest project model and keeps hidden session roles on reconnect", async () => {
   const root = requireConfig(
-    config.isolatedRedZoneSync ? process.env["ZCODE_SERVER_WORKSPACE"] : undefined,
+    config.isolatedRedZoneSync ? process.env["ST_SERVER_WORKSPACE"] : undefined,
     "ST_ISOLATED_RED_ZONE_SYNC=1 and its shared Chat workspace",
   );
   const workspacePath = unique("st-model-project");
@@ -1302,7 +1302,7 @@ it("groups an absolute directory with its examples and safely rejects invalid pa
 
     // 自动启动时使用黄区后端的同一个根；连接外部实例时保留原有路径来源。
     const serverWorkspace =
-      process.env["ZCODE_SERVER_WORKSPACE"]?.trim() ||
+      process.env["ST_SERVER_WORKSPACE"]?.trim() ||
       fileURLToPath(new URL("../../", import.meta.url));
     const absolute = await completeChatSession(
       client,

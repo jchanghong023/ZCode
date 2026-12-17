@@ -1,13 +1,14 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { setTimeout as delay } from "node:timers/promises";
 import { expect } from "@playwright/test";
 import { loadOmpSdk } from "../../packages/server/src/production/load-sdk.ts";
 import { prepareOmpSdkArchive } from "../../packages/server/src/production/sdk-archive.ts";
 import { developmentPaths } from "../../scripts/start-production.ts";
 import { prepareVidaiMockOmpProfile } from "../../scripts/vidaimock.ts";
-import { e2ePorts, e2eRoot } from "./runtime.ts";
+import { childExitCode, stopManagedChild } from "../st/launcher/backend.ts";
+import { e2eRoot } from "./runtime.ts";
 
 const fixtureKeys = ["test-only-quota-alpha", "test-only-quota-beta"] as const;
 const repo = fileURLToPath(new URL("../..", import.meta.url));
@@ -53,22 +54,38 @@ async function configureQuotaProfile(configRoot: string, options: UsageFixtureOp
       finished.push(key);
       return Response.json({
         success: true,
-        data: { limits: [
-          {
-            type: "TOKENS_LIMIT", unit: 3, number: 5, usage: 100,
-            currentValue: 100 - account.tokens, remaining: account.tokens,
-            percentage: 100 - account.tokens, nextResetTime: quotaResetAt,
-          },
-          {
-            type: "TIME_LIMIT", unit: 6, usage: 20,
-            currentValue: 20 - account.requests, remaining: account.requests,
-            nextResetTime: quotaResetAt,
-          },
-          ...(account.creditPercentage === undefined ? [] : [{
-            type: "CREDIT_LIMIT", unit: 5, percentage: account.creditPercentage,
-            nextResetTime: quotaResetAt,
-          }]),
-        ] },
+        data: {
+          limits: [
+            {
+              type: "TOKENS_LIMIT",
+              unit: 3,
+              number: 5,
+              usage: 100,
+              currentValue: 100 - account.tokens,
+              remaining: account.tokens,
+              percentage: 100 - account.tokens,
+              nextResetTime: quotaResetAt,
+            },
+            {
+              type: "TIME_LIMIT",
+              unit: 6,
+              usage: 20,
+              currentValue: 20 - account.requests,
+              remaining: account.requests,
+              nextResetTime: quotaResetAt,
+            },
+            ...(account.creditPercentage === undefined
+              ? []
+              : [
+                  {
+                    type: "CREDIT_LIMIT",
+                    unit: 5,
+                    percentage: account.creditPercentage,
+                    nextResetTime: quotaResetAt,
+                  },
+                ]),
+          ],
+        },
       });
     },
   });
@@ -88,10 +105,13 @@ async function configureQuotaProfile(configRoot: string, options: UsageFixtureOp
         baseUrl: `${issuer.url.origin}/api/paas/v4`,
         models: [{ id: "glm-4.7", contextWindow: 32768, maxTokens: 4096 }],
       };
-      await writeFile(file, JSON.stringify({
-        ...config,
-        providers: { ...config.providers, zai: provider },
-      }));
+      await writeFile(
+        file,
+        JSON.stringify({
+          ...config,
+          providers: { ...config.providers, zai: provider },
+        }),
+      );
       // An explicit dev OMP_CONFIG_ROOT places default-profile credentials in agent/agent.db.
       credentials = await AuthStorage.create(join(dirname(file), "agent.db"));
       for (const key of fixtureKeys.slice(0, options.accounts.length)) {
@@ -145,16 +165,10 @@ export async function startQuotaChat(
   const root = await mkdtemp(join(e2eRoot(), "quota-chat-"));
   const { configRoot, workspace, data, home, exchange } = developmentPaths(root, "yellow");
   let quota: Awaited<ReturnType<typeof configureQuotaProfile>> | undefined;
-  const processes: Bun.Subprocess[] = [];
+  let launch: { child: ChildProcess; exited: Promise<number> } | undefined;
   async function stop() {
-    for (const child of processes) child.kill("SIGKILL");
     try {
-      await Promise.race([
-        Promise.all(processes.map((child) => child.exited)),
-        delay(5_000, undefined, { ref: false }).then(() => {
-          throw new Error("额度测试服务器未在清理时退出。");
-        }),
-      ]);
+      if (launch) await stopManagedChild(launch.child, launch.exited);
     } finally {
       await quota?.stop();
       // The E2E runner owns the root and removes it after the OMP journal seeder
@@ -171,44 +185,76 @@ export async function startQuotaChat(
     // OMP caches the model registry on first read, so both model endpoints and
     // account rows must be seeded before the real service process starts.
     quota = await configureQuotaProfile(configRoot, options);
-    const reserve = () => Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-    const backendPort = reserve();
-    const webPort = options.browser ? reserve() : undefined;
-    const port = backendPort.port;
-    const web = webPort?.port ?? e2ePorts("yellow").web;
-    backendPort.stop();
-    webPort?.stop();
+    const host = "127.0.0.1";
+    const reservations: { stop(): void }[] = [];
+    const reserve = () => {
+      while (true) {
+        const listener = Bun.listen({ hostname: host, port: 0, socket: { data() {} } });
+        reservations.push(listener);
+        if (listener.port < 9332 || listener.port > 9337) return listener.port;
+      }
+    };
+    const configPath = join(root, "quota deployment.yaml");
+    let port: number;
+    let web: number | undefined;
+    try {
+      port = reserve();
+      web = options.browser ? reserve() : undefined;
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          host,
+          workspace,
+          dataDir: data,
+          ompConfigRoot: configRoot,
+          exchangeDir: exchange,
+          apiPort: port,
+          webPort: web,
+        }),
+        "utf8",
+      );
+    } finally {
+      for (const reservation of reservations) reservation.stop();
+    }
     const env = {
       ...process.env,
-      HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"),
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: join(home, "AppData", "Roaming"),
       LOCALAPPDATA: join(home, "AppData", "Local"),
-      OMP_CONFIG_ROOT: configRoot, ZCODE_SERVER_HOST: "127.0.0.1", ZCODE_DATA_DIR: data,
-      ZCODE_EXCHANGE_DIR: exchange, ZCODE_SERVER_WORKSPACE: workspace,
-      ZCODE_WEB_HOST: "127.0.0.1", ZCODE_WEB_PORT: String(web), PORT: String(port),
     };
-    processes.push(Bun.spawn([
-      process.execPath, "--no-env-file", "packages/server/src/production/entry.ts", "--zone", "yellow",
-    ], { cwd: repo, env, stdout: "inherit", stderr: "inherit" }));
-    if (options.browser) {
-      const cwd = join(repo, "packages", "web");
-      const vite = join(dirname(Bun.resolveSync("vite/package.json", cwd)), "bin", "vite.js");
-      processes.push(Bun.spawn([process.execPath, "--no-env-file", vite], {
-        cwd, env, stdout: "inherit", stderr: "inherit",
-      }));
-    }
-    const api = `http://127.0.0.1:${port}`;
-    const origin = options.browser ? `http://127.0.0.1:${web}` : api;
+    const entry = options.browser ? ["run", "prod"] : ["packages/server/src/production/entry.ts"];
+    const child = spawn(process.execPath, ["--no-env-file", ...entry, "--config", configPath], {
+      cwd: repo,
+      env,
+      stdio: "inherit",
+      detached: process.platform !== "win32",
+      windowsHide: true,
+    });
+    const exited = childExitCode(child);
+    launch = { child, exited };
+    let spawnFailure: { error: unknown } | undefined;
+    void exited.catch((error: unknown) => {
+      spawnFailure = { error };
+    });
+    const api = `http://${host}:${port}`;
+    const origin = web === undefined ? api : `http://${host}:${web}`;
     async function waitForServer(address: string) {
-      await expect.poll(async () => {
-        for (const child of processes) {
-          if (child.exitCode !== null) throw new Error(`额度测试服务已退出：${child.exitCode}`);
-        }
-        const response = await fetch(`${address}/api/v1/client/configs`, {
-          signal: AbortSignal.timeout(500),
-        }).catch(() => null);
-        await response?.body?.cancel();
-        return response?.ok ?? false;
-      }, { timeout: 20_000 }).toBe(true);
+      await expect
+        .poll(
+          async () => {
+            if (spawnFailure) throw spawnFailure.error;
+            if (child.exitCode !== null || child.signalCode !== null)
+              throw new Error(`额度测试服务已退出：${child.exitCode ?? child.signalCode}`);
+            const response = await fetch(`${address}/api/v1/client/configs`, {
+              signal: AbortSignal.timeout(500),
+            }).catch(() => null);
+            await response?.body?.cancel();
+            return response?.ok ?? false;
+          },
+          { timeout: 20_000 },
+        )
+        .toBe(true);
     }
     await waitForServer(api);
     if (origin !== api) await waitForServer(origin);

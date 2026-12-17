@@ -1,0 +1,21 @@
+# 复制为 aireq.yaml；也可以用 --config 指定另一份文件。不要填写密码、密钥或令牌。
+# 相对目录以本文件为准。默认监听所有网卡，个人 Chat 不要求登录，只在可信网络部署。
+zone: yellow # red 只接收交接文件，不能开启公司云龙
+# host: 127.0.0.1
+# apiPort: 9336  # 开发默认 9334；9337 保留给 VidaiMock
+# webPort: 9335  # 开发默认 9332；离线包和系统服务必须省略
+
+# 以下两项离线部署必填，数据必须放在程序目录之外。升级已有部署时改为原目录！
+# 源码生产如需沿用仓库下 .zcode-runtime/yellow 和仓库根，请删除以下两行。
+dataDir: ../aireq-data/yellow
+workspace: ../aireq-work/yellow
+# pwd: 'D:\Team Files\discussion'  # 默认跟随有效工作目录；所有获准工号可续写该目录的历史，并可调用工具
+# exchangeDir: ../aireq-transfer  # 生产默认数据目录下黄区 outbox、红区 inbox
+# useClouddragon: true  # 黄区默认离线云龙
+# appendAdmins: []  # 仅填公司账号字符串；只要保留就会在每次启动时授予全项目权限
+# account: aireqsvc  # 注册系统服务必填；账号和区变更须重新安装
+# profile: glm  # 生产默认沿用运行账号的 OMP 配置
+# ompConfigRoot: ../omp
+# computer: false  # 仅源码生产；开启将允许操作真实浏览器和桌面
+# devRoot: ./.zcode-runtime/dev  # 仅开发，默认在仓库下，按区隔离并使用本机 VidaiMock
+# 开发忽略 dataDir、workspace、exchangeDir、profile、ompConfigRoot、computer。

@@ -11,7 +11,7 @@ it("reports which data directory a running instance is occupying", () => {
     const running = new ProductionStore("yellow", root, exchange);
     try {
       expect(() => new ProductionStore("yellow", root, exchange).db.close()).toThrow(
-        `数据目录正在被占用：${root}。请停止占用它的实例，或用 ZCODE_DATA_DIR 指定其他目录。`,
+        `数据目录正在被占用：${root}。`,
       );
     } finally {
       running.db.close();

@@ -33,7 +33,7 @@ it("grants startup administrators admission, allowlist and all-project access wi
   });
 });
 
-it("drops appended administrator grants when a startup has no arguments", () => {
+it("drops appended administrator grants when the next deployment omits them", () => {
   configureAIReqAdministrators(["g76543210"]);
   configureAIReqAdministrators([]);
   expect(isAIReqAdministrator("g76543210")).toBe(false);
@@ -47,7 +47,7 @@ it("drops appended administrator grants when a startup has no arguments", () => 
 
 it("keeps the previous administrator configuration if a new configuration is invalid", () => {
   configureAIReqAdministrators(["g76543210"]);
-  expect(() => configureAIReqAdministrators(["g76543211", "invalid"])).toThrow("--append-admin");
+  expect(() => configureAIReqAdministrators(["g76543211", "invalid"])).toThrow("appendAdmins");
   expect(isAIReqAdministrator("g76543210")).toBe(true);
   expect(isAIReqAdministrator("g76543211")).toBe(false);
 });

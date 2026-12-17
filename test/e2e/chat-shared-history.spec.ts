@@ -10,6 +10,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import { basename, dirname, join, relative, toNamespacedPath } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { connectWebChatAgent } from "@zcode/client/agent";
@@ -27,7 +28,7 @@ import {
   readNativeJournals,
   type NativeJournal,
 } from "./chat-native-terminal.ts";
-import { e2ePaths, e2eWebOrigin, type E2EZone } from "./runtime.ts";
+import { e2ePaths, e2ePorts, e2eWebOrigin, type E2EZone } from "./runtime.ts";
 
 const original = "Chat E2E shared history original";
 const firstLive = "Chat E2E shared history from first browser";
@@ -396,27 +397,22 @@ test("另一匿名浏览器可永久删除共享会话，两端历史和原生�
     await first.send(original);
     await first.expectTurn(original, 1);
     // 同名会话可能存在于其他工作区；只认本工作区里这条会话对应的原生日志。
-    const removedJournal = (
-      await readNativeJournals(agentSessions, [workspace])
-    ).find(({ userTexts }) => userTexts.includes(original));
+    const removedJournal = (await readNativeJournals(agentSessions, [workspace])).find(
+      ({ userTexts }) => userTexts.includes(original),
+    );
     expect(removedJournal, "the shared conversation must have a native journal").toBeDefined();
     const second = chatPage(secondPage, isMobile, workspace);
     await secondPage.goto("/chat");
     await second.open(original);
     await expect(second.message(original)).toBeVisible();
 
-    await activate(
-      secondPage.getByRole("button", { name: "删除会话", exact: true }),
-      isMobile,
-    );
+    await activate(secondPage.getByRole("button", { name: "删除会话", exact: true }), isMobile);
     await expect(secondPage.getByRole("alertdialog")).toContainText(
       "网页和命令行（OMP TUI）两端都会失去这段历史",
     );
     await activate(secondPage.getByRole("button", { name: "确认删除" }), isMobile);
     await expect(secondPage.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
-    await expect(
-      secondPage.getByRole("button", { name: "删除会话", exact: true }),
-    ).toHaveCount(0);
+    await expect(secondPage.getByRole("button", { name: "删除会话", exact: true })).toHaveCount(0);
 
     // 另一匿名客户端刷新后也不再看到这条工作区里的会话，对应原生日志已真正删除。
     await page.reload();
@@ -575,6 +571,7 @@ test("根外 TUI 历史项目可在原目录新建并首发，手动输入同一
 
 test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可手动重发", async ({
   page,
+  request,
   isMobile,
 }) => {
   test.setTimeout(90_000);
@@ -662,6 +659,43 @@ test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可
   await page.reload();
   await tui.open(tuiPrompt);
   await expect(tui.message(tuiReply)).toBeVisible();
+  await test.step("默认全网卡：回环与本机真实 IPv4 读到同一 API 和 TUI 历史", async () => {
+    // 首张网卡可能是代理的基准测试网段（198.18.0.0/15），不能拿隧道地址冒充局域网。
+    const addresses = Object.values(networkInterfaces())
+      .flat()
+      .filter((info) => info?.family === "IPv4" && !info.internal)
+      .map((info) => info!.address)
+      .filter((ip) => !/^198\.(18|19)\./.test(ip));
+    const lan =
+      addresses.find((ip) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) ??
+      addresses[0];
+    if (!lan) {
+      test.info().annotations.push({
+        type: "未验收真实 IPv4",
+        description: "当前主机没有非回环 IPv4 地址，继续验证回环和原日志续写。",
+      });
+      return;
+    }
+    const { backend, web } = e2ePorts("yellow");
+    const lanOrigin = `http://${lan}:${web}`;
+    const configsPath = "/api/v1/client/configs";
+    const responses = await Promise.all(
+      [
+        `http://127.0.0.1:${backend}`,
+        `http://${lan}:${backend}`,
+        e2eWebOrigin("yellow"),
+        lanOrigin,
+      ].map((origin) => request.get(`${origin}${configsPath}`, { timeout: 5_000 })),
+    );
+    for (const response of responses) expect(response.ok()).toBe(true);
+    const [loopback, ...others] = await Promise.all(responses.map((response) => response.json()));
+    expect(loopback).toMatchObject({ code: 0, data: { configs: expect.any(Object) } });
+    for (const body of others) expect(body).toEqual(loopback);
+
+    expect((await page.goto(`${lanOrigin}/chat`))?.ok()).toBe(true);
+    await tui.open(tuiPrompt);
+    await expect(tui.message(tuiReply)).toBeVisible();
+  });
   await tui.send(webContinuesTui);
   await tui.expectTurn(webContinuesTui, 1);
   expect(await oneJournal(tuiDirectory, [tuiPrompt, webContinuesTui])).toEqual({
