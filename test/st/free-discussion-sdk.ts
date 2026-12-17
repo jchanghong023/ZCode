@@ -1,7 +1,8 @@
 import { once } from "node:events";
-import { realpath, utimes } from "node:fs/promises";
-import { isAbsolute, join, relative, sep, toNamespacedPath } from "node:path";
+import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep, toNamespacedPath } from "node:path";
 import { pathToFileURL } from "node:url";
+import JSZip from "jszip";
 import type { Session } from "../../packages/server/src/production/omp-sdk.js";
 
 export interface DiscussionJournal {
@@ -71,6 +72,26 @@ async function hostLeaseDaemon() {
 
 if (import.meta.main && Bun.argv[2] === "daemon") {
   await hostLeaseDaemon();
+} else if (import.meta.main && Bun.argv[2] === "zip") {
+  const archive = new JSZip();
+  for (const name of ["版本 data.bin", "empty.txt"]) archive.file(name, await readFile(name));
+  await writeFile(
+    "bundle.zip",
+    await archive.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }),
+    { flag: "wx" },
+  );
+} else if (import.meta.main && Bun.argv[2] === "offline") {
+  const [flag, configPath] = Bun.argv.slice(3);
+  if (flag !== "--config" || !configPath) throw new Error("ST 缺少离线部署配置。");
+  const staticRoot = join(dirname(configPath), "offline-web");
+  await mkdir(staticRoot, { recursive: true });
+  await writeFile(join(staticRoot, "index.html"), "<!doctype html><title>ST offline</title>");
+  // Vitest imports this fixture's journal shape but only the Bun child loads the offline entry.
+  const [{ startProduction }, { loadOmpSdk }] = await Promise.all([
+    import("../../packages/server/src/production/server.js"),
+    import("../../packages/server/src/production/load-sdk.js"),
+  ]);
+  await startProduction({ sdk: loadOmpSdk, staticRoot, singlePort: true, args: [flag, configPath] });
 } else if (import.meta.main) {
   const [mode, cwd, file, text] = Bun.argv.slice(2);
   const configRoot = process.env.OMP_CONFIG_ROOT;

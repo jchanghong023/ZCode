@@ -145,6 +145,7 @@ export function ChatPane({
       codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
       messageStreamShowTodos: true,
       messageStreamShowReasoning: true,
+      showPublishedFiles: true,
       showToolFileSummary: !viewingChild,
       readMarkdownAttachment:
         !viewingChild && connection && sessionId

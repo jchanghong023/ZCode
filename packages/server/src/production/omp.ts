@@ -24,6 +24,7 @@ import {
   type OmpSubagentTarget,
   type ScoutUpdate,
 } from "./omp-subagents.js";
+import { ompPublishFileTool, PUBLISH_FILE_PROMPT } from "./omp-published-file.js";
 import { OmpReviews } from "./omp-review-engine.js";
 import type { OmpReviewRequest } from "./omp-review.js";
 import { enterNativeDocumentMode } from "./omp-document-mode.js";
@@ -72,6 +73,7 @@ export interface OmpTurn extends OmpInput {
   roleModels?: RoleModels;
   tuiSource?: TuiChatSource;
   transcriptParent?: { sessionId: string; turnId: string };
+  canPublishFile?: () => boolean;
   onChatWorkChanged?: () => void;
   isParentInUse?: () => boolean;
   writer?: OmpSessionManager;
@@ -435,8 +437,26 @@ export class OmpEngine {
           manager.setCwdWithoutRelocation(turn.cwd);
         if (source?.file && source.version === (await tuiChatFileVersion(source.file)).key)
           prePromptLeaf = manager.getLeafId();
+        const chatSessionId = turn.scope === "chat" ? turn.transcriptParent?.sessionId : undefined;
+        const { customTools, appendSystemPrompt } = turn.options ?? {};
         ({ session, subagentEventBus: bus } = await this.sdk.createAgentSession({
           ...turn.options,
+          ...(chatSessionId && {
+            customTools: [
+              ...(Array.isArray(customTools) ? customTools : []),
+              ompPublishFileTool(
+                this.store,
+                chatSessionId,
+                turn.cwd,
+                () => session.messages,
+                turn.canPublishFile,
+              ),
+            ],
+            appendSystemPrompt:
+              typeof appendSystemPrompt === "string" && appendSystemPrompt
+                ? `${appendSystemPrompt}\n\n${PUBLISH_FILE_PROMPT}`
+                : PUBLISH_FILE_PROMPT,
+          }),
           cwd: turn.cwd,
           sessionManager: manager,
           settings:

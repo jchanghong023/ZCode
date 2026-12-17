@@ -13,6 +13,7 @@ import type {
 } from "@zcode/shared/zcode-protocol-v4";
 import { nativeLocalCommandOutput, publicChildCommandOutput } from "./omp-child-command.js";
 import { ompKnowledgeOutput } from "./omp-knowledge-output.js";
+import { ompPublishedFileOutput, PUBLISH_FILE_TOOL } from "./omp-published-file.js";
 import type { OmpSessionManager, SdkModules } from "./omp-sdk.js";
 import { nativeChildTerminalStatus, nativeRecord } from "./omp-native-events.js";
 import {
@@ -301,6 +302,7 @@ export class TuiChatHistory {
     const userEntryRows = entryIds && new Map<string, number>();
     const { rows, phase } = projectTranscript(transcript.messages, at, {
       priorRows,
+      showPublishedFiles: true,
       onUserRow:
         entryIds && userEntryRows
           ? (message, index) => {
@@ -360,7 +362,11 @@ export class TuiChatHistory {
   }
 }
 
-function toolResultsByCall(messages: readonly OmpTuiMessage[], allTools: boolean) {
+function toolResultsByCall(
+  messages: readonly OmpTuiMessage[],
+  allTools: boolean,
+  showPublishedFiles: boolean,
+) {
   // 只配对先出现的真实调用；未执行的占位结果不能还原为实际工作记录。
   const pending = new Map<string, OmpTuiContentBlock>();
   const results = new Map<OmpTuiContentBlock, OmpTuiMessage>();
@@ -375,6 +381,7 @@ function toolResultsByCall(messages: readonly OmpTuiMessage[], allTools: boolean
             block.name === "todo" ||
             block.name === "bash" ||
             block.name === "vibe_send" ||
+            (showPublishedFiles && block.name === PUBLISH_FILE_TOOL) ||
             (block.name && (isOmpFileTool(block.name) || ompKnowledgeOperation(block.name))))
         )
           pending.set(block.id, block);
@@ -471,6 +478,7 @@ function appendTool(
   args: unknown,
   fields?: Pick<ToolCallRow, "input" | "output">,
   liveStatus?: "inputStreaming" | "running",
+  showPublishedFiles?: boolean,
 ) {
   const endedAt = transcriptTimestamp(result?.timestamp) ?? known?.tool?.endedAt;
   const status = result
@@ -500,13 +508,18 @@ function appendTool(
         result?.details,
         toolName === "vibe_send" ? vibeSendMessage(args) : undefined,
       ) ??
+      (showPublishedFiles && result?.isError === false && status === "success"
+        ? ompPublishedFileOutput(toolName, result.details)
+        : undefined) ??
       (status === "success"
         ? ompKnowledgeOutput(toolName, result?.content, result?.details?.structuredContent)
         : undefined),
     ...fields,
     status,
     endedAt,
-    ...(status === "error" ? { error: ompToolFailure(toolName) } : {}),
+    ...(status === "error"
+      ? { error: ompToolFailure(toolName, showPublishedFiles ? result?.content : undefined) }
+      : {}),
   });
   if (toolName !== "task") return;
   const deferred = status !== "cancelled" && nativeRecord(result?.details?.async)?.type === "task";
@@ -602,16 +615,17 @@ export function projectTranscript(
   options?: {
     childTranscript?: boolean;
     showBashOutput?: boolean;
+    showPublishedFiles?: boolean;
     priorRows?: readonly WireConversationRow[];
     onUserRow?: (message: OmpTuiMessage, index: number) => void;
     live?: { message?: OmpTuiMessage | null; pendingToolCalls?: ReadonlySet<string> };
   },
 ) {
-  const { childTranscript = false, priorRows, live } = options ?? {};
+  const { childTranscript = false, priorRows, live, showPublishedFiles = false } = options ?? {};
   const streaming = live?.message?.role === "assistant" ? live.message : undefined;
   const showBashOutput = options?.showBashOutput ?? !childTranscript;
   const rows: WireConversationRow[] = [];
-  const toolResults = toolResultsByCall(messages, childTranscript);
+  const toolResults = toolResultsByCall(messages, childTranscript, showPublishedFiles);
   const priorTasks = knownTasks(priorRows);
   const backgroundTasks = new Map<string, number | null>();
   let turn: TurnHeaderRow | undefined;
@@ -807,6 +821,7 @@ export function projectTranscript(
                       ),
                     },
               liveStatus,
+              showPublishedFiles,
             );
           }
         }

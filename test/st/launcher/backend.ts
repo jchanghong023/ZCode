@@ -310,7 +310,7 @@ async function writeZoneConfig(
   configPath: string,
   zone: Zone,
   directories: ZoneDirectories,
-  { api, web }: { api: number; web: number },
+  { api, web }: { api: number; web?: number },
   startup?: ZoneStartup & { profile: string },
 ) {
   // JSON is valid YAML; quoted Windows paths, spaces and account strings survive unchanged.
@@ -329,10 +329,15 @@ interface StBackend {
   startupOutput(): string;
 }
 
-function startBackend(env: NodeJS.ProcessEnv, configPath: string, api: number): StBackend {
+function startBackend(
+  env: NodeJS.ProcessEnv,
+  configPath: string,
+  port: number,
+  entry = ["packages/server/src/production/entry.ts"],
+): StBackend {
   const child = spawn(
     process.execPath,
-    ["--no-env-file", "packages/server/src/production/entry.ts", "--config", configPath],
+    ["--no-env-file", ...entry, "--config", configPath],
     {
       cwd: repo,
       env,
@@ -359,7 +364,7 @@ function startBackend(env: NodeJS.ProcessEnv, configPath: string, api: number): 
   return {
     child,
     exited: childExitCode(child),
-    url: `http://${host}:${api}`,
+    url: `http://${host}:${port}`,
     isBound: () => bound,
     startupOutput: () => output,
   };
@@ -438,8 +443,14 @@ export async function withManagedStDiscussion<T>(
   sdkFixture: string,
   run: (fixture: {
     root: string;
+    dataRoot: string;
+    workspace: string;
     sdkEnv: NodeJS.ProcessEnv;
-    restart(startup: ZoneStartup): Promise<{ origin: string; output: string }>;
+    stop(): Promise<void>;
+    restart(
+      startup: ZoneStartup,
+      topology?: "direct" | "proxy" | "offline",
+    ): Promise<{ origin: string; output: string }>;
   }) => Promise<T>,
 ): Promise<T> {
   await ensureSharedModel(process.env);
@@ -468,14 +479,33 @@ export async function withManagedStDiscussion<T>(
     };
     stopDaemon = await startLeaseDaemon(sdkFixture, sdkEnv);
     const configPath = join(root, "discussion deployment.yaml");
-    const restart = async (startup: ZoneStartup) => {
-      if (backend) await stopManagedChild(backend.child, backend.exited);
+    const stop = async () => {
+      const prior = backend;
+      backend = undefined;
+      if (prior) await stopManagedChild(prior.child, prior.exited);
+    };
+    const restart = async (startup: ZoneStartup, topology = "direct") => {
+      await stop();
       const ports = allocatePorts().yellow;
-      await writeZoneConfig(configPath, "yellow", prepared.directories, ports, {
-        ...startup,
-        profile: "glm",
-      });
-      const next = (backend = startBackend(backendEnv, configPath, ports.api));
+      await writeZoneConfig(
+        configPath,
+        "yellow",
+        prepared.directories,
+        topology === "offline" ? { api: ports.api } : ports,
+        { ...startup, profile: "glm" },
+      );
+      const entry =
+        topology === "proxy"
+          ? ["scripts/start-production.ts"]
+          : topology === "offline"
+            ? [sdkFixture, "offline"]
+            : undefined;
+      const next = (backend = startBackend(
+        backendEnv,
+        configPath,
+        topology === "proxy" ? ports.web : ports.api,
+        entry,
+      ));
       const stopped = new AbortController();
       void next.exited.then(
         (code) => stopped.abort(new Error(`ST 自由讨论后端意外退出（退出码 ${code}）。`)),
@@ -484,7 +514,14 @@ export async function withManagedStDiscussion<T>(
       await waitForBackend("yellow", next, stopped.signal);
       return { origin: next.url, output: next.startupOutput() };
     };
-    return await run({ root, sdkEnv, restart });
+    return await run({
+      root,
+      dataRoot: prepared.directories.dataDir,
+      workspace: prepared.directories.workspace,
+      sdkEnv,
+      stop,
+      restart,
+    });
   } finally {
     if (backend) await stopManagedChild(backend.child, backend.exited);
     await stopDaemon?.();

@@ -13,6 +13,14 @@ export type ConversationTurnFlowItem =
   | { kind: "assistantText"; row: AssistantTextRow; latest: boolean }
   | { kind: "assistantWork"; rows: AssistantWorkRow[] };
 
+export function readPublishedFileResult(row: ConversationRow) {
+  if (row.kind !== "toolCall" || row.toolName !== "publish_file" || row.status !== "success") {
+    return undefined;
+  }
+  const display = row.output?.display;
+  return display?.kind === "published_file" ? display : undefined;
+}
+
 function isUserInputRow(row: ConversationRow): row is UserInputRow {
   return row.kind === "userInput";
 }
@@ -78,9 +86,12 @@ export function buildConversationFlowItems(options: {
       });
       continue;
     }
+    // 正式交付保留在工具行原位，不随「工作过程」收起。
     appendGroupedAssistantFlowItem(
       items,
-      historyRowIds.has(row.rowId) && !options.timelineOnly ? "assistantHistory" : "assistantWork",
+      historyRowIds.has(row.rowId) && !options.timelineOnly && !readPublishedFileResult(row)
+        ? "assistantHistory"
+        : "assistantWork",
       row,
     );
   }

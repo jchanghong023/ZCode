@@ -325,6 +325,7 @@ export interface HttpServerOptions {
   port?: number;
   chatServices: ServiceCollection;
   discussionServices: ServiceCollection;
+  downloadPublishedFile: (id: string) => Promise<Response | undefined>;
   discussionDirectory: string;
   /** 启动时颁发给同实例 Vite 的转发凭据，仅用于在线名单 IP。 */
   webProxyToken?: string;
@@ -487,6 +488,13 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
   app.get("/api/v1/client/configs", (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({ code: 0, data: { configs: { feedbackUrl: localAppConfig } } });
+  });
+
+  app.get("/api/v1/chat/files/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) || new URL(c.req.url).search)
+      return c.text("下载地址无效。", 400);
+    return (await options.downloadPublishedFile(id)) ?? c.text("文件不存在或已不可用。", 404);
   });
 
   app.post("/api/v1/telemetry/events", async (c) => {

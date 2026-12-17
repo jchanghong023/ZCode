@@ -49,9 +49,9 @@ internal class ChatSocketBridge(
     private val discoveries = mutableMapOf<UInt, Future<*>>()
     private val discoveryWorker = Executors.newFixedThreadPool(2)
 
-    fun receiveText(message: String, reply: ChatSocketReply) {
+    fun receiveText(message: String, reply: ChatSocketReply, openExternal: (String) -> Boolean) {
         if (!message.startsWith(TEXT_FRAME_PREFIX)) {
-            control(message, reply)
+            control(message, reply, openExternal)
             return
         }
         val frame = try {
@@ -131,7 +131,7 @@ internal class ChatSocketBridge(
         discoveries.clear()
     }
 
-    private fun control(json: String, reply: ChatSocketReply) {
+    private fun control(json: String, reply: ChatSocketReply, openExternal: (String) -> Boolean) {
         val message = try {
             JSONObject(json)
         } catch (_: JSONException) {
@@ -168,6 +168,13 @@ internal class ChatSocketBridge(
                     reply.event(id, "copied")
                 } else {
                     reply.event(id, "error") { put("message", "无法写入系统剪贴板。") }
+                }
+            }
+            "open-external" -> {
+                if (openExternal(message.optString("url"))) {
+                    reply.event(id, "external-opened")
+                } else {
+                    reply.event(id, "error") { put("message", "无法打开外部链接。") }
                 }
             }
             "close" -> dropSocket(id)?.cancel()

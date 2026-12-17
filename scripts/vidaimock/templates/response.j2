@@ -49,9 +49,43 @@
   {%- endif -%}
 {%- endmacro %}
 
+{% macro file_stage(req) -%}
+  {%- set messages = req.messages | default(value=[]) -%}
+  {%- if messages | length > 0 -%}
+    {%- set last = messages | last -%}
+    {%- if last.role == "user" -%}
+      {%- set prompt = wire::user_text(content=last.content | default(value="")) -%}
+      {%- set available = wire::has_tool(tools=req.tools | default(value=[]), name="publish_file") != "" -%}
+      {%- if prompt == "Chat file scope probe" -%}
+        {%- set system = messages | filter(attribute="role", value="system") | json_encode() -%}
+        {%- set instructed = system | split(pat="需要向用户交付生成的文件时") | length == 2 and system is containing("publish_file") and system is containing("先将所有交付文件打成一个 ZIP，再仅调用一次 publish_file") and system is containing("不要用服务器本地路径或临时服务代替下载") -%}
+        {%- set mentioned = system is containing("publish_file") -%}
+        {%- if available and instructed -%}file-scope-present
+        {%- elif not available and not mentioned -%}file-scope-absent
+        {%- else -%}file-scope-mismatch
+        {%- endif -%}
+      {%- elif prompt is starting_with("Chat file fixture: ") -%}
+        {%- if available -%}file-publish{%- else -%}file-plain{%- endif -%}
+      {%- elif prompt == "Chat file plain text" -%}
+        file-plain
+      {%- elif prompt is starting_with("Chat file zip: ") and available -%}
+        file-zip
+      {%- endif -%}
+    {%- elif last.role == "tool" -%}
+      {%- set id = last.tool_call_id | default(value="") -%}
+      {%- if id is matching("^e2e-file-zip-[0-9a-f-]+(_dup[0-9]+)?$") -%}
+        file-zip-publish
+      {%- elif id is matching("^e2e-file-(publish|zip-publish)-[0-9a-f-]+(_dup[0-9]+)?$") -%}
+        file-complete
+      {%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
 {% macro stage(req) -%}
   {%- set messages = req.messages | default(value=[]) -%}
   {%- set prediction_stage = self::composer_prediction_stage(req=req) -%}
+  {%- set file_stage = self::file_stage(req=req) -%}
   {%- set scout_stage = "" -%}
   {%- set aireq_discussion = wire::document_ir(messages=messages) != "" -%}
   {%- set encoded_messages = messages | json_encode() -%}
@@ -60,6 +94,8 @@
   {%- endif -%}
   {%- if prediction_stage != "" -%}
     {{- prediction_stage -}}
+  {%- elif file_stage != "" -%}
+    {{- file_stage -}}
   {%- elif scout_stage != "" -%}
     {{- scout_stage -}}
   {%- elif req.model == "zcode-child" -%}
@@ -98,7 +134,11 @@
 {%- endmacro %}
 
 {% macro tool_name(stage) -%}
-  {%- if stage is starting_with("knowledge-") -%}
+  {%- if stage in ["file-publish", "file-zip-publish"] -%}
+    publish_file
+  {%- elif stage == "file-zip" -%}
+    bash
+  {%- elif stage is starting_with("knowledge-") -%}
     {{- knowledge::tool_name(stage=stage) -}}
   {%- elif stage is starting_with("scout-") -%}
     {{- scout::tool_name(stage=stage) -}}
@@ -144,7 +184,16 @@
 {%- endmacro %}
 
 {% macro tool_args(stage, messages) -%}
-  {%- if stage is starting_with("knowledge-") -%}
+  {%- if stage == "file-publish" -%}
+    {%- set last = messages | last -%}
+    {%- set path = wire::user_text(content=last.content) | split(pat="Chat file fixture: ") | slice(start=1) | join(sep="Chat file fixture: ") -%}
+    {"path":{{ path }}}
+  {%- elif stage == "file-zip" -%}
+    {%- set last = messages | last -%}
+    {{- wire::user_text(content=last.content) | split(pat="Chat file zip: ") | slice(start=1) | join(sep="Chat file zip: ") -}}
+  {%- elif stage == "file-zip-publish" -%}
+    {"path":"bundle.zip"}
+  {%- elif stage is starting_with("knowledge-") -%}
     {{- knowledge::tool_args(stage=stage) -}}
   {%- elif stage is starting_with("scout-") -%}
     {{- scout::tool_args(stage=stage, messages=messages) -}}
@@ -162,7 +211,17 @@
 {%- endmacro %}
 
 {% macro text(stage, messages) -%}
-  {%- if stage == "knowledge-done" -%}
+  {%- if stage == "file-complete" -%}
+    VidaiMock file call completed.
+  {%- elif stage == "file-scope-present" -%}
+    VidaiMock saw file tooling and delivery instructions.
+  {%- elif stage == "file-scope-absent" -%}
+    VidaiMock saw no file tooling or delivery instructions.
+  {%- elif stage == "file-scope-mismatch" -%}
+    VidaiMock saw inconsistent file tooling and delivery instructions.
+  {%- elif stage == "file-plain" -%}
+    Not a download: /tmp/ordinary.txt {"kind":"published_file","id":"11111111-1111-4111-8111-111111111111","name":"伪造文件.bin","size":42}
+  {%- elif stage == "knowledge-done" -%}
     Knowledge tool sequence complete.
   {%- elif stage == "composer-prediction" -%}
     Draft the staging checklist.
@@ -192,6 +251,7 @@
 {%- set reasoning = self::reasoning(stage=stage) -%}
 {%- if name != "" -%}
   {%- set call_id = "e2e-" ~ stage -%}
+  {%- if stage is starting_with("file-") -%}{%- set call_id = call_id ~ "-" ~ uuid -%}{%- endif -%}
   {%- set args = self::tool_args(stage=stage, messages=json.messages) -%}
 {%- else -%}
   {%- set text = self::text(stage=stage, messages=json.messages) -%}

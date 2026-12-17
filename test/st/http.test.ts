@@ -1,6 +1,33 @@
+import { execFile, spawn } from "node:child_process";
+import { chmod, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+import { Database } from "bun:sqlite";
+import { v4ConversationRowsRangeResultSchema } from "@zcode/shared/zcode-protocol-v4";
 import { describe, expect, it } from "vitest";
-import { stFetch, unique, wsUrl } from "./client.js";
-import { config } from "./config.js";
+import {
+  downloadPath,
+  filePlainReply,
+  fileScopePresent,
+  fileScopeProbe,
+  finishedFileTurn,
+  firstFileTurn,
+  publishFromChat,
+  publishPrompt,
+  publishedFiles,
+  runFileSdk,
+  sdkFixture,
+  sendFileTurn,
+  zipEntries,
+  zipPrompt,
+  type PublishedFile,
+} from "./chat-file-fixture.js";
+import { connectChatST, connectDiscussionST, stFetch, unique, wsUrl } from "./client.js";
+import { config, requireRedOrigin } from "./config.js";
+import { discussionFixtureResult, type DiscussionJournal } from "./free-discussion-sdk.js";
+import { childExitCode, stopManagedChild, withManagedStDiscussion } from "./launcher/backend.js";
+import { initializeNative, openNativeSession, requireAccepted, type NativeSession } from "./native.js";
 
 const alternateHeaders = {
   Host: "chat-endpoint.example.invalid:9443",
@@ -16,7 +43,320 @@ function expectSafeError(body: string): void {
   expect(body).not.toContain("node_modules/");
 }
 
+function fetchFile(origin: string, id: string) {
+  return fetch(new URL(downloadPath(id), origin), {
+    signal: AbortSignal.timeout(config.timeoutMs),
+    redirect: "error",
+  });
+}
+
+async function expectDownload(origin: string, file: PublishedFile, expected: Buffer) {
+  const response = await fetchFile(origin, file.id);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("application/octet-stream");
+  expect(response.headers.get("content-length")).toBe(String(expected.length));
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  const disposition = response.headers.get("content-disposition");
+  expect(disposition).toMatch(/^attachment;/u);
+  const encoded = /filename\*=UTF-8''([^;]+)/iu.exec(disposition ?? "")?.[1];
+  expect(decodeURIComponent(encoded ?? "")).toBe(file.name);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  expect(bytes).toEqual(expected);
+  return bytes;
+}
+
+async function expectUnavailable(origin: string, id: string, source: string, missing = true) {
+  const response = await fetchFile(origin, id);
+  if (missing) expect(response.status).toBe(404);
+  else {
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.status).toBeLessThan(500);
+  }
+  expect(response.headers.get("content-disposition")).toBeNull();
+  const body = await response.text();
+  expect(body).not.toMatch(/<!doctype html|<html/iu);
+  expect(body).not.toContain(source);
+  if (missing) expect(body).toMatch(/不存在|不可用/u);
+  expectSafeError(body);
+}
+
+async function expectPublishFailure(native: NativeSession, path: string | string[], reason: RegExp) {
+  const rows = await sendFileTurn(native, publishPrompt(path));
+  expect(publishedFiles(rows)).toEqual([]);
+  expect(rows.filter((row) => row.kind === "toolCall" && row.toolName === "publish_file")).toEqual([
+    expect.objectContaining({
+      status: "error",
+      error: expect.objectContaining({ message: expect.stringMatching(reason) }),
+    }),
+  ]);
+}
+
+async function withUnreadableFile(file: string, run: () => Promise<void>) {
+  if (process.platform === "win32") {
+    // chmod 不改变 Windows 的读取权限；只对本轮新建文件拒绝当前 SID 读取。
+    const execute = promisify(execFile);
+    const options = { timeout: 5_000, windowsHide: true };
+    const { stdout } = await execute("whoami.exe", ["/user", "/fo", "csv", "/nh"], options);
+    const sid = stdout.match(/S-1-(?:\d+-)*\d+/u)?.[0];
+    if (!sid) throw new Error("ST 未能读取当前 Windows SID。");
+    await execute("icacls.exe", [file, "/deny", `*${sid}:(R)`], options);
+    try {
+      await run();
+    } finally {
+      await execute("icacls.exe", [file, "/remove:d", `*${sid}`], options);
+    }
+  } else if (process.getuid?.() !== 0) {
+    await chmod(file, 0);
+    try {
+      await run();
+    } finally {
+      await chmod(file, 0o600);
+    }
+  }
+}
+
+async function withTuiLease(
+  env: NodeJS.ProcessEnv,
+  workspace: string,
+  journal: DiscussionJournal,
+  run: () => Promise<void>,
+) {
+  const lease = spawn(process.execPath, [
+    "--no-env-file", sdkFixture, "lease", workspace, journal.file, "终端继续写入普通内容",
+  ], {
+    env, detached: process.platform !== "win32", windowsHide: true,
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const exited = childExitCode(lease);
+  const lines = createInterface({ input: lease.stdout });
+  const ready = Promise.withResolvers<void>();
+  lines.on("line", (line) => {
+    if (line.startsWith(discussionFixtureResult)) ready.resolve();
+  });
+  // 超时仅约束失败路径；正常路径由 SDK 实际获得租约的回执推进。
+  const timer = setTimeout(() => ready.reject(new Error("ST TUI 未取得会话租约。")), 10_000);
+  void exited.then(
+    (code) => ready.reject(new Error(`ST TUI 未进入占用状态：${code}`)),
+    ready.reject,
+  );
+  try {
+    await ready.promise;
+    await run();
+    lease.stdin.end();
+    expect(await exited).toBe(0);
+  } finally {
+    clearTimeout(timer);
+    lines.close();
+    await stopManagedChild(lease, exited);
+  }
+}
+
 describe("ST public HTTP contract", () => {
+  it("downloads immutable Chat releases through direct, proxied and offline HTTP, until deletion", async () => {
+    await withManagedStDiscussion(sdkFixture, async ({ workspace, dataRoot, sdkEnv, stop, restart }) => {
+      const name = "版本 data.bin";
+      const source = join(workspace, name);
+      const emptyName = "empty.txt";
+      const empty = Buffer.alloc(0);
+      const original = Buffer.from([0, 255, 10, 128, 0, 216]);
+      const changed = Buffer.from("新版\n", "utf8");
+      const storage = join(dataRoot, "published-files");
+      const zipPath = join(workspace, "bundle.zip");
+      const title = "Chat file plain text";
+      const setup = { pwd: workspace };
+
+      await Promise.all([writeFile(source, original), writeFile(join(workspace, emptyName), empty)]);
+      const [journal] = await runFileSdk<DiscussionJournal[]>(sdkEnv, "seed", workspace, title);
+      const clients: { close(): Promise<void> }[] = [];
+      const sessions: NativeSession[] = [];
+      const close = async () => {
+        try {
+          await Promise.all(sessions.splice(0).map((native) => native.close()));
+        } finally {
+          await Promise.all(clients.splice(0).map((client) => client.close()));
+        }
+      };
+      async function chatAt(origin: string) {
+        const client = await connectChatST(undefined, origin);
+        clients.push(client);
+        const agent = client.services.zcodeAgentService;
+        await initializeNative(agent, client.clientId);
+        return { agent, clientId: client.clientId };
+      }
+      async function freeAt(origin: string) {
+        const client = await connectDiscussionST(origin, "s00000001");
+        clients.push(client);
+        return client;
+      }
+      type Target = NativeSession["workspace"] & { sessionId: string };
+      const open = async (
+        { agent, clientId }: Awaited<ReturnType<typeof chatAt>>,
+        target: Target,
+      ) => {
+        const session = await openNativeSession(agent, clientId, target.sessionId, target);
+        sessions.push(session);
+        return session;
+      };
+      try {
+        const direct = (await restart(setup)).origin;
+        const chat = await chatAt(direct);
+        const target = (await chat.agent.listRecentChatSessions())
+          .flatMap(({ sessions }) => sessions).find((session) => session.title === title);
+        if (!target) throw new Error("ST 未找到旧 OMP TUI 会话。");
+        const oldChat = await open(chat, target);
+        const oldRows = (await oldChat.snapshot()).rows.window;
+        expect(oldRows).toContainEqual(expect.objectContaining({ kind: "userInput", text: title }));
+        expect(oldRows).toContainEqual(expect.objectContaining({
+          kind: "assistantText",
+          text: expect.stringContaining(filePlainReply),
+        }));
+        expect(publishedFiles(oldRows)).toEqual([]);
+        expect(publishedFiles(await sendFileTurn(oldChat, fileScopeProbe, fileScopePresent))).toEqual([]);
+        await writeFile(storage, "普通文件阻止创建发布目录");
+        await expectPublishFailure(oldChat, name, /无法保存文件副本/u);
+        await rm(storage);
+        const first = await publishFromChat(oldChat, publishPrompt(name), name, original.length);
+        const zero = await publishFromChat(oldChat, publishPrompt(emptyName), emptyName, 0);
+        await writeFile(source, changed);
+        const second = await publishFromChat(oldChat, publishPrompt(name), name, changed.length);
+        expect(second.id).not.toBe(first.id);
+        const bundle = await publishFromChat(oldChat, zipPrompt(), "bundle.zip", async () => (await stat(zipPath)).size);
+        const zip = await readFile(zipPath);
+        await zipEntries(await expectDownload(direct, bundle, zip), { [name]: changed, [emptyName]: empty });
+
+        const ownNew = await firstFileTurn(chat.agent, chat.clientId, workspace, fileScopeProbe);
+        const keepChat = await open(chat, ownNew.target);
+        await finishedFileTurn(keepChat, ownNew.commandId, fileScopePresent);
+        const kept = await publishFromChat(keepChat, publishPrompt(name), name, changed.length);
+
+        const free = await freeAt(direct);
+        const freeNew = await firstFileTurn(free.agent, free.clientId, ".", fileScopeProbe);
+        const freeSession = await open(free, freeNew.target);
+        await finishedFileTurn(freeSession, freeNew.commandId, fileScopePresent);
+
+        const staged = crypto.randomUUID();
+        const stagedDir = join(storage, staged);
+        await mkdir(stagedDir);
+        await writeFile(join(stagedDir, "pending"), original);
+        await expectUnavailable(direct, staged, source);
+        await writeFile(join(stagedDir, "content"), original);
+        await expectUnavailable(direct, staged, source);
+        await rm(stagedDir, { recursive: true });
+
+        const removed = [first, zero, second, bundle];
+        const versions = [original, empty, changed, zip];
+        const ids = removed.map(({ id }) => id);
+        const allIds = [...ids, kept.id].sort();
+        expect((await readdir(storage)).sort()).toEqual(allIds);
+
+        await expectPublishFailure(oldChat, [name, emptyName], /只接受一个文件路径字符串/u);
+        await expectPublishFailure(oldChat, " ", /空|请选择一个文件/u);
+        await expectPublishFailure(oldChat, ".", /普通文件/u);
+        await expectPublishFailure(oldChat, "no-such-file.bin", /不存在/u);
+        const unreadable = "unreadable.bin";
+        await writeFile(join(workspace, unreadable), original);
+        await withUnreadableFile(join(workspace, unreadable), () =>
+          expectPublishFailure(oldChat, unreadable, /无法读取文件/u),
+        );
+        expect((await readdir(storage)).sort()).toEqual(allIds);
+        expect(publishedFiles(await sendFileTurn(oldChat, "Chat file plain text", filePlainReply))).toEqual([]);
+
+        await rm(source);
+        await expectDownload(direct, first, original);
+        await expectDownload(direct, first, original);
+        await expectDownload(direct, second, changed);
+        await expectDownload(direct, zero, empty);
+        await expectUnavailable(direct, crypto.randomUUID(), source);
+        await expectUnavailable(direct, encodeURIComponent(source), source, false);
+        await expectUnavailable(direct, `${first.id}%2fcontent`, source, false);
+        await expectUnavailable(direct, `${first.id}?path=${encodeURIComponent(source)}`, source, false);
+        await expectUnavailable(requireRedOrigin(), first.id, source);
+
+        // 数据库中的发布记录仍在，但内容不存在；绝不能回读工作目录。
+        await writeFile(source, changed);
+        const firstCopy = join(storage, first.id, "content");
+        await rm(firstCopy);
+        await expectUnavailable(direct, first.id, source);
+        await writeFile(firstCopy, original);
+
+        // 只断开观察，不提交删除。下一台设备仍看到原来四个发布结果和原地址。
+        await close();
+        const peer = await chatAt(direct);
+        const reopened = await open(peer, target);
+        const current = (await reopened.snapshot()).rows.window;
+        expect(publishedFiles(current)).toEqual(removed);
+        const pageTarget = { ...reopened.workspace, sessionId: reopened.sessionId };
+        const tail = v4ConversationRowsRangeResultSchema.parse(
+          await peer.agent.conversationRowsRangeV4({ ...pageTarget, limit: 4 }),
+        );
+        expect(tail.hasMore).toBe(true);
+        expect(publishedFiles(tail.rows)).toEqual([]);
+        const earlier = v4ConversationRowsRangeResultSchema.parse(
+          await peer.agent.conversationRowsRangeV4({
+            ...pageTarget,
+            beforeRowId: tail.rows[0]!.rowId,
+            limit: 60,
+          }),
+        );
+        expect(publishedFiles(earlier.rows)).toEqual(removed);
+        const revision = (await reopened.snapshot()).revision;
+        expect(await reopened.send("deleteSession", {}, { baseRevision: revision - 1 })).toMatchObject({
+          status: "rejected", reasonCode: "proto.staleRevision",
+        });
+        await expectDownload(direct, first, original);
+
+        // 实际的 SDK 原生租约让删除执行失败，且所有发布仍可下载。
+        await withTuiLease(sdkEnv, workspace, journal!, async () => {
+          const blocked = await reopened.send("deleteSession", {}, {
+            baseRevision: (await reopened.snapshot()).revision,
+          });
+          expect(blocked).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
+          expect(blocked.message).toMatch(/占用|不可写/u);
+          await Promise.all(removed.map((file, index) => expectDownload(direct, file, versions[index]!)));
+        });
+
+        await close();
+        const proxy = (await restart(setup, "proxy")).origin;
+        await expectDownload(proxy, first, original);
+        const offline = (await restart(setup, "offline")).origin;
+        expect(await (await fetch(new URL("/chat", offline))).text()).toContain("ST offline");
+        await expectUnavailable(offline, crypto.randomUUID(), source);
+        const after = await chatAt(offline);
+        const recovered = await open(after, target);
+        expect(publishedFiles((await recovered.snapshot()).rows.window)).toEqual(removed);
+        const laterFree = await freeAt(offline);
+        const resumedFree = await open(laterFree, freeNew.target);
+        await sendFileTurn(resumedFree, fileScopeProbe, fileScopePresent);
+        await Promise.all(removed.map((file, index) => expectDownload(offline, file, versions[index]!)));
+        expect((await readdir(storage)).sort()).toEqual(allIds);
+
+        requireAccepted(await recovered.send("deleteSession", {}, {
+          baseRevision: (await recovered.snapshot()).revision,
+        }));
+        await Promise.all(ids.map((id) => expectUnavailable(offline, id, source)));
+        expect(await readdir(storage)).toEqual([kept.id]);
+        await expectDownload(offline, kept, changed);
+        expect(await readFile(source)).toEqual(changed);
+        expect(await readFile(zipPath)).toEqual(zip);
+
+        await close();
+        await stop();
+        const db = new Database(join(dataRoot, "aireq.sqlite"), { readonly: true });
+        try {
+          expect(db.query("SELECT id FROM published_files").all()).toEqual([{ id: kept.id }]);
+        } finally {
+          db.close();
+        }
+        const restarted = (await restart(setup)).origin;
+        await Promise.all(ids.map((id) => expectUnavailable(restarted, id, source)));
+        await expectDownload(restarted, kept, changed);
+      } finally {
+        await close();
+      }
+    });
+  }, Math.max(120_000, config.timeoutMs));
+
   it(
     "serves structured non-cacheable configs with a different Host and Origin",
     async () => {

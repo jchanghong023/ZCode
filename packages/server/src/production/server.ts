@@ -20,6 +20,7 @@ import {
 import { startChatDiscovery } from "./chat-discovery.js";
 import type { SdkModules } from "./omp-sdk.js";
 import { sessionModelService } from "./model-selection.js";
+import { publishedFileResponse } from "./published-files.js";
 
 const logger = createServiceLogger("production");
 export async function startProduction(options: {
@@ -120,6 +121,7 @@ export async function startProduction(options: {
     config.localTuiHistory,
   );
   const server = createHttpServer(services, {
+    downloadPublishedFile: (id) => publishedFileResponse(store, id),
     port: config.port,
     host: config.host,
     webProxyToken,

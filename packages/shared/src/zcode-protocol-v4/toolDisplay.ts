@@ -102,6 +102,15 @@ export const knowledgeFetchDisplaySchema = z
   })
   .strict();
 
+export const publishedFileDisplaySchema = z
+  .object({
+    kind: z.literal("published_file"),
+    id: z.uuid(),
+    name: z.string().min(1),
+    size: z.number().int().nonnegative(),
+  })
+  .strict();
+
 // toolCall 终态 output 的结构化展示模型（port 自 feat；CUA 工具靠 kind:"cua" 分支把
 // errorCode/suggestedAction/media(screenshot) 等结构化内容带到 renderer）。consume-main 之前
 // 缺这个 union + toolOutputSchema.display 字段——协议层 zod 校验会把 agent 下发的 display 整个
@@ -110,6 +119,7 @@ export const toolResultDisplaySchema = z.discriminatedUnion("kind", [
   vibeToolDisplaySchema,
   knowledgeSearchDisplaySchema,
   knowledgeFetchDisplaySchema,
+  publishedFileDisplaySchema,
   bashOutputDisplaySchema,
   z.object({
     kind: z.literal("file_diff"),

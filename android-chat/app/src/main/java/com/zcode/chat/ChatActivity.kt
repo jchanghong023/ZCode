@@ -185,13 +185,7 @@ class ChatActivity : Activity() {
                     if (!request.isForMainFrame) return !binaryMessages
                     val url = request.url
                     if (url.scheme == "https" && url.host == WebViewAssetLoader.DEFAULT_DOMAIN) return false
-                    if (url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto") {
-                        try {
-                            startActivity(Intent(Intent.ACTION_VIEW, url))
-                        } catch (_: ActivityNotFoundException) {
-                            // 设备没有可处理该链接的应用，留在当前聊天页。
-                        }
-                    }
+                    openExternalLink(url)
                     return true
                 }
 
@@ -210,6 +204,7 @@ class ChatActivity : Activity() {
             }
         }
         webView = browser
+        val openExternal = ::openExternalWebLink
         if (binaryMessages) {
             WebViewCompat.addWebMessageListener(
                 browser,
@@ -219,7 +214,9 @@ class ChatActivity : Activity() {
                 if (isMainFrame) {
                     val reply = ChatSocketReply(response::postMessage, response::postMessage)
                     when (message.type) {
-                        WebMessageCompat.TYPE_STRING -> message.data?.let { bridge.receiveText(it, reply) }
+                        WebMessageCompat.TYPE_STRING -> message.data?.let {
+                            bridge.receiveText(it, reply, openExternal)
+                        }
                         WebMessageCompat.TYPE_ARRAY_BUFFER -> bridge.receiveFrame(message.arrayBuffer, reply)
                     }
                 }
@@ -232,7 +229,7 @@ class ChatActivity : Activity() {
             )
             browser.addJavascriptInterface(LegacyChatBridge { message ->
                 browser.post {
-                    if (isBundledChat(browser)) bridge.receiveText(message, reply)
+                    if (isBundledChat(browser)) bridge.receiveText(message, reply, openExternal)
                 }
             }, "zcodeAndroidText")
         }
@@ -250,6 +247,25 @@ class ChatActivity : Activity() {
                 callback,
             )
             unregisterBack = { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+        }
+    }
+
+    private fun openExternalWebLink(address: String): Boolean {
+        val url = Uri.parse(address)
+        if (url.scheme != "http" && url.scheme != "https") return false
+        if (url.host.isNullOrEmpty() || url.host == WebViewAssetLoader.DEFAULT_DOMAIN) return false
+        return openExternalLink(url)
+    }
+
+    private fun openExternalLink(url: Uri): Boolean {
+        if (url.scheme != "http" && url.scheme != "https" && url.scheme != "mailto") return false
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, url))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 

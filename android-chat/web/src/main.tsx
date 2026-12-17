@@ -14,6 +14,7 @@ import {
   connectNativeChannel,
   discoverLanServers,
   NativeConnectionError,
+  openNativeExternalLink,
   type LanServer,
   writeNativeClipboard,
 } from "./native-channel.js";
@@ -104,13 +105,28 @@ function AndroidChat() {
   const directLan = saved.active === "lan";
   const activeLanId = directLan ? saved.lanId : undefined;
   const chatScope = activeLanId ? "lan:" + activeLanId : activeAddress;
-  const connect = useMemo<ChatConnectionFactory | null>(() => {
-    if (!activeAddress) return null;
-    return async (options) => {
-      const endpoint = activeLanId
-        ? await findLanAddress(activeLanId, options.signal)
-        : activeAddress;
-      return connectChat(endpoint, directLan, options);
+  const { connect, downloadPublishedFile } = useMemo(() => {
+    let connected: { address: string; signal: AbortSignal } | undefined;
+    const connect: ChatConnectionFactory | null = activeAddress
+      ? async (options) => {
+          const endpoint = activeLanId
+            ? await findLanAddress(activeLanId, options.signal)
+            : activeAddress;
+          const connection = await connectChat(endpoint, directLan, options);
+          options.signal.throwIfAborted();
+          connected = { address: endpoint, signal: options.signal };
+          return connection;
+        }
+      : null;
+    return {
+      connect,
+      async downloadPublishedFile(id: string) {
+        // 只使用完成握手的连接地址；保存前的探测不应改变下载目标。
+        if (!connected || connected.signal.aborted) throw new Error("未连接到聊天服务器。");
+        await openNativeExternalLink(
+          new URL(`/api/v1/chat/files/${encodeURIComponent(id)}`, connected.address).href,
+        );
+      },
     };
   }, [activeAddress, activeLanId, directLan]);
 
@@ -264,6 +280,7 @@ function AndroidChat() {
         phoneApp
         swipeToOpenSessions
         writeClipboardText={writeNativeClipboard}
+        downloadPublishedFile={downloadPublishedFile}
         onConfigureConnection={openConnection}
         connectionSettings={
           <button type="button" className="level-server" aria-label="服务器设置" onClick={openConnection}>

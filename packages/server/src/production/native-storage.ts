@@ -6,6 +6,7 @@ import type {
 } from "@zcode/shared/zcode-protocol-v4";
 import type { ProductionStore } from "../aireq/contract.js";
 import type { SessionRecord, QueuedInput } from "../native/runtime.js";
+import { removePublishedCopy } from "./published-files.js";
 
 type Receipt = { digest: string; ack: CommandAck };
 export type NativeAttachment = {
@@ -48,6 +49,10 @@ export class NativeStorage {
   ) {
     this.prefix = "native:" + scope + ":";
     store.db.exec(`
+      CREATE TABLE IF NOT EXISTS published_files (
+        id TEXT PRIMARY KEY, session TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS published_files_session ON published_files(session);
       CREATE TABLE IF NOT EXISTS native_rows (
         scope TEXT NOT NULL, session TEXT NOT NULL, id INTEGER NOT NULL, row TEXT NOT NULL,
         PRIMARY KEY(scope,session,id)
@@ -168,6 +173,13 @@ export class NativeStorage {
     this.store.db.query("DELETE FROM native_rows WHERE scope=? AND session=?").run(this.scope, id);
     this.store.db.query("DELETE FROM records WHERE name=?").run(this.prefix + "session:" + id);
     this.store.db.query("DELETE FROM records WHERE instr(name,?)=1").run(this.chatInputPrefix(id));
+    const copies = this.store.db
+      .query<{ id: string }, [string]>("DELETE FROM published_files WHERE session=? RETURNING id")
+      .all(id);
+    // 回滚时下载链接和副本必须一起保留；成功后只清理本会话的发布版本。
+    this.afterCommit(() => {
+      for (const copy of copies) removePublishedCopy(this.store, copy.id);
+    });
     // 会话删除与上传字节在同一事务提交；命令回执独立保留供断线后核对。
     for (const ref of attachments) this.remove("attachment", ref);
     for (const key of uploads) this.remove("upload", key);

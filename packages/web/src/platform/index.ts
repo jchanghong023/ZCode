@@ -21,6 +21,13 @@ function openExternalUrl(url: string): void {
   window.open(parsed.href, "_blank", "noopener,noreferrer");
 }
 
+async function downloadPublishedFile(id: string): Promise<void> {
+  // 附件和 HTTP 错误都交给独立标签处理：不缓冲文件，也不替换当前聊天页。
+  const tab = window.open(`/api/v1/chat/files/${encodeURIComponent(id)}`, "_blank");
+  if (!tab) throw new Error("download_open_failed");
+  tab.opener = null;
+}
+
 async function reportBrowserTelemetryEvent(event: TelemetryEventRequest): Promise<void> {
   const payload = sanitizeTelemetryEventRequest(telemetryEventRequestSchema.parse(event));
   const response = await fetch("/api/v1/telemetry/events", {
@@ -37,6 +44,7 @@ async function reportBrowserTelemetryEvent(event: TelemetryEventRequest): Promis
 export function createWebPlatform(): IPlatformService {
   return {
     saveFile: saveBrowserFile,
+    downloadPublishedFile,
     writeClipboardText,
     changeInterfaceZoom: (command) => {
       const root = document.documentElement;

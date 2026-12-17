@@ -6,6 +6,14 @@ import {
   setFreshTestProjectRepository,
   takeRequirement,
 } from "./business.js";
+import {
+  filePlainReply,
+  fileScopeAbsent,
+  fileScopeProbe,
+  publishPrompt,
+  publishedFiles,
+  sendFileTurn,
+} from "./chat-file-fixture.js";
 import { connectRedST, connectST, unique, waitUntil } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import { openNative, requireAccepted } from "./native.js";
@@ -156,6 +164,19 @@ describe("co-creation agents through the public API", () => {
         expect(srSession.sessionId).not.toBe(irSession.sessionId);
         const otherProject = await tester.read({ ...solution, projectId: other.id });
         expect(otherProject.session).toBeUndefined();
+        if (config.isolatedRedZoneSync) {
+          for (const [client, remote] of [[business, initial], [redBusiness, beforeRole]] as const) {
+            const native = await openNative(client, remote);
+            try {
+              await sendFileTurn(native, fileScopeProbe, fileScopeAbsent);
+              const rows = await sendFileTurn(native, publishPrompt("普通路径.bin"), filePlainReply);
+              expect(rows.some((row) => row.kind === "toolCall" && row.toolName === "publish_file")).toBe(false);
+              expect(publishedFiles(rows)).toEqual([]);
+            } finally {
+              await native.close();
+            }
+          }
+        }
         const shared = await openNative(redBusiness, beforeRole);
         try {
           const before = await shared.snapshot();

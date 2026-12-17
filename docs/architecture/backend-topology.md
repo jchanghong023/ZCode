@@ -240,6 +240,7 @@ try {
 | `/ws`                           | 校验工号、客户端业务身份及可选 `pageId`；不校验部署令牌，仅二进制 Channel RPC，文本消息以 1003 关闭                                                                                                    |
 | `/ws/chat`                      | 校验 UUID `clientId`；不校验部署令牌，仅限聊天公开方法，不按用户或网络来源准入，使用同一二进制协议                                                                                                                                   |
 | `GET /api/v1/client/configs`    | 兼容 HTTP 接口，独立于 RPC 配置服务，当前 Web 不消费。读取 [`config/default.json`](../../config/default.json)，以 `Cache-Control: no-store` 返回 `{code:0,data:{configs:{feedbackUrl:…}}}`；不要求认证 |
+| `GET /api/v1/chat/files/{id}`   | 按发布标识下载本区单个文件副本，返回原文件名、字节长度和附件内容，不缓存。不接受磁盘路径，不要求登录；会话删除后返回 404。双端口使用网页的 `/api` 代理，离线部署直接使用同源端口。 |
 | `POST /api/v1/telemetry/events` | 严格 shared `ui`／`arms` 信封；清洗副本交诊断后返回 202 空响应；非法 JSON／字段 400，内部失败安全 500；不要求认证                                                                                      |
 | 静态托管                        | 配置 staticRoot 后启用；HTML `no-cache`，带内容哈希 assets 一年 immutable，其他资源重新校验；支持 HEAD、br/gzip/identity 与 `Vary: Accept-Encoding`                                                    |
 | SPA fallback                    | 不覆盖 `/api/` 或 `/ws` 及其子路由；拒绝目录穿越、盘符路径及 `.map`；没有可接受编码返回 406                                                                                                            |

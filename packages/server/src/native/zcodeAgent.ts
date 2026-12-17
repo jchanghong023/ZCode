@@ -1475,6 +1475,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             turnId: owner.work.foregroundExecutionId,
           },
           isParentInUse: () => this.hasParentSubscription(session.sessionId),
+          canPublishFile: () =>
+            this.runtime.sessions.get(session.sessionId) === session &&
+            !this.deletingChats.has(session.sessionId),
           onComposerPredictions: (choices) => {
             // 预测可能先于原生回合结束返回；只在当前回合完成后广播。
             if (

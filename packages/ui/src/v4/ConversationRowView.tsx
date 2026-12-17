@@ -1,5 +1,7 @@
 import { MessageResponse } from "@/components/ai-elements/message.js";
 import { ConversationUserInputBubble } from "@/v4/ConversationUserInputBubble.js";
+import { PublishedFileResult } from "@/v4/PublishedFileResult.js";
+import { readPublishedFileResult } from "@/v4/conversationTurnFlowItems.js";
 import { expandTopicInputMessages } from "@/v4/topicInputMessages.js";
 /* oxlint-disable eslint(max-lines) -- v4 逐行 row 渲染分发集中收口（每种 row 一个 memo 叶子 + timelineMarker 分隔线），拆分会打散行类型对照。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
@@ -1803,7 +1805,15 @@ function ConversationRowViewImpl({
       return null;
     case "timelineMarker":
       return <TimelineMarkerRowView row={row} context={context} />;
-    case "toolCall":
+    case "toolCall": {
+      const publishedFile = context.showPublishedFiles ? readPublishedFileResult(row) : undefined;
+      if (publishedFile) {
+        return (
+          <RowShell rowId={row.rowId} className="py-0">
+            <PublishedFileResult file={publishedFile} />
+          </RowShell>
+        );
+      }
       // 只在 ToolCallBlock 内返回 null 会留下空 RowShell 和多余间距；
       // 在行分发处按同一工具身份规则裁剪，设置关闭时不产生任何 Todo DOM。
       if (
@@ -1813,6 +1823,7 @@ function ConversationRowViewImpl({
         return null;
       }
       return <ToolCallRowView row={row} context={context} />;
+    }
     case "subagent":
       return <SubagentRowView row={row} />;
     case "artifact":

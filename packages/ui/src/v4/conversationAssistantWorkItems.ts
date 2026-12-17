@@ -11,6 +11,7 @@ import {
   type ConversationReasoningVisibility,
 } from "@/v4/conversationRowContext.js";
 import type { AssistantWorkRow } from "@/v4/conversationTurnRenderUnits.js";
+import { readPublishedFileResult } from "@/v4/conversationTurnFlowItems.js";
 import { toolCallRowToToolCallTreeNode } from "@/v4/toolCallRowAdapter.js";
 
 export type ConversationAssistantWorkRenderItem =
@@ -135,7 +136,9 @@ export function buildAssistantWorkRenderItems(
 export function getAssistantSummaryToolCategory(
   row: AssistantWorkRow,
 ): "explore" | "run" | "change" | "session" | null {
-  if (row.kind !== "toolCall" || row.status === "pendingApproval") return null;
+  if (row.kind !== "toolCall" || row.status === "pendingApproval" || readPublishedFileResult(row)) {
+    return null;
+  }
   const tool = toolCallRowToToolCallTreeNode(row).toolCall;
   // 复用专用 renderer 的名字判定，避免 snake_case workflow 被通用 list/search 归类吞掉。
   if (Object.values(workflowToolNames).some((matches) => matches(tool))) return null;

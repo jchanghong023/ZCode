@@ -1739,6 +1739,8 @@ const zhCN: Record<string, string> = {
   "chat.toolCall.fallback.noResult": "暂无结果",
   "chat.toolCall.fallback.error": "错误",
   "chat.toolCall.fallback.copyFailed": "复制失败，请重试。",
+  "chat.toolCall.publishedFile.download": "下载",
+  "chat.toolCall.publishedFile.openFailed": "无法打开下载，请重试。",
   "chat.toolCall.result": "结果",
   "chat.toolCall.mcp.callDetails": "查看调用详情",
   "chat.toolCall.mcp.result": "结果",

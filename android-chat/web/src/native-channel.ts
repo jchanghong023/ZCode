@@ -12,6 +12,7 @@ import {
 type NativeEvent =
   | { id: number; type: "open" }
   | { id: number; type: "copied" }
+  | { id: number; type: "external-opened" }
   | { id: number; type: "error"; message: string }
   | { id: number; type: "close"; reason: string }
   | { id: number; type: "discovered"; servers: LanServer[] };
@@ -97,29 +98,43 @@ function rpcHeader(...fields: (string | number)[]) {
   return Array.from(writer.buffer.buffer);
 }
 
-export async function writeNativeClipboard(text: string): Promise<void> {
+async function requestNativeAction(
+  action: { type: "copy"; text: string } | { type: "open-external"; url: string },
+  success: "copied" | "external-opened",
+  failure: string,
+): Promise<void> {
   const send = getMessageSender();
   const id = nextId++ >>> 0;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    function cleanup() {
+      clearTimeout(timer);
       receivers.delete(id);
-      reject(new NativeConnectionError("未收到剪贴板写入结果。"));
+    }
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new NativeConnectionError(failure));
     }, 4_000);
     receivers.set(id, (event) => {
       if (event instanceof Uint8Array) return;
-      clearTimeout(timer);
-      receivers.delete(id);
-      if (event.type === "copied") resolve();
-      else reject(new NativeConnectionError("无法写入系统剪贴板。"));
+      cleanup();
+      if (event.type === success) resolve();
+      else reject(new NativeConnectionError(failure));
     });
     try {
-      send(JSON.stringify({ type: "copy", id, text }));
+      send(JSON.stringify({ ...action, id }));
     } catch (error) {
-      clearTimeout(timer);
-      receivers.delete(id);
+      cleanup();
       reject(error);
     }
   });
+}
+
+export function writeNativeClipboard(text: string): Promise<void> {
+  return requestNativeAction({ type: "copy", text }, "copied", "无法写入系统剪贴板。");
+}
+
+export function openNativeExternalLink(url: string): Promise<void> {
+  return requestNativeAction({ type: "open-external", url }, "external-opened", "无法打开外部链接。");
 }
 
 export async function discoverLanServers(signal: AbortSignal): Promise<LanServer[]> {

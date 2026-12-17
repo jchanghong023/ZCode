@@ -10,6 +10,11 @@ import type {
   WireConversationRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import { ompKnowledgeOutput } from "./omp-knowledge-output.js";
+import {
+  ompPublishedFileFailure,
+  ompPublishedFileOutput,
+  PUBLISH_FILE_TOOL,
+} from "./omp-published-file.js";
 import { deliveredTaskFailure, taskFailureReason } from "./omp-task-failure.js";
 
 type TextRow = AssistantTextRow | ReasoningRow;
@@ -178,13 +183,21 @@ export function isSettledTaskChild(status: SubagentRow["status"]): boolean {
   return status === "success" || status === "failed" || status === "cancelled";
 }
 
-export function ompToolFailure(toolName: string): NonNullable<ToolCallRow["error"]> {
+export function ompToolFailure(
+  toolName: string,
+  publishFailureContent?: unknown,
+): NonNullable<ToolCallRow["error"]> {
   return toolName === "vibe_spawn"
     ? {
         code: "fault.omp.subagentStartFailed",
         message: "未能启动子代理。请确认所选子代理可用，再重试调研。",
       }
-    : { code: "fault.omp.toolFailed", message: "OMP 工具执行失败。" };
+    : {
+        code: "fault.omp.toolFailed",
+        message:
+          (toolName === PUBLISH_FILE_TOOL && ompPublishedFileFailure(publishFailureContent)) ||
+          "OMP 工具执行失败。",
+      };
 }
 
 export function ompToolStatus(isError?: boolean, cancelled?: boolean) {
@@ -570,6 +583,9 @@ export class NativeRows {
                 details,
                 this.sentMessages.get(toolCallId),
               ) ??
+              (this.sink.showChatToolDetails && event.isError === false && status === "success"
+                ? ompPublishedFileOutput(toolName, details)
+                : undefined) ??
               (status === "success"
                 ? ompKnowledgeOutput(toolName, result?.content, details?.structuredContent)
                 : undefined));
@@ -581,7 +597,14 @@ export class NativeRows {
         endedAt: Date.now(),
         ...(output && { output }),
         ...(plan && { output: ompTodoOutput(plan) }),
-        ...(status === "error" ? { error: ompToolFailure(toolName) } : {}),
+        ...(status === "error"
+          ? {
+              error: ompToolFailure(
+                toolName,
+                this.sink.showChatToolDetails ? result?.content : undefined,
+              ),
+            }
+          : {}),
       };
       this.tools.set(toolCallId, row);
       this.sink.upsert(row);

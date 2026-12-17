@@ -48,6 +48,8 @@ export interface ConversationRowRenderContext {
   messageStreamFirstReasoningRowId?: number;
   /** 常规设置：是否在对话消息流中渲染 Todo 工具卡片。 */
   messageStreamShowTodos?: boolean;
+  /** 仅个人 Chat 和自由讨论展示已发布文件的下载入口。 */
+  showPublishedFiles?: boolean;
   /** Chat 轮尾从真实 Write/Edit 工具行生成只读文件列表。 */
   showToolFileSummary?: boolean;
   /**
