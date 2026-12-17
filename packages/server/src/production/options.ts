@@ -21,9 +21,6 @@ const schema = z.strictObject({
   webPort: port.optional(),
   dataDir: text.optional(),
   workspace: text.optional(),
-  pwd: text.optional(),
-  exchangeDir: text.optional(),
-  devRoot: text.optional(),
   // 与 SDK normalizeProfileName 一致，在启动 Vite 或注册系统服务前拒绝非法名称。
   profile: text
     .refine(
@@ -33,10 +30,8 @@ const schema = z.strictObject({
         !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/.test(name),
     )
     .optional(),
-  ompConfigRoot: text.optional(),
   computer: z.boolean().optional(),
   useClouddragon: z.boolean().default(false),
-  account: text.optional(),
   appendAdmins: z
     .array(z.string().trim().toLowerCase().regex(AIREQ_EMPLOYEE_ACCOUNT_PATTERN))
     .default([]),
@@ -53,12 +48,9 @@ export interface Deployment {
   workspace: string;
   discussionDirectory: string;
   exchange: string;
-  devRoot?: string;
+  developmentRoot?: string;
   profile?: string;
-  ompConfigRoot?: string;
   computer: boolean;
-  account?: string;
-  localTuiHistory: boolean;
   cloud: "disabled" | "real" | "mock";
   appendAdmins: string[];
 }
@@ -71,13 +63,9 @@ const oldFlags = new Map(
     "--host": "host",
     "--apiPort": "apiPort",
     "--webPort": "webPort",
-    "--account": "account",
     "--workspace": "workspace",
-    "--pwd": "pwd",
     "--computer": "computer",
     "--data-dir": "dataDir",
-    "--exchange-dir": "exchangeDir",
-    "--omp-config-root": "ompConfigRoot",
     "--append-admin": "appendAdmins",
     "--use-clouddragon": "useClouddragon",
   }),
@@ -99,7 +87,9 @@ export function parseDeploymentArgs(args: string[]) {
     const flag = arg.split("=", 1)[0]!;
     const field = oldFlags.get(flag);
     if (field)
-      throw new Error(`不再支持 ${flag}，请在配置文件中设置 ${field}，启动仅支持 --config <路径>。`);
+      throw new Error(
+        `不再支持 ${flag}，请在配置文件中设置 ${field}，启动仅支持 --config <路径>。`,
+      );
     throw new Error("仅支持一次 --config <路径>，不能省略路径或追加参数。");
   }
   return { config, help };
@@ -109,15 +99,15 @@ export function resolveConfigPath(config: string | undefined, base: string) {
   return config === undefined ? resolve(base, "aireq.yaml") : resolve(config);
 }
 
-export function developmentPaths(devRoot: string, zone: Zone) {
-  const sandbox = resolve(devRoot, zone);
+export function developmentPaths(developmentRoot: string, zone: Zone) {
+  const sandbox = resolve(developmentRoot, zone);
   return {
     sandbox,
     data: join(sandbox, "data"),
     home: join(sandbox, "home"),
     workspace: join(sandbox, "workspace"),
     configRoot: join(sandbox, "omp"),
-    exchange: resolve(devRoot, "exchange"),
+    exchange: resolve(developmentRoot, "exchange"),
   };
 }
 
@@ -126,9 +116,7 @@ async function readConfig(path: string) {
   try {
     source = new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path));
   } catch {
-    throw new Error(
-      `${path}：无法读取 UTF-8 配置。请检查文件和权限，首次启动可复制 aireq.example.yaml。`,
-    );
+    throw new Error(`${path}：无法读取 UTF-8 配置。请检查 aireq.yaml 路径和读取权限。`);
   }
   const doc = parseDocument(source, { prettyErrors: true, strict: true, uniqueKeys: true });
   const problem = doc.errors[0] ?? doc.warnings[0];
@@ -181,7 +169,7 @@ export async function loadDeployment(
   base: string,
 ): Promise<Deployment> {
   const values = await readConfig(configPath);
-  const { zone, host, account, useClouddragon } = values;
+  const { zone, host, useClouddragon } = values;
   const local = zone === "yellow";
   const dev = mode === "dev";
   const offline = mode === "offline";
@@ -194,21 +182,16 @@ export async function loadDeployment(
   const port = values.apiPort ?? (dev ? 9334 : 9336);
   const webPort = offline ? port : (values.webPort ?? (dev ? 9332 : 9335));
   if (!offline && port === webPort) throw new Error(`${configPath}：apiPort 与 webPort 不能相同。`);
-  if (offline && (!values.dataDir || !values.workspace))
-    throw new Error(`${configPath}：离线程序必须指定 dataDir 和 workspace。`);
+  if (offline && !values.dataDir) throw new Error(`${configPath}：离线程序必须指定 dataDir。`);
   if (dev) {
-    const ignored = (
-      ["profile", "ompConfigRoot", "computer", "dataDir", "workspace", "exchangeDir"] as const
-    ).filter((key) => values[key] !== undefined);
+    const ignored = (["profile", "computer", "dataDir", "workspace"] as const).filter(
+      (key) => values[key] !== undefined,
+    );
     if (ignored.length)
       process.stderr.write(`${configPath}：开发模式忽略 ${ignored.join(", ")}。\n`);
   }
-  const devRoot = dev
-    ? values.devRoot
-      ? fromFile(values.devRoot)
-      : resolve(base, ".zcode-runtime/dev")
-    : undefined;
-  const paths = devRoot ? developmentPaths(devRoot, zone) : undefined;
+  const developmentRoot = dev ? resolve(dirname(configPath), ".zcode-runtime/dev") : undefined;
+  const paths = developmentRoot ? developmentPaths(developmentRoot, zone) : undefined;
   const root =
     paths?.data ??
     (values.dataDir ? fromFile(values.dataDir) : resolve(base, ".zcode-runtime", zone));
@@ -218,34 +201,26 @@ export async function loadDeployment(
       throw new Error(`${configPath}：dataDir 必须位于程序目录之外。`);
   }
   const workspace =
-    paths?.workspace ?? (values.workspace ? fromFile(values.workspace) : resolve(base));
+    paths?.workspace ?? (values.workspace ? fromFile(values.workspace) : join(root, "workspace"));
   return {
     configPath,
     zone,
     host,
-    account,
     port,
     webPort,
     root,
     workspace,
-    devRoot,
-    discussionDirectory: values.pwd ? fromFile(values.pwd) : workspace,
-    exchange:
-      paths?.exchange ??
-      (values.exchangeDir
-        ? fromFile(values.exchangeDir)
-        : resolve(root, local ? "outbox" : "inbox")),
+    developmentRoot,
+    discussionDirectory: join(root, "discussion"),
+    exchange: paths?.exchange ?? join(root, local ? "outbox" : "inbox"),
     profile: dev ? undefined : values.profile,
-    ompConfigRoot:
-      paths?.configRoot ?? (values.ompConfigRoot ? fromFile(values.ompConfigRoot) : undefined),
     computer: mode === "prod" && !!values.computer,
-    localTuiHistory: local,
     cloud: !local ? "disabled" : useClouddragon ? "real" : "mock",
     appendAdmins: [...new Set(values.appendAdmins)],
   };
 }
 
-export async function prepareDiscussionDirectory(path: string): Promise<string> {
+export async function prepareWorkingDirectory(path: string, label: string): Promise<string> {
   try {
     await mkdir(path, { recursive: true });
     const directory = await realpath(path);
@@ -253,11 +228,20 @@ export async function prepareDiscussionDirectory(path: string): Promise<string> 
     return directory;
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(`自由讨论工作目录不可用（pwd）：${path}。${detail}`, { cause });
+    throw new Error(`${label}不可用：${path}。${detail}`, { cause });
   }
+}
+
+export async function prepareDirectories(config: Deployment) {
+  config.discussionDirectory = await prepareWorkingDirectory(
+    config.discussionDirectory,
+    "自由讨论工作目录",
+  );
+  await prepareWorkingDirectory(config.workspace, "工作目录");
 }
 
 const usage = "[--config <路径>]（默认 aireq.yaml，首次启动请复制 aireq.example.yaml）";
 export const productionHelp = `prod ${usage}`;
 export const developmentHelp = `dev ${usage}`;
-export const offlineHelp = `aireq ${usage}`;
+export const offlineHelp =
+  "aireq [--config <路径>]（默认程序旁的 aireq.yaml）\naireq --version | --licenses";

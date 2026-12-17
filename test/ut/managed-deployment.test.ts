@@ -13,12 +13,31 @@ import {
 } from "../../packages/server/src/production/managed-service/runtime.js";
 import {
   registeredConfig,
-  type LegacyConfig,
   type ServiceBinding,
   type ServiceRegistration,
   type Zone,
 } from "../../packages/server/src/production/managed-service/shared.js";
-import { windowsManager } from "../../packages/server/src/production/managed-service/windows.js";
+import {
+  windowsManager,
+  windowsServiceImage,
+  parseWindowsImage,
+} from "../../packages/server/src/production/managed-service/windows.js";
+
+it("Windows 注册在程序路径包含空格或引号时仍可识别，拒绝篡改", () => {
+  vi.stubEnv("SystemRoot", "C:\\Windows");
+  try {
+    const sid = "S-1-5-21-1-2-3-1001";
+    const image = windowsServiceImage("C:\\中文 O'Brien\\aireq.exe", "red", "abc_12", sid);
+    expect(image.startsWith('"C:\\Windows\\System32\\cmd.exe" /d /s /c ""C:')).toBe(true);
+    expect(parseWindowsImage(image.replace(" /d ", " "), "red")).toBeUndefined();
+    expect(image).not.toContain("aireq-service.exe");
+    expect(parseWindowsImage(image, "red")).toMatchObject({ payload: "abc_12", sid });
+    expect(parseWindowsImage(image, "yellow")).toBeUndefined();
+    expect(parseWindowsImage(image.replace("-NoProfile", "-NoExit"), "red")).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 const manager = process.platform === "win32" ? windowsManager : linuxManager;
 const registrations = new Map<Zone, ServiceRegistration>();
@@ -44,6 +63,7 @@ beforeEach(async () => {
     output.push(String(line));
     return true;
   });
+  vi.spyOn(manager, "currentUser").mockResolvedValue("aireqsvc");
   vi.spyOn(manager, "inspect").mockImplementation(async (zone) => registrations.get(zone));
   vi.spyOn(manager, "install").mockImplementation(async (config) => {
     registrations.set(config.zone, { config, state: "stopped", enabled: true });
@@ -65,6 +85,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -74,7 +95,6 @@ async function config(path: string, overrides: string[] = []) {
   const fields = new Map(
     Object.entries({
       zone,
-      account: "aireqsvc",
       dataDir: `${prefix}${zone}-data`,
       workspace: `${prefix}work`,
       apiPort: zone === "red" ? "19336" : "19335",
@@ -95,9 +115,7 @@ async function command(action: string, path?: string) {
   return output.at(-1);
 }
 
-it("requires an install account and rejects old deployment flags and offline webPort before registering", async () => {
-  await config(yellow, ["account:"]);
-  await expect(command("install")).rejects.toThrow(/account/);
+it("rejects old deployment flags and offline webPort before registering", async () => {
   await expect(runServiceCommand(["install", "--zone", "red"], executable)).rejects.toThrow(
     /--zone/,
   );
@@ -107,16 +125,16 @@ it("requires an install account and rejects old deployment flags and offline web
 });
 
 it("binds an absolute path and keeps runtime edits out of the service registration", async () => {
-  await config(red, ["pwd: ./one discussion"]);
+  await config(red, ["dataDir: ./one discussion"]);
   await command("install", red);
   const { config: binding } = registrations.get("red")!;
-  expect(binding).toEqual({ zone: "red", account: "aireqsvc", configPath: red });
+  expect(binding).toEqual({ zone: "red", runAs: "aireqsvc", configPath: red });
   expect(registeredConfig(getUnitDefinition(binding, "/srv/AIReq Install/aireq"), "red")).toEqual(
     binding,
   );
 
   expect(await command("start", red)).toContain(":19336");
-  await config(red, ["apiPort: 19338", "pwd: ./two discussion"]);
+  await config(red, ["apiPort: 19338", "dataDir: ./two discussion"]);
   expect(await command("status", red)).toContain("one discussion");
   expect(await command("start", red)).toContain(":19336");
   expect(manager.start).toHaveBeenCalledTimes(1);
@@ -124,10 +142,17 @@ it("binds an absolute path and keeps runtime edits out of the service registrati
   const restarted = await command("start", red);
   expect(restarted).toContain(":19338");
   expect(restarted).toContain("two discussion");
-  await config(red, ["account: another-account"]);
-  await command("stop", red);
-  await expect(command("start", red)).rejects.toThrow(/account.*登记不符/);
-  expect(manager.start).toHaveBeenCalledTimes(2);
+  expect(manager.currentUser).toHaveBeenCalledTimes(1);
+  expect(restarted).toContain("账号: aireqsvc");
+});
+
+it("服务按安装时的桌面账号启动，管理命令不重新选择提权账号", async () => {
+  await config(yellow);
+  vi.mocked(manager.currentUser).mockResolvedValueOnce("PC\\desktop-user");
+  await command("install");
+  expect(await command("start")).toContain("账号: PC\\desktop-user");
+  expect(await command("status")).toContain("开机启动: 是");
+  expect(manager.currentUser).toHaveBeenCalledTimes(1);
 });
 
 it("never retargets a service from its YAML zone; damaged and missing files remain manageable", async () => {
@@ -184,8 +209,8 @@ it("checks a starting peer's published candidate before either worker binds", as
   await config(yellow);
   await config(red);
   const base = dirname(executable);
-  const own: ServiceBinding = { zone: "red", account: "aireqsvc", configPath: red };
-  const peer: ServiceBinding = { zone: "yellow", account: "aireqsvc", configPath: yellow };
+  const own: ServiceBinding = { zone: "red", runAs: "aireqsvc", configPath: red };
+  const peer: ServiceBinding = { zone: "yellow", runAs: "aireqsvc", configPath: yellow };
   const running = await serviceDeployment(peer, base);
   const next = await serviceDeployment(own, base);
   await expect(
@@ -203,26 +228,21 @@ it("checks a starting peer's published candidate before either worker binds", as
   ).rejects.toThrow(/监听端口/);
 });
 
-it("manages an old single-port snapshot through a matching YAML without adopting its values", async () => {
-  const legacy: LegacyConfig = {
-    zone: "red",
-    account: "original-user",
-    dataDir: join(root, "red-data"),
-    workspace: join(root, "work"),
-    profile: "default",
-    host: "127.0.0.1",
-    apiPort: 9436,
-    useClouddragon: false,
-  };
-  const payload = Buffer.from(JSON.stringify({ ...legacy, webPort: 9435 })).toString("base64url");
-  const parsed = registeredConfig(`--managed-run ${payload}`, "red");
-  expect(parsed).toEqual(legacy);
-  registrations.set("red", { config: parsed, state: "stopped", enabled: true });
-  await config(red, ["apiPort: 19338", "account: unused", "pwd: ./ignored"]);
-  expect(await command("status", red)).toContain("旧快照模式");
-  expect(await command("start", red)).toContain(":9436");
-  await command("stop", red);
-  expect(manager.stop).toHaveBeenCalledExactlyOnceWith("red");
+it("Linux binds the sudo caller and rejects root-only installation", async () => {
+  if (manager === linuxManager) vi.mocked(manager.currentUser).mockRestore();
+  vi.stubEnv("SUDO_USER", "operator");
+  await expect(linuxManager.currentUser("yellow")).resolves.toBe("operator");
+  for (const user of ["root", undefined]) {
+    vi.stubEnv("SUDO_USER", user);
+    await expect(linuxManager.currentUser("yellow")).rejects.toThrow(/sudo/);
+  }
+});
+
+it("refuses installation without a current user", async () => {
+  await config(yellow);
+  vi.mocked(manager.currentUser).mockRejectedValue(new Error("no session"));
+  await expect(command("install")).rejects.toThrow("no session");
+  expect(manager.install).not.toHaveBeenCalled();
 });
 
 it("refuses to place a writable data directory inside the offline package", async () => {

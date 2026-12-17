@@ -7,7 +7,6 @@ import { promisify } from "node:util";
 import { readRuntime, verifyLinuxConfigAccess } from "./runtime.js";
 import { encodeConfig, hasControlCharacters, registeredConfig, serviceName } from "./shared.js";
 import type {
-  ManagedConfig,
   RuntimeValues,
   ServiceBinding,
   ServiceManager,
@@ -53,20 +52,16 @@ async function systemctl(action: string, ...args: string[]): Promise<string> {
   }
 }
 
-function unitContent(config: ManagedConfig, executable: string, managedRun: string): string {
+function unitContent(config: ServiceBinding, executable: string, managedRun: string): string {
   const quoted = `"${executable.replace(/[%"\\]/g, (character) => (character === "%" ? "%%" : `\\${character}`))}"`;
   // systemd rejects backslashes in its executable token. env passes the real absolute path
   // as argv and execs it without a shell or a PID change.
   return [
     "[Service]",
-    `User=${config.account}`,
-    ...(config.configPath === undefined
-      ? []
-      : [
-          `RuntimeDirectory=${serviceName(config.zone)}`,
-          "RuntimeDirectoryMode=0755",
-          "UMask=0022",
-        ]),
+    `User=${config.runAs}`,
+    `RuntimeDirectory=${serviceName(config.zone)}`,
+    "RuntimeDirectoryMode=0755",
+    "UMask=0022",
     "Type=notify",
     "NotifyAccess=all",
     // The ':' prefix disables systemd's dollar expansion, including for env's executable argument.
@@ -81,7 +76,7 @@ function unitContent(config: ManagedConfig, executable: string, managedRun: stri
   ].join("\n");
 }
 
-export function getUnitDefinition(config: ManagedConfig, executable: string): string {
+export function getUnitDefinition(config: ServiceBinding, executable: string): string {
   return unitContent(config, executable, `--managed-run ${encodeConfig(config)}`);
 }
 
@@ -168,13 +163,13 @@ async function ownedUnit(
       values.get("ExecStart") ?? "",
     );
   if (!match) throw foreignUnit(zone);
-  let config: ManagedConfig;
+  let config: ServiceBinding;
   try {
     config = registeredConfig(match[2]!, zone);
   } catch {
     throw foreignUnit(zone);
   }
-  if (values.get("User") !== config.account || values.get("Type") !== "notify")
+  if (values.get("User") !== config.runAs || values.get("Type") !== "notify")
     throw foreignUnit(zone);
   const identity = await unitIdentity(path);
   // Refuse a replacement on disk even when systemd is still reporting the old loaded fragment.
@@ -186,8 +181,7 @@ async function ownedUnit(
   }
   const state = activeState(values.get("ActiveState"));
   const pid = Number(values.get("MainPID"));
-  const runtime =
-    config.configPath !== undefined && pid > 0 ? await readRuntime(config, pid) : undefined;
+  const runtime = pid > 0 ? await readRuntime(config, pid) : undefined;
   return {
     identity,
     registration: { config, runtime, state, enabled: values.get("UnitFileState") === "enabled" },
@@ -231,12 +225,12 @@ async function createUnit(
     throw new Error("systemd 服务需要不含控制字符的绝对可执行文件路径。");
   }
   // Require a name which systemd can use directly, not a numeric UID or a unit specifier.
-  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*\$?$/.test(config.account) || /^\d+$/.test(config.account)) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*\$?$/.test(config.runAs) || /^\d+$/.test(config.runAs)) {
     throw new Error("User= 需要有效的非 root Linux 账号名称，不能使用数字 UID。");
   }
   let uid: string;
   try {
-    uid = (await exec("id", ["-u", "--", config.account], { encoding: "utf8" })).stdout.trim();
+    uid = (await exec("id", ["-u", "--", config.runAs], { encoding: "utf8" })).stdout.trim();
   } catch (error) {
     throw new Error(
       `无法验证 Linux 服务账号（需要 id 和已存在的非 root 账号）：${execReason(error)}`,
@@ -260,11 +254,14 @@ async function createUnit(
     [runtime.workspace, ["-d", "-r", "-w", "-x"]],
   ] as const) {
     try {
+      if (file === runtime.workspace) {
+        await exec("runuser", ["-u", config.runAs, "--", "/usr/bin/mkdir", "-p", "--", file]);
+      }
       for (const permission of permissions) {
-        await exec("runuser", ["-u", config.account, "--", "/usr/bin/test", permission, file]);
+        await exec("runuser", ["-u", config.runAs, "--", "/usr/bin/test", permission, file]);
       }
     } catch (cause) {
-      throw new Error(`服务账号 ${config.account} 无法按所需权限访问 ${file}。`, { cause });
+      throw new Error(`服务账号 ${config.runAs} 无法按所需权限访问 ${file}。`, { cause });
     }
   }
   if (await ownedUnit(config.zone)) throw new Error(`服务 ${name} 已安装。`);
@@ -323,6 +320,11 @@ async function requireUnit(
 }
 
 export const linuxManager: ServiceManager = {
+  async currentUser() {
+    const user = process.env.SUDO_USER;
+    if (!user || user === "root") throw new Error("请从普通用户会话使用 sudo 安装服务。");
+    return user;
+  },
   async inspect(zone) {
     return (await ownedUnit(zone))?.registration;
   },

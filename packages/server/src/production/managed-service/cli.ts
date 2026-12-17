@@ -15,14 +15,13 @@ import { windowsManager } from "./windows.js";
 
 export const serviceHelp = `aireq install|start|status|stop|uninstall [--config <路径>]
 默认使用程序旁的 aireq.yaml；服务管理优先按已登记的配置路径定位。
-安装需在配置中填写 account、workspace 和 dataDir。网页、HTTP API 和 WebSocket 共用 apiPort。`;
+Windows 安装绑定当前桌面用户（含管理员组成员），Linux 绑定 sudo 发起的普通用户。需填写 dataDir。网页、HTTP API 和 WebSocket 共用 apiPort。`;
 
 const windows = process.platform === "win32";
 const manager = windows ? windowsManager : linuxManager;
 
 function logLocation({ config, runtime, state }: ServiceRegistration): string {
   if (!windows) return `journalctl -u ${serviceName(config.zone)}.service`;
-  if (config.configPath === undefined) return windowsLogPath(config.dataDir);
   const startup = windowsStartupLog(config.zone);
   return state === "running" && runtime
     ? `${windowsLogPath(runtime.root)}\n启动诊断: ${startup}`
@@ -37,15 +36,7 @@ function status(path: string, registration?: ServiceRegistration): void {
   const { config, state, enabled } = registration;
   let details = "";
   if (state === "running") {
-    const runtime =
-      registration.runtime ??
-      (config.configPath === undefined && {
-        host: config.host,
-        port: config.apiPort,
-        root: config.dataDir,
-        workspace: config.workspace,
-        discussionDirectory: config.workspace,
-      });
+    const { runtime } = registration;
     if (runtime) {
       const host =
         runtime.host.includes(":") && !runtime.host.startsWith("[")
@@ -57,7 +48,7 @@ function status(path: string, registration?: ServiceRegistration): void {
     }
   }
   process.stdout.write(
-    `${serviceName(config.zone)}: ${state}\n开机启动: ${enabled ? "是" : "否"}\n账号: ${config.account}\n配置: ${config.configPath ?? "旧快照模式（未绑定文件）"}${details}\n日志: ${logLocation(registration)}\n`,
+    `${serviceName(config.zone)}: ${state}\n开机启动: ${enabled ? "是" : "否"}\n账号: ${config.runAs}\n配置: ${config.configPath}${details}\n日志: ${logLocation(registration)}\n`,
   );
 }
 
@@ -81,12 +72,11 @@ export async function runServiceCommand(args: string[], executable: string): Pro
   const path = resolveConfigPath(parsed.config, base);
   if (command === "install") {
     const deployment = await loadDeployment(path, "offline", base);
-    if (!deployment.account) throw new Error(`${path}: 安装服务必须填写 account。`);
     const zone = deployment.zone;
     const program = await realpath(executable);
     if (await manager.inspect(zone))
       throw new Error(`${serviceName(zone)} 已安装；如需更改注册身份，先卸载。`);
-    const config = { zone, account: deployment.account, configPath: path };
+    const config = { zone, runAs: await manager.currentUser(zone), configPath: path };
     await assertNoConflict(config, deployment, await manager.inspect(peerZone(zone)), base);
     await manager.install(config, program, deployment);
     const registered = await manager.inspect(zone);
@@ -96,16 +86,7 @@ export async function runServiceCommand(args: string[], executable: string): Pro
   }
 
   const registrations = await Promise.all([manager.inspect("yellow"), manager.inspect("red")]);
-  let current = registrations.find(
-    (item) => item?.config.configPath !== undefined && samePath(item.config.configPath, path),
-  );
-  if (!current && registrations.some((item) => item && item.config.configPath === undefined)) {
-    // A valid YAML selects a legacy registration only by zone, never by settings.
-    const { zone } = await loadDeployment(path, "offline", base);
-    current = registrations.find(
-      (item) => item?.config.zone === zone && item.config.configPath === undefined,
-    );
-  }
+  const current = registrations.find((item) => item && samePath(item.config.configPath, path));
   if (command === "status" || !current) {
     if (!current && command === "start") throw new Error(`${path}: 未安装；请先运行 install。`);
     status(path, current);

@@ -33,11 +33,11 @@ export function e2eRoot() {
 }
 
 export function freeDiscussionDirectory(zone: E2EZone) {
-  return join(e2eRoot(), `${zone}-free-discussion`);
+  return join(e2ePaths(zone).data, "discussion");
 }
 
 export function e2ePaths(zone: E2EZone) {
-  const paths = developmentPaths(e2eRoot(), zone);
+  const paths = developmentPaths(join(e2eRoot(), ".zcode-runtime/dev"), zone);
   return {
     ...paths,
     agentSessions: join(paths.configRoot, "agent", "sessions"),

@@ -20,34 +20,12 @@ const absolutePath = text
     "必须使用绝对路径",
   )
   .transform(normalize);
-const port = z.number().int().min(1).max(65535);
 const zone = z.enum(["yellow", "red"]);
-const configSchema = z
-  .strictObject({
-    zone,
-    account: text,
-    dataDir: absolutePath,
-    workspace: absolutePath,
-    profile: text,
-    host: text,
-    apiPort: port,
-    useClouddragon: z.boolean(),
-    ompConfigRoot: absolutePath.optional(),
-    exchangeDir: absolutePath.optional(),
-    // 旧注册仍可识别和启动，但单端口服务不使用或保存这些字段。
-    webPort: port.optional(),
-    publicOrigin: text.optional(),
-    trustedProxyIPs: text.optional(),
-  })
-  .transform(
-    ({ webPort: _webPort, publicOrigin: _origin, trustedProxyIPs: _ips, ...config }) => config,
-  );
-
 const bindingSchema = z.strictObject({
   zone,
-  account: text,
+  runAs: text,
   configPath: absolutePath,
-  // Windows registers the canonical SID in addition to the YAML's account name.
+  // Windows registers the canonical SID in addition to the session user name.
   sid: z
     .string()
     .regex(/^S-1-5-21(?:-\d+){4}$/)
@@ -55,9 +33,7 @@ const bindingSchema = z.strictObject({
 });
 
 export type Zone = z.infer<typeof zone>;
-export type LegacyConfig = z.infer<typeof configSchema> & { configPath?: never };
 export type ServiceBinding = z.infer<typeof bindingSchema>;
-export type ManagedConfig = LegacyConfig | ServiceBinding;
 export interface RuntimeValues {
   host: string;
   port: number;
@@ -66,12 +42,13 @@ export interface RuntimeValues {
   discussionDirectory: string;
 }
 export interface ServiceRegistration {
-  config: ManagedConfig;
+  config: ServiceBinding;
   runtime?: RuntimeValues;
   state: "running" | "starting" | "stopped" | "stopping" | "failed";
   enabled: boolean;
 }
 export interface ServiceManager {
+  currentUser(zone: Zone): Promise<string>;
   inspect(zone: Zone): Promise<ServiceRegistration | undefined>;
   install(config: ServiceBinding, executable: string, runtime: RuntimeValues): Promise<void>;
   start(zone: Zone): Promise<void>;
@@ -83,11 +60,8 @@ export function serviceName(zone: Zone): string {
   return `aireq-${zone}`;
 }
 
-export function parseManagedConfig(input: unknown): ManagedConfig {
-  const parsed =
-    input && typeof input === "object" && "configPath" in input
-      ? bindingSchema.safeParse(input)
-      : configSchema.safeParse(input);
+export function parseManagedConfig(input: unknown): ServiceBinding {
+  const parsed = bindingSchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0]!;
     throw new Error(`无效的服务配置 (${issue.path.join(".")}): ${issue.message}`);
@@ -95,16 +69,16 @@ export function parseManagedConfig(input: unknown): ManagedConfig {
   return parsed.data;
 }
 
-export function encodeConfig(config: ManagedConfig): string {
+export function encodeConfig(config: ServiceBinding): string {
   return Buffer.from(JSON.stringify(config)).toString("base64url");
 }
 
-export function decodeConfig(payload: string): ManagedConfig {
+export function decodeConfig(payload: string): ServiceBinding {
   if (!/^[A-Za-z0-9_-]+$/.test(payload)) throw new Error("无效的服务配置编码。");
   return parseManagedConfig(JSON.parse(Buffer.from(payload, "base64url").toString("utf8")));
 }
 
-export function registeredConfig(command: string, zone: Zone): ManagedConfig {
+export function registeredConfig(command: string, zone: Zone): ServiceBinding {
   const payload = /(?:^|\s)--managed-run ([A-Za-z0-9_-]+)(?=\s|[;}]|$)/.exec(command)?.[1];
   if (payload) {
     const config = decodeConfig(payload);

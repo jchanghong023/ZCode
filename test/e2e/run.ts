@@ -100,8 +100,8 @@ process.on("SIGINT", sigint);
 process.on("SIGTERM", sigterm);
 
 try {
-  seedAnonymousAllowlist(developmentPaths(root, "yellow").data);
-  seedAnonymousAllowlist(developmentPaths(root, "red").data);
+  seedAnonymousAllowlist(developmentPaths(join(root, ".zcode-runtime/dev"), "yellow").data);
+  seedAnonymousAllowlist(developmentPaths(join(root, ".zcode-runtime/dev"), "red").data);
   const ports = allocatePorts();
   for (const zone of ["yellow", "red"] as const) {
     const { host, backend, web } = ports[zone];
@@ -111,12 +111,7 @@ try {
         zone,
         apiPort: backend,
         webPort: web,
-        devRoot: ".",
-        pwd: `${zone}-free-discussion`,
-        ...(zone === "yellow"
-          ? { appendAdmins: [appendedAdministrator] }
-          : // Red still runs real model turns. An ordinary file cannot supply its OMP credentials.
-            { host, ompConfigRoot: "yellow.yaml" }),
+        ...(zone === "yellow" ? { appendAdmins: [appendedAdministrator] } : { host }),
       }),
       "utf8",
     );
@@ -124,7 +119,7 @@ try {
   const canonicalRoot = await realpath(root);
   if (process.platform === "win32" && interrupted === undefined) {
     // 黄区 TUI 和后端使用同一原生租约目录，必须在清理本轮临时目录之前等守护进程退出。
-    const { home, configRoot } = developmentPaths(canonicalRoot, "yellow");
+    const { home, configRoot } = developmentPaths(join(canonicalRoot, ".zcode-runtime/dev"), "yellow");
     stopDaemon = await startLeaseDaemon(resolve("test/st/free-discussion-sdk.ts"), {
       ...env,
       HOME: home,

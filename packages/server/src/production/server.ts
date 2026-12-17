@@ -14,7 +14,7 @@ import {
   resolveConfigPath,
   offlineHelp,
   parseDeploymentArgs,
-  prepareDiscussionDirectory,
+  prepareDirectories,
   productionHelp,
 } from "./options.js";
 import { startChatDiscovery } from "./chat-discovery.js";
@@ -25,7 +25,7 @@ import { publishedFileResponse } from "./published-files.js";
 const logger = createServiceLogger("production");
 export async function startProduction(options: {
   sdk: () => Promise<SdkModules>;
-  staticRoot?: string;
+  staticRoot?: string | ReadonlyMap<string, string>;
   args?: string[];
   deployment?: Deployment;
   singlePort?: boolean;
@@ -49,14 +49,13 @@ export async function startProduction(options: {
       base,
     );
   }
-  config.discussionDirectory = await prepareDiscussionDirectory(config.discussionDirectory);
-  const mode = singlePort ? "offline" : config.devRoot ? "dev" : "prod";
+  await prepareDirectories(config);
+  const mode = singlePort ? "offline" : config.developmentRoot ? "dev" : "prod";
   if (mode === "prod") {
     const state = config.computer ? "开启" : "关闭";
     process.stdout.write(`OMP 浏览器操作：${state}，计算机操作：${state}\n`);
   }
   process.env["ZCODE_OMP_COMPUTER"] = config.computer ? "1" : "0";
-  if (config.ompConfigRoot) process.env["OMP_CONFIG_ROOT"] = config.ompConfigRoot;
   const ompProfile = config.profile ?? process.env["OMP_PROFILE"] ?? "default";
   const webProxyToken =
     !singlePort && options.deployment ? process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"] : undefined;
@@ -115,11 +114,7 @@ export async function startProduction(options: {
   await registerProductionPlatformServices(services, runtime, store);
   if (config.zone === "red") stopImport = startRedZoneImport(store);
   const staticRoot = options.staticRoot ?? process.env["ZCODE_WEB_STATIC_ROOT"]?.trim();
-  const chatServices = createWebChatServices(
-    config.workspace,
-    { engine, store },
-    config.localTuiHistory,
-  );
+  const chatServices = createWebChatServices(config.workspace, { engine, store });
   const server = createHttpServer(services, {
     downloadPublishedFile: (id) => publishedFileResponse(store, id),
     port: config.port,
@@ -127,9 +122,7 @@ export async function startProduction(options: {
     webProxyToken,
     chatServices,
     discussionDirectory: config.discussionDirectory,
-    discussionServices: config.localTuiHistory
-      ? chatServices
-      : createWebChatServices(config.discussionDirectory, { engine, store }, true, true),
+    discussionServices: chatServices,
     ...(staticRoot && { staticRoot, spaFallback: true }),
   });
   const webPort = webProxyToken ? config.webPort : server.port!;

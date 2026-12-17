@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-internal sealed class AireqWindowsService : ServiceBase
+public sealed class AireqWindowsService : ServiceBase
 {
     private const int StartupTimeoutMs = 25000;
     private const int StopTimeoutMs = 15000;
@@ -16,6 +16,7 @@ internal sealed class AireqWindowsService : ServiceBase
     private const int DrainTimeoutMs = 1000;
     private const int ErrorExceptionInService = 1064;
 
+    private readonly string executable;
     private readonly string payload;
     private readonly string legacyLogPath;
     private readonly string expectedSid;
@@ -32,9 +33,10 @@ internal sealed class AireqWindowsService : ServiceBase
     private Exception logFailure;
     private bool running;
 
-    private AireqWindowsService(string name, string payload, string argument)
+    private AireqWindowsService(string name, string payload, string argument, string executable)
     {
         ServiceName = name;
+        this.executable = executable;
         CanStop = true;
         CanShutdown = true;
         AutoLog = false;
@@ -43,7 +45,7 @@ internal sealed class AireqWindowsService : ServiceBase
         else legacyLogPath = argument;
     }
 
-    public static int Main(string[] args)
+    public static int RunHost(string executable, string[] args)
     {
         if (args.Length != 4 || (args[0] != "aireq-yellow" && args[0] != "aireq-red") ||
             args[1] != "--managed-run" || !Regex.IsMatch(args[2], @"\A[A-Za-z0-9_-]+\z") ||
@@ -53,7 +55,7 @@ internal sealed class AireqWindowsService : ServiceBase
             return 2;
         }
 
-        using (var service = new AireqWindowsService(args[0], args[2], args[3]))
+        using (var service = new AireqWindowsService(args[0], args[2], args[3], executable))
         {
             Run(service);
             return service.ExitCode == 0 ? 0 : 1;
@@ -95,10 +97,10 @@ internal sealed class AireqWindowsService : ServiceBase
                 File.Delete(Path.Combine(control, "runtime.json"));
                 startupLog.WriteLine("AIReq service starting at " + DateTimeOffset.Now.ToString("o"));
             }
-            var directory = AppDomain.CurrentDomain.BaseDirectory;
+            var directory = Path.GetDirectoryName(executable);
             var info = new ProcessStartInfo
             {
-                FileName = Path.Combine(directory, "aireq.exe"),
+                FileName = executable,
                 Arguments = "--managed-run " + payload,
                 WorkingDirectory = directory,
                 UseShellExecute = false,

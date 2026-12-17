@@ -8,11 +8,55 @@ import {
   registeredConfig,
   serviceName,
   windowsControlDirectory,
-  windowsLogPath,
 } from "./shared.js";
 import type { ServiceManager, ServiceRegistration, Zone } from "./shared.js";
 
-const helperName = "aireq-service.exe";
+function powerShellPath() {
+  const root = process.env.SystemRoot;
+  if (!root) throw new Error("SystemRoot is required to locate Windows PowerShell");
+  return path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
+// SCM 直接启动无控制台的 Windows PowerShell 时，脚本尚未执行即返回 1053。
+// 由系统 cmd 提供启动环境，/d 禁止 AutoRun；路径和参数编码后才进入命令行。
+// PowerShell 在内存加载 ServiceBase 并向 SCM 报告自己的 PID，不落地辅助程序。
+export function windowsServiceImage(executable: string, zone: Zone, payload: string, sid: string) {
+  if (
+    !absoluteWindowsPath(executable) ||
+    !/^[A-Za-z0-9_-]+$/.test(payload) ||
+    !/^S-1-5-21(?:-\d+){4}$/.test(sid)
+  )
+    throw new Error("无效的 Windows 服务参数。");
+  const file = Buffer.from(executable).toString("base64");
+  const command = `$ErrorActionPreference='Stop'
+$file=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${file}'))
+$bytes=& $file --scm-assembly
+if ($LASTEXITCODE -ne 0) { throw 'AIReq service assembly unavailable' }
+[void][Reflection.Assembly]::Load([Convert]::FromBase64String($bytes))
+exit [AireqWindowsService]::RunHost($file,[string[]]@('${serviceName(zone)}','--managed-run','${payload}','${sid}'))`;
+  const shell = powerShellPath();
+  const cmd = path.resolve(path.dirname(shell), "..", "..", "cmd.exe");
+  const encoded = Buffer.from(command, "utf16le").toString("base64");
+  return `"${cmd}" /d /s /c ""${shell}" -NoLogo -NoProfile -NonInteractive -EncodedCommand ${encoded}"`;
+}
+
+export function parseWindowsImage(image: string, zone: Zone) {
+  const encoded = / -EncodedCommand ([A-Za-z0-9+/=]+)"$/.exec(image)?.[1];
+  if (!encoded) return;
+  const command = Buffer.from(encoded, "base64").toString("utf16le");
+  const file = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(command)?.[1];
+  const args = /'--managed-run','([A-Za-z0-9_-]+)','(S-1-5-21(?:-\d+){4})'/.exec(command);
+  if (!file || !args) return;
+  const executable = Buffer.from(file, "base64").toString();
+  const payload = args[1]!,
+    sid = args[2]!;
+  // 不执行注册表内容。精确重建命令，拒绝管理附加了其他指令的同名服务。
+  if (
+    absoluteWindowsPath(executable) &&
+    windowsServiceImage(executable, zone, payload, sid) === image
+  )
+    return { payload, sid };
+}
 
 const script = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -59,19 +103,20 @@ function Assert-ProtectedPath([string] $path, [int] $unsafeRights, [string[]] $t
     }
 }
 
-function Assert-ConfigFile([string] $path) {
+function Assert-ServiceFile([string] $path) {
     # Only administrators can edit the file or create replacements in its immediate directory.
     # Higher ancestors may allow creating siblings, but not deleting/renaming our existing path.
     $write = [int]([System.Security.AccessControl.FileSystemRights]::Modify) -band (-bnot 131241)
     $replace = 0x0D0040 # DELETE, DELETE_CHILD, WRITE_DAC, WRITE_OWNER
-    $installer = $env:AIREQ_SCM_INSTALLER
-    $trusted = @($trustedOwners)
-    if ($installer) { $trusted += $installer }
+    $trusted = $trustedOwners + @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
     Assert-ProtectedPath $path ($write -bor $replace) $trusted
     $parent = [IO.Path]::GetDirectoryName($path)
     Assert-ProtectedPath $parent ($write -bor $replace) $trusted
     for ($parent = [IO.Path]::GetDirectoryName($parent); $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
-        Assert-ProtectedPath $parent $replace $trusted
+        # 卷根本身不能被重命名。保留 DELETE_CHILD、改权限和改所有者检查，
+        # 避免把数据盘根目录上的 DELETE 误判为可以替换受保护的部署目录。
+        $rights = if ($parent -match '^[a-zA-Z]:\\$') { $replace -band (-bnot 0x10000) } else { $replace }
+        Assert-ProtectedPath $parent $rights $trusted
     }
 }
 
@@ -127,19 +172,19 @@ public static class AireqServiceAccess {
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr token);
 
-    public static void Check(string user, string domain, string password, string config, string helper, string executable, string data, string workspace) {
+    public static void Check(string user, string domain, string password, string config, string executable, string data, string workspace) {
         IntPtr token;
         if (!LogonUser(user, domain, password, 5, 0, out token))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot log on as a service using the selected credentials; check Log on as a service rights and the password.");
         try {
             using (var identity = new WindowsIdentity(token))
             using (identity.Impersonate()) {
-                if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-                    throw new InvalidOperationException("Choose a non-administrator service account.");
-                foreach (string path in new string[] { config, helper, executable }) {
+                // 服务身份由当前会话 SID 和系统凭据共同确定，管理员组成员也是有效桌面用户。
+                foreach (string path in new string[] { config, executable }) {
                     using (File.OpenRead(path)) {}
                 }
                 foreach (string directory in new string[] { data, workspace }) {
+                    Directory.CreateDirectory(directory);
                     using (var entries = Directory.EnumerateFileSystemEntries(directory).GetEnumerator()) {
                         entries.MoveNext();
                     }
@@ -153,7 +198,7 @@ public static class AireqServiceAccess {
 '@
     $secret = $credential.GetNetworkCredential()
     [AireqServiceAccess]::Check($secret.UserName, $secret.Domain, $secret.Password,
-        $env:AIREQ_SCM_CONFIG, $env:AIREQ_SCM_HELPER, $env:AIREQ_SCM_EXECUTABLE, $env:AIREQ_SCM_DATA, $env:AIREQ_SCM_WORKSPACE)
+        $env:AIREQ_SCM_CONFIG, $env:AIREQ_SCM_EXECUTABLE, $env:AIREQ_SCM_DATA, $env:AIREQ_SCM_WORKSPACE)
 }
 
 function Wait-ServiceState($controller, [string] $target, [string] $pending) {
@@ -203,16 +248,45 @@ try {
         'inspect' {
             $registration = Get-Registration
             if ($null -ne $registration) {
-                $json = $registration | Select-Object PathName, StartName, State, StartMode, ExitCode, ProcessId | ConvertTo-Json -Compress
+                $json = $registration | Select-Object PathName, State, StartMode, ExitCode, ProcessId | ConvertTo-Json -Compress
                 [Console]::WriteLine($json)
             }
+        }
+        'session' {
+            # 提权后的进程身份可能是另一位管理员，按当前会话查找交互登录用户。
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AireqSession {
+    [DllImport("wtsapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool WTSQuerySessionInformation(IntPtr server, int session, int field, out IntPtr buffer, out int size);
+    [DllImport("wtsapi32.dll")]
+    static extern void WTSFreeMemory(IntPtr buffer);
+
+    public static string Read(int field) {
+        IntPtr buffer;
+        int size;
+        if (!WTSQuerySessionInformation(IntPtr.Zero, -1, field, out buffer, out size))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try { return Marshal.PtrToStringUni(buffer); }
+        finally { WTSFreeMemory(buffer); }
+    }
+}
+'@
+            $user = [AireqSession]::Read(5)
+            $domain = [AireqSession]::Read(7)
+            if (!$user -or !$domain) { throw 'No interactive Windows user for service installation.' }
+            [Console]::WriteLine("$domain\$user")
         }
         'account' { [Console]::WriteLine((Get-AccountSid $env:AIREQ_SCM_ACCOUNT)) }
         'install' {
             if ($null -ne (Get-Registration)) { throw "Service $name already exists; refusing to replace it." }
-            if (-not (Test-Path -LiteralPath $env:AIREQ_SCM_HELPER -PathType Leaf)) {
-                throw "Service helper not found: $env:AIREQ_SCM_HELPER"
+            $principal = [System.Security.Principal.WindowsPrincipal]::new([System.Security.Principal.WindowsIdentity]::GetCurrent())
+            if (!$principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+                throw 'Please run aireq.exe install from an administrator PowerShell.'
             }
+            Assert-ServiceFile $env:AIREQ_SCM_CONFIG
+            Assert-ServiceFile $env:AIREQ_SCM_EXECUTABLE
             $account = $env:AIREQ_SCM_ACCOUNT
             if ($account -match '^(?:NT AUTHORITY\\|NT SERVICE\\|BUILTIN\\)' -or $account -eq 'LocalSystem') {
                 throw 'Choose an existing regular Windows service account, not a built-in identity.'
@@ -229,11 +303,28 @@ try {
             if ($null -eq $credential) { throw 'Service account credential entry was cancelled.' }
             if ((Get-AccountSid $credential.UserName) -ne $sid) { throw 'Credential user does not match the selected service account.' }
             $credential = [System.Management.Automation.PSCredential]::new($canonicalAccount, $credential.Password)
-            $env:AIREQ_SCM_INSTALLER = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-            Assert-ConfigFile $env:AIREQ_SCM_CONFIG
-            Test-ServiceAccess $credential
-            Set-ControlDirectory $env:AIREQ_SCM_CONTROL $sid
-            New-Service -Name $name -BinaryPathName $env:AIREQ_SCM_IMAGE -StartupType Automatic -Credential $credential | Out-Null
+            # 先由系统安装器准备服务登录权，否则首次安装时 LogonUser 会在注册前失败。
+            Add-Type -AssemblyName System.Configuration.Install,System.ServiceProcess
+            $installer = [System.ServiceProcess.ServiceProcessInstaller]::new()
+            $installer.Context = [System.Configuration.Install.InstallContext]::new($null, [string[]]@('/logtoconsole=false'))
+            $installer.Account = 'User'
+            $installer.Username = $canonicalAccount
+            $installer.Password = $credential.GetNetworkCredential().Password
+            $state = @{}
+            try {
+                $installer.Install($state)
+                try {
+                    Test-ServiceAccess $credential
+                    Set-ControlDirectory $env:AIREQ_SCM_CONTROL $sid
+                    New-Service -Name $name -BinaryPathName $env:AIREQ_SCM_IMAGE -StartupType Automatic -Credential $credential | Out-Null
+                } catch {
+                    $installer.Rollback($state)
+                    throw
+                }
+                $installer.Commit($state)
+            } finally {
+                $installer.Dispose()
+            }
             $registration = Get-Registration
             if ($null -eq $registration -or $registration.PathName -cne $env:AIREQ_SCM_IMAGE -or $registration.StartMode -ne 'Auto') {
                 throw "Service $name was created but its automatic registration could not be confirmed."
@@ -273,15 +364,13 @@ try {
 
 let encodedCommand: string | undefined;
 
-type Action = "account" | "inspect" | "install" | "start" | "stop" | "uninstall";
+type Action = "session" | "account" | "inspect" | "install" | "start" | "stop" | "uninstall";
 
 async function powershell(
   action: Action,
   zone: Zone,
   parameters?: Record<string, string>,
 ): Promise<string> {
-  const systemRoot = process.env.SystemRoot;
-  if (!systemRoot) throw new Error("SystemRoot is required to locate Windows PowerShell");
   // A UTF-16 -EncodedCommand containing the whole script exceeds the Windows command-line limit.
   encodedCommand ??= Buffer.from(
     `
@@ -294,7 +383,7 @@ $reader = [IO.StreamReader]::new($gzip)
     "utf16le",
   ).toString("base64");
   const interactive = action === "install";
-  const command = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const command = powerShellPath();
   const child = Bun.spawn(
     [
       command,
@@ -331,7 +420,6 @@ $reader = [IO.StreamReader]::new($gzip)
 
 type WindowsRegistration = {
   PathName: string;
-  StartName: string;
   State: string;
   StartMode: string;
   ExitCode: number;
@@ -353,22 +441,10 @@ async function readRegistration(
   const result = await powershell("inspect", zone);
   if (!result) return undefined;
   const service = JSON.parse(result) as WindowsRegistration;
-  const match =
-    /^"([^"]+)" (aireq-(?:yellow|red)) --managed-run ([A-Za-z0-9_-]+) (?:"([^"]+)"|(S-1-5-21(?:-\d+){4}))$/.exec(
-      service.PathName,
-    );
-  if (
-    match &&
-    match[2] === serviceName(zone) &&
-    absoluteWindowsPath(match[1]!) &&
-    path.basename(match[1]!).toLowerCase() === helperName
-  ) {
-    const config = registeredConfig(`--managed-run ${match[3]}`, zone);
-    if (
-      config.configPath !== undefined
-        ? config.sid !== undefined && match[5] === config.sid
-        : match[4] && absoluteWindowsPath(match[4]) && match[4] === windowsLogPath(config.dataDir)
-    ) {
+  const match = parseWindowsImage(service.PathName, zone);
+  if (match) {
+    const config = registeredConfig(`--managed-run ${match.payload}`, zone);
+    if (match.sid === config.sid) {
       const state =
         service.State === "Running"
           ? "running"
@@ -380,14 +456,13 @@ async function readRegistration(
                 ? "stopped"
                 : "failed";
       const runtime =
-        config.configPath !== undefined && (service.ProcessId > 0 || state === "starting")
+        service.ProcessId > 0 || state === "starting"
           ? await readRuntime(config, service.ProcessId)
           : undefined;
       return {
         image: service.PathName,
         registration: {
-          config:
-            config.configPath === undefined ? { ...config, account: service.StartName } : config,
+          config,
           runtime,
           state,
           enabled: service.StartMode === "Auto",
@@ -410,23 +485,28 @@ async function changeRegistration(
 }
 
 export const windowsManager: ServiceManager = {
+  currentUser: (zone) => powershell("session", zone),
   async inspect(zone) {
     return (await readRegistration(zone))?.registration;
   },
   async install(config, executable, runtime) {
-    const helper = path.join(path.dirname(executable), helperName);
-    if (!absoluteWindowsPath(helper)) throw new Error("Windows 服务宿主需要绝对路径。");
-    if (!statSync(helper, { throwIfNoEntry: false })?.isFile()) {
-      throw new Error(`Windows service helper missing from the offline package: ${helper}`);
-    }
-    const sid = await powershell("account", config.zone, { AIREQ_SCM_ACCOUNT: config.account });
+    if (
+      !absoluteWindowsPath(executable) ||
+      !statSync(executable, { throwIfNoEntry: false })?.isFile()
+    )
+      throw new Error("Windows 服务需要可执行文件的绝对路径。");
+    const sid = await powershell("account", config.zone, { AIREQ_SCM_ACCOUNT: config.runAs });
     if (!/^S-1-5-21(?:-\d+){3}-\d{4,}$/.test(sid))
       throw new Error("服务需要已存在的非内置 Windows 本地或域账号。");
-    const image = `"${helper}" ${serviceName(config.zone)} --managed-run ${encodeConfig({ ...config, sid })} ${sid}`;
+    const image = windowsServiceImage(
+      executable,
+      config.zone,
+      encodeConfig({ ...config, sid }),
+      sid,
+    );
     await powershell("install", config.zone, {
-      AIREQ_SCM_ACCOUNT: config.account,
+      AIREQ_SCM_ACCOUNT: config.runAs,
       AIREQ_SCM_SID: sid,
-      AIREQ_SCM_HELPER: helper,
       AIREQ_SCM_EXECUTABLE: executable,
       AIREQ_SCM_IMAGE: image,
       AIREQ_SCM_CONFIG: config.configPath,

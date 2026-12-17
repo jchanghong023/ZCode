@@ -330,7 +330,7 @@ export interface HttpServerOptions {
   /** 启动时颁发给同实例 Vite 的转发凭据，仅用于在线名单 IP。 */
   webProxyToken?: string;
   /** 生产模式：托管 packages/web 构建产物并开启 SPA fallback。 */
-  staticRoot?: string;
+  staticRoot?: string | ReadonlyMap<string, string>;
   spaFallback?: boolean;
 }
 
@@ -370,12 +370,12 @@ function isPathDriveQualified(pathname: string): boolean {
 }
 
 async function resolveStaticFile(
-  staticRoot: string,
+  staticRoot: string | ReadonlyMap<string, string>,
   pathname: string,
   spaFallback: boolean,
 ): Promise<string | null> {
   if (isServicePath(pathname)) return null;
-  const root = resolve(staticRoot);
+
   const normalizedPathname = pathname === "/" ? "/index.html" : pathname;
   let relativePath: string;
   try {
@@ -392,6 +392,16 @@ async function resolveStaticFile(
   if (isPathDriveQualified(relativePath)) {
     return null;
   }
+  if (typeof staticRoot !== "string") {
+    // 内嵌包只按 Web 清单查找，绝不把请求路径交给文件系统。
+    if (relativePath.includes("\\") || relativePath.split("/").includes("..")) return null;
+    const key = relativePath.replace(/\/+$/, "");
+    if (staticRoot.has(key)) return key;
+    const index = key + "/index.html";
+    if (staticRoot.has(index)) return index;
+    return spaFallback && staticRoot.has("index.html") ? "index.html" : null;
+  }
+  const root = resolve(staticRoot);
   let candidate = resolve(root, relativePath);
   if (!isInsideDirectory(root, candidate)) {
     return null;
@@ -587,8 +597,9 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
     return c.text("WebSocket upgrade required", 400);
   });
 
-  if (options.staticRoot?.trim()) {
-    const staticRoot = options.staticRoot.trim();
+  const staticRoot =
+    typeof options.staticRoot === "string" ? options.staticRoot.trim() : options.staticRoot;
+  if (staticRoot) {
     app.get("*", async (c) => {
       const pathname = new URL(c.req.url).pathname;
       const filePath = await resolveStaticFile(staticRoot, pathname, options.spaFallback ?? true);
@@ -604,7 +615,7 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
         "Cache-Control",
         filePath.endsWith("index.html")
           ? "no-cache"
-          : /[/\\]assets[/\\][^/\\]+-[A-Za-z0-9_-]{8,}\.[^/\\]+$/.test(filePath)
+          : /(?:^|[/\\])assets[/\\][^/\\]+-[A-Za-z0-9_-]{8,}\.[^/\\]+$/.test(filePath)
             ? "public, max-age=31536000, immutable"
             : "public, max-age=0, must-revalidate",
       );
@@ -615,7 +626,9 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
       if (c.req.method === "HEAD") {
         return c.body(null);
       }
-      const content = await readFile(filePath);
+      const content = await readFile(
+        typeof staticRoot === "string" ? filePath : staticRoot.get(filePath)!,
+      );
       const body =
         encoding === "br"
           ? await compressBrotli(content, {

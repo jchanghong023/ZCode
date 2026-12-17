@@ -249,9 +249,13 @@ test("自由讨论跨工号共享，可停止、切换模型和续聊，后台�
     const shared = discussion(peer);
     await shared.enter();
     await shared.open(otherTitle);
+    // 列表选中先于历史加载；等第二个用户看到目标会话正文后再验证并发发送。
+    await expect(shared.message(otherTitle)).toBeVisible();
     await chat.send(slowPrompt);
     await expect(chat.stop).toBeEnabled({ timeout: 15_000 });
-    await shared.send("同目录另一条空闲会话可独立运行");
+    await shared.editor.fill("同目录另一条空闲会话可独立运行");
+    await expect(shared.sendButton).toBeEnabled();
+    await shared.editor.press("Enter");
     await expect(shared.message(defaultReply)).toBeVisible();
     const row = shared.row(longTitle);
     const title = row.getByText(longTitle, { exact: true });

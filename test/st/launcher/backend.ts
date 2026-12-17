@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { get } from "node:http";
 import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -117,12 +117,10 @@ type Zone = "yellow" | "red";
 type ZoneDirectories = {
   dataDir: string;
   workspace: string;
-  exchangeDir: string;
-  ompConfigRoot: string;
 };
 
 type ZoneStartup = {
-  pwd?: string;
+  dataDir?: string;
   computer?: boolean;
   appendAdmins?: string[];
 };
@@ -248,7 +246,7 @@ async function prepareZone(root: string, zone: Zone, env: NodeJS.ProcessEnv, pro
       import("../../../scripts/vidaimock.js"),
       import("../../anonymous-allowlist.js"),
     ]);
-  const { data, home, workspace, configRoot, exchange, sandbox } = developmentPaths(root, zone);
+  const { data, home, workspace, configRoot, sandbox } = developmentPaths(root, zone);
   const roaming = join(home, "AppData", "Roaming");
   const local = join(home, "AppData", "Local");
   const temporary = join(sandbox, "tmp");
@@ -282,11 +280,10 @@ async function prepareZone(root: string, zone: Zone, env: NodeJS.ProcessEnv, pro
     directories: {
       dataDir: data,
       workspace,
-      exchangeDir: exchange,
-      ompConfigRoot: configRoot,
     },
     env: {
       ...platformEnv(env),
+      OMP_CONFIG_ROOT: configRoot,
       HOME: home,
       USERPROFILE: home,
       APPDATA: roaming,
@@ -335,17 +332,13 @@ function startBackend(
   port: number,
   entry = ["packages/server/src/production/entry.ts"],
 ): StBackend {
-  const child = spawn(
-    process.execPath,
-    ["--no-env-file", ...entry, "--config", configPath],
-    {
-      cwd: repo,
-      env,
-      stdio: ["ignore", "pipe", "inherit"],
-      detached: !windows,
-      windowsHide: true,
-    },
-  );
+  const child = spawn(process.execPath, ["--no-env-file", ...entry, "--config", configPath], {
+    cwd: repo,
+    env,
+    stdio: ["ignore", "pipe", "inherit"],
+    detached: !windows,
+    windowsHide: true,
+  });
 
   // A different listener could claim the port after release. Probe only after this
   // child reports that its own production server has bound successfully.
@@ -474,7 +467,6 @@ export async function withManagedStDiscussion<T>(
     };
     const sdkEnv = {
       ...backendEnv,
-      OMP_CONFIG_ROOT: prepared.directories.ompConfigRoot,
       OMP_PROFILE: "glm",
     };
     stopDaemon = await startLeaseDaemon(sdkFixture, sdkEnv);
@@ -552,6 +544,13 @@ export async function withManagedStBackends(
     // Wait for each zone's writes before proceeding or removing the tree after a setup error.
     const yellowZone = await prepareZone(root, "yellow", env);
     const redZone = await prepareZone(root, "red", env);
+    // 在隔离环境挂载同一交接目录，应用仍使用生产的固定收发路径。
+    await symlink(
+      join(root, "exchange"),
+      join(yellowZone.directories.dataDir, "outbox"),
+      "junction",
+    );
+    await symlink(join(root, "exchange"), join(redZone.directories.dataDir, "inbox"), "junction");
     lifetime.throwIfAborted();
     const autoFixtures =
       env.ST_FILE_JSON === undefined && env.ST_FIXTURES_FILE === undefined

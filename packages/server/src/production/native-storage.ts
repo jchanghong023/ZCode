@@ -45,7 +45,7 @@ export class NativeStorage {
   private pending?: { committed: Array<() => void>; rolledBack: Array<(error: unknown) => void> };
   constructor(
     private readonly store: ProductionStore,
-    private readonly scope: "team" | "chat" | "discussion",
+    private readonly scope: "team" | "chat",
   ) {
     this.prefix = "native:" + scope + ":";
     store.db.exec(`

@@ -5,44 +5,17 @@ import { loadDeployment, physicalPath, type Deployment } from "../options.js";
 import {
   samePath,
   windowsControlDirectory,
-  type ManagedConfig,
   type RuntimeValues,
   type ServiceBinding,
   type ServiceRegistration,
 } from "./shared.js";
 
-export async function serviceDeployment(config: ManagedConfig, base: string): Promise<Deployment> {
-  if (config.configPath !== undefined) {
-    const deployment = await loadDeployment(config.configPath, "offline", base);
-    const windows = process.platform === "win32";
-    const account = windows ? deployment.account?.toLowerCase() : deployment.account;
-    const registered = windows ? config.account.toLowerCase() : config.account;
-    if (deployment.zone !== config.zone || account !== registered) {
-      throw new Error(
-        `${config.configPath}: zone 或 account 与服务登记不符；更改身份须先卸载再安装。`,
-      );
-    }
-    return deployment;
+export async function serviceDeployment(config: ServiceBinding, base: string): Promise<Deployment> {
+  const deployment = await loadDeployment(config.configPath, "offline", base);
+  if (deployment.zone !== config.zone) {
+    throw new Error(`${config.configPath}: zone 与服务登记不符；更改区须先卸载再安装。`);
   }
-  return {
-    configPath: "",
-    account: config.account,
-    zone: config.zone,
-    root: config.dataDir,
-    workspace: config.workspace,
-    discussionDirectory: config.workspace,
-    profile: config.profile,
-    host: config.host,
-    port: config.apiPort,
-    webPort: config.apiPort,
-    exchange:
-      config.exchangeDir ?? join(config.dataDir, config.zone === "red" ? "inbox" : "outbox"),
-    ompConfigRoot: config.ompConfigRoot,
-    cloud: config.zone === "red" ? "disabled" : config.useClouddragon ? "real" : "mock",
-    localTuiHistory: config.zone === "yellow",
-    appendAdmins: [],
-    computer: false,
-  };
+  return deployment;
 }
 
 async function sameFile(first: string, second: string): Promise<boolean> {
@@ -59,32 +32,27 @@ async function sameFile(first: string, second: string): Promise<boolean> {
 }
 
 export async function assertNoConflict(
-  config: ManagedConfig,
+  config: ServiceBinding,
   values: RuntimeValues,
   peer: ServiceRegistration | undefined,
   base: string,
 ): Promise<void> {
   if (!peer) return;
-  if (
-    config.configPath !== undefined &&
-    peer.config.configPath !== undefined &&
-    (await sameFile(config.configPath, peer.config.configPath))
-  ) {
+  if (await sameFile(config.configPath, peer.config.configPath)) {
     throw new Error("红区和黄区不能登记同一个配置文件（configPath）。");
   }
   // At startup both workers publish their validated candidate before this check.
   // Once either worker is running, comparing its edited YAML would miss conflicts.
   const active = peer.state === "running" || peer.state === "starting" || peer.state === "stopping";
   const actual = active ? peer.runtime : undefined;
-  if (peer.config.configPath !== undefined && peer.state === "running" && !actual) {
+  if (peer.state === "running" && !actual) {
     throw new Error("无法读取另一区正在运行的服务配置，不能确认两区隔离。");
   }
   const other =
     actual ??
-    (await serviceDeployment(peer.config, base).catch((error: unknown) => {
+    (await serviceDeployment(peer.config, base).catch(() => {
       // A broken or unreadable peer file cannot start. Its worker will perform
       // the same check using our published values if that file is repaired.
-      if (peer.config.configPath === undefined) throw error;
       return undefined;
     }));
   if (other) {

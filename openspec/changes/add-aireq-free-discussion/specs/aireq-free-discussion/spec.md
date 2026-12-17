@@ -6,11 +6,11 @@
 
 ### Requirement: 唯一工作目录
 
-开发与生产服务 SHALL 支持可选的 `--pwd <目录>`，仅用于 AIReq 自由讨论。未指定时使用启动时的当前工作目录。前端不显示目录字段、不提供选择器，也不能覆盖服务端目录。
+开发与生产服务 SHALL 使用实际数据目录下的 discussion 作为自由讨论唯一工作目录。前端不显示目录字段、不提供选择器，也不能覆盖服务端目录。
 
 #### Scenario: Windows 目录含空格
 
-- **WHEN** 在 Windows 上以 `--pwd "D:\Team Files\exports"` 启动，目录尚不存在
+- **WHEN** 在 Windows 上使用含空格的数据目录，discussion 目录尚不存在
 - **THEN** 自动创建完整目录，所有自由讨论使用该目录。普通 Chat、IR 讨论及项目工具的目录选择保持原状。
 
 #### Scenario: 无法建立目录

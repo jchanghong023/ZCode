@@ -19,7 +19,7 @@ import {
   developmentPaths,
   loadDeployment,
   parseDeploymentArgs,
-  prepareDiscussionDirectory,
+  prepareDirectories,
   productionHelp,
   resolveConfigPath,
 } from "../packages/server/src/production/options.js";
@@ -45,7 +45,7 @@ export async function launch(mode: "dev" | "prod", args = process.argv.slice(2))
     return;
   }
   const deployment = await loadDeployment(resolveConfigPath(config, root), mode, root);
-  deployment.discussionDirectory = await prepareDiscussionDirectory(deployment.discussionDirectory);
+  await prepareDirectories(deployment);
 
   const homeEnv = mode === "dev" ? await prepareDevelopment(deployment) : {};
   const proxyToken = randomBytes(32).toString("hex");
@@ -120,7 +120,7 @@ export async function launch(mode: "dev" | "prod", args = process.argv.slice(2))
 }
 
 async function prepareDevelopment(deployment: Deployment) {
-  const { home, configRoot } = developmentPaths(deployment.devRoot!, deployment.zone);
+  const { home, configRoot } = developmentPaths(deployment.developmentRoot!, deployment.zone);
   const bunCache = process.env.BUN_INSTALL_CACHE_DIR || join(homedir(), ".bun", "install", "cache");
   await Promise.all([
     mkdir(home, { recursive: true }),
@@ -150,6 +150,7 @@ async function prepareDevelopment(deployment: Deployment) {
   }
   await ensureVidaiMock(root);
   return {
+    OMP_CONFIG_ROOT: configRoot,
     HOME: home,
     USERPROFILE: home,
     BUN_INSTALL_CACHE_DIR: bunCache,

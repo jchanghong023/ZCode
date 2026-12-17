@@ -1,3 +1,4 @@
+import { seedAnonymousAllowlist } from "../anonymous-allowlist.js";
 import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, toNamespacedPath } from "node:path";
@@ -159,10 +160,14 @@ function prompts(rows: ConversationSnapshot["rows"]["window"]) {
 
 it("固定目录的原生日志可往返续写，准入、写入占用、回执与 IR 入口相互隔离", async () => {
   await withManagedStDiscussion(sdkFixture, async ({ root, sdkEnv, restart }) => {
-    const a = join(root, "Discussion A");
+    const dataA = join(root, "Discussion A");
+    const dataB = join(root, "Discussion B");
+    seedAnonymousAllowlist(dataA);
+    seedAnonymousAllowlist(dataB);
+    const a = join(dataA, "discussion");
     const childOfA = join(a, "child");
     const similarToA = `${a} prefix`;
-    const b = join(root, "Discussion B");
+    const b = join(dataB, "discussion");
     await Promise.all([childOfA, similarToA].map((dir) => mkdir(dir, { recursive: true })));
     await writeFile(join(a, "only-a-marker.txt"), "in A");
     await writeFile(join(childOfA, "child-marker.txt"), "outside exact workspace identity");
@@ -191,7 +196,7 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
     await sdk("seed", similarToA, "与目录 A 同前缀的历史");
     const tui = journals.at(-1)!;
     const { origin: originA, output: closedOperations } = await restart({
-      pwd: a,
+      dataDir: dataA,
       appendAdmins: [temporaryAdministrator],
     });
     expect(closedOperations).toContain("浏览器操作：关闭，计算机操作：关闭");
@@ -486,12 +491,12 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
       }
 
       await closeClients();
-      const pwdFile = join(root, "not a discussion directory");
-      await writeFile(pwdFile, "must not be changed");
-      await expect(restart({ pwd: pwdFile })).rejects.toThrow(/后端意外退出/);
-      expect(await readFile(pwdFile, "utf8")).toBe("must not be changed");
+      const blockedRoot = join(root, "not a discussion directory");
+      await writeFile(blockedRoot, "must not be changed");
+      await expect(restart({ dataDir: blockedRoot })).rejects.toThrow(/后端意外退出/);
+      expect(await readFile(blockedRoot, "utf8")).toBe("must not be changed");
       const { origin: originB, output: enabledOperations } = await restart({
-        pwd: b,
+        dataDir: dataB,
         computer: true,
       });
       expect(enabledOperations).toContain("浏览器操作：开启，计算机操作：开启");
@@ -530,7 +535,7 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
       });
       await sdk("resume", a, journals[0]!.file, "刷新二十名之外的原会话");
 
-      const { origin: restoredOrigin } = await restart({ pwd: a });
+      const { origin: restoredOrigin } = await restart({ dataDir: dataA });
       const restored = await connect(restoredOrigin, bob);
       const restoredRows = await recent(restored, a);
       expect(restoredRows).toHaveLength(20);

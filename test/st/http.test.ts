@@ -164,7 +164,7 @@ describe("ST public HTTP contract", () => {
       const storage = join(dataRoot, "published-files");
       const zipPath = join(workspace, "bundle.zip");
       const title = "Chat file plain text";
-      const setup = { pwd: workspace };
+      const setup = {};
 
       await Promise.all([writeFile(source, original), writeFile(join(workspace, emptyName), empty)]);
       const [journal] = await runFileSdk<DiscussionJournal[]>(sdkEnv, "seed", workspace, title);

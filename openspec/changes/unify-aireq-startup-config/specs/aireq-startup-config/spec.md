@@ -21,7 +21,7 @@
 #### Scenario: 禁止隐式覆盖
 
 - **WHEN** 外部环境或 `.env` 设置了端口、区、地址、目录、云龙模式或生产操作开关
-- **THEN** 应用的部署值仍取自所选文件及字段默认值。原有 `-P`、`--zone`、`--pwd`、`--append-admin`、`--computer` 等单项参数和额外位置参数均拒绝，提示使用文件中的对应字段。
+- **THEN** 应用的部署值仍取自所选文件及字段默认值。原有 `-P`、`--zone`、`--append-admin`、`--computer` 等单项参数和额外位置参数均拒绝，提示使用文件中的对应字段。
 
 #### Scenario: 无效输入
 
@@ -39,18 +39,18 @@
 
 #### Scenario: 确定工作目录
 
-- **WHEN** 配置 `workspace`、`pwd`、`dataDir`、`exchangeDir`
-- **THEN** `workspace` 是服务工作目录，`pwd` 只指定自由讨论目录，缺省跟随有效 `workspace`；缺失的 `pwd` 目录递归创建并核对可读写，文件冲突或不可用则启动失败。不改变个人 Chat、项目工具或 IR 目录，不把 `pwd` 当作工具沙箱。生产 `exchangeDir` 默认是数据目录下黄区 `outbox` 或红区 `inbox`。
+- **WHEN** 配置 `dataDir` 和可选的 `workspace`
+- **THEN** 生产工作目录默认为 `dataDir/workspace`，自由讨论固定在 `dataDir/discussion`；启动创建所需目录，冲突或不可用则失败。黄区交接使用数据目录下的 outbox，红区使用 inbox。
 
 #### Scenario: 生产运行
 
 - **WHEN** 使用源码生产、离线前台或系统服务启动
-- **THEN** 源码生产缺省 `workspace` 为仓库根、`dataDir` 为仓库下 `.zcode-runtime/<区>`；离线部署显式配置 `dataDir` 和 `workspace`，数据目录位于程序目录之外。`profile` 与 `ompConfigRoot` 选择 OMP 配置及根，未指定时使用运行账号的 OMP 原生默认解析，显式值优先。`computer` 仅用于源码生产，默认关闭，其他模式不能借此打开真实桌面操作。
+- **THEN** 源码生产缺省 `dataDir` 为仓库下 `.zcode-runtime/<区>`；离线部署显式配置 `dataDir`，数据目录位于程序目录之外。`profile` 选择 OMP 配置，配置根按运行用户的 OMP 原生规则解析。`computer` 仅用于源码生产，默认关闭，其他模式不能借此打开真实桌面操作。
 
 #### Scenario: 开发与自动化隔离
 
 - **WHEN** 使用开发入口或运行自动化验收
-- **THEN** 开发使用 `devRoot`（默认仓库下 `.zcode-runtime/dev`）内分区隔离的数据、工作目录、用户目录与 OMP 配置，共用开发交接目录，模型只接本地 VidaiMock。开发不应用生产专属 `profile`、`ompConfigRoot`、`computer`、`dataDir`、`workspace`、`exchangeDir`，发现时明确提示这些字段不生效。生产不使用 `devRoot`。自动化启动显式选择独立临时文件及目录，不读取本机 `aireq.yaml` 或真实模型凭据。
+- **THEN** 开发使用配置文件所在目录下的 `.zcode-runtime/dev` 内分区隔离的数据、工作目录、用户目录与 OMP 配置，共用开发交接目录，模型只接本地 VidaiMock。开发不应用生产专属 `profile`、`computer`、`dataDir`、`workspace`，发现时明确提示这些字段不生效。自动化启动显式选择独立临时文件及目录，不读取本机 `aireq.yaml` 或真实模型凭据。
 
 #### Scenario: 云龙与启动管理员
 
@@ -59,11 +59,11 @@
 
 ### Requirement: 系统服务绑定配置路径
 
-Windows 和 Linux 的 `install` SHALL 记录所选文件的绝对路径、区和服务账号身份，不把运行选项快照当作新服务的配置来源。仍按区注册，每区最多一个服务。`account` 仅安装及核对服务身份时使用，Windows 密码仍通过系统安全提示输入。服务账号须能读配置，但不能借配置改写系统注册身份。
+Windows 和 Linux 的 `install` SHALL 记录所选文件的绝对路径、区和服务账号身份，不把运行选项快照当作新服务的配置来源。仍按区注册，每区最多一个服务。安装自动绑定当前用户，YAML 不允许指定用户或 OMP 根，Windows 密码仍通过系统安全提示输入。服务账号须能读配置，但不能借配置改写系统注册身份。
 
 #### Scenario: 重启加载文件
 
-- **WHEN** 安装后修改 `pwd` 或监听端口，再手动重启或随系统启动
+- **WHEN** 安装后修改 `dataDir` 或监听端口，再手动重启或随系统启动
 - **THEN** 服务按已登记的路径重读并校验，启动后报告实际值，不要求重新安装。运行中修改文件不热更新，重复 `start` 不重启已有进程。修改区、账号或所绑定的路径须重新注册。
 
 #### Scenario: 双区同时部署
@@ -76,7 +76,12 @@ Windows 和 Linux 的 `install` SHALL 记录所选文件的绝对路径、区和
 - **WHEN** 已注册服务的配置被删除、损坏或无法读取
 - **THEN** 新启动明确失败，不沿用旧值；`status`、`stop`、`uninstall` 仍可用登记路径定位原服务，不依赖成功解析 YAML。卸载不删除数据或配置文件。
 
-#### Scenario: 升级旧注册
+#### Scenario: 安装服务
 
-- **WHEN** 旧版系统服务仅持有安装快照，尚未重新注册为文件模式
-- **THEN** 保留原区、单端口及原有启停和管理能力，不自动接管旁边的 YAML；通过匹配区的配置选择旧注册，状态明确提示旧模式。切换时先卸载旧注册再安装，不迁移或删除业务数据。新注册不得回退快照模式。
+- **WHEN** 用户以提升权限安装服务
+- **THEN** Windows 绑定当前交互会话的本地或域用户，允许其属于管理员组；Linux 绑定 sudo 发起普通用户。无法识别时拒绝安装，不回退到提权账号、内置账号或 root。仅接受绑定配置路径的服务注册。
+
+#### Scenario: Windows 管理员组成员注册当前账号
+
+- **WHEN** 当前桌面用户是管理员组成员并在系统提示中输入匹配的登录凭据
+- **THEN** 内置 install 校验路径和 SID，按需准备服务登录权限并注册自动启动的 Windows 服务；start 启动后 status 显示实际身份及监听信息。凭据取消、身份不符、路径可被第三方替换或权限不足不得报告安装成功，不创建计划任务。

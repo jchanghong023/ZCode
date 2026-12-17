@@ -26,7 +26,7 @@ const zipName = "bundle.zip";
 // 使用独立于 Playwright 全局服务的真实双端口实例，测试中途重启不会影响其他场景。
 async function newRestartableChat() {
   const root = await realpath(await mkdtemp(join(e2eRoot(), "downloads-restart-")));
-  const paths = developmentPaths(root, "yellow");
+  const paths = developmentPaths(join(root, ".zcode-runtime/dev"), "yellow");
   seedAnonymousAllowlist(paths.data);
   const host = "127.0.0.1";
   const reserve = () => Bun.listen({ hostname: host, port: 0, socket: { data() {} } });
@@ -40,7 +40,6 @@ async function newRestartableChat() {
       host,
       apiPort: backend.port,
       webPort: web.port,
-      devRoot: ".",
     }));
   } finally {
     backend.stop();

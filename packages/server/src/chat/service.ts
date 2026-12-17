@@ -82,8 +82,6 @@ function chatFiles(agent: NativeZCodeAgentService): Pick<WebFileService, "search
 export function createWebChatServices(
   workspacePath: string,
   production: ProductionNativeOptions,
-  localTuiHistory = false,
-  discussionOnly = false,
 ): ServiceCollection {
   const runtime = new SessionRuntime();
   const agent = new NativeZCodeAgentService(
@@ -96,10 +94,9 @@ export function createWebChatServices(
         const { clientId, discussion } = connection;
         return discussion ? `discussion:${discussion.employeeId}:${clientId}` : clientId;
       },
-      discussionOnly,
       discussionDirectory: () => browser.getStore()?.discussion?.directory,
       resolveDirectory: (path) => resolveChatDirectory(workspacePath, path),
-      tuiHistory: localTuiHistory ? production.engine.tuiChatHistory() : undefined,
+      tuiHistory: production.engine.tuiChatHistory(),
     },
     production,
   );

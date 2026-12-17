@@ -8,7 +8,8 @@ import {
   developmentPaths,
   loadDeployment,
   parseDeploymentArgs,
-  prepareDiscussionDirectory,
+  prepareDirectories,
+  prepareWorkingDirectory,
   resolveConfigPath,
 } from "../../packages/server/src/production/options.js";
 
@@ -69,15 +70,9 @@ it("uses the explicit file without merging, and resolves paths relative to the s
   await writeConfig("zone: red\napiPort: 8200\ncomputer: true\n", base);
   const directory = join(root, "部署 配置");
   const path = await writeConfig(
-    [
-      'workspace: "./Team Files/work"',
-      'pwd: "./讨论 文件"',
-      'dataDir: "../App Data"',
-      'exchangeDir: "./Exchange Files"',
-      'ompConfigRoot: "./OMP Files"',
-      "profile: glm",
-      "webPort: 1",
-    ].join("\n"),
+    ['workspace: "./Team Files/work"', 'dataDir: "../App Data"', "profile: glm", "webPort: 1"].join(
+      "\n",
+    ),
     directory,
     "custom config.yaml",
   );
@@ -90,10 +85,9 @@ it("uses the explicit file without merging, and resolves paths relative to the s
     computer: false,
     profile: "glm",
     workspace: join(directory, "Team Files", "work"),
-    discussionDirectory: join(directory, "讨论 文件"),
+    discussionDirectory: join(root, "App Data", "discussion"),
     root: join(root, "App Data"),
-    exchange: join(directory, "Exchange Files"),
-    ompConfigRoot: join(directory, "OMP Files"),
+    exchange: join(root, "App Data", "outbox"),
   });
   expect(resolveConfigPath("Config Files/another.yaml", base)).toBe(
     resolve("Config Files", "another.yaml"),
@@ -115,7 +109,7 @@ it.runIf(process.platform === "win32")(
     expect(await loadDeployment(selected, "prod", root)).toMatchObject({
       configPath: path,
       workspace,
-      discussionDirectory: workspace,
+      discussionDirectory: join(root, ".zcode-runtime", "yellow", "discussion"),
     });
   },
 );
@@ -138,11 +132,7 @@ it.each([
   ["--apiPort", "apiPort"],
   ["--webPort", "webPort"],
   ["--data-dir", "dataDir"],
-  ["--exchange-dir", "exchangeDir"],
   ["--workspace", "workspace"],
-  ["--pwd", "pwd"],
-  ["--account", "account"],
-  ["--omp-config-root", "ompConfigRoot"],
   ["--computer", "computer"],
   ["--use-clouddragon", "useClouddragon"],
   ["--append-admin", "appendAdmins"],
@@ -175,10 +165,10 @@ it("exits unsuccessfully for an old launch flag before reading the file", () => 
   expect(output).not.toMatch(/Web 服务已启动|Listening/);
 });
 
-it("ignores inherited deployment settings and .env, and keeps relative pwd beside --config", async () => {
+it("ignores inherited deployment settings and .env, and keeps relative dataDir beside --config", async () => {
   const configDir = join(root, "Team 配置");
   const discussion = "Team %PWD_TEST% & Files";
-  await writeConfig(`pwd: ${JSON.stringify(discussion)}\n`, configDir, "team config.yaml");
+  await writeConfig(`dataDir: ${JSON.stringify(discussion)}\n`, configDir, "team config.yaml");
   await writeFile(join(configDir, discussion), "not a directory");
   const caller = join(root, "caller");
   await mkdir(caller);
@@ -199,14 +189,14 @@ it("ignores inherited deployment settings and .env, and keeps relative pwd besid
     },
   );
   expect(status).toBeGreaterThan(0);
-  expect(output).toContain("pwd");
+  expect(output).toContain("自由讨论工作目录");
   expect(output).toContain(join(configDir, discussion));
   expect(output).not.toMatch(/Web 服务已启动|Listening/);
   await expect(stat(join(caller, discussion))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("rejects invalid YAML at startup without preparing directories or listening", async () => {
-  const path = await writeConfig("zone: yellow\nzone: red\npwd: ./should-not-exist\n");
+  const path = await writeConfig("zone: yellow\nzone: red\ndataDir: ./should-not-exist\n");
   const { status, output } = launch("dev", root, ["--config", path]);
   expect(status).toBeGreaterThan(0);
   expect(output).toContain(path);
@@ -262,10 +252,8 @@ it.each([
   ["zone", '""'],
   ["host", "true"],
   ["workspace", "[]"],
-  ["pwd", '"  "'],
+  ["自由讨论工作目录", '"  "'],
   ["dataDir", "17"],
-  ["exchangeDir", "null"],
-  ["ompConfigRoot", "false"],
   ["computer", '"false"'],
   ["useClouddragon", '"true"'],
   ["appendAdmins", "g12345678"],
@@ -297,8 +285,11 @@ it.each([
     appendAdmins: [],
   });
   if (mode === "dev") {
-    const devRoot = join(root, ".zcode-runtime", "dev");
-    expect(options).toMatchObject({ devRoot, root: join(devRoot, "yellow", "data") });
+    const developmentRoot = join(root, ".zcode-runtime", "dev");
+    expect(options).toMatchObject({
+      developmentRoot,
+      root: join(developmentRoot, "yellow", "data"),
+    });
   }
   expect(await load("zone: red\n", mode)).toMatchObject({ zone: "red", webPort, port });
 });
@@ -332,11 +323,13 @@ it("uses only apiPort for offline deployment", async () => {
   await expect(load(`${yaml}apiPort: 9337\n`, "offline")).rejects.toThrow("apiPort");
 });
 
-it("requires offline workspace and an explicit dataDir outside the program directory", async () => {
+it("requires only an explicit dataDir outside the program directory", async () => {
   const base = join(root, "program");
   const check = async (yaml: string) =>
     loadDeployment(await writeConfig(yaml, base), "offline", base);
-  await expect(check("dataDir: ../data\n")).rejects.toThrow("workspace");
+  expect(await check("dataDir: ../data\n")).toMatchObject({
+    workspace: join(root, "data", "workspace"),
+  });
   await expect(check("workspace: ./work\n")).rejects.toThrow("dataDir");
   await expect(check("workspace: ./work\ndataDir: .\n")).rejects.toThrow("dataDir");
   await expect(check("workspace: ./work\ndataDir: ./data\n")).rejects.toThrow("dataDir");
@@ -347,7 +340,7 @@ it("requires offline workspace and an explicit dataDir outside the program direc
   );
   expect(await check("workspace: ./work\ndataDir: ../program-data\n")).toMatchObject({
     workspace: join(base, "work"),
-    discussionDirectory: join(base, "work"),
+    discussionDirectory: join(root, "program-data", "discussion"),
     root: join(root, "program-data"),
   });
 });
@@ -358,40 +351,34 @@ it.each(["yellow", "red"] as const)(
     const path = await writeConfig(`zone: ${zone}\n`, join(root, "configs"));
     const data = join(root, ".zcode-runtime", zone);
     expect(await loadDeployment(path, "prod", root)).toMatchObject({
-      workspace: root,
-      discussionDirectory: root,
+      workspace: join(data, "workspace"),
+      discussionDirectory: join(data, "discussion"),
       root: data,
       exchange: join(data, zone === "yellow" ? "outbox" : "inbox"),
-      localTuiHistory: zone === "yellow",
     });
   },
 );
 
-it("prepares only the explicitly selected free-discussion directory, after loading", async () => {
-  const workspace = join(root, "personal chat");
-  const target = join(root, "Team Files", "exports");
-  const yaml = 'workspace: "./personal chat"\n';
-  expect(await load(yaml)).toMatchObject({ workspace, discussionDirectory: workspace });
-  const selected = await load(`${yaml}pwd: "./Team Files/exports"\n`);
-  expect(selected).toMatchObject({ workspace, discussionDirectory: target });
-  await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
-
-  const directory = await prepareDiscussionDirectory(selected.discussionDirectory);
+it("creates separate workspace and discussion directories under dataDir", async () => {
+  const config = await load("dataDir: './Team Files'");
+  const target = join(root, "Team Files", "discussion");
+  const workspace = join(root, "Team Files", "workspace");
+  expect(config).toMatchObject({ workspace, discussionDirectory: target });
+  await prepareDirectories(config);
   expect((await stat(target)).isDirectory()).toBe(true);
-  expect(directory).toBe(await realpath(target));
-  await expect(stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
-
+  expect((await stat(workspace)).isDirectory()).toBe(true);
+  const directory = await realpath(target);
   const alias = join(root, "Alias");
   await symlink(target, alias, "junction");
-  expect(await prepareDiscussionDirectory(alias)).toBe(directory);
+  expect(await prepareWorkingDirectory(alias, "自由讨论工作目录")).toBe(directory);
 });
 
-it("reports the pwd path and filesystem cause when it cannot be prepared", async () => {
+it("reports the discussion path and filesystem cause when it cannot be prepared", async () => {
   const path = join(root, "existing-file");
   await writeFile(path, "not a directory");
   const nested = join(path, "exports");
-  const rejected = prepareDiscussionDirectory(nested);
-  await expect(rejected).rejects.toThrow("pwd");
+  const rejected = prepareWorkingDirectory(nested, "自由讨论工作目录");
+  await expect(rejected).rejects.toThrow("自由讨论工作目录");
   await expect(rejected).rejects.toMatchObject({
     message: expect.stringContaining(nested),
     cause: expect.objectContaining({ code: expect.any(String) }),
@@ -400,88 +387,67 @@ it("reports the pwd path and filesystem cause when it cannot be prepared", async
 
 it("isolates development work, data, homes and OMP setup by zone while sharing exchange", async () => {
   const configDir = join(root, "configs");
-  const devRoot = join(root, "dev sandbox");
+  const developmentRoot = join(configDir, ".zcode-runtime/dev");
   for (const zone of ["yellow", "red"] as const) {
-    const path = await writeConfig(
-      `zone: ${zone}\ndevRoot: '../dev sandbox'\n`,
-      configDir,
-      `${zone}.yaml`,
-    );
+    const path = await writeConfig(`zone: ${zone}\n`, configDir, `${zone}.yaml`);
     const options = await loadDeployment(path, "dev", root);
-    const paths = developmentPaths(devRoot, zone);
+    const paths = developmentPaths(developmentRoot, zone);
     expect(paths).toMatchObject({
-      data: join(devRoot, zone, "data"),
-      home: join(devRoot, zone, "home"),
-      workspace: join(devRoot, zone, "workspace"),
-      configRoot: join(devRoot, zone, "omp"),
-      exchange: join(devRoot, "exchange"),
+      data: join(developmentRoot, zone, "data"),
+      home: join(developmentRoot, zone, "home"),
+      workspace: join(developmentRoot, zone, "workspace"),
+      configRoot: join(developmentRoot, zone, "omp"),
+      exchange: join(developmentRoot, "exchange"),
     });
     expect(options).toMatchObject({
-      devRoot,
+      developmentRoot,
       root: paths.data,
       workspace: paths.workspace,
-      discussionDirectory: paths.workspace,
-      ompConfigRoot: paths.configRoot,
+      discussionDirectory: join(paths.data, "discussion"),
       exchange: paths.exchange,
       computer: false,
     });
     expect(options.profile).toBeUndefined();
   }
-  await expect(stat(devRoot)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(developmentRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("reports ignored production settings in dev before preparing dependencies", async () => {
   const path = await writeConfig(
     [
       "profile: production-only",
-      "ompConfigRoot: ./production-omp",
       "computer: true",
       "dataDir: ./production-data",
       "workspace: ./production-work",
-      "exchangeDir: ./production-exchange",
-      "pwd: ./blocked",
     ].join("\n"),
   );
-  await writeFile(join(root, "blocked"), "not a directory");
+  await mkdir(join(root, ".zcode-runtime/dev/yellow/data"), { recursive: true });
+  await writeFile(join(root, ".zcode-runtime/dev/yellow/data/discussion"), "not a directory");
   const { status, output } = launch("dev", root, ["--config", path]);
   expect(status).toBeGreaterThan(0);
-  for (const field of [
-    "profile",
-    "ompConfigRoot",
-    "computer",
-    "dataDir",
-    "workspace",
-    "exchangeDir",
-  ]) {
+  for (const field of ["profile", "computer", "dataDir", "workspace"]) {
     expect(output).toContain(field);
   }
-  expect(output).toContain("pwd");
+  expect(output).toContain("自由讨论工作目录");
   expect(output).not.toContain("production-only");
   await expect(stat(join(root, "production-work"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("selects the requested production profile, OMP root, and computer opt-in", async () => {
+it("selects the requested production profile, and computer opt-in", async () => {
   expect(await load("{}\n")).toMatchObject({ computer: false });
-  expect(
-    await load("profile: glm\nompConfigRoot: ./omp\ncomputer: true\ndevRoot: ./dev-only\n"),
-  ).toMatchObject({
+  expect(await load("profile: glm\ncomputer: true\n")).toMatchObject({
     profile: "glm",
-    ompConfigRoot: join(root, "omp"),
     computer: true,
     root: join(root, ".zcode-runtime", "yellow"),
-    workspace: root,
+    workspace: join(root, ".zcode-runtime", "yellow", "workspace"),
   });
 });
 
-it.each(["127.0.0.1", "::1", "192.168.1.2"])(
-  "preserves yellow-zone TUI history with host %s",
-  async (host) => {
-    expect(await load(`host: ${JSON.stringify(host)}\n`)).toMatchObject({
-      host,
-      localTuiHistory: true,
-    });
-  },
-);
+it.each(["127.0.0.1", "::1", "192.168.1.2"])("honors explicit host %s", async (host) => {
+  expect(await load(`host: ${JSON.stringify(host)}\n`)).toMatchObject({
+    host,
+  });
+});
 
 it("defaults to offline CloudDragon in yellow, and only allows file imports in red", async () => {
   expect((await load("{}\n")).cloud).toBe("mock");

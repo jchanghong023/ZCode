@@ -137,7 +137,6 @@ type StandaloneChat = {
   resolveDirectory(path: string): Promise<string>;
   tuiHistory?: TuiChatHistory;
   discussionDirectory?: () => string | undefined;
-  discussionOnly?: boolean;
 };
 const BUILTIN_COMMANDS = [
   {
@@ -328,7 +327,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   ) {
     this.storage = new NativeStorage(
       production.store,
-      standalone?.discussionOnly ? "discussion" : standalone ? "chat" : "team",
+      standalone ? "chat" : "team",
     );
     this.recentChatSessionsChanged = standalone ? new Emitter() : undefined;
     this.storage.restore(runtime.sessions, this.commandResults, this.uploads, this.attachments);
@@ -361,9 +360,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   }
 
   private discussionDirectory(): string | undefined {
-    const directory = this.standalone?.discussionDirectory?.();
-    if (!directory && this.standalone?.discussionOnly) throw this.sessionUnavailable();
-    return directory;
+    return this.standalone?.discussionDirectory?.();
   }
 
   private assertDiscussionWorkspace(

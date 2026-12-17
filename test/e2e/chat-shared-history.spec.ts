@@ -717,7 +717,7 @@ test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可
     await expect(group.getByRole("button", { name: first, exact: true })).toBeVisible();
   }
 
-  await test.step("已确认可读的个人原生日志不对红区和 AIReq 开放", async () => {
+  await test.step("红区也可打开和续写原生日志，两区业务讨论均不可读取", async () => {
     const red = e2ePaths("red");
     const redFile = join(red.agentSessions, relative(agentSessions, tuiOriginal.file));
     await mkdir(toNamespacedPath(dirname(redFile)), { recursive: true });
@@ -774,14 +774,18 @@ test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可
           .first()
           .or(recent.getByText("发送消息后，会话会显示在这里。", { exact: true })),
       ).toBeVisible();
-      await expect(recent.getByRole("button", { name: tuiPrompt, exact: true })).toHaveCount(0);
-      await expect(recent.getByRole("heading", { name: tuiDirectory, exact: true })).toHaveCount(0);
-      const [redChat, business] = await Promise.all([
-        openEntry("red", "/ws/chat"),
+      await tui.open(tuiPrompt);
+      await expect(tui.message(webContinuesTui)).toBeVisible();
+      const redPrompt = "Red Web continues the original terminal journal";
+      await tui.send(redPrompt);
+      await tui.expectTurn(redPrompt, 2);
+      await oneJournal(tuiDirectory, [tuiPrompt, webContinuesTui, redPrompt]);
+      const [redBusiness, business] = await Promise.all([
+        openEntry("red", "/ws"),
         openEntry("yellow", "/ws"),
       ]);
       await Promise.all(
-        [redChat, business].flatMap((entry) => [
+        [redBusiness, business].flatMap((entry) => [
           expect(entry.subscribeConversationV4(target)).rejects.toThrow(/会话不存在或当前无法访问/),
           expect(entry.conversationRowsRangeV4(range)).rejects.toThrow(/会话不存在或当前无法访问/),
         ]),

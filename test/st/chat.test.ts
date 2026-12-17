@@ -1366,7 +1366,6 @@ function expectFragmentedDelivery(
 }
 
 it("fragments online and snapshot payloads without publishing snapshots to other subscriptions", async () => {
-  // 红区不加载共用 TUI 日志；显式重同步不会和日志变化产生的全体订阅恢复混在一起。
   const origin = requireRedOrigin();
   const client = await connectChatST(undefined, origin);
   const other = await connectChatST(client.clientId, origin);
@@ -1394,7 +1393,14 @@ it("fragments online and snapshot payloads without publishing snapshots to other
       secondWires.push(frame),
     );
     second = await openNativeSession(otherService, other.clientId, target.sessionId, target);
+    // 两区均会在原生日志变化时广播恢复帧；只对日志稳定后第二个订阅的显式重同步检查隔离。
+    const priorCount = firstWires.length;
+    const fromSecond = secondWires.length;
     const recovered = await second.snapshot();
+    expect(firstWires.length).toBe(priorCount);
+    const requested = secondWires
+      .slice(fromSecond)
+      .map((frame) => conversationTopicWireFrameSchema.parse(frame));
     expect(recovered.rows.window.some((row) => row.kind === "userInput" && row.text === text)).toBe(
       true,
     );
@@ -1402,7 +1408,7 @@ it("fragments online and snapshot payloads without publishing snapshots to other
 
     const firstFrames = firstWires.map((frame) => conversationTopicWireFrameSchema.parse(frame));
     const secondFrames = secondWires.map((frame) => conversationTopicWireFrameSchema.parse(frame));
-    expect(firstFrames.filter((frame) => frame.deliveryKind !== "online")).toEqual([
+    expect(firstFrames.filter((frame) => frame.deliveryKind === "initial")).toEqual([
       expect.objectContaining({ deliveryKind: "initial", logicalFrameOrdinal: 1 }),
     ]);
     expect(firstFrames.every((frame) => frame.subscriptionId === first?.subscriptionId)).toBe(true);
@@ -1415,7 +1421,7 @@ it("fragments online and snapshot payloads without publishing snapshots to other
     }
     expectFragmentedDelivery(firstFrames, "online");
     expectFragmentedDelivery(secondFrames, "initial");
-    expectFragmentedDelivery(secondFrames, "recovery");
+    expectFragmentedDelivery(requested, "recovery");
   } finally {
     firstListener?.dispose();
     secondListener?.dispose();

@@ -163,7 +163,7 @@ export async function startQuotaChat(
   options: UsageFixtureOptions & { browser?: boolean; seedProjects?: boolean },
 ) {
   const root = await mkdtemp(join(e2eRoot(), "quota-chat-"));
-  const { configRoot, workspace, data, home, exchange } = developmentPaths(root, "yellow");
+  const { configRoot, workspace, data, home } = developmentPaths(root, "yellow");
   let quota: Awaited<ReturnType<typeof configureQuotaProfile>> | undefined;
   let launch: { child: ChildProcess; exited: Promise<number> } | undefined;
   async function stop() {
@@ -206,8 +206,6 @@ export async function startQuotaChat(
           host,
           workspace,
           dataDir: data,
-          ompConfigRoot: configRoot,
-          exchangeDir: exchange,
           apiPort: port,
           webPort: web,
         }),
@@ -218,6 +216,7 @@ export async function startQuotaChat(
     }
     const env = {
       ...process.env,
+      OMP_CONFIG_ROOT: configRoot,
       HOME: home,
       USERPROFILE: home,
       APPDATA: join(home, "AppData", "Roaming"),
