@@ -234,7 +234,9 @@ export function AIReqRolesPage() {
                     {title}
                   </h2>
                   <div className="flex shrink-0 items-center gap-2">
+                    {/* 导入草稿不能随项目切换复用；已发出的请求仍由页面的 busy 锁住。 */}
                     <AIReqRoleImportDialog
+                      key={project?.id}
                       projectId={project?.id}
                       projectName={project?.name}
                       role={role}

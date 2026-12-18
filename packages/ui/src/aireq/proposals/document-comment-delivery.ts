@@ -13,6 +13,7 @@ type Phase =
   | "unavailable"
   | "read-error"
   | "version-changed"
+  | "batch-rejected"
   | "sending"
   | "unknown"
   | "remaining"
@@ -117,10 +118,10 @@ export class DocumentCommentDelivery {
   }
 
   async send(source: DeliverySource): Promise<void> {
-    const { phase, parts, version, batchId } = this.progress;
-    if (phase === "loading" || phase === "sending" || phase === "unknown" || phase === "done")
-      return;
-    if (phase !== "remaining") {
+    const { phase, version } = this.progress;
+    // 新批次必须重新准备并经用户确认；只有已核对的旧批次能直接补发。
+    if (phase !== "ready" && phase !== "remaining") return;
+    if (phase === "ready") {
       this.update({ phase: "loading", failure: undefined });
       try {
         const view = await source.readWorkflow(this.target);
@@ -129,21 +130,10 @@ export class DocumentCommentDelivery {
           this.update({ phase: "unavailable" });
           return;
         }
-        if (phase === "ready" && (version !== confirmed.version || batchId === undefined)) {
-          this.update({ phase: "version-changed", version: confirmed.version });
+        if (version !== confirmed.version) {
+          this.update({ phase: "version-changed" });
           return;
         }
-        const activeBatch = batchId ?? createUuid();
-        const activeParts = parts.length
-          ? parts
-          : documentCommentParts(this.target.irId, confirmed.version, confirmed.content, activeBatch);
-        this.update({
-          version: confirmed.version,
-          batchId: activeBatch,
-          parts: activeParts,
-          total: activeParts.length,
-          sent: 0,
-        });
       } catch (failure) {
         this.update({ phase: "read-error", failure });
         return;
@@ -164,6 +154,18 @@ export class DocumentCommentDelivery {
         this.update({ sent: index + 1 });
       }
     } catch (failure) {
+      // 服务端在落批次、调用云龙之前拒绝了首条；重新准备新批次，不重放旧确认。
+      if (
+        this.progress.sent === 0 &&
+        failure instanceof Error &&
+        "code" in failure &&
+        failure.code === "BUSINESS_RULE_VIOLATION" &&
+        "status" in failure &&
+        failure.status === 412
+      ) {
+        this.update({ phase: "batch-rejected", failure, batchId: undefined, parts: [], total: 0 });
+        return;
+      }
       this.update({ phase: "unknown", failure, commentsRevision: revision });
       return;
     }

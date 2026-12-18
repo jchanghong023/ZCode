@@ -54,7 +54,7 @@ export async function addDocumentCommentPart(
   const store = productionStore();
   const key = batchKey(part.batchId);
   const existing = store.get<BatchRecord>(key);
-  let batch: BatchRecord;
+  let parts: string[];
   if (existing) {
     if (
       existing.projectId !== scope.projectId ||
@@ -64,26 +64,29 @@ export async function addDocumentCommentPart(
     )
       throw businessRule("批次与当前需求、版本或操作者不符，请重新确认发送。");
     if (part.part > existing.partCount) throw businessRule("分条序号超出本次发送范围。");
-    batch = existing;
+    const content = confirmedMarkdown(requirement, existing.version);
+    parts = documentCommentParts(scope.irId, existing.version, content, part.batchId);
   } else {
-    const confirmed = readConfirmedRequirementSnapshot(requirement);
-    const version = confirmed?.irDocument.lastConfirmedVersion;
-    if (version === undefined || version !== part.version)
-      throw businessRule("定版版本已变化，请重新核对后再发送。");
-    if (part.part !== 1) throw businessRule("请从第一条开始发送。");
-    const content = confirmedMarkdown(requirement, version);
-    batch = {
+    try {
+      const confirmed = readConfirmedRequirementSnapshot(requirement);
+      if (confirmed?.irDocument.lastConfirmedVersion !== part.version)
+        throw businessRule("定版版本已变化，请重新核对后再发送。");
+      if (part.part !== 1) throw businessRule("请从第一条开始发送。");
+      const content = confirmedMarkdown(requirement, part.version);
+      parts = documentCommentParts(scope.irId, part.version, content, part.batchId);
+    } catch (error) {
+      // 新批次尚未绑定，也未调用云龙。前置条件失败可重新确认，不能补发原批次。
+      if (error instanceof Error && "code" in error && error.code === "BUSINESS_RULE_VIOLATION")
+        Object.assign(error, { status: 412 });
+      throw error;
+    }
+    store.set(key, {
       projectId: scope.projectId,
       irId: scope.irId,
       employeeId,
-      version,
-      partCount: documentCommentParts(scope.irId, version, content, part.batchId).length,
-    };
-    store.set(key, batch);
+      version: part.version,
+      partCount: parts.length,
+    } satisfies BatchRecord);
   }
-  const content = confirmedMarkdown(requirement, batch.version);
-  const body = documentCommentParts(scope.irId, batch.version, content, part.batchId)[
-    part.part - 1
-  ]!;
-  return addComment(scope, body);
+  return addComment(scope, parts[part.part - 1]!);
 }

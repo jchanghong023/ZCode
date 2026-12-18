@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vitest";
-import { editCloudDragonRequirement } from "../../packages/server/src/aireq/clouddragon.js";
+import {
+  addCloudDragonComment,
+  editCloudDragonRequirement,
+} from "../../packages/server/src/aireq/clouddragon.js";
 
 const { execFile } = vi.hoisted(() => ({ execFile: vi.fn() }));
 vi.mock("node:child_process", () => ({ execFile }));
@@ -86,6 +89,45 @@ it("按名称换域后，用云龙返回的域 ID 确认", async () => {
       [{ id: "900002", name: "目标需求域" }],
     ),
   ).resolves.toMatchObject({ status: "confirmed", ir: { domain: "900002" } });
+});
+
+it.each([
+  { code: "ENOENT", syscall: "spawn clouddragon", synchronous: false },
+  { code: "EACCES", syscall: "spawn clouddragon", synchronous: false },
+  { code: "EPERM", syscall: "spawn", synchronous: true },
+])("CLI 未启动（$code）时，评论分条允许在回读之后补发", async ({ code, syscall, synchronous }) => {
+  vi.stubEnv("ZCODE_CLOUDDRAGON_MODE", "real");
+  try {
+    const failure = Object.assign(new Error("spawn failure"), { code, syscall });
+    execFile.mockImplementationOnce((_file, _args, _options, done) => {
+      if (synchronous) throw failure;
+      done(failure, Buffer.alloc(0), Buffer.alloc(0));
+    });
+    await expect(addCloudDragonComment(target, "正文")).rejects.toMatchObject({
+      code: "BUSINESS_RULE_VIOLATION",
+      retryable: true,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.each([
+  { label: "超时", detail: { killed: true, signal: "SIGTERM" }, type: "ArgumentError" },
+  { label: "终止权限失败", detail: { code: "EPERM", syscall: "kill" }, type: "ArgumentError" },
+  { label: "鉴权错误名", detail: { code: 1 }, type: "AuthenticationError" },
+  { label: "非离线 CLI 的回滚错误名", detail: { code: 1 }, type: "CommentNotWritten" },
+])("$label 不足以允许补发评论原条", async ({ detail, type }) => {
+  vi.stubEnv("ZCODE_CLOUDDRAGON_MODE", "real");
+  try {
+    execFile.mockImplementationOnce((_file, _args, _options, done) => {
+      const stderr = Buffer.from(JSON.stringify({ ok: false, error: { type, message: "未写入" } }));
+      done(Object.assign(new Error("write not confirmed"), detail), Buffer.alloc(0), stderr);
+    });
+    await expect(addCloudDragonComment(target, "正文")).rejects.not.toHaveProperty("retryable", true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it("相同值无需写入，但回读期间被改动时仍返回冲突", async () => {

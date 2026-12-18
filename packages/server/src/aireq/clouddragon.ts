@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -147,9 +147,51 @@ function runCloudDragon<T extends { project?: string | undefined }>(
     process.env["ZCODE_EMBEDDED_CLOUDDRAGON"] === "1"
       ? "clouddragon"
       : resolve("scripts/mock-clouddragon/cli.mjs");
-  return new Promise((resolve, reject) => {
+  const { promise, resolve: succeed, reject } = Promise.withResolvers<T>();
+  const executable = mock ? process.execPath : "clouddragon";
+  function failed(error: ExecFileException, stderr?: Uint8Array) {
+    const result = failure.safeParse(parseJson(stderr && decodeOutput(stderr)));
+    const failureType = result.success ? result.data.error.type : undefined;
+    const timedOut = error.killed === true && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+    const spawnFailed = error.syscall === "spawn" || error.syscall === `spawn ${executable}`;
+    // EACCES/EPERM 也可能来自终止进程；只有启动系统调用失败才证明 CLI 未执行。
+    // 退出码 2 是 CLI 的参数拒绝，离线事务回滚有独立回执；鉴权错误名本身不证明未写入。
+    const commentNotWritten =
+      args[0] === "comment" &&
+      args[1] === "add" &&
+      !timedOut &&
+      !error.signal &&
+      ((spawnFailed &&
+        (error.code === "ENOENT" || error.code === "EACCES" || error.code === "EPERM")) ||
+        (error.code === 2 && failureType === "ArgumentError") ||
+        (mock && error.code === 1 && failureType === "CommentNotWritten"));
+    const message = timedOut
+      ? `云龙操作超过 60 秒，已超时。${writingComment ? "评论操作未确认，请先重新读取评论。" : editingIr ? "字段更新未确认，请先重新读取需求。" : ""}`
+      : error.code === "ENOENT"
+        ? "服务端找不到 clouddragon，请检查安装和 PATH。"
+        : error.code === "EACCES" || error.code === "EPERM"
+          ? "服务端无法执行 clouddragon，请检查 CLI 执行权限。"
+          : failureType === "AuthenticationError"
+            ? "云龙鉴权失败，请检查服务端的云龙登录状态。"
+            : writingComment
+              ? "云龙评论操作未确认，请先重新读取评论。"
+              : editingIr
+                ? "云龙字段更新未确认。"
+                : "云龙读取失败，请检查 clouddragon 后重试。";
+    logger.warn(undefined, message, {
+      command: args[0],
+      exitCode: typeof error.code === "number" ? error.code : undefined,
+      timedOut,
+    });
+    const rejection = Object.assign(businessRule(message), {
+      cloudDragonFailureType: failureType,
+      cloudDragonTimedOut: timedOut,
+    });
+    reject(commentNotWritten ? Object.assign(rejection, { retryable: true }) : rejection);
+  }
+  try {
     execFile(
-      mock ? process.execPath : "clouddragon",
+      executable,
       [...(mock ? [mockCommand] : []), ...projectArgs, ...args],
       {
         encoding: "buffer",
@@ -164,41 +206,7 @@ function runCloudDragon<T extends { project?: string | undefined }>(
       },
       (error, stdout, stderr) => {
         if (error) {
-          const result = failure.safeParse(parseJson(decodeOutput(stderr)));
-          const failureType = result.success ? result.data.error.type : undefined;
-          // 只有明确未进入写入或离线事务在提交前拒绝时，才允许补发；退出或超时本身不代表未写入。
-          const commentNotWritten =
-            args[0] === "comment" &&
-            args[1] === "add" &&
-            (error.code === "ENOENT" ||
-              (error.code === 2 && failureType === "ArgumentError") ||
-              (mock && error.code === 1 && failureType === "CommentNotWritten"));
-          // execFile 会在超时或输出超过上限时杀进程；超时不等于 CLI 未安装或写入未发生。
-          const timedOut =
-            error.killed === true && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
-          const message = timedOut
-            ? `云龙操作超过 60 秒，已超时。${writingComment ? "评论操作未确认，请先重新读取评论。" : editingIr ? "字段更新未确认，请先重新读取需求。" : ""}`
-            : error.code === "ENOENT"
-              ? "服务端找不到 clouddragon，请检查安装和 PATH。"
-              : error.code === "EACCES" || error.code === "EPERM"
-                ? "服务端无法执行 clouddragon，请检查 CLI 执行权限。"
-                : failureType === "AuthenticationError"
-                  ? "云龙鉴权失败，请检查服务端的云龙登录状态。"
-                  : writingComment
-                    ? "云龙评论操作未确认，请先重新读取评论。"
-                    : editingIr
-                      ? "云龙字段更新未确认。"
-                      : "云龙读取失败，请检查 clouddragon 后重试。";
-          logger.warn(undefined, message, {
-            command: args[0],
-            exitCode: typeof error.code === "number" ? error.code : undefined,
-            timedOut,
-          });
-          const rejection = Object.assign(businessRule(message), {
-            cloudDragonFailureType: failureType,
-            cloudDragonTimedOut: timedOut,
-          });
-          reject(commentNotWritten ? Object.assign(rejection, { retryable: true }) : rejection);
+          failed(error, stderr);
           return;
         }
         const output = decodeOutput(stdout);
@@ -222,10 +230,22 @@ function runCloudDragon<T extends { project?: string | undefined }>(
           reject(businessRule("云龙返回的项目与请求项目不匹配。"));
           return;
         }
-        resolve(result.data.data);
+        succeed(result.data.data);
       },
     );
-  });
+  } catch (error) {
+    // Bun 会同步抛出部分 spawn 错误；不把其他同步异常归为未写入。
+    if (
+      args[0] === "comment" &&
+      args[1] === "add" &&
+      error instanceof Error &&
+      "syscall" in error &&
+      (error.syscall === "spawn" || error.syscall === `spawn ${executable}`)
+    ) {
+      failed(error as ExecFileException);
+    } else reject(error);
+  }
+  return promise;
 }
 
 export async function readCloudDragonProjects(): Promise<CloudDragonProject[]> {
@@ -302,8 +322,13 @@ export function cloudDragonProposalFields(
     if (Array.isArray(value)) {
       const names = value.flatMap((entry) => {
         if (entry == null) return [];
-        if (typeof entry === "object" && !Array.isArray(entry) && typeof entry["name"] === "string")
-          return entry["name"].trim() ? [entry["name"]] : [displayField(entry)];
+        if (typeof entry === "object" && !Array.isArray(entry)) {
+          const name = entry["name"];
+          if (typeof name === "string" && name.trim()) return [name];
+          // 云龙标签也可能用 title，不能把整个对象当作标签名称和筛选值。
+          const title = entry["title"];
+          if (key === "labels" && typeof title === "string" && title.trim()) return [title];
+        }
         return [displayField(entry)];
       });
       if (names.length) fields[key] = names;

@@ -1,9 +1,11 @@
+import ExcelJS from "exceljs";
 import { afterEach, expect, it } from "vitest";
 import { hasDevelopmentAccess, hasProjectRole } from "@zcode/services/aireq";
 import {
   configureAIReqAdministrators,
   isAIReqAdministrator,
   isAIReqEmployeeAllowed,
+  readAllowlistWorkbook,
   readSystemAllowlist,
 } from "../../packages/server/src/aireq/system-allowlist.js";
 import { withAIReqIdentity } from "../../packages/server/src/aireq/identity.js";
@@ -50,6 +52,36 @@ it("keeps the previous administrator configuration if a new configuration is inv
   expect(() => configureAIReqAdministrators(["g76543211", "invalid"])).toThrow("appendAdmins");
   expect(isAIReqAdministrator("g76543210")).toBe(true);
   expect(isAIReqAdministrator("g76543211")).toBe(false);
+});
+
+it("an appended administrator reads mixed-case WX and numeric employee numbers without losing zeros", async () => {
+  const employeeId = "gwx0000427";
+  configureAIReqAdministrators([employeeId]);
+  const book = new ExcelJS.Workbook();
+  const list = book.addWorksheet("角色名单");
+  list.addRow(["账号", "工号", "中文名", "英文名", "昵称", "部门"]);
+  list.addRow([
+    employeeId.toUpperCase(),
+    { richText: [{ text: " WX" }, { text: "0000427 " }] },
+    "",
+    "",
+    "",
+    "测试",
+  ]);
+  list.addRow(["a00004270", 4270, "", "", "", "测试"]);
+  const parse = async () => {
+    const bytes = new Uint8Array(await book.xlsx.writeBuffer());
+    return withAIReqIdentity({ employeeId, clientId: "startup-admin-test" }, () =>
+      readAllowlistWorkbook(bytes),
+    );
+  };
+
+  expect((await parse()).map(({ member }) => [member.account, member.employeeNumber])).toEqual([
+    [employeeId, "wx0000427"],
+    ["a00004270", "00004270"],
+  ]);
+  list.addRow(["cwx0000427", "wx0000427", "", "", "", "测试"]);
+  await expect(parse()).rejects.toThrow("第 4 行的工号在导入文件中重复");
 });
 
 it("uses the current connection administrator projection for browser project controls", () => {

@@ -10,6 +10,8 @@ import {
   signIn,
 } from "./aireq-discussion-browser.ts";
 import { employeeAvatarOrigin, stubEmployeeAvatars } from "./employee-avatar-fixture.ts";
+import { holdAIReqReply } from "./aireq-delivery-transport.ts";
+import { appendedAdministrator } from "./runtime.ts";
 
 const exact = (name: string) => ({ name, exact: true });
 const account = "100001002";
@@ -83,6 +85,7 @@ test("项目角色按白名单 XLSX 批量导入，分名单去重，并拒绝�
   page,
 }) => {
   test.setTimeout(60_000);
+  const pendingImport = await holdAIReqReply(page, "projectRoles.import");
   const first = "a00000480";
   const second = "a00000481";
   const firstNumber = fixtureEmployeeNumber(first);
@@ -105,8 +108,33 @@ test("项目角色按白名单 XLSX 批量导入，分名单去重，并拒绝�
       "开发名单",
       await workbook({ members: [[...firstMember], ["q99999999", secondNumber, "演示不匹配"]] }),
     );
+    await pendingImport.captured;
+    const projectPicker = page.locator("#role-project");
+    try {
+      await expect(projectPicker).toBeDisabled();
+      await page.keyboard.press("Escape");
+      await expect(invalid).toBeVisible();
+    } finally {
+      pendingImport.release();
+    }
     await expect(invalid.getByRole("alert")).toContainText("第 3 行的账号和工号与系统白名单不匹配");
+    await expect(projectPicker).toBeEnabled();
+
+    const previousProject = await projectPicker.innerText();
+    // 模态框拦截背景输入；直接分发选择器的键盘事件，覆盖项目上下文变化时的草稿销毁。
+    await projectPicker.dispatchEvent("keydown", { key: "Enter" });
+    await page
+      .locator('[role="option"][data-state="unchecked"]')
+      .first()
+      .dispatchEvent("keydown", { key: "Enter" });
+    await expect(projectPicker).not.toHaveText(previousProject);
+    await expect(invalid).toHaveCount(0);
+    await page.getByRole("button", exact("导入开发名单")).click();
+    await expect(invalid.getByLabel("成员表文件")).toHaveValue("");
+    await expect(invalid.getByRole("button", exact("确认导入"))).toBeDisabled();
     await invalid.getByRole("button", exact("取消")).click();
+    await projectPicker.click();
+    await page.getByRole("option", exact(previousProject)).click();
     await expect(developer).toHaveCount(0);
 
     const development = await workbook({ members: [[...firstMember], [...secondMember]] });
@@ -156,6 +184,69 @@ test("项目角色按白名单 XLSX 批量导入，分名单去重，并拒绝�
         .click();
       await expect(remove).toHaveCount(0);
     }
+  }
+});
+
+test("白名单内的启动管理员不能单独或批量写入项目角色名单", async ({ page }) => {
+  await page.goto("/");
+  // 由内置管理员导入，不能在校验期间改变操作者自己的工号绑定。
+  await signIn(page, redAdministrator);
+  await openAllowlist(page);
+  const baseline = await download(page);
+  const administratorNumber = "76543210";
+  const administratorName = "角色导入验收管理员";
+  const member = "a00000482";
+  const memberNumber = fixtureEmployeeNumber(member);
+  const administrator = [appendedAdministrator, administratorNumber, administratorName] as const;
+
+  try {
+    const allowlist = await importFile(page, await workbook({ members: [[...administrator]] }));
+    await expect(allowlist).toBeHidden();
+    await openProjectRoles(page);
+    const developers = page.getByRole("table", exact("开发名单"));
+    await page.getByRole("button", exact("添加开发成员")).click();
+    await developers.getByRole("button", exact("选择成员")).click();
+    await page.getByRole("combobox", exact("搜索人员")).fill(appendedAdministrator);
+    await page.getByRole("option").filter({ hasText: administratorName }).click();
+    await developers.getByRole("button", exact("确认添加")).click();
+    const reason = "管理员已拥有所有项目的开发和测试权限。";
+    await expect(developers.getByText(reason, { exact: true })).toBeVisible();
+    await developers.getByRole("button", exact("取消")).click();
+
+    const bulk = await importRoleFile(
+      page,
+      "开发名单",
+      await workbook({ members: [[member, memberNumber, "验收成员"], [...administrator]] }),
+    );
+    await expect(bulk.getByRole("alert")).toContainText(`第 3 行：${reason}`);
+    await bulk.getByRole("button", exact("取消")).click();
+    await expect(bulk).toBeHidden();
+
+    const mismatched = await importRoleFile(
+      page,
+      "开发名单",
+      await workbook({ members: [[appendedAdministrator, memberNumber, administratorName]] }),
+    );
+    await expect(mismatched.getByRole("alert")).toContainText(
+      "第 2 行的账号和工号与系统白名单不匹配",
+    );
+    await mismatched.getByRole("button", exact("取消")).click();
+    await expect(mismatched).toBeHidden();
+    for (const number of [memberNumber, administratorNumber]) {
+      await expect(
+        developers.getByRole("button", exact(`从开发名单删除 ${number}`)),
+      ).toHaveCount(0);
+    }
+  } finally {
+    const pending = page.getByRole("dialog", { name: /^导入/ });
+    if (await pending.isVisible()) {
+      await page.keyboard.press("Escape");
+      await expect(pending).toBeHidden();
+    }
+    const title = page.getByRole("heading", exact("系统白名单"));
+    if (!(await title.isVisible())) await openAllowlist(page);
+    const restore = await importFile(page, baseline, true);
+    await expect(restore).toBeHidden();
   }
 });
 
@@ -356,6 +447,20 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await page.getByRole("textbox", exact("搜索白名单")).fill(personName);
     await expect(page.getByText("没有匹配人员。")).toBeVisible();
 
+    const duplicatePrefix = await importFile(
+      page,
+      await workbook({
+        members: [
+          [prefixedAccount, prefixedNumber, prefixedName],
+          ["cwx0000427", ` ${prefixedNumber.toUpperCase()} `, "演示冲突成员"],
+        ],
+      }),
+    );
+    await expect(duplicatePrefix.getByRole("alert")).toContainText(
+      "第 3 行的工号在导入文件中重复",
+    );
+    await duplicatePrefix.getByRole("button", exact("取消")).click();
+
     const incomplete = await importFile(page, await workbook({ incomplete: true }), true);
     await expect(incomplete.getByRole("alert")).toContainText("缺列成员」缺少必需列：昵称");
     await incomplete.getByRole("button", exact("取消")).click();
@@ -395,7 +500,7 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
           [Number(account), 1002, personName],
           ["t60000042", 60000042, "演示数字成员甲"],
           ["300000042", 30000042, "演示数字成员乙"],
-          [prefixedAccount.toUpperCase(), prefixedNumber, prefixedName],
+          [prefixedAccount.toUpperCase(), ` ${prefixedNumber.toUpperCase()} `, prefixedName],
           ["cwx0000429", "wx0000429", "演示前缀成员乙"],
           ["t60000099", 60000099, "演示无部门成员", ""],
           ["无效账号", "无效工号", "演示空白部门成员", "  "],

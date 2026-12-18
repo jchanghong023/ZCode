@@ -2,7 +2,11 @@ import type { ReactNode } from "react";
 import { ChevronRight, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { displayEmployeeNumber } from "../identity.js";
-import { AIREQ_CLOUD_PROPOSAL_COLUMNS, type AIReqRequirementDetails } from "../contract.js";
+import {
+  AIREQ_CLOUD_PROPOSAL_COLUMNS,
+  type AIReqRequirementDetails,
+  type AIReqRequirementGroup,
+} from "../contract.js";
 import { proposalColumns } from "./proposalColumns.js";
 
 const fieldLabels: Record<string, readonly [zh: string, en: string]> = {
@@ -56,24 +60,7 @@ function businessFieldValue(name: string, raw: string | undefined, zh: boolean):
     if (raw === "true") return zh ? "是" : "Yes";
     if (raw === "false") return zh ? "否" : "No";
   }
-  if (name === "labels" && raw.trimStart().startsWith("[")) {
-    try {
-      const labels: unknown = JSON.parse(raw);
-      if (Array.isArray(labels)) {
-        if (!labels.length) return zh ? "无标签" : "No labels";
-        const names = labels.map((label: unknown) =>
-          typeof label === "string"
-            ? label
-            : label && typeof label === "object" && "name" in label
-              ? label.name
-              : undefined,
-        );
-        if (names.every((name) => typeof name === "string")) return names.join(zh ? "、" : ", ");
-      }
-    } catch {
-      // 非标准标签值按云龙返回内容显示，不能误报为空。
-    }
-  }
+  if (name === "labels" && raw === "[]") return zh ? "无标签" : "No labels";
   return raw;
 }
 
@@ -84,12 +71,14 @@ const disclosureClass =
 const chevronClass = "size-3.5 shrink-0 text-foreground-subtle group-open:rotate-90";
 
 export function AIReqRequirementFields({
+  item,
   panelId,
   onToggleEdit,
   editor,
   fields,
   zh,
 }: {
+  item: AIReqRequirementGroup;
   panelId: string;
   onToggleEdit?: () => void;
   editor?: ReactNode;
@@ -131,20 +120,27 @@ export function AIReqRequirementFields({
             : "min-h-0 overflow-auto overscroll-contain rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-input-border-focused"
         }
       >
-        {editor || <RequirementFieldValues fields={fields} zh={zh} />}
+        {editor || <RequirementFieldValues item={item} fields={fields} zh={zh} />}
       </div>
     </aside>
   );
 }
 
 function RequirementFieldValues({
+  item,
   fields,
   zh,
 }: {
+  item: AIReqRequirementGroup;
   fields: AIReqRequirementDetails["fields"];
   zh: boolean;
 }) {
   const values = new Map(fields.map(({ name, value }) => [name, value]));
+  // 业务栏复用列表已解析的域名、提交人和标签，原始字段仍逐项展示云龙快照。
+  const { domain, labels } = item.cloudFields ?? {};
+  if (typeof domain === "string") values.set("domain", domain);
+  values.set("submitter", item.submittedBy);
+  if (Array.isArray(labels)) values.set("labels", labels.join(zh ? "、" : ", "));
   const overview = [...primaryFields, ...optionalFields.filter((key) => values.has(key))];
   const other = Object.keys(fieldLabels).filter(
     (key) => !overview.includes(key) && values.has(key),

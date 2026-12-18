@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -113,6 +114,30 @@ describe("ST same-owner workflow projections", () => {
             "只有管理员可以修改项目角色名单。",
           );
           expect((await client.read(selection)).view.revision).toBe(baseline.revision);
+
+          const workbook = new ExcelJS.Workbook();
+          const sheet = workbook.addWorksheet("角色名单");
+          sheet.addRow(["账号", "工号", "中文名", "英文名", "昵称", "部门"]);
+          sheet.addRow([development.employeeId, directory.employeeNumber, "", "", "", "测试"]);
+          const otherPerson = await readRoleMemberDirectory(admin, client.identity.employeeId);
+          const mismatched = ["a99999999", "b99999999", "c99999999"].find(
+            (account) => account !== development.employeeId && account !== client.identity.employeeId,
+          );
+          sheet.addRow([mismatched, otherPerson.employeeNumber, "", "", "", "测试"]);
+          const upload: [string, AIReqProjectRole, Uint8Array] = [
+            target.id,
+            "development",
+            new Uint8Array(await workbook.xlsx.writeBuffer()),
+          ];
+          await expect(client.call("projectRoles.import", upload)).rejects.toThrow(
+            "只有管理员可以修改项目角色名单。",
+          );
+          await expect(admin.call("projectRoles.import", upload)).rejects.toThrow(
+            "第 3 行的账号和工号与系统白名单不匹配",
+          );
+          const afterRejectedImport = (await client.read(selection)).view;
+          expect(list(afterRejectedImport)).toEqual(initial);
+          expect(afterRejectedImport.revision).toBe(baseline.revision);
 
           const ownedRoles = new Set<AIReqProjectRole>();
           try {

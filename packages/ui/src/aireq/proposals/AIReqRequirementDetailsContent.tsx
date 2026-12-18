@@ -281,6 +281,7 @@ function RequirementDetails({
             </div>
           </div>
           <AIReqRequirementFields
+            item={item}
             panelId={editorId}
             fields={detail.fields}
             zh={zh}

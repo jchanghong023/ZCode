@@ -73,14 +73,22 @@ export function selectionFromObjectLink(link: ObjectLink): AIReqSelection {
 }
 
 /** 先在同一服务端快照核对项目及对象归属，再接纳地址。 */
-export function resolveObjectLink(link: ObjectLink, view: AIReqWorkflowView): boolean {
-  return (
-    view.projects.some((item) => item.id === link.projectId) &&
-    view.requirements.some((item) => item.projectId === link.projectId && item.id === link.irId) &&
-    (!link.srId ||
-      view.srs.some(
-        (item) =>
-          item.projectId === link.projectId && item.irId === link.irId && item.id === link.srId,
-      ))
+export function resolveObjectLink(
+  link: ObjectLink,
+  view: AIReqWorkflowView,
+): AIReqSelection | undefined {
+  if (!view.projects.some((item) => item.id === link.projectId)) return;
+  const ir = view.requirements.find(
+    (item) => item.projectId === link.projectId && item.id === link.irId,
   );
+  if (!ir) return;
+  if (
+    link.srId &&
+    !view.srs.some(
+      (item) => item.projectId === link.projectId && item.irId === link.irId && item.id === link.srId,
+    )
+  )
+    return;
+  // 链接可能省略版本或仍指向旧版本，返回列表的范围以实际 IR 为准。
+  return { ...selectionFromObjectLink(link), releaseId: ir.releaseId || undefined };
 }

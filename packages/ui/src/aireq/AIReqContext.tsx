@@ -1,9 +1,4 @@
-import {
-  readObjectLink,
-  resolveObjectLink,
-  selectionFromObjectLink,
-  withoutObjectLink,
-} from "./proposalRoutes.js";
+import { readObjectLink, resolveObjectLink, withoutObjectLink } from "./proposalRoutes.js";
 export { clearAIReqObjectLink } from "./proposalRoutes.js";
 import type { AIReqContextValue } from "./context-types.js";
 export type { AIReqContextValue } from "./context-types.js";
@@ -244,7 +239,16 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
           next.projects[0]
         ) {
           const selection = { projectId: next.projects[0].id };
-          next = await source.readWorkflow(selection);
+          // 首载目录已成功，默认项目失败不能连带锁住项目选择器，也不能冒充已加载其需求。
+          try {
+            next = await source.readWorkflow(selection);
+          } catch (cause) {
+            if (revision === requestRevision.current && !viewRef.current) {
+              viewRef.current = next;
+              setView(next);
+            }
+            throw cause;
+          }
           if (revision !== requestRevision.current) return;
           fallback = requirementScopeFallback(selection, next) ?? {
             selection,
@@ -424,11 +428,7 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
       setLinkError("not-found");
       return;
     }
-    const releaseId = link.releaseId
-      ? view.requirements.find((item) => item.projectId === link.projectId && item.id === link.irId)
-          ?.releaseId || undefined
-      : undefined;
-    select({ ...selectionFromObjectLink(link), releaseId }, true, "chat");
+    select(resolved, true, "chat");
   }, [view, loadedSelection, select]);
   useEffect(() => {
     if (!historyInitialized.current) {

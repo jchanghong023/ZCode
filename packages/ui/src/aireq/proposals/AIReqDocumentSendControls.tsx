@@ -120,9 +120,14 @@ export function AIReqDocumentSendStatus({
   return (
     <p
       role={
-        ["read-error", "unavailable", "unknown", "remaining", "version-changed"].includes(
-          document.phase,
-        )
+        [
+          "read-error",
+          "unavailable",
+          "unknown",
+          "remaining",
+          "version-changed",
+          "batch-rejected",
+        ].includes(document.phase)
           ? "alert"
           : "status"
       }
@@ -138,6 +143,10 @@ export function AIReqDocumentSendStatus({
         (zh
           ? "定版版本已变化，请重新核对后再发送。"
           : "The confirmed version changed. Recheck before posting.")}
+      {document.phase === "batch-rejected" &&
+        (zh
+          ? formatUserFacingError(document.failure, "本次未发送，请重新核对后再发送。")
+          : "Nothing was posted. Recheck the confirmed document before posting.")}
       {document.phase === "read-error" &&
         formatUserFacingError(
           document.failure,

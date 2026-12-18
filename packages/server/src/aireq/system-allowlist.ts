@@ -217,9 +217,11 @@ async function readWorkbook(bytes: Uint8Array) {
       const where = `第 ${sheet.id} 个工作表第 ${index} 行`;
       if (values.includes(undefined))
         throw businessRule(`${where}有不支持的单元格，请使用文本或数字。`);
-      // 数字单元格会丢失前导零，只有这种单元格需要补齐；wx 工号按文本保留。
+      // 数字单元格需补回前导零；文本工号先归一化 wx 大小写，再校验并查重。
       const employeeNumber =
-        typeof cells[1]!.value === "number" ? rawEmployee?.padStart(8, "0") : rawEmployee;
+        typeof cells[1]!.value === "number"
+          ? rawEmployee?.padStart(8, "0")
+          : rawEmployee?.toLowerCase();
       const account = rawAccount?.toLowerCase();
       if (!account || !AIREQ_EMPLOYEE_ACCOUNT_PATTERN.test(account))
         throw businessRule(`${where}账号格式不正确，须为 1 个英文字母加完整工号，或 9 位纯数字。`);

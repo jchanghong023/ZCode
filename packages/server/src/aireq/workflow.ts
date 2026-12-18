@@ -475,6 +475,12 @@ function activeProjectRoleMembers(source: WorkflowState) {
   });
 }
 
+function assertAssignableProjectRoleAccount(account: string, where?: string) {
+  // 启动追加的管理员也可能在系统白名单中，但其隐含权限不应写入项目名单。
+  if (isAIReqAdministrator(account))
+    throw businessRule(`${where ? `${where}：` : ""}管理员已拥有所有项目的开发和测试权限。`);
+}
+
 export async function importProjectRoleMembers(
   projectId: string,
   role: AIReqProjectRole,
@@ -494,6 +500,7 @@ export async function importProjectRoleMembers(
   const additions = rows.flatMap(({ member: { account, employeeNumber }, where }) => {
     if (readDirectoryAccount(employeeNumber) !== account)
       throw businessRule(`${where}的账号和工号与系统白名单不匹配，请核对后重新导入。`);
+    assertAssignableProjectRoleAccount(account, where);
     return existing.has(employeeNumber) ? [] : [{ projectId, role, employeeNumber }];
   });
   if (additions.length) {
@@ -670,8 +677,7 @@ export function applyWorkflowAction(
       throw businessRule("只有管理员可以修改项目角色名单。");
     if (!readProjectSetting(action.projectId) || !isEmployeeId(action.employeeId))
       throw businessRule("请选择已有项目并输入有效工号。");
-    if (isAIReqAdministrator(action.employeeId))
-      throw businessRule("管理员已拥有所有项目的开发和测试权限。");
+    assertAssignableProjectRoleAccount(action.employeeId);
     roleEmployeeNumber = assertDirectoryAccount(action.employeeId);
     const exists = state.projectRoleMembers.some(
       (entry) =>

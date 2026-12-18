@@ -241,7 +241,7 @@ type CatalogueIssue = {
     iterateId?: string;
     iterateName?: string;
     turnAnalysisTime?: string;
-    labels?: { name: string }[];
+    labels?: ({ name: string } | { id: string; title: string; category: string })[];
     priority?: string;
     isRelatedDoc?: boolean;
     comments?: unknown[];
@@ -1010,6 +1010,21 @@ test("跳过链接、帮助、列表与会话之间恢复键盘焦点", async ({
   );
 });
 
+test("分享链接未带版本或版本过期时，返回需求共创使用 IR 实际版本", async ({ page }) => {
+  await enterWorkbench(page);
+  const link = new URL(e2eWebOrigin("yellow"));
+  link.searchParams.set("aireqProject", "gmockdev01");
+  link.searchParams.set("aireqIr", "IR20990101000005");
+  for (const previous of [undefined, "103"]) {
+    if (previous) link.searchParams.set("aireqRelease", previous);
+    await page.goto(link.href);
+    await expect(page).toHaveURL((url) => url.searchParams.get("aireqRelease") === "102");
+    await page.getByRole("button", { name: "返回需求共创", exact: true }).click();
+    await expect(releasePicker(page)).toHaveText("时序签核");
+    await expect(requirement(page, "批量汇总时序违例")).toBeVisible();
+  }
+});
+
 test("缺少标识、归属错误和不存在的 IR 链接明确报错", async ({ page }) => {
   await enterWorkbench(page);
   const known = { aireqProject: "gmockdev01", aireqIr: "IR20990101000005" };
@@ -1033,6 +1048,33 @@ test("缺少标识、归属错误和不存在的 IR 链接明确报错", async (
     await alert.getByRole("button", { name: "关闭", exact: true }).click();
     await expect(alert).toHaveCount(0);
   }
+});
+
+test("首载默认项目读取失败时仍能切换到其他项目并打开需求", async ({ page }) => {
+  await enterWorkbench(page);
+  const originalProject = await projectPicker(page).innerText();
+  // 新项目没有可用旧快照，必须先让离线目录在首次发现它时就读取失败。
+  const first = { id: `e2e${randomUUID().slice(0, 8)}`, name: "首载故障开发", domains: [] };
+  updateCatalogue((state) => state.projects.unshift(first));
+  const restore = invalidateYunlongProjectRequirements(first.id);
+  try {
+    await expect(async () => {
+      await page.reload();
+      await expect(
+        page.getByRole("alert").filter({ hasText: "当前项目的云龙需求暂未读取" }),
+      ).toBeVisible({ timeout: 2_000 });
+    }).toPass(catalogueRefresh);
+    await openProjectRequirements(page, "协作平台开发");
+    await expect(requirement(page, "批量汇总时序违例")).toBeVisible();
+  } finally {
+    restore();
+    removeSourceProject(first);
+  }
+  // 不让后续页面命中本例的部分失败缓存。
+  await expect(async () => {
+    await page.reload();
+    await expect(projectPicker(page)).toHaveText(originalProject, { timeout: 2_000 });
+  }).toPass(catalogueRefresh);
 });
 
 test("云龙刷新失败保留版本、筛选和旧数据；真实恢复后更新当前列表", async ({ page }) => {
@@ -1128,7 +1170,7 @@ test("标签筛选只全选搜索命中，未设置、清空草稿、取消与�
       title: "写端校验",
       original: "覆盖回归",
       release,
-      fields: { labels: [{ name: "布局冒烟" }] },
+      fields: { labels: [{ id: "900001", title: "布局冒烟", category: "domain" }] },
     },
     {
       title: "另一类校验",
@@ -1157,6 +1199,7 @@ test("标签筛选只全选搜索命中，未设置、清空草稿、取消与�
     const apply = dialog.getByRole("button", { name: "确定", exact: true });
     await openTags();
     await options.fill("布局");
+    await expect(dialog.getByRole("checkbox", { name: "布局冒烟", exact: true })).toBeVisible();
     await dialog.getByRole("checkbox", { name: "全选", exact: true }).check();
     await expect(dialog.getByRole("checkbox", { name: "其他场景", exact: true })).toHaveCount(0);
     await apply.click();
@@ -1361,7 +1404,7 @@ test.describe("1100 × 700 分层阅读和文档状态", () => {
     await enterWorkbench(page);
     const imageUrl = await page
       .getByRole("navigation", { name: "AIReq 工作台导航" })
-      .locator("img")
+      .locator('img[src*="aireq-mark"]')
       .evaluate((element) => (element as HTMLImageElement).src);
     const paragraphs = (label: string) =>
       Array.from({ length: 28 }, (_, index) =>
@@ -1389,7 +1432,8 @@ test.describe("1100 × 700 分层阅读和文档状态", () => {
             makeComment(`${paragraphs("次条")}\n\n次条评论末句`),
           ],
           fields: {
-            labels: [{ name: "验收" }, { name: "跨阶段" }],
+            labels: [{ name: "验收" }, { id: "900001", title: "跨阶段", category: "domain" }],
+            submitter: "",
             isRelatedDoc: true,
             comments: ["不得呈现的内嵌评论"],
             sourceContext: { lane: ["设计", null], required: false },
@@ -1419,8 +1463,12 @@ test.describe("1100 × 700 分层阅读和文档状态", () => {
         const comments = body.getByRole("region", { name: "评论", exact: true });
         await expect(description.getByText(descriptionEnd, { exact: true })).toHaveCount(1);
         await expect(comments.getByText("2 条", { exact: true })).toBeVisible();
-        await expect(fields.getByText(/验收.*跨阶段/)).toBeVisible();
+        await expect(fields.getByText("验收、跨阶段", { exact: true })).toBeVisible();
         await fields.getByText("更多业务字段", { exact: true }).click();
+        const fieldValue = (name: string) =>
+          fields.getByText(name, { exact: true }).locator("..").locator("dd");
+        await expect(fieldValue("需求空间")).toHaveText("完整原文");
+        await expect(fieldValue("提交人")).toHaveText("00000001");
         await expect(
           fields
             .getByText("是否需要关联文档", { exact: true })
@@ -1428,6 +1476,9 @@ test.describe("1100 × 700 分层阅读和文档状态", () => {
             .getByText("是", { exact: true }),
         ).toBeVisible();
         await fields.getByText("原始字段", { exact: true }).click();
+        await expect(fieldValue("domain")).toHaveText("990001");
+        await expect(fieldValue("submitter")).toHaveText('""');
+        await expect(fieldValue("labels")).toContainText('"title": "跨阶段"');
         await expect(
           fields.getByText("sourceContext", { exact: true }).locator(".."),
         ).toContainText(/设计.*null.*false/s);
@@ -1444,6 +1495,8 @@ test.describe("1100 × 700 分层阅读和文档状态", () => {
           const imageWidth = () =>
             image.evaluate((element) => element.getBoundingClientRect().width);
           await expect.poll(imageWidth).toBeGreaterThan(0);
+          // 弹窗进场时图片已有宽度但仍在缩放，等布局稳定后再记录复位基线。
+          await image.hover({ trial: true });
           const originalWidth = await imageWidth();
           await preview.getByRole("button", { name: "放大", exact: true }).click();
           const resetZoom = preview.getByRole("button", { name: "150%", exact: true });
@@ -2204,10 +2257,12 @@ test("未分配数为零的总览只给出全部需求入口，进入后仍在�
   });
 });
 
-test("IR 字段使用同步后的 PI 和迭代选项，并可编辑健康状态、日期和富文本", async ({ page }) => {
+test("IR 字段使用同步后的 PI 和迭代选项，重连保留本页字段草稿且不补发写入", async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1100, height: 700 });
-  await enterWorkbench(page, "g00000000");
+  const transport = await holdAIReqReply(page);
+  const owner = "g00000000";
+  await enterWorkbench(page, owner);
   const title = "演示控件验收";
   await withSourceProject(
     "编辑控件",
@@ -2303,10 +2358,90 @@ test("IR 字段使用同步后的 PI 和迭代选项，并可编辑健康状态�
       await editor.getByRole("button", { name: "返回字段", exact: true }).click();
       await expect(field("描述")).toBeFocused();
       await expect(editor.getByText("草稿保留在当前页面，刷新会清除。")).toBeVisible();
+      await fieldSearch.clear();
+      await field("用户期望交付时间").click();
+      const date = editor.locator('input[type="date"]');
+      await date.fill("2099-03-13");
+      // 在写入到达服务端前断开；同工号自动重连只回读，不得提交这次修改。
+      const [restore] = await Promise.all([
+        transport.interruptBefore("requirements.editField"),
+        save(),
+      ]);
+      const reconnecting = page.getByText("正在重新连接…", { exact: true });
+      try {
+        await expect(reconnecting).toBeVisible();
+      } finally {
+        restore();
+      }
+      await expect(reconnecting).toBeHidden({ timeout: 15_000 });
+      await page.keyboard.press("Escape");
+      await expect(details).toBeHidden();
+      await requirement(page, title).click();
+      await details.getByRole("button", { name: "编辑字段", exact: true }).click();
+      await field("用户期望交付时间").click();
+      const comparison = editor.locator('dl[aria-label="比较云龙值与草稿"]');
+      await expect(comparison).toContainText("云龙当前值2099-03-12");
+      await expect(date).toHaveValue("2099-03-13");
+      await expect(editor.getByRole("button", { name: "重试保存", exact: true })).toBeEnabled();
+
+      const second = await page.context().newPage();
+      try {
+        await second.goto("/");
+        await expect(second.getByTestId("aireq-project-progress")).toBeVisible();
+        await openProjectRequirements(second, project.name);
+        await requirement(second, title).click();
+        const secondDetails = requirementDetails(second, title);
+        await secondDetails.getByRole("button", { name: "编辑字段", exact: true }).click();
+        const secondEditor = secondDetails.getByRole("complementary", { name: "编辑字段" });
+        await secondEditor.getByRole("button", { name: "编辑用户期望交付时间", exact: true }).click();
+        await expect(secondEditor.locator('input[type="date"]')).toHaveValue("2099-03-12");
+        await secondEditor.getByRole("button", { name: "编辑描述", exact: true }).click();
+        await expect(secondEditor.getByRole("textbox", { name: "描述" })).not.toContainText(
+          "演示富文本",
+        );
+      } finally {
+        await second.close();
+      }
+
+      // 旧面板的真实确认回执挂起时重开编辑器；后来输入不由它结算。
+      const oldReply = transport("requirements.editField");
+      await editor.getByRole("button", { name: "重试保存", exact: true }).click();
+      const receipt = await oldReply;
+      try {
+        await editor.getByRole("button", { name: "返回需求信息", exact: true }).click();
+        await details.getByRole("button", { name: "编辑字段", exact: true }).click();
+        await field("用户期望交付时间").click();
+        await expect(date).toHaveValue("2099-03-13");
+        await date.fill("2099-03-14");
+      } finally {
+        receipt.release();
+      }
       await field("描述").click();
       await expect(description.locator("b, strong")).toHaveText("演示富文本");
       await save();
       await expect(field("描述")).toContainText("演示富文本");
+      await field("用户期望交付时间").click();
+      await expect(date).toHaveValue("2099-03-14");
+
+      // 切换账号结束这次登录；不刷新页面，换回原工号也不得恢复旧草稿。
+      await page.keyboard.press("Escape");
+      await expect(details).toBeHidden();
+      const operator = page.getByRole("button", { name: /^工号与界面菜单，/ });
+      async function switchAccount(account: string) {
+        await operator.click();
+        await page.getByRole("menuitem", { name: "切换账号", exact: true }).click();
+        await page.getByRole("textbox", { name: "账号", exact: true }).fill(account);
+        await page.getByRole("button", { name: "进入工作台", exact: true }).click();
+        await expect(operator).toBeVisible();
+      }
+      await switchAccount(employee);
+      await switchAccount(owner);
+      await page.getByRole("button", { name: "项目总览", exact: true }).click();
+      await openProjectRequirements(page, project.name);
+      await requirement(page, title).click();
+      await details.getByRole("button", { name: "编辑字段", exact: true }).click();
+      await field("用户期望交付时间").click();
+      await expect(date).toHaveValue("2099-03-13");
     },
   );
 });

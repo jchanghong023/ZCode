@@ -11,16 +11,10 @@ import {
 } from "@/components/ui/select.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN, type AIReqEditableRequirementField } from "../contract.js";
+import type { IRFieldDraft } from "../data-source.js";
 import { AIReqPersonPicker } from "../shell/AIReqPersonPicker.js";
 import { AIReqIRChoicePicker } from "./AIReqIRChoicePicker.js";
 import { AIReqIRDescriptionEditor } from "./AIReqIRDescriptionEditor.js";
-
-export interface IRFieldDraft {
-  value: string;
-  json: boolean;
-  expected: unknown;
-  review?: "read-required" | "ready";
-}
 
 const people = new Set(["owner", "seId", "de", "te", "delivererOwner"]);
 const numbers = new Set(["estimatedWorkloadManday", "pmsWorkloadKloc"]);

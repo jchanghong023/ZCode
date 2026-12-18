@@ -8,9 +8,7 @@ import {
   confirmedDocumentContent,
   documentCommentParts,
 } from "../../packages/services/src/aireq/index.js";
-import {
-  DocumentCommentDelivery,
-} from "../../packages/ui/src/aireq/proposals/document-comment-delivery.js";
+import { DocumentCommentDelivery } from "../../packages/ui/src/aireq/proposals/document-comment-delivery.js";
 
 const target = { projectId: "project-a", irId: "IR001" };
 const path = `docs/areq/${target.irId}/requirements.md`;
@@ -115,6 +113,7 @@ describe("IR 文档评论同步", () => {
     });
     const source = { readWorkflow, addRequirementDocumentComment };
     const delivery = new DocumentCommentDelivery(target);
+    await delivery.prepare(source);
     await delivery.send(source);
     const done = delivery.snapshot();
     const expected = documentCommentParts(target.irId, 1, body, done.batchId!);
@@ -124,7 +123,6 @@ describe("IR 文档评论同步", () => {
       sent: expected.length,
       total: expected.length,
     });
-    expect(readWorkflow).toHaveBeenCalledTimes(1);
     expect(addRequirementDocumentComment).toHaveBeenCalledTimes(expected.length);
     expect(comments.map((item) => item.body.slice(item.body.indexOf("\n\n") + 2)).join("")).toBe(
       body,
@@ -145,7 +143,11 @@ describe("IR 文档评论同步", () => {
           fail = false;
           if (accepted) {
             lateComment = item;
-            throw Error("ack lost");
+            // 不把错误消息、名称或未经业务错误码确认的状态当作未写入凭证。
+            throw Object.assign(Error("定版版本已变化，请重新核对后再发送。"), {
+              name: "CommentNotWritten",
+              status: 412,
+            });
           }
           throw Object.assign(Error("comment not written"), {
             code: "BUSINESS_RULE_VIOLATION",
@@ -157,11 +159,14 @@ describe("IR 文档评论同步", () => {
       });
       const source = { readWorkflow, addRequirementDocumentComment };
       const delivery = new DocumentCommentDelivery(target);
+      await delivery.prepare(source);
       await delivery.send(source);
       const failed = delivery.snapshot();
       expect(failed).toMatchObject({ phase: "unknown", sent: 1 });
       await delivery.send(source);
       expect(addRequirementDocumentComment).toHaveBeenCalledTimes(2);
+      delivery.observeComments(comments, failed.commentsRevision - 1);
+      expect(delivery.snapshot().phase).toBe("unknown");
       delivery.observeComments(comments, failed.commentsRevision);
       if (lateComment) {
         expect(delivery.snapshot()).toMatchObject({ phase: "unknown", sent: 1 });
@@ -176,17 +181,51 @@ describe("IR 文档评论同步", () => {
       readWorkflow.mockResolvedValue(viewFor("V2 已定版", confirmationOf(2)));
       await delivery.send(source);
       expect(delivery.snapshot().phase).toBe("done");
-      expect(readWorkflow).toHaveBeenCalledTimes(1);
+      expect(readWorkflow).toHaveBeenCalledTimes(2);
       expect(comments.map((item) => item.body.slice(item.body.indexOf("\n\n") + 2)).join("")).toBe(
         body,
       );
       const originalParts = documentCommentParts(target.irId, 1, body, failed.batchId!);
       await delivery.send(source);
-      expect(readWorkflow).toHaveBeenCalledTimes(1);
+      expect(readWorkflow).toHaveBeenCalledTimes(2);
       expect(comments.at(-1)?.body).toBe(originalParts.at(-1));
       expect(comments.at(-1)?.body).not.toContain("V2 已定版");
     },
   );
+
+  it("服务端拒绝尚未写入的新批次首条后，只能重新准备并确认新批次", async () => {
+    const readWorkflow = vi.fn().mockResolvedValue(viewFor(body, confirmationOf(1)));
+    const addRequirementDocumentComment = vi
+      .fn(async (_scope, part) => ({
+        id: "new",
+        body: documentCommentParts(target.irId, part.version, "V2 正文", part.batchId)[0]!,
+      }))
+      .mockRejectedValueOnce(Object.assign(Error("定版版本已变化"), {
+        code: "BUSINESS_RULE_VIOLATION",
+        status: 412,
+      }));
+    const source = { readWorkflow, addRequirementDocumentComment };
+    const delivery = new DocumentCommentDelivery(target);
+    await delivery.prepare(source);
+    const oldBatch = delivery.snapshot().batchId;
+    await delivery.send(source);
+    expect(delivery.snapshot().phase).toBe("batch-rejected");
+
+    readWorkflow.mockResolvedValue(viewFor("V2 正文", confirmationOf(2)));
+    await delivery.send(source);
+    expect(addRequirementDocumentComment).toHaveBeenCalledTimes(1);
+    await delivery.prepare(source);
+    expect(delivery.snapshot()).toMatchObject({ phase: "ready", version: 2 });
+    const newBatch = delivery.snapshot().batchId;
+    expect(newBatch).not.toBe(oldBatch);
+    expect(addRequirementDocumentComment).toHaveBeenCalledTimes(1);
+
+    await delivery.send(source);
+    expect(addRequirementDocumentComment.mock.calls.map(([, part]) => part)).toEqual([
+      { version: 1, batchId: oldBatch, part: 1 },
+      { version: 2, batchId: newBatch, part: 1 },
+    ]);
+  });
 
   it("确认后定版版本变化时不改发新版本，重新核对才创建新批次", async () => {
     const comments: AIReqRequirementComment[] = [];

@@ -44,6 +44,12 @@ export function AIReqRoleImportDialog({
   const inFlight = useRef(false);
   const label = zh ? `导入${title}` : `Import ${title.toLowerCase()}`;
 
+  function close() {
+    setOpen(false);
+    setFile(undefined);
+    setError("");
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!projectId || !file || disabled || inFlight.current) return;
@@ -60,7 +66,7 @@ export function AIReqRoleImportDialog({
         role,
         new Uint8Array(await file.arrayBuffer()),
       );
-      setOpen(false);
+      close();
       toast(
         zh
           ? `${title}已新增 ${added} 人，跳过已在名单中的 ${skipped} 人。`
@@ -80,11 +86,8 @@ export function AIReqRoleImportDialog({
       open={open}
       onOpenChange={(next) => {
         if (inFlight.current) return;
-        if (next) {
-          setFile(undefined);
-          setError("");
-        }
-        setOpen(next);
+        if (next) setOpen(true);
+        else close();
       }}
     >
       <DialogTrigger asChild>
@@ -122,7 +125,7 @@ export function AIReqRoleImportDialog({
             </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
               {zh ? "取消" : "Cancel"}
             </Button>
             <Button type="submit" disabled={disabled || !file}>

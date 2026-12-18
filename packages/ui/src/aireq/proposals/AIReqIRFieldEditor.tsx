@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CircleAlert, Flag, LoaderCircle, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
@@ -18,13 +18,8 @@ import type {
   AIReqObjectRef,
   AIReqRequirementEditReceipt,
 } from "../contract.js";
-import { useAIReqDataSource } from "../data-source.js";
-import {
-  AIReqIRFieldForm,
-  displayIRFieldValue,
-  initialIRDraft,
-  type IRFieldDraft,
-} from "./AIReqIRFieldForm.js";
+import { useAIReqDataSource, useIRFieldDrafts, type IRFieldDraft } from "../data-source.js";
+import { AIReqIRFieldForm, displayIRFieldValue, initialIRDraft } from "./AIReqIRFieldForm.js";
 import { proposalProcessLabel } from "./proposalColumns.js";
 
 const fieldGroups = [
@@ -64,23 +59,37 @@ const searchAliases: Record<string, readonly string[]> = {
   pi: ["PI", "版本", "release", "version"],
 };
 
-// 详情、展开行和单元格可独立卸载。同一数据源内，草稿按项目、IR 和字段归属。
-const irDrafts = new WeakMap<AIReqDataSource, Map<string, IRFieldDraft>>();
-function draftKey(projectId: string, irId: string, field: string) {
+function draftKey(projectId: string, irId: string, field?: string) {
   return JSON.stringify([projectId, irId, field]);
 }
 
-function writeIRDraft(source: AIReqDataSource, key: string, draft: IRFieldDraft | undefined) {
-  let drafts = irDrafts.get(source);
-  if (!draft) {
-    drafts?.delete(key);
-    return;
-  }
-  if (!drafts) {
-    drafts = new Map();
-    irDrafts.set(source, drafts);
-  }
-  drafts.set(key, draft);
+function useIRFieldWrite(source: AIReqDataSource, key: string) {
+  const scope = useMemo(() => ({ source, key }), [source, key]);
+  const pending = useRef<(() => void) | undefined>(undefined);
+  const [savingScope, setSavingScope] = useState<typeof scope>();
+  useLayoutEffect(() => {
+    return () => {
+      // 面板卸载或数据源被替换时，先保留待核对草稿，不让旧回执再改草稿或当前界面。
+      pending.current?.();
+      pending.current = undefined;
+    };
+  }, [scope]);
+  return {
+    saving: savingScope === scope,
+    start(abandon: () => void) {
+      if (pending.current) return;
+      pending.current = abandon;
+      setSavingScope(scope);
+      return {
+        current: () => pending.current === abandon,
+        finish() {
+          if (pending.current !== abandon) return;
+          pending.current = undefined;
+          setSavingScope(undefined);
+        },
+      };
+    },
+  };
 }
 
 function receiptMessage(status: AIReqRequirementEditReceipt["status"], zh: boolean) {
@@ -113,76 +122,91 @@ export function AIReqIRFieldEditor({
   onCancel?: () => void;
 }) {
   const source = useAIReqDataSource();
+  const drafts = useIRFieldDrafts();
   const { projectId, irId } = target;
+  const scopeKey = draftKey(projectId, irId, singleField);
+  const { saving, start } = useIRFieldWrite(source, scopeKey);
   const searchId = useId();
   const searchInput = useRef<HTMLInputElement>(null);
   const [attempt, setAttempt] = useState(0);
-  const [fields, setFields] = useState<AIReqEditableRequirementField[]>();
-  const [loadError, setLoadError] = useState<string>();
+  const [read, setRead] = useState<{
+    source: AIReqDataSource;
+    scopeKey: string;
+    fields?: AIReqEditableRequirementField[];
+    error?: string;
+  }>();
+  const currentRead = read?.source === source && read.scopeKey === scopeKey ? read : undefined;
+  const fields = currentRead?.fields;
+  const loadError = currentRead?.error;
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string>();
-  const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string }>();
   const [, renderDraft] = useState(0);
-  const inFlight = useRef(false);
 
   function setDraft(field: string, draft: IRFieldDraft | undefined) {
-    writeIRDraft(source, draftKey(projectId, irId, field), draft);
+    const key = draftKey(projectId, irId, field);
+    if (draft) drafts.set(key, draft);
+    else drafts.delete(key);
     renderDraft((version) => version + 1);
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let live = true;
     void source.readRequirementEditFields({ projectId, irId }).then(
       (fields) => {
         if (!live) return;
-        const drafts = irDrafts.get(source);
         for (const { field } of fields) {
           const key = draftKey(projectId, irId, field);
-          const draft = drafts?.get(key);
-          if (draft?.review === "read-required") drafts?.set(key, { ...draft, review: "ready" });
+          const draft = drafts.get(key);
+          if (draft?.review === "read-required") drafts.set(key, { ...draft, review: "ready" });
         }
-        setFields(
-          fields.map((field) =>
+        setRead({
+          source,
+          scopeKey,
+          fields: fields.map((field) =>
             field.field === "description"
               ? { ...field, label: zh ? "描述" : "Description" }
               : field,
           ),
-        );
-        setLoadError(undefined);
+        });
         onFieldsRead?.(fields);
       },
       (cause: unknown) => {
-        if (live)
-          setLoadError(
-            formatUserFacingError(
-              cause,
-              zh ? "无法读取云龙字段。" : "Could not load CloudDragon fields.",
-            ),
-          );
+        if (!live) return;
+        const error = formatUserFacingError(
+          cause,
+          zh ? "无法读取云龙字段。" : "Could not load CloudDragon fields.",
+        );
+        setRead((previous) => ({
+          source,
+          scopeKey,
+          fields:
+            previous?.source === source && previous.scopeKey === scopeKey
+              ? previous.fields
+              : undefined,
+          error,
+        }));
       },
     );
     return () => {
       live = false;
     };
-  }, [attempt, irId, onFieldsRead, projectId, source, zh]);
+  }, [attempt, drafts, irId, onFieldsRead, projectId, scopeKey, source, zh]);
 
   function reload() {
-    setLoadError(undefined);
+    if (currentRead?.error) setRead({ ...currentRead, error: undefined });
     setAttempt((prior) => prior + 1);
   }
 
   async function save(field: AIReqEditableRequirementField, draft: IRFieldDraft) {
-    if (inFlight.current || draft.review === "read-required") return;
-    inFlight.current = true;
-    setSaving(true);
-    setFeedback(undefined);
     const key = draftKey(projectId, irId, field.field);
-    // 其他入口可能在本次保存期间修改同一字段，不能清掉后来输入的草稿。
-    function settleDraft(next: IRFieldDraft | undefined) {
-      const current = irDrafts.get(source)?.get(key);
-      if (!current || current === draft) setDraft(field.field, next);
-    }
+    if (draft.review === "read-required" || drafts.get(key) !== draft) return;
+    // 草稿身份也必须匹配：其他入口可能已改写或放弃本次提交所用的草稿。
+    const write = start(() => {
+      if (drafts.get(key) === draft) drafts.set(key, { ...draft, review: "read-required" });
+    });
+    if (!write) return;
+    setFeedback(undefined);
     try {
       const receipt = await source.editRequirementField(target, {
         field: field.field,
@@ -190,11 +214,12 @@ export function AIReqIRFieldEditor({
         format: draft.json ? "json" : "text",
         expected: draft.review === "ready" ? field.value : draft.expected,
       });
+      if (!write.current() || drafts.get(key) !== draft) return;
       if (receipt.status === "confirmed") {
-        settleDraft(undefined);
+        setDraft(field.field, undefined);
         returnToField(field.field);
       } else {
-        settleDraft({ ...draft, review: "read-required" });
+        setDraft(field.field, { ...draft, review: "read-required" });
       }
       setFeedback({
         error: receipt.status !== "confirmed",
@@ -208,7 +233,8 @@ export function AIReqIRFieldEditor({
       onReceipt?.(receipt);
       if (receipt.target.irId === irId && receipt.target.projectId === projectId) reload();
     } catch (cause) {
-      settleDraft({ ...draft, review: "read-required" });
+      if (!write.current() || drafts.get(key) !== draft) return;
+      setDraft(field.field, { ...draft, review: "read-required" });
       setFeedback({
         error: true,
         text: formatUserFacingError(
@@ -219,8 +245,7 @@ export function AIReqIRFieldEditor({
         ),
       });
     } finally {
-      inFlight.current = false;
-      setSaving(false);
+      write.finish();
     }
   }
 
@@ -233,8 +258,7 @@ export function AIReqIRFieldEditor({
   }
 
   function renderForm(field: AIReqEditableRequirementField, expanded = false) {
-    const draft =
-      irDrafts.get(source)?.get(draftKey(projectId, irId, field.field)) ?? initialIRDraft(field);
+    const draft = drafts.get(draftKey(projectId, irId, field.field)) ?? initialIRDraft(field);
     return (
       <AIReqIRFieldForm
         key={field.field}
@@ -281,9 +305,7 @@ export function AIReqIRFieldEditor({
     !singleField && editing === "description"
       ? fields?.find(({ field }) => field === editing)
       : undefined;
-  const hasDrafts = fields?.some(({ field }) =>
-    irDrafts.get(source)?.has(draftKey(projectId, irId, field)),
-  );
+  const hasDrafts = fields?.some(({ field }) => drafts.has(draftKey(projectId, irId, field)));
 
   function rows(list: AIReqEditableRequirementField[]) {
     return (
@@ -291,7 +313,7 @@ export function AIReqIRFieldEditor({
         {list.map((field) => {
           const active = editing === field.field;
           const current = displayIRFieldValue(field, zh);
-          const hasDraft = irDrafts.get(source)?.has(draftKey(projectId, irId, field.field));
+          const hasDraft = drafts.has(draftKey(projectId, irId, field.field));
           return (
             <div
               key={field.field}
@@ -579,18 +601,18 @@ export function AIReqIRQuickEdit({
   readOnly?: ReactNode;
 }) {
   const source = useAIReqDataSource();
-  const [saving, setSaving] = useState(false);
+  const drafts = useIRFieldDrafts();
+  const key = draftKey(target.projectId, target.irId, field);
+  const { saving, start } = useIRFieldWrite(source, key);
   const [open, setOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const quickTrigger = useRef<HTMLButtonElement>(null);
-  const inFlight = useRef(false);
   const hintId = useId();
   const priority = field === "priorityLevel";
   const fieldLabel = priority ? (zh ? "优先级" : "priority") : zh ? "进展" : "status";
   const label = zh ? `编辑${fieldLabel}` : `Edit ${fieldLabel}`;
   const reviewLabel = zh ? `核对${fieldLabel}` : `Review ${fieldLabel}`;
-  const key = draftKey(target.projectId, target.irId, field);
-  const pendingDraft = irDrafts.get(source)?.get(key);
+  const pendingDraft = !saving && drafts.has(key);
   const hint = pendingDraft
     ? zh
       ? "有待核对的修改"
@@ -619,23 +641,18 @@ export function AIReqIRQuickEdit({
     );
   }
   async function change(next: string) {
-    if (inFlight.current || next === value) return;
-    if (irDrafts.get(source)?.has(key)) {
+    if (saving || next === value) return;
+    if (drafts.has(key)) {
       setReviewOpen(true);
       return;
     }
-    inFlight.current = true;
-    setSaving(true);
+    const draft: IRFieldDraft = { value: next, json: false, expected: value ?? null };
     function preserveSelection() {
-      // 详情或另一入口后来产生的草稿优先保留。
-      if (!irDrafts.get(source)?.has(key))
-        writeIRDraft(source, key, {
-          value: next,
-          json: false,
-          expected: value ?? null,
-          review: "read-required",
-        });
+      if (drafts.get(key) === draft) drafts.set(key, { ...draft, review: "read-required" });
     }
+    const write = start(preserveSelection);
+    if (!write) return;
+    drafts.set(key, draft);
     try {
       const result = await source.editRequirementField(target, {
         field,
@@ -643,7 +660,9 @@ export function AIReqIRQuickEdit({
         format: "text",
         expected: value ?? null,
       });
+      if (!write.current() || drafts.get(key) !== draft) return;
       if (result.status === "confirmed") {
+        drafts.delete(key);
         const confirmed = result.detail.fields.find(({ name }) => name === field)?.value;
         const message = confirmed
           ? zh
@@ -656,6 +675,7 @@ export function AIReqIRQuickEdit({
         toast(receiptMessage(result.status, zh), { variant: "warning", position: "bottom-center" });
       }
     } catch (cause) {
+      if (!write.current() || drafts.get(key) !== draft) return;
       preserveSelection();
       toast(
         formatUserFacingError(
@@ -667,8 +687,7 @@ export function AIReqIRQuickEdit({
         { variant: "warning", position: "bottom-center" },
       );
     } finally {
-      inFlight.current = false;
-      setSaving(false);
+      write.finish();
     }
   }
   const shown = value === undefined ? "" : String(value);
@@ -686,7 +705,7 @@ export function AIReqIRQuickEdit({
       <Select
         open={open}
         onOpenChange={(next) => {
-          if (!next || !inFlight.current) setOpen(next);
+          if (!next || !saving) setOpen(next);
         }}
         value={quickOptions[field].includes(shown) ? shown : ""}
         onValueChange={(next) => void change(next)}

@@ -18,6 +18,7 @@ import {
 import { e2ePaths, e2eRoot } from "./runtime.ts";
 import { ResponseType } from "../../packages/rpc/src/channels.shared.ts";
 import { delayAIReqRequestAcrossDisconnect } from "./aireq-delivery-transport.ts";
+import { holdAIReqReply } from "./aireq-navigation-transport.ts";
 import {
   invalidateYunlongComments,
   rejectYunlongCommentAddsAfter,
@@ -262,6 +263,20 @@ async function openCommentsWithSavedDocument(page: Page) {
   return openComments(page);
 }
 
+async function confirmCommentDocumentV1IfNeeded(page: Page) {
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: `查看文档 · ${commentIr.title}`, exact: true }).click();
+  const docs = documentPane(page);
+  await expect(docs.getByRole("heading", { name: commentTitle, exact: true })).toBeVisible();
+  // 同文件其他用例可能已定版 V1，单独运行时才需要确认。
+  if (!(await docs.getByText("确认人 00000000", { exact: true }).isVisible())) {
+    await checkVersion(page, 1);
+    await confirmButton(page, 1).click();
+    await verifyConfirmedByAdministrator(page);
+  }
+  await page.keyboard.press("Escape");
+}
+
 function batchIdOf(comment: string) {
   const title = comment.split("\n\n", 1)[0]!;
   return title.slice(title.lastIndexOf(" · ") + 3, -1);
@@ -434,20 +449,9 @@ test("云龙分条回执丢失且原写入迟到：同页重连空回读不补�
     "requirementComments.addDocumentPart",
   );
   const previous = await readDeliveredComments();
-  let comments = await openCommentsWithSavedDocument(page);
-  // 草稿不可发送；先定版 V1，再验证回执丢失后的补发门禁。
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: `查看文档 · ${commentIr.title}`, exact: true }).click();
-  const docs = documentPane(page);
-  await expect(docs.getByRole("heading", { name: commentTitle, exact: true })).toBeVisible();
-  // 同批用例可能已定版 V1；历史定版不重复确认，未定版时才检查并确认。
-  if (!(await docs.getByText("确认人 00000000", { exact: true }).isVisible())) {
-    await checkVersion(page, 1);
-    await confirmButton(page, 1).click();
-    await verifyConfirmedByAdministrator(page);
-  }
-  await page.keyboard.press("Escape");
-  comments = await openComments(page);
+  await openCommentsWithSavedDocument(page);
+  await confirmCommentDocumentV1IfNeeded(page);
+  const comments = await openComments(page);
   const send = comments.getByRole("button", { name: sendDocument, exact: true });
   await send.click();
   await confirmDocumentSend(page);
@@ -476,6 +480,66 @@ test("云龙分条回执丢失且原写入迟到：同页重连空回读不补�
   ).toBeVisible();
   expect(transport.requests()).toBe(2);
   verifyDeliveredBatch((await readDeliveredComments()).slice(previous.length));
+});
+
+test("首条发送前定版变化：未写入旧批次，重新确认后只发送新定版", async ({ page, context }) => {
+  test.setTimeout(90_000);
+  const hold = await holdAIReqReply(page);
+  await openCommentsWithSavedDocument(page);
+  await confirmCommentDocumentV1IfNeeded(page);
+  const comments = await openComments(page);
+  const send = comments.getByRole("button", { name: sendDocument, exact: true });
+  await send.click();
+  const confirmation = documentSendConfirmation(page);
+  await expect(confirmation.getByText(/已定版 V1 的正文全文/)).toBeVisible();
+
+  const before = await readDeliveredComments();
+  const second = await context.newPage();
+  const updatedTitle = "工艺角报告更新定版";
+  const updatedBody = `# ${updatedTitle}\n\n## 目标与范围\n\n核对工艺角差异。\n\n## 业务验收标准\n\n对比各角的时序结果。\n`;
+  try {
+    await signInAsAdministrator(second);
+    await openProject(second, collaborativeProject);
+    const checkedV1 = hold("readWorkflow", (args) =>
+      Array.isArray(args) && args[0]?.irId === commentIr.id && !args[0].discussionPhase,
+    );
+    await confirmDocumentSend(page);
+    const stale = await checkedV1;
+    // 另一页提交真实 V2，再放行先前已读取的 V1 回执，触发服务端写入前的定版门禁。
+    const workspace = discussionWorkDirectory("yellow", collaborativeProject);
+    await writeFile(join(workspace, "docs", "areq", commentIr.id, "requirements.md"), updatedBody);
+    await second.getByRole("button", { name: `查看文档 · ${commentIr.title}`, exact: true }).click();
+    const docs = documentPane(second);
+    await expect(docs.getByRole("heading", { name: updatedTitle, exact: true })).toBeVisible();
+    await checkVersion(second, 2);
+    await confirmButton(second, 2).click();
+    await expect(docs.getByRole("combobox", { name: "选择文档版本", exact: true })).toHaveText(
+      "V2 · 已定版",
+    );
+    const rejected = hold("requirementComments.addDocumentPart");
+    stale.release();
+    (await rejected).release();
+  } finally {
+    await second.close();
+  }
+
+  await expect(comments.getByRole("alert")).toHaveText("定版版本已变化，请重新核对后再发送。");
+  await expect(comments.getByRole("button", { name: /^补发剩余/ })).toHaveCount(0);
+  expect(await readDeliveredComments()).toEqual(before);
+
+  await send.click();
+  await expect(confirmation.getByText(/已定版 V2 的正文全文/)).toBeVisible();
+  expect(await readDeliveredComments()).toEqual(before);
+  await confirmDocumentSend(page);
+  await expect(comments.getByText("需求文档 V2 已发送，共 1 条评论。", { exact: true })).toBeVisible();
+  const sent = await readDeliveredComments();
+  expect(sent.slice(0, before.length)).toEqual(before);
+  const [newComment, ...extra] = sent.slice(before.length);
+  expect(extra).toEqual([]);
+  expect(newComment).toMatch(
+    new RegExp(`^【${commentIr.id} · V2 · 已确认 · 第1条／共1条 · [\\da-f-]+】\\n\\n`),
+  );
+  expect(newComment?.slice(newComment.indexOf("\n\n") + 2)).toBe(updatedBody);
 });
 
 test("同项目两行预览并复制同一条共享文档命令，复制后播报结果", async ({ page, context }) => {
