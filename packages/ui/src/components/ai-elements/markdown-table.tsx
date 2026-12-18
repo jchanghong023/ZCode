@@ -117,6 +117,7 @@ type MarkdownTableAstNode = {
   tagName?: string;
   value?: string;
   properties?: Record<string, unknown>;
+  data?: { markdownFileHref?: string };
   children?: MarkdownTableAstNode[];
 };
 
@@ -149,7 +150,9 @@ function serializeTableInline(node: MarkdownTableAstNode): string {
         : content;
     if (typeof address !== "string" || !address) return label;
     // 复制保留可复用的制品引用而不是渲染占位地址；本地路径和行号已在阅读器中规整。
-    const source = (image ? decodeMarkdownArtifactImageSource(address) : null) ?? address;
+    const source = image
+      ? (decodeMarkdownArtifactImageSource(address) ?? address)
+      : (node.data?.markdownFileHref ?? address);
     const destination = source.replace(/[\s<>]/g, encodeURIComponent).replace(/[\\|]/g, "\\$&");
     const title =
       typeof properties?.title === "string"

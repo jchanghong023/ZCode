@@ -508,9 +508,9 @@ test("根外 TUI 历史项目可在原目录新建并首发，手动输入同一
   await expect(historical.message(tuiReply)).toBeVisible();
   await historical.composer.fill("");
   await page.keyboard.insertText(`#${tuiPrompt.split(" ")[0]}`);
-  const historyOption = page.locator('[data-trigger="#"]').getByRole("option", {
-    name: `${tuiPrompt} ${basename(outside)}`,
-    exact: true,
+  // 候选行还包含单独的「打开会话」操作；用该行的插入按钮定位标题和项目。
+  const historyOption = page.locator('[data-trigger="#"]').getByRole("option").filter({
+    has: page.getByRole("button", { name: `${tuiPrompt} ${basename(outside)}`, exact: true }),
   });
   await expect(historyOption).toBeVisible();
   await openFileMenu();
@@ -570,7 +570,8 @@ test("根外 TUI 历史项目可在原目录新建并首发，手动输入同一
 
   // 网页会话已成为该项目最近条目（不再是原生日志会话）后，再次从项目新建仍须在原目录
   // 读取模型并首发；此前只认原生日志标识会误拒，模型选择器和发送都报工作目录不可用。
-  const secondSeparate = "Chat E2E shared history second separate conversation";
+  // 这里验收同目录再次首发，不需要专用模型阶段；用共同模型支持的普通消息。
+  const secondSeparate = "A second chat in the terminal project";
   await historical.newConversation();
   await openRecent(page, isMobile);
   await activate(page.getByRole("button", { name: `新建任务：${outside}`, exact: true }), isMobile);

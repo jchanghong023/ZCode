@@ -1395,8 +1395,9 @@ it("fragments online and snapshot payloads without publishing snapshots to other
       secondWires.push(frame),
     );
     second = await openNativeSession(otherService, other.clientId, target.sessionId, target);
-    // 两条连接独立投递。第二端订阅时触发的日志恢复分片可能尚在第一端的接收队列中；
-    // 用同一连接上的读回执划定前后边界，不能把另一端收到快照当成第一端已收完。
+    // 首次重读可能把刚落盘的 TUI 日志提升到新的 logEpoch，此时所有订阅都需要恢复。
+    // 先重读并通过第一条连接的回执收齐该轮分片，再验证相同日志的定向快照。
+    await second.snapshot();
     await service.listRecentChatSessions();
     const priorCount = firstWires.length;
     const fromSecond = secondWires.length;

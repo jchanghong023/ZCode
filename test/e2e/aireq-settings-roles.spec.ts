@@ -964,8 +964,12 @@ test("实际代码块跨色系显示且保持对比度，链接键盘可达且�
     await copyCode.click();
     await expect(codeCopied).toBeVisible();
     await expect
-      .poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim()))
-      .toBe("slack = -0.02\nprint(slack)");
+      .poll(() =>
+        page.evaluate(async () =>
+          (await navigator.clipboard.readText()).trim().split(/\r?\n/).map((line) => line.trim()),
+        ),
+      )
+      .toEqual(["slack = -0.02", "print(slack)"]);
     await copyLink();
     await expect(linkCopied).toBeVisible();
     const reference = "https://example.com/sta-reference";

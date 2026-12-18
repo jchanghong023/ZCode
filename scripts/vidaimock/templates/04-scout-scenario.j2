@@ -74,11 +74,15 @@
     {# The dev profile already resolves the SDK Scout's @smol role to zcode-child. #}
     {%- if last.role == "user" -%}
       {%- set prompt = wire::user_text(content=raw) -%}
+      {%- set history = req.messages | json_encode() -%}
       {# 原生 vibe_spawn 直接传 assignment；旧的通用子代理执行器可包装任务说明。 #}
       {%- if prompt is matching("^(Complete assignment thoroughly:[[:space:]]*)?AIReq E2E long Scout assignment$") -%}
         {%- if wire::has_tool(tools=tools, name="read") == "yes" -%}scout-volume-read-a
         {%- else -%}scout-unavailable{%- endif -%}
-      {%- elif prompt is matching("^(Complete assignment thoroughly:[[:space:]]*)?AIReq E2E (first|second) Scout assignment$") -%}
+      {%- elif prompt == "Inspect the evidence again." and history is containing("AIReq E2E lifecycle Scout assignment") -%}
+        {# 原生发送可在工具回执之后插入引导消息；保持子回合运行，交由后续真实停止工具处理。 #}
+        scout-inspected
+      {%- elif prompt is matching("^(Complete assignment thoroughly:[[:space:]]*)?AIReq E2E (first|second|lifecycle) Scout assignment$") -%}
         {%- if wire::has_tool(tools=tools, name="read") != "yes" -%}scout-unavailable
         {%- elif prompt is containing("AIReq E2E second Scout assignment") -%}scout-read-second
         {%- else -%}scout-read
@@ -170,7 +174,7 @@
   {%- elif stage == "scout-volume-wait" -%}
     {"sessions":[{{ self::worker_id(messages=messages, call="e2e-scout-volume-spawn") | json_encode() }}],"timeout":25}
   {%- elif stage == "scout-lifecycle-spawn" -%}
-    {"cli":"{{ agent }}","name":"e2e-vibe-lifecycle","prompt":"AIReq E2E first Scout assignment"}
+    {"cli":"{{ agent }}","name":"e2e-vibe-lifecycle","prompt":"AIReq E2E lifecycle Scout assignment"}
   {%- elif stage == "scout-lifecycle-list" -%}
     {}
   {%- elif stage == "scout-lifecycle-send" -%}

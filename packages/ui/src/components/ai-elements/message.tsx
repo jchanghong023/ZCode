@@ -482,6 +482,8 @@ type HastElementNode = {
   /** 文本节点的内容；逐词浮现要按词重切文本节点。 */
   value?: string;
   properties?: Record<string, unknown>;
+  data?: { markdownFileHref?: string };
+  position?: { start: { offset?: number } };
   children?: HastElementNode[];
 };
 type MessageResponseBoundaryScope = {
@@ -803,8 +805,11 @@ function shouldRewriteMarkdownFileLinkHref(href: string): boolean {
   );
 }
 
+const markdownCopyLinksByFile = new WeakMap<object, Map<number, string>>();
+
 function rewriteLocalFileMarkdownTargetsRehypePlugin() {
-  return (tree: HastElementNode) => {
+  return (tree: HastElementNode, file: object) => {
+    const localFileHrefs = new Map<number, string>();
     const visitNode = (node: HastElementNode) => {
       const targetProperty = node.tagName === "a" ? "href" : node.tagName === "img" ? "src" : null;
       if (
@@ -815,21 +820,44 @@ function rewriteLocalFileMarkdownTargetsRehypePlugin() {
       ) {
         // markdown 图片和链接一样会先经过 rehype-harden。`file://` 会被安全层硬拦，
         // 裸文件名又会被当成未知 URL；这里在 harden 前统一规整成本地路径/相对路径。
-        node.properties[targetProperty] = formatMarkdownFileLinkTargetHref(
-          node.properties[targetProperty],
-        );
+        const href = formatMarkdownFileLinkTargetHref(node.properties[targetProperty]);
+        node.properties[targetProperty] = href;
+        const offset = node.position?.start.offset;
+        if (targetProperty === "href" && offset !== undefined && href.startsWith("./"))
+          localFileHrefs.set(offset, href);
       }
 
       node.children?.forEach(visitNode);
     };
 
     visitNode(tree);
+    if (localFileHrefs.size) markdownCopyLinksByFile.set(file, localFileHrefs);
+  };
+}
+
+function preserveMarkdownFileCopyTargets() {
+  return (tree: HastElementNode, file: object) => {
+    const links = markdownCopyLinksByFile.get(file);
+    if (!links) return;
+    markdownCopyLinksByFile.delete(file);
+    const visit = (node: HastElementNode) => {
+      const offset = node.position?.start.offset;
+      const href = offset === undefined ? undefined : links.get(offset);
+      const rendered = node.properties?.href;
+      // 安全插件会重建节点并将 ./ 路径解析为 /；只给通过校验的链接保留复制地址。
+      if (node.tagName === "a" && href && typeof rendered === "string" && rendered !== "[blocked]") {
+        node.data = { ...node.data, markdownFileHref: href };
+      }
+      node.children?.forEach(visit);
+    };
+    visit(tree);
   };
 }
 
 const messageRehypePlugins: PluggableList = [
   rewriteLocalFileMarkdownTargetsRehypePlugin,
   ...Object.values(defaultRehypePlugins),
+  preserveMarkdownFileCopyTargets,
 ];
 
 /* 逐字 / 逐词浮现。设计与历史教训见 相邻实现。

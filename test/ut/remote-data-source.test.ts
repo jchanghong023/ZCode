@@ -234,7 +234,8 @@ describe("AIReq frontend data source", () => {
       expect(
         source.resolveSession(view, { ...target, discussionPhase: "requirements" }),
       ).toBeUndefined();
-      expect(source.resolveSession(view, { ...resolved, srId: "SR-003" })).toBeUndefined();
+      const otherSelection: AIReqSelection = { ...resolved, srId: "SR-003" };
+      expect(source.resolveSession(view, otherSelection)).toBeUndefined();
     } finally {
       await source.dispose();
     }

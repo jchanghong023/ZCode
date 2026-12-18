@@ -100,8 +100,20 @@ process.on("SIGINT", sigint);
 process.on("SIGTERM", sigterm);
 
 try {
-  seedAnonymousAllowlist(developmentPaths(join(root, ".zcode-runtime/dev"), "yellow").data);
-  seedAnonymousAllowlist(developmentPaths(join(root, ".zcode-runtime/dev"), "red").data);
+  const developmentRoot = join(root, ".zcode-runtime/dev");
+  const yellowData = developmentPaths(developmentRoot, "yellow").data;
+  seedAnonymousAllowlist(yellowData);
+  seedAnonymousAllowlist(developmentPaths(developmentRoot, "red").data);
+  // 有些用例在打开页面前写入离线云龙夹具；不能依赖前一个用例先访问项目列表。
+  const catalogue = spawn(
+    process.execPath,
+    ["--no-env-file", "scripts/mock-clouddragon/cli.mjs", "project", "list"],
+    {
+      env: { ...env, ZCODE_CLOUDDRAGON_MOCK_DB: join(yellowData, "clouddragon.sqlite") },
+      stdio: ["ignore", "ignore", "inherit"],
+    },
+  );
+  if ((await childExitCode(catalogue)) !== 0) throw new Error("初始化 E2E 离线云龙目录失败。");
   const ports = allocatePorts();
   for (const zone of ["yellow", "red"] as const) {
     const { host, backend, web } = ports[zone];
@@ -119,7 +131,10 @@ try {
   const canonicalRoot = await realpath(root);
   if (process.platform === "win32" && interrupted === undefined) {
     // 黄区 TUI 和后端使用同一原生租约目录，必须在清理本轮临时目录之前等守护进程退出。
-    const { home, configRoot } = developmentPaths(join(canonicalRoot, ".zcode-runtime/dev"), "yellow");
+    const { home, configRoot } = developmentPaths(
+      join(canonicalRoot, ".zcode-runtime/dev"),
+      "yellow",
+    );
     stopDaemon = await startLeaseDaemon(resolve("test/st/free-discussion-sdk.ts"), {
       ...env,
       HOME: home,

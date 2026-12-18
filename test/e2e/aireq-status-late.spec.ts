@@ -9,6 +9,7 @@ import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 import {
   discussionControls,
   openDiscussion,
+  showAllProjectRequirements,
   requirementsModelId,
   startDiscussionProject,
 } from "./aireq-discussion-browser.ts";
@@ -175,6 +176,7 @@ async function verifyLateStatus(
   expect(ownCache).toBe(originalCache);
 
   await reopened.back.click();
+  await showAllProjectRequirements(page);
   const other = await openDiscussion(page, material, otherIR);
   await expect(other.timeline.getByText(reply, { exact: true })).toHaveCount(0);
   // 其他用例也可能讨论过此 IR，校验它自己的原生状态，不能把有历史当成串会话。

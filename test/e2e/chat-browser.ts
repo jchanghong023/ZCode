@@ -237,9 +237,12 @@ function sidebar(page: Page) {
 }
 
 export async function openRecent(page: Page, isMobile: boolean): Promise<void> {
-  if (isMobile) {
-    await activate(page.getByRole("button", { name: "打开会话列表", exact: true }), isMobile);
-  }
+  if (!isMobile) return;
+  const open = page.getByRole("button", { name: "打开会话列表", exact: true });
+  const back = sidebar(page).getByRole("button", { name: "返回聊天", exact: true });
+  // 有原生历史的页面也可能直接落在最近会话，不再要求重复打开已经显示的侧栏。
+  await expect(open.or(back).first()).toBeVisible();
+  if (!(await back.isVisible())) await activate(open, true);
 }
 
 export async function closeRecent(page: Page, isMobile: boolean): Promise<void> {
@@ -253,6 +256,15 @@ export function projectPicker(page: Page, isMobile: boolean): Locator {
   return container.getByRole("button", { name: /^选择项目(?:：|$)/ });
 }
 
+export async function activateProjectOption(dialog: Locator, option: Locator, isMobile: boolean) {
+  if (!isMobile) return option.click();
+  // 最近项目异步载入后会推移列表末尾；同一次尝试里完成滑动和真实点按。
+  await expect(async () => {
+    await revealByTouch(dialog, option);
+    await activate(option, true, 48);
+  }).toPass({ timeout: 12_000 });
+}
+
 export async function chooseWorkspace(
   page: Page,
   isMobile: boolean,
@@ -262,8 +274,7 @@ export async function chooseWorkspace(
   await activate(projectPicker(page, isMobile), isMobile);
   const dialog = page.getByRole("dialog", { name: "选择项目", exact: true });
   const otherDirectory = dialog.getByRole("button", { name: "选择其他目录…", exact: true });
-  if (isMobile) await revealByTouch(dialog, otherDirectory);
-  await activate(otherDirectory, isMobile);
+  await activateProjectOption(dialog, otherDirectory, isMobile);
   await dialog.getByRole("textbox", { name: "工作目录路径", exact: true }).fill(workspace);
   await activate(dialog.getByRole("button", { name: "应用", exact: true }), isMobile);
   await closeRecent(page, isMobile);

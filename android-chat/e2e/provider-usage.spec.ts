@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expectTouchTarget } from "../../test/e2e/chat-browser.ts";
 import { startQuotaChat } from "../../test/e2e/chat-provider-usage-fixture.ts";
+import { revealServerAddress } from "./connection-browser.ts";
 
 const appId = "com.zcode.chat.e2e";
 const apk = fileURLToPath(new URL("../app/build/outputs/apk/e2e/app-e2e.apk", import.meta.url));
@@ -51,12 +52,8 @@ test("安卓额度触控及分层返回：切换服务器后不显示迟到的�
             }
             async function saveServer(name: string, port: number) {
               const connection = page.getByRole("dialog", { name, exact });
-              // Discovery may remove the disabled manual option and expose the input instead.
-              const manual = connection.getByRole("button", { name: "手动填写地址", exact })
-                .and(page.locator("button:enabled"));
               const address = connection.getByRole("textbox", { name: "服务器地址", exact });
-              await expect(address.or(manual)).toBeVisible({ timeout: 10_000 });
-              if (!(await address.isVisible())) await manual.click();
+              await revealServerAddress(connection, address);
               await address.fill(`10.0.2.2:${port}`);
               await connection.getByRole("button", { name: "连接并保存", exact }).click();
               await expect(connection).toBeHidden({ timeout: 12_000 });

@@ -498,6 +498,9 @@ export class OmpEngine {
         : undefined;
     let interrupt: Promise<void> | undefined;
     const abort = () => {
+      // 与原生 TUI 的中断顺序一致：先撤回 SDK 内尚未交付的本会话输入，
+      // 否则 SDK 可在停止后继续写入，而 Web 已将这些输入退回原提交者。
+      session.clearQueue?.({ forInterrupt: true });
       // OMP 将用户中断后的后台结果写入上下文，不自动重启刚停止的回答。
       interrupt = session
         .abort(turn.scope === "chat" ? { reason: "Interrupted by user" } : undefined)

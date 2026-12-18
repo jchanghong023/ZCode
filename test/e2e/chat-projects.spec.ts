@@ -590,7 +590,10 @@ test("两个项目并发首发时可读取原生 Skill 目录，回复、子代�
     ).toBeVisible();
     // 查询词是可发送草稿；清空后恢复停止按钮，确认目录读取未中断原回合。
     await expect(a.send).toBeEnabled();
-    await a.composer.fill("");
+    await a.composer.press("Escape");
+    await a.composer.press("ControlOrMeta+a");
+    await a.composer.press("Backspace");
+    await expect(a.composer).toBeEmpty();
     await expect(a.stop).toBeEnabled();
 
     await Promise.all(

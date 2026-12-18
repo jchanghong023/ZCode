@@ -85,7 +85,9 @@ A --> B
   {%- endfor -%}
   {%- set text = text ~ " |" -%}
   {%- for row in range(end=26) -%}
-    {%- set_global text = text ~ "\n| 第 " ~ row ~ " 行 | 路径 | 图片" -%}
+    {# 模板字符串中的反斜线转义会按字面出现在模型输出里，用实际换行生成表格行。 #}
+    {%- set_global text = text ~ "
+| 第 " ~ row ~ " 行 | 路径 | 图片" -%}
     {%- for col in range(end=30) -%}
       {%- set_global text = text ~ " | 值 " ~ col -%}
     {%- endfor -%}

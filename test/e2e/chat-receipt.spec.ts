@@ -22,6 +22,7 @@ import { RequestType, ResponseType } from "../../packages/rpc/src/channels.share
 import { HEADER_SIZE, writeProtocolMessage } from "../../packages/rpc/src/protocol.ts";
 import {
   activate,
+  activateProjectOption,
   closeRecent,
   newChatContext,
   openRecent,
@@ -40,7 +41,11 @@ async function selectReceiptWorkspace(page: Page, isMobile: boolean) {
   const project = projectPicker(page, isMobile);
   await activate(project, isMobile);
   const dialog = page.getByRole("dialog", { name: "选择项目", exact: true });
-  await activate(dialog.getByRole("button", { name: "选择其他目录…", exact: true }), isMobile);
+  await activateProjectOption(
+    dialog,
+    dialog.getByRole("button", { name: "选择其他目录…", exact: true }),
+    isMobile,
+  );
   await dialog.getByRole("textbox", { name: "工作目录路径", exact: true }).fill(workspace);
   await activate(dialog.getByRole("button", { name: "应用", exact: true }), isMobile);
   await expect(project).toHaveAccessibleName(`选择项目：${workspace}`);

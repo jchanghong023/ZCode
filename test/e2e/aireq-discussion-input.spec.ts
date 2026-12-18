@@ -12,6 +12,7 @@ import {
   openProject,
   redAdministrator,
   requirementsModelId,
+  showAllProjectRequirements,
   signIn,
   startDiscussionProject,
 } from "./aireq-discussion-browser.ts";
@@ -429,6 +430,7 @@ for (const [zone, agent, reader] of [
     await page.keyboard.press("Escape");
 
     await chat.back.click();
+    await showAllProjectRequirements(page);
     await openDiscussion(page, agent, imageIR);
     await picker.click();
     await expect(models.row("default")).toContainText(requirementsModelId);
@@ -460,7 +462,6 @@ for (const [zone, agent, reader] of [
     await chat.send.click();
     await expect(suggestion).toBeVisible({ timeout: 30_000 });
     await expect(messages.getByText(prompt, { exact: true })).toHaveCount(1);
-    const countAfterPrompt = await messages.count();
     await expect(chat.composer).toBeEmpty();
 
     await chat.composer.fill("保留我写的草稿");
@@ -492,7 +493,9 @@ for (const [zone, agent, reader] of [
     await expect(chat.composer).toBeFocused();
     await expect(chat.composer).toHaveText(suggested);
     await expect(group).toBeHidden();
-    await expect(messages).toHaveCount(countAfterPrompt);
+    // 重开或改变窗口大小会重新挂载历史行；核对本条草稿没有成为已发送消息。
+    await expect(messages.getByText(prompt, { exact: true })).toHaveCount(1);
+    await expect(messages.getByText(suggested, { exact: true })).toHaveCount(0);
 
     await chat.composer.fill(edited);
     await chat.send.click();
@@ -501,7 +504,7 @@ for (const [zone, agent, reader] of [
       2,
     );
     await expect(group).toBeHidden();
-    await expect(messages).toHaveCount(countAfterPrompt + 1);
+    await expect(messages.getByText(suggested, { exact: true })).toHaveCount(0);
   });
 
   test(`${zone} ${agent}讨论：@ 保留原文且不打开提及面板`, async ({ page }) => {
@@ -514,7 +517,6 @@ for (const [zone, agent, reader] of [
     const { composer, composerGroup, timeline } = await openDiscussion(page, agent, commandIR);
     const panel = composerGroup.locator('[data-trigger="@"]');
     const userMessages = timeline.locator("[data-v4-user-input-bubble]");
-    const originalCount = await userMessages.count();
 
     await composer.press("@");
     await expect(panel).toHaveCount(0);
@@ -523,7 +525,8 @@ for (const [zone, agent, reader] of [
     await composer.pressSequentially("mention-ref");
     await expect(panel).toHaveCount(0);
     await expect(composer).toHaveText("@mention-ref");
-    await expect(userMessages).toHaveCount(originalCount);
+    // 共享讨论的历史可能刚加载完成，不能把总数变化当作草稿已发送。
+    await expect(userMessages.getByText("@mention-ref", { exact: true })).toHaveCount(0);
   });
 
   test(`${zone} ${agent}讨论：不打开斜杠菜单，手输命令和 Skill 可执行，拒绝未知命令`, async ({

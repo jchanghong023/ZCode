@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect } from "@playwright/test";
 import { loadOmpSdk } from "../../packages/server/src/production/load-sdk.ts";
@@ -129,34 +129,35 @@ async function configureQuotaProfile(configRoot: string, options: UsageFixtureOp
 
 async function seedQuotaProjects(workspace: string, configRoot: string) {
   const directory = await realpath(await mkdtemp(join(workspace, "quota-projects-")));
-  const saved = process.env.OMP_CONFIG_ROOT;
-  process.env.OMP_CONFIG_ROOT = configRoot;
-  try {
-    const sdk = await loadOmpSdk();
-    if (resolve(sdk.getSessionsDir()) !== join(configRoot, "agent", "sessions")) {
-      throw new Error("额度场景的历史只能写入 E2E 隔离目录。");
-    }
-    for (let index = 0; index < 10; index++) {
-      const cwd = join(directory, `project-${index}`);
-      await mkdir(cwd);
-      const title = `额度验收项目 ${index + 1}`;
-      const manager = sdk.SessionManager.create(cwd);
-      try {
-        // Seed the real native journal without generating a model response.
-        const journal = manager as typeof manager & {
-          appendMessage(message: { role: "user"; content: string; timestamp: number }): string;
-        };
-        journal.appendMessage({ role: "user", content: title, timestamp: Date.now() });
-        await manager.ensureOnDisk();
-        await manager.setSessionName(title, "user");
-      } finally {
-        await manager.close();
-      }
-    }
-  } finally {
-    if (saved === undefined) delete process.env.OMP_CONFIG_ROOT;
-    else process.env.OMP_CONFIG_ROOT = saved;
+  const sdk = await loadOmpSdk();
+  if (relative(join(configRoot, "agent", "sessions"), sdk.getSessionsDir()) !== "") {
+    throw new Error("额度场景的历史只能写入 E2E 隔离目录。");
   }
+  for (let index = 0; index < 10; index++) {
+    const cwd = join(directory, `project-${index}`);
+    await mkdir(cwd);
+    const title = `额度验收项目 ${index + 1}`;
+    const manager = sdk.SessionManager.create(cwd);
+    try {
+      // Seed the real native journal without generating a model response.
+      const journal = manager as typeof manager & {
+        appendMessage(message: { role: "user"; content: string; timestamp: number }): string;
+      };
+      journal.appendMessage({ role: "user", content: title, timestamp: Date.now() });
+      await manager.ensureOnDisk();
+      await manager.setSessionName(title, "user");
+    } finally {
+      await manager.close();
+    }
+  }
+}
+
+if (import.meta.main) {
+  const directory = process.argv[2];
+  if (!directory || !/^quota-chat-[\w-]+$/.test(directory))
+    throw new Error("历史夹具需要本次测试的额度目录。");
+  const { workspace, configRoot } = developmentPaths(join(e2eRoot(), directory), "yellow");
+  await seedQuotaProjects(workspace, configRoot);
 }
 
 export async function startQuotaChat(
@@ -171,8 +172,7 @@ export async function startQuotaChat(
       if (launch) await stopManagedChild(launch.child, launch.exited);
     } finally {
       await quota?.stop();
-      // The E2E runner owns the root and removes it after the OMP journal seeder
-      // (this worker) exits and releases its SQLite index on Windows.
+      // The E2E runner owns the root and removes it after the worker exits.
     }
   }
   try {
@@ -181,7 +181,19 @@ export async function startQuotaChat(
       mkdir(workspace, { recursive: true }),
       mkdir(home, { recursive: true }),
     ]);
-    if (options.seedProjects) await seedQuotaProjects(workspace, configRoot);
+    if (options.seedProjects) {
+      // OMP 首次导入时缓存配置路径；不能在已运行其他用例的 worker 中切换。
+      const seeder = spawn(
+        process.execPath,
+        ["--no-env-file", import.meta.path, relative(e2eRoot(), root)],
+        {
+          env: { ...process.env, OMP_CONFIG_ROOT: configRoot, HOME: home, USERPROFILE: home },
+          stdio: "inherit",
+          windowsHide: true,
+        },
+      );
+      if ((await childExitCode(seeder)) !== 0) throw new Error("初始化额度场景的原生历史失败。");
+    }
     // OMP caches the model registry on first read, so both model endpoints and
     // account rows must be seeded before the real service process starts.
     quota = await configureQuotaProfile(configRoot, options);

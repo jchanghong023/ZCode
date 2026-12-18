@@ -175,6 +175,7 @@ test("不选项目即可进入自由讨论，原生历史只取固定目录的�
   const expected = titles.slice(5).reverse();
   for (const viewport of viewports) {
     await page.setViewportSize(viewport);
+    await expect(recent).toBeEnabled();
     await recent.focus();
     await page.keyboard.press("Tab");
     await expect(chat.entry).toBeFocused();

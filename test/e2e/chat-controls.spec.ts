@@ -231,7 +231,7 @@ test("多附件上传失败释放本次副本，重发丢回执时保留已接�
     const { uploadId, sessionId, ...workspace } = first;
     const unused = committed.get(uploadId);
     expect(unused).toEqual(expect.any(String));
-    // 仅取消句柄仍会让残留的附件引用被消息接纳；本次服务端副本也必须失效。
+    // 已释放的附件引用必须收到业务拒绝回执，而不是中断 RPC。
     await expect(
       agent.sendConversationCommandV4({
         ...workspace,
@@ -254,7 +254,7 @@ test("多附件上传失败释放本次副本，重发丢回执时保留已接�
           },
         },
       }),
-    ).rejects.toThrow();
+    ).resolves.toMatchObject({ status: "rejected", reasonCode: "fault.command.invalidAttachment" });
 
     await activate(invalid, isMobile);
     await activate(chat.send, isMobile);
@@ -428,7 +428,8 @@ test("长回合翻页加载的回合头在实时结算后停止计时", async ({
     ),
   );
   const prompt = "AIReq E2E long Scout assignment";
-  const title = `Paged OMP turn ${testInfo.project.name}`;
+  // 原生历史重读会从首条消息生成短标题；编号保持在标题长度内。
+  const title = `Paged turn ${isMobile ? "touch" : "desktop"}`;
   const replyStart = "Scout 长报告开始";
   const replyEnd = "Scout 长报告结束";
   const chat = await startChat(page, isMobile);

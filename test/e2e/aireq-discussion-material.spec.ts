@@ -13,6 +13,7 @@ import {
   openDiscussion,
   openProject,
   redAdministrator,
+  showAllProjectRequirements,
   signIn,
   startDiscussionProject,
 } from "./aireq-discussion-browser.ts";
@@ -43,7 +44,12 @@ async function materialToolCompleted(zone: E2EZone, prompt: string, irId: string
   const path = `docs/areq/${irId}`;
   const file = zone === "yellow" ? requirementsFile : dependencyFile;
   const dir = e2ePaths(zone).aireqSessions;
-  for (const name of await readdir(dir)) {
+  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
+    // 首条消息创建原生日志目录；轮询早于创建时，本轮尚无已完成的工具结果。
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  for (const name of names) {
     if (!name.endsWith(".jsonl")) continue;
     let inputMatched = false;
     const source = await readFile(join(dir, name), "utf8");
@@ -86,15 +92,14 @@ async function expectInitialDocuments(page: Page, zone: E2EZone, project: string
   // 同一轮浏览器套件会交接黄区已保存的正文；红区无 SR 时也应默认展示该 IR 的正文。
   if (zone === "red" && existsSync(nativePath(zone, project, irId, requirementsFile))) {
     await expect(pane).toBeVisible();
-    await expect(pane.getByTestId("material")).toHaveAttribute(
+    await expect(pane.getByRole("tabpanel").getByTestId("material")).toHaveAttribute(
       "data-material-path",
       `docs/areq/${irId}/${requirementsFile}`,
     );
     await expect(review).toContainText("最新 V1");
   } else {
-    await expect(
-      workspace.getByRole("button", { name: `${agent}文档 · 暂无`, exact: true }),
-    ).toBeVisible();
+    // 空文档状态是标题旁的提示，不再是带有「暂无」的文档按钮。
+    await expect(workspace.getByText("暂无文档", { exact: true })).toBeVisible();
     await expect(pane).toBeHidden();
     await expect(review).toBeDisabled();
   }
@@ -104,7 +109,7 @@ async function expectSavedDependencies(page: Page, irId: string) {
   const pane = page.getByRole("complementary", { name: "右侧工作区", exact: true });
   await pane.getByRole("combobox", { name: "文档目录", exact: true }).click();
   await page.getByRole("option", { name: "SR 依赖", exact: true }).click();
-  const material = pane.getByTestId("material");
+  const material = pane.getByRole("tabpanel").getByTestId("material");
   await expect(material).toHaveAttribute(
     "data-material-path",
     `docs/areq/${irId}/${dependencyFile}`,
@@ -114,7 +119,7 @@ async function expectSavedDependencies(page: Page, irId: string) {
 
 async function expectSavedRequirements(page: Page, irId: string, title: string) {
   const pane = page.getByRole("complementary", { name: "右侧工作区", exact: true });
-  const material = pane.getByTestId("material");
+  const material = pane.getByRole("tabpanel").getByTestId("material");
   await expect(material).toHaveAttribute(
     "data-material-path",
     `docs/areq/${irId}/${requirementsFile}`,
@@ -201,6 +206,7 @@ for (const [zone, agent, employee, behavior] of [
       await expect(observer.timeline.getByText(late, { exact: true })).toBeVisible();
       await expect(observedDocuments).toBeHidden();
       await a.back.click();
+      await showAllProjectRequirements(page);
       const b = await openDiscussion(page, agent, other);
       const draft = "此草稿只属于另一个 IR。";
       await b.composer.fill(draft);
@@ -253,7 +259,7 @@ test("红区方案讨论：原生写入后撤销作者测试角色，原回合�
   const member = page
     .getByRole("table", { name: "测试名单", exact: true })
     .getByRole("row")
-    .filter({ hasText: employee });
+    .filter({ hasText: fixtureEmployeeNumber(employee) });
   const remove = page.getByRole("button", {
     name: `从测试名单删除 ${fixtureEmployeeNumber(employee)}`,
     exact: true,

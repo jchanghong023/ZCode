@@ -8,6 +8,7 @@ import {
   openDiscussion,
   openProject,
   redAdministrator,
+  showAllProjectRequirements,
   signIn,
 } from "./aireq-discussion-browser.ts";
 
@@ -131,6 +132,7 @@ test("黄区人工核对：取消不写入、选择历史版本恢复后重读�
   await expect(restore).toBeVisible();
   await chat.back.click();
   await expect(restore).toHaveCount(0);
+  await showAllProjectRequirements(page);
   await openDiscussion(page, "需求", otherIr);
   await expect(restore).toHaveCount(0);
   await discussionControls(page, "需求").back.click();

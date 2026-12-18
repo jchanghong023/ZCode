@@ -167,7 +167,7 @@ test("实时名单不接受迟到旧快照，连接中断不把旧人数当实�
 test("真实长在线名单可键盘滚动、固定表头，在线变化不重置阅读位置", async ({ browser }) => {
   test.setTimeout(75_000);
   const observed = await newContext(browser);
-  const peers = await newContext(browser);
+  const peers: Awaited<ReturnType<typeof newContext>>[] = [];
   const employees = Array.from(
     { length: 16 },
     (_, index) => `a${String(470 + index).padStart(8, "0")}`,
@@ -179,7 +179,10 @@ test("真实长在线名单可键盘滚动、固定表头，在线变化不重�
     await signIn(observer, employees[0]);
 
     async function connect(employee: string) {
-      const peer = await peers.newPage();
+      // 同一个浏览器上下文的标签会同步登录账号；不同的在线人员必须隔离存储。
+      const context = await newContext(browser);
+      peers.push(context);
+      const peer = await context.newPage();
       await peer.goto("/");
       await signIn(peer, employee);
     }
@@ -228,6 +231,6 @@ test("真实长在线名单可键盘滚动、固定表头，在线变化不重�
     await expect(roster(observer)).toBeHidden();
     await expect(count(observer, employees.length)).toBeFocused();
   } finally {
-    await Promise.all([observed.close(), peers.close()]);
+    await Promise.all([observed, ...peers].map((context) => context.close()));
   }
 });

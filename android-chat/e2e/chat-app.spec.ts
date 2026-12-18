@@ -224,7 +224,8 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(address).not.toHaveAttribute("aria-invalid", "true");
       await address.fill(`10.0.2.2:${e2ePorts("yellow").web}`);
       await save.click();
-      await expect(page.getByRole("dialog")).toBeHidden();
+      // 首次连接的原生校验允许 10 秒；提前超时会把仍在握手误判为连接失败。
+      await expect(settings).toBeHidden({ timeout: 12_000 });
       await gear.click();
       await expect(allSettings).toBeVisible();
       await allSettings.getByRole("button", { name: "服务器设置", exact: true }).click();

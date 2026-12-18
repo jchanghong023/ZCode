@@ -12,6 +12,7 @@ import {
   publishPrompt,
 } from "../../test/e2e/chat-download-browser.ts";
 import { e2ePorts, e2eRoot, e2eWebOrigin } from "../../test/e2e/runtime.ts";
+import { revealServerAddress } from "./connection-browser.ts";
 
 const appId = "com.zcode.chat.e2e";
 const activity = `${appId}/com.zcode.chat.ChatActivity`;
@@ -180,11 +181,7 @@ test("安卓 APK：通过当前连接交付文件，保留聊天并提示无法�
     }
 
     await test.step("模拟器局域网：候选远程端可访问 HTTP，但聊天握手失败，下载仍来自原连接", async () => {
-      // 扫描结束时手动入口可能被自动展开的输入框替换。
-      const manual = settings.getByRole("button", { name: "手动填写地址" });
-      await expect(settings.getByText("正在查找", { exact: false })).toBeHidden();
-      await expect(manual.or(serverAddress).first()).toBeVisible();
-      if (!(await serverAddress.isVisible())) await manual.click();
+      await revealServerAddress(settings, serverAddress);
       await serverAddress.fill(address);
       await save.click();
       await expect(settings).toBeHidden();

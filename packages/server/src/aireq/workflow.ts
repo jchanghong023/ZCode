@@ -237,7 +237,9 @@ export function readCatalogue(explicitRefresh = false): Promise<AIReqCatalogue> 
   if (store.zone === "red") return redZone.read(store, explicitRefresh);
   if (
     catalogueRead &&
-    (catalogueCompletedAt === undefined || performance.now() - catalogueCompletedAt < 3_000)
+    // 显式刷新继续合并在途读取，但不能复用已完成的快照，否则用户修正云龙数据后仍读到旧归属。
+    (catalogueCompletedAt === undefined ||
+      (!explicitRefresh && performance.now() - catalogueCompletedAt < 3_000))
   )
     return catalogueRead;
   catalogueCompletedAt = undefined;

@@ -144,6 +144,12 @@ export function projectRequirementsEntry(scope: Page | Locator) {
   return scope.getByRole("button", { name: /^(?:查看)?项目全部需求$/ });
 }
 
+export async function showAllProjectRequirements(page: Page) {
+  // 讨论链接重载后，返回列表会落在该 IR 的版本范围，而不是整个项目。
+  await page.getByRole("combobox", { name: "版本范围", exact: true }).click();
+  await page.getByRole("option", { name: "全部需求", exact: true }).click();
+}
+
 export async function openProject(page: Page, project: string) {
   await page.getByRole("combobox", { name: "项目", exact: true }).click();
   await page.getByRole("option", { name: project, exact: true }).click();
@@ -151,8 +157,9 @@ export async function openProject(page: Page, project: string) {
 }
 
 export async function openProjectRoles(page: Page) {
-  await page.getByRole("button", { name: "权限管理", exact: true }).click();
-  await page.getByRole("menuitem", { name: "项目角色", exact: true }).click();
+  // 使用菜单支持的键盘导航，避免浏览器自动滚动或移动鼠标关闭刚打开的菜单。
+  await page.getByRole("button", { name: "权限管理", exact: true }).press("Enter");
+  await page.getByRole("menuitem", { name: "项目角色", exact: true }).press("Enter");
 }
 
 export async function pickDirectoryPerson(page: Page, trigger: Locator, account: string) {

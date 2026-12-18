@@ -1140,11 +1140,11 @@ test(`红区方案讨论：主代理回复后保持 ${volumeRed.Agent} 后台状
   await chat.send.click();
 
   const strip = chat.workspace.getByRole("group", { name: "代理对话", exact: true });
-  const background = strip
-    .getByRole("button", { name: "主代理", exact: true })
-    .getByText("1 个子代理在后台运行", { exact: true });
+  const main = strip.getByRole("button", { name: "主代理", exact: true });
+  const background = "1 个子代理在后台运行";
   await expect(chat.timeline.getByText("已安排 Scout 在后台调研。", { exact: true })).toBeVisible();
-  await expect(background).toBeVisible();
+  // 有历史代理时，空间不足会把状态文字折叠成图标，但它仍由按钮的无障碍描述公开。
+  await expect(main).toHaveAccessibleDescription(background);
   await expect(chat.composer).toBeEditable();
   await expect(chat.stop).toBeHidden();
   await page.getByRole("button", { name: "最近讨论", exact: true }).click();
@@ -1153,10 +1153,14 @@ test(`红区方案讨论：主代理回复后保持 ${volumeRed.Agent} 后台状
   await expect(entry.getByText("正在处理", { exact: true })).toBeVisible();
   await expect(entry.getByText("正在处理", { exact: true })).toBeHidden({ timeout: 18_000 });
   await page.keyboard.press("Escape");
-  await expect(background).toBeHidden();
-  await strip
-    .getByRole("button", { name: new RegExp("^" + `${subagent} · 已执行` + " ·") })
-    .click();
+  await expect(main).not.toHaveAccessibleDescription(background);
+  const completed = page.getByRole("button", {
+    name: new RegExp(`^${subagent} · 已执行 · e2e-scout-volume ·`),
+  });
+  if (!(await completed.isVisible())) {
+    await strip.getByRole("button", { name: /^其余 \d+ 个$/ }).press("Enter");
+  }
+  await completed.click();
   await expect(chat.timeline.getByText(volumeReportEnd, { exact: true })).toBeVisible();
 });
 

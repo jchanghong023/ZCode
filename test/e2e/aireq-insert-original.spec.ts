@@ -89,6 +89,10 @@ test("黄区需求讨论：插入云龙原文和可读图片，保留草稿并�
 
     await page.setViewportSize({ width: 1100, height: 700 });
     await startDiscussionProject(page, "yellow", project);
+    // 本例直接修改了离线云龙；刷新项目后再打开讨论，避免复用上个用例读取的原文快照。
+    const refresh = page.getByRole("button", { name: "刷新项目", exact: true });
+    await refresh.click();
+    await expect(page.getByText("已更新项目和需求。", { exact: true })).toBeVisible();
     const chat = await openDiscussion(page, "需求", ir);
     const insert = chat.composerGroup.getByRole("button", { name: label, exact: true });
     const review = chat.composerGroup.getByTestId("aireq-review-documents");

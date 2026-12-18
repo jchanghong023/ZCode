@@ -1717,8 +1717,9 @@ test("需求共创显示当前排序与精简列状态，深色无匹配时筛�
     await list.getByRole("button", { name: "列配置", exact: true }).click();
     const fields = page.getByRole("list", { name: "已选字段顺序", exact: true });
     await expect(fields.getByRole("listitem").filter({ hasText: "标题" })).toContainText("独立列");
+    // 精简布局在这两个桌面宽度优先保留测试责任人。
     await expect(fields.getByRole("listitem").filter({ hasText: "测试责任人" })).toContainText(
-      "宽度足够时显示",
+      "独立列",
     );
     await page.keyboard.press("Escape");
   }
@@ -1790,10 +1791,11 @@ test("两条 IR 独立文档、真实分栏拖动、滚动和路径经标签切�
         await expect
           .poll(async () => Number(await divider.getAttribute("aria-valuenow")))
           .toBeCloseTo(start, 1);
+        const ownIdColumn = await table.getByRole("columnheader", { name: /^需求编号/ }).isVisible();
         await page.getByRole("button", { name: "列配置", exact: true }).click();
         const fields = page.getByRole("list", { name: "已选字段顺序", exact: true });
         await expect(fields.getByRole("listitem").filter({ hasText: "需求编号" })).toContainText(
-          narrow ? "并入标题" : "独立列",
+          ownIdColumn ? "独立列" : "并入标题",
         );
         await page.keyboard.press("Escape");
         if (narrow) {
@@ -1831,7 +1833,7 @@ test("两条 IR 独立文档、真实分栏拖动、滚动和路径经标签切�
       const progressFilter = table.getByRole("button", { name: "筛选 进展", exact: true });
       const titleHeading = table
         .getByRole("columnheader")
-        .filter({ has: table.getByRole("button", { name: "标题", exact: true }) });
+        .filter({ has: page.getByRole("button", { name: "标题", exact: true }) });
       const foldedProgressFilter = titleHeading.getByRole("button", {
         name: "筛选 进展",
         exact: true,
@@ -2498,7 +2500,7 @@ test("窄桌面列表等列就绪再显示，字段目录返回前后保持布�
     let before: number[][];
     try {
       expect(await firstVisibleHeaders).toEqual(
-        expect.arrayContaining(["进展", "停留时间", "预估|卷积工作量"]),
+        expect.arrayContaining(["标题", "进展", "开发责任人", "测试责任人", "文档版本", "操作"]),
       );
       await expect(progress).toHaveCount(0);
       before = await geometry();
@@ -2509,11 +2511,12 @@ test("窄桌面列表等列就绪再显示，字段目录返回前后保持布�
     await expect(row.getByRole("button", { name: "编辑标题", exact: true })).toBeVisible();
     expect(await geometry()).toEqual(before);
     const developerColumn = table.getByRole("columnheader", { name: /开发责任人/ });
-    await expect(developerColumn).toHaveCount(0);
+    // 精简布局在窄桌面仍优先保留开发责任人的分工列。
+    await expect(developerColumn).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(developerColumn).toBeVisible();
     await page.setViewportSize({ width: 1100, height: 700 });
-    await expect(developerColumn).toHaveCount(0);
+    await expect(developerColumn).toBeVisible();
     await progress.click();
     await page.getByRole("option", { name: "开发", exact: true }).click();
     await expect(progress).toHaveText("开发");

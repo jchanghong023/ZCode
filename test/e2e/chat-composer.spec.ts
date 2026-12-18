@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
 import {
   activate,
+  activateProjectOption,
   closeRecent,
   expectTouchTarget,
   newChatContext,
@@ -79,8 +80,7 @@ async function applyProject(page: Page, chat: ChatControls, isMobile: boolean, p
   await expect(picker).toBeInViewport({ ratio: 1 });
   await activate(picker, isMobile);
   const other = chat.dialog.getByRole("button", { name: "选择其他目录…", exact: true });
-  if (isMobile) await revealByTouch(chat.dialog, other);
-  await activate(other, isMobile);
+  await activateProjectOption(chat.dialog, other, isMobile);
   const pathField = chat.dialog.getByRole("textbox", { name: "工作目录路径", exact: true });
   await pathField.fill(project);
   if (isMobile)
@@ -748,10 +748,7 @@ for (const height of [250, 200]) {
       const defaultOption = chat.dialog.getByRole("button", { name: "默认工作目录", exact: true });
       const recentOption = chat.dialog.getByRole("button", { name: recentWorkspace, exact: true });
       const apply = chat.dialog.getByRole("button", { name: "应用", exact: true });
-      const tapOption = async (option: Locator) => {
-        await revealByTouch(chat.dialog, option);
-        await activate(option, true, 48);
-      };
+      const tapOption = (option: Locator) => activateProjectOption(chat.dialog, option, true);
       await activate(open, true, 48);
       await activate(chat.newChat, true, 48);
       await activate(chat.composer, true);

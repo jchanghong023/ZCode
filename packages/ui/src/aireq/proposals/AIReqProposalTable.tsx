@@ -68,16 +68,18 @@ export function AIReqProposalTable() {
     (width, column) => width + proposalColumns[column].width,
     availableActions,
   );
-  const compactIdentity =
-    autoFit &&
-    fitted.includes("title") &&
-    tableViewportWidth > 0 &&
-    neededWidth > tableViewportWidth;
-  const showIdInTitle = compactIdentity && fitted.includes("id");
+  const canFoldIntoTitle = autoFit && fitted.includes("title") && tableViewportWidth > 0;
+  const compactIdentity = canFoldIntoTitle && neededWidth > tableViewportWidth;
+  // 编号和当前责任人可能在宽度预算阶段已被排除；精简列仍须把它们显示在标题下。
+  const showIdInTitle =
+    canFoldIntoTitle &&
+    configuredColumns.includes("id") &&
+    (compactIdentity || !fitted.includes("id"));
+  const foldedIdWidth = showIdInTitle && fitted.includes("id") ? proposalColumns.id.width : 0;
   const showOwnerInTitle =
-    compactIdentity &&
-    fitted.includes("owner") &&
-    neededWidth - (showIdInTitle ? proposalColumns.id.width : 0) > tableViewportWidth;
+    canFoldIntoTitle &&
+    configuredColumns.includes("owner") &&
+    (!fitted.includes("owner") || neededWidth - foldedIdWidth > tableViewportWidth);
   // 极窄分栏中，标题、版本、进展和固定操作已无法同屏时，把进展挪入标题。
   // 分工列仍可横滚查看；手动列配置不参与折叠。
   const showProcessInTitle =

@@ -57,6 +57,8 @@ test("宽表格独立横滚并避让输入区，图表预览打开即适应窗�
   const tableRegion = timeline.getByRole("region", { name: "表格滚动区", exact: true });
   await expect(tableRegion).toBeVisible({ timeout: 20_000 });
   await expect(main.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
+  // 等最后一行进入表格，再验证复制与长表格几何，不把可见的首批流式行当成完整表格。
+  await expect(tableRegion.getByText("第 25 行", { exact: true })).toBeAttached();
 
   await copy.click();
   await expect

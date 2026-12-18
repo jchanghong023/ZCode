@@ -1963,6 +1963,9 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
 
   await page.reload();
   await chat.reopen(stopPrompt);
+  // 最近列表先恢复，原生子代理条稍后载入；手机端必须等两个代理进入折叠菜单再打开。
+  await expect(chat.agents).toBeVisible();
+  if (isMobile) await expect(chat.agents.getByRole("button").last()).toHaveAccessibleName("子代理 2");
   await openAgents(chat.agents, isMobile);
   await expect(first).toBeVisible();
   await expect(second).toHaveAccessibleName(/^task 2 · 已停止/);
