@@ -3319,20 +3319,31 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       if (!history || !historyProjectSessionId) throw error;
 
       // 根外只允许从已列出的本机原生项目新建；不能用会话标识替换为另一个目录。
-      const indexed = this.tuiChatIndex.get(historyProjectSessionId);
+      // 网页在该项目建过会话后，最近列表首项可能是网页会话（没有原生日志文件），
+      // 但它建时记录的 chatDirectory 已通过同一授权；只认原生日志会误拒第二次从该项目新建，
+      // 模型读取和首发都会失败。此记录由服务端写入，客户端不能伪造。
       const existing = this.runtime.sessions.get(historyProjectSessionId);
-      const source = existing?.tuiSource;
-      const target =
-        indexed?.directory === path
-          ? indexed
-          : existing?.chatDirectory === path && source?.file && history.owns(source)
-            ? { file: source.file, nativeId: source.nativeId }
-            : undefined;
-      if (!target) throw error;
+      if (
+        existing &&
+        (existing.chatDirectory === path || existing.workspaceRef.workspacePath === path)
+      )
+        return path;
+      const indexed = this.tuiChatIndex.get(historyProjectSessionId);
+      if (indexed?.directory !== path) {
+        ompLog.warn(undefined, "Outside-root chat directory not proven by history session", {
+          stage: "index",
+        });
+        throw error;
+      }
       const opened = await history
-        .open(target, path, historyProjectSessionId, false)
+        .open(indexed, path, historyProjectSessionId, false)
         .catch(() => undefined);
-      if (!opened?.snapshot) throw error;
+      if (!opened?.snapshot) {
+        ompLog.warn(undefined, "Outside-root chat directory not proven by history session", {
+          stage: "open",
+        });
+        throw error;
+      }
       return path;
     }
   }

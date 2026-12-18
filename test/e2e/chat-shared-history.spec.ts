@@ -567,6 +567,27 @@ test("根外 TUI 历史项目可在原目录新建并首发，手动输入同一
       (await readNativeJournals(agentSessions, [outside])).map((entry) => entry.userTexts),
     )
     .toEqual(expect.arrayContaining([[tuiPrompt], [separate]]));
+
+  // 网页会话已成为该项目最近条目（不再是原生日志会话）后，再次从项目新建仍须在原目录
+  // 读取模型并首发；此前只认原生日志标识会误拒，模型选择器和发送都报工作目录不可用。
+  const secondSeparate = "Chat E2E shared history second separate conversation";
+  await historical.newConversation();
+  await openRecent(page, isMobile);
+  await activate(page.getByRole("button", { name: `新建任务：${outside}`, exact: true }), isMobile);
+  await expect(main.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await activate(main.getByRole("button", { name: "模型", exact: true }), isMobile);
+  const models = page.getByRole("dialog", { name: "会话模型", exact: true });
+  await expect(models).toBeVisible();
+  await expect(models.getByText("无法读取模型，请检查连接和项目目录后重试。")).toHaveCount(0);
+  await expect(models.getByRole("button", { name: /^(default|smol|slow|task)$/ })).toHaveCount(4);
+  await activate(models.getByRole("button", { name: "关闭", exact: true }), isMobile);
+  await historical.send(secondSeparate);
+  await historical.expectTurn(secondSeparate, 1);
+  await expect
+    .poll(async () =>
+      (await readNativeJournals(agentSessions, [outside])).map((entry) => entry.userTexts),
+    )
+    .toEqual(expect.arrayContaining([[tuiPrompt], [separate], [secondSeparate]]));
 });
 
 test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可手动重发", async ({
