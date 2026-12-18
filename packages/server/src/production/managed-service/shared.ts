@@ -87,10 +87,6 @@ export function registeredConfig(command: string, zone: Zone): ServiceBinding {
   throw new Error(`同名服务 ${serviceName(zone)} 不属于此 AIReq 区，拒绝管理。`);
 }
 
-export function windowsLogPath(dataDir: string): string {
-  return join(dataDir, "aireq-service.log");
-}
-
 export function windowsControlDirectory(zone: Zone): string {
   const programData = process.env.ProgramData;
   if (!programData || !isAbsolute(programData))

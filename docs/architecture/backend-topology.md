@@ -42,7 +42,7 @@ Windows x64 和 Linux x64 的离线发布物为 `aireq-<版本>-win32-x64.zip` �
 
 修改端口、`workspace` 等运行值后须重启才生效；更换区、账号或配置路径须重新注册。配置文件损坏或丢失时仍可按原登记路径执行 `status`、`stop` 和 `uninstall`。两区若使用相同的 OMP 根及自由讨论目录，可能共享原生日志，需隔离时使用不同讨论目录或运行用户。
 
-Windows 使用 SCM。正常运行日志为生效的 `dataDir` 下的 `aireq-service.log`；配置无法读取等早期故障查 `%ProgramData%\AIReq-<区>\startup.log`。Linux 使用 systemd，日志通过该服务的 journal 查询。
+离线部署的运行日志位于生效的 `dataDir/logs/`，源码启动时位于项目根目录的 `logs/`。所有进程共用 `debug_aireq.log`、`info_aireq.log`、`warn_aireq.log` 和 `error_aireq.log`。每个文件达到 50 MB 时清理到 40 MB 以内，优先保留最新完整记录，不生成备份。调试输出关闭时调试文件可以为空。配置无法读取等启动故障，Windows 查 `%ProgramData%\AIReq-<区>\startup.log`，Linux 查该服务的 journal。
 
 ```mermaid
 sequenceDiagram

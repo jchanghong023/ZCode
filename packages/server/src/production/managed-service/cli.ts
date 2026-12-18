@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { loadDeployment, parseDeploymentArgs, resolveConfigPath } from "../options.js";
 import { linuxManager } from "./linux.js";
 import { assertNoConflict, serviceDeployment } from "./runtime.js";
@@ -7,7 +7,6 @@ import {
   peerZone,
   samePath,
   serviceName,
-  windowsLogPath,
   windowsStartupLog,
   type ServiceRegistration,
 } from "./shared.js";
@@ -21,10 +20,11 @@ const windows = process.platform === "win32";
 const manager = windows ? windowsManager : linuxManager;
 
 function logLocation({ config, runtime, state }: ServiceRegistration): string {
-  if (!windows) return `journalctl -u ${serviceName(config.zone)}.service`;
-  const startup = windowsStartupLog(config.zone);
+  const startup = windows
+    ? windowsStartupLog(config.zone)
+    : `journalctl -u ${serviceName(config.zone)}.service`;
   return state === "running" && runtime
-    ? `${windowsLogPath(runtime.root)}\n启动诊断: ${startup}`
+    ? `${join(runtime.root, "logs")}\n启动诊断: ${startup}`
     : startup;
 }
 

@@ -8,6 +8,15 @@ interface ServiceLogSink {
   debug?: (...args: unknown[]) => void;
 }
 
+export type ServiceLogLevel = "debug" | "info" | "warn" | "error";
+type FileWriter = (level: ServiceLogLevel, prefix: string, args: unknown[]) => void;
+let fileWriter: FileWriter | undefined;
+
+// 模块级记录器可能早于部署配置创建，写入时才读取当前出口。
+export function setServiceLogWriter(writer: FileWriter | undefined): void {
+  fileWriter = writer;
+}
+
 export interface ServiceLogger {
   debug: (traceId: TraceId | undefined, ...args: unknown[]) => void;
   info: (traceId: TraceId | undefined, ...args: unknown[]) => void;
@@ -35,7 +44,7 @@ export function createServiceLogger(
         : () => isEffectiveDevelopmentNodeEnv();
 
   function write(
-    level: "debug" | "info" | "warn" | "error",
+    level: ServiceLogLevel,
     traceId: TraceId | undefined,
     ...args: unknown[]
   ): void {
@@ -53,7 +62,9 @@ export function createServiceLogger(
           : level === "debug"
             ? (sink.debug ?? sink.log)
             : sink.log;
-    consoleFn(formatLogPrefix(source, pid), ...args);
+    const prefix = formatLogPrefix(source, pid);
+    consoleFn(prefix, ...args);
+    if (!options?.sink) fileWriter?.(level, prefix, args);
   }
 
   return {

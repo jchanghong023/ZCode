@@ -18,6 +18,7 @@ import {
   productionHelp,
 } from "./options.js";
 import { startChatDiscovery } from "./chat-discovery.js";
+import { startServiceLogs } from "./service-logs.js";
 import type { SdkModules } from "./omp-sdk.js";
 import { sessionModelService } from "./model-selection.js";
 import { publishedFileResponse } from "./published-files.js";
@@ -32,6 +33,9 @@ export async function startProduction(options: {
   serviceHelp?: string;
 }) {
   const { singlePort, serviceHelp } = options;
+  const base = singlePort
+    ? dirname(process.execPath)
+    : resolve(import.meta.dir, import.meta.dir.endsWith("dist") ? "../../.." : "../../../..");
   let config = options.deployment;
   if (!config) {
     const args = parseDeploymentArgs(options.args ?? process.argv.slice(2));
@@ -40,9 +44,6 @@ export async function startProduction(options: {
       process.stdout.write(serviceHelp ? `${serviceHelp}\n${usage}\n` : `${usage}\n`);
       return;
     }
-    const base = singlePort
-      ? dirname(process.execPath)
-      : resolve(import.meta.dir, import.meta.dir.endsWith("dist") ? "../../.." : "../../../..");
     config = await loadDeployment(
       resolveConfigPath(args.config, base),
       singlePort ? "offline" : "prod",
@@ -50,6 +51,7 @@ export async function startProduction(options: {
     );
   }
   await prepareDirectories(config);
+  const stopLogs = startServiceLogs(singlePort ? config.root : base);
   const mode = singlePort ? "offline" : config.developmentRoot ? "dev" : "prod";
   if (mode === "prod") {
     const state = config.computer ? "开启" : "关闭";
@@ -144,6 +146,7 @@ export async function startProduction(options: {
       await server.stop(true);
       process.off("exit", closeStore);
       closeStore();
+      stopLogs?.();
     },
   };
 }

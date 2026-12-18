@@ -8,7 +8,7 @@ import {
   serviceDeployment,
   verifyLinuxConfigAccess,
 } from "./runtime.js";
-import { decodeConfig, peerZone, windowsLogPath } from "./shared.js";
+import { decodeConfig, peerZone } from "./shared.js";
 import { windowsManager } from "./windows.js";
 
 export async function runManagedService(
@@ -51,10 +51,6 @@ export async function runManagedService(
     });
     await assertNoConflict(config, deployment, await manager.inspect(peerZone(config.zone)), base);
     if (stopped.signal.aborted) return;
-    if (windows) {
-      const log = Buffer.from(windowsLogPath(deployment.root)).toString("base64");
-      process.stdout.write(`${token}:log:${log}\n`);
-    }
     await prepareDirectories(deployment);
     process.chdir(deployment.workspace);
     const server = await start(deployment);

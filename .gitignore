@@ -20,6 +20,9 @@ coverage/
 z-work/
 openclaw/
 .run-logs/
+/logs/
+/.aireq-log-lock.sqlite
+/.aireq-log-write.tmp
 .worktrees/
 .claude/worktrees/
 .codegraph
