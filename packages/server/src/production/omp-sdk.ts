@@ -106,7 +106,7 @@ export interface Session extends DocumentModeSession, OmpInputSession {
   }): void;
   subscribe(fn: (event: OmpEvent) => void): () => void;
   waitForIdle?(): Promise<void>;
-  abort(): Promise<void>;
+  abort(options?: { reason: string }): Promise<void>;
   dispose(): Promise<void>;
   setSessionName(title: string, source: "user"): Promise<boolean>;
   setModelTemporary(model: Model): Promise<void>;

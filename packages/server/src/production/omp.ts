@@ -496,8 +496,12 @@ export class OmpEngine {
       source && allocatedFile && nativeId && turn.onSharedFile
         ? { root: source.root, file: allocatedFile, nativeId, publish: turn.onSharedFile }
         : undefined;
+    let interrupt: Promise<void> | undefined;
     const abort = () => {
-      void session.abort().catch(() => {});
+      // OMP 将用户中断后的后台结果写入上下文，不自动重启刚停止的回答。
+      interrupt = session
+        .abort(turn.scope === "chat" ? { reason: "Interrupted by user" } : undefined)
+        .catch(() => {});
     };
     const stream = new OmpParentStream(this.sdk, active.input.delivered);
     let initialConfig: OmpModelConfig | undefined;
@@ -734,6 +738,7 @@ export class OmpEngine {
     } finally {
       turn.signal.removeEventListener("abort", abort);
       if (this.live.get(turn.key) === active) this.live.delete(turn.key);
+      if (interrupt) await interrupt;
       // 释放日志写入权前等已开始的临时切换结束；错误由命令回执报告。
       if (active.switching) await active.switching.catch(() => undefined);
       unsubscribe();
@@ -801,7 +806,7 @@ export class OmpEngine {
         if (owner) {
           if (completed && stream.reply.trim())
             this.subagents.predictAfterTurn(owner, turn.onComposerPredictions, sharedProjection);
-          await this.subagents.finishTurn(turn.key, owner, completed);
+          await this.subagents.finishTurn(turn.key, owner, completed, turn.signal.aborted);
           if (this.subagents.getOwner(turn.key) === owner) await sharedProjection?.publish();
         } else {
           chatRates?.dispose();

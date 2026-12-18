@@ -436,12 +436,12 @@ export class OmpSubagents {
     }
   }
 
-  async finishTurn(key: string, owner: OmpParentOwner, completed: boolean) {
+  async finishTurn(key: string, owner: OmpParentOwner, completed: boolean, stopped = false) {
     owner.active = false;
     if (owner.prediction) return;
-    // 浏览器刷新会短暂清空订阅，但 OMP 后台作业仍依赖同一个原生父会话。
+    // 停止回答不等于取消后台作业；释放父会话会连带取消它们。
     if (
-      completed &&
+      (completed || (stopped && owner.scope === "chat")) &&
       this.isOwnerJournal(owner) &&
       (ompHasPendingWork(owner.session) || owner.hasTeamWork?.())
     ) {
