@@ -11,5 +11,5 @@ dataDir: ../aireq-data/yellow
 # useClouddragon: true  # 黄区默认离线云龙
 # appendAdmins: []  # 仅填公司账号字符串；只要保留就会在每次启动时授予全项目权限
 # profile: glm  # 生产默认沿用运行账号的 OMP 配置
-# computer: false  # 仅源码生产；开启将允许操作真实浏览器和桌面
+computer: true  # 生产默认开启浏览器和计算机工具；设为 false 后重启可关闭
 # 开发忽略 dataDir、workspace、profile、computer。

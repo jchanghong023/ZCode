@@ -45,7 +45,7 @@
 #### Scenario: 生产运行
 
 - **WHEN** 使用源码生产、离线前台或系统服务启动
-- **THEN** 源码生产缺省 `dataDir` 为仓库下 `.zcode-runtime/<区>`；离线部署显式配置 `dataDir`，数据目录位于程序目录之外。`profile` 选择 OMP 配置，配置根按运行用户的 OMP 原生规则解析。`computer` 仅用于源码生产，默认关闭，其他模式不能借此打开真实桌面操作。
+- **THEN** 源码生产缺省 `dataDir` 为仓库下 `.zcode-runtime/<区>`；离线部署显式配置 `dataDir`，数据目录位于程序目录之外。`profile` 选择 OMP 配置，配置根按运行用户的 OMP 原生规则解析。三种生产入口的 `computer` 均默认开启；源码配置模板和离线包配置显式包含 `computer: true`。
 
 #### Scenario: 开发与自动化隔离
 

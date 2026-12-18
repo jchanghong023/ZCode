@@ -313,7 +313,15 @@ async function writeZoneConfig(
   // JSON is valid YAML; quoted Windows paths, spaces and account strings survive unchanged.
   await writeFile(
     configPath,
-    JSON.stringify({ zone, host, apiPort: api, webPort: web, ...directories, ...startup }),
+    JSON.stringify({
+      zone,
+      host,
+      apiPort: api,
+      webPort: web,
+      computer: false,
+      ...directories,
+      ...startup,
+    }),
     "utf8",
   );
 }

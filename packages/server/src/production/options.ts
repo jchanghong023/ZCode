@@ -177,8 +177,6 @@ export async function loadDeployment(
   if (!local && useClouddragon) throw new Error(`${configPath}：红区不支持 useClouddragon: true。`);
   if (offline && values.webPort !== undefined)
     throw new Error(`${configPath}：离线程序不接受 webPort。`);
-  if (offline && values.computer)
-    process.stderr.write(`${configPath}：离线模式忽略 computer，浏览器和计算机操作保持关闭。\n`);
   const port = values.apiPort ?? (dev ? 9334 : 9336);
   const webPort = offline ? port : (values.webPort ?? (dev ? 9332 : 9335));
   if (!offline && port === webPort) throw new Error(`${configPath}：apiPort 与 webPort 不能相同。`);
@@ -214,7 +212,7 @@ export async function loadDeployment(
     discussionDirectory: join(root, "discussion"),
     exchange: paths?.exchange ?? join(root, local ? "outbox" : "inbox"),
     profile: dev ? undefined : values.profile,
-    computer: mode === "prod" && !!values.computer,
+    computer: !dev && (values.computer ?? true),
     cloud: !local ? "disabled" : useClouddragon ? "real" : "mock",
     appendAdmins: [...new Set(values.appendAdmins)],
   };

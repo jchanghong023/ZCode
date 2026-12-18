@@ -47,10 +47,11 @@ bun run prod
 | `--apiPort`、`PORT`、`--webPort`、`ZCODE_WEB_PORT` | `apiPort`、`webPort`（仅源码双端口） |
 | `--data-dir`、`ZCODE_DATA_DIR`、`--workspace`、`ZCODE_SERVER_WORKSPACE` | `dataDir`、`workspace` |
 | `-P`、`--profile` | `profile`（省略沿用 OMP 原生规则） |
-| `--computer`、`--use-clouddragon`、`ZCODE_CLOUDDRAGON_MODE` | `computer`、`useClouddragon`，默认 `false` |
+| `--computer` | `computer`，生产默认 `true` |
+| `--use-clouddragon`、`ZCODE_CLOUDDRAGON_MODE` | `useClouddragon`，默认 `false` |
 | `--append-admin` | `appendAdmins` 字符串列表 |
 
-原 `-P glm` 改写为 `profile: glm`。只有源码生产可以设置 `computer: true` 同时开启真实浏览器和桌面操作，状态在终端显示，不改写 OMP 配置。只在可信环境开启。开发使用隔离的本地模型，忽略 `profile`、`computer`、`dataDir`、`workspace`。
+原 `-P glm` 改写为 `profile: glm`。源码生产、离线前台和系统服务均默认启用 OMP 浏览器和计算机工具。设为 `computer: false` 并重启可关闭；启动输出显示状态，不改写 OMP 配置。只在可信环境开启。Windows 服务不能直接操作登录用户的桌面。开发使用隔离的本地模型，忽略 `profile`、`computer`、`dataDir`、`workspace`。
 
 生产入口只运行黄区或红区后端；开发与发布使用同一服务和真实 **OMP SDK**。两区均从 `/` 进入 AIReq，从 `/chat` 进入个人聊天。本地开发默认读取 `.zcode-runtime/sdk/omp-sdk-win32-x64.zip` 或 `.zcode-runtime/sdk/omp-sdk-linux-x64.zip`，也可通过 `OMP_SDK_ZIP` 指定归档路径、`OMP_SDK_SHA256` 指定校验值。发布版使用由同一类 SDK ZIP 编入的运行时，解压应用包即可启动。部署的模型和凭据沿用本机 OMP TUI 配置。
 

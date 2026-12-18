@@ -62,7 +62,9 @@ dataDir: ../aireq-data/yellow
 | `-P`／`--profile` | `profile` |
 | `--computer`、`--use-clouddragon`、重复的 `--append-admin` | `computer`、`useClouddragon`、`appendAdmins` 字符串数组 |
 
-`appendAdmins` 不写业务库，但只要文件保留该列表，每次启动都会重新追加。部署者须显式删除临时授权并重启。配置示例不预置管理员或真实操作权限。
+启动配置解析器统一决定生产模式的 `computer`，省略时为真，显式为假时关闭，开发始终为假。启动后端将该值同时馈入现有两项 OMP 设置并输出状态；Windows SCM 宿主和登录桌面仍由 Windows 隔离。
+
+`appendAdmins` 不写业务库，但只要文件保留该列表，每次启动都会重新追加。部署者须显式删除临时授权并重启。配置示例不预置管理员。
 
 ## Risks / Trade-offs
 

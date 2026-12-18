@@ -30,6 +30,8 @@ AIReq 页面使用 `/ws` 和工号身份。独立聊天页面 `/chat` 使用 `/w
 
 Windows x64 和 Linux x64 的离线发布物为 `aireq-<版本>-win32-x64.zip` 和 `aireq-<版本>-linux-x64.zip`。包内只有主程序（`aireq.exe` 或 `aireq`）和由仓库模板生成的 `aireq.yaml`。主程序内置 Bun、OMP SDK、网页和许可。首次部署直接编辑配置；升级解压到新目录，停服后只替换程序，保留原配置与外部数据。Windows 系统 PowerShell 在内存加载内嵌的服务宿主；若旧注册指向 `aireq-service.exe`，需在移除旧文件前停止并卸载旧注册，再用新版重新安装。
 
+包内配置显式包含 `computer: true`；省略也默认开启 OMP 浏览器和计算机工具。设为 `computer: false` 后重启可关闭，实际设置显示在启动输出中。Windows 服务在独立会话运行，工具开关不会授予访问登录桌面的能力。
+
 前台直接执行 `aireq.exe`（Windows）或 `./aireq`（Linux），默认读取程序同级的 `aireq.yaml`，与终端所在目录无关。也可传 `--config "<路径>"`：相对参数从终端所在目录解析，文件里的相对路径从该文件的目录解析。离线配置须填写 位于程序目录之外的 `dataDir`，工作目录默认 `dataDir/workspace`，自由讨论固定在 `dataDir/discussion`；只用 `apiPort`（默认 `9336`）同时提供网页、HTTP API 和 WebSocket，填写 `webPort` 会报错。`--help`、`--version`、`--licenses` 和独立 `clouddragon` 工具不要求启动配置。`--version` 报告应用及 SDK 版本。用包内 `clouddragon` 操作黄区的离线库时，把 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向该实例 `dataDir` 下的 `clouddragon.sqlite`；这是独立工具的库位置，不是服务启动参数。
 
 服务命令用同样的 `--config` 规则选择部署文件。例如 Windows 在程序目录执行 `.\aireq.exe install --config "D:\AIReq Config\yellow.yaml"`，Linux 执行 `sudo ./aireq install --config /etc/aireq/yellow.yaml`。后续操作使用同一登记路径；两区不得共用登记路径、数据目录或端口。

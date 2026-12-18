@@ -53,7 +53,7 @@ export async function startProduction(options: {
   await prepareDirectories(config);
   const stopLogs = startServiceLogs(singlePort ? config.root : base);
   const mode = singlePort ? "offline" : config.developmentRoot ? "dev" : "prod";
-  if (mode === "prod") {
+  if (mode !== "dev") {
     const state = config.computer ? "开启" : "关闭";
     process.stdout.write(`OMP 浏览器操作：${state}，计算机操作：${state}\n`);
   }

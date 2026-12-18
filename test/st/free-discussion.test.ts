@@ -198,6 +198,7 @@ it("固定目录的原生日志可往返续写，准入、写入占用、回执�
     const { origin: originA, output: closedOperations } = await restart({
       dataDir: dataA,
       appendAdmins: [temporaryAdministrator],
+      computer: false,
     });
     expect(closedOperations).toContain("浏览器操作：关闭，计算机操作：关闭");
 

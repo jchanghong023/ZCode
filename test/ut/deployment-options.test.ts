@@ -82,7 +82,7 @@ it("uses the explicit file without merging, and resolves paths relative to the s
     zone: "yellow",
     port: 9336,
     webPort: 1,
-    computer: false,
+    computer: true,
     profile: "glm",
     workspace: join(directory, "Team Files", "work"),
     discussionDirectory: join(root, "App Data", "discussion"),
@@ -281,7 +281,7 @@ it.each([
     host: "0.0.0.0",
     webPort,
     port,
-    computer: false,
+    computer: mode === "prod",
     appendAdmins: [],
   });
   if (mode === "dev") {
@@ -313,12 +313,13 @@ it.each([
 
 it("uses only apiPort for offline deployment", async () => {
   const yaml = "workspace: ./work\ndataDir: ../persistent\n";
-  expect(await load(yaml, "offline")).toMatchObject({ port: 9336, webPort: 9336, computer: false });
+  expect(await load(yaml, "offline")).toMatchObject({ port: 9336, webPort: 9336, computer: true });
   expect(await load(`${yaml}apiPort: 8200\ncomputer: true\n`, "offline")).toMatchObject({
     port: 8200,
     webPort: 8200,
-    computer: false,
+    computer: true,
   });
+  expect(await load(`${yaml}computer: false\n`, "offline")).toMatchObject({ computer: false });
   await expect(load(`${yaml}webPort: 8300\n`, "offline")).rejects.toThrow("webPort");
   await expect(load(`${yaml}apiPort: 9337\n`, "offline")).rejects.toThrow("apiPort");
 });
@@ -433,8 +434,9 @@ it("reports ignored production settings in dev before preparing dependencies", a
   await expect(stat(join(root, "production-work"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("selects the requested production profile, and computer opt-in", async () => {
-  expect(await load("{}\n")).toMatchObject({ computer: false });
+it("selects the requested production profile and supports disabling computer", async () => {
+  expect(await load("{}\n")).toMatchObject({ computer: true });
+  expect(await load("computer: false\n")).toMatchObject({ computer: false });
   expect(await load("profile: glm\ncomputer: true\n")).toMatchObject({
     profile: "glm",
     computer: true,
@@ -467,11 +469,11 @@ it("normalizes and deduplicates configured administrator accounts without retain
 });
 
 it.each(["prod", "offline"] as const)(
-  "loads the shipped example in %s without granting privileges",
+  "loads the shipped example in %s with computer enabled and no startup administrators",
   async (mode) => {
     const example = fileURLToPath(new URL("../../aireq.example.yaml", import.meta.url));
     expect(await loadDeployment(example, mode, dirname(example))).toMatchObject({
-      computer: false,
+      computer: true,
       appendAdmins: [],
     });
   },
