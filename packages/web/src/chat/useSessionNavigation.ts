@@ -1,12 +1,21 @@
 import { useLayoutEffect, useRef, useState, type HTMLAttributes } from "react";
 
-export function useSessionNavigation(compact: boolean, swipeToOpenSessions = false) {
+export function useSessionNavigation(
+  compact: boolean,
+  swipeToOpenSessions: boolean | undefined,
+  onOpenSessions: () => void,
+) {
   const [showSessions, setShowSessions] = useState(false);
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const canSwipe = swipeToOpenSessions && compact && !showSessions;
   const openSessionsButton = useRef<HTMLButtonElement>(null);
   const closeSessionsButton = useRef<HTMLButtonElement>(null);
   const sessionsWereVisible = useRef(false);
+
+  function openSessions() {
+    onOpenSessions();
+    setShowSessions(true);
+  }
 
   useLayoutEffect(() => {
     if (compact && showSessions) {
@@ -55,10 +64,10 @@ export function useSessionNavigation(compact: boolean, swipeToOpenSessions = fal
           const end = changedTouches[0];
           if (!start || !end || touches.length) return;
           const right = end.clientX - start.x;
-          if (right >= 56 && right > 2 * Math.abs(end.clientY - start.y)) setShowSessions(true);
+          if (right >= 56 && right > 2 * Math.abs(end.clientY - start.y)) openSessions();
         },
       }
     : {};
 
-  return { showSessions, setShowSessions, openSessionsButton, closeSessionsButton, gestures };
+  return { showSessions, setShowSessions, openSessions, openSessionsButton, closeSessionsButton, gestures };
 }

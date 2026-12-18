@@ -67,7 +67,8 @@ function resolveV4ToolErrorText(row: ToolCallRow): string | undefined {
   }
 
   const directMessage = readNonEmptyString(row.error?.message);
-  if (directMessage) {
+  // 旧日志可能有可读的错误输出，但错误字段只有通用提示。
+  if (directMessage && directMessage !== "OMP 工具执行失败。") {
     return directMessage;
   }
 
@@ -95,6 +96,7 @@ export function toolCallRowToToolCallTreeNode(row: ToolCallRow): TaskChatToolCal
       kind: row.toolName,
       input: inputPreview.input,
       status: toolCallStatus,
+      backgrounded: row.backgrounded,
       output: row.output?.text,
       // V4 ToolCallRow 没有 legacy taskNotification raw；background Agent
       // 的终态摘要只落在 output。Agent renderer 读取 content 展示活动结果，因此在

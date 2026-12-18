@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ZCodeAgentSessionTarget } from "@zcode/client/agent";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import { createUuid } from "@zcode/shared/uuid";
@@ -31,8 +31,27 @@ type StreamingOptions = Pick<
 
 export type ChatAttachment = File | AttachmentRef;
 
+interface TeamExit {
+  connection: AgentConnection;
+  token: string;
+  version: string;
+  text: string;
+  viewVersion: number;
+}
+
+interface TeamCommandContext {
+  version?: string;
+  onConflict: () => void;
+}
+
+type SendOptions = StreamingOptions & { team?: TeamCommandContext & { exit?: TeamExit } };
+
+export function isTeamCommand(text: string) {
+  return /^\/team(?:\s|$)/u.test(text.trimStart());
+}
+
 type LocalCommandResult = Extract<CommandAck["result"], { type: "localCommand" }>;
-const renameNoticeDurationMs = 5_000;
+const localNoticeDurationMs = 5_000;
 
 export interface ChatDraft {
   files?: ChatAttachment[];
@@ -59,6 +78,7 @@ interface InputState {
   historyProjectSessionId?: string;
   draftModel: ModelSelection | null;
   draftRoleModels?: RoleModels;
+  teamExit?: TeamExit;
 }
 
 type WorkspaceTarget = Pick<ZCodeAgentSessionTarget, "workspacePath" | "workspaceIdentity">;
@@ -96,6 +116,8 @@ interface PendingSend {
   key: string;
   batch?: ReturnType<typeof createChatAttachmentBatch>;
   viewVersion: number;
+  team?: TeamCommandContext;
+  discardTeamExit?: boolean;
 }
 
 // 发送待核对时仍可编辑草稿；只消费原提交的内容，不误删后加的附件。
@@ -157,17 +179,23 @@ export function useChatInput(
   const [pending] = useState(() => new Map<string, PendingSend>());
   const [pendingReleases] = useState(() => new Set<PendingSend>());
   const latestConnection = useRef<AgentConnection | null>(null);
-  const renameNoticeTimers = useRef<Set<number> | null>(null);
+  const localNoticeTimers = useRef<Set<number> | null>(null);
   useEffect(() => {
     const timers = new Set<number>();
-    renameNoticeTimers.current = timers;
+    localNoticeTimers.current = timers;
     return () => {
-      renameNoticeTimers.current = null;
+      localNoticeTimers.current = null;
       for (const timer of timers) window.clearTimeout(timer);
     };
   }, []);
   const key = draftKeyOf(state.target);
   const draft = state.drafts[key] ?? emptyDraft;
+  const teamExit =
+    state.teamExit &&
+    state.teamExit.connection === connection &&
+    state.teamExit.viewVersion === state.viewVersion
+      ? state.teamExit
+      : undefined;
   const dismissLocalResult = useCallback((resultKey: string, result: LocalCommandResult) => {
     // 关闭或到期只清理这一条结果，不影响迟到的新回执和错误。
     setState((current) =>
@@ -253,7 +281,12 @@ export function useChatInput(
   );
 
   const finish = useCallback(
-    (send: PendingSend, ack: CommandAck | undefined, error?: string, candidate = send.sentOn) => {
+    (
+      send: PendingSend,
+      ack: CommandAck | undefined,
+      error?: string,
+      receiptConnection?: AgentConnection,
+    ) => {
       if (pending.get(send.key) !== send) return;
       if (
         ack &&
@@ -272,43 +305,79 @@ export function useChatInput(
         updateReceipt(send, "unknown");
         return;
       }
-      const localResult = accepted && ack.result?.type === "localCommand" ? ack.result : undefined;
+      const result = accepted && ack.result?.type === "localCommand" ? ack.result : undefined;
+      const exitToken = result?.name === "team" ? result.teamExitToken : undefined;
+      const localResult = exitToken ? undefined : result;
+      const version = send.team?.version;
+      const fresh = !receiptConnection && latestConnection.current === send.sentOn;
+      const canConfirm = fresh && !send.discardTeamExit;
+      const delivered = accepted && !exitToken;
       pending.delete(send.key);
-      if (!accepted) releaseRejectedUploads(send, candidate);
+      if (!accepted) releaseRejectedUploads(send, receiptConnection ?? send.sentOn);
+      if (fresh && ack?.reasonCode === "proto.staleRevision") send.team?.onConflict();
       // 首发前没有会话作用域；用接纳回执中的规范工作区和会话 ID 记入历史。
-      if (accepted) recordAcceptedPrompt(created ? draftKeyOf(created) : send.key, send.text);
+      if (delivered) recordAcceptedPrompt(created ? draftKeyOf(created) : send.key, send.text);
       setState((current) => {
         const previous = current.drafts[send.key] ?? emptyDraft;
         const matchesText = previous.text === send.text;
         const matchesDraft = matchesText && previous.files === send.files;
-        // 附件首发先创建上传目标；消息被拒时不能切到空会话，错误和原文件仍属于新草稿。
-        const openCreated =
-          accepted && created && matchesDraft && current.viewVersion === send.viewVersion;
         const next = updateDraft(current, send.key, (draft) => ({
           ...draft,
-          files: accepted ? remainingFiles(send, draft.files) : draft.files,
-          text: accepted && matchesText ? "" : draft.text,
+          files: delivered ? remainingFiles(send, draft.files) : draft.files,
+          text: delivered && matchesText ? "" : draft.text,
           receipt: undefined,
-          error: accepted ? undefined : (error ?? ack?.message ?? "消息未发送，请重试。"),
+          error:
+            exitToken && !fresh
+              ? "退出确认已失效。若要退出，请重新发送 /team。"
+              : accepted
+                ? undefined
+                : (error ?? ack?.message ?? "消息未发送，请重试。"),
           localResult: localResult ?? draft.localResult,
         }));
-        return openCreated
-          ? {
-              ...next,
-              target: created,
-              viewVersion: current.viewVersion + 1,
-              draftModel: null,
-              draftRoleModels: undefined,
-            }
-          : next;
+        if (canConfirm && exitToken && version && current.viewVersion === send.viewVersion) {
+          return {
+            ...next,
+            teamExit: {
+              connection: send.sentOn,
+              token: exitToken,
+              version,
+              text: send.text,
+              viewVersion: send.viewVersion,
+            },
+          };
+        }
+        // 附件首发可能已创建上传目标；消息被拒时仍应留在原草稿。
+        if (
+          !accepted ||
+          !created ||
+          current.viewVersion !== send.viewVersion ||
+          (!send.team && !matchesDraft)
+        )
+          return next;
+        return {
+          ...next,
+          // 首发开启后仍进入同一团队会话；等待回执时新写的内容随输入框一起迁移。
+          ...(send.team &&
+            !matchesDraft && {
+              drafts: {
+                ...next.drafts,
+                [send.key]: emptyDraft,
+                [draftKeyOf(created)]: next.drafts[send.key]!,
+              },
+            }),
+          target: created,
+          viewVersion: current.viewVersion + 1,
+          draftModel: null,
+          draftRoleModels: undefined,
+        };
       });
-      const timers = renameNoticeTimers.current;
-      if (localResult?.name === "rename" && timers) {
+      const timers = localNoticeTimers.current;
+      if ((localResult?.name === "rename" || localResult?.name === "team") && timers) {
         const resultKey = send.key;
         const timer = window.setTimeout(() => {
           timers.delete(timer);
           dismissLocalResult(resultKey, localResult);
-        }, renameNoticeDurationMs);
+        }, localNoticeDurationMs);
         timers.add(timer);
       }
       if (accepted) onActivity();
@@ -358,9 +427,20 @@ export function useChatInput(
     [finish, pending, updateReceipt],
   );
 
+  useLayoutEffect(() => {
+    latestConnection.current = connection;
+    setState((current) =>
+      current.teamExit && current.teamExit.connection !== connection
+        ? { ...current, teamExit: undefined }
+        : current,
+    );
+    return () => {
+      latestConnection.current = null;
+    };
+  }, [connection]);
+
   // On a new connection query each outstanding command with its original scope, never re-send it.
   useEffect(() => {
-    latestConnection.current = connection;
     if (!connection) return;
     for (const send of pending.values()) {
       if (!send.uploading && send.sentOn !== connection) void checkReceipt(connection, send);
@@ -368,8 +448,25 @@ export function useChatInput(
     for (const send of pendingReleases) releaseRejectedUploads(send, connection);
   }, [checkReceipt, connection, pending, pendingReleases, releaseRejectedUploads]);
 
-  async function send(text: string, streamingOptions?: StreamingOptions) {
-    if (!connection || pending.has(key) || (!text.trim() && !draft.files?.length)) return;
+  function dismissTeamExit() {
+    const attempt = pending.get(key);
+    if (attempt?.team) attempt.discardTeamExit = true;
+    setState((current) => (current.teamExit ? { ...current, teamExit: undefined } : current));
+  }
+
+  async function send(text: string, { team, ...streamingOptions }: SendOptions = {}) {
+    const exit = team?.exit;
+    const files = exit ? undefined : draft.files;
+    if (!connection || pending.has(key) || (!text.trim() && !files?.length)) return;
+    if (team && files?.length) {
+      setState((current) =>
+        updateDraft(current, key, (previous) => ({
+          ...previous,
+          error: "团队命令无法发送附件。请移除附件后重试。",
+        })),
+      );
+      return;
+    }
     const target = state.target;
     const workspace = target
       ? { workspacePath: target.workspacePath, workspaceIdentity: target.workspaceIdentity }
@@ -390,34 +487,44 @@ export function useChatInput(
       ? conversationCommand(connection, workspace, target.sessionId, "sendText", {
           text,
           ...streamingOptions,
+          ...(team?.version !== undefined && { teamVersion: team.version }),
+          ...(exit && { teamExitToken: exit.token }),
         })
       : conversationCommand(connection, workspace, null, "createSession", {
           ...create,
-          ...(!draft.files?.length && { firstInput: { text } }),
+          ...(!files?.length && { firstInput: { text } }),
         });
     const attempt: PendingSend = {
       command: { commandId: request.envelope.commandId, sessionId: request.envelope.sessionId },
       text,
       workspace,
-      files: draft.files,
-      uploading: Boolean(draft.files?.length),
+      files,
+      uploading: Boolean(files?.length),
       sentOn: connection,
       key,
       viewVersion: state.viewVersion,
+      team: team && { version: team.version, onConflict: team.onConflict },
     };
     pending.set(key, attempt);
     setState((current) =>
-      updateDraft(current, key, (previous) => ({
-        ...previous,
-        text,
-        receipt: "sending",
-        error: undefined,
-        // 查询结果属于上一次操作；新提交即收起，不等发送成功。
-        localResult: previous.localResult?.name === "session" ? undefined : previous.localResult,
-      })),
+      updateDraft(
+        current.teamExit ? { ...current, teamExit: undefined } : current,
+        key,
+        (previous) => ({
+          ...previous,
+          text: exit ? previous.text : text,
+          receipt: "sending",
+          error: undefined,
+          // 查询和模式变更结果属于上一次操作；新提交即收起，不等发送成功。
+          localResult:
+            previous.localResult?.name === "session" || previous.localResult?.name === "team"
+              ? undefined
+              : previous.localResult,
+        }),
+      ),
     );
     try {
-      if (draft.files?.length) {
+      if (files?.length) {
         let owner = target;
         if (!owner) {
           const ack = await submitConversationCommand(connection, request);
@@ -437,7 +544,7 @@ export function useChatInput(
           workspaceIdentity: owner.workspaceIdentity,
         };
         const attachments: AttachmentRef[] = [];
-        for (const file of draft.files) {
+        for (const file of files) {
           if (file instanceof File) {
             attempt.batch ??= createChatAttachmentBatch(connection.agent);
             attachments.push(await attempt.batch.upload(scope, owner.sessionId, file));
@@ -474,6 +581,17 @@ export function useChatInput(
     target: state.target,
     draftKey: key,
     draft,
+    teamExitVersion: teamExit?.version,
+    dismissTeamExit,
+    confirmTeamExit: (version: string | undefined, onConflict: () => void) => {
+      if (
+        !teamExit ||
+        teamExit.connection !== latestConnection.current ||
+        teamExit.version !== version
+      )
+        return;
+      void send(teamExit.text, { team: { version, onConflict, exit: teamExit } });
+    },
     dismissLocalResult: () => {
       if (draft.localResult) dismissLocalResult(key, draft.localResult);
     },
@@ -499,6 +617,7 @@ export function useChatInput(
           ...current,
           target: null,
           viewVersion: current.viewVersion + 1,
+          teamExit: undefined,
           // 只复制已确认的临时选择；继承默认的行仍由目录解析，不覆盖另一份待发草稿。
           ...(!hasInput &&
             config && {
@@ -537,6 +656,7 @@ export function useChatInput(
         return {
           ...current,
           target,
+          teamExit: undefined,
           ...(inherited && {
             directory: inherited.workspacePath,
             historyProjectSessionId: undefined,

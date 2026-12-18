@@ -1,6 +1,6 @@
 import { PROTOCOL_V4_LIMITS } from "@zcode/shared/zcode-protocol-v4";
 import { expect, it } from "vitest";
-import { ompBashOutput } from "../../packages/server/src/production/native-rows.js";
+import { ompBashOutput } from "../../packages/server/src/production/omp-tool-excerpts.js";
 import { projectTranscript } from "../../packages/server/src/production/tui-chat-history.js";
 
 it("reopens a main Chat transcript with readable thinking in order and narration as reply text", () => {

@@ -20,7 +20,8 @@
   {%- set tools = req.tools | default(value=[]) -%}
   {%- if wire::document_ir(messages=req.messages) != "" -%}
     {%- if last.role == "user" and wire::user_text(content=raw) == "AIReq E2E Scan rejected spawn" -%}
-      scout-rejected-spawn
+      {%- if wire::has_tool(tools=tools, name="vibe_spawn") == "yes" -%}scout-rejected-spawn
+      {%- else -%}scout-unavailable{%- endif -%}
     {%- elif last.role == "user" and wire::user_text(content=raw) in ["AIReq E2E Scout long inspection", "AIReq E2E Scan long inspection", "AIReq E2E Scout background inspection", "AIReq E2E Scan background inspection"] -%}
       {%- if wire::has_tool(tools=tools, name="vibe_spawn") != "yes" -%}scout-unavailable
       {%- elif wire::user_text(content=raw) in ["AIReq E2E Scout background inspection", "AIReq E2E Scan background inspection"] -%}scout-volume-background-spawn
@@ -33,7 +34,9 @@
       {%- else -%}scout-unavailable{%- endif -%}
     {%- elif last.role == "tool" -%}
       {%- set call = self::call_key(id=last.tool_call_id | default(value="")) -%}
-      {%- if call == "e2e-scout-rejected-spawn" -%}scout-rejected-result
+      {%- if call == "e2e-scout-rejected-spawn" -%}
+        {%- if raw is string and raw is starting_with('Validation failed for tool "vibe_spawn":') and raw is containing("e2e-invalid-agent") -%}scout-rejected-result
+        {%- else -%}scout-unconfirmed{%- endif -%}
       {%- elif call == "e2e-scout-volume-background-spawn" and self::spawned_id(raw=raw) != "" -%}scout-volume-background-dispatched
       {%- elif call == "e2e-scout-volume-spawn" and self::spawned_id(raw=raw) != "" -%}scout-volume-wait
       {%- elif call == "e2e-scout-volume-wait" -%}

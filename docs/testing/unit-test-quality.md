@@ -71,6 +71,8 @@ E2E 必须和开发者手工运行 `bun run dev` 走同一启动流程：同一�
 
 定向验收入口：
 
+- 个人 Chat 团队模式：[电脑和手机浏览器](../../test/e2e/chat-team.spec.ts)、[安卓 App](../../android-chat/e2e/team.spec.ts)和[原生会话 ST](../../test/st/chat-team.test.ts)。核对 `/team` 开关、任务投递、跨端状态、退出确认及原生历史恢复，息屏提醒由安卓模拟器单独验收。
+
 - [账号跨标签同步与退出](../../test/e2e/aireq-entry-cross-tab.spec.ts)、[项目配置、成员与指令权限](../../test/e2e/aireq-settings-roles.spec.ts)。同一账号的多个标签仍分别维护页面目录和草稿。
 - [工作台增删需求](../../test/e2e/aireq-requirement-mutation.spec.ts)、[离线云龙命令](../../test/ut/clouddragon-mock-mutations.test.ts)、[业务权限与回执](../../test/st/requirement-mutations.test.ts)。删除接口**待正式确认**，离线结果不代表正式云龙支持。
 - [两区交接](../../test/e2e/aireq-sync.spec.ts)与[全文评论](../../test/e2e/aireq-document-actions.spec.ts)均须核对定版号与实际正文；[中断后人工恢复](../../test/e2e/aireq-document-restore.spec.ts)核对取消、后续修改、历史选择及写后重读。

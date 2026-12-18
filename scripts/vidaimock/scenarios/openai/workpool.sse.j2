@@ -1,0 +1,88 @@
+{% import "response.j2" as response -%}
+{% import "00-wire.j2" as wire -%}
+{%- set last = json.messages | last -%}
+{%- set content = wire::user_text(content=last.content | default(value="")) -%}
+{%- set tools = json.tools | default(value=[]) -%}
+{%- set call_id = last.tool_call_id | default(value="") -%}
+{%- set tool = "" -%}
+{%- set text = "" -%}
+{%- set delay = 0 -%}
+{%- set output = 8 -%}
+{%- if last.role == "user" and content == "E2E dispatch two workpool items." and wire::has_tool(tools=tools, name="eval") == "yes" -%}
+  {%- set tool = "eval" -%}
+  {%- set id_suffix = "dispatch" -%}
+  {%- set code = 'const pool = await workpool("task", { name: "e2e-pool", freshAgents: true }); print(await pool.push("Read the amber workpool proof.", "Read the violet workpool proof."));' -%}
+  {%- set code_json = code | json_encode() -%}
+  {%- set args = '{"language":"js","title":"Dispatch two workpool items","code":' ~ code_json ~ '}' -%}
+{%- elif last.role == "tool" and call_id == "e2e-workpool-dispatch" and content is containing("e2e-pool#1") and content is containing("e2e-pool#2") -%}
+  {%- set text = "Workpool dispatch accepted." -%}
+  {%- set tool = "wait" -%}
+  {%- set id_suffix = "wait" -%}
+  {%- set args = '{}' -%}
+  {%- set delay = 750 -%}
+{%- elif last.role == "user" and content is containing('<workpool pool="e2e-pool"') and wire::has_tool(tools=tools, name="read") == "yes" -%}
+  {%- if content is containing("Read the amber workpool proof.") -%}
+    {%- set color = "amber" -%}
+  {%- elif content is containing("Read the violet workpool proof.") -%}
+    {%- set color = "violet" -%}
+  {%- endif -%}
+  {%- if color is defined -%}
+    {%- set tool = "read" -%}
+    {%- set id_suffix = "read-" ~ color -%}
+    {%- set args = '{"path":"' ~ color ~ '.txt"}' -%}
+    {%- set text = "Workpool worker reading " ~ color ~ "." -%}
+    {%- set delay = 750 -%}
+    {%- set output = 48 -%}
+  {%- endif -%}
+{%- elif last.role == "tool" and wire::has_tool(tools=tools, name="yield") == "yes" -%}
+  {%- if call_id == "e2e-workpool-read-amber" and content is containing("AMBER_WORKPOOL_PROOF") -%}
+    {%- set color = "amber" -%}
+  {%- elif call_id == "e2e-workpool-read-violet" and content is containing("VIOLET_WORKPOOL_PROOF") -%}
+    {%- set color = "violet" -%}
+  {%- endif -%}
+  {%- if color is defined -%}
+    {%- set tool = "yield" -%}
+    {%- set id_suffix = "yield-" ~ color -%}
+    {%- set args = '{"key":1,"data":"verified ' ~ color ~ ' proof"}' -%}
+    {# Hold the real second request open so both workers have a prior usage sample while streaming. #}
+    {%- set delay = 12000 -%}
+  {%- endif -%}
+{%- elif (last.role == "tool" and call_id in ["e2e-workpool-wait", "e2e-workpool-drain"]) or (last.role == "user" and content is starting_with("<system-notice>") and content is containing("e2e-pool")) -%}
+  {# Batch notices can arrive separately or together. Only the native aggregate confirms the pool drained. #}
+  {%- if content is containing('Pool `e2e-pool` completed (2 item(s), 2 batch(es)).') -%}
+    {%- if content is containing("[e2e-pool#1] completed") and content is containing("[e2e-pool#2] completed") and content is containing("verified amber proof") and content is containing("verified violet proof") -%}
+      {%- set text = "Both workpool results received." -%}
+    {%- endif -%}
+  {%- else -%}
+    {%- if call_id == "e2e-workpool-wait" -%}
+      {%- set tool = "wait" -%}
+      {%- set id_suffix = "drain" -%}
+      {%- set args = '{}' -%}
+    {%- endif -%}
+    {%- set text = "Workpool update received." -%}
+  {%- endif -%}
+{%- endif -%}
+{%- set header = response::chunk_header(id="chatcmpl-" ~ uuid, model=json.model) -%}
+{% if tool == "" and text == "" -%}
+data: {"error":{"type":"invalid_request_error","message":"Unexpected VidaiMock workpool request."}}
+
+{% else -%}
+data: {{ header }}[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+{% if delay > 0 %}
+:vidai-delay {{ delay }}
+{% endif %}
+{% if text != "" %}
+data: {{ header }}[{"index":0,"delta":{"content":{{ text | json_encode() }}},"finish_reason":null}]}
+
+{% endif %}
+{% if tool != "" %}
+data: {{ header }}[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"e2e-workpool-{{ id_suffix }}","type":"function","function":{"name":{{ tool | json_encode() }},"arguments":{{ args | json_encode() }}}}]},"finish_reason":null}]}
+
+{% endif %}
+data: {{ header }}[{"index":0,"delta":{},"finish_reason":{{ response::finish(name=tool) | json_encode() }}}]}
+
+data: {{ header }}[],"usage":{"prompt_tokens":19,"completion_tokens":{{ output }},"total_tokens":{{ output + 19 }}}}
+
+{% endif -%}
+data: [DONE]

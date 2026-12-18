@@ -279,6 +279,8 @@ export const subagentRowSchema = z.object({
   agentId: z.string().min(1).optional(),
   subagentType: z.string(),
   actualModel: z.string().trim().min(1).max(200).optional(),
+  // Bounded, public work assigned to this ID, not the parent call's full input.
+  taskText: z.string().min(1).max(4096).optional(),
   failureReason: z.enum(["nameConflict", "invalidResult", "modelUnavailable"]).optional(),
   // 历史分配没有运行或终态证据时，不推断执行结果。
   status: z.enum(["running", "success", "failed", "cancelled", "unknown"]),

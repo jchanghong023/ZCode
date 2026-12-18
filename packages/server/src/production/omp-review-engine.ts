@@ -165,11 +165,14 @@ export class OmpReviews {
     );
     if (!opened) return null;
     try {
-      const nativeId = opened.manager.getHeader()?.id;
-      if (!nativeId) return null;
+      const header = opened.manager.getHeader();
+      if (!header?.id) return null;
       const messages = opened.manager.buildSessionContext({ transcript: true }).messages;
-      const { rows } = projectTranscript(messages, 0);
-      return { rows, actualModel: actualChildModel(messages), nativeId, revision: opened.revision };
+      const { rows } = projectTranscript(messages, 0, {
+        personal: false,
+        filePreviewRoot: header.cwd,
+      });
+      return { rows, actualModel: actualChildModel(messages), nativeId: header.id, revision: opened.revision };
     } finally {
       await opened.manager.close();
     }

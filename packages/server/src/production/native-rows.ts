@@ -1,6 +1,10 @@
 import { isAbsolute, relative, sep } from "node:path";
-import { createUuid, redactTelemetryText } from "@zcode/shared";
-import { PROTOCOL_V4_LIMITS, vibeToolDisplaySchema } from "@zcode/shared/zcode-protocol-v4";
+import { createUuid } from "@zcode/shared";
+import {
+  ompKnowledgeOperation,
+  PROTOCOL_V4_LIMITS,
+  vibeToolDisplaySchema,
+} from "@zcode/shared/zcode-protocol-v4";
 import type {
   AssistantTextRow,
   PlanState,
@@ -16,6 +20,14 @@ import {
   PUBLISH_FILE_TOOL,
 } from "./omp-published-file.js";
 import { deliveredTaskFailure, taskFailureReason } from "./omp-task-failure.js";
+import {
+  ompBackgroundWork,
+  ompFailureExcerpt,
+  ompGeneralInput,
+  ompGeneralOutput,
+  ompToolText,
+  ompToolTextExcerpt,
+} from "./omp-tool-excerpts.js";
 
 type TextRow = AssistantTextRow | ReasoningRow;
 
@@ -57,30 +69,41 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-export function isOmpFileTool(name: string): boolean {
+export function ompToolName(name: string): string {
+  return name === "task" ? "Task" : name === "todo" ? "TodoWrite" : ompToolText(name, 256)!;
+}
+
+function isOmpFileTool(name: string): boolean {
   return name === "read" || name === "write" || name === "edit";
 }
 
-export function ompFileToolInput(
+function safeFilePreview(path: unknown): boolean {
+  return (
+    typeof path === "string" &&
+    !/\{(?:address|path|redacted)\}|(?:^|\/)(?:\.env(?:[.:]|$)|\.git\/|id_(?:rsa|ed25519)(?:[.:]|$)|[^/]*(?:credentials|secrets)[^/]*(?:\/|$))/iu.test(
+      path,
+    )
+  );
+}
+
+function ompFileToolInput(
   name: string,
   args: unknown,
-  details?: unknown,
-  includePreview = false,
-  workspaceRoot?: string,
+  details: unknown,
+  includePreview: boolean,
+  { personal, filePreviewRoot }: ToolDisplayScope,
 ) {
-  if (!isOmpFileTool(name)) return;
+  if (!personal && !filePreviewRoot) return;
   const input = record(args);
-  // 讨论的展示工作区不是实际执行目录，不能用浏览器里的工作区拼接宿主路径。
+  // AIReq does not expose a tool's access to locations outside its own document workspace.
   const displayPath = (path: string) => {
-    if (!workspaceRoot || !isAbsolute(path)) return path;
-    const inside = relative(workspaceRoot, path);
-    // 根目录自身相对化后为空串，仍应显示为 "." 而不是宿主绝对路径。
-    if (inside === "") return ".";
-    return inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)
-      ? inside.split(sep).join("/")
-      : path;
+    if (filePreviewRoot && isAbsolute(path)) path = relative(filePreviewRoot, path) || ".";
+    if (/(?:^|[\\/;])\.\.(?:[\\/;]|$)/u.test(path) || isAbsolute(path)) {
+      return personal ? "{path}" : undefined;
+    }
+    if (!personal && /^(?:[\\/~]|[A-Za-z][A-Za-z0-9+.-]*:)/u.test(path)) return;
+    return ompToolText(path.split(sep).join("/"), 1024);
   };
-  // 只转发展示用的小段文本，不把原始工具参数或 SDK 结果放入协议行。
   const result = name === "edit" ? record(details) : undefined;
   const files = Array.isArray(result?.perFileResults)
     ? result.perFileResults
@@ -89,68 +112,55 @@ export function ompFileToolInput(
       : [];
   if (files.length) {
     let remaining = includePreview ? PROTOCOL_V4_LIMITS.toolOutputFinalHeadBytes : 0;
-    const changes = files.flatMap((value) => {
+    const changes = files.slice(0, 24).flatMap((value) => {
       const file = record(value);
       if (typeof file?.path !== "string" || !file.path || file.isError === true) return [];
+      const path = displayPath(file.path);
+      if (!path) return [];
       const { oldText, newText } = file;
-      if (remaining && typeof oldText === "string" && typeof newText === "string") {
+      if (
+        remaining &&
+        safeFilePreview(path) &&
+        typeof oldText === "string" &&
+        typeof newText === "string"
+      ) {
         const size = Buffer.byteLength(oldText) + Buffer.byteLength(newText);
         if (size <= remaining) {
           remaining -= size;
-          return [[displayPath(file.path), { oldText, newText }] as const];
+          return [
+            [path, { oldText: ompToolText(oldText), newText: ompToolText(newText) }] as const,
+          ];
         }
       }
-      return [[displayPath(file.path), {}] as const];
+      return [[path, {}] as const];
     });
-    if (changes.length) return { changes: Object.fromEntries(changes) };
+    if (changes.length)
+      return {
+        changes: Object.fromEntries(changes),
+        ...(files.length > 24 && { truncated: true }),
+      };
   }
   const readResult = name === "read" ? record(details) : undefined;
-  const path = result?.path ?? input?.path ?? readResult?.resolvedPath;
-  if (typeof path !== "string" || !path) return;
+  if (
+    !personal &&
+    typeof readResult?.resolvedPath === "string" &&
+    !displayPath(readResult.resolvedPath)
+  )
+    return;
+  const originalPath = result?.path ?? input?.path ?? readResult?.resolvedPath;
+  const path = typeof originalPath === "string" && displayPath(originalPath);
+  if (!path) return;
   const content = input?.content;
   return {
-    path: displayPath(path),
-    // OMP 的目录正文是树形列表，不含类型标签；只投影 SDK 明确给出的目录事实。
+    path,
     ...(readResult?.isDirectory === true && { entryType: "directory" as const }),
     ...(name === "write" &&
       includePreview &&
-      typeof content === "string" &&
-      Buffer.byteLength(content) <= PROTOCOL_V4_LIMITS.toolOutputFinalHeadBytes && { content }),
+      safeFilePreview(path) &&
+      typeof content === "string" && {
+        content: ompToolText(content),
+      }),
   };
-}
-
-export function ompBashInput(args: unknown) {
-  const { command, description } = record(args) ?? {};
-  if (typeof command !== "string" || !command) return;
-  return { command, ...(typeof description === "string" && description && { description }) };
-}
-
-export function ompBashOutput(content: unknown): ToolCallRow["output"] {
-  const blocks = Array.isArray(content) ? content : [];
-  const text =
-    typeof content === "string"
-      ? content
-      : blocks
-          .flatMap((value) => {
-            const block = record(value);
-            return block?.type === "text" && typeof block.text === "string" ? [block.text] : [];
-          })
-          .join("\n");
-  if (!text.trim()) return;
-  // 仅投影 OMP 返回的文本，不传结果元数据、图片或日志文件位置。
-  const { toolOutputFinalHeadBytes: head, toolOutputFinalTailBytes: tail } = PROTOCOL_V4_LIMITS;
-  const truncated = text.length > head + tail || Buffer.byteLength(text) > head + tail;
-  let output = text;
-  if (truncated) {
-    const bytes = Buffer.from(text);
-    let headEnd = head;
-    let tailStart = bytes.length - tail;
-    // 切点落在 UTF-8 续字节上时，向保留片段内侧移动，避免半个字符变成替换符。
-    while ((bytes[headEnd]! & 0xc0) === 0x80) headEnd--;
-    while ((bytes[tailStart]! & 0xc0) === 0x80) tailStart++;
-    output = `${bytes.toString("utf8", 0, headEnd)}\n…（输出已截断）…\n${bytes.toString("utf8", tailStart)}`;
-  }
-  return { text: "", display: { kind: "bash_output", output, truncated } };
 }
 
 function childState(
@@ -183,21 +193,25 @@ export function isSettledTaskChild(status: SubagentRow["status"]): boolean {
   return status === "success" || status === "failed" || status === "cancelled";
 }
 
-export function ompToolFailure(
+function ompToolFailure(
   toolName: string,
-  publishFailureContent?: unknown,
+  content: unknown,
+  personal: boolean,
 ): NonNullable<ToolCallRow["error"]> {
-  return toolName === "vibe_spawn"
-    ? {
-        code: "fault.omp.subagentStartFailed",
-        message: "未能启动子代理。请确认所选子代理可用，再重试调研。",
-      }
-    : {
-        code: "fault.omp.toolFailed",
-        message:
-          (toolName === PUBLISH_FILE_TOOL && ompPublishedFileFailure(publishFailureContent)) ||
-          "OMP 工具执行失败。",
-      };
+  if (toolName === "vibe_spawn") {
+    return {
+      code: "fault.omp.subagentStartFailed",
+      message: "未能启动子代理。请确认所选子代理可用，再重试调研。",
+    };
+  }
+  const reason =
+    toolName === PUBLISH_FILE_TOOL
+      ? personal && ompPublishedFileFailure(content)
+      : personal && ompFailureExcerpt(content);
+  return {
+    code: "fault.omp.toolFailed",
+    message: reason || "未提供具体失败原因",
+  };
 }
 
 export function ompToolStatus(isError?: boolean, cancelled?: boolean) {
@@ -209,21 +223,27 @@ export function ompTodoPlan(phases: unknown, updatedAt = Date.now()): PlanState 
   if (!Array.isArray(phases)) return;
   const items: PlanState["items"] = [];
   for (const [phaseIndex, value] of phases.entries()) {
+    if (phaseIndex === 64 || items.length === 128) break;
     const phase = record(value);
     if (!Array.isArray(phase?.tasks)) return;
     for (const [taskIndex, taskValue] of phase.tasks.entries()) {
+      if (taskIndex === 128 || items.length === 128) break;
       const task = record(taskValue);
       if (task?.status === "abandoned") continue;
       if (typeof task?.content !== "string") return;
       const status = task.status === "in_progress" ? "inProgress" : task.status;
       if (status !== "pending" && status !== "inProgress" && status !== "completed") return;
-      items.push({ id: `${phaseIndex}:${taskIndex}`, content: task.content, status });
+      items.push({
+        id: `${phaseIndex}:${taskIndex}`,
+        content: ompToolText(task.content, 512)!,
+        status,
+      });
     }
   }
   return { items, updatedAt };
 }
 
-export function ompTodoOutput(plan: PlanState): NonNullable<ToolCallRow["output"]> {
+function ompTodoOutput(plan: PlanState): NonNullable<ToolCallRow["output"]> {
   return {
     text: JSON.stringify({
       todos: plan.items.map(({ id, content, status }) => ({
@@ -236,35 +256,17 @@ export function ompTodoOutput(plan: PlanState): NonNullable<ToolCallRow["output"
 }
 
 function taskSummary(value: unknown): string | undefined {
-  if (typeof value !== "string" || !value.trim()) return;
-  const text = redactTelemetryText(
-    value
-      .slice(0, 4096)
-      .replace(/\bfile:[\\/]+[^\s"'`<>\]]*/giu, (uri) => `{path}${uri.match(/\)+$/u)?.[0] ?? ""}`),
-    { maxLength: 2048 },
-  )
-    .replace(/(^|[\s"'`(=])(?:[A-Za-z]:[\\/]|\\\\|\/)[^\s"'`<>]+/gu, "$1{path}")
-    .trim();
-  return text || undefined;
+  return ompToolText(value, 2048)?.trim() || undefined;
 }
 
 const vibeTools = new Set(["vibe_spawn", "vibe_wait", "vibe_send", "vibe_list", "vibe_kill"]);
 
 export function vibeSendMessage(args: unknown) {
-  const message = record(args)?.message;
-  if (typeof message !== "string") return;
   // OMP 的发送结果只有接收方和投递方式，正文取自同一次调用的参数。
-  const preview = message
-    .slice(0, 2048)
-    .split("\n")
-    .map((line) => taskSummary(line) ?? "")
-    .join("\n")
-    .trim();
-  if (!preview) return;
-  return Math.max(preview.length, message.length) > 2048 ? preview.slice(0, 2047) + "…" : preview;
+  return taskSummary(record(args)?.message);
 }
 
-export function ompVibeOutput(
+function ompVibeOutput(
   name: string,
   content: unknown,
   nativeDetails?: unknown,
@@ -318,28 +320,80 @@ export function ompVibeOutput(
   return display.success ? { text: excerpt?.text ?? "", display: display.data } : excerpt;
 }
 
-export function ompToolTextExcerpt(content: unknown): ToolCallRow["output"] {
-  const text = taskSummary(
-    Array.isArray(content)
-      ? content
-          .flatMap((value) => {
-            const block = record(value);
-            return block?.type === "text" && typeof block.text === "string" ? [block.text] : [];
-          })
-          .join("\n")
-      : content,
-  );
-  if (text) return { text };
+export type ToolDisplayScope = { personal?: boolean; filePreviewRoot?: string };
+type NativeToolResult = { content?: unknown; details?: unknown };
+
+export function ompToolInput(
+  name: string,
+  args: unknown,
+  scope: ToolDisplayScope,
+  details?: unknown,
+  includePreview = false,
+) {
+  return isOmpFileTool(name)
+    ? ompFileToolInput(name, args, details, includePreview, scope)
+    : ompGeneralInput(name, args, scope.personal === true);
+}
+
+export function ompToolResultFields(
+  name: string,
+  status: ToolCallRow["status"],
+  result: NativeToolResult | undefined,
+  scope: ToolDisplayScope,
+  input?: unknown,
+  sentMessage?: string,
+  plan?: PlanState,
+): Partial<Pick<ToolCallRow, "output" | "display" | "error" | "backgrounded" | "workId">> {
+  const personal = scope.personal === true;
+  const content = result?.content;
+  const details = record(result?.details);
+  const metadata = name.startsWith("mcp__") ? details : undefined;
+  const serverName = ompToolText(metadata?.serverName, 128);
+  const toolName = ompToolText(metadata?.mcpToolName, 128);
+  const display =
+    serverName && toolName ? { kind: "mcp_tool" as const, serverName, toolName } : undefined;
+  const output =
+    (plan && ompTodoOutput(plan)) ??
+    // 分配失败的 SDK 校验正文含内部配置，不能绕过安全错误提示进入结果区。
+    (name === "vibe_spawn" && status === "error"
+      ? undefined
+      : ompVibeOutput(name, content, details, sentMessage)) ??
+    (personal && status === "success" ? ompPublishedFileOutput(name, details) : undefined) ??
+    (status === "success"
+      ? ompKnowledgeOutput(name, content, details?.structuredContent)
+      : undefined) ??
+    (name === "read"
+      ? status === "success" &&
+        (personal || scope.filePreviewRoot) &&
+        safeFilePreview(record(input)?.path)
+        ? ompToolTextExcerpt(content)
+        : undefined
+      : name !== PUBLISH_FILE_TOOL && !ompKnowledgeOperation(name) && status !== "error"
+        ? ompGeneralOutput(name, content, details, personal)
+        : undefined);
+  return {
+    ...(output ? { output: display && !output.display ? { ...output, display } : output } : {}),
+    ...(display && { display }),
+    ...(status === "error" && { error: ompToolFailure(name, content, personal) }),
+    ...ompBackgroundWork(name, details),
+  };
 }
 
 export function projectTaskChild(value: unknown, result: boolean) {
   const child = record(value);
-  if (typeof child?.id !== "string" || !child.id || typeof child.agent !== "string") return;
+  if (
+    typeof child?.id !== "string" ||
+    !child.id ||
+    ompToolText(child.id, 128) !== child.id ||
+    typeof child.agent !== "string"
+  )
+    return;
   const status = childState(child, result);
   if (!status) return;
   return {
     id: child.id,
-    subagentType: child.agent,
+    subagentType: ompToolText(child.agent, 128) ?? "",
+    taskText: taskSummary(child.task ?? child.assignment),
     failureReason:
       status === "failed" ? taskFailureReason(child.id, child.error ?? child.output) : undefined,
     summaryText:
@@ -523,25 +577,23 @@ export class NativeRows {
   private tool(event: SourceEvent) {
     const { toolCallId, toolName } = event;
     if (!toolCallId || !toolName) return;
-    const previewRoot = this.sink.filePreviewRoot;
-    const showFileDetails =
-      this.sink.showChatToolDetails || (previewRoot && isOmpFileTool(toolName));
+    const scope = {
+      personal: this.sink.showChatToolDetails,
+      filePreviewRoot: this.sink.filePreviewRoot,
+    };
     let existing = this.tools.get(toolCallId);
+    if (existing && existing.toolName !== ompToolName(toolName)) return;
     if (
       !existing &&
       (event.type === "tool_execution_start" ||
         (event.type === "tool_execution_end" && vibeTools.has(toolName)))
     ) {
       const base = this.base();
-      let input: ReturnType<typeof ompBashInput> | ReturnType<typeof ompFileToolInput>;
-      if (this.sink.showChatToolDetails && toolName === "bash") input = ompBashInput(event.args);
-      else if (showFileDetails)
-        input = ompFileToolInput(toolName, event.args, undefined, false, previewRoot);
-      if (showFileDetails && toolName === "write")
-        this.writePreviews.set(
-          toolCallId,
-          ompFileToolInput(toolName, event.args, undefined, true, previewRoot),
-        );
+      const input = ompToolInput(toolName, event.args, scope);
+      if (toolName === "write") {
+        const preview = ompFileToolInput(toolName, event.args, undefined, true, scope);
+        if (preview) this.writePreviews.set(toolCallId, preview);
+      }
       if (toolName === "vibe_send") {
         const message = vibeSendMessage(event.args);
         if (message) this.sentMessages.set(toolCallId, message);
@@ -551,7 +603,7 @@ export class NativeRows {
         kind: "toolCall",
         assistantResponseId: this.responseId,
         toolCallId,
-        toolName: toolName === "task" ? "Task" : toolName === "todo" ? "TodoWrite" : toolName,
+        toolName: ompToolName(toolName),
         inputText: "",
         ...(input && { input }),
         status: "running",
@@ -567,48 +619,49 @@ export class NativeRows {
       const status = ompToolStatus(event.isError, event.cancelled);
       const plan =
         toolName === "todo" && status === "success" ? ompTodoPlan(details?.phases) : undefined;
-      const fileInput = showFileDetails
+      const fileInput = isOmpFileTool(toolName)
         ? ((status === "success" ? this.writePreviews.get(toolCallId) : undefined) ??
-          ompFileToolInput(toolName, event.args, details, status === "success", previewRoot))
+          ompFileToolInput(
+            toolName,
+            event.args ?? existing.input,
+            details,
+            status === "success",
+            scope,
+          ))
         : undefined;
       this.writePreviews.delete(toolCallId);
-      const output =
-        this.sink.showChatToolDetails && toolName === "bash"
-          ? ompBashOutput(result?.content)
-          : previewRoot && toolName === "read"
-            ? ompToolTextExcerpt(result?.content)
-            : (ompVibeOutput(
-                toolName,
-                result?.content,
-                details,
-                this.sentMessages.get(toolCallId),
-              ) ??
-              (this.sink.showChatToolDetails && event.isError === false && status === "success"
-                ? ompPublishedFileOutput(toolName, details)
-                : undefined) ??
-              (status === "success"
-                ? ompKnowledgeOutput(toolName, result?.content, details?.structuredContent)
-                : undefined));
+      const fields = ompToolResultFields(
+        toolName,
+        status,
+        result,
+        scope,
+        fileInput,
+        this.sentMessages.get(toolCallId),
+        plan,
+      );
       this.sentMessages.delete(toolCallId);
       const row: ToolCallRow = {
         ...existing,
         ...(fileInput && { input: fileInput }),
         status,
         endedAt: Date.now(),
-        ...(output && { output }),
-        ...(plan && { output: ompTodoOutput(plan) }),
-        ...(status === "error"
-          ? {
-              error: ompToolFailure(
-                toolName,
-                this.sink.showChatToolDetails ? result?.content : undefined,
-              ),
-            }
-          : {}),
+        ...fields,
+        output: fields.output,
       };
       this.tools.set(toolCallId, row);
       this.sink.upsert(row);
       if (plan) this.sink.setPlan?.(plan);
+    } else if (
+      event.type === "tool_execution_update" &&
+      (toolName === "wait" || (toolName === "eval" && scope.personal)) &&
+      existing?.status === "running"
+    ) {
+      const { output } = ompToolResultFields(toolName, "running", result, scope);
+      if (output && output.text !== existing.output?.text) {
+        const row = { ...existing, output };
+        this.tools.set(toolCallId, row);
+        this.sink.upsert(row);
+      }
     }
     if (toolName === "task" && this.tools.get(toolCallId)?.toolName === "Task" && details) {
       if (Array.isArray(details.progress))
@@ -631,11 +684,13 @@ export class NativeRows {
       return;
     if (result) (this.childResults ??= new Set()).add(key);
     const summaryText = child.summaryText ?? previous?.summaryText ?? "";
+    const taskText = child.taskText ?? previous?.taskText;
     const failureReason =
       status === "failed" ? (child.failureReason ?? previous?.failureReason) : undefined;
     if (
       previous?.status === status &&
       previous.summaryText === summaryText &&
+      previous.taskText === taskText &&
       previous.failureReason === failureReason
     )
       return;
@@ -645,6 +700,7 @@ export class NativeRows {
       parentToolCallId: toolId,
       agentId: child.id,
       subagentType: child.subagentType,
+      taskText,
       failureReason,
       summaryText,
       status,
@@ -675,7 +731,7 @@ export class NativeRows {
             status: state === "interrupted" ? "cancelled" : "error",
             endedAt,
             ...(state === "failed"
-              ? { error: { code: "fault.omp.executionFailed", message: "OMP 执行失败。" } }
+              ? { error: { code: "fault.omp.executionFailed", message: "未提供具体失败原因" } }
               : {}),
           });
         }

@@ -22,3 +22,16 @@ export function visibleAgentCount(
   }
   return count;
 }
+
+export function fitAgentPrefix(
+  available: number,
+  widths: readonly number[],
+  more: readonly number[],
+  firstMinimum: number,
+) {
+  const count = visibleAgentCount(available, widths, more);
+  // Trim only the priority item's name before falling back to the menu-only layout.
+  const compact =
+    count === 0 && widths.length > 1 && firstMinimum + more[widths.length - 2]! <= available;
+  return { count: compact ? 1 : count, compact };
+}

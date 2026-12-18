@@ -70,7 +70,9 @@ scenarios:
   dir: openai
   key: >-
     {%- import "response.j2" as response -%}
-    {%- if browser_observable == "chat-unread-error" -%}
+    {%- if json.model == "zcode-workpool" and json.stream | default(value=false) -%}
+      workpool
+    {%- elif browser_observable == "chat-unread-error" -%}
       unexpected
     {%- elif browser_observable | default(value="") != "" -%}
       browser-observables
@@ -80,7 +82,7 @@ scenarios:
         second-child-running
       {%- elif stage in ["scout-volume-read-a", "scout-volume-read-b", "scout-volume-report"] -%}
         scout-volume
-      {%- elif stage in ["native-aireq-todo-init", "native-aireq-todo-done", "native-chat-todo-done", "child-followup", "child-detached-done", "delivery-code", "delivery-hold-finish", "delivery-red-hold-finish", "scout-inspected", "scout-inspected-second", "scout-inspected-finished-follow-up"] or stage is starting_with("delivery-report-") -%}
+      {%- elif stage in ["native-aireq-todo-init", "native-aireq-todo-done", "native-chat-todo-done", "child-followup", "child-detached-done", "team-worker-held", "delivery-code", "delivery-hold-finish", "delivery-red-hold-finish", "scout-inspected", "scout-inspected-second", "scout-inspected-finished-follow-up"] or stage is starting_with("delivery-report-") -%}
         held-completion
       {%- elif stage == "delivery-review-rule" and json.model == "zcode-tools" -%}
         held-completion

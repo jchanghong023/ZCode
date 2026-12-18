@@ -26,20 +26,20 @@ export interface DocumentModeSession {
 }
 
 type VibeParent = { parentSessionKey?: string; getSessionFile(): string | null };
-type VibeScope = { ownerId: string; parentSessionId: string; parentSessionFile: string | null };
+export type VibeScope = { ownerId: string; parentSessionId: string; parentSessionFile: string | null };
+
+export interface DocumentVibeRegistry {
+  ownerScope(parent: VibeParent): VibeScope;
+  listIdsByOwner(ownerId: string): string[];
+  activateScope(scope: VibeScope): void;
+  rehydrate(parent: VibeParent, revive: unknown): Promise<number>;
+  suspendScope(scope: VibeScope, manager: unknown): Promise<number>;
+}
 
 export interface DocumentModeSdk {
   vibeParentSession(session: DocumentModeSession): VibeParent;
   parseWorkModeId(value: unknown): string | undefined;
-  VibeSessionRegistry: {
-    global(): {
-      ownerScope(parent: VibeParent): VibeScope;
-      listIdsByOwner(ownerId: string): string[];
-      activateScope(scope: VibeScope): void;
-      rehydrate(parent: VibeParent, revive: unknown): Promise<number>;
-      suspendScope(scope: VibeScope, manager: unknown): Promise<number>;
-    };
-  };
+  VibeSessionRegistry: { global(): DocumentVibeRegistry };
   createPersistedSubagentReviverFactory(context: unknown): unknown;
 }
 

@@ -102,7 +102,9 @@ it("recovers anonymous first-send and session receipts on reconnect without re-s
     const draftCatalog = await readNativeCommandCatalog(service, { workspacePath });
     const skill = draftCatalog.find(({ source }) => source === "skill");
     expect(skill?.name).toMatch(/^skill:/);
-    expect(draftCatalog.some(({ source }) => source === "builtin")).toBe(false);
+    expect(
+      draftCatalog.filter(({ source }) => source === "builtin").map(({ name }) => name),
+    ).toEqual(["team"]);
 
     const recentBefore = await service.listRecentChatSessions();
     requireRejected(
@@ -1393,10 +1395,13 @@ it("fragments online and snapshot payloads without publishing snapshots to other
       secondWires.push(frame),
     );
     second = await openNativeSession(otherService, other.clientId, target.sessionId, target);
-    // 两区均会在原生日志变化时广播恢复帧；只对日志稳定后第二个订阅的显式重同步检查隔离。
+    // 两条连接独立投递。第二端订阅时触发的日志恢复分片可能尚在第一端的接收队列中；
+    // 用同一连接上的读回执划定前后边界，不能把另一端收到快照当成第一端已收完。
+    await service.listRecentChatSessions();
     const priorCount = firstWires.length;
     const fromSecond = secondWires.length;
     const recovered = await second.snapshot();
+    await service.listRecentChatSessions();
     expect(firstWires.length).toBe(priorCount);
     const requested = secondWires
       .slice(fromSecond)

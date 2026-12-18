@@ -1216,17 +1216,25 @@ test("黄区需求讨论：子代理分配失败显示安全的重试指引", as
   const chat = await openDiscussion(page, "需求", otherIR);
   await chat.composer.fill("AIReq E2E Scan rejected spawn");
   await chat.send.click();
-  await expect(chat.timeline.getByText("子代理分配失败，调研尚未开始。")).toBeVisible();
+  const reply = chat.timeline.getByText("子代理分配失败，调研尚未开始。", { exact: true });
   const history = chat.timeline
     .getByTestId(new RegExp(`^${TID_CHAT_ASSISTANT_HISTORY_TRIGGER}`))
     .last();
-  if ((await history.getAttribute("aria-expanded")) === "false") await history.click();
   const card = chat.timeline.locator('[data-tool-call-id="e2e-scout-rejected-spawn"]');
-  await expect(card.getByText("执行失败", { exact: true })).toBeVisible();
   const failureReason = card.getByRole("button", { name: "查看失败原因", exact: true });
-  const recovery = card.getByText("未能启动子代理。请确认所选子代理可用，再重试调研。");
+  const recovery = card.getByText("未能启动子代理。请确认所选子代理可用，再重试调研。", {
+    exact: true,
+  });
+  async function openFailedAssignment() {
+    await expect(reply).toBeVisible();
+    if ((await history.getAttribute("data-history-open")) === "false") await history.click();
+    await expect(card.getByText("执行失败", { exact: true })).toBeVisible();
+    await expect(failureReason).toBeVisible();
+  }
+
+  await openFailedAssignment();
   const details = card.getByTestId(testId(TID_TOOL_SUMMARY_TRIGGER, "e2e-scout-rejected-spawn"));
-  await expect(card.getByText("继续前先核对本次操作，确认不会重复执行。")).toBeVisible();
+  await expect(card.getByText(/继续前先核对本次操作/)).toHaveCount(0);
   const toolExpansion = await details.getAttribute("aria-expanded");
   await failureReason.focus();
   await failureReason.press("Enter");
@@ -1236,8 +1244,8 @@ test("黄区需求讨论：子代理分配失败显示安全的重试指引", as
   await expect(card.getByText(/e2e-invalid-agent|Validation failed/)).toHaveCount(0);
 
   await page.reload();
-  await expect(chat.timeline.getByText("子代理分配失败，调研尚未开始。")).toBeVisible();
-  if ((await history.getAttribute("aria-expanded")) === "false") await history.click();
+  await openFailedAssignment();
   await failureReason.click();
   await expect(recovery).toBeVisible();
+  await expect(card.getByText(/e2e-invalid-agent|Validation failed/)).toHaveCount(0);
 });

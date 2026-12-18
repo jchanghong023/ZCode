@@ -94,6 +94,7 @@ export function createWebChatServices(
         const { clientId, discussion } = connection;
         return discussion ? `discussion:${discussion.employeeId}:${clientId}` : clientId;
       },
+      connection: () => browser.getStore(),
       discussionDirectory: () => browser.getStore()?.discussion?.directory,
       resolveDirectory: (path) => resolveChatDirectory(workspacePath, path),
       tuiHistory: production.engine.tuiChatHistory(),

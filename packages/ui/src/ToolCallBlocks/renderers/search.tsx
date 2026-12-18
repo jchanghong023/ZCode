@@ -1,9 +1,15 @@
 import { SearchIcon } from "lucide-react";
-import { useMemo } from "react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ToolSnapshotFieldNotice } from "@/ToolCallBlocks/ToolSnapshotFieldNotice.js";
 import { ToolLayout } from "../ToolLayout.js";
 import type { ToolCallBlockRenderContext } from "../shared.js";
+import {
+  readToolRecordResult,
+  toolRecordInputText,
+  toolRecordText,
+  ToolRecordTextSection,
+  ToolRecordTruncation,
+} from "./toolRecord.js";
 
 const SEARCH_TOOL_ICON = <SearchIcon className="size-4 shrink-0 text-foreground-subtle" />;
 
@@ -65,6 +71,7 @@ export function getSearchPrimaryText(intl: IntlLike, input: unknown): string {
     "searchQuery",
     "query",
     "pattern",
+    "pat",
     "path",
     // WebFetch 同时带 url 和 prompt 时，权限/工具摘要展示 prompt 会遮住真正需要用户确认的目标地址。
     "url",
@@ -133,10 +140,13 @@ function SearchToolCallLayout(
   const { toolCallNode, isRunning, statusLabel, errorText } = context;
   const { toolCall } = toolCallNode;
   const { searchPrimaryText } = context;
-  const primaryText = useMemo(
-    () => <span className="truncate">{searchPrimaryText}</span>,
-    [searchPrimaryText],
-  );
+  const failed = toolCall.status === "failed";
+  const result = readToolRecordResult(context, toolRecordText(toolCall.output));
+  const output =
+    result.text && (!failed || result.text.trim() !== errorText?.trim()) ? result.text : undefined;
+  const parameters = toolRecordInputText(toolCall.input);
+  const hasDetails = Boolean(output || parameters || result.truncated);
+  const emptyStatus = result.emptyLabel && intl.formatMessage({ id: result.emptyLabel });
 
   return (
     <>
@@ -144,7 +154,8 @@ function SearchToolCallLayout(
         toolId={toolCall.toolId}
         icon={SEARCH_TOOL_ICON}
         showIcon={context.showIcon !== false}
-        canToggle={false}
+        canToggle={hasDetails && (context.canToggle ?? true)}
+        forceOpen={hasDetails && (context.forceOpen ?? false)}
         kindLabel={
           context.kindLabelOverride ??
           intl.formatMessage({
@@ -154,13 +165,33 @@ function SearchToolCallLayout(
         sourceLabel={context.sourceLabel}
         // search 的主文本直接拼成一句完整摘要，不再拆 secondaryText；
         // 这样能避免 title 干扰，也更适合列表/目录查询这类操作。
-        primaryText={primaryText}
-        statusLabel={statusLabel}
-        statusTooltip={toolCall.status === "failed" ? errorText : undefined}
-        showFailureStatus={toolCall.status === "failed"}
+        primaryText={<span className="truncate">{searchPrimaryText}</span>}
+        statusLabel={emptyStatus ?? statusLabel}
+        showStatusLabel={
+          Boolean(emptyStatus) || toolCall.status === "stopped" || toolCall.status === "pending"
+        }
+        statusTooltip={failed ? errorText : undefined}
+        showFailureStatus={failed}
         isRunning={isRunning}
-        title={context.titleOverride ?? toolCall.title}
-        content={null}
+        title={context.titleOverride ?? toolCall.title ?? searchPrimaryText}
+        renderContent={() => (
+          <div className="min-w-0 space-y-3">
+            {parameters && (
+              <ToolRecordTextSection
+                label={intl.formatMessage({ id: "chat.toolCall.mcp.parameters" })}
+                text={parameters}
+                code
+              />
+            )}
+            {output && (
+              <ToolRecordTextSection
+                label={intl.formatMessage({ id: "chat.toolCall.result" })}
+                text={output}
+              />
+            )}
+            {result.truncated && <ToolRecordTruncation />}
+          </div>
+        )}
       />
       {!context.hideSnapshotNotice && (
         <ToolSnapshotFieldNotice

@@ -94,6 +94,8 @@ export interface SessionRecord {
   composerPrediction?: { turnId: string; choices: string[] };
   lastError?: SessionErrorInfo;
   nativeBindingApplied?: boolean;
+  /** OMP 最近一次进入团队模式的日志条目，用于区分同一会话的不同团队。 */
+  teamEntryId?: string;
   /** 显式选择覆盖会话的初始模型。 */
   explicitModelSelection?: boolean;
   /** 用户明确恢复目录默认，不再从同一原生日志继承过去执行所用的模型。 */
@@ -107,6 +109,7 @@ export interface SessionRecord {
     followupMode: "queue" | "guide";
     mode: string;
     roleModels?: RoleModels;
+    team?: SessionConfigState["team"];
     modelSelection?: {
       providerId: string;
       modelId: string;

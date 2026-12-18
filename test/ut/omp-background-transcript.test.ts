@@ -145,6 +145,29 @@ it("ignores unbound reports and restores cancellation from the exact Task job", 
   expect(children([...start, unrelated, cancelled])[0]?.status).toBe("cancelled");
 });
 
+it("工作池只按已绑定的代理恢复批次，排队或错配的回执不生成子代理", () => {
+  const request = { role: "user", timestamp: 1, content: "Inspect two items" };
+  const reports = delivery([
+    { type: "task", jobId: "pool-1-b1", agentId: "pool-1", status: "completed" },
+    { type: "task", jobId: "pool-1-b2", agentId: "pool-2", status: "failed" },
+    { type: "task", jobId: "pool-3-b1", agentId: "pool-3", status: "completed" },
+  ]);
+  const workers = ["pool-1", "pool-2"].map((agentId, index) => ({
+    agentId, subagentType: "task", status: "unknown" as const, createdAt: 10 + index,
+  }));
+  const replay = (messages: OmpTuiMessage[]) =>
+    projectTranscript([request, ...messages], 1, { workers }).rows.filter((row) => row.kind === "subagent");
+  expect(replay([reports])).toMatchObject([
+    { agentId: "pool-1", status: "success", endedAt: 100 },
+    { agentId: "pool-2", status: "unknown" },
+  ]);
+  const next = delivery([{ type: "task", jobId: "pool-1-b2", agentId: "pool-1", status: "cancelled" }]);
+  expect(replay([reports, { ...next, timestamp: 200 }, reports])).toMatchObject([
+    { agentId: "pool-1", status: "cancelled", endedAt: 200 },
+    { agentId: "pool-2", status: "unknown" },
+  ]);
+});
+
 it("projects live child reasoning and pending tools without interrupting the active turn", () => {
   const request: OmpTuiMessage = { role: "user", content: "Inspect the evidence." };
   const partial: OmpTuiMessage = {
@@ -193,5 +216,7 @@ it("projects live child reasoning and pending tools without interrupting the act
       durationMs: 1234,
     });
   }
-  expect(history.rows.some((row) => row.kind === "toolCall")).toBe(false);
+  const recordedCall = history.rows.find((row) => row.kind === "toolCall");
+  expect(recordedCall).toMatchObject({ toolCallId: "inspect-1" });
+  expect(recordedCall).not.toHaveProperty("output");
 });

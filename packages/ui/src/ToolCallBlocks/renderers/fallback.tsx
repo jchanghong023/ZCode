@@ -5,7 +5,7 @@ import {
   vibeToolDisplaySchema,
 } from "@zcode/shared/zcode-protocol-v4";
 import { WrenchIcon } from "lucide-react";
-import { useCallback, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { z } from "zod";
 import { ToolCallBody } from "@/ToolCallBlocks/ToolCallBody.js";
 import { ToolSnapshotFieldNotice } from "@/ToolCallBlocks/ToolSnapshotFieldNotice.js";
@@ -13,6 +13,15 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ToolLayout } from "@/ToolCallBlocks/ToolLayout.js";
 import type { ToolCallBlockRenderContext } from "@/ToolCallBlocks/shared.js";
 import { ToolDetailSection as DetailSection } from "@/ToolCallBlocks/session/contract.js";
+import { isPlainRecord, readStringField } from "@/ToolCallBlocks/fileSummaryTypes.js";
+import {
+  readToolRecordResult,
+  readToolRecordSummary,
+  toolRecordInputText,
+  toolRecordText,
+  ToolRecordTextSection,
+  ToolRecordTruncation,
+} from "./toolRecord.js";
 
 const chineseVibeLabels = new Map([
   ["vibe_spawn", "分配子代理"],
@@ -32,29 +41,43 @@ const vibeWorkerStateText = {
   cancelled: "已取消",
 };
 
-function formatVibeResult(result: z.infer<typeof vibeToolDisplaySchema>["result"]) {
+function formatVibeResult(
+  result: z.infer<typeof vibeToolDisplaySchema>["result"],
+  chinese: boolean,
+) {
+  const state = (status: keyof typeof vibeWorkerStateText) =>
+    chinese ? vibeWorkerStateText[status] : status;
+  const worker = (id: string) => `${chinese ? "子代理：" : "Agent: "}${id}`;
   switch (result.op) {
     case "spawn":
     case "send":
-      return [`子代理：${result.id}`];
+      return [worker(result.id)];
     case "wait":
       return [
-        ...(result.timedOut ? ["等待超时"] : []),
-        ...result.settled.map(({ id, status }) => `${id} · ${vibeWorkerStateText[status]}`),
-        ...result.stillRunning.map((id) => `${id} · 仍在执行`),
-        ...(!result.settled.length && !result.stillRunning.length ? ["没有待等待的子代理"] : []),
+        ...(result.timedOut ? [chinese ? "等待超时" : "Wait timed out"] : []),
+        ...result.settled.map(({ id, status }) => `${id} · ${state(status)}`),
+        ...result.stillRunning.map((id) => `${id} · ${state("running")}`),
+        ...(!result.settled.length && !result.stillRunning.length
+          ? [chinese ? "没有待等待的子代理" : "No agents to wait for"]
+          : []),
       ];
     case "list":
       return result.workers.length
         ? result.workers.map(
-            ({ id, state, queued }) =>
-              `${id} · ${vibeWorkerStateText[state]}${queued ? ` · 排队 ${queued} 条` : ""}`,
+            ({ id, state: status, queued }) =>
+              `${id} · ${state(status)}${queued ? (chinese ? ` · 排队 ${queued} 条` : ` · ${queued} queued`) : ""}`,
           )
-        : ["当前没有可用的子代理"];
+        : [chinese ? "当前没有可用的子代理" : "No agents available"];
     case "kill":
       return [
-        `子代理：${result.id}`,
-        result.cancelledTurn ? "已取消进行中的轮次" : "已关闭子代理会话",
+        worker(result.id),
+        result.cancelledTurn
+          ? chinese
+            ? "已取消进行中的轮次"
+            : "Current turn cancelled"
+          : chinese
+            ? "已关闭子代理会话"
+            : "Agent session closed",
       ];
   }
 }
@@ -135,23 +158,37 @@ export function FallbackToolCallBlock(context: FallbackToolCallBlockProps) {
     onOpenBrowserUrl,
   } = context;
   const { toolCall } = toolCallNode;
-  const kindLabel =
-    toolCall.kind.length > 0
-      ? toolCall.kind[0]!.toUpperCase() + toolCall.kind.slice(1)
-      : toolCall.kind;
   const toolName = toolCall.toolName ?? toolCall.kind;
+  const normalizedName = toolName.toLowerCase();
+  const kindLabel =
+    normalizedName === "openspec"
+      ? "OpenSpec"
+      : toolName.charAt(0).toUpperCase() + toolName.slice(1);
+  const isEval = normalizedName === "eval";
+  const isWait = normalizedName === "wait";
+  const isVibe = chineseVibeLabels.has(normalizedName);
+  const chinese = locale === "zh-CN";
   const knowledgeOperation = ompKnowledgeOperation(toolName);
   const knowledgeKind = knowledgeOperation
     ? intl.formatMessage({ id: `chat.toolCall.knowledge.${knowledgeOperation}` })
     : undefined;
   const localizedKind =
-    knowledgeKind ?? (locale === "zh-CN" ? chineseVibeLabels.get(toolName) : undefined);
-  const hasPreview = displayModel.inlinePreview.type !== "none" || displayModel.planResult !== null;
-  const failed = toolCall.status === "failed" || Boolean(errorText);
-  const result = failed ? errorText || statusLabel : toolCall.output;
-  const raw = toolCall.raw;
-  const nativeDisplay =
-    raw && typeof raw === "object" && "display" in raw ? raw.display : undefined;
+    knowledgeKind ??
+    (isWait ? intl.formatMessage({ id: "chat.toolCall.wait.label" }) : undefined) ??
+    (chinese ? chineseVibeLabels.get(normalizedName) : undefined);
+  const failed = toolCall.status === "failed";
+  // 原生 Eval/Wait/Vibe/OpenSpec 的结果可能恰好形似计划或代码片段，不能代替真实输出。
+  const hasPreview =
+    !failed &&
+    !isEval &&
+    !isWait &&
+    !isVibe &&
+    normalizedName !== "openspec" &&
+    (displayModel.inlinePreview.type !== "none" || displayModel.planResult !== null);
+  const inputRecord = isPlainRecord(toolCall.input) ? toolCall.input : undefined;
+  const code = isEval && inputRecord ? readStringField(inputRecord, ["code"]) : undefined;
+  const result = readToolRecordResult(context, toolRecordText(toolCall.output));
+  const nativeDisplay = isPlainRecord(toolCall.raw) ? toolCall.raw.display : undefined;
   const searchResult =
     knowledgeOperation === "search" && !failed
       ? knowledgeSearchDisplaySchema.safeParse(nativeDisplay).data
@@ -173,190 +210,188 @@ export function FallbackToolCallBlock(context: FallbackToolCallBlockProps) {
               : "chat.toolCall.knowledge.noMatches",
         })
     : undefined;
-  const summaryStatus = [
-    searchSummary ??
-      (fetchResult
-        ? intl.formatMessage(
-            { id: "chat.toolCall.knowledge.readLines" },
-            { lineStart: fetchResult.excerpt.lineStart, lineEnd: fetchResult.excerpt.lineEnd },
-          )
-        : statusLabel),
-    searchResult?.hasNext ? intl.formatMessage({ id: "chat.toolCall.knowledge.next" }) : undefined,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const completedSummary =
-    toolCall.status === "completed" && knowledgeOperation && !searchResult && !fetchResult
-      ? intl.formatMessage({ id: "chat.toolCall.knowledge.unrecorded" })
-      : toolCall.status === "completed" && toolName === "vibe_spawn" && localizedKind
-        ? "已分配"
-        : summaryStatus;
   const vibeDisplay =
-    localizedKind && !knowledgeKind && !failed
-      ? vibeToolDisplaySchema.safeParse(nativeDisplay).data?.result
-      : undefined;
-  const vibeResult = vibeDisplay && formatVibeResult(vibeDisplay);
+    isVibe && !failed ? vibeToolDisplaySchema.safeParse(nativeDisplay).data?.result : undefined;
+  const vibeResult = vibeDisplay && formatVibeResult(vibeDisplay, chinese);
   const sentMessage = vibeDisplay?.op === "send" ? vibeDisplay.message : undefined;
-  const handleLoadFullToolCallFields = context.onLoadFullToolCallFields;
-  const renderContent = useCallback(
-    () => (
+  const parameters = displayModel.showInput
+    ? toolRecordInputText(
+        code && inputRecord
+          ? Object.fromEntries(Object.entries(inputRecord).filter(([key]) => key !== "code"))
+          : toolCall.input,
+      )
+    : undefined;
+  const resultText =
+    result.text &&
+    (!failed || result.text.trim() !== errorText?.trim()) &&
+    (!vibeResult || normalizedName === "vibe_wait")
+      ? result.text
+      : undefined;
+  const summaryStatus =
+    searchSummary ??
+    (fetchResult
+      ? intl.formatMessage(
+          { id: "chat.toolCall.knowledge.readLines" },
+          { lineStart: fetchResult.excerpt.lineStart, lineEnd: fetchResult.excerpt.lineEnd },
+        )
+      : undefined) ??
+    (vibeDisplay?.op === "spawn" ? (chinese ? "已分配" : "Assigned") : undefined) ??
+    (result.backgrounded
+      ? intl.formatMessage({ id: "chat.toolCall.status.background" })
+      : !hasPreview && !vibeResult && result.emptyLabel
+        ? intl.formatMessage({
+            id:
+              knowledgeOperation && result.text === undefined
+                ? "chat.toolCall.knowledge.unrecorded"
+                : result.emptyLabel,
+          })
+        : isWait && isRunning
+          ? intl.formatMessage({ id: "chat.toolCall.fallback.waiting" })
+          : statusLabel);
+  const completedSummary = searchResult?.hasNext
+    ? `${summaryStatus} · ${intl.formatMessage({ id: "chat.toolCall.knowledge.next" })}`
+    : summaryStatus;
+  const primaryText = toolCall.title ?? readToolRecordSummary(toolName, toolCall.input);
+  const hasDetails = Boolean(
+    childToolList ||
+    code ||
+    parameters ||
+    hasPreview ||
+    searchResult ||
+    fetchResult ||
+    vibeResult ||
+    resultText ||
+    result.truncated,
+  );
+  const hasDisclosure =
+    hasDetails || Boolean(toolCall.snapshotRefs?.length && context.onLoadFullToolCallFields);
+  const renderContent = () => {
+    return (
       <>
-        {childToolList ?? (
-          <div
-            data-fallback-details
-            className="min-w-0 space-y-3 rounded-xl border border-border bg-surface/40 p-3"
-          >
-            {displayModel.showInput && toolCall.input !== undefined ? (
-              <DetailSection
-                label={intl.formatMessage({ id: "chat.toolCall.mcp.parameters" })}
-                value={displayValue(toolCall.input)}
-              >
-                <ParameterValue value={toolCall.input} />
-              </DetailSection>
-            ) : null}
-            {hasPreview && !failed ? (
-              <ToolCallBody
-                childToolList={null}
-                displayModel={{
-                  ...displayModel,
-                  showInput: false,
-                  showOutput: false,
-                  showKind: false,
-                }}
-                toolCall={toolCall}
-                workspacePath={workspacePath}
-                theme={theme}
-                codePreviewSettings={codePreviewSettings}
-                onOpenCodeViewer={onOpenCodeViewer}
-                onOpenFileLink={onOpenFileLink}
-                onOpenBrowserUrl={onOpenBrowserUrl}
-              />
-            ) : (
-              <DetailSection
-                label={intl.formatMessage({
-                  id: failed ? "chat.toolCall.fallback.error" : "chat.toolCall.result",
-                })}
-                value={
-                  searchResult || fetchResult || result === undefined
-                    ? undefined
-                    : displayValue(result)
-                }
-              >
-                {searchResult ? (
-                  searchResult.matches.length ? (
-                    <ul className="space-y-3">
-                      {searchResult.matches.map((match, index) => (
-                        <li key={index}>
-                          <KnowledgeExcerpt {...match} />
-                        </li>
+        {childToolList ??
+          (hasDetails && (
+            <div
+              data-fallback-details
+              className="min-w-0 space-y-3 rounded-xl border border-border bg-surface/40 p-3"
+            >
+              {code && (
+                <ToolRecordTextSection
+                  label={intl.formatMessage({ id: "chat.toolCall.eval.code" })}
+                  text={code}
+                  code
+                />
+              )}
+              {parameters && (
+                <DetailSection
+                  label={intl.formatMessage({ id: "chat.toolCall.mcp.parameters" })}
+                  value={parameters}
+                >
+                  {code ? (
+                    <pre className="whitespace-pre-wrap wrap-anywhere">{parameters}</pre>
+                  ) : (
+                    <ParameterValue value={toolCall.input} />
+                  )}
+                </DetailSection>
+              )}
+              {hasPreview ? (
+                <ToolCallBody
+                  childToolList={null}
+                  displayModel={{
+                    ...displayModel,
+                    showInput: false,
+                    showOutput: false,
+                    showKind: false,
+                  }}
+                  toolCall={toolCall}
+                  workspacePath={workspacePath}
+                  theme={theme}
+                  codePreviewSettings={codePreviewSettings}
+                  onOpenCodeViewer={onOpenCodeViewer}
+                  onOpenFileLink={onOpenFileLink}
+                  onOpenBrowserUrl={onOpenBrowserUrl}
+                />
+              ) : searchResult || fetchResult || vibeResult || resultText ? (
+                <DetailSection
+                  label={intl.formatMessage({ id: "chat.toolCall.result" })}
+                  value={searchResult || fetchResult ? undefined : resultText}
+                >
+                  {searchResult ? (
+                    searchResult.matches.length ? (
+                      <ul className="space-y-3">
+                        {searchResult.matches.map((match, index) => (
+                          <li key={index}>
+                            <KnowledgeExcerpt {...match} />
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>{searchSummary}</p>
+                    )
+                  ) : fetchResult ? (
+                    <div className="space-y-2">
+                      <KnowledgeExcerpt {...fetchResult.excerpt} />
+                      {fetchResult.hasPrevious && (
+                        <p>{intl.formatMessage({ id: "chat.toolCall.knowledge.previous" })}</p>
+                      )}
+                      {fetchResult.hasNext && (
+                        <p>{intl.formatMessage({ id: "chat.toolCall.knowledge.next" })}</p>
+                      )}
+                    </div>
+                  ) : vibeResult ? (
+                    <ul className="space-y-1 wrap-anywhere text-ui-sm">
+                      {vibeResult.map((line, index) => (
+                        <li key={`${index}:${line}`}>{line}</li>
                       ))}
                     </ul>
-                  ) : (
-                    <p>{searchSummary}</p>
-                  )
-                ) : fetchResult ? (
-                  <div className="space-y-2">
-                    <KnowledgeExcerpt {...fetchResult.excerpt} />
-                    {fetchResult.hasPrevious && (
-                      <p>{intl.formatMessage({ id: "chat.toolCall.knowledge.previous" })}</p>
-                    )}
-                    {fetchResult.hasNext && (
-                      <p>{intl.formatMessage({ id: "chat.toolCall.knowledge.next" })}</p>
-                    )}
-                  </div>
-                ) : vibeResult ? (
-                  <ul className="space-y-1 wrap-anywhere text-ui-sm">
-                    {vibeResult.map((line, index) => (
-                      <li key={`${index}:${line}`}>{line}</li>
-                    ))}
-                  </ul>
-                ) : null}
-                {searchResult || fetchResult ? null : result !== undefined &&
-                  (!vibeResult || toolName === "vibe_wait") ? (
-                  <pre
-                    className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${typeof result === "string" ? "font-sans" : "font-mono"}`}
-                  >
-                    {displayValue(result)}
-                  </pre>
-                ) : vibeResult ? null : (
-                  <p className="text-foreground-subtlest">
-                    {intl.formatMessage({
-                      id:
-                        isRunning || toolCall.status === "pending"
-                          ? "chat.toolCall.fallback.waiting"
-                          : knowledgeOperation
-                            ? "chat.toolCall.knowledge.unrecorded"
-                            : "chat.toolCall.fallback.noResult",
-                    })}
-                  </p>
-                )}
-              </DetailSection>
-            )}
-            {sentMessage && (
-              <DetailSection
-                label={intl.formatMessage({ id: "chat.toolCall.vibe.sentMessage" })}
-                value={sentMessage}
-              >
-                <pre className="whitespace-pre-wrap wrap-anywhere font-sans">{sentMessage}</pre>
-              </DetailSection>
-            )}
-          </div>
-        )}
+                  ) : null}
+                  {!searchResult && !fetchResult && resultText && (
+                    <pre className="whitespace-pre-wrap wrap-anywhere font-sans">{resultText}</pre>
+                  )}
+                </DetailSection>
+              ) : null}
+              {result.truncated && <ToolRecordTruncation />}
+              {sentMessage && (
+                <DetailSection
+                  label={intl.formatMessage({ id: "chat.toolCall.vibe.sentMessage" })}
+                  value={sentMessage}
+                >
+                  <pre className="whitespace-pre-wrap wrap-anywhere font-sans">{sentMessage}</pre>
+                </DetailSection>
+              )}
+            </div>
+          ))}
         <ToolSnapshotFieldNotice
           refs={toolCall.snapshotRefs ?? []}
           onLoadFullToolCallFields={
-            handleLoadFullToolCallFields
-              ? () => handleLoadFullToolCallFields(toolCall.toolId)
+            context.onLoadFullToolCallFields
+              ? () => context.onLoadFullToolCallFields?.(toolCall.toolId)
               : undefined
           }
         />
       </>
-    ),
-    [
-      childToolList,
-      codePreviewSettings,
-      displayModel,
-      handleLoadFullToolCallFields,
-      hasPreview,
-      failed,
-      fetchResult,
-      knowledgeOperation,
-      result,
-      searchResult,
-      searchSummary,
-      sentMessage,
-      intl,
-      isRunning,
-      onOpenBrowserUrl,
-      onOpenCodeViewer,
-      onOpenFileLink,
-      theme,
-      toolCall,
-      toolName,
-      vibeResult,
-      workspacePath,
-    ],
-  );
+    );
+  };
 
   return (
     <ToolLayout
       toolId={toolCall.toolId}
       icon={context.iconOverride ?? FALLBACK_TOOL_ICON}
       showIcon={context.showIcon !== false}
-      canToggle={context.canToggle ?? true}
-      forceOpen={context.forceOpen ?? false}
+      canToggle={hasDisclosure && (context.canToggle ?? true)}
+      forceOpen={hasDisclosure && (context.forceOpen ?? false)}
       kindLabel={
         context.summaryOnly ? null : (context.kindLabelOverride ?? localizedKind ?? kindLabel)
       }
       sourceLabel={context.sourceLabel}
       primaryText={
-        context.summaryOnly
-          ? (context.summaryTextOverride ?? null)
-          : (toolCall.title ??
-            (localizedKind ? null : intl.formatMessage({ id: "chat.toolCall.toolCall" })))
+        context.summaryOnly ? (context.summaryTextOverride ?? null) : primaryText ? (
+          <span className="min-w-0 truncate">{primaryText}</span>
+        ) : null
       }
       secondaryText={
-        context.summaryOnly || toolCall.status === "failed" ? undefined : completedSummary
+        context.summaryOnly || toolCall.status === "failed" ? undefined : (
+          <span className="shrink-0">{completedSummary}</span>
+        )
       }
       statusLabel={toolCall.status === "failed" ? statusLabel : undefined}
       statusTooltip={toolCall.status === "failed" ? errorText : undefined}
@@ -365,7 +400,7 @@ export function FallbackToolCallBlock(context: FallbackToolCallBlockProps) {
       title={
         context.summaryOnly && typeof context.summaryTextOverride === "string"
           ? context.summaryTextOverride
-          : toolCall.title
+          : primaryText
       }
       renderContent={renderContent}
     />

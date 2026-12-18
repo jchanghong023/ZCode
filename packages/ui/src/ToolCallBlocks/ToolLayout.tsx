@@ -118,40 +118,37 @@ function CopyStatusTextButton({ text }: { text: string }) {
 
 function ToolFailureDisclosure({ reason }: { reason: ReactNode }) {
   const { intl } = useZCodeIntl();
-  const recovery = intl.formatMessage({ id: "chat.toolCall.failureRecovery" });
-  const text = typeof reason === "string" && reason.trim() ? reason : undefined;
+  const unavailable = intl.formatMessage({ id: "chat.toolCall.failureUnavailable" });
+  const text = typeof reason === "string" ? reason.trim() : undefined;
+  // 旧记录可能只有通用失败文案；不能用一个展开入口重复标题里的失败状态。
+  if (!reason || text === "" || text === unavailable) {
+    return <p className="text-ui-caption text-foreground-subtle">{unavailable}</p>;
+  }
 
   return (
     <Collapsible className="min-w-0 text-ui-caption text-foreground-subtle">
-      <div className="flex flex-wrap items-center gap-x-2">
-        {reason ? (
-          <CollapsibleTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="group h-auto min-h-6 px-1.5 pointer-coarse:min-h-12"
-            >
-              <ChevronRightIcon className="size-3.5 group-data-[state=open]:rotate-90" aria-hidden />
-              {intl.formatMessage({ id: "chat.toolCall.viewFailureReason" })}
-            </Button>
-          </CollapsibleTrigger>
-        ) : null}
-        <p>{recovery}</p>
-      </div>
-      {reason ? (
-        <CollapsibleContent>
-          <div className="flex items-start gap-2 rounded-md bg-destructive/10 p-2 text-destructive">
-            <div
-              className="max-h-60 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap wrap-anywhere focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-input-border-focused"
-              tabIndex={0}
-            >
-              {reason}
-            </div>
-            {text ? <CopyStatusTextButton text={text} /> : null}
+      <CollapsibleTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="group h-auto min-h-6 px-1.5 pointer-coarse:min-h-12"
+        >
+          <ChevronRightIcon className="size-3.5 group-data-[state=open]:rotate-90" aria-hidden />
+          {intl.formatMessage({ id: "chat.toolCall.viewFailureReason" })}
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="flex items-start gap-2 rounded-md bg-destructive/10 p-2 text-destructive">
+          <div
+            className="max-h-60 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap wrap-anywhere focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-input-border-focused"
+            tabIndex={0}
+          >
+            {reason}
           </div>
-        </CollapsibleContent>
-      ) : null}
+          {text ? <CopyStatusTextButton text={text} /> : null}
+        </div>
+      </CollapsibleContent>
     </Collapsible>
   );
 }

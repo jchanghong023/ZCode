@@ -1111,7 +1111,7 @@ test("真实项目 Skill 补全不发送，同一 SDK 命令可首发及继续�
   await chat.composer.pressSequentially("/");
   await expect(option).toBeVisible();
   await expect(namespacedOption).toBeVisible();
-  await expect(page.getByText("暂无可用命令", { exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: /^\/team(?:\s|$)/ })).toBeVisible();
   await chat.composer.pressSequentially("no-such-skill");
   await expect(page.getByText("没有匹配的技能", { exact: true })).toBeVisible();
   await clearDraft(chat);
@@ -1140,6 +1140,7 @@ test("真实项目 Skill 补全不发送，同一 SDK 命令可首发及继续�
   await expect(namespacedOption).toBeVisible();
   await expect(page.getByRole("option", { name: /^\/session(?:\s|$)/ })).toBeVisible();
   await expect(page.getByRole("option", { name: /^\/rename(?:\s|$)/ })).toBeVisible();
+  if (isMobile) await revealByTouch(page.getByRole("listbox"), namespacedOption);
   await activate(namespacedOption, isMobile);
   await expect(chat.composer).toHaveText(namespacedCommand);
   await expect(chat.turns).toHaveCount(2);

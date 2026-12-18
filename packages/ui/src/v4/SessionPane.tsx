@@ -3876,7 +3876,6 @@ export function SessionPane({
             bottomDock={conversationBottomDock}
             separateBottomDock={separateBottomDock}
             headerSlot={viewingSubagent && agentView.rows.length > 0 ? subagentStatus : undefined}
-            showPairedSubagentSummary={viewingSubagent || undefined}
             hideTurnNavigator={viewingSubagent || undefined}
             emptyState={
               viewingSubagent ? (

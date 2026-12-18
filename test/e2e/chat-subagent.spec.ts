@@ -65,6 +65,8 @@ type JournalEntry = {
     attribution?: string;
     stopReason?: string;
     model?: string;
+    duration?: number;
+    usage?: { output: number };
     toolCallId?: string;
     details?: { results?: { id: string }[] };
     content: string | { type: string; text?: string }[];
@@ -108,6 +110,25 @@ function childAssignment(timeline: Locator, assignment: string) {
   return timeline
     .locator("[data-v4-user-input-bubble]")
     .getByText(`Complete assignment thoroughly: ${assignment}`, { exact: true });
+}
+
+async function expandAssignments(
+  timeline: Locator,
+  isMobile: boolean,
+  label = /^2 个子代理 · 2 个已完成$/,
+) {
+  const group = timeline.getByRole("button", { name: label });
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await activateInScroll(timeline, group, isMobile);
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+}
+
+function pairedTaskStatus(card: Locator, status: "执行失败" | "已停止" | "已执行") {
+  return card.getByText(new RegExp(`^(?:.+ · )?task · ${status}(?: · .+)?$`, "u"));
+}
+
+function pairedTaskResult(card: Locator, reply: string) {
+  return card.getByText(`结果: ${reply}`, { exact: true });
 }
 
 function childJournalDirectory(parentJournal: string) {
@@ -567,6 +588,8 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
     read: "parent-tool.txt",
     write: "parent-agent-output.txt",
   });
+  await expect(timeline.getByTestId("chat-tool-call-block-e2e-agent-task")).toBeHidden();
+  await expandAssignments(timeline, isMobile);
   await expect(
     timeline
       .getByTestId(/^chat-tool-call-block-/)
@@ -804,13 +827,14 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
   const expectOrder = async (names: string[]) => {
     // SDK 分配名长度可变，宽屏也可能将末项收进菜单。
     const direct = agents.getByRole("button").and(agents.locator("button:not([aria-haspopup])"));
-    const count = await direct.count();
     await expect(direct.first()).toHaveAccessibleName("主代理");
+    // 切换子会话后的模型和活动状态都会令代理栏重新测量，按当前可见入口取序。
+    const toggle = agents.locator('button[aria-haspopup="dialog"]');
+    if (await toggle.isVisible()) await openAgents(agents, isMobile);
+    const count = await direct.count();
     if (count < names.length) {
-      const toggle = agents.locator('button[aria-haspopup="dialog"]');
       if (count > 1)
         await expect(toggle).toHaveAccessibleName("其余 " + (names.length - count) + " 个");
-      await openAgents(agents, isMobile);
       await expect(agentMenu(agents).getByRole("button")).toHaveCount(names.length - count);
     }
     for (const [index, name] of names.entries()) {
@@ -881,17 +905,23 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
       restored.getByRole("button", { name: /^工作过程(?: · |$)/ }),
       isMobile,
     );
+    await expandAssignments(
+      restored,
+      isMobile,
+      /^4 个子代理 · 1 个失败 · 1 个已停止 · 2 个已完成$/,
+    );
     const task = (stage: string) =>
       restored.getByTestId(`chat-tool-call-block-e2e-${stage}`).locator("..");
-    for (const [stage, summary] of [
-      ["agent-recover-failed-task", /^task · 执行失败\b|^task · 执行失败(?: — .*)?$/],
-      ["agent-recover-cancelled-task", /^task · 已停止(?: — .*)?$/],
-      ["agent-task", `task · 已执行 — ${childReply}`],
-      ["agent-second-task", `task · 已执行 — ${secondReply}`],
+    for (const [stage, status, result] of [
+      ["agent-recover-failed-task", "执行失败", undefined],
+      ["agent-recover-cancelled-task", "已停止", undefined],
+      ["agent-task", "已执行", childReply],
+      ["agent-second-task", "已执行", secondReply],
     ] as const) {
       const paired = task(stage);
       await expect(paired.getByText("Task", { exact: true })).toBeVisible();
-      await expect(paired.getByText(summary, { exact: true })).toHaveCount(1);
+      await expect(pairedTaskStatus(paired, status)).toHaveCount(1);
+      if (result) await expect(pairedTaskResult(paired, result)).toBeVisible();
     }
     const finishedAvatar = task("agent-second-task").locator("[data-subagent-avatar]");
     await expect(finishedAvatar).toHaveAttribute("data-expression", "happy");
@@ -1217,13 +1247,13 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
     original.timeline.getByRole("button", { name: /^工作过程(?: · |$)/ }),
     isMobile,
   );
+  await expandAssignments(original.timeline, isMobile);
   const recovered = original.timeline
     .getByTestId(`chat-tool-call-block-${taskCallId}`)
     .locator("..");
   await expect(recovered.getByText("Task", { exact: true })).toBeVisible();
-  await expect(recovered.getByText(`task · 已执行 — ${childReply}`, { exact: true })).toHaveCount(
-    1,
-  );
+  await expect(pairedTaskStatus(recovered, "已执行")).toHaveCount(1);
+  await expect(pairedTaskResult(recovered, childReply)).toBeVisible();
   const parentJournal = await findParentJournal(paths.agentSessions, workspace, parentPrompt);
   const childJournal = await childJournalForResult(parentJournal, taskCallId);
   const siblingJournal = await childJournalForResult(parentJournal, "e2e-agent-second-task");
@@ -1763,9 +1793,11 @@ test("长原生日志向上翻页后保留首轮 Task、配对结果和独立子
     chat.timeline.getByRole("button", { name: /^工作过程(?: · |$)/ }),
     isMobile,
   );
+  await expandAssignments(chat.timeline, isMobile);
   const task = chat.timeline.getByTestId("chat-tool-call-block-e2e-agent-task").locator("..");
   await expect(task.getByText("Task", { exact: true })).toBeVisible();
-  await expect(task.getByText(`task · 已执行 — ${childReply}`, { exact: true })).toHaveCount(1);
+  await expect(pairedTaskStatus(task, "已执行")).toHaveCount(1);
+  await expect(pairedTaskResult(task, childReply)).toBeVisible();
   const composerShell = chat.main.locator("[data-composer-shell]:visible");
   const parentHeight = (await composerShell.boundingBox())!.height;
   await chooseAgent(chat.agents, chat.agent("task 1 · 已执行"), isMobile);
@@ -1830,7 +1862,7 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
   const stoppedTask = chat.timeline
     .getByTestId("chat-tool-call-block-e2e-agent-second-task")
     .locator("..");
-  const pairedStop = stoppedTask.getByText(/^task · 已停止(?: — .*)?$/u);
+  const pairedStop = pairedTaskStatus(stoppedTask, "已停止");
   if (isMobile) {
     await expect(chat.agents.getByRole("button").last()).toHaveAccessibleName("子代理 2", {
       timeout: 35000,
@@ -1893,6 +1925,7 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
   await expect(chat.stop).toBeHidden();
   await openAgents(chat.agents, isMobile);
   await expect(first).toBeVisible();
+  await expandAssignments(chat.timeline, isMobile, /^2 个子代理 · 1 个已停止 · 1 个已完成$/);
   await expect(pairedStop).toBeVisible();
   await expect(chat.parentInput).toBeEmpty();
   await expect(historyLine(queued)).toHaveCount(0);
@@ -1933,10 +1966,10 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
   await openAgents(chat.agents, isMobile);
   await expect(first).toBeVisible();
   await expect(second).toHaveAccessibleName(/^task 2 · 已停止/);
-  await expect(chat.timeline.getByRole("button", { name: "已停止", exact: true })).toHaveAttribute(
-    "aria-expanded",
-    "true",
-  );
+  await expect(
+    chat.timeline.locator("[data-v4-turn-unit]").getByText("已停止", { exact: true }),
+  ).toBeVisible();
+  await expandAssignments(chat.timeline, isMobile, /^2 个子代理 · 1 个已停止 · 1 个已完成$/);
   await expect(stoppedTask.getByText("已停止", { exact: true })).toBeVisible();
   await expect(pairedStop).toHaveCount(1);
   await chooseAgent(chat.agents, second, isMobile);
@@ -2026,7 +2059,7 @@ test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重�
   );
   const task = reopened.timeline.getByTestId("chat-tool-call-block-e2e-agent-detached-task");
   await expect(task).toBeVisible();
-  await expect(task.locator("..").getByText(/^task · 已执行(?: — .*)?$/u)).toHaveCount(1);
+  await expect(pairedTaskStatus(task.locator(".."), "已执行")).toHaveCount(1);
 
   await chooseAgent(reopened.agents, reopened.agent(completed), isMobile);
   await expect(childAssignment(reopened.timeline, assignment)).toBeVisible();
@@ -2034,6 +2067,151 @@ test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重�
   await expect(reopened.line(childReply)).toHaveCount(1);
   await expect(reopened.line(dispatched)).toHaveCount(0);
   await expect(reopened.line(acknowledged)).toHaveCount(0);
+});
+
+test("真实 Eval Workpool 的并行代理可切换、汇总速率并在刷新后保留 @desktop-chat-layout", async ({
+  page,
+}) => {
+  test.setTimeout(55_000);
+  const paths = e2ePaths("yellow");
+  const workspace = await realpath(await mkdtemp(join(paths.workspace, "workpool-")));
+  const colors = ["amber", "violet"] as const;
+  const prompt = "E2E dispatch two workpool items.";
+  const parentReply = "Workpool dispatch accepted.";
+  const aggregateReply = "Both workpool results received.";
+  const workpoolModel = "zcode-workpool";
+  const workerReply = (color: string) => `Workpool worker reading ${color}.`;
+  await Promise.all(
+    colors.map((color) =>
+      Bun.write(join(workspace, `${color}.txt`), `${color.toUpperCase()}_WORKPOOL_PROOF\n`),
+    ),
+  );
+
+  await page.goto("/chat");
+  await chooseWorkspace(page, false, workspace);
+  await selectModel(page, false, workpoolModel);
+  const taskModel = await openSessionModelRow(page, false, "task");
+  await pickModel(taskModel, false, workpoolModel);
+  await closeSessionModelRow(taskModel, false);
+
+  const chat = taskChat(page, false, workspace);
+  await expect(chat.agents).toBeHidden();
+  await chat.sendParent(prompt);
+  await expect(chat.line(parentReply)).toBeVisible({ timeout: 20_000 });
+  const running = chat.agents.getByRole("button", {
+    name: /^task [12] · 执行中 · e2e-pool-[12] · zcode-workpool$/,
+  });
+  await expect(running).toHaveCount(2, { timeout: 10_000 });
+
+  // The first request in each real worker has finished with metered usage; the second
+  // request stays open. OMP TUI adds those two rates to the last foreground request.
+  const journal = await findParentJournal(paths.agentSessions, workspace, prompt);
+  async function rate(file: string, replies: readonly string[]) {
+    const message = (await journalEntries(file))
+      .map((entry) => entry.message)
+      .find(
+        (item) => item?.role === "assistant" && replies.includes(journalText(item.content).trim()),
+      );
+    return message?.duration && message.usage
+      ? (message.usage.output * 1000) / message.duration
+      : 0;
+  }
+  let ownRate = 0;
+  await expect.poll(async () => (ownRate = await rate(journal, [parentReply]))).toBeGreaterThan(0);
+  const workerReplies = colors.map(workerReply);
+  const directory = childJournalDirectory(journal);
+  let workerRates: number[] = [];
+  await expect
+    .poll(async () => {
+      const files = (await readdir(toNamespacedPath(directory))).filter((file) =>
+        file.endsWith(".jsonl"),
+      );
+      workerRates = await Promise.all(
+        files.map((file) => rate(join(directory, file), workerReplies)),
+      );
+      return workerRates.filter((value) => value > 0).length;
+    })
+    .toBe(2);
+  const expectedRate = workerRates.reduce((sum, value) => sum + value, ownRate);
+  const panel = page.locator('[data-slot="hover-card-content"]').filter({
+    has: page.getByText("上下文容量", { exact: true }),
+  });
+  const detail = (name: string) =>
+    panel.getByText(name, { exact: true }).locator("xpath=following-sibling::*[1]");
+  const ring = sessionStatusTrigger(chat.main);
+  await ring.hover();
+  await expect(detail("运行中的子代理")).toHaveText("2");
+  const formatted = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(
+    expectedRate,
+  );
+  await expect(detail("生成速率")).toHaveText(`${formatted} token/秒`);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+
+  async function checkWorker(index: number, status: "执行中" | "已执行") {
+    const worker = chat.agent(`task ${index} · ${status}`);
+    await chooseAgent(chat.agents, worker, false);
+    await expect(worker).toHaveAttribute("aria-pressed", "true");
+    const reply = chat.timeline.getByText(/^Workpool worker reading (amber|violet)\.$/);
+    const work = chat.timeline.getByRole("button", { name: /^工作过程(?: · |$)/ });
+    if (await work.and(chat.timeline.locator('button[aria-expanded="false"]')).isVisible())
+      await work.click();
+    await expect(reply).toBeVisible();
+    const text = (await reply.textContent())?.trim();
+    const color = colors.find((candidate) => workerReply(candidate) === text);
+    expect(color).toBeDefined();
+    await expect(
+      chat.timeline
+        .locator("[data-v4-user-input-bubble]")
+        .getByText(`Read the ${color} workpool proof.`, { exact: false }),
+    ).toBeVisible();
+    await expect(chat.line(prompt)).toBeHidden();
+    return color;
+  }
+  const first = await checkWorker(1, "执行中");
+  const second = await checkWorker(2, "执行中");
+  expect(new Set([first, second])).toEqual(new Set(colors));
+  await chooseAgent(chat.agents, chat.agent("主代理"), false);
+  await expect(chat.line(parentReply)).toBeVisible();
+
+  const complete = chat.agents.getByRole("button", {
+    name: /^task [12] · 已执行 · e2e-pool-[12] · zcode-workpool$/,
+  });
+  await expect(complete).toHaveCount(2, { timeout: 20_000 });
+  await expect(chat.line(aggregateReply)).toBeVisible();
+  await expect(chat.stop).toBeHidden();
+  await expect(chat.line(aggregateReply)).toHaveCount(1);
+  await ring.hover();
+  await expect(panel).toBeVisible();
+  await expect(detail("运行中的子代理")).toBeHidden();
+  await page.keyboard.press("Escape");
+
+  async function checkDispatch() {
+    const turn = chat.timeline.locator("[data-v4-turn-unit]").filter({
+      has: page.getByText(prompt, { exact: true }),
+    });
+    const history = turn.getByRole("button", { name: /^工作过程(?: · |$)/ });
+    if ((await history.getAttribute("aria-expanded")) !== "true") await history.click();
+    await expect(chat.line(parentReply)).toBeVisible();
+    const dispatch = turn.getByTestId("chat-tool-call-block-e2e-workpool-dispatch");
+    await expect(dispatch.getByText("Dispatch two workpool items", { exact: true })).toBeVisible();
+    const toggle = dispatch.getByRole("button", { name: /^(?:展开|收起)工具详情$/ });
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    const result = dispatch.locator("[data-fallback-details]");
+    await expect(result).toContainText("e2e-pool#1");
+    await expect(result).toContainText("e2e-pool#2");
+  }
+  await checkDispatch();
+
+  await page.reload();
+  await chat.reopen(prompt);
+  await expect(chat.line(aggregateReply)).toBeVisible();
+  await expect(chat.line(aggregateReply)).toHaveCount(1);
+  await checkDispatch();
+  await expect(complete).toHaveCount(2);
+  await expect(running).toHaveCount(0);
+  expect(await checkWorker(1, "已执行")).toBe(first);
+  expect(await checkWorker(2, "已执行")).toBe(second);
 });
 
 test("手机输入区上方只有普通聊天或真实代理栏，桌面新会话保留项目选择", async ({

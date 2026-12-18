@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ModelSelection } from "@zcode/shared/model-selection";
-import { ompKnowledgeOperation } from "@zcode/shared/zcode-protocol-v4";
 import type {
   AssistantTextRow,
   PlanState,
@@ -12,33 +11,32 @@ import type {
   WireConversationRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import { nativeLocalCommandOutput, publicChildCommandOutput } from "./omp-child-command.js";
-import { ompKnowledgeOutput } from "./omp-knowledge-output.js";
-import { ompPublishedFileOutput, PUBLISH_FILE_TOOL } from "./omp-published-file.js";
 import type { OmpSessionManager, SdkModules } from "./omp-sdk.js";
-import { nativeChildTerminalStatus, nativeRecord } from "./omp-native-events.js";
+import { nativeRecord } from "./omp-native-events.js";
+import { assignedTaskChildren } from "./omp-task-history.js";
 import {
-  isOmpFileTool,
   isSettledTaskChild,
-  ompBashInput,
-  ompBashOutput,
-  ompFileToolInput,
-  ompTodoOutput,
   ompTodoPlan,
-  ompToolFailure,
+  ompToolInput,
+  ompToolName,
+  ompToolResultFields,
   ompToolStatus,
-  ompToolTextExcerpt,
-  ompVibeOutput,
-  projectTaskChild,
   vibeSendMessage,
+  type ToolDisplayScope,
 } from "./native-rows.js";
-import { deliveredTaskFailure } from "./omp-task-failure.js";
 import {
   isOmpUserSkillMessage,
   journalInputIdentity,
   ompSkillDraft,
   webSkillInputId,
 } from "./omp-skill-command.js";
-import { projectOmpUsage, savedOmpMode } from "./omp-usage.js";
+import { projectOmpUsage, savedOmpMode, savedOmpTeam } from "./omp-usage.js";
+import {
+  applyBackgroundTaskResults,
+  readOmpWorkers,
+  teamJournalWorkers,
+  type EvalWorker,
+} from "./omp-worker-history.js";
 
 export interface OmpTuiSessionInfo {
   id: string;
@@ -125,7 +123,7 @@ export async function tuiChatFileVersion(
 ): Promise<{ key: string; modifiedAt: number }> {
   const { mtimeNs, ctimeNs, size, mtimeMs } = await stat(file, { bigint: true });
   // Changing the projection version replays journals with the current transcript reader.
-  return { key: `v12:${mtimeNs}:${ctimeNs}:${size}`, modifiedAt: Number(mtimeMs) };
+  return { key: `v14:${mtimeNs}:${ctimeNs}:${size}`, modifiedAt: Number(mtimeMs) };
 }
 
 export async function sessionFileWithin(root: string, file: string): Promise<string> {
@@ -264,17 +262,19 @@ export class TuiChatHistory {
       const nativeId = await this.validate(manager, source, directory, webId);
       // 新版 SDK 的 open 不再申请租约，直接写入遇占用会分叉。只让写模式用本
       // manager 显式申请原生租约；空闲时此调用会持有租约直到同一 manager 关闭。
-      if (write && manager.isOwnedElsewhere()) throw new TuiChatConflict(TuiChatConflict.busyMessage);
+      if (write && manager.isOwnedElsewhere())
+        throw new TuiChatConflict(TuiChatConflict.busyMessage);
       if ((await tuiChatFileVersion(file)).key !== version.key)
         throw new TuiChatConflict("OMP 会话刚刚更新，请重试。");
       const binding = { root: this.root, file, nativeId, version: version.key };
       const projection =
         version.key === source.version
           ? undefined
-          : this.snapshot(manager, version.modifiedAt, priorRows);
-      const snapshot = projection?.rows.length
-        ? { ...projection, source: binding, lastActivityAt: version.modifiedAt }
-        : undefined;
+          : await this.snapshot(manager, file, nativeId, version.modifiedAt, priorRows);
+      const snapshot =
+        projection && (projection.rows.length || projection.teamEntryId)
+          ? { ...projection, source: binding, lastActivityAt: version.modifiedAt }
+          : undefined;
       if (!write && !snapshot) throw new Error("OMP 会话没有可读取的对话历史。");
       if (!write) await manager.close();
       return { snapshot, manager: write ? manager : undefined };
@@ -284,8 +284,10 @@ export class TuiChatHistory {
     }
   }
 
-  private snapshot(
+  private async snapshot(
     manager: OmpSessionManager,
+    file: string,
+    nativeId: string,
     at: number,
     priorRows?: readonly WireConversationRow[],
   ) {
@@ -302,7 +304,16 @@ export class TuiChatHistory {
     const userEntryRows = entryIds && new Map<string, number>();
     const { rows, phase } = projectTranscript(transcript.messages, at, {
       priorRows,
-      showPublishedFiles: true,
+      workers: await readOmpWorkers(
+        this.sdk,
+        file,
+        nativeId,
+        transcript.messages,
+        teamJournalWorkers(manager, nativeId),
+        priorRows,
+      ),
+      personal: true,
+      filePreviewRoot: manager.getCwd(),
       onUserRow:
         entryIds && userEntryRows
           ? (message, index) => {
@@ -341,12 +352,15 @@ export class TuiChatHistory {
       );
       if (next) plan = next;
     }
+    const team = savedOmpTeam(manager);
     return {
       rows,
       plan,
       userEntryRows,
       phase,
       selection,
+      teamEnabled: team.enabled,
+      teamEntryId: team.entryId,
       usage: projectOmpUsage(manager, {
         activeModel: selection && {
           providerId: selection.providerId,
@@ -362,36 +376,29 @@ export class TuiChatHistory {
   }
 }
 
-function toolResultsByCall(
-  messages: readonly OmpTuiMessage[],
-  allTools: boolean,
-  showPublishedFiles: boolean,
-) {
+function toolResultsByCall(messages: readonly OmpTuiMessage[]) {
   // 只配对先出现的真实调用；未执行的占位结果不能还原为实际工作记录。
   const pending = new Map<string, OmpTuiContentBlock>();
-  const results = new Map<OmpTuiContentBlock, OmpTuiMessage>();
+  const results = new Map<OmpTuiContentBlock, OmpTuiMessage | null>();
   for (const message of messages) {
     if (message.role === "assistant" && typeof message.content !== "string") {
       for (const block of message.content ?? []) {
-        if (
-          block.type === "toolCall" &&
-          block.id &&
-          (allTools ||
-            block.name === "task" ||
-            block.name === "todo" ||
-            block.name === "bash" ||
-            block.name === "vibe_send" ||
-            (showPublishedFiles && block.name === PUBLISH_FILE_TOOL) ||
-            (block.name && (isOmpFileTool(block.name) || ompKnowledgeOperation(block.name))))
-        )
-          pending.set(block.id, block);
+        if (block.type === "toolCall" && block.id && block.name) pending.set(block.id, block);
       }
     } else if (message.role === "toolResult" && message.toolCallId) {
       const call = pending.get(message.toolCallId);
-      if (!call || call.name !== message.toolName) continue;
+      if (!call) continue;
+      if (call.name !== message.toolName) {
+        results.set(call, null);
+        continue;
+      }
       pending.delete(message.toolCallId);
-      if (typeof message.isError === "boolean" && message.details?.__synthetic !== true)
-        results.set(call, message);
+      results.set(
+        call,
+        typeof message.isError === "boolean" && message.details?.__synthetic !== true
+          ? message
+          : null,
+      );
     }
   }
   return results;
@@ -401,70 +408,23 @@ function transcriptTimestamp(value: number | undefined) {
   return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-function assignedTaskChildren(details: OmpTuiMessage["details"]) {
-  type Child = NonNullable<ReturnType<typeof projectTaskChild>> & {
-    index: number;
-    hasResult?: true;
-  };
-  const children = new Map<string, Child>();
-  const readIndex = (value: unknown, fallback: number) => {
-    const index = value && typeof value === "object" && "index" in value ? value.index : undefined;
-    return typeof index === "number" && Number.isSafeInteger(index) && index >= 0
-      ? index
-      : fallback;
-  };
+type KnownAssignment = { tool: ToolCallRow; children: Map<string, SubagentRow> };
 
-  // 混合 Task 的 progress 按原始批次排列；results 只覆盖同 ID 的结果，不把阻塞子代理移到最前。
-  if (Array.isArray(details?.progress)) {
-    for (const [position, value] of details.progress.entries()) {
-      const child = projectTaskChild(value, false);
-      if (!child) continue;
-      const previous = children.get(child.id);
-      if (!previous) {
-        children.set(child.id, { ...child, index: readIndex(value, position) });
-      } else if (!isSettledTaskChild(previous.status) && isSettledTaskChild(child.status)) {
-        previous.status = child.status;
-        previous.failureReason = child.failureReason;
-        previous.summaryText = child.summaryText ?? previous.summaryText;
-      } else {
-        previous.summaryText ??= child.summaryText;
-      }
-    }
-  }
-  if (Array.isArray(details?.results)) {
-    for (const value of details.results) {
-      const child = projectTaskChild(value, true);
-      if (!child) continue;
-      const previous = children.get(child.id);
-      if (previous?.hasResult) continue;
-      if (previous) {
-        previous.status = child.status;
-        previous.failureReason = child.failureReason;
-        previous.summaryText = child.summaryText ?? previous.summaryText;
-        previous.hasResult = true;
-      } else {
-        children.set(child.id, {
-          ...child,
-          index: readIndex(value, Number.MAX_SAFE_INTEGER),
-          hasResult: true,
-        });
-      }
-    }
-  }
-  return [...children.values()].sort((a, b) => a.index - b.index);
-}
-
-type KnownTask = { tool: ToolCallRow; children: Map<string, SubagentRow> };
-
-function knownTasks(rows: readonly WireConversationRow[] | undefined) {
-  const tasks = new Map<string, KnownTask>();
+function knownAssignments(rows: readonly WireConversationRow[] | undefined) {
+  const assignments = new Map<string, KnownAssignment>();
+  const ambiguous = new Set<string>();
   for (const row of rows ?? []) {
-    if (row.kind === "toolCall" && row.toolName === "Task")
-      tasks.set(row.toolCallId, { tool: row, children: new Map() });
-    else if (row.kind === "subagent" && row.agentId && row.parentToolCallId)
-      tasks.get(row.parentToolCallId)?.children.set(row.agentId, row);
+    if (row.kind === "toolCall" && (row.toolName === "Task" || row.toolName === "vibe_spawn")) {
+      if (assignments.has(row.toolCallId) || ambiguous.has(row.toolCallId)) {
+        assignments.delete(row.toolCallId);
+        ambiguous.add(row.toolCallId);
+      } else assignments.set(row.toolCallId, { tool: row, children: new Map() });
+    } else if (row.kind === "subagent" && row.agentId && row.parentToolCallId) {
+      const assignment = assignments.get(row.parentToolCallId);
+      if (assignment?.tool.turnId === row.turnId) assignment.children.set(row.agentId, row);
+    }
   }
-  return tasks;
+  return assignments;
 }
 
 function appendTool(
@@ -473,12 +433,11 @@ function appendTool(
   toolCallId: string,
   toolName: string,
   result: OmpTuiMessage | undefined,
-  known: KnownTask | undefined,
+  known: KnownAssignment | undefined,
   backgroundTasks: Map<string, number | null>,
   args: unknown,
-  fields?: Pick<ToolCallRow, "input" | "output">,
+  scope: ToolDisplayScope,
   liveStatus?: "inputStreaming" | "running",
-  showPublishedFiles?: boolean,
 ) {
   const endedAt = transcriptTimestamp(result?.timestamp) ?? known?.tool?.endedAt;
   const status = result
@@ -493,34 +452,48 @@ function appendTool(
     toolName === "todo" && status === "success"
       ? ompTodoPlan(result?.details?.phases, endedAt ?? base.createdAt)
       : undefined;
+  // An unresolved streaming argument can end in the middle of a credential;
+  // wait for the execution start or a completed argument block before previewing it.
+  const input =
+    status !== "inputStreaming"
+      ? ompToolInput(toolName, args, scope, result?.details, status === "success")
+      : undefined;
+  const fields = ompToolResultFields(
+    toolName,
+    status,
+    result,
+    scope,
+    input,
+    toolName === "vibe_send" ? vibeSendMessage(args) : undefined,
+    plan,
+  );
   rows.push({
     ...base,
     kind: "toolCall",
     rowId: rows.length,
     toolCallId,
-    toolName: toolName === "task" ? "Task" : toolName === "todo" ? "TodoWrite" : toolName,
+    toolName: ompToolName(toolName),
     inputText: "",
-    output:
-      (plan && ompTodoOutput(plan)) ??
-      ompVibeOutput(
-        toolName,
-        result?.content,
-        result?.details,
-        toolName === "vibe_send" ? vibeSendMessage(args) : undefined,
-      ) ??
-      (showPublishedFiles && result?.isError === false && status === "success"
-        ? ompPublishedFileOutput(toolName, result.details)
-        : undefined) ??
-      (status === "success"
-        ? ompKnowledgeOutput(toolName, result?.content, result?.details?.structuredContent)
-        : undefined),
+    ...(input && { input }),
     ...fields,
     status,
     endedAt,
-    ...(status === "error"
-      ? { error: ompToolFailure(toolName, showPublishedFiles ? result?.content : undefined) }
-      : {}),
   });
+  if (toolName === "vibe_spawn") {
+    const display = fields.output?.display;
+    if (status !== "success" || display?.kind !== "vibe" || display.result.op !== "spawn") return;
+    const prior = known?.children.get(display.result.id);
+    if (prior) {
+      rows.push({
+        ...prior,
+        turnId: base.turnId,
+        rowId: rows.length,
+        createdAtSeq: base.createdAtSeq,
+        status: prior.status === "running" ? "unknown" : prior.status,
+      });
+    }
+    return;
+  }
   if (toolName !== "task") return;
   const deferred = status !== "cancelled" && nativeRecord(result?.details?.async)?.type === "task";
   const children = new Map(assignedTaskChildren(result?.details).map((child) => [child.id, child]));
@@ -550,7 +523,9 @@ function appendTool(
       ...(status === "failed" && {
         failureReason: children.get(id)?.failureReason ?? prior?.failureReason,
       }),
-      ...(prior?.actualModel && { actualModel: prior.actualModel }),
+      // 分配阶段解析到的候选模型不代表实际执行；只沿用子会话已确认的模型。
+      actualModel: prior?.actualModel,
+      taskText: children.get(id)?.taskText ?? prior?.taskText,
       subagentType,
       summaryText,
       status,
@@ -575,62 +550,51 @@ function appendTool(
   }
 }
 
-function applyBackgroundTaskResults(
-  rows: WireConversationRow[],
-  pending: Map<string, number | null>,
-  jobs: unknown,
-  content: unknown,
-  endedAt: number,
-) {
-  if (!Array.isArray(jobs)) return;
-  // 交付的结构化作业 ID 才能配对；模型消息中的同名结果不是终态证据。
-  for (const value of jobs) {
-    const job = nativeRecord(value);
-    if (job?.type !== "task" || typeof job.agentId !== "string" || job.jobId !== job.agentId)
-      continue;
-    const status =
-      job.status === "cancelled"
-        ? "cancelled"
-        : typeof job.status === "string"
-          ? nativeChildTerminalStatus(job.status)
-          : undefined;
-    if (!status) continue;
-    const rowId = pending.get(job.agentId);
-    if (rowId == null) continue;
-    const child = rows[rowId];
-    if (child?.kind !== "subagent") continue;
-    if (child.status === "failed" && status !== "failed") continue;
-    const failureReason =
-      status === "failed"
-        ? (child.failureReason ?? deliveredTaskFailure(job.agentId, content))
-        : undefined;
-    rows[rowId] = { ...child, status, endedAt, failureReason };
-    pending.set(job.agentId, null);
-  }
-}
-
 export function projectTranscript(
   messages: readonly OmpTuiMessage[],
   createdAt: number,
   options?: {
     childTranscript?: boolean;
-    showBashOutput?: boolean;
-    showPublishedFiles?: boolean;
+    personal?: boolean;
+    filePreviewRoot?: string;
     priorRows?: readonly WireConversationRow[];
+    workers?: readonly EvalWorker[];
     onUserRow?: (message: OmpTuiMessage, index: number) => void;
     live?: { message?: OmpTuiMessage | null; pendingToolCalls?: ReadonlySet<string> };
   },
 ) {
-  const { childTranscript = false, priorRows, live, showPublishedFiles = false } = options ?? {};
+  const { childTranscript = false, priorRows, live } = options ?? {};
   const streaming = live?.message?.role === "assistant" ? live.message : undefined;
-  const showBashOutput = options?.showBashOutput ?? !childTranscript;
+  const scope = {
+    personal: options?.personal ?? !childTranscript,
+    filePreviewRoot: options?.filePreviewRoot,
+  };
   const rows: WireConversationRow[] = [];
-  const toolResults = toolResultsByCall(messages, childTranscript, showPublishedFiles);
-  const priorTasks = knownTasks(priorRows);
+  const toolResults = toolResultsByCall(messages);
+  const priorAssignments = knownAssignments(priorRows);
   const backgroundTasks = new Map<string, number | null>();
   let turn: TurnHeaderRow | undefined;
   let awaitingAssistant = false;
   let backgroundAt: number | undefined;
+  const workers = options?.workers;
+  const workerRows = workers?.length ? new Map<string, number>() : undefined;
+  let workerIndex = 0;
+  const appendWorkers = (until: number) => {
+    if (!workers || !turn) return;
+    while (workerIndex < workers.length && workers[workerIndex]!.createdAt <= until) {
+      const worker = workers[workerIndex++]!;
+      workerRows?.set(worker.agentId, rows.length);
+      rows.push({
+        ...worker,
+        kind: "subagent",
+        turnId: turn.turnId,
+        rowId: rows.length,
+        createdAtSeq: 0,
+        startedAt: worker.createdAt,
+        summaryText: "",
+      });
+    }
+  };
   for (const message of streaming ? [...messages, streaming] : messages) {
     const local = childTranscript ? nativeLocalCommandOutput(message) : undefined;
     if (local !== undefined) {
@@ -669,8 +633,16 @@ export function projectTranscript(
     const background = message.role === "custom" && message.customType === "async-result";
     if (!user && !assistant && !background) continue;
     const at = transcriptTimestamp(message.timestamp) ?? turn?.endedAt ?? createdAt;
+    if (workers?.length) appendWorkers(at);
     if (background) {
-      applyBackgroundTaskResults(rows, backgroundTasks, message.details?.jobs, message.content, at);
+      applyBackgroundTaskResults(
+        rows,
+        backgroundTasks,
+        workerRows,
+        message.details?.jobs,
+        message.content,
+        at,
+      );
       // OMP may fold queued results into a still-running request. Only treat
       // a delivery after a settled turn as an independent assistant turn.
       if (!awaitingAssistant) backgroundAt ??= at;
@@ -781,15 +753,17 @@ export function projectTranscript(
               ...(block.duration !== undefined ? { durationMs: block.duration } : {}),
               state: state === "failed" ? "interrupted" : state,
             });
-          } else if (block.type === "toolCall" && block.id) {
+          } else if (block.type === "toolCall" && block.id && block.name) {
             const result = toolResults.get(block);
-            const prior = block.name === "task" ? priorTasks.get(block.id) : undefined;
+            const assignment = priorAssignments.get(block.id);
+            const prior =
+              assignment?.tool.toolName === ompToolName(block.name) ? assignment : undefined;
             const liveStatus = live?.pendingToolCalls?.has(block.id)
               ? "running"
               : isStreaming
                 ? "inputStreaming"
                 : undefined;
-            if ((!result && !prior?.children.size && !liveStatus) || !block.name) continue;
+            if (result === null && !prior?.children.size && !liveStatus) continue;
             appendText(text);
             text = undefined;
             appendTool(
@@ -797,31 +771,12 @@ export function projectTranscript(
               base,
               block.id,
               block.name,
-              result,
+              result ?? undefined,
               prior,
               backgroundTasks,
               block.arguments,
-              block.name === "bash" && showBashOutput
-                ? { input: ompBashInput(block.arguments), output: ompBashOutput(result?.content) }
-                : childTranscript
-                  ? block.name === "read"
-                    ? {
-                        input: ompFileToolInput("read", block.arguments, result?.details),
-                        output: ompToolTextExcerpt(result?.content),
-                      }
-                    : undefined
-                  : {
-                      input: ompFileToolInput(
-                        block.name,
-                        block.arguments,
-                        result?.details,
-                        result?.isError === false &&
-                          !result.cancelled &&
-                          !result.details?.__interrupted,
-                      ),
-                    },
+              scope,
               liveStatus,
-              showPublishedFiles,
             );
           }
         }
@@ -829,6 +784,7 @@ export function projectTranscript(
       }
     }
   }
+  if (workers?.length) appendWorkers(Infinity);
   // 等待工具回执或下一段模型输出时，日志的最后一轮仍由原生会话运行。
   if (turn && live && (awaitingAssistant || turn.state === "running")) {
     turn.state = "running";

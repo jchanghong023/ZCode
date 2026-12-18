@@ -248,14 +248,6 @@ export interface ToolCallBlockRenderContext {
   animateDiffCountOnMount?: boolean;
   canToggle?: boolean;
   forceOpen?: boolean;
-  /**
-   * v4 subagent child session 的只读观察入口。Agent renderer 将摘要行改成
-   * 直接打开右侧 tab 的动作；非 Agent 工具忽略。
-   */
-  agentSummaryAction?: {
-    onActivate: () => void;
-    testId?: string;
-  };
   /** v4 已配对 subagentRow 投影出的 runtime 权威类型；流式 input 尚未完整时优先使用。 */
   authoritativeAgentType?: string;
   /**

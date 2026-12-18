@@ -100,7 +100,23 @@
       {{- auxiliary -}}
     {%- elif req.model in ["zcode-agent", "zcode-chat", "zcode-requirements"] -%}
       {# The pinned OpenAI adapter serializes the SDK developer text-part notice as role=user. #}
-      {%- if req.model == "zcode-chat" and last.role == "user" and result is starting_with("<system-notice>") and result is matching('Background job [A-Za-z0-9_-]+ has completed[.]') and self::task_completed(result=result, reply="VidaiMock E2E detached child finished.") == "yes" -%}
+      {%- if req.model == "zcode-agent" and last.role == "user" and user_prompt in ["E2E verify Team first task.", "E2E verify Team continuation."] and wire::has_tool(tools=tools, name="vibe_spawn") == "yes" -%}
+        {%- if user_prompt == "E2E verify Team first task." -%}
+          team-first-task
+        {%- else -%}
+          {%- set_global team_initial_count = 0 -%}
+          {%- for message in messages -%}
+            {%- if message.role == "user" and wire::user_text(content=message.content | default(value="")) == "E2E verify Team first task." -%}
+              {%- set_global team_initial_count = team_initial_count + 1 -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- if team_initial_count == 1 -%}team-continuation{%- else -%}unexpected-parent{%- endif -%}
+        {%- endif -%}
+      {%- elif req.model in ["zcode-chat", "zcode-agent"] and last.role == "user" and user_prompt == "E2E start a Team worker." and wire::has_tool(tools=tools, name="vibe_spawn") == "yes" -%}
+        team-worker-spawn
+      {%- elif last.role == "tool" and id == "e2e-team-worker-spawn" and result is containing("Spawned good session `team-proof") and result is containing("turn job") -%}
+        team-worker-dispatched
+      {%- elif req.model == "zcode-chat" and last.role == "user" and result is starting_with("<system-notice>") and result is matching('Background job [A-Za-z0-9_-]+ has completed[.]') and self::task_completed(result=result, reply="VidaiMock E2E detached child finished.") == "yes" -%}
         agent-detached-ack
       {%- elif last.role == "user" and self::child_callback(messages=messages, notice=wire::user_text(content=raw)) == "yes" -%}
         agent-background-ack
@@ -159,7 +175,9 @@
       {%- else -%}unexpected-parent
       {%- endif -%}
     {%- elif req.model == "zcode-child" -%}
-      {%- if last.role == "user" and wire::user_text(content=raw) == "E2E child input drained after parent stop." -%}
+      {%- if last.role == "user" and user_prompt is containing("Hold the Team worker open for exit confirmation.") and tools | length > 0 -%}
+        team-worker-held
+      {%- elif last.role == "user" and wire::user_text(content=raw) == "E2E child input drained after parent stop." -%}
         {%- set_global stop_verification_seen = false -%}
         {%- set_global stop_assignment_seen = false -%}
         {%- for message in messages | reverse -%}
@@ -255,11 +273,13 @@
   {%- elif stage is ending_with("-read") or stage == "child-second-verify" -%}read
   {%- elif stage is ending_with("-write") -%}write
   {%- elif stage == "child-effort-tool" -%}submit_judgment
+  {%- elif stage == "team-worker-spawn" -%}vibe_spawn
   {%- endif -%}
 {%- endmacro %}
 
 {% macro tool_args(stage, messages) -%}
-  {%- if stage in ["agent-read", "agent-next-read"] -%}{"path":"parent-tool.txt"}
+  {%- if stage == "team-worker-spawn" -%}{"cli":"good","name":"team-proof","prompt":"Hold the Team worker open for exit confirmation."}
+  {%- elif stage in ["agent-read", "agent-next-read"] -%}{"path":"parent-tool.txt"}
   {%- elif stage == "agent-write" -%}{"path":"parent-agent-output.txt","content":"E2E_PARENT_AGENT_WROTE\n"}
   {%- elif stage == "agent-task" -%}{"agent":"task","task":"E2E child assignment.","solutionSpace":"Use native tools on the E2E child fixtures. Read child-tool.txt and write child-agent-output.txt."}
   {%- elif stage == "agent-detached-task" -%}{"agent":"task","task":"E2E detached background assignment.","solutionSpace":"Reply from the independent child without tools."}
@@ -293,6 +313,10 @@
   {%- elif stage == "agent-background-ack" -%}VidaiMock E2E background result acknowledged.
   {%- elif stage == "agent-detached-done" -%}VidaiMock E2E background Task dispatched.
   {%- elif stage == "agent-detached-ack" -%}VidaiMock E2E background Task result received.
+  {%- elif stage == "team-first-task" -%}VidaiMock Team first task delivered.
+  {%- elif stage == "team-continuation" -%}VidaiMock Team continued with one initial task.
+  {%- elif stage == "team-worker-dispatched" -%}VidaiMock Team worker dispatched.
+  {%- elif stage == "team-worker-held" -%}VidaiMock Team worker completed.
   {%- elif stage == "child-done" -%}VidaiMock E2E child finished.
   {%- elif stage == "child-detached-done" -%}VidaiMock E2E detached child finished.
   {%- elif stage == "child-next-done" -%}VidaiMock E2E next child finished.

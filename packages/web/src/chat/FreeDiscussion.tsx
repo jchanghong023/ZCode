@@ -1,7 +1,8 @@
 import { Plus } from "lucide-react";
 import { Activity, useEffect, useState } from "react";
 import type { ConversationRowRenderContext } from "@zcode/ui/web-chat-view";
-import { ChatPane, connectionLabels } from "./ChatApp.js";
+import { connectionLabels } from "./ChatApp.js";
+import { ChatPane } from "./ChatPane.js";
 import { ChatRecentSessionGroups } from "./ChatRecentSessionGroups.js";
 import { useAgentConnection, type ChatConnectionFactory } from "./useAgentConnection.js";
 import { useChatInput } from "./useChatInput.js";

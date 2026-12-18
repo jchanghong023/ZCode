@@ -145,6 +145,8 @@ export const commandPayloadSchemas = {
       requestedDelivery: z.enum(["startNow", "queue", "guide"]).optional(),
       streamingBehavior: z.enum(["steer", "followUp"]).optional(),
       expectedForegroundExecutionId: z.string().min(1).optional(),
+      teamVersion: z.string().min(1).optional(),
+      teamExitToken: z.string().min(1).optional(),
       genUiContext: genUiModelContextSchema.optional(),
       browserAmbientContext: zcodeBrowserAmbientContextSchema.optional(),
       // Share handover 只允许当前 session 的一个已导入上下文；完整正文由 runtime 从
@@ -574,6 +576,7 @@ export const commandResultSchema = z.discriminatedUnion("type", [
     type: z.literal("localCommand"),
     name: z.string().min(1),
     output: z.string(),
+    teamExitToken: z.string().min(1).optional(),
   }),
   z.object({
     // restart discarded 过去只返回一个无差别 fault，renderer 无法区分

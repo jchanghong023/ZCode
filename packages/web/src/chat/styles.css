@@ -1003,8 +1003,11 @@
   .chat-main [data-v4-back-to-bottom-anchor="composer-dock"] {
     --chat-compact-text-min: 2.5rem;
     --chat-compact-agent-strip-size: 0px;
+    --chat-compact-team-status-size: 0px;
+    --chat-compact-composer-gaps: 3;
     --chat-compact-controls-size: calc(
-      var(--chat-touch-target) + var(--chat-compact-agent-strip-size) + 1px
+      var(--chat-touch-target) + var(--chat-compact-agent-strip-size) +
+        var(--chat-compact-team-status-size) + 1px
     );
     /* 在保留编辑区和操作目标后，尽量给历史留出一个完整触控行。 */
     --chat-compact-history-size: clamp(
@@ -1019,17 +1022,31 @@
     /* 先收紧上下内边距和编辑区与操作行之间的间距，再让长草稿在编辑区内滚动。 */
     --chat-compact-composer-space: clamp(
       0px,
-      calc((var(--chat-compact-input-room) - var(--chat-compact-text-min)) / 3),
+      calc(
+        (var(--chat-compact-input-room) - var(--chat-compact-text-min)) /
+          var(--chat-compact-composer-gaps)
+      ),
       0.5rem
     );
     --chat-compact-text-room: calc(
-      var(--chat-compact-input-room) - 3 * var(--chat-compact-composer-space)
+      var(--chat-compact-input-room) -
+        var(--chat-compact-composer-gaps) * var(--chat-compact-composer-space)
     );
     max-height: var(--chat-compact-dock-size);
   }
 
   .chat-main [data-v4-back-to-bottom-anchor="composer-dock"]:has(> .chat-agent-strip) {
     --chat-compact-agent-strip-size: var(--chat-touch-target);
+  }
+
+  .chat-main [data-v4-back-to-bottom-anchor="composer-dock"]:has([data-chat-team-mode]) {
+    --chat-compact-team-status-size: 1rem;
+    --chat-compact-composer-gaps: 4;
+  }
+
+  .composer [data-trigger="/"] [role="listbox"] {
+    /* 软键盘缩小可视区时，保持补全列表底部靠近编辑区且可滚动。 */
+    max-height: clamp(var(--chat-touch-target), 45cqh, 14rem);
   }
 
   .composer [data-composer-shell] {

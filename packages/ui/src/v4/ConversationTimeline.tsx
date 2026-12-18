@@ -313,8 +313,6 @@ export interface ConversationTimelineProps {
   compactEmptyStateWithDock?: boolean;
   /** 右侧状态面板对消息列的布局模式；auto 由 conversation container query 裁决。 */
   summaryPanelLayout?: "none" | "auto" | "inline";
-  /** 独立 Chat 显示已配对子代理自己的摘要；其他宿主沿用现有折叠行为。 */
-  showPairedSubagentSummary?: boolean;
   sessionPhase?: SessionPhase;
   /** 宿主可调用的一次性“滚动到底部”动作；不持有 conversation 或跨 renderer 状态。 */
   scrollToBottomActionRef?: { current: (() => void) | null };
@@ -363,7 +361,6 @@ function ConversationTimelineImpl({
   centerEmptyStateWithDock = false,
   compactEmptyStateWithDock = false,
   summaryPanelLayout = "none",
-  showPairedSubagentSummary,
   sessionPhase,
   scrollToBottomActionRef,
   scrollToQueryActionRef,
@@ -1906,7 +1903,6 @@ function ConversationTimelineImpl({
                           unit={unit}
                           apiRetry={null}
                           context={rowContext}
-                          showPairedSubagentSummary={showPairedSubagentSummary}
                           onRetry={onRetry}
                           topClearedByTimeline={clearsStatusPanel}
                         />
@@ -1939,7 +1935,6 @@ function ConversationTimelineImpl({
                       unit={liveUnit}
                       apiRetry={apiRetry}
                       context={rowContext}
-                      showPairedSubagentSummary={showPairedSubagentSummary}
                       onRetry={onRetry}
                       topClearedByTimeline={sessionStartAtTop && liveUnitIndex === 0}
                     />

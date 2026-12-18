@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { createServiceLogger } from "@zcode/services/logger";
 
-import type { AIReqDiscussionAgent } from "@zcode/services/aireq";
+import type { OmpTurn, OmpTeamResult } from "./omp-turn.js";
 import { redactTelemetryText, type SkillSummary } from "@zcode/shared";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import type { RoleModels, SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
@@ -13,7 +13,6 @@ import { OmpDocumentModeLease, resetDiscussionJournal } from "./omp-discussion-t
 import {
   hasOmpBackgroundWork,
   OmpParentStream,
-  type OmpEvent,
   type OmpSubagentEventBus,
 } from "./omp-native-events.js";
 import {
@@ -22,13 +21,13 @@ import {
   type OmpJournal,
   type OmpSubagentInput,
   type OmpSubagentTarget,
-  type ScoutUpdate,
 } from "./omp-subagents.js";
 import { ompPublishFileTool, PUBLISH_FILE_PROMPT } from "./omp-published-file.js";
 import { OmpReviews } from "./omp-review-engine.js";
 import type { OmpReviewRequest } from "./omp-review.js";
 import { enterNativeDocumentMode } from "./omp-document-mode.js";
-import type { OmpSessionManager, SdkModules, Session } from "./omp-sdk.js";
+import { OmpChatRates, ompVibeWorkerRate } from "./omp-rates.js";
+import type { OmpSessionCommands, OmpSessionManager, SdkModules, Session } from "./omp-sdk.js";
 import {
   OmpInputDispatch,
   journalInputIdentity,
@@ -36,7 +35,7 @@ import {
   webSkillInputId,
   type OmpInput,
 } from "./omp-skill-command.js";
-import { liveOmpMode, projectOmpUsage } from "./omp-usage.js";
+import { liveOmpMode, liveOmpTeamEnabled, projectOmpUsage, savedOmpTeam } from "./omp-usage.js";
 import { OmpModels, type OmpModelConfig } from "./omp-models.js";
 import {
   deleteChatJournal,
@@ -56,42 +55,8 @@ export {
   type OmpSubagentTarget,
 } from "./omp-subagents.js";
 
-
 function transcriptParentKey(scope: OmpTurn["scope"], sessionId: string, turnId: string): string {
   return "omp-turn-journal:" + JSON.stringify([scope, sessionId, turnId]);
-}
-
-export interface OmpTurn extends OmpInput {
-  key: string;
-  scope: "chat" | "aireq";
-  cwd: string;
-  signal: AbortSignal;
-  options?: Record<string, unknown>;
-  workMode?: AIReqDiscussionAgent;
-  selection?: ModelSelection;
-  useChatDefaultModel?: boolean;
-  roleModels?: RoleModels;
-  tuiSource?: TuiChatSource;
-  transcriptParent?: { sessionId: string; turnId: string };
-  canPublishFile?: () => boolean;
-  onChatWorkChanged?: () => void;
-  isParentInUse?: () => boolean;
-  writer?: OmpSessionManager;
-  onSharedFile?: (source: TuiChatSource) => void;
-  onSharedStatus?: (
-    source: TuiChatSource & { file: string; nativeId: string; version: string },
-    usage: SessionUsageState,
-  ) => void;
-  onReady?: (config: OmpModelConfig) => void;
-  onSkillDelivered?: () => void;
-  onUserMessageStored?: (nativeId: string, entryId: string) => void;
-  onEvent?: (event: OmpEvent) => void;
-  onChildModel?: (call: string, id: string, model: string, scout: boolean) => void;
-  onSubagent?: (event: unknown) => void;
-  onSubagentDirectoryChanged?: () => void;
-  onScout?: (scout: ScoutUpdate, transcriptChanged?: boolean) => void;
-  onUsage?: (usage: SessionUsageState) => void;
-  onComposerPredictions?: (choices: readonly string[]) => void;
 }
 
 export type { OmpModelCatalogue } from "./omp-chat-model-levels.js";
@@ -101,11 +66,16 @@ interface ActiveSession {
   input: OmpInputDispatch;
   userMessages?: Map<object | string, NonNullable<OmpTurn["onUserMessageStored"]>>;
 }
+type TeamCommands = {
+  commands: OmpSessionCommands;
+  confirmExit?: () => boolean;
+};
+
 const logger = createServiceLogger("omp");
 
 function logStartupError(
   scope: OmpTurn["scope"],
-  stage: "startup" | "cleanup",
+  stage: "startup" | "cleanup" | "team",
   cause: unknown,
 ): void {
   const error = cause instanceof Error ? (cause as NodeJS.ErrnoException) : undefined;
@@ -123,7 +93,8 @@ function logStartupError(
 export class OmpEngine {
   readonly models: OmpModels;
   private live = new Map<string, ActiveSession>();
-  private turns = new Map<string, Promise<string>>();
+  private turns = new Map<string, Promise<unknown>>();
+  private teamCommands = new WeakMap<Session, TeamCommands>();
   private readonly subagents: OmpSubagents;
   private readonly reviews: OmpReviews;
 
@@ -337,19 +308,49 @@ export class OmpEngine {
     return undefined;
   }
   run(turn: OmpTurn): Promise<string> {
+    return this.schedule(turn.key, () => this.runSession(turn));
+  }
+
+  async toggleTeam(turn: OmpTurn, confirmExit: boolean): Promise<OmpTeamResult> {
+    if (turn.scope !== "chat" || !turn.personalChat) {
+      await turn.writer?.close();
+      throw new TuiChatConflict("此会话不支持团队模式。");
+    }
+    if (this.turns.has(turn.key)) {
+      await turn.writer?.close();
+      throw new TuiChatConflict("当前回复尚未结束，请稍后再切换团队模式。");
+    }
+    return this.schedule(turn.key, () => this.runSession(turn, confirmExit));
+  }
+
+  private async bindTeamCommands(session: Session): Promise<TeamCommands> {
+    const existing = this.teamCommands.get(session);
+    if (existing) return existing;
+    let binding: TeamCommands | undefined;
+    const commands = await this.sdk.createSessionCommands(session, {
+      confirmTeamExit: () => binding?.confirmExit?.() ?? false,
+    });
+    binding = { commands };
+    this.teamCommands.set(session, binding);
+    return binding;
+  }
+
+  private schedule<T>(key: string, run: () => Promise<T>): Promise<T> {
     // 同一 Web 父会话串行执行；它要么继续本身的 writer，要么在释放后重开。
-    const previous = this.turns.get(turn.key);
-    const result = previous
-      ? previous.catch(() => {}).then(() => this.runSession(turn))
-      : this.runSession(turn);
-    this.turns.set(turn.key, result);
+    const previous = this.turns.get(key);
+    const result = previous ? previous.catch(() => {}).then(run) : run();
+    this.turns.set(key, result);
     const release = () => {
-      if (this.turns.get(turn.key) === result) this.turns.delete(turn.key);
+      if (this.turns.get(key) === result) this.turns.delete(key);
     };
     void result.then(release, release);
     return result;
   }
-  private async runSession(turn: OmpTurn): Promise<string> {
+
+  private runSession(turn: OmpTurn): Promise<string>;
+  private runSession(turn: OmpTurn, confirmExit: boolean): Promise<OmpTeamResult>;
+  private async runSession(turn: OmpTurn, confirmExit?: boolean): Promise<string | OmpTeamResult> {
+    const togglingTeam = confirmExit !== undefined;
     if (turn.signal.aborted) {
       await turn.writer?.close();
       turn.signal.throwIfAborted();
@@ -362,7 +363,7 @@ export class OmpEngine {
       await owner.closing;
       owner = this.subagents.getOwner(turn.key);
     }
-    if (owner) this.subagents.resumeTurn(owner);
+    if (owner) this.subagents.resumeTurn(owner, turn);
     if (
       owner &&
       // AIReq 按本次指令和工作目录建立父回合，沿用原会话日志。
@@ -420,6 +421,7 @@ export class OmpEngine {
       manager = this.sdk.SessionManager.create(turn.cwd, sessionDir);
     }
     let session: Session;
+    let eventBus: OmpSubagentEventBus | undefined;
     let bus: OmpSubagentEventBus | undefined;
     let prePromptLeaf: string | null | undefined;
     const reloadChatSettings =
@@ -439,7 +441,7 @@ export class OmpEngine {
           prePromptLeaf = manager.getLeafId();
         const chatSessionId = turn.scope === "chat" ? turn.transcriptParent?.sessionId : undefined;
         const { customTools, appendSystemPrompt } = turn.options ?? {};
-        ({ session, subagentEventBus: bus } = await this.sdk.createAgentSession({
+        ({ session, eventBus, subagentEventBus: bus } = await this.sdk.createAgentSession({
           ...turn.options,
           ...(chatSessionId && {
             customTools: [
@@ -483,6 +485,12 @@ export class OmpEngine {
     const allocatedFile = session.sessionFile;
     const nativeId = manager.getHeader()?.id;
     owner ??= this.subagents.trackOwner(turn, session, bus, allocatedFile, nativeId);
+    // 观察器与原生会话同寿命；前台回合结束、重新输入时仍需保留后台代理的登记。
+    let chatRates = owner?.chatRates;
+    if (turn.scope === "chat" && eventBus) {
+      chatRates = new OmpChatRates(this.sdk, session, eventBus, bus);
+      if (owner) owner.chatRates = chatRates;
+    }
     let prompted = false;
     const sharedWriter =
       source && allocatedFile && nativeId && turn.onSharedFile
@@ -493,74 +501,65 @@ export class OmpEngine {
     };
     const stream = new OmpParentStream(this.sdk, active.input.delivered);
     let initialConfig: OmpModelConfig | undefined;
-    const currentRate = (mainRate: number | undefined) => {
-      if (!session.getVibeModeState()?.enabled) return mainRate;
-      const registry = this.sdk.VibeSessionRegistry.global();
-      const scope = registry.ownerScope(this.sdk.vibeParentSession(session));
-      const workerIds = registry.listIdsByOwner(scope.ownerId);
-      if (workerIds.length === 0) return mainRate;
-      const agents = this.sdk.AgentRegistry?.global();
-      if (!agents || !session.instanceKey) return undefined;
-      // A Web process can host multiple "main" sessions. The SDK's interactive
-      // aggregate uses only ownerId, so check the actual parent before reading rates.
-      let total = 0;
-      for (const id of workerIds) {
-        const ref = agents.get(id);
-        const worker = ref?.session;
-        if (
-          ref?.kind !== "sub" ||
-          ref.parentSessionKey !== session.instanceKey ||
-          !worker?.isStreaming
-        )
-          continue;
-        total += this.sdk.calculateTokensPerSecond(worker.messages, true) ?? 0;
-      }
-      return total || mainRate;
+    const readRate = (mainRate: number | undefined) => {
+      if (chatRates) return chatRates.read() ?? undefined;
+      if (session.getVibeModeState()?.enabled) return ompVibeWorkerRate(this.sdk, session) ?? mainRate;
+      return mainRate;
     };
-    const readUsage = (mainRate: number | undefined) => {
+    const readUsage = (rate: number | undefined) => {
       const model = session.model;
       return projectOmpUsage(manager, {
         activeModel: model && { providerId: model.provider, modelId: model.id, name: model.name },
         activeMode: liveOmpMode(session),
         effectiveThinkingLevel: session.thinkingLevel,
         context: session.getContextUsage(),
-        tokensPerSecond: currentRate(mainRate),
+        tokensPerSecond: rate,
       });
     };
-    const publishUsage = () => {
-      if (
-        turn.onUsage &&
-        manager.getSessionFile() === allocatedFile &&
-        manager.getHeader()?.id === nativeId
-      )
-        turn.onUsage(readUsage(stream.rate));
+    const isUsageJournal = () =>
+      !session.isDisposed &&
+      manager.getSessionFile() === allocatedFile &&
+      manager.getHeader()?.id === nativeId;
+    let publishedRate: number | undefined;
+    const publishUsage = (rateOnly = false) => {
+      if (!isUsageJournal()) return;
+      const background = owner?.active === false ? owner : undefined;
+      if (background) {
+        if (!turn.onBackgroundUsage || background.closing) return;
+      } else if (!turn.onUsage || (rateOnly && turn.signal.aborted)) return;
+      const rate = readRate(stream.rate);
+      if (rateOnly && rate === publishedRate) return;
+      publishedRate = rate;
+      if (background) turn.onBackgroundUsage?.(readUsage(rate), background.nativeId);
+      else turn.onUsage?.(readUsage(rate));
     };
+    if (chatRates) chatRates.onChange = () => publishUsage(true);
     const unsubscribeSubagents = turn.onSubagent
       ? bus?.on("task:subagent:lifecycle", turn.onSubagent)
       : undefined;
     let foregroundPrompt = false;
     let pendingUserMessage = turn.onUserMessageStored;
+    let onTeamTaskDelivered = turn.onTeamTaskDelivered;
     const unsubscribe = session.subscribe((event) => {
       const skillMessage = active.input.observeSkillDelivery(event);
+      if (foregroundPrompt && event.type === "message_start" && event.message?.role === "user") {
+        // SDK 将同一个用户消息对象写成原生条目；这里只记录本次交付，不用正文猜归属。
+        if (pendingUserMessage) {
+          (active.userMessages ??= new Map()).set(event.message, pendingUserMessage);
+          pendingUserMessage = undefined;
+        }
+        onTeamTaskDelivered?.();
+        onTeamTaskDelivered = undefined;
+      }
       if (turn.signal.aborted) {
         if (skillMessage) stream.observe(event);
         return;
       }
-      if (event.type === "agent_start" && initialConfig && !this.live.has(turn.key)) {
+      if (!togglingTeam && event.type === "agent_start" && initialConfig && !this.live.has(turn.key)) {
         this.live.set(turn.key, active);
         turn.onReady?.(initialConfig);
       }
       stream.observe(event);
-      if (
-        pendingUserMessage &&
-        foregroundPrompt &&
-        event.type === "message_start" &&
-        event.message?.role === "user"
-      ) {
-        // SDK 将同一个用户消息对象写成原生条目；这里只记录本次交付，不用正文猜归属。
-        (active.userMessages ??= new Map()).set(event.message, pendingUserMessage);
-        pendingUserMessage = undefined;
-      }
       turn.onEvent?.(event);
       if (owner && turn.workMode) this.subagents.observeScoutTool(owner, turn, event);
       if (event.type === "model_changed") stream.resetRate();
@@ -576,10 +575,41 @@ export class OmpEngine {
     });
     let leaveDocumentMode: (() => Promise<void>) | undefined;
     let completed = false;
+    const personalChat = turn.scope === "chat" && turn.personalChat;
+    let teamEnabled = false;
+    let teamEntryId: string | undefined;
+    const publishTeam = (restored = false) => {
+      const enabled = liveOmpTeamEnabled(session);
+      const { entryId } = savedOmpTeam(manager);
+      if (restored || teamEnabled !== enabled || teamEntryId !== entryId) {
+        teamEnabled = enabled;
+        teamEntryId = entryId;
+        turn.onTeamState?.(enabled, entryId);
+      }
+    };
     try {
-      turn.signal.addEventListener("abort", abort, { once: true });
+      if (!togglingTeam) turn.signal.addEventListener("abort", abort, { once: true });
       turn.signal.throwIfAborted();
-      if (session.isStreaming) await session.waitForIdle?.();
+      if (!togglingTeam && session.isStreaming) await session.waitForIdle?.();
+      // 挂载控制器时恢复原生 Team 工具和工作者，普通输入也须先恢复。
+      let team: TeamCommands | undefined;
+      if (personalChat) {
+        try {
+          team = await this.bindTeamCommands(session);
+          if (owner) this.subagents.rebindTeamWorkers(owner);
+        } catch (error) {
+          logStartupError(turn.scope, "team", error);
+          throw new TuiChatConflict("无法恢复 OMP 团队模式，请稍后重试。");
+        }
+        // 拒绝或取消控制请求不应结束同一父会话的后台工作。
+        completed = togglingTeam || turn.expectedTeamEnabled === true;
+        publishTeam(true);
+      }
+      if (
+        (turn.expectedTeamEnabled !== undefined && teamEnabled !== turn.expectedTeamEnabled) ||
+        (turn.expectedTeamEntryId !== undefined && teamEntryId !== turn.expectedTeamEntryId)
+      )
+        throw new TuiChatConflict("团队模式已变更，请查看当前状态后重试。");
       // 常驻 Chat 的独立 settings 不会自动跟随磁盘；恢复某行时要先读最新项目/全局层。
       if (reloadChatSettings) await session.settings.reloadFromDisk({ includeParents: true });
       turn.signal.throwIfAborted();
@@ -620,6 +650,40 @@ export class OmpEngine {
         await session.sessionManager.flush();
         this.store.set(recordKey, allocatedFile);
       }
+      if (togglingTeam) {
+        if (
+          !team?.commands.getAvailableCommands().some(
+            (command) => command.name === "team" && command.source === "builtin",
+          )
+        )
+          throw new TuiChatConflict("此 OMP 会话不支持团队模式。");
+        if (confirmExit && !teamEnabled)
+          throw new TuiChatConflict("团队模式已变更，请查看当前状态后重试。");
+        const before = teamEnabled;
+        let needsConfirmation = false;
+        team.confirmExit = () => {
+          needsConfirmation = !confirmExit;
+          return confirmExit && !turn.signal.aborted;
+        };
+        let output: string;
+        try {
+          const result = await team.commands.submit("/team", {
+            isStillCurrent: () => !turn.signal.aborted,
+          });
+          output = result.output.join("\n");
+        } catch (error) {
+          logStartupError(turn.scope, "team", error);
+          throw new TuiChatConflict("OMP 未能切换团队模式，请查看当前状态后重试。");
+        } finally {
+          delete team.confirmExit;
+          publishTeam();
+          publishUsage();
+        }
+        turn.signal.throwIfAborted();
+        if (!needsConfirmation && before === teamEnabled)
+          throw new TuiChatConflict(output || "OMP 未切换团队模式，请稍后重试。");
+        return { enabled: teamEnabled, entryId: teamEntryId, needsConfirmation, output };
+      }
       if (allocatedFile && turn.transcriptParent) {
         const { sessionId, turnId } = turn.transcriptParent;
         const nativeId = manager.getHeader()?.id;
@@ -641,6 +705,7 @@ export class OmpEngine {
         if (owner) owner.documentMode = new OmpDocumentModeLease(leaveDocumentMode);
       }
       publishUsage();
+      completed = false;
       prompted = true;
       foregroundPrompt = true;
       try {
@@ -654,6 +719,7 @@ export class OmpEngine {
         });
       } finally {
         foregroundPrompt = false;
+        if (personalChat && liveOmpTeamEnabled(session) !== teamEnabled) publishTeam();
         publishUsage();
       }
       if (source) {
@@ -692,9 +758,10 @@ export class OmpEngine {
                           manager.getHeader()?.id !== nativeId
                         )
                           return;
-                        const rate =
-                          this.sdk.calculateTokensPerSecond(session.messages, false) ?? undefined;
-                        void capture(readUsage(rate)).catch((error: unknown) =>
+                        const mainRate = chatRates
+                          ? undefined
+                          : (this.sdk.calculateTokensPerSecond(session.messages, false) ?? undefined);
+                        void capture(readUsage(readRate(mainRate))).catch((error: unknown) =>
                           logger.warn(undefined, "Could not checkpoint OMP background status", {
                             kind: error instanceof Error ? error.name : "UnknownError",
                           }),
@@ -737,6 +804,7 @@ export class OmpEngine {
           await this.subagents.finishTurn(turn.key, owner, completed);
           if (this.subagents.getOwner(turn.key) === owner) await sharedProjection?.publish();
         } else {
+          chatRates?.dispose();
           try {
             await leaveDocumentMode?.();
           } finally {

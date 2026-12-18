@@ -188,7 +188,12 @@ export async function deleteChatJournal(
   const key = JSON.stringify(["chat", sessionId, null]);
   const owner = subagents.getOwner(key);
   if (owner) {
-    if (owner.active || owner.pendingChildren.size || ompHasPendingWork(owner.session))
+    if (
+      owner.active ||
+      owner.pendingChildren.size ||
+      ompHasPendingWork(owner.session) ||
+      owner.hasTeamWork?.()
+    )
       throw new TuiChatConflict("会话仍有任务在运行。");
     await subagents.disposeOwner(key, owner);
   }

@@ -348,7 +348,7 @@ describe("ST human document restore after a stopped team turn", () => {
               expect(write).toMatchObject({
                 input: { path },
                 status: "error",
-                error: { code: "fault.omp.toolFailed" },
+                error: { code: "fault.omp.toolFailed", message: "未提供具体失败原因" },
               });
             } finally {
               await native.close();

@@ -1,6 +1,11 @@
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
 import type { OmpComposerPredictionController } from "./omp-composer-predictions.js";
-import type { DocumentModeSdk, DocumentModeSession } from "./omp-document-mode.js";
+import type {
+  DocumentModeSdk,
+  DocumentModeSession,
+  DocumentVibeRegistry,
+  VibeScope,
+} from "./omp-document-mode.js";
 import type {
   OmpAgentRegistry,
   OmpAsyncJob,
@@ -40,6 +45,7 @@ type BranchEntry = ReturnType<DocumentSessionManager["getBranchView"]>[number] &
   message?: OmpTuiMessage;
   customType?: string;
   attribution?: string;
+  timestamp?: string;
   details?: unknown;
 };
 
@@ -110,7 +116,22 @@ export interface Session extends DocumentModeSession, OmpInputSession {
   getContextUsage(): { tokens: number | null; contextWindow: number } | undefined;
 }
 
+export interface OmpSessionCommands {
+  getAvailableCommands(): readonly { name: string; source: "builtin" | "skill" }[];
+  submit(
+    text: string,
+    options: { isStillCurrent(): boolean },
+  ): Promise<{ output: readonly string[]; failed?: boolean }>;
+}
+
 export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
+  VibeSessionRegistry: {
+    global(): DocumentVibeRegistry & { hasActiveWork(scope: VibeScope): boolean };
+  };
+  createSessionCommands(
+    session: Session,
+    options: { confirmTeamExit(): boolean },
+  ): Promise<OmpSessionCommands>;
   ComposerPredictionController?: OmpComposerPredictionController;
   ModelsConfigFile: { getMtimeMs(): number | null; invalidate(): void };
   loadSessionSettings(cwd: string, roles?: RoleModels): Promise<OmpRoleSettings>;
@@ -140,10 +161,18 @@ export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
   ): { model?: Model; thinkingLevel?: string; explicitThinkingLevel: boolean };
   createAgentSession(options: Record<string, unknown>): Promise<{
     session: Session;
+    eventBus: OmpSubagentEventBus;
     subagentEventBus?: OmpSubagentEventBus;
   }>;
   AgentRegistry?: { global(): OmpAgentRegistry };
   EventBus: new () => OmpSubagentEventBus;
+  SessionObserverRegistry: new () => {
+    getSession(id: string): { kind: "main" | "subagent" } | undefined;
+    onChange(listener: (kind: "main" | "reset" | "lifecycle" | "progress") => void): () => void;
+    subscribeToEventBus(eventBus: OmpSubagentEventBus, subagentEventBus: OmpSubagentEventBus): void;
+    dispose(): void;
+  };
+  isSessionTreeRef(ref: { sessionFile: string | null }, rootSessionFile: string): boolean;
   getSessionsDir(): string;
   SessionManager: {
     create(cwd: string, sessionDir?: string): OmpSessionManager;

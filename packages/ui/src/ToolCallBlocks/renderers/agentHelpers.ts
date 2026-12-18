@@ -124,7 +124,12 @@ function isImplementationToolTitle(title: string): boolean {
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
-  return normalized === "agent" || normalized === "task" || normalized === "spawn_agent";
+  return (
+    normalized === "agent" ||
+    normalized === "task" ||
+    normalized === "subagent" ||
+    normalized === "spawn_agent"
+  );
 }
 
 function readAgentNameFromRecord(value: Record<string, unknown> | null): string | undefined {
@@ -170,6 +175,8 @@ export function getAgentKindLabel(
     return explicitName;
   }
 
+  // A native Task can assign several agent types, or let the runtime choose one.
+  if (toolCall.toolName === "task" && rawRecord?.v4Status !== undefined) return fallbackLabel;
   return rawRecord?.inputPreviewComplete === true ? fallbackLabel || DEFAULT_AGENT_TYPE_LABEL : "";
 }
 
@@ -222,7 +229,7 @@ export function getAgentActivityContent(toolCall: AgentToolCall) {
     return taskNotificationResult;
   }
 
-  return toolCall.content?.trim();
+  return toolCall.content?.trim() || readTextFromUnknown(toolCall.output)?.trim();
 }
 
 export function getAgentPrimaryText(toolCall: AgentToolCall, fallbackLabel: string) {
@@ -239,7 +246,7 @@ export function getAgentPrimaryText(toolCall: AgentToolCall, fallbackLabel: stri
   }
 
   if (isPlainRecord(toolCall.input)) {
-    const description = readStringField(toolCall.input, ["description"]);
+    const description = readStringField(toolCall.input, ["description", "task"]);
     if (description) {
       return description;
     }
@@ -269,12 +276,48 @@ export function getAgentPrimaryText(toolCall: AgentToolCall, fallbackLabel: stri
   return fallbackLabel;
 }
 
+function readTaskWork(input: Record<string, unknown>): string | undefined {
+  const task = readStringField(input, ["task"]);
+  if (task) return task;
+  if (!Array.isArray(input.steps)) return undefined;
+  const steps = input.steps.filter(
+    (step): step is string => typeof step === "string" && step.trim().length > 0,
+  );
+  return steps.length
+    ? steps.map((step, index) => `${index + 1}. ${step.trim()}`).join("\n")
+    : undefined;
+}
+
+/** An older named request can provide work only when its name is the actual assigned ID. */
+export function getAssignedAgentWork(input: unknown, agentId: string | undefined) {
+  if (!agentId || !isPlainRecord(input)) return undefined;
+  const tasks: unknown[] = Array.isArray(input.tasks) ? input.tasks : [input];
+  let matched: Record<string, unknown> | undefined;
+  for (const task of tasks) {
+    if (!isPlainRecord(task) || task.name !== agentId) continue;
+    if (matched) return undefined; // Ambiguous name in a batch is not an assignment key.
+    matched = task;
+  }
+  return matched ? readTaskWork(matched) : undefined;
+}
+
 export function getAgentPrompt(toolCall: AgentToolCall) {
   if (isPlainRecord(toolCall.input)) {
-    const prompt = readStringField(toolCall.input, ["prompt", "message", "description"]);
-    if (prompt) {
-      return prompt;
+    const input = toolCall.input;
+    if (Array.isArray(input.tasks)) {
+      const context = readStringField(input, ["context"]);
+      const tasks = input.tasks.flatMap((task) => {
+        if (!isPlainRecord(task)) return [];
+        const work = readTaskWork(task);
+        if (!work) return [];
+        const name = readStringField(task, ["name"]);
+        return [name ? `${name}\n\n${work}` : work];
+      });
+      return [context, ...tasks].filter(Boolean).join("\n\n") || undefined;
     }
+    const prompt =
+      readTaskWork(input) ?? readStringField(input, ["prompt", "message", "description"]);
+    if (prompt) return prompt;
   }
 
   if (typeof toolCall.input === "string" && toolCall.input.trim().length > 0) {

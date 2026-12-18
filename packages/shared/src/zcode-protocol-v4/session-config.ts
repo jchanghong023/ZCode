@@ -11,6 +11,7 @@ export const sessionConfigStateSchema = z.object({
   /** true 显式覆盖，false 继承目录默认，缺省沿用原生会话或工作流初始配置。 */
   modelOverridden: z.boolean().optional(),
   roleModels: roleModelsSchema.optional(),
+  team: z.strictObject({ enabled: z.boolean(), version: z.string().min(1) }).optional(),
   provider: z.string(),
   model: z.string(),
   thought: z.string(),

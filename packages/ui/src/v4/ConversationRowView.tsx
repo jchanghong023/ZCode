@@ -80,7 +80,7 @@ import {
 import { ToolCallBlock } from "@/ToolCallBlocks.js";
 import { resolveWorkflowRunOpenToolCallId } from "@/v4/workflowRunCardJoin.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { formatConversationSubagentStatus } from "@/v4/ConversationAgentStrip.js";
+import { ConversationSubagentSummary } from "@/v4/ConversationAgentToolCallRow.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { logger } from "@/logger.js";
 import type { AssistantPreviewCard } from "@/lib/assistantPreviewCards.js";
@@ -1746,19 +1746,9 @@ const ToolCallRowView = memo(function ToolCallRowView({
 });
 
 const SubagentRowView = memo(function SubagentRowView({ row }: { row: SubagentRow }) {
-  // subagent 行已经和 Agent/Task 工具行配对渲染；裸行只保留异常兜底摘要，
-  // 避免再生成一个“子会话”卡片或第二套下钻入口。
-  // 未配对的旧记录仍会显示在时间线上，状态用词须与子代理切换栏一致。
-  const status = formatConversationSubagentStatus(row.status, useZCodeIntl());
-  const summary = (
-    <>
-      {row.subagentType} · {status}
-      {row.summaryText ? ` — ${row.summaryText}` : ""}
-    </>
-  );
   return (
     <RowShell rowId={row.rowId}>
-      <div className="text-ui-sm text-[var(--color-foreground-subtle)]">{summary}</div>
+      <ConversationSubagentSummary row={row} />
     </RowShell>
   );
 });

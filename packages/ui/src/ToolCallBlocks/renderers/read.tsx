@@ -10,6 +10,13 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ToolLayout } from "../ToolLayout.js";
 import { ToolSnapshotFieldNotice } from "@/ToolCallBlocks/ToolSnapshotFieldNotice.js";
 import type { ToolCallBlockRenderContext } from "../shared.js";
+import {
+  readToolRecordResult,
+  toolRecordInputText,
+  toolRecordText,
+  ToolRecordTextSection,
+  ToolRecordTruncation,
+} from "./toolRecord.js";
 
 const READ_TOOL_ICON = <SearchIcon className="size-4 shrink-0 text-foreground-subtle" />;
 
@@ -253,7 +260,21 @@ export function ReadToolCallBlock(context: ToolCallBlockRenderContext) {
   const { toolCall } = toolCallNode;
   const summary = buildReadSummary(toolCall);
   const readIncomplete = toolCall.status === "failed" || toolCall.status === "stopped";
-  const excerpt = typeof toolCall.output === "string" ? toolCall.output.trim() : "";
+  const result = readToolRecordResult(context, toolRecordText(toolCall.output));
+  const excerpt =
+    result.text && (toolCall.status !== "failed" || result.text.trim() !== errorText?.trim())
+      ? result.text
+      : undefined;
+  const parameters =
+    isPlainRecord(toolCall.input) &&
+    (toolCall.input.offset !== undefined ||
+      toolCall.input.limit !== undefined ||
+      toolCall.input.start_line !== undefined ||
+      toolCall.input.end_line !== undefined)
+      ? toolRecordInputText(toolCall.input)
+      : undefined;
+  const hasDetails = Boolean(excerpt || parameters || result.truncated);
+  const emptyStatus = result.emptyLabel && intl.formatMessage({ id: result.emptyLabel });
   const canOpenPreview = summary?.entryType === "file" && Boolean(onOpenCodeViewer);
   const openFilePreview = useCallback(() => {
     if (!summary || summary.entryType !== "file" || !onOpenCodeViewer) {
@@ -282,7 +303,8 @@ export function ReadToolCallBlock(context: ToolCallBlockRenderContext) {
         toolId={toolCall.toolId}
         icon={READ_TOOL_ICON}
         showIcon={context.showIcon !== false}
-        canToggle={Boolean(excerpt)}
+        canToggle={hasDetails && (context.canToggle ?? true)}
+        forceOpen={hasDetails && (context.forceOpen ?? false)}
         kindLabel={
           readIncomplete
             ? locale === "zh-CN"
@@ -295,19 +317,31 @@ export function ReadToolCallBlock(context: ToolCallBlockRenderContext) {
         sourceLabel={context.sourceLabel}
         primaryText={primaryText}
         prioritizePrimaryText
-        statusLabel={statusLabel}
+        statusLabel={emptyStatus ?? statusLabel}
         statusTooltip={toolCall.status === "failed" ? errorText : undefined}
         showFailureStatus={toolCall.status === "failed"}
-        showStatusLabel={toolCall.status === "stopped"}
-        isRunning={isRunning}
-        title={toolCall.title}
-        content={
-          excerpt ? (
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere text-ui-sm">
-              {excerpt}
-            </pre>
-          ) : null
+        showStatusLabel={
+          Boolean(emptyStatus) || toolCall.status === "stopped" || toolCall.status === "pending"
         }
+        isRunning={isRunning}
+        title={toolCall.title ?? summary?.path}
+        renderContent={() => (
+          <div className="min-w-0 space-y-3">
+            {parameters && (
+              <ToolRecordTextSection
+                label={intl.formatMessage({ id: "chat.toolCall.mcp.parameters" })}
+                text={parameters}
+                code
+              />
+            )}
+            {excerpt && (
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere text-ui-sm">
+                {excerpt}
+              </pre>
+            )}
+            {result.truncated && <ToolRecordTruncation />}
+          </div>
+        )}
       />
       <ToolSnapshotFieldNotice
         refs={toolCall.snapshotRefs ?? []}

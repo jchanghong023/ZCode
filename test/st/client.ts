@@ -236,7 +236,7 @@ async function connectSTTransport<T extends object>(
 }
 
 type ChatAgentConnection = Awaited<ReturnType<typeof connectWebChatAgent>>;
-interface ChatSTClient {
+export interface ChatSTClient {
   services: {
     zcodeAgentService: ChatAgentConnection["agent"];
     modelSelectionService: ChatAgentConnection["models"];

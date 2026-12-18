@@ -24,6 +24,10 @@
       {%- set next_tool = "read" -%}
     {%- elif last.role == "user" and wire::user_text(content=last.content | default(value="")) == "E2E show Bash outputs." -%}
       {%- set next_tool = "bash" -%}
+    {%- elif last.role == "user" and wire::user_text(content=last.content | default(value="")) == "E2E show Eval and search results." -%}
+      {%- if wire::has_tool(tools=req.tools | default(value=[]), name="eval") == "yes" -%}
+        {%- set next_tool = "grep" -%}
+      {%- endif -%}
     {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-read" and content is containing("E2E_PARENT_TOOL_PROOF") -%}
       {%- set next_tool = "write" -%}
     {%- endif -%}
@@ -49,6 +53,18 @@
       parent-bash-failed
     {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-bash-failed" -%}
       parent-bash-done
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-grep" and content is containing("Native search evidence") -%}
+      parent-wait-first
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-wait-first" -%}
+      parent-eval
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-eval" and content is containing("E2E_EVAL_RESULT_42") -%}
+      parent-wait-last
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-wait-last" -%}
+      parent-eval-failed
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-eval-failed" and content is containing("E2E_EVAL_FAILURE_42") -%}
+      parent-eval-silent
+    {%- elif last.role == "tool" and last.tool_call_id == "e2e-parent-eval-silent" and content is containing("(no output)") -%}
+      parent-eval-done
     {%- else -%}unexpected
     {%- endif -%}
   {%- endif -%}
@@ -59,6 +75,9 @@
   {%- elif stage == "parent-write" -%}write
   {%- elif stage == "parent-edit" -%}edit
   {%- elif stage in ["parent-bash", "parent-bash-failed"] -%}bash
+  {%- elif stage == "parent-grep" -%}grep
+  {%- elif stage in ["parent-wait-first", "parent-wait-last"] -%}wait
+  {%- elif stage in ["parent-eval", "parent-eval-failed", "parent-eval-silent"] -%}eval
   {%- endif -%}
 {%- endmacro %}
 
@@ -69,6 +88,11 @@
   {%- elif stage == "parent-read-directory" -%}{"path":"parent-directory"}
   {%- elif stage == "parent-bash" -%}{"command":"cat bash-stdout.txt","description":"Read the Bash stdout fixture"}
   {%- elif stage == "parent-bash-failed" -%}{"command":"cat bash-stderr.txt >&2; exit 7","description":"Read the Bash stderr fixture and return a failure"}
+  {%- elif stage == "parent-grep" -%}{"pattern":"E2E_SEARCH_PROOF","path":"search-proof.txt"}
+  {%- elif stage in ["parent-wait-first", "parent-wait-last"] -%}{}
+  {%- elif stage == "parent-eval" -%}{"language":"js","title":"Calculate the Eval proof","code":"print(\"E2E_EVAL_RESULT_\" + (6 * 7));"}
+  {%- elif stage == "parent-eval-failed" -%}{"language":"js","title":"Report the Eval failure","code":"throw new Error(\"E2E_EVAL_FAILURE_\" + (6 * 7));"}
+  {%- elif stage == "parent-eval-silent" -%}{"language":"js","title":"Run a silent Eval cell","code":"void (6 * 7);"}
   {%- elif stage == "parent-edit" -%}
     {%- set seed_tag = self::read_tag(messages=messages, id="e2e-parent-read", path="parent-tool.txt") -%}
     {%- set output_tag = self::read_tag(messages=messages, id="e2e-parent-read-written", path="parent-tools-output.txt") -%}
@@ -96,6 +120,7 @@
     {%- else -%}VidaiMock E2E native read did not return the proof token.
     {%- endif -%}
   {%- elif stage == "parent-bash-done" -%}Both Bash commands returned.
+  {%- elif stage == "parent-eval-done" -%}Native Eval and search sequence complete.
   {%- elif stage == "unexpected" -%}Unexpected VidaiMock E2E parent tool request.
   {%- endif -%}
 {%- endmacro %}

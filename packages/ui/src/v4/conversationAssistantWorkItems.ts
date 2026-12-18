@@ -16,12 +16,25 @@ import { toolCallRowToToolCallTreeNode } from "@/v4/toolCallRowAdapter.js";
 
 export type ConversationAssistantWorkRenderItem =
   | { kind: "row"; key: string; row: AssistantWorkRow }
-  | { kind: "agentToolCall"; key: string; row: ToolCallRow; subagentRow: SubagentRow };
+  | { kind: "waitGroup"; key: string; row: ToolCallRow; waits: readonly ToolCallRow[] }
+  | {
+      kind: "taskGroup";
+      key: string;
+      row: ToolCallRow;
+      calls: readonly ToolCallRow[];
+      children: TurnToolGroups["childrenByToolRowId"];
+    }
+  | { kind: "agentToolCall"; key: string; row: ToolCallRow; subagentRows: readonly SubagentRow[] };
 
-const SUBAGENT_TOOL_NAMES = new Set(["Agent", "Task", "subagent", "vibe_spawn"]);
+const SUBAGENT_TOOL_NAMES: Readonly<Partial<Record<string, true>>> = {
+  agent: true,
+  task: true,
+  subagent: true,
+  vibe_spawn: true,
+};
 const isToolCallRow = (row: AssistantWorkRow): row is ToolCallRow => row.kind === "toolCall";
 const isAgentToolCallRow = (row: AssistantWorkRow): row is ToolCallRow =>
-  isToolCallRow(row) && SUBAGENT_TOOL_NAMES.has(row.toolName);
+  isToolCallRow(row) && SUBAGENT_TOOL_NAMES[row.toolName.toLowerCase()] === true;
 
 function shouldDeferUnclassifiedShellToolCall(row: AssistantWorkRow): boolean {
   if (!isToolCallRow(row) || (row.status !== "inputStreaming" && row.status !== "running")) {
@@ -34,80 +47,77 @@ function shouldDeferUnclassifiedShellToolCall(row: AssistantWorkRow): boolean {
   });
 }
 
-/**
- * Agent 工具行 ↔ subagent 行必须按 parentToolCallId 精确配对。
- *
- * 同一轮并发 Agent 工具的 tool call 行按模型输出顺序出现，但 SubagentSpawned
- * 事件按异步调度顺序到达；旧 FIFO 会把一个 Agent 的标题与另一个 childSessionId 拼在一起。
- * 仅对缺少新字段的历史 Agent 工具保留“同 turn 唯一剩余一对”的无歧义兼容；
- * vibe_spawn 必须有明确的 parentToolCallId，未产生子会话时保持普通工具行。
- */
-function pairSubagentRows(rows: readonly AssistantWorkRow[]): {
-  subagentByAgentToolRowId: Map<number, SubagentRow>;
-  claimedSubagentRowIds: Set<number>;
-} {
-  const subagentByAgentToolRowId = new Map<number, SubagentRow>();
-  const claimedSubagentRowIds = new Set<number>();
-  const agentToolByTurnAndCallId = new Map<string, ToolCallRow>();
-  const agentToolRows: ToolCallRow[] = [];
-  const subagentRows: SubagentRow[] = [];
-  const unpairedSubagentRows: SubagentRow[] = [];
+export interface TurnToolGroups {
+  waitsByTurn: ReadonlyMap<string, readonly ToolCallRow[]>;
+  tasksByTurn: ReadonlyMap<string, readonly ToolCallRow[]>;
+  childrenByToolRowId: ReadonlyMap<number, readonly SubagentRow[]>;
+  claimedChildRowIds: ReadonlySet<number>;
+}
 
+function isGroupedWait(row: AssistantWorkRow): row is ToolCallRow {
+  return (
+    row.kind === "toolCall" &&
+    row.toolName.toLowerCase() === "wait" &&
+    (row.status === "success" || row.status === "running" || row.status === "inputStreaming")
+  );
+}
+
+function canGroupTask(row: ToolCallRow, paired: boolean) {
+  return (
+    row.toolName.toLowerCase() === "task" &&
+    row.status !== "pendingApproval" &&
+    (paired || (row.status !== "error" && row.status !== "cancelled"))
+  );
+}
+
+export function groupTurnTools(rows: readonly AssistantWorkRow[]): TurnToolGroups | null {
+  if (
+    !rows.some(
+      (row) =>
+        (row.kind === "subagent" && row.parentToolCallId) ||
+        isGroupedWait(row) ||
+        isAgentToolCallRow(row),
+    )
+  )
+    return null;
+  const tasksByTurn = new Map<string, ToolCallRow[]>();
+  const waitsByTurn = new Map<string, ToolCallRow[]>();
+  const toolsByTurnAndCall = new Map<string, ToolCallRow>();
+  const childrenByToolRowId = new Map<number, SubagentRow[]>();
+  const claimedChildRowIds = new Set<number>();
   for (const row of rows) {
-    if (isAgentToolCallRow(row)) {
-      agentToolRows.push(row);
-      agentToolByTurnAndCallId.set(`${row.turnId}\0${row.toolCallId}`, row);
-    } else if (row.kind === "subagent") {
-      subagentRows.push(row);
+    if (isAgentToolCallRow(row)) toolsByTurnAndCall.set(`${row.turnId}\0${row.toolCallId}`, row);
+    // 等待会被文件操作、正文甚至工作段打断，按整轮归集而非只合并相邻两行。
+    if (isGroupedWait(row)) {
+      const waits = waitsByTurn.get(row.turnId);
+      if (waits) waits.push(row);
+      else waitsByTurn.set(row.turnId, [row]);
     }
   }
-  for (const row of subagentRows) {
-    if (!row.parentToolCallId) {
-      unpairedSubagentRows.push(row);
-      continue;
-    }
-    const host = agentToolByTurnAndCallId.get(`${row.turnId}\0${row.parentToolCallId}`);
-    if (host && host.turnId === row.turnId && !subagentByAgentToolRowId.has(host.rowId)) {
-      subagentByAgentToolRowId.set(host.rowId, row);
-      claimedSubagentRowIds.add(row.rowId);
-    }
+  for (const row of rows) {
+    if (row.kind !== "subagent" || !row.parentToolCallId) continue;
+    // 一个 Task 可以分配多个子代理；没有明示父调用的旧行单独显示。
+    const host = toolsByTurnAndCall.get(`${row.turnId}\0${row.parentToolCallId}`);
+    if (!host) continue;
+    const children = childrenByToolRowId.get(host.rowId);
+    if (children) children.push(row);
+    else childrenByToolRowId.set(host.rowId, [row]);
+    claimedChildRowIds.add(row.rowId);
   }
-
-  const remainingAgentToolsByTurn = new Map<string, ToolCallRow[]>();
-  for (const row of agentToolRows) {
-    if (row.toolName === "vibe_spawn" || subagentByAgentToolRowId.has(row.rowId)) continue;
-    const turnRows = remainingAgentToolsByTurn.get(row.turnId);
-    if (turnRows) {
-      turnRows.push(row);
-    } else {
-      remainingAgentToolsByTurn.set(row.turnId, [row]);
-    }
+  for (const row of toolsByTurnAndCall.values()) {
+    // 未分配到子代理的异常需要单独呈现；有回传时按子代理真实状态统计。
+    if (!canGroupTask(row, childrenByToolRowId.has(row.rowId))) continue;
+    const calls = tasksByTurn.get(row.turnId);
+    if (calls) calls.push(row);
+    else tasksByTurn.set(row.turnId, [row]);
   }
-  const unpairedSubagentsByTurn = new Map<string, SubagentRow[]>();
-  for (const row of unpairedSubagentRows) {
-    const turnRows = unpairedSubagentsByTurn.get(row.turnId);
-    if (turnRows) {
-      turnRows.push(row);
-    } else {
-      unpairedSubagentsByTurn.set(row.turnId, [row]);
-    }
-  }
-  for (const [turnId, subagentRows] of unpairedSubagentsByTurn) {
-    const toolRows = remainingAgentToolsByTurn.get(turnId);
-    if (toolRows?.length !== 1 || subagentRows.length !== 1) continue;
-    const host = toolRows[0];
-    const subagent = subagentRows[0];
-    if (!host || !subagent) continue;
-    subagentByAgentToolRowId.set(host.rowId, subagent);
-    claimedSubagentRowIds.add(subagent.rowId);
-  }
-
-  return { subagentByAgentToolRowId, claimedSubagentRowIds };
+  return { childrenByToolRowId, claimedChildRowIds, waitsByTurn, tasksByTurn };
 }
 
 export function buildAssistantWorkRenderItems(
   rows: readonly AssistantWorkRow[],
   reasoningVisibility: ConversationReasoningVisibility & { messageStreamShowTodos?: boolean },
+  groups = groupTurnTools(rows),
 ): ConversationAssistantWorkRenderItem[] {
   const visibleRows = rows.filter(
     (row) =>
@@ -119,13 +129,37 @@ export function buildAssistantWorkRenderItems(
         resolveToolCallIdentity(toolCallRowToToolCallTreeNode(row).toolCall).family !== "todo") &&
       !shouldDeferUnclassifiedShellToolCall(row),
   );
-  const { subagentByAgentToolRowId, claimedSubagentRowIds } = pairSubagentRows(visibleRows);
   const items: ConversationAssistantWorkRenderItem[] = [];
   for (const row of visibleRows) {
-    if (row.kind === "subagent" && claimedSubagentRowIds.has(row.rowId)) continue;
-    const subagentRow = isToolCallRow(row) ? subagentByAgentToolRowId.get(row.rowId) : undefined;
-    if (isToolCallRow(row) && subagentRow) {
-      items.push({ kind: "agentToolCall", key: `agent:${row.rowId}`, row, subagentRow });
+    if (row.kind === "subagent" && groups?.claimedChildRowIds.has(row.rowId)) continue;
+    if (isGroupedWait(row)) {
+      const waits = groups?.waitsByTurn.get(row.turnId);
+      if (waits && waits.length > 1) {
+        if (row.rowId === waits.at(-1)!.rowId)
+          items.push({ kind: "waitGroup", key: `wait:${waits[0]!.rowId}`, row, waits });
+        continue;
+      }
+    }
+    const subagentRows = isToolCallRow(row)
+      ? groups?.childrenByToolRowId.get(row.rowId)
+      : undefined;
+    if (groups && isToolCallRow(row) && canGroupTask(row, Boolean(subagentRows))) {
+      const calls = groups.tasksByTurn.get(row.turnId);
+      if (calls && (calls.length > 1 || (subagentRows?.length ?? 0) > 1)) {
+        if (row.rowId === calls.at(-1)!.rowId) {
+          items.push({
+            kind: "taskGroup",
+            key: `task:${calls[0]!.rowId}`,
+            row,
+            calls,
+            children: groups.childrenByToolRowId,
+          });
+        }
+        continue;
+      }
+    }
+    if (isToolCallRow(row) && subagentRows) {
+      items.push({ kind: "agentToolCall", key: `agent:${row.rowId}`, row, subagentRows });
     } else {
       items.push({ kind: "row", key: `row:${row.rowId}`, row });
     }
@@ -159,7 +193,7 @@ export function groupConsecutiveAssistantSummaries(
   let current: (typeof groups)[number] | undefined;
   for (const item of items) {
     const summary =
-      item.kind !== "agentToolCall" &&
+      item.kind === "row" &&
       (item.row.kind === "reasoning" || getAssistantSummaryToolCategory(item.row) !== null);
     if (!summary) {
       groups.push({ key: item.key, items: [item] });
@@ -260,12 +294,13 @@ export function formatAssistantSummaryStatistics(
 export function getAssistantSummaryTailRowId(
   rows: readonly ConversationRow[],
   visibility: ConversationReasoningVisibility & { messageStreamShowTodos?: boolean },
+  groups?: TurnToolGroups | null,
 ): number | undefined {
   if (rows.at(-1)?.kind === "userInput") return undefined;
   const workRows = rows.filter(
     (row): row is AssistantWorkRow => row.kind !== "turnHeader" && row.kind !== "userInput",
   );
-  return buildAssistantWorkRenderItems(workRows, visibility).at(-1)?.row.rowId;
+  return buildAssistantWorkRenderItems(workRows, visibility, groups).at(-1)?.row.rowId;
 }
 
 /** 活动摘要与结构闭合分别派生，不能把暂时没有活动项误判为闭合。 */

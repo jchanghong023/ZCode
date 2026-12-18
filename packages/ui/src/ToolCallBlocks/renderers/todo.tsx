@@ -139,12 +139,21 @@ export function TodoToolCallBlock(context: ToolCallBlockRenderContext) {
       toolId={toolCall.toolId}
       icon={TODO_TOOL_ICON}
       showIcon={context.showIcon !== false}
-      canToggle={context.canToggle ?? true}
+      canToggle={
+        context.canToggle ??
+        Boolean(
+          plan?.length ||
+          context.childToolList ||
+          toolCall.snapshotRefs?.length ||
+          toolCall.output ||
+          toolCall.input,
+        )
+      }
       forceOpen={context.forceOpen ?? false}
       kindLabel={kindLabel}
       sourceLabel={context.sourceLabel}
       primaryText={primaryTextNode}
-      secondaryText={secondaryTextNode}
+      secondaryText={toolCall.status === "failed" ? undefined : secondaryTextNode}
       statusLabel={toolCall.status === "failed" ? context.statusLabel : undefined}
       statusTooltip={toolCall.status === "failed" ? context.errorText : undefined}
       showFailureStatus={toolCall.status === "failed"}

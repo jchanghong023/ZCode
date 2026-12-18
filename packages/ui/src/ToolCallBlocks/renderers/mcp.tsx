@@ -22,6 +22,12 @@ import {
 import { ToolLayout } from "@/ToolCallBlocks/ToolLayout.js";
 import { ToolSnapshotFieldNotice } from "@/ToolCallBlocks/ToolSnapshotFieldNotice.js";
 import type { ToolCallBlockRenderContext } from "@/ToolCallBlocks/shared.js";
+import {
+  readToolRecordResult,
+  toolRecordInputText,
+  toolRecordText,
+  ToolRecordTruncation,
+} from "./toolRecord.js";
 
 interface McpToolPresentation {
   kind: "mcp_tool";
@@ -45,26 +51,6 @@ function looksLikeJson(value: string): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-function isCompactResult(value: string): boolean {
-  const trimmed = value.trim();
-  return (
-    trimmed.length > 0 &&
-    trimmed.length <= COMPACT_RESULT_MAX_LENGTH &&
-    !trimmed.includes("\n") &&
-    !looksLikeJson(trimmed)
-  );
-}
-
-function stringifyMcpResult(value: unknown): string | undefined {
-  if (typeof value === "string") return value;
-  if (value === undefined || value === null) return undefined;
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
   }
 }
 
@@ -126,7 +112,14 @@ export function readMcpToolPresentation(
     const display = (raw as Record<string, unknown>).display;
     if (isMcpToolPresentation(display)) return display;
   }
-  return readLegacyMcpToolPresentation(context.toolCallNode.toolCall.toolName);
+  const { toolName } = context.toolCallNode.toolCall;
+  // OMP 的单下划线分隔符也可出现在服务和操作名中；历史没有 discovery 时不能猜分界。
+  return (
+    readLegacyMcpToolPresentation(toolName) ??
+    (toolName?.startsWith("mcp__") && toolName.length > 5
+      ? { kind: "mcp_tool", toolName: toolName.slice(5) }
+      : null)
+  );
 }
 
 export function formatMcpIdentifier(value: string): string {
@@ -175,11 +168,28 @@ export function McpToolCallBlock(context: ToolCallBlockRenderContext) {
   const wrapLinesLabel = intl.formatMessage({ id: "chat.toolCall.mcp.wrapLines" });
   const descriptionLabel = intl.formatMessage({ id: "chat.toolCall.mcp.description" });
   const parametersLabel = intl.formatMessage({ id: "chat.toolCall.mcp.parameters" });
-  const hasCallDetails = Boolean(presentation?.description || toolCall.input !== undefined);
-  const resultText = stringifyMcpResult(toolCall.output);
-  const visibleError =
-    toolCall.status === "failed" ? (toolCall.error ?? context.errorText) : undefined;
-  const isSummaryOnlyLifecycle = toolCall.status === "pending" || toolCall.status === "stopped";
+  const parameters = toolRecordInputText(toolCall.input);
+  const hasCallDetails = Boolean(presentation?.description || parameters);
+  const result = readToolRecordResult(context, toolRecordText(toolCall.output));
+  const failed = toolCall.status === "failed";
+  const visibleError = failed ? (context.errorText ?? toolCall.error) : undefined;
+  const resultText =
+    result.text && (!failed || result.text.trim() !== visibleError?.trim())
+      ? result.text
+      : undefined;
+  const resultIsJson = Boolean(resultText && looksLikeJson(resultText));
+  const compactResult = Boolean(
+    resultText &&
+    !resultIsJson &&
+    resultText.trim().length <= COMPACT_RESULT_MAX_LENGTH &&
+    !resultText.includes("\n"),
+  );
+  const hasDetails = Boolean(
+    resultText ||
+    result.truncated ||
+    (toolCall.status !== "pending" && (hasCallDetails || toolCall.snapshotRefs?.length)),
+  );
+  const emptyStatus = result.emptyLabel && intl.formatMessage({ id: result.emptyLabel });
   // R7：运行中且 agent 投影了 MCP 进度时，摘要行显示细进度条 + message；终态由投影清除。
   const progress = toolCall.status === "in_progress" ? readToolCallProgress(toolCall.raw) : null;
   const stoppedSummaryStatus =
@@ -196,17 +206,7 @@ export function McpToolCallBlock(context: ToolCallBlockRenderContext) {
       // MCP 详情之前先展示 description 和参数，用户展开后仍像 API 调试器。
       // 参考 BUA，把结果作为一级内容；调用元数据收进透明的二级折叠区。
       <div className="mb-2 space-y-3 py-1" data-testid="mcp-expanded-content">
-        {visibleError ? (
-          <section className="space-y-1.5">
-            <h4 className="text-ui-base font-medium text-destructive">{resultLabel}</h4>
-            <p
-              className="whitespace-pre-wrap break-words rounded-lg bg-destructive/10 px-3 py-2 text-ui-base text-destructive"
-              data-testid="mcp-error-surface"
-            >
-              {visibleError}
-            </p>
-          </section>
-        ) : resultText && isCompactResult(resultText) ? (
+        {resultText && compactResult ? (
           <p
             className="break-words rounded-xl border border-border bg-card px-3 py-2 text-ui-base text-foreground-subtle"
             data-testid="mcp-result-surface"
@@ -222,8 +222,8 @@ export function McpToolCallBlock(context: ToolCallBlockRenderContext) {
               appTheme={context.theme}
               className="bg-card"
               code={resultText}
-              enableSyntaxHighlighting={looksLikeJson(resultText)}
-              language={looksLikeJson(resultText) ? "json" : "log"}
+              enableSyntaxHighlighting={resultIsJson}
+              language={resultIsJson ? "json" : "log"}
               renderMermaid={false}
               style={COLLAPSIBLE_CODE_LAYOUT_STYLE}
               wrapLongLines
@@ -241,18 +241,8 @@ export function McpToolCallBlock(context: ToolCallBlockRenderContext) {
               </CodeBlockHeader>
             </CodeBlock>
           </div>
-        ) : toolCall.status === "pending" ? (
-          <p
-            className="break-words rounded-xl border border-border bg-card px-3 py-2 text-ui-base text-foreground-subtle"
-            data-testid="mcp-pending-surface"
-          >
-            {context.statusLabel}
-          </p>
-        ) : (
-          // 无 result 的 pending/running/stopped MCP 展开后 ToolCallBody 为空，
-          // 用户无法判断当前阶段。这里沿用 summary 的国际化状态，不另造生命周期文案。
-          <p className="text-ui-base text-foreground-subtle">{context.statusLabel}</p>
-        )}
+        ) : null}
+        {result.truncated && <ToolRecordTruncation />}
         {hasCallDetails ? (
           <Collapsible className="group/details">
             <CollapsibleTrigger asChild>
@@ -278,7 +268,7 @@ export function McpToolCallBlock(context: ToolCallBlockRenderContext) {
                     </p>
                   </section>
                 ) : null}
-                {toolCall.input !== undefined ? (
+                {parameters ? (
                   <section className="space-y-1.5">
                     <h4 className="text-ui-sm font-medium text-foreground-subtlest">
                       {parametersLabel}
@@ -286,8 +276,8 @@ export function McpToolCallBlock(context: ToolCallBlockRenderContext) {
                     <div className="max-h-72 overflow-auto rounded-xl border border-border bg-card">
                       <CodeBlock
                         appTheme={context.theme}
-                        code={JSON.stringify(toolCall.input, null, 2)}
-                        language="json"
+                        code={parameters}
+                        language={typeof toolCall.input === "string" ? "log" : "json"}
                       />
                     </div>
                   </section>
@@ -308,17 +298,20 @@ export function McpToolCallBlock(context: ToolCallBlockRenderContext) {
     ),
     [
       callDetailsLabel,
+      compactResult,
       copyResultLabel,
-      context,
+      context.theme,
       descriptionLabel,
       handleLoadFullToolCallFields,
       hasCallDetails,
+      parameters,
       parametersLabel,
       presentation?.description,
+      result.truncated,
+      resultIsJson,
       resultLabel,
       resultText,
       toolCall,
-      visibleError,
       wrapLinesLabel,
     ],
   );
@@ -330,21 +323,18 @@ export function McpToolCallBlock(context: ToolCallBlockRenderContext) {
       toolId={toolCall.toolId}
       icon={MCP_TOOL_ICON}
       showIcon={context.showIcon !== false}
-      // Pending / stopped 没有可消费结果，展开只会重复状态或暴露诊断参数。
-      // 即使父层请求 forceOpen，也必须遵守这两个生命周期的 summary-only 语义。
-      canToggle={!isSummaryOnlyLifecycle && (context.canToggle ?? true)}
-      forceOpen={!isSummaryOnlyLifecycle && (context.forceOpen ?? false)}
+      canToggle={hasDetails && (context.canToggle ?? true)}
+      forceOpen={hasDetails && (context.forceOpen ?? false)}
       kindLabel="MCP"
       kindDetail={
         serverLabel ? <span className="text-foreground-subtle">{serverLabel}</span> : undefined
       }
       primaryText={toolLabel}
-      // Pending/Running/Completed 都是正常生命周期，不在摘要重复状态；Stopped 是异常终态，
-      // 状态作为独立节点交给公共 gap 分隔；Failed 使用专用错误状态槽位。
       secondaryText={stoppedSummaryStatus}
-      statusLabel={failedSummaryStatus}
-      statusTooltip={toolCall.status === "failed" ? context.errorText : undefined}
-      showFailureStatus={toolCall.status === "failed"}
+      statusLabel={failedSummaryStatus ?? emptyStatus ?? context.statusLabel}
+      showStatusLabel={Boolean(emptyStatus) || toolCall.status === "pending"}
+      statusTooltip={visibleError}
+      showFailureStatus={failed}
       isRunning={context.isRunning}
       title={presentation.description ?? presentation.toolName}
       renderContent={renderContent}

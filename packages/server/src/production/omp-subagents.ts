@@ -15,7 +15,6 @@ import {
   OmpSubagentUnavailable,
   type OmpSubagentInput,
 } from "./omp-child-input.js";
-import type { OmpDocumentModeLease } from "./omp-discussion-turn.js";
 import {
   actualChildModel,
   modelFromChildEvent,
@@ -31,33 +30,25 @@ import {
   watchChatWork,
   watchOmpChildStatus,
   type OmpAgentRef,
-  type OmpAsyncJob,
   type OmpEvent,
   type OmpSubagentEventBus,
-  type OmpWakeState,
 } from "./omp-native-events.js";
-import type { OmpTurn } from "./omp.js";
+import type { OmpTurn, OmpParentOwner, ScoutUpdate, ScoutAssignment } from "./omp-turn.js";
 import type { SdkModules, Session } from "./omp-sdk.js";
 import type { trackSharedProjection } from "./shared-chat-journal.js";
 import { projectTranscript, type TuiChatSource } from "./tui-chat-history.js";
-import { isResearchAgent, type ResearchAgentName } from "./research-agent.js";
+import { liveOmpTeamEnabled } from "./omp-usage.js";
+import { teamJournalWorkers } from "./omp-worker-history.js";
+import { isResearchAgent } from "./research-agent.js";
 
 export { OmpSubagentUnavailable, type OmpSubagentInput } from "./omp-child-input.js";
 
 export type OmpJournal = { file: string; nativeId?: string };
 export type SubagentAssignment = {
   agentId: string;
-  parentToolCallId: string;
+  parentToolCallId?: string;
   ambiguous: boolean;
   scout?: boolean;
-};
-
-type ScoutAssignment = ScoutUpdate & { agentId: string; nativeId: string };
-export type ScoutUpdate = {
-  status: SubagentRow["status"];
-  turnId: string;
-  parentToolCallId: string;
-  agent?: ResearchAgentName;
 };
 
 function scoutKey(sessionId: string, turnId: string, callId: string) {
@@ -69,29 +60,6 @@ export interface OmpSubagentTarget extends SubagentAssignment {
   sessionId: string;
   journal: OmpJournal;
   tui: boolean;
-}
-
-export interface OmpParentOwner {
-  key: string;
-  scope: OmpTurn["scope"];
-  sessionId: string;
-  nativeId: string;
-  file: string;
-  cwd: string;
-  session: Session & OmpWakeState;
-  bus?: OmpSubagentEventBus;
-  children: Map<string, { parentToolCallId: string; status?: SubagentRow["status"] }>;
-  scouts?: Map<string, ScoutAssignment>;
-  scoutFrames?: Map<string, SubagentRow["status"]>;
-  scoutJobs?: Map<string, OmpAsyncJob>;
-  onScout?: OmpTurn["onScout"];
-  documentMode?: OmpDocumentModeLease;
-  pendingChildren: Map<string, () => void>;
-  detach(): void;
-  inUse(): boolean;
-  active: boolean;
-  closing?: Promise<void>;
-  prediction?: { cancel(): void };
 }
 
 export function sameJournal(file: string, expected: string): Promise<boolean> | true {
@@ -114,7 +82,9 @@ export class OmpSubagents {
     return this.owners.get(key);
   }
 
-  resumeTurn(owner: OmpParentOwner): void {
+  resumeTurn(owner: OmpParentOwner, turn: OmpTurn): void {
+    if (turn.onWorker) owner.onWorker = turn.onWorker;
+    if (turn.onChildModel) owner.onChildModel = turn.onChildModel;
     owner.prediction?.cancel();
     delete owner.prediction;
     owner.active = true;
@@ -185,8 +155,28 @@ export class OmpSubagents {
         }
         return;
       }
-      if (typeof frame.parentToolCallId !== "string") return;
       const previous = children.get(frame.id);
+      // eval/workpool 的真实分配没有父工具 ID。只接纳当前父日志的直接子会话，
+      // 订阅跟随原生父会话，不能在前台回复结束时漏掉后来取得空位的工作者。
+      if (frame.parentToolCallId === undefined && owner.scope === "chat") {
+        if (
+          !owner.onWorker ||
+          previous?.parentToolCallId ||
+          typeof frame.agent !== "string" ||
+          typeof frame.sessionFile !== "string" ||
+          !scoutId.test(frame.id) ||
+          relative(frame.sessionFile, scoutFile(file, frame.id)) ||
+          !this.isOwnerJournal(owner) ||
+          (!status && frame.status !== "started")
+        )
+          return;
+        if (!previous && !this.nativeChild(owner, frame.id)) return;
+        children.set(frame.id, { status });
+        owner.onWorker(frame.id, frame.agent, status ?? "running", nativeId);
+        turn.onChatWorkChanged?.();
+        return;
+      }
+      if (typeof frame.parentToolCallId !== "string") return;
       if (!previous || previous.parentToolCallId !== frame.parentToolCallId || status)
         children.set(frame.id, { parentToolCallId: frame.parentToolCallId, status });
       turn.onChatWorkChanged?.();
@@ -205,11 +195,11 @@ export class OmpSubagents {
       if (!ref?.sessionFile || relative(ref.sessionFile, scoutFile(file, id))) return;
       const model = modelFromChildEvent(event);
       const call = scout?.parentToolCallId ?? task?.parentToolCallId;
-      if (model && call) {
+      if (model && (call || task)) {
         const key = JSON.stringify([call, id]);
         if (models.get(key) !== model) {
           models.set(key, model);
-          turn.onChildModel?.(call, id, model, Boolean(scout));
+          owner.onChildModel?.(call, id, model, Boolean(scout), nativeId);
         }
       }
       if (!scout || event.type !== "message_end") return;
@@ -225,11 +215,21 @@ export class OmpSubagents {
       session,
       bus,
       children,
+      onWorker: turn.onWorker,
+      onChildModel: turn.onChildModel,
+      ...(turn.scope === "chat" && turn.personalChat && {
+        hasTeamWork: () => {
+          if (!liveOmpTeamEnabled(session)) return false;
+          const registry = this.sdk.VibeSessionRegistry.global();
+          return registry.hasActiveWork(registry.ownerScope(this.sdk.vibeParentSession(session)));
+        },
+      }),
       pendingChildren: new Map(),
       scouts,
       onScout: turn.onScout,
       scoutFrames,
       detach: () => {
+        owner.chatRates?.dispose();
         offLifecycle();
         offMessages?.();
         offRoster?.();
@@ -246,6 +246,16 @@ export class OmpSubagents {
     );
     this.owners.set(turn.key, owner);
     return owner;
+  }
+
+  rebindTeamWorkers(owner: OmpParentOwner): void {
+    if (!liveOmpTeamEnabled(owner.session) || !this.isOwnerJournal(owner)) return;
+    for (const [id] of teamJournalWorkers(owner.session.sessionManager, owner.nativeId)) {
+      if (owner.children.has(id)) continue;
+      const ref = this.nativeChild(owner, id);
+      if (ref?.sessionFile && !relative(ref.sessionFile, scoutFile(owner.file, id)))
+        owner.children.set(id, {});
+    }
   }
 
   private isOwnerJournal(owner: OmpParentOwner) {
@@ -430,7 +440,11 @@ export class OmpSubagents {
     owner.active = false;
     if (owner.prediction) return;
     // 浏览器刷新会短暂清空订阅，但 OMP 后台作业仍依赖同一个原生父会话。
-    if (completed && this.isOwnerJournal(owner) && ompHasPendingWork(owner.session)) {
+    if (
+      completed &&
+      this.isOwnerJournal(owner) &&
+      (ompHasPendingWork(owner.session) || owner.hasTeamWork?.())
+    ) {
       if (owner.documentMode) this.keepScoutWarm(owner);
       return;
     }
@@ -498,7 +512,8 @@ export class OmpSubagents {
         Math.max(0, Math.trunc(childInfo.birthtimeMs)),
         {
           childTranscript: true,
-          showBashOutput: target.scope === "chat",
+          personal: target.scope === "chat",
+          filePreviewRoot: manager.getHeader()?.cwd,
           live,
         },
       );
@@ -519,14 +534,15 @@ export class OmpSubagents {
     return getOwnedOmpChild(this.sdk.AgentRegistry?.global(), owner, agentId);
   }
 
-  private async targetOwner(target: OmpSubagentTarget, knownIdentity?: OmpSubagentIdentity) {
+  private assignedOwner(target: OmpSubagentTarget) {
     let owner: OmpParentOwner | undefined;
     for (const candidate of this.owners.values()) {
+      const child = (target.scout ? candidate.scouts : candidate.children)?.get(target.agentId);
       if (
         candidate.scope === target.scope &&
         candidate.sessionId === target.sessionId &&
-        (target.scout ? candidate.scouts : candidate.children)?.get(target.agentId)
-          ?.parentToolCallId === target.parentToolCallId &&
+        child &&
+        child.parentToolCallId === target.parentToolCallId &&
         (target.journal.nativeId === undefined || candidate.nativeId === target.journal.nativeId) &&
         !candidate.closing &&
         !candidate.session.isDisposed
@@ -535,6 +551,11 @@ export class OmpSubagents {
         break;
       }
     }
+    return owner;
+  }
+
+  private async targetOwner(target: OmpSubagentTarget, knownIdentity?: OmpSubagentIdentity) {
+    const owner = this.assignedOwner(target);
     if (!owner) return;
     const identity = knownIdentity ?? (await this.subagentIdentity(target));
     if (
@@ -559,6 +580,29 @@ export class OmpSubagents {
   async subagentCapability(
     target: OmpSubagentTarget,
   ): Promise<{ canSend: boolean; status?: SubagentRow["status"]; actualModel?: string }> {
+    // 工作池每次启停都会刷新整份名册。名册读取只查原生登记，不能为每个工作者
+    // 重开一次父子日志；点开对话和发送仍由 openSubagentTranscript 核实文件归属。
+    if (target.parentToolCallId === undefined) {
+      const owner = this.assignedOwner(target);
+      const ref = owner && this.nativeChild(owner, target.agentId);
+      if (
+        !owner ||
+        !ref?.sessionFile ||
+        target.ambiguous ||
+        !this.isOwnerJournal(owner) ||
+        relative(owner.file, target.journal.file) ||
+        relative(ref.sessionFile, scoutFile(owner.file, target.agentId))
+      )
+        return { canSend: false };
+      const recorded = owner.children.get(target.agentId)?.status;
+      const streaming = ref.session?.agent?.state.streamMessage;
+      return {
+        canSend: this.canPromptChild(owner, ref, false),
+        status: projectOmpChildStatus(ref, recorded, false),
+        actualModel:
+          (streaming && actualChildModel([streaming])) || actualChildModel(ref.session?.messages ?? []),
+      };
+    }
     const opened = await openSubagentTranscript(this.sdk, this.store.root, target);
     if (!opened) return { canSend: false };
     try {
@@ -627,7 +671,10 @@ export class OmpSubagents {
   async disposeOwner(key: string, owner: OmpParentOwner, unusedOnly = false) {
     if (this.owners.get(key) !== owner) return;
     return (owner.closing ??= Promise.resolve().then(async () => {
-      if (unusedOnly && (owner.active || owner.inUse() || ompHasPendingWork(owner.session))) {
+      if (
+        unusedOnly &&
+        (owner.active || owner.inUse() || ompHasPendingWork(owner.session) || owner.hasTeamWork?.())
+      ) {
         owner.closing = undefined;
         return;
       }
@@ -669,7 +716,8 @@ export class OmpSubagents {
     const assignment = owner.children.get(identity.agentId);
     const liveTask =
       !target.scout &&
-      assignment?.parentToolCallId === target.parentToolCallId &&
+      assignment !== undefined &&
+      assignment.parentToolCallId === target.parentToolCallId &&
       assignment.status === undefined;
 
     const matchesChild = () =>

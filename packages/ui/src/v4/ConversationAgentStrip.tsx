@@ -12,14 +12,14 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
-import { orderAgents, visibleAgentCount } from "./agentStripLayout.js";
+import { fitAgentPrefix, orderAgents, visibleAgentCount } from "./agentStripLayout.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 export interface ConversationAgentItem {
   id: string;
   label: string;
   actualModel?: string;
-  failureReason?:SubagentRow["failureReason"];
+  failureReason?: SubagentRow["failureReason"];
   taskName?: string;
   status: SubagentRow["status"];
   /** Server-reported capability; connection and interaction still gate sending. */
@@ -62,15 +62,22 @@ export const UNKNOWN_SUBAGENT_STATUS_LABEL = "状态未知";
 
 export function formatConversationSubagentStatus(
   status: SubagentRow["status"],
-  { intl }: ReturnType<typeof useZCodeIntl>,
+  { intl, locale }: ReturnType<typeof useZCodeIntl>,
 ): string {
-  if (status === "unknown") return UNKNOWN_SUBAGENT_STATUS_LABEL;
+  if (status === "unknown") return locale === "zh-CN" ? UNKNOWN_SUBAGENT_STATUS_LABEL : "Unknown";
   return intl.formatMessage({ id: SUBAGENT_STATUS_MESSAGE[status] });
 }
 
 const AGENT_BUTTON_CLASS = "min-w-0 aria-pressed:bg-selected";
 const STATUS_CLASS =
   "text-ui-caption font-normal text-foreground-subtle group-aria-pressed/button:text-foreground";
+
+const NAME_WIDTH = {
+  inline: "max-w-[8ch] shrink-0",
+  minimum: "max-w-[6ch] shrink-0",
+  compact: "min-w-0 max-w-[12ch]",
+  menu: "min-w-[2ch] flex-1",
+};
 
 export function ConversationAgentStrip({
   agents,
@@ -87,6 +94,7 @@ export function ConversationAgentStrip({
   const [open, setOpen] = useState(false);
   const [layout, setLayout] = useState({
     count: 0,
+    compact: false,
     details: false,
     activity: false,
     menuDetails: false,
@@ -95,21 +103,27 @@ export function ConversationAgentStrip({
   const zh = messages.locale === "zh-CN";
   const { intl } = messages;
   const parentLabel = zh ? "主代理" : "Main agent";
-  const waiting =
-    foregroundRunning &&
-    parentRows?.some(
-      (row) =>
-        row.kind === "toolCall" &&
-        row.toolName.toLowerCase() === "vibe_wait" &&
-        row.status === "running",
-    );
-  const parentActivity = waiting
-    ? intl.formatMessage({ id: "chat.agentStrip.waiting" })
-    : foregroundRunning
-      ? intl.formatMessage({ id: "chat.agentStrip.running" })
-      : runningSubagents > 0
-        ? intl.formatMessage({ id: "chat.agentStrip.background" }, { count: runningSubagents })
-        : undefined;
+  const wait = foregroundRunning
+    ? parentRows?.findLast(
+        (row) =>
+          row.kind === "toolCall" &&
+          row.status === "running" &&
+          /^(?:vibe_)?wait$/i.test(row.toolName),
+      )
+    : undefined;
+  const parentActivity =
+    wait?.kind === "toolCall"
+      ? intl.formatMessage({
+          id:
+            wait.toolName.toLowerCase() === "vibe_wait"
+              ? "chat.agentStrip.waiting"
+              : "chat.toolCall.fallback.waiting",
+        })
+      : foregroundRunning
+        ? intl.formatMessage({ id: "chat.agentStrip.running" })
+        : runningSubagents > 0
+          ? intl.formatMessage({ id: "chat.agentStrip.background" }, { count: runningSubagents })
+          : undefined;
   const more = (n: number) => (zh ? "其余 " + n + " 个" : n + " more");
   const items = ordered.map((agent) => {
     const status = formatConversationSubagentStatus(agent.status, messages);
@@ -139,7 +153,7 @@ export function ConversationAgentStrip({
     if (!root || !track) return;
     const measure = () => {
       const gap = parseFloat(getComputedStyle(root).columnGap) || 0;
-      const [small = 0, large = 0, ...widths] = Array.from(
+      const [small = 0, large = 0, firstMinimum = 0, ...widths] = Array.from(
         track.children,
         (child) => child.getBoundingClientRect().width + gap,
       );
@@ -150,9 +164,14 @@ export function ConversationAgentStrip({
       const moreWidths = widths.slice(n * 2);
       const fit = (parent: number, children: number[]) =>
         visibleAgentCount(available - parent + gap, children, moreWidths);
-      const count = fit(small, minimal);
-      const activity = count > 0 && fit(large, minimal) === count;
-      const details = count > 0 && fit(activity ? large : small, detailed) === count;
+      const { count, compact } = fitAgentPrefix(
+        available - small + gap,
+        minimal,
+        moreWidths,
+        firstMinimum,
+      );
+      const activity = count > 0 && !compact && fit(large, minimal) === count;
+      const details = count > 0 && !compact && fit(activity ? large : small, detailed) === count;
       // 浮层与整栏等宽，两边各有 1px 边框和 p-1 内边距。
       const menuDetails = detailed
         .slice(count)
@@ -160,11 +179,12 @@ export function ConversationAgentStrip({
       if (count === n) setOpen(false);
       setLayout((old) =>
         old.count === count &&
+        old.compact === compact &&
         old.activity === activity &&
         old.details === details &&
         old.menuDetails === menuDetails
           ? old
-          : { count, activity, details, menuDetails },
+          : { count, compact, activity, details, menuDetails },
       );
     };
     measure();
@@ -186,16 +206,22 @@ export function ConversationAgentStrip({
     onSelect(id);
   };
   const title = zh ? "代理对话" : "Agent conversations";
-  function content(item: (typeof items)[number], details = false, flexible = false) {
+  function content(
+    item: (typeof items)[number],
+    details = false,
+    mode: keyof typeof NAME_WIDTH = "inline",
+  ) {
     const Icon = SUBAGENT_ICON[item.status];
     return (
       <>
         <Icon aria-hidden="true" />
-        <span className={flexible ? "min-w-[2ch] flex-1 truncate text-left" : "shrink-0"}>
-          {item.name}
-        </span>
+        <span className={`${NAME_WIDTH[mode]} truncate text-left`}>{item.name}</span>
         {details && item.taskName && <span className={STATUS_CLASS}>{item.label}</span>}
-        <span className="min-w-0 truncate text-ui-caption text-foreground">{item.model}</span>
+        <span
+          className={`${mode === "compact" ? "shrink-0" : "min-w-0 truncate"} text-ui-caption text-foreground`}
+        >
+          {item.model}
+        </span>
         {details && <span className={STATUS_CLASS}>{item.statusText}</span>}
       </>
     );
@@ -231,6 +257,9 @@ export function ConversationAgentStrip({
               </Button>
               <Button type="button" variant="ghost">
                 {parent(true)}
+              </Button>
+              <Button type="button" variant="ghost">
+                {content(items[0]!, false, "minimum")}
               </Button>
               {items.map((item) => (
                 <Button key={item.id} type="button" variant="ghost">
@@ -272,13 +301,17 @@ export function ConversationAgentStrip({
               key={item.id}
               type="button"
               variant="ghost"
-              className={AGENT_BUTTON_CLASS}
+              className={
+                layout.compact
+                  ? AGENT_BUTTON_CLASS + " flex-1 shrink justify-start"
+                  : AGENT_BUTTON_CLASS
+              }
               aria-label={item.fullLabel}
               title={item.fullLabel}
               aria-pressed={item.id === selectedAgentId}
               onClick={() => choose(item.id)}
             >
-              {content(item, layout.details)}
+              {content(item, layout.details, layout.compact ? "compact" : "inline")}
             </Button>
           ))}
           {hidden.length > 0 && (
@@ -300,7 +333,7 @@ export function ConversationAgentStrip({
                   {shown.length ? (
                     more(hidden.length)
                   ) : selected ? (
-                    content(selected, false, true)
+                    content(selected, false, "menu")
                   ) : (
                     <span className="truncate">{summary}</span>
                   )}
@@ -334,7 +367,7 @@ export function ConversationAgentStrip({
                     aria-pressed={item.id === selectedAgentId}
                     onClick={() => choose(item.id)}
                   >
-                    {content(item, layout.menuDetails, true)}
+                    {content(item, layout.menuDetails, "menu")}
                   </Button>
                 ))}
               </PopoverContent>

@@ -53,7 +53,6 @@ function ToolCallBlockComponent({
   showReadOnlyFilePreview = false,
   disableSummaryContentAnimation = false,
   animateDiffCountOnMount = false,
-  agentSummaryAction,
   authoritativeAgentType,
 }: {
   toolCallNode: TaskChatToolCallTreeNode;
@@ -91,7 +90,6 @@ function ToolCallBlockComponent({
   showReadOnlyFilePreview?: boolean;
   disableSummaryContentAnimation?: boolean;
   animateDiffCountOnMount?: boolean;
-  agentSummaryAction?: ToolCallBlockRenderContext["agentSummaryAction"];
   authoritativeAgentType?: ToolCallBlockRenderContext["authoritativeAgentType"];
 }) {
   const presentationCapabilities = useToolPresentationHostCapabilities();
@@ -133,7 +131,10 @@ function ToolCallBlockComponent({
   );
   const isRunning = isCompactToolCallRunningState(toolState);
   const statusLabel = intl.formatMessage({
-    id: getCompactToolCallStatusMessageId(toolState, toolCall.status),
+    id:
+      toolCall.backgrounded && toolCall.status === "in_progress"
+        ? "chat.toolCall.status.background"
+        : getCompactToolCallStatusMessageId(toolState, toolCall.status),
   });
   const errorText = getToolCallErrorText(toolCall);
   const isCurrentAgentToolCall = isAgentToolCall(toolCall);
@@ -214,7 +215,6 @@ function ToolCallBlockComponent({
       showTodoToolCalls,
       disableSummaryContentAnimation,
       animateDiffCountOnMount,
-      agentSummaryAction,
       authoritativeAgentType,
       onOpenCodeViewer: toolPreviewCodeViewer,
       onOpenFileLink,
@@ -234,7 +234,6 @@ function ToolCallBlockComponent({
     }),
     [
       isOfficeMode,
-      agentSummaryAction,
       authoritativeAgentType,
       childToolList,
       codePreviewSettings,

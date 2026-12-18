@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import type { SubagentRow } from "@zcode/shared/zcode-protocol-v4";
-import type { OmpParentOwner } from "./omp-subagents.js";
+import type { OmpParentOwner } from "./omp-turn.js";
 import type { OmpTuiMessage } from "./tui-chat-history.js";
 import { isOmpUserSkillMessage } from "./omp-skill-command.js";
 import { isResearchAgent } from "./research-agent.js";
@@ -111,6 +111,7 @@ export interface OmpAgentRef {
 
 export interface OmpAgentRegistry {
   get(id: string): OmpAgentRef | undefined;
+  list(): readonly OmpAgentRef[];
   onChange(listener: (event: { type: string; ref: OmpAgentRef }) => void): () => void;
 }
 
@@ -149,7 +150,12 @@ export function watchChatWork(
   if (owner.scope !== "chat") return;
   const check = () => {
     changed?.();
-    if (!owner.active && !owner.inUse() && !ompHasPendingWork(owner.session))
+    if (
+      !owner.active &&
+      !owner.inUse() &&
+      !ompHasPendingWork(owner.session) &&
+      !owner.hasTeamWork?.()
+    )
       void release().catch(() => {});
   };
   const offWake = owner.session.subscribeWakeState?.(check);
@@ -175,6 +181,7 @@ export function hasOmpBackgroundWork(
   if (
     session.runStartedAt !== undefined ||
     ompHasPendingWork(session) ||
+    owner.hasTeamWork?.() ||
     owner.pendingChildren.size
   )
     return true;

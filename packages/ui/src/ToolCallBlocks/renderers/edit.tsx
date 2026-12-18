@@ -20,11 +20,6 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 const EDIT_TOOL_ICON = <PencilIcon className="size-4 shrink-0 text-foreground-subtle" />;
 
-const EDIT_SINGLE_LAYOUT = {
-  canToggle: true,
-  forceOpen: false,
-} as const;
-
 const NO_INLINE_PREVIEW = { type: "none" } as const;
 
 function isRawToolCallFailed(raw: unknown) {
@@ -151,13 +146,6 @@ export function EditToolCallBlock(context: ToolCallBlockRenderContext) {
       } satisfies EditKindSource,
     ),
   });
-  const layoutConfig = hasMultipleFiles
-    ? {
-        canToggle: true,
-        forceOpen: false,
-        autoOpen: false,
-      }
-    : EDIT_SINGLE_LAYOUT;
   const expandedPrimaryText = useMemo(
     () =>
       rawFileSummaries.length > 1 ? (
@@ -174,6 +162,16 @@ export function EditToolCallBlock(context: ToolCallBlockRenderContext) {
   );
   const singleFileInlinePreview = buildEditInlinePreview(
     rawFileSummaries.length === 1 ? (rawFileSummaries[0] ?? null) : null,
+  );
+  // 失败原因由独立入口提供。只有路径、没有预览的记录不展开空详情。
+  const hasDetails = Boolean(
+    hasMultipleFiles ||
+      singleFileInlinePreview ||
+      context.childToolList ||
+      toolCall.snapshotRefs?.length ||
+      context.displayModel.inlinePreview.type !== "none" ||
+      (context.displayModel.showInput && toolCall.input !== undefined) ||
+      (context.displayModel.showOutput && !isFailed && toolCall.output),
   );
   const handleLoadFullToolCallFields = context.onLoadFullToolCallFields;
   const renderContent = useCallback(
@@ -305,11 +303,7 @@ export function EditToolCallBlock(context: ToolCallBlockRenderContext) {
         toolId={toolCall.toolId}
         icon={EDIT_TOOL_ICON}
         showIcon={context.showIcon !== false}
-        // edit 的 diff 预览挂在 content 里；单文件和子文件如果不可展开，
-        // 用户只能看到摘要行，无法在消息流里直接查看变更。
-        {...layoutConfig}
-        canToggle={!context.isOfficeMode && layoutConfig.canToggle}
-        forceOpen={!context.isOfficeMode && layoutConfig.forceOpen}
+        canToggle={!context.isOfficeMode && hasDetails}
         kindLabel={
           context.kindLabelOverride ??
           ((isFailed || isStopped) && locale === "zh-CN"

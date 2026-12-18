@@ -16,7 +16,7 @@ import {
   type SessionOpenTarget,
 } from "@zcode/ui/web-chat-view";
 
-import { Trash2, X } from "lucide-react";
+import { Trash2, UsersRound, X } from "lucide-react";
 import { Button } from "@zcode/ui/button";
 import type { AgentConnection } from "./useAgentConnection.js";
 import {
@@ -25,6 +25,9 @@ import {
   type ChatDraft,
   type useChatInput,
 } from "./useChatInput.js";
+
+const chatInputTestId = "web-chat-input";
+export const chatInputSelector = `[data-testid="${chatInputTestId}"]`;
 
 // 只接入原生输入外壳；目录、匿名命令和发送回执仍由个人 Chat 管理。
 export function ChatComposer({
@@ -42,6 +45,8 @@ export function ChatComposer({
   disabled,
   modelPicker,
   sessionStatus,
+  teamEnabled,
+  canSubmitText,
   send,
   conversationCommands,
   deleteButton,
@@ -63,6 +68,8 @@ export function ChatComposer({
   disabled: boolean;
   modelPicker?: ReactNode;
   sessionStatus?: ReactNode;
+  teamEnabled?: boolean;
+  canSubmitText: (text: string) => boolean;
   send: (text: string) => void;
   conversationCommands: readonly ConversationCommandCatalogEntry[];
   deleteButton?: ReactNode;
@@ -76,11 +83,9 @@ export function ChatComposer({
   const picker = useRef<HTMLInputElement>(null);
   const files = draft.files ?? [];
   const hasDraft = Boolean(draft.text.trim() || files.length);
-  const canSend =
-    !disabled &&
-    !draft.receipt &&
-    hasDraft &&
-    (directory === undefined || Boolean(directory.trim()));
+  const canSubmit =
+    !disabled && !draft.receipt && (directory === undefined || Boolean(directory.trim()));
+  const canSend = canSubmit && hasDraft && canSubmitText(draft.text);
   // 回执未知时草稿不能发送，保留停止和核对两项操作。
   const showStop = Boolean(stopButton) && (!hasDraft || draft.receipt === "unknown");
 
@@ -100,7 +105,7 @@ export function ChatComposer({
   }, [draft.text]);
 
   function submit(text: string) {
-    if (canSend && (text.trim() || files.length)) send(text);
+    if (canSubmit && canSubmitText(text) && (text.trim() || files.length)) send(text);
     // 是否清空草稿由发送回执决定，Enter 不让 Lexical 提前清空。
     return false;
   }
@@ -112,7 +117,7 @@ export function ChatComposer({
       workspaceIdentity={workspaceIdentity}
       taskId={sessionId ?? null}
       placeholder="给 Agent 发消息…"
-      inputTestId="web-chat-input"
+      inputTestId={chatInputTestId}
       attachmentOnlyMenu
       attachmentAction={{
         label: "添加",
@@ -133,6 +138,18 @@ export function ChatComposer({
       // 与「空草稿」口径不符；files 已在函数上方解构，直接并入同一门禁。
       composerPredictions={
         !disabled && !draft.text && files.length === 0 && !draft.receipt ? predictions : undefined
+      }
+      topContent={
+        teamEnabled && (
+          <div
+            data-chat-team-mode
+            role="status"
+            className="flex shrink-0 items-center gap-1.5 text-ui-sm leading-4 text-foreground"
+          >
+            <UsersRound className="size-4" aria-hidden="true" />
+            团队模式
+          </div>
+        )
       }
       submitDisabled={!canSend}
       submitLabel="发送消息"
@@ -195,6 +212,51 @@ export function ChatComposer({
       )}
       {prompt}
     </div>
+  );
+}
+
+export function ConfirmTeamExitDialog({
+  open,
+  compact,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  compact: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onCancel();
+      }}
+    >
+      <AlertDialogContent
+        data-chat-team-exit
+        onCloseAutoFocus={(event) => {
+          // 无触发按钮；桌面回到编辑区，触屏不因取消弹窗重新唤起键盘。
+          event.preventDefault();
+          if (!compact) {
+            document.querySelector<HTMLElement>(`#chat-main ${chatInputSelector}`)?.focus();
+          }
+        }}
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle>退出团队模式？</AlertDialogTitle>
+          <AlertDialogDescription>
+            退出会停止运行中的子代理，并取消排队中的工作。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel data-chat-team-cancel>取消</AlertDialogCancel>
+          <Button type="button" variant="destructive" onClick={onConfirm}>
+            停止工作并退出
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -269,7 +331,8 @@ export function DeleteChatButton({
         <AlertDialogHeader>
           <AlertDialogTitle>删除当前会话？</AlertDialogTitle>
           <AlertDialogDescription>
-            将永久删除此会话的 OMP 原始记录和关联文件，网页和命令行（OMP TUI）两端都会失去这段历史，无法撤销。
+            将永久删除此会话的 OMP 原始记录和关联文件，网页和命令行（OMP
+            TUI）两端都会失去这段历史，无法撤销。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

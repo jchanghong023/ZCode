@@ -10,6 +10,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ToolSnapshotFieldNotice } from "@/ToolCallBlocks/ToolSnapshotFieldNotice.js";
 import { ToolLayout } from "../ToolLayout.js";
 import type { ToolCallBlockRenderContext } from "../shared.js";
+import { readToolRecordResult, ToolRecordTruncation } from "./toolRecord.js";
 
 const EXECUTE_TOOL_ICON = <SquareTerminalIcon className="size-4 shrink-0 text-foreground-subtle" />;
 
@@ -198,8 +199,7 @@ function extractExecuteResultText(output: unknown): string | null {
   }
 
   if (typeof output === "string") {
-    const trimmed = output.trim();
-    return trimmed.length > 0 ? output : null;
+    return output;
   }
 
   if (Array.isArray(output)) {
@@ -273,10 +273,9 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
   const { toolCallNode, isRunning, statusLabel, errorText, isOfficeMode = false } = context;
   const { toolCall } = toolCallNode;
   // 摘要展示调用意图，详情仍从原始 input 读取命令，避免 description 替代真实执行内容。
-  const description =
-    (toolCall.toolName ?? toolCall.kind) === "Bash" && isPlainRecord(toolCall.input)
-      ? readFirstStringField(toolCall.input, ["description"])
-      : undefined;
+  const description = isPlainRecord(toolCall.input)
+    ? readFirstStringField(toolCall.input, ["description", "name"])
+    : undefined;
   const secondaryText = description ?? getExecuteSecondaryText(toolCall.input);
   const contentParts = getExecuteContentParts(toolCall.input);
   const outputText = extractExecuteResultText(toolCall.output);
@@ -294,8 +293,16 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
     const parsed = executionOutputPreviewSchema.safeParse(toolCall.raw.outputPreview);
     return parsed.success ? parsed.data : undefined;
   }, [isRunning, toolCall.raw]);
+  const result = readToolRecordResult(context, resultText ?? undefined);
   const failureVisibleText =
-    toolCall.status === "failed" ? (errorText ?? resultText ?? undefined) : undefined;
+    toolCall.status === "failed" ? errorText || result.text || undefined : undefined;
+  const displayOutput = context.isPermissionPreview
+    ? undefined
+    : (outputPreview?.fullText ?? result.text ?? failureVisibleText);
+  const hasDetails = Boolean(contentParts.executionCommand || displayOutput || result.truncated);
+  const outcomeStatus = result.backgrounded
+    ? intl.formatMessage({ id: "chat.toolCall.status.background" })
+    : result.emptyLabel && intl.formatMessage({ id: result.emptyLabel });
   const secondaryTextNode = useMemo(
     // 收起态的 command 也是命令本体，按 DESIGN 的命令角色使用等宽字体，与展开后的完整命令一致。
     () => <code className="truncate font-mono text-foreground-subtlest">{secondaryText}</code>,
@@ -307,49 +314,19 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
         data-testid="execute-detail"
         className="space-y-3 mb-2 rounded-xl border border-border bg-panel px-4 py-3"
       >
-        <div className="space-y-1">
+        {contentParts.executionCommand && (
           <div className="flex items-start gap-2 font-sans text-ui-base text-foreground">
             <ExecuteCommand
               key={contentParts.executionCommand}
               command={contentParts.executionCommand}
             />
           </div>
-        </div>
-
-        {context.isPermissionPreview ? null : outputPreview || failureVisibleText || resultText ? (
-          <ExecuteOutput
-            text={
-              outputPreview?.fullText ??
-              outputDisplay?.output ??
-              failureVisibleText ??
-              resultText ??
-              ""
-            }
-            running={isRunning}
-          />
-        ) : (
-          !isRunning && (
-            <div className="space-y-1">
-              <p className="font-mono text-ui-base text-foreground-subtle">
-                {intl.formatMessage({
-                  id: "chat.toolCall.execute.noOutput",
-                })}
-              </p>
-            </div>
-          )
         )}
+        {displayOutput && <ExecuteOutput text={displayOutput} running={isRunning} />}
+        {result.truncated && <ToolRecordTruncation />}
       </div>
     ),
-    [
-      contentParts.executionCommand,
-      context.isPermissionPreview,
-      failureVisibleText,
-      intl,
-      isRunning,
-      outputDisplay,
-      resultText,
-      outputPreview,
-    ],
+    [contentParts.executionCommand, displayOutput, isRunning, result.truncated],
   );
 
   return (
@@ -358,8 +335,8 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
         toolId={toolCall.toolId}
         icon={EXECUTE_TOOL_ICON}
         showIcon={context.showIcon !== false}
-        canToggle={!isOfficeMode && (context.canToggle ?? true)}
-        forceOpen={!isOfficeMode && (context.forceOpen ?? false)}
+        canToggle={hasDetails && (context.canToggle ?? true)}
+        forceOpen={hasDetails && (context.forceOpen ?? false)}
         // 描述是调用意图，展开后仍保留；只有命令摘要沿用隐藏规则，避免与详情重复。
         hideSecondaryTextWhenOpen={!description}
         kindLabel={
@@ -376,18 +353,21 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
         }
         sourceLabel={context.sourceLabel}
         primaryText={
-          isOfficeMode || secondaryText
+          secondaryText
             ? null
             : (toolCall.title ??
               toolCall.kind ??
               intl.formatMessage({ id: "chat.toolCall.execute.execute" }))
         }
-        secondaryText={isOfficeMode ? undefined : secondaryTextNode}
-        statusLabel={statusLabel}
-        statusTooltip={isOfficeMode ? undefined : failureVisibleText}
+        secondaryText={secondaryText ? secondaryTextNode : undefined}
+        statusLabel={outcomeStatus ?? statusLabel}
+        showStatusLabel={
+          Boolean(outcomeStatus) || toolCall.status === "stopped" || toolCall.status === "pending"
+        }
+        statusTooltip={failureVisibleText}
         showFailureStatus={toolCall.status === "failed"}
         isRunning={isRunning}
-        title={isOfficeMode ? undefined : (description ?? toolCall.title)}
+        title={description ?? toolCall.title ?? secondaryText}
         renderContent={renderContent}
       />
       {!isOfficeMode ? (

@@ -17,6 +17,7 @@ import {
   testId,
 } from "@zcode/shared/test-ids";
 import { cn } from "@/components/lib/utils.js";
+import { useIsCoarseTouchDevice } from "@/lib/mobileTextInput.js";
 import { CircleAlertIcon, Info } from "lucide-react";
 import {
   EMPTY_SCROLL_MASK_STATE,
@@ -90,6 +91,7 @@ type VirtualRow =
     };
 
 const OPTION_ROW_HEIGHT = 34;
+const TOUCH_OPTION_ROW_HEIGHT = 50; // 48px touch target plus vertical inset.
 const STATUS_ROW_HEIGHT = 40;
 const LOADING_ROW_COUNT = 4;
 export const SECTION_HEADER_ROW_HEIGHT = 34;
@@ -172,6 +174,9 @@ export function MentionPanel({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [hoveredOptionIndex, setHoveredOptionIndex] = useState<number | null>(null);
   const [scrollMaskState, setScrollMaskState] = useState<ScrollMaskState>(EMPTY_SCROLL_MASK_STATE);
+  const coarseTouch = useIsCoarseTouchDevice();
+  const optionRowHeight =
+    trigger === "/" && coarseTouch ? TOUCH_OPTION_ROW_HEIGHT : OPTION_ROW_HEIGHT;
 
   const virtualRows = useMemo(() => buildVirtualRows(sections), [sections]);
 
@@ -192,7 +197,7 @@ export function MentionPanel({
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: (index) =>
       virtualRows[index]?.kind === "option"
-        ? OPTION_ROW_HEIGHT
+        ? optionRowHeight
         : virtualRows[index]?.kind === "section_header"
           ? SECTION_HEADER_ROW_HEIGHT
           : virtualRows[index]?.kind === "status" && virtualRows[index].content === "loading"
@@ -201,6 +206,10 @@ export function MentionPanel({
     overscan: 8,
   });
   const totalVirtualSize = virtualizer.getTotalSize();
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [optionRowHeight, virtualizer]);
 
   const updateScrollMaskState = useCallback(() => {
     const scrollContainer = scrollContainerRef.current;
@@ -504,16 +513,17 @@ function OptionRow({
 
   if (!option.action) {
     return (
-      <div className="py-px w-full">
+      <div className="h-full w-full py-px">
         <button
           type="button"
           disabled={isDisabled}
           {...rowDataProps}
           className={cn(
-            "flex h-8 w-full items-center gap-3 rounded-xl px-3 text-left transition-colors",
+            "flex h-full w-full items-center gap-3 rounded-xl px-3 text-left transition-colors",
             stateClass,
           )}
-          onMouseDown={handleRowMouseDown}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onSelect(flatOptionIndex)}
           onMouseEnter={handleRowMouseEnter}
         >
           {body}

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, toNamespacedPath } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import {
   activate,
@@ -240,8 +240,9 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
       if (id === "e2e-parent-bash-failed") {
         const reason = row.getByRole("button", { name: "查看失败原因" });
         await expandControl(reason);
-        await expect(row.getByText("OMP 工具执行失败。", { exact: true })).toBeVisible();
-        await expect(row).toContainText("继续前先核对本次操作");
+        const failure = row.locator(`[id="${await reason.getAttribute("aria-controls")}"]`);
+        await expect(failure).toContainText(stderr);
+        await expect(row.getByText(/继续前先核对本次操作/)).toHaveCount(0);
       }
       await expandControl(row.getByRole("button", { name: /^(?:展开|收起)工具详情$/ }));
       const detail = row.getByTestId("execute-detail");
@@ -310,4 +311,122 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
   await expect(toolTurn.getByText(reasoning, { exact: true })).toBeVisible();
   await expectFilePaths();
   await expectBashOutput();
+});
+
+test("真实 OMP Eval 与检索显示详情，刷新区分无输出与未记录 @desktop-chat-layout", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { workspace: root, agentSessions } = e2ePaths("yellow");
+  const workspace = await realpath(await mkdtemp(join(root, "eval-results-")));
+  const proof = `Native search evidence ${randomBytes(12).toString("hex")}`;
+  await writeFile(join(workspace, "search-proof.txt"), `E2E_SEARCH_PROOF ${proof}\n`);
+  const prompt = "E2E show Eval and search results.";
+  const reply = "Native Eval and search sequence complete.";
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/chat");
+  await chooseWorkspace(page, false, workspace);
+  await selectModel(page, false, model);
+  const main = page.getByRole("main");
+  const timeline = main.getByTestId("v4-timeline");
+  const tool = (id: string) => timeline.getByTestId(`chat-tool-call-block-e2e-parent-${id}`);
+  const detailToggle = /^(?:展开|收起)工具详情$/;
+  const complete = timeline.getByText(reply, { exact: true });
+
+  async function expand(button: Locator) {
+    if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+  }
+  async function openWork() {
+    await expect(complete).toBeVisible({ timeout: 30_000 });
+    await expect(main.getByRole("button", { name: "停止当前任务", exact: true })).toBeHidden();
+    await expand(timeline.getByRole("button", { name: /^工作过程(?: · .+)?$/ }));
+  }
+  async function checkDetails(silentState = "已完成，无输出") {
+    await openWork();
+    const waits = timeline.getByRole("button", { name: "已等待 2 次", exact: true });
+    await expect(waits).toHaveAttribute("aria-expanded", "false");
+    await expect(tool("wait-first")).toBeHidden();
+    await expect(tool("wait-last")).toBeHidden();
+    await expand(waits);
+    await expect(tool("wait-first")).toBeVisible();
+    await expect(tool("wait-last")).toBeVisible();
+    const search = tool("grep");
+    await expect(search).toContainText("E2E_SEARCH_PROOF");
+    await expand(search.getByRole("button", { name: detailToggle }));
+    await expect(search.getByText(/search-proof\.txt/).first()).toBeVisible();
+    await expect(search.getByText(proof, { exact: false })).toBeVisible();
+
+    const success = tool("eval");
+    const failed = tool("eval-failed");
+    for (const [row, title, code] of [
+      [success, "Calculate the Eval proof", 'print("E2E_EVAL_RESULT_" + (6 * 7));'],
+      [failed, "Report the Eval failure", 'throw new Error("E2E_EVAL_FAILURE_" + (6 * 7));'],
+    ] as const) {
+      const detail = row.locator("[data-fallback-details]");
+      await expect(row.getByText(title, { exact: true })).toBeVisible();
+      await expand(row.getByRole("button", { name: detailToggle }));
+      await expect(detail.getByText("代码", { exact: true })).toBeVisible();
+      await expect(detail.locator("pre code")).toHaveText(code);
+    }
+    await expect(success.getByText("结果", { exact: true })).toBeVisible();
+    await expect(success.getByText("E2E_EVAL_RESULT_42", { exact: true })).toBeVisible();
+    await expect(failed.getByText("执行失败", { exact: true })).toBeVisible();
+    const reason = failed.getByRole("button", { name: "查看失败原因", exact: true });
+    await expand(reason);
+    const failure = failed.locator(`[id="${await reason.getAttribute("aria-controls")}"]`);
+    await expect(failure).toContainText("E2E_EVAL_FAILURE_42");
+    await failure.getByRole("button", { name: "复制", exact: true }).click();
+    await expect(failure.getByRole("button", { name: "已复制", exact: true })).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toContain("E2E_EVAL_FAILURE_42");
+    await expect(failed.getByText(/继续前先核对本次操作/)).toHaveCount(0);
+
+    const silent = tool("eval-silent");
+    await expect(silent.getByText("Run a silent Eval cell", { exact: true })).toBeVisible();
+    await expect(silent.getByText(silentState, { exact: true })).toBeVisible();
+  }
+  async function reopen() {
+    await page.reload();
+    await openRecent(page, false);
+    await page
+      .getByRole("navigation", { name: "最近会话" })
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { level: 3, name: workspace, exact: true }) })
+      .getByRole("button", { name: prompt, exact: true })
+      .click();
+  }
+
+  await main.getByRole("textbox", { name: "消息内容", exact: true }).fill(prompt);
+  await main.getByRole("button", { name: "发送消息", exact: true }).click();
+  await checkDetails();
+  await reopen();
+  await checkDetails();
+
+  // 旧日志只有执行状态而没有正文。整条删除则无法确认执行过，不应生成工具行。
+  const [journal] = await readNativeJournals(agentSessions, [workspace]);
+  expect(journal).toBeDefined();
+  const file = toNamespacedPath(journal!.file);
+  const entries = (await readFile(file, "utf8"))
+    .trimEnd()
+    .split("\n")
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          id?: string;
+          message?: { role: string; toolCallId?: string; content?: unknown };
+        },
+    );
+  const result = entries.find(
+    ({ message }) =>
+      message?.role === "toolResult" && message.toolCallId === "e2e-parent-eval-silent",
+  );
+  if (!result?.id) throw new Error("The native journal must contain the silent Eval result");
+  delete result.message!.content;
+  await writeFile(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  await reopen();
+  await checkDetails("未记录执行结果");
+  await expect(tool("eval-silent").getByText("已完成，无输出", { exact: true })).toHaveCount(0);
 });

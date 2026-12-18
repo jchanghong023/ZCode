@@ -4,8 +4,8 @@ import { SummaryGroupBoundaryContext } from "@/v4/conversationRowContext.js";
 import { ConsecutiveSummaryGroup } from "@/ToolCallBlocks/ToolSummaryRow.js";
 /* eslint-disable max-lines -- turn group 需要在同一处维护普通 assistant 与后台结果的严格行序，拆分会重复 actions/preview/tail 协议。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
-import { Fragment, memo, useContext, useEffect, useMemo, useState } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { createContext, Fragment, memo, useContext, useEffect, useMemo, useState } from "react";
+import { ChevronRightIcon, Clock, Users } from "lucide-react";
 import { REQUEST_VERIFICATION_CONFIG_NETWORK, type ZCodeApiRetryStatus } from "@zcode/shared";
 import {
   TID_CHAT_ASSISTANT_HISTORY_CONTENT,
@@ -42,6 +42,7 @@ import { useAssistantPreviewCardsForAssistantTextRow } from "@/v4/useAssistantPr
 import { shouldShowTurnChatLoading } from "@/v4/chatLoadingVisibility.js";
 import {
   buildAssistantWorkRenderItems,
+  groupTurnTools,
   groupConsecutiveAssistantSummaries,
   formatAssistantSummaryStatistics,
   getAssistantSummaryTailRowId,
@@ -50,6 +51,7 @@ import {
   getAssistantSummaryChangeFiles,
   getChatToolFileSummary,
   type ConversationAssistantWorkRenderItem,
+  type TurnToolGroups,
 } from "@/v4/conversationAssistantWorkItems.js";
 import { ConversationAgentToolCallRow } from "@/v4/ConversationAgentToolCallRow.js";
 import { ConversationFileSummaryPanel } from "@/v4/ConversationFileSummaryPanel.js";
@@ -80,7 +82,6 @@ interface ConversationTurnGroupProps {
   apiRetry?: ApiRetryState | null;
   context: ConversationRowRenderContext;
   onRetry?: (target: ConversationRowTarget) => void;
-  showPairedSubagentSummary?: boolean;
   /** 会话首轮：顶部留白由 Timeline 的状态胶囊 inset 提供，本轮不再留顶部 padding。 */
   topClearedByTimeline?: boolean;
 }
@@ -149,22 +150,27 @@ function TurnChatLoadingSlot({
   );
 }
 
+const TurnToolGroupsContext = createContext<TurnToolGroups | null>(null);
+
 function useConversationAssistantWorkItems(
   rows: readonly AssistantWorkRow[],
   context: ConversationRowRenderContext,
 ) {
   const showReasoning = context.messageStreamShowReasoning === true;
   const firstReasoningRowId = context.messageStreamFirstReasoningRowId;
+  const turnTools = useContext(TurnToolGroupsContext);
   return useMemo(
     () =>
-      buildAssistantWorkRenderItems(rows, {
-        messageStreamShowReasoning: showReasoning,
-        messageStreamShowTodos: context.messageStreamShowTodos,
-        ...(firstReasoningRowId !== undefined
-          ? { messageStreamFirstReasoningRowId: firstReasoningRowId }
-          : {}),
-      }),
-    [firstReasoningRowId, rows, showReasoning, context.messageStreamShowTodos],
+      buildAssistantWorkRenderItems(
+        rows,
+        {
+          messageStreamShowReasoning: showReasoning,
+          messageStreamShowTodos: context.messageStreamShowTodos,
+          messageStreamFirstReasoningRowId: firstReasoningRowId,
+        },
+        turnTools,
+      ),
+    [firstReasoningRowId, rows, showReasoning, context.messageStreamShowTodos, turnTools],
   );
 }
 
@@ -182,12 +188,10 @@ function ConversationAssistantWorkContent({
   items,
   context,
   historyContainer,
-  showPairedSubagentSummary,
 }: {
   items: readonly ConversationAssistantWorkRenderItem[];
   context: ConversationRowRenderContext;
   historyContainer?: { chunkKey: string; open: boolean };
-  showPairedSubagentSummary?: boolean;
 }) {
   const { intl } = useZCodeIntl();
   const summaryBoundary = useContext(SummaryGroupBoundaryContext);
@@ -204,8 +208,75 @@ function ConversationAssistantWorkContent({
     return null;
   }
 
-  const renderItem = (item: ConversationAssistantWorkRenderItem) =>
-    item.kind === "row" ? (
+  const renderItem = (item: ConversationAssistantWorkRenderItem) => {
+    if (item.kind === "waitGroup" || item.kind === "taskGroup") {
+      let active = false;
+      let statistics: string;
+      if (item.kind === "waitGroup") {
+        active = item.waits.some((wait) => wait.status !== "success");
+        statistics = intl.formatMessage(
+          { id: active ? "chat.toolCall.wait.runningGroup" : "chat.toolCall.wait.finishedGroup" },
+          { count: item.waits.length },
+        );
+      } else {
+        const counts = { failed: 0, cancelled: 0, running: 0, success: 0, unknown: 0 };
+        let total = 0;
+        let pending = 0;
+        for (const call of item.calls) {
+          const children = item.children.get(call.rowId);
+          if (!children) {
+            pending++;
+            continue;
+          }
+          total += children.length;
+          for (const child of children) counts[child.status]++;
+        }
+        active = counts.running > 0;
+        const parts = total ? [`${total} 个子代理`] : [];
+        const labels = {
+          failed: "失败",
+          cancelled: "已停止",
+          running: "执行中",
+          success: "已完成",
+          unknown: "状态未知",
+        };
+        for (const key of Object.keys(counts) as (keyof typeof counts)[]) {
+          if (counts[key]) parts.push(`${counts[key]} 个${labels[key]}`);
+        }
+        if (pending) parts.push(`${pending} 次委派未返回子代理信息`);
+        statistics = parts.join(" · ");
+      }
+      return (
+        <ConsecutiveSummaryGroup
+          key={item.key}
+          lastRowId={item.row.rowId}
+          hasActiveItem={active}
+          contentKey={item.key}
+          refreshVersion={statistics}
+          statistics={statistics}
+          statisticsIcon={item.kind === "waitGroup" ? <Clock /> : <Users />}
+          summary={<span className="truncate">{statistics}</span>}
+        >
+          {item.kind === "waitGroup"
+            ? item.waits.map((row) => (
+                <ConversationTurnRow key={row.rowId} row={row} context={context} />
+              ))
+            : item.calls.map((row) => {
+                const subagentRows = item.children.get(row.rowId);
+                return subagentRows ? (
+                  <ConversationAgentToolCallRow
+                    key={row.rowId}
+                    item={{ kind: "agentToolCall", key: String(row.rowId), row, subagentRows }}
+                    context={context}
+                  />
+                ) : (
+                  <ConversationTurnRow key={row.rowId} row={row} context={context} />
+                );
+              })}
+        </ConsecutiveSummaryGroup>
+      );
+    }
+    return item.kind === "row" ? (
       <ConversationTurnRow
         key={item.key}
         row={item.row}
@@ -213,13 +284,9 @@ function ConversationAssistantWorkContent({
         hideAssistantActions={item.row.kind === "assistantText"}
       />
     ) : (
-      <ConversationAgentToolCallRow
-        key={item.key}
-        item={item}
-        context={context}
-        showPairedSubagentSummary={showPairedSubagentSummary}
-      />
+      <ConversationAgentToolCallRow key={item.key} item={item} context={context} />
     );
+  };
   const content = (
     <div className="flex flex-col gap-1" data-conversation-work-items>
       {groups.map((group, index) => {
@@ -550,7 +617,6 @@ function ConversationWorkSegmentFlow({
   assistantPreviewCards,
   assistantPreviewCardsAutoOpenKey,
   canRetryLatestAssistant,
-  showPairedSubagentSummary,
 }: {
   segment: ConversationTurnWorkSegment;
   turnRunning: boolean;
@@ -560,7 +626,6 @@ function ConversationWorkSegmentFlow({
   assistantPreviewCards: AssistantPreviewCard[];
   assistantPreviewCardsAutoOpenKey?: string;
   canRetryLatestAssistant: boolean;
-  showPairedSubagentSummary?: boolean;
 }) {
   // 外层过程收纳由工作段独立控制，不能由内部工具分组隐藏入口或强制展开。
   const [historyOpen, setHistoryOpen] = useState(segment.assistantHistoryDefaultOpen);
@@ -615,7 +680,6 @@ function ConversationWorkSegmentFlow({
               rows={item.rows}
               context={context}
               historyContainer={{ chunkKey, open }}
-              showPairedSubagentSummary={showPairedSubagentSummary}
             />
           );
         } else if (item.kind === "assistantText") {
@@ -634,13 +698,7 @@ function ConversationWorkSegmentFlow({
             />
           );
         } else {
-          content = (
-            <ConversationAssistantWorkItems
-              rows={item.rows}
-              context={context}
-              showPairedSubagentSummary={showPairedSubagentSummary}
-            />
-          );
+          content = <ConversationAssistantWorkItems rows={item.rows} context={context} />;
         }
 
         return (
@@ -670,7 +728,6 @@ function ConversationTurnFlow({
   onRetry,
   assistantCopyText,
   assistantPreviewCardsAutoOpenKey,
-  showPairedSubagentSummary,
 }: {
   unit: ConversationTurnRenderUnit;
   apiRetry: ApiRetryState | null;
@@ -678,7 +735,6 @@ function ConversationTurnFlow({
   onRetry?: (target: ConversationRowTarget) => void;
   assistantCopyText?: string;
   assistantPreviewCardsAutoOpenKey?: string;
-  showPairedSubagentSummary?: boolean;
 }) {
   // 产品语义：可见正文或工具不代表主轮已经结束；ChatLoading 跟随最后一轮
   // running 生命周期，但等待用户回答/授权时由交互 UI 独占进度反馈。
@@ -700,11 +756,7 @@ function ConversationTurnFlow({
   if (unit.timelineOnly) {
     return (
       <div className="flex flex-col gap-2">
-        <ConversationAssistantWorkItems
-          rows={unit.assistantWorkRows}
-          context={context}
-          showPairedSubagentSummary={showPairedSubagentSummary}
-        />
+        <ConversationAssistantWorkItems rows={unit.assistantWorkRows} context={context} />
         <TurnChatLoadingSlot
           apiRetry={apiRetry}
           eligible={showLoading}
@@ -764,7 +816,6 @@ function ConversationTurnFlow({
           assistantPreviewCards={assistantPreviewCards}
           assistantPreviewCardsAutoOpenKey={assistantPreviewCardsAutoOpenKey}
           canRetryLatestAssistant={canRetryLatestAssistant}
-          showPairedSubagentSummary={showPairedSubagentSummary}
         />
       ))}
       <TurnChatLoadingSlot
@@ -827,7 +878,6 @@ function ConversationBackgroundResultWork({
   title,
   assistantCopyText,
   assistantPreviewCardsAutoOpenKey,
-  showPairedSubagentSummary,
 }: {
   unit: ConversationTurnRenderUnit;
   apiRetry: ApiRetryState | null;
@@ -836,7 +886,6 @@ function ConversationBackgroundResultWork({
   title: string;
   assistantCopyText?: string;
   assistantPreviewCardsAutoOpenKey?: string;
-  showPairedSubagentSummary?: boolean;
 }) {
   const [historyOpen, setHistoryOpen] = useState(unit.assistantHistoryDefaultOpen);
   useEffect(() => {
@@ -966,7 +1015,6 @@ function ConversationBackgroundResultWork({
         items={historyItems}
         context={context}
         historyContainer={{ chunkKey: unit.key, open }}
-        showPairedSubagentSummary={showPairedSubagentSummary}
       />
       {latestAssistantTextRow ? (
         <ConversationTurnRow
@@ -981,11 +1029,7 @@ function ConversationBackgroundResultWork({
         />
       ) : null}
       {hasFollowing ? (
-        <ConversationAssistantWorkItems
-          rows={unit.assistantFollowingRows}
-          context={context}
-          showPairedSubagentSummary={showPairedSubagentSummary}
-        />
+        <ConversationAssistantWorkItems rows={unit.assistantFollowingRows} context={context} />
       ) : null}
       <TurnChatLoadingSlot
         apiRetry={apiRetry}
@@ -1002,7 +1046,6 @@ function ConversationTurnGroupImpl({
   context,
   onRetry,
   topClearedByTimeline = false,
-  showPairedSubagentSummary,
 }: ConversationTurnGroupProps) {
   const isOfficeMode = useIsOfficeMode();
   const visibleUserRows = useMemo(() => unit.visibleUserInputs, [unit.visibleUserInputs]);
@@ -1150,16 +1193,18 @@ function ConversationTurnGroupImpl({
   // 之前这里是 inline 对象字面量，每个流式帧（桌面 30ms 一帧）都换新身份，
   // 导致当前轮内每个已完成的工具卡都跟着重渲染摘要行，而它们的 props 其实一个都没变。
   // tailRowId 是 rowId 原始值、taskRunning 是布尔，语义不变时 value 身份就不变。
+  // Delivery may arrive in a later visual segment of this turn after an assistant message.
+  const turnTools = useMemo(() => groupTurnTools(unit.assistantWorkRows), [unit.assistantWorkRows]);
   const summaryTailRowId = useMemo(
-    () => getAssistantSummaryTailRowId(unit.renderRows, assistantRowContext),
-    [unit.renderRows, assistantRowContext],
+    () => getAssistantSummaryTailRowId(unit.renderRows, assistantRowContext, turnTools),
+    [unit.renderRows, assistantRowContext, turnTools],
   );
   const summaryGroupBoundary = useMemo(
     () => ({ taskRunning: unit.isRunning, tailRowId: summaryTailRowId }),
     [unit.isRunning, summaryTailRowId],
   );
 
-  return (
+  const content = (
     <SummaryGroupBoundaryContext.Provider value={summaryGroupBoundary}>
       <section
         data-turn-id={unit.turnId}
@@ -1194,7 +1239,6 @@ function ConversationTurnGroupImpl({
                   unit={unit}
                   apiRetry={apiRetry}
                   context={assistantRowContext}
-                  showPairedSubagentSummary={showPairedSubagentSummary}
                   onRetry={onRetry}
                   title={backgroundResultTitle}
                   assistantCopyText={assistantCopyText}
@@ -1210,7 +1254,6 @@ function ConversationTurnGroupImpl({
                 unit={unit}
                 apiRetry={apiRetry}
                 context={assistantRowContext}
-                showPairedSubagentSummary={showPairedSubagentSummary}
                 onRetry={onRetry}
                 assistantCopyText={assistantCopyText}
                 assistantPreviewCardsAutoOpenKey={
@@ -1255,7 +1298,6 @@ function ConversationTurnGroupImpl({
               <ConversationAssistantWorkItems
                 rows={unit.browserTurnEndRows}
                 context={assistantRowContext}
-                showPairedSubagentSummary={showPairedSubagentSummary}
               />
             ) : null}
             {canRenderAssistantActions && latestAssistantTextRow ? (
@@ -1305,7 +1347,6 @@ function ConversationTurnGroupImpl({
               <ConversationAssistantWorkItems
                 rows={unit.assistantTailRows}
                 context={assistantRowContext}
-                showPairedSubagentSummary={showPairedSubagentSummary}
               />
             ) : null}
           </div>
@@ -1314,12 +1355,14 @@ function ConversationTurnGroupImpl({
             unit={unit}
             apiRetry={apiRetry}
             context={assistantRowContext}
-            showPairedSubagentSummary={showPairedSubagentSummary}
             assistantCopyText={assistantCopyText}
           />
         )}
       </section>
     </SummaryGroupBoundaryContext.Provider>
+  );
+  return (
+    <TurnToolGroupsContext.Provider value={turnTools}>{content}</TurnToolGroupsContext.Provider>
   );
 }
 

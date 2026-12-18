@@ -56,6 +56,10 @@ function exportedWithMethods(id: string, name: string, ...methods: string[]): Bi
 // 每条同时声明模块入口、装载后返回的符号以及运行时校验；类型检查覆盖 SdkModules 的全部键。
 export const SDK_MODULE_SPECS = {
   createAgentSession: exportedFunction(sdkId, "createAgentSession"),
+  createSessionCommands: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/sdk-commands",
+    "createSessionCommands",
+  ),
   ModelsConfigFile: exportedWithMethods(
     "@oh-my-pi/pi-coding-agent/config/models-config",
     "ModelsConfigFile",
@@ -164,6 +168,14 @@ export const SDK_MODULE_SPECS = {
     },
   },
   EventBus: exportedFunction("@oh-my-pi/pi-coding-agent/utils/event-bus", "EventBus"),
+  SessionObserverRegistry: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/task/session-observer-registry",
+    "SessionObserverRegistry",
+  ),
+  isSessionTreeRef: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/registry/persisted-agents",
+    "isSessionTreeRef",
+  ),
   vibeParentSession: exportedFunction("@oh-my-pi/pi-coding-agent/vibe/mode", "vibeParentSession"),
   VibeSessionRegistry: exportedWithMethods(
     "@oh-my-pi/pi-coding-agent/vibe/runtime",

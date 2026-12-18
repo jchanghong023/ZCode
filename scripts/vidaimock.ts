@@ -16,6 +16,7 @@ const models = [
   { id: "zcode-tools", name: "VidaiMock E2E Tools" },
   { id: "zcode-agent", name: "VidaiMock E2E Agent" },
   { id: childModel, name: "VidaiMock E2E Child" },
+  { id: "zcode-workpool", name: "VidaiMock E2E Workpool" },
   { id: "zcode-requirements", name: "VidaiMock E2E Requirements", input: ["text", "image"] },
 ] as const;
 

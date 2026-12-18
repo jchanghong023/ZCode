@@ -139,7 +139,7 @@ test("知识库工具卡显示命中、正文、零命中、未发布与失败�
       await expect(timeline.getByText("已读取第 941–1000 行", { exact: true })).toBeVisible();
       await expect(timeline.getByText("未找到匹配", { exact: true })).toBeVisible();
       await expect(timeline.getByText("暂无已发布的知识库索引", { exact: true })).toBeVisible();
-      for (const step of ["search", "fetch", "error"]) {
+      for (const step of ["search", "fetch"]) {
         const trigger = timeline.getByTestId(`tool-summary-trigger-e2e-knowledge-${step}`);
         if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
       }
@@ -148,7 +148,11 @@ test("知识库工具卡显示命中、正文、零命中、未发布与失败�
       await expect(timeline.getByText("摘录已截断", { exact: true })).toBeVisible();
       await expect(timeline.getByText("还有上一页", { exact: true })).toBeVisible();
       await expect(timeline.getByText("还有下一页", { exact: true })).toBeVisible();
-      await expect(timeline.getByText("OMP 工具执行失败。", { exact: true }).first()).toBeVisible();
+      const failed = timeline.getByTestId("chat-tool-call-block-e2e-knowledge-error");
+      const reason = failed.getByRole("button", { name: "查看失败原因", exact: true });
+      if ((await reason.getAttribute("aria-expanded")) !== "true") await reason.click();
+      const failure = failed.locator(`[id="${await reason.getAttribute("aria-controls")}"]`);
+      await expect(failure).toContainText("Reference expired");
       await expect(timeline.getByText(/e2e-knowledge-(?:cursor|next-ref|match-ref)/)).toHaveCount(
         0,
       );

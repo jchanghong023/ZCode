@@ -9,6 +9,7 @@
 {%- elif stage == "delivery-report-original" -%}{%- set delay = 3000 -%}
 {%- elif stage in ["child-detached-done", "delivery-hold-finish", "delivery-red-hold-finish"] -%}{%- set delay = 12000 -%}
 {%- elif stage == "delivery-report-confirmed" -%}{%- set delay = 8000 -%}
+{%- elif stage == "team-worker-held" -%}{%- set delay = 60000 -%}
 {%- endif -%}
 data: {{ response::chunk_header(id=id, model=json.model) }}[{"index":0,"delta":{"role":"assistant"{% if reasoning != "" %},"reasoning_content":{{ reasoning | json_encode() }}{% endif %}},"finish_reason":null}]}
 

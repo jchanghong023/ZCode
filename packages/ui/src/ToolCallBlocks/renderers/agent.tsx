@@ -207,7 +207,10 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
   const { intl } = useZCodeIntl();
   const { toolCall, childToolCalls } = context.toolCallNode;
   const prompt = getAgentPrompt(toolCall);
-  const fallbackLabel = formatAgentMessage(intl, "chat.toolCall.agent.fallback", "SubAgent");
+  const isNativeTask = toolCall.toolName === "task";
+  const fallbackLabel = isNativeTask
+    ? "Task"
+    : formatAgentMessage(intl, "chat.toolCall.agent.fallback", "SubAgent");
   const primaryText = getAgentPrimaryText(toolCall, fallbackLabel);
   const agentName = getAgentKindLabel(toolCall, "", context.authoritativeAgentType);
   // 保留工具记录提供的颜色；未提供时继续按原始名称取 workflow 颜色。
@@ -259,8 +262,23 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
       })
     : null;
   const backgroundAgentInfo = readBackgroundAgentInfo(toolCall);
-  const activityContent = getAgentActivityContent(toolCall);
+  const activityContent =
+    toolCall.status === "failed" ? undefined : getAgentActivityContent(toolCall);
   const activityThought = toolCall.thought?.trim();
+  const resultNotice =
+    toolCall.status === "completed" && !activityContent && isNativeTask
+      ? intl.formatMessage({
+          id: toolCall.output === ""
+            ? "chat.toolCall.fallback.noOutput"
+            : "chat.toolCall.fallback.noResult",
+        })
+      : undefined;
+  const outputTruncated =
+    activityContent != null &&
+    (toolCall.raw as { outputTruncated?: boolean } | undefined)?.outputTruncated === true;
+  const activityLabel = isNativeTask
+    ? intl.formatMessage({ id: "chat.toolCall.result" })
+    : formatAgentMessage(intl, "chat.toolCall.agent.output", "Agent output");
   // Agent 块和它内部的子工具都已经通过层级表达了来源，
   // 继续显示子智能体来源 badge 会制造重复噪音。
   const sourceLabel = undefined;
@@ -278,20 +296,6 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
     [summaryText],
   );
   const expandedPrimaryText = collapsedPrimaryText;
-  const summaryAction = useMemo(
-    () =>
-      context.agentSummaryAction
-        ? {
-            ...context.agentSummaryAction,
-            ariaLabel: formatAgentMessage(
-              intl,
-              "chat.toolCall.agent.openInSidePane",
-              "Open on the right",
-            ),
-          }
-        : undefined,
-    [context.agentSummaryAction, intl],
-  );
   const renderContent = useCallback(
     () => (
       <div className="ml-2 space-y-3 border-border border-l pl-3.5">
@@ -328,7 +332,7 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
         ) : null}
         {activityContent ? (
           <AgentActivitySection
-            label={formatAgentMessage(intl, "chat.toolCall.agent.output", "Agent output")}
+            label={activityLabel}
             content={activityContent}
             workspacePath={context.workspacePath}
             theme={context.theme}
@@ -338,6 +342,11 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
             onOpenBrowserUrl={context.onOpenBrowserUrl}
           />
         ) : null}
+        {outputTruncated && (
+          <p className="text-ui-sm text-foreground-subtle">
+            {intl.formatMessage({ id: "chat.toolCall.outputTruncated" })}
+          </p>
+        )}
         <AgentChildToolList
           nestedToolRenderer={context.nestedToolRenderer}
           childToolCalls={childToolCalls}
@@ -354,6 +363,7 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
     ),
     [
       activityContent,
+      activityLabel,
       activityThought,
       backgroundAgentInfo,
       childToolCalls,
@@ -368,6 +378,7 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
       context.workspacePath,
       intl,
       isAgentVisuallyRunning,
+      outputTruncated,
       prompt,
       toolCall.status,
     ],
@@ -379,14 +390,12 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
         toolId={toolCall.toolId}
         icon={null}
         showIcon={false}
-        // summaryAction 仍独占摘要入口；活动、Prompt 与子工具共用既有展开区。
-        canToggle={
-          !summaryAction && canExpandAgentBlock(activityContent, prompt, childToolCalls.length)
-        }
+        canToggle={canExpandAgentBlock(
+          activityContent ?? activityThought ?? backgroundAgentInfo?.outputFile,
+          prompt,
+          childToolCalls.length,
+        )}
         forceOpen={false}
-        summaryAction={summaryAction}
-        // 有子会话下钻动作时，原生摘要继续打开该会话。只有会话内结果的调用需要
-        // 保留展开入口，否则结果存在于已加载的工具行中却无法在界面读取。
         kindLabel={null}
         expandedKindLabel={null}
         kindDetail={agentNameDetail}
@@ -417,8 +426,11 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
         summaryContentKey={
           collapsedChildSummary?.animationKey ?? `agent:${toolCall.toolId}:${primaryText}`
         }
-        // 运行与完成由行首头像 / 勾区分；仅等待、失败、停止保留状态文字。
-        showStatusLabel={!showPendingInSummary && faceStatus !== "running" && faceStatus !== "done"}
+        // 原生 Task 的状态属于分配调用，不代表子代理自己的执行结果。
+        showStatusLabel={
+          !!resultNotice ||
+          (!showPendingInSummary && faceStatus !== "running" && (isNativeTask || faceStatus !== "done"))
+        }
         statusIndicator={
           faceStatus === "failed" ? (
             <XIcon aria-hidden className="size-3.5" />
@@ -426,7 +438,7 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
             <SquareIcon aria-hidden className="size-3.5" />
           ) : undefined
         }
-        statusLabel={context.statusLabel}
+        statusLabel={resultNotice ?? context.statusLabel}
         statusTooltip={toolCall.status === "failed" ? context.errorText : undefined}
         showFailureStatus={toolCall.status === "failed"}
         isRunning={isAgentVisuallyRunning}

@@ -15,6 +15,14 @@ function openOverlayContains(target: EventTarget | null): boolean {
 }
 
 function closeCurrentSurface(): boolean {
+  const cancelTeamExit = document.querySelector<HTMLButtonElement>(
+    '[data-chat-team-exit][data-state="open"] [data-chat-team-cancel]',
+  );
+  if (cancelTeamExit) {
+    // 返回只取消退出确认，不能落到生成中的会话上并被当作停止生成。
+    cancelTeamExit.click();
+    return true;
+  }
   // 合成 Esc 会走 Radix 的关闭链路，但不会触发浏览器原生 dialog 的默认取消操作。
   const settings =
     document.querySelector<HTMLDialogElement>(".android-chat-settings[open]") ??
