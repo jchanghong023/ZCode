@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { dirname } from "node:path";
 import { prepareDirectories, physicalPath, type Deployment } from "../options.js";
+import { type StartupDiagnostics, StartupError } from "../startup-diagnostics.js";
 import { linuxManager, notifyLinuxReady } from "./linux.js";
 import {
   assertNoConflict,
@@ -9,22 +10,19 @@ import {
   verifyLinuxConfigAccess,
 } from "./runtime.js";
 import { decodeConfig, peerZone } from "./shared.js";
-import { windowsManager } from "./windows.js";
 
 export async function runManagedService(
   payload: string,
   start: (deployment: Deployment) => Promise<{ stop(): Promise<void> } | undefined>,
+  startup: StartupDiagnostics,
 ): Promise<void> {
+  startup.stage = "config";
   const config = decodeConfig(payload);
-  const windows = process.platform === "win32";
-  const manager = windows ? windowsManager : linuxManager;
-  const token = process.env.AIREQ_SCM_READY_TOKEN;
-  if (windows ? !token || process.stdin.isTTY : !process.env.NOTIFY_SOCKET) {
-    throw new Error("此入口必须由系统服务管理器启动。");
+  if (!process.env.NOTIFY_SOCKET) {
+    startup.stage = "notify";
+    throw new StartupError("service-manager-required", "此入口必须由系统服务管理器启动。");
   }
-  const pid = windows ? Number(process.env.AIREQ_SCM_HOST_PID) : process.pid;
-  delete process.env.AIREQ_SCM_READY_TOKEN;
-  delete process.env.AIREQ_SCM_HOST_PID;
+  const pid = process.pid;
 
   const stopped = new AbortController();
   const stop = () => stopped.abort();
@@ -32,47 +30,52 @@ export async function runManagedService(
   stopped.signal.addEventListener("abort", () => signalShutdown(), { once: true });
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  if (windows) {
-    // SCM 的控制消息不能直接发送给 Bun，原生宿主通过私有管道传递停止请求。
-    process.stdin.once("data", stop).once("end", stop).resume();
-  }
 
   try {
-    if (windows) {
-      if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("缺少有效的 SCM 宿主进程 ID。");
-    } else {
-      await verifyLinuxConfigAccess(config);
-    }
+    await verifyLinuxConfigAccess(config);
     const base = dirname(process.execPath);
     const deployment = await serviceDeployment(config, base);
+    startup.stage = "runtime-state";
     await publishRuntime(config, pid, {
       ...deployment,
       root: await physicalPath(deployment.root),
     });
-    await assertNoConflict(config, deployment, await manager.inspect(peerZone(config.zone)), base);
+    startup.stage = "conflict";
+    await assertNoConflict(
+      config,
+      deployment,
+      await linuxManager.inspect(peerZone(config.zone)),
+      base,
+    );
     if (stopped.signal.aborted) return;
+    startup.stage = "dirs";
     await prepareDirectories(deployment);
     process.chdir(deployment.workspace);
     const server = await start(deployment);
-    if (!server) throw new Error("受管服务未启动。");
+    if (!server) throw new StartupError("service-not-ready", "受管服务未启动。");
     try {
       if (!stopped.signal.aborted) {
+        startup.stage = "runtime-state";
         await publishRuntime(config, pid, {
           ...deployment,
           root: await realpath(deployment.root),
           workspace: await realpath(deployment.workspace),
           discussionDirectory: await realpath(deployment.discussionDirectory),
         });
-        if (windows) process.stdout.write(`${token}\n`);
-        else await notifyLinuxReady(config.zone);
+        startup.stage = "notify";
+        await notifyLinuxReady(config.zone);
         await shutdown;
       }
+    } catch (error) {
+      // 停机清理可能另有故障；保留触发清理的首个启动错误和原阶段。
+      startup.failure(error);
+      throw error;
     } finally {
+      startup.stage = "shutdown";
       await server.stop();
     }
   } finally {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
-    if (windows) process.stdin.off("data", stop).off("end", stop).pause();
   }
 }

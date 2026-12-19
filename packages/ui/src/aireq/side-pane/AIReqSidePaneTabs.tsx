@@ -92,9 +92,7 @@ export function AIReqSidePaneTabs({
           ? `已放下${tabName(active.id)}，顺序未改变。`
           : `${tabName(active.id)} was dropped; the order is unchanged.`,
     onDragCancel: ({ active }) =>
-      zh
-        ? `已取消拖动${tabName(active.id)}。`
-        : `Dragging ${tabName(active.id)} was cancelled.`,
+      zh ? `已取消拖动${tabName(active.id)}。` : `Dragging ${tabName(active.id)} was cancelled.`,
   };
   const moveTab = (id: string, direction: -1 | 1) => {
     const index = pane.tabs.findIndex((tab) => tab.id === id);
@@ -292,10 +290,15 @@ function AIReqTabOverview({
   const current = items(pane.tabs);
   const closed = items(pane.recentClosed);
   const title = zh ? "标签总览" : "Tab overview";
+  const changeOpen = (value: boolean) => {
+    setOpen(value);
+    if (!value) setQuery("");
+  };
   const choose = (tab: AIReqSidePaneTab, restoring: boolean) => {
     if (restoring) pane.restore(tab.id);
     else pane.activate(tab.id);
-    setOpen(false);
+    // 选择结果主动关闭弹层不触发 onOpenChange，也必须清除上次搜索。
+    changeOpen(false);
     if (restoring && pane.tabs.length === 0 && pane.recentClosed.length === 1) {
       requestAnimationFrame(() => document.getElementById(`aireq-tab-${tab.id}`)?.focus());
     }
@@ -323,13 +326,7 @@ function AIReqTabOverview({
     );
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(value) => {
-        setOpen(value);
-        if (!value) setQuery("");
-      }}
-    >
+    <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>
         <Button
           ref={triggerRef}

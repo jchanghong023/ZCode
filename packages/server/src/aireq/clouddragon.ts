@@ -1,5 +1,3 @@
-import { execFile, type ExecFileException } from "node:child_process";
-import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   AIREQ_CLOUD_PROPOSAL_COLUMNS,
@@ -13,13 +11,18 @@ import {
   type AIReqRequirementEditReceipt,
   type AIReqRequirementMutationResult,
 } from "@zcode/services/aireq";
-import { createServiceLogger } from "@zcode/services/logger";
 import { z } from "zod";
+import {
+  cloudDragonLogger as logger,
+  cloudDragonReporter,
+  parseJson,
+  runCloudDragon,
+} from "./clouddragon-cli.js";
 import { businessRule } from "./errors.js";
-import { getEmployeeId } from "./identity.js";
 import { assertDirectoryAccount } from "./system-allowlist.js";
 
-const logger = createServiceLogger("clouddragon");
+export { withCloudDragonDiagnostic } from "./clouddragon-cli.js";
+
 const projectId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
 const project = z.object({ id: projectId, name: z.string() });
 const projectResponse = z.object({
@@ -98,156 +101,6 @@ const mutationResponse = z.object({
 export type CloudDragonProject = z.infer<typeof project>;
 export type CloudDragonRequirement = z.infer<typeof requirement>;
 
-const failure = z.object({
-  ok: z.literal(false),
-  error: z.object({ type: z.string(), message: z.string() }),
-});
-
-function decodeOutput(output: Uint8Array): string | undefined {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(output);
-  } catch {
-    if (process.platform !== "win32") return;
-    try {
-      // Windows 子进程的管道可能使用中文代码页，宽松的 UTF-8 解码会破坏项目名称。
-      return new TextDecoder("gb18030", { fatal: true }).decode(output);
-    } catch {
-      return undefined;
-    }
-  }
-}
-
-function parseJson(output: string | undefined): unknown {
-  if (output === undefined) return;
-  try {
-    return JSON.parse(output.trim());
-  } catch {
-    return undefined;
-  }
-}
-
-function runCloudDragon<T extends { project?: string | undefined }>(
-  args: string[],
-  data: z.ZodType<T>,
-  selectedProjectId?: string,
-): Promise<T> {
-  if (process.env["ZCODE_CLOUDDRAGON_MODE"] === "disabled") {
-    return Promise.reject(
-      Object.assign(businessRule("红区通过交接文件读取需求，不连接云龙。"), {
-        cloudDragonFailureType: "ZoneDisabled",
-      }),
-    );
-  }
-  const response = z.object({ ok: z.literal(true), data });
-  const writingComment = args[0] === "comment" && args[1] !== "list";
-  const editingIr = args[0] === "ir" && args[1] === "update";
-  const projectArgs = selectedProjectId ? ["--project", selectedProjectId] : [];
-  const mock = process.env["ZCODE_CLOUDDRAGON_MODE"] === "mock";
-  const mockCommand =
-    process.env["ZCODE_EMBEDDED_CLOUDDRAGON"] === "1"
-      ? "clouddragon"
-      : resolve("scripts/mock-clouddragon/cli.mjs");
-  const { promise, resolve: succeed, reject } = Promise.withResolvers<T>();
-  const executable = mock ? process.execPath : "clouddragon";
-  function failed(error: ExecFileException, stderr?: Uint8Array) {
-    const result = failure.safeParse(parseJson(stderr && decodeOutput(stderr)));
-    const failureType = result.success ? result.data.error.type : undefined;
-    const timedOut = error.killed === true && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
-    const spawnFailed = error.syscall === "spawn" || error.syscall === `spawn ${executable}`;
-    // EACCES/EPERM 也可能来自终止进程；只有启动系统调用失败才证明 CLI 未执行。
-    // 退出码 2 是 CLI 的参数拒绝，离线事务回滚有独立回执；鉴权错误名本身不证明未写入。
-    const commentNotWritten =
-      args[0] === "comment" &&
-      args[1] === "add" &&
-      !timedOut &&
-      !error.signal &&
-      ((spawnFailed &&
-        (error.code === "ENOENT" || error.code === "EACCES" || error.code === "EPERM")) ||
-        (error.code === 2 && failureType === "ArgumentError") ||
-        (mock && error.code === 1 && failureType === "CommentNotWritten"));
-    const message = timedOut
-      ? `云龙操作超过 60 秒，已超时。${writingComment ? "评论操作未确认，请先重新读取评论。" : editingIr ? "字段更新未确认，请先重新读取需求。" : ""}`
-      : error.code === "ENOENT"
-        ? "服务端找不到 clouddragon，请检查安装和 PATH。"
-        : error.code === "EACCES" || error.code === "EPERM"
-          ? "服务端无法执行 clouddragon，请检查 CLI 执行权限。"
-          : failureType === "AuthenticationError"
-            ? "云龙鉴权失败，请检查服务端的云龙登录状态。"
-            : writingComment
-              ? "云龙评论操作未确认，请先重新读取评论。"
-              : editingIr
-                ? "云龙字段更新未确认。"
-                : "云龙读取失败，请检查 clouddragon 后重试。";
-    logger.warn(undefined, message, {
-      command: args[0],
-      exitCode: typeof error.code === "number" ? error.code : undefined,
-      timedOut,
-    });
-    const rejection = Object.assign(businessRule(message), {
-      cloudDragonFailureType: failureType,
-      cloudDragonTimedOut: timedOut,
-    });
-    reject(commentNotWritten ? Object.assign(rejection, { retryable: true }) : rejection);
-  }
-  try {
-    execFile(
-      executable,
-      [...(mock ? [mockCommand] : []), ...projectArgs, ...args],
-      {
-        encoding: "buffer",
-        env: {
-          ...process.env,
-          PYTHONIOENCODING: "utf-8",
-          ...(mock && writingComment && { ZCODE_CLOUDDRAGON_MOCK_ACTOR: getEmployeeId() }),
-        },
-        maxBuffer: 32 * 1024 * 1024,
-        timeout: 60_000,
-        windowsHide: true,
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          failed(error, stderr);
-          return;
-        }
-        const output = decodeOutput(stdout);
-        if (output === undefined) {
-          logger.warn(undefined, "云龙输出编码无法识别。", { command: args[0] });
-          reject(businessRule("无法解码 clouddragon 输出，请检查 CLI 的输出编码。"));
-          return;
-        }
-        const result = response.safeParse(parseJson(output));
-        if (!result.success) {
-          logger.warn(undefined, "云龙返回格式无法解析。", { command: args[0] });
-          reject(businessRule("云龙返回了无法读取的数据。"));
-          return;
-        }
-        if (
-          selectedProjectId &&
-          result.data.data.project !== undefined &&
-          result.data.data.project !== selectedProjectId
-        ) {
-          logger.warn(undefined, "云龙返回的项目与请求项目不匹配。", { command: args[0] });
-          reject(businessRule("云龙返回的项目与请求项目不匹配。"));
-          return;
-        }
-        succeed(result.data.data);
-      },
-    );
-  } catch (error) {
-    // Bun 会同步抛出部分 spawn 错误；不把其他同步异常归为未写入。
-    if (
-      args[0] === "comment" &&
-      args[1] === "add" &&
-      error instanceof Error &&
-      "syscall" in error &&
-      (error.syscall === "spawn" || error.syscall === `spawn ${executable}`)
-    ) {
-      failed(error as ExecFileException);
-    } else reject(error);
-  }
-  return promise;
-}
-
 export async function readCloudDragonProjects(): Promise<CloudDragonProject[]> {
   const nameFilter = "开发";
   const { items } = await runCloudDragon(
@@ -269,25 +122,38 @@ export async function readCloudDragonRequirements(project: string): Promise<{
   items: CloudDragonRequirement[];
   domainNames: ReadonlyMap<string, string | undefined>;
 }> {
+  return readCloudDragonRequirementCatalogue(project);
+}
+
+async function readCloudDragonRequirementCatalogue(
+  project: string,
+  writeOperation?: "ir.create" | "ir.delete",
+) {
+  const step = writeOperation && "readback";
   const { domains } = await runCloudDragon(
     ["ir", "list", "--all", "--compact"],
     requirementResponse,
     project,
+    writeOperation && { operation: writeOperation, step: "readback" },
   );
+  const invalid = (reason: string, message: string) => {
+    cloudDragonReporter(writeOperation ?? "ir.list", "ir.list", step)("warn", "domain-validation", reason);
+    return businessRule(message);
+  };
   const items: CloudDragonRequirement[] = [];
   const domainNames = new Map<string, string | undefined>();
   const businessNumbers = new Set<string>();
   // --all 会返回同一项目的多个需求域；不能按首组取名或通过覆盖记录来消解有歧义的归属。
   for (const group of domains) {
-    if (domainNames.has(group.id)) throw businessRule("云龙返回了重复的需求域，请重试。");
+    if (domainNames.has(group.id)) throw invalid("duplicate-domain", "云龙返回了重复的需求域，请重试。");
     if (group.count !== group.items.length)
-      throw businessRule("云龙返回的需求域条数不一致，请重试。");
+      throw invalid("domain-count-mismatch", "云龙返回的需求域条数不一致，请重试。");
     domainNames.set(group.id, group.name?.trim() || undefined);
     for (const item of group.items) {
       if (item.domain !== group.id)
-        throw businessRule("云龙返回的需求与项目需求域不匹配，请重试。");
+        throw invalid("requirement-domain-mismatch", "云龙返回的需求与项目需求域不匹配，请重试。");
       if (businessNumbers.has(item.businessNo))
-        throw businessRule("云龙在同一项目返回了重复的 IR 业务号，请重试。");
+        throw invalid("duplicate-business-number", "云龙在同一项目返回了重复的 IR 业务号，请重试。");
       businessNumbers.add(item.businessNo);
       items.push(item);
     }
@@ -360,13 +226,20 @@ function canonicalEditField(field: string) {
   return field;
 }
 
-async function readCloudDragonFieldMetadata({ projectId, irId, domain }: CloudIrTarget) {
+async function readCloudDragonFieldMetadata(
+  { projectId, irId, domain }: CloudIrTarget,
+  preflight = false,
+) {
   const response = await runCloudDragon(
     ["ir", "fields", irId, "--domain", domain],
     irFieldsResponse,
     projectId,
+    preflight ? { operation: "ir.update", step: "preflight" } : undefined,
   );
   if (response.business_no !== irId || response.domain.id !== domain) {
+    cloudDragonReporter(preflight ? "ir.update" : "ir.fields", "ir.fields", preflight ? "preflight" : undefined)(
+      "warn", "domain-validation", "field-metadata-target-mismatch",
+    );
     throw businessRule("云龙返回的字段与当前需求不匹配。");
   }
   const fields = new Map<string, AIReqEditableRequirementField>();
@@ -512,21 +385,31 @@ export async function editCloudDragonRequirement(
 }> {
   const { projectId, irId, domain } = target;
   const { field, value, format, expected } = edit;
-  const { fields, rows } = await readCloudDragonFieldMetadata(target);
+  const { fields, rows } = await readCloudDragonFieldMetadata(target, true);
   const description = fields.find((row) => row.field === field);
   if (!description) throw businessRule("云龙未将该字段标为可编辑。");
+  const report = cloudDragonReporter("ir.update");
   const read = async () => {
     const { ir } = await runCloudDragon(
       ["ir", "show", irId, "--domain", domain],
       irResponse,
       projectId,
+      { operation: "ir.update", step: "readback" },
     );
-    if (ir.businessNo !== irId || ir.domain !== domain)
+    if (ir.businessNo !== irId || ir.domain !== domain) {
+      cloudDragonReporter("ir.update", "ir.show", "readback")(
+        "warn", "domain-validation", "requirement-target-mismatch",
+      );
       throw businessRule("云龙返回的 IR 与当前需求不匹配。");
+    }
     return ir;
   };
   const current = description.value;
-  if (!isDeepStrictEqual(current, expected)) return { ir: await read(), status: "conflict" };
+  if (!isDeepStrictEqual(current, expected)) {
+    const ir = await read();
+    report("info", "preflight", "expected-value-changed", { outcome: "conflict" });
+    return { ir, status: "conflict" };
+  }
   const requested = format === "json" ? parseJson(value) : value;
   if (requested === undefined) throw businessRule("请输入有效的 JSON 值。");
   if (
@@ -536,10 +419,9 @@ export async function editCloudDragonRequirement(
     throw businessRule("该字段为必填项。");
   if (isDeepStrictEqual(current, requested)) {
     const ir = await read();
-    return {
-      ir,
-      status: matchesRequestedField(field, ir[field] ?? null, requested) ? "confirmed" : "conflict",
-    };
+    const matches = matchesRequestedField(field, ir[field] ?? null, requested);
+    if (!matches) report("info", "readback", "value-changed-without-write", { outcome: "conflict" });
+    return { ir, status: matches ? "confirmed" : "conflict" };
   }
   const requestedEmployeeNumber =
     ["owner", "seId", "de", "te", "delivererOwner"].includes(field) &&
@@ -575,19 +457,23 @@ export async function editCloudDragonRequirement(
       throw businessRule("请选择有效的需求进展。");
     args = ["--process", requested];
   }
-  const readBack = () =>
-    read().catch(() => {
-      throw businessRule("云龙更新结果未确认，请刷新项目核对。");
-    });
   const receipt = await runCloudDragon(
     ["ir", "update", irId, "--domain", domain, ...args],
     editResponse,
     projectId,
+    { step: "write" },
   ).catch(() => undefined);
   const usable =
     receipt && (field === "domain" || (receipt.ir.businessNo === irId && receipt.ir.domain === domain))
       ? receipt
       : undefined;
+  if (receipt && !usable)
+    report("warn", "domain-validation", "update-receipt-target-mismatch", { step: "write" });
+  const readBack = () =>
+    read().catch(() => {
+      report("info", "readback", "readback-failed", { outcome: "unconfirmed", usableReceipt: !!usable });
+      throw businessRule("云龙更新结果未确认，请刷新项目核对。");
+    });
   const ir = usable?.ir ?? await readBack();
   const confirmed = matchesRequestedField(
     field,
@@ -625,8 +511,13 @@ export async function editCloudDragonRequirement(
   if (conflict) {
     // 换域后原定位已失效；此时 CLI 已按新定位回读，服务端会接着刷新目录。
     const moved = ir.businessNo !== irId || ir.domain !== domain;
+    report("warn", "receipt", "prior-value-changed", { outcome: "conflict" });
     return { ir: moved ? ir : await readBack(), status: "conflict", changes };
   }
+  if (!confirmed)
+    report("warn", usable ? "receipt" : "readback", "requested-value-not-observed", { outcome: "unconfirmed" });
+  else if (!usable)
+    report("info", "readback", "requested-value-observed-without-usable-receipt", { outcome: "confirmed" });
   return { ir, status: confirmed ? "confirmed" : "unconfirmed", changes };
 }
 
@@ -662,6 +553,7 @@ export function readCloudDragonComments(target: CommentTarget): Promise<AIReqReq
     ["comment", "list", target.irId, "--domain", target.domain],
     commentListResponse,
     target.projectId,
+    { shared: true },
   )
     .then(({ items }) => items.map((item) => projectComment(item)))
     .finally(() => {
@@ -681,9 +573,13 @@ export async function addCloudDragonComment(
     ["comment", "add", "--domain", target.domain, "--", target.irId, body],
     commentAddResponse,
     target.projectId,
+    { step: "write" },
   );
   pendingCommentLists.delete(key);
-  return projectComment(comment, body);
+  const result = projectComment(comment, body);
+  if (result.id === null)
+    cloudDragonReporter("comment.add")("info", "receipt", "comment-id-unavailable", { outcome: "partial" });
+  return result;
 }
 
 export async function deleteCloudDragonComment(
@@ -696,6 +592,7 @@ export async function deleteCloudDragonComment(
     ["comment", "delete", target.irId, commentId, "--domain", target.domain],
     commentDeleteResponse,
     target.projectId,
+    { step: "write" },
   );
   pendingCommentLists.delete(key);
   return null;
@@ -723,49 +620,36 @@ function cloudDragonWriteDefinitelyFailed(error: unknown): boolean {
   return /找不到 clouddragon|无法执行 clouddragon/.test(failure.message);
 }
 
-async function issuedBusinessNo(projectId: string, internalId: string): Promise<string | undefined> {
-  try {
-    const { items } = await readCloudDragonRequirements(projectId);
-    return items.find((item) => item["id"] === internalId)?.businessNo;
-  } catch {
-    return undefined;
-  }
-}
-
-async function irStillListed(target: { projectId: string; irId: string }): Promise<boolean | undefined> {
-  try {
-    const { items } = await readCloudDragonRequirements(target.projectId);
-    return items.some((item) => item.businessNo === target.irId);
-  } catch {
-    return undefined;
-  }
-}
-
 export async function createCloudDragonRequirement(input: {
   projectId: string;
   domainId: string;
   title: string;
 }): Promise<AIReqRequirementMutationResult> {
   const { projectId, domainId, title } = input;
-  try {
-    const result = await runCloudDragon(
-      ["ir", "create", "--domain", domainId, "--name", title, "--compact"],
-      mutationResponse,
-      projectId,
-    );
-    if (!result.business_no) {
-      // 回查只认内部 ID；找不到业务号则保留待核对，不重复创建。
-      const businessNo = await issuedBusinessNo(projectId, result.id);
-      return businessNo
-        ? { status: "confirmed", irId: businessNo, id: result.id }
-        : { status: "pending", id: result.id };
-    }
-    return { status: "confirmed", irId: result.business_no, id: result.id };
-  } catch (error) {
+  const report = cloudDragonReporter("ir.create");
+  const result = await runCloudDragon(
+    ["ir", "create", "--domain", domainId, "--name", title, "--compact"],
+    mutationResponse,
+    projectId,
+    { step: "write" },
+  ).catch((error) => {
     if (cloudDragonWriteDefinitelyFailed(error)) throw error;
     // 调用已发出但结果不明时返回待核对，交给目录回查，不自动重发。
-    return { status: "pending" };
-  }
+    report("info", "receipt", "write-result-unknown", { outcome: "pending" });
+    return undefined;
+  });
+  if (!result) return { status: "pending" };
+  if (result.business_no) return { status: "confirmed", irId: result.business_no, id: result.id };
+  // 回查只认内部 ID；找不到业务号则保留待核对，不重复创建。
+  const catalogue = await readCloudDragonRequirementCatalogue(projectId, "ir.create").catch(() => undefined);
+  const issued = catalogue?.items.find((item) => item["id"] === result.id)?.businessNo;
+  report("info", "readback", !catalogue ? "readback-failed" : issued ? "business-number-recovered" : "business-number-not-listed", {
+    writeAcknowledged: true,
+    outcome: issued ? "confirmed" : "pending",
+  });
+  return issued
+    ? { status: "confirmed", irId: issued, id: result.id }
+    : { status: "pending", id: result.id };
 }
 
 export async function deleteCloudDragonRequirement(target: {
@@ -777,18 +661,25 @@ export async function deleteCloudDragonRequirement(target: {
     throw businessRule("红区通过交接文件读取需求，不连接云龙。");
   if (!cloudDragonDeleteSupported())
     throw businessRule("正式删除接口待正式确认，暂不可用。");
-  try {
-    await runCloudDragon(
-      ["ir", "delete", target.irId, "--domain", target.domain, "--compact"],
-      mutationResponse,
-      target.projectId,
-    );
-  } catch (error) {
+  const report = cloudDragonReporter("ir.delete");
+  const receipt = await runCloudDragon(
+    ["ir", "delete", target.irId, "--domain", target.domain, "--compact"],
+    mutationResponse,
+    target.projectId,
+    { step: "write" },
+  ).catch((error) => {
     if (cloudDragonWriteDefinitelyFailed(error)) throw error;
     // 退出、超时或回执不明都不能当成未写入，继续按目录回查。
-  }
-  const listed = await irStillListed(target);
+    return undefined;
+  });
+  const catalogue = await readCloudDragonRequirementCatalogue(target.projectId, "ir.delete").catch(() => undefined);
+  const listed = catalogue?.items.some((item) => item.businessNo === target.irId);
   // 回读不可用时不能确认删除；IR 仍在也只保留待核对，不谎报成功。
+  if (listed !== false || !receipt)
+    report("info", "readback", listed === undefined ? "readback-failed" : listed ? "requirement-still-listed" : "requirement-no-longer-listed", {
+      writeAcknowledged: !!receipt,
+      outcome: listed === false ? "confirmed" : "pending",
+    });
   return listed === false
     ? { status: "confirmed", irId: target.irId }
     : { status: "pending", irId: target.irId };

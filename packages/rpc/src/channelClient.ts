@@ -192,10 +192,6 @@ export class ChannelClient implements IChannelClient, IDisposable {
           this.handlers.delete(id);
           this.activeRequests.delete(emitter);
           emitter.dispose();
-          const error = new Error(response.data.message);
-          error.name = response.data.name;
-          if (response.data.stack) error.stack = response.data.stack.join("\n");
-          console.error(`RPC event subscription failed: ${channelName}.${name}`, error);
         }
       });
       this.sendRequest(RequestType.EventListen, id, channelName, name, arg);

@@ -336,7 +336,13 @@ function getPromptMentionIdAfterDomSelection(rootElement: HTMLElement): string |
     return null;
   }
 
-  return getPromptMentionIdFromBoundaryNode(anchorNode.nextSibling);
+  // Lexical 常把段落边界规范化为前一段文本的末尾。此时提及是文本包装元素的
+  // 兄弟节点，不是文本节点的兄弟；只在该段末尾跨出包装，不能跳过中间内容。
+  const parent = anchorNode.parentElement;
+  const next =
+    anchorNode.nextSibling ??
+    (parent?.matches("[data-lexical-text]:not([data-mention-id])") ? parent.nextSibling : null);
+  return getPromptMentionIdFromBoundaryNode(next);
 }
 
 function getPromptMentionIdFromBoundaryNode(node: Node | null): string | null {

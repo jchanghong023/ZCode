@@ -1,3 +1,5 @@
+import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
+import { diagnosticOperationId } from "../diagnostic-operation.js";
 import {
   localCommandName,
   nativeLocalCommandOutput,
@@ -6,7 +8,10 @@ import {
 } from "./omp-child-command.js";
 import { nativeRecord, operatorText, type OmpEvent } from "./omp-native-events.js";
 
+const logger = createServiceLogger("omp-child-input");
+
 export interface OmpSubagentInput {
+  commandId?: string;
   assertWritable?(): void;
   onAdmitted(result?: OmpLocalCommandResult): void;
   onUndelivered(): void;
@@ -36,6 +41,7 @@ type ChildTransport = {
 
 export async function deliverChildInput(
   id: string,
+  context: { sessionId: string; parentToolCallId?: string; turnId?: string },
   pending: Map<string, () => void>,
   transport: ChildTransport,
   text: string,
@@ -56,13 +62,32 @@ export async function deliverChildInput(
     if (error) decision.reject(error);
     else decision.resolve();
   };
+  const deliveryFailure = (stage: string, error?: unknown) => {
+    if (finished) return;
+    logger.warn(undefined, "OMP child input delivery failed", {
+      operation: "send-child-input",
+      stage,
+      commandId: diagnosticOperationId(input.commandId),
+      sessionId: diagnosticOperationId(context.sessionId),
+      turnId: diagnosticOperationId(context.turnId),
+      parentToolCallId: diagnosticOperationId(context.parentToolCallId),
+      agentId: diagnosticOperationId(id),
+      ...(error === undefined
+        ? { reason: "delivery-unconfirmed" }
+        : { error: diagnosticError(error) }),
+    });
+  };
+  const unconfirmed = (stage: string, error?: unknown) => {
+    deliveryFailure(stage, error);
+    settle(unknown());
+  };
   const admit = (result?: OmpLocalCommandResult) => {
     if (finished) return;
     try {
       input.onAdmitted(result);
       settle();
-    } catch {
-      settle(unknown());
+    } catch (error) {
+      unconfirmed("publish-admission", error);
     }
   };
   const isSubmittedUserMessage = (value: unknown) => {
@@ -77,13 +102,16 @@ export async function deliverChildInput(
   };
   const confirmLocal = async (ended = false) => {
     if (finished || !local || !command) return;
-    const output = localOutput ?? (await transport.readLocalOutput().catch(() => undefined));
+    const output = localOutput ?? (await transport.readLocalOutput().catch((error: unknown) => {
+      deliveryFailure("read-local-result", error);
+      return undefined;
+    }));
     if (finished) return;
     if (output !== undefined) {
       transport.onLocalOutput();
       admit({ type: "localCommand", name: command, output: publicChildCommandOutput(output) });
     } else if (ended || !transport.isStreaming()) {
-      settle(unknown());
+      unconfirmed("confirm-local-result");
     }
   };
   const observeLocal = (event: OmpEvent) => {
@@ -93,7 +121,9 @@ export async function deliverChildInput(
       if (output !== undefined) localOutput = output;
     }
     if (local && (localOutput !== undefined || event.type === "agent_end")) {
-      void confirmLocal(event.type === "agent_end").catch(() => settle(unknown()));
+      void confirmLocal(event.type === "agent_end").catch((error: unknown) =>
+        unconfirmed("confirm-local-result", error),
+      );
     }
   };
   const task = command ? undefined : transport.task;
@@ -105,7 +135,7 @@ export async function deliverChildInput(
     task.subscribeEnd((cancelled) => {
       if (finished || readingAdmission) return;
       if (!cancelled) {
-        settle(unknown());
+        unconfirmed("confirm-task-delivery");
         return;
       }
       // A stopped Task does not prove its queued child input was withdrawn. The
@@ -117,11 +147,12 @@ export async function deliverChildInput(
           if (admitted === true) admit();
           else settle(unknown());
         })
-        .catch(() => settle(unknown()));
+        .catch((error: unknown) => unconfirmed("read-admission-journal", error));
     });
   const unsubscribe = transport.subscribe((event) => {
     observeLocal(event);
-    if (!task && event.type === "agent_end" && nativeReturned && !local) settle(unknown());
+    if (!task && event.type === "agent_end" && nativeReturned && !local)
+      unconfirmed("confirm-native-delivery");
     if (event.type !== "message_end") return;
     // The queue boolean alone does not prove actual native user delivery.
     if (isSubmittedUserMessage(event.message)) admit();
@@ -138,9 +169,9 @@ export async function deliverChildInput(
           if (!sent) {
             local = true;
             if (command) await confirmLocal();
-            else settle(unknown());
+            else unconfirmed("confirm-native-delivery");
           } else if (!task && !transport.isStreaming()) {
-            settle(unknown());
+            unconfirmed("confirm-native-delivery");
           }
         },
         (error: unknown) => {
@@ -158,11 +189,11 @@ export async function deliverChildInput(
               settle(new OmpSubagentUnavailable());
             }
           } else {
-            settle(unknown());
+            unconfirmed("prompt-child", error);
           }
         },
       )
-      .catch(() => settle(unknown()));
+      .catch((error: unknown) => unconfirmed("dispatch-child", error));
     return await decision.promise;
   } finally {
     unsubscribe();

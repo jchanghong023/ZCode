@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { webCommandAckSchema, type CommandAck } from "@zcode/shared/zcode-protocol-v4";
@@ -442,6 +443,157 @@ it("个人团队退出只接受当前发起连接的确认，并停止真实 OMP
         await Promise.all(sessions.map((native) => native.close()));
       } finally {
         await Promise.all(peers.map((client) => client.close()));
+      }
+    }
+  });
+});
+
+it("默认日志区分原生历史不可读与上传一致性故障，并关联续写和上传", async () => {
+  await withManagedStDiscussion(sdkFixture, async ({ dataRoot, workspace, sdkEnv, restart }) => {
+    const { origin } = await restart({}, "offline");
+    const client = await connectChatST(undefined, origin);
+    let native: NativeSession | undefined;
+    try {
+      const service = client.services.zcodeAgentService;
+      await initializeNative(service, client.clientId);
+      expect(await service.listRecentChatSessions()).toEqual([]);
+
+      const title = unique("history-secret");
+      const { stdout } = await execute(
+        process.execPath,
+        ["--no-env-file", sdkFixture, "seed", workspace, title],
+        { env: sdkEnv, windowsHide: true, timeout: 30_000 },
+      );
+      const result = stdout
+        .split(/\r?\n/u)
+        .findLast((line) => line.startsWith(discussionFixtureResult));
+      if (!result) throw new Error("ST SDK 未返回原生历史。");
+      const [journal] = JSON.parse(
+        result.slice(discussionFixtureResult.length),
+      ) as DiscussionJournal[];
+      if (!journal) throw new Error("ST SDK 未写入原生历史。");
+      const [target] = (await service.listRecentChatSessions()).flatMap(({ sessions }) => sessions);
+      expect(target?.title).toBe(title);
+      if (!target) throw new Error("ST 未列出原生历史。");
+      native = await open(client, target);
+
+      const heldJournal = `${journal.file}.held`;
+      const commandId = crypto.randomUUID();
+      const message = unique("resume-secret");
+      await rename(journal.file, heldJournal);
+      try {
+        await expect(
+          service.subscribeConversationV4({
+            workspacePath: target.workspacePath,
+            workspaceIdentity: target.workspaceIdentity,
+            sessionId: target.sessionId,
+          }),
+        ).rejects.toThrow(/会话不存在或当前无法访问/u);
+        expect(await native.send("sendText", { text: message }, { commandId })).toMatchObject({
+          status: "rejected",
+          reasonCode: "guard.session.busy",
+          message: "无法打开原 OMP 会话，请重新打开历史后重试。",
+        });
+      } finally {
+        await rename(heldJournal, journal.file);
+      }
+
+      const sessionsRoot = dirname(dirname(journal.file));
+      expect(basename(sessionsRoot)).toBe("sessions");
+      expect(sessionsRoot).not.toBe(workspace);
+      const heldRoot = `${sessionsRoot}.held`;
+      await rename(sessionsRoot, heldRoot);
+      try {
+        await writeFile(sessionsRoot, "not a directory", { flag: "wx" });
+        // SDK 对根枚举失败的公开返回可能是空历史；服务层需要记录真实的读取异常。
+        expect(await service.listRecentChatSessions()).toEqual([]);
+      } finally {
+        await rm(sessionsRoot, { force: true });
+        await rename(heldRoot, sessionsRoot);
+      }
+
+      const uploadId = unique("upload-secret");
+      const fileName = unique("filename-secret");
+      const bytes = Buffer.from(unique("attachment-secret"));
+      const checksum = `sha256:${"0".repeat(64)}`;
+      const terminal = { ...native.workspace, sessionId: target.sessionId, uploadId };
+      const upload = {
+        ...terminal,
+        fileName,
+        mime: "text/plain",
+        totalBytes: bytes.length,
+        totalChunks: 1,
+        checksum,
+      };
+      expect(await service.attachmentBeginV4(upload)).toEqual({
+        state: "staging",
+        nextChunkIndex: 0,
+      });
+      await expect(
+        service.attachmentBeginV4({ ...upload, fileName: `${fileName}.changed` }),
+      ).rejects.toThrow("请求未能完成，请稍后重试。");
+      await service.attachmentChunkV4({
+        ...terminal,
+        chunkIndex: 0,
+        dataBase64: bytes.toString("base64"),
+      });
+      await expect(
+        service.attachmentChunkV4({
+          ...terminal,
+          chunkIndex: 0,
+          dataBase64: Buffer.from("different bytes").toString("base64"),
+        }),
+      ).rejects.toThrow("请求未能完成，请稍后重试。");
+      await expect(service.attachmentCommitV4(terminal)).rejects.toThrow("请求未能完成，请稍后重试。");
+
+      const log = await waitUntil(
+        "原生历史和上传故障落入默认 warn 日志",
+        () => readFile(join(dataRoot, "logs", "warn_aireq.log"), "utf8"),
+        (text) => text.includes("attachment-checksum-mismatch"),
+        5_000,
+      );
+      const lines = log.split("\n");
+      const history = lines.filter((line) => line.includes("OMP chat history unavailable"));
+      expect(history).toHaveLength(2);
+      expect(history[0]).toMatch(
+        /operation: 'open'.*stage: 'resolve-session-file'.*code: 'ENOENT'.*reason: 'not-found'/u,
+      );
+      expect(history[1]).toMatch(
+        /operation: 'resume'.*stage: 'resolve-session-file'.*code: 'ENOENT'.*reason: 'not-found'/u,
+      );
+      expect(history[1]).toContain(commandId);
+      const rootFailures = lines.filter((line) => line.includes("OMP chat history list failed"));
+      expect(rootFailures).toHaveLength(1);
+      expect(rootFailures[0]).toMatch(
+        /operation: 'list'.*stage: 'read-root'.*code: 'ENOTDIR'.*reason: 'not-a-directory'/u,
+      );
+      const uploads = lines.filter((line) => line.includes("OMP attachment upload failed"));
+      expect(uploads).toHaveLength(3);
+      expect(uploads[0]).toMatch(/operation: 'begin'.*validate-consistency.*upload-metadata-conflict/u);
+      expect(uploads[1]).toMatch(/operation: 'chunk'.*validate-consistency.*chunk-replay-mismatch/u);
+      expect(uploads[2]).toMatch(
+        /operation: 'commit'.*validate-consistency.*attachment-checksum-mismatch/u,
+      );
+      const uploadFingerprint = `id-${createHash("sha256").update(uploadId).digest("hex").slice(0, 24)}`;
+      for (const line of uploads) expect(line).toContain(`uploadId: '${uploadFingerprint}'`);
+      const diagnostics = [...history, ...rootFailures, ...uploads].join("\n");
+      expect(diagnostics).toMatch(/\[version:[^\]\r\n]+\]/u);
+      for (const secret of [
+        journal.file,
+        title,
+        uploadId,
+        fileName,
+        message,
+        bytes.toString(),
+        bytes.toString("base64"),
+        checksum,
+      ])
+        expect(diagnostics).not.toContain(secret);
+    } finally {
+      try {
+        await native?.close();
+      } finally {
+        await client.close();
       }
     }
   });

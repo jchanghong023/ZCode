@@ -2118,6 +2118,8 @@ export function SessionPane({
     ): Promise<ConversationComposerSendResult> => {
       // 发送前冻结本次 admission 预期：command ACK 回来时 projection 可能已经切到 running，
       // 不能用更新后的 enqueue mode 反推刚提交的 prompt 是否原本立即发送。
+      // 发送回执属于发起时的工作区和会话代次。切走再返回也不能覆盖新横幅或滚动位置。
+      const target = paneBindingRef.current;
       const shouldFocusLatest = shouldFocusTimelineAfterComposerSend({
         draftMode: sessionId === null,
         inputRoutingMode: snapshotRef.current?.inputRouting.mode ?? null,
@@ -2128,12 +2130,14 @@ export function SessionPane({
         if (sendResult === "blocked" || sendResult === "confirmationRequired") {
           return sendResult;
         }
+        if (paneBindingRef.current !== target) return "sent";
         setSendSubmissionError(null);
         if (shouldFocusLatest) {
           focusTimelineToLatest();
         }
         return "sent";
       } catch (error) {
+        if (paneBindingRef.current !== target) throw error;
         const detail = error instanceof Error ? error.message : String(error);
         const runtimeModelUnavailable = detail.includes("provider.notInRegistry");
         // 首发前 switchModelConfig 失败只会抛回 Composer；Composer 为了保留草稿
@@ -2168,6 +2172,7 @@ export function SessionPane({
       // /rename 提示按规格 5 秒自收，这里不动它。
       setLocalCommandResult((previous) => (previous?.name === "session" ? null : previous));
       if (sessionId === null && conversationExtension) {
+        const target = paneBindingRef.current;
         let settleFirstSend: typeof firstSendAcceptedRef.current = null;
         let submittedCommandId: string | null = null;
         const previousFirstSend = firstSendAcceptedRef.current;
@@ -2250,7 +2255,7 @@ export function SessionPane({
             }
             throw new Error(ack.reasonCode ?? "原生会话尚未接纳发送，草稿已保留。");
           }
-          setSendSubmissionError(null);
+          if (paneBindingRef.current === target) setSendSubmissionError(null);
           return "sent";
         } catch (error) {
           // 未发出新命令时恢复旧的未知回执结算；已知 provider 拒绝才清理本次回调。
@@ -2262,6 +2267,7 @@ export function SessionPane({
               firstSendAcceptedRef.current = null;
             }
           }
+          if (paneBindingRef.current !== target) throw error;
           const detail = error instanceof Error ? error.message : String(error);
           setSendSubmissionError({
             code: normalizeZCodeUiError(error, { fallbackCode: "SEND_FAILED" }).code,
@@ -3243,7 +3249,7 @@ export function SessionPane({
   useEffect(() => {
     setSendSubmissionError(null);
     setDismissedModelUnavailableKey(null);
-  }, [sessionId]);
+  }, [paneBindingKey]);
   const handleDismissComposerError = useCallback(() => composerBanner?.dismiss(), [composerBanner]);
   // 远端 workspace 的模型目录来自远端 Registry；本机配置保存后由 Provisioning 自动下发，
   // 因此缺模型横幅只切换措辞，配置/升级动作仍统一指向本机。

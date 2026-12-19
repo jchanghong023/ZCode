@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { WebSocketConnectionCloseEvent } from "@zcode/client";
+import { abnormalWebCloseCode, reportWebConnectionDiagnostic } from "#src/platform/index.js";
 import {
   connectWebChatAgent,
   type WebChatAgent,
@@ -31,7 +33,7 @@ export interface AgentConnection {
 export type ChatConnectionFactory = (options: {
   clientId: string;
   signal: AbortSignal;
-  onClose: () => void;
+  onClose: (event: WebSocketConnectionCloseEvent) => void;
 }) => Promise<AgentConnection>;
 
 export async function initializeChatConnection(
@@ -49,7 +51,47 @@ export async function initializeChatConnection(
   return { agent, models, clientId, mentions };
 }
 
-const connectBrowserChat: ChatConnectionFactory = async ({ clientId, signal, onClose }) => {
+export function observeAgentConnection(
+  surface: "chat" | "discussion",
+  pageId: string | undefined,
+  connect: ChatConnectionFactory,
+): ChatConnectionFactory {
+  let attempted = false;
+  return async ({ clientId, signal, onClose }) => {
+    const identity = { clientId, pageId };
+    const phase = attempted ? "reconnect" : "initial";
+    attempted = true;
+    let ready = false;
+    try {
+      const connection = await connect({
+        clientId,
+        signal,
+        onClose(event) {
+          if (!signal.aborted) {
+            if (!ready) {
+              reportWebConnectionDiagnostic(surface, identity, {
+                phase, status: event.code === 4003 ? "denied" : "failed",
+              });
+            } else {
+              const closeCode = abnormalWebCloseCode(event.code);
+              if (closeCode !== undefined) {
+                reportWebConnectionDiagnostic(surface, identity, { phase: "close", status: "abnormal", closeCode });
+              }
+            }
+          }
+          onClose(event);
+        },
+      });
+      ready = true;
+      return connection;
+    } catch (error) {
+      if (!signal.aborted) reportWebConnectionDiagnostic(surface, identity, { phase, status: "failed" });
+      throw error;
+    }
+  };
+}
+
+const connectBrowserChat = observeAgentConnection("chat", undefined, async ({ clientId, signal, onClose }) => {
   const url = new URL("/ws/chat", location.origin);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("clientId", clientId);
@@ -57,7 +99,7 @@ const connectBrowserChat: ChatConnectionFactory = async ({ clientId, signal, onC
     clientId,
     await connectWebChatAgent(url.toString(), { signal, onClose }),
   );
-};
+});
 
 type ConnectionView = {
   connection: AgentConnection | null;

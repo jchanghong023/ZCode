@@ -1,11 +1,25 @@
 import { execFile, spawn } from "node:child_process";
-import { chmod, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { Database } from "bun:sqlite";
 import { v4ConversationRowsRangeResultSchema } from "@zcode/shared/zcode-protocol-v4";
 import { describe, expect, it } from "vitest";
+import { connectViaWebSocket } from "@zcode/client";
+import {
+  IFileService,
+  IModelSelectionService,
+  IProjectService,
+  IZCodeAgentService,
+  ServiceCollection,
+  type WebFileService,
+  type WebProjectService,
+} from "@zcode/services";
+import type { WebModelSelectionService } from "@zcode/services/model-selection";
+import { createHttpServer } from "../../packages/server/src/http.js";
+import { startServiceLogs } from "../../packages/server/src/production/service-logs.js";
 import {
   downloadPath,
   filePlainReply,
@@ -153,6 +167,161 @@ async function withTuiLease(
 }
 
 describe("ST public HTTP contract", () => {
+  it("records transport failures through default service logs without changing public replies", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aireq-transport-"));
+    const lifetime = new AbortController();
+    const privatePath = "synthetic-private-rpc-path";
+    const privateReason = "synthetic-private-close-reason";
+    const privateTelemetry = "synthetic-private-telemetry";
+    const unlisted = "q99999999";
+    const clientId = crypto.randomUUID();
+    const normalClientId = crypto.randomUUID();
+    const pageId = crypto.randomUUID();
+    let stopLogs = startServiceLogs(root);
+    let stopServer: (() => Promise<void>) | undefined;
+    try {
+      const chat = new ServiceCollection()
+        .register<Partial<IZCodeAgentService>>(IZCodeAgentService, {})
+        .register<Partial<WebFileService>>(IFileService, {})
+        .register<Partial<WebModelSelectionService>>(IModelSelectionService, {})
+        .register<Pick<WebProjectService, "readTree">>(IProjectService, {
+          async readTree() {
+            await readFile(join(root, privatePath));
+            return { projects: [], tasks: [] };
+          },
+        });
+      const server = createHttpServer(new ServiceCollection(), {
+        port: 0,
+        chatServices: chat,
+        discussionServices: new ServiceCollection(),
+        discussionDirectory: root,
+        downloadPublishedFile: async () => undefined,
+      });
+      stopServer = async () => { await server.stop(true); };
+      const chatUrl = new URL(`/ws/chat?clientId=${clientId}`, server.url);
+      chatUrl.protocol = "ws:";
+      const deniedUrl = new URL(`/ws?employeeId=${unlisted}&clientId=${clientId}&pageId=${pageId}`, server.url);
+      const denied = await fetch(deniedUrl, {
+        // 和 WebSocket 握手一样走准入；未升级时仍可断言原始 HTTP 回包。
+        headers: { Upgrade: "websocket", Connection: "Upgrade" },
+      });
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toEqual({
+        error: { code: "NOT_ALLOWLISTED", message: "当前账号未加入系统白名单。" },
+      });
+
+      const socketClose = (url: URL, onOpen?: (socket: WebSocket) => void) => {
+        const { promise, resolve, reject } = Promise.withResolvers<CloseEvent>();
+        const socket = new WebSocket(url);
+        // 只为网络测试设置失败截止期，成功仍由真实的 close 事件推动。
+        const timer = setTimeout(() => {
+          socket.close();
+          reject(new Error("ST 连接关闭超时"));
+        }, 4000);
+        socket.addEventListener("open", () => onOpen?.(socket), { once: true });
+        socket.addEventListener("close", (event) => {
+          clearTimeout(timer);
+          resolve(event);
+        }, { once: true });
+        return promise;
+      };
+
+      const setupUrl = new URL(wsUrl({ employeeId: "g00000000", clientId }, pageId, server.url.origin));
+      expect((await socketClose(setupUrl)).code).toBe(1011);
+
+      let openChatSocket: WebSocket | undefined;
+      const { projectService } = await connectViaWebSocket(chatUrl.href, {
+        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(4000)]),
+        onOpenSocket(socket) { openChatSocket = socket; },
+      });
+      await expect(projectService.readTree()).rejects.toMatchObject({
+        code: "ENOENT",
+        message: "请求未能完成，请稍后重试。",
+      });
+      await expect(projectService.resolveSessionDirectories({
+        workspacePath: ".",
+        taskId: "test",
+      })).rejects.toMatchObject({
+        code: "UNSUPPORTED_OPERATION",
+        message: "此操作暂不可用。",
+      });
+      const rpcSocket = openChatSocket!;
+      const closedChat = Promise.withResolvers<void>();
+      rpcSocket.addEventListener("close", () => closedChat.resolve(), { once: true });
+      rpcSocket.close(4001, privateReason);
+      await closedChat.promise;
+
+      // 真实二进制传输，完整外层帧携带不能解码的 RPC 类型标记。
+      const malformed = new Uint8Array(14);
+      malformed[0] = 1;
+      malformed[12] = 1;
+      malformed[13] = 0xff;
+      await socketClose(chatUrl, (socket) => socket.send(malformed));
+      const normalUrl = new URL(chatUrl);
+      normalUrl.searchParams.set("clientId", normalClientId);
+      expect((await socketClose(normalUrl, (socket) => socket.close(1000))).code).toBe(1000);
+      await socketClose(normalUrl, (socket) => socket.close());
+
+      const telemetry = (properties: Record<string, string>) =>
+        fetch(new URL("/api/v1/telemetry/events", server.url), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: "arms",
+            payload: { name: "web_connection_diagnostic", group: "web", properties },
+          }),
+        });
+      const diagnostic = { surface: "aireq", phase: "initial", status: "failed", pageId, clientId };
+      for (const properties of [
+        { ...diagnostic, version: "1.2.3", message: privateTelemetry },
+        { ...diagnostic, version: "2.0.0" },
+        { ...diagnostic, phase: "reconnect", status: privateTelemetry },
+        { ...diagnostic, phase: "close", status: "abnormal", closeCode: "other", version: privateTelemetry },
+      ]) {
+        const response = await telemetry(properties);
+        expect(response.status).toBe(202);
+        expect(await response.text()).toBe("");
+      }
+
+      await stopServer();
+      stopServer = undefined;
+      stopLogs?.();
+      stopLogs = undefined;
+      const logs = join(root, "logs");
+      const [warn, error, info] = await Promise.all([
+        readFile(join(logs, "warn_aireq.log"), "utf8"),
+        readFile(join(logs, "error_aireq.log"), "utf8"),
+        readFile(join(logs, "info_aireq.log"), "utf8"),
+      ]);
+      const all = `${warn}\n${error}\n${info}`;
+      expect(warn).toMatch(/stage: 'admission'.*reason: 'not_allowlisted'.*status: 403/);
+      expect(error).toMatch(/stage: 'setup'.*reason: 'service_not_registered'/);
+      const rpc = error.split("\n").find((line) => line.includes("member: 'readTree'"));
+      expect(rpc).toContain(`clientId: '${clientId}'`);
+      expect(rpc).toMatch(/connectionId: 'web-ws-[\da-f-]+'.*stage: 'call'.*requestId: \d+/);
+      expect(rpc).toMatch(/code: 'ENOENT'.*reason: 'not-found'/);
+      const connectionId = /connectionId: '([^']+)'/.exec(rpc ?? "")?.[1];
+      expect(connectionId).toBeDefined();
+      expect(warn.split("\n").find((line) => line.includes("closeCode: 4001"))).toContain(connectionId);
+      expect(warn).toContain("invalid_rpc_frame");
+      const reports = warn.split("\n").filter((line) => line.includes("Browser connection diagnostic"));
+      expect(reports).toHaveLength(2);
+      expect(reports[0]).toContain(`pageId: '${pageId}'`);
+      expect(reports[0]).toContain("browserVersion: '1.2.3'");
+      expect(reports[1]).toMatch(/phase: 'close'.*closeCode: 'other'/);
+      for (const value of [privatePath, privateReason, privateTelemetry, unlisted, normalClientId, "UNSUPPORTED_OPERATION"])
+        expect(all).not.toContain(value);
+    } finally {
+      lifetime.abort();
+      try {
+        await stopServer?.();
+      } finally {
+        stopLogs?.();
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  });
+
   it("downloads immutable Chat releases through direct, proxied and offline HTTP, until deletion", async () => {
     await withManagedStDiscussion(sdkFixture, async ({ workspace, dataRoot, sdkEnv, stop, restart }) => {
       const name = "版本 data.bin";

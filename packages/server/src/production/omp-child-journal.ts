@@ -1,10 +1,23 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
+import { diagnosticOperationId } from "../diagnostic-operation.js";
 import { matchesParentJournal, scoutJournalStatus } from "./omp-native-events.js";
 import type { SdkModules } from "./omp-sdk.js";
 import type { OmpSubagentTarget } from "./omp-subagents.js";
 
+const logger = createServiceLogger("omp-child-journal");
+
 export const scoutId = /^[A-Za-z0-9_-]+$/;
+
+export function sameJournal(file: string, expected: string): Promise<boolean> | true {
+  if (!relative(file, expected)) return true;
+  return Promise.all([realpath(file), realpath(expected)]).then(
+    ([current, bound]) => !relative(current, bound),
+    () => false,
+  );
+}
+
 export interface OmpSubagentIdentity {
   agentId: string;
   rootSessionId: string;
@@ -52,14 +65,17 @@ export async function openSubagentTranscript(
   const { scope, journal, tui } = assignment;
   // SDK AgentId 是 basename，而 RPC 名册 ID 永远不会进入文件路径。
   if (!/^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/.test(assignment.agentId)) return null;
+  let stage = "resolve-parent";
   try {
     const parent = await canonicalJournal(sdk, rootDir, scope, journal.file, tui);
     if (!parent) return null;
+    stage = "resolve-child";
     const direct = join(parent.slice(0, -".jsonl".length), `${assignment.agentId}.jsonl`);
     const child = await realpath(direct);
     if (relative(direct, child)) return null;
     const childInfo = await stat(child);
     if (!childInfo.isFile()) return null;
+    stage = "read-parent";
     const parentManager = await readJournal(sdk, parent);
     let parentId: string;
     try {
@@ -77,6 +93,7 @@ export async function openSubagentTranscript(
     } finally {
       await parentManager.close();
     }
+    stage = "read-child";
     const manager = await readJournal(sdk, child);
     let handedOff = false;
     try {
@@ -104,8 +121,19 @@ export async function openSubagentTranscript(
     } finally {
       if (!handedOff) await manager.close();
     }
-  } catch {
-    // 日志尚未落地、正在切换或不可读：只返回不可用，不传播含路径的 SDK 错误。
+  } catch (cause) {
+    // 日志尚未落地或任务退出后消失属于正常不可用；其他读失败保留脱敏诊断。
+    const error = diagnosticError(cause);
+    if (error.code !== "ENOENT")
+      logger.warn(undefined, "OMP child journal failed", {
+        operation: "open-subagent-transcript",
+        stage,
+        scope,
+        sessionId: diagnosticOperationId(assignment.sessionId),
+        parentToolCallId: diagnosticOperationId(assignment.parentToolCallId),
+        agentId: diagnosticOperationId(assignment.agentId),
+        error,
+      });
     return null;
   }
 }

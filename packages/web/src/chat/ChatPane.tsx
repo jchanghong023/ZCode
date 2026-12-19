@@ -139,6 +139,9 @@ export function ChatPane({
       ? conversation.control.activeWorks.find((work) => work.foregroundExecutionId)
           ?.foregroundExecutionId
       : undefined;
+  // 发出停止请求后先拦住旧回合；一旦收到已结算的会话状态，不必继续等停止回执。
+  const stopPending =
+    conversation.control?.stopState === "stopping" || Boolean(stopping && stopTarget);
   const canSwitchModel = conversation.ready && conversation.availability?.switchModelConfig.allowed;
   const acknowledgeReturnedInputs = useCallback(
     async (commandIds: string[]) => {
@@ -198,7 +201,7 @@ export function ChatPane({
   const team = discussion ? undefined : config?.team;
   const send = useCallback(
     (text: string) => {
-      if (switchingModel || (target && !conversation.ready)) return;
+      if (stopPending || switchingModel || (target && !conversation.ready)) return;
       if (!discussion && isTeamCommand(text)) {
         // 模式指令独立于普通消息路由，即使已有任务运行也不作为引导消息投递。
         void input.send(text, {
@@ -222,6 +225,7 @@ export function ChatPane({
       discussion,
       input,
       routing,
+      stopPending,
       stopTarget,
       switchingModel,
       target,
@@ -314,7 +318,9 @@ export function ChatPane({
         ) : undefined
       }
       disabled={!connection || switchingModel || Boolean(target && !conversation.ready)}
-      canSubmitText={(text) => canRouteInput || (!discussion && isTeamCommand(text))}
+      canSubmitText={(text) =>
+        !stopPending && (canRouteInput || (!discussion && isTeamCommand(text)))
+      }
       modelPicker={
         <ChatLevelControl
           input={input}
@@ -332,7 +338,8 @@ export function ChatPane({
 
   const composerNotices =
     !viewingChild &&
-    (draft.localResult ||
+    (stopPending ||
+      draft.localResult ||
       draft.receipt ||
       conversation.control?.lastError ||
       draft.error ||
@@ -344,6 +351,11 @@ export function ChatPane({
         aria-label={compact ? "聊天操作反馈" : undefined}
         tabIndex={compact ? 0 : undefined}
       >
+        {stopPending && (
+          <div className="chat-dock-notice" role="status">
+            正在停止当前任务…
+          </div>
+        )}
         {draft.localResult && (
           <ChatLocalResult
             result={draft.localResult}

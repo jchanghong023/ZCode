@@ -24,8 +24,12 @@ export function taskFailureReason(id: string, value: unknown): SubagentRow["fail
     return "modelUnavailable";
 }
 
-// 仅供已配对的 async-result 失败作业使用。多任务通知中严格限定为该 id 的结果块。
 export function deliveredTaskFailure(id: string, content: unknown): SubagentRow["failureReason"] {
+  return taskFailureReason(id, deliveredTaskErrorLine(id, content));
+}
+
+// 仅供已配对的 async-result 失败作业使用。多任务通知中严格限定为该 id 的结果块。
+export function deliveredTaskErrorLine(id: string, content: unknown): string | undefined {
   const text =
     typeof content === "string"
       ? content
@@ -38,5 +42,5 @@ export function deliveredTaskFailure(id: string, content: unknown): SubagentRow[
   const results = text.matchAll(
     /^<task-result id="([^"]+)" [^>\r\n]*status="failed(?: \(exit \d+\))?"[^>\r\n]*>\r?\n<output>\r?\n([^\r\n]+)/gm,
   );
-  for (const match of results) if (match[1] === id) return taskFailureReason(id, match[2]);
+  for (const match of results) if (match[1] === id) return match[2];
 }

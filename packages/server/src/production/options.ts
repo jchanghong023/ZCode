@@ -3,6 +3,7 @@ import { access, constants, mkdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isMap, isScalar, parseDocument, visit } from "yaml";
 import { z } from "zod";
+import { StartupError } from "./startup-diagnostics.js";
 
 const text = z
   .string()
@@ -87,10 +88,14 @@ export function parseDeploymentArgs(args: string[]) {
     const flag = arg.split("=", 1)[0]!;
     const field = oldFlags.get(flag);
     if (field)
-      throw new Error(
+      throw new StartupError(
+        "invalid-cli-arguments",
         `不再支持 ${flag}，请在配置文件中设置 ${field}，启动仅支持 --config <路径>。`,
       );
-    throw new Error("仅支持一次 --config <路径>，不能省略路径或追加参数。");
+    throw new StartupError(
+      "invalid-cli-arguments",
+      "仅支持一次 --config <路径>，不能省略路径或追加参数。",
+    );
   }
   return { config, help };
 }
@@ -115,8 +120,12 @@ async function readConfig(path: string) {
   let source: string;
   try {
     source = new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path));
-  } catch {
-    throw new Error(`${path}：无法读取 UTF-8 配置。请检查 aireq.yaml 路径和读取权限。`);
+  } catch (cause) {
+    throw new StartupError(
+      "config-unreadable",
+      `${path}：无法读取 UTF-8 配置。请检查 aireq.yaml 路径和读取权限。`,
+      { cause },
+    );
   }
   const doc = parseDocument(source, { prettyErrors: true, strict: true, uniqueKeys: true });
   const problem = doc.errors[0] ?? doc.warnings[0];
@@ -124,19 +133,23 @@ async function readConfig(path: string) {
     const pos = problem.linePos?.[0];
     const reason = problem.code === "DUPLICATE_KEY" ? "重复键" : "语法或标签错误";
     // 解析器的完整 message 包含原始行，可能泄漏误填的凭据。
-    throw new Error(`${path}:${pos?.line ?? 1}:${pos?.col ?? 1}：YAML ${reason}。`);
+    throw new StartupError(
+      problem.code === "DUPLICATE_KEY" ? "duplicate-yaml-key" : "invalid-yaml",
+      `${path}:${pos?.line ?? 1}:${pos?.col ?? 1}：YAML ${reason}。`,
+    );
   }
-  if (!isMap(doc.contents)) throw new Error(`${path}：需要单个 YAML 映射。`);
+  if (!isMap(doc.contents)) throw new StartupError("invalid-yaml", `${path}：需要单个 YAML 映射。`);
   visit(doc, {
     Node(_, node) {
-      if (node.tag || node.anchor) throw new Error(`${path}：不支持 YAML 标签或锚点。`);
+      if (node.tag || node.anchor)
+        throw new StartupError("invalid-yaml", `${path}：不支持 YAML 标签或锚点。`);
     },
     Alias() {
-      throw new Error(`${path}：不支持 YAML 别名。`);
+      throw new StartupError("invalid-yaml", `${path}：不支持 YAML 别名。`);
     },
     Pair(_, pair) {
       if (!isScalar(pair.key) || typeof pair.key.value !== "string")
-        throw new Error(`${path}：字段名必须是字符串。`);
+        throw new StartupError("invalid-configuration", `${path}：字段名必须是字符串。`);
     },
   });
   const result = schema.safeParse(doc.toJS());
@@ -147,7 +160,7 @@ async function readConfig(path: string) {
       field === "apiPort" || field === "webPort"
         ? "端口须为 1–65535 的整数，9337 保留给 VidaiMock"
         : "未知字段或无效值";
-    throw new Error(`${path}：${field} ${hint}。`);
+    throw new StartupError("invalid-configuration", `${path}：${field} ${hint}。`);
   }
   return result.data;
 }
@@ -174,13 +187,16 @@ export async function loadDeployment(
   const dev = mode === "dev";
   const offline = mode === "offline";
   const fromFile = (value: string) => resolve(dirname(configPath), value);
-  if (!local && useClouddragon) throw new Error(`${configPath}：红区不支持 useClouddragon: true。`);
+  if (!local && useClouddragon)
+    throw new StartupError("invalid-configuration", `${configPath}：红区不支持 useClouddragon: true。`);
   if (offline && values.webPort !== undefined)
-    throw new Error(`${configPath}：离线程序不接受 webPort。`);
+    throw new StartupError("invalid-configuration", `${configPath}：离线程序不接受 webPort。`);
   const port = values.apiPort ?? (dev ? 9334 : 9336);
   const webPort = offline ? port : (values.webPort ?? (dev ? 9332 : 9335));
-  if (!offline && port === webPort) throw new Error(`${configPath}：apiPort 与 webPort 不能相同。`);
-  if (offline && !values.dataDir) throw new Error(`${configPath}：离线程序必须指定 dataDir。`);
+  if (!offline && port === webPort)
+    throw new StartupError("invalid-configuration", `${configPath}：apiPort 与 webPort 不能相同。`);
+  if (offline && !values.dataDir)
+    throw new StartupError("invalid-configuration", `${configPath}：离线程序必须指定 dataDir。`);
   if (dev) {
     const ignored = (["profile", "computer", "dataDir", "workspace"] as const).filter(
       (key) => values[key] !== undefined,
@@ -196,7 +212,7 @@ export async function loadDeployment(
   if (offline) {
     const rel = relative(await physicalPath(base), await physicalPath(root));
     if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`))
-      throw new Error(`${configPath}：dataDir 必须位于程序目录之外。`);
+      throw new StartupError("invalid-configuration", `${configPath}：dataDir 必须位于程序目录之外。`);
   }
   const workspace =
     paths?.workspace ?? (values.workspace ? fromFile(values.workspace) : join(root, "workspace"));

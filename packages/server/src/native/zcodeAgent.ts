@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import { relative } from "node:path";
 import { z } from "zod";
 import { Emitter } from "@zcode/rpc";
-import { createServiceLogger } from "@zcode/services/logger";
+import { createServiceLogger, diagnosticError, type DiagnosticError } from "@zcode/services/logger";
+import { diagnosticOperationId } from "../diagnostic-operation.js";
 import {
   buildPromptWithConversationSelections,
   createUuid,
@@ -173,6 +174,41 @@ const OMP_IMAGE_TYPES: ReadonlySet<string> = new Set([
 ]);
 const CHAT_QUEUE_MAX_BYTES = PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes / 2;
 const ompLog = createServiceLogger("omp-session");
+
+function turnDiagnostic(session: SessionRecord, owner: ActiveTurn) {
+  return {
+    sessionId: diagnosticOperationId(session.sessionId),
+    commandId: diagnosticOperationId(owner.work.sourceCommandId),
+    turnId: diagnosticOperationId(owner.work.foregroundExecutionId),
+  };
+}
+
+function attachmentDiagnostic(
+  operation: "begin" | "chunk" | "commit",
+  stage: string,
+  params: { sessionId: string; uploadId: string },
+  error: DiagnosticError,
+): void {
+  ompLog.warn(undefined, "OMP attachment upload failed", {
+    operation,
+    stage,
+    sessionId: diagnosticOperationId(params.sessionId),
+    uploadId: diagnosticOperationId(
+      typeof params.uploadId === "string" ? params.uploadId : undefined,
+    ),
+    error,
+  });
+}
+
+function attachmentInconsistent(
+  operation: "begin" | "chunk" | "commit",
+  params: { sessionId: string; uploadId: string },
+  reason: string,
+  message: string,
+): never {
+  attachmentDiagnostic(operation, "validate-consistency", params, { kind: "Error", reason });
+  throw new Error(message);
+}
 
 const AIREQ_COMMANDS: ReadonlySet<CommandType> = new Set([
   "createSession",
@@ -615,11 +651,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     return [...directories.values()];
   }
 
-  private async openTuiChat(params: {
-    sessionId: string;
-    workspacePath: string;
-    workspaceIdentity?: string;
-  }): Promise<void> {
+  private async openTuiChat(
+    params: { sessionId: string; workspacePath: string; workspaceIdentity?: string },
+    resumeCommandId?: string,
+  ): Promise<void> {
     const history = this.standalone?.tuiHistory;
     const existing = this.runtime.sessions.get(params.sessionId);
     const source = existing?.tuiSource?.file ? undefined : this.tuiChatIndex.get(params.sessionId);
@@ -657,6 +692,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const opening = this.openingTuiChats.get(params.sessionId);
     if (opening) return opening;
     const revision = existing?.revision;
+    let projecting = false;
     const load = (async () => {
       // 目录索引只给出 SDK 原生路径；实际正文始终从当前 journal 读取。
       const opened = await history.open(
@@ -665,9 +701,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         params.sessionId,
         false,
         existing?.rows,
+        resumeCommandId,
       );
       const snapshot = opened?.snapshot;
       if (!snapshot) return;
+      projecting = true;
       if (existing) {
         if (
           this.runtime.sessions.get(params.sessionId) === existing &&
@@ -704,12 +742,21 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       };
       this.applyTuiModel(session, snapshot);
       this.storeNewSession(session);
-    })();
+    })().catch((error: unknown) => {
+      // 并发订阅共享的是脱敏后的结果，不能让跟随请求绕过错误转换、收到原始路径。
+      if (projecting)
+        ompLog.warn(undefined, "OMP chat history unavailable", {
+          operation: resumeCommandId === undefined ? "open" : "resume",
+          stage: "load-web-projection",
+          sessionId: diagnosticOperationId(params.sessionId),
+          commandId: diagnosticOperationId(resumeCommandId),
+          error: diagnosticError(error),
+        });
+      throw this.sessionUnavailable();
+    });
     this.openingTuiChats.set(params.sessionId, load);
     try {
       await load;
-    } catch {
-      throw this.sessionUnavailable();
     } finally {
       this.openingTuiChats.delete(params.sessionId);
     }
@@ -879,7 +926,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   ): Promise<TuiWrite | undefined> {
     const history = this.standalone?.tuiHistory;
     if (!history || envelope.type !== "sendText") return;
-    if (!this.runtime.sessions.has(sessionId)) await this.openTuiChat({ ...workspace, sessionId });
+    if (!this.runtime.sessions.has(sessionId))
+      await this.openTuiChat({ ...workspace, sessionId }, envelope.commandId);
     const session = this.ensureSession({ sessionId, workspace });
     const source = session.tuiSource;
     const directory = session.chatDirectory;
@@ -896,6 +944,15 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       return;
     if (this.production.engine.ownsParentWriter("chat", sessionId, source)) return;
     let writer: OmpSessionManager | undefined;
+    let stage = "open-session";
+    const report = (error: unknown) =>
+      ompLog.warn(undefined, "OMP chat history unavailable", {
+        operation: "resume",
+        stage,
+        sessionId: diagnosticOperationId(sessionId),
+        commandId: diagnosticOperationId(envelope.commandId),
+        error: diagnosticError(error),
+      });
     try {
       const opened = await history.open(
         { ...source, file: source.file },
@@ -903,17 +960,30 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         sessionId,
         true,
         session.rows,
+        envelope.commandId,
       );
+      stage = "adopt-writer";
       writer = opened?.manager;
       if (!writer) throw this.sessionUnavailable();
       if (session.activeTurn) {
+        stage = "close-unused-writer";
         await writer.close();
         return;
       }
+      stage = "replace-web-projection";
       if (opened?.snapshot) this.replaceTuiProjection(session, opened.snapshot);
       return { manager: writer };
     } catch (error) {
-      await writer?.close();
+      if (stage !== "open-session") report(error);
+      try {
+        await writer?.close();
+      } catch (closeError) {
+        if (stage !== "close-unused-writer") {
+          stage = "close-unused-writer";
+          report(closeError);
+        }
+        throw closeError;
+      }
       if (error instanceof TuiChatConflict) throw error;
       throw new TuiChatConflict("无法打开原 OMP 会话，请重新打开历史后重试。");
     }
@@ -1061,6 +1131,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const { signal } = owner.controller;
     const modelSelection = session.config.modelSelection;
     const documentReview = input.documentReview;
+    const operation = documentReview ? "run-review" : input.teamTask ? "run-team-task" : "run-turn";
     const model = documentReview ? undefined : (modelSelection?.modelId ?? session.config.model);
     const turnId = foregroundExecutionId;
     const responseId = `resp_${createUuid()}`;
@@ -1084,6 +1155,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       sourceCommandId: input.commandId,
       state: "running",
       startedAt,
+    };
+    let stage = "initialize-turn";
+    const setStage = (next: string) => {
+      stage = next;
     };
     let initCompleted = false;
     let recentStartPending = this.standalone !== undefined;
@@ -1143,23 +1218,44 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       // 首发技能或团队任务等待 OMP 确认交付后才进入最近会话。
       if (undelivered && hasRealUserInput(session)) publishRecentStart();
       initCompleted = true;
-      await this.runOmpTurn(session, input, owner, enter, onUserMessageStored, onDelivered);
+      await this.runOmpTurn(
+        session,
+        input,
+        owner,
+        enter,
+        setStage,
+        onUserMessageStored,
+        onDelivered,
+      );
       signal.throwIfAborted();
+      stage = "return-pending-inputs";
       this.returnPendingInputs(session, false);
+      stage = "finalize-turn";
       this.finalizeTurn(session, turnHeader, owner, startedAt);
     } catch (error) {
       // 根因：失败提示行与回合初始化共用写入路径，同一 I/O 故障会让它二次抛出；
       // 旧代码先写提示再 interruptTurn，activeTurn 永久占用且启动 Promise 无拒绝处理。
       // 现在先按 owner 收口，投影写入各自隔离；未交付输入按原发送者退回，不新增 owner 或状态。
-      if (session.activeTurn !== owner) return;
       const aborted = signal.aborted;
+      if (
+        session.activeTurn === owner ||
+        stage === "wait-for-input-commit" ||
+        stage === "finalize-turn"
+      ) {
+        const detail = diagnosticError(error);
+        if (!aborted || (error !== signal.reason && detail.reason !== "cancelled"))
+          ompLog.warn(undefined, "OMP turn failed", {
+            operation,
+            stage,
+            ...turnDiagnostic(session, owner),
+            error: detail,
+          });
+      }
+      if (session.activeTurn !== owner) return;
       const publicOmpError =
         error instanceof Error && "publicMessage" in error && error.publicMessage === true
           ? error.message
           : "本轮执行未完成。请查看工作过程中的失败详情后重试。";
-      ompLog.warn(undefined, "OMP turn failed", {
-        kind: error instanceof Error ? error.name : "UnknownError",
-      });
       // documentReview 的系统正文沿既有失败结算，不写入聊天草稿。
       if (!documentReview && (undelivered || !initCompleted)) {
         // 初始化失败时用户输入尚未落为 userInput 行：沿用原发送者退回路径，
@@ -1173,7 +1269,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           });
         } catch (draftError) {
           ompLog.warn(undefined, "OMP draft return failed", {
-            kind: draftError instanceof Error ? draftError.name : "UnknownError",
+            operation,
+            stage: "return-draft",
+            ...turnDiagnostic(session, owner),
+            error: diagnosticError(draftError),
           });
         }
       }
@@ -1184,15 +1283,26 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             documentReview.settle("failed", `${documentReview.title}已停止。`);
           } catch (reviewError) {
             ompLog.warn(undefined, "OMP review settlement failed", {
-              kind: reviewError instanceof Error ? reviewError.name : "UnknownError",
+              operation: "run-review",
+              stage: "settle-cancelled-review",
+              ...turnDiagnostic(session, owner),
+              error: diagnosticError(reviewError),
             });
           }
         }
         try {
           this.interruptTurn(session, turnHeader, owner);
+          ompLog.info(undefined, "OMP stop settled", {
+            operation: "stop-turn",
+            stage: "publish-cancellation",
+            ...turnDiagnostic(session, owner),
+          });
         } catch (settlementError) {
           ompLog.warn(undefined, "OMP turn settlement projection failed", {
-            kind: settlementError instanceof Error ? settlementError.name : "UnknownError",
+            operation,
+            stage: "project-cancellation",
+            ...turnDiagnostic(session, owner),
+            error: diagnosticError(settlementError),
           });
         }
         return;
@@ -1206,7 +1316,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           message = documentReview.settle("failed", publicOmpError) ?? publicOmpError;
         } catch (reviewError) {
           ompLog.warn(undefined, "OMP review settlement failed", {
-            kind: reviewError instanceof Error ? reviewError.name : "UnknownError",
+            operation: "run-review",
+            stage: "settle-failed-review",
+            ...turnDiagnostic(session, owner),
+            error: diagnosticError(reviewError),
           });
         }
       }
@@ -1215,7 +1328,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         this.interruptTurn(session, turnHeader, owner, message, !undelivered);
       } catch (settlementError) {
         ompLog.warn(undefined, "OMP turn settlement projection failed", {
-          kind: settlementError instanceof Error ? settlementError.name : "UnknownError",
+          operation,
+          stage: "project-failure",
+          ...turnDiagnostic(session, owner),
+          error: diagnosticError(settlementError),
         });
       }
       try {
@@ -1233,7 +1349,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         });
       } catch (hintError) {
         ompLog.warn(undefined, "OMP failure hint write failed", {
-          kind: hintError instanceof Error ? hintError.name : "UnknownError",
+          operation,
+          stage: "write-failure-hint",
+          ...turnDiagnostic(session, owner),
+          error: diagnosticError(hintError),
         });
       }
       if (undelivered) this.maybeStartFollowUp(session);
@@ -1285,10 +1404,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     session: SessionRecord,
     owner: ActiveTurn,
     review: AIReqNativeReviewWork,
+    setStage: (stage: string) => void,
     slowOverride?: string,
   ): Promise<void> {
     const { signal } = owner.controller;
     const turnId = owner.work.foregroundExecutionId;
+    setStage("prepare-review");
     const context = await review.prepareOmp(signal);
     signal.throwIfAborted();
     const { engine } = this.production;
@@ -1301,9 +1422,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         engine.reviewChild(session.sessionId, row.turnId)?.journal;
       if (parentJournal) break;
     }
+    setStage("select-review-model");
     const selection = await engine.reviewSelection(context.cwd, slowOverride);
     signal.throwIfAborted();
     let projected: SubagentRow | undefined;
+    setStage("execute-review");
     const report = await engine.runReview({
       sessionId: session.sessionId,
       turnId,
@@ -1335,7 +1458,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       },
     });
     signal.throwIfAborted();
+    setStage("settle-completed-review");
     const text = review.settle("completed", report);
+    setStage("project-review-result");
     this.appendRow(session, {
       kind: "assistantText",
       rowId: this.nextRowId(session),
@@ -1354,17 +1479,19 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     input: NativeInput,
     owner: ActiveTurn,
     enter: (submitted: NativeInput, fromPendingGuide: boolean) => string,
+    setStage: (stage: string) => void,
     onUserMessageStored?: OmpTurn["onUserMessageStored"],
     onDelivered?: OmpTurn["onSkillDelivered"],
   ): Promise<void> {
     // 评审启动时冻结 slow；后续主会话切换只影响下一次评审。
     const slowOverride = input.documentReview ? session.config.roleModels?.slow : undefined;
     // 输入行与回执一并落库之后才能交给 SDK，防止事务回滚后仍产生外部工具副作用。
+    setStage("wait-for-input-commit");
     await this.storage.waitForCommit();
     const { engine } = this.production;
     const { signal } = owner.controller;
     if (input.documentReview) {
-      await this.runOmpReview(session, owner, input.documentReview, slowOverride);
+      await this.runOmpReview(session, owner, input.documentReview, setStage, slowOverride);
       return;
     }
     const key = JSON.stringify([this.standalone ? "chat" : "aireq", session.sessionId, null]);
@@ -1374,6 +1501,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const ownsJournal = (nativeId: string) =>
       this.runtime.sessions.get(session.sessionId) === session &&
       (session.tuiSource ? session.tuiSource.nativeId === nativeId : session.logEpoch === logEpoch);
+    setStage("prepare-turn-context");
     const context = await this.business?.prepareOmpTurn(
       session.sessionId,
       input.context?.args ?? input.text,
@@ -1429,17 +1557,19 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
                 item.delivery.admitted === "guide" && !requested.has(item.sourceCommandId),
             );
             if (!pending) break;
-            requested.add(pending.item.sourceCommandId);
-            const submitted = this.queuedInput(pending);
-            const payload = this.ompInput(submitted, submitted.text);
-            let guidedEntityId: string | undefined;
+            const commandId = pending.item.sourceCommandId;
+            requested.add(commandId);
+            let stage = "prepare-input";
             try {
+              const submitted = this.queuedInput(pending);
+              const payload = this.ompInput(submitted, submitted.text);
+              let guidedEntityId: string | undefined;
+              stage = "admit-input";
               await engine.steer(
                 key,
                 payload,
                 () => {
-                  if (session.activeTurn !== owner || (signal.aborted && !payload.skillName))
-                    return;
+                  if (session.activeTurn !== owner) return;
                   const index = session.queuedInputs.indexOf(pending);
                   if (index < 0) return;
                   session.queuedInputs.splice(index, 1);
@@ -1459,15 +1589,29 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
                   : undefined,
               );
             } catch (error) {
-              if (!payload.skillName) throw error;
+              if (!current()) break;
+              ompLog.warn(undefined, "OMP steering input failed", {
+                operation: "steer",
+                stage,
+                ...turnDiagnostic(session, owner),
+                commandId: diagnosticOperationId(commandId),
+                error: diagnosticError(error),
+              });
               const index = session.queuedInputs.indexOf(pending);
-              if (index >= 0 && current()) {
-                session.queuedInputs.splice(index, 1);
-                this.returnDraftInput(session, pending.actor, pending.item);
-                this.patchQueue(session);
-              }
+              if (index < 0) continue;
+              // SDK 已拒绝的引导不必等主回合结束；退回本条，继续处理其他待发输入。
+              session.queuedInputs.splice(index, 1);
+              this.returnDraftInput(session, pending.actor, pending.item);
+              this.patchQueue(session);
             }
           }
+        } catch (error) {
+          ompLog.warn(undefined, "OMP steering settlement failed", {
+            operation: "steer",
+            stage: "return-draft",
+            ...turnDiagnostic(session, owner),
+            error: diagnosticError(error),
+          });
         } finally {
           dispatching = false;
         }
@@ -1478,9 +1622,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           ? session.config.modelSelection
           : undefined;
       try {
+        setStage("prepare-sdk-input");
         const payload = this.ompInput(input, context?.prompt ?? input.text);
         const writer = input.writer;
         delete input.writer;
+        setStage("execute-sdk-turn");
         const reply = await engine.run({
           key,
           scope: this.standalone ? "chat" : "aireq",
@@ -1595,11 +1741,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             this.turnReady.get(owner)?.resolve();
             this.patchState(session, { config: { ...session.config } });
             // 引导输入在 SDK 确认已交付前始终停留于原队列。
-            const send = () => {
-              void dispatch().catch(() =>
-                ompLog.warn(undefined, "OMP steering admission failed; undelivered input retained"),
-              );
-            };
+            const send = () => void dispatch();
             this.guideDispatch.set(session, send);
             send();
           },
@@ -1683,7 +1825,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           },
         });
         signal.throwIfAborted();
+        setStage("commit-turn-context");
         context?.commit?.();
+        setStage("project-turn-result");
         rows.finish("complete", reply);
       } catch (error) {
         rows.finish(signal.aborted ? "interrupted" : "failed");
@@ -1692,7 +1836,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         this.guideDispatch.delete(session);
       }
     } finally {
-      await context?.dispose();
+      let disposed = false;
+      try {
+        await context?.dispose();
+        disposed = true;
+      } finally {
+        if (!disposed) setStage("dispose-turn-context");
+      }
     }
   }
 
@@ -1759,7 +1909,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           this.storage.returnAttachment(ref);
         } catch (error) {
           ompLog.warn(undefined, "OMP attachment return failed", {
-            kind: error instanceof Error ? error.name : "UnknownError",
+            operation: "return-attachment",
+            stage: "persist-draft-state",
+            sessionId: diagnosticOperationId(session.sessionId),
+            commandId: diagnosticOperationId(sourceCommandId),
+            attachmentRef: diagnosticOperationId(ref),
+            error: diagnosticError(error),
           });
         }
       }
@@ -1990,15 +2145,28 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     void this.runTurn(session, input, owner)
       .catch((error: unknown) => {
         ompLog.warn(undefined, "OMP turn rejected outside settlement", {
-          kind: error instanceof Error ? error.name : "UnknownError",
+          operation: input.documentReview
+            ? "run-review"
+            : input.teamTask
+              ? "run-team-task"
+              : "run-turn",
+          stage: "settle-turn",
+          ...turnDiagnostic(session, owner),
+          error: diagnosticError(error),
         });
       })
       .finally(async () => {
         try {
           this.turnReady.get(owner)?.resolve();
           await input.writer?.close();
-        } catch {
+        } catch (error) {
           // 关闭失败不改变已结算的回合。
+          ompLog.warn(undefined, "OMP turn writer close failed", {
+            operation: "run-turn",
+            stage: "close-unused-writer",
+            ...turnDiagnostic(session, owner),
+            error: diagnosticError(error),
+          });
         }
       });
   }
@@ -2050,15 +2218,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         type: "localCommand",
         name,
         output: `会话：${session.meta.title || "未命名会话"}\n会话 ID：${session.sessionId}\n模型：${session.config.model}\n状态：${session.phase}`,
-      });
-    }
-    if (name === "rename" && args && !/[\r\n]/.test(args)) {
-      this.business?.assertNativeWritable(session.sessionId);
-      this.renameSession(session, args);
-      return this.ackAccepted(envelope, {
-        type: "localCommand",
-        name,
-        output: `会话已重命名为「${args}」。`,
       });
     }
     return this.reject(
@@ -2312,12 +2471,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     );
   }
 
-  private sendTextInternal(
-    session: SessionRecord,
-    envelope: CommandEnvelope,
-    writer?: TuiWrite,
-    discussionSkills?: readonly SkillSummary[],
-  ): CommandAck {
+  private textExecutionRejection(session: SessionRecord, envelope: CommandEnvelope) {
     if (session.activeTurn?.controller.signal.aborted)
       return this.reject(envelope, session, "guard.session.busy", "当前执行正在停止，草稿已保留。");
     const payload = envelope.payload as TextSubmission;
@@ -2331,6 +2485,17 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         "guard.chat.executionChanged",
         "当前执行已结束或变化，草稿已保留。",
       );
+  }
+
+  private sendTextInternal(
+    session: SessionRecord,
+    envelope: CommandEnvelope,
+    writer?: TuiWrite,
+    discussionSkills?: readonly SkillSummary[],
+  ): CommandAck {
+    const rejection = this.textExecutionRejection(session, envelope);
+    if (rejection) return rejection;
+    const payload = envelope.payload as TextSubmission;
     const parsed = this.parseConversationInput(payload.text, session.skills, discussionSkills);
     if (parsed.kind === "rejected")
       return this.reject(
@@ -2488,6 +2653,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           );
         this.storage.afterCommit(() => {
           if (session.activeTurn !== active || active.controller.signal.aborted) return;
+          ompLog.info(undefined, "OMP stop requested", {
+            operation: "stop-turn",
+            stage: "request-sdk-abort",
+            ...turnDiagnostic(session, active),
+            stopCommandId: diagnosticOperationId(envelope.commandId),
+          });
           active.controller.abort();
           if (session.activeTurn === active) this.patchExecution(session);
         });
@@ -3272,6 +3443,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         };
         void engine
           .sendSubagentText(target, params.text, {
+            commandId: params.commandId,
             assertWritable: assertCurrent,
             onAdmitted: admitted,
             onUndelivered: undelivered,
@@ -3283,9 +3455,17 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
               if (settled) return;
               if (error instanceof OmpSubagentUnavailable) finish(nativeUnavailable());
               else {
-                ompLog.warn(undefined, "Could not confirm OMP subagent input delivery", {
-                  kind: error instanceof Error ? error.name : "UnknownError",
-                });
+                const detail = diagnosticError(error);
+                if (detail.reason !== "cancelled")
+                  ompLog.warn(undefined, "Could not confirm OMP subagent input delivery", {
+                    operation: "send-subagent-text",
+                    stage: "confirm-delivery",
+                    sessionId: diagnosticOperationId(session.sessionId),
+                    commandId: diagnosticOperationId(params.commandId),
+                    turnId: diagnosticOperationId(assignment.turnId),
+                    agentId: diagnosticOperationId(assignment.summary.id),
+                    error: detail,
+                  });
                 finish(unknown);
               }
             },
@@ -3329,21 +3509,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       )
         return path;
       const indexed = this.tuiChatIndex.get(historyProjectSessionId);
-      if (indexed?.directory !== path) {
-        ompLog.warn(undefined, "Outside-root chat directory not proven by history session", {
-          stage: "index",
-        });
-        throw error;
-      }
+      if (indexed?.directory !== path) throw error;
       const opened = await history
         .open(indexed, path, historyProjectSessionId, false)
         .catch(() => undefined);
-      if (!opened?.snapshot) {
-        ompLog.warn(undefined, "Outside-root chat directory not proven by history session", {
-          stage: "open",
-        });
-        throw error;
-      }
+      if (!opened?.snapshot) throw error;
       return path;
     }
   }
@@ -3646,6 +3816,17 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       );
       enabled = result.enabled;
     } catch (error) {
+      ompLog.warn(undefined, "OMP team toggle failed", {
+        operation: "toggle-team",
+        stage: "apply-native-mode",
+        sessionId: diagnosticOperationId(sessionId),
+        commandId: diagnosticOperationId(envelope.commandId),
+        turnId: diagnosticOperationId(session.activeTurn?.work.foregroundExecutionId),
+        error:
+          error instanceof TuiChatConflict
+            ? { kind: "TuiChatConflict", reason: "native-team-conflict" }
+            : diagnosticError(error),
+      });
       if (this.updateTeamState(session, enabled, entryId))
         this.patchState(session, { config: session.config, usage: session.usage });
       return reject(
@@ -3673,11 +3854,20 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           }),
         );
       }
-      if (enabled === (team?.enabled ?? false))
+      if (enabled === (team?.enabled ?? false)) {
+        ompLog.warn(undefined, "OMP team toggle failed", {
+          operation: "toggle-team",
+          stage: "verify-native-mode",
+          sessionId: diagnosticOperationId(sessionId),
+          commandId: diagnosticOperationId(envelope.commandId),
+          turnId: diagnosticOperationId(session.activeTurn?.work.foregroundExecutionId),
+          error: { kind: "Error", reason: "team-state-unchanged" },
+        });
         return reject(
           "fault.command.teamUnavailable",
           result.output || "当前会话无法切换团队模式。",
         );
+      }
       if (task)
         this.startSubmittedTurn(session, {
           ...this.makeInput(envelope, { text: task }),
@@ -3743,7 +3933,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         ? { sessionId: envelope.sessionId, ...requestWorkspace }
         : undefined;
     if (target) {
-      await this.openTuiChat(target);
+      await this.openTuiChat(target, envelope.type === "sendText" ? envelope.commandId : undefined);
       this.ensureSession({ sessionId: target.sessionId, workspace: target, allowSeed: false });
     }
     const actor = this.actorKey();
@@ -3876,9 +4066,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         });
         discussionSkills = await this.readDiscussionCommandSkills(session.sessionId);
       }
-      let renamed:
-        | { session: SessionRecord; before: TuiChatSource | undefined; after: TuiChatSource }
-        | undefined;
       if (envelope.sessionId && !directory) {
         const title =
           envelope.type === "renameSession"
@@ -3894,14 +4081,22 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             sessionId: envelope.sessionId,
             workspace: requestWorkspace,
           });
-          if (discussion && session.activeTurn)
-            return remember(
-              this.reject(envelope, session, "guard.session.busy", "会话正在运行，草稿已保留。"),
-            );
-          this.business?.assertNativeWritable(session.sessionId);
           const pending = this.renames.get(key);
           if (pending && pending.digest !== digest)
             throw businessRule("原生消息编号不能用于不同输入。");
+          // /rename 也属于本轮输入。必须先核对停止状态和执行标识，再写原生日志；
+          // 同一命令的并发重试复用第一次的裁决，不能写完标题后再按下一轮状态拒绝。
+          if (!pending) {
+            if (discussion && session.activeTurn)
+              return remember(
+                this.reject(envelope, session, "guard.session.busy", "会话正在运行，草稿已保留。"),
+              );
+            if (envelope.type === "sendText") {
+              const rejection = this.textExecutionRejection(session, envelope);
+              if (rejection) return remember(rejection);
+            }
+            this.business?.assertNativeWritable(session.sessionId);
+          }
           const rename = pending ?? {
             digest,
             source: session.tuiSource,
@@ -3920,7 +4115,24 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           this.renames.set(key, rename);
           try {
             const after = await rename.result;
-            if (after) renamed = { session, before: rename.source, after };
+            const completed = replay();
+            if (completed) return completed;
+            if (this.runtime.sessions.get(session.sessionId) !== session)
+              throw this.sessionUnavailable();
+            return this.storage.transaction(() => {
+              this.storage.checkpoint(session);
+              if (after && session.tuiSource === rename.source) session.tuiSource = after;
+              this.renameSession(session, title);
+              return remember(
+                envelope.type === "sendText"
+                  ? this.ackAccepted(envelope, {
+                      type: "localCommand",
+                      name: "rename",
+                      output: `会话已重命名为「${title}」。`,
+                    })
+                  : this.ackAccepted(envelope),
+              );
+            });
           } catch (error) {
             if (error instanceof TuiChatConflict)
               return (
@@ -3938,7 +4150,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       try {
         if (envelope.sessionId && envelope.type === "sendText") {
           if (this.standalone && !this.runtime.sessions.has(envelope.sessionId))
-            await this.openTuiChat({ ...requestWorkspace, sessionId: envelope.sessionId });
+            await this.openTuiChat(
+              { ...requestWorkspace, sessionId: envelope.sessionId },
+              envelope.commandId,
+            );
           const session = this.runtime.sessions.get(envelope.sessionId);
           if (session) {
             for (;;) {
@@ -4028,9 +4243,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         const decide = () => {
           const existing = envelope.sessionId && this.runtime.sessions.get(envelope.sessionId);
           if (existing) this.storage.checkpoint(existing);
-          // Commit the writer's exact journal version with the title, without discarding Web row identities.
-          if (renamed && existing === renamed.session && existing.tuiSource === renamed.before)
-            existing.tuiSource = renamed.after;
           return remember(
             this.handleEnvelope(
               {
@@ -4181,7 +4393,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         existing.totalChunks !== params.totalChunks ||
         existing.mime !== params.mime)
     )
-      throw new Error("上传编号已用于其他文件。");
+      attachmentInconsistent(
+        "begin",
+        params,
+        "upload-metadata-conflict",
+        "上传编号已用于其他文件。",
+      );
     const upload = existing ?? {
       actor,
       workspaceKey: session.workspaceKey,
@@ -4193,7 +4410,14 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       checksum: params.checksum,
       chunks: [],
     };
-    if (!existing) this.storage.saveUpload(key, upload);
+    if (!existing) {
+      try {
+        this.storage.saveUpload(key, upload);
+      } catch (error) {
+        attachmentDiagnostic("begin", "persist-upload", params, diagnosticError(error));
+        throw error;
+      }
+    }
     this.uploads.set(key, upload);
     return upload.ref
       ? {
@@ -4226,7 +4450,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     )
       throw new Error("附件块无效或过大。");
     if (params.chunkIndex < upload.chunks.length) {
-      if (!upload.chunks[params.chunkIndex]!.equals(chunk)) throw new Error("已接纳块不能改写。");
+      if (!upload.chunks[params.chunkIndex]!.equals(chunk))
+        attachmentInconsistent("chunk", params, "chunk-replay-mismatch", "已接纳块不能改写。");
     } else {
       if (
         params.chunkIndex !== upload.chunks.length ||
@@ -4234,8 +4459,18 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         upload.chunks.reduce((total, item) => total + item.length, 0) + chunk.length >
           upload.totalBytes
       )
-        throw new Error("附件块顺序或大小不符。");
-      this.storage.saveChunk(`${upload.actor}:${params.uploadId}`, params.chunkIndex, chunk);
+        attachmentInconsistent(
+          "chunk",
+          params,
+          "chunk-order-or-size-mismatch",
+          "附件块顺序或大小不符。",
+        );
+      try {
+        this.storage.saveChunk(`${upload.actor}:${params.uploadId}`, params.chunkIndex, chunk);
+      } catch (error) {
+        attachmentDiagnostic("chunk", "persist-chunk", params, diagnosticError(error));
+        throw error;
+      }
       upload.chunks.push(chunk);
     }
     return { nextChunkIndex: upload.chunks.length };
@@ -4243,13 +4478,23 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   async attachmentCommitV4(params: P<WebAIReqAgent["attachmentCommitV4"]>) {
     const upload = this.attachmentUpload(params);
     if (upload.ref) return { ref: upload.ref };
-    if (upload.chunks.length !== upload.totalChunks) throw new Error("附件块尚未上传完整。");
+    if (upload.chunks.length !== upload.totalChunks)
+      attachmentInconsistent("commit", params, "incomplete-upload", "附件块尚未上传完整。");
     const bytes = Buffer.concat(upload.chunks);
-    if (
-      bytes.length !== upload.totalBytes ||
-      `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== upload.checksum
-    )
-      throw new Error("附件大小或 SHA-256 校验失败。");
+    if (bytes.length !== upload.totalBytes)
+      attachmentInconsistent(
+        "commit",
+        params,
+        "attachment-size-mismatch",
+        "附件大小或 SHA-256 校验失败。",
+      );
+    if (`sha256:${createHash("sha256").update(bytes).digest("hex")}` !== upload.checksum)
+      attachmentInconsistent(
+        "commit",
+        params,
+        "attachment-checksum-mismatch",
+        "附件大小或 SHA-256 校验失败。",
+      );
     const ref = `att_${createUuid()}`;
     const value = {
       actor: upload.actor,
@@ -4259,10 +4504,19 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       mime: upload.mime,
       fileName: upload.fileName,
     };
-    this.storage.transaction(() => {
-      this.storage.saveAttachment(ref, value);
-      this.storage.saveUpload(`${upload.actor}:${params.uploadId}`, { ...upload, ref });
-    });
+    let stage = "begin-commit-transaction";
+    try {
+      this.storage.transaction(() => {
+        stage = "persist-attachment";
+        this.storage.saveAttachment(ref, value);
+        stage = "persist-upload-receipt";
+        this.storage.saveUpload(`${upload.actor}:${params.uploadId}`, { ...upload, ref });
+        stage = "commit-upload";
+      });
+    } catch (error) {
+      attachmentDiagnostic("commit", stage, params, diagnosticError(error));
+      throw error;
+    }
     this.attachments.set(ref, value);
     upload.ref = ref;
     return { ref };
@@ -4500,7 +4754,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     } catch (error) {
       if (!(error instanceof SkillCatalogueUnavailable)) throw error;
       // 技能探测失败不应阻止打开原生日志或使用无需 OMP 回合的内置命令。
-      ompLog.warn(undefined, "OMP skill discovery unavailable");
+      ompLog.warn(undefined, "OMP skill discovery unavailable", {
+        operation: "discover-command-skills",
+        stage: "read-skill-catalogue",
+        error: diagnosticError(error),
+      });
       return undefined;
     }
   }

@@ -1,14 +1,19 @@
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { AIReqRemoteRepositoryInput } from "@zcode/services/aireq";
+import { createServiceLogger } from "@zcode/services/logger";
+import { diagnosticOperationId } from "../diagnostic-operation.js";
 import { businessRule } from "./errors.js";
 import {
   prepareProjectDocuments,
+  projectFileDiagnostic,
   queueSharedDocument,
   resolveProjectDirectory,
 } from "./project-files.js";
 import type { CloudDragonProject } from "./clouddragon.js";
 import type { Project } from "./workflow-state.js";
 import { onProductionOpen, productionStore } from "./production-store.js";
+
+const logger = createServiceLogger("aireq.project-settings");
 
 type RepositorySettings = Pick<
   Project,
@@ -70,9 +75,27 @@ export function saveProjectRepository(
   commitReceipt: (() => void) | undefined,
   assertWritable: () => void,
 ): Promise<boolean> {
-  const save = projectSaves.then(() =>
-    prepareAndSaveRepository(input, importedRequirementIds, commitReceipt, assertWritable),
-  );
+  const save = projectSaves.then(async () => {
+    let stage = "validate";
+    try {
+      return await prepareAndSaveRepository(
+        input, importedRequirementIds, commitReceipt, assertWritable,
+        (value) => { stage = value; },
+      );
+    } catch (error) {
+      logger.warn(undefined, "Project configuration failed", {
+        operation: "projects.saveRepository",
+        operationId: diagnosticOperationId(input.operationId),
+        stage,
+        error: projectFileDiagnostic(error),
+      });
+      if (stage === "resolve-directory")
+        throw businessRule("无法访问项目工作目录，请检查服务端路径及权限。");
+      if (stage === "prepare-directory" && !(error instanceof Error && "publicMessage" in error))
+        throw businessRule("无法准备项目工作目录，请检查服务端路径和写入权限。");
+      throw error;
+    }
+  });
   projectSaves = save.then(
     () => {},
     () => {},
@@ -85,6 +108,7 @@ async function prepareAndSaveRepository(
   importedRequirementIds: (projectId: string) => readonly string[],
   commitReceipt: (() => void) | undefined,
   assertWritable: () => void,
+  setStage: (stage: string) => void,
 ): Promise<boolean> {
   const id = input.projectId;
   // 项目身份由云龙目录提供，仓库配置不能凭请求创建或重命名项目。
@@ -142,10 +166,13 @@ async function prepareAndSaveRepository(
     existing.defaultBranch === nextDefaultBranch &&
     existing.workDirectory === workDirectory
   ) {
+    setStage("commit-receipt");
     commitReceipt?.();
     return false;
   }
+  setStage("resolve-directory");
   const storageDirectory = await resolveProjectDirectory(workDirectory);
+  setStage("validate-directory");
   if (dirname(storageDirectory) === storageDirectory)
     throw businessRule("请输入可用于项目的独立工作目录。");
   if (
@@ -162,13 +189,10 @@ async function prepareAndSaveRepository(
     store.zone === "red" &&
     (existing.storageDirectory === undefined ||
       relative(existing.storageDirectory, storageDirectory) !== "");
-  try {
-    await prepareProjectDocuments(workDirectory, storageDirectory);
-  } catch (error) {
-    if (error instanceof Error && "publicMessage" in error) throw error;
-    throw businessRule("无法准备项目工作目录，请检查服务端路径和写入权限。");
-  }
+  setStage("prepare-directory");
+  await prepareProjectDocuments(workDirectory, storageDirectory);
   // 异步准备目录期间名单可能变化，提交前按本次工号再次核实权限。
+  setStage("authorize-commit");
   assertWritable();
   const entry = {
     repositoryUrl: nextRepositoryUrl,
@@ -177,6 +201,7 @@ async function prepareAndSaveRepository(
     storageDirectory,
     revision: existing.revision + 1,
   };
+  setStage("commit");
   store.db.transaction(() => {
     store.set("repositories", [...new Map(repositories).set(id, entry)]);
     if (needsRedPublication) {

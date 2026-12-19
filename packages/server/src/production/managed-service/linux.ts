@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { access, lstat, open, readFile, unlink } from "node:fs/promises";
 import { posix } from "node:path";
 import { promisify } from "node:util";
+import { StartupError } from "../startup-diagnostics.js";
 import { readRuntime, verifyLinuxConfigAccess } from "./runtime.js";
 import { encodeConfig, hasControlCharacters, registeredConfig, serviceName } from "./shared.js";
 import type {
@@ -29,6 +30,11 @@ function unitPath(zone: Zone): string {
 
 type ProcessError = Error & { stderr?: string; stdout?: string; code?: string | number };
 
+function commandExit(error: unknown): number | undefined {
+  const code = (error as ProcessError | null)?.code;
+  return typeof code === "number" ? code : undefined;
+}
+
 function execReason(error: unknown): string {
   return (
     (error as ProcessError | null)?.stderr?.trim() ||
@@ -46,9 +52,13 @@ async function systemctl(action: string, ...args: string[]): Promise<string> {
     });
     return stdout;
   } catch (error) {
-    throw new Error(`systemctl ${action} 失败（${prerequisite}）：${execReason(error)}`, {
-      cause: error,
-    });
+    throw new StartupError(
+      /System has not been booted with systemd/.test((error as ProcessError | null)?.stderr ?? "")
+        ? "service-manager-required"
+        : "service-manager-command-failed",
+      `systemctl ${action} 失败（${prerequisite}）：${execReason(error)}`,
+      { cause: error, commandExit: commandExit(error) },
+    );
   }
 }
 
@@ -81,7 +91,10 @@ export function getUnitDefinition(config: ServiceBinding, executable: string): s
 }
 
 function foreignUnit(zone: Zone): Error {
-  return new Error(`同名服务 ${unitName(zone)} 不属于此 AIReq 区，拒绝管理。`);
+  return new StartupError(
+    "service-ownership-mismatch",
+    `同名服务 ${unitName(zone)} 不属于此 AIReq 区，拒绝管理。`,
+  );
 }
 
 function activeState(state: string | undefined): ServiceRegistration["state"] {
@@ -104,6 +117,30 @@ function activeState(state: string | undefined): ServiceRegistration["state"] {
   }
 }
 
+function termination(values: ReadonlyMap<string, string>): ServiceRegistration["termination"] {
+  const result = values.get("Result");
+  if (!result || result === "success") return undefined;
+  const mainCode = values.get("ExecMainCode");
+  const status = values.get("ExecMainStatus");
+  const kind =
+    mainCode === "1" ? "exit" : mainCode === "2" || mainCode === "3" ? "signal" : undefined;
+  const code = kind && status && /^\d{1,3}$/.test(status) ? Number(status) : undefined;
+  switch (result) {
+    case "exit-code":
+    case "signal":
+    case "core-dump":
+    case "timeout":
+    case "watchdog":
+    case "oom-kill":
+    case "resources":
+    case "start-limit-hit":
+    case "protocol":
+      return { result, kind, code };
+    default:
+      return { result: "other", kind, code };
+  }
+}
+
 async function queryUnit(zone: Zone): Promise<Map<string, string> | undefined> {
   const name = unitName(zone);
   let output: string;
@@ -112,7 +149,7 @@ async function queryUnit(zone: Zone): Promise<Map<string, string> | undefined> {
     output = await systemctl(
       "show",
       "--all",
-      "--property=LoadState,ActiveState,UnitFileState,FragmentPath,ExecStart,User,Type,MainPID",
+      "--property=LoadState,ActiveState,UnitFileState,FragmentPath,ExecStart,User,Type,MainPID,Result,ExecMainCode,ExecMainStatus",
       name,
     );
   } catch (error) {
@@ -184,7 +221,13 @@ async function ownedUnit(
   const runtime = pid > 0 ? await readRuntime(config, pid) : undefined;
   return {
     identity,
-    registration: { config, runtime, state, enabled: values.get("UnitFileState") === "enabled" },
+    registration: {
+      config,
+      runtime,
+      state,
+      enabled: values.get("UnitFileState") === "enabled",
+      termination: termination(values),
+    },
   };
 }
 
@@ -197,20 +240,17 @@ async function unitIdentity(path: string): Promise<BigIntStats | undefined> {
   }
 }
 
-async function isSameFile(path: string, original: BigIntStats): Promise<boolean> {
-  const current = await unitIdentity(path);
-  return current?.dev === original.dev && current.ino === original.ino;
+function sameUnit(current: BigIntStats | undefined, original: BigIntStats): boolean {
+  // 管理员原地修改服务时 inode 不变；安装回滚和卸载都不能删除已被接管的配置。
+  return (
+    current?.dev === original.dev &&
+    current.ino === original.ino &&
+    current.ctimeNs === original.ctimeNs
+  );
 }
 
 async function requireUnchangedUnit(zone: Zone, original: BigIntStats): Promise<void> {
-  const current = await unitIdentity(unitPath(zone));
-  if (
-    current?.dev !== original.dev ||
-    current.ino !== original.ino ||
-    current.ctimeNs !== original.ctimeNs
-  ) {
-    throw foreignUnit(zone);
-  }
+  if (!sameUnit(await unitIdentity(unitPath(zone)), original)) throw foreignUnit(zone);
 }
 
 async function createUnit(
@@ -272,15 +312,19 @@ async function createUnit(
   try {
     const file = await open(path, "wx", 0o644);
     try {
-      identity = await file.stat({ bigint: true });
       await file.chmod(0o644);
       await file.writeFile(contents, "utf8");
     } finally {
-      await file.close();
+      try {
+        // 自己的 chmod/write 也改变 ctime，从仍打开的句柄记录写入后的版本。
+        identity = await file.stat({ bigint: true });
+      } finally {
+        await file.close();
+      }
     }
     await systemctl("daemon-reload");
     const loaded = await ownedUnit(config.zone);
-    if (!loaded || loaded.identity.dev !== identity.dev || loaded.identity.ino !== identity.ino) {
+    if (!sameUnit(loaded?.identity, identity)) {
       throw foreignUnit(config.zone);
     }
     enabling = true;
@@ -290,13 +334,13 @@ async function createUnit(
     if (identity) {
       if (enabling) {
         try {
-          if (await isSameFile(path, identity)) await systemctl("disable", name);
+          if (sameUnit(await unitIdentity(path), identity)) await systemctl("disable", name);
         } catch (cleanup) {
           cleanupErrors.push(execReason(cleanup));
         }
       }
       try {
-        if (await isSameFile(path, identity)) {
+        if (sameUnit(await unitIdentity(path), identity)) {
           await unlink(path);
           await systemctl("daemon-reload");
         }
@@ -315,14 +359,15 @@ async function requireUnit(
   zone: Zone,
 ): Promise<{ registration: ServiceRegistration; identity: BigIntStats }> {
   const owned = await ownedUnit(zone);
-  if (!owned) throw new Error(`服务 ${unitName(zone)} 未安装。`);
+  if (!owned) throw new StartupError("service-not-installed", `服务 ${unitName(zone)} 未安装。`);
   return owned;
 }
 
 export const linuxManager: ServiceManager = {
   async currentUser() {
     const user = process.env.SUDO_USER;
-    if (!user || user === "root") throw new Error("请从普通用户会话使用 sudo 安装服务。");
+    if (!user || user === "root")
+      throw new StartupError("config-permissions-invalid", "请从普通用户会话使用 sudo 安装服务。");
     return user;
   },
   async inspect(zone) {
@@ -360,18 +405,25 @@ export const linuxManager: ServiceManager = {
 
 export async function notifyLinuxReady(zone: Zone): Promise<void> {
   if (!/^[/@]./.test(process.env.NOTIFY_SOCKET ?? "")) {
-    throw new Error("服务工作进程必须由系统级 systemd 启动；缺少有效的 NOTIFY_SOCKET。");
+    throw new StartupError(
+      "service-manager-required",
+      "服务工作进程必须由系统级 systemd 启动；缺少有效的 NOTIFY_SOCKET。",
+    );
   }
   const pid = await systemctl("show", "--property=MainPID", unitName(zone));
   if (pid.trim() !== `MainPID=${process.pid}`) {
-    throw new Error(`服务工作进程必须由系统级 systemd 的 ${unitName(zone)} 启动；MainPID 不匹配。`);
+    throw new StartupError(
+      "service-process-mismatch",
+      `服务工作进程必须由系统级 systemd 的 ${unitName(zone)} 启动；MainPID 不匹配。`,
+    );
   }
   try {
     await exec("systemd-notify", ["--ready"]);
   } catch (error) {
-    throw new Error(
+    throw new StartupError(
+      "service-manager-command-failed",
       `systemd-notify --ready 失败（需要 systemd-notify 和有效的系统服务通知套接字）：${execReason(error)}`,
-      { cause: error },
+      { cause: error, commandExit: commandExit(error) },
     );
   }
 }

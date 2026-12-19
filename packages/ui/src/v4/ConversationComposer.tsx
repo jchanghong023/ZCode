@@ -774,6 +774,7 @@ function ConversationComposerImpl({
     workspacePath,
     workspaceIdentity,
     scopeId: draftScopeId,
+    scopeKey: configPickerScopeKey,
     scopeToken: composerDraftScopeToken,
   });
   // Owner 更新不能重放正文恢复；scope effect 只在绑定变化时取最新传入草稿。
@@ -928,11 +929,20 @@ function ConversationComposerImpl({
       window.clearTimeout(draftPersistTimerRef.current);
       draftPersistTimerRef.current = null;
     }
+    // 只有同一草稿晋升会沿用代际。普通 A → B 切换若迁移账本，B 会吞掉 A 的迟到回执，
+    // 导致返回 A 时已发送的附件仍可被再次提交。
+    if (
+      previousTarget.scopeToken === composerDraftScopeToken &&
+      previousTarget.scopeId !== draftScopeId
+    ) {
+      remapUnsettledComposerSubmission(previousTarget.scopeKey, configPickerScopeKey);
+    }
     draftScopeRef.current = draftScopeId;
     draftTargetRef.current = {
       workspacePath,
       workspaceIdentity,
       scopeId: draftScopeId,
+      scopeKey: configPickerScopeKey,
       scopeToken: composerDraftScopeToken,
     };
 
@@ -1023,14 +1033,6 @@ function ConversationComposerImpl({
     workspaceIdentity,
     workspacePath,
   ]);
-
-  // 草稿首发晋升会话时 scope key 会变；把仍待结算的提交迁到新键，避免回执到达后无人认领。
-  const previousComposerScopeKeyRef = useRef(configPickerScopeKey);
-  useEffect(() => {
-    if (previousComposerScopeKeyRef.current === configPickerScopeKey) return;
-    remapUnsettledComposerSubmission(previousComposerScopeKeyRef.current, configPickerScopeKey);
-    previousComposerScopeKeyRef.current = configPickerScopeKey;
-  }, [configPickerScopeKey]);
 
   const restoreReturnedInputs = useCallback(
     (inputs: readonly ReturnedConversationInput[]) => {
@@ -1456,12 +1458,15 @@ function ConversationComposerImpl({
           pptxElements: currentPptxElementReferences,
         });
         claimSubmittedDraft();
-        if (requestedDelivery === "startNow") {
+        if (
+          requestedDelivery === "startNow" &&
+          activeSubmissionDraftTransactionRef.current === submissionDraftTransaction
+        ) {
           // 原子抢占需要等旧 turn 退出并提交新 TurnStarted ACK；
           // 若编辑器也等整条链路才清空，用户会误以为快捷键未生效。
           // 先清空可见正文；命令拒绝时用冻结 editor state 原样恢复。
-          inputApiRef.current?.clear();
           updateText("");
+          inputApiRef.current?.clear();
           cleanupRevision = contentRevisionRef.current;
           editorClearedOptimistically = true;
         }
@@ -1565,10 +1570,18 @@ function ConversationComposerImpl({
   // Lexical onChange（首字符也稳定回传，见 LexicalChatInput.TextContentPlugin）。
   const handleEditorChange = useCallback(
     (value: string) => {
+      // 立即发送的主动清空也会收到 Lexical 回调。重复暂存空串会推进草稿版本，
+      // 使拒绝回执误以为用户已改稿、无法恢复正文。后续真正编辑仍走正常版本检查。
+      if (
+        value === "" &&
+        textRef.current === "" &&
+        activeSubmissionDraftTransactionRef.current?.matchesTarget(composerDraftScopeToken)
+      )
+        return;
       updateText(value);
       scheduleDraftPersist();
     },
-    [scheduleDraftPersist, updateText],
+    [composerDraftScopeToken, scheduleDraftPersist, updateText],
   );
 
   // 编辑器提交（Enter / 发送键 form submit 同路径）。返回 false：编辑器不自行 reset，
@@ -2119,9 +2132,7 @@ function ConversationComposerImpl({
           </span>
         ) : null}
         {composerSessionStatus}
-        {boundModelPicker ? (
-          <div className="max-w-full shrink-0">{boundModelPicker}</div>
-        ) : null}
+        {boundModelPicker ? <div className="max-w-full shrink-0">{boundModelPicker}</div> : null}
         {remoteAvailable && sessionBoundInput && !boundModelPicker && boundModel ? (
           <span
             className="min-w-0 truncate text-ui-caption text-foreground-subtle"

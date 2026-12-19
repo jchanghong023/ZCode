@@ -24,6 +24,10 @@ modules:
   - id: server
     roots: &serverSources [packages/server/src]
     managed: false
+  - id: server-diagnostic-id
+    roots: [packages/server/src/diagnostic-operation.ts]
+    managed: false
+    publicEntrypoints: [packages/server/src/diagnostic-operation.ts]
   - id: document-highlighting
     roots: [packages/ui/src/document-highlighting]
     managed: true
@@ -298,7 +302,7 @@ modules:
     roots:
       - packages/server/src/aireq
     managed: true
-    requires: [aireq-contract, services, shared, rpc]
+    requires: [aireq-contract, services, shared, rpc, server-diagnostic-id]
     publicEntrypoints:
       - packages/server/src/aireq/contract.ts
     layers:

@@ -1,5 +1,6 @@
-import { isAbsolute, join, normalize } from "node:path";
+import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
+import { StartupError } from "../startup-diagnostics.js";
 
 export function hasControlCharacters(text: string): boolean {
   for (let index = 0; index < text.length; index++) {
@@ -25,11 +26,6 @@ const bindingSchema = z.strictObject({
   zone,
   runAs: text,
   configPath: absolutePath,
-  // Windows registers the canonical SID in addition to the session user name.
-  sid: z
-    .string()
-    .regex(/^S-1-5-21(?:-\d+){4}$/)
-    .optional(),
 });
 
 export type Zone = z.infer<typeof zone>;
@@ -46,6 +42,21 @@ export interface ServiceRegistration {
   runtime?: RuntimeValues;
   state: "running" | "starting" | "stopped" | "stopping" | "failed";
   enabled: boolean;
+  termination?: {
+    result:
+      | "exit-code"
+      | "signal"
+      | "core-dump"
+      | "timeout"
+      | "watchdog"
+      | "oom-kill"
+      | "resources"
+      | "start-limit-hit"
+      | "protocol"
+      | "other";
+    kind?: "exit" | "signal";
+    code?: number;
+  };
 }
 export interface ServiceManager {
   currentUser(zone: Zone): Promise<string>;
@@ -64,7 +75,10 @@ export function parseManagedConfig(input: unknown): ServiceBinding {
   const parsed = bindingSchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0]!;
-    throw new Error(`无效的服务配置 (${issue.path.join(".")}): ${issue.message}`);
+    throw new StartupError(
+      "invalid-configuration",
+      `无效的服务配置 (${issue.path.join(".")}): ${issue.message}`,
+    );
   }
   return parsed.data;
 }
@@ -74,7 +88,8 @@ export function encodeConfig(config: ServiceBinding): string {
 }
 
 export function decodeConfig(payload: string): ServiceBinding {
-  if (!/^[A-Za-z0-9_-]+$/.test(payload)) throw new Error("无效的服务配置编码。");
+  if (!/^[A-Za-z0-9_-]+$/.test(payload))
+    throw new StartupError("invalid-configuration", "无效的服务配置编码。");
   return parseManagedConfig(JSON.parse(Buffer.from(payload, "base64url").toString("utf8")));
 }
 
@@ -85,17 +100,6 @@ export function registeredConfig(command: string, zone: Zone): ServiceBinding {
     if (config.zone === zone) return config;
   }
   throw new Error(`同名服务 ${serviceName(zone)} 不属于此 AIReq 区，拒绝管理。`);
-}
-
-export function windowsControlDirectory(zone: Zone): string {
-  const programData = process.env.ProgramData;
-  if (!programData || !isAbsolute(programData))
-    throw new Error("无法定位 Windows ProgramData 服务诊断目录。");
-  return join(programData, `AIReq-${zone}`);
-}
-
-export function windowsStartupLog(zone: Zone): string {
-  return join(windowsControlDirectory(zone), "startup.log");
 }
 
 export function samePath(a: string, b: string): boolean {

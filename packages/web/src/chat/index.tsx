@@ -18,6 +18,7 @@ export {
   getWebChatClientId,
   initializeChatConnection,
   type AgentConnection,
+  observeAgentConnection,
   type ChatConnectionFactory,
 } from "./useAgentConnection.js";
 

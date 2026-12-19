@@ -2,7 +2,6 @@ import { PenIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
-  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -26,29 +25,30 @@ const FILL_FRESH_MS = 2_000;
 export function useFreshFills(
   fills: readonly { holeId: string; filledAt?: number }[],
 ): ReadonlySet<string> {
-  const compute = () => {
-    const now = Date.now();
-    return new Set(
-      fills
-        .filter((fill) => fill.filledAt !== undefined && now - fill.filledAt < FILL_FRESH_MS)
-        .map((fill) => fill.holeId),
-    );
-  };
-  const [fresh, setFresh] = useState<ReadonlySet<string>>(compute);
-  const key = fills.map((fill) => `${fill.holeId}@${fill.filledAt ?? ""}`).join("\u0000");
-  // 内容键决定计时器生命期，effect event 读取对应的最新投影而不跟随数组引用重启。
-  const refresh = useEffectEvent(() => {
-    const next = compute();
-    setFresh(next);
-    if (next.size === 0) return undefined;
-    const now = Date.now();
-    const latest = Math.max(
-      ...fills.filter((fill) => next.has(fill.holeId)).map((fill) => fill.filledAt ?? now),
-    );
-    const timer = setTimeout(() => setFresh(new Set()), Math.max(0, latest + FILL_FRESH_MS - now));
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
+  // 补全由同一时间线的后续帧带入。按本次提交的帧计算，不能复用首帧空列表的闭包；
+  // 多次补全各自到期，后到的补全不能延长前一个的高亮。
+  useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      const now = Date.now();
+      const next = new Set<string>();
+      let expires = Infinity;
+      for (const { holeId, filledAt } of fills) {
+        if (filledAt === undefined || filledAt + FILL_FRESH_MS <= now) continue;
+        next.add(holeId);
+        expires = Math.min(expires, filledAt + FILL_FRESH_MS);
+      }
+      setFresh((current) => {
+        if (current.size !== next.size) return next;
+        for (const id of next) if (!current.has(id)) return next;
+        return current;
+      });
+      if (next.size) timer = setTimeout(refresh, expires - now);
+    };
+    refresh();
     return () => clearTimeout(timer);
-  });
-  useEffect(() => refresh(), [key]);
+  }, [fills]);
   return fresh;
 }
 

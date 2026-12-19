@@ -1,3 +1,4 @@
+import type { WebSocketConnectionCloseEvent } from "@zcode/client";
 import {
   BufferReader,
   BufferWriter,
@@ -14,7 +15,7 @@ type NativeEvent =
   | { id: number; type: "copied" }
   | { id: number; type: "external-opened" }
   | { id: number; type: "error"; message: string }
-  | { id: number; type: "close"; reason: string }
+  | ({ id: number; type: "close" } & WebSocketConnectionCloseEvent)
   | { id: number; type: "discovered"; servers: LanServer[] };
 
 export interface LanServer {
@@ -134,7 +135,11 @@ export function writeNativeClipboard(text: string): Promise<void> {
 }
 
 export function openNativeExternalLink(url: string): Promise<void> {
-  return requestNativeAction({ type: "open-external", url }, "external-opened", "无法打开外部链接。");
+  return requestNativeAction(
+    { type: "open-external", url },
+    "external-opened",
+    "无法打开外部链接。",
+  );
 }
 
 export async function discoverLanServers(signal: AbortSignal): Promise<LanServer[]> {
@@ -173,7 +178,7 @@ export function connectNativeChannel(
   url: string,
   directLan: boolean,
   signal: AbortSignal,
-  onDisconnect?: () => void,
+  onDisconnect?: (event: WebSocketConnectionCloseEvent) => void,
 ): Promise<ChannelClient> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
@@ -188,7 +193,7 @@ export function connectNativeChannel(
     let opened = false;
     let finished = false;
 
-    function finish(error: Error, cancelNative: boolean) {
+    function finish(error: Error, cancelNative: boolean, close?: WebSocketConnectionCloseEvent) {
       if (finished) return;
       finished = true;
       receivers.delete(id);
@@ -199,7 +204,9 @@ export function connectNativeChannel(
       data.dispose();
       closed.dispose();
       reject(error);
-      if (!signal.aborted) onDisconnect?.();
+      // 原生桥的 onClosed 已携带完整关闭事件。无关闭帧的网络故障按 WebSocket 异常断开处理，
+      // 避免诊断回调读到空事件而中断重连。
+      if (!signal.aborted) onDisconnect?.(close ?? { code: 1006, reason: "", wasClean: false });
     }
 
     function abort() {
@@ -295,7 +302,8 @@ export function connectNativeChannel(
       } else if (event.type === "error") {
         finish(new NativeConnectionError(event.message), false);
       } else if (event.type === "close") {
-        finish(new Error(event.reason || "Chat connection closed"), false);
+        const { code, reason, wasClean } = event;
+        finish(new Error(reason || "Chat connection closed"), false, { code, reason, wasClean });
       }
     });
     signal.addEventListener("abort", abort, { once: true });

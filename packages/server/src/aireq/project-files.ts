@@ -31,16 +31,42 @@ import {
   type AIReqMaterialView,
 } from "@zcode/services/aireq";
 import { businessRule } from "./errors.js";
+import { diagnosticError } from "@zcode/services/logger";
 import type { DeploymentZone, ProductionStore } from "./production-store.js";
 import type { SystemRequirement } from "./workflow-state.js";
 
 export const sharedPublicationPrefix = "shared-publication:";
 
-export function queueSharedDocument(store: ProductionStore, projectId: string, irId: string): void {
-  store.set(sharedPublicationPrefix + JSON.stringify([projectId, irId]), { projectId, irId });
+export function queueSharedDocument(
+  store: ProductionStore,
+  projectId: string,
+  irId: string,
+  sequence?: number,
+): void {
+  store.set(sharedPublicationPrefix + JSON.stringify([projectId, irId]), { projectId, irId, sequence });
 }
 
 const windows = process.platform === "win32";
+
+type ProjectFileReason =
+  | "directory-changed"
+  | "directory-occupied"
+  | "directory-creation-unresolved"
+  | "document-path-occupied"
+  | "invalid-requirement-path";
+
+const fileReasons = new WeakMap<Error, ProjectFileReason>();
+function projectFileRule(message: string, reason: ProjectFileReason) {
+  const error = businessRule(message);
+  fileReasons.set(error, reason);
+  return error;
+}
+
+export function projectFileDiagnostic(error: unknown) {
+  const result = diagnosticError(error);
+  if (error instanceof Error) result.reason = fileReasons.get(error) ?? result.reason;
+  return result;
+}
 
 export function isProjectPathSegment(value: string): boolean {
   return Boolean(
@@ -55,7 +81,8 @@ export function isProjectPathSegment(value: string): boolean {
 }
 
 function directory(path: string) {
-  if (!lstatSync(path).isDirectory()) throw businessRule("项目目录已被文件或软链接占用。");
+  if (!lstatSync(path).isDirectory())
+    throw projectFileRule("项目目录已被文件或软链接占用。", "directory-occupied");
   return path;
 }
 
@@ -69,7 +96,7 @@ function* newlyCreatedDirectories(path: string, first: string) {
     remainder === ".." ||
     remainder.startsWith(".." + sep)
   )
-    throw businessRule("无法确定新建的工作目录。");
+    throw projectFileRule("无法确定新建的工作目录。", "directory-creation-unresolved");
   yield current;
   if (!remainder) return;
   for (const name of remainder.split(sep)) {
@@ -98,7 +125,7 @@ export async function resolveProjectDirectory(workDirectory: string): Promise<st
       (error as NodeJS.ErrnoException).code !== "ENOENT" ||
       dirname(workDirectory) === workDirectory
     )
-      throw businessRule("无法访问项目工作目录，请检查服务端路径及权限。");
+      throw error;
     return join(await resolveProjectDirectory(dirname(workDirectory)), basename(workDirectory));
   }
 }
@@ -110,7 +137,8 @@ async function ensureSharedDirectory(path: string): Promise<void> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
-  if (!(await fs.lstat(path)).isDirectory()) throw businessRule("项目目录已被文件或软链接占用。");
+  if (!(await fs.lstat(path)).isDirectory())
+    throw projectFileRule("项目目录已被文件或软链接占用。", "directory-occupied");
 }
 
 export async function prepareProjectDocuments(
@@ -119,7 +147,7 @@ export async function prepareProjectDocuments(
 ): Promise<void> {
   await createSharedDirectoriesAsync(storageDirectory);
   if ((await fs.realpath(workDirectory)) !== storageDirectory)
-    throw businessRule("工作目录已变化，请核对路径后重试。");
+    throw projectFileRule("工作目录已变化，请核对路径后重试。", "directory-changed");
   const documents = join(storageDirectory, AIREQ_MATERIAL_ROOT);
   await ensureSharedDirectory(dirname(documents));
   await ensureSharedDirectory(documents);
@@ -138,6 +166,7 @@ function unreadableDirectory(path: string, reason: string, srId?: string): Docum
 export function inspectProjectDocumentDirectory(
   storageDirectory: string,
   workDirectory = storageDirectory,
+  onFailure?: (error: unknown) => void,
 ): { path: string } | { issue: DocumentDirectoryIssue } {
   const failedWorkspace = (reason: string) => ({
     issue: unreadableDirectory(AIREQ_MATERIAL_ROOT, `项目工作目录 ${workDirectory} ${reason}`),
@@ -146,19 +175,25 @@ export function inspectProjectDocumentDirectory(
   let actual: string;
   try {
     actual = realpathSync(workDirectory);
-  } catch {
+  } catch (error) {
+    onFailure?.(error);
     return failedWorkspace("不可访问。");
   }
-  if (relative(storageDirectory, actual)) return failedWorkspace("已变化，请重新配置。");
+  if (relative(storageDirectory, actual)) {
+    onFailure?.(projectFileRule("工作目录已变化，请核对路径后重试。", "directory-changed"));
+    return failedWorkspace("已变化，请重新配置。");
+  }
   try {
     directory(storageDirectory);
-  } catch {
+  } catch (error) {
+    onFailure?.(error);
     return failedWorkspace("不可访问或不是普通目录。");
   }
   for (const path of [dirname(AIREQ_MATERIAL_ROOT), AIREQ_MATERIAL_ROOT]) {
     try {
       directory(join(storageDirectory, path));
-    } catch {
+    } catch (error) {
+      onFailure?.(error);
       return { issue: unreadableDirectory(path, "不存在、不可访问或不是普通目录。") };
     }
   }
@@ -168,8 +203,9 @@ export function inspectProjectDocumentDirectory(
 export function projectDocumentDirectory(
   storageDirectory: string,
   workDirectory = storageDirectory,
+  onFailure?: (error: unknown) => void,
 ): string {
-  const result = inspectProjectDocumentDirectory(storageDirectory, workDirectory);
+  const result = inspectProjectDocumentDirectory(storageDirectory, workDirectory, onFailure);
   if ("issue" in result) throw businessRule(result.issue.reason);
   return result.path;
 }
@@ -183,7 +219,8 @@ function discardSnapshot(path: string) {
 }
 
 function irDirectory(documents: string, irId: string) {
-  if (!isProjectPathSegment(irId)) throw businessRule("需求文档路径无效。");
+  if (!isProjectPathSegment(irId))
+    throw projectFileRule("需求文档路径无效。", "invalid-requirement-path");
   const target = join(documents, irId);
   const stat = lstatSync(target, { throwIfNoEntry: false });
   if (!stat || stat.isDirectory()) return { target, path: stat ? target : undefined };
@@ -193,7 +230,7 @@ function irDirectory(documents: string, irId: string) {
     if (/^\.ir-[a-zA-Z0-9]+$/.test(stage))
       return { target, path: directory(join(documents, stage)) };
   }
-  throw businessRule("需求文档目录已被占用。");
+  throw projectFileRule("需求文档目录已被占用。", "directory-occupied");
 }
 
 export function prepareNativeIrDirectory(documents: string, irId: string): void {
@@ -228,7 +265,8 @@ export function publishImportedRequirement(
   createSharedDirectories(target);
   const output = join(target, "requirements.md");
   const current = lstatSync(output, { throwIfNoEntry: false });
-  if (current && !current.isFile()) throw businessRule("需求正文路径已被占用。");
+  if (current && !current.isFile())
+    throw projectFileRule("需求正文路径已被占用。", "document-path-occupied");
   const bytes = Buffer.from(content);
   if (current && readFileSync(output).equals(bytes)) return;
   const stage = mkdtempSync(join(target, ".requirements-"));

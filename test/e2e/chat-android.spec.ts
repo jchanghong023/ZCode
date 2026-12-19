@@ -1,6 +1,7 @@
-import { mkdtemp, realpath } from "node:fs/promises";
+import { mkdtemp, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { diagnosticOperationId } from "../../packages/server/src/diagnostic-operation.ts";
 import {
   activate,
   chooseWorkspace,
@@ -41,6 +42,31 @@ async function pressSend(chat: ReturnType<typeof controls>, text: string, mobile
   if (!mobile) await expectTouchTarget(chat.send);
   await activate(chat.send, mobile, 48);
 }
+
+test("记录 OMP 模型失败与回合标识，不写入输入或原始响应", async ({ page, isMobile }) => {
+  const { workspace } = e2ePaths("yellow");
+  const directory = await realpath(await mkdtemp(join(workspace, "model-fault-log-")));
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, directory);
+  const chat = controls(page);
+  const prompt = "Chat E2E unread failed turn";
+  await pressSend(chat, prompt, isMobile);
+  const turn = chat.turn(prompt);
+  await expect(turn.getByText(/本轮执行未完成/)).toBeVisible();
+  const turnId = await turn.getAttribute("data-turn-id");
+  expect(turnId).toBeTruthy();
+  const logTurnId = diagnosticOperationId(turnId ?? undefined);
+  let matching = "";
+  await expect.poll(async () => {
+    const log = await readFile(new URL("../../logs/warn_aireq.log", import.meta.url), "utf8");
+    matching = log.split("\n").find((line) =>
+      line.includes(`turnId: '${logTurnId}'`) && line.includes("stage: 'model-response'"),
+    ) ?? "";
+    return matching;
+  }).toContain("stopReason: 'error'");
+  expect(matching).not.toContain(prompt);
+  expect(matching).not.toContain("Unexpected VidaiMock E2E request.");
+});
 
 async function waitForStream(chat: ReturnType<typeof controls>, prompt: string) {
   const turn = chat.turn(prompt).last();

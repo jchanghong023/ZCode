@@ -1,16 +1,20 @@
-# 前端 UT、浏览器 E2E 与后端 ST
+# 单元测试、浏览器 E2E 与后端 ST
 
 | 自动化测试 | 范围                                                                                  | 运行               | 检查用例类型                |
 | ---------- | ------------------------------------------------------------------------------------- | ------------------ | --------------------------- |
-| 前端 UT    | `test/ut/`，独立验证 Web 前端函数、状态逻辑、共享业务规则及服务端独立逻辑与部署脚本     | `bun run test:ut`  | `bun run test:ut:typecheck` |
+| 单元测试 UT | `test/ut/`，验证前端交互与状态、后端业务、共享规则、通信协议和工程脚本 | `bun run test:ut`  | `bun run test:ut:typecheck` |
 | 浏览器 E2E | `test/e2e/`，无头 Chromium：Chat 覆盖桌面及 Galaxy S9+ Android 触控模拟，AIReq 仅桌面 | `bun run test:e2e` | —                           |
 | 后端 ST    | `test/st/`，通过 HTTP、WebSocket 和 Channel RPC 验证已启动的后端服务                  | `bun run test:st`  | `bun run test:st:typecheck` |
 
-前端 UT 从 `test/ut/*.test.ts` 自动发现，后端 ST 从 `test/st/*.test.ts` 独立发现。命令定义见[根工程配置](../../package.json)。
+UT 按业务分组，递归发现 `test/ut/` 下的 `*.test.ts` 和 `*.test.tsx`。前端见 `ui-*` 和 `web`，后端见 `server-*`，共享逻辑见 `shared-*`、`services`、`protocol`、`transport`，跨层契约见 `contracts`，工程工具见 `engineering`。后端 ST 从 `test/st/*.test.ts` 独立发现。命令定义见[根工程配置](../../package.json)。
 
 默认命令在仓库根目录写入固定的 JSON 报告：UT 为 `.tmp/ut.json`，ST 为 `.tmp/st.json`，E2E 为 `.tmp/e2e.json`。报告保留通过和失败的用例结果；同类测试重新生成报告时覆盖原文件。普通用例失败后继续执行其余可运行用例，报告写完后命令以非零状态退出。启动或套件前置失败不适用续跑规则。
 
-UT 从消费者可观察的行为编写断言，通过可控 Promise 和公开事件安排时序。每例恢复替换的存储、计时器和监听。
+`bun run test:ut` 每轮输出覆盖率摘要，包含用例失败的运行。打开 `.tmp/ut-coverage/index.html` 可逐文件查看未覆盖的行、函数和条件分支，`.tmp/ut-coverage/coverage-summary.json` 供自动化读取。覆盖率与用例通过率分开判定：用例全部通过且全局行、语句、函数、分支覆盖率**各自至少 90%** 才合格，不取平均值。
+
+统计 `packages/*/src/`、`android-chat/web/src/` 和 `scripts/` 下的 JavaScript、TypeScript（含 JSX、TSX），不统计类型声明。未导入的可执行代码仍计入分母。按文件筛选如 `bun run test:ut -- test/ut/server-access` 也按全量源码计算；局部运行不代表全量验收。独立子进程执行的代码不自动计为本进程覆盖。
+
+UT 从消费者可观察的行为编写断言，覆盖正常结果、边界和失败后的状态，通过可控 Promise 和公开事件安排时序。每例必须有断言，且恢复替换的存储、计时器和监听。不得用只导入模块、复述输入、断言常量或排除未测代码来提高数字。
 
 开发联调以及 UT、ST、E2E 中凡实际经过模型接口的场景，均使用真实服务、真实 OMP SDK、隔离数据和[官方本地 VidaiMock](#不调用真实模型的后端联调)，不使用真实模型凭据。不涉及模型的独立 UT 保持轻量，不必启动服务。云龙按场景提供独立离线 mock 或经隔离的外部实测环境，不替换应用后端。
 
@@ -74,7 +78,7 @@ E2E 必须和开发者手工运行 `bun run dev` 走同一启动流程：同一�
 - 个人 Chat 团队模式：[电脑和手机浏览器](../../test/e2e/chat-team.spec.ts)、[安卓 App](../../android-chat/e2e/team.spec.ts)和[原生会话 ST](../../test/st/chat-team.test.ts)。核对 `/team` 开关、任务投递、跨端状态、退出确认及原生历史恢复，息屏提醒由安卓模拟器单独验收。
 
 - [账号跨标签同步与退出](../../test/e2e/aireq-entry-cross-tab.spec.ts)、[项目配置、成员与指令权限](../../test/e2e/aireq-settings-roles.spec.ts)。同一账号的多个标签仍分别维护页面目录和草稿。
-- [工作台增删需求](../../test/e2e/aireq-requirement-mutation.spec.ts)、[离线云龙命令](../../test/ut/clouddragon-mock-mutations.test.ts)、[业务权限与回执](../../test/st/requirement-mutations.test.ts)。删除接口**待正式确认**，离线结果不代表正式云龙支持。
+- [工作台增删需求](../../test/e2e/aireq-requirement-mutation.spec.ts)、[离线云龙命令](../../test/ut/engineering/clouddragon-mock-mutations.test.ts)、[业务权限与回执](../../test/st/requirement-mutations.test.ts)。删除接口**待正式确认**，离线结果不代表正式云龙支持。
 - [两区交接](../../test/e2e/aireq-sync.spec.ts)与[全文评论](../../test/e2e/aireq-document-actions.spec.ts)均须核对定版号与实际正文；[中断后人工恢复](../../test/e2e/aireq-document-restore.spec.ts)核对取消、后续修改、历史选择及写后重读。
 - [团队输入](../../test/e2e/aireq-discussion-input.spec.ts)、[个人输入](../../test/e2e/chat-controls.spec.ts)与[安卓连接](../../android-chat/e2e/chat-app.spec.ts)分开取证。[团队拍照](../../test/e2e/aireq-discussion-camera.spec.ts)和[个人拍照](../../test/e2e/chat-camera.spec.ts)使用浏览器的模拟视频设备。模拟设备不能证明真实输入法空格、相机采集、旧设备升级、局域网发现或锁屏及后台提醒可用。
 
@@ -150,7 +154,7 @@ VidaiMock 的场景配置随普通开发入口提供。E2E 只选择共同场景
 
 默认隔离 E2E 不覆盖开发者当前地址。只有显式指定可安全使用的真实开发 origin 和区时，才按[当前地址验收说明](live-dev-acceptance.md)单独验收：记录实例身份、黄区 Chat 在桌面和 Galaxy S9+ 的普通发送与真实 Task，以及安全可达的黄区需求／红区方案桌面入口和实际默认状态。[取证浏览器](../../test/live-dev/capture.ts)只记录所见页面，不判定通过，也不属于默认 E2E。不能安全使用实例或目标区时记为阻塞，不换用隔离地址报作通过。逐项结果写入 `.zcode-runtime/live-dev-acceptance/<运行标识>/result.md`，注明 origin、区、Playwright 项目、用例、通过／失败／阻塞和证据路径，证据文件放入同目录下的 `<区>-<项目>/`。物理手机、系统软键盘和 OEM 行为另行验收，不属于 Playwright 模拟。
 
-新增管理员验收见 [启动追加管理员 E2E](../../test/e2e/aireq-startup-administrators.spec.ts)：实际追加账号登录、白名单导入导出、项目角色添加删除、普通账号只读，以及未配置的另一部署区拒绝追加账号。启动参数、全项目权限与无参数配置撤销追加授权另由 [参数 UT](../../test/ut/deployment-options.test.ts) 和 [权限 UT](../../test/ut/startup-administrators.test.ts) 覆盖。
+新增管理员验收见 [启动追加管理员 E2E](../../test/e2e/aireq-startup-administrators.spec.ts)：实际追加账号登录、白名单导入导出、项目角色添加删除、普通账号只读，以及未配置的另一部署区拒绝追加账号。启动参数、全项目权限与无参数配置撤销追加授权另由 [参数 UT](../../test/ut/server-ops/deployment-options.test.ts) 和 [权限 UT](../../test/ut/server-access/startup-administrators.test.ts) 覆盖。
 
 ## React Hooks 检查
 

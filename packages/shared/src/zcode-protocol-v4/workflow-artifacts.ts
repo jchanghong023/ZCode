@@ -251,14 +251,18 @@ export const v4ConversationWorkflowRunArtifactDataResultSchema = z
            * 单条由写入侧的 `REPORT_CAPS.maxItemSerializedBytes` 有界，一页由
            * `WORKFLOW_ARTIFACT_LIMITS.maxPageBytes` 有界。请求带 `fields` 时缺席。
            */
-          item: z.unknown(),
+          item: z.unknown().optional(),
           /**
            * 请求带 `fields` 时：路径 → 值。走不通的路径不在表里（= `undefined`）；超过
            * `maxFieldValueBytes` 的值是一段截短的字符串。
            */
           fields: z.record(z.string(), z.unknown()).optional(),
         })
-        .strict(),
+        .strict()
+        // Zod 4 的 unknown 键默认必填，导致合法投影被拒。两种表示必须恰有一种，null 也是原值。
+        .refine((row) => (row.item !== undefined) !== (row.fields !== undefined), {
+          message: "工作流报告条目必须且只能提供 item 或 fields。",
+        }),
     ),
     /** 本页之后仍有条目（页可能因条数或字节上界提前收尾；由存储层判定）。 */
     hasMore: z.boolean(),

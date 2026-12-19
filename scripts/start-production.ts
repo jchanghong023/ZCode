@@ -23,6 +23,10 @@ import {
   productionHelp,
   resolveConfigPath,
 } from "../packages/server/src/production/options.js";
+import {
+  StartupDiagnostics,
+  StartupError,
+} from "../packages/server/src/production/startup-diagnostics.js";
 import { ensureVidaiMock, prepareVidaiMockOmpProfile, vidaiMockTaskAgent } from "./vidaimock.js";
 
 export { developmentPaths };
@@ -38,6 +42,18 @@ const productionControls = [
 if (import.meta.main) await launch("prod");
 
 export async function launch(mode: "dev" | "prod", args = process.argv.slice(2)) {
+  const startup = new StartupDiagnostics("source-launcher");
+  try {
+    await launchChildren(mode, args, startup);
+  } catch (error) {
+    startup.failure(error);
+    startup.printCliError(error);
+    process.exitCode = 1;
+  }
+}
+
+async function launchChildren(mode: "dev" | "prod", args: string[], startup: StartupDiagnostics) {
+  startup.stage = "config";
   const { config, help } = parseDeploymentArgs(args);
   // 查看用法不需要配置文件，也不启动任何依赖。
   if (help) {
@@ -45,8 +61,10 @@ export async function launch(mode: "dev" | "prod", args = process.argv.slice(2))
     return;
   }
   const deployment = await loadDeployment(resolveConfigPath(config, root), mode, root);
+  startup.stage = "dirs";
   await prepareDirectories(deployment);
 
+  startup.stage = "dev-setup";
   const homeEnv = mode === "dev" ? await prepareDevelopment(deployment) : {};
   const proxyToken = randomBytes(32).toString("hex");
   const serverEnv = { ...homeEnv, ZCODE_INTERNAL_WEB_PROXY_TOKEN: proxyToken };
@@ -62,6 +80,17 @@ export async function launch(mode: "dev" | "prod", args = process.argv.slice(2))
   };
   const logger = new Logger({});
   const abortController = new AbortController();
+  let firstChildFailure = false;
+  const reportChild = (
+    stage: "api-spawn" | "api-config-pipe" | "api-exit" | "web-spawn" | "web-exit",
+    error: unknown,
+    child: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | null },
+  ) => {
+    if (firstChildFailure || abortController.signal.aborted) return;
+    firstChildFailure = true;
+    startup.write(stage, error, child);
+  };
+  startup.stage = "entry";
   const { result } = createConcurrently(
     [
       { command: "server", name: `${deployment.zone}-server` },
@@ -89,11 +118,19 @@ export async function launch(mode: "dev" | "prod", args = process.argv.slice(2))
           ...spawnOptions,
           env,
         });
+        child.once("error", (error) => reportChild(isServer ? "api-spawn" : "web-spawn", error, child));
+        child.once("exit", (exit, signal) => {
+          reportChild(
+            isServer ? "api-exit" : "web-exit",
+            new StartupError("unexpected-child-exit", "启动的子进程退出"),
+            { pid: child.pid, exit, signal },
+          );
+        });
         if (isServer) {
           // 通过管道传递完整配置一次，后端不再读取可能已修改的文件。
           const stdin = child.stdin!;
           stdin.once("error", (error) => {
-            process.stderr.write(`无法向后端传递启动配置：${error.message}\n`);
+            reportChild("api-config-pipe", error, child);
             process.exitCode = 1;
           });
           child.once("spawn", () => stdin.end(JSON.stringify(deployment)));

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createSocket } from "node:dgram";
 import { isIPv4 } from "node:net";
 import { hostname, networkInterfaces } from "node:os";
-import { createServiceLogger } from "@zcode/services/logger";
+import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 
 const logger = createServiceLogger("chat-discovery");
 const discoveryPort = 39635;
@@ -49,8 +49,16 @@ export function startChatDiscovery(host: string, webPort: number, dataRoot: stri
       peer.address,
     );
   });
+  let bound = false;
+  socket.once("listening", () => {
+    bound = true;
+  });
   socket.on("error", (error) => {
-    logger.warn(undefined, "局域网发现不可用，仍可手动连接", { error: error.message });
+    logger.warn(undefined, "局域网发现不可用，仍可手动连接", {
+      operation: "advertise-chat",
+      stage: bound ? "operate-socket" : "bind-socket",
+      error: diagnosticError(error),
+    });
     stop();
   });
   socket.bind(discoveryPort).unref();

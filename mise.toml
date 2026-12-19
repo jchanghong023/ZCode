@@ -1,7 +1,8 @@
 # 仓库固定 Bun 版本；pnpm 版本只由 package.json 的 packageManager 声明。
 # 工程脚本直接用 Bun；安装依赖由 bootstrap 选择固定 pnpm 包，绕开系统 shim。
 [tools]
-bun = "1.4.4"
+# 各平台须使用与本平台原生 OMP SDK 归档匹配的 Bun。
+bun = [{ version = "1.5.0", os = ["windows"] }, { version = "1.4.4", os = ["unix"] }]
 
 [tasks.install]
 description = "Install root workspace dependencies with the pinned pnpm."

@@ -1,9 +1,9 @@
-import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
 import {
   scoutId,
   openSubagentTranscript,
   readJournal,
+  sameJournal,
   type OmpSubagentIdentity,
 } from "./omp-child-journal.js";
 import type { SubagentRow } from "@zcode/shared/zcode-protocol-v4";
@@ -19,6 +19,7 @@ import {
   actualChildModel,
   modelFromChildEvent,
   getOwnedOmpChild,
+  hasOmpOwnerWork,
   hasOmpChildRun,
   nativeChildTerminalStatus,
   nativeRecord,
@@ -36,7 +37,17 @@ import {
 import type { OmpTurn, OmpParentOwner, ScoutUpdate, ScoutAssignment } from "./omp-turn.js";
 import type { SdkModules, Session } from "./omp-sdk.js";
 import type { trackSharedProjection } from "./shared-chat-journal.js";
-import { projectTranscript, type TuiChatSource } from "./tui-chat-history.js";
+import type { TuiChatSource } from "./tui-chat-history.js";
+import {
+  closeOmpChildJournal,
+  logOmpChildJournalFailure,
+  logOmpParentCleanupFailure,
+  logOmpScoutControlFailure,
+  logOmpScoutFailure,
+  observeOmpChildFailures,
+  projectOmpChildModel,
+  projectOmpChildTranscript,
+} from "./omp-runtime-observations.js";
 import { liveOmpTeamEnabled } from "./omp-usage.js";
 import { teamJournalWorkers } from "./omp-worker-history.js";
 import { isResearchAgent } from "./research-agent.js";
@@ -62,14 +73,6 @@ export interface OmpSubagentTarget extends SubagentAssignment {
   tui: boolean;
 }
 
-export function sameJournal(file: string, expected: string): Promise<boolean> | true {
-  if (!relative(file, expected)) return true;
-  return Promise.all([realpath(file), realpath(expected)]).then(
-    ([current, bound]) => !relative(current, bound),
-    () => false,
-  );
-}
-
 export class OmpSubagents {
   private readonly owners = new Map<string, OmpParentOwner>();
 
@@ -88,6 +91,7 @@ export class OmpSubagents {
     owner.prediction?.cancel();
     delete owner.prediction;
     owner.active = true;
+    owner.turnId = turn.transcriptParent?.turnId;
   }
 
   predictAfterTurn(
@@ -124,9 +128,11 @@ export class OmpSubagents {
     const children: OmpParentOwner["children"] = new Map();
     const scouts = documentMode ? new Map<string, ScoutAssignment>() : undefined;
     const scoutFrames = documentMode ? new Map<string, SubagentRow["status"]>() : undefined;
+    const failures = observeOmpChildFailures();
     const offLifecycle = bus.on("task:subagent:lifecycle", (value) => {
       const frame = nativeRecord(value);
       if (typeof frame?.id !== "string") return;
+      if (frame.status === "started") failures.start(frame.id);
       const status =
         typeof frame.status === "string" ? nativeChildTerminalStatus(frame.status) : undefined;
       if (
@@ -148,8 +154,11 @@ export class OmpSubagents {
         if (scout) {
           if (status || (scout.status !== "unknown" && scout.status !== "running"))
             owner.scoutJobs?.delete(frame.id);
-          if (scout.status !== "cancelled" || this.scoutJournal(owner, frame.id) !== "cancelled")
+          if (scout.status !== "cancelled" || this.scoutJournal(owner, frame.id) !== "cancelled") {
+            if (state === "failed" && scout.status !== "failed")
+              failures.report(owner, frame.id, "scout", scout.parentToolCallId, scout.turnId);
             this.updateScout(owner, scout, state);
+          }
         } else if (this.scoutJournal(owner, frame.id) && (status || !scoutFrames.has(frame.id))) {
           scoutFrames.set(frame.id, state);
         }
@@ -171,14 +180,26 @@ export class OmpSubagents {
         )
           return;
         if (!previous && !this.nativeChild(owner, frame.id)) return;
+        if (status === "failed" && previous?.status !== "failed")
+          failures.report(owner, frame.id, "team-worker");
         children.set(frame.id, { status });
         owner.onWorker(frame.id, frame.agent, status ?? "running", nativeId);
         turn.onChatWorkChanged?.();
         return;
       }
       if (typeof frame.parentToolCallId !== "string") return;
-      if (!previous || previous.parentToolCallId !== frame.parentToolCallId || status)
-        children.set(frame.id, { parentToolCallId: frame.parentToolCallId, status });
+      const sameAssignment = previous?.parentToolCallId === frame.parentToolCallId;
+      const turnId =
+        sameAssignment ? previous?.turnId :
+          frame.status === "started" && owner.active ? owner.turnId : undefined;
+      if (
+        status === "failed" &&
+        (!sameAssignment || previous?.status !== "failed") &&
+        this.isOwnerJournal(owner)
+      )
+        failures.report(owner, frame.id, "task", frame.parentToolCallId, turnId);
+      if (!sameAssignment || status)
+        children.set(frame.id, { parentToolCallId: frame.parentToolCallId, status, turnId });
       turn.onChatWorkChanged?.();
     });
     const models = new Map<string, string>();
@@ -193,6 +214,7 @@ export class OmpSubagents {
       if (!task && !scout) return;
       const ref = this.nativeChild(owner, id);
       if (!ref?.sessionFile || relative(ref.sessionFile, scoutFile(file, id))) return;
+      if (event.type === "message_end") failures.message(id, event.message);
       const model = modelFromChildEvent(event);
       const call = scout?.parentToolCallId ?? task?.parentToolCallId;
       if (model && (call || task)) {
@@ -209,6 +231,7 @@ export class OmpSubagents {
       key: turn.key,
       scope: turn.scope,
       sessionId: turn.transcriptParent.sessionId,
+      turnId: turn.transcriptParent.turnId,
       nativeId,
       file,
       cwd: turn.cwd,
@@ -238,8 +261,15 @@ export class OmpSubagents {
       inUse: turn.isParentInUse ?? (() => false),
       active: true,
     };
-    const offRoster = watchOmpChildStatus(registry, owner, turn.onSubagentDirectoryChanged, () =>
-      this.isOwnerJournal(owner),
+    const offRoster = watchOmpChildStatus(
+      registry,
+      owner,
+      () => {
+        turn.onSubagentDirectoryChanged?.();
+        if (owner.scope === "chat" && !owner.active && !owner.inUse())
+          void this.disposeOwner(owner.key, owner, true).catch(() => {});
+      },
+      () => this.isOwnerJournal(owner),
     );
     const offWork = watchChatWork(owner, turn.onChatWorkChanged, () =>
       this.disposeOwner(owner.key, owner, true),
@@ -313,18 +343,22 @@ export class OmpSubagents {
       !turnId ||
       event.type !== "tool_execution_end" ||
       !event.toolCallId ||
-      event.isError ||
       event.cancelled ||
       !this.isOwnerJournal(owner)
     )
       return;
-    const details = nativeRecord(nativeRecord(event.result)?.details);
+    const result = nativeRecord(event.result);
+    const details = nativeRecord(result?.details);
     if (
       event.toolName !== "vibe_spawn" &&
       event.toolName !== "vibe_wait" &&
       event.toolName !== "vibe_kill"
     )
       return;
+    if (event.isError) {
+      logOmpScoutControlFailure(owner, event.toolName, turnId, event.toolCallId, result?.content);
+      return;
+    }
     if (event.toolName === "vibe_kill") {
       const id = nativeRecord(details?.killed)?.id;
       if (
@@ -352,8 +386,10 @@ export class OmpSubagents {
               : typeof item?.status === "string"
                 ? nativeChildTerminalStatus(item.status)
                 : undefined;
-          if (status && !(Array.isArray(wait.stillRunning) && wait.stillRunning.includes(id)))
+          if (status && !(Array.isArray(wait.stillRunning) && wait.stillRunning.includes(id))) {
+            if (status === "failed") logOmpScoutFailure(owner, scout, "wait-terminal", item?.error);
             this.updateScout(owner, scout, status);
+          }
         }
       return;
     }
@@ -402,6 +438,7 @@ export class OmpSubagents {
     };
     this.store.set(key, scout satisfies ScoutAssignment);
     scouts.set(id, scout);
+    if (status === "failed") logOmpScoutFailure(owner, scout, "assign-terminal");
     owner.onScout?.(scout);
   }
 
@@ -432,6 +469,7 @@ export class OmpSubagents {
           : job
             ? nativeChildTerminalStatus(job.status)
             : undefined;
+      if (terminal === "failed") logOmpScoutFailure(owner, scout, "job-terminal", job?.errorText);
       this.updateScout(owner, scout, terminal ?? "unknown");
     }
   }
@@ -439,11 +477,11 @@ export class OmpSubagents {
   async finishTurn(key: string, owner: OmpParentOwner, completed: boolean, stopped = false) {
     owner.active = false;
     if (owner.prediction) return;
-    // 停止回答不等于取消后台作业；释放父会话会连带取消它们。
+    // 父回合停止后，直接续聊的子代理可能不在父作业树里。复用运行中投影的判定，不随父回合释放。
     if (
       (completed || (stopped && owner.scope === "chat")) &&
       this.isOwnerJournal(owner) &&
-      (ompHasPendingWork(owner.session) || owner.hasTeamWork?.())
+      hasOmpOwnerWork(owner, this.sdk.AgentRegistry?.global())
     ) {
       if (owner.documentMode) this.keepScoutWarm(owner);
       return;
@@ -504,29 +542,14 @@ export class OmpSubagents {
   async readSubagentTranscript(target: OmpSubagentTarget) {
     const opened = await openSubagentTranscript(this.sdk, this.store.root, target);
     if (!opened) return null;
-    const { manager, identity, childInfo } = opened;
     try {
-      const live = readOmpChildTranscriptState((await this.targetOwner(target, identity))?.ref);
-      const { rows } = projectTranscript(
-        live?.messages ?? manager.buildSessionContext({ transcript: true }).messages,
-        Math.max(0, Math.trunc(childInfo.birthtimeMs)),
-        {
-          childTranscript: true,
-          personal: target.scope === "chat",
-          filePreviewRoot: manager.getHeader()?.cwd,
-          live,
-        },
-      );
-      return {
-        rows,
-        nativeId: identity.sessionId,
-        live: live !== undefined,
-        revision: Math.max(0, Math.trunc(childInfo.mtimeMs)),
-      };
-    } catch {
+      const live = readOmpChildTranscriptState((await this.targetOwner(target, opened.identity))?.ref);
+      return projectOmpChildTranscript(opened, live, target.scope === "chat");
+    } catch (error) {
+      logOmpChildJournalFailure(target, "project-transcript", error);
       return null;
     } finally {
-      await manager.close().catch(() => {});
+      await closeOmpChildJournal(opened.manager, target, "close-transcript");
     }
   }
 
@@ -608,17 +631,7 @@ export class OmpSubagents {
     try {
       const resolved = await this.targetOwner(target, opened.identity);
       const live = readOmpChildTranscriptState(resolved?.ref);
-      // 只取当前分支的助手消息；辅助调用另记为 model_usage，不参与选择。
-      const actualModel =
-        (live?.message && actualChildModel([live.message])) ||
-        actualChildModel(
-          live?.messages ??
-            opened.manager
-              .getBranchView()
-              .flatMap((entry) =>
-                entry.type === "message" && entry.message ? [entry.message] : [],
-              ),
-        );
+      const actualModel = projectOmpChildModel(live, opened.manager);
       if (!resolved) return { canSend: false, actualModel };
       const { owner, ref } = resolved;
       const recorded = (target.scout ? owner.scouts : owner.children)?.get(target.agentId)?.status;
@@ -629,7 +642,7 @@ export class OmpSubagents {
         ...(status ? { status } : {}),
       };
     } finally {
-      await opened.manager.close().catch(() => {});
+      await closeOmpChildJournal(opened.manager, target, "close-capability-journal");
     }
   }
 
@@ -673,7 +686,7 @@ export class OmpSubagents {
     return (owner.closing ??= Promise.resolve().then(async () => {
       if (
         unusedOnly &&
-        (owner.active || owner.inUse() || ompHasPendingWork(owner.session) || owner.hasTeamWork?.())
+        (owner.active || owner.inUse() || hasOmpOwnerWork(owner, this.sdk.AgentRegistry?.global()))
       ) {
         owner.closing = undefined;
         return;
@@ -696,6 +709,9 @@ export class OmpSubagents {
         for (const gone of owner.pendingChildren.values()) gone();
         if (owner.scouts) for (const scout of owner.scouts.values()) owner.onScout?.(scout, true);
       }
+    }).catch((error: unknown) => {
+      logOmpParentCleanupFailure(owner, error);
+      throw error;
     }));
   }
 
@@ -726,6 +742,11 @@ export class OmpSubagents {
       (!ref.session?.sessionFile || !relative(ref.session.sessionFile, identity.sessionFile));
     return deliverChildInput(
       identity.agentId,
+      {
+        sessionId: owner.sessionId,
+        parentToolCallId: target.parentToolCallId,
+        turnId: assignment?.turnId ?? owner.scouts?.get(identity.agentId)?.turnId,
+      },
       pendingChildren,
       {
         prompt: (text) => session.promptSubagent!(identity.agentId, text),
@@ -797,7 +818,10 @@ export class OmpSubagents {
       },
       text,
       input,
-    );
+    ).finally(() => {
+      // 回执可能晚于子运行结束；最后一份回执结清后再次检查，避免保活变成不释放。
+      if (owner.scope === "chat") void this.releaseUnusedParent("chat", owner.sessionId).catch(() => {});
+    });
   }
 
   private async subagentIdentity(
@@ -808,7 +832,8 @@ export class OmpSubagents {
     try {
       await opened.manager.close();
       return opened.identity;
-    } catch {
+    } catch (error) {
+      logOmpChildJournalFailure(target, "close-delivery-journal", error);
       return;
     }
   }

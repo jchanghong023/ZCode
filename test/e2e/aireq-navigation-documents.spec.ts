@@ -1791,7 +1791,9 @@ test("两条 IR 独立文档、真实分栏拖动、滚动和路径经标签切�
         await expect
           .poll(async () => Number(await divider.getAttribute("aria-valuenow")))
           .toBeCloseTo(start, 1);
-        const ownIdColumn = await table.getByRole("columnheader", { name: /^需求编号/ }).isVisible();
+        const ownIdColumn = await table
+          .getByRole("columnheader", { name: /^需求编号/ })
+          .isVisible();
         await page.getByRole("button", { name: "列配置", exact: true }).click();
         const fields = page.getByRole("list", { name: "已选字段顺序", exact: true });
         await expect(fields.getByRole("listitem").filter({ hasText: "需求编号" })).toContainText(
@@ -1920,10 +1922,19 @@ test("两条 IR 独立文档、真实分栏拖动、滚动和路径经标签切�
         .press("Enter");
       await expect(tab(1)).toBeFocused();
       await expect(tab(0)).toHaveCount(0);
-      await pane.getByRole("button", { name: "标签总览", exact: true }).press("Enter");
+      const overview = pane.getByRole("button", { name: "标签总览", exact: true });
+      await overview.press("Enter");
+      const search = page.getByPlaceholder("搜索标签…", { exact: true });
+      await search.fill(titles[0]);
       const closed = page.getByRole("group", { name: "最近关闭", exact: true });
       await closed.getByRole("option", { name: `文档 · ${titles[0]}`, exact: true }).click();
       await expect(tab(0)).toHaveAttribute("aria-selected", "true");
+      await overview.press("Enter");
+      await expect(search).toHaveValue("");
+      await expect(
+        page.getByRole("option", { name: `文档 · ${titles[1]}`, exact: true }),
+      ).toBeVisible();
+      await search.press("Escape");
       await expect(body(0).getByRole("heading", { name: headings[0], exact: true })).toBeVisible();
       await expect(body(0)).toHaveAttribute("data-material-path", materialPath);
       await expect(removeChip(page, "关键词：分栏阅读")).toBeVisible();
@@ -2395,7 +2406,9 @@ test("IR 字段使用同步后的 PI 和迭代选项，重连保留本页字段�
         const secondDetails = requirementDetails(second, title);
         await secondDetails.getByRole("button", { name: "编辑字段", exact: true }).click();
         const secondEditor = secondDetails.getByRole("complementary", { name: "编辑字段" });
-        await secondEditor.getByRole("button", { name: "编辑用户期望交付时间", exact: true }).click();
+        await secondEditor
+          .getByRole("button", { name: "编辑用户期望交付时间", exact: true })
+          .click();
         await expect(secondEditor.locator('input[type="date"]')).toHaveValue("2099-03-12");
         await secondEditor.getByRole("button", { name: "编辑描述", exact: true }).click();
         await expect(secondEditor.getByRole("textbox", { name: "描述" })).not.toContainText(

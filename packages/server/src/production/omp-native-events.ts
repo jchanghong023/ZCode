@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
+import { diagnosticError, type DiagnosticError } from "@zcode/services/logger";
 import type { SubagentRow } from "@zcode/shared/zcode-protocol-v4";
 import type { OmpParentOwner } from "./omp-turn.js";
 import type { OmpTuiMessage } from "./tui-chat-history.js";
@@ -22,6 +23,7 @@ export interface OmpEvent {
     duration?: number;
     stopReason?: string;
     errorMessage?: string;
+    errorStatus?: number;
     usage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
   };
   assistantMessageEvent?: { type: string; contentIndex?: number; delta?: string; content?: string };
@@ -40,6 +42,7 @@ export interface OmpAsyncJob {
   status: "running" | "completed" | "failed" | "cancelled";
   ownerId?: string;
   agentId?: string;
+  errorText?: string;
 }
 
 export interface OmpWakeState {
@@ -192,6 +195,12 @@ export function hasOmpBackgroundWork(
   return false;
 }
 
+export function hasOmpOwnerWork(owner: OmpParentOwner, registry: OmpAgentRegistry | undefined) {
+  return owner.scope === "chat"
+    ? hasOmpBackgroundWork(owner, registry)
+    : ompHasPendingWork(owner.session);
+}
+
 function hasRunningOmpScout(
   owner: OmpParentOwner | undefined,
   registry: OmpAgentRegistry | undefined,
@@ -326,10 +335,24 @@ export function watchOmpChildStatus<Scout extends { status: SubagentRow["status"
   };
 }
 
+export interface OmpAssistantFailure {
+  stopReason: "error" | "aborted";
+  error: DiagnosticError;
+}
+
+export function ompAssistantFailure(message: unknown): OmpAssistantFailure | undefined {
+  const { role, stopReason, errorMessage, errorStatus } = nativeRecord(message) ?? {};
+  if (role !== "assistant" || (stopReason !== "error" && stopReason !== "aborted")) return;
+  return {
+    stopReason,
+    error: diagnosticError({ status: errorStatus, message: errorMessage }),
+  };
+}
+
 /** Accumulates the parent reply and delivery facts without owning the SDK subscription or session. */
 export class OmpParentStream {
   #reply = "";
-  #failure: string | undefined;
+  #failure?: OmpAssistantFailure;
   #rate: number | undefined;
 
   constructor(
@@ -381,10 +404,7 @@ export class OmpParentStream {
       this.#reply += event.assistantMessageEvent.delta ?? "";
     } else if (event.type === "message_end" && message?.role === "assistant") {
       this.#rate = this.rates.calculateTokensPerSecond([message], false) ?? undefined;
-      this.#failure =
-        message.stopReason === "error" || message.stopReason === "aborted"
-          ? "OMP 模型执行未完成。"
-          : undefined;
+      this.#failure = ompAssistantFailure(message);
       if (Array.isArray(message.content)) {
         this.#reply = message.content
           .filter((block) => block?.type === "text")

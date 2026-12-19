@@ -4,7 +4,7 @@
  */
 export const aireqServiceModule = {
   id: "aireq-service",
-  requires: ["aireq-contract", "services", "shared", "rpc"],
+  requires: ["aireq-contract", "services", "shared", "rpc", "server-diagnostic-id"],
   provides: ["aireq-service"],
   publicEntrypoints: ["contract.ts"],
 } as const;

@@ -4,7 +4,7 @@
 // 运行摘要的配置按钮打开弹层：提交使用 `amendWorkflowRunSettings`，不经模型轮或确认窗。
 // 锚点由触发元素提供；表单只在打开时挂载，模型清单只在打开期间订阅。
 
-import { useCallback, useRef, useState, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { CommandAck, WorkflowRunState } from "@zcode/shared/zcode-protocol-v4";
 import { Button } from "@/components/ui/button.js";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTitle } from "@/components/ui/popover.js";
@@ -88,7 +88,14 @@ export function WorkflowRunSettingsPopover({
           if (target instanceof Node && anchorRef.current?.contains(target)) event.preventDefault();
         }}
       >
-        <WorkflowRunSettingsForm host={host} onClose={() => onOpenChange(false)} run={run} />
+        {open && (
+          <WorkflowRunSettingsForm
+            key={run.runId}
+            host={host}
+            onClose={() => onOpenChange(false)}
+            run={run}
+          />
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -111,6 +118,14 @@ function WorkflowRunSettingsForm({
   // 清单、会话模型那一项、触发器文案、换模型的思考档规则：与确认窗共用一份
   // （useWorkflowSettingsModelChoices.ts）。
   const choices = useWorkflowSettingsModelChoices(host);
+  // 同一锚点关闭后可以立即重开。旧提交的成功回执只能关闭发起它的这次表单。
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // 起点在打开那一刻定下：run 状态在弹层开着时变了，也不该把用户正在改的表单拽回去。
   const [initial] = useState(() => initialWorkflowRunSettingsDraft(run));
@@ -147,7 +162,7 @@ function WorkflowRunSettingsForm({
           setPending(false);
           return;
         }
-        onClose();
+        if (mounted.current) onClose();
       },
       (error: unknown) => {
         logger.warn("[workflow-run] 调整设置命令失败", { runId: run.runId, error: String(error) });

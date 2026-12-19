@@ -85,10 +85,12 @@ function readReadMetadataFromRaw(raw: unknown): {
   const taggedOutputType = outputText ? extractTaggedValue(outputText, "type") : undefined;
   if (taggedOutputPath) {
     return {
-      path: taggedOutputPath ?? directPath,
-      entryType: normalizeReadEntryType(taggedOutputType),
+      path: taggedOutputPath,
+      entryType: normalizeReadEntryType(taggedOutputType ?? directType),
     };
   }
+  // 旧记录可能只在输出里标出类型，不能因为路径来自输入就把目录渲染为可打开的文件。
+  let entryType = taggedOutputType;
 
   const contentItems = Array.isArray(raw.content) ? raw.content : [];
   for (const item of contentItems) {
@@ -102,21 +104,19 @@ function readReadMetadataFromRaw(raw: unknown): {
       readStringField(item, ["text"]);
     const taggedPath = text ? extractTaggedValue(text, "path") : undefined;
     const taggedType = text ? extractTaggedValue(text, "type") : undefined;
+    entryType ??= taggedType;
     if (taggedPath) {
       return {
-        path: taggedPath ?? directPath,
-        entryType: normalizeReadEntryType(taggedType),
+        path: taggedPath,
+        entryType: normalizeReadEntryType(entryType ?? directType),
       };
     }
   }
 
   if (directPath) {
-    // 有些模型只在 rawInput 里给 filePath，但会在 rawOutput/content 里补充目录类型。
-    // 之前这里一旦先读到 rawInput.filePath 就会提前返回成 file，导致目录卡片图标错误。
-    // 现在改成“类型优先看显式输出，路径再回退 rawInput”，只在确实没有输出标签时才用 input 兜底。
     return {
       path: directPath,
-      entryType: normalizeReadEntryType(directType),
+      entryType: normalizeReadEntryType(entryType ?? directType),
     };
   }
 

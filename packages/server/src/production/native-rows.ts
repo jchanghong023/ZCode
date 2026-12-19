@@ -1,4 +1,6 @@
 import { isAbsolute, relative, sep } from "node:path";
+import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
+import { diagnosticOperationId } from "../diagnostic-operation.js";
 import { createUuid } from "@zcode/shared";
 import {
   ompKnowledgeOperation,
@@ -19,7 +21,7 @@ import {
   ompPublishedFileOutput,
   PUBLISH_FILE_TOOL,
 } from "./omp-published-file.js";
-import { deliveredTaskFailure, taskFailureReason } from "./omp-task-failure.js";
+import { deliveredTaskErrorLine, taskFailureReason } from "./omp-task-failure.js";
 import {
   ompBackgroundWork,
   ompFailureExcerpt,
@@ -28,6 +30,8 @@ import {
   ompToolText,
   ompToolTextExcerpt,
 } from "./omp-tool-excerpts.js";
+
+const logger = createServiceLogger("omp-task-results");
 
 type TextRow = AssistantTextRow | ReasoningRow;
 
@@ -410,6 +414,7 @@ export class NativeRows {
   private sentMessages = new Map<string, string>();
   private children = new Map<string, SubagentRow>();
   private childResults?: Set<string>;
+  private deliveredFailures?: Set<string>;
   private responseId: string;
   private model?: string;
   private finished = false;
@@ -455,7 +460,12 @@ export class NativeRows {
           const [key, child] = entry;
           if (child.status === "success" || child.status === "cancelled" || child.failureReason)
             continue;
-          const failureReason = deliveredTaskFailure(job.agentId, message.content);
+          const errorLine = deliveredTaskErrorLine(job.agentId, message.content);
+          const failureReason = taskFailureReason(job.agentId, errorLine);
+          if (!this.deliveredFailures?.has(key)) {
+            (this.deliveredFailures ??= new Set()).add(key);
+            this.logTaskFailure("async-result", child.parentToolCallId, job.agentId, failureReason, errorLine);
+          }
           if (!failureReason) continue;
           const row: SubagentRow = {
             ...child,
@@ -617,6 +627,8 @@ export class NativeRows {
     const details = record(result?.details);
     if (event.type === "tool_execution_end" && existing?.status === "running") {
       const status = ompToolStatus(event.isError, event.cancelled);
+      if (toolName === "task" && status === "error")
+        this.logTaskFailure("execute-task-tool", toolCallId, undefined, undefined, ompToolTextExcerpt(result?.content));
       const plan =
         toolName === "todo" && status === "success" ? ompTodoPlan(details?.phases) : undefined;
       const fileInput = isOmpFileTool(toolName)
@@ -682,7 +694,19 @@ export class NativeRows {
       (previous?.status === "running" && status === "unknown")
     )
       return;
-    if (result) (this.childResults ??= new Set()).add(key);
+    if (result) {
+      (this.childResults ??= new Set()).add(key);
+      if (status === "failed") {
+        const source = record(value);
+        this.logTaskFailure(
+          "task-result",
+          toolId,
+          child.id,
+          child.failureReason ?? previous?.failureReason,
+          source?.error ?? source?.output,
+        );
+      }
+    }
     const summaryText = child.summaryText ?? previous?.summaryText ?? "";
     const taskText = child.taskText ?? previous?.taskText;
     const failureReason =
@@ -713,6 +737,24 @@ export class NativeRows {
     this.children.set(key, row);
     if (previous) this.sink.upsert(row);
     else this.sink.append(row);
+  }
+
+  private logTaskFailure(
+    stage: string,
+    parentToolCallId: string | undefined,
+    agentId: string | undefined,
+    failureReason: SubagentRow["failureReason"],
+    cause: unknown,
+  ) {
+    logger.warn(undefined, "OMP task failed", {
+      operation: "task",
+      stage,
+      turnId: diagnosticOperationId(this.sink.turnId),
+      parentToolCallId: diagnosticOperationId(parentToolCallId),
+      agentId: diagnosticOperationId(agentId),
+      reason: failureReason ?? "task-failed",
+      error: diagnosticError(cause),
+    });
   }
 
   finish(state: End, reply?: string): void {

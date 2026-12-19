@@ -564,6 +564,120 @@ test("触控发送或桌面发送与 Enter 依次接纳忙时引导；停止按�
   await expect(chat.timeline.getByText(terminalReply)).toHaveCount(0);
 });
 
+test("引导丢失回执后从另一端停止；重连保留新草稿，且只在主动续发时发送一次", async ({
+  page,
+  browser,
+  isMobile,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const title = `Chat reconnect after stop ${testInfo.project.name}`;
+  const first = "Chat guide before disconnect";
+  const second = "Chat guide with lost receipt";
+  const edit = "Chat draft edited before reconnect";
+  const resumed = [first, second, edit].join("\n\n");
+  const restoredLink = Promise.withResolvers<void>();
+  const lostReceipt = Promise.withResolvers<string>();
+  const sends: string[] = [];
+  let disconnected = false;
+  let connection: WebSocketRoute | undefined;
+  type Send = Parameters<WebChatAgent["sendConversationCommandV4"]>[0];
+  await page.routeWebSocket(/\/ws\/chat\?/, async (client) => {
+    if (disconnected) await restoredLink.promise;
+    connection = client;
+    const server = client.connectToServer();
+    let guideRpc: number | undefined;
+    client.onMessage((message) => {
+      const frame = rpcFrame(message);
+      if (frame?.header[0] === RequestType.Promise && frame.header[3] === "sendConversationCommandV4") {
+        const [request] = deserialize(frame.reader) as [Send];
+        if (request.envelope.type === "sendText") {
+          const { text } = request.envelope.payload as { text: string };
+          sends.push(text);
+          if (text === second) guideRpc = frame.header[1];
+        }
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const frame = rpcFrame(message);
+      if (frame?.header[0] === ResponseType.PromiseSuccess && frame.header[1] === guideRpc) {
+        // 只丢真实接纳回执，不替换 SDK、发送命令或任何会话状态。
+        const { status } = deserialize(frame.reader) as { status: string };
+        lostReceipt.resolve(status);
+        return;
+      }
+      client.send(message);
+    });
+  });
+
+  const peerContext = await newChatContext(browser, testInfo);
+  try {
+    const chat = await startChat(page, isMobile);
+    await send(chat, title);
+    await waitForReply(chat, title);
+    const peerPage = await peerContext.newPage();
+    const stopRequest = Promise.withResolvers<() => void>();
+    await peerPage.routeWebSocket(/\/ws\/chat\?/, (client) => {
+      const server = client.connectToServer();
+      client.onMessage((message) => {
+        const frame = rpcFrame(message);
+        if (
+          frame?.header[0] === RequestType.Promise &&
+          frame.header[3] === "sendConversationCommandV4"
+        ) {
+          const [request] = deserialize(frame.reader) as [Send];
+          if (request.envelope.type === "stop") {
+            stopRequest.resolve(() => server.send(message));
+            return;
+          }
+        }
+        server.send(message);
+      });
+    });
+    await peerPage.goto("/chat");
+    const peer = controls(peerPage, isMobile);
+    await reopenConversation(peer, title);
+
+    await send(chat, slowPrompt);
+    await waitForStream(chat, slowPrompt);
+    await send(chat, first);
+    await expect(chat.pending.getByText(first, { exact: true })).toBeVisible();
+    await expect(chat.composer).toBeEmpty();
+    await send(chat, second);
+    expect(await lostReceipt.promise).toBe("accepted");
+    await expect(peer.pending.getByText(second, { exact: true })).toBeVisible();
+    await chat.composer.fill(edit);
+    disconnected = true;
+    await connection!.close({ code: 1013 });
+
+    await activate(peer.stop, isMobile);
+    const forwardStop = await stopRequest.promise;
+    await expect(peer.main.getByRole("status").filter({ hasText: "正在停止当前任务…" })).toBeVisible();
+    await peer.composer.fill("另一端自己的草稿");
+    await expect(peer.send).toBeDisabled();
+    forwardStop();
+    await expect(peer.pending).toHaveCount(0);
+    await expect(peer.turn(slowPrompt).getByText(terminalReply)).toHaveCount(0);
+    await expect(peer.send).toBeEnabled();
+    await expect(peer.composer).toHaveText("另一端自己的草稿");
+    restoredLink.resolve();
+
+    await expect(chat.pending).toHaveCount(0);
+    await expect(chat.composer.locator("p")).toHaveText([first, second, edit]);
+    await expect(chat.send).toBeEnabled();
+    expect(sends).toEqual([slowPrompt, first, second]);
+    expect(await chat.turns.count()).toBe(2);
+    await activate(chat.send, isMobile);
+    await expect(chat.turns).toHaveCount(3);
+    await expect(chat.turns.last().getByText(defaultReply, { exact: true })).toBeVisible();
+    await expect(chat.composer).toBeEmpty();
+    expect(sends).toEqual([slowPrompt, first, second, resumed]);
+  } finally {
+    restoredLink.resolve();
+    await peerContext.close();
+  }
+});
+
 test("两个匿名客户端同时发送时，后接纳的普通消息排队，在活跃回合之后另起一轮", async ({
   page,
   browser,

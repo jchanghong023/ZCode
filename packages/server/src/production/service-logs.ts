@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { format } from "node:util";
-import { setServiceLogWriter, type ServiceLogLevel } from "@zcode/services/logger";
+import { diagnosticError, setServiceLogWriter, type ServiceLogLevel } from "@zcode/services/logger";
+import { StartupDiagnostics, StartupError } from "./startup-diagnostics.js";
 
 const limit = 50 * 1024 * 1024;
 const retain = 40 * 1024 * 1024;
@@ -32,7 +33,7 @@ function replaceTail(path: string, temporary: string, size: number, batch: Buffe
       let offset = 0;
       while (offset < bytes) {
         const count = readSync(fd, buffer, offset, bytes - offset, size - bytes + offset);
-        if (!count) throw new Error("日志文件在裁剪期间被截断");
+        if (!count) throw new StartupError("log-file-truncated", "日志文件在裁剪期间被截断");
         offset += count;
       }
     } finally {
@@ -52,7 +53,7 @@ function replaceTail(path: string, temporary: string, size: number, batch: Buffe
   renameSync(temporary, path);
 }
 
-export function startServiceLogs(root: string) {
+export function startServiceLogs(root: string, startup = new StartupDiagnostics("offline")) {
   const directory = join(root, "logs");
   const temporary = join(root, ".aireq-log-write.tmp");
   const files = new Map<ServiceLogLevel, string>();
@@ -61,9 +62,7 @@ export function startServiceLogs(root: string) {
   let characters = 0;
   let lock: Database | undefined;
 
-  function report(error: unknown) {
-    process.stderr.write(`AIReq 运行日志写入失败：${String(error)}\n`);
-  }
+  let lastFlushFailure: string | undefined;
 
   try {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -83,7 +82,7 @@ export function startServiceLogs(root: string) {
       .immediate();
   } catch (error) {
     lock?.close();
-    report(error);
+    startup.write("log-init", error);
     return;
   }
 
@@ -103,8 +102,15 @@ export function startServiceLogs(root: string) {
     if (!characters) return;
     try {
       append.immediate();
+      lastFlushFailure = undefined;
     } catch (error) {
-      report(error);
+      // 持续故障每 500 ms 可触发一次；只保留状态变化，恢复后再次失败可重新记录。
+      const key =
+        error instanceof StartupError ? error.reason : JSON.stringify(diagnosticError(error));
+      if (lastFlushFailure !== key) {
+        lastFlushFailure = key;
+        startup.write("log-flush", error);
+      }
     } finally {
       pending.clear();
       characters = 0;

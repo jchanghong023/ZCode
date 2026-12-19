@@ -6,9 +6,12 @@ import type {
   ModelLevelsView,
   WebModelSelectionService,
 } from "@zcode/services";
+import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import { modelSelectionSchema, type ModelSelection } from "@zcode/shared/model-selection";
 import { modelUnavailable, unsupportedThinkingLevel } from "./omp-errors.js";
 import type { Model, SdkModules, Session } from "./omp-sdk.js";
+
+const logger = createServiceLogger("omp-model-levels");
 
 const sessionRoles = ["default", "smol", "slow", "task"] as const satisfies readonly ModelLevelRole[];
 const modelId = z.string().min(1).max(1024).trim();
@@ -270,10 +273,13 @@ export class OmpChatModelLevels {
     const run = this.queue.then(async () => {
       const cwd = directory ?? this.defaultDirectory();
       if (!cwd) throw new ChatModelLevelsError("OMP 尚未初始化。");
+      const operation = change ? "write-role-setting" : "read-role-settings";
+      let stage = "open-probe";
       try {
         const target =
           change &&
           (await this.probe(cwd, async (session) => {
+            stage = "resolve-role-selection";
             const { role, selection } = change;
             const view = readLevels(this.sdk, session, "global");
             if (view.revision !== change.revision)
@@ -312,7 +318,9 @@ export class OmpChatModelLevels {
               throw new ChatModelLevelsError("OMP 无法按此模型和思考档位解析该角色。");
             }
             try {
+              stage = "set-role";
               settings.setModelRole(role, value);
+              stage = "flush-settings";
               await settings.flush();
             } catch (error) {
               settings.cancelPendingSaves();
@@ -320,13 +328,20 @@ export class OmpChatModelLevels {
             }
             return { role, value };
           }));
+        stage = "open-probe";
         return await this.probe(cwd, (session) => {
+          stage = target ? "verify-settings" : "read-settings";
           // SDK 的同键并发保护可以跳过陈旧写入而不抛错，必须重读核对落盘值。
           if (
             target &&
             (session.settings.getGlobalModelRole(target.role) !== target.value ||
               session.settings.getModelRole(target.role) !== target.value)
           ) {
+            logger.warn(undefined, "OMP role setting not confirmed", {
+              operation,
+              stage,
+              reason: "persisted-selection-mismatch",
+            });
             throw new ChatModelLevelsError("未能确认已保存，请重新读取 OMP 设置。");
           }
           const view = readLevels(this.sdk, session, directory ? "session" : "global");
@@ -335,6 +350,13 @@ export class OmpChatModelLevels {
         });
       } catch (error) {
         if (error instanceof ChatModelLevelsError) throw error;
+        if (stage !== "open-probe") {
+          logger.warn(undefined, "OMP model settings failed", {
+            operation,
+            stage,
+            error: diagnosticError(error),
+          });
+        }
         throw new ChatModelLevelsError(
           change ? "OMP 设置未能保存，请刷新后重试。" : "无法读取 OMP 模型设置。",
         );

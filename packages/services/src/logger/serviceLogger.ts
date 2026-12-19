@@ -1,6 +1,8 @@
 import { formatLogPrefix, type TraceId } from "@zcode/shared";
 import { isEffectiveDevelopmentNodeEnv } from "#src/runtime-tools/nodeEnv.js";
 
+export { diagnosticError, type DiagnosticError } from "./diagnosticError.js";
+
 interface ServiceLogSink {
   log: (...args: unknown[]) => void;
   warn: (...args: unknown[]) => void;
@@ -11,6 +13,12 @@ interface ServiceLogSink {
 export type ServiceLogLevel = "debug" | "info" | "warn" | "error";
 type FileWriter = (level: ServiceLogLevel, prefix: string, args: unknown[]) => void;
 let fileWriter: FileWriter | undefined;
+let versionField = "";
+
+/** 由进程启动入口设置，不从请求或部署配置读取。 */
+export function setServiceLogVersion(version: string): void {
+  versionField = `][version:${version}`;
+}
 
 // 模块级记录器可能早于部署配置创建，写入时才读取当前出口。
 export function setServiceLogWriter(writer: FileWriter | undefined): void {
@@ -53,7 +61,7 @@ export function createServiceLogger(
     if (level === "debug" && !resolveDebugEnabled()) {
       return;
     }
-    const source = traceId ? `${scope}][trace:${traceId}` : scope;
+    const source = `${scope}${versionField}${traceId ? `][trace:${traceId}` : ""}`;
     const consoleFn =
       level === "error"
         ? sink.error

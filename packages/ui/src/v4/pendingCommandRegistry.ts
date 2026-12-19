@@ -210,7 +210,10 @@ export class PendingCommandRegistry {
     }
     // 根因（r.md #48）：旧恢复记录不能在 dispatch 前被结算。只有新命令已成功
     // 进入回执账本，才把用户确认重发的旧线索收口；record 抛错时旧载荷仍在。
+    // 普通命令也要在上行前提交对账线索，否则回执到达前刷新会丢失原命令身份。
+    // 重发在转移旧条目时统一提交，避免短暂出现两个可恢复条目。
     if (replayTransferFrom) this.transferReplayRecord(replayTransferFrom);
+    else this.commit();
     return entry;
   }
 

@@ -5,13 +5,13 @@ import type {
   ProviderUsageView,
   WebModelSelectionService,
 } from "@zcode/services";
-import { createServiceLogger } from "@zcode/services/logger";
+import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
 import { setOmpDefaultModel } from "../aireq/contract.js";
 import type { Model, SdkModules, Session } from "./omp-sdk.js";
 import { modelUnavailable } from "./omp-errors.js";
-import { getProviderUsage } from "./omp-provider-usage.js";
+import { getProviderUsage, ompUsageLogger } from "./omp-provider-usage.js";
 import {
   OmpChatModelLevels,
   chatDefaultSelection,
@@ -22,6 +22,28 @@ import {
 } from "./omp-chat-model-levels.js";
 
 const logger = createServiceLogger("omp-models");
+
+function logProbeFailure(operation: string, stage: string, error: unknown) {
+  logger.warn(undefined, "OMP model probe failed", { operation, stage, error: diagnosticError(error) });
+}
+
+async function disposeProbe(
+  session: Session,
+  authStorage: { close(): void } | undefined,
+  operation: string,
+): Promise<void> {
+  try {
+    try {
+      await session.dispose();
+    } finally {
+      // SDK 只关闭它自行构造的凭据库。
+      authStorage?.close();
+    }
+  } catch (error) {
+    logProbeFailure(operation, "dispose-probe-session", error);
+    throw error;
+  }
+}
 
 export interface OmpModelConfig {
   provider: string;
@@ -40,7 +62,7 @@ export class OmpModels {
   constructor(private readonly sdk: SdkModules) {
     this.chatModels = new OmpChatModelLevels(
       sdk,
-      (cwd, read) => this.probe(cwd, read, false),
+      (cwd, read) => this.probe(cwd, "model-levels", read, false),
       () => this.defaultDirectory,
       (cwd) => this.catalogues.has(resolve(cwd)),
       (cwd, session) => this.inspectCatalogue(cwd, session),
@@ -49,6 +71,7 @@ export class OmpModels {
 
   async probe<T>(
     cwd: string,
+    operation: string,
     read: (session: Session) => T | Promise<T>,
     bindProcessState = true,
     roles?: RoleModels,
@@ -56,48 +79,70 @@ export class OmpModels {
     // 探测使用 SDK 的内存会话。仅发送时才建立可恢复的 OMP 会话文件。
     // 同路径的新注册表会复用 SDK 的文件缓存，但初始时间戳取自当前磁盘。
     // 必须在构造会话前使旧缓存失效，否则终端新增的模型会被误报为不可用。
-    const file = this.sdk.ModelsConfigFile;
-    const mtime = file.getMtimeMs();
-    if (mtime !== this.modelsMtime) {
-      file.invalidate();
-      this.modelsMtime = mtime;
+    let stage = "read-model-config";
+    let session: Session;
+    let authStorage: { close(): void } | undefined;
+    try {
+      const file = this.sdk.ModelsConfigFile;
+      const mtime = file.getMtimeMs();
+      if (mtime !== this.modelsMtime) {
+        file.invalidate();
+        this.modelsMtime = mtime;
+      }
+      const manager = this.sdk.SessionManager.inMemory(cwd);
+      stage = "load-settings";
+      const settings = await this.sdk.loadSessionSettings(cwd, roles);
+      if (operation === "provider-usage" && this.sdk.discoverAuthStorage) {
+        stage = "open-credentials";
+        authStorage = await this.sdk.discoverAuthStorage(undefined, {
+          cwd,
+          settings,
+          authStorageOptions: { usageLogger: ompUsageLogger },
+        });
+      }
+      stage = "create-probe-session";
+      ({ session } = await this.sdk.createAgentSession({
+        cwd,
+        sessionManager: manager,
+        agentId: `zcode-probe-${manager.getSessionId()}`,
+        settings,
+        ...(authStorage && { authStorage }),
+        enableMCP: false,
+        enableLsp: false,
+        bindProcessState,
+      }));
+    } catch (error) {
+      logProbeFailure(operation, stage, error);
+      authStorage?.close();
+      throw error;
     }
-    const manager = this.sdk.SessionManager.inMemory(cwd);
-    const { session } = await this.sdk.createAgentSession({
-      cwd,
-      sessionManager: manager,
-      agentId: `zcode-probe-${manager.getSessionId()}`,
-      settings: await this.sdk.loadSessionSettings(cwd, roles),
-      enableMCP: false,
-      enableLsp: false,
-      bindProcessState,
-    });
     try {
       return await read(session);
     } finally {
-      await session.dispose();
+      await disposeProbe(session, authStorage, operation);
     }
   }
   inspectCatalogue(cwd: string, session: Session): OmpModelCatalogue {
-    const model = session.model;
-    const preferred = model ? { providerId: model.provider, modelId: model.id } : undefined;
-    const models = [...session.modelRegistry.getAvailable()];
-    if (model && !models.some((m) => m.provider === model.provider && m.id === model.id))
-      models.push(model);
-    const catalogue = { models, preferred, chatDefault: chatDefaultSelection(this.sdk, session) };
-    this.catalogues.set(resolve(cwd), catalogue);
-    return catalogue;
+    try {
+      const model = session.model;
+      const preferred = model ? { providerId: model.provider, modelId: model.id } : undefined;
+      const models = [...session.modelRegistry.getAvailable()];
+      if (model && !models.some((m) => m.provider === model.provider && m.id === model.id))
+        models.push(model);
+      const catalogue = { models, preferred, chatDefault: chatDefaultSelection(this.sdk, session) };
+      this.catalogues.set(resolve(cwd), catalogue);
+      return catalogue;
+    } catch (error) {
+      logProbeFailure("model-catalogue", "read-registry", error);
+      throw error;
+    }
   }
   async discover(cwd: string): Promise<void> {
     this.defaultDirectory = resolve(cwd);
     try {
-      await this.probe(cwd, (session) => this.inspectCatalogue(cwd, session));
+      await this.probe(cwd, "discover-models", (session) => this.inspectCatalogue(cwd, session));
     } catch {
       // 区内目录、文档与评论可独立使用。SDK 缺少供应商配置时，仅禁用模型操作。
-      logger.warn(
-        undefined,
-        "OMP model discovery unavailable; check the deployed provider configuration.",
-      );
       this.catalogues.set(this.defaultDirectory, { models: [] });
     }
     const { preferred } = this.catalogue();
@@ -110,7 +155,7 @@ export class OmpModels {
   }
 
   refreshSessionModelCatalogue(cwd: string): Promise<boolean> {
-    return this.probe(cwd, (session) => this.inspectCatalogue(cwd, session), false).then(
+    return this.probe(cwd, "refresh-models", (session) => this.inspectCatalogue(cwd, session), false).then(
       () => true,
       () => false,
     );
@@ -123,6 +168,7 @@ export class OmpModels {
   ): Promise<ModelLevelsView> {
     return this.probe(
       cwd,
+      "session-model-levels",
       (session) => {
         const inherited = readSessionModelLevels(this.sdk, session);
         if (!defaultSelection && !roleModels) return { ...inherited, inherited: inherited.levels };
@@ -143,6 +189,7 @@ export class OmpModels {
   supportsRoleModels(roles: RoleModels, cwd: string): Promise<boolean> {
     return this.probe(
       cwd,
+      "validate-session-roles",
       (session) => {
         const known = new Set(this.sdk.getKnownRoleIds(session.settings));
         const models = session.modelRegistry.getAvailable("all");
@@ -192,7 +239,15 @@ export class OmpModels {
     // 多个页面同时打开时只探测一次，后续刷新间隔和缓存仍由 OMP 决定。
     return (this.usageQuery ??= this.probe(
       this.defaultDirectory,
-      (session) => getProviderUsage(session.modelRegistry),
+      "provider-usage",
+      async (session) => {
+        try {
+          return await getProviderUsage(session.modelRegistry);
+        } catch (error) {
+          logProbeFailure("provider-usage", "project-reports", error);
+          throw error;
+        }
+      },
       false,
     )
       .catch(() => {

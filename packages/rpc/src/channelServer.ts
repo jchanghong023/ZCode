@@ -11,6 +11,17 @@ import {
 } from "./channels.shared.js";
 
 type PublicRpcError = Extract<IRawResponse, { type: ResponseType.PromiseError }>["data"];
+const INTERNAL_ERROR_MESSAGE = "请求未能完成，请稍后重试。";
+
+// 传输库同时用于浏览器；由宿主投影错误和已公开的成员，再写入默认日志。
+export type RpcServerFailure = {
+  stage: "decode" | "encode" | "send" | "call" | "subscribe" | "release";
+  error: unknown;
+  requestId?: number;
+  channel?: string;
+  member?: string;
+  responseType?: ResponseType;
+};
 
 type InvocationRequest = {
   type: RequestType.Promise | RequestType.EventListen;
@@ -83,10 +94,9 @@ function serializePublicError(error: unknown): PublicRpcError {
     typeof record.message === "string" &&
     record.message.length > 0 &&
     record.message.length <= 1000;
-  if (!publicMessage) console.error("[rpc] request failed", error);
   const payload: PublicRpcError = {
     name: "Error",
-    message: publicMessage ? (record.message as string) : "请求未能完成，请稍后重试。",
+    message: publicMessage ? (record.message as string) : INTERNAL_ERROR_MESSAGE,
     stack: undefined,
     code,
   };
@@ -116,12 +126,14 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   private requestDisposables = new Map<number, IDisposable>();
   private pendingRequests = new Map<string, Map<number, InvocationRequest>>();
   private protocolListener: IDisposable | null;
+  private sendFailed = false;
 
   constructor(
     private protocol: IMessagePassingProtocol,
     private ctx: TContext,
     private timeoutDelay = 1000,
     private deferInit = false,
+    private onFailure?: (failure: RpcServerFailure) => void,
   ) {
     this.protocolListener = this.protocol.onMessage((msg) => this.onRawMessage(msg));
     if (!this.deferInit) {
@@ -143,34 +155,71 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   private sendResponse(response: IRawResponse): void {
     switch (response.type) {
       case ResponseType.Initialize:
-        this.send([response.type]);
+        this.send(response.type);
         return;
       case ResponseType.PromiseSuccess:
       case ResponseType.PromiseError:
       case ResponseType.EventFire:
       case ResponseType.EventError:
       case ResponseType.PromiseErrorObj:
-        this.send([response.type, response.id], response.data);
+        this.send(response.type, response.id, response.data);
         return;
     }
   }
 
-  private send(header: any, body: any = undefined): void {
+  private send(responseType: ResponseType, requestId?: number, body: unknown = undefined): void {
     const writer = new BufferWriter();
-    serialize(writer, header);
-    serialize(writer, body);
+    let frame: VSBuffer;
     try {
-      this.protocol.send(writer.buffer);
-    } catch {
-      /* noop */
+      serialize(writer, requestId === undefined ? [responseType] : [responseType, requestId]);
+      serialize(writer, body);
+      frame = writer.buffer;
+    } catch (error) {
+      if (this.protocolListener) {
+        this.onFailure?.({ stage: "encode", responseType, requestId, error });
+        // 无法生成回包时只能终结连接，避免对端请求永久等待。
+        this.protocol.disconnect?.();
+      }
+      return;
     }
+    try {
+      this.protocol.send(frame);
+      this.sendFailed = false;
+    } catch (error) {
+      // 连接写失败可能连带多个回包；只记录从可写进入失败的边沿。
+      if (this.protocolListener && !this.sendFailed) {
+        this.sendFailed = true;
+        this.onFailure?.({ stage: "send", responseType, requestId, error });
+      }
+    }
+  }
+
+  private reportInvocationFailure(
+    request: InvocationRequest,
+    error: unknown,
+    reply: PublicRpcError,
+  ): void {
+    // 正常业务拒绝（包括旧客户端不可用的成员）已通过回包表达；公开的服务异常仍须诊断。
+    const isExpectedPublicRejection =
+      reply.message !== INTERNAL_ERROR_MESSAGE &&
+      reply.code !== "INTERNAL_ERROR" &&
+      (typeof reply.status !== "number" || reply.status < 500);
+    if (isExpectedPublicRejection) return;
+    this.onFailure?.({
+      stage: request.type === RequestType.Promise ? "call" : "subscribe",
+      requestId: request.id,
+      channel: request.channelName,
+      member: request.name,
+      error,
+    });
   }
 
   private onRawMessage(message: VSBuffer): void {
     let request: RawRequest | undefined;
     try {
       request = decodeRequest(message);
-    } catch {
+    } catch (error) {
+      this.onFailure?.({ stage: "decode", error });
       // 帧不可信，不能用其请求编号回包；终结本条连接，让对端的待处理调用一并失败。
       try {
         this.dispose();
@@ -227,12 +276,11 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
         });
       },
       (error) => {
+        const cancelled = cts.token.isCancellationRequested;
         complete();
-        this.sendResponse({
-          id: request.id,
-          data: serializePublicError(error),
-          type: ResponseType.PromiseError,
-        });
+        const data = serializePublicError(error);
+        if (!cancelled) this.reportInvocationFailure(request, error, data);
+        this.sendResponse({ id: request.id, data, type: ResponseType.PromiseError });
       },
     );
   }
@@ -260,11 +308,9 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     } catch (error) {
       // 已结束的终端等资源会拒绝迟到订阅；该拒绝属于本次请求，不能逃逸并退出整个 Host。
       // 独立失败帧不会被旧客户端当作业务事件，也不会建立无法释放的活动订阅。
-      this.sendResponse({
-        id: request.id,
-        type: ResponseType.EventError,
-        data: serializePublicError(error),
-      });
+      const data = serializePublicError(error);
+      this.reportInvocationFailure(request, error, data);
+      this.sendResponse({ id: request.id, type: ResponseType.EventError, data });
     }
   }
 
@@ -272,7 +318,11 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     const disposable = this.requestDisposables.get(id);
     if (!disposable) return;
     this.requestDisposables.delete(id);
-    disposable.dispose();
+    try {
+      disposable.dispose();
+    } catch (error) {
+      this.onFailure?.({ stage: "release", requestId: id, error });
+    }
   }
 
   private collectPendingRequest(request: InvocationRequest): void {
@@ -286,7 +336,6 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     const timer = setTimeout(() => {
       // 超时是最终失败；先移出队列，避免之后注册频道又执行这笔调用或订阅。
       this.disposeRequest(request.id);
-      console.error(`Unknown channel: ${request.channelName}`);
       const data = {
         name: "Error",
         message: "此功能暂不可用，请刷新后重试。",

@@ -5,8 +5,7 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedSha256
 )
 
-# Extract only the two release files into a unique sibling of app. Never run
-# an archive entry, overwrite the live YAML, or change service registration.
+# Extract only the expected release files into a unique sibling of app.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
 $archive = Get-Item -LiteralPath $Zip -Force
@@ -23,8 +22,8 @@ try {
     $stream.Position = 0
     $package = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read)
     try {
-        $names = @('aireq.exe', 'aireq.yaml')
-        if ($package.Entries.Count -ne 2) { throw 'Expected exactly two ZIP entries.' }
+        $names = @('aireq.exe', 'aireq-desktop-launcher.exe', 'aireq.yaml')
+        if ($package.Entries.Count -ne $names.Count) { throw 'Unexpected ZIP entries.' }
         foreach ($name in $names) {
             $entry = $package.GetEntry($name)
             if (!$entry -or $entry.Length -eq 0) { throw "Missing or empty entry: $name" }
@@ -40,12 +39,15 @@ try {
             }
         }
         $exe = Join-Path $stage 'aireq.exe'
+        $launcher = Join-Path $stage 'aireq-desktop-launcher.exe'
         [pscustomobject]@{
             Directory = $stage
             Executable = $exe
+            Launcher = $launcher
             Template = Join-Path $stage 'aireq.yaml'
             ZipSha256 = $hash
             ExeSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+            LauncherSha256 = (Get-FileHash -LiteralPath $launcher -Algorithm SHA256).Hash
         }
     } finally { $package.Dispose() }
 } finally { $stream.Dispose() }

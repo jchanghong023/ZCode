@@ -1,5 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { ProviderUsageView } from "@zcode/services";
+import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
+import { diagnosticOperationId } from "../diagnostic-operation.js";
 
 type Account = ProviderUsageView["accounts"][number];
 type Limit = Account["limits"][number];
@@ -50,6 +52,44 @@ export interface OmpProviderUsageRegistry {
     };
   };
 }
+
+const logger = createServiceLogger("omp-provider-usage");
+const recentFailures = new Set<string>();
+let logWindow = 0;
+
+function logUsageFailure(stage: string, cause: unknown, provider?: string) {
+  const window = Math.floor(Date.now() / 60_000);
+  if (window !== logWindow) {
+    logWindow = window;
+    recentFailures.clear();
+  }
+  const error = diagnosticError(cause);
+  const providerRef = diagnosticOperationId(provider);
+  const key = JSON.stringify([stage, providerRef, error.code, error.reason]);
+  if (recentFailures.has(key)) return;
+  recentFailures.add(key);
+  logger.warn(undefined, "OMP provider usage failed", {
+    operation: "provider-usage",
+    stage,
+    providerRef,
+    error,
+  });
+}
+
+// 有些提供商遇到 HTTP 错误后只发 SDK 告警并返回空报告，不能把正常的空报告当作故障。
+export const ompUsageLogger = {
+  debug() {},
+  warn(message: string, meta?: Record<string, unknown>) {
+    const stage = /response (?:invalid|rejected|was not|had no|missing)/i.test(message)
+      ? "parse-report"
+      : "request-report";
+    logUsageFailure(
+      stage,
+      { status: meta?.status, code: meta?.code, message: meta?.error ?? meta?.message },
+      typeof meta?.provider === "string" ? meta.provider : undefined,
+    );
+  },
+};
 
 const aliasKey = randomBytes(32);
 const units = {
@@ -139,12 +179,17 @@ async function readProvider(
   try {
     // 只用 SDK 的按需报告读取；不失效缓存或绕过最小间隔和失败退避。
     reports = await usage.reports({ provider, baseUrlResolver: (id) => registry.getProviderBaseUrl(id) });
-  } catch {
+  } catch (error) {
+    logUsageFailure("read-report", error, provider);
     for (const account of accounts.values()) account.status = "failed";
     return;
   }
   for (const [id, account] of accounts) {
-    if (typeof id === "number" && usage.authRejection(provider, id) !== undefined) account.status = "failed";
+    const rejection = typeof id === "number" ? usage.authRejection(provider, id) : undefined;
+    if (rejection !== undefined) {
+      logUsageFailure("credential-rejected", { status: rejection }, provider);
+      account.status = "failed";
+    }
   }
   if (!reports?.length) return;
   const seen = new Set<string>();
@@ -196,8 +241,9 @@ export async function getProviderUsage(registry: OmpProviderUsageRegistry): Prom
   const { credentials, keys } = registry.authStorage;
   try {
     await credentials.revalidate();
-  } catch {
+  } catch (error) {
     // SDK 可在凭据代理暂不可用时继续使用其上一份账号快照。
+    logUsageFailure("refresh-credentials", error);
   }
   const byProvider = new Map<string, ProviderAccounts>();
   const groupFor = (provider: string) => {

@@ -75,12 +75,17 @@ export interface OmpParentOwner {
   key: string;
   scope: OmpTurn["scope"];
   sessionId: string;
+  turnId?: string;
   nativeId: string;
   file: string;
   cwd: string;
   session: Session & OmpWakeState;
   bus?: OmpSubagentEventBus;
-  children: Map<string, { parentToolCallId?: string; status?: SubagentRow["status"] }>;
+  children: Map<string, {
+    parentToolCallId?: string;
+    status?: SubagentRow["status"];
+    turnId?: string;
+  }>;
   onWorker?: OmpTurn["onWorker"];
   onChildModel?: OmpTurn["onChildModel"];
   hasTeamWork?(): boolean;

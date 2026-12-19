@@ -2,9 +2,9 @@ import { readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promise
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { loadDeployment, physicalPath, type Deployment } from "../options.js";
+import { StartupError } from "../startup-diagnostics.js";
 import {
   samePath,
-  windowsControlDirectory,
   type RuntimeValues,
   type ServiceBinding,
   type ServiceRegistration,
@@ -13,7 +13,10 @@ import {
 export async function serviceDeployment(config: ServiceBinding, base: string): Promise<Deployment> {
   const deployment = await loadDeployment(config.configPath, "offline", base);
   if (deployment.zone !== config.zone) {
-    throw new Error(`${config.configPath}: zone 与服务登记不符；更改区须先卸载再安装。`);
+    throw new StartupError(
+      "service-zone-mismatch",
+      `${config.configPath}: zone 与服务登记不符；更改区须先卸载再安装。`,
+    );
   }
   return deployment;
 }
@@ -39,14 +42,14 @@ export async function assertNoConflict(
 ): Promise<void> {
   if (!peer) return;
   if (await sameFile(config.configPath, peer.config.configPath)) {
-    throw new Error("红区和黄区不能登记同一个配置文件（configPath）。");
+    throw new StartupError("service-conflict", "红区和黄区不能登记同一个配置文件（configPath）。");
   }
   // At startup both workers publish their validated candidate before this check.
   // Once either worker is running, comparing its edited YAML would miss conflicts.
   const active = peer.state === "running" || peer.state === "starting" || peer.state === "stopping";
   const actual = active ? peer.runtime : undefined;
   if (peer.state === "running" && !actual) {
-    throw new Error("无法读取另一区正在运行的服务配置，不能确认两区隔离。");
+    throw new StartupError("service-conflict", "无法读取另一区正在运行的服务配置，不能确认两区隔离。");
   }
   const other =
     actual ??
@@ -66,10 +69,11 @@ export async function assertNoConflict(
           }),
     ]);
     if (await sameFile(selfRoot, peerRoot)) {
-      throw new Error("红区和黄区须使用独立的数据目录（dataDir）。");
+      throw new StartupError("service-conflict", "红区和黄区须使用独立的数据目录（dataDir）。");
     }
   }
-  if (other?.port === values.port) throw new Error("红区和黄区须使用不同的监听端口（apiPort）。");
+  if (other?.port === values.port)
+    throw new StartupError("service-conflict", "红区和黄区须使用不同的监听端口（apiPort）。");
 }
 
 const runtimeSchema = z.strictObject({
@@ -85,9 +89,7 @@ const runtimeSchema = z.strictObject({
 });
 
 function runtimePath(config: ServiceBinding): string {
-  return process.platform === "win32"
-    ? join(windowsControlDirectory(config.zone), "runtime.json")
-    : `/run/aireq-${config.zone}/runtime.json`;
+  return join("/run", `aireq-${config.zone}`, "runtime.json");
 }
 
 export async function readRuntime(
@@ -98,17 +100,6 @@ export async function readRuntime(
     const report = runtimeSchema.safeParse(JSON.parse(await readFile(runtimePath(config), "utf8")));
     if (!report.success || report.data.configPath !== config.configPath) return undefined;
     if (report.data.pid === pid) return report.data.values;
-    if (pid === 0) {
-      // Windows SCM may not return a PID during Start Pending. A live candidate
-      // is still relevant for cross-zone checks, but never reported as running.
-      try {
-        process.kill(report.data.pid, 0);
-      } catch (error) {
-        if (!["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? ""))
-          return undefined;
-      }
-      return report.data.values;
-    }
   } catch (error) {
     if (!(error instanceof SyntaxError) && !(error as NodeJS.ErrnoException).code) throw error;
   }
@@ -142,12 +133,18 @@ export async function publishRuntime(
 export async function verifyLinuxConfigAccess(config: ServiceBinding): Promise<void> {
   const absolute = await realpath(config.configPath);
   if (!samePath(absolute, config.configPath)) {
-    throw new Error(`${config.configPath}: 服务配置及其父目录不得使用符号链接。`);
+    throw new StartupError(
+      "config-permissions-invalid",
+      `${config.configPath}: 服务配置及其父目录不得使用符号链接。`,
+    );
   }
   for (let path = absolute; ; path = dirname(path)) {
     const file = await stat(path);
     if (file.uid !== 0 || (file.mode & 0o022) !== 0) {
-      throw new Error(`${path}: 服务配置及其父目录须由 root 所有，且其他用户不可写。`);
+      throw new StartupError(
+        "config-permissions-invalid",
+        `${path}: 服务配置及其父目录须由 root 所有，且其他用户不可写。`,
+      );
     }
     if (path === "/") break;
   }

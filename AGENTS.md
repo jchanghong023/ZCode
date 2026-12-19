@@ -64,4 +64,7 @@ JavaScript／TypeScript 只用 `mise.toml` 固定的 Bun。`node:*` 与 `@types/
 
 ## 日志
 
-UI 使用 `packages/ui/src/logger.ts`，服务使用 `createServiceLogger(scope)`，不直接 `console.log`。高频协议／chunk 用 debug，生命周期用 info，可恢复异常用 warn，不可恢复错误用 error。日志、示例和提交不包含凭据、真实用户数据或内部服务地址。
+- 开发机与部署机分离，部署成本高。新增或修改功能时，必须让部署环境默认采集的日志足以定位启动失败、关键业务操作失败和外部依赖异常，不依赖现场调试、复现或为补日志重新部署。
+- 关键失败日志应包含运行版本、模块和操作、失败阶段、错误码（如有）及脱敏后的实际错误原因；跨模块或跨进程的操作复用已有的关联标识（如请求 ID），让同一次操作可串联追踪。仅记录“操作失败”或把定位所需信息放在默认关闭的 debug 日志中，不算满足要求。
+- 交付前在隔离环境验证本次改动涉及的关键失败路径，确认仅凭默认采集的日志就能确定失败环节和原因。
+- UI 使用 `packages/ui/src/logger.ts`，服务使用 `createServiceLogger(scope)`，不直接 `console.log`。高频协议／chunk 用 debug，生命周期用 info，可恢复异常用 warn，不可恢复错误用 error。日志、示例和提交不包含凭据、真实用户数据或内部服务地址。

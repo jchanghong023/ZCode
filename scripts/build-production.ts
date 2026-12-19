@@ -130,12 +130,38 @@ try {
     "packages/server/src/production/managed-service/worker.ts",
   ).replaceAll("\\", "/");
   const offlineCli = join(root, "scripts/mock-clouddragon/cli.mjs").replaceAll("\\", "/");
+  // 版本随实际编译包携带，而不是让部署机从环境变量或配置推断。
+  if (![version, sdk.version].every((component) => /^[A-Za-z0-9._+-]{1,80}$/.test(component))) {
+    throw new Error("Invalid application or OMP SDK build version");
+  }
   const releaseVersion = `aireq/${version} omp-sdk/${sdk.version}`;
+  const startupDiagnostics = join(root, "packages/server/src/production/startup-diagnostics.ts")
+    .replaceAll("\\", "/");
   const sdkBindings = join(root, "packages/server/src/production/sdk-modules.ts").replaceAll(
     "\\",
     "/",
   );
   const checkEmbeddedSdk = "--check-embedded-sdk";
+  const sdkHostCompiler = join(sdkRoot, "scripts/compile-sdk-host.ts");
+  if (windows) {
+    // SDK 的宿主包装器默认使用字节码。仅修改临时解包副本，复用 SDK 已有的 AOT 编译器。
+    const wrapper = await Bun.file(sdkHostCompiler).text();
+    const compileCall = "await compileCodingAgent({";
+    const sdkCompiler = await Bun.file(
+      join(sdkRoot, "packages/coding-agent/scripts/compile-binary.ts"),
+    ).text();
+    if (
+      !wrapper.includes(compileCall) ||
+      wrapper.indexOf(compileCall) !== wrapper.lastIndexOf(compileCall) ||
+      !sdkCompiler.includes("aot: true, aotAllowCodeFromDisk: true")
+    ) {
+      throw new Error("OMP SDK host compiler does not support the Windows AOT build");
+    }
+    await Bun.write(
+      sdkHostCompiler,
+      wrapper.replace(compileCall, compileCall + "\n\t\taot: true,"),
+    );
+  }
   // Bun 编译要求字面量 import；用源码启动共用的清单生成，不再手写另一份装载器。
   // 尚未执行归档安装，选配入口从 SDK 自己的 package.json 解析。
   const includePrediction = optionalSdkModuleAvailable(join(sdkRoot, "packages/coding-agent"));
@@ -148,39 +174,42 @@ try {
           : `import(${JSON.stringify(id)})`
       };`,
   ).join("\n");
+  const desktopLauncher = "aireq-desktop-launcher.exe";
   if (windows) {
-    const compileHost = `
-$ErrorActionPreference = 'Stop'
-Add-Type -Path $env:AIREQ_HOST_SOURCE -OutputAssembly $env:AIREQ_HOST_OUTPUT -OutputType Library -ReferencedAssemblies System.dll,System.ServiceProcess.dll
-`;
-    const compiler = Bun.spawn(
-      [
-        "powershell.exe",
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        Buffer.from(compileHost, "utf16le").toString("base64"),
-      ],
-      {
-        env: {
-          ...process.env,
-          AIREQ_HOST_SOURCE: join(root, "scripts/aireq-windows-service.cs"),
-          AIREQ_HOST_OUTPUT: join(sdkRoot, "scm-host.bin"),
-        },
-        stdout: "inherit",
-        stderr: "inherit",
-      },
+    if (!process.env.SystemRoot) throw new Error("Missing Windows SystemRoot");
+    const desktopVersion = join(stage, "DesktopBuildVersion.cs");
+    await Bun.write(
+      desktopVersion,
+      `internal static class DesktopBuildVersion { internal const string Value = ${JSON.stringify(releaseVersion)}; }\n`,
     );
-    if ((await compiler.exited) !== 0) throw new Error("Windows service host compilation failed");
+    await run(
+      root,
+      join(process.env.SystemRoot, "Microsoft.NET/Framework64/v4.0.30319/csc.exe"),
+      "/nologo",
+      "/target:winexe",
+      "/platform:x64",
+      "/optimize+",
+      `/out:${join(release, desktopLauncher)}`,
+      join(root, "scripts/aireq-windows-desktop.cs"),
+      desktopVersion,
+    );
   }
   await Bun.write(join(sdkRoot, "notices.bin"), notices.join("\n\n"));
-  const serviceArgument = windows
-    ? `
-  } else if (args[0] === "--scm-assembly") {
-    process.stdout.write(Buffer.from(await Bun.file(serviceHost).arrayBuffer()).toString("base64"));
-  `
-    : "";
+  const launch = windows
+    ? `await startProduction({...production, args});`
+    : `
+  const {runServiceCommand, serviceHelp} = await import(${JSON.stringify(managementCli)});
+  if (!await runServiceCommand(args, process.execPath, startup)) {
+    if (args[0] === "--managed-run") {
+      const {runManagedService} = await import(${JSON.stringify(managedWorker)});
+      startup.stage = "config";
+      if (args.length !== 2) throw new StartupError("invalid-cli-arguments", "Expected one managed service configuration");
+      await runManagedService(args[1]!, (deployment) => startProduction({...production, deployment}), startup);
+      process.exit(0);
+    } else {
+      await startProduction({...production, args, serviceHelp});
+    }
+  }`;
 
   await Bun.write(
     entrypoint,
@@ -188,7 +217,6 @@ Add-Type -Path $env:AIREQ_HOST_SOURCE -OutputAssembly $env:AIREQ_HOST_OUTPUT -Ou
 import { resolve } from "node:path";
 import { declareWorkerHostEntry, isWorkerHostSelector } from "@oh-my-pi/pi-utils/worker-host";
 import notices from "./notices.bin" with { type: "file" };
-${windows ? 'import serviceHost from "./scm-host.bin" with { type: "file" };' : ""}
 ${imports.join("\n")}
 import { loadSdkModules } from ${JSON.stringify(sdkBindings)};
 
@@ -222,37 +250,32 @@ if (!Bun.isMainThread && isWorkerHostSelector(args[0])) {
   process.stdout.write(${JSON.stringify(releaseVersion + "\n")});
 } else if (args[0] === "--licenses") {
   process.stdout.write(await Bun.file(notices).text());
-${serviceArgument}
 } else {
-  const {runServiceCommand, serviceHelp} = await import(${JSON.stringify(managementCli)});
-  if (!await runServiceCommand(args, process.execPath)) {
+  const {StartupDiagnostics, StartupError} = await import(${JSON.stringify(startupDiagnostics)});
+  const startup = new StartupDiagnostics(
+    ${windows ? '"offline"' : 'args[0] === "--managed-run" ? "managed-worker" : "offline"'},
+    ${JSON.stringify(releaseVersion)},
+  );
+  try {
     process.env.ZCODE_EMBEDDED_CLOUDDRAGON = "1";
     const {startProduction} = await import(${JSON.stringify(productionServer)});
     const production = {
       sdk: () => loadEmbeddedSdk(process.env.OMP_PROFILE),
       staticRoot: new Map([${entries.join(",\n")}]),
       singlePort: true,
+      startup,
     };
-    if (args[0] === "--managed-run") {
-      const {runManagedService} = await import(${JSON.stringify(managedWorker)});
-      if (args.length !== 2) throw new Error("Expected one managed service configuration");
-      await runManagedService(args[1]!, (deployment) => startProduction({...production, deployment}));
-      process.exit(0);
-    } else {
-      await startProduction({...production, args, serviceHelp});
-    }
+    ${launch}
+  } catch (error) {
+    startup.failure(error);
+    startup.printCliError(error);
+    process.exit(1);
   }
 }
 `,
   );
   const executable = join(release, windows ? "aireq.exe" : "aireq");
-  await run(
-    root,
-    process.execPath,
-    join(sdkRoot, "scripts/compile-sdk-host.ts"),
-    entrypoint,
-    executable,
-  );
+  await run(root, process.execPath, sdkHostCompiler, entrypoint, executable);
   // 校验已编译装载器实际返回的符号及 SDK 导出，再发布 ZIP。
   const check = Bun.spawn([executable, checkEmbeddedSdk], {
     cwd: stage,
@@ -268,7 +291,7 @@ ${serviceArgument}
   if ((await check.exited) !== 0) throw new Error("Embedded OMP SDK check failed");
   const zip = join(stage, "release.zip");
   const files = [windows ? "aireq.exe" : "aireq", "aireq.yaml"];
-  if (windows) await run(release, "tar.exe", "-a", "-cf", zip, ...files);
+  if (windows) await run(release, "tar.exe", "-a", "-cf", zip, ...files, desktopLauncher);
   else await run(release, "zip", "-q", zip, ...files);
   await rename(zip, output);
   console.log(output);

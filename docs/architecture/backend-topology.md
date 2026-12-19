@@ -28,15 +28,15 @@ AIReq 页面使用 `/ws` 和工号身份。独立聊天页面 `/chat` 使用 `/w
 
 ### 离线包与系统服务
 
-Windows x64 和 Linux x64 的离线发布物为 `aireq-<版本>-win32-x64.zip` 和 `aireq-<版本>-linux-x64.zip`。包内只有主程序（`aireq.exe` 或 `aireq`）和由仓库模板生成的 `aireq.yaml`。主程序内置 Bun、OMP SDK、网页和许可。首次部署直接编辑配置；升级解压到新目录，停服后只替换程序，保留原配置与外部数据。Windows 系统 PowerShell 在内存加载内嵌的服务宿主；若旧注册指向 `aireq-service.exe`，需在移除旧文件前停止并卸载旧注册，再用新版重新安装。
+离线包包含主程序、配置模板和内嵌的网页及许可。Windows 包另含无窗口启动器，放入当前用户的「启动应用」即可随登录运行。升级只替换可执行文件，保留配置和外部数据。
 
-包内配置显式包含 `computer: true`；省略也默认开启 OMP 浏览器和计算机工具。设为 `computer: false` 后重启可关闭，实际设置显示在启动输出中。Windows 服务在独立会话运行，工具开关不会授予访问登录桌面的能力。
+包内配置显式包含 `computer: true`；省略也默认开启 OMP 浏览器和计算机工具。设为 `computer: false` 后重启可关闭，实际设置显示在启动输出中。
 
 前台直接执行 `aireq.exe`（Windows）或 `./aireq`（Linux），默认读取程序同级的 `aireq.yaml`，与终端所在目录无关。也可传 `--config "<路径>"`：相对参数从终端所在目录解析，文件里的相对路径从该文件的目录解析。离线配置须填写 位于程序目录之外的 `dataDir`，工作目录默认 `dataDir/workspace`，自由讨论固定在 `dataDir/discussion`；只用 `apiPort`（默认 `9336`）同时提供网页、HTTP API 和 WebSocket，填写 `webPort` 会报错。`--help`、`--version`、`--licenses` 和独立 `clouddragon` 工具不要求启动配置。`--version` 报告应用及 SDK 版本。用包内 `clouddragon` 操作黄区的离线库时，把 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向该实例 `dataDir` 下的 `clouddragon.sqlite`；这是独立工具的库位置，不是服务启动参数。
 
-服务命令用同样的 `--config` 规则选择部署文件。例如 Windows 在程序目录执行 `.\aireq.exe install --config "D:\AIReq Config\yellow.yaml"`，Linux 执行 `sudo ./aireq install --config /etc/aireq/yellow.yaml`。后续操作使用同一登记路径；两区不得共用登记路径、数据目录或端口。
+服务命令用同样的 `--config` 规则选择部署文件。例如在 Linux 执行 `sudo ./aireq install --config /etc/aireq/yellow.yaml`。后续操作使用同一登记路径；两区不得共用登记路径、数据目录或端口。
 
-- `install`：提升权限注册配置路径和区，自动绑定 Windows 当前桌面会话的非内置用户（含管理员组成员）或 Linux 发起 sudo 的普通用户，启用开机自启但不立即启动。程序仅允许受信任的管理员修改；先准备服务账号可读写的工作与数据目录，并授予配置文件读取权限。Linux 配置文件和各级父目录须归 root 所有、群组和其他用户不可写，路径不得经过符号链接（建议放在 `/etc/aireq/`）。Windows 安装时核对程序与配置文件及其直接父目录不可被非受信用户修改，祖先目录不可被替换，路径不得经过重解析点。安装器按需准备「作为服务登录」权限，安装失败时回滚本次新增的授权；登录密码仅在 Windows 系统提示中输入，不写进配置。服务不依赖计划任务。管理员组成员运行服务时可能具有管理员权限，应限制未受信用户访问个人 Chat。
+- `install`：提升权限注册配置路径和区，自动绑定 发起 sudo 的普通用户，启用开机自启但不立即启动。程序仅允许受信任的管理员修改；先准备服务账号可读写的工作与数据目录，并授予配置文件读取权限。Linux 配置文件和各级父目录须归 root 所有、群组和其他用户不可写，路径不得经过符号链接（建议放在 `/etc/aireq/`）。管理员组成员运行服务时可能具有管理员权限，应限制未受信用户访问个人 Chat。
 - `start`：系统服务管理器以登记账号重新读取文件，Web 监听就绪才成功；文件损坏、身份变化或冲突都会阻止本次启动。重复启动不重启已运行的服务。
 - `status`：显示安装和运行状态、登记路径、账号、实际监听地址（运行时）和日志位置；不会把未重启的配置变化当成已生效。
 - `stop`：仅关闭选中服务的监听和本区持久存储，保留开机自启。
@@ -44,12 +44,23 @@ Windows x64 和 Linux x64 的离线发布物为 `aireq-<版本>-win32-x64.zip` �
 
 修改端口、`workspace` 等运行值后须重启才生效；更换区、账号或配置路径须重新注册。配置文件损坏或丢失时仍可按原登记路径执行 `status`、`stop` 和 `uninstall`。两区若使用相同的 OMP 根及自由讨论目录，可能共享原生日志，需隔离时使用不同讨论目录或运行用户。
 
-离线部署的运行日志位于生效的 `dataDir/logs/`，源码启动时位于项目根目录的 `logs/`。所有进程共用 `debug_aireq.log`、`info_aireq.log`、`warn_aireq.log` 和 `error_aireq.log`。每个文件达到 50 MB 时清理到 40 MB 以内，优先保留最新完整记录，不生成备份。调试输出关闭时调试文件可以为空。配置无法读取等启动故障，Windows 查 `%ProgramData%\AIReq-<区>\startup.log`，Linux 查该服务的 journal。
+离线部署的运行日志位于生效的 `dataDir/logs/`，源码启动时位于项目根目录的 `logs/`。所有进程共用 `debug_aireq.log`、`info_aireq.log`、`warn_aireq.log` 和 `error_aireq.log`。每个文件达到 50 MB 时清理到 40 MB 以内，优先保留最新完整记录，不生成备份。调试输出关闭时调试文件可以为空。
+
+配置读取、目录和监听准备失败，或运行日志无法写入时，收集以下独立诊断；不必临时开启 debug：
+
+| 启动方式 | 默认诊断位置 |
+| --- | --- |
+| Windows 登录启动器 | `%LOCALAPPDATA%\AIReq\desktop-startup.log` |
+| Windows 离线前台或源码启动 | `%LOCALAPPDATA%\AIReq\startup.log` |
+| Linux 离线前台、源码启动或 `install` / `start` 命令前置检查 | 执行命令账号的 `${XDG_STATE_HOME:-$HOME/.local/state}/aireq/startup.log` |
+| Linux systemd 服务进程 | 对应服务单元的 journal，按 `status` 所示位置收集 |
+
+启动诊断包含版本、操作、阶段和已知的错误码或原因。查看运行故障时，优先收集同一时段的 `warn_aireq.log` 与 `error_aireq.log`；跨区交接另收集两区的 `info_aireq.log`，按交接序号核对发送、接纳与落地。
 
 ```mermaid
 sequenceDiagram
     participant CLI as aireq CLI
-    participant OS as SCM / systemd
+    participant OS as systemd
     participant Web as AIReq 服务
     CLI->>OS: install 登记文件路径与账号并启用开机自启
     CLI->>OS: start （或由系统开机触发）
@@ -61,7 +72,7 @@ sequenceDiagram
     Web-->>OS: 监听和数据存储关闭
 ```
 
-验收（Windows SCM 和 Linux systemd 各执行）：安装后查询为已安装、自动启动、尚未运行；启动后从另一终端查询监听状态，关闭原终端后 `/` 与 `/chat` 仍可访问；同区再次启动不创建第二个进程；端口冲突不得报告启动成功；停止后监听关闭，另一分区仍可用，重启宿主且不登录时服务自动恢复；卸载后状态为未安装，下次开机不再启动，原持久数据仍在。只允许在隔离且授权的验证主机启用开机自启或重启。
+Linux systemd 验收：安装后查询为已安装、自动启动、尚未运行；启动后从另一终端查询监听状态，关闭原终端后 `/` 与 `/chat` 仍可访问；同区再次启动不创建第二个进程；端口冲突不得报告启动成功；停止后监听关闭，另一分区仍可用，重启宿主且不登录时服务自动恢复；卸载后状态为未安装，下次开机不再启动，原持久数据仍在。只允许在隔离且授权的验证主机启用开机自启或重启。
 
 #### 离线包隔离验收（不安装系统服务）
 
@@ -82,6 +93,11 @@ const caller = join(root, "caller");
 const other = join(caller, "other config");
 const active = join(app, "aireq.yaml");
 const executable = join(app, windows ? "aireq.exe" : "aireq");
+const desktopLauncher = join(app, "aireq-desktop-launcher.exe");
+const local = join(root, "local");
+const state = join(root, "state");
+const startupLog = windows ? join(local, "AIReq", "startup.log") : join(state, "aireq", "startup.log");
+const desktopLog = join(local, "AIReq", "desktop-startup.log");
 const env = {
   ...Object.fromEntries(
     Object.entries(process.env).filter(([key]) =>
@@ -90,6 +106,8 @@ const env = {
   ),
   HOME: root,
   USERPROFILE: root,
+  LOCALAPPDATA: local,
+  XDG_STATE_HOME: state,
   OMP_CONFIG_ROOT: join(root, "omp"),
   PORT: "9337", // 旧部署环境变量不得覆盖 YAML
 };
@@ -101,7 +119,7 @@ function command(program: string, args: string[]) {
 }
 
 function extract(upgrade = false) {
-  const files = upgrade ? [windows ? 'aireq.exe' : 'aireq'] : [];
+  const files = upgrade ? (windows ? ['aireq.exe', 'aireq-desktop-launcher.exe'] : ['aireq']) : [];
   const result = windows
     ? command("tar.exe", ["-xf", zip, "-C", app, ...files])
     : command("unzip", ["-oq", zip, ...files, "-d", app]);
@@ -133,7 +151,9 @@ try {
     await mkdir(dir, { recursive: true });
   }
   extract();
-  const files = ["aireq.yaml", windows ? "aireq.exe" : "aireq"].sort();
+  const files = windows
+    ? ["aireq-desktop-launcher.exe", "aireq.exe", "aireq.yaml"].sort()
+    : ["aireq", "aireq.yaml"].sort();
   assert.deepEqual((await readdir(app)).sort(), files);
   assert.match(await Bun.file(active).text(), /zone: yellow/);
   await rm(active);
@@ -146,22 +166,42 @@ try {
     const result = command(executable, args);
     assert.equal(result.status, 0, result.stderr);
   }
+  const version = command(executable, ["--version"]).stdout.trim();
   rejected([], /aireq\.yaml/); // 不读取调用目录的文件，也不使用示例
+  const configurationFailure = await Bun.file(startupLog).text();
+  assert(configurationFailure.includes(`version=${version}\t`));
+  assert.match(configurationFailure, /stage=config\b.*\bcode=ENOENT\b/);
+  if (windows) {
+    assert.notEqual(command(desktopLauncher, []).status, 0);
+    const log = await Bun.file(desktopLog).text();
+    assert(log.includes(`version=${version}\t`));
+    assert.match(log, /stage=config\b.*\bcode=ENOENT\b/);
+  }
 
   const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = probe.port;
-  await probe.stop(true);
   const config = (parent: string, data: string) =>
     `host: 127.0.0.1\napiPort: ${port}\nworkspace: ${parent}/work\n` +
     `dataDir: ${data}\n`;
   const defaults = config("..", "../default-data");
+  await Bun.write(active, config("..", "../occupied-port-data"));
+  try {
+    const { status } = command(executable, []);
+    assert.ok(status !== null && status !== 0);
+    const log = await Bun.file(startupLog).text();
+    assert(log.includes(`version=${version}\t`));
+    assert.match(log, /stage=listen\b.*\bcode=EADDRINUSE\b/);
+  } finally {
+    await probe.stop(true);
+  }
   await Bun.write(active, defaults);
   const selected = join("other config", "deploy.yaml");
   await Bun.write(join(caller, selected), config("../..", "../../explicit-data"));
 
   const origin = `http://127.0.0.1:${port}`;
-  async function foreground(args: string[], data: string) {
-    const child = Bun.spawn([executable, ...args], {
+  async function foreground(args: string[], data: string, useLauncher = false) {
+    let backendPid: number | undefined;
+    const child = Bun.spawn([useLauncher ? desktopLauncher : executable, ...args], {
       cwd: caller,
       env,
       stdout: "inherit",
@@ -191,9 +231,23 @@ try {
       await websocket(`ws://127.0.0.1:${port}/ws?employeeId=g00000000&clientId=${id}`);
       await websocket(`ws://127.0.0.1:${port}/ws/chat?clientId=${id}`);
       assert(await Bun.file(join(root, data, "aireq.sqlite")).exists());
+      if (useLauncher) {
+        const log = await Bun.file(desktopLog).text();
+        assert(log.includes(`version=${version}\t`));
+        const pid = /operation=write-log\tstage=log-init\tpid=(\d+)\t/.exec(log)?.[1];
+        assert(pid);
+        backendPid = Number(pid);
+      }
     } finally {
       if (child.exitCode === null) child.kill();
       await child.exited;
+      if (backendPid !== undefined) {
+        const { status, stderr } = command("powershell.exe", [
+          "-NoProfile", "-NonInteractive", "-Command",
+          `$p = Get-Process -Id ${backendPid} -ErrorAction SilentlyContinue; if ($p -and -not $p.WaitForExit(10000)) { exit 1 }; exit 0`,
+        ]);
+        assert.equal(status, 0, stderr || "登录启动器关闭后，后端未按预期退出");
+      }
     }
   }
 
@@ -207,10 +261,17 @@ try {
   assert.deepEqual((await readdir(app)).sort(), files);
   extract(true);
   assert.equal(await Bun.file(active).text(), defaults);
-  console.log("离线包验收通过");
+  if (windows) {
+    const data = "blocked-log-data";
+    await mkdir(join(root, data));
+    await Bun.write(join(root, data, "logs"), "阻止创建日志目录");
+    await Bun.write(active, config("..", `../${data}`));
+    await foreground([], data, true); // 日志不可写但服务仍能工作；启动器必须即时保留这条失败
+  }
 } finally {
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
+console.log("离线包验收通过");
 ```
 
 ## 2. 权威状态

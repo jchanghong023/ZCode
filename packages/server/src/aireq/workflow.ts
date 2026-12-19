@@ -6,7 +6,6 @@ import {
   type AIReqCommandTarget,
   type AIReqDiscussionAgent,
   type AIReqFileVersion,
-  type AIReqMaterialReadRequest,
   type AIReqObjectRef,
   type AIReqOperationReceipt,
   type AIReqProjectRole,
@@ -20,10 +19,14 @@ import {
   type AIReqWorkspace,
 } from "@zcode/services/aireq";
 import { Emitter } from "@zcode/rpc";
+import { diagnosticOperationId } from "../diagnostic-operation.js";
 import { businessRule } from "./errors.js";
 import { onProductionOpen, productionStore, type ProductionStore } from "./production-store.js";
 import { createRedZoneReceiver } from "./zone-receiver.js";
-import { createServiceLogger } from "@zcode/services/logger";
+import {
+  createServiceLogger, diagnosticError, type DiagnosticError,
+} from "@zcode/services/logger";
+import type { TransferSource } from "./file-exchange.js";
 import type { RequirementGroup, WorkflowState } from "./workflow-state.js";
 import {
   projectNativeContext,
@@ -69,21 +72,18 @@ import {
 } from "./clouddragon.js";
 import { readRequirementEdits } from "./requirement-operations.js";
 import { applyProposalMutation } from "./proposal-mutations.js";
-import {
-  readDocumentSnapshot,
-  recordConfirmedVersion,
-  refreshReviewStaleness,
-  type LiveDocumentSnapshot,
-} from "./document-versions.js";
+import { readDocumentSnapshot } from "./document-versions.js";
 import {
   prepareNativeIrDirectory,
   projectDocumentDirectory,
+  projectFileDiagnostic,
   publishImportedRequirement,
   queueSharedDocument,
   sharedPublicationPrefix,
 } from "./project-files.js";
 import { validateDocumentVersion } from "./document-validation.js";
-import { acceptDocumentReview, type DocumentReviewRun } from "./document-review.js";
+import type { DocumentReviewRun } from "./document-review.js";
+import { createDocumentWorkflowActions, type WorkflowActionDiagnostic } from "./workflow-document-actions.js";
 import { changedMaterials, readManagedMaterialDigests, restoreMaterial } from "./document-restore.js";
 
 let state: WorkflowState = {
@@ -94,6 +94,7 @@ let state: WorkflowState = {
 };
 export const workflowChanges = new Emitter<void>();
 const exchangeLog = createServiceLogger("aireq.exchange");
+const logger = createServiceLogger("aireq.workflow");
 
 onProductionOpen((store) => {
   type StoredRoleMember = WorkflowState["projectRoleMembers"][number];
@@ -137,10 +138,12 @@ onProductionOpen((store) => {
 function mutateWorkflowState(
   update: (next: WorkflowState) => boolean,
   commitReceipt?: (next: WorkflowState) => void,
+  beforeCommit?: () => void,
 ): WorkflowState {
   const next = structuredClone(state);
   next.revision += 1;
   if (!update(next)) return state;
+  beforeCommit?.();
   const store = productionStore();
   store.db.transaction(() => {
     store.set("workflow", next);
@@ -150,6 +153,15 @@ function mutateWorkflowState(
   workflowChanges.fire();
   return next;
 }
+
+const documentActions = createDocumentWorkflowActions({
+  logger,
+  current: () => state,
+  requireSolutionAccess,
+  createReceipt: createWorkflowReceipt,
+  mutate: mutateWorkflowState,
+});
+export const { retryWorkflowMaterial, settleDocumentReview } = documentActions;
 
 export function readWorkflowRevision(): number {
   return state.revision;
@@ -224,8 +236,8 @@ const redZone = createRedZoneReceiver({
   },
   queueShared: queueSharedPublication,
   restore: publishQueuedRedInputs,
-  notify: (store) => {
-    publishQueuedRedInputs(store);
+  notify: (store, source) => {
+    publishQueuedRedInputs(store, source);
     workflowChanges.fire();
   },
 });
@@ -233,7 +245,7 @@ export const startRedZoneImport = redZone.start;
 
 export function readCatalogue(explicitRefresh = false): Promise<AIReqCatalogue> {
   const store = productionStore();
-  publishQueuedRedInputs(store);
+  publishQueuedRedInputs(store, explicitRefresh ? "manual" : "automatic");
   if (store.zone === "red") return redZone.read(store, explicitRefresh);
   if (
     catalogueRead &&
@@ -244,13 +256,22 @@ export function readCatalogue(explicitRefresh = false): Promise<AIReqCatalogue> 
     return catalogueRead;
   catalogueCompletedAt = undefined;
   catalogueRead = (async () => {
-    await refreshProjectList();
+    try {
+      await refreshProjectList();
+    } catch (error) {
+      logger.warn(undefined, "Workbench catalogue project list failed", {
+        operation: "readCatalogue", stage: "project-list", error: diagnosticError(error),
+      });
+      throw error;
+    }
     const projects = state.projects;
     const projectIds = projects.map(({ id }) => id);
     const reads = await Promise.allSettled(projectIds.map(refreshRequirements));
     const details = new Map<string, ReadonlyMap<string, CloudDragonRequirement>>();
     const domains = new Map<string, readonly AIReqCloudDomain[]>();
     const failures: string[] = [];
+    let retained = 0;
+    const failureReasons = new Map<string, DiagnosticError>();
     reads.forEach((result, index) => {
       const id = projectIds[index]!;
       if (result.status === "fulfilled") {
@@ -258,12 +279,27 @@ export function readCatalogue(explicitRefresh = false): Promise<AIReqCatalogue> 
         domains.set(id, result.value.domains);
       } else {
         failures.push(id);
+        const error = diagnosticError(result.reason);
+        failureReasons.set(JSON.stringify(error), error);
         const prior = previousCatalogue?.details.get(id);
-        if (prior) details.set(id, prior);
+        if (prior) {
+          retained++;
+          details.set(id, prior);
+        }
         const priorDomains = previousCatalogue?.domains?.get(id);
         if (priorDomains) domains.set(id, priorDomains);
       }
     });
+    if (failures.length) {
+      logger.warn(undefined, "Workbench catalogue returned incomplete project data", {
+        operation: "readCatalogue",
+        stage: "project-requirements",
+        failedProjects: failures.length,
+        successfulProjects: projects.length - failures.length,
+        retainedProjects: retained,
+        errors: [...failureReasons.values()],
+      });
+    }
     previousCatalogue = {
       projects,
       requirements: state.requirements.filter(({ projectId, id }) =>
@@ -348,41 +384,91 @@ function queueSharedPublication(
   store: ProductionStore,
   next: WorkflowState,
   requirement: RequirementGroup,
+  sequence: number,
 ) {
   if (!next.projects.some((p) => p.id === requirement.projectId && p.storageDirectory)) return;
-  queueSharedDocument(store, requirement.projectId, requirement.id);
+  queueSharedDocument(store, requirement.projectId, requirement.id, sequence);
 }
 
-function publishQueuedRedInputs(store: ProductionStore) {
+let priorLandingFailures: Set<string> | undefined;
+
+function publishQueuedRedInputs(store: ProductionStore, source: TransferSource = "automatic") {
   if (store.zone !== "red") return;
+  type QueuedDocument = AIReqObjectRef & { sequence?: number };
+  let entries: [string, QueuedDocument][];
+  try {
+    entries = store.entries<QueuedDocument>(sharedPublicationPrefix);
+  } catch (error) {
+    exchangeLog.warn(undefined, "Transfer document queue unreadable", {
+      operation: "land", source, stage: "read-queue", error: diagnosticError(error),
+    });
+    throw error;
+  }
+  if (!entries.length) {
+    priorLandingFailures = undefined;
+    return;
+  }
+  const landed = new Map<number | undefined, number>();
+  let failures: Set<string> | undefined;
   // 只消费接收与配置投递队列；本区方案文件由 OMP 原地维护，不再重发布材料。
-  for (const [key, target] of store.entries<AIReqObjectRef>(sharedPublicationPrefix)) {
+  for (const [key, target] of entries) {
+    const sequence = target.sequence ?? redZone.importedSequence();
+    let stage = "resolve-directory";
+    let directoryError: unknown;
     try {
       const directory = configuredStorageDirectory(target.projectId);
       // 根因：目录未配置、来源暂不可读或写入失败时原删除会让待投递正文永久丢失。
       if (!directory) continue;
       const content = redZone.readImportedRequirement(target.projectId, target.irId);
       if (content === undefined) continue;
-      publishImportedRequirement(projectDocumentDirectory(directory), target.irId, content);
-      // 写盘成功后才清原队列项；失败或中断保留记录，沿原重试路径补投。
-      store.db.query("DELETE FROM records WHERE name=?").run(sharedPublicationPrefix + key);
-    } catch (error) {
-      exchangeLog.warn(undefined, "需求正文投递等待重试。", {
-        projectId: target.projectId,
-        irId: target.irId,
-        error,
+      const documents = projectDocumentDirectory(directory, directory, (error) => {
+        directoryError = error;
       });
+      stage = "write-document";
+      publishImportedRequirement(documents, target.irId, content);
+      // 写盘成功后才清原队列项；失败或中断保留记录，沿原重试路径补投。
+      stage = "clear-queue";
+      store.db.query("DELETE FROM records WHERE name=?").run(sharedPublicationPrefix + key);
+      landed.set(sequence, (landed.get(sequence) ?? 0) + 1);
+    } catch (error) {
+      const failure = { sequence, stage, error: projectFileDiagnostic(directoryError ?? error) };
+      const signature = JSON.stringify(failure);
+      if (failures?.has(signature)) continue;
+      (failures ??= new Set()).add(signature);
+      // 同一待投递故障仍会重试，但工作台轮询不重复记录相同原因。
+      if (!priorLandingFailures?.has(signature))
+        exchangeLog.warn(undefined, "Transfer document awaiting retry", {
+          operation: "land", source, ...failure,
+        });
     }
+  }
+  priorLandingFailures = failures;
+  for (const [sequence, documentCount] of landed) {
+    exchangeLog.info(undefined, "Transfer documents landed", {
+      operation: "land", source, sequence, stage: "landed", documentCount,
+    });
   }
 }
 
 export function prepareDocumentWorkspace(projectId: string, irId: string): string {
-  const project = readProjectSetting(projectId);
-  if (!project?.storageDirectory) throw businessRule("请先在项目设置中配置工作目录。");
-  const documents = projectDocumentDirectory(project.storageDirectory, project.workDirectory);
-  // 接收与配置队列负责投递需求正文；这里只纠正旧版托管的目录链接。
-  prepareNativeIrDirectory(documents, irId);
-  return project.storageDirectory;
+  let stage = "resolve-directory";
+  let directoryError: unknown;
+  try {
+    const project = readProjectSetting(projectId);
+    if (!project?.storageDirectory) throw businessRule("请先在项目设置中配置工作目录。");
+    const documents = projectDocumentDirectory(project.storageDirectory, project.workDirectory, (error) => {
+      directoryError = error;
+    });
+    // 接收与配置队列负责投递需求正文；这里只纠正旧版托管的目录链接。
+    stage = "prepare-directory";
+    prepareNativeIrDirectory(documents, irId);
+    return project.storageDirectory;
+  } catch (error) {
+    logger.warn(undefined, "Document workspace preparation failed", {
+      operation: "prepareDocumentWorkspace", stage, error: projectFileDiagnostic(directoryError ?? error),
+    });
+    throw error;
+  }
 }
 
 export function requireWorkflowRequirement({ projectId, irId }: AIReqObjectRef) {
@@ -627,106 +713,31 @@ export function readWorkflowState(
   };
 }
 
-export function retryWorkflowMaterial(request: AIReqMaterialReadRequest): boolean {
-  const { projectId, releaseId, irId, path, sha256 } = request;
-  const requirement = state.requirements.find(
-    (item) => item.projectId === projectId && item.releaseId === releaseId && item.id === irId,
-  );
-  if (!requirement) throw businessRule("材料不属于当前需求版本。");
-  const snapshot = readDocumentSnapshot(requirement);
-  const material = snapshot.materials.find((item) => item.path === path);
-  if (material) {
-    if (material.sha256 !== sha256)
-      throw businessRule("材料版本已变化，请重新读取当前版本。");
-    return !material.error;
-  }
-  // 目录故障没有摘要；只接受当前需求投影中仍存在的同路径故障，不借空值重试其他路径。
-  if (sha256 === "" && snapshot.directoryIssues.some((issue) => issue.path === path)) return false;
-  throw businessRule("材料不属于当前需求版本。");
-}
-
-export function settleDocumentReview(
-  run: DocumentReviewRun,
-  status: "completed" | "failed",
-  report: string,
-): boolean {
-  let stale = false;
-  mutateWorkflowState((next) => {
-    const target = next.requirements.find(
-      (item) => item.projectId === run.projectId && item.id === run.irId,
-    );
-    const review = target?.documentReviews.find(({ id }) => id === run.id);
-    if (!review || review.status !== "running") return false;
-    review.status = status;
-    review.report = report;
-    refreshReviewStaleness(target!, readDocumentSnapshot(target!));
-    stale = review.stale;
-    return true;
-  });
-  return stale;
-}
-
 /** Validate and commit a business command in the single workflow owner. */
 export function applyWorkflowAction(
   action: AIReqCommand,
   selection: AIReqCommandTarget,
   commitReceipt?: (result: AIReqWorkflowResult) => void,
 ): { result: AIReqWorkflowResult; review?: DocumentReviewRun } {
-  const targetProjectId = action.projectId ?? selection.projectId ?? "";
-  let roleEmployeeNumber: string | undefined;
-  if (action.type === "addProjectRoleMember" || action.type === "removeProjectRoleMember") {
-    if (!isAIReqAdministrator(getEmployeeId()))
-      throw businessRule("只有管理员可以修改项目角色名单。");
-    if (!readProjectSetting(action.projectId) || !isEmployeeId(action.employeeId))
-      throw businessRule("请选择已有项目并输入有效工号。");
-    assertAssignableProjectRoleAccount(action.employeeId);
-    roleEmployeeNumber = assertDirectoryAccount(action.employeeId);
-    const exists = state.projectRoleMembers.some(
-      (entry) =>
-        entry.projectId === action.projectId &&
-        entry.employeeNumber === roleEmployeeNumber &&
-        entry.role === action.role,
-    );
-    if (action.type === "addProjectRoleMember" && exists)
-      throw businessRule("该工号已在当前角色名单中。");
-    if (action.type === "removeProjectRoleMember" && !exists)
-      throw businessRule("该工号已不在当前角色名单中，请重新读取。");
+  const diagnostic: WorkflowActionDiagnostic = { stage: "validate" };
+  try {
+    return applyWorkflowActionInOwner(action, selection, commitReceipt, diagnostic);
+  } catch (error) {
+    logger.warn(undefined, "Workflow command failed", {
+      operation: action.type, operationId: diagnosticOperationId(action.operationId),
+      stage: diagnostic.stage,
+      error: projectFileDiagnostic(diagnostic.stage === "read-document-snapshot" ? diagnostic.directoryError ?? error : error),
+    });
+    throw error;
   }
-  let documentTarget: RequirementGroup | undefined;
-  let documentSnapshot: LiveDocumentSnapshot | undefined;
-  if (action.type === "reviewDocuments" || action.type === "confirmDocumentVersion") {
-    if (
-      action.type === "reviewDocuments" &&
-      action.agent !== (productionStore().zone === "red" ? "solution" : "requirements")
-    )
-      throw businessRule("该评审不属于当前部署区。");
-    const index = readProjectSetting(targetProjectId)
-      ? state.requirements.findIndex(
-          (item) =>
-            item.projectId === targetProjectId && item.id === (action.irId ?? selection.irId),
-        )
-      : -1;
-    if (index < 0) throw businessRule("当前项目不存在该需求。");
-    if (
-      action.type === "confirmDocumentVersion" ||
-      (action.type === "reviewDocuments" && action.agent === "solution")
-    )
-      requireSolutionAccess(targetProjectId);
-    documentTarget = state.requirements[index]!;
-    // 预检与提交共用本次读到的真实文件，不再把材料写进工作流再重读。
-    documentSnapshot = readDocumentSnapshot(documentTarget);
-    const directoryIssue = documentSnapshot.directoryIssues[0];
-    if (action.type === "reviewDocuments" && directoryIssue)
-      throw businessRule(directoryIssue.reason);
-    if (action.type === "confirmDocumentVersion" && documentSnapshot.version?.confirmation)
-      throw businessRule("当前版本已定版，不能再次确认。");
-  }
-  const irId =
-    action.type === "addProjectRoleMember" || action.type === "removeProjectRoleMember"
-      ? undefined
-      : (action.irId ?? selection.irId);
+}
+
+function createWorkflowReceipt(
+  action: AIReqCommand,
+  irId?: string,
+): AIReqOperationReceipt {
   const at = new Date().toISOString();
-  const operation: AIReqOperationReceipt = {
+  return {
     operationId: action.operationId,
     actorEmployeeId: getEmployeeId(),
     type: action.type,
@@ -736,60 +747,44 @@ export function applyWorkflowAction(
     revision: state.revision + 1,
     ...(irId === undefined ? {} : { irId }),
   };
-  if (action.type === "confirmDocumentVersion" && documentTarget && documentSnapshot) {
-    const documentValidation = validateDocumentVersion(
-      documentTarget,
-      documentSnapshot,
-      action.snapshot,
-    );
-    if (documentValidation.issues.length) {
-      operation.status = "failed";
-      operation.error = "文档检查未通过，请修正后重新检查。";
-      operation.revision = state.revision;
-      const result = {
-        projectId: targetProjectId,
-        irId,
-        receipt: operation,
-        documentValidation,
-      };
-      commitReceipt?.(result);
-      return { result };
-    }
-  }
-  const result: AIReqWorkflowResult = {
-    projectId: targetProjectId,
-    ...(irId === undefined ? {} : { irId }),
-    receipt: operation,
-  };
-  let review: DocumentReviewRun | undefined;
+}
+
+function applyWorkflowActionInOwner(
+  action: AIReqCommand,
+  selection: AIReqCommandTarget,
+  commitReceipt: ((result: AIReqWorkflowResult) => void) | undefined,
+  diagnostic: WorkflowActionDiagnostic,
+): { result: AIReqWorkflowResult; review?: DocumentReviewRun } {
+  const targetProjectId = action.projectId ?? selection.projectId ?? "";
+  if (action.type === "reviewDocuments" || action.type === "confirmDocumentVersion")
+    return documentActions.apply(action, targetProjectId, action.irId ?? selection.irId, diagnostic, commitReceipt);
+
+  if (!isAIReqAdministrator(getEmployeeId()))
+    throw businessRule("只有管理员可以修改项目角色名单。");
+  if (!readProjectSetting(action.projectId) || !isEmployeeId(action.employeeId))
+    throw businessRule("请选择已有项目并输入有效工号。");
+  assertAssignableProjectRoleAccount(action.employeeId);
+  const roleEmployeeNumber = assertDirectoryAccount(action.employeeId);
+  const exists = state.projectRoleMembers.some(
+    (entry) =>
+      entry.projectId === action.projectId &&
+      entry.employeeNumber === roleEmployeeNumber &&
+      entry.role === action.role,
+  );
+  if (action.type === "addProjectRoleMember" && exists)
+    throw businessRule("该工号已在当前角色名单中。");
+  if (action.type === "removeProjectRoleMember" && !exists)
+    throw businessRule("该工号已不在当前角色名单中，请重新读取。");
+
+  const result: AIReqWorkflowResult = { projectId: targetProjectId, receipt: createWorkflowReceipt(action) };
+  diagnostic.stage = "apply";
   mutateWorkflowState(
     (next) => {
-      if (action.type === "reviewDocuments" || action.type === "confirmDocumentVersion") {
-        const target = documentTarget;
-        const snapshot = documentSnapshot;
-        if (!target || !snapshot) throw businessRule("当前项目不存在该需求。");
-        const current = next.requirements.find(
-          (item) => item.projectId === targetProjectId && item.id === target.id,
-        )!;
-        if (action.type === "reviewDocuments") {
-          review = acceptDocumentReview(
-            next,
-            current,
-            action.agent,
-            getEmployeeId(),
-            operation.startedAt,
-            snapshot,
-          );
-        } else if (recordConfirmedVersion(current, snapshot, getEmployeeId(), operation.startedAt)) {
-          delete current.documentRestore;
-          refreshReviewStaleness(current, snapshot);
-        }
-      } else {
-        applyProposalMutation(next, action, targetProjectId, roleEmployeeNumber!);
-      }
+      applyProposalMutation(next, action, targetProjectId, roleEmployeeNumber);
       return true;
     },
     () => commitReceipt?.(result),
+    () => { diagnostic.stage = "commit"; },
   );
-  return { review, result };
+  return { review: undefined, result };
 }

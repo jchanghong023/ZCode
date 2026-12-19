@@ -6,7 +6,11 @@
 import "core-js/stable/array/to-sorted";
 import "core-js/stable/array/to-reversed";
 import "core-js/stable/object/group-by";
-import { createWebPlatform } from "#src/platform/index.js";
+import {
+  abnormalWebCloseCode,
+  createWebPlatform,
+  reportWebConnectionDiagnostic,
+} from "#src/platform/index.js";
 import { createRoot } from "react-dom/client";
 import type { ReactNode } from "react";
 import { getV4ClientId, logger } from "@zcode/ui";
@@ -16,15 +20,29 @@ import { connectFreeDiscussion } from "@zcode/client/agent";
 import {
   FreeDiscussion,
   initializeChatConnection,
-  type ChatConnectionFactory,
+  observeAgentConnection,
 } from "./chat/index.js";
 import { createUuid } from "@zcode/shared";
 
 import { EmployeeEntry, createEmployeeEntry, type EmployeeEntryConnection } from "./auth/index.js";
 import { AIReqApplication as AIReqWebApplication } from "@zcode/ui/aireq";
 
-const root = createRoot(document.getElementById("root")!);
-const employeeEntry = createEmployeeEntry();
+// 连接与原生命令共用稳定 ID；每次页面加载才生成新的快照标识。
+const webClientId = getV4ClientId();
+const pageId = createUuid();
+const webIdentity = { clientId: webClientId, pageId };
+
+const { root, employeeEntry } = (() => {
+  try {
+    return {
+      root: createRoot(document.getElementById("root")!),
+      employeeEntry: createEmployeeEntry(),
+    };
+  } catch (error) {
+    reportWebConnectionDiagnostic("aireq", webIdentity, { phase: "startup", status: "failed" });
+    throw error;
+  }
+})();
 const platform = createWebPlatform();
 // 页面只注册一次；登录／重连和 footer 重挂载不能叠加快捷键或执行两次缩放。
 window.addEventListener("keydown", (event) => {
@@ -58,14 +76,6 @@ function renderEntry(): void {
       </EmployeeEntry>
     </div>,
   );
-}
-// 连接与原生命令共用同一稳定 ID。
-const webClientId = getV4ClientId();
-// 页面加载才生成新标识，同一页面的重连保留云龙快照。
-const pageId = createUuid();
-
-interface WebBootstrapResult {
-  wsUrl: string;
 }
 
 function renderWebEntryConnection(connection: EmployeeEntryConnection): void {
@@ -101,8 +111,8 @@ function resolveDefaultWsOrigin(): string {
   return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
 }
 
-async function resolveWebBootstrap(): Promise<WebBootstrapResult> {
-  return { wsUrl: `${resolveDefaultWsOrigin()}/ws` };
+async function resolveWebBootstrap(): Promise<URL> {
+  return new URL("/ws", resolveDefaultWsOrigin());
 }
 
 async function probeAdmissionDenied(url: URL, lifetime: AbortSignal): Promise<boolean> {
@@ -129,13 +139,12 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
     generation === entryGeneration && employeeEntry.employeeNumber === employeeNumber;
   if (!isCurrentEntry()) return;
   renderWebEntryConnection({ status: "connecting" });
-  let bootstrap: WebBootstrapResult;
+  let wsEndpoint: URL;
   try {
-    bootstrap = await resolveWebBootstrap();
-  } catch (error) {
+    wsEndpoint = await resolveWebBootstrap();
+  } catch {
     if (isCurrentEntry()) {
-      // 原始连接异常可能含内部地址或协议细节；入口只呈现可执行的恢复提示。
-      logger.error("[web] Application bootstrap failed", error);
+      reportWebConnectionDiagnostic("aireq", webIdentity, { phase: "startup", status: "failed" });
       renderWebEntryConnection({
         status: "failed",
         message: "暂时无法准备工作台连接，请重新连接。",
@@ -149,8 +158,10 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
   // 修复原因：断线只替换 accessor 并重读，不卸载未发送草稿与业务工作区。
   let currentServices: Awaited<ReturnType<typeof connectViaWebSocket>> | undefined;
 
-  const connectDiscussion: ChatConnectionFactory = async ({ clientId, signal, onClose }) => {
-    const url = new URL(bootstrap.wsUrl);
+  const connectDiscussion = observeAgentConnection("discussion", pageId, async ({
+    clientId, signal, onClose,
+  }) => {
+    const url = new URL(wsEndpoint);
     url.searchParams.set("employeeId", employeeNumber);
     url.searchParams.set("clientId", clientId);
     url.searchParams.set("pageId", pageId);
@@ -158,7 +169,7 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
       clientId,
       await connectFreeDiscussion(url.toString(), { signal, onClose }),
     );
-  };
+  });
 
   const renderApp = (connected: boolean) => {
     if (!currentServices) return;
@@ -257,10 +268,11 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
       renderWebEntryConnection({ status: "connecting" });
     }
     const attempt = ++attemptGeneration;
+    const phase = currentServices ? "reconnect" : "initial";
     let retry = false;
     let attemptClosed = false;
     let admissionDenied = false;
-    const nativeUrl = new URL(bootstrap.wsUrl);
+    const nativeUrl = new URL(wsEndpoint);
     nativeUrl.searchParams.set("employeeId", employeeNumber);
     nativeUrl.searchParams.set("clientId", webClientId);
     nativeUrl.searchParams.set("pageId", pageId);
@@ -288,10 +300,16 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
             return;
           }
           // 原因：刷新时的正常关闭/端点离开不是传输异常；保留生命周期日志、断线提示与重连。
-          const message = `[web] RPC transport closed (code=${event.code}, reason=${event.reason || "none"})`;
-          if (event.code === 1000 || event.code === 1001) logger.info(message);
-          else logger.warn(message);
-          if (!connecting) scheduleReconnect();
+          const closeCode = abnormalWebCloseCode(event.code);
+          if (closeCode === undefined) logger.info("[web] RPC transport closed");
+          if (!connecting) {
+            if (closeCode !== undefined) {
+              reportWebConnectionDiagnostic("aireq", webIdentity, {
+                phase: "close", status: "abnormal", closeCode,
+              });
+            }
+            scheduleReconnect();
+          }
         },
       });
       if (disposed || attempt !== attemptGeneration || !isCurrentEntry()) return;
@@ -306,7 +324,7 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
       document.title = "AIReq · 需求管理";
       renderApp(true);
       renderEntry();
-    } catch (error) {
+    } catch {
       if (disposed || attempt !== attemptGeneration || !isCurrentEntry()) return;
       // 本轮失败即撤销关闭事件资格，异步 close 到达时不能再启动第二条恢复路径。
       attemptGeneration += 1;
@@ -316,19 +334,21 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
       if (!admissionDenied)
         admissionDenied = await probeAdmissionDenied(nativeUrl, connectionLifetime.signal);
       if (disposed || !isCurrentEntry()) return;
+      reportWebConnectionDiagnostic("aireq", webIdentity, {
+        phase,
+        status: admissionDenied ? "denied" : "failed",
+      });
       if (admissionDenied) {
         denyAdmission();
         return;
       }
       if (!currentServices) {
-        logger.warn("[web] Initial connection failed", error);
         renderWebEntryConnection({
           status: "failed",
           message: "暂时无法连接工作台。请检查网络后重新连接。",
           retry: () => void connect(),
         });
       } else {
-        logger.warn("[web] RPC reconnect failed", error);
         retry = true;
       }
     } finally {

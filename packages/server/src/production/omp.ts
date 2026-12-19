@@ -1,12 +1,11 @@
 import { modelUnavailable, SkillCatalogueUnavailable } from "./omp-errors.js";
 import { mkdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { createServiceLogger } from "@zcode/services/logger";
 
 import type { OmpTurn, OmpTeamResult } from "./omp-turn.js";
-import { redactTelemetryText, type SkillSummary } from "@zcode/shared";
+import type { SkillSummary } from "@zcode/shared";
 import type { ModelSelection } from "@zcode/shared/model-selection";
-import type { RoleModels, SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
+import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
 import type { ProductionStore } from "../aireq/contract.js";
 import { applyOmpEffort, applyTemporaryModel } from "./omp-chat-model-levels.js";
 import { OmpDocumentModeLease, resetDiscussionJournal } from "./omp-discussion-turn.js";
@@ -17,31 +16,35 @@ import {
 } from "./omp-native-events.js";
 import {
   OmpSubagents,
-  sameJournal,
   type OmpJournal,
   type OmpSubagentInput,
   type OmpSubagentTarget,
 } from "./omp-subagents.js";
+import { sameJournal } from "./omp-child-journal.js";
 import { ompPublishFileTool, PUBLISH_FILE_PROMPT } from "./omp-published-file.js";
 import { OmpReviews } from "./omp-review-engine.js";
 import type { OmpReviewRequest } from "./omp-review.js";
 import { enterNativeDocumentMode } from "./omp-document-mode.js";
-import { OmpChatRates, ompVibeWorkerRate } from "./omp-rates.js";
+import { OmpChatRates } from "./omp-rates.js";
+import {
+  bindOmpStoredInputs,
+  cleanupOmpTurn,
+  logOmpOperation,
+  logTeamCommandIssue,
+  observeOmpTurnUsage,
+  turnFailure,
+  type TurnDiagnostic,
+} from "./omp-runtime-observations.js";
 import type { OmpSessionCommands, OmpSessionManager, SdkModules, Session } from "./omp-sdk.js";
 import {
   OmpInputDispatch,
-  journalInputIdentity,
   ompSkillSummaries,
   webSkillInputId,
   type OmpInput,
 } from "./omp-skill-command.js";
-import { liveOmpMode, liveOmpTeamEnabled, projectOmpUsage, savedOmpTeam } from "./omp-usage.js";
+import { liveOmpTeamEnabled, savedOmpTeam } from "./omp-usage.js";
 import { OmpModels, type OmpModelConfig } from "./omp-models.js";
-import {
-  deleteChatJournal,
-  renameSharedJournal,
-  trackSharedProjection,
-} from "./shared-chat-journal.js";
+import { deleteChatJournal, renameSharedJournal } from "./shared-chat-journal.js";
 import {
   TuiChatHistory,
   TuiChatConflict,
@@ -64,31 +67,13 @@ interface ActiveSession {
   switching?: Promise<void>;
   session: Session;
   input: OmpInputDispatch;
+  turn: Pick<OmpTurn, "scope" | "transcriptParent" | "signal">;
   userMessages?: Map<object | string, NonNullable<OmpTurn["onUserMessageStored"]>>;
 }
 type TeamCommands = {
   commands: OmpSessionCommands;
   confirmExit?: () => boolean;
 };
-
-const logger = createServiceLogger("omp");
-
-function logStartupError(
-  scope: OmpTurn["scope"],
-  stage: "startup" | "cleanup" | "team",
-  cause: unknown,
-): void {
-  const error = cause instanceof Error ? (cause as NodeJS.ErrnoException) : undefined;
-  logger.warn(undefined, "OMP session initialization failed", {
-    scope,
-    stage,
-    kind: redactTelemetryText(error?.name),
-    code: redactTelemetryText(error?.code),
-    errno: typeof error?.errno === "number" ? error.errno : undefined,
-    syscall: redactTelemetryText(error?.syscall),
-    message: redactTelemetryText(error?.message ?? (typeof cause === "string" ? cause : undefined)),
-  });
-}
 
 export class OmpEngine {
   readonly models: OmpModels;
@@ -114,7 +99,7 @@ export class OmpEngine {
   }
   async reviewSelection(cwd: string, slowOverride?: string): Promise<ModelSelection> {
     // 排队期间 SDK 项目或 profile 的模型及默认值可能已变化，不能复用此前的探测结果。
-    return this.models.probe(cwd, (session) =>
+    return this.models.probe(cwd, "review-model-selection", (session) =>
       this.reviews.selection(session.settings, this.models.inspectCatalogue(cwd, session), slowOverride),
     );
   }
@@ -163,7 +148,7 @@ export class OmpEngine {
     const key = JSON.stringify(["aireq", sessionId, null]);
     if (this.turns.has(key)) return;
     const release = resetDiscussionJournal(this.store, this.subagents, key, (error) =>
-      logStartupError("aireq", "cleanup", error),
+      turnFailure({ scope: "aireq" }, "reset-discussion", "cleanup", error),
     );
     // 评审可能在尚无普通消息时创建父日志，清空讨论时也须同事务解除其关联。
     if (release) this.reviews.unlinkParent(key);
@@ -173,7 +158,7 @@ export class OmpEngine {
 
   async skills(cwd: string): Promise<SkillSummary[]> {
     try {
-      return await this.models.probe(cwd, (session) => {
+      return await this.models.probe(cwd, "skill-catalogue", (session) => {
         const skills = ompSkillSummaries(session);
         this.models.inspectCatalogue(cwd, session);
         return skills;
@@ -187,14 +172,24 @@ export class OmpEngine {
   private async switchLiveSession(
     scope: OmpTurn["scope"],
     sessionId: string,
-    apply: (session: Session) => Promise<void>,
+    operation: "switch-model" | "switch-roles",
+    apply: (session: Session, state: { stage: string }) => Promise<void>,
   ): Promise<boolean> {
     const active = this.live.get(JSON.stringify([scope, sessionId, null]));
     if (!active) return false;
-    active.switching = apply(active.session);
+    const state = { stage: "reload-settings" };
+    active.switching = apply(active.session, state);
     try {
       await active.switching;
       return true;
+    } catch (error) {
+      turnFailure(
+        { scope, transcriptParent: { sessionId, turnId: active.turn.transcriptParent?.turnId } },
+        operation,
+        state.stage,
+        error,
+      );
+      throw error;
     } finally {
       delete active.switching;
     }
@@ -206,9 +201,10 @@ export class OmpEngine {
     config: OmpModelConfig,
     refreshDefaults: boolean,
   ): Promise<boolean> {
-    return this.switchLiveSession(scope, sessionId, async (session) => {
+    return this.switchLiveSession(scope, sessionId, "switch-model", async (session, state) => {
       if (refreshDefaults || config.thought === "default")
         await session.settings.reloadFromDisk({ includeParents: true });
+      state.stage = "apply-model";
       await applyTemporaryModel(this.sdk, session, config);
     });
   }
@@ -218,8 +214,9 @@ export class OmpEngine {
     sessionId: string,
     roles: RoleModels,
   ): Promise<boolean> {
-    return this.switchLiveSession(scope, sessionId, async (session) => {
+    return this.switchLiveSession(scope, sessionId, "switch-roles", async (session, state) => {
       await session.settings.reloadFromDisk({ includeParents: true });
+      state.stage = "apply-roles";
       this.sdk.replaceSessionRoles(session.settings, roles);
     });
   }
@@ -232,16 +229,22 @@ export class OmpEngine {
   ): Promise<void> {
     const active = this.live.get(key);
     if (!active) throw new Error("OMP 会话尚未进入可引导状态。");
-    await active.input.steer(
-      input,
-      () => this.live.get(key) === active,
-      (message) => {
-        onDelivered();
-        const identity = message.role === "user" ? message : webSkillInputId(message.details);
-        if (onUserMessageStored && identity)
-          (active.userMessages ??= new Map()).set(identity, onUserMessageStored);
-      },
-    );
+    try {
+      await active.input.steer(
+        input,
+        () => this.live.get(key) === active,
+        (message) => {
+          onDelivered();
+          const identity = message.role === "user" ? message : webSkillInputId(message.details);
+          if (onUserMessageStored && identity)
+            (active.userMessages ??= new Map()).set(identity, onUserMessageStored);
+        },
+      );
+    } catch (error) {
+      if (!active.turn.signal.aborted && this.live.get(key) === active)
+        turnFailure(active.turn, "steer-turn", input.skillName === undefined ? "steer" : "dispatch-skill", error);
+      throw error;
+    }
   }
   async deleteChat(sessionId: string, directory: string, source?: TuiChatSource) {
     // Web 回合可能已结束展示，但 SDK 仍在关闭写者、更新日志绑定。
@@ -350,6 +353,28 @@ export class OmpEngine {
   private runSession(turn: OmpTurn): Promise<string>;
   private runSession(turn: OmpTurn, confirmExit: boolean): Promise<OmpTeamResult>;
   private async runSession(turn: OmpTurn, confirmExit?: boolean): Promise<string | OmpTeamResult> {
+    const state: TurnDiagnostic = { stage: "open-journal", logged: false };
+    const operation =
+      confirmExit !== undefined
+        ? "toggle-team"
+        : turn.onTeamTaskDelivered
+          ? "team-task"
+          : "execute-turn";
+    try {
+      return await this.executeSession(turn, operation, state, confirmExit);
+    } catch (error) {
+      if (!state.logged && !turn.signal.aborted && !(error instanceof TuiChatConflict))
+        turnFailure(turn, operation, state.stage, error);
+      throw error;
+    }
+  }
+
+  private async executeSession(
+    turn: OmpTurn,
+    operation: string,
+    state: TurnDiagnostic,
+    confirmExit: boolean | undefined,
+  ): Promise<string | OmpTeamResult> {
     const togglingTeam = confirmExit !== undefined;
     if (turn.signal.aborted) {
       await turn.writer?.close();
@@ -429,6 +454,7 @@ export class OmpEngine {
       (turn.roleModels ||
         turn.useChatDefaultModel ||
         (turn.selection && (turn.selection.options?.reasoningLevel ?? "default") === "default"));
+    state.stage = "load-role-settings";
     if (owner) {
       ({ session, bus } = owner);
       if (turn.roleModels) this.sdk.replaceSessionRoles(session.settings, turn.roleModels);
@@ -441,6 +467,10 @@ export class OmpEngine {
           prePromptLeaf = manager.getLeafId();
         const chatSessionId = turn.scope === "chat" ? turn.transcriptParent?.sessionId : undefined;
         const { customTools, appendSystemPrompt } = turn.options ?? {};
+        const settings =
+          turn.options?.settings ??
+          (await this.sdk.loadSessionSettings(turn.cwd, turn.roleModels ?? {}));
+        state.stage = "create-session";
         ({ session, eventBus, subagentEventBus: bus } = await this.sdk.createAgentSession({
           ...turn.options,
           ...(chatSessionId && {
@@ -461,25 +491,26 @@ export class OmpEngine {
           }),
           cwd: turn.cwd,
           sessionManager: manager,
-          settings:
-            turn.options?.settings ??
-            (await this.sdk.loadSessionSettings(turn.cwd, turn.roleModels ?? {})),
+          settings,
           // Keep each root addressable in the shared registry, including after journal reopen.
           agentId: `zcode-${turn.scope}-${manager.getSessionId()}`,
         }));
       } catch (error) {
-        logStartupError(turn.scope, "startup", error);
+        if (!turn.signal.aborted) turnFailure(turn, operation, state.stage, error);
+        state.logged = true;
         await manager
           .close()
-          .catch((cause: unknown) => logStartupError(turn.scope, "cleanup", cause));
+          .catch((cause: unknown) => turnFailure(turn, operation, "close-journal", cause));
         throw Object.assign(
           new Error("OMP 会话启动失败，请联系管理员查看服务端日志。", { cause: error }),
           { publicMessage: true },
         );
       }
     }
+    state.stage = "initialize-session";
     const active: ActiveSession = {
       session,
+      turn,
       input: new OmpInputDispatch(this.sdk, session, turn.signal),
     };
     const allocatedFile = session.sessionFile;
@@ -500,47 +531,22 @@ export class OmpEngine {
     const abort = () => {
       // 与原生 TUI 的中断顺序一致：先撤回 SDK 内尚未交付的本会话输入，
       // 否则 SDK 可在停止后继续写入，而 Web 已将这些输入退回原提交者。
-      session.clearQueue?.({ forInterrupt: true });
+      try {
+        session.clearQueue?.({ forInterrupt: true });
+      } catch (error) {
+        turnFailure(turn, "stop-turn", "clear-queue", error);
+      }
+      // 清队失败不能跳过 SDK 中断，否则宿主已经标记为停止、SDK 却仍在跑。
       // OMP 将用户中断后的后台结果写入上下文，不自动重启刚停止的回答。
       interrupt = session
         .abort(turn.scope === "chat" ? { reason: "Interrupted by user" } : undefined)
-        .catch(() => {});
+        .catch((error: unknown) => turnFailure(turn, "stop-turn", "abort", error));
     };
     const stream = new OmpParentStream(this.sdk, active.input.delivered);
     let initialConfig: OmpModelConfig | undefined;
-    const readRate = (mainRate: number | undefined) => {
-      if (chatRates) return chatRates.read() ?? undefined;
-      if (session.getVibeModeState()?.enabled) return ompVibeWorkerRate(this.sdk, session) ?? mainRate;
-      return mainRate;
-    };
-    const readUsage = (rate: number | undefined) => {
-      const model = session.model;
-      return projectOmpUsage(manager, {
-        activeModel: model && { providerId: model.provider, modelId: model.id, name: model.name },
-        activeMode: liveOmpMode(session),
-        effectiveThinkingLevel: session.thinkingLevel,
-        context: session.getContextUsage(),
-        tokensPerSecond: rate,
-      });
-    };
-    const isUsageJournal = () =>
-      !session.isDisposed &&
-      manager.getSessionFile() === allocatedFile &&
-      manager.getHeader()?.id === nativeId;
-    let publishedRate: number | undefined;
-    const publishUsage = (rateOnly = false) => {
-      if (!isUsageJournal()) return;
-      const background = owner?.active === false ? owner : undefined;
-      if (background) {
-        if (!turn.onBackgroundUsage || background.closing) return;
-      } else if (!turn.onUsage || (rateOnly && turn.signal.aborted)) return;
-      const rate = readRate(stream.rate);
-      if (rateOnly && rate === publishedRate) return;
-      publishedRate = rate;
-      if (background) turn.onBackgroundUsage?.(readUsage(rate), background.nativeId);
-      else turn.onUsage?.(readUsage(rate));
-    };
-    if (chatRates) chatRates.onChange = () => publishUsage(true);
+    const { publish: publishUsage, trackProjection } = observeOmpTurnUsage(
+      turn, this.sdk, session, manager, stream, owner, chatRates, allocatedFile, nativeId,
+    );
     const unsubscribeSubagents = turn.onSubagent
       ? bus?.on("task:subagent:lifecycle", turn.onSubagent)
       : undefined;
@@ -559,7 +565,9 @@ export class OmpEngine {
         onTeamTaskDelivered = undefined;
       }
       if (turn.signal.aborted) {
-        if (skillMessage) stream.observe(event);
+        // 停止后仍要接收 SDK 的真实交付事件，否则同一输入会同时进入历史和退回草稿。
+        if (skillMessage || (event.type === "message_start" && event.message?.role === "user"))
+          stream.observe(event);
         return;
       }
       if (!togglingTeam && event.type === "agent_start" && initialConfig && !this.live.has(turn.key)) {
@@ -597,15 +605,17 @@ export class OmpEngine {
     try {
       if (!togglingTeam) turn.signal.addEventListener("abort", abort, { once: true });
       turn.signal.throwIfAborted();
+      state.stage = "wait-idle";
       if (!togglingTeam && session.isStreaming) await session.waitForIdle?.();
       // 挂载控制器时恢复原生 Team 工具和工作者，普通输入也须先恢复。
       let team: TeamCommands | undefined;
       if (personalChat) {
+        state.stage = "restore-team";
         try {
           team = await this.bindTeamCommands(session);
           if (owner) this.subagents.rebindTeamWorkers(owner);
         } catch (error) {
-          logStartupError(turn.scope, "team", error);
+          if (!turn.signal.aborted) turnFailure(turn, operation, state.stage, error);
           throw new TuiChatConflict("无法恢复 OMP 团队模式，请稍后重试。");
         }
         // 拒绝或取消控制请求不应结束同一父会话的后台工作。
@@ -618,8 +628,10 @@ export class OmpEngine {
       )
         throw new TuiChatConflict("团队模式已变更，请查看当前状态后重试。");
       // 常驻 Chat 的独立 settings 不会自动跟随磁盘；恢复某行时要先读最新项目/全局层。
+      state.stage = "load-role-settings";
       if (reloadChatSettings) await session.settings.reloadFromDisk({ includeParents: true });
       turn.signal.throwIfAborted();
+      state.stage = "select-model";
       const selection =
         turn.useChatDefaultModel
           ? await this.models.chatModels.turnSelection(turn.cwd)
@@ -649,6 +661,7 @@ export class OmpEngine {
           options: { reasoningLevel: thought },
         },
       };
+      state.stage = "persist-journal";
       if (source && !source.file) {
         const nativeId = manager.getHeader()?.id;
         if (!allocatedFile || !nativeId) throw new Error("OMP 未分配可恢复的共用会话。");
@@ -658,6 +671,7 @@ export class OmpEngine {
         this.store.set(recordKey, allocatedFile);
       }
       if (togglingTeam) {
+        state.stage = "switch-team";
         if (
           !team?.commands.getAvailableCommands().some(
             (command) => command.name === "team" && command.source === "builtin",
@@ -673,13 +687,15 @@ export class OmpEngine {
           return confirmExit && !turn.signal.aborted;
         };
         let output: string;
+        let commandFailed: boolean | undefined;
         try {
           const result = await team.commands.submit("/team", {
             isStillCurrent: () => !turn.signal.aborted,
           });
           output = result.output.join("\n");
+          commandFailed = result.failed;
         } catch (error) {
-          logStartupError(turn.scope, "team", error);
+          if (!turn.signal.aborted) turnFailure(turn, operation, state.stage, error);
           throw new TuiChatConflict("OMP 未能切换团队模式，请查看当前状态后重试。");
         } finally {
           delete team.confirmExit;
@@ -687,6 +703,8 @@ export class OmpEngine {
           publishUsage();
         }
         turn.signal.throwIfAborted();
+        if (!needsConfirmation && (commandFailed || before === teamEnabled))
+          logTeamCommandIssue(turn, operation, state.stage, commandFailed, output);
         if (!needsConfirmation && before === teamEnabled)
           throw new TuiChatConflict(output || "OMP 未切换团队模式，请稍后重试。");
         return { enabled: teamEnabled, entryId: teamEntryId, needsConfirmation, output };
@@ -701,6 +719,7 @@ export class OmpEngine {
           });
       }
       if (turn.workMode) {
+        state.stage = "enter-document-mode";
         const { signal } = turn;
         session.setClientBridge?.({
           capabilities: {},
@@ -712,9 +731,12 @@ export class OmpEngine {
         if (owner) owner.documentMode = new OmpDocumentModeLease(leaveDocumentMode);
       }
       publishUsage();
+      // 进入文档模式和持久化都会等待 I/O；停止可能已在等待期间完成，不能再启动旧输入。
+      turn.signal.throwIfAborted();
       completed = false;
       prompted = true;
       foregroundPrompt = true;
+      state.stage = turn.skillName === undefined ? "prompt" : "dispatch-skill";
       try {
         await active.input.prompt(turn, (message) => {
           turn.onSkillDelivered?.();
@@ -726,107 +748,82 @@ export class OmpEngine {
         });
       } finally {
         foregroundPrompt = false;
+        if (!turn.signal.aborted && stream.failure)
+          logOmpOperation(turn, operation, "model-response", stream.failure);
         if (personalChat && liveOmpTeamEnabled(session) !== teamEnabled) publishTeam();
         publishUsage();
       }
+      if (onTeamTaskDelivered && !turn.signal.aborted)
+        logOmpOperation(turn, operation, "confirm-delivery", { reason: "team-task-delivery-unconfirmed" });
+      state.stage = "persist-journal";
       if (source) {
         await manager.flush();
         if (manager.getSessionFile() !== allocatedFile)
           throw new Error("OMP 共用会话日志在写入期间发生变化。");
       }
       turn.signal.throwIfAborted();
-      if (stream.failure) throw new Error(stream.failure);
+      if (stream.failure) {
+        state.logged = true;
+        throw new Error("OMP 模型执行未完成。");
+      }
       completed = true;
       return stream.reply;
+    } catch (error) {
+      if (!state.logged && !turn.signal.aborted && !(error instanceof TuiChatConflict)) {
+        turnFailure(turn, operation, state.stage, error);
+        state.logged = true;
+      }
+      throw error;
     } finally {
-      turn.signal.removeEventListener("abort", abort);
-      if (this.live.get(turn.key) === active) this.live.delete(turn.key);
-      if (interrupt) await interrupt;
-      // 释放日志写入权前等已开始的临时切换结束；错误由命令回执报告。
-      if (active.switching) await active.switching.catch(() => undefined);
-      unsubscribe();
-      const projectedLeaf = prompted ? manager.getLeafId() : prePromptLeaf;
-      const sharedProjection =
-        sharedWriter && projectedLeaf !== undefined
-          ? trackSharedProjection(
-              manager,
-              {
-                ...sharedWriter,
-                publishStatus: turn.onSharedStatus,
-                ...(owner &&
-                  turn.onSharedStatus && {
-                    watchStatus: (capture: (usage: SessionUsageState) => Promise<void>) =>
-                      session.subscribe((event) => {
-                        if (
-                          event.type !== "agent_end" ||
-                          !owner ||
-                          owner.active ||
-                          owner.closing ||
-                          manager.getSessionFile() !== allocatedFile ||
-                          manager.getHeader()?.id !== nativeId
-                        )
-                          return;
-                        const mainRate = chatRates
-                          ? undefined
-                          : (this.sdk.calculateTokensPerSecond(session.messages, false) ?? undefined);
-                        void capture(readUsage(readRate(mainRate))).catch((error: unknown) =>
-                          logger.warn(undefined, "Could not checkpoint OMP background status", {
-                            kind: error instanceof Error ? error.name : "UnknownError",
-                          }),
-                        );
-                      }),
-                  }),
-              },
-              projectedLeaf,
-            )
-          : undefined;
-      try {
-        const { userMessages: inputs } = active;
-        if (
-          inputs?.size &&
-          allocatedFile &&
-          nativeId &&
-          manager.getSessionFile() === allocatedFile &&
-          manager.getHeader()?.id === nativeId
-        ) {
-          try {
-            await manager.flush();
-            for (const entry of manager.getBranchView()) {
-              const identity = journalInputIdentity(entry);
-              const bind = identity && inputs.get(identity);
-              if (!identity || !bind) continue;
-              bind(nativeId, entry.id);
-              inputs.delete(identity);
-              if (!inputs.size) break;
+      await cleanupOmpTurn(turn, operation, state, async (setCleanupStage) => {
+        turn.signal.removeEventListener("abort", abort);
+        if (this.live.get(turn.key) === active) this.live.delete(turn.key);
+        if (interrupt) {
+          setCleanupStage("await-sdk-abort");
+          await interrupt;
+        }
+        // 释放日志写入权前等已开始的临时切换结束；错误由命令回执报告。
+        if (active.switching) await active.switching.catch(() => undefined);
+        unsubscribe();
+        const projectedLeaf = prompted ? manager.getLeafId() : prePromptLeaf;
+        const sharedProjection = trackProjection(sharedWriter, projectedLeaf);
+        try {
+          const { userMessages: inputs } = active;
+          if (
+            inputs?.size &&
+            allocatedFile &&
+            nativeId &&
+            manager.getSessionFile() === allocatedFile &&
+            manager.getHeader()?.id === nativeId
+          )
+            await bindOmpStoredInputs(turn, operation, manager, nativeId, inputs);
+          if (owner) {
+            if (completed && stream.reply.trim())
+              this.subagents.predictAfterTurn(owner, turn.onComposerPredictions, sharedProjection);
+            setCleanupStage("finish-sdk-owner");
+            await this.subagents.finishTurn(turn.key, owner, completed, turn.signal.aborted);
+            if (this.subagents.getOwner(turn.key) === owner) {
+              setCleanupStage("persist-shared-projection");
+              await sharedProjection?.publish();
             }
-          } catch (error) {
-            // 无法确认条目时不恢复原始 Web 输入，也不阻塞原会话结束。
-            logger.warn(undefined, "Could not bind persisted Chat inputs", {
-              kind: error instanceof Error ? error.name : "UnknownError",
-            });
+          } else {
+            chatRates?.dispose();
+            try {
+              await leaveDocumentMode?.();
+            } finally {
+              await session.dispose();
+            }
           }
+        } finally {
+          unsubscribeSubagents?.();
         }
-        if (owner) {
-          if (completed && stream.reply.trim())
-            this.subagents.predictAfterTurn(owner, turn.onComposerPredictions, sharedProjection);
-          await this.subagents.finishTurn(turn.key, owner, completed, turn.signal.aborted);
-          if (this.subagents.getOwner(turn.key) === owner) await sharedProjection?.publish();
-        } else {
-          chatRates?.dispose();
-          try {
-            await leaveDocumentMode?.();
-          } finally {
-            await session.dispose();
-          }
+        // SDK 会清除未物化的空草稿；失败后重发不能打开不存在的日志。
+        setCleanupStage("clear-empty-journal");
+        if (!file && allocatedFile && !(await Bun.file(allocatedFile).exists())) {
+          if (source) turn.onSharedFile?.({ root: source.root });
+          else this.store.set(recordKey, null);
         }
-      } finally {
-        unsubscribeSubagents?.();
-      }
-      // SDK 会清除未物化的空草稿；失败后重发不能打开不存在的日志。
-      if (!file && allocatedFile && !(await Bun.file(allocatedFile).exists())) {
-        if (source) turn.onSharedFile?.({ root: source.root });
-        else this.store.set(recordKey, null);
-      }
+      });
     }
   }
 }

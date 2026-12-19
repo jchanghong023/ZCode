@@ -39,10 +39,7 @@ function descriptionText(value: unknown): string {
   if (typeof value !== "string") return "";
   const template = document.createElement("template");
   // 段落和换行先补空格，否则相邻块的文字会被 textContent 拼在一起。
-  template.innerHTML = value.replace(
-    /<\/(?:p|div|li|h[1-6]|tr|blockquote|pre)>|<br\s*\/?>/gi,
-    " ",
-  );
+  template.innerHTML = value.replace(/<\/(?:p|div|li|h[1-6]|tr|blockquote|pre)>|<br\s*\/?>/gi, " ");
   return (template.content.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
@@ -144,6 +141,8 @@ export function AIReqIRFieldForm({
   const control = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string>();
   const { value, json, review } = draft;
+  // 云龙目录可能将进展标为非必填，但写入接口只接受有效进展，不能提交空字符串。
+  const required = field.required || field.field === "process";
   const numeric = isNumeric(field);
   const boolean = isBoolean(field);
   const multiplePeople = field.field === "relatedOwner";
@@ -256,10 +255,7 @@ export function AIReqIRFieldForm({
       setError(zh ? "请输入数字，例如 2.5。" : "Enter a number, for example 2.5.");
     } else if (parsed === undefined) {
       setError(zh ? "请输入有效的 JSON，例如 []。" : "Enter valid JSON, for example [].");
-    } else if (
-      field.required &&
-      (parsed === null || (typeof parsed === "string" && !parsed.trim()))
-    ) {
+    } else if (required && (parsed === null || (typeof parsed === "string" && !parsed.trim()))) {
       setError(zh ? "此字段为必填项。" : "This field is required.");
     } else {
       setError(undefined);
@@ -307,7 +303,7 @@ export function AIReqIRFieldForm({
             zh={zh}
             irCandidates={field.options}
             multiple={multiplePeople}
-            clearable={!field.required}
+            clearable={!required}
             disabled={saving}
             selected={multiplePeople ? [...relatedPeople.keys()] : value ? [value] : []}
             preservedOptions={multiplePeople ? preservedOptions : undefined}
@@ -371,7 +367,7 @@ export function AIReqIRFieldForm({
               change(next && enteredDate ? next + value.slice(10) : next);
             }}
             readOnly={saving}
-            required={field.required}
+            required={required}
             aria-invalid={error ? true : undefined}
             aria-describedby={describedBy}
           />
@@ -391,7 +387,7 @@ export function AIReqIRFieldForm({
             value={value}
             onChange={(event) => change(event.currentTarget.value)}
             readOnly={saving}
-            required={field.required}
+            required={required}
             aria-invalid={error ? true : undefined}
             aria-describedby={describedBy}
             className="min-h-20 font-mono"
@@ -404,7 +400,7 @@ export function AIReqIRFieldForm({
               value={numeric && value === "null" ? "" : value}
               onChange={(event) => change(event.currentTarget.value || (numeric ? "null" : ""))}
               readOnly={saving}
-              required={field.required}
+              required={required}
               aria-invalid={error ? true : undefined}
               aria-describedby={
                 field.field === "estimatedWorkloadManday"
@@ -450,7 +446,7 @@ export function AIReqIRFieldForm({
       <div
         className={`flex shrink-0 flex-wrap items-center justify-end gap-2 ${expanded ? "border-t border-border pt-2.5" : ""}`}
       >
-        {!field.required && !isPerson && !unavailable && (
+        {!required && !isPerson && !unavailable && (
           <Button
             type="button"
             size="sm"

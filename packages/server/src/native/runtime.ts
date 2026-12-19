@@ -169,13 +169,14 @@ export function projectSessionExecution(
   session: SessionRecord,
   switchModelConfigAllowed: boolean,
 ): Pick<ConversationSnapshot, "control" | "availability" | "inputRouting" | "queue"> {
+  const control = projectSessionControl(session);
   const unsupported = {
     allowed: false,
     reasonCode: "fault.command.capabilityUnsupported",
   } as const;
   return {
     queue: projectSessionQueue(session),
-    control: projectSessionControl(session),
+    control,
     availability: {
       fork: { allowed: false, reasonCode: "fault.command.capabilityUnsupported" },
       compact: { allowed: false, reasonCode: "fault.command.capabilityUnsupported" },
@@ -186,7 +187,10 @@ export function projectSessionExecution(
       pauseGoal: { allowed: false, reasonCode: "guard.goal.inactive" },
       resumeGoal: { allowed: false, reasonCode: "guard.goal.inactive" },
     },
-    inputRouting: { mode: session.activeTurn ? "streamingChoice" : "startNow" },
+    inputRouting:
+      control.stopState === "stopping"
+        ? { mode: "reject", reasonCode: "guard.session.busy" }
+        : { mode: session.activeTurn ? "streamingChoice" : "startNow" },
   };
 }
 

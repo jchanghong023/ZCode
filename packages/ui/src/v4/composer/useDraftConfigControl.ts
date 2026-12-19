@@ -363,13 +363,14 @@ export function useDraftConfigControl(params: {
       mountedRef.current = false;
     };
   }, []);
+  // 未首发的草稿没有 sessionId，但同样拥有独立 scope。只核对挂载与代际，
+  // 否则首次发送无法交接草稿，预热期间的编辑和授权也会被当作迟到结果丢弃。
   const isCurrentScope = useCallback(
     () =>
       mountedRef.current &&
       stateRef.current.scopeKey === scopeKey &&
-      stateRef.current.incarnation === incarnation &&
-      sessionId !== null,
-    [scopeKey, incarnation, sessionId],
+      stateRef.current.incarnation === incarnation,
+    [scopeKey, incarnation],
   );
   const mergeStagedContent = useCallback(
     (current: V4ComposerDraft): V4ComposerDraft => {
@@ -738,12 +739,14 @@ export function useDraftConfigControl(params: {
       if (!targetSessionId) return false;
       // 首发 Snapshot 可能迟到：空正文只在内存交接配置，有新文字则先写目标再删来源。
       const draftForPromotion = mergeStagedContent(stateRef.current.draft);
+      // 晋升只改变会话归属；仅本页的讨论不得写入或清除本地持久化草稿。
       const written = persistV4ComposerDraft(
         workspacePath,
         workspaceIdentity,
         targetSessionId,
         draftForPromotion,
         newTaskComposerScope,
+        pageOnly,
       );
       if (!written) return false;
       const staged = stagedContentRef.current;
@@ -759,11 +762,18 @@ export function useDraftConfigControl(params: {
       scopePersistenceTarget.persist = promotedPersistence;
       draftPersistenceRef.current = promotedPersistence;
       setStoredState(next);
-      clearV4ComposerDraft(workspacePath, workspaceIdentity, V4_DRAFT_SCOPE_ROOT, newTaskComposerScope);
+      clearV4ComposerDraft(
+        workspacePath,
+        workspaceIdentity,
+        V4_DRAFT_SCOPE_ROOT,
+        newTaskComposerScope,
+        pageOnly,
+      );
       return true;
     },
     [
       createDraftPersistence,
+      pageOnly,
       scopeId,
       isCurrentScope,
       mergeStagedContent,

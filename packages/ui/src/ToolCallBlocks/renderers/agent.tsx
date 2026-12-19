@@ -160,6 +160,8 @@ function BackgroundAgentProcessSection({
         : msg("chat.toolCall.agent.backgroundLaunched", "已启动");
   const launchStatusKind =
     status === "failed" ? "failed" : status === "pending" ? "pending" : "launched";
+  // 启动失败且没有实际活动时，不存在仍可等待的子代理结果。
+  const showActivity = status !== "failed" || hasActivity;
   const activityStatus = isRunning
     ? hasActivity
       ? msg("chat.toolCall.agent.backgroundActivityStreaming", "后台运行中，正在同步输出")
@@ -177,7 +179,7 @@ function BackgroundAgentProcessSection({
 
   return (
     <section
-      data-background-agent-activity-status={activityStatusKind}
+      data-background-agent-activity-status={showActivity ? activityStatusKind : undefined}
       data-background-agent-launch-status={launchStatusKind}
       className="rounded-lg border border-border bg-background-alt/40 p-3 text-ui-base"
     >
@@ -188,9 +190,11 @@ function BackgroundAgentProcessSection({
         <BackgroundAgentProcessRow label={msg("chat.toolCall.agent.backgroundLaunch", "启动")}>
           {launchStatus}
         </BackgroundAgentProcessRow>
-        <BackgroundAgentProcessRow label={msg("chat.toolCall.agent.backgroundActivity", "活动")}>
-          {activityStatus}
-        </BackgroundAgentProcessRow>
+        {showActivity && (
+          <BackgroundAgentProcessRow label={msg("chat.toolCall.agent.backgroundActivity", "活动")}>
+            {activityStatus}
+          </BackgroundAgentProcessRow>
+        )}
         {outputFile ? (
           <BackgroundAgentProcessRow label={msg("chat.toolCall.agent.outputFile", "输出文件")}>
             <span className="block break-all rounded-md bg-background px-2 py-1 font-mono text-foreground-subtle">
@@ -268,9 +272,10 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
   const resultNotice =
     toolCall.status === "completed" && !activityContent && isNativeTask
       ? intl.formatMessage({
-          id: toolCall.output === ""
-            ? "chat.toolCall.fallback.noOutput"
-            : "chat.toolCall.fallback.noResult",
+          id:
+            toolCall.output === ""
+              ? "chat.toolCall.fallback.noOutput"
+              : "chat.toolCall.fallback.noResult",
         })
       : undefined;
   const outputTruncated =
@@ -429,7 +434,9 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
         // 原生 Task 的状态属于分配调用，不代表子代理自己的执行结果。
         showStatusLabel={
           !!resultNotice ||
-          (!showPendingInSummary && faceStatus !== "running" && (isNativeTask || faceStatus !== "done"))
+          (!showPendingInSummary &&
+            faceStatus !== "running" &&
+            (isNativeTask || faceStatus !== "done"))
         }
         statusIndicator={
           faceStatus === "failed" ? (

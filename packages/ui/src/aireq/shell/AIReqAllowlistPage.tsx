@@ -32,12 +32,17 @@ const headers = [
 const pageSize = 50;
 
 export function AIReqAllowlistPage() {
+  const admin = useAIReq()?.view?.roleAdministrator === true;
+  // 权限撤销即销毁名单、上传文件及替换意图，重新授权时不能复用上一轮的快照或迟到回执。
+  return <AllowlistView key={String(admin)} admin={admin} />;
+}
+
+function AllowlistView({ admin }: { admin: boolean }) {
   const source = useAIReqDataSource();
   const platform = usePlatform();
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
   const title = zh ? "系统白名单" : "System allowlist";
-  const admin = useAIReq()?.view?.roleAdministrator === true;
   const dialogId = useId();
   const [snapshot, setSnapshot] = useState<AIReqAllowlist>();
   const [attempt, setAttempt] = useState(0);

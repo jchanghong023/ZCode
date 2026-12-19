@@ -22,6 +22,7 @@ import { startServiceLogs } from "./service-logs.js";
 import type { SdkModules } from "./omp-sdk.js";
 import { sessionModelService } from "./model-selection.js";
 import { publishedFileResponse } from "./published-files.js";
+import { StartupDiagnostics } from "./startup-diagnostics.js";
 
 const logger = createServiceLogger("production");
 export async function startProduction(options: {
@@ -31,11 +32,22 @@ export async function startProduction(options: {
   deployment?: Deployment;
   singlePort?: boolean;
   serviceHelp?: string;
+  startup?: StartupDiagnostics;
 }) {
+  const startup =
+    options.startup ?? new StartupDiagnostics(options.singlePort ? "offline" : "source-api");
+  return start(options, startup).catch((error: unknown) => {
+    startup.failure(error);
+    throw error;
+  });
+}
+
+async function start(options: Parameters<typeof startProduction>[0], startup: StartupDiagnostics) {
   const { singlePort, serviceHelp } = options;
   const base = singlePort
     ? dirname(process.execPath)
     : resolve(import.meta.dir, import.meta.dir.endsWith("dist") ? "../../.." : "../../../..");
+  startup.stage = "config";
   let config = options.deployment;
   if (!config) {
     const args = parseDeploymentArgs(options.args ?? process.argv.slice(2));
@@ -50,15 +62,16 @@ export async function startProduction(options: {
       base,
     );
   }
+  startup.stage = "dirs";
   await prepareDirectories(config);
-  const stopLogs = startServiceLogs(singlePort ? config.root : base);
+  startup.stage = "log-init";
+  const stopLogs = startServiceLogs(singlePort ? config.root : base, startup);
   const mode = singlePort ? "offline" : config.developmentRoot ? "dev" : "prod";
   if (mode !== "dev") {
     const state = config.computer ? "开启" : "关闭";
     process.stdout.write(`OMP 浏览器操作：${state}，计算机操作：${state}\n`);
   }
   process.env["ZCODE_OMP_COMPUTER"] = config.computer ? "1" : "0";
-  const ompProfile = config.profile ?? process.env["OMP_PROFILE"] ?? "default";
   const webProxyToken =
     !singlePort && options.deployment ? process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"] : undefined;
   delete process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
@@ -68,12 +81,10 @@ export async function startProduction(options: {
     process.env["ZCODE_CLOUDDRAGON_MOCK_DB"] = resolve(config.root, "clouddragon.sqlite");
   }
   // 准备 SDK 可能阻塞在安装或跨实例锁上，需在监听前先反馈启动阶段。
-  logger.info(undefined, "正在准备 OMP SDK", {
-    configPath: config.configPath,
-    mode,
-    zone: config.zone,
-  });
+  startup.stage = "sdk";
+  logger.info(undefined, "正在准备 OMP SDK", { mode, zone: config.zone });
   const sdk = await options.sdk();
+  startup.stage = "db";
   const {
     openProduction,
     fileTransfer,
@@ -90,8 +101,10 @@ export async function startProduction(options: {
     store.db.close();
   };
   process.once("exit", closeStore);
+  startup.stage = "model";
   const engine = new OmpEngine(sdk, store);
   await engine.models.discover(config.workspace);
+  startup.stage = "services";
   const { createHttpServer } = await import("../http.js");
   const { SessionRuntime } = await import("../native/runtime.js");
   const { NativeZCodeAgentService } = await import("../native/zcodeAgent.js");
@@ -117,6 +130,7 @@ export async function startProduction(options: {
   if (config.zone === "red") stopImport = startRedZoneImport(store);
   const staticRoot = options.staticRoot ?? process.env["ZCODE_WEB_STATIC_ROOT"]?.trim();
   const chatServices = createWebChatServices(config.workspace, { engine, store });
+  startup.stage = "listen";
   const server = createHttpServer(services, {
     downloadPublishedFile: (id) => publishedFileResponse(store, id),
     port: config.port,
@@ -128,15 +142,14 @@ export async function startProduction(options: {
     ...(staticRoot && { staticRoot, spaFallback: true }),
   });
   const webPort = webProxyToken ? config.webPort : server.port!;
+  startup.stage = "notify";
   const stopChatDiscovery =
     config.zone === "yellow" ? startChatDiscovery(config.host, webPort, config.root) : undefined;
   // 绑定完成后一次给出本实例的完整启动事实，避免只按端口/默认值推断区和模型来源。
   logger.info(undefined, "Web 服务已启动", {
     zone: config.zone,
-    host: config.host,
     port: server.port,
     webPort,
-    profile: ompProfile,
     cloud: config.cloud,
   });
   return {

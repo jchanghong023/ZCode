@@ -16,6 +16,7 @@ import {
 } from "@zcode/shared/zcode-protocol-v4";
 import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
 import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
+import { diagnosticOperationId } from "../../packages/server/src/diagnostic-operation.ts";
 import {
   activate,
   chooseWorkspace,
@@ -989,6 +990,17 @@ test("真实子代理失败和取消的终态、原对话刷新后仍可恢复",
   await activate(chat.getByRole("button", { name: "发送消息", exact: true }), isMobile);
   // The provider only sends this parent reply after receiving both native Task results.
   await expect(verified).toBeVisible({ timeout: 60_000 });
+  const turnId = await timeline.locator("[data-v4-turn-unit]").filter({ hasText: outcomesPrompt })
+    .getAttribute("data-turn-id");
+  expect(turnId).toBeTruthy();
+  const logTurnId = diagnosticOperationId(turnId ?? undefined);
+  await expect.poll(async () => {
+    const log = await readFile(new URL("../../logs/warn_aireq.log", import.meta.url), "utf8");
+    return log.split("\n").find((line) =>
+      line.includes("[omp-task-results") && line.includes(`turnId: '${logTurnId}'`) &&
+      line.includes("stage: 'task-result'") && line.includes("reason: 'invalidResult'"),
+    ) ?? "";
+  }).toMatch(/\[omp-task-results/);
   await openAgents(group, isMobile);
   await expect(failed).toBeVisible();
   await expect(cancelled).toBeVisible();
@@ -2070,6 +2082,56 @@ test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重�
   await expect(reopened.line(childReply)).toHaveCount(1);
   await expect(reopened.line(dispatched)).toHaveCount(0);
   await expect(reopened.line(acknowledged)).toHaveCount(0);
+});
+
+test("停止主回复并断开最后一个浏览器，已派出的后台子代理仍能完成", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  const paths = e2ePaths("yellow");
+  const workspace = await realpath(join(paths.workspace, "background-task"));
+  const prompt = `E2E delegate to background child. ${randomUUID().slice(0, 8)}`;
+  const childReply = "VidaiMock E2E detached child finished.";
+  const assignment = "E2E detached background assignment.";
+  const chat = taskChat(page, isMobile, workspace);
+  await page.goto("/chat");
+  await chooseWorkspace(page, isMobile, workspace);
+  await chat.sendParent(prompt);
+  await expect(chat.line("VidaiMock E2E background Task dispatched.")).toBeVisible();
+  await expect(chat.stop).toBeHidden();
+  const journal = await findParentJournal(paths.agentSessions, workspace, prompt);
+  const childJournal = await childJournalForAssignment(journal, assignment);
+
+  await chat.sendParent("Chat E2E controls slow turn");
+  await expect(chat.line("Chat controls partial reply.")).toBeVisible();
+  await openAgents(chat.agents, isMobile);
+  await expect(chat.agent("task · 执行中")).toBeVisible();
+  if (isMobile) await page.keyboard.press("Escape");
+  await activate(chat.stop, isMobile);
+  await expect(chat.stop).toBeHidden();
+  await expect(chat.timeline.locator("[data-v4-turn-unit]").getByText("已停止", { exact: true })).toBeVisible();
+  await page.close();
+
+  const childResults = async () =>
+    (await journalMessages(childJournal)).filter(({ role, text }) =>
+      role === "assistant" && text.trim() === childReply,
+    ).length;
+  await expect.poll(childResults, { timeout: 20_000 }).toBe(1);
+
+  const reopenedPage = await context.newPage();
+  await reopenedPage.goto("/chat");
+  const reopened = taskChat(reopenedPage, isMobile, workspace);
+  await reopened.reopen(prompt);
+  await expect(reopened.line("Chat controls terminal reply.")).toHaveCount(0);
+  await expect(reopened.agents.getByRole("button")).toHaveCount(2);
+  await openAgents(reopened.agents, isMobile);
+  // 停止后的后台交付可能只写入原生上下文；不要求 Web 在缺少父任务结果时推断终态。
+  const background = agentButton(reopened.agents, /^task · /u);
+  await expect(background).not.toHaveAccessibleName(/已停止/);
+  await chooseAgent(reopened.agents, background, isMobile);
+  await expect(reopened.line(childReply)).toHaveCount(1);
 });
 
 test("真实 Eval Workpool 的并行代理可切换、汇总速率并在刷新后保留 @desktop-chat-layout", async ({

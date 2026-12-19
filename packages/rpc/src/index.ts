@@ -46,6 +46,7 @@ export {
 } from "./protocol.js";
 
 // Channel RPC
+export type { RpcServerFailure } from "./channelServer.js";
 export {
   type IChannel,
   type IServerChannel,

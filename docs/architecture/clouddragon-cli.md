@@ -353,4 +353,4 @@ pip install -e . pytest
 pytest
 ```
 
-在 ZCode 仓库运行 `bun run test:ut`（含 `test/ut/clouddragon-mock-fields.test.ts`）可验证离线 CLI 的空变更回执、ISO 日期回读及标签缺失场景。
+在 ZCode 仓库运行 `bun run test:ut`（含 `test/ut/engineering/clouddragon-mock-fields.test.ts`）可验证离线 CLI 的空变更回执、ISO 日期回读及标签缺失场景。

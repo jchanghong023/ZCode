@@ -1,5 +1,8 @@
+import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
 import type { SdkModules } from "./omp-sdk.js";
+
+const logger = createServiceLogger("omp-sdk");
 
 const dirsId = "@oh-my-pi/pi-utils/dirs";
 const sdkId = "@oh-my-pi/pi-coding-agent/sdk";
@@ -56,6 +59,14 @@ function exportedWithMethods(id: string, name: string, ...methods: string[]): Bi
 // 每条同时声明模块入口、装载后返回的符号以及运行时校验；类型检查覆盖 SdkModules 的全部键。
 export const SDK_MODULE_SPECS = {
   createAgentSession: exportedFunction(sdkId, "createAgentSession"),
+  discoverAuthStorage: {
+    id: sdkId,
+    read(namespace) {
+      return typeof namespace?.discoverAuthStorage === "function"
+        ? namespace.discoverAuthStorage
+        : undefined;
+    },
+  },
   createSessionCommands: exportedFunction(
     "@oh-my-pi/pi-coding-agent/sdk-commands",
     "createSessionCommands",
@@ -217,9 +228,33 @@ export async function loadSdkModules(
   load: (id: string) => Promise<SdkNamespace | undefined>,
   profile: string | undefined,
 ): Promise<SdkModules> {
-  const dirs = await load(dirsId);
+  const loadModule = async (moduleId: string) => {
+    try {
+      return await load(moduleId);
+    } catch (error) {
+      logger.error(undefined, "OMP SDK module load failed", {
+        operation: "load-sdk",
+        stage: "import-module",
+        moduleId,
+        error: diagnosticError(error),
+      });
+      throw error;
+    }
+  };
+  const dirs = await loadModule(dirsId);
   // SDK 导入时会把无效环境值当成默认 profile；显式配置错误必须在启动时失败。
-  if (profile !== undefined) checkedFunction(dirs, "normalizeProfileName")(profile);
+  if (profile !== undefined) {
+    try {
+      checkedFunction(dirs, "normalizeProfileName")(profile);
+    } catch (error) {
+      logger.error(undefined, "OMP SDK profile rejected", {
+        operation: "load-sdk",
+        stage: "normalize-profile",
+        error: diagnosticError(error),
+      });
+      throw error;
+    }
+  }
   const namespaces = new Map<string, Promise<SdkNamespace | undefined>>([
     [dirsId, Promise.resolve(dirs)],
   ]);
@@ -228,10 +263,22 @@ export async function loadSdkModules(
       Object.entries(SDK_MODULE_SPECS).map(async ([name, spec]) => {
         let namespace = namespaces.get(spec.id);
         if (!namespace) {
-          namespace = load(spec.id);
+          namespace = loadModule(spec.id);
           namespaces.set(spec.id, namespace);
         }
-        return [name, spec.read(await namespace)] as const;
+        const resolved = await namespace;
+        try {
+          return [name, spec.read(resolved)] as const;
+        } catch (error) {
+          logger.error(undefined, "OMP SDK module contract mismatch", {
+            operation: "load-sdk",
+            stage: "bind-export",
+            moduleId: spec.id,
+            exportName: name,
+            reason: "incompatible-sdk-export",
+          });
+          throw error;
+        }
       }),
     ),
   ) as unknown as SdkModules;

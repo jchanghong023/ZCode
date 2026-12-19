@@ -38,27 +38,16 @@ class LoggingServerChannel<TContext> implements IServerChannel<TContext> {
     cancellationToken?: CancellationToken,
   ): Promise<T> {
     const start = performance.now();
-    try {
-      const result = await this.inner.call<T>(ctx, command, arg, cancellationToken);
-      const elapsed = (performance.now() - start).toFixed(1);
-      this.logger(`[rpc:call] ${this.channelName}.${command} OK (${elapsed}ms)`);
-      return result;
-    } catch (err) {
-      const elapsed = (performance.now() - start).toFixed(1);
-      this.logger(`[rpc:call] ${this.channelName}.${command} FAIL (${elapsed}ms)`, err);
-      throw err;
-    }
+    const result = await this.inner.call<T>(ctx, command, arg, cancellationToken);
+    const elapsed = (performance.now() - start).toFixed(1);
+    this.logger(`[rpc:call] ${this.channelName}.${command} OK (${elapsed}ms)`);
+    return result;
   }
 
   listen<T>(ctx: TContext, event: string, arg?: any): Event<T> {
-    try {
-      const result = this.inner.listen<T>(ctx, event, arg);
-      this.logger(`[rpc:listen] ${this.channelName}.${event} subscribed`);
-      return result;
-    } catch (err) {
-      this.logger(`[rpc:listen] ${this.channelName}.${event} FAIL`, err);
-      throw err;
-    }
+    const result = this.inner.listen<T>(ctx, event, arg);
+    this.logger(`[rpc:listen] ${this.channelName}.${event} subscribed`);
+    return result;
   }
 }
 
@@ -115,7 +104,7 @@ class LoggingChannel implements IChannel {
       return result;
     } catch (err) {
       const elapsed = (performance.now() - start).toFixed(1);
-      this.logger(`[rpc:call] ${this.channelName}.${command} → FAIL (${elapsed}ms)`, err);
+      this.logger(`[rpc:call] ${this.channelName}.${command} → FAIL (${elapsed}ms)`);
       throw err;
     }
   }

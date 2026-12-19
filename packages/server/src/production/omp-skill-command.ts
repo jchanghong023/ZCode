@@ -40,9 +40,9 @@ export interface OmpInputSession {
   prompt(text: string, options: { images?: ImageInput[]; throwOnDrop: boolean }): Promise<boolean>;
   steer(
     text: string,
-    images?: ImageInput[],
-    options?: { onPromptQueued: OnPromptQueued },
-  ): Promise<void>;
+    images: ImageInput[] | undefined,
+    options: { onPromptQueued: OnPromptQueued; isStillCurrent: () => boolean; reportAdmission: true },
+  ): Promise<boolean>;
   buildUserSkillPrompt(
     skill: OmpSkill,
     input: { args: string; prompt?: string },
@@ -186,7 +186,13 @@ export class OmpInputDispatch {
       }
     };
     if (input.skillName === undefined) {
-      await this.session.steer(input.prompt, input.images, { onPromptQueued });
+      // SDK 准备附件时可能跨过停止或回合切换；在 SDK 实际入队前再次校验，不能在清队后落入旧回合。
+      const admitted = await this.session.steer(input.prompt, input.images, {
+        onPromptQueued,
+        isStillCurrent: () => !this.signal.aborted && isCurrent() && this.session.isStreaming === true,
+        reportAdmission: true,
+      });
+      if (!admitted) throw new Error("OMP input was dropped before steering admission.");
       return;
     }
     await submitOmpSkillCommand(

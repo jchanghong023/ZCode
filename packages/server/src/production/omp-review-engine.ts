@@ -6,7 +6,8 @@ import type { OmpModelCatalogue } from "./omp.js";
 import type { OmpRoleSettings, OmpSessionManager, SdkModules } from "./omp-sdk.js";
 import { openNativeReviewJournal, runNativeReview, type OmpReviewRequest } from "./omp-review.js";
 import { modelUnavailable, reviewNotRecoverable } from "./omp-errors.js";
-import { sameJournal, type OmpSubagents } from "./omp-subagents.js";
+import type { OmpSubagents } from "./omp-subagents.js";
+import { sameJournal } from "./omp-child-journal.js";
 import { actualChildModel } from "./omp-native-events.js";
 import { projectTranscript } from "./tui-chat-history.js";
 

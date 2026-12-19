@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -115,6 +115,13 @@ it("lists real SDK accounts and reuses the SDK cache on immediate demand refresh
       if (path === "/api/monitor/usage/model-usage") return Response.json({});
       if (path !== "/api/monitor/usage/quota/limit") return new Response(null, { status: 404 });
       const key = request.headers.get("authorization");
+      if (key === "synthetic-zcode-usage-rejected") {
+        probes.push(key);
+        return new Response("synthetic-private-quota-body", {
+          status: 401,
+          statusText: "synthetic-private-quota-status",
+        });
+      }
       if (key !== "synthetic-zcode-usage-a" && key !== "synthetic-zcode-usage-b") {
         return new Response(null, { status: 403 });
       }
@@ -139,6 +146,7 @@ it("lists real SDK accounts and reuses the SDK cache on immediate demand refresh
       root,
       join(directory, "credentials.sqlite"),
       issuer.url.origin,
+      directory,
     ], { stdout: "pipe", stderr: "pipe" });
     const [exitCode, stdout, stderr] = await Promise.all([
       child.exited,
@@ -151,7 +159,8 @@ it("lists real SDK accounts and reuses the SDK cache on immediate demand refresh
       ProviderUsageView
     >;
     expect(empty).toEqual({ accounts: [] });
-    expect(first.accounts).toHaveLength(2);
+    expect(first.accounts).toHaveLength(3);
+    expect(first.accounts.filter(({ status }) => status === "unavailable")).toHaveLength(1);
     expect(first.accounts[0]?.account).not.toBe(first.accounts[1]?.account);
     expect(first.accounts.map((account) => account.limits)).toEqual(expect.arrayContaining([
       expect.arrayContaining([
@@ -163,7 +172,16 @@ it("lists real SDK accounts and reuses the SDK cache on immediate demand refresh
       ]),
     ]));
     expect(refreshed).toEqual(first);
-    expect(probes.sort()).toEqual(["synthetic-zcode-usage-a", "synthetic-zcode-usage-b"]);
+    expect(probes.sort()).toEqual([
+      "synthetic-zcode-usage-a",
+      "synthetic-zcode-usage-b",
+      "synthetic-zcode-usage-rejected",
+    ]);
+    const log = await readFile(join(directory, "logs", "warn_aireq.log"), "utf8");
+    expect(log).toMatch(/\[omp-provider-usage[^\]]*\].*stage: 'request-report'.*code: '401'.*authentication-failed/);
+    expect(log).not.toContain("synthetic-zcode-usage-rejected");
+    expect(log).not.toContain("synthetic-private-quota");
+    expect(log).not.toContain(issuer.url.origin);
   } finally {
     await issuer.stop(true);
     await rm(directory, { recursive: true, force: true });

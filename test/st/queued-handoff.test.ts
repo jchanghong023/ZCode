@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -13,6 +14,9 @@ import { sharedPublicationPrefix } from "../../packages/server/src/aireq/project
 import { openProduction } from "../../packages/server/src/aireq/production-store.js";
 import type { RequirementListSnapshot } from "../../packages/server/src/aireq/requirement-list-transfer.js";
 import { AIReqService } from "../../packages/server/src/aireq/service.js";
+import { withAIReqIdentity } from "../../packages/server/src/aireq/identity.js";
+import { applyWorkflowAction, settleDocumentReview } from "../../packages/server/src/aireq/workflow.js";
+import { startServiceLogs } from "../../packages/server/src/production/service-logs.js";
 import { seedAnonymousAllowlist } from "../anonymous-allowlist.js";
 
 it("项目交接真实排队：固定受理目录，在前一轮传输完成后读取最新正文", async () => {
@@ -260,6 +264,95 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       published.every((snapshot) => readEntry(snapshot, draftOnly)?.requirementsMarkdown === undefined),
     ).toBe(true);
 
+    // 真实 SQLite 写入和目录故障不能改动回执或工作流；诊断不能依赖 debug。
+    const failedDirectory = join(root, "private-directory-diagnostic");
+    await mkdir(failedDirectory);
+    await writeFile(join(failedDirectory, "docs"), "private-directory-contents");
+    const saveOperationId = randomUUID();
+    const saveCommitOperationId = randomUUID();
+    const confirmOperationId = randomUUID();
+    const reviewOperationId = randomUUID();
+    const settlementOperationId = randomUUID();
+    const secret = "private-trigger-diagnostic";
+    const faultValidation = await service.call(identity, "validateDocumentVersion", [target], queuedPage);
+    const faultConfirm = {
+      type: "confirmDocumentVersion" as const,
+      ...target,
+      snapshot: faultValidation.snapshot,
+      operationId: confirmOperationId,
+    };
+    const faultReview = {
+      type: "reviewDocuments" as const,
+      ...target,
+      agent: "requirements" as const,
+      operationId: reviewOperationId,
+    };
+    const stopLogs = startServiceLogs(root);
+    try {
+      await expect(service.call(administrator, "projects.saveRepository", [{
+        projectId: target.projectId, workDirectory: failedDirectory, repositoryUrl: "",
+        defaultBranch: "", expectedRevision: 1, operationId: saveOperationId,
+      }], queuedPage)).rejects.toThrow("项目目录已被文件或软链接占用");
+      const oldWorkflow = store.get("workflow");
+      const oldSettings = store.get("repositories");
+      store.db.exec(`CREATE TRIGGER reject_business_receipt BEFORE INSERT ON records
+        WHEN NEW.name LIKE 'command-receipt:%' OR NEW.name LIKE 'repository-receipt:%'
+        BEGIN SELECT RAISE(ABORT, '${secret}'); END`);
+      try {
+        await expect(service.call(administrator, "projects.saveRepository", [{
+          projectId: target.projectId, workDirectory: join(root, "private-uncommitted-directory"),
+          repositoryUrl: "", defaultBranch: "", expectedRevision: 1, operationId: saveCommitOperationId,
+        }], queuedPage)).rejects.toThrow(secret);
+        expect(store.get("repositories")).toEqual(oldSettings);
+        await expect(service.call(identity, "command", [faultConfirm, {}, 0], queuedPage))
+          .rejects.toThrow(secret);
+        await expect(service.call(identity, "command", [faultReview, {}, 0], queuedPage))
+          .rejects.toThrow(secret);
+        expect(store.get("workflow")).toEqual(oldWorkflow);
+      } finally {
+        store.db.exec("DROP TRIGGER reject_business_receipt");
+      }
+
+      // 直接结算真实登记记录，验证事务失败，不启动模型或替换原生执行器。
+      const { review } = withAIReqIdentity(identity, () =>
+        applyWorkflowAction({ ...faultReview, operationId: settlementOperationId }, {}),
+      );
+      expect(review).toBeDefined();
+      const registered = store.get("workflow");
+      store.db.exec(`CREATE TRIGGER reject_settlement BEFORE INSERT ON records
+        WHEN NEW.name = 'workflow'
+        BEGIN SELECT RAISE(ABORT, '${secret}'); END`);
+      try {
+        expect(() => settleDocumentReview(review!, "completed", "private-review-report", settlementOperationId))
+          .toThrow(secret);
+        expect(store.get("workflow")).toEqual(registered);
+      } finally {
+        store.db.exec("DROP TRIGGER reject_settlement");
+      }
+      settleDocumentReview(review!, "failed", "", settlementOperationId);
+    } finally {
+      stopLogs?.();
+    }
+    const warnings = await readFile(join(root, "logs", "warn_aireq.log"), "utf8");
+    const errors = await readFile(join(root, "logs", "error_aireq.log"), "utf8");
+    const warningLines = warnings.split("\n");
+    expect(warningLines.find((line) => line.includes(saveOperationId)))
+      .toMatch(/projects\.saveRepository.*prepare-directory.*directory-occupied/);
+    expect(warningLines.find((line) => line.includes(saveCommitOperationId)))
+      .toMatch(/projects\.saveRepository.*commit.*SQLITE_CONSTRAINT/);
+    expect(warningLines.find((line) => line.includes(confirmOperationId)))
+      .toMatch(/confirmDocumentVersion.*commit.*SQLITE_CONSTRAINT/);
+    expect(warningLines.find((line) => line.includes(reviewOperationId)))
+      .toMatch(/reviewDocuments.*commit.*SQLITE_CONSTRAINT/);
+    expect(errors.split("\n").find((line) => line.includes(settlementOperationId)))
+      .toMatch(/settleDocumentReview.*commit.*SQLITE_CONSTRAINT/);
+    for (const value of [
+      secret, identity.employeeId, administrator.employeeId, "private-directory-diagnostic",
+      "private-uncommitted-directory", "private-directory-contents", "private-review-report", currentBody.trim(),
+    ]) {
+      expect(warnings + errors).not.toContain(value);
+    }
+
     // 等待结束后 V2 定版，下一次交接才取到新定版正文。
     const nextValidation = await service.call(
       identity,
@@ -276,7 +369,7 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
           type: "confirmDocumentVersion",
           ...target,
           snapshot: nextValidation.snapshot,
-          operationId: "confirm-handoff-v2",
+          operationId: confirmOperationId,
         },
         {},
         0,

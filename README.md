@@ -12,7 +12,7 @@
 
 ## 环境与安装
 
-- Bun **1.4.4**，由 `mise.toml` 固定；JavaScript／TypeScript 工具统一由 Bun 执行。
+- Bun：Windows **1.5.0**，Linux **1.4.4**，均由 `mise.toml` 固定；JavaScript／TypeScript 工具统一由 Bun 执行。
 - pnpm **10.33.2**，由 `package.json` 固定，用于 workspace 依赖管理，不要求安装 Node.js 或全局 pnpm。
 
 ```bash
@@ -51,13 +51,13 @@ bun run prod
 | `--use-clouddragon`、`ZCODE_CLOUDDRAGON_MODE` | `useClouddragon`，默认 `false` |
 | `--append-admin` | `appendAdmins` 字符串列表 |
 
-原 `-P glm` 改写为 `profile: glm`。源码生产、离线前台和系统服务均默认启用 OMP 浏览器和计算机工具。设为 `computer: false` 并重启可关闭；启动输出显示状态，不改写 OMP 配置。只在可信环境开启。Windows 服务不能直接操作登录用户的桌面。开发使用隔离的本地模型，忽略 `profile`、`computer`、`dataDir`、`workspace`。
+原 `-P glm` 改写为 `profile: glm`。生产默认启用 OMP 浏览器和计算机工具。设为 `computer: false` 并重启可关闭；启动输出显示状态，不改写 OMP 配置。只在可信环境开启。开发使用隔离的本地模型，忽略 `profile`、`computer`、`dataDir`、`workspace`。
 
 生产入口只运行黄区或红区后端；开发与发布使用同一服务和真实 **OMP SDK**。两区均从 `/` 进入 AIReq，从 `/chat` 进入个人聊天。本地开发默认读取 `.zcode-runtime/sdk/omp-sdk-win32-x64.zip` 或 `.zcode-runtime/sdk/omp-sdk-linux-x64.zip`，也可通过 `OMP_SDK_ZIP` 指定归档路径、`OMP_SDK_SHA256` 指定校验值。发布版使用由同一类 SDK ZIP 编入的运行时，解压应用包即可启动。部署的模型和凭据沿用本机 OMP TUI 配置。
 
-开发启动首次遇到新的 ZIP 时，会按归档内的锁文件准备依赖并生成 SDK 资源，需要本机已有依赖缓存或可访问包源。相同 SHA-256 的后续启动复用已准备的缓存；发布包启动无需这一步。
+SDK 清单的 Bun 版本必须与运行的 Bun 完全一致。已有匹配的本地归档时可直接通过 `OMP_SDK_ZIP` 指定。开发启动首次遇到新的 ZIP 时，会按归档内的锁文件准备依赖并生成 SDK 资源，需要本机已有依赖缓存或可访问包源。相同 SHA-256 的后续启动复用已准备的缓存；发布包启动无需这一步。
 
-更新 Windows x64 的开发 SDK 时，先停止使用该 SDK 的本地进程，再在仓库根目录运行 `bun run updateOmpSdk`。命令从 [OMP SDK 发行页](https://cnb.cool/jchanghong/bin/-/releases) 获取 Windows x64 附件和发布方的 SHA-256，校验后原位替换 `.zcode-runtime/sdk/omp-sdk-win32-x64.zip`，并清理旧 Windows x64 SDK 的解包缓存。下载或摘要校验失败时保留原 ZIP。用默认路径启动时，`bun run dev` 和 `bun run prod` 下次启动就会共享更新后的 SDK。如果终端曾显式设置 `OMP_SDK_ZIP` 或 `OMP_SDK_SHA256`，使用默认路径前清除这些覆盖值。
+[OMP SDK 发行页](https://cnb.cool/jchanghong/bin/-/releases)提供匹配当前 Windows Bun 版本的 x64 归档时，可先停止使用该 SDK 的本地进程，再在仓库根目录运行 `bun run updateOmpSdk`。命令用发布方的 SHA-256 校验附件，校验后原位替换 `.zcode-runtime/sdk/omp-sdk-win32-x64.zip`，并清理旧 Windows x64 SDK 的解包缓存。下载或摘要校验失败时保留原 ZIP。用默认路径启动时，`bun run dev` 和 `bun run prod` 下次启动就会共享更新后的 SDK。如果终端曾显式设置 `OMP_SDK_ZIP` 或 `OMP_SDK_SHA256`，使用默认路径前清除这些覆盖值。
 
 云龙是独立外部依赖，黄区按环境使用公司 CLI 或离线 mock CLI。单独运行离线 CLI 要操作对应黄区数据时，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 为该实例数据目录里的 `clouddragon.sqlite`。黄区项目开发、测试和管理员可直接在工作台提交需求。正式云龙的删除命令与回执**待正式确认**，删除入口禁用并说明原因；目前仅独立离线云龙支持删除。
 
@@ -111,33 +111,29 @@ PowerShell 先设置 `$env:ZCODE_WEB_STATIC_ROOT = (Resolve-Path packages/web/di
 
 ### 服务离线 ZIP
 
-在目标平台的 x64 构建机上，使用该平台的 OMP SDK ZIP 及其 SHA-256 构建。Windows 使用系统自带的 `tar.exe` 和 Windows PowerShell 5.1（编译 SCM 服务宿主）；Linux 使用 `zip` 和 `unzip`。SDK 方的构建脚本需要能够获取其锁定的依赖。Windows 和 Linux 发布同一应用版本时，应选用同一 OMP 版本。
+在目标平台的 x64 构建机上，使用该平台的 OMP SDK ZIP 及其 SHA-256 构建。Windows 使用系统自带的 `tar.exe` 和 .NET Framework 4.x 编译器；Linux 使用 `zip` 和 `unzip`。SDK 方的构建脚本需要能够获取其锁定的依赖，归档清单的 Bun 版本必须与该平台的构建工具链一致。
 
 ```sh
 bun run build:prod <omp-sdk.zip> <sha256> [output.zip] [--web-dist <前端构建目录>]
 ```
 
+Windows x64 发布必须使用 Bun 1.5.0 将 `aireq.exe` AOT 编译为机器码；失败时不生成普通版。编译对象是宿主，不需要专门的 AOT SDK ZIP。
+
 输出 ZIP 不能指向输入的 SDK 归档。在 Windows 等不区分文件名大小写的环境中，仅改变文件名大小写也会被拒绝，原归档保持不变。
 
-默认生成 `dist/aireq-<版本>-win32-x64.zip` 或 `dist/aireq-<版本>-linux-x64.zip`。可先执行一次 `bun run build:web`，将同一份 `packages/web/dist` 作为两次打包的 `--web-dist` 输入。解压后只有两个文件：主程序（Windows 为 `aireq.exe`，Linux 为 `aireq`）和由仓库模板生成的 `aireq.yaml`。程序内置 Bun、OMP SDK、Web 页面和许可声明，直接提供 `/` 和 `/chat`；用 `--licenses` 查看声明。
+默认生成 `dist/aireq-<版本>-win32-x64.zip` 或 `dist/aireq-<版本>-linux-x64.zip`。可先执行一次 `bun run build:web`，将同一份 `packages/web/dist` 作为两次打包的 `--web-dist` 输入。包内有主程序（Windows 为 `aireq.exe`，Linux 为 `aireq`）和由仓库模板生成的 `aireq.yaml`；Windows 另有 `aireq-desktop-launcher.exe`。主程序内置 Bun、OMP SDK、网页和许可声明。
 
-首次部署直接编辑包内 `aireq.yaml`，显式指定程序目录外的 `dataDir`。前台运行 `.\aireq.exe`（Windows）或 `./aireq`（Linux），也可用 `--config <路径>`。网页、HTTP API 和 WebSocket 共用 `apiPort`（默认 9336），不得填写 `webPort`。升级先解压到新目录，停服后只替换主程序，切勿将 ZIP 直接覆盖到原目录。更换服务注册格式前先用原程序卸载服务，保留数据，再重新安装。
+首次部署编辑包内 `aireq.yaml`，显式指定程序目录外的 `dataDir`。网页、HTTP API 和 WebSocket 共用 `apiPort`（默认 9336），不得填写 `webPort`。升级先解压到新目录，停止实例后替换可执行文件，保留原配置和数据。
 
 `aireq.exe clouddragon project list` 或 `./aireq clouddragon project list` 独立操作离线云龙，设置 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向目标 `dataDir` 下的 `clouddragon.sqlite`。`--version` 显示应用与 SDK 版本。
 
-### 系统服务与开机自启
+### Windows 登录启动
 
-仅允许管理员修改程序、静态资源、配置及其父目录。为服务账号准备可读配置和可写数据、工作目录。Windows 自动选择当前桌面会话的非内置用户（包括管理员组成员），Linux 使用发起 sudo 的普通用户。使用管理员组成员时，服务和 AI 工具可能拥有管理员权限；个人 Chat 无登录保护，只在可信访问范围部署。Windows SCM 通过系统 PowerShell 在内存加载主程序中的服务宿主，不释放辅助程序。需要 .NET Framework 4.x 和 Windows PowerShell 5.1。安装时在系统提示中输入当前账号的登录密码（不是 PIN），由系统安装器按需准备“作为服务登录”权限。正常启动不重复询问；账号密码更改后须更新服务凭据。Linux 需要系统级 systemd。后台使用服务账号的 OMP 配置。Git、MCP 和公司 CLI 也须对该账号可用。
+用 `Win+R` 打开 `shell:startup`，将 `aireq-desktop-launcher.exe` 的快捷方式放入该目录。之后可在「设置 → 应用 → 启动」开关。启动器在当前用户的桌面会话无窗口运行，读取同目录的 `aireq.yaml`，运行日志在 `dataDir/logs/`。关闭开关只影响以后登录。
 
-管理员 PowerShell：
+### Linux 系统服务
 
-```powershell
-.\aireq.exe install --config D:\aireq\yellow.yaml
-.\aireq.exe start --config D:\aireq\yellow.yaml
-.\aireq.exe status --config D:\aireq\yellow.yaml
-```
-
-Linux：
+使用系统级 systemd，安装绑定发起 sudo 的普通用户。该用户须有可读配置和可写数据、工作目录；后台使用该用户的 OMP 配置。个人 Chat 无登录保护，只在可信访问范围部署。
 
 ```sh
 sudo ./aireq install --config /etc/aireq/red.yaml
@@ -159,7 +155,9 @@ Bun 和 Vite 直接消费 workspace 源码。跨包导入使用包 manifest 的�
 
 ## 测试
 
-前端 UT（`test/ut/`，含服务端独立逻辑与部署脚本）运行 `bun run test:ut`。浏览器验收 `bun run test:e2e` 使用真实无头 Chromium，通过与手工相同的 `bun run dev` 启动黄区和红区，动态分配四个互不相同的 Web/API 端口并通过 CLI 显式传入；应用数据隔离，模型及配置与手工开发相同。
+前端、后端、共享逻辑和工程脚本的[单元测试](docs/testing/unit-test-quality.md)运行 `bun run test:ut`。每轮在终端输出覆盖率，并生成 `.tmp/ut-coverage/index.html`。用例失败，或行、语句、函数、分支任一项全局覆盖率低于 90%，命令均失败。
+
+浏览器验收 `bun run test:e2e` 使用真实无头 Chromium，通过与手工相同的 `bun run dev` 启动黄区和红区，动态分配四个互不相同的 Web/API 端口并通过 CLI 显式传入；应用数据隔离，模型及配置与手工开发相同。
 
 未设置 `ST_BASE_URL` 时，`bun run test:st` 自动在两个不同的动态回环端口启动隔离的黄区和红区后端，不启动 Vite。它使用整机共用的 `127.0.0.1:9337` VidaiMock，不读真实模型凭据；结束时只停止本轮启动的后端并清理本轮临时目录，不停止共用模型或开发者进程。未指定文件和夹具清单（`ST_FILE_JSON`、`ST_FIXTURES_FILE`）时，自动启动用本轮隔离目录生成定向验收所需的文件、媒体、技能和离线云龙业务夹具；完整的两轮外部验收仍须单独准备业务数据。E2E 和 ST 均不使用 `9332`–`9337` 作为应用端口，也不共用应用端口或状态。
 

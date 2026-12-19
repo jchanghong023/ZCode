@@ -1,0 +1,193 @@
+import { appendFileSync, mkdirSync, readFileSync, writeSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { diagnosticError, setServiceLogVersion } from "@zcode/services/logger";
+
+const startupMarker = "AIReq-DIAGNOSTIC/1";
+
+function sourceVersion(): string {
+  // Bun 的后端 bundle 位于 dist/，比源码 production/ 入口少一级目录。
+  const manifest = new URL(
+    new URL(".", import.meta.url).pathname.endsWith("/dist/")
+      ? "../../../package.json"
+      : "../../../../package.json",
+    import.meta.url,
+  );
+  const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
+  return `aireq/${version} source`;
+}
+
+type Origin = "source-launcher" | "source-api" | "offline" | "managed-cli" | "managed-worker";
+type Stage =
+  | "entry"
+  | "config"
+  | "dirs"
+  | "dev-setup"
+  | "log-init"
+  | "log-flush"
+  | "sdk"
+  | "db"
+  | "model"
+  | "services"
+  | "listen"
+  | "notify"
+  | "runtime-state"
+  | "conflict"
+  | "manager"
+  | "shutdown"
+  | "api-spawn"
+  | "api-config-pipe"
+  | "api-exit"
+  | "web-spawn"
+  | "web-exit";
+
+const startupReasons = {
+  "invalid-cli-arguments": "INVALID_ARGUMENTS",
+  "invalid-yaml": "INVALID_YAML",
+  "duplicate-yaml-key": "DUPLICATE_YAML_KEY",
+  "invalid-configuration": "INVALID_CONFIG",
+  "config-unreadable": "CONFIG_UNREADABLE",
+  "config-permissions-invalid": "CONFIG_PERMISSIONS_INVALID",
+  "service-zone-mismatch": "SERVICE_ZONE_MISMATCH",
+  "service-conflict": "SERVICE_CONFLICT",
+  "service-not-installed": "SERVICE_NOT_INSTALLED",
+  "service-already-installed": "SERVICE_ALREADY_INSTALLED",
+  "service-not-ready": "SERVICE_NOT_READY",
+  "service-manager-required": "SERVICE_MANAGER_REQUIRED",
+  "service-process-mismatch": "SERVICE_PROCESS_MISMATCH",
+  "service-ownership-mismatch": "SERVICE_OWNERSHIP_MISMATCH",
+  "service-manager-command-failed": "SERVICE_MANAGER_COMMAND_FAILED",
+  "unexpected-child-exit": "UNEXPECTED_CHILD_EXIT",
+  "log-file-truncated": "LOG_FILE_TRUNCATED",
+} as const;
+
+type StartupReason = keyof typeof startupReasons;
+
+export class StartupError extends Error {
+  readonly commandExit?: number;
+
+  constructor(
+    readonly reason: StartupReason,
+    message: string,
+    options?: ErrorOptions & { commandExit?: number },
+  ) {
+    super(message, options);
+    this.commandExit = options?.commandExit;
+  }
+}
+
+function project(error: unknown): {
+  kind: string;
+  code?: string;
+  reason: string;
+  cause?: { code?: string; reason?: string };
+  commandExit?: number;
+} {
+  if (error instanceof StartupError) {
+    const cause = error.cause === undefined ? undefined : diagnosticError(error.cause);
+    return {
+      kind: "StartupError",
+      code: cause?.code ?? startupReasons[error.reason],
+      reason: error.reason,
+      cause: cause && { reason: cause.reason },
+      commandExit: error.commandExit,
+    };
+  }
+  if (error instanceof Error && error.cause instanceof StartupError) return project(error.cause);
+  const { causeCode, causeReason, ...detail } = diagnosticError(error);
+  return { ...detail, cause: { code: causeCode, reason: causeReason } };
+}
+
+function persist(line: string) {
+  const windows = process.platform === "win32";
+  const state = windows ? process.env.LOCALAPPDATA : process.env.XDG_STATE_HOME;
+  const directory = join(
+    state && isAbsolute(state)
+      ? state
+      : windows
+        ? join(homedir(), "AppData", "Local")
+        : join(homedir(), ".local", "state"),
+    windows ? "AIReq" : "aireq",
+  );
+  mkdirSync(directory, { mode: 0o700, recursive: true });
+  appendFileSync(join(directory, "startup.log"), line, { mode: 0o600 });
+}
+
+export class StartupDiagnostics {
+  stage: Stage = "entry";
+  operation: "start" | "install" | "status" | "stop" | "uninstall" = "start";
+  private reported = false;
+
+  constructor(
+    public origin: Origin,
+    private readonly version = sourceVersion(),
+  ) {
+    setServiceLogVersion(version);
+  }
+
+  failure(error: unknown): void {
+    if (this.reported) return;
+    this.reported = true;
+    this.write(this.stage, error);
+  }
+
+  write(
+    stage: Stage,
+    error: unknown,
+    child?: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | null },
+  ): void {
+    const detail = project(error);
+    // 固定字段和受控枚举。Windows 桌面启动器只收集符合该行协议的诊断，不收集普通 stderr。
+    const line = `${[
+      startupMarker,
+      new Date().toISOString(),
+      `version=${this.version}`,
+      `origin=${this.origin}`,
+      `operation=${stage === "log-init" || stage === "log-flush" ? "write-log" : this.operation}`,
+      `stage=${stage}`,
+      `pid=${process.pid}`,
+      `kind=${detail.kind}`,
+      `reason=${detail.reason}`,
+      ...(detail.code ? [`code=${detail.code}`] : []),
+      ...(detail.cause?.reason ? [`causeReason=${detail.cause.reason}`] : []),
+      ...(detail.cause?.code ? [`causeCode=${detail.cause.code}`] : []),
+      ...(detail.commandExit !== undefined ? [`commandExit=${detail.commandExit}`] : []),
+      ...(child?.pid ? [`childPid=${child.pid}`] : []),
+      ...(child?.exit != null ? [`exit=${child.exit}`] : []),
+      ...(child?.signal ? [`signal=${child.signal}`] : []),
+    ].join("\t")}\n`;
+    // 同步写，退出前也可落盘；独立文件坏掉时仍交给桌面启动器或终端采集。
+    if (this.origin !== "managed-worker") {
+      try {
+        persist(line);
+      } catch {
+        // stderr 是独立出口。
+      }
+    }
+    this.stderr(line);
+  }
+
+  // 配置 CLI 的详细提示仍然给操作者，但不进入独立诊断或 systemd journal。
+  printCliError(error: unknown): void {
+    if (
+      this.origin !== "managed-worker" &&
+      (this.stage === "config" || this.stage === "dirs" || this.origin === "managed-cli") &&
+      error instanceof Error
+    ) {
+      // 配置中的换行不能伪造另一条启动器协议记录；保留普通 CLI 文案。
+      const message =
+        this.origin === "managed-cli"
+          ? error.message
+          : error.message.replaceAll("\r", "\\r").replaceAll("\n", "\\n");
+      this.stderr(`${message}\n`);
+    }
+  }
+
+  private stderr(line: string): void {
+    try {
+      writeSync(2, line);
+    } catch {
+      // 诊断出口不能改变启动/运行结果。
+    }
+  }
+}

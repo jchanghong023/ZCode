@@ -256,6 +256,8 @@ export function resolveMarkdownFileLink(
   if (
     workspacePath &&
     parsedTarget.path.startsWith("/") &&
+    // 显式 file URL 已经指向本机或共享目录，不能再按 Markdown 根相对路径拼接工作区。
+    !FILE_URL_PROTOCOL_RE.test(stripBalancedAssistantPathQuotes(href)) &&
     !isLikelyUnixAbsoluteFilePath(parsedTarget.path)
   ) {
     // 远程 workspace 常见 `/workspace`、`/repo` 这类非系统根目录。

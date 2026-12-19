@@ -24,21 +24,17 @@ const expectedArtifacts = [
   "packages/web/dist/chat/index.html",
 ];
 
-function readPinnedToolVersions() {
+function readPinnedBunVersion() {
   const miseConfigPath = resolve(rootDir, "mise.toml");
-  if (!existsSync(miseConfigPath)) {
-    return {};
-  }
+  if (!existsSync(miseConfigPath)) return undefined;
 
-  const miseConfig = readFileSync(miseConfigPath, "utf8");
-  // Bun 固定版本从 mise.toml 读取；pnpm 固定版本归 packageManager 所有。
-  const bun = miseConfig.match(/^\s*bun\s*=\s*"([^"]+)"/m)?.[1]?.trim();
-  return { bun };
+  const { tools } = Bun.TOML.parse(readFileSync(miseConfigPath, "utf8"));
+  const platform = process.platform === "win32" ? "windows" : "unix";
+  return tools?.bun?.find(({ os }) => os.includes(platform))?.version;
 }
 
 function assertToolchain() {
-  const pinned = readPinnedToolVersions();
-  const expectedBun = pinned.bun;
+  const expectedBun = readPinnedBunVersion();
   if (!expectedBun) {
     throw new Error("mise.toml 缺少固定 Bun 版本；请恢复 [tools] bun 配置后重试。");
   }

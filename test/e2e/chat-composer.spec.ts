@@ -479,6 +479,15 @@ test("@ 打开文件提及，持续输入相对路径并按项目搜索", async 
   await expect(panel).toBeHidden();
   await expect(chat.composer.locator('[data-mention-category="files"]')).toHaveText(filename);
   await expect(chat.composer).toHaveText(filename);
+  if (!isMobile) {
+    await chat.composer.press("Home");
+    await page.keyboard.insertText("查看 ");
+    await expect(chat.composer).toHaveText(`查看 ${filename}`);
+    await page.keyboard.press("Alt+ArrowRight");
+    await page.keyboard.insertText("说明");
+    await expect(chat.composer.locator('[data-mention-category="files"]')).toHaveText(filename);
+    await expect(chat.composer).toHaveText(`查看 ${filename} 说明`);
+  }
   expect(sends).toEqual([]);
 
   await applyProject(page, chat, isMobile, second);
@@ -504,7 +513,10 @@ test("@ 打开文件提及，持续输入相对路径并按项目搜索", async 
   expect(sends).toEqual(["createSession"]);
 });
 
-test("@ 文件提及跳过版本控制、依赖和缓存目录，保留相似目录和同名文件", async ({ page, isMobile }) => {
+test("@ 文件提及跳过版本控制、依赖和缓存目录，保留相似目录和同名文件", async ({
+  page,
+  isMobile,
+}) => {
   const project = await createProject();
   const fixtures = [
     ["src", "mention-scan-source.txt"],

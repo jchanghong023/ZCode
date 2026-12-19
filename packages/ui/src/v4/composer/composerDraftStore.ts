@@ -317,8 +317,13 @@ export function clearV4ComposerDraft(
   workspaceIdentity: string | undefined,
   scopeId: string,
   scope?: ComposerScope,
+  pageOnly = false,
 ) {
   const key = draftStorageKey(workspacePath, workspaceIdentity, scopeId, scope);
+  if (pageOnly) {
+    pageDrafts.delete(pageDraftKey(key, scopeId));
+    return true;
+  }
   const file = readDraftFile(key);
   const hadDraft = Boolean(file.scopes[scopeId]);
   delete file.scopes[scopeId];

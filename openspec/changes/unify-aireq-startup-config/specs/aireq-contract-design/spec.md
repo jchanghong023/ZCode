@@ -9,14 +9,14 @@
 - **WHEN** Web 建立原生会话订阅
 - **THEN** 只订阅 conversation，不订阅 sessions-index 或 workspace-config。
 
-#### Scenario: 两文件离线部署
+#### Scenario: 离线部署
 
 - **WHEN** 在 Windows 或 Linux 解压离线 ZIP
-- **THEN** 仅有 aireq.exe 或 aireq 和 aireq.yaml，不含构建机实际配置；主程序直接提供内嵌网页及 --licenses，不解压网页或辅助程序；系统服务无需另发宿主，升级只替换主程序并保留配置。
+- **THEN** Windows 包包含主程序、无窗口启动器和配置模板，Linux 包只含主程序和配置模板；均不包含构建机配置，不解压网页资产。升级保留配置。
 
 **发布边界的适用规则与边界**
 
-服务按 Windows x64、Linux x64 分别发布离线 ZIP，在对应平台用同版本 OMP SDK 和 Bun 编译。ZIP 根目录 SHALL 只有平台主程序和从仓库模板生成的 aireq.yaml。宿主按同源 HTTP 提供两个 Web 入口，独立于解压目录保存各区的持久数据。
+服务按 Windows x64、Linux x64 分别发布离线 ZIP，在对应平台用同版本 OMP SDK 和 Bun 编译。ZIP 根目录 SHALL 含平台主程序和从仓库模板生成的 aireq.yaml，Windows 另含无窗口启动器。宿主按同源 HTTP 提供两个 Web 入口，独立于解压目录保存各区的持久数据。
 
 离线包前台与系统服务按启动配置中的 `apiPort` 共用一个网页、HTTP API 和 WebSocket 监听端口，默认 9336，不接受 `webPort`。服务注册的文件绑定和故障处理见[统一启动配置](../aireq-startup-config/spec.md)。
 
@@ -44,7 +44,7 @@ Web 两个入口均不装配桌面 `browser-use` 浏览器操作服务、`extens
 
 ### Requirement: 生产启动统一控制浏览器和计算机操作
 
-源码生产、离线前台和系统服务 SHALL 根据所选配置中的 `computer` 布尔值统一设置本次 OMP 会话的浏览器和计算机操作初始状态，覆盖原配置但不写入持久配置，并在启动输出中显示两项状态。所有生产入口均默认开启；开发保持关闭，Windows 服务不跨系统会话操作登录桌面。
+源码生产、离线前台和系统服务 SHALL 根据所选配置中的 `computer` 布尔值统一设置本次 OMP 会话的浏览器和计算机操作初始状态，覆盖原配置但不写入持久配置，并在启动输出中显示两项状态。所有生产入口均默认开启；开发保持关闭，Windows 登录启动器与用户处于同一桌面会话。
 
 #### Scenario: 指定参数
 

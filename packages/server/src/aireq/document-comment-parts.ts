@@ -5,6 +5,7 @@ import {
   type AIReqRequirementComment,
 } from "@zcode/services/aireq";
 import { businessRule } from "./errors.js";
+import { withCloudDragonDiagnostic } from "./clouddragon.js";
 import { readConfirmedRequirementSnapshot } from "./document-versions.js";
 import { getEmployeeId } from "./identity.js";
 import { productionStore } from "./production-store.js";
@@ -88,5 +89,7 @@ export async function addDocumentCommentPart(
       partCount: parts.length,
     } satisfies BatchRecord);
   }
-  return addComment(scope, parts[part.part - 1]!);
+  return withCloudDragonDiagnostic({ batchId: part.batchId, part: part.part, source: "manual" },
+    () => addComment(scope, parts[part.part - 1]!),
+  );
 }

@@ -126,6 +126,19 @@ export interface OmpSessionCommands {
 }
 
 export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
+  discoverAuthStorage?(
+    agentDir: undefined,
+    options: {
+      cwd: string;
+      settings: OmpRoleSettings;
+      authStorageOptions: {
+        usageLogger: {
+          debug(message: string, meta?: Record<string, unknown>): void;
+          warn(message: string, meta?: Record<string, unknown>): void;
+        };
+      };
+    },
+  ): Promise<{ close(): void }>;
   VibeSessionRegistry: {
     global(): DocumentVibeRegistry & { hasActiveWork(scope: VibeScope): boolean };
   };
