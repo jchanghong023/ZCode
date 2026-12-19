@@ -31,7 +31,7 @@ if ($LASTEXITCODE -ne 0) { throw 'ZIP 清单读取失败' }
 
 1. 用 `Get-CimInstance Win32_Service` 查询 `aireq-yellow`、`aireq-red` 的 State、StartMode、StartName、ProcessId。结合已知安装目录、现有配置、服务日志和端口进程判断归属。当前 SCM 宿主不是直接的 EXE，不能把 PathName 中的 cmd 或 PowerShell 当成应用路径。需要时按 [Windows 注册解析](../../../packages/server/src/production/managed-service/windows.ts) 只读解析注册信息，不执行、不回显注册命令。
 2. 对已知程序用 `& $Exe status --config $Config` 记录原路径、区、实际账号、端口、数据和工作目录、原运行状态。**status 按配置路径匹配**，传错路径也会显示未安装，必须与 SCM 交叉核对。同名未知服务、注册无法识别、另一实例占端口或归属不明，不覆盖、不强杀。检查同一程序是否还有手动进程或计划任务；只处理明确授权迁移的那一项，不影响另一区。
-3. 已安装沿用现场目录，不因发现新 ZIP 就新建第二份；首次安装按用户指定目录，否则可选 `C:\AIREQ`。本机已有 `F:\AIREQ` 时优先核对它。示例布局：`$Root\app\aireq.exe`、`$Root\app\aireq.yaml`、`$Root\data`、`$Root\workspace`。把发布 ZIP 以唯一文件名放在 `$Root`，校验传输前后的 SHA-256。不要直接覆盖解压。
+3. 本机部署和升级默认使用 `D:\AIREQ`。已安装时先核对实际注册路径，未经明确授权不迁移、不新建第二份。其他机器首次安装按用户指定目录，否则可选 `C:\AIREQ`。示例布局：`$Root\app\aireq.exe`、`$Root\app\aireq.yaml`、`$Root\data`、`$Root\workspace`。把发布 ZIP 以唯一文件名放在 `$Root`，校验传输前后的 SHA-256。不要直接覆盖解压。
 4. 使用现成 ZIP 时，`$ZipHash` 取用户提供的可信摘要；没有时取源 ZIP 的 SHA-256，仅证明复制一致，不证明来源。只执行来自可信来源的包。技能目录为 `$SkillDir`，`$Root` 须已创建，`$TargetZip` 为目标机 ZIP。用 [暂存脚本](scripts/Stage-AIReqPackage.ps1) 验包。新旧 EXE 可能显示同一版本，比较文件摘要。
 
 ```powershell
