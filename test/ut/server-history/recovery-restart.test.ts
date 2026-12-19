@@ -1,33 +1,26 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  createDraftSession,
-  createHarness,
-  makeSession,
-  type Harness,
-} from "../server-native/helpers.js";
-
-let harness: Harness;
-
-beforeEach(() => {
-  harness = createHarness("chat");
-});
-
-afterEach(() => {
-  harness.cleanup();
-});
-
-function sessionOf(sessionId: string) {
-  const session = harness.runtime.sessions.get(sessionId);
-  if (!session) throw new Error(`missing session ${sessionId}`);
-  return session;
-}
+import { describe, expect, it, onTestFinished } from "vitest";
+import { createDraftSession, createHarness, makeSession } from "../server-native/helpers.js";
 
 describe("restart recovery of session lifecycle", () => {
-  it("a deleted session stays deleted after reopen and its delete receipt remains queryable", async () => {
+  it("restores a renamed draft and keeps its deleted neighbor gone while retaining the delete receipt", async () => {
+    const harness = createHarness();
+    onTestFinished(harness.cleanup);
     const keepId = await createDraftSession(harness, "sess-keep-restart", "cmd-kr-1");
     const dropId = await createDraftSession(harness, "sess-drop-restart", "cmd-dr-1");
 
-    const dropSession = sessionOf(dropId);
+    const renamed = await harness.send(
+      harness.envelope({
+        type: "sendText",
+        sessionId: keepId,
+        commandId: "cmd-rr-rename",
+        payload: { text: "/rename 重启保留标题" },
+      }),
+    );
+    expect(renamed.status).toBe("accepted");
+    const revisionBefore = harness.runtime.sessions.get(keepId)!.revision;
+    expect(revisionBefore).toBeGreaterThan(0);
+
+    const dropSession = harness.runtime.sessions.get(dropId)!;
     const deleted = await harness.send(
       harness.envelope({
         type: "deleteSession",
@@ -41,7 +34,12 @@ describe("restart recovery of session lifecycle", () => {
 
     harness.reopen();
 
-    expect(harness.runtime.sessions.has(keepId)).toBe(true);
+    const restored = harness.runtime.sessions.get(keepId);
+    if (!restored) throw new Error("renamed draft not restored");
+    expect(restored.meta).toEqual({ title: "重启保留标题", titleSource: "custom" });
+    expect(restored.revision).toBe(revisionBefore);
+    expect(restored.phase).toBe("draft");
+    expect(restored.workspaceRef.workspacePath).toBe(harness.workspace.workspacePath);
     expect(harness.runtime.sessions.has(dropId)).toBe(false);
     await expect(
       harness.service.subscribeConversationV4({
@@ -66,43 +64,17 @@ describe("restart recovery of session lifecycle", () => {
       commands: [{ sessionId: dropId, commandId: "cmd-dr-delete" }],
     });
     expect(query.results[0]?.result).toMatchObject({ status: "accepted" });
-  });
 
-  it("rename persists title, custom source and revision across reopen (chat slash rename)", async () => {
-    const sessionId = await createDraftSession(harness, "sess-rename-restart", "cmd-rr-1");
-    const ack = await harness.send(
+    const renamedAgain = await harness.send(
       harness.envelope({
         type: "sendText",
-        sessionId,
-        commandId: "cmd-rr-rename",
-        payload: { text: "/rename 重启保留标题" },
-      }),
-    );
-    expect(ack.status).toBe("accepted");
-    const before = sessionOf(sessionId);
-    const revisionBefore = before.revision;
-    expect(revisionBefore).toBeGreaterThan(0);
-
-    harness.reopen();
-
-    const restored = harness.runtime.sessions.get(sessionId);
-    if (!restored) throw new Error("session not restored");
-    expect(restored.meta).toEqual({ title: "重启保留标题", titleSource: "custom" });
-    expect(restored.revision).toBe(revisionBefore);
-    expect(restored.phase).toBe("draft");
-    expect(restored.workspaceRef.workspacePath).toBe(harness.workspace.workspacePath);
-
-    // The restored draft is still subscribable and renameable under a new command.
-    const renamed = await harness.send(
-      harness.envelope({
-        type: "sendText",
-        sessionId,
+        sessionId: keepId,
         commandId: "cmd-rr-rename-2",
         payload: { text: "/rename 重启后第二次" },
       }),
     );
-    expect(renamed.status).toBe("accepted");
-    expect(harness.runtime.sessions.get(sessionId)?.meta.title).toBe("重启后第二次");
+    expect(renamedAgain.status).toBe("accepted");
+    expect(harness.runtime.sessions.get(keepId)?.meta.title).toBe("重启后第二次");
   });
 
   it("aireq renameSession persists across reopen", async () => {

@@ -65,6 +65,7 @@ it("两屏前预取；大批前插按原轮次的相对位置补偿，且不重�
   expect(onLoadOlder).toHaveBeenCalledTimes(1);
   view.update({ loadingOlder: true });
   await act(async () => scroll(view.viewport, 390));
+  expect(view.viewport.getAttribute("data-loading-older")).toBe("true");
   expect(onLoadOlder).toHaveBeenCalledTimes(1);
   const anchor = '[data-row-id="102"]';
   await until(() => expect(view.viewport.textContent).toContain("问题 10"));
@@ -80,6 +81,8 @@ it("两屏前预取；大批前插按原轮次的相对位置补偿，且不重�
   );
   expect(view.viewport.scrollTop).toBe(2353);
   expect(bottomButton(view.container)).not.toBeNull();
+  expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  await act(async () => scroll(view.viewport, 390));
   expect(onLoadOlder).toHaveBeenCalledTimes(1);
 });
 

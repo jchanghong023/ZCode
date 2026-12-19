@@ -11,6 +11,18 @@ function actorFiller(run: WorkflowReplay, count: number) {
   for (let i = 0; i < count; i++) run.send("actor-created", { actor: ref("unassigned", i) });
 }
 
+let fullActorTable: WorkflowReplay | undefined;
+
+function replayWithFullActorTable(): WorkflowReplay {
+  if (!fullActorTable) {
+    const run = replay();
+    run.send("run-started");
+    actorFiller(run, maxActors);
+    fullActorTable = run;
+  }
+  return fullActorTable.fork();
+}
+
 function ask(actor: InstanceRef, ordinal = 0, phaseName = "Work") {
   return { actor, instance: ref("ask", ordinal), kind: "ask", phaseName };
 }
@@ -252,9 +264,7 @@ describe("workflow run seating at the display limit", () => {
   });
 
   it("rolls back a tentative zero-node actor eviction if there is no node seat, then activates after a read settles", () => {
-    const run = replay();
-    run.send("run-started");
-    actorFiller(run, maxActors);
+    const run = replayWithFullActorTable();
     for (let i = 0; i < maxNodes; i++) run.send("node-queued", world(i));
     const incoming = ref("overflow");
     run.send("actor-created", { actor: incoming, phaseName: "Incoming" });
@@ -303,9 +313,7 @@ describe("workflow run seating at the display limit", () => {
   });
 
   it("counts off-table cached results in each node's phase without double-counting their missing actor", () => {
-    const run = replay();
-    run.send("run-started");
-    actorFiller(run, maxActors);
+    const run = replayWithFullActorTable();
     const missing = ref("overflow");
     run.send("actor-created", { actor: missing, phaseName: "Birth" });
     run.send("node-settled", { ...ask(missing, 1, "First"), cached: true, outcome: "ok" });

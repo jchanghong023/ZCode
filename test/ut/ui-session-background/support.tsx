@@ -14,6 +14,7 @@ import {
   textRow,
 } from "../ui-session/fakeTransport.js";
 import { SessionHarness, makeFakeServices, until } from "../ui-session/harness.js";
+import { actCall } from "../web/harness.js";
 
 installDomStubs();
 
@@ -55,7 +56,7 @@ export async function mount(initial: ConversationSnapshot, props: Partial<Sessio
       </RemoteConversationAvailability>
     </SessionHarness>
   );
-  const view = render(node({}, true));
+  const view = await actCall(() => render(node({}, true)));
   await until(() => hasText(view.container, `父会话正文 ${initial.sessionId}`), "父会话正文已加载");
   return {
     ...view,

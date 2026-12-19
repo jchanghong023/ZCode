@@ -24,50 +24,36 @@ import {
 const SEND = "v4-composer-send";
 
 describe("SessionPane 输入与提交", () => {
-  it("外部写入确认后可在真实编辑器修改和撤销，送出的是撤销后的内容", async () => {
+  it("外部写入可编辑撤销；撤销后的原稿只提交一次，收到回执和权威用户行后不重复显示", async () => {
+    const initial = snapshot("edit-and-send");
     const onApplied = vi.fn();
-    const view = await mount(snapshot("edit-and-undo"), { onExternalTextInsertApplied: onApplied });
+    const { promise, resolve } = Promise.withResolvers<CommandAck>();
+    const view = await mount(initial, { onExternalTextInsertApplied: onApplied });
     const { container, transport } = view;
-    await view.type("保留原稿");
+    const original = "保留原稿";
+    transport.sendCommandImpl = () => promise;
+    await view.type(original);
     await until(() => onApplied.mock.calls.length === 1, "外部写入确认");
     expect(onApplied).toHaveBeenCalledWith(1);
     const editor = rootElement(container);
-    const tail = findTextNode(editor, "保留原稿");
+    const tail = findTextNode(editor, original);
     await selectDomRange(tail, tail.length, tail, tail.length);
     await typeText(container, "!");
-    expect(editor.textContent).toBe("保留原稿!");
+    expect(editor.textContent).toBe(`${original}!`);
     await key(editor, "z", { ctrlKey: true });
-    await until(() => editor.textContent === "保留原稿", "撤销草稿编辑");
+    await until(() => editor.textContent === original, "撤销草稿编辑");
     expect(transport.sentCommands).toEqual([]);
-    await click(button(container, SEND));
-    await until(() => editor.textContent === "", "接纳后清空编辑器");
-    expect(transport.sentCommands).toEqual([
-      expect.objectContaining({
-        type: "sendText",
-        sessionId: "edit-and-undo",
-        payload: expect.objectContaining({ text: "保留原稿" }),
-      }),
-    ]);
-  });
 
-  it("提交处理中拦截重复提交；回执清草稿，随后权威用户行只出现一次", async () => {
-    const initial = snapshot("single-send");
-    const { promise, resolve } = Promise.withResolvers<CommandAck>();
-    const view = await mount(initial);
-    const { container, transport } = view;
-    transport.sendCommandImpl = () => promise;
-    await view.type("只提交一次的消息");
-    const editor = rootElement(container);
     await click(button(container, SEND));
     await until(() => transport.sentCommands.length === 1, "发送进入传输边界");
-    expect(editor.textContent).toBe("只提交一次的消息");
+    expect(editor.textContent).toBe(original);
     expect(button(container, SEND).disabled).toBe(true);
     await click(button(container, SEND));
     expect(transport.sentCommands).toEqual([
       expect.objectContaining({
         type: "sendText",
         sessionId: initial.sessionId,
-        payload: expect.objectContaining({ text: "只提交一次的消息" }),
+        payload: expect.objectContaining({ text: original }),
       }),
     ]);
     const sent = transport.sentCommands[0];
@@ -85,7 +71,7 @@ describe("SessionPane 输入与提交", () => {
         window: [
           conversationRowSchema.parse(headerRow()),
           conversationRowSchema.parse(
-            userRow({ rowId: 2, sourceCommandId: sent.commandId, text: "只提交一次的消息" }),
+            userRow({ rowId: 2, sourceCommandId: sent.commandId, text: original }),
           ),
         ],
         firstRowId: 1,
@@ -95,7 +81,7 @@ describe("SessionPane 输入与提交", () => {
     await until(() => testId(container, "v4-row-2") !== null, "权威用户消息出现");
     const bubbles = container.querySelectorAll('[data-v4-user-input-bubble="true"]');
     expect(Array.from(bubbles, (bubble) => bubble.textContent)).toEqual([
-      expect.stringContaining("只提交一次的消息"),
+      expect.stringContaining(original),
     ]);
   });
 

@@ -150,8 +150,11 @@ describe("useWorkflowSettingsModelChoices：ready 目录", () => {
     });
   }
 
-  it("组装时徽标文案走注入 format；providerName 查表；会话名拼 provider 显示名", () => {
-    const { get } = ready([{ key: "g", items: [] }]);
+  it("目录提供分组、会话模型名与已列模型的思考档，退役模型不查档", () => {
+    const thought = { id: "opt-high" };
+    hoisted.resolveThought.mockImplementation(() => thought);
+    const listed = encodeCustomModelValue("prov", "model");
+    const { get } = ready([{ key: "g", items: [{ key: "k", value: listed, name: "x" }] }]);
     const choices = get();
     expect(choices.loading).toBe(false);
     expect(choices.catalogFailed).toBe(false);
@@ -168,14 +171,15 @@ describe("useWorkflowSettingsModelChoices：ready 目录", () => {
     expect(choices.sessionModelName).toBe("Prov/session-model");
     expect(choices.sessionModelItem.name).toBe("Prov/session-model");
     expect(choices.describe({ kind: "session" }).triggerLabel).toBe("Prov/session-model");
-  });
 
-  it("describe 已列出的模型：triggerLabel 拼显示名，thoughtOption 带当前档查询", () => {
-    const thought = { id: "opt-high" };
-    hoisted.resolveThought.mockImplementation(() => thought);
-    const listed = encodeCustomModelValue("prov", "model");
-    const { get } = ready([{ key: "g", items: [{ key: "k", value: listed, name: "x" }] }]);
-    const face = get().describe({
+    expect(choices.describe({ kind: "model", providerId: "gone", modelId: "old" })).toMatchObject({
+      unavailable: true,
+      thoughtOption: null,
+      triggerLabel: "old",
+    });
+    expect(hoisted.resolveThought).not.toHaveBeenCalled();
+
+    const face = choices.describe({
       kind: "model",
       providerId: "prov",
       modelId: "model",
@@ -195,17 +199,6 @@ describe("useWorkflowSettingsModelChoices：ready 目录", () => {
         currentValue: "high",
       }),
     );
-  });
-
-  it("describe 清单里找不到的模型：unavailable=true 且不给思考档（点下去也只会失败）", () => {
-    hoisted.resolveThought.mockImplementation(() => ({ id: "should-not-use" }));
-    const listed = encodeCustomModelValue("prov", "model");
-    const { get } = ready([{ key: "g", items: [{ key: "k", value: listed, name: "x" }] }]);
-    const face = get().describe({ kind: "model", providerId: "gone", modelId: "old" });
-    expect(face.unavailable).toBe(true);
-    expect(face.thoughtOption).toBeNull();
-    expect(face.triggerLabel).toBe("old");
-    expect(hoisted.resolveThought).not.toHaveBeenCalled();
   });
 
   it("目录读好但一个模型都没有：noCatalog=true，此时 describe 不判 unavailable", () => {

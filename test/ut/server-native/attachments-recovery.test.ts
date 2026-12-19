@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
 import {
@@ -6,9 +5,7 @@ import {
   createHarness,
   logicalFrames,
   makeActiveTurn,
-  makeSession,
   sha256Ref,
-  userRow,
   type Harness,
 } from "./helpers.js";
 
@@ -30,34 +27,24 @@ function target(sessionId: string) {
   };
 }
 
-function beginParams(sessionId: string, overrides: Record<string, unknown> = {}) {
-  const bytes = Buffer.from("hello-attachment");
-  return {
-    ...target(sessionId),
-    uploadId: "upload-1",
-    fileName: "note.txt",
-    mime: "text/plain",
-    totalBytes: bytes.length,
-    totalChunks: 2,
-    checksum: sha256Ref(bytes),
-    ...overrides,
-  };
-}
-
 const chunkA = Buffer.from("hello-attach");
 const chunkB = Buffer.from("ment");
 
-async function beginTwoChunk(sessionId: string, uploadId = "upload-1") {
+function beginParams(sessionId: string, uploadId = "upload-1") {
   const bytes = Buffer.concat([chunkA, chunkB]);
-  const params = {
+  return {
     ...target(sessionId),
     uploadId,
     fileName: "note.txt",
     mime: "text/plain",
     totalBytes: bytes.length,
     totalChunks: 2,
-    checksum: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+    checksum: sha256Ref(bytes),
   };
+}
+
+async function beginTwoChunk(sessionId: string, uploadId = "upload-1") {
+  const params = beginParams(sessionId, uploadId);
   await harness.service.attachmentBeginV4(params);
   return params;
 }
@@ -95,33 +82,10 @@ describe("attachment begin validation", () => {
       }),
     ).rejects.toThrow(/附件上传不存在/);
   });
-
-  it("resumes at the acknowledged chunk and rejects upload-id reuse with different metadata", async () => {
-    const sessionId = await createDraftSession(harness, "sess-att-resume", "cmd-att-resume-1");
-    const params = await beginTwoChunk(sessionId);
-    await harness.service.attachmentChunkV4({
-      ...target(sessionId),
-      uploadId: params.uploadId,
-      chunkIndex: 0,
-      dataBase64: chunkA.toString("base64"),
-    });
-    const resumed = await harness.service.attachmentBeginV4(params);
-    expect(resumed).toEqual({ state: "staging", nextChunkIndex: 1 });
-
-    await expect(
-      harness.service.attachmentBeginV4({ ...params, fileName: "other.txt" }),
-    ).rejects.toThrow(/上传编号已用于其他文件/);
-    await expect(
-      harness.service.attachmentBeginV4({
-        ...params,
-        checksum: sha256Ref(Buffer.from("different")),
-      }),
-    ).rejects.toThrow(/上传编号已用于其他文件/);
-  });
 });
 
 describe("attachment chunking and commit", () => {
-  it("enforces order, replay identity, base64, index and size limits", async () => {
+  it("validates, resumes and commits an ordered upload with idempotent replays", async () => {
     const sessionId = await createDraftSession(harness, "sess-att-chunk", "cmd-att-chunk-1");
     const params = await beginTwoChunk(sessionId);
     const chunk = (chunkIndex: number, bytes: Buffer) =>
@@ -150,6 +114,10 @@ describe("attachment chunking and commit", () => {
       }),
     ).rejects.toThrow(/不是有效 base64/);
 
+    const commit = () =>
+      harness.service.attachmentCommitV4({ ...target(sessionId), uploadId: params.uploadId });
+    await expect(commit()).rejects.toThrow(/尚未上传完整/);
+
     // Out-of-order chunk (skipping index 0).
     await expect(chunk(1, chunkB)).rejects.toThrow(/顺序或大小不符/);
     // Index beyond the declared chunk count.
@@ -159,14 +127,38 @@ describe("attachment chunking and commit", () => {
     // Identical replay of an accepted chunk is idempotent.
     await expect(chunk(0, chunkA)).resolves.toEqual({ nextChunkIndex: 1 });
     // Rewriting an accepted chunk with different bytes is refused.
-    await expect(chunk(0, Buffer.from("tampered!!!!"))).rejects.toThrow(/不能改写/);
+    const tampered = Buffer.from("tampered!!!!");
+    await expect(chunk(0, tampered)).rejects.toThrow(/不能改写/);
+    await expect(commit()).rejects.toThrow(/尚未上传完整/);
+    await expect(harness.service.attachmentBeginV4(params)).resolves.toEqual({
+      state: "staging",
+      nextChunkIndex: 1,
+    });
+    await expect(
+      harness.service.attachmentBeginV4({ ...params, fileName: "other.txt" }),
+    ).rejects.toThrow(/上传编号已用于其他文件/);
+    await expect(
+      harness.service.attachmentBeginV4({
+        ...params,
+        checksum: sha256Ref(Buffer.from("different")),
+      }),
+    ).rejects.toThrow(/上传编号已用于其他文件/);
 
     await expect(chunk(1, chunkB)).resolves.toEqual({ nextChunkIndex: 2 });
     await expect(chunk(1, chunkB)).resolves.toEqual({ nextChunkIndex: 2 });
+    const committed = await commit();
+    expect(committed.ref).toMatch(/^att_/);
+    await expect(commit()).resolves.toEqual(committed);
+    await expect(harness.service.attachmentBeginV4(params)).resolves.toEqual({
+      state: "committed",
+      ref: committed.ref,
+    });
+    // Committed uploads accept no further chunks that would change content.
+    await expect(chunk(0, tampered)).rejects.toThrow(/不能改写/);
   });
 
-  it("rejects chunks that would exceed the declared total size", async () => {
-    const sessionId = await createDraftSession(harness, "sess-att-size", "cmd-att-size-1");
+  it("rejects oversized chunks and detects size or checksum mismatches at commit", async () => {
+    const sessionId = await createDraftSession(harness, "sess-att-mismatch", "cmd-att-mismatch-1");
     const bytes = Buffer.from("abcd");
     await harness.service.attachmentBeginV4({
       ...target(sessionId),
@@ -185,39 +177,6 @@ describe("attachment chunking and commit", () => {
         dataBase64: bytes.toString("base64"),
       }),
     ).rejects.toThrow(/顺序或大小不符/);
-  });
-
-  it("commit requires complete chunks, exact size and the declared checksum, then is idempotent", async () => {
-    const sessionId = await createDraftSession(harness, "sess-att-commit", "cmd-att-commit-1");
-    const params = await beginTwoChunk(sessionId);
-    const commit = (uploadId = params.uploadId) =>
-      harness.service.attachmentCommitV4({ ...target(sessionId), uploadId });
-    const sendChunk = (chunkIndex: number, bytes: Buffer) =>
-      harness.service.attachmentChunkV4({
-        ...target(sessionId),
-        uploadId: params.uploadId,
-        chunkIndex,
-        dataBase64: bytes.toString("base64"),
-      });
-
-    await expect(commit()).rejects.toThrow(/尚未上传完整/);
-    await sendChunk(0, chunkA);
-    await expect(commit()).rejects.toThrow(/尚未上传完整/);
-    await sendChunk(1, chunkB);
-
-    const committed = await commit();
-    expect(committed.ref).toMatch(/^att_/);
-    await expect(commit()).resolves.toEqual(committed);
-    await expect(harness.service.attachmentBeginV4(params)).resolves.toEqual({
-      state: "committed",
-      ref: committed.ref,
-    });
-    // Committed uploads accept no further chunks that would change content.
-    await expect(sendChunk(0, Buffer.from("tampered!!!!"))).rejects.toThrow(/不能改写/);
-  });
-
-  it("commit fails on checksum mismatch and on declared-size mismatch, leaving the upload staging", async () => {
-    const sessionId = await createDraftSession(harness, "sess-att-mismatch", "cmd-att-mismatch-1");
 
     // Checksum of different content, correct size.
     const wrongChecksum = Buffer.from("wxyz");
@@ -401,104 +360,6 @@ describe("attachment references in sendText", () => {
       reasonCode: "fault.command.invalidAttachment",
     });
     expect(harness.engine.run).not.toHaveBeenCalled();
-  });
-});
-
-describe("attachment read (aireq mode)", () => {
-  it("reads own draft bytes in slices, validates ranges, and only shares adopted attachments across actors", async () => {
-    const aireq = createHarness("aireq");
-    try {
-      const session = makeSession(aireq.workspace, { sessionId: "sess-read" });
-      aireq.runtime.sessions.set(session.sessionId, session);
-      const targetOf = (sessionId: string) => ({
-        workspacePath: aireq.workspace.workspacePath,
-        workspaceIdentity: aireq.workspace.workspaceIdentity,
-        sessionId,
-      });
-      const bytes = Buffer.from("0123456789abcdef");
-      await aireq.service.attachmentBeginV4({
-        ...targetOf(session.sessionId),
-        uploadId: "upload-read",
-        fileName: "data.txt",
-        mime: "text/plain",
-        totalBytes: bytes.length,
-        totalChunks: 2,
-        checksum: sha256Ref(bytes),
-      });
-      await aireq.service.attachmentChunkV4({
-        ...targetOf(session.sessionId),
-        uploadId: "upload-read",
-        chunkIndex: 0,
-        dataBase64: bytes.subarray(0, 8).toString("base64"),
-      });
-      await aireq.service.attachmentChunkV4({
-        ...targetOf(session.sessionId),
-        uploadId: "upload-read",
-        chunkIndex: 1,
-        dataBase64: bytes.subarray(8).toString("base64"),
-      });
-      const { ref } = await aireq.service.attachmentCommitV4({
-        ...targetOf(session.sessionId),
-        uploadId: "upload-read",
-      });
-      const read = (patch: Record<string, unknown>) =>
-        aireq.service.attachmentReadV4({
-          ...targetOf(session.sessionId),
-          ref,
-          offset: 0,
-          limit: 4,
-          ...patch,
-        } as never);
-
-      const head = await read({});
-      expect(head).toEqual({
-        dataBase64: Buffer.from("0123").toString("base64"),
-        mediaType: "text/plain",
-        totalBytes: bytes.length,
-      });
-      const tail = await read({ offset: 14, limit: 100 });
-      expect(Buffer.from(tail.dataBase64, "base64").toString()).toBe("ef");
-      const beyond = await read({ offset: bytes.length + 5, limit: 4 });
-      expect(beyond.dataBase64).toBe("");
-
-      await expect(read({ offset: -1 })).rejects.toThrow(/读取范围无效/);
-      await expect(read({ limit: 0 })).rejects.toThrow(/读取范围无效/);
-      await expect(read({ limit: 512 * 1024 + 1 })).rejects.toThrow(/读取范围无效/);
-      await expect(read({ ref: "att-missing" })).rejects.toThrow(/附件不存在/);
-
-      // Another actor cannot read a private draft.
-      aireq.setActor("actor-2");
-      await expect(read({})).rejects.toThrow(/附件不属于当前会话投影/);
-
-      // Once a published session row adopts the attachment, the other actor may read it.
-      const row = userRow(1, "附件已采用", {
-        attachments: [{ ref, fileName: "data.txt", mime: "text/plain", bytes: bytes.length }],
-      });
-      session.rows.push(row);
-      const shared = await read({ offset: 4, limit: 4 });
-      expect(Buffer.from(shared.dataBase64, "base64").toString()).toBe("4567");
-
-      // Targeted reads must match the adopting row exactly.
-      const entityId = row.kind === "userInput" ? row.entityId : undefined;
-      await expect(read({ target: { rowId: 999, entityId } })).rejects.toThrow(
-        /附件不属于当前会话投影/,
-      );
-      await expect(read({ attachmentIndex: 3 })).rejects.toThrow(/附件不属于当前会话投影/);
-
-      // A different session of the same workspace still cannot reach the attachment.
-      const other = makeSession(aireq.workspace, { sessionId: "sess-read-other" });
-      aireq.runtime.sessions.set(other.sessionId, other);
-      await expect(
-        aireq.service.attachmentReadV4({
-          ...targetOf(other.sessionId),
-          ref,
-          offset: 0,
-          limit: 4,
-        }),
-      ).rejects.toThrow(/附件不属于当前会话投影/);
-    } finally {
-      aireq.cleanup();
-    }
   });
 });
 

@@ -109,14 +109,18 @@ it("restores the leading turn after a transient cold history read failure", asyn
     .mockRejectedValueOnce(new Error("Connection briefly unavailable"))
     .mockResolvedValueOnce({ rows: [header], atRevision: 1, atLogEpoch: logEpoch, hasMore: false });
   const store = await openColdProjection(rowsRange);
+  vi.useFakeTimers();
   try {
     expect(shouldAutoLoadIncompleteLeadingTurn(store.getState().snapshot, false)).toBe(true);
     // 冷开时用户未滚动；一次自动补拉本身应能恢复被截断的首轮。
-    await store.loadOlder({ retryOnFailure: true });
+    const loaded = store.loadOlder({ retryOnFailure: true });
+    await vi.runAllTimersAsync();
+    await loaded;
     const { snapshot, loadingOlder } = store.getState();
     expect(snapshot?.rows.window[0]).toEqual(header);
     expect(shouldAutoLoadIncompleteLeadingTurn(snapshot, loadingOlder)).toBe(false);
   } finally {
+    vi.useRealTimers();
     await store.close();
   }
 });

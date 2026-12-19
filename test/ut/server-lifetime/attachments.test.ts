@@ -278,7 +278,7 @@ it("retains bytes of queued attachments after abort and of returned drafts after
   await expect(h.service.attachmentReadV4(readOne)).rejects.toThrow(/不属于当前会话投影/);
 });
 
-it("preserves an adopted attachment on abort but requires publication and an exact row target to share it", async ({
+it("reads private attachment ranges and shares adopted bytes only after publication", async ({
   onTestFinished,
 }) => {
   const h = createHarness("aireq");
@@ -289,11 +289,35 @@ it("preserves an adopted attachment on abort but requires publication and an exa
   const bytes = Buffer.from("Discuss the attached report");
   const meta = uploadParams(target, "report", bytes);
   const file = await upload(h, meta, bytes);
+  const draftRead = readParams(target, file.ref);
+  await expect(h.service.attachmentReadV4({ ...draftRead, limit: 4 })).resolves.toEqual({
+    dataBase64: bytes.subarray(0, 4).toString("base64"),
+    mediaType: "text/markdown",
+    totalBytes: bytes.length,
+  });
+  await expect(
+    h.service.attachmentReadV4({ ...draftRead, offset: bytes.length - 2 }),
+  ).resolves.toMatchObject({ dataBase64: bytes.subarray(-2).toString("base64") });
+  await expect(
+    h.service.attachmentReadV4({ ...draftRead, offset: bytes.length + 5 }),
+  ).resolves.toMatchObject({ dataBase64: "" });
+  for (const patch of [{ offset: -1 }, { limit: 0 }, { limit: 512 * 1024 + 1 }]) {
+    await expect(h.service.attachmentReadV4({ ...draftRead, ...patch })).rejects.toThrow(
+      /读取范围无效/,
+    );
+  }
+  await expect(h.service.attachmentReadV4({ ...draftRead, ref: "att-missing" })).rejects.toThrow(
+    /附件不存在/,
+  );
+  h.setActor("other-actor");
+  await expect(h.service.attachmentReadV4(draftRead)).rejects.toThrow(/不属于当前会话投影/);
+  h.setActor("actor-1");
+
   session.rows.push(userRow(3, "Attached report", { attachments: [file] }));
   await h.service.attachmentAbortV4(meta);
   await expect(h.service.attachmentCommitV4(meta)).rejects.toThrow(/附件上传不存在/);
   const read = {
-    ...readParams(target, file.ref),
+    ...draftRead,
     target: { rowId: 3, entityId: "entity-3" },
     attachmentIndex: 0,
   };
@@ -307,11 +331,25 @@ it("preserves an adopted attachment on abort but requires publication and an exa
   await expect(h.service.attachmentReadV4(read)).rejects.toThrow(/不属于当前会话投影/);
   published = true;
   await expect(
-    h.service.attachmentReadV4({ ...read, target: { rowId: 3, entityId: "not-the-report" } }),
-  ).rejects.toThrow(/不属于当前会话投影/);
+    h.service.attachmentReadV4({ ...draftRead, offset: 4, limit: 4 }),
+  ).resolves.toMatchObject({ dataBase64: bytes.subarray(4, 8).toString("base64") });
+  for (const patch of [
+    { target: { rowId: 3, entityId: "not-the-report" } },
+    { target: { rowId: 999, entityId: "entity-3" } },
+    { attachmentIndex: 3 },
+  ]) {
+    await expect(h.service.attachmentReadV4({ ...read, ...patch })).rejects.toThrow(
+      /不属于当前会话投影/,
+    );
+  }
   await expect(h.service.attachmentReadV4(read)).resolves.toMatchObject({
     dataBase64: bytes.toString("base64"),
   });
+  const other = makeSession(h.workspace, { sessionId: "other-session" });
+  h.runtime.sessions.set(other.sessionId, other);
+  await expect(
+    h.service.attachmentReadV4({ ...draftRead, sessionId: other.sessionId }),
+  ).rejects.toThrow(/不属于当前会话投影/);
 });
 
 it("only serves Markdown from the archived chat row whose native input proves adoption", async ({

@@ -190,20 +190,20 @@ describe("OpenSplitButton 下拉菜单（网站）", () => {
     const onOpenBrowserUrl = vi.fn();
     const { container, view, platform } = mountButton(websiteTarget, { onOpenBrowserUrl });
     openWithKeyboard(chevronButton(container));
-    await settle(40);
+    await settle();
     expect(document.body.textContent).toContain("在浏览器中打开");
     expect(document.body.textContent).toContain("复制链接");
     // 文件专用项不应出现。
     expect(document.body.textContent).not.toContain("复制绝对路径");
     pickItem(byText(document.body, "在浏览器中打开"));
     expect(platform.openExternal).toHaveBeenCalledWith("https://example.com/page");
-    await settle(40);
+    await settle();
 
     openWithKeyboard(chevronButton(container));
-    await settle(40);
+    await settle();
     pickItem(byText(document.body, "复制链接"));
     expect(platform.writeClipboardText).toHaveBeenCalledWith("https://example.com/page");
-    await settle(40);
+    await settle();
     view.unmount();
   });
 
@@ -218,9 +218,9 @@ describe("OpenSplitButton 下拉菜单（网站）", () => {
       platformOverrides,
     });
     openWithKeyboard(chevronButton(container));
-    await settle(40);
+    await settle();
     pickItem(byText(document.body, "复制链接"));
-    await settle(60);
+    await settle();
     expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
       "复制失败，请重试。",
     );
@@ -234,19 +234,19 @@ describe("OpenSplitButton 下拉菜单（文件）", () => {
       onOpenCodeViewer: vi.fn(),
     });
     openWithKeyboard(chevronButton(container));
-    await settle(40);
+    await settle();
     expect(document.body.textContent).toContain("复制相对路径");
     expect(document.body.textContent).toContain("复制绝对路径");
     expect(document.body.textContent).not.toContain("在浏览器中打开");
     pickItem(byText(document.body, "复制相对路径"));
     expect(platform.writeClipboardText).toHaveBeenCalledWith("docs/report.md");
-    await settle(40);
+    await settle();
 
     openWithKeyboard(chevronButton(container));
-    await settle(40);
+    await settle();
     pickItem(byText(document.body, "复制绝对路径"));
     expect(platform.writeClipboardText).toHaveBeenLastCalledWith("/ws/docs/report.md");
-    await settle(40);
+    await settle();
     view.unmount();
   });
 
@@ -259,7 +259,7 @@ describe("OpenSplitButton 下拉菜单（文件）", () => {
     };
     const { container, view } = mountButton(target, { onOpenCodeViewer: vi.fn() });
     openWithKeyboard(chevronButton(container));
-    await settle(40);
+    await settle();
     expect(document.body.textContent).not.toContain("复制相对路径");
     expect(document.body.textContent).toContain("复制绝对路径");
     view.unmount();
@@ -280,10 +280,10 @@ describe("OpenSplitButton 下拉菜单（文件）", () => {
     };
     const first = mountButton(rootFile, { onOpenCodeViewer: vi.fn() });
     openWithKeyboard(chevronButton(first.container));
-    await settle(40);
+    await settle();
     pickItem(byText(document.body, "复制相对路径"));
     expect(first.platform.writeClipboardText).toHaveBeenCalledWith("root.txt");
-    await settle(30);
+    await settle();
     first.view.unmount();
   });
 
@@ -309,7 +309,7 @@ describe("OpenSplitButton 下拉菜单（文件）", () => {
     });
     openWithKeyboard(chevronButton(container));
     pickItem(byText(document.body, "另存为"));
-    await settle(30);
+    await settle();
     expect(stat.mock.calls).toEqual([[{ path: target.path }], [{ path: target.path }]]);
     expect(readFileRange).toHaveBeenCalledWith({ path: target.path, offset: 0, length: 3 });
     const request = saveFile.mock.calls[0]?.[0];
@@ -437,12 +437,12 @@ describe("OpenSplitButton renderCard 右键菜单", () => {
         new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
       );
     });
-    await settle(60);
+    await settle();
     expect(document.body.textContent).toContain("预览");
     expect(document.body.textContent).toContain("复制绝对路径");
     pickItem(byText(document.body, "预览"));
     expect(onOpenCodeViewer).toHaveBeenCalledTimes(1);
-    await settle(40);
+    await settle();
     first.view.unmount();
 
     const second = mountCard(fileTarget, {});
@@ -452,7 +452,7 @@ describe("OpenSplitButton renderCard 右键菜单", () => {
         new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
       );
     });
-    await settle(60);
+    await settle();
     const previewItem = byText(document.body, "预览");
     expect(previewItem.getAttribute("data-disabled")).not.toBeNull();
     second.view.unmount();

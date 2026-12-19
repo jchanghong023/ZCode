@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type MutableRefObject } from "react";
 import type * as ReactModule from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../../../packages/ui/src/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
 
@@ -121,9 +121,9 @@ class ResizeStub {
   disconnect() {}
 }
 
-async function flushFrames() {
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 60));
+function flushFrame() {
+  return act(async () => {
+    vi.advanceTimersToNextFrame();
   });
 }
 
@@ -153,7 +153,7 @@ function keydown(el: Element, key: string, init: KeyboardEventInit = {}) {
 
 function mount(props: Partial<Parameters<typeof ChatPromptEditor>[0]> = {}) {
   const onSubmit = vi.fn(() => true);
-  const view = render(
+  const tree = (next: Partial<Parameters<typeof ChatPromptEditor>[0]> = {}) => (
     <Providers>
       <ChatPromptEditor
         workspacePath="/ws"
@@ -161,23 +161,33 @@ function mount(props: Partial<Parameters<typeof ChatPromptEditor>[0]> = {}) {
         submitLabel="Send"
         onSubmit={onSubmit}
         {...props}
+        {...next}
       />
-    </Providers>,
+    </Providers>
   );
-  return { ...view, onSubmit };
+  const view = render(tree());
+  return {
+    ...view,
+    onSubmit,
+    rerenderWith: (next: Partial<Parameters<typeof ChatPromptEditor>[0]>) =>
+      view.rerender(tree(next)),
+  };
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   stubMatchMedia(false);
   vi.stubGlobal("ResizeObserver", ResizeStub);
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("ChatPromptEditor input and submit", () => {
-  it("renders placeholder, forwards typing to onChange and submits editor text via the send button", async () => {
+  it("renders placeholder, forwards typing to onChange and submits editor text via the send button", () => {
     const onChange = vi.fn();
     const { container, onSubmit } = mount({ placeholder: "Ask anything", onChange });
-    await flushFrames();
     const editor = editorEl(container);
     expect(editor.getAttribute("data-placeholder")).toBe("Ask anything");
     typeInto(editor, "hello world");
@@ -190,19 +200,17 @@ describe("ChatPromptEditor input and submit", () => {
     expect(onSubmit).toHaveBeenCalledWith("hello world");
   });
 
-  it("does not render the action menu without attachment or mention/slash buttons", async () => {
-    const { container } = mount({});
-    await flushFrames();
+  it("does not render the action menu without attachment or mention/slash buttons", () => {
+    const { container } = mount();
     expect(container.querySelector("[data-action-menu]")).toBeNull();
   });
 
-  it("renders the action menu when mention button is shown and respects disabled state", async () => {
+  it("renders the action menu when mention button is shown and respects disabled state", () => {
     const { container } = mount({
       showMentionButton: true,
       disabled: true,
       disabledReason: "locked",
     });
-    await flushFrames();
     const menu = container.querySelector("[data-action-menu]");
     expect(menu).toBeTruthy();
     expect(menu?.getAttribute("data-disabled")).toBe("true");
@@ -210,38 +218,23 @@ describe("ChatPromptEditor input and submit", () => {
   });
 
   it("syncs initialValue into the editor once on mount but ignores later prop changes", async () => {
-    const { container, rerender } = mount({ initialValue: "restored draft" });
-    await flushFrames();
-    await flushFrames();
+    const { container, rerenderWith } = mount({ initialValue: "restored draft" });
+    await flushFrame();
     expect(editorEl(container).textContent).toBe("restored draft");
-    act(() =>
-      rerender(
-        <Providers>
-          <ChatPromptEditor
-            workspacePath="/ws"
-            taskId="t"
-            submitLabel="Send"
-            onSubmit={vi.fn()}
-            initialValue="changed later"
-          />
-        </Providers>,
-      ),
-    );
-    await flushFrames();
+    rerenderWith({ initialValue: "changed later" });
+    await flushFrame();
     expect(editorEl(container).textContent).toBe("restored draft");
   });
 
   it("does not sync initialValue when syncInitialValueOnMount is false", async () => {
     const { container } = mount({ initialValue: "no sync", syncInitialValueOnMount: false });
-    await flushFrames();
-    await flushFrames();
+    await flushFrame();
     expect(editorEl(container).textContent).not.toBe("no sync");
   });
 
-  it("forwards modified-submit from the lexical layer to onModifiedSubmit", async () => {
+  it("forwards modified-submit from the lexical layer to onModifiedSubmit", () => {
     const onModifiedSubmit = vi.fn();
     const { container } = mount({ onModifiedSubmit });
-    await flushFrames();
     typeInto(editorEl(container), "draft");
     act(() => {
       container.querySelector<HTMLButtonElement>("[data-mock-modified-submit]")?.click();
@@ -290,27 +283,24 @@ describe("ChatPromptEditor input and submit", () => {
 });
 
 describe("ChatPromptEditor cancel, submit control and slots", () => {
-  it("Escape cancels editing, but not while submitting", async () => {
+  it("Escape cancels editing, but not while submitting", () => {
     const onCancel = vi.fn();
-    const a = mount({ onCancel, cancelLabel: "Cancel edit" });
-    await flushFrames();
-    keydown(editorEl(a.container), "Escape");
+    const { container, rerenderWith } = mount({ onCancel, cancelLabel: "Cancel edit" });
+    keydown(editorEl(container), "Escape");
     expect(onCancel).toHaveBeenCalledTimes(1);
 
-    const b = mount({ onCancel, cancelLabel: "Cancel edit", submitting: true });
-    await flushFrames();
-    keydown(editorEl(b.container), "Escape");
+    rerenderWith({ submitting: true });
+    keydown(editorEl(container), "Escape");
     expect(onCancel).toHaveBeenCalledTimes(1);
-    const cancelBtn = b.container.querySelector<HTMLButtonElement>(
+    const cancelBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Cancel edit"]',
     );
     expect(cancelBtn?.disabled).toBe(true);
   });
 
-  it("Escape inside a dialog does not cancel the inline edit", async () => {
+  it("Escape inside a dialog does not cancel the inline edit", () => {
     const onCancel = vi.fn();
     const { container } = mount({ onCancel, cancelLabel: "Cancel" });
-    await flushFrames();
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     const inner = document.createElement("span");
@@ -320,15 +310,14 @@ describe("ChatPromptEditor cancel, submit control and slots", () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
-  it("non-Escape keys do not cancel", async () => {
+  it("non-Escape keys do not cancel", () => {
     const onCancel = vi.fn();
     const { container } = mount({ onCancel, cancelLabel: "Cancel" });
-    await flushFrames();
     keydown(editorEl(container), "a");
     expect(onCancel).not.toHaveBeenCalled();
   });
 
-  it("renders cancel button only with both onCancel and cancelLabel, and between-action slot", async () => {
+  it("renders cancel button only with both onCancel and cancelLabel, and between-action slot", () => {
     const onCancel = vi.fn();
     const { container } = mount({
       onCancel,
@@ -338,7 +327,6 @@ describe("ChatPromptEditor cancel, submit control and slots", () => {
       leadingActions: <span data-leading="">leading</span>,
       inputLeadingContent: <span data-input-leading="">L</span>,
     });
-    await flushFrames();
     expect(container.querySelector("[data-between]")?.textContent).toBe("between");
     expect(container.querySelector("[data-top]")?.textContent).toBe("top");
     expect(container.querySelector("[data-leading]")?.textContent).toBe("leading");
@@ -349,7 +337,7 @@ describe("ChatPromptEditor cancel, submit control and slots", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it("custom submitControl replaces the default submit button", async () => {
+  it("custom submitControl replaces the default submit button", () => {
     const { container } = mount({
       submitControl: (
         <button type="button" data-custom-submit="">
@@ -357,15 +345,13 @@ describe("ChatPromptEditor cancel, submit control and slots", () => {
         </button>
       ),
     });
-    await flushFrames();
     expect(container.querySelector("[data-custom-submit]")?.textContent).toBe("Go");
     expect(container.querySelector('button[type="submit"]')).toBeNull();
   });
 
-  it("submitDisabled disables the default send button; custom trigger container is used", async () => {
+  it("submitDisabled disables the default send button; custom trigger container is used", () => {
     const trigger = document.createElement("div");
     const { container } = mount({ submitDisabled: true, triggerPanelContainer: trigger });
-    await flushFrames();
     expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(
       true,
     );
@@ -373,21 +359,19 @@ describe("ChatPromptEditor cancel, submit control and slots", () => {
     expect(container.querySelector(".bottom-full")).toBeNull();
   });
 
-  it("notifies the mode-switch container ref with its span", async () => {
+  it("notifies the mode-switch container ref with its span", () => {
     const refCb = vi.fn();
     mount({ onModeSwitchContainerChange: refCb });
-    await flushFrames();
     expect(refCb).toHaveBeenCalledWith(expect.any(HTMLSpanElement));
   });
 });
 
 describe("ChatPromptEditor predictions", () => {
-  it("renders prediction buttons, hides placeholder, and clicking accepts the text and focuses", async () => {
+  it("renders prediction buttons, hides placeholder, and clicking accepts the text and focuses", () => {
     const { container } = mount({
       placeholder: "type here",
       composerPredictions: ["continue the essay", "summarize this"],
     });
-    await flushFrames();
     const editor = editorEl(container);
     expect(editor.getAttribute("data-placeholder")).toBe("");
     const buttons = [...container.querySelectorAll<HTMLButtonElement>("button[title]")];
@@ -399,29 +383,24 @@ describe("ChatPromptEditor predictions", () => {
     expect(document.activeElement).toBe(editor);
   });
 
-  it("ArrowRight accepts the first prediction only while the editor is empty", async () => {
-    const { container } = mount({ composerPredictions: ["suggested text"] });
-    await flushFrames();
+  it("ArrowRight accepts the first prediction only while the editor is empty", () => {
+    const { container, rerenderWith } = mount({ composerPredictions: ["suggested text"] });
     const editor = editorEl(container);
     keydown(editor, "ArrowRight");
     expect(editor.textContent).toBe("suggested text");
 
-    const second = mount({ composerPredictions: ["should not overwrite"] });
-    await flushFrames();
-    const ed2 = editorEl(second.container);
-    typeInto(ed2, "user typed");
-    keydown(ed2, "ArrowRight");
-    expect(ed2.textContent).toBe("user typed");
+    rerenderWith({ composerPredictions: ["should not overwrite"] });
+    typeInto(editor, "user typed");
+    keydown(editor, "ArrowRight");
+    expect(editor.textContent).toBe("user typed");
   });
 
-  it("Tab accepts by default; with predictionAcceptOnTab=false Tab does not accept but ArrowRight does and shows the arrow hint", async () => {
+  it("Tab accepts by default; with predictionAcceptOnTab=false Tab does not accept but ArrowRight does and shows the arrow hint", () => {
     const a = mount({ composerPredictions: ["tab suggestion"] });
-    await flushFrames();
     keydown(editorEl(a.container), "Tab");
     expect(editorEl(a.container).textContent).toBe("tab suggestion");
 
     const b = mount({ composerPredictions: ["arrow only"], predictionAcceptOnTab: false });
-    await flushFrames();
     const edB = editorEl(b.container);
     expect(b.container.textContent).toContain("→");
     keydown(edB, "Tab");
@@ -430,9 +409,8 @@ describe("ChatPromptEditor predictions", () => {
     expect(edB.textContent).toBe("arrow only");
   });
 
-  it("modified navigation keys do not accept predictions", async () => {
+  it("modified navigation keys do not accept predictions", () => {
     const { container } = mount({ composerPredictions: ["guarded"] });
-    await flushFrames();
     const editor = editorEl(container);
     keydown(editor, "ArrowRight", { ctrlKey: true });
     keydown(editor, "ArrowRight", { shiftKey: true });
@@ -442,33 +420,19 @@ describe("ChatPromptEditor predictions", () => {
     expect(editor.textContent).toBe("");
   });
 
-  it("predictions are hidden while disabled or submitting and the placeholder returns", async () => {
-    const { container, rerender } = mount({ composerPredictions: ["hidden"], placeholder: "ph" });
-    await flushFrames();
+  it("predictions are hidden while submitting and the placeholder returns", () => {
+    const { container, rerenderWith } = mount({
+      composerPredictions: ["hidden"],
+      placeholder: "ph",
+    });
     expect(container.textContent).toContain("hidden");
-    act(() =>
-      rerender(
-        <Providers>
-          <ChatPromptEditor
-            workspacePath="/ws"
-            taskId="t"
-            submitLabel="Send"
-            onSubmit={vi.fn()}
-            composerPredictions={["hidden"]}
-            placeholder="ph"
-            submitting
-          />
-        </Providers>,
-      ),
-    );
-    await flushFrames();
+    rerenderWith({ submitting: true });
     expect(editorEl(container).getAttribute("data-placeholder")).toBe("ph");
   });
 
-  it("on touch devices a beforeinput space accepts the prediction and the suggestion is non-button text", async () => {
+  it("on touch devices a beforeinput space accepts the prediction and the suggestion is non-button text", () => {
     stubMatchMedia(true);
     const { container } = mount({ composerPredictions: ["touch suggestion"] });
-    await flushFrames();
     const editor = editorEl(container);
     expect(container.querySelectorAll("button[title]").length).toBe(0);
     expect(container.textContent).toContain("touch suggestion");
@@ -496,10 +460,9 @@ describe("ChatPromptEditor predictions", () => {
     expect(editor.textContent).toBe("hardware space");
   });
 
-  it("beforeinput with non-space data does not accept on touch devices", async () => {
+  it("beforeinput with non-space data does not accept on touch devices", () => {
     stubMatchMedia(true);
     const { container } = mount({ composerPredictions: ["touch suggestion"] });
-    await flushFrames();
     const editor = editorEl(container);
     makeEditable(editor);
     const ev = new InputEvent("beforeinput", {

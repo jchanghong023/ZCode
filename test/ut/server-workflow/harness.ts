@@ -108,23 +108,25 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
   };
   const seed = new ProductionStore(options.zone, dataDir, exchangeDir);
   try {
-    seed.set("systemAllowlist", {
-      revision: 1,
-      members: members.map((member) => ({ ...member, nickname: "", department: "虚构测试团队" })),
-    });
-    seed.set("repositories", [
-      [
-        PROJECT,
-        {
-          revision: 1,
-          defaultBranch: "main",
-          storageDirectory: workspace,
-          workDirectory: workspace,
-        },
-      ],
-    ]);
-    seed.set("workflow", workflow);
-    options.extraSeed?.(seed);
+    seed.db.transaction(() => {
+      seed.set("systemAllowlist", {
+        revision: 1,
+        members: members.map((member) => ({ ...member, nickname: "", department: "虚构测试团队" })),
+      });
+      seed.set("repositories", [
+        [
+          PROJECT,
+          {
+            revision: 1,
+            defaultBranch: "main",
+            storageDirectory: workspace,
+            workDirectory: workspace,
+          },
+        ],
+      ]);
+      seed.set("workflow", workflow);
+      options.extraSeed?.(seed);
+    })();
   } finally {
     seed.db.close();
   }

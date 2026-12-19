@@ -127,31 +127,31 @@ it("blocks discussion reset only while that AIReq session has a turn reserved", 
   expect(store.get(record)).toBeNull();
 });
 
-it.each([
-  ["aireq", true],
-  ["chat", false],
-] as const)(
-  "does not enter Team mode on %s with personalChat=%s and releases its supplied writer",
-  async (scope, personalChat) => {
-    const { cwd, engine, journal, makeTurn, open, sessions } = await engineHarness();
-    const file = await journal(join(sessions, "team.jsonl"), { id: "team-native", cwd });
-    const writer = await open(file);
-    try {
-      expect(writer.isOwnedElsewhere()).toBe(false);
-      await expect(
-        engine.toggleTeam(makeTurn(scope, "team", { personalChat, writer }), true),
-      ).rejects.toMatchObject({ message: "此会话不支持团队模式。", publicMessage: true });
-      const successor = await open(file);
+it("rejects Team mode for AIReq and non-personal Chat without retaining their writers", async () => {
+  const { cwd, engine, journal, makeTurn, open, sessions } = await engineHarness();
+  const file = await journal(join(sessions, "team.jsonl"), { id: "team-native", cwd });
+  let writer = await open(file);
+  try {
+    expect(writer.isOwnedElsewhere()).toBe(false);
+    for (const [scope, personalChat] of [
+      ["aireq", true],
+      ["chat", false],
+    ] as const) {
+      const rejectedWriter = writer;
       try {
-        expect(successor.isOwnedElsewhere()).toBe(false);
+        await expect(
+          engine.toggleTeam(makeTurn(scope, "team", { personalChat, writer }), true),
+        ).rejects.toMatchObject({ message: "此会话不支持团队模式。", publicMessage: true });
+        writer = await open(file);
+        expect(writer.isOwnedElsewhere()).toBe(false);
       } finally {
-        await successor.close();
+        await rejectedWriter.close();
       }
-    } finally {
-      await writer.close();
     }
-  },
-);
+  } finally {
+    await writer.close();
+  }
+});
 
 it("classifies settings failure as a public startup error, preserving its cause and releasing the journal", async () => {
   const { cwd, engine, journal, makeTurn, open, sessions, store, settingsFailure } =

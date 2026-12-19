@@ -40,11 +40,10 @@ export function polyfillRadix(): void {
   }
 }
 
-export async function settle(ms = 30): Promise<void> {
+// Radix 在下一个任务中归还焦点；只跨过该任务，不按动画时长休眠。
+export async function settle(): Promise<void> {
   await act(async () => {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    setTimeout(resolve, ms);
-    await promise;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -65,17 +64,19 @@ export function click(el: Element | null | undefined): HTMLElement {
 }
 
 /** Radix Menu 在 jsdom 中靠键盘打开（指针打开会被缺失的 capture 语义立刻关掉）。 */
-export function openWithKeyboard(el: Element): void {
+export function openWithKeyboard(el: Element, key: "ArrowDown" | "ArrowRight" = "ArrowDown"): void {
   act(() => {
     (el as HTMLElement).focus();
   });
   act(() => {
-    el.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
-    );
+    el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   });
 }
 
+export async function openSubmenu(trigger: HTMLElement): Promise<void> {
+  openWithKeyboard(trigger, "ArrowRight");
+  await settle();
+}
 /** Radix 菜单项在 pointerup 上触发 select。 */
 export function pickItem(el: Element): void {
   act(() => {

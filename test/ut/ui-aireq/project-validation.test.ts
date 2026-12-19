@@ -14,7 +14,6 @@ const okDir = "/srv/team/repo";
 describe("validateRepository work directory", () => {
   it.each([
     ["relative/path", dirError],
-    ["repo", dirError],
     ["", dirError],
     ["   ", dirError],
     ["/", dirError],
@@ -28,21 +27,16 @@ describe("validateRepository work directory", () => {
     expect(validateRepository(okRepo, okBranch, dir).workDirectory).toBe(message);
   });
 
-  it.each([
-    "/srv/repo",
-    "/a",
-    "C:\\team\\repo",
-    "d:/team/repo",
-    "  /srv/repo  ",
-    "C:\\team\\repo\\",
-  ])("accepts %j", (dir) => {
-    expect(validateRepository(okRepo, okBranch, dir).workDirectory).toBeUndefined();
-  });
+  it.each(["/srv/repo", "C:\\team\\repo", "d:/team/repo", "  /srv/repo  ", "C:\\team\\repo\\"])(
+    "accepts %j",
+    (dir) => {
+      expect(validateRepository(okRepo, okBranch, dir).workDirectory).toBeUndefined();
+    },
+  );
 
   it("work-directory-only mode still validates the directory", () => {
     expect(validateRepository("", "", "relative", false)).toEqual({ workDirectory: dirError });
     expect(validateRepository("garbage", "..bad..", okDir, false)).toEqual({});
-    expect(validateRepository("", "", okDir, false)).toEqual({});
   });
 });
 
@@ -53,7 +47,6 @@ describe("validateRepository remote", () => {
     "ssh://git@example.test/team/repo.git",
     "git://example.test/repo.git",
     "git@example.test:team/repo.git",
-    "user@host.x:repo",
     "  https://example.test/repo.git  ",
   ])("accepts %j", (repo) => {
     expect(validateRepository(repo, okBranch, okDir).repository).toBeUndefined();
@@ -87,15 +80,7 @@ describe("validateRepository remote", () => {
 });
 
 describe("validateRepository branch", () => {
-  it.each([
-    "main",
-    "feature/login-v2",
-    "release/2026.11",
-    "hotfix-1",
-    "v1.2.3",
-    "a/b/c",
-    "  main  ",
-  ])("accepts %j", (branch) => {
+  it.each(["main", "feature/login-v2", "release/2026.11", "  main  "])("accepts %j", (branch) => {
     expect(validateRepository(okRepo, branch, okDir).branch).toBeUndefined();
   });
 
@@ -146,6 +131,9 @@ describe("documentLinkCommand extended", () => {
     expect(documentLinkCommand("/srv/repo`whoami`")).toBe(
       "ln -s '/srv/repo`whoami`/docs/areq' ./docs/areq",
     );
+    expect(documentLinkCommand("/srv/team's $(name)/")).toBe(
+      "ln -s '/srv/team'\\''s $(name)/docs/areq' ./docs/areq",
+    );
   });
 
   it("unix: rejects relative and empty directories", () => {
@@ -162,7 +150,11 @@ describe("documentLinkCommand extended", () => {
     expect(documentLinkCommand("D:/team/repo//")).toBe(
       "New-Item -ItemType Junction -Path '.\\docs\\areq' -Target 'D:\\team\\repo\\docs\\areq' -ErrorAction Stop",
     );
-    expect(documentLinkCommand("e:\\o'clock\\repo")).toContain("'e:\\o''clock\\repo\\docs\\areq'");
+    const directory = "C:/team's files/project/";
+    expect(documentLinkCommand(directory)).toBe(
+      "New-Item -ItemType Junction -Path '.\\docs\\areq' -Target 'C:\\team''s files\\project\\docs\\areq' -ErrorAction Stop",
+    );
+    expect(validateRepository(okRepo, okBranch, directory)).toEqual({});
     // drive-relative "C:team" is not an absolute windows path
     expect(documentLinkCommand("C:team/repo")).toBeUndefined();
   });

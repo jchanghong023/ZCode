@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { workspaceKeyOf } from "../../../packages/server/src/native/runtime.js";
 import {
   createDraftSession,
@@ -10,43 +10,19 @@ import {
   type Harness,
 } from "../server-native/helpers.js";
 
-let harness: Harness;
-
-beforeEach(() => {
-  harness = createHarness("chat");
-});
-
-afterEach(() => {
-  harness.cleanup();
-});
-
-function sessionOf(sessionId: string) {
-  const session = harness.runtime.sessions.get(sessionId);
-  if (!session) throw new Error(`missing session ${sessionId}`);
-  return session;
-}
-
-function foreignWorkspace() {
+function foreignWorkspace(harness: Harness) {
   const workspacePath = join(harness.root, "elsewhere");
   return { workspacePath, workspaceIdentity: workspaceKeyOf({ workspacePath }) };
 }
 
-function rawSend(
-  paramsWorkspace: { workspacePath: string; workspaceIdentity: string },
-  envelope: Envelope,
-) {
-  return harness.service.sendConversationCommandV4({
-    ...paramsWorkspace,
-    envelope,
-  } as never);
-}
-
-describe("workspace isolation for reads", () => {
-  it("rows/range rejects another path or identity without creating or mutating sessions", async () => {
+describe("standalone workspace isolation", () => {
+  it("limits row reads and subscriptions to the owning workspace without seeding or mutating sessions", async () => {
+    const harness = createHarness();
+    onTestFinished(harness.cleanup);
     const sessionId = await createDraftSession(harness, "sess-iso-rows", "cmd-iso-rows-1");
-    const session = sessionOf(sessionId);
+    const session = harness.runtime.sessions.get(sessionId)!;
     session.rows.push(userRow(1, "隔离内容"));
-    const foreign = foreignWorkspace();
+    const foreign = foreignWorkspace(harness);
 
     await expect(
       harness.service.conversationRowsRangeV4({
@@ -84,11 +60,6 @@ describe("workspace isolation for reads", () => {
       limit: 5,
     });
     expect(page.rows.map((row) => row.rowId)).toEqual([1]);
-  });
-
-  it("subscribe rejects foreign workspaces and unknown ids without seeding a session", async () => {
-    const sessionId = await createDraftSession(harness, "sess-iso-sub", "cmd-iso-sub-1");
-    const foreign = foreignWorkspace();
 
     await expect(
       harness.service.subscribeConversationV4({
@@ -127,9 +98,11 @@ describe("workspace isolation for reads", () => {
     });
   });
 
-  it("sendText addressed to another workspace is rejected before admission", async () => {
+  it("rejects a foreign write before admission and keeps accepted receipts private", async () => {
+    const harness = createHarness();
+    onTestFinished(harness.cleanup);
     const sessionId = await createDraftSession(harness, "sess-iso-send", "cmd-iso-send-1");
-    const foreign = foreignWorkspace();
+    const foreign = foreignWorkspace(harness);
     const base = harness.envelope({
       type: "sendText",
       sessionId,
@@ -145,15 +118,15 @@ describe("workspace isolation for reads", () => {
       },
     } as Envelope;
 
-    await expect(rawSend(foreign, envelope)).rejects.toThrow(/会话不存在/);
-    expect(sessionOf(sessionId).meta.title).not.toBe("不应生效");
+    await expect(
+      harness.service.sendConversationCommandV4({ ...foreign, envelope }),
+    ).rejects.toThrow(/会话不存在/);
+    const session = harness.runtime.sessions.get(sessionId)!;
+    expect(session.meta.title).not.toBe("不应生效");
     expect(harness.engine.rename).not.toHaveBeenCalled();
     expect(harness.engine.run).not.toHaveBeenCalled();
-    expect(sessionOf(sessionId).queuedInputs).toEqual([]);
-  });
+    expect(session.queuedInputs).toEqual([]);
 
-  it("command queries do not leak receipts across workspaces", async () => {
-    const sessionId = await createDraftSession(harness, "sess-iso-query", "cmd-iso-query-1");
     const ack = await harness.send(
       harness.envelope({
         type: "sendText",
@@ -171,7 +144,6 @@ describe("workspace isolation for reads", () => {
     });
     expect(own.results[0]?.result).toMatchObject({ status: "accepted" });
 
-    const foreign = foreignWorkspace();
     const leaked = await harness.service.queryConversationCommandsV4({
       workspacePath: foreign.workspacePath,
       workspaceIdentity: foreign.workspaceIdentity,

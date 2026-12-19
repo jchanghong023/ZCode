@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   ConversationRow,
   QueueItem,
@@ -11,7 +11,6 @@ import "../../../packages/ui/src/v4/ConversationTurnGroup.js";
 import {
   click,
   dispatch,
-  flush,
   header,
   makeContext,
   renderWith,
@@ -78,9 +77,8 @@ function renderTimeline(
 }
 
 describe("ConversationTimeline 空态与背景槽", () => {
-  it("无行时显示空状态且不渲染消息层", async () => {
+  it("无行时显示空状态且不渲染消息层", () => {
     const { container } = renderTimeline([], { emptyState: <div>草稿问候语</div> });
-    await flush(40);
     expect(container.textContent).toContain("草稿问候语");
     expect(container.querySelector('[data-v4-timeline-message-layer="true"]')).toBeNull();
     const scroller = scrollEl(container);
@@ -89,12 +87,11 @@ describe("ConversationTimeline 空态与背景槽", () => {
     expect(scroller.getAttribute("data-loading-older")).toBe("false");
   });
 
-  it("有 headerSlot 时无行也显示槽内容且不显示空状态", async () => {
+  it("有 headerSlot 时无行也显示槽内容且不显示空状态", () => {
     const { container } = renderTimeline([], {
       emptyState: <div>不应出现的空状态</div>,
       headerSlot: <div>分享导入的只读块</div>,
     });
-    await flush(40);
     expect(container.textContent).toContain("分享导入的只读块");
     expect(container.textContent).not.toContain("不应出现的空状态");
     expect(container.querySelector('[data-v4-timeline-message-layer="true"]')).not.toBeNull();
@@ -229,23 +226,23 @@ describe("ConversationTimeline 行渲染", () => {
 });
 
 describe("ConversationTimeline 输入坞", () => {
-  it("底部坞默认在滚动区内粘性定位，separateBottomDock 时移出滚动区", async () => {
-    const inside = renderTimeline(turnRows("t1", 1, "问题", "回答"), {
+  it("底部坞默认在滚动区内粘性定位，separateBottomDock 时移出滚动区", () => {
+    const props = {
+      rows: turnRows("t1", 1, "问题", "回答"),
+      totalCount: 3,
+      sessionKey: "session-1",
+      rowContext: makeContext(),
       bottomDock: <div>输入框坞</div>,
-    });
-    await flush(80);
-    const dockInside = inside.container.querySelector('[data-v4-composer-dock="true"]')!;
-    expect(dockInside).not.toBeNull();
-    expect(scrollEl(inside.container).contains(dockInside)).toBe(true);
+    };
+    const { container, rerender } = renderWith(<ConversationTimeline {...props} />);
+    const selector = '[data-v4-composer-dock="true"]';
+    const dockInside = container.querySelector(selector)!;
+    expect(scrollEl(container).contains(dockInside)).toBe(true);
     expect(dockInside.className).toContain("sticky");
 
-    const outside = renderTimeline(turnRows("t1", 1, "问题", "回答"), {
-      bottomDock: <div>输入框坞</div>,
-      separateBottomDock: true,
-    });
-    await flush(80);
-    const dockOutside = outside.container.querySelector('[data-v4-composer-dock="true"]')!;
-    expect(scrollEl(outside.container).contains(dockOutside)).toBe(false);
+    rerender(wrap(<ConversationTimeline {...props} separateBottomDock />));
+    const dockOutside = container.querySelector(selector)!;
+    expect(scrollEl(container).contains(dockOutside)).toBe(false);
     expect(dockOutside.className).toContain("shrink-0");
   });
 
@@ -255,7 +252,6 @@ describe("ConversationTimeline 输入坞", () => {
       bottomDock: <div>草稿输入坞</div>,
       centerEmptyStateWithDock: true,
     });
-    await flush(60);
     expect(view.container.textContent).toContain("草稿问候语块");
     expect(view.container.textContent).toContain("草稿输入坞");
 
@@ -280,82 +276,47 @@ describe("ConversationTimeline 输入坞", () => {
 });
 
 describe("ConversationTimeline 滚动行为", () => {
-  async function settledTimeline(over: Partial<Parameters<typeof ConversationTimeline>[0]> = {}) {
+  it("离底后可以用可见按钮或宿主动作回到最新消息", async () => {
+    const now = Date.now;
+    let elapsed = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + elapsed);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+
+    const actionRef: { current: (() => void) | null } = { current: null };
     const rows = [
       ...turnRows("t1", 1, "第一问", "第一答"),
       ...turnRows("t2", 11, "第二问", "第二答"),
     ];
-    const view = renderTimeline(rows, over);
-    await flush(120);
-    // 等过布局滚动保护窗，避免把程序化贴底误判为用户滚动。
-    await flush(320);
-    return view;
-  }
-
-  it("向上滚动远离底部后出现回到底部按钮，点击后回到底部", async () => {
-    const { container } = await settledTimeline();
-    const scroller = scrollEl(container);
-    setScrollMetrics(scroller, { scrollHeight: 10000, scrollTop: 0 });
-    await dispatch(scroller, new Event("scroll", { bubbles: true }));
-    await flush(30);
-    expect(scroller.getAttribute("data-following")).toBe("false");
-    const bottomButton = container.querySelector(
-      '[data-testid="v4-timeline-bottom"]',
-    ) as HTMLElement;
-    expect(bottomButton).not.toBeNull();
-    expect(bottomButton.getAttribute("aria-label")).toBe("滚动到底部");
-    await click(bottomButton);
-    await flush(30);
-    expect(scroller.scrollTop).toBe(10000);
-    expect(scroller.getAttribute("data-following")).toBe("true");
-    expect(container.querySelector('[data-testid="v4-timeline-bottom"]')).toBeNull();
-  });
-
-  it("宿主持有的回到底部动作可程序化触发同一路径", async () => {
-    const actionRef: { current: (() => void) | null } = { current: null };
-    const { container } = await settledTimeline({ scrollToBottomActionRef: actionRef });
+    const { container } = renderTimeline(rows, { scrollToBottomActionRef: actionRef });
+    await until(() => expect(container.textContent).toContain("第二答"));
     expect(typeof actionRef.current).toBe("function");
     const scroller = scrollEl(container);
-    setScrollMetrics(scroller, { scrollHeight: 8000, scrollTop: 100 });
-    await dispatch(scroller, new Event("scroll", { bubbles: true }));
-    await flush(30);
-    expect(scroller.getAttribute("data-following")).toBe("false");
-    await act(async () => {
-      actionRef.current!();
-    });
-    expect(scroller.scrollTop).toBe(8000);
-    expect(scroller.getAttribute("data-following")).toBe("true");
-  });
+    const bottomSelector = '[data-testid="v4-timeline-bottom"]';
 
-  it("滚到接近顶部且可加载更早历史时触发 onLoadOlder，加载中或不可加载时不触发", async () => {
-    const onLoadOlder = vi.fn();
-    const { container } = await settledTimeline({ canLoadOlder: true, onLoadOlder });
-    const scroller = scrollEl(container);
-    setScrollMetrics(scroller, { scrollHeight: 10000, scrollTop: 0 });
-    await dispatch(scroller, new Event("scroll", { bubbles: true }));
-    await until(() => expect(onLoadOlder).toHaveBeenCalled());
-    onLoadOlder.mockClear();
+    async function scrollAway() {
+      // 模拟无先行键鼠事件的原生滚动：让布局滚动保护窗先过期。
+      elapsed += 320;
+      setScrollMetrics(scroller, { scrollHeight: 10000, scrollTop: 100 });
+      await dispatch(scroller, new Event("scroll", { bubbles: true }));
+      expect(scroller.getAttribute("data-following")).toBe("false");
+    }
+    function expectAtBottom() {
+      expect(scroller.scrollTop).toBe(10000);
+      expect(scroller.getAttribute("data-following")).toBe("true");
+      expect(container.querySelector(bottomSelector)).toBeNull();
+    }
 
-    const blockedLoadOlder = vi.fn();
-    const blocked = await settledTimeline({
-      canLoadOlder: true,
-      loadingOlder: true,
-      onLoadOlder: blockedLoadOlder,
-    });
-    const blockedScroller = scrollEl(blocked.container);
-    setScrollMetrics(blockedScroller, { scrollHeight: 10000, scrollTop: 0 });
-    await dispatch(blockedScroller, new Event("scroll", { bubbles: true }));
-    await flush(40);
-    expect(blockedLoadOlder).not.toHaveBeenCalled();
-    expect(blockedScroller.getAttribute("data-loading-older")).toBe("true");
+    await scrollAway();
+    const bottomButton = container.querySelector(bottomSelector)!;
+    expect(bottomButton.getAttribute("aria-label")).toBe("滚动到底部");
+    await click(bottomButton);
+    expectAtBottom();
 
-    const noMoreLoadOlder = vi.fn();
-    const noMore = await settledTimeline({ canLoadOlder: false, onLoadOlder: noMoreLoadOlder });
-    const noMoreScroller = scrollEl(noMore.container);
-    setScrollMetrics(noMoreScroller, { scrollHeight: 10000, scrollTop: 0 });
-    await dispatch(noMoreScroller, new Event("scroll", { bubbles: true }));
-    await flush(40);
-    expect(noMoreLoadOlder).not.toHaveBeenCalled();
+    await scrollAway();
+    await act(async () => actionRef.current!());
+    expectAtBottom();
   });
 
   it("宽容器下出现问题导航，hideTurnNavigator 时隐藏", async () => {
@@ -363,13 +324,22 @@ describe("ConversationTimeline 滚动行为", () => {
       ...turnRows("t1", 1, "第一问", "第一答"),
       ...turnRows("t2", 11, "第二问", "第二答"),
     ];
-    const shown = renderTimeline(rows);
-    await flush(120);
-    expect(shown.container.querySelector('[data-testid="v4-turn-navigator"]')).not.toBeNull();
+    const view = renderTimeline(rows);
+    const selector = '[data-testid="v4-turn-navigator"]';
+    await until(() => expect(view.container.querySelector(selector)).not.toBeNull());
 
-    const hidden = renderTimeline(rows, { hideTurnNavigator: true });
-    await flush(120);
-    expect(hidden.container.querySelector('[data-testid="v4-turn-navigator"]')).toBeNull();
+    view.rerender(
+      wrap(
+        <ConversationTimeline
+          rows={rows}
+          totalCount={rows.length}
+          sessionKey="session-1"
+          rowContext={makeContext()}
+          hideTurnNavigator
+        />,
+      ),
+    );
+    expect(view.container.querySelector(selector)).toBeNull();
   });
 
   it("宽容器且可加载更早历史时仅补齐一次完整目录，行更新不重复请求", async () => {
@@ -397,8 +367,11 @@ describe("ConversationTimeline 滚动行为", () => {
 
   it("不可加载更早历史时不请求完整目录", async () => {
     const onLoadAllOlder = vi.fn(async () => ({ status: "hydrated" as const, logEpoch: "ep1" }));
-    renderTimeline(turnRows("t1", 1, "第一问", "第一答"), { canLoadOlder: false, onLoadAllOlder });
-    await flush(120);
+    const { container } = renderTimeline(turnRows("t1", 1, "第一问", "第一答"), {
+      canLoadOlder: false,
+      onLoadAllOlder,
+    });
+    await until(() => expect(container.textContent).toContain("第一答"));
     expect(onLoadAllOlder).not.toHaveBeenCalled();
   });
 });

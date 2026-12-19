@@ -14,15 +14,7 @@ import {
 } from "../../../packages/ui/src/settings/SettingsPageParts.js";
 import { SettingsSearchTargetContext } from "../../../packages/ui/src/settings-search/SettingsSearchTarget.js";
 import type { SettingsSearchId } from "../../../packages/ui/src/settings-search/settingsSearchIndex.js";
-import {
-  click,
-  flush,
-  openWithKeyboard,
-  pickItem,
-  polyfillDom,
-  settle,
-  wrapIntl,
-} from "./harness.js";
+import { click, flush, openWithKeyboard, pickItem, polyfillDom, wrapIntl } from "./harness.js";
 
 /** 代码预览在 Shadow DOM 中渲染，普通 textContent 看不到；递归收集 light/shadow 文本。 */
 function deepText(node: ParentNode): string {
@@ -89,11 +81,11 @@ describe("ThemePreviewCard", () => {
     fontSizePx: 14,
   };
 
-  it("renders title, theme name, inactive light badge and the preview code", async () => {
-    const { container } = render(
+  it("shows the light theme preview and keeps the code visible when line numbers and wrapping change", async () => {
+    const { container, rerender } = render(
       wrapIntl(<ThemePreviewCard {...base} mode="light" isActive={false} />),
     );
-    await settle(300);
+    await vi.waitFor(() => expect(deepText(container)).toContain("验收可追溯"));
     expect(container.textContent).toContain("浅色主题");
     expect(container.textContent).toContain("GitHub Light");
     expect(container.textContent).toContain("浅色");
@@ -101,6 +93,22 @@ describe("ThemePreviewCard", () => {
     expect(deepText(container)).toContain("需求澄清与跟踪");
     expect(deepText(container)).toContain("待评审");
     expect(container.querySelector("[data-language='json']")).not.toBeNull();
+
+    rerender(
+      wrapIntl(
+        <ThemePreviewCard
+          {...base}
+          mode="light"
+          isActive={false}
+          showLineNumbers={false}
+          wrapLongLines
+          fontSizePx={18}
+        />,
+      ),
+    );
+    await flush();
+    expect(deepText(container)).toContain("验收可追溯");
+    expect(deepText(container)).toContain("范围明确");
   });
 
   it("shows the active badge instead of the mode badge when active", () => {
@@ -139,29 +147,6 @@ describe("ThemePreviewCard", () => {
       "var(--zai-light-background)",
     );
     expect(container.textContent).toContain("深色");
-  });
-
-  it("keeps rendering the code when line numbers and wrapping are toggled", async () => {
-    const { container, rerender } = render(
-      wrapIntl(<ThemePreviewCard {...base} mode="light" isActive={false} />),
-    );
-    await settle(300);
-    expect(deepText(container)).toContain("验收可追溯");
-    rerender(
-      wrapIntl(
-        <ThemePreviewCard
-          {...base}
-          mode="light"
-          isActive={false}
-          showLineNumbers={false}
-          wrapLongLines
-          fontSizePx={18}
-        />,
-      ),
-    );
-    await settle(300);
-    expect(deepText(container)).toContain("验收可追溯");
-    expect(deepText(container)).toContain("范围明确");
   });
 });
 

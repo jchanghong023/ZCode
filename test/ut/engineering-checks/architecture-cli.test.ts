@@ -1,3 +1,5 @@
+import { unlink } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
 import { git, gitCommitAll, gitInit, inTemp, put } from "../engineering-policy/harness.js";
@@ -99,6 +101,67 @@ test("invalid commands fail with the usage or unknown-command diagnostic", async
       "用法: bun run architecture:context <module-id>",
     );
     await expect(runCli(cwd, "report")).rejects.toThrow("未知架构命令: report");
+  });
+});
+
+test("浏览器禁止相对路径引用服务端纯叶子和类型，允许共享契约", async () => {
+  await inTemp(async (cwd) => {
+    await Promise.all([
+      put(
+        cwd,
+        "architecture-policy.yaml",
+        `version: 1
+modules:
+  - id: browser
+    roots: [primary]
+  - id: server
+    roots: &server [secondary]
+global:
+  browserScopes: [primary]
+  nodeScopes: *server
+`,
+      ),
+      put(cwd, "secondary/leaf.ts", "export const value = 1;"),
+      put(cwd, "secondary/type.ts", "export type Id = string;"),
+      put(cwd, "primary/shared.ts", "export type Shared = number;"),
+      put(
+        cwd,
+        "primary/index.ts",
+        `export { value } from "../secondary/leaf.js";
+import type { Id } from "../secondary/type.js";
+export type { Shared } from "./shared.js";`,
+      ),
+    ]);
+    const result = await runCli(cwd);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("browser-node-entrypoint secondary/leaf.ts:");
+    expect(result.stdout).toContain("browser-node-contract primary/index.ts:");
+    expect(result.stdout).not.toContain("shared.js");
+  });
+});
+
+test("--changed reports deleted and renamed module artifacts in their original root", async () => {
+  await inTemp(async (cwd) => {
+    gitInit(cwd);
+    git(cwd, "config", "--local", "diff.renames", "true");
+    await Promise.all([
+      put(
+        cwd,
+        "architecture-policy.yaml",
+        "version: 1\nmodules:\n  - id: sample\n    roots: [primary, secondary]\n    managed: true\n",
+      ),
+      put(cwd, "primary/index.ts", "export const value = 1;\n"),
+      put(cwd, "secondary/module.ts", "export const sample = { requires: [] };\n"),
+      put(cwd, "secondary/CONTRACT.md", "# Sample contract\n"),
+    ]);
+    gitCommitAll(cwd);
+    await unlink(join(cwd, "secondary", "module.ts"));
+    git(cwd, "mv", "secondary/CONTRACT.md", "secondary/notes.md");
+
+    const result = await runCli(cwd, "check", "--changed", "--base", "HEAD");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("missing-module-artifact secondary/module.ts:");
+    expect(result.stdout).toContain("missing-module-artifact secondary/CONTRACT.md:");
   });
 });
 

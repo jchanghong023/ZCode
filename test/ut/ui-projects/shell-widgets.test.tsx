@@ -8,6 +8,7 @@ import { ScopedPageTitle } from "@/aireq/shell/ScopedPageTitle.js";
 import { AIReqWorkspaceFooter } from "@/aireq/shell/AIReqWorkspaceFooter.js";
 import { createZCodeStore } from "@/store/index.js";
 import type { AIReqDirectoryPerson, AIReqWorkflowView } from "@/aireq/contract.js";
+import { runPersonSearch } from "../ui-aireq/helpers.js";
 import {
   buttonByLabel,
   click,
@@ -22,7 +23,6 @@ import {
   openWithKeyboard,
   pickItem,
   setInputValue,
-  wait,
   type FakeSource,
 } from "./helpers.js";
 
@@ -55,7 +55,7 @@ describe("AIReqWorkspaceFooter 工作台页脚", () => {
     return { ...rendered, handlers, store };
   }
 
-  it("展示工号与姓名、在线人数、帮助与设置入口，主题开关在两种主题间切换", async () => {
+  it("展示身份与在线人数，支持帮助、设置、主题切换与切换账号", async () => {
     const source = makeSource(
       makeView({
         employeeNumber: "12345678",
@@ -104,6 +104,14 @@ describe("AIReqWorkspaceFooter 工作台页脚", () => {
     click(toggle);
     await flush();
     expect(store.getState().theme).toBe(themeBefore);
+
+    const trigger = buttonByLabel(container, "工号与界面菜单，张三 12345678");
+    openWithKeyboard(trigger);
+    await flush();
+    pickItem(menuItemByText(document.body, "切换账号"));
+    await flush();
+    await flush();
+    expect(handlers.onLogout).toHaveBeenCalledTimes(1);
   });
 
   it("视图缺省工号资料时回退到当前登录工号派生展示", async () => {
@@ -114,23 +122,6 @@ describe("AIReqWorkspaceFooter 工作台页脚", () => {
     const trigger = buttonByLabel(container, "工号与界面菜单，12345678");
     expect(trigger).toBeTruthy();
     expect(trigger.textContent).toContain("12345678");
-  });
-
-  it("账户菜单包含切换账号项，点击触发退出回调", async () => {
-    const source = makeSource(
-      makeView({ employeeNumber: "12345678", employeeName: { zh: "张三", en: "Zhang San" } }),
-    );
-    const { container, handlers } = mountFooter(source);
-    await flush();
-    await flush();
-    const trigger = buttonByLabel(container, "工号与界面菜单，张三 12345678");
-    openWithKeyboard(trigger);
-    await flush();
-    const item = menuItemByText(document.body, "切换账号");
-    pickItem(item);
-    await flush();
-    await flush();
-    expect(handlers.onLogout).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -300,13 +291,13 @@ describe("AIReqPersonPicker 人员选择器", () => {
     );
   }
 
-  async function openAndSearch(container: HTMLElement, query: string) {
-    click(buttonByLabel(container, "选择成员"));
-    await flush();
-    const search = document.body.querySelector<HTMLInputElement>("input[aria-label='搜索人员']")!;
-    setInputValue(search, query);
-    await wait(220);
-    return search;
+  function openAndSearch(container: HTMLElement, query: string) {
+    return runPersonSearch(async () => {
+      click(buttonByLabel(container, "选择成员"));
+      await flush();
+      const search = document.body.querySelector<HTMLInputElement>("input[aria-label='搜索人员']")!;
+      setInputValue(search, query);
+    });
   }
 
   function itemByText(text: string): HTMLElement {

@@ -11,6 +11,7 @@ import type {
   AIReqRequirementDetails,
 } from "../../../packages/ui/src/aireq/contract.js";
 import type { IRFieldDraft } from "../../../packages/ui/src/aireq/data-source.js";
+import { flush, runPersonSearch } from "../ui-aireq/helpers.js";
 import {
   buttonByLabel,
   buttonByText,
@@ -24,7 +25,6 @@ import {
   renderWith,
   selectOption,
   setInputValue,
-  settle,
   waitFor,
 } from "./helpers.js";
 
@@ -500,12 +500,13 @@ describe("AIReqIRFieldForm 校验与控件", () => {
       withAIReq: false,
       withSidePane: false,
     });
-    click(buttonByText(container, "选择人员"));
-    await flushAsync();
-    const search = document.body.querySelector<HTMLInputElement>('input[aria-label="搜索人员"]');
-    expect(search).toBeTruthy();
-    setInputValue(search!, "8765");
-    await settle(200);
+    await runPersonSearch(async () => {
+      click(buttonByText(container, "选择人员"));
+      await flush();
+      const search = document.body.querySelector<HTMLInputElement>('input[aria-label="搜索人员"]');
+      expect(search).toBeTruthy();
+      setInputValue(search!, "8765");
+    });
     expect(source.searchDirectoryPeople).toHaveBeenCalledWith("8765");
     await waitFor(() => {
       expect(document.body.textContent).toContain("李四");

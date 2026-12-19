@@ -11,6 +11,7 @@ import { render } from "../support/render.js";
 import { rootElement } from "../ui-editor/harness.js";
 import { FakeTransport } from "../ui-session/fakeTransport.js";
 import { SessionHarness, flushAsync, makeFakeServices, until } from "../ui-session/harness.js";
+import { actCall } from "../web/harness.js";
 import { ack, button, click, emptyCatalog, snapshot, testId } from "./support.js";
 
 type Extension = NonNullable<SessionPaneProps["conversationExtension"]>;
@@ -41,7 +42,7 @@ async function draft(id: string, native = true) {
       />
     </SessionHarness>
   );
-  const view = render(pane());
+  const view = await actCall(() => render(pane()));
   const { container } = view;
   await until(
     () =>

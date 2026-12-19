@@ -1,5 +1,5 @@
 // 修改配置（模型/思考档位/恢复默认/角色模型/实时切换门禁）：引擎端口以 mock 替代，不执行模型。
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ModelLevelsView } from "@zcode/services";
 import type {
   ConversationTopicWireCandidate,
@@ -26,13 +26,10 @@ interface ServiceInternal {
 
 let harness: Harness;
 
-beforeEach(() => {
+function useChatHarness() {
   harness = createHarness("chat");
-});
-
-afterEach(() => {
-  harness.cleanup();
-});
+  return harness.cleanup;
+}
 
 function sessionOf(sessionId: string): SessionRecord {
   const session = harness.runtime.sessions.get(sessionId);
@@ -91,6 +88,8 @@ const cachedWindow: NonNullable<SessionUsageState["contextWindow"]> = {
 };
 
 describe("switchModelConfig commit effects", () => {
+  beforeEach(useChatHarness);
+
   it("thought-only change clears effective level but preserves usage window and active model; no-change switch adds no marker", async () => {
     const sessionId = await createDraftSession(harness, "sess-cfg-thought", "cmd-cfg-thought-1");
     const session = sessionOf(sessionId);
@@ -269,11 +268,14 @@ describe("switchModelConfig commit effects", () => {
 });
 
 describe("switchModelConfig against a live turn", () => {
-  it("applies the model to the live session and preserves usage; a live-switch failure leaves config untouched", async () => {
+  beforeEach(useChatHarness);
+
+  it("updates an active turn live, keeps config on port failure, and skips the live port once stopping", async () => {
     const sessionId = await createDraftSession(harness, "sess-cfg-live", "cmd-cfg-live-1");
     const session = sessionOf(sessionId);
     session.usage = usageFixture(cachedWindow);
-    session.activeTurn = makeActiveTurn("turn-live-model");
+    const active = makeActiveTurn("turn-live-model");
+    session.activeTurn = active;
 
     const liveSwitch = vi.fn(async () => true);
     internalOf(harness).production.engine.switchLiveSessionModel = liveSwitch;
@@ -312,17 +314,9 @@ describe("switchModelConfig against a live turn", () => {
     });
     expect(session.config).toMatchObject({ provider: "prov-live", model: "model-live" });
     expect(markers(session)).toHaveLength(1);
-  });
 
-  it("an aborted (stopping) turn is not switched live; the commit still lands without calling the live port", async () => {
-    const sessionId = await createDraftSession(harness, "sess-cfg-aborted", "cmd-cfg-aborted-1");
-    const session = sessionOf(sessionId);
-    const active = makeActiveTurn("turn-aborted-model");
     active.controller.abort();
-    session.activeTurn = active;
-
-    const liveSwitch = vi.fn(async () => true);
-    internalOf(harness).production.engine.switchLiveSessionModel = liveSwitch;
+    liveSwitch.mockClear();
 
     const ack = await switchModel(
       harness,
@@ -334,7 +328,7 @@ describe("switchModelConfig against a live turn", () => {
     expect(ack.status).toBe("accepted");
     expect(liveSwitch).not.toHaveBeenCalled();
     expect(session.config).toMatchObject({ provider: "prov-s", model: "model-s" });
-    expect(markers(session)).toHaveLength(1);
+    expect(markers(session)).toHaveLength(2);
   });
 
   it("serializes concurrent switches: the second waits for the first write, then fails stale", async () => {
@@ -344,8 +338,12 @@ describe("switchModelConfig against a live turn", () => {
     const engine = internalOf(harness).production.engine;
     const originalRefresh = engine.models.refreshSessionModelCatalogue;
 
+    const refreshing = Promise.withResolvers<void>();
     const refreshGate = Promise.withResolvers<boolean>();
-    const refresh = vi.fn(() => refreshGate.promise);
+    const refresh = vi.fn(() => {
+      refreshing.resolve();
+      return refreshGate.promise;
+    });
     engine.models.refreshSessionModelCatalogue = refresh;
 
     const firstPromise = switchModel(
@@ -355,10 +353,13 @@ describe("switchModelConfig against a live turn", () => {
       { provider: "prov-first", model: "model-first", thought: "default" },
       baseRevision,
     );
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1), {
-      timeout: 5000,
-      interval: 5,
-    });
+    await Promise.race([
+      refreshing.promise,
+      firstPromise.then(() => {
+        throw new Error("Model switch completed before refreshing the catalogue");
+      }),
+    ]);
+    expect(refresh).toHaveBeenCalledTimes(1);
     const secondPromise = switchModel(
       harness,
       sessionId,
@@ -378,6 +379,8 @@ describe("switchModelConfig against a live turn", () => {
 });
 
 describe("switchRoleModels", () => {
+  beforeEach(useChatHarness);
+
   function switchRoles(
     sessionId: string,
     commandId: string,
@@ -490,6 +493,8 @@ describe("switchRoleModels", () => {
 });
 
 describe("model configuration reads", () => {
+  beforeEach(useChatHarness);
+
   it("refreshes inherited defaults for idle subscribers without adding a model-change entry", async () => {
     const sessionId = await createDraftSession(harness);
     const session = sessionOf(sessionId);
@@ -601,6 +606,7 @@ describe("model configuration reads", () => {
 
 describe("unsupported config commands and aireq publication gate", () => {
   it("setFollowupMode and switchCollaborationMode are capability-unsupported and leave config untouched", async () => {
+    onTestFinished(useChatHarness());
     const sessionId = await createDraftSession(harness, "sess-cfg-unsupported", "cmd-cfg-unsup-1");
     const session = sessionOf(sessionId);
 

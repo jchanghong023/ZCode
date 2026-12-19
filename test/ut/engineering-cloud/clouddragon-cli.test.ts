@@ -1,73 +1,12 @@
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { setupCloudCatalogue } from "../engineering/clouddragon-fixture.js";
 
 const ir = "IR20990101000001";
 const project = "gmockdev01";
 const source = "900001";
 const target = "900003";
-let directory: string;
-let database: string;
-
-beforeEach(() => {
-  directory = mkdtempSync(join(tmpdir(), "zcode-cloud-unit-"));
-  database = join(directory, "catalogue.sqlite");
-  vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_DB", database);
-  vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_ACTOR", undefined);
-  vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_DEFER_BUSINESS_NO", undefined);
-  vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_DELETE_UNCONFIRMED", undefined);
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  rmSync(directory, { recursive: true, force: true });
-});
-
-async function invoke(...args: string[]) {
-  const argv = process.argv;
-  const exitCode = process.exitCode;
-  let stdout = "";
-  let stderr = "";
-  const output = vi.spyOn(process.stdout, "write").mockImplementation((value) => {
-    stdout += String(value);
-    return true;
-  });
-  const errors = vi.spyOn(process.stderr, "write").mockImplementation((value) => {
-    stderr += String(value);
-    return true;
-  });
-  try {
-    process.argv = [...argv.slice(0, 2), ...args];
-    process.exitCode = 0;
-    // The CLI runs on import, so load it only after argv and output have been isolated.
-    vi.resetModules();
-    await import("../../../scripts/mock-clouddragon/cli.mjs");
-    return { stdout, stderr, status: process.exitCode };
-  } finally {
-    process.argv = argv;
-    process.exitCode = exitCode ?? 0;
-    output.mockRestore();
-    errors.mockRestore();
-  }
-}
-
-async function read<T>(...args: string[]): Promise<T> {
-  const result = await invoke("--compact", ...args);
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.stderr).toBe("");
-  const envelope: { ok: boolean; data: T } = JSON.parse(result.stdout);
-  expect(envelope.ok).toBe(true);
-  return envelope.data;
-}
-
-async function reject(status: number, type: string, message: string, ...args: string[]) {
-  const result = await invoke(...args);
-  expect(result.stdout).toBe("");
-  expect(result.status).toBe(status);
-  expect(JSON.parse(result.stderr)).toEqual({ ok: false, error: { type, message } });
-}
+const { database, invoke, read, reject } = setupCloudCatalogue();
 
 type RecordData = Record<string, unknown> & { id: string; businessNo: string };
 type Update = {
@@ -101,7 +40,7 @@ const comments = (...args: string[]) =>
   );
 
 function databaseSql(sql: string) {
-  using db = new Database(database);
+  using db = new Database(database());
   db.exec(sql);
 }
 
@@ -603,7 +542,7 @@ test("目录升级只给符合当前进展的历史发布需求补阶段时间�
     },
   ];
   {
-    using db = new Database(database, { create: true });
+    using db = new Database(database(), { create: true });
     db.exec("CREATE TABLE catalogue (id INTEGER PRIMARY KEY, data TEXT NOT NULL)");
     db.query("INSERT INTO catalogue (id, data) VALUES (1, ?)").run(
       JSON.stringify({
@@ -663,7 +602,7 @@ test("目录升级只给符合当前进展的历史发布需求补阶段时间�
 test("字段目录把旧门户专属属性列为只读，同批字段校验失败时完整保留旧记录", async () => {
   const legacy = await show();
   {
-    using db = new Database(database);
+    using db = new Database(database());
     const row = db.query<{ data: string }, []>("SELECT data FROM catalogue WHERE id = 1").get();
     if (!row) throw new Error("缺少已创建的目录");
     const catalogue: { issues: { record: RecordData }[] } = JSON.parse(row.data);

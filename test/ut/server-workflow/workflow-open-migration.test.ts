@@ -170,10 +170,7 @@ it("已是新格式且无运行评审时开库不推进版本，空库从零开�
       clean.store.db.close();
     }
 
-    const emptyDir = join(root, "empty-data");
-    const emptySeed = new SeedStore("yellow", emptyDir, join(root, "empty-exchange"));
-    emptySeed.db.close();
-    const empty = await boot("yellow", emptyDir, join(root, "empty-exchange"));
+    const empty = await boot("yellow", join(root, "empty-data"), join(root, "empty-exchange"));
     try {
       expect(empty.workflow.readWorkflowRevision()).toBe(0);
       expect(empty.store.get("workflow")).toBeUndefined();

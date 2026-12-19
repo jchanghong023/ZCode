@@ -50,9 +50,11 @@ describe("base64 encode/decode", () => {
 
   it("round-trips a large buffer (multi-block flush path)", () => {
     const bytes = Uint8Array.from({ length: 100_003 }, (_, i) => (i * 31) % 256);
+    const expected = Buffer.from(bytes.buffer);
     const encoded = encodeWireBytesBase64(bytes);
-    expect(encoded).toBe(Buffer.from(bytes).toString("base64"));
-    expect(decodeWireBase64(encoded)).toEqual(bytes);
+    expect(encoded).toBe(expected.toString("base64"));
+    const decoded = decodeWireBase64(encoded);
+    expect(decoded !== null && expected.equals(decoded)).toBe(true);
   });
 
   it("rejects malformed base64 instead of guessing", () => {
@@ -207,20 +209,16 @@ describe("encodeTopicWireFrames", () => {
   });
 
   it("throws frameFragmentCountExceeded when budget forces >1024 fragments", () => {
-    // A measure that fits a tiny fixed budget: JSON overhead of a fragment envelope
-    // is ~200 bytes, so an 800-byte budget yields small chunks; a large frame then
-    // needs thousands of fragments.
+    // Four base64 characters fit exactly three JSON bytes per fragment.
+    const frameOverLimit = frame("y".repeat(3 * 1024));
     expect(() =>
-      encodeTopicWireFrames(frame("y".repeat(300_000)), {
+      encodeTopicWireFrames(frameOverLimit, {
         ...baseOptions,
-        measurePhysicalFrameBytes: jsonMeasure,
-        maxPhysicalFrameBytes: 320,
+        measurePhysicalFrameBytes: (wire) =>
+          wire.kind === "fragment" ? wire.dataBase64.length : jsonMeasure(wire),
+        maxPhysicalFrameBytes: 4,
       }),
-    ).toThrowError(
-      expect.objectContaining({
-        reasonCode: expect.stringMatching(/proto\.frame(FragmentCountExceeded|EnvelopeTooLarge)/),
-      }),
-    );
+    ).toThrowError(expect.objectContaining({ reasonCode: "proto.frameFragmentCountExceeded" }));
   });
 
   it("rejects invalid limits with typed encoding errors", () => {

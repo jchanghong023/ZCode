@@ -41,10 +41,7 @@ describe("checked child processes", () => {
   it("runCommand returns normally for a zero exit and throws with command context on failure", () => {
     expect(runCommand(process.execPath, ["-e", "process.exit(0)"]).status).toBe(0);
     expect(() => runCommand(process.execPath, ["-e", "process.exit(3)"])).toThrowError(
-      new RegExp(`failed \\(3\\)$`),
-    );
-    expect(() => runCommand(process.execPath, ["-e", "process.exit(3)"])).toThrowError(
-      /process\.exit\(3\)/,
+      /process\.exit\(3\).*failed \(3\)$/,
     );
   });
 

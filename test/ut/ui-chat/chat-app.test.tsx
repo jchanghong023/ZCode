@@ -385,13 +385,6 @@ describe("ChatApp recent sessions and navigation", () => {
     expect(byLabel("三小时前会话")).toBeTruthy();
   });
 
-  it("empty recent list copy invites the first message", async () => {
-    const fake = makeFakeConnection({ recentSessions: async () => [] });
-    render(<ChatApp connect={async () => fake.connection} />);
-    await flush();
-    expect(document.body.textContent).toContain("发送消息后，会话会显示在这里。");
-  });
-
   it("observeTurn subscribes to turn-state for the selected session and disposes on unmount", async () => {
     const fake = makeFakeConnection({
       recentSessions: async () => [recentGroup("sess-1", "历史会话", "/project", now())],
@@ -405,7 +398,7 @@ describe("ChatApp recent sessions and navigation", () => {
     expect(fake.turnDispose).toHaveBeenCalled();
   });
 
-  it("sending a first message invalidates the recent list (activity callback refetch)", async () => {
+  it("sending from the empty draft creates and opens the session, then refreshes recent sessions", async () => {
     const recentSessions = vi.fn(async () => [] as unknown[]);
     const fake = makeFakeConnection({
       recentSessions,
@@ -414,13 +407,18 @@ describe("ChatApp recent sessions and navigation", () => {
           result: {
             type: "createSession",
             sessionId: "sess-1",
-            workspace: { workspacePath: ".", workspaceIdentity: "root:1" },
+            workspace: { workspacePath: "/proj-new", workspaceIdentity: "proj:new" },
           },
         }),
     });
     render(<ChatApp connect={async () => fake.connection} />);
     await flush();
     expect(recentSessions).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("发送消息后，会话会显示在这里。");
+    expect(document.querySelector(".conversation-title")?.textContent).toBe("新会话");
+    expect(document.querySelector("[data-draft-empty]")).not.toBeNull();
+    const timeline = "[data-testid='timeline']";
+    expect(document.querySelector(timeline)?.getAttribute("data-session-key")).toBe("draft");
 
     const area = document.querySelector<HTMLTextAreaElement>(
       "textarea[data-testid='web-chat-input']",
@@ -433,7 +431,29 @@ describe("ChatApp recent sessions and navigation", () => {
     });
     click(document.querySelector("button[data-stub-submit]"));
     await flush();
+    expect(fake.send.mock.calls.map(([request]) => request.envelope)).toEqual([
+      expect.objectContaining({
+        type: "createSession",
+        payload: expect.objectContaining({ firstInput: { text: "第一条消息" } }),
+      }),
+    ]);
     expect(recentSessions).toHaveBeenCalledTimes(2);
+    expect(fake.subscribe).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "sess-1", workspacePath: "/proj-new" }),
+    );
+
+    fake.emit(
+      fake.snapshotFrame(
+        snapshotFor([headerRow(), textRow(2, "新会话的回复")], {
+          workspaceRef: { workspacePath: "/proj-new" },
+        }),
+      ),
+    );
+    expect(document.querySelector(".conversation-title")?.textContent).toBe("测试会话");
+    expect(document.querySelector(timeline)?.textContent).toContain("新会话的回复");
+    expect(
+      document.querySelector<HTMLTextAreaElement>("textarea[data-testid='web-chat-input']")?.value,
+    ).toBe("");
   });
 });
 

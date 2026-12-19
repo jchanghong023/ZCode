@@ -10,6 +10,7 @@ import {
   makePlatform,
   makeServices,
   openWithKeyboard,
+  openSubmenu,
   pickItem,
   polyfillRadix,
   providers,
@@ -100,7 +101,7 @@ describe("WorkspaceSidebarFooter 账户菜单", () => {
   it("点击账户触发器打开菜单，含自定义内容与界面缩放子菜单入口", async () => {
     const { container, view } = mountFooter();
     openWithKeyboard(profileTrigger(container));
-    await settle(50);
+    await settle();
     expect(document.body.textContent).toContain("自定义菜单项");
     expect(document.body.textContent).toContain("界面缩放");
     view.unmount();
@@ -108,56 +109,13 @@ describe("WorkspaceSidebarFooter 账户菜单", () => {
 
   it("界面缩放子菜单含放大/缩小/实际大小，分别调用平台缩放命令", async () => {
     const { container, view, platform } = mountFooter();
-    openWithKeyboard(profileTrigger(container));
-    await settle(50);
-    const subTrigger = byText(document.body, "界面缩放");
-    act(() => {
-      subTrigger.dispatchEvent(
-        new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 10 }),
-      );
-      subTrigger.focus();
-    });
-    await settle(200);
-    act(() => {
-      subTrigger.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
-      );
-    });
-    await settle(200);
-    expect(document.body.textContent).toContain("放大");
-    expect(document.body.textContent).toContain("缩小");
-    expect(document.body.textContent).toContain("实际大小");
-
-    // 固定驱动顺序：可能重开子菜单，开合有动画定时器时重新悬停/展开一次。
-    async function pickZoom(label: string) {
-      if (!document.body.textContent.includes(label)) {
-        openWithKeyboard(profileTrigger(container));
-        await settle(50);
-        const again = byText(document.body, "界面缩放");
-        act(() => {
-          again.dispatchEvent(
-            new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 10 }),
-          );
-          again.focus();
-        });
-        await settle(200);
-        act(() => {
-          again.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
-          );
-        });
-        await settle(200);
-      }
+    for (const label of ["放大", "缩小", "实际大小"]) {
+      openWithKeyboard(profileTrigger(container));
+      await settle();
+      await openSubmenu(byText(document.body, "界面缩放"));
       pickItem(byText(document.body, label));
-      await settle(60);
+      await settle();
     }
-
-    await pickZoom("放大");
-    expect(platform.changeInterfaceZoom).toHaveBeenCalledWith("in");
-    await pickZoom("缩小");
-    expect(platform.changeInterfaceZoom).toHaveBeenCalledWith("out");
-    await pickZoom("实际大小");
-    expect(platform.changeInterfaceZoom).toHaveBeenCalledWith("reset");
     expect(platform.changeInterfaceZoom.mock.calls).toEqual([["in"], ["out"], ["reset"]]);
     view.unmount();
   });
@@ -209,7 +167,7 @@ describe("WorkspaceSidebarFooter 紧凑模式", () => {
   it("compact 时账户菜单仍可打开自定义内容", async () => {
     const { container, view } = mountFooter({ compact: true });
     openWithKeyboard(profileTrigger(container));
-    await settle(50);
+    await settle();
     expect(document.body.textContent).toContain("自定义菜单项");
     view.unmount();
   });
@@ -233,16 +191,16 @@ describe("WorkspaceSidebarFooter className 与菜单状态", () => {
   it("菜单打开状态由内部 state 驱动：Escape 关闭后可再次打开", async () => {
     const { container, view } = mountFooter();
     openWithKeyboard(profileTrigger(container));
-    await settle(50);
+    await settle();
     expect(document.body.textContent).toContain("自定义菜单项");
     act(() => {
       document.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
     });
-    await settle(80);
+    await settle();
     openWithKeyboard(profileTrigger(container));
-    await settle(50);
+    await settle();
     expect(document.body.textContent).toContain("自定义菜单项");
     view.unmount();
   });

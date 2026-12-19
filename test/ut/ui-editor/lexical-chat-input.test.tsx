@@ -66,11 +66,17 @@ describe("LexicalChatInput rendering and typing", () => {
     expect(document.activeElement).toBe(el);
   });
 
-  it("publishes typed text with presence and user-input signals, including the first character", async () => {
+  it("publishes changes, presence and user input boundaries while typing and clearing a draft", async () => {
     const onChange = vi.fn();
     const onUserInputStart = vi.fn();
+    const onUserInputClear = vi.fn();
     const onPresence = vi.fn();
-    const m = mountEditor({ onChange, onUserInputStart, onUserInputPresenceChange: onPresence });
+    const m = mountEditor({
+      onChange,
+      onUserInputStart,
+      onUserInputClear,
+      onUserInputPresenceChange: onPresence,
+    });
     await flushAsync();
     focusEditor(m.container);
     await typeText(m.container, "h");
@@ -80,6 +86,13 @@ describe("LexicalChatInput rendering and typing", () => {
     await typeText(m.container, "i");
     expect(m.apiRef.current?.getMarkdown()).toBe("hi");
     expect(onChange).toHaveBeenLastCalledWith("hi");
+
+    const text = findTextNode(item(m), "hi");
+    await selectDomRange(text, 0, text, 2);
+    await pressBackspace(m.container);
+    await flushAsync(3);
+    expect(m.apiRef.current?.getMarkdown()).toBe("");
+    expect(onUserInputClear).toHaveBeenCalled();
   });
 
   it("reports whitespace-only presence as raw but not trimmed, and does not publish duplicate text", async () => {
@@ -105,18 +118,6 @@ describe("LexicalChatInput rendering and typing", () => {
     await viaApi(() => m.apiRef.current?.clear());
     expect(m.apiRef.current?.getMarkdown()).toBe("");
     expect(onUserInputClear).not.toHaveBeenCalled();
-  });
-
-  it("deleting all typed text by user keyboard reports clear", async () => {
-    const onUserInputClear = vi.fn();
-    const onChange = vi.fn();
-    const m = await setupTyped("ab", { onUserInputClear, onChange });
-    const text = findTextNode(rootElement(m.container), "ab");
-    await selectDomRange(text, 0, text, 2);
-    await pressBackspace(m.container);
-    await flushAsync(3);
-    expect(m.apiRef.current?.getMarkdown()).toBe("");
-    expect(onUserInputClear).toHaveBeenCalled();
   });
 
   it("setText round-trips paragraphs and line breaks as separate paragraphs in DOM", async () => {
@@ -171,24 +172,19 @@ function item(m: MountedEditor): HTMLElement {
 }
 
 describe("LexicalChatInput submit keys", () => {
-  it("Enter submits trimmed-check text and resets editor when handler does not veto", async () => {
-    const onSubmit = vi.fn(() => undefined);
-    const m = await setupTyped("ship it", { onSubmit });
-    const ev = keyDown(m.container, { key: "Enter" });
-    await flushAsync(3);
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit).toHaveBeenCalledWith("ship it");
-    expect(ev.defaultPrevented).toBe(true);
-    expect(m.apiRef.current?.getMarkdown()).toBe("");
-  });
-
-  it("Enter keeps draft when submit handler returns false", async () => {
-    const onSubmit = vi.fn(() => false);
+  it("Enter keeps a vetoed draft and clears it when the user retries successfully", async () => {
+    const onSubmit = vi.fn<(text: string) => boolean | void>().mockReturnValueOnce(false);
     const m = await setupTyped("keep me", { onSubmit });
     keyDown(m.container, { key: "Enter" });
     await flushAsync(3);
-    expect(onSubmit).toHaveBeenCalledWith("keep me");
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith("keep me");
     expect(m.apiRef.current?.getMarkdown()).toBe("keep me");
+
+    const ev = keyDown(m.container, { key: "Enter" });
+    await flushAsync(3);
+    expect(onSubmit.mock.calls).toEqual([["keep me"], ["keep me"]]);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(m.apiRef.current?.getMarkdown()).toBe("");
   });
 
   it("Enter on whitespace-only text does not submit and does not reset", async () => {
@@ -220,13 +216,28 @@ describe("LexicalChatInput submit keys", () => {
     expect(m.apiRef.current?.getMarkdown()).toBe("line\n");
   });
 
-  it("Ctrl+Enter routes to modified submit when provided and resets on non-veto", async () => {
+  it("routes Ctrl+Enter and Meta+Enter to modified submit, retaining a vetoed draft for retry", async () => {
     const onSubmit = vi.fn();
-    const onModifiedSubmit = vi.fn(() => undefined);
+    const onModifiedSubmit = vi
+      .fn<(text: string) => boolean | void>()
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(false);
     const m = await setupTyped("priority", { onSubmit, onModifiedSubmit });
+    keyDown(m.container, { key: "Enter", ctrlKey: true });
+    await flushAsync(3);
+    expect(onModifiedSubmit).toHaveBeenCalledExactlyOnceWith("priority");
+    expect(m.apiRef.current?.getMarkdown()).toBe("priority");
+
+    keyDown(m.container, { key: "Enter", metaKey: true });
+    await flushAsync(3);
+    expect(onModifiedSubmit).toHaveBeenCalledTimes(2);
+    expect(onModifiedSubmit).toHaveBeenLastCalledWith("priority");
+    expect(m.apiRef.current?.getMarkdown()).toBe("priority");
+
     const ev = keyDown(m.container, { key: "Enter", ctrlKey: true });
     await flushAsync(3);
-    expect(onModifiedSubmit).toHaveBeenCalledWith("priority");
+    expect(onModifiedSubmit).toHaveBeenCalledTimes(3);
+    expect(onModifiedSubmit).toHaveBeenLastCalledWith("priority");
     expect(onSubmit).not.toHaveBeenCalled();
     expect(ev.defaultPrevented).toBe(true);
     expect(m.apiRef.current?.getMarkdown()).toBe("");
@@ -239,23 +250,6 @@ describe("LexicalChatInput submit keys", () => {
     await flushAsync(3);
     expect(onSubmit).not.toHaveBeenCalled();
     expect(m.apiRef.current?.getMarkdown()).toBe("draft\n");
-  });
-
-  it("Meta+Enter also routes to modified submit", async () => {
-    const onModifiedSubmit = vi.fn(() => false);
-    const m = await setupTyped("meta draft", { onModifiedSubmit });
-    keyDown(m.container, { key: "Enter", metaKey: true });
-    await flushAsync(3);
-    expect(onModifiedSubmit).toHaveBeenCalledWith("meta draft");
-    expect(m.apiRef.current?.getMarkdown()).toBe("meta draft");
-  });
-
-  it("modified submit veto (false) keeps draft on Ctrl+Enter", async () => {
-    const onModifiedSubmit = vi.fn(() => false);
-    const m = await setupTyped("vetoed", { onModifiedSubmit });
-    keyDown(m.container, { key: "Enter", ctrlKey: true });
-    await flushAsync(3);
-    expect(m.apiRef.current?.getMarkdown()).toBe("vetoed");
   });
 
   it("IME composing Enter confirms composition candidate instead of submitting", async () => {
@@ -389,7 +383,7 @@ describe("LexicalChatInput submit keys", () => {
 });
 
 describe("LexicalChatInput disabled and IME publication", () => {
-  it("disabled editor does not submit or modify the draft on keyboard input", async () => {
+  it("blocks keyboard input while disabled and restores editability and triggers when enabled", async () => {
     const onSubmit = vi.fn();
     const onChange = vi.fn();
     const m = mountEditor({ disabled: true, onSubmit, onChange });
@@ -402,11 +396,7 @@ describe("LexicalChatInput disabled and IME publication", () => {
     await flushAsync(3);
     expect(m.apiRef.current?.getMarkdown()).toBe("");
     expect(onChange).not.toHaveBeenCalledWith("nope");
-  });
 
-  it("rerendering from disabled to enabled restores editability and panel triggers", async () => {
-    const m = mountEditor({ disabled: true });
-    await flushAsync();
     m.rerender({ disabled: false });
     await flushAsync(3);
     expect(rootElement(m.container).getAttribute("contenteditable")).toBe("true");
@@ -484,10 +474,14 @@ describe("LexicalChatInput disabled and IME publication", () => {
 describe("LexicalChatInput prompt history navigation", () => {
   const history = ["first prompt", "second prompt"];
 
-  it("ArrowUp/Down on empty editor walks history and back to empty", async () => {
+  it("only unmodified arrows walk history from an empty editor and back", async () => {
     const m = mountEditor({ promptHistory: history });
     await flushAsync();
     focusEditor(m.container);
+    keyDown(m.container, { key: "ArrowUp", shiftKey: true });
+    await flushAsync(3);
+    expect(m.apiRef.current?.getMarkdown()).toBe("");
+
     keyDown(m.container, { key: "ArrowUp" });
     await flushAsync(3);
     expect(m.apiRef.current?.getMarkdown()).toBe("second prompt");
@@ -518,15 +512,6 @@ describe("LexicalChatInput prompt history navigation", () => {
     focusEditor(m.container);
     expect(keyDown(m.container, { key: "ArrowUp" }).defaultPrevented).toBe(false);
     expect(keyDown(m.container, { key: "ArrowDown" }).defaultPrevented).toBe(false);
-    expect(m.apiRef.current?.getMarkdown()).toBe("");
-  });
-
-  it("modified ArrowUp does not navigate history", async () => {
-    const m = mountEditor({ promptHistory: history });
-    await flushAsync();
-    focusEditor(m.container);
-    keyDown(m.container, { key: "ArrowUp", shiftKey: true });
-    await flushAsync(3);
     expect(m.apiRef.current?.getMarkdown()).toBe("");
   });
 
@@ -655,7 +640,7 @@ describe("LexicalChatInput paste capture", () => {
 });
 
 describe("LexicalChatInput mention handle operations", () => {
-  it("setMention replaces whole draft with chip plus trailing space and canonical markdown", async () => {
+  it("replaces the draft with a canonical mention chip and lets the user continue typing", async () => {
     const m = mountEditor({});
     await flushAsync();
     await viaApi(() => m.apiRef.current?.setText("old draft"));
@@ -665,6 +650,11 @@ describe("LexicalChatInput mention handle operations", () => {
     expect(chips).toHaveLength(1);
     expect(chips[0]?.getAttribute("data-mention-id")).toBe(FILE_PREFILL.id);
     expect(chips[0]?.textContent).toContain("Button.tsx");
+
+    await placeCaretAfterChip(m);
+    await typeText(m.container, "修");
+    expect(m.apiRef.current?.getMarkdown()).toBe("[Button.tsx](./src/components/Button.tsx) 修");
+    expect(mentionChips(m.container)).toHaveLength(1);
   });
 
   it("setMention honours custom trailing text and falls back to a space for empty trailing", async () => {
@@ -674,16 +664,6 @@ describe("LexicalChatInput mention handle operations", () => {
     expect(m.apiRef.current?.getMarkdown()).toBe("$review — ");
     await viaApi(() => m.apiRef.current?.setMention(SESSION_PREFILL, ""));
     expect(m.apiRef.current?.getMarkdown()).toBe("[#Alpha work](#sess_1) ");
-  });
-
-  it("typing after setMention continues after the chip without destroying it", async () => {
-    const m = mountEditor({});
-    await flushAsync();
-    await viaApi(() => m.apiRef.current?.setMention(FILE_PREFILL));
-    await placeCaretAfterChip(m);
-    await typeText(m.container, "修");
-    expect(m.apiRef.current?.getMarkdown()).toBe("[Button.tsx](./src/components/Button.tsx) 修");
-    expect(mentionChips(m.container)).toHaveLength(1);
   });
 
   it("Backspace right after the auto trailing space removes space and chip in one press", async () => {

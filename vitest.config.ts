@@ -1,9 +1,29 @@
+import { availableParallelism, freemem } from "node:os";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 process.env.ST_RUN_ID = randomUUID();
 import { defineConfig } from "vitest/config";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 if (!process.versions.bun) throw new Error("Vitest must run under Bun");
+
+// Vitest 默认把慢文件集中在开头，真实 SQLite 写盘和大组件首次加载会同时争用资源。
+// 将按耗时排好的文件按行放入近方阵，按列取出，让相邻重任务之间穿插不同耗时的文件。
+class InterleavedSequencer extends BaseSequencer {
+  override async sort(files: TestSpecification[]) {
+    const ordered = await super.sort(files);
+    if (ordered.some((file) => file.project.name !== "engineering")) return ordered;
+
+    const width = Math.ceil(Math.sqrt(ordered.length));
+    const result: TestSpecification[] = [];
+    for (let column = 0; column < width; column++) {
+      for (let i = column; i < ordered.length; i += width) {
+        result.push(ordered[i]!);
+      }
+    }
+    return result;
+  }
+}
 
 export default defineConfig({
   // 为测试固定遥测端点。
@@ -58,6 +78,7 @@ export default defineConfig({
         branches: [50, 90],
       },
     },
+    sequence: { sequencer: InterleavedSequencer },
     hookTimeout: 30_000,
     testTimeout: 30_000,
     projects: [
@@ -88,9 +109,13 @@ export default defineConfig({
           include: ["test/ut/**/*.test.{ts,tsx}"],
           expect: { requireAssertions: true },
           pool: "forks",
-          // 每个文件独立 Bun 进程，限制同时加载大型组件树和覆盖率映射的进程数。
           execArgv: process.execArgv,
-          maxWorkers: 4,
+          // 每个文件仍在独立 Bun 进程中运行。给转换、DOM 和覆盖率汇总留出余量：
+          // 每两个逻辑核心、每 2 GiB 可用内存分配一个进程，最多 12 个。
+          maxWorkers: Math.max(
+            1,
+            Math.min(12, Math.floor(availableParallelism() / 2), Math.floor(freemem() / 2 ** 31)),
+          ),
         },
       },
     ],

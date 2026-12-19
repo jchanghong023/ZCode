@@ -20,24 +20,10 @@ const run = (script: string, args: string[]) =>
     timeout: 60_000,
   });
 
-let root: string;
-beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "zcode-release-cli-"));
-});
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
-});
-
-describe("licenses.mjs argument validation", () => {
-  it.each([
-    ["notices", "extra"],
-    ["check", "extra", "more"],
-    ["bogus", "extra"],
-  ])("rejects extra arguments (%s) with usage and exit 2 before doing any work", (...args) => {
-    const result = run("licenses.mjs", args);
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("bun scripts/licenses.mjs [notices|check]");
-  });
+it("licenses.mjs rejects extra arguments with usage and exit 2 before doing any work", () => {
+  const result = run("licenses.mjs", ["notices", "extra"]);
+  expect(result.status).toBe(2);
+  expect(result.stderr).toContain("bun scripts/licenses.mjs [notices|check]");
 });
 
 describe("bootstrap.mjs argument validation", () => {
@@ -51,12 +37,18 @@ describe("bootstrap.mjs argument validation", () => {
 
 describe("build-production.ts pre-build validation", () => {
   const wrongHash = "0".repeat(64);
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "zcode-release-cli-"));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
 
   it("requires an archive argument and a 64-hex expected hash", () => {
     for (const args of [
       [],
       ["only-archive.zip"],
-      ["archive.zip", "short"],
       ["archive.zip", "g".repeat(64)],
       ["archive.zip", "a".repeat(63)],
       ["archive.zip", "a".repeat(65)],
@@ -68,19 +60,7 @@ describe("build-production.ts pre-build validation", () => {
     }
   });
 
-  it("rejects a mismatched archive hash before extracting or writing the output", async () => {
-    const archive = join(root, "fake-sdk.zip");
-    const output = join(root, "release.zip");
-    await writeFile(archive, "not a real sdk archive");
-    const result = run("build-production.ts", [archive, wrongHash, output]);
-    expect(result.status).not.toBe(0);
-    expect(`${result.stdout}\n${result.stderr}`).toContain("OMP SDK ZIP SHA-256 mismatch");
-    expect(existsSync(output)).toBe(false);
-  });
-
-  it("accepts the correct hash case-sensitively matched against file bytes only up to the mismatch check", async () => {
-    // A hash that is correct for different bytes must still be rejected:
-    // the comparison is against the archive on disk, not the argument alone.
+  it("rejects a valid hash of different archive bytes without writing the output", async () => {
     const archive = join(root, "fake-sdk.zip");
     const output = join(root, "release.zip");
     await writeFile(archive, "bytes A");

@@ -15,7 +15,6 @@ import {
   click,
   clickCheckbox,
   flushAsync,
-  installDomStubs,
   keyDown,
   makeRequirement,
   makeSource,
@@ -27,7 +26,6 @@ import {
 } from "./helpers.js";
 
 beforeEach(() => {
-  installDomStubs();
   setViewportWidth(1400);
   localStorage.clear();
 });
@@ -147,7 +145,7 @@ describe("AIReqProposalTable 渲染", () => {
     expect(time?.getAttribute("title")).toBe("北京时间");
   });
 
-  it("无文档版本时展示暂无文档，草稿版本回指上次定版", async () => {
+  it("只显示当前项目的行，呈现草稿版本、暂无文档与空进展", async () => {
     const draft = makeRequirement({
       id: "IR002",
       title: "草稿需求",
@@ -161,24 +159,21 @@ describe("AIReqProposalTable 渲染", () => {
         },
       ],
     });
-    const none = makeRequirement({ id: "IR003", title: "无文档需求" });
-    const { container } = await renderTable(makeView({ requirements: [draft, none] }));
+    const none = makeRequirement({ id: "IR003", title: "无文档需求", process: undefined });
+    const other = makeRequirement({ id: "IRX", projectId: "project-b", title: "他项目需求" });
+    const { container } = await renderTable(makeView({ requirements: [draft, none, other] }));
     const text = container.textContent ?? "";
     expect(text).toContain("V1 · 草稿");
     expect(text).toContain("暂无文档");
     expect(text).toContain("上次定版 V0");
-  });
-
-  it("只显示当前项目的行；空进展显示破折号", async () => {
-    const other = makeRequirement({ id: "IRX", projectId: "project-b", title: "他项目需求" });
-    const noProcess = makeRequirement({ id: "IR004", title: "无进展需求", process: undefined });
-    const { container } = await renderTable(makeView({ requirements: [other, noProcess] }));
-    expect(container.textContent).not.toContain("他项目需求");
-    expect(container.textContent).toContain("无进展需求");
-    expect(container.textContent).toContain("共 1 条需求");
+    expect(text).not.toContain("他项目需求");
+    expect(text).toContain("共 2 条需求");
     const headers = [...container.querySelectorAll("thead th")];
     const processIndex = headers.findIndex((header) => header.textContent?.trim() === "进展");
-    expect(container.querySelector("tbody tr")?.children[processIndex]?.textContent).toBe("—");
+    const emptyRow = [...container.querySelectorAll("tbody tr")].find((row) =>
+      row.textContent?.includes("无文档需求"),
+    );
+    expect(emptyRow?.children[processIndex]?.textContent).toBe("—");
   });
 
   it("当前 PI 无需求与当前项目无需求的空状态文案不同", async () => {
@@ -252,19 +247,6 @@ describe("AIReqProposalTable 搜索与筛选", () => {
     expect(searchInput(container).value).toBe("审计记录");
   });
 
-  it("无匹配时显示空状态并可清除筛选回焦搜索框", async () => {
-    const { container } = await renderTable(twoItems());
-    setInputValue(searchInput(container), "不存在的词");
-    await waitFor(() => {
-      expect(container.textContent).toContain("没有符合筛选条件的需求。");
-    });
-    click(buttonByText(container, "清除筛选"));
-    await flushAsync();
-    expect(container.textContent).toContain("导出完整记录");
-    expect(searchInput(container).value).toBe("");
-    expect(document.activeElement).toBe(searchInput(container));
-  });
-
   it("表头列筛选弹出选项，勾选后即时过滤并生成移除芯片", async () => {
     const { container } = await renderTable(twoItems());
     click(buttonByLabel(document.body, "筛选 进展"));
@@ -325,7 +307,7 @@ describe("AIReqProposalTable 搜索与筛选", () => {
     expect(document.activeElement).toBe(optionSearch);
   });
 
-  it("通过搜索框下拉添加筛选：选字段、勾选、确定后生效；字段搜索无结果有提示", async () => {
+  it("通过搜索框查找并添加字段筛选，关键词无匹配时可清除两种筛选并回焦", async () => {
     const { container } = await renderTable(twoItems());
     const input = searchInput(container);
     keyDown(input, { key: "ArrowDown" });
@@ -353,17 +335,17 @@ describe("AIReqProposalTable 搜索与筛选", () => {
     expect(container.textContent).toContain("导入数据");
     expect(container.textContent).not.toContain("导出完整记录");
     expect(buttonByLabel(document.body, "移除 优先级：低")).toBeTruthy();
-  });
 
-  it("清除筛选按钮一次清掉关键词与列筛选", async () => {
-    const { container } = await renderTable(twoItems());
-    setInputValue(searchInput(container), "导入");
-    keyDown(searchInput(container), { key: "Enter" });
-    await flushAsync();
+    setInputValue(searchInput(container), "不存在的词");
+    await waitFor(() => {
+      expect(container.textContent).toContain("没有符合筛选条件的需求。");
+    });
     click(buttonByText(container, "清除筛选"));
     await flushAsync();
+    expect(container.textContent).toContain("导出完整记录");
     expect(container.textContent).toContain("共 2 条需求");
     expect(searchInput(container).value).toBe("");
+    expect(document.activeElement).toBe(searchInput(container));
   });
 });
 

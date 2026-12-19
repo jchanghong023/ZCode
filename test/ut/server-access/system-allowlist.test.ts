@@ -523,7 +523,7 @@ describe("名单表格格式校验", () => {
 });
 
 describe("目录查询与人员投影", () => {
-  async function seedDirectory() {
+  beforeAll(async () => {
     await replaceWith([
       memberRow({
         account: "a00000001",
@@ -558,10 +558,9 @@ describe("目录查询与人员投影", () => {
         department: "行政部",
       }),
     ]);
-  }
+  });
 
-  it("准入只认名单内账号、追加管理员与内置管理员，大小写敏感", async () => {
-    await seedDirectory();
+  it("准入只认名单内账号、追加管理员与内置管理员，大小写敏感", () => {
     configureAIReqAdministrators(["g76543210"]);
     for (const allowed of ["a00000001", "g76543210", AIREQ_ROLE_ADMINISTRATOR]) {
       expect(isAIReqEmployeeAllowed(allowed)).toBe(true);
@@ -573,8 +572,7 @@ describe("目录查询与人员投影", () => {
     }
   });
 
-  it("按账号与工号互查，仅内置管理员有保留工号 00000000", async () => {
-    await seedDirectory();
+  it("按账号与工号互查，仅内置管理员有保留工号 00000000", () => {
     expect(readDirectoryEmployeeNumber("a00000001")).toBe("00000001");
     expect(readDirectoryEmployeeNumber(AIREQ_ROLE_ADMINISTRATOR)).toBe("00000000");
     expect(readDirectoryEmployeeNumber("a00000009")).toBeUndefined();
@@ -583,8 +581,7 @@ describe("目录查询与人员投影", () => {
     expect(readDirectoryAccount("99999999")).toBeUndefined();
   });
 
-  it("assertDirectoryAccount 返回工号，名单外人员与非字符串被拒绝", async () => {
-    await seedDirectory();
+  it("assertDirectoryAccount 返回工号，名单外人员与非字符串被拒绝", () => {
     expect(assertDirectoryAccount("c00000003")).toBe("00000003");
     for (const value of ["a00000009", "", 42, null, undefined, {}]) {
       expectBusinessThrow(
@@ -594,8 +591,7 @@ describe("目录查询与人员投影", () => {
     }
   });
 
-  it("中文名投影依次回退到英文名与昵称，内置管理员使用固定名称", async () => {
-    await seedDirectory();
+  it("中文名投影依次回退到英文名与昵称，内置管理员使用固定名称", () => {
     expect(readEmployeeName("a00000001")).toEqual({ zh: "张三", en: "San Zhang" });
     expect(readEmployeeName("b00000002")).toEqual({ zh: "Alice", en: "Alice" });
     expect(readEmployeeName("c00000003")).toEqual({ zh: "Bob", en: "Bob" });
@@ -605,17 +601,11 @@ describe("目录查询与人员投影", () => {
       zh: "管理员",
       en: "Administrator",
     });
-    // 追加管理员若不在名单中没有姓名投影；进入名单后使用名单姓名。
     configureAIReqAdministrators(["g76543210"]);
     expect(readEmployeeName("g76543210")).toBeUndefined();
-    await replaceWith([
-      memberRow({ account: "g76543210", employeeNumber: "76543210", nameZh: "值班管理员" }),
-    ]);
-    expect(readEmployeeName("g76543210")).toEqual({ zh: "值班管理员", en: "San Zhang" });
   });
 
-  it("readOperationEmployee 只补缺失的姓名与工号，不覆盖已提供值", async () => {
-    await seedDirectory();
+  it("readOperationEmployee 只补缺失的姓名与工号，不覆盖已提供值", () => {
     expect(
       readOperationEmployee({
         employeeId: "a00000001",
@@ -658,8 +648,7 @@ describe("目录查询与人员投影", () => {
     expect(outsider.employeeNumber).toBeUndefined();
   });
 
-  it("搜索按账号、工号与三类姓名匹配（不含部门），忽略大小写并裁剪查询", async () => {
-    await seedDirectory();
+  it("搜索按账号、工号与三类姓名匹配（不含部门），忽略大小写并裁剪查询", () => {
     const accounts = (query: string) => searchDirectoryPeople(query).map((p) => p.account);
     expect(accounts("  A00000001 ")).toEqual(["a00000001"]);
     expect(accounts("00000002")).toEqual(["b00000002"]);
@@ -678,17 +667,25 @@ describe("目录查询与人员投影", () => {
       },
     ]);
   });
+});
 
-  it("搜索结果最多 30 条且保持名单排序", async () => {
-    const rows = Array.from({ length: 35 }, (_, i) => {
-      const n = String(10000000 + i);
-      return memberRow({ account: `a${n}`, employeeNumber: n, nameZh: `成员${i}` });
-    });
-    await replaceWith(rows);
-    const result = searchDirectoryPeople("成员");
-    expect(result).toHaveLength(30);
-    expect(result[0]?.employeeNumber).toBe("10000000");
-    expect(result.at(-1)?.employeeNumber).toBe("10000029");
-    expect(searchDirectoryPeople("")).toHaveLength(30);
+it("追加管理员进入白名单后使用名单姓名", async () => {
+  configureAIReqAdministrators(["g76543210"]);
+  await replaceWith([
+    memberRow({ account: "g76543210", employeeNumber: "76543210", nameZh: "值班管理员" }),
+  ]);
+  expect(readEmployeeName("g76543210")).toEqual({ zh: "值班管理员", en: "San Zhang" });
+});
+
+it("搜索结果最多 30 条且保持名单排序", async () => {
+  const rows = Array.from({ length: 35 }, (_, i) => {
+    const n = String(10000000 + i);
+    return memberRow({ account: `a${n}`, employeeNumber: n, nameZh: `成员${i}` });
   });
+  await replaceWith(rows);
+  const result = searchDirectoryPeople("成员");
+  expect(result).toHaveLength(30);
+  expect(result[0]?.employeeNumber).toBe("10000000");
+  expect(result.at(-1)?.employeeNumber).toBe("10000029");
+  expect(searchDirectoryPeople("")).toHaveLength(30);
 });

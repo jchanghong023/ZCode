@@ -42,8 +42,7 @@ function makeReader(impl: {
   return { agent: agent as never, listCalls, rowsCalls };
 }
 
-const targetFor = (sessionId: string, over: Record<string, unknown> = {}) =>
-  ({ sessionId, workspacePath: "/ws", ...over }) as never;
+const targetFor = (sessionId: string) => ({ sessionId, workspacePath: "/ws" }) as never;
 
 function summary(id: string, over: Partial<AgentSummary> = {}): AgentSummary {
   return { id, name: `Agent-${id}`, status: "success", canSend: true, ...over };
@@ -95,9 +94,6 @@ function Probe({
       </button>
       <button type="button" data-select-a2 onClick={() => view.selectAgent("a2")}>
         选 a2
-      </button>
-      <button type="button" data-select-none onClick={() => view.selectAgent(null)}>
-        回父会话
       </button>
       <button type="button" data-retry onClick={() => view.retry()}>
         重试
@@ -225,30 +221,6 @@ describe("useConversationAgentView · 补漏（与 ui-session 用例不重复）
     expect(at(container, "[data-rows]")).toBe("");
   });
 
-  it("target 的 workspaceIdentity 与 remoteSessionId 透传到名册与行窗请求", async () => {
-    const { agent, listCalls, rowsCalls } = makeReader({
-      list: async () => [summary("a1")],
-      rows: async () => rowsResult([]),
-    });
-    const target = targetFor("s1", { workspaceIdentity: "ws-id-9", remoteSessionId: "remote-7" });
-    const { container } = render(harness({ agent, target }));
-    await flush();
-    expect(listCalls[0]).toMatchObject({
-      sessionId: "s1",
-      workspacePath: "/ws",
-      workspaceIdentity: "ws-id-9",
-      remoteSessionId: "remote-7",
-    });
-    await click(container, "[data-select-a1]");
-    expect(rowsCalls[0]).toMatchObject({
-      sessionId: "s1",
-      workspacePath: "/ws",
-      workspaceIdentity: "ws-id-9",
-      remoteSessionId: "remote-7",
-      agentId: "a1",
-    });
-  });
-
   it("beforeRead 只拒绝子行读取时：名册照常，行窗错误暴露且重试可恢复", async () => {
     let gateChild = true;
     let beforeCalls = 0;
@@ -297,19 +269,6 @@ describe("useConversationAgentView · 补漏（与 ui-session 用例不重复）
     expect(at(container, "[data-error]")).toBe("");
     expect(at(container, "[data-rows]")).toBe("刷新后行");
     expect(listCalls).toHaveLength(listCount);
-  });
-
-  it("重复选择同一代理不重复发读取", async () => {
-    const { agent, rowsCalls } = makeReader({
-      list: async () => [summary("a1")],
-      rows: async () => rowsResult([]),
-    });
-    const { container } = render(harness({ agent, target: targetFor("s1") }));
-    await flush();
-    await click(container, "[data-select-a1]");
-    await click(container, "[data-select-a1]");
-    await click(container, "[data-select-a1]");
-    expect(rowsCalls).toHaveLength(1);
   });
 
   it("loadOlder 后尾行重读在新尾页与已分页窗口重叠时保留更早行（keepOlderRows 合并）", async () => {

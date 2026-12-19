@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "../support/render.js";
 import {
   Tooltip,
@@ -25,38 +25,12 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Button } from "@/components/ui/button.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 
-function polyfill() {
-  const p = HTMLElement.prototype as unknown as Record<string, unknown>;
-  p.hasPointerCapture ??= () => false;
-  p.setPointerCapture ??= () => {};
-  p.releasePointerCapture ??= () => {};
-  p.scrollIntoView ??= () => {};
-  if (typeof globalThis.ResizeObserver === "undefined") {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-  }
-}
-polyfill();
+import { click, polyfillRadix, settle } from "../ui-hooks/harness.js";
 
-async function settle(ms = 30) {
-  await act(async () => {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    setTimeout(resolve, ms);
-    await promise;
-  });
-}
-function click(el: Element | null | undefined) {
-  if (!el) throw new Error("missing click target");
-  act(() => {
-    (el as HTMLElement).click();
-  });
-}
+polyfillRadix();
+afterEach(() => {
+  vi.useRealTimers();
+});
 function fire(el: Element, type: string, init: MouseEventInit = {}) {
   act(() => {
     el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init }));
@@ -79,10 +53,10 @@ describe("Tooltip", () => {
       b.textContent?.includes("悬停"),
     )!;
     act(() => btn.focus());
-    await settle(50);
+    await settle();
     expect(document.body.textContent).toContain("提示文字内容");
     act(() => btn.blur());
-    await settle(50);
+    await settle();
     expect(document.body.textContent).not.toContain("提示文字内容");
   });
 
@@ -102,7 +76,7 @@ describe("Tooltip", () => {
     )!;
     expect(document.body.textContent).not.toContain("延迟提示");
     act(() => btn.focus());
-    await settle(400);
+    await settle();
     expect(document.body.textContent).toContain("延迟提示");
   });
 
@@ -121,7 +95,7 @@ describe("Tooltip", () => {
       b.textContent?.includes("严格"),
     )!;
     act(() => btn.focus());
-    await settle(700);
+    await settle();
     expect(document.body.textContent).toContain("严格提示");
     const content = document.body.querySelector(
       '[data-slot="tooltip-content"]',
@@ -150,13 +124,14 @@ describe("Tooltip", () => {
       b.textContent?.includes("继承"),
     )!;
     act(() => btn.focus());
-    await settle(200);
+    await settle();
     expect(document.body.textContent).toContain("继承提示");
   });
 });
 
 describe("HoverCard", () => {
   it("pointerenter opens card after openDelay, pointerleave closes", async () => {
+    vi.useFakeTimers();
     const { container } = render(
       <HoverCard openDelay={50} closeDelay={10}>
         <HoverCardTrigger asChild>
@@ -174,13 +149,21 @@ describe("HoverCard", () => {
     fire(btn, "mouseover");
     fire(btn, "pointerenter");
     fire(btn, "mouseenter");
-    await settle(250);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(49);
+    });
+    expect(document.body.textContent).not.toContain("资料卡内容");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect(document.body.textContent).toContain("资料卡内容");
     fire(btn, "pointerout");
     fire(btn, "pointerleave");
     fire(btn, "mouseleave");
     fire(btn, "mouseout");
-    await settle(100);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
     expect(document.body.textContent).not.toContain("资料卡内容");
   });
 });
@@ -227,7 +210,7 @@ describe("Command palette", () => {
       setter?.call(input, "open");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await settle(30);
+    await settle();
     expect(container.textContent).toContain("打开文件");
     expect(container.textContent).not.toContain("新建文件");
     act(() => {
@@ -235,7 +218,7 @@ describe("Command palette", () => {
       setter?.call(input, "zzzznomatch");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await settle(30);
+    await settle();
     expect(container.textContent).toContain("没有匹配的命令");
   });
 
@@ -246,13 +229,13 @@ describe("Command palette", () => {
       el.textContent?.includes("新建文件"),
     )!;
     click(item);
-    await settle(30);
+    await settle();
     expect(onSelect).toHaveBeenCalledWith("new-file");
     const disabled = [...container.querySelectorAll('[data-slot="command-item"]')].find((el) =>
       el.textContent?.includes("禁用命令"),
     )!;
     click(disabled);
-    await settle(30);
+    await settle();
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
@@ -266,7 +249,7 @@ describe("Command palette", () => {
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
       );
     });
-    await settle(30);
+    await settle();
     expect(onSelect).toHaveBeenCalled();
   });
 
@@ -307,7 +290,7 @@ describe("Command palette", () => {
       el.textContent?.includes("运行测试"),
     )!;
     click(item);
-    await settle(30);
+    await settle();
     expect(onSelect).toHaveBeenCalledWith("run");
   });
 });
@@ -334,24 +317,24 @@ describe("ScrollFadeViewport", () => {
     expect(viewport).not.toBeNull();
     setupSizes(viewport, { scrollHeight: 100, clientHeight: 100, scrollTop: 0 });
     fire(viewport, "scroll");
-    await settle(50);
+    await settle();
     expect(viewport.dataset.scrollMask).toBe("none");
     setupSizes(viewport, { scrollHeight: 500, clientHeight: 100, scrollTop: 0 });
     fire(viewport, "scroll");
-    await settle(50);
+    await settle();
     // scroll listener updates synchronously in effect handler
     expect(viewport.dataset.scrollMask).toBe("bottom");
     act(() => {
       viewport.scrollTop = 200;
     });
     fire(viewport, "scroll");
-    await settle(50);
+    await settle();
     expect(viewport.dataset.scrollMask).toBe("both");
     act(() => {
       viewport.scrollTop = 400;
     });
     fire(viewport, "scroll");
-    await settle(50);
+    await settle();
     expect(viewport.dataset.scrollMask).toBe("top");
     rerender(
       <ScrollFadeViewport className="extra-mask">
@@ -375,7 +358,7 @@ describe("ScrollFadeViewport", () => {
     );
     expect(container.textContent).toContain("第一段");
     expect(container.textContent).toContain("第二段");
-    await settle(20);
+    await settle();
     expect(node).toBe(container.querySelector("[data-scroll-mask]"));
   });
 });
@@ -402,7 +385,7 @@ describe("Resizable", () => {
       container.querySelector('[data-slot="panel-group"]') ?? container.firstElementChild,
     ).toBeTruthy();
     expect(handle).toBeTruthy();
-    await settle(30);
+    await settle();
     expect(container.textContent).toContain("左面板");
   });
 
@@ -428,6 +411,6 @@ describe("Resizable", () => {
     );
     expect(container.textContent).toContain("单面板");
     expect(container.textContent).toContain("第二面板");
-    await settle(30);
+    await settle();
   });
 });

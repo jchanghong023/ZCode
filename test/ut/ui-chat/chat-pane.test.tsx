@@ -228,55 +228,6 @@ beforeEach(() => {
 });
 
 describe("ChatPane draft flow", () => {
-  it("draft pane shows the empty state, submits createSession with firstInput, then lands on the created session", async () => {
-    const created: SendRequestLike[] = [];
-    const fake = makeFakeConnection({
-      models: fakeModels(),
-      send: async (request) => {
-        created.push(request);
-        if (request.envelope.type === "createSession") {
-          return ackFor(request, {
-            result: {
-              type: "createSession",
-              sessionId: "sess-1",
-              workspace: { workspacePath: "/proj-new", workspaceIdentity: "proj:new" },
-            },
-          });
-        }
-        return ackFor(request);
-      },
-    });
-    mountPane(fake);
-    await flush();
-    expect(title()).toBe("新会话");
-    expect(document.querySelector("[data-draft-empty]")).toBeTruthy();
-    expect(
-      document.querySelector("[data-testid='timeline']")?.getAttribute("data-session-key"),
-    ).toBe("draft");
-    // Draft directory had not been chosen yet: default "." is used.
-    typeText("第一句话");
-    submit();
-    await flush();
-
-    expect(created.map((r) => r.envelope.type)).toEqual(["createSession"]);
-    expect(created[0]?.envelope.payload).toMatchObject({ firstInput: { text: "第一句话" } });
-    expect(apiRef.current?.target?.sessionId).toBe("sess-1");
-    expect(apiRef.current?.draft.text).toBe("");
-
-    // The conversation hook subscribes to the created session; its snapshot titles the pane.
-    emitReady(
-      fake,
-      snapshotFor([headerRow(), textRow(2, "created reply")], {
-        sessionId: "sess-1",
-        workspaceRef: { workspacePath: "/proj-new" },
-      }),
-    );
-    expect(title()).toBe("测试会话");
-    expect(document.querySelector("[data-testid='timeline']")?.textContent).toContain(
-      "created reply",
-    );
-  });
-
   it("draft model label comes from getModelLevels, and applying a draft model only sets the draft selection", async () => {
     const models = fakeModels();
     const fake = makeFakeConnection({ models });

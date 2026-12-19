@@ -13,7 +13,8 @@ import {
 } from "../../../packages/ui/src/v4/ConversationStatusPanel.js";
 import type { ConversationStatusPanelRunningSubagent } from "../../../packages/ui/src/v4/conversationStatusPanelModel.js";
 import { render } from "../support/render.js";
-import { click, makeRun, wrap } from "./helpers.js";
+import { makeRun } from "../ui-workflow-views/fixtures.js";
+import { click, wrap } from "./helpers.js";
 
 const NOW = 1_800_000_000_000;
 
@@ -177,7 +178,7 @@ describe("ConversationStatusPanel 空态与外壳", () => {
     expect(onVariantChange).toHaveBeenCalledWith("panel");
   });
 
-  it("panel 内按 Esc 收回胶囊；面板外 Esc 不动它", () => {
+  it("面板内 Esc 与收起按钮都能收回胶囊，面板外 Esc 不影响它", () => {
     const onVariantChange = vi.fn();
     const { container } = draw({
       summaryPanelVariantOverride: "panel",
@@ -198,15 +199,6 @@ describe("ConversationStatusPanel 空态与外壳", () => {
       );
     });
     expect(onVariantChange).not.toHaveBeenCalled();
-  });
-
-  it("panel 的收起按钮要求切回 mini", () => {
-    const onVariantChange = vi.fn();
-    const { container } = draw({
-      summaryPanelVariantOverride: "panel",
-      onVariantChange,
-      plan: planOf([{ id: "p1", content: "Step one", status: "pending" }]),
-    });
     click(container.querySelector("[data-status-panel-collapse]"));
     expect(onVariantChange).toHaveBeenCalledWith("mini");
   });

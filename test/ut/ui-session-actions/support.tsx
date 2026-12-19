@@ -17,6 +17,7 @@ import {
   makeSnapshot,
 } from "../ui-session/fakeTransport.js";
 import { SessionHarness, flushAsync, makeFakeServices, until } from "../ui-session/harness.js";
+import { actCall } from "../web/harness.js";
 
 installDomStubs();
 beforeAll(async () => {
@@ -133,7 +134,7 @@ export async function mount(initial: ConversationSnapshot, props: Partial<Sessio
       />
     </SessionHarness>
   );
-  const rendered = render(node({}));
+  const rendered = await actCall(() => render(node({})));
   await until(
     () =>
       rendered.container

@@ -190,3 +190,13 @@ export async function flush(rounds = 3) {
     });
   }
 }
+
+export async function runPersonSearch(interact: () => void | Promise<void>) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await interact();
+    await act(async () => vi.advanceTimersByTimeAsync(120));
+  } finally {
+    vi.useRealTimers();
+  }
+}

@@ -55,59 +55,16 @@ import {
 } from "@/components/ui/collapsible.js";
 import { Button } from "@/components/ui/button.js";
 
-// Radix primitives expect pointer capture / observers that jsdom lacks.
-function polyfillRadix() {
-  const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
-  if (!proto.hasPointerCapture) proto.hasPointerCapture = () => false;
-  if (!proto.setPointerCapture) proto.setPointerCapture = () => {};
-  if (!proto.releasePointerCapture) proto.releasePointerCapture = () => {};
-  if (!("scrollIntoView" in proto)) {
-    proto.scrollIntoView = () => {};
-  }
-  if (typeof globalThis.ResizeObserver === "undefined") {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-  }
-  if (!window.matchMedia) {
-    window.matchMedia = (query: string) =>
-      ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: () => {},
-        removeListener: () => {},
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        dispatchEvent: () => false,
-      }) as MediaQueryList;
-  }
-}
-polyfillRadix();
+import {
+  byText,
+  click,
+  openSubmenu,
+  openWithKeyboard,
+  polyfillRadix,
+  settle,
+} from "../ui-hooks/harness.js";
 
-async function settle(ms = 30) {
-  await act(async () => {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    setTimeout(resolve, ms);
-    await promise;
-  });
-}
-// Radix Select/Menu triggers open via keyboard in jsdom (pointerdown toggles closed due to missing capture semantics).
-function openWithKeyboard(el: Element) {
-  act(() => {
-    (el as HTMLElement).focus();
-  });
-  act(() => {
-    el.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
-    );
-  });
-}
+polyfillRadix();
 // Radix menu/select items select on pointerup.
 function pickItem(el: Element) {
   act(() => {
@@ -147,22 +104,6 @@ function activateTab(el: Element) {
     (el as HTMLElement).click();
   });
 }
-function click(el: Element | null | undefined) {
-  if (!el) throw new Error("missing click target");
-  act(() => {
-    (el as HTMLElement).click();
-  });
-}
-function byText(root: ParentNode, text: string): HTMLElement {
-  const el = [
-    ...root.querySelectorAll<HTMLElement>(
-      "[role='menuitem'],[role='option'],button,[role='menuitemradio'],[role='menuitemcheckbox']",
-    ),
-  ].find((b) => b.textContent?.trim().includes(text));
-  if (!el) throw new Error(`not found: ${text} in ${root.textContent?.slice(0, 200)}`);
-  return el;
-}
-
 describe("Select", () => {
   function Harness({ onValueChange }: { onValueChange: (v: string) => void }) {
     const [v, setV] = useState("apple");
@@ -199,13 +140,13 @@ describe("Select", () => {
     expect(trigger).not.toBeNull();
     expect(document.body.textContent).toContain("苹果");
     openWithKeyboard(trigger);
-    await settle(30);
+    await settle();
     // options render in portal under body
     const banana = byText(document.body, "香蕉");
     expect(banana).toBeTruthy();
     expect(document.body.textContent).toContain("水果分组");
     pickItem(banana);
-    await settle(30);
+    await settle();
     expect(onValueChange).toHaveBeenCalledWith("banana");
     expect(trigger.textContent).toContain("香蕉");
   });
@@ -238,15 +179,11 @@ describe("Select", () => {
     const trigger = container.querySelector('[data-slot="select-trigger"]') as HTMLElement;
     expect(trigger.textContent).toContain("请选择");
     openWithKeyboard(trigger);
-    await settle(30);
+    await settle();
     const disabledItem = byText(document.body, "选项乙禁用");
     expect(disabledItem.getAttribute("data-disabled")).not.toBeNull();
     pickItem(disabledItem);
-    await act(async () => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      setTimeout(resolve, 20);
-      await promise;
-    });
+    await settle();
     expect(onValueChange).not.toHaveBeenCalledWith("y");
     // close via Escape if still open
     act(() => {
@@ -284,12 +221,12 @@ describe("Select", () => {
     expect(trigger.textContent).not.toContain("马上开始");
     expect(trigger.textContent).not.toContain("默认");
     openWithKeyboard(trigger);
-    await settle(30);
+    await settle();
     expect(document.body.textContent).toContain("马上开始，适合简单任务");
     expect(document.body.textContent).toContain("更仔细地思考");
     expect(document.body.textContent).toContain("自定义尾");
     pickItem(byText(document.body, "深度模式"));
-    await settle(30);
+    await settle();
     expect(trigger.textContent).toContain("深度模式");
     expect(trigger.textContent).not.toContain("更仔细地思考");
   });
@@ -309,11 +246,7 @@ describe("Select", () => {
     expect(container.querySelector('[data-testid="my-arrow"]')).not.toBeNull();
     expect(trigger.getAttribute("data-disabled")).not.toBeNull();
     openWithKeyboard(trigger);
-    await act(async () => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      setTimeout(resolve, 20);
-      await promise;
-    });
+    await settle();
     expect(document.body.querySelector('[data-slot="select-content"]')).toBeNull();
     rerender(
       <Select>
@@ -356,15 +289,15 @@ describe("DropdownMenu", () => {
       </DropdownMenu>,
     );
     openWithKeyboard(byText(document.body, "更多操作"));
-    await settle(30);
+    await settle();
     expect(document.body.textContent).toContain("文件");
     expect(document.body.textContent).toContain("⌘O");
     pickItem(byText(document.body, "打开"));
     expect(onSelect).toHaveBeenCalled();
-    await settle(30);
+    await settle();
     // reopen and pick destructive
     openWithKeyboard(byText(document.body, "更多操作"));
-    await settle(30);
+    await settle();
     const danger = byText(document.body, "删除");
     expect(danger.dataset.variant).toBe("destructive");
     pickItem(danger);
@@ -408,18 +341,13 @@ describe("DropdownMenu", () => {
     }
     render(<Harness />);
     openWithKeyboard(byText(document.body, "选项菜单"));
-    await settle(30);
+    await settle();
     pickItem(byText(document.body, "显示预览"));
     expect(onChecked).toHaveBeenCalledWith(true);
-    // checkbox item keeps menu open by default? Radix closes on select for checkbox? It prevents close? Reopen if needed
-    await settle(30);
+    await settle();
     if (!document.body.textContent.includes("排序乙")) {
       openWithKeyboard(byText(document.body, "选项菜单"));
-      await act(async () => {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        setTimeout(resolve, 30);
-        await promise;
-      });
+      await settle();
     }
     pickItem(byText(document.body, "排序乙"));
     expect(onRadio).toHaveBeenCalledWith("b");
@@ -443,20 +371,8 @@ describe("DropdownMenu", () => {
       </DropdownMenu>,
     );
     openWithKeyboard(byText(document.body, "子菜单触发"));
-    await settle(30);
-    // hover/focus subtrigger to open submenu
-    const sub = byText(document.body, "导出为");
-    act(() => {
-      sub.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 10 }));
-      sub.focus();
-    });
-    await settle(150);
-    act(() => {
-      sub.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
-      );
-    });
-    await settle(300);
+    await settle();
+    await openSubmenu(byText(document.body, "导出为"));
     expect(document.body.textContent).toContain("导出 PDF");
   });
 });
@@ -486,7 +402,7 @@ describe("ContextMenu", () => {
         new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
       );
     });
-    await settle(30);
+    await settle();
     expect(document.body.textContent).toContain("复制");
     pickItem(byText(document.body, "复制"));
     expect(onSelect).toHaveBeenCalled();
@@ -511,12 +427,12 @@ describe("Popover", () => {
     );
     expect(document.body.textContent).not.toContain("弹出正文");
     click(byText(document.body, "详情"));
-    await settle(30);
+    await settle();
     expect(document.body.textContent).toContain("弹出正文");
     expect(document.body.textContent).toContain("详情标题");
     expect(document.body.textContent).toContain("详情描述");
     click(byText(document.body, "详情"));
-    await settle(30);
+    await settle();
     expect(document.body.textContent).not.toContain("弹出正文");
   });
 });

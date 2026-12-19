@@ -256,7 +256,7 @@ describe("useFileContextActions", () => {
       ["/ws/src/b.ts"],
       ["src/c.ts"],
     ]);
-    await settle(20);
+    await settle();
     expect(document.body.textContent).toContain("已复制");
   });
 
@@ -280,7 +280,7 @@ describe("useFileContextActions", () => {
       await actions.copyAbsolutePath({ path: "/ws/x.png" });
     });
     expect(platform.writeClipboardText).toHaveBeenCalledWith("/ws/x.png");
-    await settle(80);
+    await settle();
     const warning = document.body.querySelector('[role="alert"]');
     expect(warning?.textContent).toContain("复制失败，请重试。");
   });

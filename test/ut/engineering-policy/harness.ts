@@ -188,14 +188,8 @@ export function makePackage(
   };
 }
 
-/** Initialize a throwaway git repository (on branch `main`) inside `cwd`. */
-export function gitInit(cwd: string): void {
-  const git = (args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" });
-  git(["init", "--quiet", "--template="]);
-  git(["symbolic-ref", "HEAD", "refs/heads/main"]);
-  git(["config", "user.name", "Fixture"]);
-  git(["config", "user.email", "fixture@example.invalid"]);
-  git(["config", "commit.gpgsign", "false"]);
+export function gitInit(cwd: string, branch = "main"): void {
+  git(cwd, "init", "--quiet", "--template=", `--initial-branch=${branch}`);
 }
 
 export function git(cwd: string, ...args: string[]): string {
@@ -204,6 +198,19 @@ export function git(cwd: string, ...args: string[]): string {
 
 export function gitCommitAll(cwd: string, message = "fixture"): string {
   git(cwd, "add", "-A");
-  git(cwd, "commit", "--quiet", "--no-gpg-sign", "-m", message);
+  git(
+    cwd,
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "core.hooksPath=.git/no-hooks",
+    "commit",
+    "--quiet",
+    "--no-gpg-sign",
+    "-m",
+    message,
+  );
   return git(cwd, "rev-parse", "HEAD");
 }

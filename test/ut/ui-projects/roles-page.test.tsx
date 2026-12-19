@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AIReqRolesPage } from "@/aireq/shell/AIReqRolesPage.js";
 import type { AIReqProjectRoleMember, AIReqWorkflowView } from "@zcode/services/aireq";
+import { runPersonSearch } from "../ui-aireq/helpers.js";
 import {
   buttonByLabel,
   buttonByText,
@@ -227,11 +228,12 @@ describe("AIReqRolesPage 添加成员", () => {
     await openAddForm(container, "添加开发成员");
     const confirm = buttonByText(container, "确认添加");
     expect(confirm).toBeDisabled();
-    click(buttonByLabel(container, "选择成员"));
-    await flush();
-    const search = document.body.querySelector<HTMLInputElement>("input[aria-label='搜索人员']")!;
-    setInputValue(search, "钱七");
-    await wait(220);
+    await runPersonSearch(async () => {
+      click(buttonByLabel(container, "选择成员"));
+      await flush();
+      const search = document.body.querySelector<HTMLInputElement>("input[aria-label='搜索人员']")!;
+      setInputValue(search, "钱七");
+    });
     const item = [...document.body.querySelectorAll<HTMLElement>("[cmdk-item]")].find((el) =>
       el.textContent?.includes("钱七"),
     )!;
@@ -264,11 +266,13 @@ describe("AIReqRolesPage 添加成员", () => {
     const { container } = renderRoles(source);
     await flush();
     await openAddForm(container, "添加测试成员");
-    click(buttonByLabel(container, "选择成员"));
-    await wait(220);
+    await runPersonSearch(() => {
+      click(buttonByLabel(container, "选择成员"));
+    });
     const retry = buttonByText(document.body, "读取失败，重试");
-    click(retry);
-    await wait(220);
+    await runPersonSearch(() => {
+      click(retry);
+    });
     const item = [...document.body.querySelectorAll<HTMLElement>("[cmdk-item]")].find((el) =>
       el.textContent?.includes("钱七"),
     );
@@ -281,8 +285,9 @@ describe("AIReqRolesPage 添加成员", () => {
     const { container } = renderRoles(source);
     await flush();
     await openAddForm(container, "添加开发成员");
-    click(buttonByLabel(container, "选择成员"));
-    await wait(220);
+    await runPersonSearch(() => {
+      click(buttonByLabel(container, "选择成员"));
+    });
     const item = [...document.body.querySelectorAll<HTMLElement>("[cmdk-item]")].find((el) =>
       el.textContent?.includes("钱七"),
     )!;
@@ -315,21 +320,7 @@ describe("AIReqRolesPage 添加成员", () => {
 });
 
 describe("AIReqRolesPage 删除成员", () => {
-  it("删除弹窗展示项目、名单与工号，取消不发命令", async () => {
-    const source = makeSource(rolesView({ roleAdministrator: true }));
-    const { container } = renderRoles(source);
-    await flush();
-    click(buttonByLabel(container, "从开发名单删除 87654321"));
-    await flush();
-    const dialog = document.body.querySelector("[role='dialog']")!;
-    expect(dialog.textContent).toContain("从「项目A开发」的开发名单删除 87654321？");
-    click(buttonByText(dialog, "取消"));
-    await flush();
-    expect(document.body.querySelector("[role='dialog']")).toBeNull();
-    expect(source.command).not.toHaveBeenCalled();
-  });
-
-  it("取消删除后焦点回到触发删除的按钮", async () => {
+  it("删除弹窗展示项目、名单与工号，取消不发命令并恢复焦点", async () => {
     const source = makeSource(rolesView({ roleAdministrator: true }));
     const { container } = renderRoles(source);
     await flush();
@@ -337,8 +328,11 @@ describe("AIReqRolesPage 删除成员", () => {
     click(trigger);
     await flush();
     const dialog = document.body.querySelector<HTMLElement>("[role='dialog']")!;
+    expect(dialog.textContent).toContain("从「项目A开发」的开发名单删除 87654321？");
     click(buttonByText(dialog, "取消"));
     await flush();
+    expect(document.body.querySelector("[role='dialog']")).toBeNull();
+    expect(source.command).not.toHaveBeenCalled();
     await wait(80);
     expect(document.activeElement).toBe(trigger);
   });

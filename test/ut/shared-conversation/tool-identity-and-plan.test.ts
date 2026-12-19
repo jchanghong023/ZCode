@@ -57,6 +57,7 @@ describe("getZCodeToolFamilyForName", () => {
     ["TaskStop", "task-control"],
     ["js", "node-repl"],
     ["js_reset", "node-repl"],
+    ["mcp__node_repl__js_reset", "node-repl"],
     ["mcp__node_repl__js_add_node_module_dir", "node-repl"],
     ["Agent", "agent"],
     ["Task", "agent"],

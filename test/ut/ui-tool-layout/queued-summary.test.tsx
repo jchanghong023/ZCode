@@ -104,21 +104,33 @@ describe("QueuedSummaryContent 动画路径", () => {
     );
   });
 
-  it("动画中连续到达多个新 key 最终只显示最新一条（旧队列被淘汰）", async () => {
-    const node = (key: string, primaryText: string) =>
-      summaryNode({ enabled: true, contentKey: key, primaryText });
-    const view = mount(node("a", "甲"));
-    view.rerender(wrap(node("b", "乙")));
-    view.rerender(wrap(node("c", "丙")));
-    view.rerender(wrap(node("d", "丁")));
-    await vi.waitFor(
-      () => {
-        expect(textOf(view.container)).toContain("丁");
-        expect(textOf(view.container)).not.toContain("甲");
-        expect(textOf(view.container)).not.toContain("乙");
-      },
-      { timeout: 6000, interval: 50 },
-    );
+  it("摘要在播放期保留排头和最新项，正文与计数一起切换", async () => {
+    // 只推进业务队列的计时器；退出动画仍由真实组件完成。
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const node = (key: string) =>
+      summaryNode({
+        enabled: true,
+        contentKey: key,
+        primaryText: key,
+        trailingText: `计数${key}`,
+      });
+    const view = mount(node("甲"));
+    for (const key of ["乙", "丙", "过期", "丁"]) view.rerender(wrap(node(key)));
+    expect(textOf(view.container)).toContain("计数乙");
+    act(() => {
+      vi.advanceTimersToNextTimer();
+    });
+    expect(textOf(view.container)).toContain("计数丙");
+    act(() => {
+      vi.advanceTimersToNextTimer();
+    });
+    expect(textOf(view.container)).toContain("计数丁");
+    vi.useRealTimers();
+    await vi.waitFor(() => {
+      const visible = textOf(view.container);
+      expect(visible).toContain("丁次");
+      expect(visible).not.toMatch(/甲|乙|丙|过期/);
+    });
   });
 
   it("卸载时清理动画计时器（卸载后推进时间不报错）", async () => {

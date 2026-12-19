@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   TID_CHAT_THOUGHT_LEVEL_SELECT_ITEM,
   TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER,
@@ -91,7 +91,7 @@ function openWithKeyboard(el: Element) {
 }
 async function settle() {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.advanceTimersByTimeAsync(30);
   });
 }
 function itemByTestId(value: string): HTMLElement {
@@ -140,7 +140,13 @@ function progressHeight(container: HTMLElement): string {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+  });
   polyfillRadix();
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("ThoughtLevelCycleControl rendering", () => {

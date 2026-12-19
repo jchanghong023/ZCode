@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useSessionOpenArmsTelemetry,
   type UseSessionOpenArmsTelemetryParams,
@@ -8,7 +8,6 @@ import {
 import type { SessionOpenArmsReporter } from "../../../packages/ui/src/lib/sessionOpenArmsTelemetry.js";
 import { render } from "../support/render.js";
 import { headerRow, installDomStubs, makeSnapshot, textRow, userRow } from "./fakeTransport.js";
-import { delay, flushAsync } from "./harness.js";
 
 installDomStubs();
 
@@ -44,20 +43,25 @@ const baseParams = (over: Partial<UseSessionOpenArmsTelemetryParams> = {}) =>
 const snapS1 = () =>
   makeSnapshot("s1", [headerRow({ rowId: 1 }), userRow({ rowId: 2 }), textRow({ rowId: 3 })]);
 
-async function settlePaint() {
-  await flushAsync(4);
-  await act(async () => {
-    await delay(80);
-  });
-  await flushAsync(3);
+function nextFrame() {
+  act(() => vi.advanceTimersToNextFrame());
 }
+
+function settlePaint() {
+  nextFrame();
+  nextFrame();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
 describe("useSessionOpenArmsTelemetry", () => {
-  it("cold 打开：start 一次，live 且快照匹配后在 paint 后发 success 并携带阶段耗时", async () => {
+  it("cold 打开：start 一次，live 且快照匹配后在 paint 后发 success 并携带阶段耗时", () => {
     const { events, reporter } = makeReporter();
     const startedAt = performance.now() - 5000;
     const { rerender } = render(
@@ -75,7 +79,6 @@ describe("useSessionOpenArmsTelemetry", () => {
         })}
       />,
     );
-    await flushAsync(2);
     expect(events.map((e) => e.name)).toEqual(["perf_ui_session_open_start"]);
     expect(events[0]?.properties).toMatchObject({ session_id: "s1", open_kind: "cold" });
 
@@ -97,7 +100,9 @@ describe("useSessionOpenArmsTelemetry", () => {
         })}
       />,
     );
-    await settlePaint();
+    nextFrame();
+    expect(events.map((e) => e.name)).toEqual(["perf_ui_session_open_start"]);
+    nextFrame();
 
     const results = events.filter((e) => e.name === "perf_ui_session_open_result");
     expect(results).toHaveLength(1);
@@ -116,12 +121,12 @@ describe("useSessionOpenArmsTelemetry", () => {
 
     // 同一打开重复渲染 live 不得重复发终态。
     rerender(<Probe {...baseParams({ reporter, startedAt, status: "live", snapshot })} />);
-    await settlePaint();
+    settlePaint();
     expect(events.filter((e) => e.name === "perf_ui_session_open_result")).toHaveLength(1);
     expect(events.filter((e) => e.name === "perf_ui_session_open_start")).toHaveLength(1);
   });
 
-  it("warm 打开：阶段耗时不冒用上次 cold 计时，但 snapshot 行数仍上报", async () => {
+  it("warm 打开：阶段耗时不冒用上次 cold 计时，但 snapshot 行数仍上报", () => {
     const { events, reporter } = makeReporter();
     const snapshot = snapS1();
     render(
@@ -136,7 +141,7 @@ describe("useSessionOpenArmsTelemetry", () => {
         })}
       />,
     );
-    await settlePaint();
+    settlePaint();
     const [result] = events.filter((e) => e.name === "perf_ui_session_open_result");
     expect(result?.properties).toMatchObject({
       status: "success",
@@ -147,7 +152,7 @@ describe("useSessionOpenArmsTelemetry", () => {
     expect(result?.properties.renderer_prepare_ms).toBeUndefined();
   });
 
-  it("keep_warm 缺省判定：快照已匹配时不按 cold 上报阶段耗时", async () => {
+  it("keep_warm 缺省判定：快照已匹配时不按 cold 上报阶段耗时", () => {
     const { events, reporter } = makeReporter();
     render(
       <Probe
@@ -159,23 +164,23 @@ describe("useSessionOpenArmsTelemetry", () => {
         })}
       />,
     );
-    await settlePaint();
+    settlePaint();
     const [start] = events;
     expect(start?.properties.open_kind).toBe("keep_warm");
     const [result] = events.filter((e) => e.name === "perf_ui_session_open_result");
     expect(result?.properties.host_prepare_ms).toBeUndefined();
   });
 
-  it("enabled=false / readOnly / 无 sessionId 时完全静默", async () => {
+  it("enabled=false / readOnly / 无 sessionId 时完全静默", () => {
     const { events, reporter } = makeReporter();
     const { rerender } = render(<Probe {...baseParams({ reporter, enabled: false })} />);
     rerender(<Probe {...baseParams({ reporter, readOnly: true })} />);
     rerender(<Probe {...baseParams({ reporter, sessionId: null })} />);
-    await settlePaint();
+    settlePaint();
     expect(events).toEqual([]);
   });
 
-  it("error 终态发 failed，并从错误文本提取 fault 码", async () => {
+  it("error 终态发 failed，并从错误文本提取 fault 码", () => {
     const { events, reporter } = makeReporter();
     const { rerender } = render(<Probe {...baseParams({ reporter })} />);
     rerender(
@@ -187,7 +192,6 @@ describe("useSessionOpenArmsTelemetry", () => {
         })}
       />,
     );
-    await flushAsync(2);
     const results = events.filter((e) => e.name === "perf_ui_session_open_result");
     expect(results).toHaveLength(1);
     expect(results[0]?.properties).toMatchObject({
@@ -197,7 +201,7 @@ describe("useSessionOpenArmsTelemetry", () => {
     });
   });
 
-  it("纯 fault 文本也可提取错误码；无 fault 文本时错误码缺省", async () => {
+  it("纯 fault 文本也可提取错误码；无 fault 文本时错误码缺省", () => {
     const { events, reporter } = makeReporter();
     const { rerender } = render(<Probe {...baseParams({ reporter, sessionId: "s-plain" })} />);
     rerender(
@@ -210,7 +214,6 @@ describe("useSessionOpenArmsTelemetry", () => {
         })}
       />,
     );
-    await flushAsync(1);
     expect(events.at(-1)?.properties.error_code).toBe("fault.subscription.boom");
 
     const second = makeReporter();
@@ -224,41 +227,38 @@ describe("useSessionOpenArmsTelemetry", () => {
         })}
       />,
     );
-    await flushAsync(1);
     expect(second.events.at(-1)?.properties.error_code).toBeUndefined();
     expect(second.events.at(-1)?.properties.status).toBe("failed");
   });
 
-  it("connecting 或快照不匹配时不得提前记 success；对齐后只记一次", async () => {
+  it("connecting 或快照不匹配时不得提前记 success；对齐后只记一次", () => {
     const { events, reporter } = makeReporter();
     const snapshot = snapS1();
     const { rerender } = render(<Probe {...baseParams({ reporter, snapshot })} />);
-    await settlePaint();
+    settlePaint();
     expect(events.filter((e) => e.name.endsWith("result"))).toEqual([]);
 
     const other = makeSnapshot("someone-else", [userRow({ rowId: 1 })]);
     rerender(<Probe {...baseParams({ reporter, status: "live", snapshot: other })} />);
-    await settlePaint();
+    settlePaint();
     expect(events.filter((e) => e.name.endsWith("result"))).toEqual([]);
 
     rerender(<Probe {...baseParams({ reporter, status: "live", snapshot })} />);
-    await settlePaint();
+    settlePaint();
     const results = events.filter((e) => e.name.endsWith("result"));
     expect(results).toHaveLength(1);
     expect(results[0]?.properties.status).toBe("success");
   });
 
-  it("切换 sessionId 结束旧计时并开启新打开，旧打开不发终态", async () => {
+  it("切换 sessionId 结束旧计时并开启新打开，旧打开不发终态", () => {
     const { events, reporter } = makeReporter();
     const { rerender } = render(<Probe {...baseParams({ reporter })} />);
-    await flushAsync(1);
     rerender(<Probe {...baseParams({ reporter, sessionId: "s2" })} />);
-    await flushAsync(1);
     const snapshot2 = makeSnapshot("s2", [userRow({ rowId: 1 })]);
     rerender(
       <Probe {...baseParams({ reporter, sessionId: "s2", status: "live", snapshot: snapshot2 })} />,
     );
-    await settlePaint();
+    settlePaint();
 
     const starts = events.filter((e) => e.name.endsWith("start"));
     expect(starts.map((e) => e.properties.session_id)).toEqual(["s1", "s2"]);
@@ -268,17 +268,15 @@ describe("useSessionOpenArmsTelemetry", () => {
     expect(results[0]?.properties.session_id).toBe("s2");
   });
 
-  it("live 前卸载不发终态（仅 start）", async () => {
+  it("live 前卸载不发终态（仅 start）", () => {
     const { events, reporter } = makeReporter();
     const { unmount } = render(<Probe {...baseParams({ reporter })} />);
-    await flushAsync(1);
     unmount();
-    await settlePaint();
+    settlePaint();
     expect(events.map((e) => e.name)).toEqual(["perf_ui_session_open_start"]);
   });
 
-  it("30 秒无终态发 timeout，且只发一次", async () => {
-    vi.useFakeTimers();
+  it("30 秒无终态发 timeout，且只发一次", () => {
     const { events, reporter } = makeReporter();
     render(<Probe {...baseParams({ reporter })} />);
     expect(events).toHaveLength(1);
@@ -301,13 +299,13 @@ describe("useSessionOpenArmsTelemetry", () => {
     expect(events.filter((e) => e.name.endsWith("result"))).toHaveLength(1);
   });
 
-  it("上报器延迟就绪时不补发旧会话事件，只跟踪新打开的会话", async () => {
+  it("上报器延迟就绪时不补发旧会话事件，只跟踪新打开的会话", () => {
     const { reporter, events } = makeReporter();
     const { rerender } = render(
       <Probe {...baseParams({ reporter: null, status: "live", snapshot: snapS1() })} />,
     );
     rerender(<Probe {...baseParams({ reporter, sessionId: "s2" })} />);
-    await settlePaint();
+    settlePaint();
     expect(events.map(({ name, properties }) => [name, properties.session_id])).toEqual([
       ["perf_ui_session_open_start", "s2"],
     ]);

@@ -1,6 +1,8 @@
 import { act, type ReactNode } from "react";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
 import { TooltipProvider } from "../../../packages/ui/src/components/ui/tooltip.js";
+import { PlatformProvider } from "../../../packages/ui/src/hooks/usePlatform.js";
+import type { IPlatformService } from "../../../packages/shared/src/index.js";
 import type { WorkflowCausalityGraphData } from "../../../packages/ui/src/components/workflow-graph/types.js";
 import type {
   TimelinePill,
@@ -10,16 +12,18 @@ import type {
 import type { WorkflowRunState } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import type { WorkflowRunCardSummary } from "../../../packages/ui/src/ToolCallBlocks/fileSummaryTypes.js";
 
-/** 包上产品唯一的中文 Intl：组件里的每一句文案都从这里出来。 */
-export function intl(node: ReactNode): ReactNode {
+/** 工作流视图统一用产品中文文案；需要平台操作的场景再注入平台服务。 */
+export function intl(node: ReactNode, platform?: IPlatformService): ReactNode {
+  const body = <TooltipProvider>{node}</TooltipProvider>;
   return (
     <ZCodeIntlProvider>
-      <TooltipProvider>{node}</TooltipProvider>
+      {platform ? <PlatformProvider platform={platform}>{body}</PlatformProvider> : body}
     </ZCodeIntlProvider>
   );
 }
 
-export function click(element: Element): void {
+export function click(element: Element | null | undefined): void {
+  if (!element) throw new Error("点击目标不存在");
   act(() => {
     (element as HTMLElement).click();
   });

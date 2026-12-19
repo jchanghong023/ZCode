@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { workspaceKeyOf } from "../../../packages/server/src/native/runtime.js";
 import { TuiChatConflict } from "../../../packages/server/src/production/tui-chat-history.js";
 import {
@@ -13,13 +13,10 @@ import {
 
 let harness: Harness;
 
-beforeEach(() => {
+function useChatHarness() {
   harness = createHarness("chat");
-});
-
-afterEach(() => {
-  harness.cleanup();
-});
+  onTestFinished(harness.cleanup);
+}
 
 function sessionOf(sessionId: string) {
   const session = harness.runtime.sessions.get(sessionId);
@@ -39,7 +36,8 @@ function slashRename(sessionId: string, commandId: string, text: string, extra: 
 }
 
 describe("/rename validation", () => {
-  it("rejects multi-line titles and builtin commands carrying attachments", async () => {
+  it("rejects invalid slash renames and accepts a trimmed single-line title", async () => {
+    useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-rename-valid", "cmd-rv-1");
 
     const multiline = await slashRename(sessionId, "cmd-rv-multi", "/rename 第一行\n第二行");
@@ -59,10 +57,7 @@ describe("/rename validation", () => {
     expect(sessionOf(sessionId).meta.title).not.toBe("带附件标题");
     expect(harness.engine.rename).not.toHaveBeenCalled();
     expect(harness.engine.run).not.toHaveBeenCalled();
-  });
 
-  it("trims surrounding whitespace from the slash rename title", async () => {
-    const sessionId = await createDraftSession(harness, "sess-rename-trim", "cmd-rt-1");
     const ack = await slashRename(sessionId, "cmd-rt-2", "/rename   两边空格标题  ");
     expect(ack).toMatchObject({
       status: "accepted",
@@ -74,6 +69,7 @@ describe("/rename validation", () => {
 
 describe("rename engine failures", () => {
   it("a TUI conflict is a remembered busy rejection and does not rename", async () => {
+    useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-rename-conflict", "cmd-rc-1");
     harness.engine.rename.mockRejectedValueOnce(new TuiChatConflict("日志正由 TUI 占用"));
 
@@ -101,6 +97,7 @@ describe("rename engine failures", () => {
   });
 
   it("an unexpected rename failure surfaces as unknown and the same command can be retried", async () => {
+    useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-rename-boom", "cmd-rb-1");
     harness.engine.rename.mockRejectedValueOnce(new Error("journal write exploded"));
 
@@ -129,6 +126,7 @@ describe("rename engine failures", () => {
 
 describe("deleteSession failures and aftermath", () => {
   it("a generic delete failure is a remembered busy rejection and the session stays usable", async () => {
+    useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-del-fail", "cmd-df-1");
     const session = sessionOf(sessionId);
     session.rows.push(userRow(1, "待删失败"));
@@ -170,6 +168,7 @@ describe("deleteSession failures and aftermath", () => {
   });
 
   it("a TUI conflict message is passed through on delete", async () => {
+    useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-del-conflict", "cmd-dc-1");
     harness.engine.deleteChat.mockRejectedValueOnce(new TuiChatConflict("回收站正被另一窗口操作"));
 
@@ -191,6 +190,7 @@ describe("deleteSession failures and aftermath", () => {
   });
 
   it("a session without a chat directory cannot be deleted and never reaches the engine", async () => {
+    useChatHarness();
     const session = makeSession(harness.workspace, { sessionId: "sess-del-nodir" });
     harness.runtime.sessions.set(session.sessionId, session);
 
@@ -209,6 +209,7 @@ describe("deleteSession failures and aftermath", () => {
   });
 
   it("deleting from another workspace throws and keeps the session", async () => {
+    useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-del-iso", "cmd-di-1");
     const foreignPath = join(harness.root, "foreign");
     const foreign = {
@@ -238,6 +239,7 @@ describe("deleteSession failures and aftermath", () => {
   });
 
   it("after deletion the session leaves recent lists and reads, while its receipt stays queryable", async () => {
+    useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-del-after", "cmd-da-1");
     const session = sessionOf(sessionId);
     session.rows.push(userRow(1, "马上删除"));
@@ -294,26 +296,8 @@ describe("deleteSession failures and aftermath", () => {
 });
 
 describe("aireq renameSession guards", () => {
-  it("renameSession for a missing session throws instead of acking", async () => {
-    const aireq = createHarness("aireq");
-    try {
-      await expect(
-        aireq.send(
-          aireq.envelope({
-            type: "renameSession",
-            sessionId: "sess-missing-rename",
-            commandId: "cmd-amr-1",
-            payload: { title: "不存在" },
-          }),
-        ),
-      ).rejects.toThrow(/会话不存在/);
-      expect(aireq.engine.rename).not.toHaveBeenCalled();
-    } finally {
-      aireq.cleanup();
-    }
-  });
-
   it("renameSession in chat mode is unsupported and never reaches the engine rename port", async () => {
+    useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-chat-renamecmd", "cmd-crc-1");
     const ack = await harness.send(
       harness.envelope({
@@ -331,32 +315,41 @@ describe("aireq renameSession guards", () => {
     expect(harness.engine.rename).not.toHaveBeenCalled();
   });
 
-  it("a failed aireq rename (engine conflict) leaves the previous title intact", async () => {
+  it("rejects a missing aireq session or a rename conflict without changing its title", async () => {
     const aireq = createHarness("aireq");
-    try {
-      const session = makeSession(aireq.workspace, {
-        sessionId: "sess-aireq-conflict",
-        meta: { title: "原标题", titleSource: "generated" },
-      });
-      aireq.runtime.sessions.set(session.sessionId, session);
-      aireq.engine.rename.mockRejectedValueOnce(new TuiChatConflict("原生日志被占用"));
-
-      const ack = await aireq.send(
+    onTestFinished(aireq.cleanup);
+    await expect(
+      aireq.send(
         aireq.envelope({
           type: "renameSession",
-          sessionId: session.sessionId,
-          commandId: "cmd-arc-1",
-          payload: { title: "新标题" },
+          sessionId: "sess-missing-rename",
+          commandId: "cmd-amr-1",
+          payload: { title: "不存在" },
         }),
-      );
-      expect(ack).toMatchObject({
-        status: "rejected",
-        reasonCode: "guard.session.busy",
-        message: "原生日志被占用",
-      });
-      expect(session.meta.title).toBe("原标题");
-    } finally {
-      aireq.cleanup();
-    }
+      ),
+    ).rejects.toThrow(/会话不存在/);
+    expect(aireq.engine.rename).not.toHaveBeenCalled();
+
+    const session = makeSession(aireq.workspace, {
+      sessionId: "sess-aireq-conflict",
+      meta: { title: "原标题", titleSource: "generated" },
+    });
+    aireq.runtime.sessions.set(session.sessionId, session);
+    aireq.engine.rename.mockRejectedValueOnce(new TuiChatConflict("原生日志被占用"));
+
+    const ack = await aireq.send(
+      aireq.envelope({
+        type: "renameSession",
+        sessionId: session.sessionId,
+        commandId: "cmd-arc-1",
+        payload: { title: "新标题" },
+      }),
+    );
+    expect(ack).toMatchObject({
+      status: "rejected",
+      reasonCode: "guard.session.busy",
+      message: "原生日志被占用",
+    });
+    expect(session.meta.title).toBe("原标题");
   });
 });

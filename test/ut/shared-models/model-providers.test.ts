@@ -25,8 +25,6 @@ import {
 } from "../../../packages/shared/src/model-provider-family.js";
 import {
   BIGMODEL_PROVIDER_ID,
-  isCredentialDecryptError,
-  isZaiOAuthProvider,
   ZAI_CN_PROVIDER_ID,
   ZAI_PROVIDER_ID,
 } from "../../../packages/shared/src/oauth.js";
@@ -367,40 +365,5 @@ describe("model provider families", () => {
         activeOAuthProvider: BIGMODEL_PROVIDER_ID,
       }),
     ).toBe(true);
-  });
-});
-
-describe("oauth helpers", () => {
-  it("identifies zai oauth providers including the domestic alias", () => {
-    expect(isZaiOAuthProvider(ZAI_PROVIDER_ID)).toBe(true);
-    expect(isZaiOAuthProvider(ZAI_CN_PROVIDER_ID)).toBe(true);
-    expect(isZaiOAuthProvider(BIGMODEL_PROVIDER_ID)).toBe(false);
-    expect(isZaiOAuthProvider("ZAI")).toBe(false);
-    expect(isZaiOAuthProvider(null)).toBe(false);
-    expect(isZaiOAuthProvider(undefined)).toBe(false);
-    expect(isZaiOAuthProvider("")).toBe(false);
-  });
-
-  it("detects credential-decrypt errors by stable code first, message prefix as fallback", () => {
-    const coded = Object.assign(new Error("boom"), { code: "ZCODE_CREDENTIAL_DECRYPT_FAILED" });
-    expect(isCredentialDecryptError(coded)).toBe(true);
-    expect(isCredentialDecryptError({ code: "ZCODE_CREDENTIAL_DECRYPT_FAILED" })).toBe(true);
-    // A present but different code wins over a matching legacy message.
-    expect(
-      isCredentialDecryptError(
-        Object.assign(new Error("凭据解密失败：bad iv"), { code: "OTHER_CODE" }),
-      ),
-    ).toBe(false);
-    expect(isCredentialDecryptError({ code: "OTHER", message: "凭据解密失败：x" })).toBe(false);
-    // Without a code, the legacy message prefix decides.
-    expect(isCredentialDecryptError(new Error("凭据解密失败：bad padding"))).toBe(true);
-    expect(isCredentialDecryptError({ message: "凭据解密失败：x" })).toBe(true);
-    expect(isCredentialDecryptError(new Error("凭据解密失败"))).toBe(false);
-    expect(isCredentialDecryptError(new Error("network timeout"))).toBe(false);
-    expect(isCredentialDecryptError({ code: 42, message: "凭据解密失败：x" })).toBe(false);
-    expect(isCredentialDecryptError(null)).toBe(false);
-    expect(isCredentialDecryptError(undefined)).toBe(false);
-    expect(isCredentialDecryptError("凭据解密失败：x")).toBe(false);
-    expect(isCredentialDecryptError({})).toBe(false);
   });
 });

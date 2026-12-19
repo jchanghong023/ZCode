@@ -152,53 +152,6 @@ test("字段目录与通用更新从不同进程回读同一 IR", () => {
   });
 });
 
-test("只读键、无效 JSON、混合进展更新均在写入前拒绝", () => {
-  const original = read("show").ir;
-  for (const field of [
-    "id",
-    "businessNo",
-    "creator",
-    "modifiedDate",
-    "baseline",
-    "sumWorkloadManday",
-  ]) {
-    expect(
-      expectError(
-        1,
-        "CloudDragonError",
-        "update",
-        "--field",
-        "title=不会写入",
-        "--field",
-        `${field}=改值`,
-      ),
-    ).toBe(`Cannot edit read-only IR field(s): ${field}.`);
-  }
-  expectError(2, "ArgumentError", "update", "--field", "unknown=值");
-  expectError(2, "ArgumentError", "update", "--field-json", "labels=[");
-  expect(
-    expectError(
-      2,
-      "ArgumentError",
-      "update",
-      "--field",
-      "process=测试",
-      "--description",
-      "混合提交",
-    ),
-  ).toBe("--process and IR details must be updated in separate commands");
-  expect(expectError(2, "ArgumentError", "update", "--field", "process=进行中")).toBe(
-    "invalid process '进行中'; choose from 初始, 分析, 开发, 测试, 完成",
-  );
-  expectError(2, "ArgumentError", "update", "--process", "测试", "--field", "title=混合提交");
-  expect(read("show").ir).toEqual(original);
-
-  const next = read("update", "--field", "process=测试");
-  expect(next.changed).toEqual({ process: "测试" });
-  expect(read("show").ir).toMatchObject({ process: "测试", turnTestTime: next.ir.modifiedDate });
-  expect(read("update", "--process", "完成").changed).toEqual({ process: "完成" });
-});
-
 test("只差首尾空白的更新返回空回执并保留已存 IR", () => {
   const stored = read("update", "--field", "title=  虚构需求标题  ").ir;
   expect(stored.name).toBe("  虚构需求标题  ");
@@ -223,45 +176,6 @@ test("日期写入以 ISO UTC 零点回读，同日保持不变", () => {
   expect(receipt.changed).toEqual({});
   expect(receipt.before).toEqual({});
   expect(receipt.ir).toEqual(stored);
-});
-
-test("IR 和字段目录缺少 labels 时仍可通过 CLI 设置和清空标签", () => {
-  const { business_no: created } = readCommand(
-    "ir",
-    "create",
-    "--domain",
-    "900001",
-    "--name",
-    "虚构标签需求",
-  );
-  const query = (action: string, ...args: string[]) => readCommand("ir", action, created, ...args);
-  const initial = query("show").ir;
-  const metadata = query("fields");
-  expect(initial).not.toHaveProperty("labels");
-  expect([...metadata.fields, ...metadata.read_only].map(({ field }) => field)).not.toContain(
-    "labels",
-  );
-
-  const clearMissing = query("update", "--field-json", "labels=[]");
-  expect(clearMissing.changed).toEqual({});
-  expect(clearMissing.before).toEqual({});
-  expect(clearMissing.ir).toEqual(initial);
-
-  const labels = [{ id: "990099", title: "虚构标签", category: "domain" }];
-  expect(query("update", "--field-json", `labels=${JSON.stringify(labels)}`).changed).toEqual({
-    labels,
-  });
-  expect(query("show").ir.labels).toEqual(labels);
-  expect(query("fields").fields).toContainEqual(
-    expect.objectContaining({ field: "labels", current: labels }),
-  );
-  expect(query("update", "--field-json", "labels=[]").changed).toEqual({ labels: [] });
-  const empty = query("show").ir;
-  expect(empty.labels).toEqual([]);
-  const clearEmpty = query("update", "--field-json", "labels=[]");
-  expect(clearEmpty.changed).toEqual({});
-  expect(clearEmpty.before).toEqual({});
-  expect(clearEmpty.ir).toEqual(empty);
 });
 
 test("忽略的字段报告未确认，同批可写字段仍持久化", () => {

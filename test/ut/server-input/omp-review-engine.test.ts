@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { OmpReviews } from "../../../packages/server/src/production/omp-review-engine.js";
 import type { OmpReviewRequest } from "../../../packages/server/src/production/omp-review.js";
@@ -27,16 +27,27 @@ let root: string;
 let store: ProductionStore;
 let sessionDir: string;
 
-beforeEach(async () => {
+beforeAll(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "omp-review-engine-")));
   store = new ProductionStore("yellow", join(root, "store"), join(root, "exchange"));
   sessionDir = join(store.root, "omp-sessions", "aireq");
+});
+
+afterAll(async () => {
+  store?.db.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+// 本组只验证父日志选择与恢复，不测试进程重启。每例独享日志和数据库变更，
+// 回滚到初始空库，避免每个分支反复建库及刷盘。
+beforeEach(async () => {
   await mkdir(sessionDir, { recursive: true });
+  store.db.exec("SAVEPOINT review");
 });
 
 afterEach(async () => {
-  store?.db.close();
-  await rm(root, { recursive: true, force: true });
+  store.db.exec("ROLLBACK TO review; RELEASE review");
+  await rm(sessionDir, { recursive: true, force: true });
 });
 
 class ReviewBus {

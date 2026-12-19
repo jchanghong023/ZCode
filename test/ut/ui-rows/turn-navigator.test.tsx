@@ -7,7 +7,7 @@ import type { ConversationTurnRenderUnitsPartition } from "../../../packages/ui/
 import {
   blurElement,
   click,
-  flush,
+  dispatch,
   focusElement,
   header,
   renderWith,
@@ -15,6 +15,7 @@ import {
   stubMatchMedia,
   stubResizeObserver,
   text,
+  until,
   user,
   wrap,
 } from "./helpers.js";
@@ -62,44 +63,33 @@ function byIndex(container: HTMLElement, index: number): HTMLElement {
   return el;
 }
 
-const twoTurns = [
-  ...turn("t1", 1, "第一个问题", "第一个回答"),
-  ...turn("t2", 11, "第二个问题", "第二个回答"),
-];
+const firstTurn = turn("t1", 1, "第一个问题", "第一个回答");
+const twoTurns = [...firstTurn, ...turn("t2", 11, "第二个问题", "第二个回答")];
 
 describe("ConversationTurnNavigator 出现条件", () => {
-  it("只有一个真实用户问题时不渲染导航，两个时渲染", async () => {
-    const single = renderWith(
+  it("第二个真实问题到达后显示目录和两条目录项", async () => {
+    const tree = (rows: ConversationRow[]) => (
       <ConversationTurnNavigator
-        renderUnits={partitionFor(turn("t1", 1, "唯一问题", "唯一回答"))}
+        renderUnits={partitionFor(rows)}
         scrollOffsetPx={0}
         viewportHeightPx={600}
         virtualItems={[]}
         onJumpToQuery={vi.fn()}
-      />,
+      />
     );
-    await flush(30);
-    expect(single.container.querySelector('[data-testid="v4-turn-navigator"]')).toBeNull();
+    const { container, rerender } = renderWith(tree(firstTurn));
+    const selector = '[data-testid="v4-turn-navigator"]';
+    expect(container.querySelector(selector)).toBeNull();
 
-    const double = renderWith(
-      <ConversationTurnNavigator
-        renderUnits={partitionFor(twoTurns)}
-        scrollOffsetPx={0}
-        viewportHeightPx={600}
-        virtualItems={[]}
-        onJumpToQuery={vi.fn()}
-      />,
-    );
-    await flush(60);
-    const nav = double.container.querySelector('[data-testid="v4-turn-navigator"]')!;
-    expect(nav).not.toBeNull();
+    rerender(wrap(tree(twoTurns)));
+    await until(() => expect(navItems(container)).toHaveLength(2));
+    const nav = container.querySelector(selector)!;
     expect(nav.getAttribute("aria-label")).toBe("对话问题导航");
     expect(nav.getAttribute("aria-busy")).toBe("false");
     expect(nav.getAttribute("data-item-count")).toBe("2");
-    expect(navItems(double.container)).toHaveLength(2);
   });
 
-  it("非真实用户输入不计入导航目录", async () => {
+  it("非真实用户输入不计入导航目录", () => {
     const rows = [
       ...turn("t1", 1, "真实问题", "真实回答"),
       header({ rowId: 20, turnId: "t2", state: "completedSuccess" }),
@@ -115,7 +105,6 @@ describe("ConversationTurnNavigator 出现条件", () => {
         onJumpToQuery={vi.fn()}
       />,
     );
-    await flush(40);
     expect(container.querySelector('[data-testid="v4-turn-navigator"]')).toBeNull();
   });
 
@@ -137,7 +126,7 @@ describe("ConversationTurnNavigator 出现条件", () => {
         onJumpToQuery={onJumpToQuery}
       />,
     );
-    await flush(60);
+    await until(() => expect(navItems(container)).toHaveLength(2));
     const nav = container.querySelector('[data-testid="v4-turn-navigator"]')!;
     expect(nav.getAttribute("data-item-count")).toBe("2");
     expect(byIndex(container, 0).getAttribute("data-query-row-id")).toBe("2");
@@ -147,7 +136,7 @@ describe("ConversationTurnNavigator 出现条件", () => {
     expect(onJumpToQuery).toHaveBeenCalledWith({ unitIndex: 0, rowId: 4 }, "smooth");
   });
 
-  it("目录补齐中时导航标记 busy", async () => {
+  it("目录补齐中时导航标记 busy", () => {
     const { container } = renderWith(
       <ConversationTurnNavigator
         renderUnits={partitionFor(twoTurns)}
@@ -158,7 +147,6 @@ describe("ConversationTurnNavigator 出现条件", () => {
         onJumpToQuery={vi.fn()}
       />,
     );
-    await flush(40);
     expect(
       container.querySelector('[data-testid="v4-turn-navigator"]')?.getAttribute("aria-busy"),
     ).toBe("true");
@@ -178,7 +166,7 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         onJumpToQuery={onJump}
       />,
     );
-    await flush(60);
+    await until(() => expect(navItems(smooth.container)).toHaveLength(2));
     await click(byIndex(smooth.container, 1));
     expect(onJump).toHaveBeenCalledWith({ unitIndex: 1, rowId: 12 }, "smooth");
 
@@ -193,7 +181,7 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         onJumpToQuery={onJumpStill}
       />,
     );
-    await flush(60);
+    await until(() => expect(navItems(reduced.container)).toHaveLength(2));
     await click(byIndex(reduced.container, 0));
     expect(onJumpStill).toHaveBeenCalledWith({ unitIndex: 0, rowId: 2 }, "auto");
     motion.set(false);
@@ -209,7 +197,7 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         onJumpToQuery={vi.fn()}
       />,
     );
-    await flush(60);
+    await until(() => expect(navItems(container)).toHaveLength(2));
     const first = byIndex(container, 0);
     expect(first.getAttribute("aria-label")).toBe("跳转到第 1 条问题");
     expect(first.getAttribute("aria-posinset")).toBe("1");
@@ -236,8 +224,7 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         />,
       ),
     );
-    await flush(60);
-    expect(byIndex(view.container, 1).getAttribute("data-active")).toBe("true");
+    await until(() => expect(byIndex(view.container, 1).getAttribute("data-active")).toBe("true"));
     expect(byIndex(view.container, 0).getAttribute("data-active")).toBe("false");
 
     view.rerender(
@@ -252,8 +239,7 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         />,
       ),
     );
-    await flush(60);
-    expect(byIndex(view.container, 1).getAttribute("data-active")).toBe("true");
+    await until(() => expect(byIndex(view.container, 1).getAttribute("data-active")).toBe("true"));
   });
 
   it("无精确锚点时虚拟滚动位置决定活动轮次", async () => {
@@ -270,8 +256,7 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         />,
       ),
     );
-    await flush(60);
-    expect(byIndex(view.container, 0).getAttribute("data-active")).toBe("true");
+    await until(() => expect(byIndex(view.container, 0).getAttribute("data-active")).toBe("true"));
 
     view.rerender(
       wrap(
@@ -284,12 +269,11 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         />,
       ),
     );
-    await flush(60);
-    expect(byIndex(view.container, 1).getAttribute("data-active")).toBe("true");
+    await until(() => expect(byIndex(view.container, 1).getAttribute("data-active")).toBe("true"));
     expect(byIndex(view.container, 0).getAttribute("data-active")).toBe("false");
   });
 
-  it("enabled=false 冻结目录更新，恢复后读取最新目录", async () => {
+  it("enabled=false 冻结目录更新，恢复后读取最新目录", () => {
     const onJump = vi.fn();
     const view = render(
       wrap(
@@ -302,7 +286,6 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         />,
       ),
     );
-    await flush(60);
     expect(
       view.container
         .querySelector('[data-testid="v4-turn-navigator"]')
@@ -323,7 +306,6 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         />,
       ),
     );
-    await flush(40);
     view.rerender(
       wrap(
         <ConversationTurnNavigator
@@ -336,7 +318,6 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         />,
       ),
     );
-    await flush(40);
     expect(
       view.container
         .querySelector('[data-testid="v4-turn-navigator"]')
@@ -354,7 +335,6 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         />,
       ),
     );
-    await flush(60);
     expect(
       view.container
         .querySelector('[data-testid="v4-turn-navigator"]')
@@ -378,10 +358,9 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         onJumpToQuery={vi.fn()}
       />,
     );
-    await flush(80);
+    await until(() => expect(navItems(container)).toHaveLength(4));
     const target = byIndex(container, 1);
     await focusElement(target);
-    await flush(20);
     expect(target.getAttribute("data-visual-tone")).toBe("peak");
     expect(target.getAttribute("data-visual-scale")).toBe("2.6");
     expect(target.getAttribute("data-visual-color-tone")).toBe("focus");
@@ -390,7 +369,6 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
     expect(byIndex(container, 3).getAttribute("data-visual-scale")).toBe("1.25");
 
     await blurElement(target);
-    await flush(20);
     expect(target.getAttribute("data-visual-tone")).toBe("idle");
   });
 
@@ -408,7 +386,7 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         onJumpToQuery={vi.fn()}
       />,
     );
-    await flush(60);
+    await until(() => expect(navItems(container)).toHaveLength(2));
     const running = byIndex(container, 1);
     expect(running.getAttribute("data-running")).toBe("true");
     expect(byIndex(container, 0).getAttribute("data-running")).toBe("false");
@@ -426,13 +404,16 @@ describe("ConversationTurnNavigator 跳转与活动项", () => {
         onJumpToQuery={vi.fn()}
       />,
     );
-    await flush(60);
-    const target = byIndex(container, 1);
-    target.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, cancelable: true }));
-    await flush(260);
-    const tooltips = document.body.querySelectorAll('[data-testid^="v4-turn-navigator-tooltip"]');
-    const text = [...tooltips].map((t) => t.textContent ?? "").join("\n");
-    expect(text).toContain("第二个问题");
-    expect(text).toContain("第二个回答");
+    await until(() => expect(navItems(container)).toHaveLength(2));
+    await dispatch(
+      byIndex(container, 1),
+      new MouseEvent("pointerover", { bubbles: true, cancelable: true }),
+    );
+    await until(() => {
+      const tooltips = document.body.querySelectorAll('[data-testid^="v4-turn-navigator-tooltip"]');
+      const preview = [...tooltips].map((t) => t.textContent ?? "").join("\n");
+      expect(preview).toContain("第二个问题");
+      expect(preview).toContain("第二个回答");
+    });
   });
 });

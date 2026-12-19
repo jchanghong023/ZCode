@@ -1,13 +1,7 @@
 // @vitest-environment jsdom
-import { act, type ComponentType, type ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { IPlatformService } from "@zcode/shared";
-import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
-import { PlatformProvider } from "../../../packages/ui/src/hooks/usePlatform.js";
-import { TooltipProvider } from "../../../packages/ui/src/components/ui/tooltip.js";
-import type {
-  ToolCallBlockRenderContext,
-  WorkflowRunCardSummary,
-} from "../../../packages/ui/src/ToolCallBlocks/fileSummaryTypes.js";
+import type { ToolCallBlockRenderContext } from "../../../packages/ui/src/ToolCallBlocks/fileSummaryTypes.js";
 import type { TaskChatToolCall } from "../../../packages/ui/src/lib/taskChatMessageTypes.js";
 import { buildToolDisplayModel } from "../../../packages/ui/src/lib/toolDisplay.js";
 import type {
@@ -16,9 +10,16 @@ import type {
   ToolCallEvalWorkflowSnippetDisplay,
   ToolCallGetWorkflowRunDisplay,
   ToolCallListWorkflowRunsDisplay,
-  WorkflowRunState,
 } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { render } from "../support/render.js";
+import { click, intl } from "../ui-workflow-views/fixtures.js";
+
+export {
+  click,
+  keyDown,
+  makeRun as makeRunState,
+  makeSummary,
+} from "../ui-workflow-views/fixtures.js";
 
 // jsdom 没有 ResizeObserver：CodeViewer 的高亮渲染（@pierre/diffs）需要它，
 // 缺席会在异步高亮完成后把整块代码渲染掀掉（与 ui-controls/code-viewer.test 同一 stub）。
@@ -59,15 +60,8 @@ export function makePlatform(): PlatformStub {
   return { service, clipboard };
 }
 
-/** 产品唯一的中文 Intl + 平台服务 + Tooltip：工具卡渲染所需的全部宿主环境。 */
-export function wrap(node: ReactNode, platform?: IPlatformService): ReactNode {
-  return (
-    <ZCodeIntlProvider>
-      <PlatformProvider platform={platform ?? makePlatform().service}>
-        <TooltipProvider>{node}</TooltipProvider>
-      </PlatformProvider>
-    </ZCodeIntlProvider>
-  );
+export function wrap(node: ReactNode, platform = makePlatform().service): ReactNode {
+  return intl(node, platform);
 }
 
 export function renderWrapped(node: ReactNode, platform?: IPlatformService) {
@@ -159,79 +153,6 @@ export function makeGraph(
   };
 }
 
-export function makeRunState(over: Partial<WorkflowRunState> = {}): WorkflowRunState {
-  return {
-    runId: "run-1",
-    toolCallId: "tool-1",
-    status: "running",
-    usage: { spentTokens: 1200, nodesUsed: 2 },
-    actors: [
-      {
-        siteId: "lane-plan",
-        ordinal: 1,
-        name: "研究员",
-        sessionId: "sess-plan",
-        status: "completed",
-        phaseName: "Plan",
-      },
-      {
-        siteId: "lane-build",
-        ordinal: 1,
-        name: "工程师",
-        sessionId: "sess-build",
-        status: "running",
-        phaseName: "Build",
-      },
-    ],
-    nodes: [
-      {
-        siteId: "s-plan",
-        ordinal: 1,
-        kind: "ask",
-        phase: "settled",
-        outcome: "ok",
-        actorSiteId: "lane-plan",
-        actorOrdinal: 1,
-        phaseName: "Plan",
-      },
-      {
-        siteId: "s-build",
-        ordinal: 1,
-        kind: "ask",
-        phase: "executing",
-        actorSiteId: "lane-build",
-        actorOrdinal: 1,
-        phaseName: "Build",
-      },
-    ],
-    phases: [
-      { name: "Plan", rounds: 1 },
-      { name: "Build", rounds: 1 },
-    ],
-    currentPhase: "Build",
-    lastEventSequence: 7,
-    ...over,
-  };
-}
-
-export function makeSummary(
-  run: WorkflowRunState,
-  over: Partial<WorkflowRunCardSummary> = {},
-): WorkflowRunCardSummary {
-  return {
-    runId: run.runId,
-    toolCallId: run.toolCallId,
-    status: run.status,
-    ...(run.stopReason === undefined ? {} : { stopReason: run.stopReason }),
-    ...(run.resumable === true ? { resumable: true as const } : {}),
-    nodesSettled: 1,
-    nodesTotal: 2,
-    agents: run.actors.length,
-    run,
-    ...over,
-  };
-}
-
 export function getRunDisplay(
   patch: Partial<ToolCallGetWorkflowRunDisplay> = {},
 ): ToolCallGetWorkflowRunDisplay {
@@ -292,18 +213,6 @@ export function clickRowToggle(container: HTMLElement): void {
     container.querySelector('[aria-label="收起工具详情"]');
   if (!toggle) throw new Error("展开开关不存在");
   click(toggle);
-}
-
-export function click(element: Element): void {
-  act(() => {
-    (element as HTMLElement).click();
-  });
-}
-
-export function keyDown(element: Element, key: string): void {
-  act(() => {
-    element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
-  });
 }
 
 export function text(container: HTMLElement): string {

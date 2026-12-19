@@ -133,25 +133,16 @@ describe("appSettingsSchema defaults and migrations", () => {
   });
 
   it("initialises close-to-tray/show-reasoning once and then preserves explicit values", () => {
-    expect(appSettingsSchema.parse({}).closeToTrayOnWindows).toBe(true);
-    expect(appSettingsSchema.parse({ closeToTrayOnWindows: false }).closeToTrayOnWindows).toBe(
-      true,
-    );
+    const preferences = { closeToTrayOnWindows: false, messageStreamShowReasoning: false };
     expect(
       appSettingsSchema.parse({
-        closeToTrayOnWindows: false,
-        closeToTrayOnWindowsMigrationInitialized: true,
-      }).closeToTrayOnWindows,
-    ).toBe(false);
-    expect(
-      appSettingsSchema.parse({ messageStreamShowReasoning: false }).messageStreamShowReasoning,
-    ).toBe(true);
-    expect(
-      appSettingsSchema.parse({
-        messageStreamShowReasoning: false,
+        ...preferences,
         messageStreamShowReasoningMigrationInitialized: true,
-      }).messageStreamShowReasoning,
-    ).toBe(false);
+      }),
+    ).toMatchObject({ closeToTrayOnWindows: true, messageStreamShowReasoning: false });
+    expect(
+      appSettingsSchema.parse({ ...preferences, closeToTrayOnWindowsMigrationInitialized: true }),
+    ).toMatchObject({ closeToTrayOnWindows: false, messageStreamShowReasoning: true });
   });
 
   it("merges persisted UI locale fields with legacy fields winning hand edits", () => {

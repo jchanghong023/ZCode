@@ -24,11 +24,12 @@ import {
 } from "../ui-session-actions/support.js";
 import { FakeTransport, headerRow, makeSnapshot, userRow } from "../ui-session/fakeTransport.js";
 import { flushAsync, SessionHarness, until } from "../ui-session/harness.js";
+import { actCall } from "../web/harness.js";
 
 const CHECK = "核对发送结果";
 const RETRY = "v4-session-initialization-retry";
 
-function mount(
+async function mount(
   sessionId: string,
   overrides: Partial<ConversationSnapshot> = {},
   props: Partial<SessionPaneProps> = {},
@@ -61,7 +62,7 @@ function mount(
       </RemoteConversationAvailability>
     </SessionHarness>
   );
-  const view = render(node({}, true));
+  const view = await actCall(() => render(node({}, true)));
   const named = (name: string) =>
     [...view.container.querySelectorAll("button")].find(
       (element) => element.textContent?.trim() === name,
@@ -103,7 +104,7 @@ function mount(
 }
 
 it("相同会话标识切换至不同工作区时，不会把待确认原文带进可发送的新编辑器", async () => {
-  const view = mount("reused-session-id");
+  const view = await mount("reused-session-id");
   view.transport.sendCommandImpl = async () => {
     throw new Error("receipt lost");
   };
@@ -133,7 +134,7 @@ it("相同会话标识切换至不同工作区时，不会把待确认原文带�
 });
 
 it("切换会话后旧发送的迟到拒绝不会在新会话显示报错或覆盖草稿", async () => {
-  const view = mount("late-rejection-a");
+  const view = await mount("late-rejection-a");
   const nextSession = "late-rejection-b";
   const next = makeSnapshot(nextSession, [
     headerRow(),
@@ -176,7 +177,7 @@ it("切换会话后旧发送的迟到拒绝不会在新会话显示报错或覆�
 });
 
 it("新会话报错后，旧会话迟到的成功回执不能清除新会话的错误提示", async () => {
-  const view = mount("late-success-a");
+  const view = await mount("late-success-a");
   const nextSession = "late-success-b";
   const next = makeSnapshot(nextSession, [
     headerRow(),
@@ -216,7 +217,7 @@ it("新会话报错后，旧会话迟到的成功回执不能清除新会话的�
 });
 
 it("断连和交互锁期间不能核对回执；只有匹配的权威排队项能清除恢复草稿", async () => {
-  const view = mount("queue-receipt-identity");
+  const view = await mount("queue-receipt-identity");
   const { transport, initial } = view;
   transport.sendCommandImpl = async () => {
     throw new Error("receipt lost");
@@ -289,7 +290,7 @@ it("初始化重试按工作区代际隔离，旧准备失败不报警；当前�
     .mockResolvedValue(undefined);
   const toast = vi.spyOn(notifications, "toast").mockReturnValue(1);
   try {
-    const view = mount(
+    const view = await mount(
       "resume-init-identity",
       {
         runtimeInitialization: {

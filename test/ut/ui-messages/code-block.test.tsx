@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 // jsdom 的 SVGSVGElement 未实现 width/height 动画长度；预览布局读取时需要确定值。
 beforeAll(() => {
@@ -76,7 +76,6 @@ import {
   buttonByLabel,
   click,
   createPlatformMock,
-  delay,
   flushAsync,
   Providers,
   renderWithProviders,
@@ -171,6 +170,10 @@ describe("CodeBlock 头部与语言标签", () => {
 
 describe("CodeBlock 复制行为", () => {
   it("复制成功后按钮切到完成图标，超时内重复点击不重复复制，超时后可再次复制", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const platform = createPlatformMock();
     const onCopy = vi.fn();
     const { container } = renderWithProviders(
@@ -180,23 +183,23 @@ describe("CodeBlock 复制行为", () => {
       { platform },
     );
     const button = buttonByLabel(container, "复制代码");
-    click(button);
-    await flushAsync();
+    await act(async () => button.click());
     expect(platform.writeClipboardText).toHaveBeenCalledTimes(1);
     expect(platform.writeClipboardText).toHaveBeenCalledWith(CODE);
     expect(onCopy).toHaveBeenCalledTimes(1);
     expect(button.innerHTML).toContain("lucide-check");
 
-    click(button);
-    await flushAsync();
+    act(() => {
+      vi.advanceTimersByTime(59);
+    });
+    await act(async () => button.click());
     expect(platform.writeClipboardText).toHaveBeenCalledTimes(1);
 
-    await act(async () => {
-      await delay(90);
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
     expect(button.innerHTML).toContain("lucide-copy");
-    click(button);
-    await flushAsync();
+    await act(async () => button.click());
     expect(platform.writeClipboardText).toHaveBeenCalledTimes(2);
   });
 

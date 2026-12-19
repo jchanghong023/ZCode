@@ -14,7 +14,14 @@ import {
   TID_CHAT_MODEL_SELECT_TRIGGER,
   testId,
 } from "@zcode/shared/test-ids";
-import { byText, openWithKeyboard, pickItem, polyfillRadix, settle } from "./harness.js";
+import {
+  byText,
+  openWithKeyboard,
+  openSubmenu,
+  pickItem,
+  polyfillRadix,
+  settle,
+} from "./harness.js";
 
 polyfillRadix();
 
@@ -135,21 +142,6 @@ function modelItem(value: string): HTMLElement {
   return node;
 }
 
-async function openSubmenu(label: string): Promise<void> {
-  const sub = byText(document.body, label);
-  act(() => {
-    sub.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 10 }));
-    sub.focus();
-  });
-  await settle(200);
-  act(() => {
-    sub.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
-    );
-  });
-  await settle(200);
-}
-
 describe("ModelConfigSelect 触发器", () => {
   it("显示 triggerLabel 与当前值属性，aria-label 回落到 triggerLabel", () => {
     const { trigger, view } = mountSelect({ triggerLabel: "GLM-5.1" });
@@ -195,7 +187,7 @@ describe("ModelConfigSelect 触发器", () => {
     const node = trigger() as HTMLButtonElement;
     expect(node.disabled).toBe(true);
     openWithKeyboard(node);
-    await settle(40);
+    await settle();
     expect(document.body.textContent).not.toContain("模型 A2");
     view.unmount();
   });
@@ -204,8 +196,8 @@ describe("ModelConfigSelect 触发器", () => {
     const { trigger, view } = mountSelect({ pending: true });
     expect(trigger().querySelector(".animate-spin")).not.toBeNull();
     openWithKeyboard(trigger());
-    await settle(50);
-    await openSubmenu("供应商甲");
+    await settle();
+    await openSubmenu(byText(document.body, "供应商甲"));
     const item = byText(document.body, "模型 A2");
     expect(item.getAttribute("data-disabled")).not.toBeNull();
     view.unmount();
@@ -243,42 +235,34 @@ describe("ModelConfigSelect 普通菜单选择", () => {
   it("打开后子菜单展开选模型，回调触发且菜单关闭", async () => {
     const { trigger, view, onValueChange } = mountSelect();
     openWithKeyboard(trigger());
-    await settle(50);
+    await settle();
     expect(document.body.textContent).toContain("供应商甲");
-    await openSubmenu("供应商甲");
+    expect(document.body.textContent).toContain("套餐");
+    await openSubmenu(byText(document.body, "供应商甲"));
     expect(document.body.textContent).toContain("模型 A1");
     expect(document.body.textContent).toContain("模型 A2");
     pickItem(byText(document.body, "模型 A2"));
     expect(onValueChange).toHaveBeenCalledWith("model-a2");
-    await settle(60);
-    // 普通模式选择后菜单关闭：A2 不再可见（除非动画残留，settle 后应消失）。
-    expect([...document.body.querySelectorAll("[role='menuitemradio']")].length).toBe(0);
+    await settle();
+    expect(document.body.querySelector("[role='menu']")).toBeNull();
     view.unmount();
   });
 
   it("directItems 分组直接列出模型无需展开子菜单，选中分组触发器带选中标记", async () => {
     const { trigger, view, onValueChange } = mountSelect({ normalizedValue: "model-b1" });
     openWithKeyboard(trigger());
-    await settle(50);
+    await settle();
     expect(document.body.textContent).toContain("模型 B1");
     pickItem(byText(document.body, "模型 B1"));
     expect(onValueChange).toHaveBeenCalledWith("model-b1");
     view.unmount();
   });
 
-  it("分组标签徽标（labelBadge）渲染在分组行", async () => {
-    const { trigger, view } = mountSelect();
-    openWithKeyboard(trigger());
-    await settle(50);
-    expect(document.body.textContent).toContain("套餐");
-    view.unmount();
-  });
-
   it("模型项徽标与视觉能力徽标按数据渲染", async () => {
     const { trigger, view } = mountSelect();
     openWithKeyboard(trigger());
-    await settle(50);
-    await openSubmenu("供应商甲");
+    await settle();
+    await openSubmenu(byText(document.body, "供应商甲"));
     expect(document.body.textContent).toContain("新");
     // supportsVisionInput 渲染 ModelInputCapabilityBadge（图片图标）。
     const item = modelItem("model-a2");
@@ -297,7 +281,7 @@ describe("ModelConfigSelect 普通菜单选择", () => {
       leadingItems: [{ key: "lead", value: "session-model", name: "会话模型条目" }],
     });
     openWithKeyboard(trigger());
-    await settle(50);
+    await settle();
     expect(document.body.textContent).toContain("会话模型条目");
     expect(document.body.textContent).toContain("供应商甲");
     pickItem(byText(document.body, "会话模型条目"));
@@ -306,7 +290,7 @@ describe("ModelConfigSelect 普通菜单选择", () => {
 
     const empty = mountSelect({ leadingItems: [] });
     openWithKeyboard(empty.trigger());
-    await settle(50);
+    await settle();
     expect(document.body.textContent).not.toContain("会话模型条目");
     empty.view.unmount();
   });
@@ -314,13 +298,13 @@ describe("ModelConfigSelect 普通菜单选择", () => {
   it("无可选模型时菜单显示空内容区但可正常开合", async () => {
     const { trigger, view, onValueChange } = mountSelect({ modelGroups: [], normalizedValue: "" });
     openWithKeyboard(trigger());
-    await settle(50);
+    await settle();
     const menu = document.body.querySelector("[role='menu']");
     expect(menu?.querySelectorAll("[role='menuitemradio']")).toHaveLength(0);
     act(() => {
       menu!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    await settle(50);
+    await settle();
     expect(document.body.querySelector("[role='menu']")).toBeNull();
     expect(onValueChange).not.toHaveBeenCalled();
     view.unmount();
@@ -329,7 +313,7 @@ describe("ModelConfigSelect 普通菜单选择", () => {
   it("内容朝向 props（side/align）透传到菜单内容属性", async () => {
     const { trigger, view } = mountSelect({ contentSide: "bottom", contentAlign: "end" });
     openWithKeyboard(trigger());
-    await settle(50);
+    await settle();
     const content = document.body.querySelector("[role='menu']");
     expect(content?.getAttribute("data-side")).toBe("bottom");
     expect(content?.getAttribute("data-align")).toBe("end");
@@ -344,13 +328,13 @@ describe("ModelConfigSelect 锁定项", () => {
       lockReasonMessage: "额度用尽，请升级",
     });
     openWithKeyboard(trigger());
-    await settle(50);
-    await openSubmenu("供应商甲");
+    await settle();
+    await openSubmenu(byText(document.body, "供应商甲"));
     const locked = byText(document.body, "模型 A2");
     expect(locked.getAttribute("data-model-option-locked")).toBe("true");
     expect(locked.textContent).toContain("额度用尽，请升级");
     pickItem(locked);
-    await settle(40);
+    await settle();
     expect(onValueChange).not.toHaveBeenCalledWith("model-a2");
     view.unmount();
   });
@@ -360,8 +344,8 @@ describe("ModelConfigSelect 锁定项", () => {
       isItemLocked: (value) => value === "model-a1",
     });
     openWithKeyboard(trigger());
-    await settle(50);
-    await openSubmenu("供应商甲");
+    await settle();
+    await openSubmenu(byText(document.body, "供应商甲"));
     const lockedSelected = modelItem("model-a1");
     expect(lockedSelected.getAttribute("data-model-option-locked")).toBe("true");
     expect(lockedSelected.getAttribute("data-model-option-selected")).toBe("true");
@@ -376,14 +360,14 @@ describe("ModelConfigSelect 锁定项", () => {
       lockReasonMessage: "悬停可见的原因XYZ",
     });
     openWithKeyboard(trigger());
-    await settle(50);
-    await openSubmenu("供应商甲");
+    await settle();
+    await openSubmenu(byText(document.body, "供应商甲"));
     const locked = byText(document.body, "模型 A2");
     act(() => {
       locked.focus();
       locked.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     });
-    await settle(80);
+    await settle();
     expect(document.body.textContent).toContain("悬停可见的原因XYZ");
     view.unmount();
   });
@@ -412,10 +396,10 @@ describe("ModelConfigSelect 受控与 openRequestKey", () => {
       triggerRef: ref,
       onOpenChange,
     });
-    await settle(30);
+    await settle();
     expect(document.body.querySelector("[role='menu']")).toBeNull();
     rerender({ openRequestKey: 1, triggerRef: ref, onOpenChange });
-    await settle(60);
+    await settle();
     expect(document.body.querySelector("[role='menu']")).not.toBeNull();
     expect(onOpenChange).toHaveBeenCalledWith(true);
     view.unmount();
@@ -429,7 +413,7 @@ describe("ModelConfigSelect 受控与 openRequestKey", () => {
       disabled: true,
     });
     disabled.rerender({ openRequestKey: 2, triggerRef: ref, disabled: true });
-    await settle(50);
+    await settle();
     expect(document.body.querySelector("[role='menu']")).toBeNull();
     disabled.view.unmount();
   });
@@ -464,11 +448,11 @@ describe("ModelConfigSelect 合并（composer）菜单", () => {
       onValueChange,
     });
     openWithKeyboard(trigger());
-    await settle(60);
+    await settle();
     expect(document.body.textContent).toContain("模型 A2");
     pickItem(byText(document.body, "模型 A2"));
     expect(onValueChange).toHaveBeenCalledWith("model-a2");
-    await settle(60);
+    await settle();
     // 菜单仍在：模型列表与强度区都可见。
     expect(document.body.textContent).toContain("模型 A2");
     expect(document.body.textContent).toContain("思考强度");
@@ -483,7 +467,7 @@ describe("ModelConfigSelect 合并（composer）菜单", () => {
       onValueChange,
     });
     openWithKeyboard(trigger());
-    await settle(60);
+    await settle();
     const slider = document.body.querySelector<HTMLInputElement>(
       '[data-testid="composer-thought-slider"]',
     );
@@ -498,24 +482,12 @@ describe("ModelConfigSelect 合并（composer）菜单", () => {
     view.unmount();
   });
 
-  async function openProviderSubmenu(): Promise<void> {
+  function openProviderSubmenu() {
     const providerTrigger = document.body.querySelector<HTMLElement>(
       '[data-testid="composer-provider-trigger"]',
     );
     if (!providerTrigger) throw new Error("找不到供应商子菜单触发器");
-    act(() => {
-      providerTrigger.dispatchEvent(
-        new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 10 }),
-      );
-      providerTrigger.focus();
-    });
-    await settle(200);
-    act(() => {
-      providerTrigger.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
-      );
-    });
-    await settle(200);
+    return openSubmenu(providerTrigger);
   }
 
   it("管理模型入口在供应商子菜单内，出现且点击后触发 onManageModels", async () => {
@@ -527,7 +499,7 @@ describe("ModelConfigSelect 合并（composer）菜单", () => {
       onManageModels,
     });
     openWithKeyboard(trigger());
-    await settle(60);
+    await settle();
     await openProviderSubmenu();
     expect(document.body.textContent).toContain("管理模型");
     pickItem(byText(document.body, "管理模型"));
@@ -542,7 +514,7 @@ describe("ModelConfigSelect 合并（composer）菜单", () => {
       onManageModels: vi.fn(),
     });
     openWithKeyboard(trigger());
-    await settle(60);
+    await settle();
     await openProviderSubmenu();
     expect(document.body.textContent).not.toContain("管理模型");
     view.unmount();
@@ -611,11 +583,11 @@ describe("ModelConfigSelect 合并（composer）菜单", () => {
       onValueChange,
     });
     openWithKeyboard(trigger());
-    await settle(60);
+    await settle();
     const item = byText(document.body, "模型 A2");
     expect(item.getAttribute("data-disabled")).not.toBeNull();
     pickItem(item);
-    await settle(40);
+    await settle();
     expect(onValueChange).not.toHaveBeenCalledWith("model-a2");
     view.unmount();
   });

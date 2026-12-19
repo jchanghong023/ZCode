@@ -2,7 +2,6 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { WorkflowRunDigest } from "../../../packages/ui/src/components/workflow-timeline/WorkflowRunDigest.js";
-import { ServiceProvider } from "../../../packages/ui/src/hooks/useServices.js";
 import type { WorkflowRunState } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { render } from "../support/render.js";
 import { click, intl, keyDown, makeGraph, makeRun, makeSummary } from "./fixtures.js";
@@ -30,18 +29,14 @@ const sectionOf = (container: HTMLElement) =>
   container.querySelector("[data-workflow-run-digest='true']")!;
 
 describe("WorkflowRunDigest 无投影（已结束）", () => {
-  it("没有 summary 时只画中性单行：种类词「工作流已结束」、无轨道无按钮（除详情）", () => {
-    const { container } = drawDigest({ summary: undefined, graph: makeGraph() });
+  it("没有 summary 时只画中性单行：无轨道和操作按钮，详情仍然可打开", () => {
+    const onOpenRun = vi.fn();
+    const { container } = drawDigest({ summary: undefined, onOpenRun });
     expect(container.textContent).toContain("工作流已结束");
     expect(container.querySelector("[data-testid='workflow-timeline']")).toBeNull();
     expect(container.querySelector("[data-testid='workflow-digest-cancel']")).toBeNull();
     expect(container.querySelector("[data-testid='workflow-digest-resume']")).toBeNull();
     expect(sectionOf(container).getAttribute("data-workflow-run-status")).toBe("absent");
-  });
-
-  it("给了 onOpenRun 时 ⤢ 仍在且可点开详情", () => {
-    const onOpenRun = vi.fn();
-    const { container } = drawDigest({ summary: undefined, onOpenRun });
     click(container.querySelector("[data-testid='workflow-card-open-details']")!);
     expect(onOpenRun).toHaveBeenCalledWith();
   });
@@ -55,6 +50,7 @@ describe("WorkflowRunDigest 活投影", () => {
     expect(container.textContent).toContain("Plan");
     expect(container.textContent).toContain("工程师");
     expect(sectionOf(container).getAttribute("data-workflow-run-status")).toBe("running");
+    expect(container.querySelector("[data-testid='workflow-digest-cancel']")).toBeNull();
   });
 
   it("没有 graph 时不画轨道（行窗口没带发起行），但状态行仍在", () => {
@@ -114,11 +110,6 @@ describe("WorkflowRunDigest Stop / Resume", () => {
     expect(btn.disabled).toBe(false);
   });
 
-  it("没给 onCancel 时 running 也不画 Stop", () => {
-    const { container } = drawDigest({});
-    expect(container.querySelector("[data-testid='workflow-digest-cancel']")).toBeNull();
-  });
-
   it("stopped+resumable+onResume 时画 Resume 且点击触发；缺一即不画", () => {
     const onResume = vi.fn();
     const shown = drawDigest(
@@ -139,20 +130,25 @@ describe("WorkflowRunDigest Stop / Resume", () => {
     ).toBeNull();
   });
 
-  it("Stop 与 Resume 互斥：running 只有 Stop、stopped 只有 Resume", () => {
-    const running = drawDigest({ onResume: vi.fn(), onCancel: vi.fn() });
-    expect(
-      running.container.querySelector("[data-testid='workflow-digest-cancel']"),
-    ).not.toBeNull();
-    expect(running.container.querySelector("[data-testid='workflow-digest-resume']")).toBeNull();
-    const stopped = drawDigest(
-      { onResume: vi.fn(), onCancel: vi.fn() },
-      { status: "stopped", stopReason: "user", resumable: true },
-    );
-    expect(stopped.container.querySelector("[data-testid='workflow-digest-cancel']")).toBeNull();
-    expect(
-      stopped.container.querySelector("[data-testid='workflow-digest-resume']"),
-    ).not.toBeNull();
+  it("同一实例从运行到可恢复的停止状态时，Stop 与 Resume 互斥", () => {
+    const running = makeRun();
+    const stopped = makeRun({ status: "stopped", stopReason: "user", resumable: true });
+    const props = {
+      graph: makeGraph(),
+      name: "调研与开发",
+      onCancel: vi.fn(),
+      onResume: vi.fn(),
+      runId: running.runId,
+      testIdKey: "k1",
+    };
+    const view = render(intl(<WorkflowRunDigest {...props} summary={makeSummary(running)} />));
+    expect(view.container.querySelector("[data-testid='workflow-digest-cancel']")).not.toBeNull();
+    expect(view.container.querySelector("[data-testid='workflow-digest-resume']")).toBeNull();
+
+    view.rerender(intl(<WorkflowRunDigest {...props} summary={makeSummary(stopped)} />));
+    expect(view.container.querySelector("[data-testid='workflow-digest-cancel']")).toBeNull();
+    expect(view.container.querySelector("[data-testid='workflow-digest-resume']")).not.toBeNull();
+    expect(view.container.textContent).toContain("工作流已停止");
   });
 });
 
@@ -276,84 +272,5 @@ describe("WorkflowRunDigest 产物与截断", () => {
     expect(
       notTruncated.container.querySelector("[data-testid='workflow-digest-truncated']"),
     ).toBeNull();
-  });
-
-  it("状态从 running 变 stopped（rerender 新 summary）：Stop 换成 Resume 位", async () => {
-    const run = makeRun({});
-    const view = render(
-      intl(
-        <WorkflowRunDigest
-          graph={makeGraph()}
-          name="调研与开发"
-          onResume={vi.fn()}
-          runId={run.runId}
-          summary={makeSummary(run)}
-          testIdKey="k1"
-        />,
-      ),
-    );
-    expect(view.container.querySelector("[data-testid='workflow-digest-resume']")).toBeNull();
-    const stopped = makeRun({ status: "stopped", stopReason: "user", resumable: true });
-    view.rerender(
-      intl(
-        <WorkflowRunDigest
-          graph={makeGraph()}
-          name="调研与开发"
-          onResume={vi.fn()}
-          runId={stopped.runId}
-          summary={makeSummary(stopped)}
-          testIdKey="k1"
-        />,
-      ),
-    );
-    expect(view.container.querySelector("[data-testid='workflow-digest-resume']")).not.toBeNull();
-    expect(view.container.textContent).toContain("工作流已停止");
-  });
-
-  it("有 settingsHost 时表头有 Configure 钮且排在 Stop 之前；没有 host 时没有（点它开弹层）", async () => {
-    const apply = vi.fn(async () => ({
-      commandId: "c1",
-      status: "accepted" as const,
-      revisionAtDecision: 1,
-    }));
-    const run = makeRun({ concurrencyCeiling: 13, concurrency: { cap: 13, ceiling: 13 } });
-    const view = render(
-      intl(
-        <ServiceProvider
-          services={
-            {
-              modelSelectionService: {
-                getView: () => Promise.reject(new Error("无目录")),
-              },
-            } as never
-          }
-        >
-          <WorkflowRunDigest
-            graph={makeGraph()}
-            name="调研与开发"
-            onCancel={vi.fn()}
-            runId={run.runId}
-            settingsHost={{ workspacePath: "F:/ws", apply }}
-            summary={makeSummary(run)}
-            testIdKey="k1"
-          />
-        </ServiceProvider>,
-      ),
-    );
-    const configure = view.container.querySelector("[data-testid='workflow-digest-configure']")!;
-    expect(configure).not.toBeNull();
-    // Configure 与 Stop 同在表头：点 Configure 开弹层后改并发、Apply 走宿主 apply
-    click(configure);
-    await act(async () => {});
-    expect(document.querySelector("[data-testid='workflow-run-settings-popover']")).not.toBeNull();
-    click(document.querySelector("[data-testid='workflow-run-settings-bound-increase']")!);
-    click(document.querySelector("[data-testid='workflow-run-settings-apply']")!);
-    await act(async () => {});
-    expect(apply).toHaveBeenCalledWith({ maxConcurrency: 14 });
-    // 点 Configure 不折叠卡片（弹层交互被拦在卡身开关之外）
-    expect(sectionOf(view.container).getAttribute("data-expanded")).toBe("true");
-
-    const noHost = drawDigest({});
-    expect(noHost.container.querySelector("[data-testid='workflow-digest-configure']")).toBeNull();
   });
 });

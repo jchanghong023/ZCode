@@ -1,69 +1,9 @@
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
+import { setupCloudCatalogue } from "../engineering/clouddragon-fixture.js";
 
 const ir = "IR20990101000001";
-let directory: string;
-let database: string;
-
-beforeEach(() => {
-  directory = mkdtempSync(join(tmpdir(), "zcode-field-unit-"));
-  database = join(directory, "catalogue.sqlite");
-  vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_DB", database);
-  vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_ACTOR", "a00000999");
-  vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_DEFER_BUSINESS_NO", undefined);
-  vi.stubEnv("ZCODE_CLOUDDRAGON_MOCK_DELETE_UNCONFIRMED", undefined);
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  rmSync(directory, { recursive: true, force: true });
-});
-
-async function invoke(...args: string[]) {
-  const argv = process.argv;
-  const exitCode = process.exitCode;
-  let stdout = "";
-  let stderr = "";
-  const output = vi.spyOn(process.stdout, "write").mockImplementation((value) => {
-    stdout += String(value);
-    return true;
-  });
-  const errors = vi.spyOn(process.stderr, "write").mockImplementation((value) => {
-    stderr += String(value);
-    return true;
-  });
-  try {
-    process.argv = [...argv.slice(0, 2), "--compact", ...args];
-    process.exitCode = 0;
-    // A static import would run once, before argv and output have been isolated.
-    vi.resetModules();
-    await import("../../../scripts/mock-clouddragon/cli.mjs");
-    return { stdout, stderr, status: process.exitCode };
-  } finally {
-    process.argv = argv;
-    process.exitCode = exitCode ?? 0;
-    output.mockRestore();
-    errors.mockRestore();
-  }
-}
-
-async function read<T>(...args: string[]): Promise<T> {
-  const result = await invoke(...args);
-  expect(result.status, result.stderr).toBe(0);
-  const envelope: { ok: boolean; data: T } = JSON.parse(result.stdout);
-  expect(envelope.ok).toBe(true);
-  return envelope.data;
-}
-
-async function reject(status: number, type: string, message: string, ...args: string[]) {
-  const result = await invoke(...args);
-  expect(result.stdout).toBe("");
-  expect(result.status).toBe(status);
-  expect(JSON.parse(result.stderr)).toEqual({ ok: false, error: { type, message } });
-}
+const { database, read, reject } = setupCloudCatalogue("a00000999");
 
 type RecordData = Record<string, unknown>;
 type Receipt = { ir: RecordData; changed: RecordData; before: RecordData };
@@ -85,10 +25,95 @@ const show = async (...args: string[]) =>
 const update = (...args: string[]) => read<Receipt>("ir", "update", ir, ...args);
 
 function seed(catalogue: object) {
-  using db = new Database(database, { create: true });
+  using db = new Database(database(), { create: true });
   db.exec("CREATE TABLE catalogue (id INTEGER PRIMARY KEY, data TEXT NOT NULL)");
   db.query("INSERT INTO catalogue (id, data) VALUES (1, ?)").run(JSON.stringify(catalogue));
 }
+
+test("只读键、无效 JSON、混合进展更新均在写入前拒绝", async () => {
+  const original = await show();
+  for (const field of [
+    "id",
+    "businessNo",
+    "creator",
+    "modifiedDate",
+    "baseline",
+    "sumWorkloadManday",
+  ]) {
+    await reject(
+      1,
+      "CloudDragonError",
+      `Cannot edit read-only IR field(s): ${field}.`,
+      "ir",
+      "update",
+      ir,
+      "--field",
+      "title=不会写入",
+      "--field",
+      `${field}=改值`,
+    );
+  }
+  const mixed = "--process and IR details must be updated in separate commands";
+  for (const [message, ...args] of [
+    ["未知字段 unknown。", "--field", "unknown=值"],
+    ["字段 labels 的 JSON 无效。", "--field-json", "labels=["],
+    [mixed, "--field", "process=测试", "--description", "混合提交"],
+    [
+      "invalid process '进行中'; choose from 初始, 分析, 开发, 测试, 完成",
+      "--field",
+      "process=进行中",
+    ],
+    [mixed, "--process", "测试", "--field", "title=混合提交"],
+  ] as const) {
+    await reject(2, "ArgumentError", message, "ir", "update", ir, ...args);
+  }
+  expect(await show()).toEqual(original);
+
+  const next = await update("--field", "process=测试");
+  expect(next.changed).toEqual({ process: "测试" });
+  expect(await show()).toMatchObject({ process: "测试", turnTestTime: next.ir.modifiedDate });
+  expect((await update("--process", "完成")).changed).toEqual({ process: "完成" });
+});
+
+test("IR 和字段目录缺少 labels 时仍可通过 CLI 设置和清空标签", async () => {
+  const { business_no: created } = await read<{ business_no: string }>(
+    "ir",
+    "create",
+    "--domain",
+    "900001",
+    "--name",
+    "虚构标签需求",
+  );
+  const record = async () => (await read<{ ir: RecordData }>("ir", "show", created)).ir;
+  const fields = () =>
+    read<FieldCatalogue & { read_only: { field: string }[] }>("ir", "fields", created);
+  const setLabels = (value: { id: string; title: string; category: string }[]) =>
+    read<Receipt>("ir", "update", created, "--field-json", `labels=${JSON.stringify(value)}`);
+  const initial = await record();
+  const metadata = await fields();
+  expect(initial).not.toHaveProperty("labels");
+  expect([...metadata.fields, ...metadata.read_only].map(({ field }) => field)).not.toContain(
+    "labels",
+  );
+  const clearMissing = await setLabels([]);
+  expect(clearMissing.changed).toEqual({});
+  expect(clearMissing.before).toEqual({});
+  expect(clearMissing.ir).toEqual(initial);
+
+  const labels = [{ id: "990099", title: "虚构标签", category: "domain" }];
+  expect((await setLabels(labels)).changed).toEqual({ labels });
+  expect((await record()).labels).toEqual(labels);
+  expect((await fields()).fields).toContainEqual(
+    expect.objectContaining({ field: "labels", current: labels }),
+  );
+  expect((await setLabels([])).changed).toEqual({ labels: [] });
+  const empty = await record();
+  expect(empty.labels).toEqual([]);
+  const clearEmpty = await setLabels([]);
+  expect(clearEmpty.changed).toEqual({});
+  expect(clearEmpty.before).toEqual({});
+  expect(clearEmpty.ir).toEqual(empty);
+});
 
 test("字段文本转换后保留假值，并可清空可选数值与关联人", async () => {
   const numberAndPeople = await update(

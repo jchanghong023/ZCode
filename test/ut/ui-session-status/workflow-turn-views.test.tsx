@@ -12,15 +12,8 @@ import type { WorkflowTurnCompletion } from "../../../packages/ui/src/v4/workflo
 import type { WorkflowTurnDigest } from "../../../packages/ui/src/v4/workflowTurnDigests.js";
 import { WorkflowToolSummary } from "../../../packages/ui/src/v4/WorkflowToolSummary.js";
 import { render } from "../support/render.js";
-import {
-  click,
-  conversationHost,
-  makeContext,
-  makeGraph,
-  makeRun,
-  makeSummary,
-  wrap,
-} from "./helpers.js";
+import { makeGraph, makeRun, makeSummary } from "../ui-workflow-views/fixtures.js";
+import { click, conversationHost, makeContext, wrap } from "./helpers.js";
 
 function digestOf(
   over: Partial<WorkflowTurnDigest> = {},
@@ -376,6 +369,7 @@ describe("ConversationWorkflowDigests 配置接线", () => {
           workspaceRemoteSessionId: "remote-1",
           workflowSessionModel: { providerId: "glm", modelId: "glm-5" },
           onAmendWorkflowRunSettings,
+          onCancelBackgroundWork: vi.fn(),
         })}
         digests={[digestOf({ summary: makeSummary(run) })]}
         turnKey="turn-cfg"
@@ -384,13 +378,19 @@ describe("ConversationWorkflowDigests 配置接线", () => {
     const { container } = render(
       wrap(<ServiceProvider services={getDisconnectedRemoteServices()}>{node}</ServiceProvider>),
     );
-    click(container.querySelector("[data-testid='workflow-digest-configure']"));
+    const configure = container.querySelector("[data-testid='workflow-digest-configure']")!;
+    const stop = container.querySelector("[data-testid='workflow-digest-cancel']")!;
+    expect(configure.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    click(configure);
     await act(async () => {});
     expect(document.querySelector("[data-testid='workflow-run-settings-popover']")).not.toBeNull();
     click(document.querySelector("[data-testid='workflow-run-settings-bound-increase']"));
     click(document.querySelector("[data-testid='workflow-run-settings-apply']"));
     await act(async () => {});
     expect(onAmendWorkflowRunSettings).toHaveBeenCalledWith("run-1", { maxConcurrency: 14 });
+    expect(
+      container.querySelector("[data-workflow-run-digest]")?.getAttribute("data-expanded"),
+    ).toBe("true");
   });
 
   it("已完成的 run 不可配置；没有 amend 回调时也没有 Configure", () => {

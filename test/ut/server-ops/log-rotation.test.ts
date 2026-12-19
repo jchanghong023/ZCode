@@ -1,13 +1,5 @@
 import { execFile } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -31,13 +23,11 @@ async function run(body: string) {
       `import { startServiceLogs } from './packages/server/src/production/service-logs.ts';
      import { createServiceLogger } from '@zcode/services/logger';
      const logger = createServiceLogger('ut', { pid: 100, isDebugEnabled: true });
-     const stop = startServiceLogs(${JSON.stringify(root)});
+     const start = () => startServiceLogs(${JSON.stringify(root)});
+     const stop = start();
      ${body}`,
     ],
-    {
-      maxBuffer: limit + 1024,
-      env: { ...process.env, LOCALAPPDATA: root, XDG_STATE_HOME: root },
-    },
+    { env: { ...process.env, LOCALAPPDATA: root, XDG_STATE_HOME: root } },
   );
 }
 
@@ -102,18 +92,43 @@ it("并发进程与重启共享四个文件，记录只写入对应级别", asyn
 });
 
 it("追加恰好达到 50 MB 时保留最新 40 MB，随后直接追加", async () => {
-  await run(`logger.info(undefined, '最新'); stop();`);
-  const path = join(logs, "info_aireq.log");
-  const bytes = readFileSync(path).length;
-  const retained = "保留" + "x".repeat(retain - bytes - 7) + "\n";
-  writeFileSync(path, "a".repeat(limit - retain - 1) + "\n" + retained);
-  await run(`logger.info(undefined, '最新'); stop();`);
-  const result = readFileSync(path);
-  expect(result.length).toBe(retain);
-  expect(result.subarray(0, 6).toString()).toBe("保留");
-  expect(result.subarray(-7).toString()).toBe("最新\n");
-  await run(`logger.info(undefined, '追加'); stop();`);
-  expect(statSync(path).size).toBe(retain + bytes);
+  await run(`
+    import assert from "node:assert/strict";
+    import { closeSync, ftruncateSync, openSync, readSync, statSync, writeSync } from "node:fs";
+    const path = ${JSON.stringify(join(logs, "info_aireq.log"))};
+    const limit = ${limit}, retain = ${retain};
+    logger.info(undefined, '最新');
+    stop();
+    const bytes = statSync(path).size;
+    const seed = openSync(path, "w");
+    try {
+      ftruncateSync(seed, limit - bytes);
+      writeSync(seed, "\\n保留", limit - retain - 1);
+      writeSync(seed, "\\n", limit - bytes - 1);
+    } finally {
+      closeSync(seed);
+    }
+
+    const stopRotation = start();
+    logger.info(undefined, '最新');
+    stopRotation();
+    assert.equal(statSync(path).size, retain);
+    const fd = openSync(path, "r");
+    try {
+      const edge = Buffer.alloc(7);
+      assert.equal(readSync(fd, edge, 0, 6, 0), 6);
+      assert.equal(edge.toString("utf8", 0, 6), "保留");
+      assert.equal(readSync(fd, edge, 0, 7, retain - 7), 7);
+      assert.equal(edge.toString(), "最新\\n");
+    } finally {
+      closeSync(fd);
+    }
+
+    const stopAppend = start();
+    logger.info(undefined, '追加');
+    stopAppend();
+    assert.equal(statSync(path).size, retain + bytes);
+  `);
   expect(readdirSync(logs)).toHaveLength(4);
 });
 
@@ -121,7 +136,12 @@ it("单条超长中文保留有效 UTF-8 尾部，换行不拆分成多条日志
   mkdirSync(logs);
   const path = join(logs, "info_aireq.log");
   writeFileSync(path, "old\n");
-  await run(`logger.info(undefined, '汉'.repeat(${Math.ceil(limit / 3)}) + '\\n末尾'); stop();`);
+  await run(`
+    // Keep the oversized record in the file writer without also sending it through the test pipe.
+    console.log = () => {};
+    logger.info(undefined, '汉'.repeat(${Math.ceil(limit / 3)}) + '\\n末尾');
+    stop();
+  `);
   const result = readFileSync(path);
   expect(result.length).toBeLessThanOrEqual(retain);
   expect(result.length).toBeGreaterThan(retain - 3);

@@ -38,12 +38,6 @@ function deepText(root: ParentNode): string {
   return text;
 }
 
-function delay(ms: number): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  setTimeout(resolve, ms);
-  return promise;
-}
-
 let keySeq = 0;
 function nextKey() {
   keySeq += 1;
@@ -132,27 +126,21 @@ describe("WorkflowNotificationToolRow 终态行", () => {
 
   it("json 结果被美化后进代码块；坏 JSON 保留原文不丢弃", async () => {
     const good = drawRow(terminalOf({ result: '{"b":1,"a":[1,2]}', resultForm: "json" }));
-    // CodeBlock 高亮是异步的（shiki 按需加载），等它落定再断言成文。
-    for (let i = 0; i < 40; i += 1) {
-      await act(async () => {
-        await delay(50);
-      });
-      if (deepText(good.container).includes('"b": 1')) break;
-    }
-    const code = deepText(
-      good.container.querySelector("[data-testid$='workflow-notification-result']")!,
-    );
-    expect(code).toContain('"b": 1');
-    expect(code).toContain('"a": [');
-
     const bad = drawRow(terminalOf({ result: '{"b":1,', resultForm: "json" }));
-    for (let i = 0; i < 40; i += 1) {
-      await act(async () => {
-        await delay(50);
-      });
-      if (deepText(bad.container).includes('{"b":1,')) break;
-    }
-    expect(deepText(bad.container)).toContain('{"b":1,');
+    const result = "[data-testid$='workflow-notification-result']";
+    const goodResult = good.container.querySelector(result)!;
+    const badResult = bad.container.querySelector(result)!;
+    // 高亮按需加载；两块代码同时等待实际文本，不再各自先睡固定时间。
+    await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        const code = deepText(goodResult);
+        expect(code).toContain('"b": 1');
+        expect(code).toContain('"a": [');
+        expect(deepText(badResult)).toContain('{"b":1,');
+      },
+      { interval: 10, timeout: 2_000 },
+    );
   });
 
   it("errored 只画错误面板；头部仍是工作流出错而不是工具失败装置", () => {

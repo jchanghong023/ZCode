@@ -29,11 +29,14 @@ export interface WorkflowReplay {
   ): WorkflowRunsState;
   snapshot(): WorkflowRunsState;
   run(id?: string): WorkflowRunState;
+  fork(): WorkflowReplay;
 }
 
 export function replay(runId = "workflow"): WorkflowReplay {
-  let sequence = 0;
-  let state: WorkflowRunsState | undefined;
+  return createReplay(runId, 0);
+}
+
+function createReplay(runId: string, sequence: number, state?: WorkflowRunsState): WorkflowReplay {
   function snapshot() {
     if (state === undefined) throw new Error("No workflow events have been replayed");
     return state;
@@ -52,6 +55,7 @@ export function replay(runId = "workflow"): WorkflowReplay {
       return next;
     },
     snapshot,
+    fork: () => createReplay(runId, sequence, structuredClone(state)),
     run(id = runId) {
       const run = snapshot().runs.find((candidate) => candidate.runId === id);
       if (run === undefined) throw new Error(`Missing workflow run ${id}`);

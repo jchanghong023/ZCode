@@ -1,36 +1,17 @@
-import {
-  BufferReader,
-  ChannelClient,
-  ChannelServer,
-  Emitter,
-  Event as RpcEvent,
-  type VSBuffer,
-} from "@zcode/rpc";
 import { expect, it, vi } from "vitest";
 import { connectWebSocketChannel } from "../../../packages/client/src/channelWebSocket.js";
+import { BufferReader, Event as RpcEvent } from "../../../packages/rpc/src/index.js";
+import { createMemoryRpc } from "./memory-rpc.js";
+
+const echoChannel = {
+  call: async <T>(_context: string, _method: string, arg: unknown): Promise<T> => arg as T,
+  listen: () => RpcEvent.None,
+};
 
 it("服务端读帧失败会终结待答复调用，而不是让它一直等待", async () => {
-  const requests = new Emitter<VSBuffer>();
-  const responses = new Emitter<VSBuffer>();
-  const closed = new Emitter<void>();
-  const client = new ChannelClient({
-    onMessage: responses.event,
-    onClose: closed.event,
-    send: (frame) => requests.fire(frame),
-  });
-  const server = new ChannelServer(
-    {
-      onMessage: requests.event,
-      send: (frame) => responses.fire(frame),
-      disconnect: () => closed.fire(),
-    },
-    "server",
-  );
-  const channel = client.getChannel("echo");
-  server.registerChannel("echo", {
-    call: async <T>(_context: string, _method: string, arg: unknown): Promise<T> => arg as T,
-    listen: () => RpcEvent.None,
-  });
+  const rpc = createMemoryRpc();
+  const channel = rpc.client.getChannel("echo");
+  rpc.server.registerChannel("echo", echoChannel);
   try {
     await expect(channel.call("echo", "ready")).resolves.toBe("ready");
     // 用正常客户端发帧，只注入一次读取异常以测试传输终结。
@@ -44,47 +25,30 @@ it("服务端读帧失败会终结待答复调用，而不是让它一直等待"
       read.mockRestore();
     }
   } finally {
-    server.dispose();
-    client.dispose();
-    requests.dispose();
-    responses.dispose();
-    closed.dispose();
+    rpc.dispose();
   }
 });
 
 it("RPC 回包发送失败时保留请求号，只记录首次不可写边沿", async () => {
-  const requests = new Emitter<VSBuffer>();
-  const responses = new Emitter<VSBuffer>();
   const failure = vi.fn();
   const sendError = Object.assign(new Error("private socket detail"), { code: "EPIPE" });
-  let writable = true;
-  const client = new ChannelClient({
-    send: (frame) => requests.fire(frame),
-    onMessage: responses.event,
-  });
-  const server = new ChannelServer(
-    {
-      onMessage: requests.event,
-      send: (frame) => {
-        if (!writable) throw sendError;
-        responses.fire(frame);
-      },
-    },
-    "server",
-    undefined,
-    false,
-    failure,
-  );
-  server.registerChannel("echo", {
-    call: async <T>(_context: string, _name: string, value: unknown) => value as T,
-    listen: () => RpcEvent.None,
-  });
+  const rpc = createMemoryRpc({ onServerFailure: failure });
+  rpc.server.registerChannel("echo", echoChannel);
+  const failedWrites = Promise.withResolvers<void>();
+  const send = vi
+    .spyOn(rpc.serverProtocol, "send")
+    .mockImplementationOnce(() => {
+      throw sendError;
+    })
+    .mockImplementationOnce(() => {
+      failedWrites.resolve();
+      throw sendError;
+    });
   try {
-    const channel = client.getChannel("echo");
-    writable = false;
-    const pending = [channel.call("echo"), channel.call("echo")];
-    const closed = Promise.allSettled(pending);
-    await vi.waitFor(() => expect(failure).toHaveBeenCalledTimes(1));
+    const channel = rpc.client.getChannel("echo");
+    const closed = Promise.allSettled([channel.call("echo"), channel.call("echo")]);
+    await failedWrites.promise;
+    expect(failure).toHaveBeenCalledTimes(1);
     expect(failure).toHaveBeenCalledWith(
       expect.objectContaining({
         stage: "send",
@@ -92,16 +56,13 @@ it("RPC 回包发送失败时保留请求号，只记录首次不可写边沿", 
         error: sendError,
       }),
     );
-    writable = true;
     await expect(channel.call("echo", "ready")).resolves.toBe("ready");
-    client.dispose();
+    rpc.client.dispose();
     await closed;
     expect(failure).toHaveBeenCalledTimes(1);
   } finally {
-    client.dispose();
-    server.dispose();
-    requests.dispose();
-    responses.dispose();
+    send.mockRestore();
+    rpc.dispose();
   }
 });
 

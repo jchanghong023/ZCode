@@ -248,7 +248,7 @@ describe("TUI projection refresh on re-read", () => {
     return { directory, session };
   }
 
-  it("replaces the web projection when the journal version moves, and is a no-op when it does not", async () => {
+  it("refreshes once per journal version and preserves the refreshed projection across restart", async () => {
     const { directory, session } = injectProjectedSession();
 
     const page = await harness.service.conversationRowsRangeV4({
@@ -269,6 +269,22 @@ describe("TUI projection refresh on re-read", () => {
     expect(again.rows.map((row) => row.rowId)).toEqual([1, 2]);
     expect(session.revision).toBe(4);
     expect(harness.openSpy).toHaveBeenCalledTimes(2);
+
+    harness.reopen();
+    const restored = harness.runtime.sessions.get("sess-web");
+    if (!restored) throw new Error("projected session not restored");
+    expect(restored.meta).toEqual({ title: "新投影标题", titleSource: "custom" });
+    expect(restored.rows.map((row) => row.kind === "userInput" && row.text)).toEqual([
+      "新投影行",
+      "第二行",
+    ]);
+
+    const reopenedPage = await harness.service.conversationRowsRangeV4({
+      ...targetFor(directory, "sess-web"),
+      limit: 10,
+    });
+    expect(reopenedPage.rows).toHaveLength(2);
+    expect(restored.tuiSource?.version).toBe("v2:new");
   });
 
   it("a failing journal re-read rejects and keeps the previous projection intact", async () => {
@@ -290,29 +306,5 @@ describe("TUI projection refresh on re-read", () => {
     expect(session.rows).toEqual(rowsBefore);
     expect(session.revision).toBe(revisionBefore);
     expect(session.meta.title).toBe("新投影标题");
-  });
-
-  it("the refreshed projection survives a restart without re-running the journal", async () => {
-    const { directory } = injectProjectedSession();
-    await harness.service.conversationRowsRangeV4({
-      ...targetFor(directory, "sess-web"),
-      limit: 10,
-    });
-
-    harness.reopen();
-    const restored = harness.runtime.sessions.get("sess-web");
-    if (!restored) throw new Error("projected session not restored");
-    expect(restored.meta).toEqual({ title: "新投影标题", titleSource: "custom" });
-    expect(restored.rows.map((row) => row.kind === "userInput" && row.text)).toEqual([
-      "新投影行",
-      "第二行",
-    ]);
-
-    const page = await harness.service.conversationRowsRangeV4({
-      ...targetFor(directory, "sess-web"),
-      limit: 10,
-    });
-    expect(page.rows).toHaveLength(2);
-    expect(restored.tuiSource?.version).toBe("v2:new");
   });
 });

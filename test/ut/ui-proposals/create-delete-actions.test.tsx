@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useRef } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AIReqCreateRequirementDialog } from "../../../packages/ui/src/aireq/proposals/AIReqCreateRequirementDialog.js";
 import {
   AIReqProposalDeleteControl,
@@ -11,7 +11,6 @@ import {
   buttonByText,
   click,
   flushAsync,
-  installDomStubs,
   makeRequirement,
   makeSource,
   makeView,
@@ -24,7 +23,6 @@ import {
   waitFor,
 } from "./helpers.js";
 
-beforeEach(() => installDomStubs());
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -86,7 +84,7 @@ describe("AIReqCreateRequirementDialog", () => {
     expect(busy.container.textContent).toContain("项目正在更新，请稍候。");
   });
 
-  it("成功创建：选空间、填标题、提交后调用创建与刷新并关闭", async () => {
+  it("拒绝空白标题，取消重开会清空输入，提交有效标题后创建并刷新", async () => {
     const { container, source } = setup();
     await flushAsync();
     click(buttonByText(container, "新建需求"));
@@ -97,6 +95,18 @@ describe("AIReqCreateRequirementDialog", () => {
     expect(submit.disabled).toBe(true);
     await pickDomain();
     expect(submit.disabled).toBe(true); // 标题仍为空
+    setInputValue(titleInput(), "   ");
+    await flushAsync();
+    expect(submit.disabled).toBe(true);
+    setInputValue(titleInput(), "未提交标题");
+    click(buttonByText(document.body, "取消"));
+    await flushAsync();
+    expect(source.createRequirement).not.toHaveBeenCalled();
+
+    click(buttonByText(container, "新建需求"));
+    await flushAsync();
+    expect(titleInput().value).toBe("");
+    await pickDomain();
     setInputValue(titleInput(), "  新标题需求  ");
     await flushAsync();
     expect(buttonByText(document.body, "确认创建").disabled).toBe(false);
@@ -115,24 +125,6 @@ describe("AIReqCreateRequirementDialog", () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain("已创建云龙需求并更新本页。");
     });
-  });
-
-  it("空白标题不可提交；取消关闭后重开未提交输入被清空", async () => {
-    const { container, source } = setup();
-    await flushAsync();
-    click(buttonByText(container, "新建需求"));
-    await flushAsync();
-    await pickDomain();
-    setInputValue(titleInput(), "   ");
-    await flushAsync();
-    expect(buttonByText(document.body, "确认创建").disabled).toBe(true);
-    setInputValue(titleInput(), "未提交标题");
-    click(buttonByText(document.body, "取消"));
-    await flushAsync();
-    expect(source.createRequirement).not.toHaveBeenCalled();
-    click(buttonByText(container, "新建需求"));
-    await flushAsync();
-    expect(titleInput().value).toBe("");
   });
 
   it("创建失败保留草稿与锁定，放弃核对需二次确认且不重发", async () => {
@@ -260,7 +252,7 @@ describe("AIReqProposalDeleteControl", () => {
     await flushAsync();
   }
 
-  it("打开展示项目/编号/标题，取消关闭且不调用删除，焦点回触发钮", async () => {
+  it("删除弹窗展示目标，取消恢复焦点，再打开确认后删除并刷新", async () => {
     const { container, source } = setup();
     await flushAsync();
     await openDelete(container);
@@ -275,11 +267,7 @@ describe("AIReqProposalDeleteControl", () => {
     await waitFor(() => {
       expect(document.activeElement?.textContent).toBe("行操作按钮");
     });
-  });
 
-  it("确认删除成功：调用删除与刷新后关闭", async () => {
-    const { container, source } = setup();
-    await flushAsync();
     await openDelete(container);
     click(buttonByText(document.body, "确认删除"));
     await flushAsync();
@@ -370,26 +358,20 @@ describe("AIReqProposalListActions", () => {
     return { source, ...rendered };
   }
 
-  it("刷新项目成功后显示已更新状态", async () => {
+  it("刷新失败提示错误，重试成功后显示已更新状态", async () => {
     const { container, source } = setup();
+    vi.mocked(source.refreshProjects).mockRejectedValueOnce(new Error("目录不可达"));
     await flushAsync();
     click(buttonByText(container, "刷新项目"));
-    await flushAsync();
-    expect(source.refreshProjects).toHaveBeenCalled();
-    await waitFor(() => {
-      expect(container.textContent).toContain("已更新项目和需求。");
-    });
-  });
-
-  it("刷新失败显示错误提示", async () => {
-    const { container, source } = setup();
-    vi.mocked(source.refreshProjects).mockRejectedValue(new Error("目录不可达"));
-    await flushAsync();
-    click(buttonByText(container, "刷新项目"));
-    await flushAsync();
     await waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("刷新项目失败");
     });
+
+    click(buttonByText(container, "刷新项目"));
+    await waitFor(() => {
+      expect(container.textContent).toContain("已更新项目和需求。");
+    });
+    expect(source.refreshProjects).toHaveBeenCalledTimes(2);
   });
 
   it("红区能力关闭时不渲染项目交接菜单", async () => {

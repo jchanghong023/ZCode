@@ -13,6 +13,7 @@ import {
 import {
   artifact,
   click,
+  dispatch,
   flush,
   makeContext,
   makePlatform,
@@ -25,6 +26,7 @@ import {
   text,
   tool,
   unreadableSentinel,
+  until,
   user,
 } from "./helpers.js";
 import { header } from "./helpers.js";
@@ -964,9 +966,8 @@ describe("userInput 行", () => {
       b.textContent?.includes("1 条评论"),
     )!;
     expect(chip).toBeDefined();
-    chip.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, cancelable: true }));
-    await flush(400);
-    expect(document.body.textContent).toContain("这里需要改个名字");
+    await dispatch(chip, new MouseEvent("pointerover", { bubbles: true, cancelable: true }));
+    await until(() => expect(document.body.textContent).toContain("这里需要改个名字"));
     expect(document.body.textContent).toContain("a.ts");
   });
 
@@ -989,9 +990,8 @@ describe("userInput 行", () => {
       b.textContent?.includes("1 条引用"),
     )!;
     expect(chip).toBeDefined();
-    chip.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, cancelable: true }));
-    await flush(400);
-    expect(document.body.textContent).toContain("被引用的助手原文片段");
+    await dispatch(chip, new MouseEvent("pointerover", { bubbles: true, cancelable: true }));
+    await until(() => expect(document.body.textContent).toContain("被引用的助手原文片段"));
     expect(bubble.textContent).not.toContain("被引用的助手原文片段");
   });
 
@@ -1057,7 +1057,7 @@ describe("userInput 行", () => {
     const openButton = container.querySelector('[role="button"][aria-label="打开文本附件"]');
     expect(openButton).not.toBeNull();
     await click(openButton!);
-    await flush(60);
+    await until(() => expect(document.body.textContent).toContain("正文第一段"));
     expect(readMarkdownAttachment).toHaveBeenCalledTimes(1);
     expect(readMarkdownAttachment).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1068,7 +1068,6 @@ describe("userInput 行", () => {
         attachmentIndex: 0,
       }),
     );
-    expect(document.body.textContent).toContain("正文第一段");
   });
 
   it("图片附件加载成功后显示缩略图，读取参数带稳定行目标", async () => {
@@ -1087,12 +1086,14 @@ describe("userInput 行", () => {
         context={makeContext({ readAttachment: readAttachment as never })}
       />,
     );
-    await flush(60);
+    await until(() =>
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(
+        "https://example.test/cat.png",
+      ),
+    );
     expect(readAttachment).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "session-1", ref: "att-img" }),
     );
-    const img = container.querySelector("img");
-    expect(img?.getAttribute("src")).toBe("https://example.test/cat.png");
   });
 
   it("图片读取失败后点击入口显式重试，成功才恢复预览", async () => {
@@ -1113,20 +1114,22 @@ describe("userInput 行", () => {
         context={makeContext({ readAttachment: readAttachment as never })}
       />,
     );
-    await flush(60);
-    expect(
-      container
-        .querySelector('[data-v4-user-input-media-attachments="true"]')
-        ?.getAttribute("title") ?? container.innerHTML,
-    ).toContain("已无法预览");
+    await until(() =>
+      expect(
+        container
+          .querySelector('[data-v4-user-input-media-attachments="true"]')
+          ?.getAttribute("title") ?? container.innerHTML,
+      ).toContain("已无法预览"),
+    );
     const retryButton = container.querySelector('[role="button"][aria-label="打开图片预览"]');
     expect(retryButton).toBeDefined();
     await click(retryButton!);
-    await flush(60);
-    expect(attempt).toBe(2);
-    expect(container.querySelector("img")?.getAttribute("src")).toBe(
-      "https://example.test/retry.png",
+    await until(() =>
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(
+        "https://example.test/retry.png",
+      ),
     );
+    expect(attempt).toBe(2);
   });
 
   it("没有读取能力时图片不 loading、不给空预览入口", async () => {

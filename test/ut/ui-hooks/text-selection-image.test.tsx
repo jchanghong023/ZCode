@@ -543,7 +543,7 @@ describe("useImageFilePreview", () => {
       deferred.resolve({ mediaType: "image/png", dataBase64: "AA==" });
       await pending;
     });
-    await settle(10);
+    await settle();
     expect(readMediaPreview).toHaveBeenCalledTimes(1);
   });
 });

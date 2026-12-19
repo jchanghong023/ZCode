@@ -19,15 +19,6 @@ import {
 } from "../../../packages/shared/src/official-mcp-auth.js";
 import { parseOfficialMcpToolError } from "../../../packages/shared/src/official-mcp-tool-error.js";
 import {
-  getZCodeToolFamilyForName,
-  isZCodeFileContentWriteToolName,
-  normalizeZCodeToolName,
-} from "../../../packages/shared/src/tool-identity.js";
-import {
-  accountProviderUnavailableReasonSchema,
-  zcodeProviderAccountAccessSchema,
-} from "../../../packages/shared/src/account-provider-state.js";
-import {
   allowRequestVerificationHeaders,
   isRequestVerificationMessage,
   readRequestVerificationConfig,
@@ -128,6 +119,8 @@ describe("oauth provider identity and credential decrypt errors", () => {
     expect(
       isCredentialDecryptError({ code: undefined, message: `${CREDENTIAL_DECRYPT_ERROR_PREFIX}x` }),
     ).toBe(true);
+    expect(isCredentialDecryptError({ code: 42, message: "凭据解密失败：x" })).toBe(false);
+    expect(isCredentialDecryptError({})).toBe(false);
     expect(isCredentialDecryptError(null)).toBe(false);
     expect(isCredentialDecryptError("凭据解密失败：x")).toBe(false);
     expect(isCredentialDecryptError(42)).toBe(false);
@@ -387,103 +380,6 @@ describe("official MCP tool error parsing", () => {
     "   ",
   ])("returns undefined for %j", (text) => {
     expect(parseOfficialMcpToolError(text)).toBeUndefined();
-  });
-});
-
-describe("tool identity normalization", () => {
-  it("normalizes known tool names case-insensitively with trimming", () => {
-    expect(normalizeZCodeToolName("Read")).toBe("Read");
-    expect(normalizeZCodeToolName(" read ")).toBe("Read");
-    expect(normalizeZCodeToolName("READ")).toBe("Read");
-    expect(normalizeZCodeToolName("web_search")).toBe("web_search");
-    expect(normalizeZCodeToolName("WEB_SEARCH")).toBe("web_search");
-    expect(normalizeZCodeToolName("mcp__node_repl__js")).toBe("mcp__node_repl__js");
-    expect(normalizeZCodeToolName("submit_result")).toBe("submit_result");
-    expect(normalizeZCodeToolName("TotallyUnknownTool")).toBeNull();
-    expect(normalizeZCodeToolName("")).toBeNull();
-    expect(normalizeZCodeToolName("   ")).toBeNull();
-    expect(normalizeZCodeToolName(null)).toBeNull();
-    expect(normalizeZCodeToolName(undefined)).toBeNull();
-  });
-
-  it("maps representative tools to their families, including mcp-prefixed repl names", () => {
-    expect(getZCodeToolFamilyForName("Read")).toBe("file-read");
-    expect(getZCodeToolFamilyForName("write")).toBe("file-write");
-    expect(getZCodeToolFamilyForName("ApplyPatch")).toBe("file-write");
-    expect(getZCodeToolFamilyForName("Bash")).toBe("shell");
-    expect(getZCodeToolFamilyForName("Grep")).toBe("search");
-    expect(getZCodeToolFamilyForName("WebFetch")).toBe("web-fetch");
-    expect(getZCodeToolFamilyForName("TodoRead")).toBe("todo");
-    expect(getZCodeToolFamilyForName("GoalRead")).toBe("goal");
-    expect(getZCodeToolFamilyForName("ReadSessionContext")).toBe("session-context");
-    expect(getZCodeToolFamilyForName("AskUserQuestion")).toBe("ask-user-question");
-    expect(getZCodeToolFamilyForName("SendMessage")).toBe("message");
-    expect(getZCodeToolFamilyForName("TaskStop")).toBe("task-control");
-    expect(getZCodeToolFamilyForName("js")).toBe("node-repl");
-    expect(getZCodeToolFamilyForName("mcp__node_repl__js_reset")).toBe("node-repl");
-    expect(getZCodeToolFamilyForName("Agent")).toBe("agent");
-    expect(getZCodeToolFamilyForName("Skill")).toBe("skill");
-    expect(getZCodeToolFamilyForName("CreateWorkflow")).toBe("workflow");
-    expect(getZCodeToolFamilyForName("AmendWorkflow")).toBe("workflow");
-    expect(getZCodeToolFamilyForName("FillWorkflowHole")).toBe("workflow");
-    expect(getZCodeToolFamilyForName("submit_result")).toBe("workflow");
-    expect(getZCodeToolFamilyForName("nope")).toBeNull();
-    expect(getZCodeToolFamilyForName(null)).toBeNull();
-  });
-
-  it("treats only Write as the file-content write tool", () => {
-    expect(isZCodeFileContentWriteToolName("Write")).toBe(true);
-    expect(isZCodeFileContentWriteToolName("write")).toBe(true);
-    expect(isZCodeFileContentWriteToolName("Edit")).toBe(false);
-    expect(isZCodeFileContentWriteToolName("ApplyPatch")).toBe(false);
-    expect(isZCodeFileContentWriteToolName(undefined)).toBe(false);
-  });
-});
-
-describe("account provider access schemas", () => {
-  it("accepts every unavailable reason and access mode, rejects extras", () => {
-    for (const reason of [
-      "not-authenticated",
-      "not-connected",
-      "credential-failed",
-      "not-entitled",
-    ] as const) {
-      expect(accountProviderUnavailableReasonSchema.safeParse(reason).success).toBe(true);
-    }
-    expect(accountProviderUnavailableReasonSchema.safeParse("banned").success).toBe(false);
-    for (const mode of [
-      "start-plan",
-      "individual-coding-plan",
-      "team-coding-plan",
-      "off-peak",
-      "highspeed",
-    ] as const) {
-      expect(
-        zcodeProviderAccountAccessSchema.safeParse({
-          type: "zhipu-account",
-          accountType: "zai",
-          mode,
-          entitled: true,
-        }).success,
-      ).toBe(true);
-    }
-    expect(
-      zcodeProviderAccountAccessSchema.safeParse({
-        type: "zhipu-account",
-        accountType: "openai",
-        mode: "off-peak",
-        entitled: true,
-      }).success,
-    ).toBe(false);
-    expect(
-      zcodeProviderAccountAccessSchema.safeParse({
-        type: "zhipu-account",
-        accountType: "bigmodel",
-        mode: "off-peak",
-        entitled: true,
-        productId: "p",
-      }).success,
-    ).toBe(false);
   });
 });
 

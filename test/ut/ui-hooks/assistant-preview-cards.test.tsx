@@ -177,7 +177,7 @@ describe("AssistantPreviewCards 文件卡 stat 校验", () => {
     await act(async () => {
       gate.resolve(["/ws/docs/report.md"]);
     });
-    await settle(30);
+    await settle();
     expect(cardTitles(container)).toEqual(["report.md"]);
     expect(container.textContent).toContain("文档 · MD");
     view.unmount();
@@ -188,7 +188,7 @@ describe("AssistantPreviewCards 文件卡 stat 校验", () => {
       throw new Error("host down");
     });
     const { container, view } = mountCards([mdCard()], { checkFilesExist });
-    await settle(40);
+    await settle();
     expect(cardTitles(container)).toEqual([]);
     view.unmount();
   });
@@ -202,7 +202,7 @@ describe("AssistantPreviewCards 文件卡 stat 校验", () => {
       onOpenFileLink,
       workspaceIdentity: "ws-9",
     });
-    await settle(40);
+    await settle();
     click(wholeCardButton(container, "report.md"));
     expect(onOpenCodeViewer).toHaveBeenCalledTimes(1);
     expect(onOpenCodeViewer).toHaveBeenCalledWith({
@@ -221,7 +221,7 @@ describe("AssistantPreviewCards 文件卡 stat 校验", () => {
     const { container, view } = mountCards([pdfCard()], {
       onOpenFileLink,
     });
-    await settle(40);
+    await settle();
     click(wholeCardButton(container, "report.pdf"));
     expect(onOpenFileLink).toHaveBeenCalledTimes(1);
     expect(onOpenFileLink).toHaveBeenCalledWith(
@@ -238,7 +238,7 @@ describe("AssistantPreviewCards 文件卡 stat 校验", () => {
     await act(async () => {
       gate.resolve(["/ws/docs/report.md"]);
     });
-    await settle(30);
+    await settle();
     expect(cardTitles(container)).toEqual(["示例站点", "report.md"]);
     view.unmount();
   });
@@ -248,7 +248,7 @@ describe("AssistantPreviewCards 文件卡 stat 校验", () => {
       (card, index) => (card.type === "markdown" ? { ...card, title: `f${index}.md` } : card),
     );
     const { container, view } = mountCards(cards);
-    await settle(40);
+    await settle();
     expect(cardTitles(container)).toHaveLength(10);
     expect(cardTitles(container).at(-1)).toBe("f9.md");
     view.unmount();
@@ -258,7 +258,7 @@ describe("AssistantPreviewCards 文件卡 stat 校验", () => {
     const cards = Array.from({ length: 20 }, (_, index) => mdCard(`/ws/g${index}.md`));
     const checkFilesExist = vi.fn(async ({ paths }: { paths: string[] }) => paths);
     const { view } = mountCards(cards, { checkFilesExist });
-    await settle(40);
+    await settle();
     const probed = checkFilesExist.mock.calls[0]?.[0]?.paths ?? [];
     expect(probed).toHaveLength(15);
     expect(probed.at(-1)).toBe("/ws/g14.md");
@@ -268,20 +268,20 @@ describe("AssistantPreviewCards 文件卡 stat 校验", () => {
   it("内容相同但引用不同的 cards 数组不重复 stat（签名去重）", async () => {
     const checkFilesExist = vi.fn(async ({ paths }: { paths: string[] }) => paths);
     const { view, rerenderCards } = mountCards([mdCard()], { checkFilesExist });
-    await settle(40);
+    await settle();
     expect(checkFilesExist).toHaveBeenCalledTimes(1);
     rerenderCards([mdCard()]);
-    await settle(40);
+    await settle();
     expect(checkFilesExist).toHaveBeenCalledTimes(1);
     view.unmount();
   });
 
   it("cards 内容变化后重新 stat 并发布新结果", async () => {
     const { container, view, rerenderCards } = mountCards([mdCard("/ws/old.md")]);
-    await settle(40);
+    await settle();
     expect(container.textContent).toContain("report.md");
     rerenderCards([pdfCard("/ws/new.pdf")]);
-    await settle(40);
+    await settle();
     expect(cardTitles(container)).toEqual(["report.pdf"]);
     view.unmount();
   });
@@ -295,7 +295,7 @@ describe("AssistantPreviewCards PPTX 自动打开", () => {
       autoOpenPptxKey: "turn-1",
       workspaceIdentity: "ws-9",
     });
-    await settle(50);
+    await settle();
     expect(onAutoOpenPptx).toHaveBeenCalledTimes(1);
     const request = onAutoOpenPptx.mock.calls[0]?.[0];
     expect(request?.sources).toEqual([
@@ -308,7 +308,7 @@ describe("AssistantPreviewCards PPTX 自动打开", () => {
       },
     ]);
     // key 包含 baseKey，同一 turn 重渲染不应重复调用。
-    await settle(50);
+    await settle();
     expect(onAutoOpenPptx).toHaveBeenCalledTimes(1);
     view.unmount();
     void request;
@@ -322,12 +322,12 @@ describe("AssistantPreviewCards PPTX 自动打开", () => {
       onAutoOpenPptx,
       autoOpenPptxKey: "turn-2",
     });
-    await settle(40);
+    await settle();
     expect(onAutoOpenPptx).not.toHaveBeenCalled();
     await act(async () => {
       gate.resolve(["/ws/out/deck.pptx"]);
     });
-    await settle(40);
+    await settle();
     expect(onAutoOpenPptx).toHaveBeenCalledTimes(1);
     view.unmount();
   });
@@ -339,7 +339,7 @@ describe("AssistantPreviewCards PPTX 自动打开", () => {
       onAutoOpenPptx,
       autoOpenPptxKey: "turn-3",
     });
-    await settle(50);
+    await settle();
     expect(onAutoOpenPptx).not.toHaveBeenCalled();
     view.unmount();
   });
@@ -347,7 +347,7 @@ describe("AssistantPreviewCards PPTX 自动打开", () => {
   it("无 autoOpenPptxKey 时即使有 PPTX 也不自动打开", async () => {
     const onAutoOpenPptx = vi.fn();
     const { view } = mountCards([pptxCard()], { onAutoOpenPptx });
-    await settle(50);
+    await settle();
     expect(onAutoOpenPptx).not.toHaveBeenCalled();
     view.unmount();
   });
@@ -358,7 +358,7 @@ describe("AssistantPreviewCards PPTX 自动打开", () => {
       onAutoOpenPptx,
       autoOpenPptxKey: "turn-4",
     });
-    await settle(50);
+    await settle();
     expect(onAutoOpenPptx).not.toHaveBeenCalled();
     view.unmount();
   });
@@ -487,7 +487,7 @@ describe("useAssistantPreviewCardValidation hook", () => {
     await act(async () => {
       gate.resolve(["/ws/docs/report.pdf"]);
     });
-    await settle(30);
+    await settle();
     expect(holder.current?.settled).toBe(true);
     expect(holder.current?.visibleCards.map((card) => card.title)).toEqual(["report.pdf"]);
     view.unmount();
@@ -497,7 +497,7 @@ describe("useAssistantPreviewCardValidation hook", () => {
     const { holder, view } = mountValidation([mdCard()], async () => {
       throw new Error("down");
     });
-    await settle(40);
+    await settle();
     expect(holder.current).toEqual({ visibleCards: [], settled: true });
     view.unmount();
   });
@@ -509,7 +509,7 @@ describe("useAssistantPreviewCardValidation hook", () => {
       title: "page.html",
     });
     const { holder, view } = mountValidation([card], async () => []);
-    await settle(40);
+    await settle();
     expect(holder.current?.settled).toBe(true);
     expect(holder.current?.visibleCards).toEqual([]);
     view.unmount();
@@ -522,7 +522,7 @@ describe("useAssistantPreviewCardValidation hook", () => {
       title: "page.html",
     });
     const { holder, view } = mountValidation([card], async () => ["/ws/page.html"]);
-    await settle(40);
+    await settle();
     expect(holder.current?.visibleCards).toEqual([card]);
     view.unmount();
   });
@@ -530,7 +530,7 @@ describe("useAssistantPreviewCardValidation hook", () => {
   it("切换到远程 scope（workspaceRemoteSessionId 变化）时旧校验结果不复用", async () => {
     const checkFilesExist = vi.fn(async ({ paths }: { paths: string[] }) => paths);
     const first = mountValidation([mdCard()], checkFilesExist, { workspacePath: "/ws" });
-    await settle(40);
+    await settle();
     expect(first.holder.current?.visibleCards).toHaveLength(1);
     const services = makeServices({ fileService: { checkFilesExist } });
     const holder2: { current: ValidationShape | null } = { current: null };
@@ -543,7 +543,7 @@ describe("useAssistantPreviewCardValidation hook", () => {
     }
     const view2 = render(providers(makePlatform(), services, <Probe2 />));
     // 远程未就绪（断开替身）时 stat 会拒绝 → settled 但不可见；不会显示本地旧结果。
-    await settle(40);
+    await settle();
     expect(holder2.current?.visibleCards).toEqual([]);
     first.view.unmount();
     view2.unmount();
@@ -556,7 +556,7 @@ describe("useAssistantPreviewCardValidation hook", () => {
     await act(async () => {
       gate.resolve(["/ws/docs/report.md"]);
     });
-    await settle(20);
+    await settle();
     expect(holder.current?.visibleCards).toEqual([]);
   });
 });

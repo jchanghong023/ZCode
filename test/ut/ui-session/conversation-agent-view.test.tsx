@@ -157,19 +157,26 @@ describe("useConversationAgentView", () => {
     expect(at(container, "[data-running]")).toBe("2");
   });
 
-  it("选择代理后读取子行窗：先 loading，完成后展示行文本", async () => {
+  it("进入代理查看目标会话子行窗，重复选择不重读，返回主会话清空子行", async () => {
     const gate = Promise.withResolvers<RowsResult>();
-    const { agent, rowsCalls } = makeReader({
+    const { agent, listCalls, rowsCalls } = makeReader({
       list: async () => [summary("a1")],
       rows: () => gate.promise,
     });
-    const { container } = render(harness({ agent, target: targetFor("s1") }));
+    const scope = {
+      sessionId: "s1",
+      workspacePath: "/ws",
+      workspaceIdentity: "ws-id-9",
+      remoteSessionId: "remote-7",
+    };
+    const { container } = render(harness({ agent, target: scope as never }));
     await flushAsync(3);
+    expect(listCalls[0]).toMatchObject(scope);
     await click(container, "[data-select-a1]");
     expect(at(container, "[data-selected]")).toBe("a1");
     expect(at(container, "[data-loading]")).toBe("true");
     expect(rowsCalls).toHaveLength(1);
-    expect(rowsCalls[0]).toMatchObject({ sessionId: "s1", agentId: "a1" });
+    expect(rowsCalls[0]).toMatchObject({ ...scope, agentId: "a1" });
     expect(rowsCalls[0]?.beforeRowId).toBeUndefined();
 
     await act(async () => {
@@ -183,6 +190,13 @@ describe("useConversationAgentView", () => {
     expect(at(container, "[data-loading]")).toBe("false");
     expect(at(container, "[data-unavailable]")).toBe("false");
     expect(at(container, "[data-error]")).toBe("");
+
+    await click(container, "[data-select-a1]");
+    expect(rowsCalls).toHaveLength(1);
+    await click(container, "[data-select-none]");
+    expect(at(container, "[data-selected]")).toBe("none");
+    expect(at(container, "[data-rows]")).toBe("");
+    expect(rowsCalls).toHaveLength(1);
   });
 
   it("行窗返回 null（成功但不可用）时 unavailable 为真且无错误", async () => {
@@ -423,21 +437,5 @@ describe("useConversationAgentView", () => {
     await flushAsync(3);
     expect(listCalls).toEqual([]);
     expect(at(container, "[data-error]")).toBe("handshake failed");
-  });
-
-  it("选择回父会话（null）后不再展示子行且不发新读取", async () => {
-    const { agent, rowsCalls } = makeReader({
-      list: async () => [summary("a1")],
-      rows: async () => rowsResult([textRow({ rowId: 1, text: "子行" })]),
-    });
-    const { container } = render(harness({ agent, target: targetFor("s1") }));
-    await flushAsync(3);
-    await click(container, "[data-select-a1]");
-    expect(at(container, "[data-rows]")).toBe("子行");
-
-    await click(container, "[data-select-none]");
-    expect(at(container, "[data-selected]")).toBe("none");
-    expect(at(container, "[data-rows]")).toBe("");
-    expect(rowsCalls).toHaveLength(1);
   });
 });

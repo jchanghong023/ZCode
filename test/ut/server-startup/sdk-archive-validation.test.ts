@@ -20,8 +20,10 @@ const manifest = {
 };
 let root: string;
 const failures: unknown[] = [];
+let waiting = 0;
 
 beforeEach(async () => {
+  waiting = 0;
   root = await mkdtemp(join(tmpdir(), "aireq-archive-validation-"));
   process.chdir(root);
   vi.stubEnv("OMP_SDK_ZIP", join(root, "SDK.ZIP"));
@@ -30,6 +32,7 @@ beforeEach(async () => {
   vi.stubEnv("BUN_INSTALL", join(root, "bun-home"));
   failures.length = 0;
   setServiceLogWriter((level, _, [message, details]) => {
+    if (level === "info" && message === "正在等待另一实例准备 OMP SDK") waiting++;
     if (level === "error" && message === "OMP SDK archive preparation failed")
       failures.push(details);
   });
@@ -188,7 +191,10 @@ it("removes the input snapshot and retries from a clean runtime after the packag
   await expect(stat(join(cache, "input.zip"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+// 只共享打包好的只读字节；各故障场景独立解包修改，仍在各自的目录实际安装和构建。
+let packageTemplate: Uint8Array | undefined;
 async function buildableZip() {
+  if (packageTemplate) return JSZip.loadAsync(packageTemplate);
   const template = join(root, "lock-template");
   const zip = new JSZip().file("omp-sdk.json", JSON.stringify(manifest)).file(native, "fixture");
   const packageJson = JSON.stringify({ name: "archive-fixture", workspaces: ["packages/*"] });
@@ -221,6 +227,7 @@ async function buildableZip() {
   const stderr = await new Response(child.stderr).text();
   expect(await child.exited, stderr).toBe(0);
   zip.file("bun.lock", await readFile(join(template, "bun.lock")));
+  packageTemplate = await zip.generateAsync({ type: "uint8array", platform: "UNIX" });
   return zip;
 }
 
@@ -251,34 +258,23 @@ it.each([
   },
 );
 
-it("continues preparation when another connection releases the digest cache lock", async () => {
+it("builds after the digest lock is released, reuses both outputs and revalidates native modules", async () => {
   const { cache } = await saveZip(await buildableZip());
   await mkdir(cache, { recursive: true });
   const other = new Database(join(cache, "preparation.sqlite"), { create: true });
   other.exec("BEGIN IMMEDIATE");
-  let waiting = 0;
   // Real SQLite contention; release the competing transaction during the retry pause.
   const sleep = vi.spyOn(Bun, "sleep").mockImplementationOnce(async () => {
     other.exec("COMMIT");
   });
-  setServiceLogWriter((level, _, [message]) => {
-    if (level === "info" && message === "正在等待另一实例准备 OMP SDK") waiting++;
-  });
+  let runtime: string;
   try {
-    const runtime = await prepareOmpSdkArchive();
-    expect(await readFile(join(runtime, "packages", "stats", "generated.txt"), "utf8")).toBe(
-      "stats",
-    );
+    runtime = await prepareOmpSdkArchive();
     expect(waiting).toBe(1);
   } finally {
     sleep.mockRestore();
     other.close();
   }
-});
-
-it("builds both generated outputs, reuses the digest cache and validates native modules on cache hits", async () => {
-  const { cache } = await saveZip(await buildableZip());
-  const runtime = await prepareOmpSdkArchive();
   expect(runtime).toBe(join(cache, "runtime"));
   const stats = join(runtime, "packages", "stats", "generated.txt");
   expect(await readFile(stats, "utf8")).toBe("stats");

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ConversationUserInputBubble } from "../../../packages/ui/src/v4/ConversationUserInputBubble.js";
 import { ConversationUserInputBody } from "../../../packages/ui/src/v4/ConversationUserInputBody.js";
 import { ConversationUserInputContent } from "../../../packages/ui/src/v4/ConversationUserInputContent.js";
 import { ConversationUserInputEpilogue } from "../../../packages/ui/src/v4/ConversationUserInputEpilogue.js";
 import { ServiceProvider } from "../../../packages/ui/src/hooks/useServices.js";
 import type { IServiceAccessor } from "@zcode/services";
-import { click, flush, renderWith, stubMatchMedia, stubResizeObserver, wrap } from "./helpers.js";
+import { click, renderWith, stubMatchMedia, stubResizeObserver, until, wrap } from "./helpers.js";
 import { render } from "../support/render.js";
 
 let fakeScrollHeight = 0;
@@ -123,37 +124,52 @@ describe("ConversationUserInputEpilogue", () => {
 });
 
 describe("ConversationUserInputBody 折叠", () => {
-  it("短内容没有展开按钮且高度固定为折叠值", async () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+  });
+
+  function measure() {
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+  }
+
+  it("短内容没有展开按钮且高度固定为折叠值", () => {
     fakeScrollHeight = 80;
     const { container } = renderWith(
       <ConversationUserInputBody contentText="短消息" rowId={10}>
         短消息
       </ConversationUserInputBody>,
     );
-    await flush(80);
+    measure();
     expect(container.querySelector('button[aria-label="展开"]')).toBeNull();
     const content = container.querySelector('[data-v4-user-input-collapsible-content="true"]');
     expect((content as HTMLElement).style.maxHeight).toBe("120px");
   });
 
-  it("临界高度 121px 不可展开、122px 可展开（1px 容差）", async () => {
+  it("临界高度 121px 不可展开、122px 可展开（1px 容差）", () => {
     fakeScrollHeight = 121;
-    const under = renderWith(
+    const { container, rerender } = renderWith(
       <ConversationUserInputBody contentText="临界下" rowId={11}>
         临界下
       </ConversationUserInputBody>,
     );
-    await flush(80);
-    expect(under.container.querySelector('button[aria-label="展开"]')).toBeNull();
+    measure();
+    expect(container.querySelector('button[aria-label="展开"]')).toBeNull();
 
     fakeScrollHeight = 122;
-    const over = renderWith(
-      <ConversationUserInputBody contentText="临界上" rowId={12}>
-        临界上
-      </ConversationUserInputBody>,
+    rerender(
+      wrap(
+        <ConversationUserInputBody contentText="临界上" rowId={12}>
+          临界上
+        </ConversationUserInputBody>,
+      ),
     );
-    await flush(80);
-    expect(over.container.querySelector('button[aria-label="展开"]')).not.toBeNull();
+    measure();
+    expect(container.querySelector('button[aria-label="展开"]')).not.toBeNull();
   });
 
   it("长内容可展开/收起，展开高度等于真实内容高度", async () => {
@@ -163,7 +179,7 @@ describe("ConversationUserInputBody 折叠", () => {
         很长的消息
       </ConversationUserInputBody>,
     );
-    await flush(80);
+    measure();
     const content = container.querySelector(
       '[data-v4-user-input-collapsible-content="true"]',
     ) as HTMLElement;
@@ -188,7 +204,7 @@ describe("ConversationUserInputBody 折叠", () => {
         </ConversationUserInputBody>,
       ),
     );
-    await flush(80);
+    measure();
     await click(first.container.querySelector('button[aria-label="展开"]')!);
     expect(first.container.querySelector('button[aria-label="收起"]')).not.toBeNull();
 
@@ -199,7 +215,7 @@ describe("ConversationUserInputBody 折叠", () => {
         </ConversationUserInputBody>,
       ),
     );
-    await flush(80);
+    measure();
     expect(first.container.querySelector('button[aria-label="收起"]')).toBeNull();
     expect(first.container.querySelector('button[aria-label="展开"]')).not.toBeNull();
 
@@ -211,7 +227,7 @@ describe("ConversationUserInputBody 折叠", () => {
         </ConversationUserInputBody>,
       ),
     );
-    await flush(80);
+    measure();
     expect(first.container.querySelector('button[aria-label="收起"]')).toBeNull();
   });
 });
@@ -264,9 +280,8 @@ describe("ConversationUserInputContent 提及与命令", () => {
     );
     expect(button).toBeDefined();
     await click(button!);
-    await flush(80);
+    await until(() => expect(document.body.innerHTML).toContain("data:image/png;base64,QUJD"));
     expect(readMediaPreview).toHaveBeenCalledWith({ path: "/workspace/images/cat.png" });
-    expect(document.body.innerHTML).toContain("data:image/png;base64,QUJD");
     ok.unmount();
 
     const failing = vi.fn(async () => {
@@ -289,8 +304,7 @@ describe("ConversationUserInputContent 提及与命令", () => {
       b.getAttribute("aria-label")?.includes("运行截图"),
     )!;
     await click(badButton);
-    await flush(80);
-    expect(document.body.innerHTML).toContain("这张图片已无法预览。");
+    await until(() => expect(document.body.textContent).toContain("这张图片已无法预览。"));
   });
 
   it("首个 /goal 命令画成目标芯片且不暴露斜杠语法，后续 /goal 保持原文", () => {

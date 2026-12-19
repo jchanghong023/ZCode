@@ -126,32 +126,23 @@ function drawPopover(
 }
 
 describe("WorkflowRunSettingsPopover 配置弹层", () => {
-  it("打开时渲染表单：没改动时 Apply 禁用、后果句为空", async () => {
-    const apply = vi.fn(async () => ackOk);
-    drawPopover(apply);
-    await flush();
-    expect(document.querySelector("[data-testid='workflow-run-settings-popover']")).not.toBeNull();
-    const applyBtn = document.querySelector(
-      "[data-testid='workflow-run-settings-apply']",
-    ) as HTMLButtonElement;
-    expect(applyBtn.disabled).toBe(true);
-    expect(
-      document.querySelector("[data-testid='workflow-run-settings-consequence']")?.textContent,
-    ).toBe("");
-  });
-
-  it("只改并发并 Apply：发 {maxConcurrency} 一项、被接受后弹层关闭", async () => {
+  it("配置表单从未改动到提交：只发 maxConcurrency，被接受后关闭", async () => {
     const apply = vi.fn(async () => ackOk);
     const view = drawPopover(apply);
     await flush();
-    click(document.querySelector("[data-testid='workflow-run-settings-bound-increase']")!);
-    const applyBtn = document.querySelector(
+    expect(document.querySelector("[data-testid='workflow-run-settings-popover']")).not.toBeNull();
+    const applyBtn = document.querySelector<HTMLButtonElement>(
       "[data-testid='workflow-run-settings-apply']",
-    ) as HTMLButtonElement;
+    )!;
+    const consequence = document.querySelector(
+      "[data-testid='workflow-run-settings-consequence']",
+    )!;
+    expect(applyBtn.disabled).toBe(true);
+    expect(consequence.textContent).toBe("");
+
+    click(document.querySelector("[data-testid='workflow-run-settings-bound-increase']")!);
     expect(applyBtn.disabled).toBe(false);
-    expect(
-      document.querySelector("[data-testid='workflow-run-settings-consequence']")?.textContent,
-    ).not.toBe("");
+    expect(consequence.textContent).not.toBe("");
     click(applyBtn);
     await flush();
     expect(apply).toHaveBeenCalledWith({ maxConcurrency: 14 });

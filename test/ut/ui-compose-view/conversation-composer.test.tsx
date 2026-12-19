@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type MutableRefObject } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   TID_V4_COMPOSER,
   TID_V4_COMPOSER_CLEAR_QUEUE_SEND,
@@ -519,10 +519,10 @@ function type(container: HTMLElement, text: string) {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-async function settleFrames(rounds = 3) {
+async function settleFrames(rounds: number) {
   for (let i = 0; i < rounds; i += 1) {
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 30));
+      vi.advanceTimersToNextFrame();
     });
   }
 }
@@ -545,6 +545,7 @@ function click(el: HTMLElement) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   localStorage.clear();
   vi.stubGlobal(
     "matchMedia",
@@ -553,22 +554,20 @@ beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("ConversationComposer basics", () => {
-  it("renders the composer region, editor and a disabled send button for an empty draft", async () => {
+  it("starts with an empty composer, enables send on typing and clears the editor on success", async () => {
     const h = harness();
     const { container } = mount(h);
     await settleFrames(1);
     const root = container.querySelector(`[data-testid="${TID_V4_COMPOSER}"]`)!;
     expect(root.getAttribute("data-input-routing")).toBe("startNow");
-    expect(textarea(container)).toBeTruthy();
     expect(textarea(container).placeholder.length).toBeGreaterThan(0);
     expect(sendButton(container).disabled).toBe(true);
-  });
 
-  it("enables send after typing and sends the trimmed text, then clears the editor", async () => {
-    const h = harness();
-    const { container } = mount(h);
-    await settleFrames(1);
     type(container, "你好，世界");
     expect(sendButton(container).disabled).toBe(false);
     expect(h.stageComposerContent).toHaveBeenCalledWith({ text: "你好，世界" });

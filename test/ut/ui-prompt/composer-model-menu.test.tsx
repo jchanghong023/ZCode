@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -164,13 +164,16 @@ function fireKey(el: Element, type: string, key: string, init: KeyboardEventInit
   });
   return ev;
 }
-async function settle(ms = 30) {
+async function settle() {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, ms));
+    await vi.advanceTimersByTimeAsync(30);
   });
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+  });
   stubMedia(false);
   const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
   proto.hasPointerCapture ??= () => false;
@@ -187,6 +190,10 @@ beforeEach(() => {
       },
     );
   }
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("ComposerThoughtIndicator", () => {
