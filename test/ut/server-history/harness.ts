@@ -129,6 +129,8 @@ export interface TuiHarness {
   listSpy: Mock<(...args: never[]) => Promise<TuiChatSummary[]>>;
   openSpy: Mock<(...args: never[]) => Promise<{ snapshot: FakeTuiSnapshot } | undefined>>;
   setOpenError(error: Error | undefined): void;
+  setActor(actor: string): void;
+  openDiscussion(directory: string): { service: NativeZCodeAgentService; runtime: SessionRuntime };
   reopen(): void;
   cleanup(): void;
   envelope(input: {
@@ -187,7 +189,7 @@ export function fakeSnapshot(input: {
   };
 }
 
-export function createTuiHarness(): TuiHarness {
+export function createTuiHarness({ discussion = false } = {}): TuiHarness {
   const root = mkdtempSync(join(tmpdir(), "zcode-server-history-tui-"));
   const exchange = join(root, "exchange");
   const tuiRoot = join(root, "tui-sessions");
@@ -223,11 +225,11 @@ export function createTuiHarness(): TuiHarness {
     open: openSpy,
   } as unknown as TuiChatHistory;
 
-  const standalone = {
-    actorKey: () => "actor-1",
-    resolveDirectory: async (path: string) => path,
-    tuiHistory: history,
-  };
+  let actor = "actor-1";
+  const actorKey = () => actor;
+  const standalone = discussion
+    ? { actorKey, discussionDirectory: () => root }
+    : { actorKey, resolveDirectory: async (path: string) => path, tuiHistory: history };
 
   let store = new ProductionStore("yellow", root, exchange);
   let runtime = new SessionRuntime();
@@ -249,6 +251,16 @@ export function createTuiHarness(): TuiHarness {
     openSpy: openSpy as unknown as TuiHarness["openSpy"],
     setOpenError(error) {
       openError = error;
+    },
+    setActor(nextActor) {
+      actor = nextActor;
+    },
+    openDiscussion(directory) {
+      const runtime = new SessionRuntime();
+      const service = new NativeZCodeAgentService(
+        runtime, undefined, { actorKey, discussionDirectory: () => directory }, { engine, store },
+      );
+      return { service, runtime };
     },
     reopen() {
       store.db.close();

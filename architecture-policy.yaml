@@ -42,7 +42,7 @@ modules:
     roots: [packages/ui/src]
     managed: false
   - id: web
-    roots: [packages/web/src]
+    roots: [packages/web/src, packages/web/vite.config.ts]
     managed: false
   - id: project-storage
     roots: [packages/services/src/project-storage]
@@ -259,6 +259,7 @@ modules:
     managed: true
     requires:
       - ui
+      - shared
     publicEntrypoints:
       - packages/web/src/auth/index.ts
       - packages/web/src/auth/contract.ts
@@ -302,9 +303,12 @@ modules:
     roots:
       - packages/server/src/aireq
     managed: true
-    requires: [aireq-contract, services, shared, rpc, server-diagnostic-id]
+    requires: [aireq-contract, services, shared, rpc, server, server-diagnostic-id]
     publicEntrypoints:
       - packages/server/src/aireq/contract.ts
+      - packages/server/src/aireq/discussion-service.ts
+      - packages/server/src/aireq/http.ts
+      - packages/server/src/aireq/team-models.ts
     layers:
       adapters: .
     owner: requirements
@@ -325,9 +329,47 @@ modules:
     roots: [packages/web/src/chat]
     managed: true
     requires: [client, shared, ui, web-platform]
-    publicEntrypoints: [packages/web/src/chat/index.tsx, packages/web/src/chat/main.tsx]
+    publicEntrypoints:
+      - packages/web/src/chat/index.tsx
+      - packages/web/src/chat/FreeDiscussion.tsx
+      - packages/web/src/chat/useAgentConnection.ts
     layers: { app: . }
     owner: conversation
+
+# 未归入产品的受检源文件为共用能力。以源文件实际职责登记，不以 URL、包名或文件名推断。
+productScopes:
+  aireq:
+    - packages/server/src/aireq
+    - packages/server/src/production/aireq-host.ts
+    - packages/server/src/production/entry-aireq.ts
+    - packages/server/src/project-directory.ts
+    - packages/server/src/production/platform-services.ts
+    - packages/server/src/production/maintenance/handoff.ts
+    - packages/services/src/aireq
+    - packages/client/src/aireq.ts
+    - packages/client/src/remoteServiceAccess.ts
+    - packages/ui/src/aireq
+    - packages/web/src/main.tsx
+    - packages/web/src/auth
+    - packages/web/src/chat/FreeDiscussion.tsx
+  omp-chat:
+    - packages/server/src/chat
+    - packages/server/src/production/chat-host.ts
+    - packages/server/src/production/entry-omp-chat.ts
+    - packages/server/src/production/chat-discovery.ts
+    - packages/web/src/chat/main.tsx
+    - packages/web/src/chat/index.tsx
+    - packages/web/src/chat/browserConnection.ts
+    - packages/web/src/chat/ChatApp.tsx
+    - packages/web/src/chat/ChatAppearance.tsx
+    - packages/web/src/chat/ChatProviderUsage.tsx
+    - packages/web/src/chat/useChatViewport.ts
+    - packages/web/src/chat/useSessionNavigation.ts
+    - android-chat/web/src
+
+# 源码开发/测试调度器可选择产品，任何产品、公共能力都不能反向依赖它。
+sourceLaunchers:
+  - packages/server/src/production/server.ts
 
 global:
   maxFileLines: 800
@@ -337,9 +379,11 @@ global:
   forbidDeepImports: true
   managedOnly: true
   # 浏览器公共面包含每个包的全部安全子入口；Node 专用入口显式排除。
-  browserScopes: [packages/ui/src, packages/web/src, packages/client/src]
+  browserScopes: [packages/ui/src, packages/web/src, packages/client/src, android-chat/web/src]
   nodeScopes: *serverSources
+  nodeEntrypoints: ["@zcode/server", "@zcode/web/vite-config"]
   browserPackages:
+    - "@zcode/web"
     - "@zcode/ui"
     - "@zcode/client"
     - "@zcode/shared"

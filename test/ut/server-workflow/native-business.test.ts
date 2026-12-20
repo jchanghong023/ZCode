@@ -66,7 +66,8 @@ beforeAll(async () => {
   });
   service = new AIReqService({
     publish: async () => ({
-      status: "completed" as const,
+      status: "confirmed",
+      sequence: 1,
       projectCount: 0,
       count: 0,
       documentCount: 0,

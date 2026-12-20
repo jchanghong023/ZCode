@@ -23,6 +23,7 @@ function fakeNamespaces() {
       "getProjectModelRole",
       "getModelRoleProvenance",
       "setModelRole",
+      "getGlobalSettings",
       "flush",
       "cancelPendingSaves",
       "reloadFromDisk",
@@ -37,6 +38,7 @@ function fakeNamespaces() {
           return profile;
         }),
         getSessionsDir: vi.fn(() => "/sessions"),
+        getAgentDir: vi.fn(() => "/agent"),
       },
     ],
     [
@@ -77,7 +79,14 @@ function fakeNamespaces() {
       "@oh-my-pi/pi-coding-agent/config/models-config",
       { ModelsConfigFile: { getMtimeMs: vi.fn(() => 1), invalidate: vi.fn() } },
     ],
-    ["@oh-my-pi/pi-coding-agent/config/model-settings", { cfgModelRoles: { override: vi.fn() } }],
+    [
+      "@oh-my-pi/pi-coding-agent/config/model-settings",
+      {
+        cfgModelRoles: { override: vi.fn() },
+        cfgDisabledProviders: { get: vi.fn(), set: vi.fn() },
+      },
+    ],
+    ["@oh-my-pi/pi-utils/file-lock", { withFileLock: vi.fn() }],
     [
       "@oh-my-pi/pi-coding-agent/thinking/levels",
       {

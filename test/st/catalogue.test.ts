@@ -469,14 +469,30 @@ describe("ST public AIReq catalogue", () => {
         reconnected = await connectST(AIREQ_ROLE_ADMINISTRATOR, clientId, pageId);
         const receipt = await reconnected.call("proposals.syncToRedZone", []);
         // 模拟实现的回执不能通过跨区验收。
-        expect(receipt).toEqual({
-          status: "completed",
+        expect(receipt).toMatchObject({
+          status: "confirmed",
+          sequence: expect.any(Number),
           projectCount: view.projects.length,
           count,
           documentCount,
         });
+        // 重连后只读状态，不重放手动交接，仍返回原编号。
+        await reconnected.close();
+        reconnected = await connectST(AIREQ_ROLE_ADMINISTRATOR, clientId, pageId);
+        expect(await reconnected.call("handoff.readStatus", [])).toMatchObject({
+          zone: "yellow",
+          status: "confirmed",
+          sequence: receipt.sequence,
+          documentCount,
+        });
 
         const { view: imported } = await receiver.call("projects.refreshSnapshot", [{}]);
+        expect(await receiver.call("handoff.readStatus", [])).toMatchObject({
+          zone: "red",
+          status: expect.stringMatching(/^(accepted|landed)$/),
+          sequence: receipt.sequence,
+          documentCount,
+        });
         expect(new Set(imported.projects.map(({ id }) => id))).toEqual(
           new Set(requirementsByProject.keys()),
         );

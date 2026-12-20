@@ -98,7 +98,7 @@ export function AIReqSessionPane({
           ? ({ snapshot, disabled }) => (
               <AIReqClearDiscussionButton
                 snapshot={snapshot}
-                disabled={disabled}
+                disabled={disabled || Boolean(props.readOnly)}
                 onClear={(logEpoch, seq) => aireq.clearDiscussionHistory(sessionId, logEpoch, seq)}
               />
             )

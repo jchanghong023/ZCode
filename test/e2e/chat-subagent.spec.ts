@@ -221,7 +221,7 @@ async function seedPagedTask(
   childFile?: string,
   prompt = parentPrompt,
 ) {
-  const { configRoot, home } = e2ePaths("yellow");
+  const { configRoot, home } = e2ePaths("chat");
   // The SDK snapshots its directory resolver on first import, including in other specs.
   const script = fileURLToPath(new URL("./chat-paged-task-seed.ts", import.meta.url));
   const child = Bun.spawn(
@@ -348,7 +348,7 @@ async function openTaskProtocol(
   signal: AbortSignal,
   entry: "chat" | "aireq" = "chat",
 ) {
-  const url = new URL(entry === "chat" ? "/ws/chat" : "/ws", e2eWebOrigin("yellow"));
+  const url = new URL(entry === "chat" ? "/ws/chat" : "/ws", e2eWebOrigin(entry === "chat" ? "chat" : "yellow"));
   url.protocol = "ws:";
   url.searchParams.set("clientId", clientId);
   if (entry === "aireq") url.searchParams.set("employeeId", "a00000001");
@@ -390,9 +390,9 @@ test("个人 Chat 同一模型从高档恢复 OMP 默认档，原生子会话仍
   isMobile,
 }) => {
   test.setTimeout(60_000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await createTaskWorkspace(paths.workspace);
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   const chat = taskChat(page, isMobile, workspace);
   await selectModel(page, isMobile, model);
@@ -440,10 +440,10 @@ test("主代理与两个真实子代理独立执行、实时切换并在已完�
   viewport,
 }) => {
   test.setTimeout(90_000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await createTaskWorkspace(paths.workspace);
   if (!viewport) throw new Error("The Chat project must provide its initial viewport.");
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
 
   const chat = page.getByRole("main");
@@ -815,7 +815,7 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
   isMobile,
 }, testInfo) => {
   test.setTimeout(90_000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await createTaskWorkspace(paths.workspace);
   const prompt = "E2E mix child outcomes.";
   const reply = "VidaiMock E2E mixed child outcomes verified.";
@@ -853,7 +853,7 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
     }
   };
 
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   await selectModel(page, isMobile, model);
   await main.getByRole("textbox", { name: "消息内容", exact: true }).fill(prompt);
@@ -896,7 +896,7 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
   const independent = await newChatContext(browser, testInfo);
   try {
     const alternate = await independent.newPage();
-    await alternate.goto("/chat");
+    await alternate.goto("/");
     await openRecent(alternate, isMobile);
     await activateRecent(alternate, recentConversation(alternate, workspace, prompt), isMobile);
     const restored = alternate.getByTestId("v4-timeline");
@@ -948,7 +948,7 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
     const reopened = taskChat(alternate, isMobile, workspace);
     await rename(toNamespacedPath(stoppedJournal), toNamespacedPath(unloaded));
     try {
-      await alternate.goto("/chat");
+      await alternate.goto("/");
       await reopened.reopen(prompt);
       await expect(reopened.line(reply)).toBeVisible();
       const unavailable = reopened.agent(settled[1]!);
@@ -970,9 +970,9 @@ test("真实失败、停止、完成和执行中的子代理按分配稳定排�
 test("真实子代理失败和取消的终态、原对话刷新后仍可恢复", async ({ page, isMobile }) => {
   test.setTimeout(90_000);
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "task-outcomes-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "task-outcomes-")),
   );
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   const chat = page.getByRole("main");
   const timeline = chat.getByTestId("v4-timeline");
@@ -995,7 +995,7 @@ test("真实子代理失败和取消的终态、原对话刷新后仍可恢复",
   expect(turnId).toBeTruthy();
   const logTurnId = diagnosticOperationId(turnId ?? undefined);
   await expect.poll(async () => {
-    const log = await readFile(new URL("../../logs/warn_aireq.log", import.meta.url), "utf8");
+    const log = await readFile(join(e2ePaths("chat").data, "logs", "warn_omp-chat.log"), "utf8");
     return log.split("\n").find((line) =>
       line.includes("[omp-task-results") && line.includes(`turnId: '${logTurnId}'`) &&
       line.includes("stage: 'task-result'") && line.includes("reason: 'invalidResult'"),
@@ -1037,7 +1037,7 @@ test("真实子代理失败和取消的终态、原对话刷新后仍可恢复",
 
 test("子对话未知回执可确认结束，保留编辑且只在主动发送时使用新命令", async ({ page, isMobile }) => {
   test.setTimeout(60_000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await createTaskWorkspace(paths.workspace);
   const chat = taskChat(page, isMobile, workspace);
   const edited = "E2E next child assignment. This is my edited draft.";
@@ -1086,7 +1086,7 @@ test("子对话未知回执可确认结束，保留编辑且只在主动发送�
     },
   );
 
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   await chat.sendParent(parentPrompt);
   await expect(chat.line(parentReply)).toBeVisible({ timeout: 45_000 });
@@ -1156,7 +1156,7 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
   isMobile,
 }, testInfo) => {
   test.setTimeout(90_000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await createTaskWorkspace(paths.workspace);
   const original = taskChat(page, isMobile, workspace);
   const otherPrompt = "Chat E2E restore anonymous conversation 01";
@@ -1241,7 +1241,7 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
       });
     },
   );
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   await original.sendParent(parentPrompt);
   await expect(original.line(parentReply)).toBeVisible({ timeout: 45_000 });
@@ -1355,7 +1355,7 @@ test("独立浏览器续写原生子对话；回执丢失后仅查询，不重�
         });
       },
     );
-    await alternate.goto("/chat");
+    await alternate.goto("/");
     await second.reopen(parentPrompt);
     await expectSessionStatus(alternate, second.main, isMobile, {
       context: "known",
@@ -1641,7 +1641,7 @@ test("失败分配没有独立执行记录时保留失败状态且不引用同�
   page,
   isMobile,
 }) => {
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await createTaskWorkspace(paths.workspace);
   await seedPagedTask(workspace, "End of outcomes.", undefined, outcomesPrompt);
   const parent = await findParentJournal(paths.agentSessions, workspace);
@@ -1651,7 +1651,7 @@ test("失败分配没有独立执行记录时保留失败状态且不引用同�
   await rename(toNamespacedPath(file), toNamespacedPath(offline));
   try {
     const chat = taskChat(page, isMobile, workspace);
-    await page.goto("/chat");
+    await page.goto("/");
     await chat.reopen(outcomesPrompt);
     await expect(chat.agent("task 1 · 执行失败")).toContainText("未确认");
     await expect(chat.agent("task 2 · 已停止")).toContainText(childModel);
@@ -1670,7 +1670,7 @@ test("模型记录缺失时不猜测，恢复和原生换模后按独立记录�
   isMobile,
 }) => {
   test.setTimeout(75000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await createTaskWorkspace(paths.workspace);
   await seedPagedTask(workspace, "End of the parent history.");
   const parent = await findParentJournal(paths.agentSessions, workspace);
@@ -1681,7 +1681,7 @@ test("模型记录缺失时不猜测，恢复和原生换模后按独立记录�
   const first = chat.agent("task 1 · 已执行");
   const second = chat.agent("task 2 · 已执行");
   const reopen = async () => {
-    await page.goto("/chat");
+    await page.goto("/");
     await chat.reopen(parentPrompt);
     await expect(second).toContainText(childModel);
   };
@@ -1704,7 +1704,7 @@ test("模型记录缺失时不猜测，恢复和原生换模后按独立记录�
 
 test("长原生日志向上翻页后保留首轮 Task、配对结果和独立子对话", async ({ page, isMobile }) => {
   test.setTimeout(75_000);
-  const workspace = await createTaskWorkspace(e2ePaths("yellow").workspace);
+  const workspace = await createTaskWorkspace(e2ePaths("chat").workspace);
   const tail = "Last saved native journal input.";
   await seedPagedTask(workspace, tail);
   await expectTaskOutputs(workspace);
@@ -1724,7 +1724,7 @@ test("长原生日志向上翻页后保留首轮 Task、配对结果和独立子
       });
     },
   );
-  await page.goto("/chat");
+  await page.goto("/");
   await chat.reopen(parentPrompt);
   await expect(chat.line(tail)).toBeInViewport();
   const count = async () => Number(await chat.timeline.getAttribute("data-window-row-count"));
@@ -1827,7 +1827,7 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
   isMobile,
 }) => {
   test.setTimeout(60_000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await createTaskWorkspace(paths.workspace);
   const chat = taskChat(page, isMobile, workspace);
   const stopPrompt = "E2E delegate to child and stop.";
@@ -1864,7 +1864,7 @@ test("正在执行的子代理输入在父 Task 停止后由 OMP 交付一次，
       });
     },
   );
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   await chat.sendParent(stopPrompt);
   const parent = chat.agent("主代理");
@@ -2022,7 +2022,7 @@ test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重�
   isMobile,
 }) => {
   test.setTimeout(60_000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await realpath(join(paths.workspace, "background-task"));
   const prompt = `E2E delegate to background child. ${randomUUID().slice(0, 8)}`;
   const dispatched = "VidaiMock E2E background Task dispatched.";
@@ -2033,7 +2033,7 @@ test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重�
   const running = "task · 执行中";
   const chat = taskChat(page, isMobile, workspace);
 
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   await chat.sendParent(prompt);
   await expect(chat.line(dispatched)).toBeVisible({ timeout: 20_000 });
@@ -2055,7 +2055,7 @@ test("后台 Task 在父回复完成、浏览器刷新并离开后继续，重�
   await expect.poll(receivedResults, { timeout: 30_000 }).toBe(1);
 
   const reopenedPage = await context.newPage();
-  await reopenedPage.goto("/chat");
+  await reopenedPage.goto("/");
   const reopened = taskChat(reopenedPage, isMobile, workspace);
   await reopened.reopen(prompt);
   await expect(reopened.line(dispatched)).toHaveCount(1);
@@ -2090,13 +2090,13 @@ test("停止主回复并断开最后一个浏览器，已派出的后台子代�
   isMobile,
 }) => {
   test.setTimeout(60_000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await realpath(join(paths.workspace, "background-task"));
   const prompt = `E2E delegate to background child. ${randomUUID().slice(0, 8)}`;
   const childReply = "VidaiMock E2E detached child finished.";
   const assignment = "E2E detached background assignment.";
   const chat = taskChat(page, isMobile, workspace);
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   await chat.sendParent(prompt);
   await expect(chat.line("VidaiMock E2E background Task dispatched.")).toBeVisible();
@@ -2121,7 +2121,7 @@ test("停止主回复并断开最后一个浏览器，已派出的后台子代�
   await expect.poll(childResults, { timeout: 20_000 }).toBe(1);
 
   const reopenedPage = await context.newPage();
-  await reopenedPage.goto("/chat");
+  await reopenedPage.goto("/");
   const reopened = taskChat(reopenedPage, isMobile, workspace);
   await reopened.reopen(prompt);
   await expect(reopened.line("Chat controls terminal reply.")).toHaveCount(0);
@@ -2138,7 +2138,7 @@ test("真实 Eval Workpool 的并行代理可切换、汇总速率并在刷新�
   page,
 }) => {
   test.setTimeout(55_000);
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const workspace = await realpath(await mkdtemp(join(paths.workspace, "workpool-")));
   const colors = ["amber", "violet"] as const;
   const prompt = "E2E dispatch two workpool items.";
@@ -2152,7 +2152,7 @@ test("真实 Eval Workpool 的并行代理可切换、汇总速率并在刷新�
     ),
   );
 
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, false, workspace);
   await selectModel(page, false, workpoolModel);
   const taskModel = await openSessionModelRow(page, false, "task");
@@ -2285,9 +2285,9 @@ test("手机输入区上方只有普通聊天或真实代理栏，桌面新会�
   viewport,
 }) => {
   test.setTimeout(75_000);
-  const workspace = await createTaskWorkspace(e2ePaths("yellow").workspace);
+  const workspace = await createTaskWorkspace(e2ePaths("chat").workspace);
   if (!viewport) throw new Error("The Chat project must provide its initial viewport.");
-  await page.goto("/chat");
+  await page.goto("/");
 
   const chat = page.getByRole("main");
   const newChat = chat.getByRole("heading", { name: "新会话", exact: true });

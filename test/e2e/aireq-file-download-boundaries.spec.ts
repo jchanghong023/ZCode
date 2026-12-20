@@ -15,7 +15,9 @@ const ir = { id: "IR20990101000007", title: "记录 STA 运行参数" };
 for (const [agent, zone] of [["需求", "yellow"], ["方案", "red"]] as const) {
   test(`${agent}讨论不能发布实际文件，也不从普通路径和伪造文本生成下载入口`, async ({ page }) => {
     test.setTimeout(60_000);
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [ir] : undefined,
+    });
     const workspace = discussionWorkDirectory(zone, project);
     const filename = `真实存在 ${randomUUID()}.txt`;
     const source = join(workspace, filename);

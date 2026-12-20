@@ -1,0 +1,227 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { AIReqHandoffStatus, AIReqRequirementListSyncReceipt } from "@zcode/services/aireq";
+import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
+import { businessRule } from "./errors.js";
+import { createTransferPackage, transferPackageFilename } from "./file-exchange.js";
+import {
+  reconcileGreeneTransfer,
+  submitGreeneTransfer,
+  type GreeneTransferCheckpoint,
+} from "./greene-transfer.js";
+import type { ProductionStore } from "./production-store.js";
+import type { RequirementListTransfer } from "./requirement-list-transfer.js";
+
+export const outgoingIntent = "outgoing-intent";
+const outgoingCovered = "outgoing-covered";
+export const outgoingStatus = "outgoing-status";
+const sequenceKey = "outgoing-sequence";
+const recoveryGate = "outgoing-recovery";
+const recoveryFloor = "outgoing-recovery-floor";
+const receiptPrefix = "outgoing-receipt:";
+const unresolvedPrefix = "outgoing-unresolved:";
+const recoveryReason = "交接已暂停：请先核对恢复前的黄区与红区序号并设置下一编号。";
+const logger = createServiceLogger("aireq.exchange");
+
+type AttemptResult = Pick<AIReqRequirementListSyncReceipt, "status" | "reason">;
+type Attempt = Omit<AIReqRequirementListSyncReceipt, "status"> & {
+  status: AIReqRequirementListSyncReceipt["status"] | "pending";
+};
+interface StoredAttempt extends Attempt {
+  file: string;
+}
+interface Unresolved {
+  generation: number;
+  checkpoint?: GreeneTransferCheckpoint;
+}
+interface CompanyTransfer {
+  executable: string;
+  logPath: string;
+}
+
+export function requireOutgoingRecoveryCleared(store: ProductionStore): void {
+  if (store.get(recoveryGate) !== undefined) throw businessRule(recoveryReason);
+}
+
+export function readYellowHandoffStatus(store: ProductionStore): AIReqHandoffStatus {
+  if (store.get(recoveryGate) !== undefined)
+    return { zone: "yellow", status: "failed", reason: recoveryReason };
+  const recent = store.get<AIReqHandoffStatus>(outgoingStatus);
+  const floor = store.get<number>(recoveryFloor);
+  if (floor !== undefined && (recent?.sequence ?? 0) <= floor && recent?.status === "confirmed")
+    return { ...recent, zone: "yellow", status: "pending" };
+  if (recent && recent.status !== "confirmed") return recent;
+  if ((store.get<number>(outgoingIntent) ?? 0) > (store.get<number>(outgoingCovered) ?? 0))
+    return { ...recent, zone: "yellow", status: "pending" };
+  return recent ?? { zone: "yellow", status: "idle" };
+}
+
+export function hasOutgoingWork(store: ProductionStore): boolean {
+  const { status } = readYellowHandoffStatus(store);
+  return status !== "idle" && status !== "confirmed";
+}
+
+async function atomicPublish(directory: string, file: string, bytes: string, signal?: AbortSignal) {
+  const staging = join(directory, randomUUID() + ".tmp");
+  try {
+    await writeFile(staging, bytes, { flag: "wx", mode: 0o600, flush: true, signal });
+    signal?.throwIfAborted();
+    // The persisted allocator never reuses a name for a different packet.
+    await rename(staging, join(directory, file));
+  } catch (error) {
+    try {
+      await rm(staging, { force: true });
+    } catch (cleanupError) {
+      logger.warn(undefined, "Transfer staging cleanup failed", {
+        operation: "send", stage: "cleanup", error: diagnosticError(cleanupError),
+      });
+    }
+    throw error;
+  }
+}
+
+/** Owns immutable numbered packages and their independent evidence. The caller serializes full sends. */
+export function fileTransfer(store: ProductionStore, company?: CompanyTransfer | null): RequirementListTransfer {
+  const outbox = join(store.root, "handoff-outgoing");
+
+  function saveReceipt(receipt: Attempt, file: string): void {
+    store.set(receiptPrefix + receipt.sequence, { ...receipt, file } satisfies StoredAttempt);
+    const recent = store.get<AIReqHandoffStatus>(outgoingStatus);
+    if (recent?.sequence === receipt.sequence || receipt.status === "pending")
+      store.set(outgoingStatus, { zone: "yellow", ...receipt });
+  }
+
+  function settle(receipt: Attempt, file: string, generation: number, result: AttemptResult) {
+    const settled: AIReqRequirementListSyncReceipt = {
+      ...receipt,
+      reason: result.reason,
+      status: result.status,
+      updatedAt: Date.now(),
+    };
+    store.db.transaction(() => {
+      saveReceipt(settled, file);
+      if (result.status !== "unknown" && result.status !== "submitted")
+        store.db.query("DELETE FROM records WHERE name=?").run(unresolvedPrefix + receipt.sequence);
+      if (result.status === "confirmed" && generation > (store.get<number>(outgoingCovered) ?? 0))
+        store.set(outgoingCovered, generation);
+    })();
+    return settled;
+  }
+
+  async function recover(signal?: AbortSignal, changed?: (status: Attempt["status"]) => void): Promise<void> {
+    const floor = store.get<number>(recoveryFloor) ?? 0;
+    for (const [key, unresolved] of store.entries<Unresolved>(unresolvedPrefix)) {
+      signal?.throwIfAborted();
+      const sequence = Number(key);
+      if (sequence <= floor) {
+        // Restoring an older generation requires a new number. Previous external writes are never replayed.
+        store.db.query("DELETE FROM records WHERE name=?").run(unresolvedPrefix + key);
+        continue;
+      }
+      const { file, ...receipt } = store.get<StoredAttempt>(receiptPrefix + key)!;
+      let result: AttemptResult;
+      if (receipt.status === "pending") {
+        result = { status: "failed", reason: "服务在提交交接前中断。" };
+      } else if (company && unresolved.checkpoint) {
+        result = await reconcileGreeneTransfer({
+          logPath: company.logPath,
+          file: join(outbox, file),
+          checkpoint: unresolved.checkpoint,
+          signal,
+        });
+      } else if (company === undefined) {
+        try {
+          const bytes = await readFile(join(store.exchange, file));
+          const sent = await readFile(join(outbox, file));
+          result = bytes.equals(sent)
+            ? { status: "confirmed" }
+            : { status: "unknown", reason: "无法核实收件目录中的原交接包。" };
+        } catch {
+          result = { status: "unknown", reason: "无法核实收件目录中的原交接包。" };
+        }
+      } else {
+        result = { status: "unknown", reason: receipt.reason ?? "交接工具提交结果无法核实。" };
+      }
+      signal?.throwIfAborted();
+      if (result.status === receipt.status && result.reason === receipt.reason) continue;
+      const settled = settle(receipt, file, unresolved.generation, result);
+      logger.info(undefined, "Transfer evidence recovered", {
+        operation: "send", stage: settled.status, sequence, reason: settled.reason,
+      });
+      changed?.(settled.status);
+    }
+  }
+
+  return {
+    async publish(snapshot, { source = "manual", generation = 0, signal, changed } = {}) {
+      if (store.zone !== "yellow") throw businessRule("只允许黄区向红区发送交接包。");
+      requireOutgoingRecoveryCleared(store);
+      const sequence = (store.get<number>(sequenceKey) ?? 0) + 1;
+      const packet = createTransferPackage(snapshot, sequence, source);
+      await recover(signal, changed);
+      signal?.throwIfAborted();
+      requireOutgoingRecoveryCleared(store);
+      let count = 0;
+      let documentCount = 0;
+      for (const { requirements } of packet.data.projects) {
+        count += requirements.length;
+        for (const { markdown } of requirements) if (markdown !== undefined) documentCount++;
+      }
+      const projectCount = packet.data.projects.length;
+      const file = transferPackageFilename(packet);
+      const unresolved: Unresolved = { generation };
+      const pending = { status: "pending", sequence, projectCount, count, documentCount, updatedAt: Date.now() } as const;
+      store.db.transaction(() => {
+        store.set(sequenceKey, sequence);
+        store.set(unresolvedPrefix + sequence, unresolved);
+        saveReceipt(pending, file);
+      })();
+      changed?.("pending");
+      let stage = "write-outbox";
+      let submitted = false;
+      let result: AttemptResult;
+      try {
+        const bytes = JSON.stringify(packet);
+        await mkdir(outbox, { recursive: true });
+        await atomicPublish(outbox, file, bytes, signal);
+        stage = "submit";
+        signal?.throwIfAborted();
+        requireOutgoingRecoveryCleared(store);
+        store.db.transaction(() => saveReceipt({ ...pending, status: "submitted", updatedAt: Date.now() }, file))();
+        submitted = true;
+        changed?.("submitted");
+        if (company) {
+          result = await submitGreeneTransfer({
+            ...company,
+            file: join(outbox, file),
+            signal,
+            onCheckpoint(checkpoint) {
+              requireOutgoingRecoveryCleared(store);
+              store.set(unresolvedPrefix + sequence, { ...unresolved, checkpoint });
+            },
+          });
+        } else if (company === null) {
+          result = { status: "failed", reason: "公司交接工具或日志路径未配置。" };
+        } else {
+          stage = "publish-inbox";
+          await atomicPublish(store.exchange, file, bytes, signal);
+          result = { status: "confirmed" };
+        }
+      } catch (error) {
+        logger.warn(undefined, "Transfer package send failed", {
+          operation: "send", source, sequence, stage, error: diagnosticError(error),
+        });
+        result = submitted && company
+          ? { status: "unknown", reason: "交接工具提交结果无法核实。" }
+          : { status: "failed", reason: signal?.aborted ? "交接已中断。" : "无法写入交接包。" };
+      }
+      const receipt = settle(pending, file, generation, result);
+      const fields = { operation: "send", source, sequence, stage: receipt.status, reason: receipt.reason };
+      if (receipt.status === "confirmed") logger.info(undefined, "Transfer package sent", fields);
+      else logger.warn(undefined, "Transfer package not confirmed", fields);
+      changed?.(receipt.status);
+      return receipt;
+    },
+  };
+}

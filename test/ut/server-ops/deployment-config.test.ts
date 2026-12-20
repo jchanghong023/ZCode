@@ -6,6 +6,9 @@ import {
   loadDeployment,
   parseDeploymentArgs,
   physicalPath,
+  resolveDeployment,
+  saveDeploymentConfig,
+  validateDeploymentConfig,
 } from "../../../packages/server/src/production/options.js";
 
 let root: string;
@@ -157,6 +160,12 @@ it("physicalPath 对不存在的深层路径逐级解析父级真实路径", asy
 it("parseDeploymentArgs 的等号形式、-h 与帮助后参数行为", () => {
   expect(() => parseDeploymentArgs(["--config=aireq.yaml"])).toThrow("--config");
   expect(() => parseDeploymentArgs(["--zone=red"])).toThrow("zone");
+  expect(parseDeploymentArgs(["--root", "目录 with spaces", "--product", "aireq", "--zone", "red", "--mode", "home"])).toMatchObject({
+    root: "目录 with spaces", product: "aireq", zone: "red", mode: "home",
+  });
+  expect(() => parseDeploymentArgs(["--root", "a", "--config", "b"])).toThrow("--root");
+  expect(() => parseDeploymentArgs(["--product", "omp-chat", "--zone", "red"])).toThrow("--zone");
+  expect(() => parseDeploymentArgs(["--mode", "home", "--mode", "company"])).toThrow("--mode");
   expect(() => parseDeploymentArgs(["--config", "-x"])).toThrow("--config");
   expect(parseDeploymentArgs(["-h"])).toEqual({ config: undefined, help: true });
   expect(() => parseDeploymentArgs(["--help", "--help"])).toThrow("--config");
@@ -167,6 +176,67 @@ it("parseDeploymentArgs 的等号形式、-h 与帮助后参数行为", () => {
   expect(parseDeploymentArgs(["--config", "a.yaml", "--help"])).toEqual({
     config: "a.yaml",
     help: true,
+  });
+});
+
+it("同一份配置校验与保存不改变已运行的投影，非法候选不覆盖旧值", async () => {
+  const base = join(root, "program");
+  const selected = join(root, "config and data");
+  const args = ["--root", selected];
+  const running = await resolveDeployment(args, "prod", base, "omp-chat");
+  const newConfig = "product: omp-chat\napiPort: 9541\ncomputer: false\nprofile: glm\n";
+  expect(running.computer).toBe(process.platform === "win32");
+  expect(await validateDeploymentConfig(args, "prod", base, newConfig, "omp-chat")).toMatchObject({
+    port: 9541, webPort: 9541, computer: false, profile: "glm",
+  });
+  expect((await resolveDeployment(args, "prod", base, "omp-chat")).port).toBe(9335);
+  await saveDeploymentConfig(args, "prod", base, newConfig, "omp-chat");
+  expect(running.port).toBe(9335);
+  expect(await resolveDeployment(args, "prod", base, "omp-chat")).toMatchObject({
+    port: 9541, computer: false, profile: "glm", cloud: "disabled", appendAdmins: [],
+  });
+  await expect(saveDeploymentConfig(args, "prod", base, `${newConfig}useClouddragon: true\n`, "omp-chat"))
+    .rejects.toThrow("useClouddragon");
+  expect(await readFile(join(selected, "omp-chat.yaml"), "utf8")).toBe(newConfig);
+});
+
+it("保存拒绝家庭区端口冲突、外部交换目录及无效工作目录", async () => {
+  const selected = join(root, "family");
+  await mkdir(selected);
+  await writeFile(join(selected, "not a directory"), "file");
+  const base = join(root, "program");
+  const args = ["--root", selected];
+  const home = "product: aireq\nmode: home\n";
+  await expect(saveDeploymentConfig(args, "prod", base, `${home}redApiPort: 9336\n`))
+    .rejects.toThrow("redApiPort");
+  await expect(saveDeploymentConfig(args, "prod", base, `${home}exchange: ../outside\n`))
+    .rejects.toThrow("exchange");
+  await expect(saveDeploymentConfig(args, "prod", base, `${home}redWorkspace: not a directory\n`))
+    .rejects.toThrow("workspace");
+  await expect(readFile(join(selected, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("公司配置保持工具、日志和 OMP Profile 路径语义，不为云龙失败切换离线云龙", async () => {
+  const args = ["--root", join(root, "company product")];
+  const base = join(root, "program");
+  const candidate = "product: aireq\nmode: company\nzone: yellow\ntransferTool: ../tool/client\ntransferLog: transfer/report.log\n";
+  const saved = await saveDeploymentConfig(args, "prod", base, candidate);
+  expect(saved).toMatchObject({
+    cloud: "real",
+    transferTool: join(root, "tool", "client"),
+    transferLog: join(root, "company product", "transfer", "report.log"),
+  });
+  await saveDeploymentConfig(args, "prod", base, `${candidate}useClouddragon: false\n`);
+  expect((await resolveDeployment(args, "prod", base)).cloud).toBe("disabled");
+});
+
+it.runIf(process.platform === "linux")("Linux 离线只创建公司红区配置，默认不启用桌面工具", async () => {
+  const base = join(root, "program");
+  const args = ["--root", join(root, "Linux product")];
+  await expect(resolveDeployment([...args, "--mode", "home"], "offline", base)).rejects.toThrow("Linux");
+  await expect(resolveDeployment(args, "offline", base, "omp-chat")).rejects.toThrow("Linux");
+  expect(await resolveDeployment(args, "offline", base)).toMatchObject({
+    product: "aireq", zone: "red", mode: "company", cloud: "disabled", computer: false, port: 9336,
   });
 });
 

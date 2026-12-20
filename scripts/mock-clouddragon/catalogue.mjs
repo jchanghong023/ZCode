@@ -201,10 +201,14 @@ export function initialCatalogue() {
         needDevelop: true,
       }),
     };
-    return { projectId, record, comments: first ? comments : [] };
+    return { projectId, record, comments: first ? [...comments] : [] };
   });
-  const catalogue = { projects, issues, nextSequence: issues.length + 1 };
-  addReleaseProjects(catalogue);
+  const catalogue = {
+    projects: projects.map((project) => ({ ...project })),
+    issues,
+    nextSequence: issues.length + 1,
+  };
+  seedReleaseProjects(catalogue);
   return catalogue;
 }
 
@@ -251,64 +255,68 @@ export function nextIssueIdentity(catalogue) {
 const openStages = ["初始", "分析", "开发", "测试"];
 const deliveryTasks = ["记录构建参数", "检查交付清单", "汇总回归结果", "归档验收报告"];
 
-export function addReleaseProjects(catalogue) {
-  const additions = releaseProjects.filter(
-    (project) => !catalogue.projects.some(({ id }) => id === project.id),
-  );
-  if (!additions.length && catalogue.releaseDatesSeeded) return false;
-  for (const project of additions) {
-    for (const [pi, piName, total, completed] of project.groups) {
+const stageDateFields = {
+  分析: "turnAnalysisTime",
+  开发: "completedAnalysisTime",
+  测试: "turnTestTime",
+  完成: "completedDate",
+};
+
+function seedReleaseProjects(catalogue) {
+  for (const project of releaseProjects) {
+    for (const [pi, piName, total, completed, newest] of project.groups) {
+      const lastDate = newest ? Date.parse(newest) : null;
       for (let index = 0; index < total; index++) {
         const task = deliveryTasks[index % deliveryTasks.length];
-        const name = `${piName ?? project.name} · ${task}（用例 ${index + 1}）`;
+        const process =
+          index < completed ? "完成" : openStages[(index - completed) % openStages.length];
+        const date = lastDate === null
+          ? "2026-11-01"
+          : new Date(
+              lastDate -
+                Math.round((150 * (total - 1 - index)) / Math.max(1, total - 1)) * 86400000,
+            )
+              .toISOString()
+              .slice(0, 10);
+        const stageDateField = newest && stageDateFields[process];
         catalogue.issues.push({
           projectId: project.id,
           record: {
             ...nextIssueIdentity(catalogue),
             domain: project.domain.id,
-            name,
+            name: `${piName ?? project.name} · ${task}（用例 ${index + 1}）`,
             description: `为${project.name}的交付用例 ${index + 1} ${task}，供版本验收时核对。`,
-            process:
-              index < completed ? "完成" : openStages[(index - completed) % openStages.length],
+            process,
             pi,
             piName,
             creator: "a00000001",
             submitter: "a00000001",
-            createDate: "2026-11-01 09:00:00",
+            createDate: date + " 09:00:00",
+            ...(stageDateField && { [stageDateField]: date + " 15:00:00" }),
           },
           comments: [],
         });
       }
     }
   }
-  // 升级旧目录时仅调整原样例的统一创建时间，用户保存的阶段变更时间优先。
-  for (const project of releaseProjects) {
-    for (const [pi, , total, completed, newest] of project.groups) {
-      if (!newest) continue;
-      const rows = catalogue.issues.filter((i) => i.projectId === project.id && i.record.pi === pi);
-      rows.slice(0, total).forEach(({ record }, index) => {
-        if (record.createDate !== "2026-11-01 09:00:00") return;
-        const daysEarlier = Math.round((150 * (total - 1 - index)) / Math.max(1, total - 1));
-        const date = new Date(Date.parse(newest) - daysEarlier * 86400000)
-          .toISOString()
-          .slice(0, 10);
-        record.createDate = date + " 09:00:00";
-        const stage =
-          index < completed ? "完成" : openStages[(index - completed) % openStages.length];
-        const field = {
-          分析: "turnAnalysisTime",
-          开发: "completedAnalysisTime",
-          测试: "turnTestTime",
-          完成: "completedDate",
-        }[stage];
-        if (field && record.process === stage) record[field] ??= date + " 15:00:00";
-      });
-    }
+  catalogue.projects.unshift(
+    ...releaseProjects.map(({ id, name, domain }) => ({ id, name, domains: [domain] })),
+  );
+}
+
+// 旧库仅在 IR 上记录 PI。从本库记录构建缺失的版本列表；已有列表（包括空列表）为准。
+export function loadReleases(catalogue) {
+  const legacy = new Map();
+  for (const project of catalogue.projects) {
+    if (project.releases === undefined) legacy.set(project.id, new Map());
   }
-  catalogue.releaseDatesSeeded = true;
-  catalogue.projects = [
-    ...additions.map(({ id, name, domain }) => ({ id, name, domains: [domain] })),
-    ...catalogue.projects,
-  ];
-  return true;
+  if (!legacy.size) return;
+  for (const { projectId, record: { pi, piName } } of catalogue.issues) {
+    const releases = legacy.get(projectId);
+    if (releases && pi && !releases.get(pi)) releases.set(pi, piName ?? null);
+  }
+  for (const project of catalogue.projects) {
+    const releases = legacy.get(project.id);
+    if (releases) project.releases = Array.from(releases, ([id, name]) => ({ id, name }));
+  }
 }

@@ -11,8 +11,10 @@ import { diagnosticOperationId } from "../diagnostic-operation.js";
 import {
   IAIReqService as AIReqDescriptor,
   AIREQ_CONTRACT_VERSION,
-  AIREQ_FULL_SYNC_INTERVAL_MINUTES,
   type AIReqIdentity,
+  type AIReqHandoffStatus,
+  type AIReqRequirementListSyncReceipt,
+  type AIReqTeamModelsInput,
   type IAIReqService,
   type AIReqRemoteBootstrap,
   type AIReqRemoteEvent,
@@ -43,6 +45,8 @@ import {
   requireCloudDragonDomain,
   requireWorkflowRequirement,
   readCatalogue,
+  readWorkbenchCatalogue,
+  assertCloudCatalogueCurrent,
   invalidateCloudCatalogueAfterEdit,
   type AIReqCatalogue,
   retryWorkflowMaterial,
@@ -54,10 +58,11 @@ import {
   applyWorkflowAction,
   importProjectRoleMembers,
   workflowChanges,
-  settleDocumentReview,
   notifyProjectSettingsChanged,
   readImportedProjectRequirementIds,
   captureRequirementList,
+  acknowledgeBasis,
+  readRedHandoffStatus,
 } from "./workflow.js";
 import * as prompts from "./personalization.js";
 import { addDocumentCommentPart } from "./document-comment-parts.js";
@@ -94,8 +99,11 @@ import {
 } from "./system-allowlist.js";
 import { createProposalTablePreferencesStore } from "./proposal-table-preferences.js";
 import type { RequirementListTransfer } from "./requirement-list-transfer.js";
-import { withTransferSource, type TransferSource } from "./file-exchange.js";
-import type { AIReqNativeReviewWork, DocumentReviewRun } from "./document-review.js";
+import { HandoffQueue } from "./handoff-queue.js";
+import { readYellowHandoffStatus } from "./handoff-sender.js";
+import type { AIReqTeamModelSettings } from "./team-models.js";
+import type { AIReqNativeReviewWork } from "./document-review.js";
+import { DocumentReviewDispatcher } from "./document-review-dispatch.js";
 
 const logger = createServiceLogger("aireq");
 const exchangeLog = createServiceLogger("aireq.exchange");
@@ -143,54 +151,29 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     }
   >();
   private readonly methods = new Map<string, (...args: unknown[]) => unknown>();
-  constructor(requirementTransfer: RequirementListTransfer) {
+  private readonly handoff?: HandoffQueue;
+  private readonly subscriptions: { dispose(): void }[];
+  private readonly businessCalls = new Set<Promise<unknown>>();
+  private acceptingCalls = true;
+
+  constructor(requirementTransfer: RequirementListTransfer, teamModels?: AIReqTeamModelSettings) {
     super();
     const proposalTablePreferences = createProposalTablePreferencesStore(this.store);
-    const syncing = new WeakMap<CataloguePage, ReturnType<RequirementListTransfer["publish"]>>();
-    let transferTail = Promise.resolve();
-    const publishRequirements = (
-      source: TransferSource,
-      loadCatalogue: () => AIReqCatalogue | Promise<AIReqCatalogue>,
-    ) => {
-      const request = transferTail.then(() =>
-        withCloudDragonDiagnostic({ source }, () => withTransferSource(source, async () => {
-          let stage = "load-catalogue";
-          let snapshot;
-          try {
-            const catalogue = await loadCatalogue();
-            stage = "capture-snapshot";
-            snapshot = captureRequirementList(catalogue);
-          } catch (error) {
-            exchangeLog.warn(undefined, "Transfer snapshot preparation failed", {
-              operation: "send", source, stage, error: diagnosticError(error),
-            });
-            throw error;
-          }
-          return requirementTransfer.publish(snapshot);
-        })),
+    const syncing = new WeakMap<CataloguePage, Promise<AIReqRequirementListSyncReceipt>>();
+    const notifyWorkflow = () => this.changed.fire({ type: "workflow" });
+    if (this.store.zone === "yellow") {
+      this.handoff = new HandoffQueue(
+        this.store, requirementTransfer, () => readCatalogue(true), captureRequirementList, notifyWorkflow,
       );
-      transferTail = request.then(
-        () => undefined,
-        () => undefined,
-      );
-      return request;
-    };
-    let backgroundSync: Promise<unknown> | undefined;
-    if (this.store.zone === "yellow")
-      setInterval(() => {
-        if (backgroundSync) return;
-        backgroundSync = publishRequirements("automatic", readCatalogue)
-          .catch(() => undefined)
-          .finally(() => {
-            backgroundSync = undefined;
-          });
-      }, AIREQ_FULL_SYNC_INTERVAL_MINUTES * 60_000).unref();
+    }
     remoteOwners.set(this.remote, this);
-    workflowChanges.event(() => this.changed.fire({ type: "workflow" }));
-    onSystemAllowlistChanged(() => {
-      this.changed.fire({ type: "workflow" });
-      this.presence.refreshEmployeeNames();
-    });
+    this.subscriptions = [
+      workflowChanges.event(notifyWorkflow),
+      onSystemAllowlistChanged(() => {
+        notifyWorkflow();
+        this.presence.refreshEmployeeNames();
+      }),
+    ];
     const add = (path: string, fn: (...args: never[]) => unknown) =>
       this.methods.set(path, (...args) => Reflect.apply(fn, undefined, args));
     add("readPresence", () => this.presence.read());
@@ -205,10 +188,9 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     const editTarget = async (target: AIReqObjectRef, page: CataloguePage) => {
       if (this.store.zone !== "yellow") throw businessRule("红区 IR 字段来自交接，只能查看。");
       requireSolutionAccess(target.projectId);
-      const { domain } = requireCatalogueRequirement(
-        target,
-        await this.catalogueForPage(false, page),
-      );
+      const catalogue = await this.catalogueForPage(false, page);
+      assertCloudCatalogueCurrent(catalogue, target.projectId);
+      const { domain } = requireCatalogueRequirement(target, catalogue);
       return { ...target, domain };
     };
     const editingRequirements = new Set<string>();
@@ -223,6 +205,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       if (previous) return previous;
       const catalogue = (this.currentPage.getStore() ?? this.defaultPage).catalogue;
       if (!catalogue) throw businessRule("请先加载当前项目后再操作。");
+      assertCloudCatalogueCurrent(catalogue, projectId);
       if ("domainId" in input) requireCloudDragonDomain(projectId, input.domainId, catalogue);
       const deletion = "irId" in input
         ? { projectId, irId: input.irId, domain: requireCatalogueRequirement(input, catalogue).domain }
@@ -300,6 +283,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
               const candidate = issues.get(ir.businessNo);
               return candidate?.domain === ir.domain && candidate["id"] === ir["id"];
             });
+            this.handoff?.observe(refreshed);
             page.catalogue = refreshed;
             const destination =
               matches.find(([id]) => id === projectId) ??
@@ -310,7 +294,9 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
             }
             projectId = destination[0];
           } else if (page.catalogue) {
-            page.catalogue = installCloudRequirement(page.catalogue, projectId, ir);
+            const original = page.catalogue;
+            page.catalogue = installCloudRequirement(original, projectId, ir);
+            this.handoff?.observe(page.catalogue, original);
           }
           const destination = { projectId, irId: ir.businessNo };
           recordHistory(destination);
@@ -331,7 +317,9 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     });
     const commentTarget = async (target: AIReqObjectRef) => {
       if (this.store.zone === "red") throw businessRule("红区不连接云龙评论。");
-      const { domain } = requireCatalogueRequirement(target, await this.catalogueForPage());
+      const catalogue = await this.catalogueForPage();
+      assertCloudCatalogueCurrent(catalogue, target.projectId);
+      const { domain } = requireCatalogueRequirement(target, catalogue);
       return { ...target, domain };
     };
     add("requirementComments.list", async (target: AIReqObjectRef) =>
@@ -356,16 +344,34 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     add("requirementComments.delete", async (target: AIReqObjectRef, commentId: string) =>
       deleteCloudDragonComment(await commentTarget(target), commentId),
     );
+    add("handoff.readStatus", () => this.readHandoffStatus());
+    add("proposals.acknowledgeBasis", acknowledgeBasis);
+    add("teamModels.read", () => {
+      if (!teamModels) throw businessRule("团队模型配置不可用。");
+      return teamModels.read(currentIdentity()!.employeeId);
+    });
+    add("teamModels.update", (input: AIReqTeamModelsInput) => {
+      if (!teamModels) throw businessRule("团队模型配置不可用。");
+      return teamModels.update(currentIdentity()!.employeeId, input);
+    });
     add("proposals.syncToRedZone", () => {
       try {
         requireDevelopmentAccess();
+        if (!this.handoff) throw businessRule("只允许黄区向红区发送交接包。");
         const page = this.currentPage.getStore() ?? this.defaultPage;
         const pending = syncing.get(page);
         if (pending) return pending;
         // 排队期间页面可能刷新；固定受理时的云龙目录，但把材料读取留到实际传输前。
         const catalogue = page.catalogue;
         if (!catalogue) throw businessRule("当前页面尚未加载云龙目录，请刷新项目后重试全量同步。");
-        const sync = publishRequirements("manual", () => catalogue).finally(() => {
+        assertCloudCatalogueCurrent(catalogue);
+        const handoff = this.handoff;
+        // 校验当前云龙可读，但交接仍固定本页已经接纳的范围，不用探测结果偷偷替换它。
+        const sync = readCatalogue(true).then((available) => {
+          if (available.failures.length)
+            throw businessRule("部分云龙项目读取失败，请刷新项目后重试全量同步。");
+          return handoff.manual(catalogue);
+        }).finally(() => {
           syncing.delete(page);
         });
         syncing.set(page, sync);
@@ -379,8 +385,11 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     });
     add("proposalTable.readPreferences", proposalTablePreferences.read);
     add("proposalTable.savePreferences", proposalTablePreferences.save);
-    const readWorkflow = async (target: AIReqWorkflowTarget) =>
-      this.workflow(target, await this.catalogueForPage(), true);
+    const readWorkflow = async (target: AIReqWorkflowTarget) => {
+      const catalogue = await this.catalogueForPage();
+      if (target.irId && !catalogue.cloudCatalogue) await teamModels?.refreshDefaultIfChanged();
+      return this.workflow(target, catalogue, true);
+    };
     add("readWorkflow", readWorkflow);
     add("projects.refreshSnapshot", async (target: AIReqWorkflowTarget) =>
       this.workflow(target, await this.catalogueForPage(true)),
@@ -428,6 +437,36 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       this.changed.fire({ type: "prompts" });
     });
   }
+  readHandoffStatus(): AIReqHandoffStatus {
+    return this.handoff ? readYellowHandoffStatus(this.store) : readRedHandoffStatus();
+  }
+
+  activeHandoffCount(): number {
+    return this.handoff?.active ?? 0;
+  }
+
+  pauseHandoff(): void {
+    this.handoff?.pause();
+  }
+
+  activeBusinessCallCount(): number {
+    return this.businessCalls.size;
+  }
+
+  async stopHandoff(force = false): Promise<void> {
+    this.acceptingCalls = false;
+    await Promise.all([this.handoff?.stop(force), Promise.allSettled(this.businessCalls)]);
+    for (const subscription of this.subscriptions) subscription.dispose();
+    for (const entry of this.pages.values()) clearTimeout(entry.cleanup);
+    this.pages.clear();
+    this.changed.dispose();
+  }
+
+  private trackBusinessCall<T>(operation: Promise<T>): Promise<T> {
+    this.businessCalls.add(operation);
+    return operation.finally(() => { this.businessCalls.delete(operation); });
+  }
+
   private saveRepository(input: Parameters<typeof saveProjectRepository>[0]): Promise<unknown> {
     try {
       return this.submitRepositorySave(input);
@@ -478,7 +517,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     });
     return result;
   }
-  private reviewRuntime?: (work: AIReqNativeReviewWork) => void;
+  private readonly reviews = new DocumentReviewDispatcher(this);
   private clearDiscussionHistory?: (sessionId: string, logEpoch: string, seq: number) => void;
 
   bindDiscussionHistoryRuntime(
@@ -489,52 +528,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
   }
 
   bindReviewRuntime(enqueue: (work: AIReqNativeReviewWork) => void): void {
-    if (this.reviewRuntime) throw new Error("评审原生运行时已装配。");
-    this.reviewRuntime = enqueue;
-  }
-  private enqueueDocumentReview(run: DocumentReviewRun, identity: AIReqIdentity, operationId: string): void {
-    const logFailure = (stage: string, error: unknown) => logger.warn(undefined, "Document review runtime step failed", {
-      operation: "reviewDocuments", operationId: diagnosticOperationId(operationId),
-      reviewId: run.id, stage, error: diagnosticError(error),
-    });
-    let workspace;
-    try {
-      workspace = readAIReqProjectWorkspace(run.projectId);
-    } catch (error) {
-      logFailure("resolve-workspace", error);
-      throw error;
-    }
-    const { path, identity: workspaceIdentity } = workspace;
-    const settle: AIReqNativeReviewWork["settle"] = (status, report) => {
-      if (status === "completed") {
-        try {
-          withAIReqIdentity(identity, () => this.assertReviewWritable(run));
-        } catch (error) {
-          logFailure("authorize-settlement", error);
-          settleDocumentReview(run, "failed", "当前工号已无权提交这份评审报告。", operationId);
-          throw error;
-        }
-      }
-      const stale = settleDocumentReview(run, status, report, operationId);
-      return stale ? report + "\n\n对应修改前的文件内容。" : report;
-    };
-    try {
-      if (!this.reviewRuntime || !path) throw new Error("评审运行时不可用。");
-      this.reviewRuntime({
-        sessionId: run.sessionId,
-        workspace: { workspacePath: path, workspaceIdentity },
-        id: run.id,
-        clientId: identity.clientId,
-        title: run.title,
-        version: run.version,
-        prepareOmp: (signal) =>
-          withAIReqIdentity(identity, () => this.prepareOmpReview(run, signal)),
-        settle,
-      });
-    } catch (error) {
-      logFailure("enqueue-runtime", error);
-      settle("failed", `${run.title}未能开始，请重新发起。`);
-    }
+    this.reviews.bind(enqueue);
   }
   bindCataloguePage(
     identity: AIReqIdentity,
@@ -550,7 +544,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     clearTimeout(entry.cleanup);
     entry.connections++;
     onClose(() => {
-      if (--entry.connections === 0) {
+      if (--entry.connections === 0 && this.acceptingCalls) {
         entry.cleanup = setTimeout(() => this.pages.delete(key), RECONNECT_GRACE_MS);
         entry.cleanup.unref();
       }
@@ -565,7 +559,8 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     if (!refresh && page.catalogue && this.store.zone === "yellow") return page.catalogue;
     const previous = page.catalogue;
     // 云龙端口共享在途读取；首次普通读取可以接纳部分结果，显式刷新则必须完整成功。
-    const catalogue = await readCatalogue(refresh);
+    const catalogue = await (refresh ? readCatalogue(true) : readWorkbenchCatalogue());
+    if (!catalogue.cloudCatalogue) this.handoff?.observe(catalogue);
     if (refresh && catalogue.failures.length)
       throw businessRule("部分云龙项目读取失败，请重试刷新项目。");
     if (page.catalogue && page.catalogue !== previous) return page.catalogue;
@@ -618,14 +613,21 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       });
       throw error;
     }
+    let handoffIntent = false;
     const { result, review } = applyWorkflowAction(action, selection, (receipt) => {
       this.store.set(key, { digest, result: receipt } satisfies StoredCommand);
+      if (this.handoff && action.type === "confirmDocumentVersion" && receipt.receipt.status === "completed") {
+        this.handoff.recordIntent();
+        handoffIntent = true;
+      }
     });
-    if (review) this.enqueueDocumentReview(review, identity, action.operationId);
+    if (handoffIntent) this.handoff!.wake();
+    if (review) this.reviews.enqueue(review, identity, action.operationId);
     return result;
   }
   async bootstrap(identity: AIReqIdentity, page = this.defaultPage): Promise<AIReqRemoteBootstrap> {
-    return withAIReqIdentity(identity, () => withCloudDragonDiagnostic({ source: "bootstrap" }, async () => {
+    if (!this.acceptingCalls) throw businessRule("服务正在停止，未接纳新的工作台请求。");
+    const operation = withAIReqIdentity(identity, () => withCloudDragonDiagnostic({ source: "bootstrap" }, async (): Promise<AIReqRemoteBootstrap> => {
       assertAIReqEmployeeAllowed(identity.employeeId);
       const catalogue = await this.catalogueForPage(false, page);
       return {
@@ -644,6 +646,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
         projects: { workspaces: readAIReqProjectWorkspaces(catalogue) },
       };
     }));
+    return this.trackBusinessCall(operation);
   }
   async call<P extends AIReqRemotePath>(
     identity: AIReqIdentity,
@@ -651,7 +654,8 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     args: AIReqRemoteArgs<P>,
     page = this.defaultPage,
   ): Promise<AIReqRemoteResult<P>> {
-    return withAIReqIdentity(identity, () =>
+    if (!this.acceptingCalls) throw businessRule("服务正在停止，未接纳新的工作台请求。");
+    const operation = withAIReqIdentity(identity, () =>
       this.currentPage.run(page, async () => {
         assertAIReqEmployeeAllowed(identity.employeeId);
         validateAIReqRemoteCall(path, args);
@@ -671,6 +675,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
         });
       }),
     );
+    return path === "proposals.syncToRedZone" ? operation : this.trackBusinessCall(operation);
   }
 }
 

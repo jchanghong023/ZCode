@@ -1,7 +1,5 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { rename, unlink, writeFile } from "node:fs/promises";
+import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
@@ -13,20 +11,11 @@ import {
 import { digestValue } from "./content-digest.js";
 import { businessRule } from "./errors.js";
 import type { ProductionStore } from "./production-store.js";
-import type {
-  RequirementListSnapshot,
-  RequirementListTransfer,
-} from "./requirement-list-transfer.js";
+import type { RequirementListSnapshot, TransferSource } from "./requirement-list-transfer.js";
 
-export const transferFilename = "aireq-transfer.json";
+const packetFilename = /^aireq-transfer-([1-9]\d*)-([\da-f]{64})\.json$/;
 const acceptedTransferFilename = "aireq-transfer-accepted.json";
 const pendingTransferFilename = "aireq-transfer-pending.json";
-
-export type TransferSource = "manual" | "automatic";
-const transferSource = new AsyncLocalStorage<TransferSource>();
-export function withTransferSource<T>(source: TransferSource, run: () => T): T {
-  return transferSource.run(source, run);
-}
 
 const logger = createServiceLogger("aireq.exchange");
 
@@ -39,6 +28,8 @@ function transferValidationFailure(
     | "invalid-envelope"
     | "digest-mismatch"
     | "sequence-conflict"
+    | "identity-mismatch"
+    | "invalid-confirmed-body"
     | "duplicate-project-or-requirement",
   message: string,
   sequence?: number,
@@ -116,34 +107,8 @@ export function confirmedRequirementBody(
   return { markdown: item.markdown, irDocument: activity, version: activity.version };
 }
 
-function mergeAcceptedMarkdown(
-  packet: TransferPackage,
-  previous: TransferPackage | undefined,
-): PendingTransfer {
-  if (!previous) return { ...packet, sourceDigest: packet.digest };
-  const previousByIr = new Map<string, AcceptedRequirement>();
-  for (const project of previous.data.projects) {
-    for (const item of project.requirements)
-      previousByIr.set(`${project.id}\u0000${item.source.businessNo}`, item);
-  }
-  let carriedBody = false;
-  const data = {
-    ...packet.data,
-    projects: packet.data.projects.map((project) => ({
-      ...project,
-      requirements: project.requirements.map((item) => {
-        // 正文与来源信息属于同一次保存，只有未附正文时才一起沿用。
-        if (item.markdown !== undefined) return item;
-        const carried = previousByIr.get(`${project.id}\u0000${item.source.businessNo}`);
-        if (carried?.markdown === undefined) return item;
-        carriedBody = true;
-        return { ...item, markdown: carried.markdown, irDocument: carried.irDocument };
-      }),
-    })),
-  };
-  return carriedBody
-    ? { data, digest: digestValue(data), sourceDigest: packet.digest }
-    : { ...packet, sourceDigest: packet.digest };
+export function transferPackageFilename({ data, digest }: TransferPackage): string {
+  return `aireq-transfer-${data.sequence}-${digest}.json`;
 }
 
 function readTransfer<T extends TransferPackage>(
@@ -202,15 +167,13 @@ export function readPendingTransfer(store: ProductionStore, source: TransferSour
 export function stageTransfer(
   store: ProductionStore,
   packet: TransferPackage,
-  previous: TransferPackage | undefined,
   source: TransferSource,
 ): PendingTransfer {
   const { sequence } = packet.data;
   const staging = join(store.root, randomUUID() + ".tmp");
-  let stage = "merge-pending";
+  let stage = "write-pending";
   try {
-    const pending = mergeAcceptedMarkdown(packet, previous);
-    stage = "write-pending";
+    const pending = { ...packet, sourceDigest: packet.digest };
     writeFileSync(staging, JSON.stringify(pending), { flag: "wx", mode: 0o600, flush: true });
     stage = "rename-pending";
     renameSync(staging, join(store.root, pendingTransferFilename));
@@ -219,15 +182,12 @@ export function stageTransfer(
     logger.warn(undefined, "Transfer package could not be staged", {
       operation: "receive", source, stage, sequence, error: diagnosticError(error),
     });
-    if (stage !== "merge-pending") {
-      try {
-        rmSync(staging, { force: true });
-      } catch (cleanupError) {
-        logger.warn(undefined, "Transfer staging cleanup failed", {
-          operation: "receive", source, sequence, stage: "cleanup", error: diagnosticError(cleanupError),
-        });
-        throw cleanupError;
-      }
+    try {
+      rmSync(staging, { force: true });
+    } catch (cleanupError) {
+      logger.warn(undefined, "Transfer staging cleanup failed", {
+        operation: "receive", source, sequence, stage: "cleanup", error: diagnosticError(cleanupError),
+      });
     }
     throw error;
   }
@@ -237,7 +197,11 @@ export function promotePendingTransfer(store: ProductionStore): void {
   renameSync(join(store.root, pendingTransferFilename), join(store.root, acceptedTransferFilename));
 }
 
-function checkedPayload(snapshot: RequirementListSnapshot, sequence: number) {
+export function createTransferPackage(
+  snapshot: RequirementListSnapshot,
+  sequence: number,
+  source: TransferSource,
+): TransferPackage {
   const data = payload.parse({
     format: 2,
     sequence,
@@ -255,92 +219,90 @@ function checkedPayload(snapshot: RequirementListSnapshot, sequence: number) {
       }),
     })),
   });
+  validateProjects(data, source);
   return { data, digest: digestValue(data) };
 }
 
-export function fileTransfer(store: ProductionStore): RequirementListTransfer {
-  return {
-    async publish(snapshot) {
-      const source = transferSource.getStore() ?? "manual";
-      let stage = "validate";
-      let sequence: number | undefined;
-      try {
-        if (store.zone !== "yellow") throw businessRule("只允许黄区向红区发送交接包。");
-        stage = "allocate-sequence";
-        sequence = (store.get<number>("outgoing-sequence") ?? 0) + 1;
-        stage = "validate";
-        const packet = checkedPayload(snapshot, sequence);
-        // 序号先落库，进程在更名后中断也不会为新内容复用已经发布的序号。
-        stage = "persist-sequence";
-        store.set("outgoing-sequence", sequence);
-        const staging = join(store.exchange, randomUUID() + ".tmp");
-        let writeError: unknown;
-        try {
-          stage = "write";
-          await writeFile(staging, JSON.stringify(packet), { flag: "wx", flush: true });
-          stage = "rename";
-          await rename(staging, join(store.exchange, transferFilename));
-        } catch (error) {
-          writeError = error;
-          throw error;
-        } finally {
-          await unlink(staging).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === "ENOENT") return;
-            // 清理也失败时，不能让它覆盖日志中的原始写入或更名故障。
-            if (writeError !== undefined) {
-              logger.warn(undefined, "Transfer file write failed", {
-                operation: "send", source, sequence, stage, error: diagnosticError(writeError),
-              });
-            }
-            stage = "cleanup";
-            throw error;
-          });
-        }
-        logger.info(undefined, "Transfer package sent", {
-          operation: "send", source, sequence, stage: "published",
-        });
-        let count = 0;
-        let documentCount = 0;
-        for (const project of packet.data.projects) {
-          count += project.requirements.length;
-          for (const item of project.requirements) {
-            if (item.markdown !== undefined) documentCount++;
-          }
-        }
-        return { status: "completed", projectCount: packet.data.projects.length, count, documentCount };
-      } catch (error) {
-        logger.warn(undefined, "Transfer package send failed", {
-          operation: "send", source, sequence, stage, error: diagnosticError(error),
-        });
-        throw error;
-      }
-    },
-  };
-}
-
-/** A package is only a candidate until its metadata and imports commit together in the red workflow. */
-export function readNewTransfer(
-  store: ProductionStore,
-  current: ReceivedCatalogue | undefined,
-  source: TransferSource,
-): TransferPackage | undefined {
-  const packet = readTransfer(join(store.exchange, transferFilename), envelope, "incoming", source);
-  if (!packet) return;
-  const { data, digest } = packet;
-  if (current && data.sequence <= current.sequence) {
-    if (current.sequence === data.sequence && digest !== current.digest)
-      transferValidationFailure(source, "incoming", "validate", "sequence-conflict",
-        "同一交接序号的内容冲突。", data.sequence);
-    return;
-  }
+function validateProjects(data: TransferPackage["data"], source: TransferSource): void {
   if (
     new Set(data.projects.map((p) => p.id)).size !== data.projects.length ||
     data.projects.some(
-      (p) =>
-        new Set(p.requirements.map((ir) => ir.source.businessNo)).size !== p.requirements.length,
+      (p) => new Set(p.requirements.map((ir) => ir.source.businessNo)).size !== p.requirements.length,
     )
   )
     transferValidationFailure(source, "incoming", "validate", "duplicate-project-or-requirement",
       "交接包包含重复项目或 IR。", data.sequence);
-  return packet;
+  if (
+    data.format === 2 &&
+    data.projects.some((project) => project.requirements.some((item) =>
+      (item.markdown !== undefined || item.irDocument !== undefined) &&
+      (!item.markdown?.trim() || !confirmedRequirementBody(item, data.format)?.irDocument.updatedAt)
+    ))
+  )
+    transferValidationFailure(source, "incoming", "validate", "invalid-confirmed-body",
+      "交接包含缺失或未定版的需求正文。", data.sequence);
+}
+
+/** Validate candidates newest first. One damaged arrival must not hide another complete package. */
+export function readNewTransfer(
+  store: ProductionStore,
+  current: ReceivedCatalogue | undefined,
+  source: TransferSource,
+  onCandidateFailure?: (error: unknown, sequence: number) => void,
+): TransferPackage | undefined {
+  let names;
+  try {
+    names = readdirSync(store.exchange);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    logger.warn(undefined, "Transfer inbox unreadable", {
+      operation: "receive", source, stage: "scan", error: diagnosticError(error),
+    });
+    throw businessRule("无法读取红区收件目录。");
+  }
+
+  const candidates = new Map<number, string[]>();
+  for (const name of names) {
+    const match = packetFilename.exec(name);
+    if (!match) continue;
+    const sequence = Number(match[1]);
+    if (!Number.isSafeInteger(sequence) || sequence < (current?.sequence ?? 1)) continue;
+    const group = candidates.get(sequence);
+    if (group) group.push(name);
+    else candidates.set(sequence, [name]);
+  }
+  let rejected: { error: unknown; sequence: number } | undefined;
+  for (const sequence of [...candidates.keys()].sort((a, b) => b - a)) {
+    let candidate: TransferPackage | undefined;
+    let conflicted = false;
+    for (const name of candidates.get(sequence)!) {
+      if (sequence === current?.sequence && name === `aireq-transfer-${sequence}-${current.digest}.json`)
+        continue; // The accepted digest already identifies the complete local copy.
+      try {
+        const packet = readTransfer(join(store.exchange, name), envelope, "incoming", source);
+        if (!packet) continue;
+        if (name !== transferPackageFilename(packet))
+          transferValidationFailure(source, "incoming", "validate", "identity-mismatch",
+            "交接包文件名与编号或摘要不一致。", sequence);
+        validateProjects(packet.data, source);
+        if (candidate || sequence === current?.sequence) {
+          conflicted = true;
+          transferValidationFailure(source, "incoming", "validate", "sequence-conflict",
+            "同一交接序号的内容冲突。", sequence);
+        }
+        candidate = packet;
+      } catch (error) {
+        if (conflicted) {
+          rejected = { error, sequence };
+          break;
+        }
+        rejected ??= { error, sequence };
+      }
+    }
+    if (candidate && !conflicted) return candidate;
+  }
+  if (rejected) {
+    onCandidateFailure?.(rejected.error, rejected.sequence);
+    throw rejected.error;
+  }
 }

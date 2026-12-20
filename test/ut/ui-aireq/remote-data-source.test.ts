@@ -181,17 +181,41 @@ describe("AIReq frontend data source", () => {
     expect(remote.listenerCount()).toBe(0);
   });
 
-  it("refuses the pre-delete-capability contract without leaving a subscribed source", async () => {
+  it.each([50, 52])("refuses older contract %i without leaving a subscribed source", async (old) => {
     const remote = serviceDouble();
     remote.metadata.current = {
       ...bootstrap(),
-      contractVersion: 50 as typeof AIREQ_CONTRACT_VERSION,
+      contractVersion: old as typeof AIREQ_CONTRACT_VERSION,
     };
     await expect(createRemoteAIReqDataSource(remote.services, identity)).rejects.toThrow(
       "版本不兼容",
     );
     expect(remote.listenerCount()).toBe(0);
     expect(remote.call).not.toHaveBeenCalled();
+  });
+
+  it("preserves unknown sending results and reads later status without replaying synchronization", async () => {
+    const remote = serviceDouble();
+    const receipt = {
+      status: "unknown",
+      sequence: 42,
+      projectCount: 2,
+      count: 5,
+      documentCount: 3,
+    };
+    const later = { ...receipt, zone: "yellow", status: "confirmed", updatedAt: 2000 };
+    remote.call.mockResolvedValueOnce(receipt).mockResolvedValueOnce(later);
+    const source = await createRemoteAIReqDataSource(remote.services, identity);
+    try {
+      await expect(source.syncRequirementList()).resolves.toEqual(receipt);
+      await expect(source.readHandoffStatus()).resolves.toEqual(later);
+      expect(remote.call.mock.calls).toEqual([
+        [identity, "proposals.syncToRedZone", []],
+        [identity, "handoff.readStatus", []],
+      ]);
+    } finally {
+      await source.dispose();
+    }
   });
 
   it("keeps local SR selection while reading and retrying its IR-level Agent session", async () => {

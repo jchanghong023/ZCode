@@ -94,7 +94,10 @@ for (const [zone, agent, action, filename] of [
     test.setTimeout(90_000);
     const workDirectory = join(e2ePaths(zone).workspace, "aireq-review-project-context");
     await mkdir(workDirectory, { recursive: true });
-    await startDiscussionProject(page, zone, project, workDirectory);
+    await startDiscussionProject(page, zone, project, {
+      workDirectory,
+      requirements: zone === "red" ? [ir] : undefined,
+    });
     const cwd = await realpath(workDirectory);
     const agents = join(cwd, "AGENTS.md");
     const material = join(cwd, "docs", "areq", ir.id, filename);
@@ -127,8 +130,7 @@ for (const [zone, agent, action, filename] of [
       });
       await expect(chat.stop).toBeHidden();
       const review = chat.workspace.getByRole("button", {
-        name: `${action} · 最新 V1`,
-        exact: true,
+        name: new RegExp(`^${action} · 最新 V\\d+$`, "u"),
       });
       await expect(review).toBeEnabled();
       await review.click();

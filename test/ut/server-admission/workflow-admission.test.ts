@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { IAIReqService, IZCodeAgentService, ServiceCollection } from "@zcode/services";
-import type { AIReqIdentity } from "@zcode/services/aireq";
+import { IZCodeAgentService, ServiceCollection } from "@zcode/services";
+import { IAIReqService, type AIReqIdentity } from "@zcode/services/aireq";
 import type { CommandAck, ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
@@ -85,6 +85,16 @@ async function fixture(): Promise<Fixture> {
     const agent = new NativeZCodeAgentService(new SessionRuntime(), business, undefined, {
       store: db.store,
       engine: new OmpEngine(sdk, db.store),
+      team: {
+        runAsActor(actor, operation) {
+          const separator = actor.indexOf(":");
+          withAIReqIdentity({
+            employeeId: actor.slice(0, separator),
+            clientId: actor.slice(separator + 1),
+          }, operation);
+        },
+        readSkills: () => [],
+      },
     });
     const services = new ServiceCollection()
       .register(IZCodeAgentService, agent)

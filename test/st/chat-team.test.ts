@@ -13,8 +13,9 @@ import {
   waitUntil,
   type ChatSTClient,
 } from "./client.js";
+import { config } from "./config.js";
 import { discussionFixtureResult, type DiscussionJournal } from "./free-discussion-sdk.js";
-import { withManagedStDiscussion } from "./launcher/backend.js";
+import { withManagedStSessionHost } from "./launcher/backend.js";
 import {
   initializeNative,
   openNativeSession,
@@ -110,8 +111,8 @@ async function uploadedText(client: ChatSTClient, target: SessionTarget) {
   return { ...(await agent.attachmentCommitV4(terminal)), ...file };
 }
 
-it("个人 /team 无虚构回合，冲突不反转模式，续聊与黄区原生日志恢复保持同一团队", async () => {
-  await withManagedStDiscussion(sdkFixture, async ({ workspace, sdkEnv, stop, restart }) => {
+it("个人 /team 无虚构回合，冲突不反转模式，续聊与原生日志恢复保持同一团队", async () => {
+  await withManagedStSessionHost("omp-chat", sdkFixture, async ({ workspace, sdkEnv, stop, restart }) => {
     async function sdk<T>(mode: string, ...args: string[]): Promise<T> {
       const { stdout } = await execute(
         process.execPath,
@@ -134,7 +135,7 @@ it("个人 /team 无虚构回合，冲突不反转模式，续聊与黄区原生
     const openSessions: NativeSession[] = [];
     const firstText = "从团队命令一次提交的任务";
     const secondText = "在现有团队中继续工作";
-    const tuiText = "黄区原生终端续写团队历史";
+    const tuiText = "原生终端续写个人团队历史";
     const continuedId = unique("team-follow-up");
     let started: CreatedChat;
     const closeSessions = async () => {
@@ -236,7 +237,7 @@ it("个人 /team 无虚构回合，冲突不反转模式，续聊与黄区原生
         expect.objectContaining({ text: secondText, sourceCommandId: continuedId }),
       ]);
 
-      const discussion = await connectDiscussionST(origin, "s00000001");
+      const discussion = await connectDiscussionST(config.baseUrl, "s00000001");
       try {
         await initializeNative(discussion.agent, discussion.clientId);
         const catalog = await readNativeCommandCatalog(discussion.agent, { workspacePath: "." });
@@ -311,7 +312,7 @@ function exitToken(ack: CommandAck): string {
 }
 
 it("个人团队退出只接受当前发起连接的确认，并停止真实 OMP 工作者", async () => {
-  await withManagedStDiscussion(sdkFixture, async ({ restart }) => {
+  await withManagedStSessionHost("omp-chat", sdkFixture, async ({ restart }) => {
     const { origin } = await restart({});
     const first = await connectChatST(undefined, origin);
     const peers: ChatSTClient[] = [first];
@@ -449,7 +450,7 @@ it("个人团队退出只接受当前发起连接的确认，并停止真实 OMP
 });
 
 it("默认日志区分原生历史不可读与上传一致性故障，并关联续写和上传", async () => {
-  await withManagedStDiscussion(sdkFixture, async ({ dataRoot, workspace, sdkEnv, restart }) => {
+  await withManagedStSessionHost("omp-chat", sdkFixture, async ({ dataRoot, workspace, sdkEnv, restart }) => {
     const { origin } = await restart({}, "offline");
     const client = await connectChatST(undefined, origin);
     let native: NativeSession | undefined;
@@ -548,7 +549,7 @@ it("默认日志区分原生历史不可读与上传一致性故障，并关联�
 
       const log = await waitUntil(
         "原生历史和上传故障落入默认 warn 日志",
-        () => readFile(join(dataRoot, "logs", "warn_aireq.log"), "utf8"),
+        () => readFile(join(dataRoot, "logs", "warn_omp-chat.log"), "utf8"),
         (text) => text.includes("attachment-checksum-mismatch"),
         5_000,
       );

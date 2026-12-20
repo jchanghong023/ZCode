@@ -20,9 +20,10 @@ function readFrame(message: string | Buffer) {
 // This channel uses independent RPC IDs over SocketProtocol, not sequence-ordered receipts.
 export async function holdAIReqReply(page: Page, operation: string) {
   const captured = Promise.withResolvers<ResponseType>();
-  const resume = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<boolean>();
+  let closeHeldConnection: (() => Promise<void>) | undefined;
   let claimed = false;
-  let requests = 0;
+  const requests = new Map<string, number>();
   await page.routeWebSocket(
     (url) => url.pathname === "/ws",
     (client) => {
@@ -34,12 +35,10 @@ export async function holdAIReqReply(page: Page, operation: string) {
           const [kind, id, channel, method] = frame.header;
           if (kind === RequestType.Promise && channel === "aireq" && method === "call") {
             const [, path] = deserialize(frame.body) as [unknown, string];
-            if (path === operation) {
-              requests++;
-              if (!claimed) {
-                claimed = true;
-                heldId = id;
-              }
+            requests.set(path, (requests.get(path) ?? 0) + 1);
+            if (path === operation && !claimed) {
+              claimed = true;
+              heldId = id;
             }
           }
         }
@@ -55,8 +54,14 @@ export async function holdAIReqReply(page: Page, operation: string) {
             kind === ResponseType.PromiseErrorObj
           ) {
             heldId = undefined;
+            closeHeldConnection = () => client.close({
+              code: 1011,
+              reason: "E2E disconnect after service settlement",
+            });
             captured.resolve(kind);
-            void resume.promise.then(() => client.send(message));
+            void resume.promise.then((deliver) => {
+              if (deliver) client.send(message);
+            });
             return;
           }
         }
@@ -64,7 +69,16 @@ export async function holdAIReqReply(page: Page, operation: string) {
       });
     },
   );
-  return { captured: captured.promise, release: () => resume.resolve(), requests: () => requests };
+  return {
+    captured: captured.promise,
+    release: () => resume.resolve(true),
+    async disconnect() {
+      await captured.promise;
+      resume.resolve(false);
+      await closeHeldConnection!();
+    },
+    requests: (path = operation) => requests.get(path) ?? 0,
+  };
 }
 
 // Keep the upstream connection alive after the browser disconnects. The same original frame

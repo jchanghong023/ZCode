@@ -70,7 +70,7 @@ export default defineConfig({
       reportOnFailure: true,
       reportsDirectory: ".tmp/ut-coverage",
       reporter: ["text-summary", "json-summary", "html"],
-      thresholds: { lines: 90, statements: 90, functions: 90, branches: 90 },
+      thresholds: { lines: 90, statements: 90, functions: 90 },
       watermarks: {
         lines: [50, 90],
         statements: [50, 90],

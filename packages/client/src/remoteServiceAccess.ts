@@ -1,6 +1,6 @@
 import { ProxyChannel, type IChannelClient } from "@zcode/rpc";
+import { IAIReqService } from "@zcode/services/aireq";
 import {
-  IAIReqService,
   IFileService,
   ISettingService,
   IBroadcastService,

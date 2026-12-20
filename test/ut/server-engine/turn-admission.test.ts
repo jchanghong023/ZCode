@@ -53,6 +53,7 @@ it("keeps queued turns reserved until their cancelled writers have closed, then 
   second.abort(secondReason);
   const rename = engine.rename(key, "取消后才能改名");
   try {
+    expect(engine.getActiveTaskCount([key, key])).toBe(1);
     await expect(engine.deleteChat("queued", cwd)).rejects.toMatchObject({
       message: "会话仍有任务在运行。",
     });
@@ -83,6 +84,7 @@ it("keeps queued turns reserved until their cancelled writers have closed, then 
     await Promise.allSettled([firstResult, secondResult, rename, teamWriter.close()]);
   }
   await Promise.all([secondResult, rename]);
+  expect(engine.getActiveTaskCount()).toBe(0);
   expect(await readFile(file, "utf8")).toContain("取消后才能改名");
   await engine.deleteChat("queued", cwd);
   await expect(access(file)).rejects.toMatchObject({ code: "ENOENT" });

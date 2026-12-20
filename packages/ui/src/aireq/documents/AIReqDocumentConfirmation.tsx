@@ -14,6 +14,7 @@ import { materialName } from "./materialName.js";
 
 interface Props {
   group: AIReqRequirementGroup;
+  requiresBasis?: boolean;
   materials: AIReqMaterialView[];
   srName(id: string): string | undefined;
   validateVersion(): Promise<AIReqDocumentValidation>;
@@ -25,6 +26,7 @@ interface Props {
 
 export function AIReqDocumentConfirmation({
   group,
+  requiresBasis = false,
   materials,
   srName,
   validateVersion,
@@ -37,6 +39,7 @@ export function AIReqDocumentConfirmation({
   const zh = locale === "zh-CN";
   const [validation, setValidation] = useState<AIReqDocumentValidation>();
   const [checkedVersion, setCheckedVersion] = useState<number>();
+  const [checkedBasisId, setCheckedBasisId] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<"check" | "confirm">();
   const flight = useRef(false);
@@ -45,13 +48,17 @@ export function AIReqDocumentConfirmation({
   const footer = useRef<HTMLElement>(null);
   const manifest = useRef<HTMLDetailsElement>(null);
   // 核对中的版本可能已被他人定版，甚至已成为历史版本；以该版本的确认记录为准。
-  const confirmation =
+  const checked =
     checkedVersion === undefined
       ? undefined
       : group.documentVersion?.number === checkedVersion
-        ? group.documentVersion.confirmation
-        : group.documentHistory.find(({ number }) => number === checkedVersion)?.confirmation;
+        ? group.documentVersion
+        : group.documentHistory.find(({ number }) => number === checkedVersion);
+  const confirmation =
+    !requiresBasis || checked?.basis?.id === checkedBasisId ? checked?.confirmation : undefined;
   const open = Boolean(validation || error || confirmation);
+  const basis = group.basis;
+  const basisReady = !requiresBasis || (basis?.landed === true && !basis.requiresAcknowledgement);
   const eligible = !!group.documentVersion && !group.documentVersion.confirmation;
   const requirementOnly = validation?.scope === "requirements";
   const scopeName = requirementOnly ? (zh ? "需求" : "requirements") : zh ? "方案" : "solution";
@@ -62,9 +69,12 @@ export function AIReqDocumentConfirmation({
   // 只有投影在这之后又变化、且仍与服务端结果不一致时才提示“已变化”。
   const materialsAtCheck = useRef<string | null>(null);
   const currentFingerprint = fileVersions(scoped);
+  const basisChanged = requiresBasis && checkedBasisId !== basis?.id;
   const changed =
     validation &&
-    (group.documentVersion?.number !== validation.version ||
+    (basisChanged ||
+      !basisReady ||
+      group.documentVersion?.number !== validation.version ||
       !eligible ||
       (materialsAtCheck.current !== null &&
         currentFingerprint !== materialsAtCheck.current &&
@@ -83,13 +93,15 @@ export function AIReqDocumentConfirmation({
   }, [open]);
 
   async function run(snapshot?: string) {
-    if (flight.current || !group.documentVersion || !eligible || confirmation) return;
+    if (flight.current || !group.documentVersion || !eligible || !basisReady || confirmation) return;
+    if (snapshot !== undefined && (!passed || snapshot !== validation?.snapshot)) return;
     flight.current = true;
     setBusy(snapshot === undefined ? "check" : "confirm");
     setError(undefined);
     try {
       if (snapshot === undefined) {
         setCheckedVersion(group.documentVersion.number);
+        setCheckedBasisId(basis?.id);
         const result = await validateVersion();
         setCheckedVersion(result.version ?? group.documentVersion.number);
         materialsAtCheck.current = fileVersions(
@@ -120,15 +132,16 @@ export function AIReqDocumentConfirmation({
     if (flight.current) return;
     setValidation(undefined);
     setCheckedVersion(undefined);
+    setCheckedBasisId(undefined);
     setError(undefined);
-    if (eligible && !confirmation) {
+    if (eligible && basisReady && !confirmation) {
       requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
     } else {
       focusVersion();
     }
   }
 
-  if (!eligible && !open && !busy) return null;
+  if ((!eligible || !basisReady) && !open && !busy) return null;
   return (
     <section
       ref={footer}
@@ -179,10 +192,14 @@ export function AIReqDocumentConfirmation({
           ) : null}
           {!confirmation && (error || changed) && (
             <p role="alert" className="mt-1 text-destructive">
-              {error ??
-                (zh
-                  ? "文档已变化，请重新检查。"
-                  : "Documents changed. Check the current version again.")}
+              {basisChanged || !basisReady
+                ? zh
+                  ? "需求依据已变化。本次检查已失效，请核对当前依据后重新检查。"
+                  : "The requirements basis changed. Review the current basis and check again."
+                : error ??
+                  (zh
+                    ? "文档已变化，请重新检查。"
+                    : "Documents changed. Check the current version again.")}
             </p>
           )}
           {!confirmation && validation && !changed && !!validation.files.length && (
@@ -291,7 +308,7 @@ export function AIReqDocumentConfirmation({
                     ? `确认${scopeName} V${validation.version} 定版（${validation.fileCount} 个文件）`
                     : `Confirm ${scopeName} V${validation.version} (${validation.fileCount} files)`}
               </Button>
-            ) : !confirmation && eligible ? (
+            ) : !confirmation && eligible && basisReady ? (
               <Button variant="outline" disabled={!!busy} onClick={() => void run()}>
                 {busy ? (zh ? "正在检查…" : "Checking…") : zh ? "重新检查" : "Check again"}
               </Button>

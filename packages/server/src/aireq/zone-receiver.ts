@@ -1,8 +1,8 @@
-import { watchFile, unwatchFile } from "node:fs";
-import { join } from "node:path";
+import type { AIReqHandoffStatus } from "@zcode/services/aireq";
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import { digestValue } from "./content-digest.js";
-import { mergeRedSnapshot, projectionForRed, type AIReqCatalogue } from "./catalogue-source.js";
+import { mergeRedSnapshot, projectionForRed, type AIReqCatalogue, type RedSnapshotMerge } from "./catalogue-source.js";
+import { businessRule } from "./errors.js";
 import {
   catalogueFromTransfer,
   confirmedRequirementBody,
@@ -11,25 +11,29 @@ import {
   readNewTransfer,
   readPendingTransfer,
   stageTransfer,
-  transferFilename,
-  type AcceptedTransfer,
   type PendingTransfer,
+  type AcceptedTransfer,
   type ReceivedCatalogue,
   type TransferPackage,
-  type TransferSource,
 } from "./file-exchange.js";
+import type { TransferSource } from "./requirement-list-transfer.js";
 import { syncProjectNames } from "./project-settings.js";
+import { sharedPublicationPrefix } from "./project-files.js";
 import type { ProductionStore } from "./production-store.js";
 import type { RequirementGroup, WorkflowState } from "./workflow-state.js";
 
 const logger = createServiceLogger("aireq.exchange");
+const receiveFailureKey = "red-handoff-failure";
+
+type Received = ReceivedCatalogue & { acceptedAt?: number; documentCount?: number; count?: number };
+type ReceiveFailure = { reason: string; updatedAt: number; sequence?: number };
 
 interface WorkflowOwner {
   current(): WorkflowState;
   install(next: WorkflowState): void;
-  queueShared(store: ProductionStore, next: WorkflowState, row: RequirementGroup, sequence: number): void;
-  notify(store: ProductionStore, source: TransferSource): void;
-  restore(store: ProductionStore): void;
+  queueShared(store: ProductionStore, row: RequirementGroup, sequence: number): void;
+  restore(store: ProductionStore, source: TransferSource): void;
+  notify(): void;
 }
 
 function receiveStep<T>(
@@ -49,124 +53,173 @@ function receiveStep<T>(
 }
 
 export function createRedZoneReceiver(owner: WorkflowOwner) {
-  let received: ReceivedCatalogue | undefined;
-  let accepted: AcceptedTransfer | undefined;
+  let received: Received | undefined;
   let pending: PendingTransfer | undefined;
   let imported = new Map<string, string>();
   let projection: AIReqCatalogue | undefined;
 
   function updateImported(packet: TransferPackage | undefined): void {
-    imported = new Map(
-      (packet?.data.projects ?? []).flatMap((project) =>
-        project.requirements.flatMap((item) => {
-          const body = confirmedRequirementBody(item, packet?.data.format ?? 1);
-          return body
-            ? [[`${project.id}\u0000${item.source.businessNo}`, body.markdown] as const]
-            : [];
-        }),
-      ),
-    );
+    imported = new Map();
+    if (!packet) return;
+    for (const project of packet.data.projects) {
+      for (const item of project.requirements) {
+        const body = confirmedRequirementBody(item, packet.data.format);
+        if (body?.markdown.trim())
+          imported.set(`${project.id}\u0000${item.source.businessNo}`, body.markdown);
+      }
+    }
   }
 
   function commit(
     store: ProductionStore,
     packet: AcceptedTransfer,
-    previous: TransferPackage | undefined,
     source: TransferSource,
+    merged: RedSnapshotMerge,
   ): void {
     const { sequence } = packet.data;
+    const { next, changedDocuments, withdrawnDocuments, basisChanged } = merged;
     const catalogue = catalogueFromTransfer(packet);
-    const { next, changedDocuments, activityChanged } = receiveStep(source, "merge", sequence, () =>
-      mergeRedSnapshot(owner.current(), packet, previous),
-    );
-    // 同样的全量数据可能每五分钟抵达；只推进传输水位，保留无变化的工作流版本。
-    const unchanged =
-      received &&
-      !changedDocuments.length &&
-      !activityChanged &&
+    const unchanged = received && !basisChanged &&
       digestValue(catalogue.projects) === digestValue(received.projects);
+    const accepted: Received = {
+      ...catalogue,
+      acceptedAt: Date.now(),
+      count: catalogue.projects.reduce((total, project) => total + project.requirements.length, 0),
+      documentCount: next.requirements.filter((row) => row.redBasis?.active).length,
+    };
     receiveStep(source, "commit", sequence, () => {
       store.db.transaction(() => {
-        store.set("received-catalogue", catalogue);
+        store.set("received-catalogue", accepted);
+        store.db.run("DELETE FROM records WHERE name=?", [receiveFailureKey]);
         if (unchanged) return;
         store.set("workflow", next);
-        for (const row of changedDocuments) owner.queueShared(store, next, row, sequence);
+        for (const row of changedDocuments) owner.queueShared(store, row, sequence);
+        for (const row of withdrawnDocuments)
+          store.db.run("DELETE FROM records WHERE name=?", [sharedPublicationPrefix + JSON.stringify([row.projectId, row.id])]);
       })();
     });
-    accepted = packet;
-    received = catalogue;
+    received = accepted;
     updateImported(packet);
     logger.info(undefined, "Transfer package accepted", {
-      operation: "receive", source, sequence, stage: "accepted", documentCount: changedDocuments.length,
+      operation: "receive", source, sequence, stage: "accepted", documentCount: accepted.documentCount,
     });
-    if (unchanged) return;
-    owner.install(next);
-    projection = projectionForRed(catalogue, next);
-    syncProjectNames(projection.projects);
-    owner.notify(store, source);
+    if (!unchanged) {
+      owner.install(next);
+      projection = projectionForRed(catalogue, next);
+      syncProjectNames(projection.projects);
+    }
+    owner.notify();
   }
 
   function finishPending(store: ProductionStore, source: TransferSource): void {
     if (!pending) return;
     const { sequence } = pending.data;
-    // 收件文件可能已被替换或清理，必须先从本地恢复原始水位和对应正文。
-    if (sequence > (received?.sequence ?? 0)) commit(store, pending, accepted, source);
+    if (sequence > (received?.sequence ?? 0))
+      commit(store, pending, source, receiveStep(source, "merge", sequence, () => mergeRedSnapshot(owner.current(), pending!)));
+    if (sequence !== received?.sequence || pending.sourceDigest !== received.digest)
+      throw businessRule("暂存交接包与已接纳水位冲突。");
     receiveStep(source, "promote", sequence, () => promotePendingTransfer(store));
     pending = undefined;
+    if (store.db.run("DELETE FROM records WHERE name=?", [receiveFailureKey]).changes)
+      owner.notify();
   }
 
   function synchronize(store: ProductionStore, source: TransferSource): AIReqCatalogue {
-    if (!projection) {
-      received = receiveStep(source, "load-watermark", undefined, () =>
-        store.get<ReceivedCatalogue>("received-catalogue"),
-      );
-      pending = readPendingTransfer(store, source);
-      // SQLite 可能已提交，但待提交文件还未更名；此时它已是队列的正文来源。
-      accepted =
-        pending && pending.data.sequence === received?.sequence
+    let sequence: number | undefined;
+    try {
+      if (!projection) {
+        received = receiveStep(source, "load-watermark", undefined, () =>
+          store.get<Received>("received-catalogue"),
+        );
+        pending = readPendingTransfer(store, source);
+        // SQLite 可能已提交，但暂存文件尚未更名；该文件仍是对应水位的完整正文。
+        const sourceAtWatermark = pending?.data.sequence === received?.sequence && pending
           ? pending
           : readAcceptedTransfer(store, source);
-      updateImported(accepted?.data.sequence === received?.sequence ? accepted : undefined);
-      projection = projectionForRed(received, owner.current());
-      syncProjectNames(projection.projects);
-    }
-    // 旧版在事务前覆盖接纳文件；没有旧正文可比较时，重新排队校验已有正文。
-    if (accepted && accepted.data.sequence > (received?.sequence ?? 0))
-      commit(store, accepted, undefined, source);
-    finishPending(store, source);
-    const packet = readNewTransfer(store, received, source);
-    if (packet) {
-      pending = stageTransfer(store, packet, accepted, source);
+        if (sourceAtWatermark?.data.sequence === received?.sequence && sourceAtWatermark && received &&
+            (sourceAtWatermark.sourceDigest ?? sourceAtWatermark.digest) === received.digest)
+          updateImported(sourceAtWatermark);
+        projection = projectionForRed(received, owner.current());
+        syncProjectNames(projection.projects);
+        // 若只留下完整接纳文件且没有已提交事务，恢复同样的包而非重新读收件目录。
+        if (!pending && sourceAtWatermark && sourceAtWatermark.data.sequence > (received?.sequence ?? 0)) {
+          sequence = sourceAtWatermark.data.sequence;
+          commit(store, sourceAtWatermark, source, receiveStep(source, "merge", sequence, () => mergeRedSnapshot(owner.current(), sourceAtWatermark)));
+        }
+      }
+      sequence = pending?.data.sequence;
       finishPending(store, source);
+      sequence = undefined;
+      const packet = readNewTransfer(store, received, source, (_error, rejected) => {
+        sequence = rejected;
+      });
+      if (packet) {
+        sequence = packet.data.sequence;
+        // 业务冲突在暂存前拦截，不能让一个无法接纳的包阻塞重启后的恢复。
+        const merged = receiveStep(source, "merge", packet.data.sequence, () => mergeRedSnapshot(owner.current(), packet));
+        pending = stageTransfer(store, packet, source);
+        commit(store, pending, source, merged);
+        finishPending(store, source);
+      }
+      return projection;
+    } catch (error) {
+      const reason = error instanceof Error && "publicMessage" in error && error.publicMessage === true
+        ? error.message
+        : "无法完成交接接收，请查看本区诊断。";
+      const prior = store.get<ReceiveFailure>(receiveFailureKey);
+      if (prior?.reason !== reason || prior.sequence !== sequence) {
+        store.set(receiveFailureKey, { reason, sequence, updatedAt: Date.now() } satisfies ReceiveFailure);
+        owner.notify();
+      }
+      throw error;
+    } finally {
+      if (projection) owner.restore(store, source);
     }
-    return projection;
   }
 
   return {
     readImportedRequirement(projectId: string, irId: string): string | undefined {
       return imported.get(`${projectId}\u0000${irId}`);
     },
+    includesRequirement(projectId: string, irId: string): boolean {
+      return projection?.details.get(projectId)?.has(irId) ?? false;
+    },
     importedSequence(): number | undefined {
       return received?.sequence;
     },
+    status(store: ProductionStore): AIReqHandoffStatus {
+      const catalogue = received ?? store.get<Received>("received-catalogue");
+      const failure = store.get<ReceiveFailure>(receiveFailureKey);
+      const pendingProjects = [...new Set(store.entries<{ projectId: string }>(sharedPublicationPrefix)
+        .map(([, { projectId }]) => projectId))].sort();
+      return {
+        zone: "red",
+        status: failure ? "failed" : catalogue ? pendingProjects.length ? "accepted" : "landed" : "idle",
+        sequence: failure ? failure.sequence : catalogue?.sequence,
+        updatedAt: failure?.updatedAt ?? catalogue?.acceptedAt,
+        ...(!failure && catalogue ? {
+          projectCount: catalogue.projects.length,
+          count: catalogue.count,
+          documentCount: catalogue.documentCount,
+        } : {}),
+        reason: failure?.reason ?? (pendingProjects.length ? "部分项目的正式需求尚未投递完成，请检查工作目录和投递诊断。" : undefined),
+        pendingProjects,
+      };
+    },
     start(store: ProductionStore): () => void {
       if (store.zone !== "red") throw new Error("只有红区可接收交接包。");
-      const path = join(store.exchange, transferFilename);
       const receive = () => {
         try {
           synchronize(store, "automatic");
         } catch {
-          // 各步骤已记录诊断；监听继续保留既有目录并等待后续文件变化。
+          // 失败不会替换已接纳目录；下一轮仍可恢复或接收有效包。
         }
       };
-      // 网络挂载的原子替换未必产生本机文件事件，按状态轮询观察最终文件。
-      receiveStep("automatic", "watch", undefined, () => {
-        watchFile(path, { persistent: false, interval: 1000 }, receive);
-      });
+      // 轮询目录本身，支持唯一文件名以及网络挂载上缺失的本机文件事件。
+      const timer = setInterval(receive, 1_000);
+      timer.unref();
       receive();
-      // 先恢复接纳来源再投递；投递方只在写盘成功后清队列。
-      owner.restore(store);
-      return () => unwatchFile(path, receive);
+      return () => clearInterval(timer);
     },
     async read(store: ProductionStore, explicitRefresh: boolean): Promise<AIReqCatalogue> {
       if (!explicitRefresh && projection) return projection;

@@ -3,14 +3,14 @@
 | 自动化测试 | 范围                                                                                  | 运行               | 检查用例类型                |
 | ---------- | ------------------------------------------------------------------------------------- | ------------------ | --------------------------- |
 | 单元测试 UT | `test/ut/`，验证前端交互与状态、后端业务、共享规则、通信协议和工程脚本 | `bun run test:ut`  | `bun run test:ut:typecheck` |
-| 浏览器 E2E | `test/e2e/`，无头 Chromium：Chat 覆盖桌面及 Galaxy S9+ Android 触控模拟，AIReq 仅桌面 | `bun run test:e2e` | —                           |
+| 浏览器 E2E | `test/e2e/`，无头 Chromium：OMP Chat 覆盖桌面及 Galaxy S9+ Android 触控模拟，AIReq 仅桌面；黄区、红区、OMP Chat 三实例隔离启动 | `bun run test:e2e` | —                           |
 | 后端 ST    | `test/st/`，通过 HTTP、WebSocket 和 Channel RPC 验证已启动的后端服务                  | `bun run test:st`  | `bun run test:st:typecheck` |
 
 UT 按业务分组，递归发现 `test/ut/` 下的 `*.test.ts` 和 `*.test.tsx`。前端见 `ui-*` 和 `web`，后端见 `server-*`，共享逻辑见 `shared-*`、`services`、`protocol`、`transport`，跨层契约见 `contracts`，工程工具见 `engineering`。后端 ST 从 `test/st/*.test.ts` 独立发现。命令定义见[根工程配置](../../package.json)。
 
 默认命令在仓库根目录写入固定的 JSON 报告：UT 为 `.tmp/ut.json`，ST 为 `.tmp/st.json`，E2E 为 `.tmp/e2e.json`。报告保留通过和失败的用例结果；同类测试重新生成报告时覆盖原文件。普通用例失败后继续执行其余可运行用例，报告写完后命令以非零状态退出。启动或套件前置失败不适用续跑规则。
 
-`bun run test:ut` 每轮输出覆盖率摘要，包含用例失败的运行。打开 `.tmp/ut-coverage/index.html` 可逐文件查看未覆盖的行、函数和条件分支，`.tmp/ut-coverage/coverage-summary.json` 供自动化读取。覆盖率与用例通过率分开判定：用例全部通过且全局行、语句、函数、分支覆盖率**各自至少 90%** 才合格，不取平均值。
+`bun run test:ut` 每轮输出覆盖率摘要，包含用例失败的运行。打开 `.tmp/ut-coverage/index.html` 可逐文件查看未覆盖的行、函数和条件分支，`.tmp/ut-coverage/coverage-summary.json` 供自动化读取。覆盖率与用例通过率分开判定：所有适用用例均须通过，全局行、语句和函数覆盖率**各自至少 90%**，不取平均值，不设单文件门槛。分支覆盖率继续统计和展示，不作为通过门槛。各平台须完整运行适用用例，不以人为跳过替代验收。
 
 统计 `packages/*/src/`、`android-chat/web/src/` 和 `scripts/` 下的 JavaScript、TypeScript（含 JSX、TSX），不统计类型声明。未导入的可执行代码仍计入分母。按文件筛选如 `bun run test:ut -- test/ut/server-access` 也按全量源码计算；局部运行不代表全量验收。独立子进程执行的代码不自动计为本进程覆盖。
 
@@ -20,18 +20,18 @@ UT 从消费者可观察的行为编写断言，覆盖正常结果、边界和�
 
 ## 无头浏览器 E2E
 
-待验收：[OMP SDK 跨会话同名子代理专项清单（6 项）](omp-cross-session/tasks.md)。普通子代理用例通过不代表跨会话同名并发已验证。
+普通子代理用例只覆盖既有会话内的分配、追问、交互与恢复，不能据此推断跨会话同名子代理的并发分配结果；相关场景须以对应真实 SDK 的专项结果为准。
 
 首次准备：
 
 1. 安装工程依赖，执行 `bun run test:e2e:install` 安装 Chromium Headless Shell。Linux 主机还需 [Playwright 系统依赖](https://playwright.dev/docs/browsers#install-system-dependencies)。
 2. 准备[官方 VidaiMock v0.4.0](https://github.com/vidaiUK/VidaiMock/releases/tag/v0.4.0) 的本平台归档。`VIDAIMOCK_BIN` 可指定已解压的本地可执行文件；未设置时从仓库根目录解析 `.zcode-runtime/vidaimock/vidaimock.exe`（Windows）或 `.zcode-runtime/vidaimock/vidaimock`（Linux）。文件缺失或版本不符时报告前置失败。
-3. 按[开发与产品入口](../../README.md#开发与产品入口)准备本平台的 OMP SDK ZIP。子代理追问需要原生 `session.promptSubagent(id, text)`；TUI 互通使用项目的 Bun、同一归档中的 OMP CLI 和原生 PTY（Windows 为 ConPTY）。可用 `OMP_SDK_ZIP` 指定具备这些能力的归档；仅用 SDK 预置日志不算作 TUI 验收。
+3. 按[快速开始](../../README.md#快速开始)准备本平台的 OMP SDK ZIP。子代理追问需要原生 `session.promptSubagent(id, text)`；TUI 互通使用项目的 Bun、同一归档中的 OMP CLI 和原生 PTY（Windows 为 ConPTY）。可用 `OMP_SDK_ZIP` 指定具备这些能力的归档；仅用 SDK 预置日志不算作 TUI 验收。
    两区需求与方案讨论另需支持原生 `requirements`／`solution` 的 SDK：在已配置的项目工作目录运行，可使用原生 `write`／`edit` 直接写文件，不提供工作流暂存工具；黄区需求还需 Scan，红区方案还需 Scout 和 Reviewer。浏览器用例用项目配置入口在隔离目录中设置工作目录，再从实际文件验收写入。不兼容的 SDK 不能验收对应工作模式，也不能用伪造模式状态代替。
 
 黄区 Scan、红区 Scout 浏览器用例在 Linux 上使用 `python3` 和测试目录所在文件系统的文件租约，控制真实 `read` 调用的完成时机。其他平台继续验证流式思考、子代理状态和主代理 `Vibe_wait` 的结果展示。
 
-之后运行 `bun run test:e2e`。启动器为黄区和红区的 Web/API 动态分配四个不同的空闲端口，在本轮临时根写入 `yellow.yaml` 和 `red.yaml`，再分别用 `bun run dev --config <临时文件>` 启动。开发隔离目录由临时配置所在位置推导，自由讨论固定在各区数据目录下的 discussion，仅黄区文件追加测试管理员；不读取或修改手工启动所用的 `aireq.yaml`，结束后清理临时文件和数据。黄区不填写 `host`，按默认全网卡监听，测试通常从 `127.0.0.1` 访问；TUI 互通用例在主机有非回环 IPv4 时，还通过该地址比较直连与代理的 HTTP 配置、从浏览器打开并续写同一个原生日志。没有非回环 IPv4 时，该用例标明未取得真实地址的验收证据。红区优先绑定 `127.0.0.2`，用实际页面及 WebSocket 验证非默认监听地址的代理，不算作 LAN 部署验收；系统不支持时提示回退到 `127.0.0.1`，该轮不计入非默认监听验收。应用端口避开 `9332`–`9337`，无需手动启动应用服务或浏览器。用例失败时在 `.zcode-runtime/playwright/` 保留截图和 trace。
+之后运行 `bun run test:e2e`。启动器为黄区、红区和 OMP Chat 三个实例的 Web/API 各动态分配两个不同的空闲端口（共六个），另分配原图夹具端口；在本轮临时根写入 `yellow.yaml`、`red.yaml` 和 `chat.yaml`，再分别用 `bun run dev --config <临时文件>`（黄区、红区）和 `bun run dev:chat --config <临时文件>`（OMP Chat）启动。开发隔离目录由临时配置所在位置推导，固定在各实例 `.zcode-runtime/dev/{yellow,red,chat}` 的数据、工作区、OMP 配置和用户目录；自由讨论固定在各区数据目录下的 `discussion`，仅黄区配置追加测试管理员；不读取或修改手工启动配置，结束后停止本轮自有进程并清理临时文件和数据。黄区不填写 `host`，按默认全网卡监听，测试通常从 `127.0.0.1` 访问；OMP Chat 的 TUI 互通用例在主机有非回环 IPv4 时，还通过该地址比较直连与代理的 HTTP 配置、从浏览器打开并续写同一个原生日志；没有非回环 IPv4 时，该用例标明未取得真实地址的验收证据。红区优先绑定 `127.0.0.2`，用实际页面及 WebSocket 验证非默认监听地址的代理，不算作 LAN 部署验收；系统不支持时提示回退到 `127.0.0.1`，该轮不计入非默认监听验收。AIReq 黄红区与 OMP Chat 均从根页 `/` 进入各自界面，旧 `/chat`、`/chat/` 不返回页面；三个实例的数据、OMP 配置和端口相互隔离。应用端口避开 `9332`–`9337`，无需手动启动应用服务或浏览器。用例失败时在 `.zcode-runtime/playwright/` 保留截图和 trace。
 
 至少实际运行一项用例（无论通过或失败）时，E2E 写入 `.tmp/e2e-timings.json` 并覆盖上次报告。文件记录整轮状态及墙钟耗时（毫秒），并按每条用例各次尝试的累计耗时降序列出项目、文件、用例名称、每次尝试的状态和耗时。同名用例在不同设备项目中分别记录；未执行的用例不计入耗时。`--list` 或其他未实际运行任何用例的命令不会创建或覆盖此报告。
 
@@ -47,35 +47,39 @@ Chat 多文件编辑场景使用共享开发模型 `vidaimock-e2e/zcode-tools` �
 
 | 目标             | 命令                                                                               |
 | ---------------- | ---------------------------------------------------------------------------------- |
-| 指定一个用例     | `bun run test:e2e -- test/e2e/chat-subagent.spec.ts:382 --project=desktop`         |
+| 指定一个用例     | `bun run test:e2e -- test/e2e/chat-subagent.spec.ts:382 --project=chat-desktop`    |
 | 指定多个文件     | `bun run test:e2e -- test/e2e/chat-subagent.spec.ts test/e2e/chat-receipt.spec.ts` |
 | 按名称筛选       | `bun run test:e2e -- --grep "发送回执"`                                            |
 | 只预览选中的用例 | 给上述命令追加 `--list`，不启动服务或浏览器                                        |
 
-`文件:行号` 指向 `test(...)` 声明。在支持两个设备项目的 Chat 用例中，省略 `--project` 会覆盖桌面和触控，指定 `--project=desktop` 或 `--project=galaxy-s9-plus` 只运行该项目。多个文件或行号可同时传入，PowerShell 不需要展开 glob。
+`文件:行号` 指向 `test(...)` 声明。在支持两个设备项目的 OMP Chat 用例中，省略 `--project` 会覆盖 `chat-desktop` 和 `galaxy-s9-plus`，指定其中一项只运行对应项目；AIReq 用例使用 `--project=desktop`。多个文件或行号可同时传入，PowerShell 不需要展开 glob。
 
-E2E 必须和开发者手工运行 `bun run dev` 走同一启动流程：同一前端、后端、真实 OMP SDK、默认模型与模型目录、官方本地 VidaiMock 及其开发场景配置，包括普通开发界面可用的 Task 能力。E2E 和手工开发都通过开发启动器使用整机共用的 `127.0.0.1:9337` 模型服务。不允许 Playwright 使用专用启动器、测试专用模型或 OMP 配置、专用 VidaiMock 配置或另起模型替身。真实浏览器按普通页面路径操作；AIReq 输入示例工号，个人 Chat 匿名打开。
+E2E 必须和开发者手工运行 `bun run dev`／`bun run dev:chat` 走同一启动流程：同一套前端源码、后端、真实 OMP SDK、默认开发模型与模型目录、官方本地 VidaiMock 及其开发场景配置，包括普通开发界面可用的 Task 能力。E2E 和手工开发都通过开发启动器使用整机共用的 `127.0.0.1:9337` 模型服务。不允许 Playwright 使用专用启动器、测试专用模型或 OMP 配置、专用 VidaiMock 配置或另起模型替身。真实浏览器按普通页面路径操作；AIReq 输入示例工号，OMP Chat 匿名打开。
 
 每轮隔离数据、工作区、用户和 OMP 配置根，以及离线云龙库与交接数据；开发启动器在隔离根生成与手工开发相同的 OMP 配置。红区讨论仍须使用隔离的开发模型完成，不使用生产凭据。除共用回环模型服务外，不连接、停止或覆盖开发者当前的应用实例，也不共用其状态或 ST 应用状态。可准备合成工作区文件、输入及独占的业务前置；业务操作仍通过普通界面或公开服务契约执行，不直接改写应用业务状态，不伪造实际业务响应。
 
 故障注入只作用于本轮独占环境。传输故障可延迟或丢弃真实帧、断开连接，不改写请求和响应内容；延迟送达浏览器的回执只验证 UI 待定，不等于暂停后端接纳、执行或提交。依赖故障限于隔离夹具，如定向改动合成离线云龙数据让真实 CLI 报错、隔离本例日志读取，或在本轮可丢弃的交接目录中触发真实文件发布失败。只回收本例临时变化，不整库回滚覆盖同期写入，不碰共享或生产数据，也不伪造服务结果。键盘与安全区专项只模拟浏览器提供的可视区和安全区信号。
 
-每个 Chat 功能 E2E 场景须在桌面和一个独立的 Android 触控 Chromium 上下文各完整执行并通过一次；AIReq 仅在桌面执行。参见 [Playwright 项目配置](../../playwright.config.ts)。
+每个 OMP Chat 功能 E2E 场景须在 `chat-desktop` 和一个独立的 Android 触控 Chromium 上下文 `galaxy-s9-plus` 各完整执行并通过一次；AIReq 仅在 `desktop` 执行。参见 [Playwright 项目配置](../../playwright.config.ts)。
 
-| Playwright 项目  | 设备配置                                                           | 用例                       |
-| ---------------- | ------------------------------------------------------------------ | -------------------------- |
-| `desktop`        | 1440 × 900 CSS 像素，非触控                                        | Chat 通用及桌面专项、AIReq |
-| `galaxy-s9-plus` | Playwright 原生 `Galaxy S9+`，320 × 658 CSS 像素，Android 触控模拟 | Chat 通用及触控专项        |
+| Playwright 项目  | 设备配置                                                           | 用例                                       |
+| ---------------- | ------------------------------------------------------------------ | ------------------------------------------ |
+| `desktop`        | 1440 × 900 CSS 像素，非触控，访问黄区实例                          | AIReq 黄区／红区用例，不含 `chat*.spec.ts` |
+| `chat-desktop`   | 1440 × 900 CSS 像素，非触控，访问 OMP Chat 实例                    | OMP Chat `/` 桌面用例及桌面专项            |
+| `galaxy-s9-plus` | Playwright 原生 `Galaxy S9+`，320 × 658 CSS 像素，Android 触控模拟 | OMP Chat `/` 触控用例及触控专项            |
 
-上下文配置在首次导航前设定，两端均使用同一 `bun run dev` 启动流程。设备有专有控件时，使用各端实际操作（如桌面输入区项目下拉与手机最近会话侧栏）验证相同业务结果。共享触控操作先确认控件已启用、完整位于可视区、位置稳定且点按位置实际命中，再以坐标点按，不借定位器自动滚动；需要滚动的列表先走明确的触控滑动。手机首开真实 Task 流程保留 `Galaxy S9+` 原生尺寸，只有边界专项调整视口（如 390 × 250、390 × 200 和短横屏），不新增设备项目。不能用桌面缩窗代替手机，也不能靠跳过、只生成报告或删除断言取得通过。
+上下文配置在首次导航前设定，各项目均使用同一隔离启动器启动对应产品实例（AIReq 使用 `dev`，OMP Chat 使用 `dev:chat`）。设备有专有控件时，使用各端实际操作（如桌面输入区项目下拉与手机最近会话侧栏）验证相同业务结果。共享触控操作先确认控件已启用、完整位于可视区、位置稳定且点按位置实际命中，再以坐标点按，不借定位器自动滚动；需要滚动的列表先走明确的触控滑动。手机首开真实 Task 流程保留 `Galaxy S9+` 原生尺寸，只有边界专项调整视口（如 390 × 250、390 × 200 和短横屏），不新增设备项目。不能用桌面缩窗代替手机，也不能靠跳过、只生成报告或删除断言取得通过。
 
 ### 规格与 E2E 用例映射
 
-这里按规格归组列出已编写的用例和明确的缺口。标题来自用例源码；括号注明适用的参数组。下表是静态映射，尚未执行，不代表用例通过或已取得运行证据。
+这里按规格归组列出已编写的用例和明确的缺口。标题来自用例源码；括号注明适用的参数组。下表是按规格整理的用例映射，不替代实际运行报告，也不表示各设备或平台均已通过。
 
 定向验收入口：
 
-- 个人 Chat 团队模式：[电脑和手机浏览器](../../test/e2e/chat-team.spec.ts)、[安卓 App](../../android-chat/e2e/team.spec.ts)和[原生会话 ST](../../test/st/chat-team.test.ts)。核对 `/team` 开关、任务投递、跨端状态、退出确认及原生历史恢复，息屏提醒由安卓模拟器单独验收。
+- OMP Chat 团队模式：[电脑和手机浏览器](../../test/e2e/chat-team.spec.ts)、[安卓 App](../../android-chat/e2e/team.spec.ts)和[原生会话 ST](../../test/st/chat-team.test.ts)。核对 `/team` 开关、任务投递、跨端状态、退出确认及原生历史恢复，息屏提醒由安卓模拟器单独验收。
+- 双产品三实例分区：[E2E 启动器](../../test/e2e/run.ts)、[Playwright 配置](../../playwright.config.ts)、[ST 启动器](../../test/st/launcher/backend.ts)和[ST 启动选项](../../test/st/launch-options.ts)为黄区、红区与 OMP Chat 分别分配端口和隔离根。[个人根页匿名可用](../../test/e2e/chat.spec.ts)（`chat-desktop`、`galaxy-s9-plus`）核对 OMP Chat `/` 不出现 AIReq 菜单或身份，旧 `/chat` 不接管页面；[ST 实际端口路由](../../test/st/http.test.ts)核对 AIReq 只公开团队连接、OMP Chat 只公开个人连接，另一产品私有方法、身份、订阅和发现不可用。AIReq 黄区、红区与 OMP Chat 可在同一台电脑分别或同时运行，各自使用独立的产品根、端口和根路径 `/`，不合并为二合一服务。
+- 自由讨论与个人 TUI 互通：[自由讨论 E2E](../../test/e2e/aireq-free-discussion.spec.ts)和[自由讨论 ST](../../test/st/free-discussion.test.ts)核对 AIReq 团队记录跨成员共享，且同账号同目录的部署账号 TUI 个人历史不被列出、恢复或写入；[个人共享历史 E2E](../../test/e2e/chat-shared-history.spec.ts)核对 OMP Chat 与真实 OMP TUI 轮流续写同一原生日志、占用时保留草稿，以及 AIReq 不能通过团队通道读取个人日志。
+- 交接与红区依据：[定版驱动交接 ST](../../test/st/catalogue.test.ts)、[排队交接 ST](../../test/st/queued-handoff.test.ts)、[方案与依据 ST](../../test/st/proposal.test.ts)以及[两区交接 E2E](../../test/e2e/aireq-sync.spec.ts)、[交付评审 E2E](../../test/e2e/aireq-delivery-review.spec.ts)覆盖定版触发、固定目录快照、发送状态、失败／未知核对、红区待落地、开发核对与历史依据保留；家庭 V1 定版 → V2 草稿 → V2 定版的手工核对步骤见[业务说明](../briefings/business-context-and-usage.md#建议的手工核对链路家庭双区)。
 
 - [账号跨标签同步与退出](../../test/e2e/aireq-entry-cross-tab.spec.ts)、[项目配置、成员与指令权限](../../test/e2e/aireq-settings-roles.spec.ts)。同一账号的多个标签仍分别维护页面目录和草稿。
 - [工作台增删需求](../../test/e2e/aireq-requirement-mutation.spec.ts)、[离线云龙命令](../../test/ut/engineering/clouddragon-mock-mutations.test.ts)、[业务权限与回执](../../test/st/requirement-mutations.test.ts)。删除接口**待正式确认**，离线结果不代表正式云龙支持。
@@ -140,7 +144,7 @@ E2E 必须和开发者手工运行 `bun run dev` 走同一启动流程：同一�
 | AIReq：[配置与保存](../../openspec/specs/aireq-tools-settings/spec.md#requirement-配置与保存)                                           | 模型从 SDK 目录移除后的执行时报错需要改变真实 SDK 目录或测试专用配置，按隔离约束不伪造。                                                                                                                                                                                                    |
 | 工作台与个人 Chat：设备能力 | 无可用相机时不把文件选择器当拍照。系统相机、输入法、安卓后台和锁屏通知单独取证，不以模拟浏览器通过代替。 |
 
-VidaiMock 的场景配置随普通开发入口提供。E2E 只选择共同场景已定义的输入及前置；需要新的模型行为时，加入同一份开发场景。开发者可按[手工复现步骤](../../README.md#开发联调)，用默认开发模型发送 `E2E delegate to child.`。该场景须实际调用 OMP 子代理并显示代理切换栏，工具结果必须来自真实执行；仅对已定义输入断言响应，不承诺任意文字都会触发 Task 或获得固定回复。
+VidaiMock 的场景配置随普通开发入口提供。E2E 只选择共同场景已定义的输入及前置；需要新的模型行为时，加入同一份开发场景。开发者可按[开发启动](../../README.md#开发启动)准备同一开发模型，用默认开发模型发送 `E2E delegate to child.`。该场景须实际调用 OMP 子代理并显示代理切换栏，工具结果必须来自真实执行；仅对已定义输入断言响应，不承诺任意文字都会触发 Task 或获得固定回复。
 
 普通开发环境通过 OMP 的 `task` 代理声明 `blocking: true`。连续委派时，父代理须收到前一个子代理的完成状态和实际回复才继续，分配通知不能当作执行结果。
 
@@ -152,9 +156,9 @@ VidaiMock 的场景配置随普通开发入口提供。E2E 只选择共同场景
 
 ### 显式启用：当前开发地址验收
 
-默认隔离 E2E 不覆盖开发者当前地址。只有显式指定可安全使用的真实开发 origin 和区时，才按[当前地址验收说明](live-dev-acceptance.md)单独验收：记录实例身份、黄区 Chat 在桌面和 Galaxy S9+ 的普通发送与真实 Task，以及安全可达的黄区需求／红区方案桌面入口和实际默认状态。[取证浏览器](../../test/live-dev/capture.ts)只记录所见页面，不判定通过，也不属于默认 E2E。不能安全使用实例或目标区时记为阻塞，不换用隔离地址报作通过。逐项结果写入 `.zcode-runtime/live-dev-acceptance/<运行标识>/result.md`，注明 origin、区、Playwright 项目、用例、通过／失败／阻塞和证据路径，证据文件放入同目录下的 `<区>-<项目>/`。物理手机、系统软键盘和 OEM 行为另行验收，不属于 Playwright 模拟。
+默认隔离 E2E 不覆盖开发者当前地址。只有显式指定可安全使用的真实开发 origin 和区时，才按[当前地址验收说明](live-dev-acceptance.md)单独验收：记录实例身份、OMP Chat 在 `chat-desktop` 和 Galaxy S9+ 的普通发送与真实 Task，以及安全可达的黄区需求／红区方案桌面入口和实际默认状态。[取证浏览器](../../test/live-dev/capture.ts)只记录所见页面，不判定通过，也不属于默认 E2E。不能安全使用实例或目标区时记为阻塞，不换用隔离地址报作通过。逐项结果写入 `.zcode-runtime/live-dev-acceptance/<运行标识>/result.md`，注明 origin、区、Playwright 项目、用例、通过／失败／阻塞和证据路径，证据文件放入同目录下的 `<区>-<项目>/`。物理手机、系统软键盘和 OEM 行为另行验收，不属于 Playwright 模拟。
 
-新增管理员验收见 [启动追加管理员 E2E](../../test/e2e/aireq-startup-administrators.spec.ts)：实际追加账号登录、白名单导入导出、项目角色添加删除、普通账号只读，以及未配置的另一部署区拒绝追加账号。启动参数、全项目权限与无参数配置撤销追加授权另由 [参数 UT](../../test/ut/server-ops/deployment-options.test.ts) 和 [权限 UT](../../test/ut/server-access/startup-administrators.test.ts) 覆盖。
+新增管理员验收见 [启动追加管理员 E2E](../../test/e2e/aireq-startup-administrators.spec.ts)：实际追加账号登录、白名单导入导出、项目角色添加删除、普通账号只读，以及未配置的另一部署区拒绝追加账号。产品根配置中的 `appendAdmins`、全项目权限与从配置移除后重启撤销授权另由[配置 UT](../../test/ut/server-ops/deployment-options.test.ts)和[权限 UT](../../test/ut/server-access/startup-administrators.test.ts)覆盖。
 
 ## React Hooks 检查
 
@@ -168,20 +172,22 @@ ST 走实际 HTTP、WebSocket 和二进制 Channel RPC，以业务规格及公�
 
 `bun run test:st:typecheck` 检查用例、ST 启动器及其后端启动支持代码，不启动服务。
 
-**自动启动（未设置 `ST_BASE_URL`）**：在仓库根目录运行 `bun run test:st`。先按[开发与产品入口](../../README.md#开发与产品入口)准备本平台的 OMP SDK ZIP，并按[下文](#不调用真实模型的后端联调)准备官方 VidaiMock。命令不启动 Vite：它把动态端口及本轮目录写入两份临时 YAML，以生产模式直接启动黄区和红区后端，并用 `--config` 分别指定对应文件，不读取或修改手工配置。端口避开 `9332`–`9337` 和现有监听端口。命令给测试进程设置 `ST_BASE_URL`、`ST_RED_BASE_URL` 和黄区共享 Chat 目录 `ST_SERVER_WORKSPACE`，并且仅为本轮独占的新交接目录和接收端设置 `ST_ISOLATED_RED_ZONE_SYNC=1`。`ST_WORK_DIRECTORY_ROOT` 固定为本轮临时根下的新路径。命令使用整机共用的 `127.0.0.1:9337` VidaiMock，不读取真实模型凭据。退出时只停止本轮启动的后端并清理本轮临时根，不停止共用模型或其他进程。自动启动在黄区独占工作区准备 Chat 目录和拒绝路径用的普通文件；Chat 的相对路径和绝对路径均使用该工作区。未指定文件和夹具清单时，使用本轮离线云龙目录、临时工作目录、文件、媒体和已发布技能进行定向验收。完整的两轮外部验收仍需单独准备业务数据。
+**自动启动（未设置 `ST_BASE_URL` 与 `ST_CHAT_BASE_URL`）**：在仓库根目录运行 `bun run test:st`。先按[快速开始](../../README.md#快速开始)准备本平台的 OMP SDK ZIP，并按[下文](#不调用真实模型的后端联调)准备官方 VidaiMock。命令不启动 Vite：它把动态端口及本轮隔离目录写入 `yellow.yaml`、`red.yaml`、`chat.yaml` 三份临时配置，分别以 `--config` 启动 AIReq 黄区后端、AIReq 红区后端和 OMP Chat 后端，不读取或修改手工配置。端口避开 `9332`–`9337` 和现有监听端口，三个实例的 API 端口互不重复。命令给测试进程设置 `ST_BASE_URL`、`ST_RED_BASE_URL`、`ST_CHAT_BASE_URL`、黄区共享工作区 `ST_SERVER_WORKSPACE`、个人工作区 `ST_CHAT_WORKSPACE`、`ST_ISOLATED_CHAT=1` 和 `ST_RESOURCES_FILE`，并且仅为本轮独占的新交接目录和接收端设置 `ST_ISOLATED_RED_ZONE_SYNC=1`。`ST_WORK_DIRECTORY_ROOT` 固定为本轮临时根下的新路径。命令使用整机共用的 `127.0.0.1:9337` VidaiMock，不读取真实模型凭据。退出时只停止本轮启动的三个后端并清理本轮临时根，不停止共用模型或其他进程。自动启动为 OMP Chat 独占工作区准备聊天目录和拒绝路径用的普通文件，个人 Chat 的相对路径和绝对路径均使用该工作区。未指定文件和夹具清单时，使用本轮离线云龙目录、临时工作目录、文件、媒体和已发布技能进行定向验收。完整的两轮外部验收仍需单独准备业务数据。
 
-**连接已启动实例（显式设置 `ST_BASE_URL`）**：先准备专用后端及业务夹具，再将 `ST_BASE_URL` 设为服务实际地址（如 `http://127.0.0.1:9436`），运行 `bun run test:st`。命令只连接配置的服务，不负责启动、停止或清理实例目录。可显式设置 `ST_WORK_DIRECTORY_ROOT` 指定外部共享文档目录；该目录须对服务端和测试进程均可读写。`ST_RED_BASE_URL` 可选，需要红区接收端的用例须配置该地址；只设置 `ST_RED_BASE_URL` 而不设置 `ST_BASE_URL` 无效。验收隔离交接时，仍须在确认目录和接收端均独占后显式设置 `ST_ISOLATED_RED_ZONE_SYNC=1`。ST 实例的 API 端口及同时启动的 Web 端口都必须避开 `9332`–`9337`，并与 E2E 的四个应用端口不同。
+**连接已启动实例（显式设置 `ST_BASE_URL` 或 `ST_CHAT_BASE_URL`）**：先准备专用后端及业务夹具，再将 `ST_BASE_URL` 设为 AIReq 实例实际地址（如 `http://127.0.0.1:9436`），`ST_CHAT_BASE_URL` 设为 OMP Chat 实例地址（如 `http://127.0.0.1:9435`）；只验证个人产品时可只设置 `ST_CHAT_BASE_URL`。运行 `bun run test:st`。命令只连接配置的服务，不负责启动、停止或清理实例目录。可显式设置 `ST_WORK_DIRECTORY_ROOT` 指定外部共享文档目录；该目录须对服务端和测试进程均可读写。`ST_RED_BASE_URL` 可选，需要红区接收端的用例须配置该地址；只设置 `ST_RED_BASE_URL` 而不设置 `ST_BASE_URL` 无效。个人全量验收还需独占的 `ST_CHAT_WORKSPACE` 与 `ST_ISOLATED_CHAT=1`。验收隔离交接时，仍须在确认目录和接收端均独占后显式设置 `ST_ISOLATED_RED_ZONE_SYNC=1`，并为红区设置 `ST_RED_BASE_URL`。三个实例的 API 端口及同时启动的 Web 端口都必须避开 `9332`–`9337` 且互不重复，并与 E2E 的应用端口不同；`ST_CHAT_BASE_URL` 不得复用 AIReq 实例端口。
 
-[自由讨论 ST](../../test/st/free-discussion.test.ts) 另开独占黄区后端，改写同一临时配置并重启，核对 讨论目录创建及普通文件冲突、启动管理员撤回、生产启动报告中的两项操作开关，以及原生日志与 IR、个人 Chat 的访问范围。
+[自由讨论 ST](../../test/st/free-discussion.test.ts) 另开独占 AIReq 与 OMP Chat 后端，改写临时配置并重启，核对自由讨论工作目录创建及普通文件冲突、`appendAdmins` 追加管理员重启撤销、`computer` 两项操作开关的报告、切换分区根后的配对隔离，以及同目录部署账号 TUI 历史和 OMP Chat 均不能读取或续写团队自由讨论记录。
 
 ST 使用专用应用实例和隔离的业务数据、工作区、OMP 配置、离线云龙库与交接目录，不复用手工或浏览器验收的应用状态。最近会话按全入口的活动排序，浏览器发消息会改变 ST 的排序前置；AIReq 的普通 CAS 写入也可能与对方的写入冲突。
 
 | 需要调整的项目 | 配置                                                                                                                                             |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 服务地址       | `ST_BASE_URL`、`ST_RED_BASE_URL`：自动启动模式由命令设置，连接已启动实例时按上文指定                                                             |
+| 服务地址       | `ST_BASE_URL`、`ST_RED_BASE_URL`、`ST_CHAT_BASE_URL`：自动启动模式由命令设置，连接已启动实例时按上文指定；只设置红区须同时设置 `ST_BASE_URL` |
 | 测试身份       | `ST_EMPLOYEE_ID`、`ST_OTHER_EMPLOYEE_ID`、`ST_TESTER_EMPLOYEE_ID`                                                                                |
 | 专用仓库与分支 | `ST_REPOSITORY_URL`、`ST_REPOSITORY_BRANCH`                                                                                                      |
 | 共享文档目录   | `ST_WORK_DIRECTORY_ROOT`：自动启动时固定使用本轮临时根下的新路径，不沿用环境中的值；连接已启动实例时可显式指定服务端和测试进程均可读写的外部挂载 |
+| 个人工作区     | `ST_CHAT_WORKSPACE`：自动启动时为本轮 OMP Chat 隔离工作区；连接已启动实例时须为被验证实例与测试进程共享的本地目录，配合 `ST_ISOLATED_CHAT=1` 使用 |
+| 隔离个人配置   | `ST_ISOLATED_CHAT=1`：声明被测 OMP Chat 使用隔离 VidaiMock OMP 配置；自动启动模式设置，连接已启动实例时必须由环境确认后才可设置 |
 | 等待时限       | `ST_TIMEOUT_MS` 默认 120000                                                                                                                      |
 | 文件与前置数据 | `ST_FILE_JSON`、`ST_FIXTURES_FILE`                                                                                                               |
 | 隔离红区同步   | `ST_ISOLATED_RED_ZONE_SYNC=1`：自动启动模式仅用于本轮自有环境；连接已启动实例时，仅在目录与接收端均专供本轮验收时显式设置                        |
@@ -216,7 +222,7 @@ ST 使用专用应用实例和隔离的业务数据、工作区、OMP 配置、�
 | 列配置         | 公开 RPC 校验列键、唯一性和排序列可见性；默认按创建时间降序的例外可用。首迁不覆盖服务端原值，同工号回读、不同工号隔离。前端 UT 验证旧布局迁移保留排序、按宽度和优先级决定可见列或保留手选列、筛选值及显示标签，以及按 Release 名称排序时未分配 IR 始终在末尾。配置写入使用专用测试身份。 |
 | IR 评论        | 评论列表的顺序、正文和可空 ID；错误归属拒绝，非空和长度约束生效。变更用例只在专用 IR 上添加、回读并删除本例自己的评论，不删除预存评论或 IR。                                                                                                                                             |
 | 主题           | 前端 UT 验证 AIReq 新页面默认钴蓝日间、当前页面选色即时生效、重连保留且刷新复位；广播不覆盖当前页面的主动选择，不持久化主题。ST 验证公开设置和广播的输入、回执及事件边界。                                                                                                               |
-| 红区同步       | 从指定 Release 发起，验证实际交接覆盖全部项目和未分配 Release 的 IR，包含完整原始描述和最新已定版的完整需求正文，只有草稿时不附正文，已有定版后再改稿仍传原定版；重复交接保留红区自有文件及快照未附带的文件。核对真实回执状态与计数。目标目录和接收端须专供本轮验收；不对共享真实目录执行，缺任一项即报告前置阻塞。                            |
+| 交接与依据     | `proposals.syncToRedZone` 以空参数从当前页面范围手动发起并固定接纳时完整目录，执行时读取各 IR 最近已定版正文；只覆盖全部项目和未分配 Release 的 IR，只有草稿时不附正文，已有定版后再改稿仍传原定版；核对独立编号、统计、`submitted`／`confirmed`／`failed`／`unknown` 状态、失败或未知不盲重发及恢复后以新编号发送最新有效包。红区核对接纳、正文落地、待落地项目、重复／同号异内容拒绝、正式需求依据核对与历史依据保留。`handoff.readStatus` 只读本区事实；目标目录和接收端须专供本轮验收，不对共享真实目录执行，缺任一项即报告前置阻塞。 |
 
 ### 不调用真实模型的后端联调
 
@@ -225,12 +231,22 @@ ST 使用专用应用实例和隔离的业务数据、工作区、OMP 配置、�
 - [Windows x64（ZIP）](https://github.com/vidaiUK/VidaiMock/releases/download/v0.4.0/vidaimock-windows-x64.zip)
 - [Linux x64（tar.gz）](https://github.com/vidaiUK/VidaiMock/releases/download/v0.4.0/vidaimock-linux-x64.tar.gz)
 
-常规联调和 E2E 都由 `bun run dev` 启动或复用整机共用的 `127.0.0.1:9337` VidaiMock，准备相同的开发 OMP 配置并运行后端；区和目录见[开发联调](../../README.md#开发联调)。退出应用不会停止后台模型进程；模型进程持续运行，直到手动停止。模型服务配置变更需要重启该模型实例，只重启应用无效。`bun run prod` 不管理 VidaiMock。
+常规联调和 E2E 都由 `bun run dev`／`bun run dev:chat` 启动或复用整机共用的 `127.0.0.1:9337` VidaiMock，准备相同的开发 OMP 配置并运行后端；实例和目录见[开发启动](../../README.md#开发启动)。退出应用不会停止后台模型进程；模型进程持续运行，直到手动停止。模型服务配置变更需要重启该模型实例，只重启应用无效。`bun run prod`／`bun run prod:chat` 不管理 VidaiMock。
 
-自动启动的 ST 为两区写入隔离的 OMP 配置，启动或复用同一个 VidaiMock。连接已启动实例时，需要模型的 ST 必须事先在运行用户的隔离 OMP 配置根中配置 `openai-completions`，将 `baseUrl` 指向 `http://127.0.0.1:9337/v1`。如果 ST 必须使用不同的场景配置，应安排独占验收，先等其他使用方停止使用模型服务，再受控地停止原模型实例并在同一地址启动所需配置；验收后恢复共同开发配置。不另开模型端口，ST 专用配置也不用于 E2E。工具调用、子代理、材料写入及交接由服务实际执行。缺少前置时报告阻塞，不退回其他后端或真实模型。
+自动启动的 ST 为黄区、红区和 OMP Chat 三个隔离实例分别写入 OMP 配置，并启动或复用同一个 VidaiMock。连接已启动实例时，需要模型的 ST 必须事先在各运行用户的隔离 OMP 配置根中配置 `openai-completions`，将 `baseUrl` 指向 `http://127.0.0.1:9337/v1`。如果 ST 必须使用不同的场景配置，应安排独占验收，先等其他使用方停止使用模型服务，再受控地停止原模型实例并在同一地址启动所需配置；验收后恢复共同开发配置。不另开模型端口，ST 专用配置也不用于 E2E。工具调用、子代理、材料写入及交接由服务实际执行。缺少前置时报告阻塞，不退回其他后端或真实模型。
 
 ### 完整 ST 验收
 
-完整验收使用已预备好业务夹具的外部测试环境，两轮均显式设置 `ST_BASE_URL`、`ST_RED_BASE_URL` 和 `ST_ISOLATED_RED_ZONE_SYNC=1`，使用同一套专用交接目录和接收端。对同一套服务进程连续执行两次完整的 `bun run test:st`，两轮之间不重启服务，不使用自动启动模式。每轮换独立的 `ST_FIXTURES_FILE`、运行标识和占用记录，使用不同的专用 IR 和项目夹具。由测试环境在开跑前备齐两轮所需资源，或在两轮之间由环境补齐并由 ST 通过 RPC 核验；测试不负责供应业务对象。
+完整验收使用已预备好业务夹具的外部测试环境，两轮均显式设置 `ST_BASE_URL`、`ST_RED_BASE_URL`、`ST_CHAT_BASE_URL`、`ST_ISOLATED_RED_ZONE_SYNC=1`、`ST_ISOLATED_CHAT=1` 及隔离的 `ST_CHAT_WORKSPACE`，使用同一套专用交接目录和接收端。对同一套黄区、红区和 OMP Chat 服务进程连续执行两次完整的 `bun run test:st`，两轮之间不重启服务，不使用自动启动模式。每轮换独立的 `ST_FIXTURES_FILE`、运行标识和占用记录，使用不同的专用 IR 和项目夹具。由测试环境在开跑前备齐两轮所需资源，或在两轮之间由环境补齐并由 ST 通过 RPC 核验；测试不负责供应业务对象。
 
 两轮须实际跑完完整套件才算验收完成。任一轮前置不具备，明确记录阻塞；第二轮阻塞时保留首轮实测结果，不把首轮、普通样例或跳过项算成两轮通过。验收记录注明服务及云龙／红区环境、每轮占用、通过、失败、跳过、阻塞和未覆盖项，以及测试拥有的配置恢复或约定终态。隔离验收不代替企业云龙或真实模型的专项验证。
+
+### 已取得的平台验证与未现场验收范围
+
+以下为本机或隔离环境中已取得的验证记录，不代替正式现场验收：
+- 使用 OMP SDK 19.8.6 构建的两款 Windows 安装 EXE 已在当前 Windows 电脑完成全新安装；重启并重新登录后，两款服务均无需手动启动即恢复各自入口。
+- OMP Chat 的局域网发现 UDP 已实际可达；Android 36 干净模拟器完成连接验证，不代表真机。
+- AIReq Linux 用户态离线 ZIP 在 CentOS 7.9 WSL2 环境中通过；真实 CentOS 7 目标机、NFS 挂载和断开 SSH 后的存活仍无现场证据。
+- 公司模式缺少 CloudDragon CLI 时工作台仍可打开并查阅本地已保存内容，但云龙目录读取失败会显示提示，且不会自动切换到离线模拟；恢复 CLI 或网络后刷新项目即可继续。
+
+仍未取得现场证据的范围包括：公司正式云龙与实际 GreeneTransClient 单向投递及红区落点、正式云龙删除能力、CentOS 7 目标机与真实 NFS／SSH 现场、Android 真机连接及锁屏后台提醒、锁屏桌面输入与真实模型效果。上述记录不能作为这些现场项目的通过结论。

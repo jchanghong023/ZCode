@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ServiceCollection } from "@zcode/services";
 import { FREE_DISCUSSION_PROTOCOL } from "@zcode/services/zcode-agent";
-import { createHttpServer, type HttpServerOptions } from "../../../packages/server/src/http.js";
+import { createAIReqHttpServer } from "../../../packages/server/src/aireq/http.js";
+import { createChatHttpServer } from "../../../packages/server/src/chat/http.js";
 
 interface CapturedServeOptions {
   fetch: (request: Request, server: unknown) => Promise<Response> | Response;
@@ -14,7 +15,8 @@ const VALID_UUID = "123e4567-e89b-42d3-a456-426614174000";
 // Built-in administrator identifier from the service contract; not a real person.
 const ADMIN_EMPLOYEE = "g00000000";
 
-let captured: CapturedServeOptions | undefined;
+let aireq: CapturedServeOptions;
+let chat: CapturedServeOptions;
 const upgradeMock = vi.fn((..._args: unknown[]) => false);
 const download = vi.fn(
   async (id: string): Promise<Response | undefined> =>
@@ -25,28 +27,28 @@ const fakeServer = {
   upgrade: (...args: unknown[]) => upgradeMock(...args),
 };
 
-function request(path: string, init?: RequestInit): Promise<Response> {
-  if (!captured) throw new Error("server was not created");
-  return Promise.resolve(captured.fetch(new Request(`http://127.0.0.1${path}`, init), fakeServer));
+function request(path: string, init?: RequestInit, listener = aireq): Promise<Response> {
+  return Promise.resolve(listener.fetch(new Request(`http://127.0.0.1${path}`, init), fakeServer));
 }
 
 const originalServe = Bun.serve;
 const bunMutable = Bun as unknown as { serve: unknown };
 
 beforeAll(() => {
+  const listeners: CapturedServeOptions[] = [];
   bunMutable.serve = (options: CapturedServeOptions) => {
-    captured = options;
+    listeners.push(options);
     return { port: 4567 };
   };
-  const options: HttpServerOptions = {
-    host: "127.0.0.1",
-    port: 0,
-    chatServices: new ServiceCollection(),
+  const options = { host: "127.0.0.1", port: 0, downloadPublishedFile: download };
+  createAIReqHttpServer(new ServiceCollection(), {
+    ...options,
     discussionServices: new ServiceCollection(),
-    downloadPublishedFile: download,
     discussionDirectory: "/nonexistent/discussion-fixture",
-  };
-  createHttpServer(new ServiceCollection(), options);
+  });
+  createChatHttpServer(new ServiceCollection(), options);
+  aireq = listeners[0]!;
+  chat = listeners[1]!;
 });
 
 afterAll(() => {
@@ -215,18 +217,30 @@ describe("createHttpServer routes (serve stubbed, no port bound)", () => {
   });
 
   it("validates /ws/chat client ids and attempts upgrade only for opaque ids", async () => {
-    expect((await request("/ws/chat?clientId=not-a-uuid")).status).toBe(400);
-    expect((await request(`/ws/chat?clientId=${VALID_UUID}&extra=1`)).status).toBe(400);
-    expect((await request(`/ws/chat?clientId=${VALID_UUID}&clientId=${VALID_UUID}`)).status).toBe(
+    expect((await request("/ws/chat?clientId=not-a-uuid", undefined, chat)).status).toBe(400);
+    expect((await request(`/ws/chat?clientId=${VALID_UUID}&employeeId=${ADMIN_EMPLOYEE}`, undefined, chat)).status).toBe(400);
+    expect((await request(`/ws/chat?clientId=${VALID_UUID}&clientId=${VALID_UUID}`, undefined, chat)).status).toBe(
       400,
     );
     upgradeMock.mockClear();
-    const res = await request(`/ws/chat?clientId=${VALID_UUID}`);
+    const res = await request(`/ws/chat?clientId=${VALID_UUID}`, undefined, chat);
     expect(res.status).toBe(400);
     expect(await res.text()).toBe("WebSocket upgrade required");
     expect(upgradeMock).toHaveBeenCalledTimes(1);
     const upgradeCall = upgradeMock.mock.calls[0] as unknown[];
     expect(upgradeCall[1]).toMatchObject({ data: { kind: "chat", clientId: VALID_UUID } });
+  });
+
+  it("does not offer the other product's channel or the withdrawn page", async () => {
+    upgradeMock.mockClear();
+    const upgrade = { headers: { Upgrade: "websocket" } };
+    expect((await request(`/ws/chat?clientId=${VALID_UUID}`, upgrade)).status).toBe(404);
+    expect((await request(`/ws?employeeId=${ADMIN_EMPLOYEE}&clientId=${VALID_UUID}`, upgrade, chat)).status).toBe(404);
+    for (const listener of [aireq, chat]) {
+      expect((await request("/chat", undefined, listener)).status).toBe(404);
+      expect((await request("/chat/", undefined, listener)).status).toBe(404);
+    }
+    expect(upgradeMock).not.toHaveBeenCalled();
   });
 
   it("falls through to 404 for unknown paths while keeping security headers", async () => {

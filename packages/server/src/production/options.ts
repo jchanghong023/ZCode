@@ -1,46 +1,35 @@
-import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN } from "@zcode/services/aireq";
-import { access, constants, mkdir, readFile, realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isMap, isScalar, parseDocument, visit } from "yaml";
-import { z } from "zod";
-import { StartupError } from "./startup-diagnostics.js";
+import { access, constants, mkdir, realpath, stat } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import {
+  configError,
+  type ConfigValues,
+  deploymentModeSchema,
+  errorCode,
+  initializeConfig,
+  isWithin,
+  parseConfig,
+  physicalPath,
+  type Product,
+  productConfigPath,
+  productSchema,
+  readConfig,
+  replaceConfig,
+  resolveProductRoot,
+  zoneSchema,
+} from "./product-config.js";
+import { type DiagnosticContext, StartupError } from "./startup-diagnostics.js";
 
-const text = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((value) => !value.includes("\0") && !/[\r\n]/.test(value));
-const port = z
-  .int()
-  .min(1)
-  .max(65535)
-  .refine((value) => value !== 9337);
-const schema = z.strictObject({
-  zone: z.enum(["yellow", "red"]).default("yellow"),
-  host: text.refine((value) => !/[\s/\\]/.test(value)).default("0.0.0.0"),
-  apiPort: port.optional(),
-  webPort: port.optional(),
-  dataDir: text.optional(),
-  workspace: text.optional(),
-  // 与 SDK normalizeProfileName 一致，在启动 Vite 或注册系统服务前拒绝非法名称。
-  profile: text
-    .refine(
-      (name) =>
-        /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name) &&
-        !name.endsWith(".") &&
-        !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/.test(name),
-    )
-    .optional(),
-  computer: z.boolean().optional(),
-  useClouddragon: z.boolean().default(false),
-  appendAdmins: z
-    .array(z.string().trim().toLowerCase().regex(AIREQ_EMPLOYEE_ACCOUNT_PATTERN))
-    .default([]),
-});
+export { physicalPath, type Product, productConfigPath, resolveProductRoot } from "./product-config.js";
 
-type Zone = z.infer<typeof schema>["zone"];
+type Zone = NonNullable<ConfigValues["zone"]>;
+type Environment = NonNullable<ConfigValues["mode"]>;
+type LaunchMode = "dev" | "prod" | "offline";
+
 export interface Deployment {
   configPath: string;
+  product?: Product;
+  productRoot?: string;
+  mode?: Environment;
   zone: Zone;
   host: string;
   port: number;
@@ -49,6 +38,8 @@ export interface Deployment {
   workspace: string;
   discussionDirectory: string;
   exchange: string;
+  transferTool?: string;
+  transferLog?: string;
   developmentRoot?: string;
   profile?: string;
   computer: boolean;
@@ -56,182 +47,308 @@ export interface Deployment {
   appendAdmins: string[];
 }
 
-const oldFlags = new Map(
-  Object.entries({
-    "-P": "profile",
-    "--profile": "profile",
-    "--zone": "zone",
-    "--host": "host",
-    "--apiPort": "apiPort",
-    "--webPort": "webPort",
-    "--workspace": "workspace",
-    "--computer": "computer",
-    "--data-dir": "dataDir",
-    "--append-admin": "appendAdmins",
-    "--use-clouddragon": "useClouddragon",
-  }),
-);
+interface DeploymentArgs {
+  help: boolean;
+  config?: string;
+  root?: string;
+  product?: Product;
+  zone?: Zone;
+  mode?: Environment;
+}
 
-export function parseDeploymentArgs(args: string[]) {
-  let help = false;
-  let config: string | undefined;
+const oldFlags = new Map(Object.entries({
+  "-P": "profile",
+  "--profile": "profile",
+  "--host": "host",
+  "--apiPort": "apiPort",
+  "--webPort": "webPort",
+  "--workspace": "workspace",
+  "--computer": "computer",
+  "--data-dir": "dataDir",
+  "--append-admin": "appendAdmins",
+  "--use-clouddragon": "useClouddragon",
+}));
+
+function invalidArgs(message: string): never {
+  throw new StartupError("invalid-cli-arguments", message, { commandExit: 2 });
+}
+
+const usage = "[--root <路径> | --config <内部配置路径>] [--product aireq|omp-chat] [--zone yellow|red] [--mode company|home]";
+
+export function parseDeploymentArgs(args: string[]): DeploymentArgs {
+  const parsed: DeploymentArgs = { config: undefined, help: false };
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (!help && (arg === "--help" || arg === "-h")) {
-      help = true;
+    const flag = args[i]!;
+    if (!parsed.help && (flag === "--help" || flag === "-h")) {
+      parsed.help = true;
       continue;
     }
-    if (arg === "--config" && !config && args[i + 1]?.trim() && !args[i + 1]!.startsWith("-")) {
-      config = args[++i];
-      continue;
-    }
-    const flag = arg.split("=", 1)[0]!;
-    const field = oldFlags.get(flag);
-    if (field)
-      throw new StartupError(
-        "invalid-cli-arguments",
-        `不再支持 ${flag}，请在配置文件中设置 ${field}，启动仅支持 --config <路径>。`,
-      );
-    throw new StartupError(
-      "invalid-cli-arguments",
-      "仅支持一次 --config <路径>，不能省略路径或追加参数。",
-    );
+    const field = oldFlags.get(flag.split("=", 1)[0]!);
+    if (field) invalidArgs(`不再支持 ${flag}，请在配置文件中设置 ${field}。`);
+    const value = args[i + 1];
+    if (value?.trim() && !value.startsWith("-") && !value.includes("\0") && !/[\r\n]/.test(value)) {
+      if (flag === "--config" && parsed.config === undefined) parsed.config = value;
+      else if (flag === "--root" && parsed.root === undefined) parsed.root = value;
+      else if (flag === "--product" && parsed.product === undefined && productSchema.safeParse(value).success)
+        parsed.product = value as Product;
+      else if (flag === "--zone" && parsed.zone === undefined && zoneSchema.safeParse(value).success)
+        parsed.zone = value as Zone;
+      else if (flag === "--mode" && parsed.mode === undefined && deploymentModeSchema.safeParse(value).success)
+        parsed.mode = value as Environment;
+      else invalidArgs(`无效或重复的启动参数。用法：${usage}。`);
+      i++;
+    } else invalidArgs(`无效或缺少启动参数。用法：${usage}。`);
   }
-  return { config, help };
+  if (parsed.config !== undefined && parsed.root !== undefined)
+    invalidArgs("不能同时使用 --config 和 --root。");
+  if (parsed.product === "omp-chat" && (parsed.zone !== undefined || parsed.mode !== undefined))
+    invalidArgs("OMP Chat 不接受 --zone 或 --mode。");
+  return parsed;
 }
 
 export function resolveConfigPath(config: string | undefined, base: string) {
   return config === undefined ? resolve(base, "aireq.yaml") : resolve(config);
 }
 
-export function developmentPaths(developmentRoot: string, zone: Zone) {
-  const sandbox = resolve(developmentRoot, zone);
+export function developmentPaths(developmentRoot: string, instance: Zone | "chat") {
+  const sandbox = resolve(developmentRoot, instance);
   return {
     sandbox,
     data: join(sandbox, "data"),
     home: join(sandbox, "home"),
     workspace: join(sandbox, "workspace"),
     configRoot: join(sandbox, "omp"),
-    exchange: resolve(developmentRoot, "exchange"),
+    exchange: instance === "chat" ? join(sandbox, "exchange") : resolve(developmentRoot, "exchange"),
   };
 }
 
-async function readConfig(path: string) {
-  let source: string;
-  try {
-    source = new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path));
-  } catch (cause) {
-    throw new StartupError(
-      "config-unreadable",
-      `${path}：无法读取 UTF-8 配置。请检查 aireq.yaml 路径和读取权限。`,
-      { cause },
-    );
-  }
-  const doc = parseDocument(source, { prettyErrors: true, strict: true, uniqueKeys: true });
-  const problem = doc.errors[0] ?? doc.warnings[0];
-  if (problem) {
-    const pos = problem.linePos?.[0];
-    const reason = problem.code === "DUPLICATE_KEY" ? "重复键" : "语法或标签错误";
-    // 解析器的完整 message 包含原始行，可能泄漏误填的凭据。
-    throw new StartupError(
-      problem.code === "DUPLICATE_KEY" ? "duplicate-yaml-key" : "invalid-yaml",
-      `${path}:${pos?.line ?? 1}:${pos?.col ?? 1}：YAML ${reason}。`,
-    );
-  }
-  if (!isMap(doc.contents)) throw new StartupError("invalid-yaml", `${path}：需要单个 YAML 映射。`);
-  visit(doc, {
-    Node(_, node) {
-      if (node.tag || node.anchor)
-        throw new StartupError("invalid-yaml", `${path}：不支持 YAML 标签或锚点。`);
-    },
-    Alias() {
-      throw new StartupError("invalid-yaml", `${path}：不支持 YAML 别名。`);
-    },
-    Pair(_, pair) {
-      if (!isScalar(pair.key) || typeof pair.key.value !== "string")
-        throw new StartupError("invalid-configuration", `${path}：字段名必须是字符串。`);
-    },
-  });
-  const result = schema.safeParse(doc.toJS());
-  if (!result.success) {
-    const issue = result.error.issues[0]!;
-    const field = issue.code === "unrecognized_keys" ? issue.keys.join(", ") : issue.path.join(".");
-    const hint =
-      field === "apiPort" || field === "webPort"
-        ? "端口须为 1–65535 的整数，9337 保留给 VidaiMock"
-        : "未知字段或无效值";
-    throw new StartupError("invalid-configuration", `${path}：${field} ${hint}。`);
-  }
-  return result.data;
+interface ConfigTarget {
+  configPath: string;
+  product?: Product;
+  productRoot?: string;
+  developmentRoot?: string;
+  zone?: Zone;
+  mode?: Environment;
 }
 
-// 不创建目录；即使末级还不存在，也要识别上层指向程序目录的链接。
-export async function physicalPath(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch (error) {
-    const parent = dirname(path);
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === path) throw error;
-    return join(await physicalPath(parent), basename(path));
-  }
-}
+const teamFields = ["zone", "mode", "useClouddragon", "appendAdmins", "exchange", "transferTool", "transferLog", "redApiPort", "redWebPort", "redWorkspace"] as const;
 
-export async function loadDeployment(
-  configPath: string,
-  mode: "dev" | "prod" | "offline",
-  base: string,
-): Promise<Deployment> {
-  const values = await readConfig(configPath);
-  const { zone, host, useClouddragon } = values;
+function projectConfig(values: ConfigValues, launchMode: LaunchMode, base: string, target: ConfigTarget): Deployment {
+  const { configPath, productRoot } = target;
+  if (target.product && values.product && values.product !== target.product)
+    configError(configPath, "product 与启动产品不一致");
+  const product = target.product ?? values.product ?? "aireq";
+  const chat = product === "omp-chat";
+  if (chat) {
+    const field = teamFields.find((key) => values[key] !== undefined);
+    if (field) configError(configPath, `OMP Chat 不接受 ${field}`);
+    if (target.zone || target.mode) invalidArgs("OMP Chat 不接受 --zone 或 --mode。");
+  }
+
+  const dev = launchMode === "dev";
+  const offline = launchMode === "offline";
+  const managed = productRoot !== undefined;
+  const mode = chat ? undefined : target.mode ?? values.mode ?? (managed ? dev ? "home" : "company" : undefined);
+  const home = mode === "home";
+  const zone = target.zone ?? values.zone ?? (managed && !chat && !home && !dev && process.platform === "linux" ? "red" : "yellow");
   const local = zone === "yellow";
-  const dev = mode === "dev";
-  const offline = mode === "offline";
+  if (managed && offline && process.platform === "linux" && (chat || local || home))
+    configError(configPath, "Linux 离线版只支持 AIReq 公司红区");
+  if (values.useClouddragon && (!local || home))
+    configError(configPath, home ? "家庭模式不支持 useClouddragon: true" : "红区不支持 useClouddragon: true");
+  if (!home && (values.redApiPort !== undefined || values.redWebPort !== undefined || values.redWorkspace !== undefined))
+    configError(configPath, "redApiPort、redWebPort 和 redWorkspace 仅用于家庭模式");
+  if (home && (values.transferTool !== undefined || values.transferLog !== undefined))
+    configError(configPath, "家庭模式不使用 transferTool 或 transferLog");
+  if (managed && values.dataDir !== undefined)
+    configError(configPath, "产品数据目录由 --root 决定，不接受 dataDir");
+  if (offline && !managed && !values.dataDir)
+    configError(configPath, "离线程序必须指定 dataDir");
+
+  const singlePort = offline || (managed && !dev);
+  if (singlePort && (values.webPort !== undefined || values.redWebPort !== undefined))
+    configError(configPath, "单端口部署不接受 webPort 或 redWebPort");
+  const yellowPort = values.apiPort ?? (dev ? 9334 : 9336);
+  const redPort = values.redApiPort ?? (dev ? 9434 : 9436);
+  const yellowWeb = singlePort ? yellowPort : values.webPort ?? (dev ? 9332 : 9335);
+  const redWeb = singlePort ? redPort : values.redWebPort ?? (dev ? 9432 : 9435);
+  const chatPort = values.apiPort ?? (dev ? 9534 : 9335);
+  const port = chat ? chatPort : home && !local ? redPort : yellowPort;
+  const webPort = chat ? singlePort ? chatPort : values.webPort ?? (dev ? 9532 : 9535) : home && !local ? redWeb : yellowWeb;
+  if (home) {
+    const ports = singlePort ? [yellowPort, redPort] : [yellowPort, redPort, yellowWeb, redWeb];
+    if (new Set(ports).size !== ports.length)
+      configError(configPath, "家庭两区的 apiPort、redApiPort、webPort、redWebPort 不能冲突");
+  } else if (!singlePort && port === webPort) configError(configPath, "apiPort 与 webPort 不能相同");
+
+  const developmentRoot = dev ? target.developmentRoot ?? resolve(dirname(configPath), ".zcode-runtime/dev") : undefined;
+  const instance = chat ? "chat" : zone;
+  const paths = developmentRoot ? developmentPaths(developmentRoot, instance) : undefined;
   const fromFile = (value: string) => resolve(dirname(configPath), value);
-  if (!local && useClouddragon)
-    throw new StartupError("invalid-configuration", `${configPath}：红区不支持 useClouddragon: true。`);
-  if (offline && values.webPort !== undefined)
-    throw new StartupError("invalid-configuration", `${configPath}：离线程序不接受 webPort。`);
-  const port = values.apiPort ?? (dev ? 9334 : 9336);
-  const webPort = offline ? port : (values.webPort ?? (dev ? 9332 : 9335));
-  if (!offline && port === webPort)
-    throw new StartupError("invalid-configuration", `${configPath}：apiPort 与 webPort 不能相同。`);
-  if (offline && !values.dataDir)
-    throw new StartupError("invalid-configuration", `${configPath}：离线程序必须指定 dataDir。`);
-  if (dev) {
-    const ignored = (["profile", "computer", "dataDir", "workspace"] as const).filter(
-      (key) => values[key] !== undefined,
-    );
-    if (ignored.length)
-      process.stderr.write(`${configPath}：开发模式忽略 ${ignored.join(", ")}。\n`);
-  }
-  const developmentRoot = dev ? resolve(dirname(configPath), ".zcode-runtime/dev") : undefined;
-  const paths = developmentRoot ? developmentPaths(developmentRoot, zone) : undefined;
-  const root =
-    paths?.data ??
-    (values.dataDir ? fromFile(values.dataDir) : resolve(base, ".zcode-runtime", zone));
-  if (offline) {
-    const rel = relative(await physicalPath(base), await physicalPath(root));
-    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`))
-      throw new StartupError("invalid-configuration", `${configPath}：dataDir 必须位于程序目录之外。`);
-  }
-  const workspace =
-    paths?.workspace ?? (values.workspace ? fromFile(values.workspace) : join(root, "workspace"));
+  const root = paths?.data ?? (productRoot ? chat ? productRoot : join(productRoot, zone) : values.dataDir ? fromFile(values.dataDir) : resolve(base, ".zcode-runtime", instance));
+  const workspaceSetting = home && !local ? values.redWorkspace : values.workspace;
+  const workspace = paths?.workspace ?? (workspaceSetting ? fromFile(workspaceSetting) : join(root, "workspace"));
+  const exchange = chat ? "" : paths?.exchange ?? (values.exchange ? fromFile(values.exchange) : home ? join(productRoot ?? dirname(configPath), "exchange") : join(root, local ? "outbox" : "inbox"));
+  if (home && managed && !dev && (
+    !isWithin(productRoot, exchange) || exchange === productRoot ||
+    isWithin(join(productRoot, "yellow"), exchange) || isWithin(join(productRoot, "red"), exchange)
+  )) configError(configPath, "家庭 exchange 必须位于产品根内，并独立于 yellow 和 red");
+
   return {
-    configPath,
-    zone,
-    host,
-    port,
-    webPort,
-    root,
-    workspace,
-    developmentRoot,
+    configPath, product, productRoot, mode, zone, host: values.host, port, webPort,
+    root, workspace, developmentRoot,
     discussionDirectory: join(root, "discussion"),
-    exchange: paths?.exchange ?? join(root, local ? "outbox" : "inbox"),
+    exchange,
+    transferTool: values.transferTool ? fromFile(values.transferTool) : undefined,
+    transferLog: values.transferLog ? fromFile(values.transferLog) : undefined,
     profile: dev ? undefined : values.profile,
-    computer: !dev && (values.computer ?? true),
-    cloud: !local ? "disabled" : useClouddragon ? "real" : "mock",
-    appendAdmins: [...new Set(values.appendAdmins)],
+    computer: !dev && (values.computer ?? process.platform === "win32"),
+    cloud: chat || !local ? "disabled" : home ? "mock" : mode === "company" ? values.useClouddragon === false ? "disabled" : "real" : values.useClouddragon ? "real" : "mock",
+    appendAdmins: values.appendAdmins ? [...new Set(values.appendAdmins)] : [],
   };
+}
+
+async function checkDirectory(path: string, configPath: string, field: string): Promise<string> {
+  try {
+    const physical = await physicalPath(path);
+    const info = await stat(physical).catch((error: unknown) => {
+      if (errorCode(error) !== "ENOENT") throw error;
+      return undefined;
+    });
+    if (info && !info.isDirectory()) configError(configPath, `${field} 必须是目录：${path}`);
+    return physical;
+  } catch (cause) {
+    if (cause instanceof StartupError) throw cause;
+    throw new StartupError("invalid-configuration", `${configPath}：无法定位 ${field}：${path}。`, { cause });
+  }
+}
+
+async function validatePaths(deployment: Deployment, launchMode: LaunchMode, base: string) {
+  const { root, productRoot, configPath, exchange, mode, workspace, discussionDirectory, product } = deployment;
+  if (productRoot === undefined) {
+    if (launchMode === "offline" && isWithin(await physicalPath(base), await physicalPath(root)))
+      configError(configPath, "dataDir 必须位于程序目录之外");
+    return;
+  }
+  const actual = await checkDirectory(root, configPath, "数据目录");
+  if (actual !== root) configError(configPath, "分区数据目录不能使用链接");
+  await checkDirectory(workspace, configPath, "workspace");
+  if (product === "aireq") {
+    if (await checkDirectory(discussionDirectory, configPath, "自由讨论工作目录") !== discussionDirectory)
+      configError(configPath, "自由讨论工作目录不能使用链接");
+    const physical = await checkDirectory(exchange, configPath, "exchange");
+    if (mode === "home" && launchMode !== "dev" && physical !== exchange)
+      configError(configPath, "家庭 exchange 不能使用链接");
+  }
+}
+
+function warnIgnoredConfig(values: ConfigValues, mode: LaunchMode, configPath: string) {
+  if (mode !== "dev") return;
+  const ignored = (["profile", "computer", "dataDir", "workspace", "redWorkspace", "exchange"] as const)
+    .filter((key) => values[key] !== undefined);
+  if (ignored.length) process.stderr.write(`${configPath}：开发模式忽略 ${ignored.join(", ")}。\n`);
+}
+
+async function readInternal(configPath: string, mode: LaunchMode, base: string, target: Omit<ConfigTarget, "configPath"> = {}) {
+  const values = await readConfig(configPath);
+  const deployment = projectConfig(values, mode, base, { ...target, configPath });
+  await validatePaths(deployment, mode, base);
+  warnIgnoredConfig(values, mode, configPath);
+  return deployment;
+}
+
+export async function loadDeployment(configPath: string, mode: LaunchMode, base: string): Promise<Deployment> {
+  return readInternal(resolve(configPath), mode, base);
+}
+
+async function managedTarget(parsed: DeploymentArgs, mode: LaunchMode, base: string, product: Product): Promise<ConfigTarget> {
+  const dev = mode === "dev";
+  const developmentRoot = dev ? resolve(base, ".zcode-runtime/dev") : undefined;
+  // 开发实例从不继承用户的正式产品根，未指定时只使用项目自己的沙箱。
+  const productRoot = await resolveProductRoot(parsed.root ?? (dev ? resolve(base, ".zcode-runtime/dev-config", product) : undefined), product, dev ? undefined : base);
+  return {
+    product, productRoot, configPath: productConfigPath(productRoot, product),
+    developmentRoot: dev && parsed.root ? productRoot : developmentRoot,
+    zone: parsed.zone, mode: parsed.mode,
+  };
+}
+
+function selectProduct(parsed: DeploymentArgs, product?: Product): Product {
+  if (product && parsed.product && product !== parsed.product)
+    invalidArgs("--product 与程序产品不一致。");
+  const selected = product ?? parsed.product ?? "aireq";
+  if (selected === "omp-chat" && (parsed.zone || parsed.mode))
+    invalidArgs("OMP Chat 不接受 --zone 或 --mode。");
+  return selected;
+}
+
+async function readResolved(
+  args: string[], mode: LaunchMode, base: string, product: Product | undefined, initialize: boolean,
+  onTarget?: (context: DiagnosticContext) => void,
+): Promise<Deployment> {
+  const parsed = parseDeploymentArgs(args);
+  const selected = selectProduct(parsed, product);
+  if (parsed.config) {
+    return readInternal(resolveConfigPath(parsed.config, base), mode, base, {
+      product: product ?? parsed.product,
+      zone: parsed.zone, mode: parsed.mode,
+    });
+  }
+  const target = await managedTarget(parsed, mode, base, selected);
+  onTarget?.({ product: selected, productRoot: target.productRoot, zone: target.zone });
+  let values: ConfigValues;
+  try {
+    values = await readConfig(target.configPath, true);
+  } catch (error) {
+    if (!initialize || !(error instanceof StartupError) || error.reason !== "config-unreadable" || errorCode(error.cause) !== "ENOENT") throw error;
+    const deployment = projectConfig(parseConfig(`product: ${selected}\n`, target.configPath), mode, base, target);
+    // 首启选中的公司区域和家庭模式落盘；家庭两区共用一份配置且默认入口为黄区。
+    const settings = deployment.mode ? `mode: ${deployment.mode}\nzone: ${deployment.mode === "home" ? "yellow" : deployment.zone}\n` : "";
+    await validatePaths(deployment, mode, base);
+    await initializeConfig(target.configPath, `product: ${selected}\n${settings}`);
+    values = await readConfig(target.configPath, true);
+  }
+  const deployment = projectConfig(values, mode, base, target);
+  await validatePaths(deployment, mode, base);
+  warnIgnoredConfig(values, mode, target.configPath);
+  return deployment;
+}
+
+export function resolveDeployment(
+  args: string[], mode: LaunchMode, base: string, product?: Product,
+  onTarget?: (context: DiagnosticContext) => void,
+): Promise<Deployment> {
+  return readResolved(args, mode, base, product, true, onTarget);
+}
+
+export function readDeploymentConfig(args: string[], mode: LaunchMode, base: string, product?: Product): Promise<Deployment> {
+  return readResolved(args, mode, base, product, false);
+}
+
+async function evaluateCandidate(args: string[], mode: LaunchMode, base: string, source: string, product?: Product) {
+  const parsed = parseDeploymentArgs(args);
+  if (parsed.config) invalidArgs("配置管理只接受产品根，不接受 --config。");
+  const target = await managedTarget(parsed, mode, base, selectProduct(parsed, product));
+  const values = parseConfig(source, target.configPath);
+  const saved = projectConfig(values, mode, base, { ...target, zone: undefined, mode: undefined });
+  await validatePaths(saved, mode, base);
+  if (saved.mode === "home") {
+    const other = projectConfig(values, mode, base, { ...target, mode: "home", zone: saved.zone === "yellow" ? "red" : "yellow" });
+    await validatePaths(other, mode, base);
+  }
+  const deployment = projectConfig(values, mode, base, target);
+  await validatePaths(deployment, mode, base);
+  return deployment;
+}
+
+export function validateDeploymentConfig(args: string[], mode: LaunchMode, base: string, source: string, product?: Product): Promise<Deployment> {
+  return evaluateCandidate(args, mode, base, source, product);
+}
+
+export async function saveDeploymentConfig(args: string[], mode: LaunchMode, base: string, source: string, product?: Product): Promise<Deployment> {
+  const deployment = await evaluateCandidate(args, mode, base, source, product);
+  await replaceConfig(deployment.configPath, source);
+  return deployment;
 }
 
 export async function prepareWorkingDirectory(path: string, label: string): Promise<string> {
@@ -247,15 +364,12 @@ export async function prepareWorkingDirectory(path: string, label: string): Prom
 }
 
 export async function prepareDirectories(config: Deployment) {
-  config.discussionDirectory = await prepareWorkingDirectory(
-    config.discussionDirectory,
-    "自由讨论工作目录",
-  );
+  if (config.product !== "omp-chat") {
+    config.discussionDirectory = await prepareWorkingDirectory(config.discussionDirectory, "自由讨论工作目录");
+  }
   await prepareWorkingDirectory(config.workspace, "工作目录");
 }
 
-const usage = "[--config <路径>]（默认 aireq.yaml，首次启动请复制 aireq.example.yaml）";
 export const productionHelp = `prod ${usage}`;
 export const developmentHelp = `dev ${usage}`;
-export const offlineHelp =
-  "aireq [--config <路径>]（默认程序旁的 aireq.yaml）\naireq --version | --licenses";
+export const offlineHelp = `${usage}\n--version | --licenses`;

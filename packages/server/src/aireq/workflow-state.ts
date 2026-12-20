@@ -31,13 +31,26 @@ export interface NativeSessionRef extends AIReqNativeSessionRef {
 
 export interface DocumentReview extends AIReqDocumentReview {
   materialDigest: string;
+  basisId?: string;
+}
+
+/** 红区分别保存最近接纳、实际落地及开发核对的依据。 */
+export interface RedRequirementBasis {
+  id: string;
+  version: number;
+  sha256: string;
+  active: boolean;
+  landed?: { basisId: string; directory: string };
+  acknowledgement?: { basisId: string; employeeId: string; at: number };
+  requiresAcknowledgement: boolean;
 }
 
 export interface RequirementGroup extends Omit<
   AIReqRequirementGroup,
-  "documentVersion" | "documentReviews" | "sessions"
+  "basis" | "documentVersion" | "documentReviews" | "sessions"
 > {
   cloudFields?: CloudDragonProposalFields;
+  redBasis?: RedRequirementBasis;
   documentVersion?: AIReqDocumentVersion | AIReqDocumentSnapshot;
   documentReviews: DocumentReview[];
   sessions: NativeSessionRef[];

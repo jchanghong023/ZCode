@@ -90,7 +90,7 @@ test("知识库工具卡显示命中、正文、零命中、未发布与失败�
       return respond({ isError: true, content: [{ type: "text", text: "Reference expired" }] });
     },
   });
-  const paths = e2ePaths("yellow");
+  const paths = e2ePaths("chat");
   const agentConfig = join(paths.configRoot, "agent");
   const workspace = join(paths.workspace, "chat-knowledge-results");
   const projectConfig = join(workspace, ".omp");
@@ -114,7 +114,7 @@ test("知识库工具卡显示命中、正文、零命中、未发布与失败�
         tools: { ...settings.tools, commands: false },
       }),
     );
-    await page.goto("/chat");
+    await page.goto("/");
     await chooseWorkspace(page, false, workspace);
     const main = page.getByRole("main");
     await selectModel(page, false, "zcode-chat");

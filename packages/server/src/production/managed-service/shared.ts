@@ -1,117 +1,140 @@
-import { isAbsolute, normalize } from "node:path";
-import { z } from "zod";
-import { StartupError } from "../startup-diagnostics.js";
+import { createHash } from "node:crypto";
+import { accessSync, constants, statfsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { Deployment } from "../options.js";
+import {
+  projectStartupFailure,
+  reportedStartupFailure,
+  StartupError,
+  type ProjectedStartupFailure,
+  type StartupStage,
+} from "../startup-diagnostics.js";
 
-export function hasControlCharacters(text: string): boolean {
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
-    if (code < 32 || code === 127) return true;
-  }
-  return false;
+export type Product = "aireq" | "omp-chat";
+export type Zone = "yellow" | "red";
+export type Mode = "company" | "home";
+export type StopPolicy = "idle" | "wait" | "force";
+export interface Target {
+  product: Product;
+  productRoot: string;
+  zone?: Zone;
 }
-
-const text = z
-  .string()
-  .min(1)
-  .refine((value) => !hasControlCharacters(value), "不能包含控制字符");
-const absolutePath = text
-  .refine(
-    (path) =>
-      isAbsolute(path) && (process.platform !== "win32" || /^(?:[a-z]:|[\\/]{2})/i.test(path)),
-    "必须使用绝对路径",
-  )
-  .transform(normalize);
-const zone = z.enum(["yellow", "red"]);
-const bindingSchema = z.strictObject({
-  zone,
-  runAs: text,
-  configPath: absolutePath,
-});
-
-export type Zone = z.infer<typeof zone>;
-export type ServiceBinding = z.infer<typeof bindingSchema>;
-export interface RuntimeValues {
-  host: string;
-  port: number;
-  root: string;
-  workspace: string;
-  discussionDirectory: string;
+export interface Instance extends Target {
+  key: string;
+  directory: string;
+  endpoint: string;
 }
-export interface ServiceRegistration {
-  config: ServiceBinding;
+export interface Host {
+  stop(): Promise<void>;
+  activeTasks?(): number;
+  beginDrain?(): void;
+  addresses?: string[];
+  handoff?(): unknown;
+}
+export type StartHost = (deployment: Deployment) => Promise<Host | undefined>;
+
+export type RuntimeValues = Pick<Deployment, "host" | "port" | "root" | "workspace" | "discussionDirectory" |
+  "exchange" | "profile" | "computer" | "cloud" | "appendAdmins" | "transferTool" | "transferLog">;
+
+export interface Status {
+  state: "stopped" | "starting" | "running" | "draining" | "recovering" | "failed";
+  running: boolean;
+  version?: string;
+  generation?: string;
+  workerGeneration?: string;
+  supervisorPid?: number;
+  pid?: number;
+  startedAt?: string;
+  uptimeMs?: number;
+  addresses?: string[];
+  activeTasks?: number;
+  memoryBytes?: number | null;
   runtime?: RuntimeValues;
-  state: "running" | "starting" | "stopped" | "stopping" | "failed";
-  enabled: boolean;
-  termination?: {
-    result:
-      | "exit-code"
-      | "signal"
-      | "core-dump"
-      | "timeout"
-      | "watchdog"
-      | "oom-kill"
-      | "resources"
-      | "start-limit-hit"
-      | "protocol"
-      | "other";
-    kind?: "exit" | "signal";
-    code?: number;
+  lastFailure?: string;
+  failureCode?: string;
+  failureExit?: 1 | 2 | 3;
+  failedAt?: number;
+  failureStartup?: StartupFailureReport;
+  handoff?: unknown;
+  mode?: Mode;
+}
+
+export function runtimeValues(deployment: Deployment): RuntimeValues {
+  const { host, port, root, workspace, discussionDirectory, exchange, profile, computer, cloud,
+    appendAdmins, transferTool, transferLog } = deployment;
+  return { host, port, root, workspace, discussionDirectory, exchange, profile, computer, cloud,
+    appendAdmins, transferTool, transferLog };
+}
+
+export interface StartupFailureReport {
+  stage: StartupStage;
+  detail: ProjectedStartupFailure;
+  reported: boolean;
+}
+
+export class CommandError extends Error {
+  readonly startup?: StartupFailureReport;
+  constructor(
+    readonly commandExit: 1 | 2 | 3,
+    readonly code: string,
+    message: string,
+    options?: ErrorOptions & { startup?: StartupFailureReport },
+  ) {
+    super(message, options);
+    this.startup = options?.startup;
+  }
+}
+
+export interface CommandFailure { exit: 1 | 2 | 3; code: string; message: string; startup?: StartupFailureReport }
+export function commandFailure(error: unknown, stage?: StartupStage): CommandFailure {
+  const explicit = error instanceof CommandError ? error.startup : undefined;
+  const observed = reportedStartupFailure(error);
+  const detail = explicit?.detail ?? observed?.detail ?? projectStartupFailure(error);
+  const failureStage = explicit?.stage ?? observed?.stage ?? stage;
+  const startup = failureStage ? {
+    stage: failureStage,
+    detail,
+    reported: explicit?.reported ?? Boolean(observed),
+  } satisfies StartupFailureReport : undefined;
+  const commandExit = error && typeof error === "object" && "commandExit" in error
+    && (error.commandExit === 2 || error.commandExit === 3) ? error.commandExit : 1;
+  return {
+    exit: commandExit,
+    code: error instanceof CommandError ? error.code : error instanceof StartupError ? error.reason :
+      commandExit === 3 ? "conflict" : commandExit === 2 ? "invalid-input" :
+        detail.reason !== "unclassified" ? detail.reason : "operation-failed",
+    message: error instanceof Error ? error.message : String(error),
+    ...(startup ? { startup } : {}),
   };
 }
-export interface ServiceManager {
-  currentUser(zone: Zone): Promise<string>;
-  inspect(zone: Zone): Promise<ServiceRegistration | undefined>;
-  install(config: ServiceBinding, executable: string, runtime: RuntimeValues): Promise<void>;
-  start(zone: Zone): Promise<void>;
-  stop(zone: Zone): Promise<void>;
-  uninstall(zone: Zone): Promise<void>;
-}
 
-export function serviceName(zone: Zone): string {
-  return `aireq-${zone}`;
-}
-
-export function parseManagedConfig(input: unknown): ServiceBinding {
-  const parsed = bindingSchema.safeParse(input);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0]!;
-    throw new StartupError(
-      "invalid-configuration",
-      `无效的服务配置 (${issue.path.join(".")}): ${issue.message}`,
-    );
+let linuxRuntimeDirectory: string | undefined;
+function localControlDirectory() {
+  if (linuxRuntimeDirectory) return linuxRuntimeDirectory;
+  for (const path of ["/tmp", "/var/tmp"]) {
+    try {
+      accessSync(path, constants.W_OK | constants.X_OK);
+      // Unix sockets and process locks must not be placed on an NFS or SMB share.
+      if ([0x6969, 0x517b, 0xff534d42, 0xfe534d42].includes(statfsSync(path).type >>> 0)) continue;
+      return linuxRuntimeDirectory = join(path, `aireq-omp-${process.getuid!()}`);
+    } catch { /* Try the other standard local temporary location. */ }
   }
-  return parsed.data;
+  throw new Error("当前用户没有可写的本机临时目录，无法建立本机管理通信。");
 }
 
-export function encodeConfig(config: ServiceBinding): string {
-  return Buffer.from(JSON.stringify(config)).toString("base64url");
+export function instance(target: Target): Instance {
+  const windows = process.platform === "win32";
+  const directory = windows
+    ? join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "AIReq-OMP-Control")
+    : localControlDirectory();
+  const key = createHash("sha256").update(JSON.stringify([
+    windows ? homedir().toLowerCase() : directory, target.product,
+    windows ? target.productRoot.toLowerCase() : target.productRoot, target.zone,
+  ])).digest("hex").slice(0, 32);
+  return { ...target, key, directory, endpoint: windows ? `\\\\.\\pipe\\aireq-omp-${key}` : join(directory, `${key}.sock`) };
 }
 
-export function decodeConfig(payload: string): ServiceBinding {
-  if (!/^[A-Za-z0-9_-]+$/.test(payload))
-    throw new StartupError("invalid-configuration", "无效的服务配置编码。");
-  return parseManagedConfig(JSON.parse(Buffer.from(payload, "base64url").toString("utf8")));
-}
-
-export function registeredConfig(command: string, zone: Zone): ServiceBinding {
-  const payload = /(?:^|\s)--managed-run ([A-Za-z0-9_-]+)(?=\s|[;}]|$)/.exec(command)?.[1];
-  if (payload) {
-    const config = decodeConfig(payload);
-    if (config.zone === zone) return config;
-  }
-  throw new Error(`同名服务 ${serviceName(zone)} 不属于此 AIReq 区，拒绝管理。`);
-}
-
-export function samePath(a: string, b: string): boolean {
-  if (process.platform === "win32") {
-    return (
-      normalize(a).replace(/\\+$/, "").toLowerCase() ===
-      normalize(b).replace(/\\+$/, "").toLowerCase()
-    );
-  }
-  return normalize(a).replace(/\/+$/, "") === normalize(b).replace(/\/+$/, "");
-}
-
-export function peerZone(zone: Zone): Zone {
-  return zone === "yellow" ? "red" : "yellow";
+export function errorCode(error: unknown) {
+  return error && typeof error === "object" && "code" in error ? error.code : undefined;
 }

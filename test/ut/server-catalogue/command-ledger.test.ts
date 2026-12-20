@@ -61,12 +61,8 @@ it("does not report a pending rename as committed and publishes just one receipt
 it("admits draft receipts via the discussion alias without exposing session receipts across that alias", async ({
   onTestFinished,
 }) => {
-  const harness = createTuiHarness();
+  const harness = createTuiHarness({ discussion: true });
   onTestFinished(harness.cleanup);
-  const { standalone } = harness.service as unknown as {
-    standalone: { discussionDirectory: () => string; actorKey: () => string };
-  };
-  standalone.discussionDirectory = () => harness.root;
   const sessionId = "discussion-draft";
   const draftKey = { sessionId: null, commandId: "create-discussion" };
   const draft = await harness.send(
@@ -104,15 +100,14 @@ it("admits draft receipts via the discussion alias without exposing session rece
     ],
   });
 
-  const originalActor = standalone.actorKey;
-  standalone.actorKey = () => "different-discussion-participant";
+  harness.setActor("different-discussion-participant");
   await expect(harness.service.queryConversationCommandsV4(canonical)).resolves.toEqual({
     results: [
       { key: sessionKey, result: "unknown" },
       { key: draftKey, result: "unknown" },
     ],
   });
-  standalone.actorKey = originalActor;
+  harness.setActor("actor-1");
   harness.runtime.sessions.delete(sessionId);
   await expect(harness.service.queryConversationCommandsV4(canonical)).resolves.toEqual({
     results: [

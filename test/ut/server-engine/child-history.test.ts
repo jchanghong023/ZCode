@@ -8,11 +8,14 @@ import {
 import type { OmpReviewRequest } from "../../../packages/server/src/production/omp-review.js";
 import { engineHarness, parentKey } from "./harness.js";
 
-it("replays a verified offline child without granting a live writer or attributing another call's journal", async () => {
-  const { engine, cwd, sessions, journal } = await engineHarness();
-  const file = await journal(join(sessions, "root.jsonl"), { id: "parent-native", cwd });
+const sources = ["personal TUI", "managed team discussion"] as const;
+it.each(sources)("replays a verified offline child in %s without granting a live writer", async (source) => {
+  const { engine, cwd, sessions, journal, store } = await engineHarness();
+  const managed = source === "managed team discussion";
+  const directory = managed ? join(store.root, "omp-sessions", "discussion") : sessions;
+  const file = await journal(join(directory, "root.jsonl"), { id: "parent-native", cwd });
   await journal(
-    join(sessions, "root", "worker-1.jsonl"),
+    join(directory, "root", "worker-1.jsonl"),
     {
       id: "child-native",
       cwd,
@@ -32,7 +35,8 @@ it("replays a verified offline child without granting a live writer or attributi
     scope: "chat",
     sessionId: "web-parent",
     journal: { file, nativeId: "parent-native" },
-    tui: true,
+    tui: !managed,
+    ...(managed && { managedDiscussion: true }),
     ambiguous: true,
     agentId: "worker-1",
     parentToolCallId: "call-3",
@@ -72,6 +76,10 @@ it("replays a verified offline child without granting a live writer or attributi
     }),
   ).toBe(false);
   expect(engine.hasBackgroundWork("chat", "web-parent")).toBe(false);
+  const otherSource = managed
+    ? { ...target, managedDiscussion: undefined, tui: true }
+    : { ...target, managedDiscussion: true as const, tui: false };
+  await expect(engine.readSubagentTranscript(otherSource)).resolves.toBeNull();
   await engine.releaseUnusedParent("chat", "web-parent");
   await access(file);
 });

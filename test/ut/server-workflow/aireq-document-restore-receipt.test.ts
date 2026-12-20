@@ -14,6 +14,8 @@ import {
 } from "../../../packages/server/src/aireq/production-store.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
 import { sessionRef } from "../../../packages/server/src/aireq/session-refs.js";
+import { createTransferPackage, transferPackageFilename } from "../../../packages/server/src/aireq/file-exchange.js";
+import { readCatalogue } from "../../../packages/server/src/aireq/workflow.js";
 import type { WorkflowState } from "../../../packages/server/src/aireq/workflow-state.js";
 
 const projectId = "project-restore";
@@ -86,37 +88,28 @@ it("恢复文件成功但回执提交失败后，同编号重试能完成且不�
           },
         ],
       } satisfies WorkflowState);
-      seed.set("received-catalogue", {
-        sequence: 1,
-        digest: "0".repeat(64),
-        projects: [
-          {
-            id: projectId,
-            name: "项目",
-            requirements: [
-              {
-                source: {
-                  businessNo: irId,
-                  name: "需求",
-                  description: "",
-                  domain: "1",
-                  creator: "",
-                  submitter: "",
-                  createDate: "",
-                },
-              },
-            ],
-          },
-        ],
-      });
+      const packet = createTransferPackage({
+        projects: [{
+          projectId, projectName: "项目",
+          requirements: [{
+            source: { businessNo: irId, name: "需求", description: "", domain: "1",
+              creator: "", submitter: "", createDate: "" },
+            requirementsMarkdown: "# 正式需求正文\n",
+            irDocument: { version: 1, lastConfirmedVersion: 1, updatedAt: "2099-01-01T00:00:00Z" },
+          }],
+        }],
+      }, 1, "manual");
+      await writeFile(join(exchange, transferPackageFilename(packet)), JSON.stringify(packet));
     } finally {
       seed.db.close();
     }
     const store = openProduction("red", data, exchange);
     try {
+      await readCatalogue(true);
       const service = new AIReqService({
         publish: async () => ({
-          status: "completed" as const,
+          status: "confirmed",
+          sequence: 1,
           projectCount: 0,
           count: 0,
           documentCount: 0,

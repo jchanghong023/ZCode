@@ -1,8 +1,10 @@
-import { copyFile, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { FREE_DISCUSSION_PROTOCOL } from "@zcode/services/zcode-agent";
+import { connectFreeDiscussion } from "@zcode/client/aireq";
+import { FREE_DISCUSSION_PROTOCOL, type WebChatAgent } from "@zcode/services/zcode-agent";
+import { webCommandAckSchema } from "@zcode/shared/zcode-protocol-v4";
 import { signIn } from "./aireq-discussion-browser.ts";
 import type { DiscussionSeed } from "./aireq-free-discussion-seed.ts";
 import { deferSend, holdAIReqReply } from "./aireq-navigation-transport.ts";
@@ -14,7 +16,7 @@ import {
   publishPrompt,
 } from "./chat-download-browser.ts";
 import { readNativeJournals } from "./chat-native-terminal.ts";
-import { e2ePaths, e2eWebOrigin, freeDiscussionDirectory, type E2EZone } from "./runtime.ts";
+import { e2ePaths, e2eWebOrigin, freeDiscussionDirectory, type AIReqE2EZone, type E2EZone } from "./runtime.ts";
 
 const exact = (name: string) => ({ name, exact: true });
 const firstEmployee = "a00000021";
@@ -88,7 +90,7 @@ function discussion(page: Page) {
   };
 }
 
-async function seedHistory(zone: E2EZone, seeds: DiscussionSeed[]) {
+async function seedPersonalHistory(zone: E2EZone, seeds: DiscussionSeed[]) {
   const { home, configRoot } = e2ePaths(zone);
   const script = fileURLToPath(new URL("./aireq-free-discussion-seed.ts", import.meta.url));
   const child = Bun.spawn([process.execPath, "--no-env-file", script, zone], {
@@ -105,6 +107,56 @@ async function seedHistory(zone: E2EZone, seeds: DiscussionSeed[]) {
     stderr: "inherit",
   });
   expect(await child.exited, "隔离的真实 SDK 历史写入").toBe(0);
+}
+
+async function withTeamSessionHost<T>(
+  zone: AIReqE2EZone,
+  run: (agent: WebChatAgent, clientId: string) => Promise<T>,
+) {
+  const lifetime = new AbortController();
+  const url = new URL("/ws", e2eWebOrigin(zone));
+  url.protocol = "ws:";
+  const clientId = crypto.randomUUID();
+  url.searchParams.set("clientId", clientId);
+  url.searchParams.set("employeeId", firstEmployee);
+  try {
+    const { agent } = await connectFreeDiscussion(url.href, {
+      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(90_000)]),
+    });
+    const hello = await agent.helloConversationV4();
+    await agent.initializeConversationV4({
+      kind: "clientHello", protocolVersion: hello.protocolVersion, clientId,
+    });
+    return await run(agent, clientId);
+  } finally {
+    lifetime.abort();
+  }
+}
+
+async function seedTeamHistory(zone: AIReqE2EZone, titles: string[]) {
+  return withTeamSessionHost(zone, async (agent, clientId) => {
+    const targets = [];
+    for (const title of titles) {
+      const commandId = crypto.randomUUID();
+      const ack = webCommandAckSchema.parse(await agent.sendConversationCommandV4({
+        workspacePath: ".",
+        envelope: {
+          type: "createSession", sessionId: null, commandId, clientId, issuedAt: Date.now(),
+          payload: { firstInput: { text: title } },
+        },
+      }));
+      expect(ack.status).toBe("accepted");
+      if (ack.result?.type !== "createSession" || !ack.result.workspace)
+        throw new Error(`自由讨论未返回会话回执：${title}`);
+      const target = { ...ack.result.workspace, sessionId: ack.result.sessionId };
+      // 等每条真实回合结算，再首发下一条，确保比较的是稳定的最近活动顺序。
+      await expect.poll(async () =>
+        (await agent.conversationRowsRangeV4({ ...target, limit: 10 })).rows,
+      ).toContainEqual(expect.objectContaining({ kind: "turnHeader", state: "completedSuccess" }));
+      targets.push(target);
+    }
+    return targets;
+  });
 }
 
 async function capture(page: Page, info: TestInfo, state: string) {
@@ -148,26 +200,20 @@ async function expectNoManagement(main: Locator, list: Locator, directory: strin
   await expect(main.getByText(directory, { exact: true })).toHaveCount(0);
 }
 
-test("不选项目即可进入自由讨论，原生历史只取固定目录的最近二十条", async ({ page }, info) => {
-  test.setTimeout(60_000);
+test("不选项目即可进入自由讨论，团队历史只显示最近二十条且不混入同目录 TUI 日志", async ({ page }, info) => {
+  test.setTimeout(120_000);
   const zone = "red";
-  const current = Date.UTC(2026, 9, 15, 12);
   const directory = await realpath(freeDiscussionDirectory(zone));
-  const elsewhere = join(e2ePaths(zone).workspace, "free-discussion-excluded");
-  await mkdir(elsewhere, { recursive: true });
   const titles = Array.from({ length: 25 }, (_, index) => `自由讨论原生历史 ${String(index).padStart(2, "0")}`);
-  await seedHistory(zone, [
-    ...titles.map((title, index) => ({
-      cwd: directory,
-      title,
-      lastActivityAt:
-        index > 5
-          ? Date.UTC(2026, 9, index === 24 ? 15 : index === 23 ? 14 : 13, 10, index)
-          : Date.UTC(2025, 11, 31, 10, index),
-    })),
-    { cwd: elsewhere, title: "固定目录以外的更新记录", lastActivityAt: current },
-  ]);
-  await page.clock.install({ time: current });
+  const privateTitle = "同目录的私人 TUI 记录";
+  // 即使同一 OMP 配置及同一个工作目录已有 TUI 日志，团队列表也不得枚举它。
+  await seedPersonalHistory(zone, [{ cwd: directory, title: privateTitle, lastActivityAt: Date.now() }]);
+  const [oldest] = await seedTeamHistory(zone, titles);
+  await withTeamSessionHost("yellow", async (agent) => {
+    const yellow = (await agent.listRecentChatSessions()).flatMap(({ sessions }) => sessions);
+    expect(yellow.map(({ title }) => title)).not.toContain(titles.at(-1));
+    await expect(agent.conversationRowsRangeV4({ ...oldest!, limit: 10 })).rejects.toThrow();
+  });
   await page.goto(e2eWebOrigin(zone));
   await signIn(page, "g00000000");
   const chat = discussion(page);
@@ -183,10 +229,7 @@ test("不选项目即可进入自由讨论，原生历史只取固定目录的�
     await expect(chat.list.getByRole("button")).toHaveCount(20);
     await expect(chat.list.getByRole("button")).toHaveText(expected.map((title) => new RegExp(title)));
     await expectNoManagement(chat.main, chat.list, directory);
-    await expect(chat.row(titles[24]!).locator("time")).toHaveText("10:24");
-    await expect(chat.row(titles[23]!).locator("time")).toHaveText("昨天");
-    await expect(chat.row(titles[22]!).locator("time")).toHaveText("10/13");
-    await expect(chat.row(titles[5]!).locator("time")).toHaveText("2025/12/31");
+    await expect(chat.row(privateTitle)).toHaveCount(0);
     await expect(chat.editor).toBeInViewport({ ratio: 1 });
     await expect(chat.sendButton).toBeInViewport({ ratio: 1 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
@@ -203,22 +246,43 @@ test("不选项目即可进入自由讨论，原生历史只取固定目录的�
     await expect(chat.list.locator('[aria-current]')).toHaveCount(0);
     await expect(chat.list.getByRole("button")).toHaveCount(20);
   }
-  const { agentSessions } = e2ePaths(zone);
-  const journals = await readNativeJournals(agentSessions, [directory]);
-  expect(journals.map(({ userTexts }) => userTexts[0])).toEqual(titles);
-  const old = journals.find(({ userTexts }) => userTexts[0] === titles[0])!;
-  const appended = "在原生入口续写后回到最近会话";
-  await seedHistory(zone, [
-    { cwd: directory, file: old.file, text: appended, lastActivityAt: current },
-  ]);
-  await page.clock.setSystemTime(current + 24 * 60 * 60_000);
+  const time = chat.row(titles[24]!).locator("time");
+  const recorded = new Date((await time.getAttribute("datetime"))!);
+  const iso = recorded.toISOString();
+  const cases = [
+    [0, iso.slice(11, 16)],
+    [1, "昨天"],
+    [2, iso.slice(0, 4) === new Date(+recorded + 172_800_000).toISOString().slice(0, 4)
+      ? iso.slice(5, 10).replace("-", "/")
+      : iso.slice(0, 10).replaceAll("-", "/")],
+    [370, iso.slice(0, 10).replaceAll("-", "/")],
+  ] as const;
+  for (const [days, label] of cases) {
+    await page.clock.setFixedTime(new Date(+recorded + days * 86_400_000));
+    await page.reload();
+    await chat.enter();
+    await expect(time).toHaveText(label);
+  }
+  await page.clock.setFixedTime(new Date());
+
+  const appended = "在团队入口续写后回到最近会话";
+  await withTeamSessionHost(zone, async (agent, clientId) => {
+    const { sessionId, ...workspace } = oldest!;
+    const ack = webCommandAckSchema.parse(await agent.sendConversationCommandV4({
+      ...workspace,
+      envelope: {
+        type: "sendText", sessionId, clientId, commandId: crypto.randomUUID(),
+        issuedAt: Date.now(), payload: { text: appended },
+      },
+    }));
+    expect(ack.status).toBe("accepted");
+  });
   await page.reload();
   await chat.enter();
   await expect(chat.list.getByRole("button").first()).toHaveAccessibleName(titles[0]!);
   await expect(chat.row(titles[5]!)).toHaveCount(0);
-  await expect(chat.row("固定目录以外的更新记录")).toHaveCount(0);
+  await expect(chat.row(privateTitle)).toHaveCount(0);
   await expect(chat.list.getByRole("button")).toHaveCount(20);
-  await expect(chat.row(titles[24]!).locator("time")).toHaveText("昨天");
   await chat.open(titles[0]!);
   await expect(chat.message(appended)).toBeVisible();
 });
@@ -226,20 +290,25 @@ test("不选项目即可进入自由讨论，原生历史只取固定目录的�
 test("自由讨论跨工号共享，可停止、切换模型和续聊，后台完成保留时间", async ({ page, browser }, info) => {
   test.setTimeout(75_000);
   const directory = await realpath(freeDiscussionDirectory("yellow"));
-  const longTitle = "共享自由讨论：很长的设计与验收记录，标题空间不足时仍须为运行状态和最后活动时间保留完整位置";
+  const longMessage = "共享自由讨论：很长的设计与验收记录，标题空间不足时仍须为运行状态和最后活动时间保留完整位置";
   const otherTitle = "共享自由讨论：另一条独立原生日志";
-  const now = Date.now();
-  await seedHistory("yellow", [
-    { cwd: directory, title: longTitle, lastActivityAt: now },
-    { cwd: directory, title: otherTitle, lastActivityAt: now - 60_000 },
-  ]);
+  const [otherTarget, longTarget] = await seedTeamHistory("yellow", [otherTitle, longMessage]);
+  // 工作台首发自动生成标题，不再使用 TUI 夹具设置的全文标题。按真实首发 ID 定位服务端标题；
+  // 浏览器仍须以该精确名称打开正确会话，并在正文中保留完整输入。
+  const longTitle = await withTeamSessionHost("yellow", async (agent) => {
+    const sessions = (await agent.listRecentChatSessions()).flatMap(({ sessions }) => sessions);
+    expect(sessions.find(({ sessionId }) => sessionId === otherTarget!.sessionId)?.title).toBe(otherTitle);
+    const title = sessions.find(({ sessionId }) => sessionId === longTarget!.sessionId)?.title;
+    expect(title).toBeTruthy();
+    return title!;
+  });
   await page.goto("/");
   await signIn(page, firstEmployee);
   const chat = discussion(page);
   await chat.enter();
   await expectNoManagement(chat.main, chat.list, directory);
   await chat.open(longTitle, true);
-  await expect(chat.message(longTitle)).toBeVisible();
+  await expect(chat.message(longMessage)).toBeVisible();
   await chat.model(model);
 
   const other = await browser.newContext({ locale: "zh-CN", timezoneId: "UTC", viewport: viewports[0] });
@@ -334,9 +403,9 @@ test("自由讨论跨工号共享，可停止、切换模型和续聊，后台�
     await chat.enter();
     await expect(chat.row(longTitle).locator("time")).toBeVisible();
     await expect(chat.row(longTitle).getByText(unread, { exact: true })).toHaveCount(0);
-    const journal = (await readNativeJournals(e2ePaths("yellow").agentSessions, [directory]))
-      .filter(({ userTexts }) => userTexts[0] === longTitle);
-    expect(journal.map(({ userTexts }) => userTexts)).toEqual([[longTitle, slowPrompt, probe, finitePrompt]]);
+    const journal = (await readNativeJournals(e2ePaths("yellow").teamDiscussionSessions, [directory]))
+      .filter(({ userTexts }) => userTexts[0] === longMessage);
+    expect(journal.map(({ userTexts }) => userTexts)).toEqual([[longMessage, slowPrompt, probe, finitePrompt]]);
   } finally {
     await other.close();
   }
@@ -447,7 +516,7 @@ test("自由讨论首发丢失回执和离线重连不重放，离开后仍完�
   await expect(chat.message(terminalReply)).toHaveCount(2, { timeout: 15_000 });
   await expect(chat.stop).toBeHidden();
   const directory = await realpath(freeDiscussionDirectory("yellow"));
-  const logs = (await readNativeJournals(e2ePaths("yellow").agentSessions, [directory]))
+  const logs = (await readNativeJournals(e2ePaths("yellow").teamDiscussionSessions, [directory]))
     .filter(({ userTexts }) => userTexts[0]?.startsWith(prefix));
   expect(logs.map(({ userTexts }) => userTexts)).toEqual([[`${prefix}\n${secondLine}`, finitePrompt, finitePrompt]]);
 });
@@ -463,9 +532,10 @@ test("自由讨论下载真实交付文件并保留聊天草稿", async ({ page 
   const chat = discussion(page);
   await chat.enter();
   await chat.model(model);
-  const title = publishPrompt(`${basename(directory)}/${name}`);
-  await chat.send(title);
+  const prompt = publishPrompt(`${basename(directory)}/${name}`);
+  await chat.send(prompt);
   await expect(chat.message(fileCallCompleted)).toBeVisible({ timeout: 25_000 });
+  await expect(chat.message(prompt)).toBeVisible();
   await expect(chat.stop).toBeHidden();
   await expect(chat.timeline.getByText(name, { exact: true })).toBeVisible();
   const download = chat.timeline.getByRole("button", downloadName);
@@ -475,11 +545,17 @@ test("自由讨论下载真实交付文件并保留聊天草稿", async ({ page 
   await capture(page, info, "自由讨论下载及草稿");
   const published = await downloadFile(download, false, name, bytes);
   await expect(chat.editor).toHaveText(draft);
-  await expect(chat.row(title)).toHaveAttribute("aria-current", "true");
+  // 下载提示包含完整相对路径，列表展示的是自动标题。记录已选中的精确名称，重开后验证
+  // 原始提示和同一发布下载 ID，避免用共享前缀匹配到其他会话。
+  const selected = chat.list.getByRole("button").and(chat.list.locator('[aria-current="true"]'));
+  await expect(selected).toHaveCount(1);
+  const title = await selected.getAttribute("aria-label");
+  expect(title).toBeTruthy();
 
   await page.reload();
   await chat.enter();
-  await chat.open(title);
+  await chat.open(title!);
+  await expect(chat.message(prompt)).toBeVisible();
   await expect(download).toHaveCount(1);
   expect((await downloadFile(download, false, name, bytes)).id).toBe(published.id);
 });

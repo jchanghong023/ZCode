@@ -24,7 +24,7 @@ const prompts = [...alphaPrompts, ...betaPrompts, followUp];
 const replyText = "VidaiMock E2E response.";
 
 async function createProjectDirectories(device: string) {
-  const { workspace, agentSessions: sessionsRoot } = e2ePaths("yellow");
+  const { workspace, agentSessions: sessionsRoot } = e2ePaths("chat");
   const projects = await mkdtemp(join(workspace, `projects-${device}-`));
   // OMP derives a -tmp- bucket from the cwd relative to the Windows temp root.
   // Use that to size the fixture; the test measures the real buckets enumerated from disk.
@@ -51,7 +51,7 @@ test("Windows：跨项目恢复 259/260 字符原生桶中的会话并续写原�
   test.setTimeout(90_000);
   const [{ alpha, beta, sessionsRoot }] = await Promise.all([
     createProjectDirectories(testInfo.project.name),
-    page.goto("/chat"),
+    page.goto("/"),
   ]);
   const workspaces = [alpha, beta];
 
@@ -221,7 +221,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
   isMobile,
 }, testInfo) => {
   test.setTimeout(90_000);
-  const { workspace, agentSessions, configRoot } = e2ePaths("yellow");
+  const { workspace, agentSessions, configRoot } = e2ePaths("chat");
   const root = await realpath(await mkdtemp(join(workspace, "recent-cap-")));
   const paths = Array.from({ length: 11 }, (_, index) => join(root, `project-${index}`));
   const empty = join(root, "empty");
@@ -266,7 +266,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
   }
   const [originals] = await Promise.all([
     readNativeJournals(agentSessions, [primary, empty]),
-    page.goto("/chat"),
+    page.goto("/"),
   ]);
   expect(
     originals
@@ -313,7 +313,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
     const lifetime = new AbortController();
     let latest: number;
     try {
-      const url = new URL("/ws/chat", e2eWebOrigin("yellow"));
+      const url = new URL("/ws/chat", e2eWebOrigin("chat"));
       url.protocol = "ws:";
       const clientId = randomUUID();
       url.searchParams.set("clientId", clientId);
@@ -327,7 +327,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
       lifetime.abort();
     }
     await observer.clock.install();
-    await observer.goto("/chat");
+    await observer.goto("/");
     await chooseWorkspace(observer, isMobile, empty);
     const editor = observer.getByRole("textbox", { name: "消息内容", exact: true });
     await editor.fill(savedDraft);
@@ -389,7 +389,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
 
       await observerContext.clock.fastForward(2 * 60 * 60 * 1000);
       const reopened = await observerContext.newPage();
-      await reopened.goto("/chat");
+      await reopened.goto("/");
       await openRecent(reopened, isMobile);
       const restored = reopened.getByRole("button", { name: "近 2 小时", exact: true });
       await expect(restored).toHaveAttribute("aria-pressed", "true");
@@ -398,7 +398,7 @@ test("最近会话按活动只展示十个项目及每项目四条会话，较�
       await reopened.close();
 
       const unfiltered = await observerContext.newPage();
-      await unfiltered.goto("/chat");
+      await unfiltered.goto("/");
       await openRecent(unfiltered, isMobile);
       await expect(
         unfiltered.getByRole("button", { name: "近 2 小时", exact: true }),
@@ -499,7 +499,7 @@ test("两个项目并发首发时可读取原生 Skill 目录，回复、子代�
   isMobile,
 }, testInfo) => {
   test.setTimeout(90_000);
-  const { workspace, agentSessions } = e2ePaths("yellow");
+  const { workspace, agentSessions } = e2ePaths("chat");
   const root = await realpath(await mkdtemp(join(workspace, "parallel-projects-")));
   const alpha = {
     cwd: join(root, "alpha"),
@@ -570,7 +570,7 @@ test("两个项目并发首发时可读取原生 Skill 目录，回复、子代�
     ] as const;
     await Promise.all(
       cases.map(async ([view, project]) => {
-        await view.tab.goto("/chat");
+        await view.tab.goto("/");
         await chooseWorkspace(view.tab, isMobile, project.cwd);
         await expect(view.main.getByRole("button", { name: "模型", exact: true })).toContainText(
           "zcode-chat",

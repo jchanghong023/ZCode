@@ -49,6 +49,7 @@ const plan = makeMaterial({
   content: "核对导出文件的排序和行数。",
 });
 const archivedConfirmation = { employeeId: "s87654321", confirmedAt: "2026-11-12T08:00:00Z" };
+const landedBasis = { id: "basis-v1", version: 1, landed: true, requiresAcknowledgement: false };
 const group = makeRequirement({
   documentVersion: { number: 4 },
   sessions: [
@@ -215,6 +216,7 @@ it("routes an empty solution workspace into its solution discussion and then hid
         {
           ...group,
           documentVersion: undefined,
+          basis: landedBasis,
           sessions: group.sessions.filter((session) => session.phase === "solution"),
         },
       ],
@@ -292,6 +294,7 @@ it("keeps the requirement body read-only inside the solution phase even with a m
     requirements: [
       {
         ...group,
+        basis: landedBasis,
         documentRestore: {
           sessionId: "session-requirements",
           capturedAt: "2026-11-12T08:00:00Z",
@@ -318,6 +321,35 @@ it("keeps the requirement body read-only inside the solution phase even with a m
     "新增导出队列设计。",
   );
   expect(buttonByLabel(container, "对照旧版并恢复")).toBeTruthy();
+});
+
+it("keeps the selected solution readable when its basis is pending, without restore or confirmation", async () => {
+  const waiting = makeView({
+    requirements: [
+      {
+        ...group,
+        basis: { id: "basis-v2", version: 2, landed: false, requiresAcknowledgement: true },
+        documentRestore: {
+          sessionId: "session-solution",
+          capturedAt: "2026-11-12T08:00:00Z",
+          files: [design],
+        },
+      },
+    ],
+    materials: [body, design],
+  });
+  const { container } = setup(waiting, {
+    selection: { ...target, discussionPhase: "solution" },
+    initialPath: design.path,
+  });
+  await flush();
+  expect(container.querySelector("[data-testid='material']")?.textContent).toContain("新增导出队列设计。");
+  const basis = container.querySelector("[aria-label='当前需求依据']");
+  expect(basis?.textContent).toContain("V2");
+  expect(basis?.textContent).toContain("正文待落地");
+  expect(basis?.querySelector("button")).toBeNull();
+  expect(container.querySelector("[aria-label='定版核对']")).toBeNull();
+  expect(container.querySelector("[data-testid='document-restore-open']")).toBeNull();
 });
 
 it("shows a readable recovery view instead of rendering malformed dependency JSON as Markdown", async () => {

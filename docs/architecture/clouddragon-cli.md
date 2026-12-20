@@ -6,11 +6,31 @@
 
 ### 家庭开发机
 
-在仓库根目录运行 `bun run clouddragon --help` 查看离线 CLI。后续示例中的 `clouddragon` 可替换为 `bun run clouddragon`、`aireq.exe clouddragon` 或 `./aireq clouddragon`。工具独立于 AIReq 启动配置，维护本地模拟项目、需求域、IR 和评论。源码命令默认使用 `.zcode-runtime/clouddragon.sqlite`，包内命令默认使用当前目录下的 `.zcode-runtime/yellow/clouddragon.sqlite`。要操作指定黄区实例的离线数据，将 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向其实际数据目录中的 `clouddragon.sqlite`。AIReq 自身的讨论与文档仍由工作流持有。
+在仓库根目录运行 `bun run clouddragon --help` 查看离线 CLI。后续示例中的 `clouddragon` 可替换为 `bun run clouddragon`，也可替换为家庭黄区成品的 `aireq.exe clouddragon [--root <数据根>] [--zone yellow]`（若使用支持家庭黄区的 Linux 包，命令名为 `./aireq`）。源码命令默认使用 `.zcode-runtime/clouddragon.sqlite`，也可用 `ZCODE_CLOUDDRAGON_MOCK_DB` 指定离线库。成品命令只操作所选家庭黄区实例实际使用的离线库，不接受环境变量覆盖库路径，也不能对公司环境或红区执行。AIReq 自身的讨论与文档仍由工作流持有。
 
 验收时在同一项目按域、PI 和进展读取多条 IR，分页与全量结果应一致。在独立进程创建和更新 IR、添加和删除评论，再从另一进程回读。仅对本次创建的离线需求，使用 `bun run clouddragon ir delete <业务号> --project <项目组编号> --domain <需求域编号>` 后核对目录移除，正式删除命令待正式确认。未知参数返回退出码 2，找不到项目、需求或评论返回退出码 1。离线操作只使用本地模拟数据。
 
-离线目录包含 Lander开发（316 条 IR，完成 253 条，分属 8 个版本或未分配）和 Sailor开发（84 条 IR，完成 24 条，分属 4 个版本或未分配）。在「所有项目」核对初始统计时，两个项目分别有 157 条和 51 条未分配版本，需求「曾定版」数均为 0。已有离线库在下次读取时补入这两个项目，保留原有 IR 和评论；此后统计随需求进展和文档定版更新。
+新库首次成功执行数据命令时会初始化示例项目、版本、IR 和评论。示例包含 Lander开发（316 条 IR，完成 253 条，分属 8 个版本或未分配）和 Sailor开发（84 条 IR，完成 24 条，分属 4 个版本或未分配）。在「所有项目」核对初始统计时，两个项目分别有 157 条和 51 条未分配版本，需求「曾定版」数均为 0。统计随需求进展和文档定版更新。重启或升级不会补回已删除的样例，也不会覆盖已有修改。已有旧格式的离线库仅按库内 IR 识别现有版本，保留原有内容，不自动补入示例项目；显式重置后才恢复完整示例。
+
+以下操作仅在离线 CLI 中可用。创建项目时须指定项目组 ID 和数字需求域 ID，省略 `--domain-name` 时需求域与项目同名。删除项目会移除它的需求域、版本、IR 和评论；删除版本只把关联 IR 改为「未分配」，不删除 IR 或评论。查版本返回 `data.items`，每项的 `id` 可用在 `ir update --field pi=<ID>`。
+
+```bash
+clouddragon project create --project gmockhome --name "家庭验收" --domain 990001
+clouddragon release create 990 --project gmockhome --name "验收版"
+clouddragon release list --project gmockhome
+clouddragon release delete 990 --project gmockhome
+clouddragon project delete --project gmockhome
+```
+
+要恢复示例，先核对目标库，再显式执行 `demo reset --confirm`。这会清除该离线库内的自定义项目、版本、需求和评论，恢复初始示例；不会重置其他实例、AIReq 工作流或公司数据。源码命令必须通过 `ZCODE_CLOUDDRAGON_MOCK_DB` 指定已初始化的库，重置不会创建新库。成品命令从所选家庭黄区配置定位已初始化的库。
+
+```bash
+ZCODE_CLOUDDRAGON_MOCK_DB=/path/to/local/clouddragon.sqlite bun run clouddragon demo reset --confirm
+```
+
+```powershell
+.\aireq.exe clouddragon --root "C:\AIReq 家庭数据" --zone yellow demo reset --confirm
+```
 
 ### 公司云龙
 

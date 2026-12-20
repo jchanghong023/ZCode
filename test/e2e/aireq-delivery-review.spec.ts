@@ -1,10 +1,7 @@
 import { confirmRedZoneSync } from "./aireq-discussion-browser.ts";
 import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
-import { connectViaWebSocket } from "@zcode/client";
-import {
-  openProjectRoles as openRolesNavigation,
-  pickDirectoryPerson,
-} from "./aireq-discussion-browser.ts";
+import { connectViaWebSocket } from "@zcode/client/aireq";
+import { pickDirectoryPerson } from "./aireq-discussion-browser.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
@@ -28,6 +25,8 @@ const ordinary = "a00000473";
 const exact = (name: string) => ({ name, exact: true });
 const docs = (page: Page) => page.getByRole("region", exact("需求文档"));
 const check = (page: Page) => docs(page).getByRole("region", exact("定版核对"));
+const currentBasis = (page: Page) => docs(page).getByRole("region", exact("当前需求依据"));
+const historicalBasis = (page: Page) => docs(page).getByRole("region", exact("定版采用的需求依据"));
 const button = (page: Page, name: string) => page.getByRole("button", exact(name));
 const irRoot = `docs/areq/${ir.id}`;
 const requirementPath = `${irRoot}/requirements.md`;
@@ -57,11 +56,12 @@ async function saveSetting(page: Page, name: string, receipt: string, restore = 
   await button(page, "返回工作区").click();
 }
 
-async function openProjectRoles(page: Page) {
-  await openRolesNavigation(page);
+ async function openProjectRoles(page: Page) {
+  await page.getByRole("button", exact("权限管理")).click();
+  await page.getByRole("menuitem", exact("项目角色")).click();
   await page.getByRole("combobox", exact("项目")).click();
   await page.getByRole("option", exact(project)).click();
-}
+ }
 
 async function role(page: Page, member: string, name: "开发" | "测试", add: boolean) {
   const table = page.getByRole("table", exact(`${name}名单`));
@@ -89,7 +89,8 @@ async function sendMaterial(page: Page, agent: DiscussionAgent, prompt: string, 
   const chat = discussionControls(page, agent);
   const turn = chat.timeline
     .locator("[data-v4-turn-unit]")
-    .filter({ has: page.getByText(prompt, exactOptions) });
+    .filter({ has: page.getByText(prompt, exactOptions) })
+    .last();
   await chat.composer.fill(prompt);
   await chat.send.click();
   await expect(turn.getByText(prompt, exactOptions)).toBeVisible();
@@ -279,7 +280,7 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
   page: yellow,
   browser,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   await yellow.goto("/");
   await signIn(yellow, redAdministrator);
   await configureDiscussionWorkspace(yellow, "yellow", project);
@@ -400,6 +401,8 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await expect(docs(page).getByRole("region", exact("业务需求")).getByRole("article")).toHaveText(
       confirmedBasis,
     );
+    await expect(currentBasis(page)).toContainText("当前需求依据 V2");
+    await expect(currentBasis(page).getByRole("button")).toBeHidden();
     const redCheck = await preview(page, "方案 V1 · 1 个文件");
     const missing = redCheck.getByRole("listitem").filter({ hasText: dependencyPath });
     await expect(missing).toContainText("SR 依赖");
@@ -551,6 +554,112 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await redCheck.getByRole("button", exact("关闭")).click();
     await expect(redCheck).toBeHidden();
     await reviewLatestFromHistory(page, editor);
+
+    await test.step("需求变化撤销旧预检；开发重新核对后，不改 SR 文件也可定版且旧版依据不漂移", async () => {
+      await preview(page, "方案 V2 · 12 个文件");
+      await confirmAs(page, "方案", 2, 12, "00000000");
+      const designOnDisk = join(discussionWorkDirectory("red", project), reportSpecPath);
+      const adoptedPlan = await readFile(designOnDisk, "utf8");
+      await openDiscussion(yellow, "需求", ir);
+
+      // V3 黄区定版立即触发交接，不点手动发送。
+      await sendMaterial(
+        yellow,
+        "需求",
+        "请保存第一版需求。 E2E material review-v1",
+        "已写入 E2E 需求正文。",
+      );
+      await preview(member, "需求 V3 · 1 个文件");
+      await confirmAs(member, "需求", 3, 1, fixtureEmployeeNumber(developer));
+      const basis = currentBasis(page);
+      await expect(basis).toContainText("当前需求依据 V3");
+      await expect(basis).toContainText("需求已变化，须由开发核对后才可定版。");
+      await expect(basis).not.toContainText("核对人");
+      await expect(check(page)).toBeHidden();
+
+      await openProjectRoles(editor);
+      await role(editor, tester, "测试", true);
+      const lifetime = new AbortController();
+      try {
+        const reviewer = await signedInPage(testingContext, "red", tester);
+        await openProject(reviewer, project);
+        await button(reviewer, `查看文档 · ${ir.title}`).click();
+        await expect(currentBasis(reviewer)).toContainText("当前需求依据 V3");
+        await expect(currentBasis(reviewer).getByRole("button")).toBeHidden();
+        await expect(check(reviewer)).toBeHidden();
+
+        const projectId = new URL(page.url()).searchParams.get("aireqProject")!;
+        const url = new URL("/ws", e2eWebOrigin("red"));
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+        const admin = { employeeId: redAdministrator, clientId: crypto.randomUUID() };
+        for (const [key, value] of Object.entries(admin)) url.searchParams.set(key, value);
+        const { aiReqService } = await connectViaWebSocket(url.href, { signal: lifetime.signal });
+        const { view } = await aiReqService.call(admin, "readWorkflow", [{ projectId }]);
+        const basisId = view.requirements.find(({ id }) => id === ir.id)?.basis?.id;
+        expect(basisId).toBeDefined();
+
+        await basis.getByRole("button", exact("确认已核对需求 V3")).click();
+        await expect(basis).toContainText("核对人 00000000");
+        await preview(page, "方案 V3 · 12 个文件");
+        await readManifestFile(page, reportSpecPath);
+        await expect(heading(page, modifiedSpec)).toBeVisible();
+        await expect(confirm(page, "方案", 3, 12)).toBeEnabled();
+        const target = { projectId, irId: ir.id };
+        const oldCheck = await aiReqService.call(admin, "validateDocumentVersion", [target]);
+        expect(oldCheck.issues).toEqual([]);
+
+        await sendMaterial(
+          yellow,
+          "需求",
+          "请按工艺角更新已定版需求。 E2E material review-v2",
+          "已写入 E2E 需求正文。",
+        );
+        await preview(member, "需求 V4 · 1 个文件");
+        await confirmAs(member, "需求", 4, 1, fixtureEmployeeNumber(developer));
+        await expect(basis).toContainText("当前需求依据 V4");
+        await expect(basis).not.toContainText("核对人");
+        await expect(check(page).getByRole("alert")).toContainText("本次检查已失效");
+        await expect(confirm(page, "方案", 3, 12)).toBeHidden();
+        await expect(check(page).getByRole("button", exact("重新检查"))).toBeHidden();
+        await expect(docs(page).getByTestId("material")).toHaveAttribute("data-material-path", reportSpecPath);
+        await expect(heading(page, modifiedSpec)).toBeVisible();
+
+        // 新操作号提交的迟到核对必须按旧依据 ID 拒绝，不解除新版门禁。
+        await expect(aiReqService.call(admin, "proposals.acknowledgeBasis", [{
+          projectId, irId: ir.id, basisId: basisId!, operationId: crypto.randomUUID(),
+        }])).rejects.toThrow();
+        await expect(basis).not.toContainText("核对人");
+        await basis.getByRole("button", exact("确认已核对需求 V4")).click();
+        await expect(basis).toContainText("核对人 00000000");
+        await expect(currentBasis(reviewer)).toContainText("核对人 00000000");
+        await expect(confirm(page, "方案", 3, 12)).toBeHidden();
+        const afterAcknowledgement = await aiReqService.call(admin, "readWorkflow", [{ projectId }]);
+        await expect(aiReqService.call(admin, "command", [
+          { ...target, type: "confirmDocumentVersion", snapshot: oldCheck.snapshot, operationId: crypto.randomUUID() },
+          target,
+          afterAcknowledgement.view.revision,
+        ])).rejects.toThrow("文档已变化，请重新检查当前版本。");
+        await preview(page, "方案 V3 · 12 个文件", true);
+        await confirmAs(page, "方案", 3, 12, "00000000");
+        expect(await readFile(designOnDisk, "utf8")).toBe(adoptedPlan);
+
+        const versions = docs(page).getByRole("combobox", exact("选择文档版本"));
+        await versions.click();
+        await page.getByRole("option", exact("V2 · 已定版")).click();
+        await expect(historicalBasis(page)).toContainText("定版采用的需求依据 V2");
+        const directory = docs(page).getByRole("combobox", exact("文档目录"));
+        await directory.click();
+        await page.getByRole("option", exact("业务需求")).click();
+        await expect(docs(page).getByRole("region", exact("业务需求")).getByRole("article")).toHaveText(confirmedBasis);
+        await versions.click();
+        await page.getByRole("option", exact("最新版本 · V3 · 已定版")).click();
+        await expect(basis).toContainText("当前需求依据 V4");
+        await expect(heading(page, "按工艺角汇总时序违例")).toBeVisible();
+      } finally {
+        lifetime.abort();
+        await role(editor, tester, "测试", false);
+      }
+    });
   } finally {
     await Promise.all([others.close(), guest.close(), testingContext.close()]);
     if (testAdded || devAdded) {

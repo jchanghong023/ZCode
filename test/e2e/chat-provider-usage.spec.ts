@@ -39,7 +39,7 @@ test("项目列表滚动不移走额度入口；按账号查周期、手动刷�
     const calls = observeQuotaCalls(page);
     if (!isMobile) await page.setViewportSize({ width: 1100, height: 700 });
     await page.clock.install();
-    await page.goto(`${quota.origin}/chat`);
+    await page.goto(`${quota.origin}/`);
     const composer = page.getByRole("textbox", { name: "消息内容", exact });
     const draft = "查看额度不会丢失未发送的草稿";
     await composer.fill(draft);
@@ -120,7 +120,7 @@ test("没有已配置账号时显示空状态，不把未知额度写成零", as
   test.setTimeout(45_000);
   const quota = await startQuotaChat({ browser: true, accounts: [] });
   try {
-    await page.goto(`${quota.origin}/chat`);
+    await page.goto(`${quota.origin}/`);
     await openRecent(page, isMobile);
     await expect(page.getByRole("complementary").getByText("已连接", { exact })).toBeVisible();
     await activate(page.getByRole("button", { name: usageName, exact }), isMobile, 48);

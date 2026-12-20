@@ -1,12 +1,22 @@
+import { relative } from "node:path";
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import { diagnosticOperationId } from "../diagnostic-operation.js";
+import { readJournal, type OmpSubagentIdentity } from "./omp-child-journal.js";
 import {
+  appendedLocalCommandOutput,
   localCommandName,
   nativeLocalCommandOutput,
   publicChildCommandOutput,
   type OmpLocalCommandResult,
 } from "./omp-child-command.js";
-import { nativeRecord, operatorText, type OmpEvent } from "./omp-native-events.js";
+import {
+  nativeChildTerminalStatus,
+  nativeRecord,
+  operatorText,
+  type OmpEvent,
+  type OmpSubagentEventBus,
+} from "./omp-native-events.js";
+import type { SdkModules } from "./omp-sdk.js";
 
 const logger = createServiceLogger("omp-child-input");
 
@@ -24,6 +34,69 @@ export class OmpSubagentUnavailable extends Error {
   constructor() {
     super("当前原生会话不能接收此子代理消息。");
   }
+}
+
+export function watchChildTaskEnd(
+  bus: OmpSubagentEventBus,
+  identity: OmpSubagentIdentity,
+  parentToolCallId: string | undefined,
+  ownsJournal: () => boolean,
+  listener: (cancelled: boolean) => void,
+): () => void {
+  return bus.on("task:subagent:lifecycle", (value) => {
+    const frame = nativeRecord(value);
+    if (
+      frame?.id !== identity.agentId ||
+      frame.parentToolCallId !== parentToolCallId ||
+      typeof frame.sessionFile !== "string" ||
+      relative(frame.sessionFile, identity.sessionFile) ||
+      !ownsJournal()
+    )
+      return;
+    const status =
+      typeof frame.status === "string" ? nativeChildTerminalStatus(frame.status) : undefined;
+    if (status) listener(status === "cancelled");
+  });
+}
+
+async function readChildBranch<T>(
+  sdk: SdkModules,
+  identity: OmpSubagentIdentity,
+  project: (entries: readonly unknown[]) => T,
+): Promise<T | undefined> {
+  const manager = await readJournal(sdk, identity.sessionFile);
+  try {
+    if (manager.getHeader()?.id === identity.sessionId) return project(manager.getBranchView());
+  } finally {
+    await manager.close();
+  }
+}
+
+export function readChildAdmission(
+  sdk: SdkModules,
+  identity: OmpSubagentIdentity,
+  matches: (message: unknown) => boolean,
+): Promise<boolean | undefined> {
+  return readChildBranch(sdk, identity, (entries) => {
+    const { leaf } = identity;
+    const start = leaf === null ? -1 : entries.findIndex((entry) => nativeRecord(entry)?.id === leaf);
+    if (leaf !== null && start < 0) return;
+    for (let index = start + 1; index < entries.length; index++) {
+      const entry = nativeRecord(entries[index]);
+      if (entry?.type === "message" && matches(entry.message)) return true;
+    }
+  });
+}
+
+export async function readChildLocalOutput(
+  sdk: SdkModules,
+  identity: OmpSubagentIdentity,
+  isCurrent: () => boolean,
+): Promise<string | undefined> {
+  if (!isCurrent()) return;
+  return readChildBranch(sdk, identity, (entries) =>
+    isCurrent() ? appendedLocalCommandOutput(entries, identity.leaf) : undefined,
+  );
 }
 
 type ChildTransport = {

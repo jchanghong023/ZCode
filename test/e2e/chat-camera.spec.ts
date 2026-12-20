@@ -38,7 +38,7 @@ async function chooseModel(chat: Chat, id: string) {
 }
 
 async function startChat(page: Page, isMobile: boolean) {
-  await page.goto("/chat");
+  await page.goto("/");
   const chat = controls(page, isMobile);
   await expect(chat.main.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
   await chooseModel(chat, defaultModel);

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -35,38 +36,40 @@ const env = Object.fromEntries(
 );
 
 function allocatePorts(): E2EPorts {
-  // Keep sockets bound until the app and fixture ports are picked so the kernel cannot reuse one.
-  // The dev services take port numbers, not listeners; another process can bind after release.
+  // Windows 释放 port:0 后可能立即将同一临时端口分配给探测 HTTP 请求，导致还未启动的 Vite 绑定失败。
+  // 测试监听在常用系统临时端口区间之外取随机可用端口，确定全部目标后再释放监听。
   const reservations: { stop(): void }[] = [];
   const picked = new Set<number>();
   const pick = (hostname: string) => {
-    while (true) {
-      const listener = Bun.listen({
-        hostname,
-        port: 0,
-        socket: { data() {} },
-      });
-      reservations.push(listener);
-      if ((listener.port < 9332 || listener.port > 9337) && !picked.has(listener.port)) {
-        picked.add(listener.port);
-        return listener.port;
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const port = randomInt(20_000, 30_000);
+      if (picked.has(port)) continue;
+      try {
+        reservations.push(Bun.listen({ hostname, port, socket: { data() {} } }));
+        picked.add(port);
+        return port;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "EADDRINUSE" && code !== "EACCES") throw error;
       }
     }
+    throw new Error(`E2E 无法为 ${hostname} 分配空闲端口。`);
   };
   const zone = (host: string, bind = host) => ({ host, backend: pick(bind), web: pick(bind) });
   try {
-    // 黄区配置不填写 host；按默认全网卡绑定为它挑选端口，回环仍是测试的默认入口。
+    // 黄区和个人配置按默认全网卡绑定挑选端口，回环仍是测试的默认入口。
     const yellow = zone("127.0.0.1", "0.0.0.0");
+    const chat = zone("127.0.0.1", "0.0.0.0");
     const originalImage = pick("127.0.0.1");
     try {
       // 红区使用另一回环 IP 验证 HTTP 和 WebSocket 代理，不依赖默认监听地址。
-      return { yellow, red: zone("127.0.0.2"), originalImage };
+      return { yellow, red: zone("127.0.0.2"), chat, originalImage };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "EADDRNOTAVAIL" && code !== "EAFNOSUPPORT") throw error;
       // 有些环境只配置了 127.0.0.1，保留基础回归而不声称覆盖非默认监听。
       process.stderr.write("当前环境无法绑定 127.0.0.2；红区使用 127.0.0.1，不验收非默认监听。\n");
-      return { yellow, red: zone("127.0.0.1"), originalImage };
+      return { yellow, red: zone("127.0.0.1"), chat, originalImage };
     }
   } finally {
     for (const listener of reservations) listener.stop();
@@ -86,12 +89,14 @@ async function removeRoot(): Promise<boolean> {
 }
 
 let stopRunner: (() => Promise<void>) | undefined;
-let stopDaemon: (() => Promise<void>) | undefined;
+const interruptSignal = new AbortController();
+const stopDaemons: (() => Promise<void>)[] = [];
 let stopping: Promise<void> | undefined;
 let interrupted: number | undefined;
 function interrupt(status: number) {
   if (interrupted !== undefined) return;
   interrupted = status;
+  interruptSignal.abort(new Error("E2E 启动已中断。"));
   stopping = stopRunner?.();
 }
 const sigint = () => interrupt(130);
@@ -115,37 +120,41 @@ try {
   );
   if ((await childExitCode(catalogue)) !== 0) throw new Error("初始化 E2E 离线云龙目录失败。");
   const ports = allocatePorts();
-  for (const zone of ["yellow", "red"] as const) {
+  for (const zone of ["yellow", "red", "chat"] as const) {
     const { host, backend, web } = ports[zone];
     await writeFile(
       join(root, `${zone}.yaml`),
       JSON.stringify({
-        zone,
+        ...(zone === "chat" ? { product: "omp-chat" } : { product: "aireq", zone }),
         apiPort: backend,
         webPort: web,
-        ...(zone === "yellow" ? { appendAdmins: [appendedAdministrator] } : { host }),
+        ...(zone === "yellow" ? { appendAdmins: [appendedAdministrator] } : {}),
+        ...(zone === "red" ? { host } : {}),
       }),
       "utf8",
     );
   }
   const canonicalRoot = await realpath(root);
-  if (process.platform === "win32" && interrupted === undefined) {
-    // 黄区 TUI 和后端使用同一原生租约目录，必须在清理本轮临时目录之前等守护进程退出。
-    const { home, configRoot } = developmentPaths(
-      join(canonicalRoot, ".zcode-runtime/dev"),
-      "yellow",
-    );
-    stopDaemon = await startLeaseDaemon(resolve("test/st/free-discussion-sdk.ts"), {
-      ...env,
-      HOME: home,
-      USERPROFILE: home,
-      OMP_CONFIG_ROOT: configRoot,
-      OMP_DAEMON_DIR: join(configRoot, "run", "daemon"),
-      OMP_DAEMON_IDLE_GRACE_MS: "3600000",
-    });
+  const args = process.argv.slice(2);
+  if (process.platform === "win32" && interrupted === undefined && !args.includes("--list")) {
+    // 原生守护进程可能在客户端退出后仍持有文件；只停止本轮隔离根的守护进程。
+    for (const zone of ["yellow", "red", "chat"] as const) {
+      if (interrupted !== undefined) break;
+      const { home, configRoot } = developmentPaths(
+        join(canonicalRoot, ".zcode-runtime/dev"),
+        zone,
+      );
+      stopDaemons.push(await startLeaseDaemon(resolve("test/st/free-discussion-sdk.ts"), {
+        ...env,
+        HOME: home,
+        USERPROFILE: home,
+        OMP_CONFIG_ROOT: configRoot,
+        OMP_DAEMON_DIR: join(configRoot, "run", "daemon"),
+        OMP_DAEMON_IDLE_GRACE_MS: "3600000",
+      }, interruptSignal.signal));
+    }
   }
   if (interrupted === undefined) {
-    const args = process.argv.slice(2);
     const hasConfig = args.some((arg) => /^(?:-c|--config)(?:=|$)/.test(arg));
     const child = spawn(
       process.execPath,
@@ -175,10 +184,12 @@ try {
     };
     process.exitCode = await exited;
   }
+} catch (error) {
+  if (error !== interruptSignal.signal.reason) throw error;
 } finally {
   try {
     await stopping;
-    await stopDaemon?.();
+    await Promise.all(stopDaemons.map((stop) => stop()));
   } finally {
     if (interrupted !== undefined) process.exitCode = interrupted;
     if (!(await removeRoot()) && !process.exitCode) process.exitCode = 1;

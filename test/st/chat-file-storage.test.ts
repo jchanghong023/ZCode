@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { ProductionStore } from "../../packages/server/src/aireq/production-store.js";
+import { openPersonalStore } from "../../packages/server/src/production/instance-store.js";
 import { NativeStorage } from "../../packages/server/src/production/native-storage.js";
 import { publishFile, publishedFileResponse } from "../../packages/server/src/production/published-files.js";
 import { startServiceLogs } from "../../packages/server/src/production/service-logs.js";
@@ -11,7 +11,7 @@ import { startServiceLogs } from "../../packages/server/src/production/service-l
 it("keeps links when deletion rolls back and refuses a publication that finishes after deletion", async () => {
   const root = await mkdtemp(join(tmpdir(), "zcode-st-published-files-"));
   try {
-    const store = new ProductionStore("yellow", join(root, "data"), join(root, "exchange"));
+    const store = openPersonalStore(join(root, "data"));
     try {
       const storage = new NativeStorage(store, "chat");
       const contents = Buffer.from([255, 0, 128, 13, 10]);
@@ -52,13 +52,13 @@ it("keeps links when deletion rolls back and refuses a publication that finishes
 it("logs failed publications and damaged downloads by default without warning about deleted links", async () => {
   const root = await mkdtemp(join(tmpdir(), "zcode-st-published-logs-"));
   try {
-    const store = new ProductionStore("yellow", join(root, "data"), join(root, "exchange"));
+    const store = openPersonalStore(join(root, "data"));
     let stopLogs: (() => void) | undefined;
     const name = "private-published-name.txt";
     const sessionId = randomUUID();
     let fileId: string;
     try {
-      stopLogs = startServiceLogs(root);
+      stopLogs = startServiceLogs(root, undefined, { product: "omp-chat" });
       const storage = new NativeStorage(store, "chat");
       await expect(publishFile(store, sessionId, root, name)).rejects.toThrow("文件不存在。");
       await writeFile(join(root, name), "private-published-content");
@@ -80,7 +80,7 @@ it("logs failed publications and damaged downloads by default without warning ab
       store.db.close();
     }
 
-    const warnings = await readFile(join(root, "logs", "warn_aireq.log"), "utf8");
+    const warnings = await readFile(join(root, "logs", "warn_omp-chat.log"), "utf8");
     const lines = warnings.trimEnd().split("\n");
     expect(lines).toHaveLength(3);
     expect(lines[0]).toContain("read-source");

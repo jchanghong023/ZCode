@@ -1,5 +1,9 @@
 export { AIREQ_AGENT_ROLES, AIREQ_AGENT_DETAILS } from "./model-types.js";
 export type { AIReqAgentRole } from "./model-types.js";
+export {
+  AIREQ_EMPLOYEE_ACCOUNT_PATTERN,
+  AIREQ_EMPLOYEE_NUMBER_PATTERN,
+} from "@zcode/shared/employee-account";
 
 /** Caller identity records provenance and isolates private sessions; it is not authorization. */
 export interface AIReqIdentity {
@@ -13,11 +17,6 @@ export interface AIReqObjectRef {
   irId: string;
 }
 export const AIREQ_ALLOWLIST_UPLOAD_LIMIT = 4 * 1024 * 1024;
-const employeeNumberPattern = /(?:[0-9]{8}|wx[0-9]{7})/.source;
-export const AIREQ_EMPLOYEE_NUMBER_PATTERN = new RegExp(`^${employeeNumberPattern}$`);
-export const AIREQ_EMPLOYEE_ACCOUNT_PATTERN = new RegExp(
-  `^(?:[a-z]${employeeNumberPattern}|[0-9]{9})$`,
-);
 export interface AIReqDirectoryPerson {
   account: string;
   employeeNumber: string;
@@ -108,12 +107,74 @@ export interface AIReqProposalTablePreferences {
   sort: { column: AIReqProposalColumn; direction: "ascending" | "descending" };
 }
 export const AIREQ_FULL_SYNC_INTERVAL_MINUTES = 5;
+type AIReqHandoffSendStatus = "submitted" | "confirmed" | "failed" | "unknown";
+
+/** 最近的本区事实；发送方的 confirmed 不代表收件方已接纳。 */
+export interface AIReqHandoffStatus {
+  zone: "yellow" | "red";
+  status: "idle" | "pending" | AIReqHandoffSendStatus | "accepted" | "landed";
+  sequence?: number;
+  /** Unix 时间戳，毫秒。 */
+  updatedAt?: number;
+  projectCount?: number;
+  count?: number;
+  documentCount?: number;
+  reason?: string;
+  pendingProjects?: string[];
+}
+
+/** 手动请求取得已编号交接的当前发送回执，不等待红区回传。 */
 export interface AIReqRequirementListSyncReceipt {
-  status: "completed";
+  status: AIReqHandoffSendStatus;
+  sequence: number;
   projectCount: number;
   count: number;
   documentCount: number;
+  updatedAt?: number;
+  reason?: string;
 }
+
+export interface AIReqRequirementBasis {
+  id: string;
+  /** 黄区定版版本，并非交接编号。 */
+  version: number;
+  landed: boolean;
+  requiresAcknowledgement: boolean;
+  acknowledgedBy?: string;
+  /** Unix 时间戳，毫秒。 */
+  acknowledgedAt?: number;
+}
+
+export interface AIReqAcknowledgeBasisInput extends AIReqObjectRef {
+  basisId: string;
+  operationId: string;
+}
+
+export const AIREQ_TEAM_MODEL_ROLES = ["default", "smol", "slow", "task"] as const;
+export type AIReqTeamModelRole = (typeof AIREQ_TEAM_MODEL_ROLES)[number];
+
+interface AIReqTeamModelSelection {
+  providerId: string;
+  modelId: string;
+}
+
+/** 管理员可更改的 OMP 配置摘要，不包含地址或凭据。 */
+export interface AIReqTeamModels {
+  /** 服务端签发的不透明配置版本。 */
+  revision: string;
+  roles: { role: AIReqTeamModelRole; model?: AIReqTeamModelSelection; hasOverride: boolean }[];
+  models: (AIReqTeamModelSelection & { name: string; roles: AIReqTeamModelRole[] })[];
+  providers: { id: string; enabled: boolean }[];
+}
+
+export interface AIReqTeamModelsInput {
+  revision: string;
+  operationId: string;
+  changes:
+    | { kind: "defaultModel"; role: AIReqTeamModelRole; selection: AIReqTeamModelSelection | null }
+    | { kind: "provider"; providerId: string; enabled: boolean };
+}
+
 export interface AIReqRequirementFieldChange {
   field: string;
   label: string;
@@ -254,6 +315,8 @@ export interface AIReqDocumentConfirmation extends AIReqOperationEmployee {
 export interface AIReqDocumentVersion {
   number: number;
   confirmation?: AIReqDocumentConfirmation;
+  /** 已定版红区方案采用的依据，不随当前依据更新。 */
+  basis?: AIReqRequirementBasis;
 }
 export interface AIReqDocumentSnapshot extends AIReqDocumentVersion {
   confirmation: AIReqDocumentConfirmation;
@@ -327,6 +390,8 @@ export interface AIReqRequirementGroup extends AIReqRequirementPersonnel {
   sessions: AIReqNativeSessionRef[];
   documentVersion?: AIReqDocumentVersion;
   irDocument?: AIReqIRDocumentActivity;
+  /** 当前已接纳的红区正式需求依据；未收到正式正文时省略。 */
+  basis?: AIReqRequirementBasis;
   documentHistory: AIReqDocumentSnapshot[];
   documentReviews: AIReqDocumentReview[];
   /** 最近一轮原生写入的本区材料基线；停止或失败后供人工核对恢复。 */
@@ -373,6 +438,8 @@ export interface AIReqWorkflowView {
   releases: AIReqReleaseSummary[];
   /** 项目总览中本次未能更新 Release 的项目。 */
   releaseReadFailures?: string[];
+  /** 云龙目录暂不可用；使用最近一次可读目录，或尚无可读目录。 */
+  cloudCatalogue?: "saved" | "unavailable";
   requirements: AIReqRequirementGroup[];
   srs: AIReqSystemRequirement[];
   materials: AIReqMaterialView[];

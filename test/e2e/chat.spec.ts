@@ -20,6 +20,17 @@ const assistantMessage = "VidaiMock E2E response.";
 // cached token, and 8 output tokens. Native input is 18; output is not in the denominator.
 const status = { context: "known", model, cache: "5.26%" } as const;
 
+test("个人根页匿名可用，不包含工作台入口或旧聊天地址", async ({ page, request }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "消息内容", exact: true })).toBeEditable();
+  await expect(page.getByRole("navigation", { name: "AIReq 工作台导航" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: /工号/ })).toHaveCount(0);
+  for (const path of ["/chat", "/chat/", "/ws"]) {
+    expect((await request.get(path, { maxRedirects: 0 })).status()).toBe(404);
+  }
+});
+
 test("浏览器缺少 AbortSignal.any 时仍可重试并连接聊天", async ({ page, isMobile }) => {
   await page.addInitScript(() => Reflect.deleteProperty(AbortSignal, "any"));
   let first = true;
@@ -31,7 +42,7 @@ test("浏览器缺少 AbortSignal.any 时仍可重试并连接聊天", async ({ 
       socket.connectToServer();
     }
   });
-  await page.goto("/chat");
+  await page.goto("/");
 
   await openRecent(page, isMobile);
   const sidebar = page.getByRole("complementary", { name: "会话列表", exact: true });
@@ -40,8 +51,8 @@ test("浏览器缺少 AbortSignal.any 时仍可重试并连接聊天", async ({ 
 
 test("匿名发送聊天消息，刷新后从最近会话恢复同一轮消息", async ({ page, isMobile }) => {
   test.setTimeout(60_000);
-  const workspace = await realpath(await mkdtemp(join(e2ePaths("yellow").workspace, "chat-")));
-  await page.goto("/chat");
+  const workspace = await realpath(await mkdtemp(join(e2ePaths("chat").workspace, "chat-")));
+  await page.goto("/");
 
   const chat = page.getByRole("main");
   const toolbar = chat.locator("[data-composer-shell] [data-composer-trailing-actions]");

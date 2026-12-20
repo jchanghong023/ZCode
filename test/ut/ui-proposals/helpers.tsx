@@ -314,11 +314,19 @@ export function makeSource(
     addRequirementDocumentComment: vi.fn(async () => ({ id: "doc-comment", body: "" })),
     deleteRequirementComment: vi.fn(async () => null),
     syncRequirementList: vi.fn(async () => ({
-      status: "completed" as const,
+      status: "confirmed" as const,
+      sequence: 7,
       projectCount: 2,
       count: 7,
       documentCount: 3,
     })),
+    readHandoffStatus: vi.fn(async () => ({
+      zone: capabilityOverrides.canSendToRedZone === false ? "red" as const : "yellow" as const,
+      status: "idle" as const,
+    })),
+    acknowledgeBasis: vi.fn(async () => { throw new Error("No pending basis in this fixture."); }),
+    readTeamModels: vi.fn(async () => ({ revision: "0", roles: [], models: [], providers: [] })),
+    updateTeamModels: vi.fn(async () => { throw new Error("No models in this fixture."); }),
     readProposalTablePreferences: vi.fn(async () => prefs),
     saveProposalTablePreferences: vi.fn<AIReqDataSource["saveProposalTablePreferences"]>(
       async (preferences) => preferences,

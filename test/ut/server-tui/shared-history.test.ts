@@ -1,4 +1,4 @@
-import { readFile, rename, utimes } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   tuiChatFileVersion,
@@ -132,78 +132,60 @@ it("coalesces concurrent reopens, broadcasts one new epoch to existing readers, 
   reopened.listener.dispose();
 });
 
-it("keeps the full same-project mention index when the discussion sidebar is capped and rejects foreign journal targets", async () => {
-  const local = await Promise.all(
-    Array.from({ length: 21 }, async (_, index) => {
-      const journal = await fixture.journal(`discussion-${index}`, [
-        input(`entry-${index}`, `Discussion ${index}`),
-      ]);
-      await utimes(
-        journal.file,
-        new Date(1_700_000_000_000 + index * 1000),
-        new Date(1_700_000_000_000 + index * 1000),
-      );
-      return journal;
-    }),
-  );
+it("keeps all team discussion mentions beyond the recent limit without importing TUI journals", async () => {
+  const title = "Personal session in the same work directory";
+  const personal = await fixture.journal("personal", [input("same-workspace", title)]);
   const foreign = await fixture.journal(
-    "foreign",
-    [input("other", "Confidential unrelated project")],
-    fixture.otherProject,
-  );
-  const resident = await fixture.journal(
-    "already-open",
-    [input("res", "Previously opened in Chat")],
-    fixture.otherProject,
+    "foreign", [input("other", "Confidential unrelated project")], fixture.otherProject,
   );
   const summaries = await fixture.history.list(Infinity, Infinity);
-  const oldest = summaries.find(({ file }) => file === local[0]?.file);
+  const personalSummary = summaries.find(({ file }) => file === personal.file);
   const foreignSummary = summaries.find(({ file }) => file === foreign.file);
-  const residentSummary = summaries.find(({ file }) => file === resident.file);
-  if (!oldest || !foreignSummary || !residentSummary) throw new Error("Expected indexed journals");
-  let scope: string | undefined;
-  const discussion = fixture.makeService(() => scope);
-  await discussion.listChatMentionDirectories();
-  await discussion.subscribeConversationV4(
-    fixture.targetFor(residentSummary.sessionId, fixture.otherProject),
+  if (!personalSummary || !foreignSummary) throw new Error("Expected indexed TUI journals");
+  await fixture.service.listChatMentionDirectories();
+  await fixture.service.subscribeConversationV4(fixture.targetFor(personalSummary.sessionId));
+  await fixture.service.subscribeConversationV4(
+    fixture.targetFor(foreignSummary.sessionId, fixture.otherProject),
   );
-  scope = fixture.project;
+
+  const storage = fixture.discussionStorage;
+  const oldest = fixture.targetFor("discussion-0");
+  for (let index = 0; index <= 20; index++) {
+    const target = fixture.targetFor(`discussion-${index}`);
+    storage.saveSession(makeSession(target, {
+      sessionId: target.sessionId,
+      chatDirectory: fixture.project,
+      lastActivityAt: 1_700_000_000_000 + index * 1000,
+      meta: { title: `Discussion ${index}`, titleSource: "generated" },
+      rows: [userRow(1, `Discussion ${index}`)],
+    }));
+  }
+  const discussion = fixture.openDiscussion(fixture.project);
   const mentions = (await discussion.listChatMentionDirectories()).flatMap(({ sessions }) =>
     sessions.map(({ entry }) => entry),
   );
   expect(mentions.map(({ title }) => title)).toEqual(
     Array.from({ length: 21 }, (_, i) => `Discussion ${20 - i}`),
   );
-  expect(
-    mentions.every(
-      ({ workspacePath, workspaceIdentity }) =>
-        workspacePath === fixture.project &&
-        workspaceIdentity === fixture.targetFor("").workspaceIdentity,
-    ),
-  ).toBe(true);
+  expect(mentions.every(
+    ({ workspacePath, workspaceIdentity }) =>
+      workspacePath === fixture.project && workspaceIdentity === oldest.workspaceIdentity,
+  )).toBe(true);
+
   const recent = (await discussion.listRecentChatSessions()).flatMap(({ sessions }) => sessions);
   expect(recent.map(({ sessionId }) => sessionId)).toEqual(
     mentions.slice(0, 20).map(({ sessionId }) => sessionId),
   );
-  const page = await discussion.conversationRowsRangeV4({
-    workspacePath: fixture.project,
-    sessionId: oldest.sessionId,
-    limit: 5,
+  await expect(discussion.conversationRowsRangeV4({ ...oldest, limit: 5 })).resolves.toMatchObject({
+    rows: [{ kind: "userInput", text: "Discussion 0" }],
   });
-  expect(page.rows).toContainEqual(
-    expect.objectContaining({ kind: "userInput", text: "Discussion 0" }),
-  );
-  await expect(
-    discussion.subscribeConversationV4(
-      fixture.targetFor(foreignSummary.sessionId, fixture.otherProject),
-    ),
-  ).rejects.toThrow(/会话不存在/);
-  await expect(
-    discussion.subscribeConversationV4(fixture.targetFor(foreignSummary.sessionId)),
-  ).rejects.toThrow(/会话不存在/);
-  await expect(
-    discussion.subscribeConversationV4(fixture.targetFor(residentSummary.sessionId)),
-  ).rejects.toThrow(/会话不存在/);
+  for (const target of [
+    fixture.targetFor(foreignSummary.sessionId, fixture.otherProject),
+    fixture.targetFor(foreignSummary.sessionId),
+    fixture.targetFor(personalSummary.sessionId),
+  ])
+    await expect(discussion.subscribeConversationV4(target)).rejects.toThrow(/会话不存在/);
+  await expect(fixture.service.subscribeConversationV4(oldest)).rejects.toThrow(/会话不存在/);
 });
 
 it("keeps a restored team-mode draft open but out of recent history when it has no delivered input", async () => {

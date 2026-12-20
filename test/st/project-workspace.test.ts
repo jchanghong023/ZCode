@@ -101,7 +101,7 @@ it(
           expect(initialConfirm.receipt.status).toBe("completed");
           // 交接先让红区从公开目录获得项目上下文；只验收公开回执，不等待磁盘材料。
           const handoff = await client.call("proposals.syncToRedZone", []);
-          expect(handoff.status).toBe("completed");
+          expect(handoff).toMatchObject({ status: "confirmed", sequence: expect.any(Number) });
           const catalogue = await waitUntil(
             "Red receives the project catalogue",
             () => red.call("projects.refreshSnapshot", [{}]),
@@ -116,13 +116,21 @@ it(
           const redWorkDirectory =
             redProject.workDirectory ?? join(config.workDirectoryRoot, unique("st-red-project"));
           if (!redProject.workDirectory) {
+            const pending = await red.call("handoff.readStatus", []);
+            expect(pending).toMatchObject({
+              zone: "red", status: "accepted", pendingProjects: expect.arrayContaining([project.id]),
+            });
+            expect(pending.sequence).toBeGreaterThanOrEqual(handoff.sequence);
             await configureRedRepository(red, project.id, redWorkDirectory, redProject.revision);
           }
           expect(
             (await red.read(target.selection)).view.projects.find(({ id }) => id === project.id),
           ).toMatchObject({ workDirectory: redWorkDirectory });
           // 工作目录就绪后再等待首次正文投递，交接验收与磁盘读取分开。
-          await syncRequirementToRed(client, red, target);
+          const imported = await syncRequirementToRed(client, red, target);
+          expect(getProposal(imported, target).basis).toMatchObject({
+            version: 1, landed: true, requiresAcknowledgement: false,
+          });
           const redSharedDirectory = join(redWorkDirectory, "docs", "areq");
           const redLink = join(developer, "docs", "areq-red");
           await symlink(redSharedDirectory, redLink, windows ? "junction" : "dir");
@@ -169,7 +177,10 @@ it(
             target.selection,
           );
           expect(updatedConfirm.receipt.status).toBe("completed");
-          await syncRequirementToRed(client, red, target);
+          const updatedBasis = await syncRequirementToRed(client, red, target);
+          expect(getProposal(updatedBasis, target).basis).toMatchObject({
+            version: updatedValidation.version, landed: true, requiresAcknowledgement: true,
+          });
           expect(await readFile(redRequirements, "utf8")).toBe(updated);
           expect((await stat(join(srDirectory, "proposal.md"))).isFile()).toBe(true);
           expect(await realpath(redLink)).toBe(await realpath(redSharedDirectory));
@@ -315,7 +326,7 @@ it(
             });
             // 交接取定版快照，不再依赖此时草稿目录可读。
             const transferred = await client.call("proposals.syncToRedZone", []);
-            expect(transferred.status).toBe("completed");
+            expect(transferred).toMatchObject({ status: "confirmed", sequence: expect.any(Number) });
             expect(transferred.documentCount).toBeGreaterThanOrEqual(confirmedBefore);
           });
 

@@ -126,7 +126,9 @@ async function verifyLateStatus(
     },
   );
 
-  await startDiscussionProject(page, zone, project);
+  await startDiscussionProject(page, zone, project, {
+    requirements: zone === "red" ? [originalIR, otherIR] : undefined,
+  });
   const chat = await openDiscussion(page, material, originalIR);
   const originalTopic = subscribedTopic;
   if (!originalTopic) throw new Error("未捕获原讨论的真实订阅。");

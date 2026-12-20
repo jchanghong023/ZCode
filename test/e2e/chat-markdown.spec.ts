@@ -6,9 +6,9 @@ import { e2ePaths } from "./runtime.ts";
 
 test("助手 Markdown 保留代码中的制品图片示例，只处理真正的图片", async ({ page, isMobile }) => {
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "chat-markdown-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "chat-markdown-")),
   );
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   await selectModel(page, isMobile, "zcode-chat");
 
@@ -38,10 +38,10 @@ test("宽表格独立横滚并避让输入区，图表预览打开即适应窗�
   isMobile,
 }) => {
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "chat-markdown-table-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "chat-markdown-table-")),
   );
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   await selectModel(page, isMobile, "zcode-chat");
 

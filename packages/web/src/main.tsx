@@ -15,13 +15,9 @@ import { createRoot } from "react-dom/client";
 import type { ReactNode } from "react";
 import { getV4ClientId, logger } from "@zcode/ui";
 import "./styles.css";
-import { connectViaWebSocket } from "@zcode/client";
-import { connectFreeDiscussion } from "@zcode/client/agent";
-import {
-  FreeDiscussion,
-  initializeChatConnection,
-  observeAgentConnection,
-} from "./chat/index.js";
+import { connectFreeDiscussion, connectViaWebSocket } from "@zcode/client/aireq";
+import { FreeDiscussion } from "./chat/FreeDiscussion.js";
+import { initializeChatConnection, observeAgentConnection } from "./chat/useAgentConnection.js";
 import { createUuid } from "@zcode/shared";
 
 import { EmployeeEntry, createEmployeeEntry, type EmployeeEntryConnection } from "./auth/index.js";

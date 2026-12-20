@@ -1,11 +1,18 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { diagnosticError, setServiceLogVersion } from "@zcode/services/logger";
 
-const startupMarker = "AIReq-DIAGNOSTIC/1";
+export const startupMarker = "AIReq-DIAGNOSTIC/1";
 
-function sourceVersion(): string {
+export interface DiagnosticContext {
+  product?: "aireq" | "omp-chat";
+  zone?: "yellow" | "red";
+  productRoot?: string;
+}
+
+function sourceVersion(product: NonNullable<DiagnosticContext["product"]>): string {
   // Bun 的后端 bundle 位于 dist/，比源码 production/ 入口少一级目录。
   const manifest = new URL(
     new URL(".", import.meta.url).pathname.endsWith("/dist/")
@@ -13,12 +20,14 @@ function sourceVersion(): string {
       : "../../../../package.json",
     import.meta.url,
   );
-  const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
-  return `aireq/${version} source`;
+  const { productVersions } = JSON.parse(readFileSync(manifest, "utf8")) as {
+    productVersions: Record<NonNullable<DiagnosticContext["product"]>, string>;
+  };
+  return `${product}/${productVersions[product]} source`;
 }
 
 type Origin = "source-launcher" | "source-api" | "offline" | "managed-cli" | "managed-worker";
-type Stage =
+export type StartupStage =
   | "entry"
   | "config"
   | "dirs"
@@ -58,6 +67,8 @@ const startupReasons = {
   "service-ownership-mismatch": "SERVICE_OWNERSHIP_MISMATCH",
   "service-manager-command-failed": "SERVICE_MANAGER_COMMAND_FAILED",
   "unexpected-child-exit": "UNEXPECTED_CHILD_EXIT",
+  "forced-task-interruption": "FORCED_TASK_INTERRUPTION",
+  "restore-incomplete": "RESTORE_INCOMPLETE",
   "log-file-truncated": "LOG_FILE_TRUNCATED",
 } as const;
 
@@ -76,13 +87,29 @@ export class StartupError extends Error {
   }
 }
 
-function project(error: unknown): {
+export interface ProjectedStartupFailure {
   kind: string;
   code?: string;
   reason: string;
   cause?: { code?: string; reason?: string };
   commandExit?: number;
-} {
+}
+
+function errorObject(error: unknown): object | undefined {
+  return (typeof error === "object" && error !== null) || typeof error === "function"
+    ? error as object
+    : undefined;
+}
+
+const reportedFailures = new WeakMap<object, { stage: StartupStage; detail: ProjectedStartupFailure }>();
+
+/** The in-process host already emitted the controlled diagnostic for this exact error. */
+export function reportedStartupFailure(error: unknown) {
+  const object = errorObject(error);
+  return object ? reportedFailures.get(object) : undefined;
+}
+
+export function projectStartupFailure(error: unknown): ProjectedStartupFailure {
   if (error instanceof StartupError) {
     const cause = error.cause === undefined ? undefined : diagnosticError(error.cause);
     return {
@@ -93,12 +120,13 @@ function project(error: unknown): {
       commandExit: error.commandExit,
     };
   }
-  if (error instanceof Error && error.cause instanceof StartupError) return project(error.cause);
+  if (error instanceof Error && error.cause instanceof StartupError)
+    return projectStartupFailure(error.cause);
   const { causeCode, causeReason, ...detail } = diagnosticError(error);
   return { ...detail, cause: { code: causeCode, reason: causeReason } };
 }
 
-function persist(line: string) {
+export function startupLogPath(product: NonNullable<DiagnosticContext["product"]>) {
   const windows = process.platform === "win32";
   const state = windows ? process.env.LOCALAPPDATA : process.env.XDG_STATE_HOME;
   const directory = join(
@@ -107,36 +135,62 @@ function persist(line: string) {
       : windows
         ? join(homedir(), "AppData", "Local")
         : join(homedir(), ".local", "state"),
-    windows ? "AIReq" : "aireq",
+    product === "omp-chat" ? "omp-chat" : windows ? "AIReq" : "aireq",
   );
-  mkdirSync(directory, { mode: 0o700, recursive: true });
-  appendFileSync(join(directory, "startup.log"), line, { mode: 0o600 });
+  return join(directory, "startup.log");
+}
+
+export function startupRootId(root: string) {
+  return createHash("sha256").update(process.platform === "win32" ? root.toLowerCase() : root).digest("hex");
 }
 
 export class StartupDiagnostics {
-  stage: Stage = "entry";
+  stage: StartupStage = "entry";
   operation: "start" | "install" | "status" | "stop" | "uninstall" = "start";
   private reported = false;
+  private context: DiagnosticContext;
+  private version: string;
+  private readonly explicitVersion?: string;
 
-  constructor(
-    public origin: Origin,
-    private readonly version = sourceVersion(),
-  ) {
-    setServiceLogVersion(version);
+  constructor(public origin: Origin, version?: string, context: DiagnosticContext = {}) {
+    this.context = context;
+    this.explicitVersion = version;
+    this.version = version ?? sourceVersion(context.product ?? "aireq");
+    setServiceLogVersion(this.version);
+  }
+
+  setContext(context: DiagnosticContext): DiagnosticContext {
+    const previous = this.context.product ?? "aireq";
+    this.context = { ...this.context, ...context };
+    const product = this.context.product ?? "aireq";
+    if (!this.explicitVersion && product !== previous) this.version = sourceVersion(product);
+    setServiceLogVersion(this.version);
+    return this.context;
   }
 
   failure(error: unknown): void {
     if (this.reported) return;
     this.reported = true;
-    this.write(this.stage, error);
+    const detail = projectStartupFailure(error);
+    const object = errorObject(error);
+    if (object) reportedFailures.set(object, { stage: this.stage, detail });
+    this.writeProjected(this.stage, detail);
   }
 
   write(
-    stage: Stage,
+    stage: StartupStage,
     error: unknown,
     child?: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | null },
   ): void {
-    const detail = project(error);
+    this.writeProjected(stage, projectStartupFailure(error), child);
+  }
+
+  writeProjected(
+    stage: StartupStage,
+    detail: ProjectedStartupFailure,
+    child?: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | null },
+  ): void {
+    const { product = "aireq", zone, productRoot } = this.context;
     // 固定字段和受控枚举。Windows 桌面启动器只收集符合该行协议的诊断，不收集普通 stderr。
     const line = `${[
       startupMarker,
@@ -155,11 +209,16 @@ export class StartupDiagnostics {
       ...(child?.pid ? [`childPid=${child.pid}`] : []),
       ...(child?.exit != null ? [`exit=${child.exit}`] : []),
       ...(child?.signal ? [`signal=${child.signal}`] : []),
+      `product=${product}`,
+      ...(zone ? [`zone=${zone}`] : []),
+      ...(productRoot ? [`root=${startupRootId(productRoot)}`] : []),
     ].join("\t")}\n`;
     // 同步写，退出前也可落盘；独立文件坏掉时仍交给桌面启动器或终端采集。
-    if (this.origin !== "managed-worker") {
+    if (this.origin !== "managed-worker" || productRoot) {
       try {
-        persist(line);
+        const path = startupLogPath(product);
+        mkdirSync(dirname(path), { mode: 0o700, recursive: true });
+        appendFileSync(path, line, { mode: 0o600 });
       } catch {
         // stderr 是独立出口。
       }

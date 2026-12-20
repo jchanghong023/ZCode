@@ -164,14 +164,12 @@ it("blocks an unpublished draft from other actors and stops resync and online de
 it("keeps standalone discussion frames and subscription controls scoped to actor and canonical directory", async ({
   onTestFinished,
 }) => {
-  const h = createTuiHarness();
+  const h = createTuiHarness({ discussion: true });
+  const personal = createTuiHarness();
   onTestFinished(h.cleanup);
-  type Standalone = NonNullable<ConstructorParameters<typeof NativeZCodeAgentService>[2]>;
-  const { standalone } = h.service as unknown as { standalone: Standalone };
-  let actor = "participant-a";
-  let directory: string | undefined = h.root;
-  standalone.actorKey = () => actor;
-  standalone.discussionDirectory = () => directory;
+  onTestFinished(personal.cleanup);
+  h.setActor("participant-a");
+  personal.setActor("participant-a");
   const canonical = { workspacePath: h.root };
   const alias = { workspacePath: "." };
   const sessionId = "private-discussion";
@@ -201,7 +199,7 @@ it("keeps standalone discussion frames and subscription controls scoped to actor
   ]);
   const sub = { ...canonical, subscriptionId: ack.subscriptionId };
 
-  actor = "participant-b";
+  h.setActor("participant-b");
   const framesB = collect(h.service, canonical);
   await expect(h.service.resyncConversationV4({ ...sub, base: null })).rejects.toThrow(
     "fault.subscription.unknownSubscription",
@@ -210,15 +208,12 @@ it("keeps standalone discussion frames and subscription controls scoped to actor
     /会话不存在或当前无法访问/,
   );
   await expect(h.service.conversationRowsRangeV4(rows)).rejects.toThrow(/会话不存在或当前无法访问/);
-  actor = "participant-a";
-  directory = undefined; // The same actor on a Chat connection must not control this discussion subscription.
-  await expect(h.service.resyncConversationV4({ ...sub, base: null })).rejects.toThrow(
+  h.setActor("participant-a");
+  // 同一操作者在个人宿主查询或注销团队订阅，不应接管或清除其订阅。
+  await expect(personal.service.resyncConversationV4({ ...sub, base: null })).rejects.toThrow(
     "fault.subscription.unknownSubscription",
   );
-  await expect(h.service.unsubscribeConversationV4(sub)).rejects.toThrow(
-    /会话不存在或当前无法访问/,
-  );
-  directory = h.root;
+  await personal.service.unsubscribeConversationV4(sub);
   await expect(h.service.unsubscribeConversationV4({ ...sub, ...alias })).rejects.toThrow(
     /会话不存在或当前无法访问/,
   );

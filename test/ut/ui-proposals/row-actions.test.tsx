@@ -219,6 +219,7 @@ describe("AIReqProposalRow 入口与菜单", () => {
     const solution = await renderRow(
       richItem({
         sessions: [{ projectId: "project-a", irId: "IR001", sessionId: "s1", phase: "solution" }],
+        basis: { id: "basis-v1", version: 1, landed: true, requiresAcknowledgement: false },
       }),
     );
     const btn = buttonByLabel(solution.container, "讨论方案 · 导出完整记录");
@@ -235,6 +236,7 @@ describe("AIReqProposalRow 入口与菜单", () => {
           { projectId: "project-a", irId: "IR001", sessionId: "s2", phase: "solution" },
           { projectId: "project-a", irId: "IR001", sessionId: "s1", phase: "requirements" },
         ],
+        basis: { id: "basis-v1", version: 1, landed: true, requiresAcknowledgement: false },
       }),
     );
     expect(buttonByLabel(container, "讨论需求 · 导出完整记录")).toBeTruthy();

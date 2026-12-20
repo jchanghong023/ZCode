@@ -38,11 +38,9 @@ async function fixture(
     if (path !== cwd) throw new Error("工作区不在授权目录内。");
     return cwd;
   };
-  const standalone = {
+  const connection = {
     actorKey: () => context.actor,
     connection: () => context.connection,
-    resolveDirectory,
-    ...(options.discussion && { discussionDirectory: () => cwd }),
   };
   // Local skill-discovery boundary only; real OMP configuration failure is exercised separately.
   if (!options.catalogueUnavailable) engine.skills = async () => [];
@@ -50,7 +48,9 @@ async function fixture(
     new NativeZCodeAgentService(
       new SessionRuntime(),
       undefined,
-      { ...standalone, tuiHistory: omp.tuiChatHistory() },
+      options.discussion
+        ? { ...connection, discussionDirectory: () => cwd }
+        : { ...connection, resolveDirectory, tuiHistory: omp.tuiChatHistory() },
       { store: database, engine: omp },
     );
   const service = start(store, engine);

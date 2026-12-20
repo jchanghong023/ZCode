@@ -73,7 +73,7 @@ async function chooseModel(chat: Chat, id: string) {
 }
 
 async function startChat(page: Page, isMobile: boolean) {
-  await page.goto("/chat");
+  await page.goto("/");
   const chat = controls(page, isMobile);
   await expect(chat.main.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
   await chooseModel(chat, defaultModel);
@@ -186,7 +186,7 @@ test("多附件上传失败释放本次副本，重发丢回执时保留已接�
   try {
     const chat = await startChat(page, isMobile);
     const directory = await realpath(
-      await mkdtemp(join(e2ePaths("yellow").workspace, "attach-retry-")),
+      await mkdtemp(join(e2ePaths("chat").workspace, "attach-retry-")),
     );
     await chooseWorkspace(page, isMobile, directory);
     await send(chat, "Chat attachment batch setup");
@@ -416,7 +416,7 @@ test("长回合翻页加载的回合头在实时结算后停止计时", async ({
 }, testInfo) => {
   test.setTimeout(60_000);
   // 复用 VidaiMock 的两批原生 read 和分段报告，让回合头落在实时尾页之外。
-  const workspace = await mkdtemp(join(e2ePaths("yellow").workspace, "chat-turn-pages-"));
+  const workspace = await mkdtemp(join(e2ePaths("chat").workspace, "chat-turn-pages-"));
   await Promise.all(
     ["a", "b"].flatMap((batch) =>
       Array.from({ length: 32 }, (_, index) =>
@@ -449,7 +449,7 @@ test("长回合翻页加载的回合头在实时结算后停止计时", async ({
           requestedOlder = true;
       });
     });
-    await observerPage.goto("/chat");
+    await observerPage.goto("/");
     const view = controls(observerPage, isMobile);
     await openRecent(observerPage, isMobile);
     const recent = view.recent.getByRole("button", { name: title, exact: true });
@@ -634,7 +634,7 @@ test("引导丢失回执后从另一端停止；重连保留新草稿，且只�
         server.send(message);
       });
     });
-    await peerPage.goto("/chat");
+    await peerPage.goto("/");
     const peer = controls(peerPage, isMobile);
     await reopenConversation(peer, title);
 
@@ -695,7 +695,7 @@ test("两个匿名客户端同时发送时，后接纳的普通消息排队，�
   try {
     const peerPage = await peerContext.newPage();
     const deferred = await deferSend(peerPage, queuedPrompt);
-    await peerPage.goto("/chat");
+    await peerPage.goto("/");
     const peer = controls(peerPage, isMobile);
     await reopenConversation(peer, title);
     await waitForReply(peer, title);
@@ -844,7 +844,7 @@ test("全局默认模型按 OMP 角色展示，浏览不写入，型号和思考
       }
     });
   });
-  await page.goto("/chat");
+  await page.goto("/");
   const lifetime = new AbortController();
   try {
     const { models } = await connectWebChatAgent(await chatSocket.promise, {
@@ -946,7 +946,7 @@ test("会话模型四行显示项目实际值与不可用提示，不将主模�
   isMobile,
 }) => {
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "role-resolution-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "role-resolution-")),
   );
   const omp = join(workspace, ".omp");
   await mkdir(omp);
@@ -959,7 +959,7 @@ test("会话模型四行显示项目实际值与不可用提示，不将主模�
       },
     }),
   );
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   const chat = controls(page, isMobile);
   await expect(chat.model).toHaveCount(1);
@@ -991,7 +991,7 @@ test("会话模型草稿首发生效，回复中提交、重开保留并可恢�
   const probe = "Chat E2E controls selected model";
   const projectDefault = "zcode-agent";
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "live-model-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "live-model-")),
   );
   const omp = join(workspace, ".omp");
   await mkdir(omp);
@@ -999,7 +999,7 @@ test("会话模型草稿首发生效，回复中提交、重开保留并可恢�
     join(omp, "config.yml"),
     JSON.stringify({ modelRoles: { default: `vidaimock-e2e/${projectDefault}` } }),
   );
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   const chat = controls(page, isMobile);
   await expect(chat.model).toContainText(projectDefault);
@@ -1136,7 +1136,7 @@ test("真实开发模型目录缺省 API 元数据时仍可首发，并可切换
 
 test("Shift+Enter 换行；无效目录拒绝首发，改正后原样发送多行草稿", async ({ page, isMobile }) => {
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "draft-path-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "draft-path-")),
   );
   const invalid = join(workspace, "missing");
   const firstLine = "Chat draft first line";
@@ -1197,7 +1197,7 @@ test("真实项目 Skill 补全不发送，同一 SDK 命令可首发及继续�
   test.setTimeout(60_000);
   const name = "chat-command-proof";
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "skill-command-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "skill-command-")),
   );
   const skillDir = join(workspace, ".omp", "skills", name);
   await mkdir(skillDir, { recursive: true });

@@ -153,7 +153,9 @@ for (const [zone, agent, employee, behavior] of [
   test(`${zone} ${agent}讨论：${behavior}`, async ({ page, browser }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1100, height: 700 });
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [original, other] : undefined,
+    });
     const a = await openDiscussion(page, agent, original);
     const reply = writtenReply;
     const review = a.workspace.getByTestId("aireq-review-documents");
@@ -253,7 +255,9 @@ test("红区方案讨论：原生写入后撤销作者测试角色，原回合�
   const employee = "a00000275";
   const denied = "此操作需要当前项目的开发或测试角色。";
   const red = e2eWebOrigin("red");
-  await startDiscussionProject(page, "red", project);
+  await startDiscussionProject(page, "red", project, {
+    requirements: [target, other],
+  });
   const observerContext = await browser.newContext({ locale: "zh-CN" });
   const authorContext = await browser.newContext({ locale: "zh-CN" });
   const member = page

@@ -4,6 +4,7 @@ import {
   AIREQ_EMPLOYEE_ACCOUNT_PATTERN,
   AIREQ_PROPOSAL_COLUMNS,
   AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH,
+  AIREQ_TEAM_MODEL_ROLES,
 } from "@zcode/services/aireq";
 import type { AIReqRemotePath } from "@zcode/services/aireq";
 
@@ -64,8 +65,10 @@ const actionSchema = z.union([
     agent: z.enum(["requirements", "solution"]),
   }),
 ]);
+const opaqueId = id.refine((value) => Boolean(value.trim()) && !value.includes("\0"));
 const operationId = id.max(200).refine((value) => Boolean(value.trim()));
 const positiveIndex = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const teamModelSelection = z.strictObject({ providerId: opaqueId, modelId: opaqueId });
 
 const requirementCommentArgs = z.tuple([
   target,
@@ -75,7 +78,7 @@ const requirementCommentArgs = z.tuple([
     .refine((body) => Boolean(body.trim()) && !body.includes("\0")),
 ]);
 
-/** 精确白名单拒绝退役路径；配置读取统一经 bootstrap，不为本地读取端口保留 RPC。 */
+/** 精确白名单只接纳实际 RPC，不向本地读取端口开放远程调用。 */
 export const argumentSchemas = {
   "allowlist.read": z.tuple([]),
   "allowlist.import": z.tuple([memberWorkbook, z.boolean(), revision]),
@@ -121,6 +124,23 @@ export const argumentSchemas = {
   ]),
   "requirementComments.delete": z.tuple([target, z.string().min(1).max(36)]),
   "proposals.syncToRedZone": z.tuple([]),
+  "handoff.readStatus": z.tuple([]),
+  "proposals.acknowledgeBasis": z.tuple([target.extend({ basisId: opaqueId, operationId })]),
+  "teamModels.read": z.tuple([]),
+  "teamModels.update": z.tuple([
+    z.strictObject({
+      revision: opaqueId,
+      operationId,
+      changes: z.discriminatedUnion("kind", [
+        z.strictObject({
+          kind: z.literal("defaultModel"),
+          role: z.enum(AIREQ_TEAM_MODEL_ROLES),
+          selection: teamModelSelection.nullable(),
+        }),
+        z.strictObject({ kind: z.literal("provider"), providerId: opaqueId, enabled: z.boolean() }),
+      ]),
+    }),
+  ]),
   "proposalTable.readPreferences": z.tuple([]),
   "proposalTable.savePreferences": z.tuple([proposalTablePreferencesSchema, z.boolean()]),
   command: z.tuple([actionSchema, commandTargetSchema, revision]),

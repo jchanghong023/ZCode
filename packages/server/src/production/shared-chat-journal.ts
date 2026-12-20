@@ -1,6 +1,8 @@
 import { realpath } from "node:fs/promises";
+import { join } from "node:path";
 import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
-import type { ProductionStore } from "../aireq/contract.js";
+import type { InstanceStore } from "./instance-store.js";
+import { sameJournal } from "./omp-child-journal.js";
 import { ompHasPendingWork } from "./omp-native-events.js";
 import type { OmpSubagents } from "./omp-subagents.js";
 import type { OmpSessionManager, SdkModules } from "./omp-sdk.js";
@@ -127,6 +129,69 @@ export async function renameSharedJournal(
   };
 }
 
+export function discussionJournalDirectory(store: InstanceStore): string {
+  return join(store.root, "omp-sessions", "discussion");
+}
+
+export interface SharedRenameTarget {
+  source: TuiChatSource;
+  directory: string;
+  sessionId: string;
+}
+
+export async function renameStoredJournal(
+  sdk: SdkModules,
+  store: InstanceStore,
+  subagents: OmpSubagents,
+  key: string,
+  title: string,
+  shared: SharedRenameTarget | undefined,
+  managedDiscussion: boolean,
+): Promise<TuiChatSource | undefined> {
+  const owner = subagents.getOwner(key);
+  if (owner?.closing) await owner.closing;
+  const live = owner && subagents.getOwner(key) === owner && !owner.session.isDisposed ? owner : undefined;
+  if (shared?.source.file) {
+    const source = { ...shared.source, file: shared.source.file };
+    if (live) {
+      if (
+        live.sessionId !== shared.sessionId ||
+        live.nativeId !== source.nativeId ||
+        !(await sameJournal(live.file, source.file)) ||
+        live.session.sessionManager.isOwnedElsewhere()
+      )
+        throw new TuiChatConflict("OMP 会话当前不可写，请稍后重试。");
+      return renameSharedJournal(live.session.sessionManager, source, title);
+    }
+    const writer = (await new TuiChatHistory(sdk).open(
+      source, shared.directory, shared.sessionId, true,
+    ))?.manager;
+    if (!writer) throw new Error("OMP 会话未取得写入权限。");
+    try {
+      return await renameSharedJournal(writer, source, title);
+    } finally {
+      await writer.close();
+    }
+  }
+  if (live) {
+    if (live.session.sessionManager.isOwnedElsewhere())
+      throw new TuiChatConflict("OMP 会话当前不可写，请稍后重试。");
+    await live.session.setSessionName(title, "user");
+    await live.session.sessionManager.flush();
+    return;
+  }
+  const binding = store.get<string>("omp-file:" + key);
+  if (!binding) return;
+  const root = managedDiscussion ? discussionJournalDirectory(store) : undefined;
+  const file = root ? await sessionFileWithin(root, join(root, binding)) : binding;
+  const manager = await sdk.SessionManager.open(file, undefined, undefined, { throwIfMissing: true });
+  try {
+    await manager.setSessionName(title, "user");
+  } finally {
+    await manager.close();
+  }
+}
+
 /**
  * 删除只清理服务端绑定的原生日志：日志或项目目录被外部移除（ENOENT）时按已删除处理，
  * 不因此阻止清理；权限等无法确认的故障仍上报，不吞错。
@@ -179,7 +244,7 @@ export async function dropChatJournalFile(
 
 export async function deleteChatJournal(
   sdk: SdkModules,
-  store: ProductionStore,
+  store: InstanceStore,
   subagents: OmpSubagents,
   sessionId: string,
   directory: string,

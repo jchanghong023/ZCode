@@ -25,20 +25,23 @@ import { useAIReqDataSource } from "../data-source.js";
 import {
   AIREQ_FULL_SYNC_INTERVAL_MINUTES,
   hasDevelopmentAccess,
+  type AIReqHandoffStatus,
 } from "../contract.js";
 import { AIReqCreateRequirementDialog } from "./AIReqCreateRequirementDialog.js";
 
 export function AIReqProposalListActions({ zh }: { zh: boolean }) {
   const ai = useAIReq()!;
   const { capabilities } = useAIReqDataSource();
-  const { projectRefresh, redSync, syncRequirementList } = useAIReqProposalPageActions()!;
+  const { projectRefresh, redSync, syncRequirementList, handoff, refreshHandoff } =
+    useAIReqProposalPageActions()!;
   const refreshing = projectRefresh?.status === "pending";
   const syncing = redSync?.status === "pending";
   const syncDescriptionId = useId();
   const handoffTrigger = useRef<HTMLButtonElement>(null);
   const [confirmSync, setConfirmSync] = useState(false);
   const canSync = hasDevelopmentAccess(ai.view, getEmployeeId());
-  const syncDisabled = !canSync || refreshing || syncing;
+  const cloudUnavailable = !!ai.view?.cloudCatalogue;
+  const syncDisabled = !canSync || refreshing || syncing || cloudUnavailable;
   const syncLabel = zh ? "同步全部项目到红区" : "Sync to red zone (all projects)";
 
   const refreshError =
@@ -54,7 +57,13 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
           redSync.cause,
           zh ? "红区同步失败。" : "Could not sync to the red zone.",
         )
-      : undefined;
+      : redSync?.status === "unknown"
+        ? zh
+          ? "手动交接结果未知。请查看本区最新发送进度，不要重复提交。"
+          : "Manual handoff result unknown. Check the latest local status before trying again."
+        : undefined;
+  const receipt = redSync?.status === "succeeded" ? redSync.receipt : undefined;
+  const projectNames = ai.view?.projects;
 
   return (
     <div className="flex min-w-0 flex-col items-end gap-1.5">
@@ -66,7 +75,7 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
           domains={
             ai.view?.projects.find((p) => p.id === ai.selection.projectId)?.domains ?? []
           }
-          disabled={ai.pending || refreshing || syncing}
+          disabled={ai.pending || refreshing || syncing || cloudUnavailable}
         />
         <Button
           type="button"
@@ -116,8 +125,8 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
                 className="whitespace-normal text-ui-caption font-normal text-foreground-subtle"
               >
                 {zh
-                  ? `交接全部项目的 IR、描述和需求文档，每 ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} 分钟自动同步一次。`
-                  : `IRs, descriptions and requirements documents from all projects sync automatically every ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} minutes.`}
+                  ? `交接全部项目的 IR、描述和已定版正文。需求定版后立即交接，也每 ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} 分钟自动同步一次。`
+                  : `Sends all projects’ IRs, descriptions and confirmed text immediately after confirmation and every ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} minutes.`}
                 {!canSync && (
                   <span className="mt-1 block">
                     {zh ? "只有开发成员可以手动同步。" : "Only developers can sync manually."}
@@ -141,8 +150,8 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {zh
-                ? "这次同步将交接全部项目的 IR、描述和已保存的需求文档。"
-                : "This sync sends all projects’ IRs, descriptions and saved requirements documents."}
+                ? "这次同步将交接全部项目的 IR、描述和最近已定版的需求正文，不发送草稿。"
+                : "This sync sends all projects’ IRs, descriptions and the latest confirmed requirements, not drafts."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -166,18 +175,121 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
           {zh ? "已更新项目和需求。" : "Projects and requirements updated."}
         </p>
       ) : null}
-      {redSync?.status === "succeeded" && (
-        <p role="status" className="text-ui-caption text-foreground-subtle">
-          {zh
-            ? `已提交交接：${redSync.receipt.projectCount} 个项目，${redSync.receipt.count} 条需求，${redSync.receipt.documentCount} 份文档。`
-            : `Handoff submitted: ${redSync.receipt.projectCount} projects, ${redSync.receipt.count} requirements, ${redSync.receipt.documentCount} documents.`}
-        </p>
+      {receipt && (
+        <div className="max-w-full text-right text-ui-caption">
+          {receipt.status !== "failed" && (
+            <p role="status" className="text-foreground-subtle">
+              {zh
+                ? `已提交交接：${receipt.projectCount} 个项目，${receipt.count} 条需求，${receipt.documentCount} 份文档。`
+                : `Handoff submitted: ${receipt.projectCount} projects, ${receipt.count} requirements, ${receipt.documentCount} documents.`}
+            </p>
+          )}
+          <p
+            role={receipt.status === "failed" ? "alert" : "status"}
+            aria-label={zh ? "本次手动交接" : "Manual handoff result"}
+            className={receipt.status === "failed" ? "text-destructive wrap-anywhere" : "text-foreground-subtle wrap-anywhere"}
+          >
+            {receipt.status === "failed" && (zh ? "红区同步失败。 " : "Could not sync to the red zone. ")}
+            {`#${receipt.sequence} · ${handoffLabel("yellow", receipt.status, zh)}`}
+            {receipt.reason && ` · ${receipt.reason}`}
+          </p>
+        </div>
       )}
+      <div
+        role="status"
+        aria-label={zh ? "本区交接进度" : "Local handoff status"}
+        className="max-w-full text-right text-ui-caption text-foreground-subtle"
+      >
+        {handoff?.failure ? (
+          <>
+            {formatUserFacingError(
+              handoff.failure.cause,
+              zh ? "无法读取交接进度。" : "Could not read handoff status.",
+            )}
+            <Button type="button" variant="link" size="sm" onClick={() => void refreshHandoff()}>
+              {zh ? "重读交接进度" : "Reload handoff status"}
+            </Button>
+          </>
+        ) : handoff?.value ? (
+          <HandoffSummary
+            value={handoff.value}
+            zh={zh}
+            projectName={(id) => projectNames?.find((project) => project.id === id)?.name ?? id}
+          />
+        ) : zh ? (
+          "正在读取交接进度…"
+        ) : (
+          "Reading handoff status…"
+        )}
+      </div>
       {syncError && (
         <p role="alert" className="text-ui-caption text-destructive">
           {syncError}
         </p>
       )}
     </div>
+  );
+}
+
+function handoffLabel(zone: AIReqHandoffStatus["zone"], status: AIReqHandoffStatus["status"], zh: boolean) {
+  switch (status) {
+    case "idle": return zone === "red"
+      ? zh ? "尚未收到交接" : "No handoff received"
+      : zh ? "尚无发送记录" : "No outgoing handoff";
+    case "pending": return zh ? "等待发送" : "Waiting to send";
+    case "submitted": return zh ? "已提交发送" : "Submitted for sending";
+    case "confirmed": return zh ? "发送已确认" : "Sending confirmed";
+    case "failed": return zone === "red"
+      ? zh ? "接收失败" : "Receive failed"
+      : zh ? "发送失败" : "Sending failed";
+    case "unknown": return zh ? "发送结果未知" : "Sending result unknown";
+    case "accepted": return zh ? "已接纳，正文待落地" : "Accepted; documents pending";
+    case "landed": return zh ? "已接纳，正文已落地" : "Accepted; documents delivered";
+  }
+}
+
+function HandoffSummary({
+  value,
+  zh,
+  projectName,
+}: {
+  value: AIReqHandoffStatus;
+  zh: boolean;
+  projectName(id: string): string;
+}) {
+  const { zone, status, sequence, updatedAt, projectCount, count, documentCount, reason, pendingProjects } = value;
+  const locale = zh ? "zh-CN" : "en-US";
+  const label = zone === "red"
+    ? (zh ? "红区接收" : "Red zone receive")
+    : (zh ? "黄区发送" : "Yellow zone send");
+  const outcome = zone === "red" && status === "landed" && documentCount === 0
+    ? (zh ? "已接纳，仅目录" : "Catalogue accepted; no documents")
+    : handoffLabel(zone, status, zh);
+  return (
+    <>
+      {label}{sequence === undefined ? "" : ` #${sequence}`} · {outcome}
+      {updatedAt !== undefined && (
+        <>
+          {" · "}
+          <time dateTime={new Date(updatedAt).toISOString()} title={zh ? "北京时间" : "Beijing time"}>
+            {new Date(updatedAt).toLocaleString(locale, { timeZone: "Asia/Shanghai" })}
+          </time>
+        </>
+      )}
+      {status !== "idle" && (
+        <span>
+          {projectCount === undefined ? "" : zh ? ` · ${projectCount} 个项目` : ` · ${projectCount} projects`}
+          {count === undefined ? "" : zh ? ` · ${count} 条需求` : ` · ${count} requirements`}
+          {zh ? ` · ${documentCount === undefined ? "文档数未知" : `${documentCount} 份文档`}` :
+            ` · ${documentCount === undefined ? "document count unknown" : `${documentCount} documents`}`}
+        </span>
+      )}
+      {zone === "red" && !!pendingProjects?.length && (
+        <div className="wrap-anywhere">
+          {zh ? "待落地项目：" : "Projects awaiting delivery: "}{pendingProjects.map(projectName).join(zh ? "、" : ", ")}
+        </div>
+      )}
+      {reason && <div className="wrap-anywhere">{reason}</div>}
+    </>
   );
 }

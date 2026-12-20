@@ -58,7 +58,7 @@ const cloudIr: CloudDragonModule.CloudDragonRequirement = {
   createDate: "2099-01-01",
 };
 
-const completed = { status: "completed" as const, projectCount: 1, count: 1, documentCount: 0 };
+const completed = { status: "confirmed" as const, sequence: 1, projectCount: 1, count: 1, documentCount: 0 };
 const publish = vi.fn(async (_snapshot: RequirementListSnapshot) => completed);
 const UNAVAILABLE_PROJECT = "project-unavailable";
 const completeRequirements = {
@@ -116,6 +116,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
+  await service.stopHandoff(true);
   await harness.cleanup();
 });
 
@@ -580,8 +581,8 @@ it("prompts.save 落库并广播，过期版本与无效角色被拒", async () 
 it("自动全量同步失败后定时重试，且不重复发送在途快照", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const gate = Promise.withResolvers<typeof completed>();
+  const background = new AIReqService({ publish });
   try {
-    const background = new AIReqService({ publish });
     const period = AIREQ_FULL_SYNC_INTERVAL_MINUTES * 60_000;
     cloud.readCloudDragonProjects.mockRejectedValueOnce(new Error("项目列表暂不可读"));
     await vi.advanceTimersByTimeAsync(period);
@@ -601,6 +602,7 @@ it("自动全量同步失败后定时重试，且不重复发送在途快照", a
     });
   } finally {
     gate.resolve(completed);
+    await background.stopHandoff(true);
     vi.useRealTimers();
   }
 });

@@ -1,4 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
+import groovy.json.JsonSlurper
 
 plugins {
     id("com.android.application") version "8.13.2"
@@ -6,6 +7,11 @@ plugins {
 }
 
 val webAssets = rootProject.layout.buildDirectory.dir("web")
+val productManifest = providers.fileContents(rootProject.layout.projectDirectory.file("../package.json"))
+val ompChatVersion = productManifest.asText.map { text ->
+    val versions = (JsonSlurper().parseText(text) as Map<*, *>)["productVersions"] as? Map<*, *>
+    requireNotNull(versions?.get("omp-chat") as? String) { "package.json 缺少 productVersions.omp-chat" }
+}
 
 val buildChatWeb by tasks.registering(Exec::class) {
     workingDir(rootProject.file("web"))
@@ -20,8 +26,8 @@ android {
         applicationId = "com.zcode.chat"
         minSdk = 24
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.1.17"
+        versionCode = 19
+        versionName = ompChatVersion.get()
     }
 
     compileOptions {
@@ -48,7 +54,7 @@ tasks.named("preBuild") {
 
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     val exportApk = tasks.register<Copy>("exportDebugApk") {
-        val apkName = "omp-${variant.outputs.single().versionName.get()}.apk"
+        val apkName = "omp-chat-${variant.outputs.single().versionName.get()}.apk"
         inputs.property("apkName", apkName)
         from(variant.artifacts.get(SingleArtifact.APK)) {
             include("*.apk")

@@ -222,11 +222,16 @@ export function makeSource(
     addRequirementDocumentComment: vi.fn(async () => ({ id: "1", body: "" })),
     deleteRequirementComment: vi.fn(async () => null),
     syncRequirementList: vi.fn(async () => ({
-      status: "completed" as const,
+      status: "confirmed" as const,
+      sequence: 4,
       projectCount: 2,
       count: 3,
       documentCount: 1,
     })),
+    readHandoffStatus: vi.fn(async () => ({ zone: "yellow" as const, status: "idle" as const })),
+    acknowledgeBasis: vi.fn(async () => { throw new Error("No pending basis in this fixture."); }),
+    readTeamModels: vi.fn(async () => ({ revision: "0", roles: [], models: [], providers: [] })),
+    updateTeamModels: vi.fn(async () => { throw new Error("No models in this fixture."); }),
     readProposalTablePreferences: vi.fn(async () => null),
     saveProposalTablePreferences: vi.fn(async (prefs: AIReqProposalTablePreferences) => prefs),
     validateDocumentVersion: vi.fn(async () => ({

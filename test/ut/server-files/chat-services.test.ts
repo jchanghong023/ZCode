@@ -12,11 +12,9 @@ import {
 import {
   isUnavailableSubtreeError,
   searchChatWorkspaceFiles,
-} from "../../../packages/server/src/chat/file-search.js";
-import {
-  bindWebChatConnection,
-  createWebChatServices,
-} from "../../../packages/server/src/chat/service.js";
+} from "../../../packages/server/src/native/file-search.js";
+import { createWebChatServices } from "../../../packages/server/src/chat/service.js";
+import { bindWebChatConnection } from "../../../packages/server/src/native/standalone-connection.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import type { ProductionNativeOptions } from "../../../packages/server/src/native/zcodeAgent.js";
 

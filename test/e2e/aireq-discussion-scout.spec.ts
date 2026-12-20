@@ -31,10 +31,13 @@ import {
   openDiscussion,
   startDiscussionProject,
 } from "./aireq-discussion-browser.ts";
+import { e2eWebOrigin } from "./runtime.ts";
 import { sessionStatusTrigger } from "./session-status-browser.ts";
 
 const project = "协作平台开发";
 const ir = { id: "IR20990101000006", title: "比较不同工艺角的时序报告" };
+const redScoutIR = { id: "IR20990101000002", title: "统一需求列表的空状态提示" };
+const layoutIR = { id: "IR20990101000003", title: "明确需求延期的通知范围" };
 const otherIR = { id: "IR20990101000005", title: "批量汇总时序违例" };
 const inheritedSmol = "zcode-agent";
 const scoutRoleConfig = `modelRoles:\n  smol: vidaimock-e2e/${inheritedSmol}\n`;
@@ -180,6 +183,7 @@ for (const [zone, agent] of [
   ["red", "方案"],
 ] as const) {
   const s = scenario(zone);
+  const targetIR = zone === "red" ? redScoutIR : ir;
   const {
     subagent,
     Agent,
@@ -205,13 +209,13 @@ for (const [zone, agent] of [
     const cwd = join(discussionWorkDirectory(zone, project), "scout-layout");
     await mkdir(join(cwd, ".omp"), { recursive: true });
     await writeFile(join(cwd, ".omp", "config.yml"), scoutRoleConfig);
-    await startDiscussionProject(page, zone, project, cwd);
+    await startDiscussionProject(page, zone, project, {
+      workDirectory: cwd,
+      requirements: zone === "red" ? [layoutIR] : undefined,
+    });
     await writeFile(join(cwd, proofFile), proof);
     await writeFile(join(cwd, secondProofFile), proof);
-    const chat = await openDiscussion(page, agent, {
-      id: "IR20990101000003",
-      title: "明确需求延期的通知范围",
-    });
+    const chat = await openDiscussion(page, agent, layoutIR);
     const models = discussionModels(page, chat.composerGroup);
     await models.trigger.click();
     await expect(models.row("smol")).toContainText(inheritedSmol);
@@ -348,7 +352,10 @@ for (const [zone, agent] of [
       join(cwd, ".omp", "config.yml"),
       scoutRoleConfig + (zone === "yellow" ? "task:\n  agentSoftRequestBudget:\n    scan: 8\n" : ""),
     );
-    await startDiscussionProject(page, zone, project, cwd);
+    await startDiscussionProject(page, zone, project, {
+      workDirectory: cwd,
+      requirements: zone === "red" ? [targetIR, otherIR] : undefined,
+    });
     // 原生研究子代理继承已配置的项目工作目录；只有真实读到证据，首个子代理才会触发第二个。
     await writeFile(join(cwd, proofFile), proof);
     const secondProof = join(cwd, secondProofFile);
@@ -360,7 +367,7 @@ for (const [zone, agent] of [
         type: "platform-skip",
         description: `仅 Linux 覆盖 ${subagent} 工具执行中的读取状态`,
       });
-    const chat = await openDiscussion(page, agent, ir);
+    const chat = await openDiscussion(page, agent, targetIR);
     const models = discussionModels(page, chat.composerGroup);
     await models.trigger.click();
     await expect(models.row("smol")).toContainText(inheritedSmol);
@@ -447,7 +454,7 @@ for (const [zone, agent] of [
     await chat.workspace.getByRole("button", { name: "查看云龙原文", exact: true }).click();
     const originalDocument = page
       .getByRole("complementary", { name: "右侧工作区", exact: true })
-      .getByRole("tab", { name: `${ir.title} · 云龙原文`, exact: true });
+      .getByRole("tab", { name: `${targetIR.title} · 云龙原文`, exact: true });
     await expect(originalDocument).toHaveAttribute("aria-selected", "true");
 
     await chat.composer.fill(prompt);
@@ -786,10 +793,10 @@ for (const [zone, agent] of [
         aiReq.conversationSubagentRowsRangeV4({ ...wrongIR, limit: 20 }),
       ).rejects.toThrow(/会话不存在或当前无法访问/);
       await expectDeniedSend(aiReq, wrongIR, rejectedText);
-      url.pathname = "/ws/chat";
-      url.searchParams.delete("employeeId");
-      url.searchParams.set("clientId", randomUUID());
-      const personalChat = await openProtocol(url, lifetime.signal);
+      const personalUrl = new URL("/ws/chat", e2eWebOrigin("chat"));
+      personalUrl.protocol = "ws:";
+      personalUrl.searchParams.set("clientId", randomUUID());
+      const personalChat = await openProtocol(personalUrl, lifetime.signal);
       await expect(
         personalChat.conversationSubagentRowsRangeV4({ ...target, agentId, limit: 20 }),
       ).rejects.toThrow(/会话不存在或当前无法访问/);
@@ -1133,7 +1140,7 @@ test(`红区方案讨论：主代理回复后保持 ${volumeRed.Agent} 后台状
   const { subagent, backgroundPrompt, proof, volumeReportEnd } = volumeRed;
   test.setTimeout(45_000);
   const zone = "red";
-  await startDiscussionProject(page, zone, project);
+  await startDiscussionProject(page, zone, project, { requirements: [volumeIR] });
   await prepareVolumeFiles(discussionWorkDirectory(zone, project), proof.trim());
   const chat = await openDiscussion(page, "方案", volumeIR);
   await chat.composer.fill(backgroundPrompt);

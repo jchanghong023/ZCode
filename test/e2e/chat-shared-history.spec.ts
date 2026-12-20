@@ -1,18 +1,17 @@
 import { randomUUID } from "node:crypto";
 import {
-  link,
   mkdir,
   mkdtemp,
   readFile,
   realpath,
   stat,
-  unlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
-import { basename, dirname, join, relative, toNamespacedPath } from "node:path";
+import { basename, dirname, join, toNamespacedPath } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { connectFreeDiscussion } from "@zcode/client/aireq";
 import { connectWebChatAgent } from "@zcode/client/agent";
 import {
   activate,
@@ -28,7 +27,7 @@ import {
   readNativeJournals,
   type NativeJournal,
 } from "./chat-native-terminal.ts";
-import { e2ePaths, e2ePorts, e2eWebOrigin, type E2EZone } from "./runtime.ts";
+import { e2ePaths, e2ePorts, e2eWebOrigin } from "./runtime.ts";
 
 const original = "Chat E2E shared history original";
 const firstLive = "Chat E2E shared history from first browser";
@@ -88,7 +87,7 @@ test("冷重读个人历史可查看 Markdown，普通附件仍只展示且拒�
   isMobile,
 }) => {
   test.setTimeout(60_000);
-  const { workspace, agentSessions } = e2ePaths("yellow");
+  const { workspace, agentSessions } = e2ePaths("chat");
   const directory = await realpath(await mkdtemp(join(workspace, "chat-markdown-")));
   const chat = chatPage(page, isMobile, directory);
   const title = "Chat history with a Markdown attachment";
@@ -96,7 +95,7 @@ test("冷重读个人历史可查看 Markdown，普通附件仍只展示且拒�
   const prompt = "Keep these notes with this turn";
   const markdown = "# Original notes\n\n保留发送时的 Markdown 内容。\n";
   const otherMarkdown = "# Same name, different conversation\n";
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, directory);
   await chat.send(title);
   await chat.expectTurn(title, 1);
@@ -156,7 +155,7 @@ test("冷重读个人历史可查看 Markdown，普通附件仍只展示且拒�
   // 新匿名连接按自己的会话读取权限读取相同历史；普通文件与跨会话 ref 不可读。
   const lifetime = new AbortController();
   try {
-    const url = new URL("/ws/chat", e2eWebOrigin("yellow"));
+    const url = new URL("/ws/chat", e2eWebOrigin("chat"));
     url.protocol = "ws:";
     const clientId = randomUUID();
     url.searchParams.set("clientId", clientId);
@@ -210,12 +209,12 @@ test("冷重读个人历史可查看 Markdown，普通附件仍只展示且拒�
 test("个人聊天历史的多网页元素附件显示完整名称和数量", async ({ page, isMobile }) => {
   test.setTimeout(60_000);
   const directory = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "chat-web-elements-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "chat-web-elements-")),
   );
   const chat = chatPage(page, isMobile, directory);
   const title = "Chat history with page references";
   const prompt = "Compare these page elements";
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, directory);
   await chat.send(title);
   await chat.expectTurn(title, 1);
@@ -250,10 +249,10 @@ test("个人聊天历史的多网页元素附件显示完整名称和数量", as
 });
 
 test("删除会话可取消，确认后删除 OMP 日志并返回新会话", async ({ page, isMobile }) => {
-  const { workspace, agentSessions } = e2ePaths("yellow");
+  const { workspace, agentSessions } = e2ePaths("chat");
   const directory = await realpath(await mkdtemp(join(workspace, "delete-chat-")));
   const chat = chatPage(page, isMobile, directory);
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, directory);
   const remove = page.getByRole("button", { name: "删除会话", exact: true });
   await expect(remove).toHaveCount(0);
@@ -294,11 +293,11 @@ test("删除会话可取消，确认后删除 OMP 日志并返回新会话", asy
 });
 
 test("首发附件不可读时保留新草稿，不产生最近会话或 OMP 日志", async ({ page, isMobile }) => {
-  const { workspace, agentSessions } = e2ePaths("yellow");
+  const { workspace, agentSessions } = e2ePaths("chat");
   const directory = await realpath(await mkdtemp(join(workspace, "delete-failed-chat-")));
   const prompt = "Unreadable first file";
   const chat = chatPage(page, isMobile, directory);
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, directory);
   const main = page.getByRole("main");
   await activate(main.getByRole("button", { name: "添加", exact: true }), isMobile, 48);
@@ -332,12 +331,12 @@ test("两个独立浏览器共享会话历史和实时消息，不串入另一�
   test.setTimeout(90_000);
   // The provider expects exact prompts; the real workspace separates these sessions across projects.
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "shared-history-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "shared-history-")),
   );
   const first = chatPage(page, isMobile, workspace);
   const independent = await newChatContext(browser, testInfo);
   try {
-    const [secondPage] = await Promise.all([independent.newPage(), page.goto("/chat")]);
+    const [secondPage] = await Promise.all([independent.newPage(), page.goto("/")]);
     await chooseWorkspace(page, isMobile, workspace);
     await first.send(original);
     await first.expectTurn(original, 1);
@@ -349,7 +348,7 @@ test("两个独立浏览器共享会话历史和实时消息，不串入另一�
     await first.composer.fill(firstLive);
 
     const second = chatPage(secondPage, isMobile, workspace);
-    await secondPage.goto("/chat");
+    await secondPage.goto("/");
     await second.open(original);
     await second.expectTurn(original, 1);
     await expect(second.message(separate)).toBeHidden();
@@ -385,14 +384,14 @@ test("另一匿名浏览器可永久删除共享会话，两端历史和原生�
   isMobile,
 }, testInfo) => {
   test.setTimeout(90_000);
-  const { agentSessions } = e2ePaths("yellow");
+  const { agentSessions } = e2ePaths("chat");
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "delete-shared-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "delete-shared-")),
   );
   const first = chatPage(page, isMobile, workspace);
   const independent = await newChatContext(browser, testInfo);
   try {
-    const [secondPage] = await Promise.all([independent.newPage(), page.goto("/chat")]);
+    const [secondPage] = await Promise.all([independent.newPage(), page.goto("/")]);
     await chooseWorkspace(page, isMobile, workspace);
     await first.send(original);
     await first.expectTurn(original, 1);
@@ -402,7 +401,7 @@ test("另一匿名浏览器可永久删除共享会话，两端历史和原生�
     );
     expect(removedJournal, "the shared conversation must have a native journal").toBeDefined();
     const second = chatPage(secondPage, isMobile, workspace);
-    await secondPage.goto("/chat");
+    await secondPage.goto("/");
     await second.open(original);
     await expect(second.message(original)).toBeVisible();
 
@@ -429,7 +428,7 @@ test("另一匿名浏览器可永久删除共享会话，两端历史和原生�
 
 test("历史项目新建任务连续删除后，不刷新即可按当前模型在原目录首发", async ({ page, isMobile }) => {
   test.setTimeout(90_000);
-  const { home, workspace, configRoot } = e2ePaths("yellow");
+  const { home, workspace, configRoot } = e2ePaths("chat");
   const { start } = await loadNativeTerminal();
   const outside = await realpath(await mkdtemp(join(dirname(workspace), "delete-outside-")));
   const terminal = start({ cwd: outside, home, configRoot, prompt: "Keep project history" });
@@ -439,7 +438,7 @@ test("历史项目新建任务连续删除后，不刷新即可按当前模型�
   } finally {
     await terminal.dispose();
   }
-  await page.goto("/chat");
+  await page.goto("/");
   const chat = chatPage(page, isMobile, outside);
   await openRecent(page, isMobile);
   await activate(page.getByRole("button", { name: `新建任务：${outside}`, exact: true }), isMobile);
@@ -466,7 +465,7 @@ test("根外 TUI 历史项目可在原目录新建并首发，手动输入同一
   isMobile,
 }) => {
   test.setTimeout(60_000);
-  const { home, workspace, configRoot, agentSessions } = e2ePaths("yellow");
+  const { home, workspace, configRoot, agentSessions } = e2ePaths("chat");
   const { start: startTui } = await loadNativeTerminal();
   const outside = await realpath(await mkdtemp(join(dirname(workspace), "tui-outside-")));
   const reference = "tui-history-reference.txt";
@@ -488,7 +487,7 @@ test("根外 TUI 历史项目可在原目录新建并首发，手动输入同一
     await terminal.dispose();
   }
 
-  await page.goto("/chat");
+  await page.goto("/");
   const historical = chatPage(page, isMobile, outside);
   const skill = page.getByRole("option", { name: /^\/skill:outside-history-proof(?:\s|$)/ });
   const anySkill = page.getByRole("option", { name: /^\/skill:/ }).first();
@@ -597,12 +596,12 @@ test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可
   isMobile,
 }) => {
   test.setTimeout(90_000);
-  const { home, workspace, configRoot, agentSessions } = e2ePaths("yellow");
-  const [webDirectory, tuiDirectory, { start: startTui, listSessions }] = await Promise.all([
+  const { home, workspace, configRoot, agentSessions } = e2ePaths("chat");
+  const [webDirectory, tuiDirectory, { start: startTui }] = await Promise.all([
     mkdtemp(join(workspace, "web-first-")).then((path) => realpath(path)),
     mkdtemp(join(workspace, "tui-first-")).then((path) => realpath(path)),
     loadNativeTerminal(),
-    page.goto("/chat"),
+    page.goto("/"),
   ]);
   const web = chatPage(page, isMobile, webDirectory);
   const tui = chatPage(page, isMobile, tuiDirectory);
@@ -698,14 +697,14 @@ test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可
       });
       return;
     }
-    const { backend, web } = e2ePorts("yellow");
+    const { backend, web } = e2ePorts("chat");
     const lanOrigin = `http://${lan}:${web}`;
     const configsPath = "/api/v1/client/configs";
     const responses = await Promise.all(
       [
         `http://127.0.0.1:${backend}`,
         `http://${lan}:${backend}`,
-        e2eWebOrigin("yellow"),
+        e2eWebOrigin("chat"),
         lanOrigin,
       ].map((origin) => request.get(`${origin}${configsPath}`, { timeout: 5_000 })),
     );
@@ -714,7 +713,7 @@ test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可
     expect(loopback).toMatchObject({ code: 0, data: { configs: expect.any(Object) } });
     for (const body of others) expect(body).toEqual(loopback);
 
-    expect((await page.goto(`${lanOrigin}/chat`))?.ok()).toBe(true);
+    expect((await page.goto(`${lanOrigin}/`))?.ok()).toBe(true);
     await tui.open(tuiPrompt);
     await expect(tui.message(tuiReply)).toBeVisible();
   });
@@ -739,82 +738,52 @@ test("真实 OMP TUI 与 Web 轮流续写原日志，第二写者被拒绝后可
     await expect(group.getByRole("button", { name: first, exact: true })).toBeVisible();
   }
 
-  await test.step("红区也可打开和续写原生日志，两区业务讨论均不可读取", async () => {
-    const red = e2ePaths("red");
-    const redFile = join(red.agentSessions, relative(agentSessions, tuiOriginal.file));
-    await mkdir(toNamespacedPath(dirname(redFile)), { recursive: true });
-    // Give the actual red SDK root the *same file*, not an empty sibling root
-    // or an out-of-root symlink that native history would reject independently.
-    await link(toNamespacedPath(tuiOriginal.file), toNamespacedPath(redFile));
+  await test.step("两个 AIReq 分区既不提供个人入口，也不能通过团队通道读个人日志", async () => {
     const lifetime = new AbortController();
+    const clientId = randomUUID();
     try {
-      const info = (file: string) => stat(toNamespacedPath(file), { bigint: true });
-      const [source, alias] = await Promise.all([info(tuiOriginal.file), info(redFile)]);
-      expect({ dev: alias.dev, ino: alias.ino }).toEqual({ dev: source.dev, ino: source.ino });
-      expect(await listSessions(red.agentSessions)).toContainEqual(
-        expect.objectContaining({
-          id: tuiOriginal.id,
-          path: redFile,
-          cwd: tuiDirectory,
-          firstMessage: tuiPrompt,
-        }),
-      );
-
-      async function openEntry(zone: E2EZone, path: "/ws/chat" | "/ws") {
-        const url = new URL(path, e2eWebOrigin(zone));
-        url.protocol = "ws:";
-        const clientId = randomUUID();
-        url.searchParams.set("clientId", clientId);
-        if (path === "/ws") url.searchParams.set("employeeId", "a00000001");
-        const { agent } = await connectWebChatAgent(url.href, { signal: lifetime.signal });
-        const hello = await agent.helloConversationV4();
-        await agent.initializeConversationV4({
-          kind: "clientHello",
-          protocolVersion: hello.protocolVersion,
-          clientId,
-        });
-        return agent;
-      }
-
-      const local = await openEntry("yellow", "/ws/chat");
-      const session = (await local.listRecentChatSessions!())
+      const url = new URL("/ws/chat", e2eWebOrigin("chat"));
+      url.protocol = "ws:";
+      url.searchParams.set("clientId", clientId);
+      const { agent } = await connectWebChatAgent(url.href, { signal: lifetime.signal });
+      const hello = await agent.helloConversationV4();
+      await agent.initializeConversationV4({
+        kind: "clientHello", protocolVersion: hello.protocolVersion, clientId,
+      });
+      const session = (await agent.listRecentChatSessions())
         .flatMap(({ sessions }) => sessions)
         .find(({ workspacePath, title }) => workspacePath === tuiDirectory && title === tuiPrompt);
       expect(session).toBeDefined();
       const { sessionId, workspacePath, workspaceIdentity } = session!;
       const target = { sessionId, workspacePath, workspaceIdentity };
       const range = { ...target, limit: 10 };
-      expect((await local.conversationRowsRangeV4(range)).rows).toContainEqual(
+      expect((await agent.conversationRowsRangeV4(range)).rows).toContainEqual(
         expect.objectContaining({ kind: "userInput", text: tuiPrompt }),
       );
+      await Promise.all((["yellow", "red"] as const).map(async (zone) => {
+        const origin = e2eWebOrigin(zone);
+        for (const path of ["/chat", "/chat/", "/ws/chat"])
+          expect((await request.get(`${origin}${path}`, { maxRedirects: 0 })).status()).toBe(404);
 
-      await page.goto(new URL("/chat", e2eWebOrigin("red")).href);
-      await openRecent(page, isMobile);
-      await expect(
-        recent
-          .getByRole("heading", { level: 3 })
-          .first()
-          .or(recent.getByText("发送消息后，会话会显示在这里。", { exact: true })),
-      ).toBeVisible();
-      await tui.open(tuiPrompt);
-      await expect(tui.message(webContinuesTui)).toBeVisible();
-      const redPrompt = "Red Web continues the original terminal journal";
-      await tui.send(redPrompt);
-      await tui.expectTurn(redPrompt, 2);
-      await oneJournal(tuiDirectory, [tuiPrompt, webContinuesTui, redPrompt]);
-      const [redBusiness, business] = await Promise.all([
-        openEntry("red", "/ws"),
-        openEntry("yellow", "/ws"),
-      ]);
-      await Promise.all(
-        [redBusiness, business].flatMap((entry) => [
-          expect(entry.subscribeConversationV4(target)).rejects.toThrow(/会话不存在或当前无法访问/),
-          expect(entry.conversationRowsRangeV4(range)).rejects.toThrow(/会话不存在或当前无法访问/),
-        ]),
-      );
+        const teamUrl = new URL("/ws", origin);
+        teamUrl.protocol = "ws:";
+        teamUrl.searchParams.set("clientId", clientId);
+        teamUrl.searchParams.set("employeeId", "a00000001");
+        const [business, discussion] = await Promise.all([
+          connectWebChatAgent(teamUrl.href, { signal: lifetime.signal }),
+          connectFreeDiscussion(teamUrl.href, { signal: lifetime.signal }),
+        ]);
+        for (const { agent: other } of [business, discussion]) {
+          const handshake = await other.helloConversationV4();
+          await other.initializeConversationV4({
+            kind: "clientHello", protocolVersion: handshake.protocolVersion, clientId,
+          });
+          await expect(other.subscribeConversationV4(target)).rejects.toThrow();
+          await expect(other.conversationRowsRangeV4(range)).rejects.toThrow();
+        }
+      }));
     } finally {
       lifetime.abort();
-      await unlink(toNamespacedPath(redFile));
     }
   });
 });

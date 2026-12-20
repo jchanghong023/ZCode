@@ -30,7 +30,7 @@ export type { AIReqNativeReviewWork, BusinessOmpReview } from "./document-review
 export type AIReqOwner = IAIReqService & AIReqNativeBridge;
 export { presenceIP } from "./presence.js";
 export { openProduction, ProductionStore, type DeploymentZone } from "./production-store.js";
-export { fileTransfer } from "./file-exchange.js";
+export { fileTransfer } from "./handoff-sender.js";
 export { startRedZoneImport } from "./workflow.js";
 export { setOmpDefaultModel } from "./agent-models.js";
 export { AIReqService, getConnectionServices, registerAIReqConnection } from "./service.js";

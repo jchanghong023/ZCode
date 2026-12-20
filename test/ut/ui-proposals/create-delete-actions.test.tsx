@@ -413,7 +413,28 @@ describe("AIReqProposalListActions", () => {
     expect(source.syncRequirementList).toHaveBeenCalledTimes(1);
     await waitFor(() => {
       expect(container.textContent).toContain("已提交交接：2 个项目，7 条需求，3 份文档。");
+      expect(container.querySelector("[aria-label='本次手动交接']")?.textContent).toContain("#7 · 发送已确认");
     });
+  });
+
+  it("红区显示真正的接纳水位及待落地项目，不显示发送成功", async () => {
+    const { container, source } = setup({ canSend: false });
+    vi.mocked(source.readHandoffStatus).mockResolvedValue({
+      zone: "red", status: "accepted", sequence: 42, documentCount: 1,
+      updatedAt: Date.UTC(2026, 10, 12, 8), pendingProjects: ["project-a"],
+      reason: "项目目录未配置",
+    });
+    await flushAsync();
+    click(buttonByText(container, "刷新项目"));
+    await waitFor(() => {
+      expect(container.querySelector("[aria-label='本区交接进度']")?.textContent).toContain("#42");
+    });
+    const status = container.querySelector("[aria-label='本区交接进度']");
+    expect(status?.textContent).toContain("红区接收 #42 · 已接纳，正文待落地");
+    expect(status?.textContent).toContain("待落地项目：项目A");
+    expect(status?.textContent).toContain("项目目录未配置");
+    expect(status?.querySelector("time")?.dateTime).toBe("2026-11-12T08:00:00.000Z");
+    expect(status?.textContent).not.toContain("发送已确认");
   });
 
   it("同步失败显示红区同步失败提示", async () => {

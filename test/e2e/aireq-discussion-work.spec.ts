@@ -119,7 +119,9 @@ for (const [zone, agent] of [
     );
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [todoIR, otherIR] : undefined,
+    });
     const chat = await openDiscussion(page, agent, todoIR);
     // 浏览器上下文隔离不清除已共享的 IR 讨论；用产品入口从空历史开始验证未知用量。
     const clear = chat.composerGroup.getByRole("button", { name: "清空聊天记录", exact: true });

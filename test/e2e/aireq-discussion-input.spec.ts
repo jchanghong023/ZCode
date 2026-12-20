@@ -25,6 +25,9 @@ const skillName = "aireq-command-proof";
 const skillProof = "AIREQ_SKILL_PROOF";
 const commandIR = { id: "IR20990101000004", title: "展示最近访问的项目" };
 const imageIR = { id: "IR20990101000010", title: "定位版图差异" };
+// 红区附件用例使用独立的已有需求，保留“定位版图差异”给未定版负例。
+const redImageIR = { id: "IR20990101000009", title: "LVS 差异归类" };
+const imageFor = (zone: "yellow" | "red") => (zone === "red" ? redImageIR : imageIR);
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=",
   "base64",
@@ -163,7 +166,9 @@ for (const [zone, agent, reader] of [
           `---\nname: ${name}\ndescription: Reference ${name}\n---\n${skillProof}\n`,
         );
       }
-      await startDiscussionProject(page, zone, project);
+      await startDiscussionProject(page, zone, project, {
+        requirements: zone === "red" ? [commandIR] : undefined,
+      });
       const { composer, timeline } = await openDiscussion(page, agent, commandIR);
       const messages = timeline.locator("[data-v4-user-input-bubble]");
       const before = await messages.count();
@@ -189,7 +194,9 @@ for (const [zone, agent, reader] of [
   test(`${zone} ${agent}讨论：像 Chat 一样切换会话模型和思考档位`, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1100, height: 700 });
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [commandIR, imageFor(zone)] : undefined,
+    });
     const chat = await openDiscussion(page, agent, commandIR);
     const models = discussionModels(page, chat.composerGroup);
     const picker = models.trigger;
@@ -431,7 +438,7 @@ for (const [zone, agent, reader] of [
 
     await chat.back.click();
     await showAllProjectRequirements(page);
-    await openDiscussion(page, agent, imageIR);
+    await openDiscussion(page, agent, imageFor(zone));
     await picker.click();
     await expect(models.row("default")).toContainText(requirementsModelId);
     for (const [role, , inherited] of liveRoles)
@@ -452,7 +459,9 @@ for (const [zone, agent, reader] of [
     const prompt = "Help me plan the desktop release checklist.";
     const suggested = "Draft the staging checklist.";
     const edited = "Draft the staging checklist with rollback steps.";
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [commandIR, imageFor(zone)] : undefined,
+    });
     const chat = await openDiscussion(page, agent, commandIR);
     const group = chat.composerGroup.getByRole("group", { name: "下一条消息建议" });
     const suggestion = group.getByRole("button", { name: `填入建议：${suggested}` });
@@ -472,7 +481,7 @@ for (const [zone, agent, reader] of [
     await expect(chat.composer).toBeEmpty();
     await expect(suggestion).toBeVisible();
     await chat.back.click();
-    const other = await openDiscussion(page, agent, imageIR);
+    const other = await openDiscussion(page, agent, imageFor(zone));
     await expect(other.composerGroup.getByRole("group", { name: "下一条消息建议" })).toBeHidden();
     await other.back.click();
     await openDiscussion(page, agent, commandIR);
@@ -513,7 +522,9 @@ for (const [zone, agent, reader] of [
     await mkdir(join(publishedRoot, "mention-reference-directory"), { recursive: true });
     await writeFile(join(publishedRoot, filename), "A published workspace file.");
 
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [commandIR] : undefined,
+    });
     const { composer, composerGroup, timeline } = await openDiscussion(page, agent, commandIR);
     const panel = composerGroup.locator('[data-trigger="@"]');
     const userMessages = timeline.locator("[data-v4-user-input-bubble]");
@@ -540,7 +551,9 @@ for (const [zone, agent, reader] of [
       join(skillDir, "SKILL.md"),
       `---\nname: ${skillName}\ndescription: Verify native AIReq command activation.\n---\n${skillProof}\n`,
     );
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [commandIR] : undefined,
+    });
     const { workspace, timeline, composer, composerGroup, send, stop } = await openDiscussion(
       page,
       agent,
@@ -623,8 +636,10 @@ for (const [zone, agent, reader] of [
     browser,
   }) => {
     test.setTimeout(90_000);
-    await startDiscussionProject(page, zone, project);
-    const chat = await openDiscussion(page, agent, imageIR);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [imageFor(zone)] : undefined,
+    });
+    const chat = await openDiscussion(page, agent, imageFor(zone));
     await expect(
       chat.composerGroup.getByRole("button", { name: "语音输入", exact: true }),
     ).toHaveCount(0);
@@ -695,7 +710,7 @@ for (const [zone, agent, reader] of [
       await otherPage.goto(e2eWebOrigin(zone));
       await signIn(otherPage, reader);
       await openProject(otherPage, project);
-      const other = await openDiscussion(otherPage, agent, imageIR);
+      const other = await openDiscussion(otherPage, agent, imageFor(zone));
       // 正式消息的附件和正文气泡是同一消息行里的兄弟节点，预览需从消息行查找。
       const submitted = other.timeline.locator("[data-row-id]").filter({
         has: otherPage.locator("[data-v4-user-input-bubble]").getByText(draft, { exact: true }),
@@ -806,7 +821,9 @@ for (const [zone, agent, reader] of [
   });
 
   test(`${zone} ${agent}讨论：无相机时不以图片选择器冒充拍照`, async ({ page }) => {
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [commandIR] : undefined,
+    });
     const chat = await openDiscussion(page, agent, commandIR);
     await chat.workspace.getByRole("button", { name: "添加", exact: true }).click();
     await expect(page.getByRole("button", { name: "拍照", exact: true })).toHaveCount(0);
@@ -824,7 +841,7 @@ for (const [zone, agent, reader] of [
     test("黄区讨论：原图复制与浏览器下载不含未导出的标注", async ({ page }) => {
       test.setTimeout(90_000);
       await startDiscussionProject(page, zone, project);
-      const chat = await openDiscussion(page, agent, imageIR);
+      const chat = await openDiscussion(page, agent, imageFor(zone));
       const fileName = "original-without-annotation.png";
       await chat.workspace.getByRole("button", { name: "添加", exact: true }).click();
       const [chooser] = await Promise.all([

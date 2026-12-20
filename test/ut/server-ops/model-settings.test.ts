@@ -64,6 +64,7 @@ function fakeSettings(initial: Record<string, string> = {}): {
     getGlobalModelRole: (role: string) => state.globals.get(role),
     getProjectModelRole: () => undefined,
     getModelRoleProvenance: (role: string) => state.provenance.get(role) ?? "default",
+    getGlobalSettings: () => ({ disabledProviders: [] }),
     setModelRole: state.setModelRole,
     flush: state.flush,
     cancelPendingSaves: state.cancelPendingSaves,

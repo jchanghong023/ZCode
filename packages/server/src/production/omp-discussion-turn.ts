@@ -1,11 +1,11 @@
-import type { ProductionStore } from "../aireq/contract.js";
+import type { InstanceStore } from "./instance-store.js";
 import { ompHasPendingWork } from "./omp-native-events.js";
 import type { OmpSubagents } from "./omp-subagents.js";
 
 const warmIdleMs = 120_000;
 
 export function resetDiscussionJournal(
-  store: ProductionStore,
+  store: InstanceStore,
   subagents: OmpSubagents,
   key: string,
   onCleanupError: (error: unknown) => void,

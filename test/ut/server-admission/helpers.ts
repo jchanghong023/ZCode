@@ -2,7 +2,7 @@ import type { CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import { workspaceKeyOf, type WorkspaceRef } from "../../../packages/server/src/native/runtime.js";
 import type { CommandParams, Envelope } from "../server-native/helpers.js";
 
-export type Command = Pick<Envelope, "type" | "sessionId" | "commandId" | "payload">;
+export type Command = Pick<Envelope, "type" | "sessionId" | "commandId" | "payload" | "baseRevision">;
 
 export function request(
   workspace: WorkspaceRef,

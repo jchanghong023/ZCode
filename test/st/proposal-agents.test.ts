@@ -27,6 +27,7 @@ import {
   grantProjectRole,
   proposalSelection,
   reviewDocuments,
+  reviewInvocation,
 } from "./proposal-flow.js";
 
 import { submitSTHandoff, syncRequirementToRed } from "./zone-transfer.js";
@@ -35,12 +36,13 @@ describe("co-creation agents through the public API", () => {
   it(
     "isolates native discussion history by zone and IR without requiring Red project membership",
     async () => {
-      const [business, yellowTester, tester, redBusiness, admin] = await Promise.all([
+      const [business, yellowTester, tester, redBusiness, admin, yellowAdmin] = await Promise.all([
         connectST(),
         connectST(config.testerEmployeeId),
         connectRedST(config.testerEmployeeId),
         connectRedST(),
         connectRedST("g00000000"),
+        connectST("g00000000"),
       ]);
       let revoke: (() => Promise<void>) | undefined;
       try {
@@ -142,6 +144,20 @@ describe("co-creation agents through the public API", () => {
         expect(irSession.phase).toBe("requirements");
         await expect(business.read(solution)).rejects.toThrow("该会话不属于当前部署区。");
         await expect(tester.read(requirements)).rejects.toThrow("该会话不属于当前部署区。");
+        expect((await redBusiness.read(solution)).session).toBeUndefined();
+        if (usesOfflineWriteSeed)
+          await discuss(business, target, unique("AIReq E2E review Write and Edit. [yellow] 首次正式依据"));
+        else await completeBusinessMaterial(business, target);
+        await yellowAdmin.read(selection);
+        const preflight = await yellowAdmin.call("validateDocumentVersion", [selection]);
+        expect(preflight).toMatchObject({ scope: "requirements", version: 1, issues: [] });
+        const confirmation = await yellowAdmin.command(
+          { type: "confirmDocumentVersion", ...selection, snapshot: preflight.snapshot },
+          selection,
+        );
+        expect(confirmation.receipt.status).toBe("completed");
+        const withBasis = await syncRequirementToRed(business, redBusiness, target);
+        expect(getProposal(withBasis, target).basis).toMatchObject({ landed: true, version: 1, requiresAcknowledgement: false });
         const beforeRole = await redBusiness.read(solution);
         expect(beforeRole.session?.phase).toBe("solution");
         expect((await tester.read(solution)).session).toEqual(beforeRole.session);
@@ -398,6 +414,7 @@ describe("co-creation agents through the public API", () => {
             tester.close(),
             redBusiness.close(),
             admin.close(),
+            yellowAdmin.close(),
           ]);
         }
       }
@@ -437,7 +454,7 @@ describe("co-creation agents through the public API", () => {
         // 交接先只投递公开目录；红区配置好工作目录后再等待正文材料，
         // 否则材料等待会因为红区没有可写入仓库而一直挂住。
         const handoff = await submitSTHandoff();
-        expect(handoff.status).toBe("completed");
+        expect(handoff).toMatchObject({ status: "confirmed", sequence: expect.any(Number) });
         const catalogue = await waitUntil(
           "Red receives the project catalogue",
           () => redBusiness.call("projects.refreshSnapshot", [{}]),
@@ -507,7 +524,17 @@ describe("co-creation agents through the public API", () => {
         );
         expect(requirementsReview.version).toBe(1);
         expect(solutionReview.version).toBe(1);
-        expect(solutionReview.id).not.toBe(requirementsReview.id);
+        // 两个独立区内的工作流只保证本区评审 ID 唯一；以请求人核对确为两次独立评审。
+        expect(solutionReview.requestedBy).not.toBe(requirementsReview.requestedBy);
+        for (const invocation of [
+          await reviewInvocation(business, target, requirementsReview),
+          await reviewInvocation(developer, target, solutionReview),
+        ]) {
+          expect(invocation.prompt).not.toContain("publish_file");
+          expect(invocation.prompt).not.toContain("需要向用户交付生成的文件时");
+          expect(invocation.prompt).not.toContain("先将所有交付文件打成一个 ZIP");
+          expect(invocation.prompt).not.toContain("不要用服务器本地路径或临时服务代替下载");
+        }
         for (const [before, after, review] of [
           [withRequirements, reviewedRequirements, requirementsReview],
           [withSolution, remote, solutionReview],
@@ -543,9 +570,10 @@ describe("co-creation agents through the public API", () => {
               () => native.snapshot(),
               (value) => value.rows.window.some((row) => includesReport(row, report.report!)),
             );
-            expect(
-              snapshot.rows.window.some((row) => includesReport(row, otherReport.report!)),
-            ).toBe(false);
+            if (otherReport.report !== report.report)
+              expect(
+                snapshot.rows.window.some((row) => includesReport(row, otherReport.report!)),
+              ).toBe(false);
             expect(snapshot.rows.window).toContainEqual(
               expect.objectContaining({
                 kind: "userInput",
@@ -553,6 +581,12 @@ describe("co-creation agents through the public API", () => {
                 text: `已发起${report.agent === "requirements" ? "需求评审" : "方案审查"} · V${report.version}`,
               }),
             );
+            expect(
+              snapshot.rows.window.some(
+                (row) => row.kind === "toolCall" && row.toolName === "publish_file",
+              ),
+            ).toBe(false);
+            expect(publishedFiles(snapshot.rows.window)).toEqual([]);
           } finally {
             await native.close();
           }

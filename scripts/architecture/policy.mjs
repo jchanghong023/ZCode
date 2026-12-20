@@ -15,6 +15,12 @@ function isSourceFile(file) {
 }
 
 async function walk(root, files) {
+  if (isSourceFile(root)) {
+    if ((await fs.stat(root).catch(() => null))?.isFile()) {
+      files.push(root);
+      return;
+    }
+  }
   let entries;
   try {
     entries = await fs.readdir(root, { withFileTypes: true });
@@ -75,11 +81,29 @@ function validatePolicy(raw, cwd) {
     nodeScopes: (raw.global?.nodeScopes ?? []).map((root) => path.resolve(cwd, root)),
     nativePackages: raw.global?.nativePackages ?? [],
   };
+  const productScopes = new Map();
+  for (const [product, scopes] of Object.entries(raw.productScopes ?? {})) {
+    if (product === "shared" || product === "sourceLauncher") {
+      throw new Error(`productScopes 不能使用保留名称 ${product}`);
+    }
+    for (const scope of scopes) {
+      const root = path.resolve(cwd, scope);
+      if (productScopes.has(root)) throw new Error(`产品源码范围重复：${scope}`);
+      productScopes.set(root, product);
+    }
+  }
+  for (const launcher of raw.sourceLaunchers ?? []) {
+    const file = path.resolve(cwd, launcher);
+    if (!isSourceFile(file) || productScopes.has(file)) {
+      throw new Error(`源码启动器必须单独登记为准确的源码文件：${launcher}`);
+    }
+    productScopes.set(file, "sourceLauncher");
+  }
   const exceptions = (raw.exceptions ?? []).map((exception) => ({
     ...exception,
     paths: exception.paths ?? [],
   }));
-  return { version: 1, modules, global, exceptions };
+  return { version: 1, modules, global, exceptions, productScopes };
 }
 
 export function layerForFile(file, module) {
@@ -174,6 +198,15 @@ export async function findMissingPolicyPaths(policy, cwd = process.cwd()) {
       if (!found) missing.push({ kind: "publicEntrypoint", path: entry, owner: module.id });
     }
   }
+  for (const [root, product] of policy.productScopes) {
+    if (!(await exists(root, product === "sourceLauncher"))) {
+      missing.push({
+        kind: product === "sourceLauncher" ? "sourceLauncher" : "productScope",
+        path: posix(path.relative(cwd, root)),
+        owner: product,
+      });
+    }
+  }
   for (const exception of policy.exceptions ?? []) {
     for (const declared of exception.paths) {
       let found = false;
@@ -200,23 +233,43 @@ export async function findMissingPolicyPaths(policy, cwd = process.cwd()) {
   return missing;
 }
 
+function within(file, root) {
+  return file === root || file.startsWith(`${root}${path.sep}`);
+}
+
+export function productForFile(file, productScopes) {
+  for (let root = file; ; ) {
+    const product = productScopes.get(root);
+    if (product) return product;
+    const parent = path.dirname(root);
+    if (parent === root) return "shared";
+    root = parent;
+  }
+}
+
 export function moduleForFile(file, policy) {
-  const candidates = policy.modules
-    .filter((module) =>
-      module.roots.some((root) => file === root || file.startsWith(`${root}${path.sep}`)),
-    )
-    .sort(
-      (a, b) =>
-        Math.max(...b.roots.map((root) => root.length)) -
-        Math.max(...a.roots.map((root) => root.length)),
-    );
-  return candidates[0] ?? null;
+  let best = null;
+  let length = 0;
+  for (const module of policy.modules) {
+    for (const root of module.roots) {
+      if (root.length > length && within(file, root)) {
+        best = module;
+        length = root.length;
+      }
+    }
+  }
+  return best;
 }
 
 export async function discoverFiles(policy) {
   const files = [];
   for (const module of policy.modules) {
     for (const root of module.roots) await walk(root, files);
+  }
+  for (const root of policy.productScopes.keys()) {
+    if (!policy.modules.some((module) => module.roots.some((scope) => within(root, scope)))) {
+      await walk(root, files);
+    }
   }
   return [...new Set(files)].sort();
 }

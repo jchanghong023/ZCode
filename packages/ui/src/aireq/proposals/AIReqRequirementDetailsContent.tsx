@@ -194,9 +194,9 @@ function RequirementDetails({
                 ? zh
                   ? "讨论此需求"
                   : "Discuss this requirement"
-                : zh
-                  ? "讨论此方案"
-                  : "Discuss this solution"}
+                : !item?.basis?.landed
+                  ? zh ? "查看方案讨论" : "Read solution discussion"
+                  : zh ? "讨论此方案" : "Discuss this solution"}
             </Button>
           </DialogClose>
         )}

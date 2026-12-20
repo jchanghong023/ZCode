@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,11 +9,11 @@ import {
 import { digestValue } from "../../../packages/server/src/aireq/content-digest.js";
 import {
   stageTransfer,
-  transferFilename,
+  transferPackageFilename,
   type TransferPackage,
-  type TransferSource,
 } from "../../../packages/server/src/aireq/file-exchange.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
+import { acceptRequirementBasis } from "../../../packages/server/src/aireq/requirement-basis.js";
 import { createRedZoneReceiver } from "../../../packages/server/src/aireq/zone-receiver.js";
 import type {
   RequirementGroup,
@@ -106,7 +106,7 @@ function fixture(zone: "red" | "yellow", initial?: RequirementGroup) {
   };
   const installed: WorkflowState[] = [];
   const queued: { irId: string; sequence: number }[] = [];
-  const notified: TransferSource[] = [];
+  let notifications = 0;
   let restored = 0;
   const receiver = createRedZoneReceiver({
     current: () => state,
@@ -114,12 +114,10 @@ function fixture(zone: "red" | "yellow", initial?: RequirementGroup) {
       installed.push(next);
       state = next;
     },
-    queueShared: (_store, _next, row, sequence) => {
+    queueShared: (_store, row, sequence) => {
       queued.push({ irId: row.id, sequence });
     },
-    notify: (_store, sourceValue) => {
-      notified.push(sourceValue);
-    },
+    notify: () => { notifications++; },
     restore: () => {
       restored += 1;
     },
@@ -129,14 +127,11 @@ function fixture(zone: "red" | "yellow", initial?: RequirementGroup) {
     receiver,
     installed,
     queued,
-    notified,
+    notifications: () => notifications,
     restored: () => restored,
     state: () => state,
-    writeIncoming: (value: unknown) =>
-      writeFileSync(
-        join(store.exchange, transferFilename),
-        typeof value === "string" ? value : JSON.stringify(value),
-      ),
+    writeIncoming: (value: TransferPackage, bytes = JSON.stringify(value)) =>
+      writeFileSync(join(store.exchange, transferPackageFilename(value)), bytes),
   };
 }
 
@@ -159,7 +154,7 @@ describe("红区接纳的状态推进", () => {
     expect(projection.requirements).toHaveLength(1);
     expect(env.installed).toHaveLength(1);
     expect(env.queued).toEqual([{ irId: "IR1001", sequence: 1 }]);
-    expect(env.notified).toEqual(["manual"]);
+    expect(env.notifications()).toBe(1);
     expect(env.receiver.importedSequence()).toBe(1);
     expect(env.receiver.readImportedRequirement("p1", "IR1001")).toBe("# 定版正文");
     expect(env.state().requirements[0]).toMatchObject({
@@ -172,7 +167,7 @@ describe("红区接纳的状态推进", () => {
     await env.receiver.read(env.store, true);
     expect(env.installed).toHaveLength(1);
     expect(env.queued).toHaveLength(1);
-    expect(env.notified).toHaveLength(1);
+    expect(env.notifications()).toBe(1);
   });
 
   it("更高序号但目录、正文与定版活动均未变化时只推进水位，不重新安装投递", async () => {
@@ -183,12 +178,12 @@ describe("红区接纳的状态推进", () => {
     await env.receiver.read(env.store, true);
     expect(env.receiver.importedSequence()).toBe(2);
     expect(env.installed).toHaveLength(1);
-    expect(env.notified).toHaveLength(1);
+    expect(env.notifications()).toBe(2);
     expect(env.queued).toHaveLength(1);
     expect(env.state().requirements[0]?.revision).toBe(8);
   });
 
-  it("草稿正文和格式一正文都只更新目录，不进入已导入正文且不排队投递", async () => {
+  it("拒绝格式二草稿，格式一正文仅更新目录且不排队投递", async () => {
     const draft = fixture("red");
     draft.writeIncoming(
       packet({
@@ -196,9 +191,8 @@ describe("红区接纳的状态推进", () => {
         irDocument: { version: 2, lastConfirmedVersion: 1, updatedAt: v1.updatedAt },
       }),
     );
-    const draftProjection = await draft.receiver.read(draft.store, true);
-    expect(draftProjection.requirements).toHaveLength(1);
-    expect(draft.installed).toHaveLength(1);
+    await expect(draft.receiver.read(draft.store, true)).rejects.toThrow("缺失或未定版");
+    expect(draft.installed).toHaveLength(0);
     expect(draft.queued).toEqual([]);
     expect(draft.receiver.readImportedRequirement("p1", "IR1001")).toBeUndefined();
     expect(draft.state().requirements[0]?.irDocument).toBeUndefined();
@@ -217,21 +211,16 @@ describe("红区接纳的状态推进", () => {
       lastConfirmedVersion: 5,
       updatedAt: "2026-02-01T00:00:00Z",
     };
-    const env = fixture(
-      "red",
-      existingRequirement({
-        version: 5,
-        lastConfirmedVersion: 5,
-        updatedAt: current.updatedAt,
-      }),
-    );
+    const known = existingRequirement(current);
+    known.redBasis = acceptRequirementBasis(known, 5, "# 已接纳");
+    const env = fixture("red", known);
     env.writeIncoming(
       packet({
         markdown: "# 旧版本正文",
         irDocument: { version: 3, lastConfirmedVersion: 3, updatedAt: "2026-01-03T00:00:00Z" },
       }),
     );
-    await env.receiver.read(env.store, true);
+    await expect(env.receiver.read(env.store, true)).rejects.toThrow("已接纳的版本冲突");
     expect(env.queued).toEqual([]);
     expect(env.state().requirements[0]).toMatchObject({ revision: 7, irDocument: current });
   });
@@ -243,7 +232,6 @@ describe("红区接收的恢复与故障隔离", () => {
     stageTransfer(
       env.store,
       packet({ markdown: "# 恢复正文", irDocument: v1 }),
-      undefined,
       "manual",
     );
     const projection = await env.receiver.read(env.store, true);
@@ -270,10 +258,22 @@ describe("红区接收的恢复与故障隔离", () => {
     const env = fixture("red");
     env.writeIncoming(packet({ markdown: "# 定版正文", irDocument: v1 }));
     const projection = await env.receiver.read(env.store, true);
-    env.writeIncoming("{损坏");
+    env.writeIncoming(packet({ sequence: 2 }), "{损坏");
     await expect(env.receiver.read(env.store, false)).resolves.toBe(projection);
     await expect(env.receiver.read(env.store, true)).rejects.toThrow("交接包数据格式无效");
     expect(env.installed).toHaveLength(1);
+    expect(env.receiver.importedSequence()).toBe(1);
+    expect(env.receiver.status(env.store)).toMatchObject({ status: "failed", sequence: 2 });
+  });
+
+  it("扫描失败无法识别收件编号时不误报为已接纳编号", async () => {
+    const env = fixture("red");
+    env.writeIncoming(packet());
+    await env.receiver.read(env.store, true);
+    renameSync(env.store.exchange, env.store.exchange + ".prior");
+    writeFileSync(env.store.exchange, "路径被占用");
+    await expect(env.receiver.read(env.store, true)).rejects.toThrow("无法读取红区收件目录");
+    expect(env.receiver.status(env.store)).toMatchObject({ status: "failed", sequence: undefined });
     expect(env.receiver.importedSequence()).toBe(1);
   });
 

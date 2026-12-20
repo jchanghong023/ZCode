@@ -65,10 +65,13 @@ async function writeDocument(page: Page, prompt: string, heading: string, stop: 
   await expect(chat.stop).toBeHidden();
 }
 
-async function confirmVersion(page: Page, version: number) {
+// 同一 IR 可能已由前置红区用例定版；按当前草稿版本确认，不假定必为 V1。
+async function confirmVersion(page: Page) {
   const check = documentPane(page).getByRole("region", { name: "定版核对", exact: true });
   await check.getByRole("button", { name: "检查定版条件", exact: true }).click();
-  await expect(check.getByRole("status")).toHaveText(`需求 V${version} · 1 个文件`);
+  const status = check.getByRole("status");
+  await expect(status).toHaveText(/^需求 V\d+ · 1 个文件$/u);
+  const version = Number(/V(\d+)/u.exec(await status.innerText())![1]);
   const confirm = check.getByRole("button", {
     name: `确认需求 V${version} 定版（1 个文件）`,
     exact: true,
@@ -76,6 +79,7 @@ async function confirmVersion(page: Page, version: number) {
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(documentPane(page).getByText("确认人 00000000", { exact: true })).toBeVisible();
+  return version;
 }
 
 async function chooseVersion(page: Page, version: number) {
@@ -91,7 +95,7 @@ test("黄区人工核对：取消不写入、选择历史版本恢复后重读�
   await writeDocument(page, "请保存第一版需求。 E2E material review-v1", firstHeading, false);
   // 正常成功回合不产生写入基线，不显示恢复入口。
   await expect(restoreTrigger(page)).toHaveCount(0);
-  await confirmVersion(page, 1);
+  const firstVersion = await confirmVersion(page);
   await writeDocument(
     page,
     "请按工艺角更新已定版需求。 E2E material review-v2",
@@ -99,7 +103,7 @@ test("黄区人工核对：取消不写入、选择历史版本恢复后重读�
     false,
   );
   await expect(restoreTrigger(page)).toHaveCount(0);
-  await confirmVersion(page, 2);
+  await confirmVersion(page);
   await writeDocument(page, stopPrompt, stoppedHeading, true);
 
   const docs = documentPane(page);
@@ -123,7 +127,7 @@ test("黄区人工核对：取消不写入、选择历史版本恢复后重读�
 
   // 切换历史版本时对照正文随版本变化。
   await trigger.click();
-  await chooseVersion(page, 1);
+  await chooseVersion(page, firstVersion);
   await expect(restore.getByTestId("restore-historical")).toContainText(firstHeading);
   await restore.getByTestId("restore-cancel").click();
 
@@ -142,7 +146,7 @@ test("黄区人工核对：取消不写入、选择历史版本恢复后重读�
 
   // 显式确认后重读旧版正文；恢复不改写定版历史，也不自动定版。
   await restoreTrigger(page).click();
-  await chooseVersion(page, 1);
+  await chooseVersion(page, firstVersion);
   await restore.getByTestId("restore-submit").click();
   const confirm = page.getByRole("alertdialog", { name: "确认恢复旧版？", exact: true });
   await expect(confirm).toBeVisible();
@@ -160,7 +164,7 @@ test("停止后到确认期间文件另有修改：提示重新核对且不允�
   await writeDocument(page, "请保存第一版需求。 E2E material review-v1", firstHeading, false);
   // 普通成功回合没有基线，即使文件已保存也不提供恢复入口。
   await expect(restoreTrigger(page)).toHaveCount(0);
-  await confirmVersion(page, 1);
+  await confirmVersion(page);
   await writeDocument(page, stopPrompt, stoppedHeading, true);
 
   const native = join(

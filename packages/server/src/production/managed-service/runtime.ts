@@ -1,151 +1,253 @@
-import { readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { z } from "zod";
-import { loadDeployment, physicalPath, type Deployment } from "../options.js";
-import { StartupError } from "../startup-diagnostics.js";
-import {
-  samePath,
-  type RuntimeValues,
-  type ServiceBinding,
-  type ServiceRegistration,
-} from "./shared.js";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createConnection, createServer, type Socket } from "node:net";
+import { join } from "node:path";
+import { dlopen, FFIType } from "bun:ffi";
+import { CommandError, commandFailure, errorCode, type CommandFailure, type Instance, type Status, type StopPolicy } from "./shared.js";
 
-export async function serviceDeployment(config: ServiceBinding, base: string): Promise<Deployment> {
-  const deployment = await loadDeployment(config.configPath, "offline", base);
-  if (deployment.zone !== config.zone) {
-    throw new StartupError(
-      "service-zone-mismatch",
-      `${config.configPath}: zone 与服务登记不符；更改区须先卸载再安装。`,
-    );
-  }
-  return deployment;
+const windows = process.platform === "win32";
+const limit = 256 * 1024;
+export const pollMs = 75;
+
+interface Identity { key: string; generation: string; token: string }
+interface Request extends Identity { operation: "status" | "stop"; policy?: StopPolicy }
+interface Response extends Omit<Identity, "token"> {
+  status?: Status;
+  failure?: CommandFailure;
 }
 
-async function sameFile(first: string, second: string): Promise<boolean> {
-  if (samePath(first, second)) return true;
-  const [a, b] = await Promise.all(
-    [first, second].map((path) =>
-      stat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-        if (["ENOENT", "EACCES", "EPERM", "ENOTDIR"].includes(error.code ?? "")) return undefined;
-        throw error;
-      }),
-    ),
-  );
-  return !!a && !!b && a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
+function path(target: Instance, suffix: string) {
+  return join(target.directory, `${target.key}.${suffix}`);
 }
 
-export async function assertNoConflict(
-  config: ServiceBinding,
-  values: RuntimeValues,
-  peer: ServiceRegistration | undefined,
-  base: string,
-): Promise<void> {
-  if (!peer) return;
-  if (await sameFile(config.configPath, peer.config.configPath)) {
-    throw new StartupError("service-conflict", "红区和黄区不能登记同一个配置文件（configPath）。");
+async function privateDirectory(target: Instance, create: boolean) {
+  if (create) await mkdir(target.directory, { recursive: true, mode: 0o700 });
+  const stat = await lstat(target.directory).catch((error: unknown) => {
+    if (!create && errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!stat) return false;
+  if (!stat.isDirectory() || (!windows && (stat.uid !== process.getuid!() || (stat.mode & 0o077) !== 0))) {
+    throw new Error(`本机管理目录不属于当前用户或权限不安全：${target.directory}`);
   }
-  // At startup both workers publish their validated candidate before this check.
-  // Once either worker is running, comparing its edited YAML would miss conflicts.
-  const active = peer.state === "running" || peer.state === "starting" || peer.state === "stopping";
-  const actual = active ? peer.runtime : undefined;
-  if (peer.state === "running" && !actual) {
-    throw new StartupError("service-conflict", "无法读取另一区正在运行的服务配置，不能确认两区隔离。");
+  return true;
+}
+
+async function save(target: Instance, suffix: string, value: unknown) {
+  const dest = path(target, suffix);
+  const tmp = `${dest}.${randomUUID()}.tmp`;
+  await writeFile(tmp, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+  try {
+    await rename(tmp, dest);
+  } finally {
+    await rm(tmp, { force: true });
   }
-  const other =
-    actual ??
-    (await serviceDeployment(peer.config, base).catch(() => {
-      // A broken or unreadable peer file cannot start. Its worker will perform
-      // the same check using our published values if that file is repaired.
-      return undefined;
-    }));
-  if (other) {
-    const [selfRoot, peerRoot] = await Promise.all([
-      physicalPath(values.root),
-      actual
-        ? actual.root
-        : physicalPath(other.root).catch((error: NodeJS.ErrnoException) => {
-            if (["EACCES", "EPERM"].includes(error.code ?? "")) return other.root;
-            throw error;
-          }),
-    ]);
-    if (await sameFile(selfRoot, peerRoot)) {
-      throw new StartupError("service-conflict", "红区和黄区须使用独立的数据目录（dataDir）。");
+}
+
+async function load(target: Instance, suffix: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path(target, suffix), "utf8"));
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+}
+
+async function listen(endpoint: string, connection: (socket: Socket) => void) {
+  const server = createServer(connection);
+  const listening = Promise.withResolvers<void>();
+  server.once("error", listening.reject);
+  server.listen(endpoint, () => {
+    server.off("error", listening.reject);
+    listening.resolve();
+  });
+  await listening.promise;
+  return () => {
+    const closed = Promise.withResolvers<void>();
+    server.close((error) => error ? closed.reject(error) : closed.resolve());
+    return closed.promise;
+  };
+}
+
+function conflict(target: Instance) {
+  return new CommandError(3, "instance-busy", `${target.product}${target.zone ? `/${target.zone}` : ""} 正在运行或由另一管理命令占用。`);
+}
+
+// Kernel-owned locks survive stale metadata, but never survive the owning process.
+let linuxLocks: { symbols: { flock(fd: number, operation: number): number } } | undefined;
+async function acquire(target: Instance, role: "manager" | "writer" | "configuration", connection = (socket: Socket) => { socket.destroy(); }) {
+  await privateDirectory(target, true);
+  const endpoint = role === "manager" ? target.endpoint : `${target.endpoint}.${role}`;
+  if (windows) {
+    try {
+      return await listen(endpoint, connection);
+    } catch (error) {
+      if (errorCode(error) === "EADDRINUSE" || errorCode(error) === "EACCES") throw conflict(target);
+      throw error;
     }
   }
-  if (other?.port === values.port)
-    throw new StartupError("service-conflict", "红区和黄区须使用不同的监听端口（apiPort）。");
-}
-
-const runtimeSchema = z.strictObject({
-  pid: z.number().int().positive(),
-  configPath: z.string(),
-  values: z.strictObject({
-    host: z.string(),
-    port: z.number().int().min(1).max(65535),
-    root: z.string(),
-    workspace: z.string(),
-    discussionDirectory: z.string(),
-  }),
-});
-
-function runtimePath(config: ServiceBinding): string {
-  return join("/run", `aireq-${config.zone}`, "runtime.json");
-}
-
-export async function readRuntime(
-  config: ServiceBinding,
-  pid: number,
-): Promise<RuntimeValues | undefined> {
+  const file = await open(path(target, `${role}.lock`), "a", 0o600);
+  let close: (() => Promise<void>) | undefined;
   try {
-    const report = runtimeSchema.safeParse(JSON.parse(await readFile(runtimePath(config), "utf8")));
-    if (!report.success || report.data.configPath !== config.configPath) return undefined;
-    if (report.data.pid === pid) return report.data.values;
+    linuxLocks ??= dlopen("libc.so.6", { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } });
+    if (linuxLocks.symbols.flock(file.fd, 2 | 4) !== 0) throw conflict(target);
+    if (role === "manager") {
+      await rm(endpoint, { force: true });
+      close = await listen(endpoint, connection);
+    }
   } catch (error) {
-    if (!(error instanceof SyntaxError) && !(error as NodeJS.ErrnoException).code) throw error;
-  }
-}
-
-export async function publishRuntime(
-  config: ServiceBinding,
-  pid: number,
-  values: RuntimeValues,
-): Promise<void> {
-  const path = runtimePath(config);
-  const temporary = `${path}.${process.pid}`;
-  const { host, port, root, workspace, discussionDirectory } = values;
-  await writeFile(
-    temporary,
-    JSON.stringify({
-      pid,
-      configPath: config.configPath,
-      values: { host, port, root, workspace, discussionDirectory },
-    }),
-    { flag: "wx", mode: 0o644 },
-  );
-  try {
-    await rename(temporary, path);
-  } catch (error) {
-    await rm(temporary, { force: true });
+    await file.close();
     throw error;
   }
+  return async () => {
+    try { await close?.(); } finally { await file.close(); }
+  };
 }
 
-export async function verifyLinuxConfigAccess(config: ServiceBinding): Promise<void> {
-  const absolute = await realpath(config.configPath);
-  if (!samePath(absolute, config.configPath)) {
-    throw new StartupError(
-      "config-permissions-invalid",
-      `${config.configPath}: 服务配置及其父目录不得使用符号链接。`,
-    );
+export function acquireWriter(target: Instance) {
+  return acquire(target, "writer");
+}
+
+export async function withConfiguration<T>(target: Instance, action: () => Promise<T>): Promise<T> {
+  const release = await acquire(target, "configuration");
+  try { return await action(); } finally { await release(); }
+}
+
+export async function withUnavailableInstance<T>(target: Instance, action: () => Promise<T>): Promise<T> {
+  const releaseManager = await acquire(target, "manager");
+  try {
+    const releaseWriter = await acquireWriter(target);
+    try { return await action(); } finally { await releaseWriter(); }
+  } finally {
+    await releaseManager();
   }
-  for (let path = absolute; ; path = dirname(path)) {
-    const file = await stat(path);
-    if (file.uid !== 0 || (file.mode & 0o022) !== 0) {
-      throw new StartupError(
-        "config-permissions-invalid",
-        `${path}: 服务配置及其父目录须由 root 所有，且其他用户不可写。`,
-      );
+}
+
+function readLine(socket: Socket, request: boolean): Promise<unknown> {
+  const line = Promise.withResolvers<unknown>();
+  let data = "";
+  socket.setEncoding("utf8");
+  socket.setTimeout(1800, () => socket.destroy(new Error("本机管理通信超时。")));
+  socket.on("error", line.reject);
+  socket.once("close", () => line.reject(Object.assign(new Error("本机管理通信提前关闭。"), { code: "IPC_CLOSED" })));
+  socket.on("data", (chunk: string) => {
+    data += chunk;
+    if (data.length > limit) {
+      socket.destroy(new Error("本机管理消息过大。"));
+      return;
     }
-    if (path === "/") break;
+    const newline = data.indexOf("\n");
+    if (newline < 0) return;
+    socket.pause();
+    try { line.resolve(JSON.parse(data.slice(0, newline))); }
+    catch (error) { line.reject(error); }
+    if (!request) socket.destroy();
+  });
+  return line.promise;
+}
+
+export async function serveManager(
+  target: Instance,
+  generation: string,
+  handle: (request: Request) => Promise<Status>,
+) {
+  const id = { key: target.key, generation, token: randomUUID() + randomUUID() };
+  const release = await acquire(target, "manager", (socket) => {
+    void (async () => {
+      try {
+        const request = (await readLine(socket, true)) as Request;
+        if (!request || request.key !== id.key || request.generation !== id.generation || request.token !== id.token) {
+          socket.destroy();
+          return;
+        }
+        const reply: Response = { key: id.key, generation: id.generation };
+        try {
+          if (request.operation !== "status" && !(request.operation === "stop" && ["idle", "wait", "force"].includes(request.policy!))) {
+            throw new CommandError(2, "invalid-request", "无效的管理请求。");
+          }
+          reply.status = await handle(request);
+        } catch (error) {
+          reply.failure = commandFailure(error);
+        }
+        socket.end(`${JSON.stringify(reply)}\n`);
+      } catch { socket.destroy(); }
+    })();
+  });
+  try {
+    // The pipe is authenticated by the session token in the current user's private directory.
+    await save(target, "identity", id);
+    await rm(path(target, "failure"), { force: true });
+  } catch (error) {
+    await release();
+    throw error;
+  }
+  return async () => {
+    try { await rm(path(target, "identity"), { force: true }); }
+    finally { await release(); }
+  };
+}
+
+async function request(target: Instance, operation: "status" | "stop", expected?: string, policy?: StopPolicy): Promise<Status | undefined> {
+  if (!(await privateDirectory(target, false))) return;
+  const id = await load(target, "identity") as Identity | undefined;
+  if (!id) return;
+  if (id.key !== target.key || !id.generation || !id.token) throw new Error("本机管理标识无效。");
+  if (expected && expected !== id.generation) throw new CommandError(3, "generation-changed", "运行代次已变更，请重新查询。");
+  const socket = createConnection(target.endpoint);
+  const answer = readLine(socket, false);
+  socket.once("connect", () => socket.write(`${JSON.stringify({ ...id, operation, policy })}\n`));
+  try {
+    const reply = (await answer) as Response;
+    if (!reply || reply.key !== target.key || reply.generation !== id.generation) throw new Error("本机管理响应实例或代次不匹配。");
+    if (reply.failure) throw new CommandError(reply.failure.exit, reply.failure.code, reply.failure.message);
+    if (!reply.status) throw new Error("本机管理回复缺少状态。");
+    return reply.status;
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ECONNREFUSED") return;
+    if (code === "IPC_CLOSED" && !(await load(target, "identity"))) return;
+    throw error;
+  } finally { socket.destroy(); }
+}
+
+export async function readStatus(target: Instance): Promise<Status> {
+  const live = await request(target, "status");
+  if (live) return live;
+  if (await privateDirectory(target, false)) {
+    const failure = await load(target, "failure") as Status | undefined;
+    if (failure) return failure;
+  }
+  return { state: "stopped", running: false };
+}
+
+export function recordFailure(target: Instance, status: Status) {
+  return save(target, "failure", { ...status, failedAt: Date.now() });
+}
+
+export async function stopInstance(target: Instance, policy: StopPolicy) {
+  const status = await readStatus(target);
+  if (!status.supervisorPid || !status.generation) {
+    // A lost supervisor must not make an extant writer appear safe to replace.
+    await withUnavailableInstance(target, async () => {});
+    return status;
+  }
+  await request(target, "stop", status.generation, policy);
+  const deadline = policy === "wait" ? undefined : Date.now() + 10_000;
+  for (;;) {
+    const current = await readStatus(target);
+    if (!current.supervisorPid) {
+      try {
+        await withUnavailableInstance(target, async () => {});
+        if (current.state === "failed") throw new CommandError(1, "stop-failed", current.lastFailure ?? "停止失败。");
+        return current;
+      } catch (error) {
+        if (!(error instanceof CommandError && error.commandExit === 3)) throw error;
+      }
+    } else if (current.generation !== status.generation) {
+      throw new CommandError(3, "generation-changed", "原代次已退出，但另一代次已经启动。");
+    }
+    if (deadline !== undefined && Date.now() >= deadline) {
+      throw new CommandError(1, "stop-timeout", "未在等待期限内确认资源释放，请查询 status 或 doctor；必要时明确使用 --force。");
+    }
+    await Bun.sleep(pollMs);
   }
 }

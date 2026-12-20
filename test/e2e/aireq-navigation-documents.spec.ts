@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
+import { interruptOfflineYunlong } from "../offline-yunlong.ts";
 import {
   configureDiscussionWorkspace,
   discussionControls,
@@ -1119,6 +1120,46 @@ test("云龙刷新失败保留版本、筛选和旧数据；真实恢复后更�
       await expect(page.getByRole("alert")).toHaveCount(0);
     },
   );
+});
+
+test("云龙项目目录故障时新页面显示保存的资料，显式刷新后恢复", async ({ page, browser }) => {
+  await enterWorkbench(page);
+  await withSourceProject("冷读恢复", [{ title: "仍可阅读全文", original: "保存的云龙原始说明" }], async (project) => {
+    await refreshToInclude(page, project.name);
+    await openProjectRequirements(page, project.name);
+    await expect(requirement(page, "仍可阅读全文")).toBeVisible();
+
+    const context = await browser.newContext({
+      baseURL: e2eWebOrigin("yellow"), viewport: { width: 1100, height: 700 }, locale: "zh-CN",
+    });
+    const visitor = await context.newPage();
+    const restore = interruptOfflineYunlong(e2ePaths("yellow").cloudDragonDb);
+    let restored = false;
+    try {
+      // 先由真实刷新观察故障；新页面不应复用最近一次成功的三秒读缓存。
+      await refreshProjects(page);
+      await expect(page.getByRole("alert").filter({ hasText: "云龙读取失败" })).toBeVisible();
+      await enterWorkbench(visitor, "g00000000");
+      const warning = visitor.getByRole("alert").filter({ hasText: "云龙目录暂不可用" });
+      await expect(warning).toBeVisible();
+      await openProjectRequirements(visitor, project.name);
+      await requirement(visitor, "仍可阅读全文").click();
+      await expect(visitor.getByText("保存的云龙原始说明", { exact: true }).first()).toBeVisible();
+      await visitor.keyboard.press("Escape");
+      await visitor.getByRole("button", { name: "项目交接", exact: true }).click();
+      await expect(visitor.getByRole("menuitem", { name: "同步全部项目到红区", exact: true })).toBeDisabled();
+      await visitor.keyboard.press("Escape");
+
+      restore();
+      restored = true;
+      await warning.getByRole("button", { name: "重新读取云龙目录" }).click();
+      await expect(warning).toHaveCount(0);
+      await expect(requirement(visitor, "仍可阅读全文")).toBeVisible();
+    } finally {
+      if (!restored) restore();
+      await context.close();
+    }
+  });
 });
 
 test("原范围的真实刷新回执迟到时不能恢复旧范围或筛选", async ({ page }) => {

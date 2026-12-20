@@ -90,7 +90,7 @@ export async function syncRequirementToRed(
   const requirement = getProposal(source, target);
   const expected = confirmedRequirementBodies(source.view, target.projectId).get(target.irId);
   const receipt = await submitSTHandoff();
-  expect(receipt.status).toBe("completed");
+  expect(receipt).toMatchObject({ status: "confirmed", sequence: expect.any(Number) });
   return waitUntil(
     `Red accepts the handoff for ${target.projectId}/${target.irId}`,
     () => red.call("projects.refreshSnapshot", [selection]),
@@ -109,6 +109,7 @@ export async function syncRequirementToRed(
         // 无定版依据时只同步目录，红区不能出现正文或来源活动记录。
         return (
           received.irDocument === undefined &&
+          received.basis === undefined &&
           !getMaterials(remote, target).some(
             ({ kind, path }) => kind === "ir" && path === requirement.documentPath,
           )
@@ -117,6 +118,8 @@ export async function syncRequirementToRed(
       const activity = received.irDocument;
       return (
         activity?.path === expected.path &&
+        received.basis?.landed === true &&
+        received.basis.version === expected.version &&
         activity?.version === expected.version &&
         activity?.lastConfirmedVersion === expected.lastConfirmedVersion &&
         activity?.updatedAt === expected.updatedAt &&

@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import {
-  AIREQ_EMPLOYEE_ACCOUNT_PATTERN as EMPLOYEE_ID,
-  loadPerformanceMode,
-  logger,
-} from "@zcode/ui";
+import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN as EMPLOYEE_ID } from "@zcode/shared/employee-account";
+import { loadPerformanceMode, logger } from "@zcode/ui";
 import { Button } from "@zcode/ui/button";
 import { Input } from "@zcode/ui/input";
 import { Label } from "@zcode/ui/label";

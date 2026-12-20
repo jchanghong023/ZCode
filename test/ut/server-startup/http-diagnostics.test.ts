@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ServiceCollection } from "@zcode/services";
 import { setServiceLogWriter, type ServiceLogLevel } from "@zcode/services/logger";
 import { AIREQ_ROLE_ADMINISTRATOR } from "@zcode/services/aireq";
-import { createHttpServer } from "../../../packages/server/src/http.js";
+import { createAIReqHttpServer } from "../../../packages/server/src/aireq/http.js";
+import { createChatHttpServer } from "../../../packages/server/src/chat/http.js";
 import { configureAIReqAdministrators } from "../../../packages/server/src/aireq/system-allowlist.js";
 
 const page = "123e4567-e89b-42d3-a456-426614174000";
@@ -29,6 +30,7 @@ interface Listener {
   };
 }
 let listener: Listener;
+let chatListener: Listener;
 const logs: { level: ServiceLogLevel; args: unknown[] }[] = [];
 
 beforeEach(() => {
@@ -40,14 +42,20 @@ beforeEach(() => {
         return { port: 0 };
       },
     });
-    createHttpServer(new ServiceCollection(), {
+    createAIReqHttpServer(new ServiceCollection(), {
       port: 0,
-      chatServices: new ServiceCollection(),
       discussionServices: new ServiceCollection(),
       discussionDirectory: "unused",
       downloadPublishedFile: async () => undefined,
       webProxyToken: "test-only-proxy-value",
     });
+    const teamListener = listener;
+    createChatHttpServer(new ServiceCollection(), {
+      port: 0,
+      downloadPublishedFile: async () => undefined,
+    });
+    chatListener = listener;
+    listener = teamListener;
   } finally {
     Bun.serve = serve;
   }
@@ -293,11 +301,12 @@ it.each([
 ])(
   "logs unsuccessful $surface upgrade attempts but not ordinary HTTP requests",
   async ({ url, surface }) => {
+    const server = surface === "chat" ? chatListener : listener;
     const peer = { requestIP: () => undefined, upgrade: () => false };
-    const plain = await listener.fetch(new Request(url), peer);
+    const plain = await server.fetch(new Request(url), peer);
     expect(plain.status).toBe(400);
     expect(logs).toEqual([]);
-    const response = await listener.fetch(
+    const response = await server.fetch(
       new Request(url, { headers: { Upgrade: "websocket" } }),
       peer,
     );
@@ -346,15 +355,15 @@ it("rejects an account that loses admission in between the upgrade and socket op
 
 it("closes an accepted chat socket when required services are missing and logs abnormal closures", async () => {
   const peer: Peer = { data: undefined, close: vi.fn() };
-  await listener.fetch(new Request(`${address}/ws/chat?clientId=${page}`), {
+  await chatListener.fetch(new Request(`${address}/ws/chat?clientId=${page}`), {
     upgrade(_request: Request, { data }: Upgrade) {
       peer.data = data;
       return true;
     },
   });
-  listener.websocket.open(peer);
+  chatListener.websocket.open(peer);
   expect(peer.close).toHaveBeenCalledExactlyOnceWith(1011, "Connection setup failed");
-  listener.websocket.close(peer, 1011);
+  chatListener.websocket.close(peer, 1011);
   expect(logs).toEqual([
     {
       level: "error",

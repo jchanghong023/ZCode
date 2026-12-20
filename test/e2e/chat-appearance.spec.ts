@@ -3,7 +3,7 @@ import { closeRecent, expectTouchTarget, openRecent } from "./chat-browser.ts";
 
 test("个人聊天外观跟随系统或保留手机选择", async ({ page, isMobile }) => {
   await page.emulateMedia({ colorScheme: "light" });
-  await page.goto("/chat");
+  await page.goto("/");
   const shell = page.locator(".chat-shell");
   const picker = page.getByRole("combobox", { name: "聊天外观" });
   const light = "rgb(247, 249, 252)";

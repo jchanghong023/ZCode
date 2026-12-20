@@ -270,7 +270,10 @@ describe("layerForFile", () => {
 describe("moduleForFile", () => {
   test("the module with the longest matching root wins", async () => {
     await inTemp(async (cwd) => {
-      const outer = makeModule({ id: "outer", roots: [path.join(cwd, "src")] });
+      const outer = makeModule({
+        id: "outer",
+        roots: [path.join(cwd, "src"), path.join(cwd, "an-unrelated-and-longer-elsewhere")],
+      });
       const inner = makeModule({ id: "inner", roots: [path.join(cwd, "src", "inner-mod")] });
       const policy = makePolicy([outer, inner]);
       expect(moduleForFile(path.join(cwd, "src", "inner-mod", "x.ts"), policy)?.id).toBe("inner");

@@ -1,9 +1,9 @@
-import { confirmRedZoneSync } from "./aireq-discussion-browser.ts";
 import { expect, test, type Locator } from "@playwright/test";
 import {
   configureDiscussionWorkspace,
   openDiscussion,
   openProject,
+  prepareRedRequirementBasis,
   redAdministrator,
   signIn,
   startDiscussionProject,
@@ -13,7 +13,7 @@ import { e2eWebOrigin } from "./runtime.ts";
 
 const collaborationProject = "协作平台开发";
 const discussion = { id: "IR20990101000003", title: "明确需求延期的通知范围" };
-const otherDiscussion = { id: "IR20990101000006", title: "比较不同工艺角的时序报告" };
+const otherDiscussion = { id: "IR20990101000005", title: "批量汇总时序违例" };
 const sharedDiscussion = { id: "IR20990101000008", title: "导出 DRC 分类摘要" };
 const repeatedMessage = "AIReq E2E 再确认一次范围";
 const repeatedReply = "请继续核对需求范围。";
@@ -58,7 +58,9 @@ for (const { agent, zone, introduction } of [
   }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1100, height: 700 });
-    await startDiscussionProject(page, zone, collaborationProject);
+    await startDiscussionProject(page, zone, collaborationProject, {
+      requirements: zone === "red" ? [discussion, otherDiscussion] : undefined,
+    });
     const chat = await openDiscussion(page, agent, discussion);
     await expect(chat.workspace.getByText(introduction, { exact: true })).toBeVisible();
     await expect(chat.workspace.getByRole("group", { name: "代理对话", exact: true })).toHaveCount(
@@ -140,26 +142,18 @@ for (const [zone, agent, employee, reader] of [
     const observerDraft = "另一位参与者的独立草稿";
     const fileBody = `DRC 分类摘要：${"保留原始记录 DRC-01。".repeat(1_200)}摘要结束。`;
 
-    await page.goto("/");
+    await page.goto(zone === "red" ? e2eWebOrigin(zone) : "/");
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
       origin: new URL(page.url()).origin,
     });
-    await signIn(page, zone === "red" ? redAdministrator : yellowEmployee);
+    await signIn(page, employee);
     if (zone === "red") {
+      await prepareRedRequirementBasis(page, project, [sharedDiscussion]);
+    } else {
+      // 两区分别配置项目工作目录；红区交接不能代替当前区的首发准备。
+      await configureDiscussionWorkspace(page, zone, project);
       await openProject(page, project);
-      await page.getByRole("button", { name: "项目交接", exact: true }).click();
-      await page.getByRole("menuitem", { name: "同步全部项目到红区", exact: true }).click();
-      await confirmRedZoneSync(page);
-      await expect(page.getByText(/^已提交交接：/)).toBeVisible();
-      await page.goto(e2eWebOrigin(zone));
-      await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
-        origin: e2eWebOrigin(zone),
-      });
-      await signIn(page, employee);
     }
-    // 两区分别配置项目工作目录；红区交接不能代替当前区的首发准备。
-    await configureDiscussionWorkspace(page, zone, project);
-    await openProject(page, project);
     const author = await openDiscussion(page, agent, sharedDiscussion);
     await author.composer.fill(repeatedMessage);
     await author.send.click();

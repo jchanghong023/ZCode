@@ -104,7 +104,7 @@ export function browserBoundaryViolations({ cwd, policy, workspace, files, decla
   const nodeOnly = new Set(nodeEntrypointFiles);
   for (const file of files) {
     // 相对路径也能进入不引用 Node 的服务端叶子文件，须按解析后的源码归属判断。
-    if (config.nodeScopes.some((root) => file.startsWith(`${root}${path.sep}`))) {
+    if (config.nodeScopes.some((root) => file === root || file.startsWith(`${root}${path.sep}`))) {
       nodeOnly.add(file);
       nodeEntrypointFiles.add(file);
     }

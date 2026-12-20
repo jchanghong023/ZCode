@@ -13,6 +13,7 @@ import { projectSettingsForSource, readProjectSetting } from "./project-settings
 import { productionStore } from "./production-store.js";
 import { confirmedRequirementBody, type ReceivedCatalogue, type TransferPackage } from "./file-exchange.js";
 import type { Project, RequirementGroup, WorkflowState } from "./workflow-state.js";
+import { acceptRequirementBasis } from "./requirement-basis.js";
 
 const mergedCatalogues = new WeakMap<
   AIReqCatalogue,
@@ -37,6 +38,7 @@ export function mergeCatalogue(catalogue: AIReqCatalogue, state: WorkflowState):
             ...item,
             revision: live.revision,
             irDocument: live.irDocument,
+            redBasis: live.redBasis,
             documentHistory: live.documentHistory,
             documentReviews: live.documentReviews,
             documentRestore: live.documentRestore,
@@ -51,6 +53,8 @@ export function mergeCatalogue(catalogue: AIReqCatalogue, state: WorkflowState):
 }
 
 export function buildRequirementList(catalogue: AIReqCatalogue, requirements: readonly RequirementGroup[]): RequirementListSnapshot {
+  if (catalogue.cloudCatalogue)
+    throw businessRule("云龙项目目录不可用，请刷新项目成功后再交接。");
   if (catalogue.failures.length)
     throw businessRule("部分云龙项目读取失败，请刷新项目后重试全量同步。");
   const projects: RequirementListSnapshot["projects"] = catalogue.projects.map(({ id, name }) => ({
@@ -75,7 +79,8 @@ export function buildRequirementList(catalogue: AIReqCatalogue, requirements: re
     if (!source || source.businessNo !== item.id)
       throw businessRule("交接缺少与 IR 业务号相符的云龙原始记录。");
     // 云龙目录只固定范围和来源字段；即使 IR 移出目录，工作流也保留其材料和确认历史。
-    const requirement = target.current.get(item.id)!;
+    const requirement = target.current.get(item.id);
+    if (!requirement) throw businessRule("无法读取交接目录中需求的定版历史，请刷新后重试。");
     // 交接只取最近一次确有正式正文的定版快照；当前文件里的草稿不参与交接。
     const confirmed = readConfirmedRequirementSnapshot(requirement);
     target.project.requirements.push({
@@ -85,6 +90,11 @@ export function buildRequirementList(catalogue: AIReqCatalogue, requirements: re
         ? { requirementsMarkdown: confirmed.markdown, irDocument: confirmed.irDocument }
         : {}),
     });
+  }
+  for (const project of projects) {
+    const details = catalogue.details.get(project.projectId);
+    if (!details || details.size !== project.requirements.length)
+      throw businessRule("交接目录不完整，请刷新项目后重试全量同步。");
   }
   return { projects };
 }
@@ -96,6 +106,8 @@ export interface AIReqCatalogue {
   /** 云龙目录的完整需求域，包含尚无 IR 的空域；按项目 ID 分组。 */
   domains?: ReadonlyMap<string, readonly AIReqCloudDomain[]>;
   synchronizedDetails?: AIReqCatalogue["details"];
+  /** 只供阅读的上次目录，或从未读到项目目录。不能用于云龙写入或交接。 */
+  cloudCatalogue?: "saved" | "unavailable";
   failures: string[];
 }
 
@@ -240,26 +252,18 @@ export function projectionForRed(
   };
 }
 
-export function mergeRedSnapshot(
-  state: WorkflowState,
-  accepted: TransferPackage,
-  previous: TransferPackage | undefined,
-) {
-  const next = structuredClone(state);
+export interface RedSnapshotMerge {
+  next: WorkflowState;
+  changedDocuments: RequirementGroup[];
+  withdrawnDocuments: RequirementGroup[];
+  basisChanged: boolean;
+}
+
+export function mergeRedSnapshot(state: WorkflowState, accepted: TransferPackage): RedSnapshotMerge {
+  const next = { ...state, revision: state.revision + 1 };
   const changedDocuments: RequirementGroup[] = [];
-  let activityChanged = false;
-  const priorBodies = new Map<string, { markdown: string; version: number }>();
-  const priorFormat = previous?.data.format ?? 1;
-  for (const project of previous?.data.projects ?? []) {
-    for (const item of project.requirements) {
-      const body = confirmedRequirementBody(item, priorFormat);
-      if (body)
-        priorBodies.set(`${project.id}\u0000${item.source.businessNo}`, {
-          markdown: body.markdown,
-          version: body.version,
-        });
-    }
-  }
+  const withdrawnDocuments: RequirementGroup[] = [];
+  const active = new Set<RequirementGroup>();
   const byProject = new Map<string, Map<string, RequirementGroup>>();
   for (const known of next.requirements) {
     const rows = byProject.get(known.projectId) ?? new Map<string, RequirementGroup>();
@@ -271,38 +275,31 @@ export function mergeRedSnapshot(
     const rows = byProject.get(project.id) ?? new Map<string, RequirementGroup>();
     for (const item of project.requirements) {
       const { source: ir, domainName } = item;
-      const record = mergeSourceRequirement(project.id, ir, domainName, rows.get(ir.businessNo));
-      const key = `${project.id}\u0000${ir.businessNo}`;
-      // 旧格式、草稿版本或比已接纳版本更旧的包只更新目录，不带入正文。
+      let record = mergeSourceRequirement(project.id, ir, domainName, rows.get(ir.businessNo));
       const body = confirmedRequirementBody(item, accepted.data.format);
-      const prior = priorBodies.get(key);
-      const currentVersion = record.irDocument?.version;
-      if (
-        !body ||
-        (prior !== undefined && body.version < prior.version) ||
-        (currentVersion !== undefined && body.version < currentVersion)
-      ) {
-        rows.set(ir.businessNo, record);
-        continue;
+      if (body?.markdown.trim()) {
+        const basis = acceptRequirementBasis(record, body.version, body.markdown);
+        if (basis !== record.redBasis) {
+          record = { ...record, redBasis: basis, irDocument: body.irDocument, revision: record.revision + 1 };
+          changedDocuments.push(record);
+        }
+        active.add(record);
       }
-      const previousActivity = record.irDocument;
-      const changedActivity =
-        !previousActivity ||
-        previousActivity.version !== body.irDocument.version ||
-        previousActivity.lastConfirmedVersion !== body.irDocument.lastConfirmedVersion ||
-        previousActivity.updatedAt !== body.irDocument.updatedAt;
-      if (changedActivity) {
-        record.irDocument = body.irDocument;
-        activityChanged = true;
-      }
-      if (body.markdown !== prior?.markdown) {
-        record.revision++;
-        changedDocuments.push(record);
-      } else if (changedActivity) record.revision++;
       rows.set(ir.businessNo, record);
     }
     byProject.set(project.id, rows);
   }
-  next.requirements = [...byProject.values()].flatMap((rows) => [...rows.values()]);
-  return { next, changedDocuments, activityChanged };
+  next.requirements = [];
+  for (const rows of byProject.values()) {
+    for (const row of rows.values()) {
+      if (active.has(row) || !row.redBasis?.active) {
+        next.requirements.push(row);
+        continue;
+      }
+      const withdrawn = { ...row, redBasis: { ...row.redBasis, active: false }, irDocument: undefined, revision: row.revision + 1 };
+      withdrawnDocuments.push(withdrawn);
+      next.requirements.push(withdrawn);
+    }
+  }
+  return { next, changedDocuments, withdrawnDocuments, basisChanged: !!(changedDocuments.length || withdrawnDocuments.length) };
 }

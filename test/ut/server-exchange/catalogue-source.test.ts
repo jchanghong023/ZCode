@@ -300,65 +300,57 @@ const v1 = { version: 1, lastConfirmedVersion: 1, updatedAt: "2026-01-01T00:00:0
 const v2 = { version: 2, lastConfirmedVersion: 2, updatedAt: "2026-01-02T00:00:00Z" };
 
 describe("红区快照合并的定版门槛", () => {
-  it("格式一与草稿只更新来源行，已确认正文才记录活动并进入变更列表", () => {
+  it("格式一与只含目录的包没有正式依据，定版正文才进入投递", () => {
     const legacy = mergeRedSnapshot(
       stateWith(),
       transferPacket({ markdown: "# 旧包", irDocument: v1 }, 1),
-      undefined,
     );
     expect(legacy.changedDocuments).toEqual([]);
-    expect(legacy.activityChanged).toBe(false);
-    expect(legacy.next.requirements[0]?.irDocument).toBeUndefined();
+    expect(legacy.next.requirements[0]?.redBasis).toBeUndefined();
 
-    const draft = mergeRedSnapshot(
-      stateWith(),
-      transferPacket({ markdown: "# 草稿", irDocument: { ...v2, lastConfirmedVersion: 1 } }),
-      undefined,
-    );
-    expect(draft.changedDocuments).toEqual([]);
-    expect(draft.next.requirements[0]?.irDocument).toBeUndefined();
+    const directory = mergeRedSnapshot(stateWith(), transferPacket({}));
+    expect(directory.changedDocuments).toEqual([]);
+    expect(directory.next.requirements[0]?.redBasis).toBeUndefined();
 
     const confirmed = mergeRedSnapshot(
       stateWith(),
       transferPacket({ markdown: "# 定版", irDocument: v1 }),
-      undefined,
     );
     expect(confirmed.changedDocuments).toHaveLength(1);
-    expect(confirmed.activityChanged).toBe(true);
-    expect(confirmed.next.requirements[0]).toMatchObject({ revision: 2, irDocument: v1 });
+    expect(confirmed.next.requirements[0]).toMatchObject({
+      irDocument: v1,
+      redBasis: { version: 1, active: true, requiresAcknowledgement: false },
+    });
   });
 
-  it("相同正文的新定版活动只推进活动与修订，不重复列入正文变更", () => {
-    const previous = transferPacket({ markdown: "# 定版", irDocument: v1 });
-    const first = mergeRedSnapshot(stateWith(), previous, undefined);
-    const second = mergeRedSnapshot(
-      first.next,
-      transferPacket({ markdown: "# 定版", irDocument: v2 }, 2, 2),
-      previous,
-    );
-    expect(second.changedDocuments).toEqual([]);
-    expect(second.activityChanged).toBe(true);
-    expect(second.next.requirements[0]).toMatchObject({ revision: 3, irDocument: v2 });
+  it("同正文的新定版号生成独立依据，并为新依据重新排队投递", () => {
+    const first = mergeRedSnapshot(stateWith(), transferPacket({ markdown: "# 定版", irDocument: v1 }));
+    const firstBasis = first.next.requirements[0]!.redBasis!;
+    firstBasis.landed = { basisId: firstBasis.id, directory: "/project" };
+    const second = mergeRedSnapshot(first.next, transferPacket({ markdown: "# 定版", irDocument: v2 }, 2, 2));
+    expect(second.changedDocuments).toHaveLength(1);
+    expect(second.next.requirements[0]).toMatchObject({
+      irDocument: v2,
+      redBasis: { version: 2, requiresAcknowledgement: true, landed: firstBasis.landed },
+    });
+    expect(second.next.requirements[0]?.redBasis?.id).not.toBe(firstBasis.id);
   });
 
-  it("旧于先前接纳包或当前状态的正文版本被忽略，目录项目替换但状态条目不丢失", () => {
-    const previous = transferPacket({ markdown: "# 二版", irDocument: v2 });
-    const first = mergeRedSnapshot(stateWith(), previous, undefined);
-    const olderThanPrevious = mergeRedSnapshot(
+  it("拒绝高编号包里回退的正式正文，合法的空全量包只移出列表", () => {
+    const first = mergeRedSnapshot(stateWith(), transferPacket({ markdown: "# 二版", irDocument: v2 }));
+    expect(() => mergeRedSnapshot(
       first.next,
       transferPacket({ markdown: "# 一版回退", irDocument: v1 }, 2, 2),
-      previous,
-    );
-    expect(olderThanPrevious.changedDocuments).toEqual([]);
-    expect(olderThanPrevious.next.requirements[0]?.irDocument).toEqual(v2);
+    )).toThrow("已接纳的版本冲突");
+    expect(first.next.requirements[0]?.irDocument).toEqual(v2);
 
     const emptyNext: TransferPackage = {
       data: { format: 2, sequence: 3, projects: [] },
       digest: digestValue({ format: 2, sequence: 3, projects: [] }),
     };
-    const removed = mergeRedSnapshot(first.next, emptyNext, previous);
+    const removed = mergeRedSnapshot(first.next, emptyNext);
     expect(removed.next.projects).toEqual([]);
-    expect(removed.next.requirements.map(({ id }) => id)).toEqual(["IR1001"]);
+    expect(removed.next.requirements[0]).toMatchObject({ id: "IR1001", redBasis: { version: 2, active: false } });
   });
 });
 
@@ -424,7 +416,7 @@ describe("需求清单快照构建", () => {
     });
   });
 
-  it("跳过最近历史中缺少正文的记录，无确认历史时不附正文", () => {
+  it("最新定版缺少正文时拒绝整包，没有定版历史才只发目录", () => {
     const row = confirmedRow();
     row.documentHistory[1] = {
       number: 2,
@@ -440,18 +432,15 @@ describe("需求清单快照构建", () => {
       srs: [],
     };
     const catalogue = listCatalogue({ requirements: [row] });
-    expect(buildRequirementList(catalogue, [row]).projects[0]!.requirements[0]).toMatchObject({
-      requirementsMarkdown: "# 第一版定版",
-    });
+    expect(() => buildRequirementList(catalogue, [row])).toThrow(
+      `无法读取定版材料 ${row.documentPath}`,
+    );
 
     row.documentHistory = [];
-    expect(buildRequirementList(catalogue, [row]).projects[0]!.requirements[0]).toEqual({
-      source: row.cloudFields && catalogue.details.get("p1")!.get("IR1001"),
+    expect(buildRequirementList(catalogue, [row]).projects[0]!.requirements).toEqual([{
+      source: catalogue.details.get("p1")!.get("IR1001"),
       domainName: row.cloudFields?.domain,
-    });
-    expect(buildRequirementList(catalogue, [row]).projects[0]!.requirements[0]).not.toHaveProperty(
-      "requirementsMarkdown",
-    );
+    }]);
   });
 
   it("定版材料带错误时整批拒绝，部分项目失败时拒绝同步", () => {
@@ -470,11 +459,11 @@ describe("需求清单快照构建", () => {
     );
   });
 
-  it("目录条目的项目不在快照项目中时跳过，缺少来源详情时拒绝交接", () => {
+  it("项目明细未被完整收录、缺少来源详情或无法读取定版历史时拒绝整包", () => {
     const row = confirmedRow();
     const orphan = { ...row, projectId: "p9", id: "IR1001" } as RequirementGroup;
     const catalogue = listCatalogue({ requirements: [orphan] });
-    expect(buildRequirementList(catalogue, [row]).projects[0]?.requirements).toEqual([]);
+    expect(() => buildRequirementList(catalogue, [row])).toThrow("交接目录不完整");
 
     const missingDetail: AIReqCatalogue = {
       ...listCatalogue({ requirements: [row] }),
@@ -482,6 +471,9 @@ describe("需求清单快照构建", () => {
     };
     expect(() => buildRequirementList(missingDetail, [row])).toThrow(
       "交接缺少与 IR 业务号相符的云龙原始记录",
+    );
+    expect(() => buildRequirementList(listCatalogue({ requirements: [row] }), [])).toThrow(
+      "无法读取交接目录中需求的定版历史",
     );
   });
 });

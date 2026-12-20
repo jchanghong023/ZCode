@@ -164,7 +164,13 @@ export function makePolicy(
   globalOverrides: Partial<ArchGlobal> = {},
   exceptions: ArchException[] = [],
 ): ArchPolicy {
-  return { version: 1, modules, global: makeGlobal(globalOverrides), exceptions };
+  return {
+    version: 1,
+    modules,
+    global: makeGlobal(globalOverrides),
+    exceptions,
+    productScopes: new Map(),
+  };
 }
 
 export function makeWorkspace(cwd: string, packages: WorkspacePackage[]): Workspace {

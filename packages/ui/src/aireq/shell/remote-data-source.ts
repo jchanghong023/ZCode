@@ -268,6 +268,10 @@ export async function createRemoteAIReqDataSource(
     deleteRequirementComment: ({ projectId, irId }, commentId) =>
       call("requirementComments.delete", [{ projectId, irId }, commentId]),
     syncRequirementList: () => call("proposals.syncToRedZone", []),
+    readHandoffStatus: () => call("handoff.readStatus", []),
+    acknowledgeBasis: (input) => call("proposals.acknowledgeBasis", [input]),
+    readTeamModels: () => call("teamModels.read", []),
+    updateTeamModels: (input) => call("teamModels.update", [input]),
     async readProposalTablePreferences() {
       await preferenceWrite;
       return call("proposalTable.readPreferences", []);

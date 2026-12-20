@@ -189,7 +189,7 @@ export async function createJournalFixture() {
   const exchange = join(root, "exchange");
   let store = new ProductionStore("yellow", root, exchange);
   let actor = "writer";
-  function makeService(discussionDirectory?: () => string | undefined) {
+  function makeService() {
     return new NativeZCodeAgentService(
       new SessionRuntime(),
       undefined,
@@ -197,7 +197,6 @@ export async function createJournalFixture() {
         actorKey: () => actor,
         resolveDirectory: async (path) => path,
         tuiHistory: history,
-        ...(discussionDirectory && { discussionDirectory }),
       },
       { store, engine },
     );
@@ -208,7 +207,17 @@ export async function createJournalFixture() {
     otherProject,
     history,
     targetFor,
-    makeService,
+    openDiscussion(directory: string) {
+      return new NativeZCodeAgentService(
+        new SessionRuntime(),
+        undefined,
+        { actorKey: () => actor, discussionDirectory: () => directory },
+        { store, engine },
+      );
+    },
+    get discussionStorage() {
+      return new NativeStorage(store, "discussion");
+    },
     get service() {
       return service;
     },

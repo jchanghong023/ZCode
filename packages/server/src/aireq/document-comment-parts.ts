@@ -70,11 +70,10 @@ export async function addDocumentCommentPart(
   } else {
     try {
       const confirmed = readConfirmedRequirementSnapshot(requirement);
-      if (confirmed?.irDocument.lastConfirmedVersion !== part.version)
+      if (!confirmed || confirmed.irDocument.lastConfirmedVersion !== part.version)
         throw businessRule("定版版本已变化，请重新核对后再发送。");
       if (part.part !== 1) throw businessRule("请从第一条开始发送。");
-      const content = confirmedMarkdown(requirement, part.version);
-      parts = documentCommentParts(scope.irId, part.version, content, part.batchId);
+      parts = documentCommentParts(scope.irId, part.version, confirmed.markdown, part.batchId);
     } catch (error) {
       // 新批次尚未绑定，也未调用云龙。前置条件失败可重新确认，不能补发原批次。
       if (error instanceof Error && "code" in error && error.code === "BUSINESS_RULE_VIOLATION")

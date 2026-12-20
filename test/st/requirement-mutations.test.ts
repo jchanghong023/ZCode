@@ -20,7 +20,13 @@ it("黄区增删云龙需求：权限、幂等、真实回查、待核对与本�
   seedAnonymousAllowlist(join(root, "yellow"));
   const store = openProduction("yellow", join(root, "yellow"), join(root, "exchange"));
   const service = new AIReqService({
-    publish: async () => ({ status: "completed", projectCount: 0, count: 0, documentCount: 0 }),
+    publish: async () => ({
+      status: "confirmed",
+      sequence: 1,
+      projectCount: 0,
+      count: 0,
+      documentCount: 0,
+    }),
   });
   const admin = { employeeId: AIREQ_ROLE_ADMINISTRATOR, clientId: "mutations-admin" };
   const outsider = { employeeId: "a00000020", clientId: "mutations-outsider" };

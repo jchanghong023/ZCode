@@ -1,140 +1,289 @@
-import { realpath } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { loadDeployment, parseDeploymentArgs, resolveConfigPath } from "../options.js";
-import { type StartupDiagnostics, StartupError } from "../startup-diagnostics.js";
-import { linuxManager } from "./linux.js";
-import { assertNoConflict, serviceDeployment } from "./runtime.js";
-import { peerZone, samePath, serviceName, type ServiceRegistration } from "./shared.js";
+import { promisify } from "node:util";
+import { parse as parseYaml } from "yaml";
+import { backupInstance, exportDiagnostics, restoreInstance } from "../maintenance/index.js";
+import { productConfigPath, readDeploymentConfig, resolveDeployment, resolveProductRoot, validateDeploymentConfig } from "../options.js";
+import { StartupDiagnostics, StartupError } from "../startup-diagnostics.js";
+import { saveSettings } from "./configuration.js";
+import { readStatus, stopInstance, withConfiguration, withUnavailableInstance } from "./runtime.js";
+import { CommandError, commandFailure, errorCode, instance, runtimeValues, type Instance, type Mode, type Product, type StartHost, type Status, type StopPolicy, type Target, type Zone } from "./shared.js";
+import { startBackground, supervise } from "./supervisor.js";
+import { runWorker } from "./worker.js";
 
-export const serviceHelp = `aireq install|start|status|stop|uninstall [--config <路径>]
-默认使用程序旁的 aireq.yaml；服务管理优先按已登记的配置路径定位。
-Linux 安装绑定 sudo 发起的普通用户。需填写 dataDir。网页、HTTP API 和 WebSocket 共用 apiPort。`;
+const help = `run | start | status | stop | restart | version | logs
+config show | config validate [--file <YAML>] | config save --file <YAML> [--restart [--wait|--force]]
+backup [--output <目录>] | restore --input <目录> --confirm | doctor [--output <文件>]
+restore --sent-watermark <N> --received-watermark <N> --next-sequence <N>
+通用选择: [--root <数据根>] [--zone yellow|red] [--mode company|home] [--json]
+AIReq Windows 家庭模式不选区时管理双区；Linux 固定公司红区；OMP Chat 不接受区或模式。
+stop/restart/backup/restore 支持 --wait（等待在途任务）或 --force（明确中断）。
+退出码: 0 已完成，1 执行失败，2 输入错误，3 忙或冲突。`;
+const valueFlags = ["root", "zone", "mode", "file", "output", "input", "sent-watermark", "received-watermark", "next-sequence"];
+const boolFlags = ["json", "wait", "force", "confirm", "help", "restart"];
+const operations = ["run", "start", "status", "stop", "restart", "version", "logs", "config", "backup", "restore", "doctor", "__supervise"];
+const windows = process.platform === "win32";
+const exec = promisify(execFile);
 
-const manager = linuxManager;
-
-function logLocation({ config, runtime, state }: ServiceRegistration): string {
-  const startup = `journalctl -u ${serviceName(config.zone)}.service`;
-  return state === "running" && runtime
-    ? `${join(runtime.root, "logs")}\n启动诊断: ${startup}`
-    : startup;
+interface Watermarks { sent: number; received: number; next: number }
+interface YellowMaintenance {
+  prepareYellow(staging: string, liveRoot: string): Promise<{ minimumSent: number; restoredSent: number }>;
+  confirmHandoff(target: Target, watermarks: Watermarks): Promise<Watermarks>;
+}
+export interface ProductCliOptions {
+  args: string[];
+  product: Product;
+  version: string;
+  start: StartHost;
+  yellowMaintenance?: YellowMaintenance;
+}
+interface Command {
+  verb: string;
+  root?: string;
+  mode?: Mode;
+  zone?: Zone;
+  action?: string;
+  policy: StopPolicy;
+  flags: Map<string, string>;
 }
 
-function status(path: string, registration?: ServiceRegistration): void {
-  if (!registration) {
-    process.stdout.write(`${path}: 未安装\n`);
-    return;
-  }
-  const { config, state, enabled, termination } = registration;
-  let details = "";
-  if (state === "running") {
-    const { runtime } = registration;
-    if (runtime) {
-      const host =
-        runtime.host.includes(":") && !runtime.host.startsWith("[")
-          ? `[${runtime.host}]`
-          : runtime.host;
-      details = `\n监听: http://${host}:${runtime.port}\n数据目录: ${runtime.root}\n工作目录: ${runtime.workspace}\n自由讨论目录: ${runtime.discussionDirectory}`;
-    } else {
-      details = "\n实际运行配置: 不可用";
-    }
-  }
-  const exited = termination
-    ? `\n退出分类: ${termination.result}${termination.code !== undefined ? ` (${termination.kind}=${termination.code})` : ""}`
-    : "";
-  process.stdout.write(
-    `${serviceName(config.zone)}: ${state}\n开机启动: ${enabled ? "是" : "否"}\n账号: ${config.runAs}\n配置: ${config.configPath}${details}${exited}\n日志: ${logLocation(registration)}\n`,
-  );
+function invalid(message: string): never {
+  throw new CommandError(2, "invalid-input", message);
 }
 
-export async function runServiceCommand(
-  args: string[],
-  executable: string,
-  startup?: StartupDiagnostics,
-): Promise<boolean> {
-  const [command, ...flags] = args;
-  if (
-    command !== "install" &&
-    command !== "start" &&
-    command !== "status" &&
-    command !== "stop" &&
-    command !== "uninstall"
-  )
-    return false;
-  if (startup) {
-    startup.origin = "managed-cli";
-    startup.operation = command;
-    startup.stage = "config";
+function parse(args: string[], product: Product): Command {
+  const words: string[] = [];
+  const flags = new Map<string, string>();
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index]!;
+    if (!word.startsWith("--")) { words.push(word); continue; }
+    const key = word.slice(2);
+    if (flags.has(key)) invalid(`重复参数 ${word}。`);
+    if (boolFlags.includes(key)) flags.set(key, "");
+    else if (valueFlags.includes(key)) {
+      const value = args[++index];
+      if (!value || value.startsWith("--")) invalid(`${word} 缺少值。`);
+      flags.set(key, value);
+    } else invalid(`未知参数 ${word}。`);
   }
-  const parsed = parseDeploymentArgs(flags);
-  if (parsed.help) {
-    process.stdout.write(`${serviceHelp}\n`);
-    return true;
+  const [verb = flags.has("help") ? "help" : "run", action, extra] = words;
+  if (verb === "help" || flags.has("help")) return { verb: "help", policy: "idle", flags };
+  if (!operations.includes(verb) || extra || (verb !== "config" && action)) invalid(`未知命令 ${words.join(" ")}。`);
+  if (verb === "config" && !["show", "validate", "save"].includes(action ?? "")) invalid("config 需要 show、validate 或 save。");
+  const applicable = new Set(["json", "root", "zone", "mode"]);
+  if (["stop", "restart", "backup", "restore"].includes(verb)) { applicable.add("wait"); applicable.add("force"); }
+  if (verb === "config" && action !== "show") applicable.add("file");
+  if (verb === "config" && action === "save") {
+    applicable.add("restart");
+    if (flags.has("restart")) { applicable.add("wait"); applicable.add("force"); }
   }
+  if (["backup", "doctor"].includes(verb)) applicable.add("output");
+  if (verb === "restore") for (const key of ["input", "confirm", "sent-watermark", "received-watermark", "next-sequence"]) applicable.add(key);
+  for (const key of flags.keys()) if (!applicable.has(key)) invalid(`${verb} 不接受 --${key}。`);
+  if (flags.has("wait") && flags.has("force")) invalid("--wait 和 --force 不能同时使用。");
+  if (verb === "config" && action === "save" && !flags.has("file")) invalid("config save 需要 --file。");
+  const zone = flags.get("zone");
+  const mode = flags.get("mode");
+  if (zone !== undefined && zone !== "yellow" && zone !== "red") invalid("--zone 必须是 yellow 或 red。");
+  if (mode !== undefined && mode !== "company" && mode !== "home") invalid("--mode 必须是 company 或 home。");
+  if (product === "omp-chat" && (zone || mode)) invalid("OMP Chat 不接受 --zone 或 --mode。");
+  if (product === "omp-chat" && !windows && verb !== "version") invalid("OMP Chat 正式部署仅支持 Windows。");
+  if (product === "aireq" && (windows ? zone === "red" && mode === "company" : zone === "yellow" || mode === "home")) {
+    invalid(windows ? "Windows 公司环境仅支持黄区。" : "Linux 部署固定为公司红区。");
+  }
+  return { verb, action, flags, zone, mode, root: flags.get("root"), policy: flags.has("wait") ? "wait" : flags.has("force") ? "force" : "idle" };
+}
 
-  const base = dirname(executable);
-  const path = resolveConfigPath(parsed.config, base);
-  if (command === "install") {
-    const deployment = await loadDeployment(path, "offline", base);
-    const zone = deployment.zone;
-    if (startup) startup.stage = "manager";
-    const program = await realpath(executable);
-    if (await manager.inspect(zone))
-      throw new StartupError(
-        "service-already-installed",
-        `${serviceName(zone)} 已安装；如需更改注册身份，先卸载。`,
-      );
-    const config = { zone, runAs: await manager.currentUser(zone), configPath: path };
-    const peer = await manager.inspect(peerZone(zone));
-    if (startup) startup.stage = "conflict";
-    await assertNoConflict(config, deployment, peer, base);
-    if (startup) startup.stage = "manager";
-    await manager.install(config, program, deployment);
-    const registered = await manager.inspect(zone);
-    if (!registered?.enabled)
-      throw new StartupError("service-not-ready", `${serviceName(zone)} 未成功注册为开机自启服务。`);
-    status(path, registered);
-    return true;
-  }
+function options(target: Instance, mode?: Mode) {
+  return ["--root", target.productRoot, ...(target.zone ? ["--zone", target.zone] : []), ...(mode ? ["--mode", mode] : [])];
+}
 
-  if (startup) startup.stage = "manager";
-  const registrations = await Promise.all([manager.inspect("yellow"), manager.inspect("red")]);
-  const current = registrations.find((item) => item && samePath(item.config.configPath, path));
-  if (command === "status" || !current) {
-    if (!current && command === "start")
-      throw new StartupError("service-not-installed", `${path}: 未安装；请先运行 install。`);
-    status(path, current);
-    return true;
-  }
+function logs(target: Instance) {
+  return join(target.productRoot, ...(target.zone ? [target.zone] : []), "logs");
+}
 
-  const { config, state } = current;
-  const { zone } = config;
-  if (command === "start" && state === "running") {
-    status(path, current);
-    return true;
-  }
+async function windowsMemory(target: Instance, status: Status, base: string) {
+  if (!windows || !status.supervisorPid || !status.pid) return status;
   try {
-    if (command === "start" && state !== "starting") {
-      if (startup) startup.stage = "config";
-      const deployment = await serviceDeployment(config, base);
-      const peer = registrations.find((item) => item?.config.zone === peerZone(zone));
-      if (startup) startup.stage = "conflict";
-      await assertNoConflict(config, deployment, peer, base);
+    const { stdout } = await exec(join(base, `${target.product}-manager.exe`), [
+      "memory", "--pids", `${status.supervisorPid},${status.pid}`, "--root", target.productRoot, "--json",
+    ], { timeout: 2000, windowsHide: true });
+    const result = JSON.parse(stdout) as { ok?: boolean; memoryBytes?: number };
+    return { ...status, memoryBytes: result.ok && result.memoryBytes && Number.isSafeInteger(result.memoryBytes) ? result.memoryBytes : null };
+  } catch { return { ...status, memoryBytes: null }; }
+}
+
+function watermark(flag: string, flags: Map<string, string>) {
+  const text = flags.get(flag);
+  const value = Number(text);
+  if (!text || !/^\d+$/.test(text) || !Number.isSafeInteger(value)) invalid(`--${flag} 需要非负整数。`);
+  return value;
+}
+
+async function execute(command: Command, target: Instance, mode: Mode | undefined, version: string, base: string, multiple: boolean, yellow?: YellowMaintenance) {
+  const { verb, flags, action, policy } = command;
+  const args = options(target, mode);
+  const { product } = target;
+  switch (verb) {
+    case "start": return { status: await startBackground(target, args, mode) };
+    case "stop": return { status: await stopInstance(target, policy) };
+    case "restart":
+      await stopInstance(target, policy);
+      return { status: await startBackground(target, args, mode) };
+    case "config": {
+      const configPath = productConfigPath(target.productRoot, product);
+      const file = flags.get("file");
+      let source = file ? await readFile(file, "utf8") : undefined;
+      let configured;
+      if (action === "save") {
+        configured = await saveSettings({ target, base, source: source!, restart: flags.has("restart"), policy });
+      } else if (source !== undefined) {
+        configured = await validateDeploymentConfig(args, "offline", base, source, product);
+      } else {
+        try {
+          configured = await readDeploymentConfig(args, "offline", base, product);
+          source = await readFile(configPath, "utf8");
+        } catch (error) {
+          if (!(error instanceof StartupError && error.reason === "config-unreadable" && errorCode(error.cause) === "ENOENT")) throw error;
+          const entries = await readdir(target.productRoot).catch((cause: unknown) => {
+            if (errorCode(cause) === "ENOENT") return [];
+            throw cause;
+          });
+          if (entries.length) throw error;
+          source = "{}";
+          configured = await validateDeploymentConfig(args, "offline", base, source, product);
+        }
+      }
+      const status = await readStatus(target);
+      const effective = runtimeValues(configured);
+      const pendingRestart = !flags.has("restart") && Boolean(status.runtime)
+        && (configured.mode !== status.mode || JSON.stringify(effective) !== JSON.stringify(status.runtime));
+      return { status, data: { configured: parseYaml(source!), effective, valid: true, pendingRestart } };
     }
-    if (startup) startup.stage = "manager";
-    await manager[command](zone);
-  } catch (cause) {
-    throw new Error(
-      `${serviceName(zone)} ${command} 失败：${String(cause)}\n日志: ${logLocation(current)}`,
-      { cause },
-    );
+    case "backup":
+    case "restore": {
+      const input = flags.get("input");
+      const confirmation = ["sent-watermark", "received-watermark", "next-sequence"].some((key) => flags.has(key));
+      if (multiple) invalid(`${verb} 在家庭模式必须显式指定 --zone。`);
+      if (verb === "restore" && (!confirmation ? !input || !flags.has("confirm") : Boolean(input))) {
+        invalid("恢复需要 --input 与 --confirm，或三个交接水位参数（不带 --input）。");
+      }
+      const watermarks = confirmation ? {
+        sent: watermark("sent-watermark", flags), received: watermark("received-watermark", flags), next: watermark("next-sequence", flags),
+      } : undefined;
+      if (confirmation && target.zone !== "yellow") invalid("仅黄区恢复支持校对交接水位。");
+      if (verb === "restore" && target.zone === "yellow" && !yellow) throw new Error("此构建未提供黄区恢复能力。");
+      const peer = target.zone
+        ? instance({ product, productRoot: target.productRoot, zone: target.zone === "yellow" ? "red" : "yellow" })
+        : undefined;
+      const maintain = async () => {
+        if (policy !== "idle") await stopInstance(target, policy);
+        return withUnavailableInstance(target, async () => {
+          if (verb === "backup") return backupInstance(target, { output: flags.get("output") });
+          return watermarks ? yellow!.confirmHandoff(target, watermarks)
+            : restoreInstance(target, { input: input!, confirm: true, prepareYellow: yellow?.prepareYellow });
+        });
+      };
+      const maintenance = await withConfiguration(instance({ product, productRoot: target.productRoot }),
+        () => peer ? withUnavailableInstance(peer, maintain) : maintain());
+      return { status: await readStatus(target), data: { maintenance } };
+    }
+    case "doctor": {
+      const output = flags.get("output");
+      if (multiple && output) invalid("指定导出路径时请同时指定 --zone。");
+      const diagnostic = await exportDiagnostics(target, {
+        output, version, readStatus: () => readStatus(target),
+        readConfig: () => readDeploymentConfig(args, "offline", base, product),
+      });
+      return { status: await readStatus(target).catch((): Status => ({ state: "failed", running: false })), data: { diagnostic } };
+    }
+    default: return { status: await readStatus(target) };
   }
-  const updated = await manager.inspect(zone);
-  if (command === "start" && updated?.state !== "running")
-    throw new StartupError("service-not-ready", `${serviceName(zone)} 未就绪。`);
-  if (command === "stop" && updated?.state !== "stopped" && updated?.state !== "failed") {
-    throw new Error(`${serviceName(zone)} 未停止。`);
+}
+
+function print(data: Record<string, unknown>, json: boolean) {
+  if (json) process.stdout.write(`${JSON.stringify(data)}\n`);
+  else if (data.help) process.stdout.write(`${data.help}\n`);
+  else if (data.command === "version") process.stdout.write(`${data.product} ${data.version}\n`);
+  else if (data.command === "logs" && data.ok && typeof data.logs === "string") process.stdout.write(`${data.logs}\n`);
+  else process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+}
+
+function inputFailure(error: unknown) {
+  return error instanceof StartupError && (error.reason === "invalid-configuration" || error.reason === "invalid-yaml")
+    ? new CommandError(2, error.reason, error.message, { cause: error }) : error;
+}
+
+export async function runProductCli({ args, product, version, start, yellowMaintenance }: ProductCliOptions): Promise<void> {
+  const json = args.includes("--json");
+  const internal = args[0] === "__worker" || args[0] === "__supervise";
+  const base = dirname(process.execPath);
+  try {
+    if (args[0] === "__worker") { await runWorker(start); return; }
+    const command = parse(args, product);
+    const { verb } = command;
+    if (verb === "help" || verb === "version") {
+      print({ ok: true, command: verb, product, version, running: false, ...(verb === "help" ? { help: `${product} ${help}` } : {}) }, json);
+      return;
+    }
+    let productRoot: string;
+    try { productRoot = await resolveProductRoot(command.root, product, base); }
+    catch (error) {
+      const startup = new StartupDiagnostics("managed-cli", version, { product });
+      startup.operation = verb === "status" || verb === "logs" ? "status" : verb === "stop" ? "stop" : "start";
+      startup.stage = "config";
+      startup.failure(error);
+      throw error;
+    }
+    const configPath = productConfigPath(productRoot, product);
+    const raw = product === "aireq" && windows && !command.mode
+      ? await readFile(configPath, "utf8").then((text) => parseYaml(text) as { mode?: Mode }).catch(() => undefined)
+      : undefined;
+    const mode = product === "aireq" ? command.mode ?? (raw?.mode === "home" ? "home" : "company") : undefined;
+    const zones: (Zone | undefined)[] = product === "omp-chat" ? [undefined]
+      : command.zone ? [command.zone] : mode === "home" ? ["yellow", "red"] : [windows ? "yellow" : "red"];
+    const targets = (verb === "config" && !command.zone ? zones.slice(0, 1) : zones)
+      .map((zone) => instance({ product, productRoot, zone }));
+    if (windows && mode === "company" && zones.includes("red")) invalid("Windows 公司环境仅支持黄区；请选择 --mode home。");
+    if (verb === "run" || verb === "__supervise") {
+      if (targets.length !== 1) invalid("前台运行需要使用 --zone 选择一个家庭区域。");
+      const first = targets[0]!;
+      await supervise(first, version, async () => {
+        try { return await resolveDeployment(options(first, mode), "offline", base, product); }
+        catch (error) { throw inputFailure(error); }
+      }, verb === "run", verb === "run" ? (status) => print({
+        ...status, ok: true, command: verb, product, root: productRoot, zone: first.zone, mode, configPath, logs: logs(first),
+      }, json) : undefined);
+      return;
+    }
+    const result = await Promise.all(targets.map(async (target) => {
+      const baseResult = { command: verb, product, root: productRoot, zone: target.zone, mode, version, configPath, logs: logs(target) };
+      try {
+        const { status, data } = await execute(command, target, mode, version, base, targets.length > 1, yellowMaintenance);
+        return { exit: 0, value: { ...baseResult, ...await windowsMemory(target, status, base), ...data, ok: true } };
+      } catch (error) {
+        const failure = commandFailure(inputFailure(error));
+        const launch = verb === "start" || verb === "restart";
+        if ((launch || verb === "config") && !failure.startup?.reported) {
+          const startup = new StartupDiagnostics("managed-cli", version, target);
+          startup.stage = verb === "config" ? "config" : failure.startup?.stage ?? "manager";
+          if (failure.startup) startup.writeProjected(failure.startup.stage, failure.startup.detail);
+          else startup.failure(error);
+        }
+        const status = await readStatus(target).catch((): Status => ({ state: "failed", running: false }));
+        process.stderr.write(`${product}${target.zone ? `/${target.zone}` : ""}: ${failure.message}\n`);
+        return { exit: failure.exit, value: { ...baseResult, ...status, ok: false, error: { code: failure.code, message: failure.message } } };
+      }
+    }));
+    const exit = result.find((one) => one.exit === 1)?.exit ?? result.find((one) => one.exit !== 0)?.exit ?? 0;
+    process.exitCode = exit;
+    const values = result.map(({ value }) => value);
+    print(values.length === 1 ? values[0]! : { command: verb, ok: exit === 0, running: values.every((value) => value.running), product, root: productRoot, mode, version, instances: values }, json);
+  } catch (error) {
+    const failure = commandFailure(inputFailure(error));
+    process.exitCode = failure.exit;
+    process.stderr.write(`${product}: ${failure.message}\n`);
+    if (!internal) print({ ok: false, running: false, product, version, error: { code: failure.code, message: failure.message } }, json);
   }
-  if (command === "uninstall" && updated) throw new Error(`${serviceName(zone)} 仍已注册。`);
-  status(path, updated);
-  return true;
 }

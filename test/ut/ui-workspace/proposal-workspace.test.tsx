@@ -135,7 +135,10 @@ async function setup(
 
 describe("AIReqProposalWorkspace", () => {
   it("keeps the IR and document tab when switching agents, then returns to the originating overview", async () => {
-    const { container, state } = await setup({ view: { materials: [makeMaterial()] } });
+    const { container, state } = await setup({
+      view: { materials: [makeMaterial()] },
+      group: { basis: { id: "basis-v1", version: 1, landed: true, requiresAcknowledgement: false } },
+    });
     expect(container.querySelector("h1")?.textContent).toBe("导出记录");
     expect(container.textContent).toContain("项目A / 发布一");
     expect(container.textContent).toContain("导出完整记录。");
@@ -221,7 +224,10 @@ describe("AIReqProposalWorkspace", () => {
   it("does not expose solution review to a project visitor", async () => {
     const { container } = await setup({
       phase: "solution",
-      group: { documentVersion: { number: 2 } },
+      group: {
+        documentVersion: { number: 2 },
+        basis: { id: "basis-v1", version: 1, landed: true, requiresAcknowledgement: false },
+      },
       view: { projectRoleMembers: [] },
     });
     expect(container.textContent).toContain("起草或修改技术方案");
@@ -236,6 +242,7 @@ describe("AIReqProposalWorkspace", () => {
       },
       group: {
         documentVersion: { number: 3 },
+        basis: { id: "basis-v1", version: 1, landed: true, requiresAcknowledgement: false },
         documentReviews: [
           {
             id: "req-review",

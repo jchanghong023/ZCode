@@ -3,7 +3,8 @@ import { developmentPaths } from "../../scripts/start-production.ts";
 
 export const appendedAdministrator = "g76543210";
 
-export type E2EZone = "yellow" | "red";
+export type AIReqE2EZone = "yellow" | "red";
+export type E2EZone = AIReqE2EZone | "chat";
 export type E2EPorts = Record<E2EZone, { host: string; backend: number; web: number }> & {
   originalImage: number;
 };
@@ -32,7 +33,7 @@ export function e2eRoot() {
   return root;
 }
 
-export function freeDiscussionDirectory(zone: E2EZone) {
+export function freeDiscussionDirectory(zone: AIReqE2EZone) {
   return join(e2ePaths(zone).data, "discussion");
 }
 
@@ -42,6 +43,7 @@ export function e2ePaths(zone: E2EZone) {
     ...paths,
     agentSessions: join(paths.configRoot, "agent", "sessions"),
     aireqSessions: join(paths.data, "omp-sessions", "aireq"),
+    teamDiscussionSessions: join(paths.data, "omp-sessions", "discussion"),
     cloudDragonDb: join(paths.data, "clouddragon.sqlite"),
   };
 }

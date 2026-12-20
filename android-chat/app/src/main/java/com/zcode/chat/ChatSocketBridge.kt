@@ -520,7 +520,7 @@ internal class ChatSocketBridge(
                 if (detached) return@onCurrent
                 reply.event(id, "error") {
                     put("message", when {
-                        response != null -> "服务器拒绝连接（HTTP " + response.code + "），请确认地址支持 Chat 并允许 WebSocket 转发。"
+                        response != null -> "服务器拒绝连接（HTTP " + response.code + "），请确认地址指向 OMP Chat 并允许 WebSocket 转发。"
                         t is UnknownHostException -> "找不到服务器，请检查域名拼写和手机网络。"
                         t is SocketTimeoutException -> "连接服务器超时，请确认手机能访问该地址并检查服务端口。"
                         t is SSLException -> "安全连接失败，请核对 HTTPS 地址和服务器证书。"

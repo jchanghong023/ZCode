@@ -1,32 +1,25 @@
 import { useEffect, useState } from "react";
 import type { WebSocketConnectionCloseEvent } from "@zcode/client";
 import { abnormalWebCloseCode, reportWebConnectionDiagnostic } from "#src/platform/index.js";
-import {
-  connectWebChatAgent,
-  type WebChatAgent,
-  type ChatMentionSources,
-} from "@zcode/client/agent";
-import { createUuid } from "@zcode/shared/uuid";
+import type { ChatMentionSources, WebChatAgent, WebModelSelectionService } from "@zcode/client/agent";
 import { V4_WIRE_PROTOCOL_VERSION, webHelloMessageSchema } from "@zcode/shared/zcode-protocol-v4";
 
-const clientKey = "zcode-web-chat-client";
+export const connectionLabels = {
+  connecting: "正在连接",
+  connected: "已连接",
+  reconnecting: "正在重新连接",
+  offline: "连接暂不可用",
+  incompatible: "协议版本不匹配",
+  unconfigured: "未设置服务器",
+};
 
-export function getWebChatClientId(): string {
-  try {
-    const saved = localStorage.getItem(clientKey);
-    if (saved) return saved;
-    const id = createUuid();
-    localStorage.setItem(clientKey, id);
-    return id;
-  } catch {
-    return createUuid();
-  }
+interface AgentServices {
+  agent: WebChatAgent;
+  models: WebModelSelectionService;
+  mentions: ChatMentionSources;
 }
 
-export interface AgentConnection {
-  models: Awaited<ReturnType<typeof connectWebChatAgent>>["models"];
-  agent: WebChatAgent;
-  mentions: ChatMentionSources;
+export interface AgentConnection extends AgentServices {
   clientId: string;
 }
 
@@ -36,13 +29,30 @@ export type ChatConnectionFactory = (options: {
   onClose: (event: WebSocketConnectionCloseEvent) => void;
 }) => Promise<AgentConnection>;
 
+export class ChatProtocolMismatchError extends Error {
+  constructor() {
+    super("OMP Chat 协议版本不匹配，请安装匹配版本。");
+  }
+}
+
 export async function initializeChatConnection(
   clientId: string,
-  { agent, models, mentions }: Awaited<ReturnType<typeof connectWebChatAgent>>,
+  { agent, models, mentions }: AgentServices,
 ): Promise<AgentConnection> {
-  const hello = webHelloMessageSchema.parse(await agent.helloConversationV4());
-  if (hello.protocolVersion !== V4_WIRE_PROTOCOL_VERSION)
-    throw new Error("Agent protocol mismatch");
+  const reply: unknown = await agent.helloConversationV4();
+  // 严格 schema 会先拒绝协议字面量；在解析前区分版本不匹配与握手数据损坏。
+  if (
+    reply &&
+    typeof reply === "object" &&
+    "kind" in reply &&
+    reply.kind === "hello" &&
+    "protocolVersion" in reply &&
+    typeof reply.protocolVersion === "number" &&
+    reply.protocolVersion !== V4_WIRE_PROTOCOL_VERSION
+  ) {
+    throw new ChatProtocolMismatchError();
+  }
+  const hello = webHelloMessageSchema.parse(reply);
   await agent.initializeConversationV4({
     kind: "clientHello",
     protocolVersion: hello.protocolVersion,
@@ -91,26 +101,12 @@ export function observeAgentConnection(
   };
 }
 
-const connectBrowserChat = observeAgentConnection("chat", undefined, async ({ clientId, signal, onClose }) => {
-  const url = new URL("/ws/chat", location.origin);
-  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  url.searchParams.set("clientId", clientId);
-  return initializeChatConnection(
-    clientId,
-    await connectWebChatAgent(url.toString(), { signal, onClose }),
-  );
-});
-
 type ConnectionView = {
   connection: AgentConnection | null;
-  status: "connecting" | "connected" | "reconnecting" | "offline";
+  status: "connecting" | "connected" | "reconnecting" | "offline" | "incompatible";
 };
 
-export function useAgentConnection(
-  connect: ChatConnectionFactory | null = connectBrowserChat,
-  clientIdOverride?: string,
-) {
-  const [clientId] = useState(() => clientIdOverride ?? getWebChatClientId());
+export function useAgentConnection(connect: ChatConnectionFactory | null, clientId: string) {
   const [retry, setRetry] = useState(0);
   const [view, setView] = useState<ConnectionView>({ connection: null, status: "connecting" });
 
@@ -142,8 +138,14 @@ export function useAgentConnection(
         if (signal.aborted) return;
         attempt = 0;
         setView({ connection, status: "connected" });
-      } catch {
-        reconnect();
+      } catch (error) {
+        if (error instanceof ChatProtocolMismatchError && !signal.aborted) {
+          transport.abort();
+          // 重连不能解决协议不匹配；保留手动重试，等待用户升级服务。
+          setView({ connection: null, status: "incompatible" });
+        } else {
+          reconnect();
+        }
       }
     };
 

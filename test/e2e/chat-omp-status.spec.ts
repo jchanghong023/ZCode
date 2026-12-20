@@ -10,7 +10,7 @@ const cachedPrompt = "Chat E2E restore anonymous conversation 01";
 const nativeTitle = "Native OMP plan status";
 
 async function seedNativeStatus({ omitCacheWrite = false } = {}) {
-  const { workspace, configRoot, agentSessions } = e2ePaths("yellow");
+  const { workspace, configRoot, agentSessions } = e2ePaths("chat");
   const cwd = await realpath(await mkdtemp(join(workspace, "status-")));
   const previous = process.env.OMP_CONFIG_ROOT;
   process.env.OMP_CONFIG_ROOT = configRoot;
@@ -75,7 +75,7 @@ test("技能目录不可读时仍能打开原生历史和补全内置命令", as
   const config = join(workspace, ".omp", "config.yml");
   await mkdir(config, { recursive: true });
   try {
-    await page.goto("/chat");
+    await page.goto("/");
     await openRecent(page, isMobile);
     const recent = page.getByRole("navigation", { name: "最近会话" });
     const target = recent
@@ -101,7 +101,7 @@ test("重开 OMP 历史状态显示已保存的模式和低缓存命中率，不
 }) => {
   test.setTimeout(60_000);
   const workspace = await seedNativeStatus();
-  await page.goto("/chat");
+  await page.goto("/");
   const main = page.getByRole("main");
   const ring = sessionStatusTrigger(main);
   await expect(ring).toBeHidden();
@@ -163,7 +163,7 @@ test("重开 OMP 历史状态显示已保存的模式和低缓存命中率，不
 
 test("重开 OMP 历史时，已读取缓存但分母缺失则明确显示命中率不可用", async ({ page, isMobile }) => {
   const workspace = await seedNativeStatus({ omitCacheWrite: true });
-  await page.goto("/chat");
+  await page.goto("/");
   await openRecent(page, isMobile);
   const recent = page.getByRole("navigation", { name: "最近会话" });
   const session = recent

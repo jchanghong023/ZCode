@@ -194,6 +194,8 @@ async function prepareAndSaveRepository(
   // 异步准备目录期间名单可能变化，提交前按本次工号再次核实权限。
   setStage("authorize-commit");
   assertWritable();
+  if (readProjectSetting(id)?.revision !== existing.revision)
+    throw businessRule("项目配置或项目目录已变化，请重新读取。");
   const entry = {
     repositoryUrl: nextRepositoryUrl,
     defaultBranch: nextDefaultBranch,

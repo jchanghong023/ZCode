@@ -77,6 +77,14 @@ export const SDK_MODULE_SPECS = {
     "getMtimeMs",
     "invalidate",
   ),
+  getAgentDir: exportedFunction(dirsId, "getAgentDir"),
+  withFileLock: exportedFunction("@oh-my-pi/pi-utils/file-lock", "withFileLock"),
+  disabledProvidersSetting: exportedWithMethods(
+    "@oh-my-pi/pi-coding-agent/config/model-settings",
+    "cfgDisabledProviders",
+    "get",
+    "set",
+  ),
   resolveModelOverride: exportedFunction(modelResolverId, "resolveModelOverride"),
   resolveModelRoleValue: exportedFunction(modelResolverId, "resolveModelRoleValue"),
   builtinModelRoleIds: {
@@ -164,6 +172,7 @@ export const SDK_MODULE_SPECS = {
         "getProjectModelRole",
         "getModelRoleProvenance",
         "setModelRole",
+        "getGlobalSettings",
         "flush",
         "cancelPendingSaves",
         "reloadFromDisk",

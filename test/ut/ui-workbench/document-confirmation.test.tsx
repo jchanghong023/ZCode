@@ -58,6 +58,7 @@ function passingValidation(
 function setup(
   options: {
     group?: AIReqRequirementGroup;
+    requiresBasis?: boolean;
     materials?: AIReqMaterialView[];
     validateVersion?: () => Promise<AIReqDocumentValidation>;
     confirmVersion?: (snapshot: string) => Promise<AIReqDocumentValidation | undefined>;
@@ -75,6 +76,7 @@ function setup(
     <Providers source={source}>
       <AIReqDocumentConfirmation
         group={g}
+        requiresBasis={options.requiresBasis}
         materials={mats}
         srName={(id) => (id === "SR-001" ? "导出规格" : undefined)}
         validateVersion={validateVersion}
@@ -248,6 +250,32 @@ describe("AIReqDocumentConfirmation", () => {
     await click(buttonByLabel(document.body, "重新检查"));
     await flush(3);
     expect(s.validateVersion).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a late preflight after a same-file basis change, even after acknowledging the new basis", async () => {
+    const first = deferred<AIReqDocumentValidation>();
+    const oldPreflight = passingValidation({ scope: "solution", snapshot: "old" });
+    const newPreflight = passingValidation({ scope: "solution", snapshot: "new" });
+    const validateVersion = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(newPreflight);
+    const oldBasis = { id: "basis-v2", version: 2, landed: true, requiresAcknowledgement: false };
+    const newerBasis = { ...oldBasis, id: "basis-v3", version: 3, requiresAcknowledgement: true };
+    const s = setup({ group: groupWith({ basis: oldBasis }), requiresBasis: true, validateVersion });
+    await click(buttonByLabel(document.body, "检查定版条件"));
+    s.rerenderGroup(groupWith({ basis: newerBasis }));
+    first.resolve(oldPreflight);
+    await flush(3);
+
+    expect(document.body.textContent).toContain("本次检查已失效");
+    expect(document.body.textContent).not.toContain("确认方案 V4 定版");
+    expect([...document.querySelectorAll("button")].some((button) => button.textContent === "重新检查")).toBe(false);
+    s.rerenderGroup(groupWith({ basis: { ...newerBasis, requiresAcknowledgement: false } }));
+    await flush(2);
+    expect(document.body.textContent).not.toContain("确认方案 V4 定版");
+    await click(buttonByLabel(document.body, "重新检查"));
+    await click(buttonByLabel(document.body, "确认方案 V4 定版（1 个文件）"));
+    expect(s.confirmVersion).toHaveBeenCalledExactlyOnceWith("new");
   });
 
   it("confirm returning no validation hands focus back to the version toolbar", async () => {

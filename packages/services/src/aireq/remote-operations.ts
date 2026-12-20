@@ -29,9 +29,14 @@ import type {
   AIReqRequirementComment,
   AIReqProposalTablePreferences,
   AIReqRequirementListSyncReceipt,
+  AIReqHandoffStatus,
+  AIReqAcknowledgeBasisInput,
+  AIReqRequirementBasis,
+  AIReqTeamModels,
+  AIReqTeamModelsInput,
 } from "./types.js";
 /** Typed operations on the existing binary Channel RPC. */
-export const AIREQ_CONTRACT_VERSION = 52;
+export const AIREQ_CONTRACT_VERSION = 53;
 export type AIReqCommandTarget = Pick<AIReqWorkflowTarget, "projectId" | "irId">;
 export interface AIReqRemoteWorkflow {
   view: AIReqWorkflowView;
@@ -87,6 +92,10 @@ export interface AIReqRemoteOperations {
   >;
   "requirementComments.delete": Operation<[target: AIReqObjectRef, commentId: string], null>;
   "proposals.syncToRedZone": Operation<[], AIReqRequirementListSyncReceipt>;
+  "handoff.readStatus": Operation<[], AIReqHandoffStatus>;
+  "proposals.acknowledgeBasis": Operation<[input: AIReqAcknowledgeBasisInput], AIReqRequirementBasis>;
+  "teamModels.read": Operation<[], AIReqTeamModels>;
+  "teamModels.update": Operation<[input: AIReqTeamModelsInput], AIReqTeamModels>;
   "proposalTable.readPreferences": Operation<[], AIReqProposalTablePreferences | null>;
   "proposalTable.savePreferences": Operation<
     [preferences: AIReqProposalTablePreferences, initializeOnly: boolean],

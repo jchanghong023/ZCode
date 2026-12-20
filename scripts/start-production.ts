@@ -17,11 +17,10 @@ import {
   type Deployment,
   developmentHelp,
   developmentPaths,
-  loadDeployment,
   parseDeploymentArgs,
   prepareDirectories,
   productionHelp,
-  resolveConfigPath,
+  resolveDeployment,
 } from "../packages/server/src/production/options.js";
 import {
   StartupDiagnostics,
@@ -54,28 +53,50 @@ export async function launch(mode: "dev" | "prod", args = process.argv.slice(2))
 
 async function launchChildren(mode: "dev" | "prod", args: string[], startup: StartupDiagnostics) {
   startup.stage = "config";
-  const { config, help } = parseDeploymentArgs(args);
+  const { help, product: selectedProduct, zone } = parseDeploymentArgs(args);
   // 查看用法不需要配置文件，也不启动任何依赖。
   if (help) {
     process.stdout.write((mode === "dev" ? developmentHelp : productionHelp) + "\n");
     return;
   }
-  const deployment = await loadDeployment(resolveConfigPath(config, root), mode, root);
+  startup.setContext({ product: selectedProduct ?? "aireq", zone });
+  const deployment = await resolveDeployment(args, mode, root, undefined, (context) =>
+    startup.setContext(context),
+  );
+  const product = deployment.product ?? "aireq";
+  const chat = product === "omp-chat";
+  const instance = chat ? "chat" : deployment.zone;
+  startup.setContext({
+    product,
+    zone: chat ? undefined : deployment.zone,
+    productRoot: deployment.productRoot,
+  });
+  const dev = mode === "dev";
   startup.stage = "dirs";
   await prepareDirectories(deployment);
 
   startup.stage = "dev-setup";
-  const homeEnv = mode === "dev" ? await prepareDevelopment(deployment) : {};
-  const proxyToken = randomBytes(32).toString("hex");
-  const serverEnv = { ...homeEnv, ZCODE_INTERNAL_WEB_PROXY_TOKEN: proxyToken };
+  const homeEnv = dev ? await prepareDevelopment(deployment, instance) : {};
+  const launcherToken = randomBytes(32).toString("hex");
+  const serverEnv = { ...homeEnv, ZCODE_INTERNAL_WEB_PROXY_TOKEN: launcherToken };
   const webEnv = {
     ...serverEnv,
+    ZCODE_INTERNAL_PRODUCT: product,
     ZCODE_INTERNAL_WEB_HOST: deployment.host,
     ZCODE_INTERNAL_WEB_PORT: String(deployment.webPort),
     ZCODE_INTERNAL_WEB_API_PORT: String(deployment.port),
   };
+  const launchConfig = {
+    deployment,
+    // 源码生产启动与成品一样由后端直接提供本产品网页，不依赖 Vite 或额外监听端口。
+    ...(dev ? {} : { staticRoot: join(root, "packages", "web", "dist", product) }),
+  };
   const commands = {
-    server: ["--no-env-file", "packages/server/src/production/entry.ts", "--from-launcher"],
+    server: [
+      "--no-env-file",
+      `packages/server/src/production/entry-${product}.ts`,
+      "--from-launcher",
+    ],
     web: ["--no-env-file", "--bun", "run", "vite"],
   };
   const logger = new Logger({});
@@ -93,8 +114,10 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
   startup.stage = "entry";
   const { result } = createConcurrently(
     [
-      { command: "server", name: `${deployment.zone}-server` },
-      { command: "web", name: `${deployment.zone}-web`, cwd: join(root, "packages", "web") },
+      { command: "server", name: `${instance}-server` },
+      ...(dev
+        ? [{ command: "web", name: `${instance}-web`, cwd: join(root, "packages", "web") }]
+        : []),
     ],
     {
       cwd: root,
@@ -109,6 +132,7 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
           const name = key.toUpperCase();
           if (
             name !== "PORT" &&
+            !Object.hasOwn(homeEnv, name) &&
             (!name.startsWith("ZCODE_") || productionControls.includes(name))
           ) {
             env[key] = value;
@@ -133,7 +157,7 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
             reportChild("api-config-pipe", error, child);
             process.exitCode = 1;
           });
-          child.once("spawn", () => stdin.end(JSON.stringify(deployment)));
+          child.once("spawn", () => stdin.end(JSON.stringify(launchConfig)));
         }
         return child;
       },
@@ -156,8 +180,11 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
   });
 }
 
-async function prepareDevelopment(deployment: Deployment) {
-  const { home, configRoot } = developmentPaths(deployment.developmentRoot!, deployment.zone);
+async function prepareDevelopment(
+  deployment: Deployment,
+  instance: Deployment["zone"] | "chat",
+) {
+  const { home, configRoot } = developmentPaths(deployment.developmentRoot!, instance);
   const bunCache = process.env.BUN_INSTALL_CACHE_DIR || join(homedir(), ".bun", "install", "cache");
   await Promise.all([
     mkdir(home, { recursive: true }),
@@ -178,6 +205,8 @@ async function prepareDevelopment(deployment: Deployment) {
     "OMP_SDK_ZIP",
     "OMP_SDK_SHA256",
     "VIDAIMOCK_BIN",
+    "LOCALAPPDATA",
+    "XDG_STATE_HOME",
     "ZCODE_CLOUDDRAGON_IMAGE_ORIGIN",
     "VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE",
   ];
@@ -193,6 +222,7 @@ async function prepareDevelopment(deployment: Deployment) {
     BUN_INSTALL_CACHE_DIR: bunCache,
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
+    XDG_STATE_HOME: join(home, ".local", "state"),
   };
 }
 

@@ -1,30 +1,28 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { IncomingMessage } from "node:http";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, normalizePath, type ConfigEnv, type UserConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { thirdPartyNoticesVitePlugin } from "../../scripts/third-party-notices.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = resolve(HERE, "../..");
-const { version, zcodeCompatibility } = JSON.parse(
-  readFileSync(resolve(REPO_ROOT, "package.json"), "utf-8"),
-) as { version: string; zcodeCompatibility?: { minCompatibleVersion?: string } };
-const minCompatibleVersion = zcodeCompatibility?.minCompatibleVersion ?? version;
+export type WebProduct = "aireq" | "omp-chat";
 
-function resolveChatEntry(req: IncomingMessage, _res: unknown, next: () => void) {
-  // Vite 的 HTML 中间件只对带尾斜杠的路径查找目录 index。
-  if (req.url) req.url = req.url.replace(/^\/chat(?=\?|$)/, "/chat/");
-  next();
-}
+const { productVersions } = JSON.parse(
+  readFileSync(resolve(REPO_ROOT, "package.json"), "utf-8"),
+) as { productVersions: Record<WebProduct, string> };
 
 function resolveZCodeEnv(value: string | undefined): "test" | "production" {
   return value?.trim().toLowerCase() === "production" ? "production" : "test";
 }
 
-export default defineConfig(({ mode }) => {
+export function createProductWebConfig({ mode }: ConfigEnv, product: WebProduct): UserConfig {
+  const productRoot = resolve(HERE, product);
+  const version = productVersions[product];
+  const chat = product === "omp-chat";
+  const entry = chat ? "/src/chat/main.tsx" : "/src/main.tsx";
   const webProxyToken = process.env.ZCODE_INTERNAL_WEB_PROXY_TOKEN;
   // 源码启动只接受启动器传入的监听与代理值；独立构建仍可读取构建环境。
   const env = {
@@ -32,27 +30,28 @@ export default defineConfig(({ mode }) => {
     ...process.env,
   };
   const zcodeEnv = resolveZCodeEnv(env.ZCODE_ENV);
-  const backendPort = Number(process.env.ZCODE_INTERNAL_WEB_API_PORT ?? 3032);
+  const backendPort = Number(process.env.ZCODE_INTERNAL_WEB_API_PORT ?? (chat ? 9534 : 9334));
   const bindAddress = process.env.ZCODE_INTERNAL_WEB_HOST ?? "0.0.0.0";
   // 指定网卡时后端不监听回环；Vite 必须代理到同一监听地址。
   const proxyAddress =
     bindAddress === "0.0.0.0" ? "127.0.0.1" : bindAddress === "::" ? "::1" : bindAddress;
   const backendAuthority = `${proxyAddress.includes(":") ? `[${proxyAddress}]` : proxyAddress}:${backendPort}`;
-  const webPort = Number(process.env.ZCODE_INTERNAL_WEB_PORT ?? 5175);
+  const webPort = Number(process.env.ZCODE_INTERNAL_WEB_PORT ?? (chat ? 9532 : 9332));
+  const wsPath = chat ? "/ws/chat" : "/ws";
 
   return {
+    root: productRoot,
+    // 单一 HTML 根目录且不做 SPA 兜底，旧路径和另一产品的页面不会被改写到首页。
+    appType: "mpa",
     ...(webProxyToken && { envDir: false as const }),
     cacheDir: resolve(HERE, "node_modules", `.vite-${webPort}`),
     plugins: [
       react(),
       tailwindcss(),
       {
-        name: "web-chat-entry",
-        configureServer(server) {
-          server.middlewares.use(resolveChatEntry);
-        },
-        configurePreviewServer(server) {
-          server.middlewares.use(resolveChatEntry);
+        name: "web-product-version",
+        transformIndexHtml() {
+          return [{ tag: "meta", attrs: { name: "application-version", content: version } }];
         },
       },
       {
@@ -73,6 +72,7 @@ export default defineConfig(({ mode }) => {
     ],
     resolve: {
       alias: [
+        { find: entry, replacement: normalizePath(resolve(HERE, `.${entry}`)) },
         // 需求管理只分发文档语法；同时收口第三方 diff 库及 worker 的 Shiki 根入口。
         {
           find: /^shiki$/,
@@ -104,7 +104,7 @@ export default defineConfig(({ mode }) => {
       port: webPort,
       strictPort: true,
       proxy: {
-        "/ws": {
+        [`^${wsPath}(?:\\?|$)`]: {
           target: `ws://${backendAuthority}`,
           ws: true,
           configure(proxy) {
@@ -138,16 +138,20 @@ export default defineConfig(({ mode }) => {
     },
     define: {
       __ZCODE_VERSION__: JSON.stringify(version),
-      __ZCODE_MIN_COMPATIBLE_VERSION__: JSON.stringify(minCompatibleVersion),
+      __ZCODE_MIN_COMPATIBLE_VERSION__: JSON.stringify(version),
       __ZCODE_COMMIT__: JSON.stringify(env.ZCODE_COMMIT || "unknown"),
       __ZCODE_ENV__: JSON.stringify(zcodeEnv),
-      "import.meta.env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE": JSON.stringify(
-        env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE?.trim() ?? "",
-      ),
+      ...(!chat && {
+        "import.meta.env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE": JSON.stringify(
+          env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE?.trim() ?? "",
+        ),
+      }),
     },
     build: {
+      outDir: resolve(HERE, "dist", product),
+      emptyOutDir: true,
       rolldownOptions: {
-        input: [resolve(HERE, "index.html"), resolve(HERE, "chat/index.html")],
+        input: resolve(productRoot, "index.html"),
         output: {
           // 按入口可达性和功能拆包，避免把仅异步使用的模块合进首屏。
           // 不递归吸收依赖，让公共模块保持独立；跨 chunk 仍按导入顺序执行。
@@ -192,4 +196,12 @@ export default defineConfig(({ mode }) => {
       sourcemap: mode !== "production",
     },
   };
+}
+
+export default defineConfig((env) => {
+  const product = process.env.ZCODE_INTERNAL_PRODUCT ?? "aireq";
+  if (product !== "aireq" && product !== "omp-chat") {
+    throw new Error(`未知 Web 产品：${product}。`);
+  }
+  return createProductWebConfig(env, product);
 });

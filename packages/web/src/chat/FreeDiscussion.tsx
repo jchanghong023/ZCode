@@ -1,12 +1,16 @@
 import { Plus } from "lucide-react";
 import { Activity, useEffect, useState } from "react";
 import type { ConversationRowRenderContext } from "@zcode/ui/web-chat-view";
-import { connectionLabels } from "./ChatApp.js";
 import { ChatPane } from "./ChatPane.js";
 import { ChatRecentSessionGroups } from "./ChatRecentSessionGroups.js";
-import { useAgentConnection, type ChatConnectionFactory } from "./useAgentConnection.js";
+import {
+  connectionLabels,
+  useAgentConnection,
+  type ChatConnectionFactory,
+} from "./useAgentConnection.js";
 import { useChatInput } from "./useChatInput.js";
 import { useRecentSessions, useUnreadSessions } from "./useRecentSessions.js";
+import "./styles.css";
 
 interface FreeDiscussionProps {
   active: boolean;
@@ -28,6 +32,7 @@ export function FreeDiscussion({
   const recentScope = `free-discussion:${employeeId}`;
   const draftNamespace = JSON.stringify([recentScope, clientId]);
   const { connection, status, reconnect } = useAgentConnection(connect, clientId);
+  const connectionBlocked = status === "offline" || status === "incompatible";
   const recent = useRecentSessions(connection);
   const input = useChatInput(draftNamespace, connection, recent.invalidate, true);
   const [lastNewSessionKey, setLastNewSessionKey] = useState(newSessionKey);
@@ -60,7 +65,7 @@ export function FreeDiscussion({
                   重试
                 </button>
               </p>
-            ) : recent.status === "loading" && status !== "offline" ? (
+            ) : recent.status === "loading" && !connectionBlocked ? (
               <p className="sidebar-notice">正在读取会话…</p>
             ) : recent.status === "ready" && recent.list.length === 0 ? (
               <p className="sidebar-notice">发送消息后，会话会显示在这里。</p>
@@ -77,7 +82,7 @@ export function FreeDiscussion({
           {status !== "connected" && (
             <div className="connection-status" role="status">
               {connectionLabels[status]}
-              {status === "offline" && (
+              {connectionBlocked && (
                 <button type="button" onClick={reconnect}>
                   重试
                 </button>

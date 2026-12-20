@@ -1,4 +1,6 @@
 import { connectWebChatAgent } from "@zcode/client/agent";
+import { ChannelServer, Emitter, Event, ProxyChannel, SocketProtocol, VSBuffer } from "@zcode/rpc";
+import { V4_WIRE_PROTOCOL_VERSION } from "@zcode/shared/zcode-protocol-v4";
 import { chromium, expect, test, type Browser, type Locator } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
@@ -8,6 +10,55 @@ import { e2ePaths, e2ePorts, e2eWebOrigin } from "../../test/e2e/runtime.ts";
 
 const appId = "com.zcode.chat.e2e";
 const apk = fileURLToPath(new URL("../app/build/outputs/apk/e2e/app-e2e.apk", import.meta.url));
+
+// 使用真实 RPC 二进制握手，仅返回另一个协议版本，不提供聊天执行能力。
+function startIncompatibleHandshake() {
+  type Peer = {
+    receive?: (bytes: Uint8Array) => void;
+    dispose?: () => void;
+  };
+  return Bun.serve<Peer>({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request, server) {
+      if (new URL(request.url).pathname === "/ws/chat" && server.upgrade(request, { data: {} })) {
+        return;
+      }
+      return new Response(null, { status: 404 });
+    },
+    websocket: {
+      open(socket) {
+        const data = new Emitter<VSBuffer>();
+        const protocol = new SocketProtocol({
+          onData: data.event,
+          onClose: Event.None,
+          onEnd: Event.None,
+          write: (bytes) => { socket.send(bytes.buffer); },
+          async drain() {},
+          end: () => socket.close(),
+          dispose: () => data.dispose(),
+        });
+        const channel = new ChannelServer(protocol, "android-protocol-test");
+        channel.registerChannel("zcode-agent", ProxyChannel.fromService({
+          async helloConversationV4() {
+            return { kind: "hello", protocolVersion: V4_WIRE_PROTOCOL_VERSION + 1, capabilities: {} };
+          },
+        }));
+        socket.data.receive = (bytes) => data.fire(VSBuffer.wrap(bytes));
+        socket.data.dispose = () => {
+          channel.dispose();
+          protocol.dispose();
+        };
+      },
+      message(socket, frame) {
+        if (typeof frame !== "string") socket.data.receive?.(frame);
+      },
+      close(socket) {
+        socket.data.dispose?.();
+      },
+    },
+  });
+}
 
 test("安卓 APK：首次连接、分层返回、项目确认、待办和系统复制", async () => {
   const serial = process.env.OMP_ANDROID_E2E_SERIAL;
@@ -208,21 +259,27 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect.poll(viewportHeight).toBeGreaterThan(fullViewportHeight - 100);
       await expect(settings).toBeVisible();
 
-      await address.fill("http://invalid:abc/chat");
+      await address.fill("http://invalid:abc/");
       await save.click();
       await expect(address).toHaveAttribute("aria-invalid", "true");
-      await expect(settings.getByRole("alert")).toContainText("请输入 Chat 网页地址");
-      for (const local of ["localhost:9335", "http://127.0.0.1/chat", "[::1]:9335", "0.0.0.0"]) {
+      await expect(settings.getByRole("alert")).toContainText("请输入 OMP Chat 的根地址");
+      for (const path of ["/chat", "/chat/"]) {
+        await address.fill(`http://10.0.2.2:${e2ePorts("chat").web}${path}`);
+        await save.click();
+        await expect(address).toHaveAttribute("aria-invalid", "true");
+        await expect(settings.getByRole("alert")).toContainText("请输入 OMP Chat 的根地址");
+      }
+      for (const local of ["localhost:9335", "http://127.0.0.1/", "[::1]:9335", "0.0.0.0"]) {
         await address.fill(local);
         await save.click();
         await expect(address).toHaveAttribute("aria-invalid", "true");
         await expect(settings.getByRole("alert")).toContainText("电脑的局域网 IP");
       }
-      await address.fill("10.0.2.2:1/chat");
+      await address.fill("10.0.2.2:1");
       await save.click();
       await expect(settings.getByRole("alert")).toContainText(/无法连接服务器.*Chat 已启动.*端口/);
       await expect(address).not.toHaveAttribute("aria-invalid", "true");
-      await address.fill(`10.0.2.2:${e2ePorts("yellow").web}`);
+      await address.fill(`10.0.2.2:${e2ePorts("chat").web}`);
       await save.click();
       // 首次连接的原生校验允许 10 秒；提前超时会把仍在握手误判为连接失败。
       await expect(settings).toBeHidden({ timeout: 12_000 });
@@ -231,7 +288,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await allSettings.getByRole("button", { name: "服务器设置", exact: true }).click();
       const saved = page.getByRole("dialog", { name: "服务器设置", exact: true });
       await expect(saved.getByRole("textbox", { name: "服务器地址" })).toHaveValue(
-        "http://10.0.2.2:" + e2ePorts("yellow").web + "/chat",
+        `http://10.0.2.2:${e2ePorts("chat").web}/`,
       );
       await saved.getByRole("button", { name: "关闭设置" }).click();
       await expect(allSettings).toBeVisible();
@@ -423,7 +480,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
 
     await test.step("电脑更新默认值后拒绝手机上的过期编辑，重新读取最新结果", async () => {
       const lifetime = new AbortController();
-      const address = new URL("/ws/chat", e2eWebOrigin("yellow"));
+      const address = new URL("/ws/chat", e2eWebOrigin("chat"));
       address.protocol = "ws:";
       address.searchParams.set("clientId", crypto.randomUUID());
       try {
@@ -521,7 +578,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await chat.getByRole("button", { name: "打开会话列表", exact: true }).click();
       await expect(recent).toBeVisible();
       const folder = realpathSync(
-        mkdtempSync(join(e2ePaths("yellow").workspace, "android-project-")),
+        mkdtempSync(join(e2ePaths("chat").workspace, "android-project-")),
       );
       const omp = join(folder, ".omp");
       mkdirSync(omp);
@@ -558,6 +615,36 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       back();
       await expect(chatModels).toBeHidden();
       await expect(composer).toHaveText(draft);
+    });
+
+    await test.step("真实握手版本不匹配时保留候选输入、已保存地址和未发送草稿", async () => {
+      const incompatible = startIncompatibleHandshake();
+      const draft = "版本不匹配不能丢失这条草稿，也不能发送它。";
+      const dialog = page.getByRole("dialog", { name: "服务器设置", exact: true });
+      const address = dialog.getByRole("textbox", { name: "服务器地址" });
+      const candidate = `http://10.0.2.2:${incompatible.port}/`;
+      try {
+        await composer.fill(draft);
+        await gear.click();
+        await allSettings.getByRole("button", { name: "服务器设置", exact: true }).click();
+        await dialog.getByRole("button", { name: "远程连接", exact: true }).click();
+        await address.fill(candidate);
+        await dialog.getByRole("button", { name: "连接并保存" }).click();
+        const alert = dialog.getByRole("alert");
+        await expect(alert).toContainText("请安装与电脑端 OMP Chat 配套的版本");
+        await expect(alert).toContainText("原连接设置已保留");
+        await expect(address).toHaveValue(candidate);
+        await dialog.getByRole("button", { name: "局域网", exact: true }).click();
+        await expect(address).toHaveValue(`http://10.0.2.2:${e2ePorts("chat").web}/`);
+        await dialog.getByRole("button", { name: "关闭设置" }).click();
+        await expect(allSettings).toBeVisible();
+        back();
+        await expect(composer).toBeEditable();
+        await expect(composer).toHaveText(draft);
+        await expect(chat.getByTestId("v4-timeline").getByText(draft, { exact: true })).toHaveCount(0);
+      } finally {
+        incompatible.stop(true);
+      }
     });
 
     await test.step("前台解锁完成不发通知或响铃，复制回复并由 Android 系统粘贴", async () => {
@@ -880,7 +967,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await project.getByRole("button", { name: "选择其他目录…", exact: true }).click();
       await project
         .getByRole("textbox", { name: "工作目录路径", exact: true })
-        .fill(join(e2ePaths("yellow").workspace, "background-task"));
+        .fill(join(e2ePaths("chat").workspace, "background-task"));
       await project.getByRole("button", { name: "应用", exact: true }).click();
       await expect(project).toBeHidden();
       back();

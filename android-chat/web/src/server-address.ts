@@ -1,12 +1,13 @@
 const defaultProductionPort = "9335";
 const absoluteScheme = /^[a-z][a-z\d+.-]*:\/\//i;
-const ipv4Address = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const ipAuthority = /^(?:\d{1,3}(?:\.\d{1,3}){3}|\[[^\]]+\])(?::(\d+))?$/;
 
 export class LocalAddressError extends Error {}
 
 export function normalizeChatAddress(input: string): string {
   const address = input.trim();
   const hasScheme = absoluteScheme.test(address);
+  const authorityAndPath = address.replace(absoluteScheme, "");
   const url = new URL(hasScheme ? address : `http://${address}`);
   if (
     !address ||
@@ -14,7 +15,8 @@ export function normalizeChatAddress(input: string): string {
     (url.protocol !== "http:" && url.protocol !== "https:") ||
     url.username ||
     url.password ||
-    !["/", "/chat", "/chat/"].includes(url.pathname)
+    // URL 会把 /chat/.. 折叠成根路径，必须按输入拒绝旧入口及其他路径。
+    !/^[^/?#]+\/?$/.test(authorityAndPath)
   ) {
     throw new Error("Invalid Chat address");
   }
@@ -34,11 +36,12 @@ export function normalizeChatAddress(input: string): string {
   }
 
   // URL 会省略显式的 HTTP :80；只有未写端口的裸 IP 才使用产品端口。
-  const authority = address.split(/[/?#]/, 1)[0];
-  if (!hasScheme && (ipv4Address.test(authority ?? "") || /^\[[^\]]+\]$/.test(authority ?? ""))) {
-    url.port = defaultProductionPort;
+  if (!hasScheme) {
+    const ip = ipAuthority.exec(authorityAndPath.replace(/\/$/, ""));
+    if (!ip) throw new Error("Invalid Chat address");
+    if (!ip[1]) url.port = defaultProductionPort;
   }
-  return `${url.origin}/chat`;
+  return `${url.origin}/`;
 }
 
 export function chatSocketUrl(address: string, clientId: string): string {

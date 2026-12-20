@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { Database } from "bun:sqlite";
 import { v4ConversationRowsRangeResultSchema } from "@zcode/shared/zcode-protocol-v4";
 import { describe, expect, it } from "vitest";
-import { connectViaWebSocket } from "@zcode/client";
+import { connectWebSocketChannel } from "@zcode/client";
 import {
   IFileService,
   IModelSelectionService,
@@ -18,7 +18,8 @@ import {
   type WebProjectService,
 } from "@zcode/services";
 import type { WebModelSelectionService } from "@zcode/services/model-selection";
-import { createHttpServer } from "../../packages/server/src/http.js";
+import { createAIReqHttpServer } from "../../packages/server/src/aireq/http.js";
+import { createChatHttpServer } from "../../packages/server/src/chat/http.js";
 import { startServiceLogs } from "../../packages/server/src/production/service-logs.js";
 import {
   downloadPath,
@@ -38,9 +39,9 @@ import {
   type PublishedFile,
 } from "./chat-file-fixture.js";
 import { connectChatST, connectDiscussionST, stFetch, unique, wsUrl } from "./client.js";
-import { config, requireRedOrigin } from "./config.js";
+import { config, requireChatOrigin, requireRedOrigin } from "./config.js";
 import { discussionFixtureResult, type DiscussionJournal } from "./free-discussion-sdk.js";
-import { childExitCode, stopManagedChild, withManagedStDiscussion } from "./launcher/backend.js";
+import { childExitCode, stopManagedChild, withManagedStSessionHost } from "./launcher/backend.js";
 import { initializeNative, openNativeSession, requireAccepted, type NativeSession } from "./native.js";
 
 const alternateHeaders = {
@@ -190,15 +191,19 @@ describe("ST public HTTP contract", () => {
             return { projects: [], tasks: [] };
           },
         });
-      const server = createHttpServer(new ServiceCollection(), {
+      const server = createAIReqHttpServer(new ServiceCollection(), {
         port: 0,
-        chatServices: chat,
         discussionServices: new ServiceCollection(),
         discussionDirectory: root,
         downloadPublishedFile: async () => undefined,
       });
       stopServer = async () => { await server.stop(true); };
-      const chatUrl = new URL(`/ws/chat?clientId=${clientId}`, server.url);
+      const personal = createChatHttpServer(chat, {
+        port: 0,
+        downloadPublishedFile: async () => undefined,
+      });
+      stopServer = async () => { await Promise.all([server.stop(true), personal.stop(true)]); };
+      const chatUrl = new URL(`/ws/chat?clientId=${clientId}`, personal.url);
       chatUrl.protocol = "ws:";
       const deniedUrl = new URL(`/ws?employeeId=${unlisted}&clientId=${clientId}&pageId=${pageId}`, server.url);
       const denied = await fetch(deniedUrl, {
@@ -230,18 +235,16 @@ describe("ST public HTTP contract", () => {
       expect((await socketClose(setupUrl)).code).toBe(1011);
 
       let openChatSocket: WebSocket | undefined;
-      const { projectService } = await connectViaWebSocket(chatUrl.href, {
+      const channelClient = await connectWebSocketChannel(chatUrl.href, {
         signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(4000)]),
         onOpenSocket(socket) { openChatSocket = socket; },
       });
-      await expect(projectService.readTree()).rejects.toMatchObject({
+      const projects = channelClient.getChannel(IProjectService.channelName);
+      await expect(projects.call("readTree")).rejects.toMatchObject({
         code: "ENOENT",
         message: "请求未能完成，请稍后重试。",
       });
-      await expect(projectService.resolveSessionDirectories({
-        workspacePath: ".",
-        taskId: "test",
-      })).rejects.toMatchObject({
+      await expect(projects.call("resolveSessionDirectories", [{ workspacePath: ".", taskId: "test" }])).rejects.toMatchObject({
         code: "UNSUPPORTED_OPERATION",
         message: "此操作暂不可用。",
       });
@@ -323,7 +326,7 @@ describe("ST public HTTP contract", () => {
   });
 
   it("downloads immutable Chat releases through direct, proxied and offline HTTP, until deletion", async () => {
-    await withManagedStDiscussion(sdkFixture, async ({ workspace, dataRoot, sdkEnv, stop, restart }) => {
+    await withManagedStSessionHost("omp-chat", sdkFixture, async ({ workspace, dataRoot, sdkEnv, stop, restart }) => {
       const name = "版本 data.bin";
       const source = join(workspace, name);
       const emptyName = "empty.txt";
@@ -353,8 +356,8 @@ describe("ST public HTTP contract", () => {
         await initializeNative(agent, client.clientId);
         return { agent, clientId: client.clientId };
       }
-      async function freeAt(origin: string) {
-        const client = await connectDiscussionST(origin, "s00000001");
+      async function freeAt() {
+        const client = await connectDiscussionST(config.baseUrl, "s00000001");
         clients.push(client);
         return client;
       }
@@ -399,7 +402,7 @@ describe("ST public HTTP contract", () => {
         await finishedFileTurn(keepChat, ownNew.commandId, fileScopePresent);
         const kept = await publishFromChat(keepChat, publishPrompt(name), name, changed.length);
 
-        const free = await freeAt(direct);
+        const free = await freeAt();
         const freeNew = await firstFileTurn(free.agent, free.clientId, ".", fileScopeProbe);
         const freeSession = await open(free, freeNew.target);
         await finishedFileTurn(freeSession, freeNew.commandId, fileScopePresent);
@@ -489,12 +492,12 @@ describe("ST public HTTP contract", () => {
         const proxy = (await restart(setup, "proxy")).origin;
         await expectDownload(proxy, first, original);
         const offline = (await restart(setup, "offline")).origin;
-        expect(await (await fetch(new URL("/chat", offline))).text()).toContain("ST offline");
+        expect(await (await fetch(new URL("/", offline))).text()).toContain("ST offline");
         await expectUnavailable(offline, crypto.randomUUID(), source);
         const after = await chatAt(offline);
         const recovered = await open(after, target);
         expect(publishedFiles((await recovered.snapshot()).rows.window)).toEqual(removed);
-        const laterFree = await freeAt(offline);
+        const laterFree = await freeAt();
         const resumedFree = await open(laterFree, freeNew.target);
         await sendFileTurn(resumedFree, fileScopeProbe, fileScopePresent);
         await Promise.all(removed.map((file, index) => expectDownload(offline, file, versions[index]!)));
@@ -511,7 +514,7 @@ describe("ST public HTTP contract", () => {
 
         await close();
         await stop();
-        const db = new Database(join(dataRoot, "aireq.sqlite"), { readonly: true });
+        const db = new Database(join(dataRoot, "omp-chat.sqlite"), { readonly: true });
         try {
           expect(db.query("SELECT id FROM published_files").all()).toEqual([{ id: kept.id }]);
         } finally {
@@ -617,14 +620,32 @@ describe("ST public HTTP contract", () => {
     config.timeoutMs,
   );
 
+  it("独立实际端口拒绝旧页面与跨产品 WebSocket 握手", async () => {
+    const chatOrigin = requireChatOrigin();
+    for (const origin of [config.baseUrl, requireRedOrigin(), chatOrigin]) {
+      for (const path of [
+        "/chat",
+        "/chat/",
+        origin === chatOrigin ? `/ws?employeeId=${config.employeeId}` : "/ws/chat",
+      ]) {
+        const response = await fetch(new URL(path, origin), {
+          redirect: "manual",
+          headers: { Upgrade: "websocket", Connection: "Upgrade" },
+        });
+        expect(response.status).toBe(404);
+      }
+    }
+    const invalid = await fetch(new URL("/ws/chat", chatOrigin));
+    expect(invalid.status).toBe(400);
+  });
+
   it.each(["/ws", "/ws/chat"] as const)(
     "%s accepts a different Host and Origin but still closes text frames with 1003",
     async (path) => {
-      const url = new URL(wsUrl({ employeeId: config.employeeId, clientId: unique("text-frame") }));
-      if (path === "/ws/chat") {
-        url.pathname = path;
-        url.search = new URLSearchParams({ clientId: crypto.randomUUID() }).toString();
-      }
+      const url = path === "/ws"
+        ? new URL(wsUrl({ employeeId: config.employeeId, clientId: unique("text-frame") }))
+        : new URL(`/ws/chat?clientId=${crypto.randomUUID()}`, requireChatOrigin());
+      url.protocol = url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:";
       const code = await new Promise<number>((resolve, reject) => {
         const socket = new BunWebSocket(url, { headers: alternateHeaders });
         const timer = setTimeout(

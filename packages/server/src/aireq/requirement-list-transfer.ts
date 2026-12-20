@@ -4,6 +4,8 @@ import type {
 } from "@zcode/services/aireq";
 import type { CloudDragonRequirement } from "./clouddragon.js";
 
+export type TransferSource = "manual" | "automatic";
+
 interface RequirementListEntry {
   source: CloudDragonRequirement;
   domainName?: string;
@@ -20,6 +22,14 @@ export interface RequirementListSnapshot {
 }
 
 export interface RequirementListTransfer {
-  /** Update the catalogue and imported requirements by project and IR in separate storage from red-zone files. */
-  publish(snapshot: RequirementListSnapshot): Promise<AIReqRequirementListSyncReceipt>;
+  /** Package one captured catalogue and report only the evidence available in yellow. */
+  publish(
+    snapshot: RequirementListSnapshot,
+    options?: {
+      source?: TransferSource;
+      generation?: number;
+      signal?: AbortSignal;
+      changed?: (status: AIReqRequirementListSyncReceipt["status"] | "pending") => void;
+    },
+  ): Promise<AIReqRequirementListSyncReceipt>;
 }

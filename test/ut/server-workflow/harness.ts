@@ -9,13 +9,14 @@ import {
   type DeploymentZone,
 } from "../../../packages/server/src/aireq/production-store.js";
 import { syncProjectNames } from "../../../packages/server/src/aireq/project-settings.js";
+import { createTransferPackage, transferPackageFilename } from "../../../packages/server/src/aireq/file-exchange.js";
 import { sessionRef } from "../../../packages/server/src/aireq/session-refs.js";
 import type {
   RequirementGroup,
   WorkflowState,
 } from "../../../packages/server/src/aireq/workflow-state.js";
 // 工作流模块须在打开生产库之前注册自身的状态恢复回调。
-import "../../../packages/server/src/aireq/workflow.js";
+import { readCatalogue } from "../../../packages/server/src/aireq/workflow.js";
 
 export const PROJECT = "project-workflow";
 export const PROJECT_NAME = "工作流测试项目";
@@ -75,6 +76,7 @@ export interface HarnessOptions {
   zone: DeploymentZone;
   /** 相对项目工作目录的真实文件（相对路径 → 正文）。 */
   files?: Record<string, string>;
+  redRequirement?: string;
   requirements?: RequirementGroup[];
   projectRoleMembers?: WorkflowState["projectRoleMembers"];
   workflowRevision?: number;
@@ -132,7 +134,22 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
   }
 
   const store = openProduction(options.zone, dataDir, exchangeDir);
-  syncProjectNames([{ id: PROJECT, name: PROJECT_NAME }]);
+  if (options.redRequirement) {
+    const packet = createTransferPackage({
+      projects: [{
+        projectId: PROJECT,
+        projectName: PROJECT_NAME,
+        requirements: [{
+          source: { businessNo: IR, name: "需求标题", description: "", domain: "1",
+            creator: "", submitter: "", createDate: "", pi: "release-1" },
+          requirementsMarkdown: options.redRequirement,
+          irDocument: { version: 1, lastConfirmedVersion: 1, updatedAt: "2099-01-01T00:00:00Z" },
+        }],
+      }],
+    }, 1, "manual");
+    await writeFile(join(exchangeDir, transferPackageFilename(packet)), JSON.stringify(packet));
+    await readCatalogue(true);
+  } else syncProjectNames([{ id: PROJECT, name: PROJECT_NAME }]);
   return {
     root,
     workspace,

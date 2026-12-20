@@ -13,12 +13,11 @@ import { createWebPlatform } from "../platform/index.js";
 import { ChatApp, type ChatAppProps } from "./ChatApp.js";
 import "./styles.css";
 
-export { FreeDiscussion } from "./FreeDiscussion.js";
+export { getWebChatClientId } from "./browserConnection.js";
 export {
-  getWebChatClientId,
+  ChatProtocolMismatchError,
   initializeChatConnection,
   type AgentConnection,
-  observeAgentConnection,
   type ChatConnectionFactory,
 } from "./useAgentConnection.js";
 

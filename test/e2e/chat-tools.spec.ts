@@ -22,11 +22,11 @@ test("Chat 首发无法读取技能目录时保留原稿，目录恢复后可用
 }) => {
   test.setTimeout(60_000);
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "skills-error-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "skills-error-")),
   );
   const unreadableConfig = join(workspace, ".omp", "config.yml");
   try {
-    await page.goto("/chat");
+    await page.goto("/");
     await chooseWorkspace(page, isMobile, workspace);
     await selectModel(page, isMobile, model);
     // 四行选择器也读取项目配置；在选好模型后破坏目录，才能单独验证首发的技能读取失败。
@@ -61,14 +61,14 @@ test("Chat Write/Edit 差异只读无撤销，Bash 输出及差异重开后仍�
   isMobile,
 }) => {
   test.setTimeout(60_000);
-  const { workspace: root, home, configRoot, agentSessions } = e2ePaths("yellow");
+  const { workspace: root, home, configRoot, agentSessions } = e2ePaths("chat");
   const workspace = await realpath(await mkdtemp(join(root, "tools-")));
   const readToken = `E2E_PARENT_TOOL_PROOF_${randomBytes(16).toString("hex")}`;
   await writeFile(join(workspace, "parent-tool.txt"), readToken);
   await mkdir(join(workspace, "parent-directory"));
   await writeFile(join(workspace, "parent-directory", "child.txt"), "Directory read fixture.");
   const assistantMessage = `VidaiMock E2E tool finished. ${readToken}`;
-  await page.goto("/chat");
+  await page.goto("/");
 
   const chat = page.getByRole("main");
   const composer = chat.getByRole("textbox", { name: "消息内容", exact: true });
@@ -317,7 +317,7 @@ test("真实 OMP Eval 与检索显示详情，刷新区分无输出与未记录 
   page,
 }) => {
   test.setTimeout(60_000);
-  const { workspace: root, agentSessions } = e2ePaths("yellow");
+  const { workspace: root, agentSessions } = e2ePaths("chat");
   const workspace = await realpath(await mkdtemp(join(root, "eval-results-")));
   const proof = `Native search evidence ${randomBytes(12).toString("hex")}`;
   await writeFile(join(workspace, "search-proof.txt"), `E2E_SEARCH_PROOF ${proof}\n`);
@@ -325,7 +325,7 @@ test("真实 OMP Eval 与检索显示详情，刷新区分无输出与未记录 
   const reply = "Native Eval and search sequence complete.";
 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, false, workspace);
   await selectModel(page, false, model);
   const main = page.getByRole("main");

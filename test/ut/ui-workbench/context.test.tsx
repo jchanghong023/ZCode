@@ -352,12 +352,12 @@ describe("AIReqProvider page actions", () => {
     expect(box.actions?.redSync?.status).toBe("pending");
     expect(source.syncRequirementList).toHaveBeenCalledTimes(1);
     await act(async () => {
-      gate.resolve({ status: "completed", projectCount: 2, count: 3, documentCount: 1 });
+      gate.resolve({ status: "confirmed", sequence: 6, projectCount: 2, count: 3, documentCount: 1 });
       await both;
     });
     expect(box.actions?.redSync?.status).toBe("succeeded");
     if (box.actions?.redSync?.status === "succeeded") {
-      expect(box.actions.redSync.receipt.count).toBe(3);
+      expect(box.actions.redSync.receipt).toMatchObject({ sequence: 6, status: "confirmed", count: 3 });
     }
 
     vi.mocked(source.syncRequirementList).mockRejectedValue(new Error("sync down"));
@@ -370,7 +370,8 @@ describe("AIReqProvider page actions", () => {
     }
     // A later attempt is allowed again after failure settlement.
     vi.mocked(source.syncRequirementList).mockResolvedValue({
-      status: "completed",
+      status: "confirmed",
+      sequence: 7,
       projectCount: 2,
       count: 0,
       documentCount: 0,

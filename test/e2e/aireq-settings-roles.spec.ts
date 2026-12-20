@@ -12,6 +12,7 @@ import {
   configureDiscussionWorkspace,
   discussionControls,
   openProject,
+  prepareRedRequirementBasis,
   projectRequirementsEntry,
 } from "./aireq-discussion-browser.ts";
 import { e2eRoot, e2eWebOrigin } from "./runtime.ts";
@@ -782,14 +783,11 @@ test("红区角色名单实时更新，方案讨论不受项目角色变更影�
   const actor = "a00000274";
   const otherProject = "工作台开发";
   const title = "定位版图差异";
-  await signIn(page);
-  await openProject(page, project);
-  await page.getByRole("button", exact("项目交接")).click();
-  await page.getByRole("menuitem", exact("同步全部项目到红区")).click();
-  await confirmRedZoneSync(page);
-  await expect(page.getByText(/^已提交交接：/)).toBeVisible();
   const red = e2eWebOrigin("red");
   await signIn(page, administrator, red);
+  await prepareRedRequirementBasis(page, otherProject, [
+    { id: "IR20990101000010", title },
+  ]);
   await openRolesNavigation(page);
   const picker = (target: Page) => target.getByRole("combobox", exact("项目"));
   await selectOption(page, picker(page), otherProject);

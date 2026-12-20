@@ -62,6 +62,9 @@ async function resolveStaticFile(
     if (error instanceof URIError) return null;
     throw error;
   }
+  // 旧个人入口不能被 SPA 回退或发布目录中的旧页面接管。
+  if (relativePath === "chat" || relativePath.startsWith("chat/") ||
+      isServicePath("/" + relativePath)) return null;
   // 发布目录可能残留开发产物；不能通过静态入口公开源码映射。
   if (relativePath.toLowerCase().endsWith(".map")) return null;
   // 盘符路径必须在 resolve 之前拦截（含 %3A 解码后的形式），否则 Windows 上会解析到

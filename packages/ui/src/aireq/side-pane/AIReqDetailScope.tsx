@@ -40,17 +40,20 @@ export function AIReqDetailScope({
   children,
 }: AIReqDetailScopeProps) {
   const source = useAIReqDataSource();
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
   const [read, setRead] = useState<ReadProjection>({});
   const currentRead = useRef(0);
 
   const refresh = useCallback(async (): Promise<AIReqWorkflowView | undefined> => {
+    if (sourceRef.current !== source) return;
     const request = ++currentRead.current;
     try {
       // 项目投影已含材料；传 IR 会提前锁定需求讨论的模型配置。
       const view = await source.readWorkflow({ projectId });
-      if (request !== currentRead.current) return;
+      if (request !== currentRead.current || sourceRef.current !== source) return;
       const group = view.requirements.find(
         (item) => item.projectId === projectId && item.id === irId && item.releaseId === releaseId,
       );
@@ -61,7 +64,7 @@ export function AIReqDetailScope({
       );
       return group ? view : undefined;
     } catch (cause) {
-      if (request !== currentRead.current) return;
+      if (request !== currentRead.current || sourceRef.current !== source) return;
       const error = formatUserFacingError(
         cause,
         zh ? "文档读取失败，请重试。" : "Could not load documents. Try again.",

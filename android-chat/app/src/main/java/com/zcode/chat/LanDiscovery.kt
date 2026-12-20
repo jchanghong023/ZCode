@@ -101,7 +101,7 @@ internal class LanDiscovery(private val connectivity: ConnectivityManager) {
             found[id] = JSONObject()
                 .put("id", id)
                 .put("name", name)
-                .put("address", "http://${address.hostAddress}:$port/chat")
+                .put("address", "http://${address.hostAddress}:$port/")
         }
     }
 

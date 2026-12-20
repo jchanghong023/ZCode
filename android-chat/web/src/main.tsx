@@ -6,6 +6,7 @@ import { ChevronRight, Monitor, X } from "lucide-react";
 import { createWebChatAgent } from "@zcode/client/agent";
 import {
   WebChat,
+  ChatProtocolMismatchError,
   getWebChatClientId,
   initializeChatConnection,
   type ChatConnectionFactory,
@@ -48,16 +49,24 @@ function readPreferences(): Preferences {
       localStorage.getItem(preferencesKey) ?? "null",
     );
     if (!saved || (saved.active !== "lan" && saved.active !== "relay")) return initial;
+    const lan = savedAddress(saved.addresses?.lan);
     return {
       active: saved.active,
-      lanId: typeof saved.lanId === "string" ? saved.lanId : undefined,
-      addresses: {
-        lan: typeof saved.addresses?.lan === "string" ? saved.addresses.lan : undefined,
-        relay: typeof saved.addresses?.relay === "string" ? saved.addresses.relay : undefined,
-      },
+      lanId: lan && typeof saved.lanId === "string" ? saved.lanId : undefined,
+      addresses: { lan, relay: savedAddress(saved.addresses?.relay) },
     };
   } catch {
     return initial;
+  }
+}
+
+function savedAddress(address: unknown): string | undefined {
+  if (typeof address !== "string") return undefined;
+  try {
+    // 旧版地址不可通过重新拼接 WebSocket 路径继续使用。
+    return normalizeChatAddress(address);
+  } catch {
+    return undefined;
   }
 }
 
@@ -217,7 +226,7 @@ function AndroidChat() {
         });
         return;
       }
-      setError({ kind: "address", message: "请输入 Chat 网页地址、IP 或 IP:端口。" });
+      setError({ kind: "address", message: "请输入 OMP Chat 的根地址、IP 或 IP:端口。" });
       return;
     }
 
@@ -233,12 +242,14 @@ function AndroidChat() {
         ? (lanServers.find((server) => server.id === selectedLan)?.address ??
           (await findLanAddress(selectedLan, lanSignal)))
         : normalized;
-      await connectChat(endpoint, profile === "lan", {
+      const { models } = await connectChat(endpoint, profile === "lan", {
         clientId: getWebChatClientId(),
         signal: lanSignal,
         onClose() {},
       });
-      if (attempt.signal.aborted || deadline.aborted) return;
+      // 握手成功不等于个人模型服务可用；只读校验通过后才替换原地址。
+      await models.getModelLevels();
+      lanSignal.throwIfAborted();
       const next: Preferences = {
         active: profile,
         addresses: { ...saved.addresses, [profile]: endpoint },
@@ -257,9 +268,11 @@ function AndroidChat() {
       if (attempt.signal.aborted) return;
       const message = deadline.aborted
         ? "连接超时，请确认手机能访问该地址，并检查服务端口是否开放。"
-        : failure instanceof NativeConnectionError
-          ? failure.message
-          : "未能完成连接，请确认地址指向 Chat 服务，再重新连接。";
+        : failure instanceof ChatProtocolMismatchError
+          ? "聊天协议版本不匹配，请安装与电脑端 OMP Chat 配套的版本。"
+          : failure instanceof NativeConnectionError
+            ? failure.message
+            : "未能完成连接，请确认地址指向 OMP Chat 服务，再重新连接。";
       setError({ kind: "connection", message });
     } finally {
       attempt.abort();
@@ -394,7 +407,7 @@ function AndroidChat() {
               />
               {profile === "lan" && (
                 <p id="server-address-hint" className="android-chat-address-hint">
-                  手机和电脑连接同一 Wi-Fi，在电脑上打开 Chat，填写电脑的局域网地址（含端口）。
+                  手机和电脑连接同一 Wi-Fi，在电脑上打开 OMP Chat，填写电脑的局域网地址（含端口）。
                 </p>
               )}
               {error?.kind === "address" && (

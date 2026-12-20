@@ -55,7 +55,7 @@ async function configureRedStorage(red: STClient, target: ProposalTarget) {
   const selection = proposalSelection(target);
   // 交接先让红区从公开目录获得项目上下文；只验收公开回执，不等待磁盘材料。
   const handoff = await submitSTHandoff();
-  expect(handoff.status).toBe("completed");
+  expect(handoff).toMatchObject({ status: "confirmed", sequence: expect.any(Number) });
   const catalogue = await waitUntil(
     "Red receives the project catalogue",
     () => red.call("projects.refreshSnapshot", [{}]),
@@ -152,6 +152,15 @@ describe("co-creation document versions through the public API", () => {
           expect(getProposal(redEmpty, target).documentVersion).toBeUndefined();
           // 无定版依据时交接只携带目录；此时尚未生成草稿，草稿排除由下方 V2 交接断言。
           expect(getProposal(redEmpty, target).irDocument).toBeUndefined();
+          expect(getProposal(redEmpty, target).basis).toBeUndefined();
+          expect((await developer.read({ ...selection, discussionPhase: "solution" })).session).toBeUndefined();
+          const withoutBasis = await check(tester);
+          expect(withoutBasis.issues).toContainEqual({
+            kind: "invalid",
+            path: requirementsPath,
+            reason: expect.stringContaining("尚未收到正式需求依据"),
+          });
+          await expectBusinessRejection(tester.command(action(withoutBasis.snapshot, redEmpty.view.revision), selection));
           expect(getMaterials(redEmpty, target).filter(({ kind }) => kind === "ir")).toEqual([]);
           await expect(check(business)).rejects.toThrow();
           await expect(check(redBusiness)).rejects.toThrow();
@@ -243,6 +252,8 @@ describe("co-creation document versions through the public API", () => {
           expect(Number.isFinite(Date.parse(v1Body!.updatedAt))).toBe(true);
           expect(v1Body!.content).toContain(v1Addition);
           const imported = await syncRequirementToRed(business, tester, target);
+          const basisV1 = getProposal(imported, target).basis!;
+          expect(basisV1).toMatchObject({ version: 1, landed: true, requiresAcknowledgement: false });
           expect(getProposal(imported, target)).toMatchObject({ documentPath: requirementsPath });
           expect(getProposal(imported, target).irDocument).toEqual({
             path: requirementsPath,
@@ -307,8 +318,36 @@ describe("co-creation document versions through the public API", () => {
           await confirm(yellowTester, yellowV2);
           const yellowCurrent = await business.read(selection);
           const redV2 = await syncRequirementToRed(business, developer, target);
-          await confirm(developer, redV2);
+          const basisV2 = getProposal(redV2, target).basis!;
+          expect(basisV2).toMatchObject({ version: 2, landed: true, requiresAcknowledgement: true });
+          expect(basisV2.id).not.toBe(basisV1.id);
+          await expect(tester.command(action(initialRedCheck.snapshot, redV2.view.revision), selection))
+            .rejects.toThrow("文档已变化");
+          const unread = await check(tester);
+          expect(unread.issues).toContainEqual({
+            kind: "invalid",
+            path: requirementsPath,
+            reason: expect.stringContaining("核对后再定版"),
+          });
+          const ack = { ...selection, basisId: basisV2.id, operationId: unique("acknowledge-basis") };
+          await expect(tester.call("proposals.acknowledgeBasis", [ack])).rejects.toThrow("只有开发成员");
+          await expect(developer.call("proposals.acknowledgeBasis", [{
+            ...ack, basisId: basisV1.id,
+          }])).rejects.toThrow("正式需求依据已变化");
+          const acknowledged = await developer.call("proposals.acknowledgeBasis", [ack]);
+          expect(acknowledged).toMatchObject({
+            id: basisV2.id,
+            requiresAcknowledgement: false,
+            acknowledgedBy: developer.identity.employeeId,
+            acknowledgedAt: expect.any(Number),
+          });
+          expect(await developer.call("proposals.acknowledgeBasis", [ack])).toEqual(acknowledged);
+          const confirmedBasis = await syncRequirementToRed(business, developer, target);
+          expect(getProposal(confirmedBasis, target).basis).toEqual(acknowledged);
+          await confirm(developer, confirmedBasis);
           const redCurrent = await redBusiness.read(selection);
+          expect(getProposal(redCurrent, target).documentVersion?.basis).toEqual(acknowledged);
+          expect(getProposal(redCurrent, target).documentHistory[0]?.basis).toEqual(basisV1);
           for (const [reader, nextAuthor, saved, latest, current, previous, expectedEmployee] of [
             [
               business,

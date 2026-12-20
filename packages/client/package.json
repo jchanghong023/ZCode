@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./agent": "./src/agent.ts"
+    "./agent": "./src/agent.ts",
+    "./aireq": "./src/aireq.ts"
   },
   "scripts": {
     "lint": "bun --bun run oxlint",

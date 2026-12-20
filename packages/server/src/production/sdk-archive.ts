@@ -71,10 +71,15 @@ async function extract(zip: string, root: string, progress: ArchiveProgress): Pr
     });
     return stdout.trimEnd().split(/\r?\n/);
   };
-  const [names, details] = await Promise.all([
+  const listings = [
     lines(windows ? ["-tf", zip] : ["-Z1", zip]),
     lines(windows ? ["-tvf", zip] : ["-Z", "-l", zip]),
-  ]);
+  ] as const;
+  const [names, details] = await Promise.all(listings).catch(async (error: unknown) => {
+    // Windows 上先失败的 tar.exe 不会关闭另一个进程持有的 ZIP 句柄；须等两个读取退出再清理快照，保留首次列档错误。
+    await Promise.allSettled(listings);
+    throw error;
+  });
   progress.stage = "validate-archive-entries";
   const modes = details.filter((line) => /^[-dlbcpsh?]\S{9}\s/.test(line));
   if (

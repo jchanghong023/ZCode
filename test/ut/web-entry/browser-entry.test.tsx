@@ -4,9 +4,8 @@ import type { ReactNode } from "react";
 import type * as ReactDOMClient from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WebSocketConnectionOptions } from "../../../packages/client/src/channelWebSocket.js";
-import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN } from "../../../packages/services/src/aireq/types.js";
 import { EMPLOYEE_ENTRY_STORAGE_KEY } from "../../../packages/web/src/auth/employeeEntryController.js";
-import type { ChatConnectionFactory } from "../../../packages/web/src/chat/index.js";
+import type { ChatConnectionFactory } from "../../../packages/web/src/chat/useAgentConnection.js";
 import type * as WebPlatform from "../../../packages/web/src/platform/index.js";
 import { click, element, fill, interact } from "./dom.js";
 
@@ -33,7 +32,6 @@ vi.mock("react-dom/client", async (load) => {
   };
 });
 vi.mock("@zcode/ui", () => ({
-  AIREQ_EMPLOYEE_ACCOUNT_PATTERN,
   getV4ClientId: () => "workbench-client",
   loadPerformanceMode: () => true,
   logger: { info: vi.fn(), warn: vi.fn() },
@@ -45,13 +43,17 @@ vi.mock("../../../packages/ui/src/useTheme.js", () => ({
   DEFAULT_AIREQ_THEME: "light",
   useTheme: () => ({ theme: "light" }),
 }));
-vi.mock("@zcode/client", () => ({ connectViaWebSocket: fixture.connect }));
-vi.mock("@zcode/client/agent", () => ({ connectFreeDiscussion: fixture.discuss }));
-vi.mock("../../../packages/web/src/chat/index.js", () => ({
+vi.mock("@zcode/client/aireq", () => ({
+  connectViaWebSocket: fixture.connect,
+  connectFreeDiscussion: fixture.discuss,
+}));
+vi.mock("../../../packages/web/src/chat/FreeDiscussion.js", () => ({
   FreeDiscussion({ connect }: { connect: ChatConnectionFactory }) {
     fixture.discussion = connect;
     return null;
   },
+}));
+vi.mock("../../../packages/web/src/chat/useAgentConnection.js", () => ({
   initializeChatConnection: vi.fn(),
   observeAgentConnection: (_app: string, _page: string, connect: ChatConnectionFactory) => connect,
 }));

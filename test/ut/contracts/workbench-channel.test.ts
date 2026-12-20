@@ -2,7 +2,6 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ChannelClient, Emitter, SocketProtocol, VSBuffer } from "@zcode/rpc";
 import {
-  IAIReqService,
   IBroadcastService,
   IFileService,
   IModelSelectionService,
@@ -12,10 +11,11 @@ import {
   ServiceCollection,
   type SessionModelService,
 } from "@zcode/services";
+import { IAIReqService } from "@zcode/services/aireq";
 import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import { AIReqService, fileTransfer } from "../../../packages/server/src/aireq/contract.js";
 import { readPublishedSkills } from "../../../packages/server/src/aireq/published-skills.js";
-import { createHttpServer } from "../../../packages/server/src/http.js";
+import { createAIReqHttpServer } from "../../../packages/server/src/aireq/http.js";
 import { InMemoryBroadcastService } from "../../../packages/server/src/native/broadcast.js";
 import { SessionRuntime } from "../../../packages/server/src/native/runtime.js";
 import { NativeZCodeAgentService } from "../../../packages/server/src/native/zcodeAgent.js";
@@ -50,6 +50,7 @@ interface Listener {
 let listener: Listener;
 let db: Harness;
 let business: AIReqService;
+let draining = false;
 const services = new ServiceCollection();
 
 beforeAll(async () => {
@@ -78,11 +79,11 @@ beforeAll(async () => {
         return { port: 0 };
       },
     });
-    createHttpServer(services, {
-      chatServices: new ServiceCollection(),
+    createAIReqHttpServer(services, {
       discussionServices: new ServiceCollection(),
       discussionDirectory: db.workspace,
       webProxyToken: "test-only",
+      isDraining: () => draining,
       downloadPublishedFile: (id) => publishedFileResponse(store, id),
     });
   } finally {
@@ -208,6 +209,28 @@ it("连接身份不可由请求替换，非法调用不能影响随后提交的�
   await settings.call("update", [{ locale: "en-US" }]);
   await expect(settings.call("get", [])).resolves.toMatchObject({ locale: "en-US" });
   expect(db.store.get("web-settings")).toMatchObject({ locale: "en-US" });
+});
+
+it("维护排空后已连接的标签页仍可读取，但不能修改设置或发起交接", async () => {
+  const { client } = await openTab();
+  const settings = client.getChannel(ISettingService.channelName);
+  const workflow = client.getChannel(IAIReqService.channelName);
+  await settings.call("update", [{ locale: "en-US" }]);
+  draining = true;
+  try {
+    await expect(settings.call("update", [{ locale: "zh-CN" }])).rejects.toMatchObject({
+      code: "INSTANCE_DRAINING",
+    });
+    await expect(workflow.call("call", [ADMIN, "proposals.syncToRedZone", []])).rejects.toMatchObject({
+      code: "INSTANCE_DRAINING",
+    });
+    await expect(workflow.call("call", [ADMIN, "readPresence", []])).resolves.toMatchObject({
+      rows: [expect.objectContaining({ employeeId: ADMIN.employeeId })],
+    });
+    await expect(settings.call("get", [])).resolves.toMatchObject({ locale: "en-US" });
+  } finally {
+    draining = false;
+  }
 });
 
 it("发布目录按逻辑路径搜索和读取，不暴露数据库、暂存目录或跨目录链接", async () => {

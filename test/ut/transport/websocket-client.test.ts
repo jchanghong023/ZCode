@@ -12,13 +12,13 @@ import {
   connectWebSocketChannel,
   type WebSocketConnectionCloseEvent,
 } from "../../../packages/client/src/channelWebSocket.js";
-import { connectViaProtocol, connectViaWebSocket } from "../../../packages/client/src/websocket.js";
-import { RemoteServiceAccess } from "../../../packages/client/src/remoteServiceAccess.js";
 import {
-  createWebChatAgent,
   connectFreeDiscussion,
-  connectWebChatAgent,
-} from "../../../packages/client/src/agent.js";
+  connectViaProtocol,
+  connectViaWebSocket,
+  RemoteServiceAccess,
+} from "@zcode/client/aireq";
+import { createWebChatAgent, connectWebChatAgent } from "@zcode/client/agent";
 import { linkedProtocolPair } from "./memory-rpc.js";
 import {
   ProtocolMessage,

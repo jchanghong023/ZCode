@@ -166,7 +166,7 @@ test("SR 对象链接定位对应文档，筛选、展开和详情仍指向原 I
   const sidePane = page.getByRole("complementary", { name: "右侧工作区", exact: true });
 
   // 方案 Agent 真实写入 SR 材料，不注入业务数据或伪造页面状态。
-  await startDiscussionProject(page, "red", projectName);
+  await startDiscussionProject(page, "red", projectName, { requirements: [ir] });
   await openDiscussion(page, "方案", ir);
   const chat = discussionControls(page, "方案");
   const prompt = "AIReq E2E delivery red generate";

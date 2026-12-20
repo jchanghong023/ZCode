@@ -224,6 +224,7 @@ it("restores the solution entrance rather than the default requirements entrance
       { projectId: "project-a", irId: "IR001", phase: "requirements", sessionId: "requirements-1" },
       { projectId: "project-a", irId: "IR001", phase: "solution", sessionId: "solution-1" },
     ],
+    basis: { id: "basis-v1", version: 1, landed: true, requiresAcknowledgement: false },
   });
   const view = makeView({ requirements: [group], materials: [] });
   const source = makeSource(view); // The projection advertises sessions; the local transport cannot resolve them.

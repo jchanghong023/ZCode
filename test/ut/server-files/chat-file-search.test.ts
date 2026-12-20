@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { searchChatWorkspaceFiles } from "../../../packages/server/src/chat/file-search.js";
+import { searchChatWorkspaceFiles } from "../../../packages/server/src/native/file-search.js";
 
 let root: string;
 

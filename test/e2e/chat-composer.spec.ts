@@ -62,7 +62,7 @@ function observeSends(page: Page) {
 }
 
 async function createProject(skill?: string) {
-  const project = await mkdtemp(join(e2ePaths("yellow").workspace, "composer-"));
+  const project = await mkdtemp(join(e2ePaths("chat").workspace, "composer-"));
   if (skill) {
     const directory = join(project, ".omp", "skills", skill);
     await mkdir(directory, { recursive: true });
@@ -159,7 +159,7 @@ for (const width of [320, 390]) {
       if (boundaryWidth !== viewport.width) {
         await page.setViewportSize({ ...viewport, width: boundaryWidth });
       }
-      await page.goto("/chat");
+      await page.goto("/");
       await applyProject(page, chat, isMobile, seedWorkspace);
       await sendTurn(chat, title, isMobile);
       // The legitimate seed is a positive control for the wire observer.
@@ -208,7 +208,7 @@ test("上下方向键浏览已发送的输入历史，刷新后仍可回填且�
   const sends = observeSends(page);
   const first = "First recalled prompt";
   const second = "Second recalled prompt";
-  await page.goto("/chat");
+  await page.goto("/");
   await applyProject(page, chat, isMobile, workspace);
   await sendTurn(chat, first, isMobile);
   await sendTurn(chat, second, isMobile);
@@ -245,7 +245,7 @@ test("滚动实际历史时，输入框和发送按钮仍完整位于视口内",
   test.setTimeout(60_000);
   const workspace = await createProject();
   const chat = chatControls(page);
-  await page.goto("/chat");
+  await page.goto("/");
   await page.setViewportSize({ ...page.viewportSize()!, height: 640 });
   await applyProject(page, chat, isMobile, workspace);
   const turns = Array.from(
@@ -364,7 +364,7 @@ for (const { fixtureSize, desktop, mobile } of [
       // Keep the model fixture's exact prompt independent of the device's viewport.
       const draft = `${seedPrompt} ${fixtureSize}. ${"This draft must scroll without moving the send control. ".repeat(30).trimEnd()}`;
       const edited = `${draft} Edited at the end.`;
-      await page.goto("/chat");
+      await page.goto("/");
       await applyProject(page, chat, isMobile, workspace);
       await page.setViewportSize({ width, height });
       await expect(chat.main.getByRole("button", { name: "模型", exact: true })).toContainText(
@@ -441,7 +441,7 @@ test("@ 打开文件提及，持续输入相对路径并按项目搜索", async 
   await writeFile(join(second, otherFilename), "Second workspace");
 
   const sends = observeSends(page);
-  await page.goto("/chat");
+  await page.goto("/");
   const chat = chatControls(page);
   await applyProject(page, chat, isMobile, first);
   await activate(chat.composer, isMobile);
@@ -535,7 +535,7 @@ test("@ 文件提及跳过版本控制、依赖和缓存目录，保留相似目
   // 与依赖目录同名的普通文件仍应出现在候选中。
   await writeFile(join(project, "src", "node_modules"), "A regular file named like a directory");
 
-  await page.goto("/chat");
+  await page.goto("/");
   const chat = chatControls(page);
   await applyProject(page, chat, isMobile, project);
   await activate(chat.composer, isMobile);
@@ -588,7 +588,7 @@ test("@ 和 # 插入真实对话引用，$ 使用当前 OMP Skill 目录", async
   const secondTitle = `mention-session-second-${basename(second)}`;
   const sends = observeSends(page);
   const chat = chatControls(page);
-  await page.goto("/chat");
+  await page.goto("/");
   await applyProject(page, chat, isMobile, first);
   await sendTurn(chat, firstTitle, isMobile);
   await startDraft(page, chat, isMobile);
@@ -624,7 +624,7 @@ test("# 会话候选的无标题回退使用中文", async ({ page, isMobile }) 
   const chat = chatControls(page);
   const prefixOnlyTitle = `#sess_prefix_only_${basename(workspace)}`;
   const sends = observeSends(page);
-  await page.goto("/chat");
+  await page.goto("/");
   await applyProject(page, chat, isMobile, workspace);
   await chat.composer.fill(prefixOnlyTitle);
   await activate(chat.send, isMobile);
@@ -657,7 +657,7 @@ test("真实 Skill 候选随项目切换，/ren 补全独立保留且不发送",
   const betaOption = page.getByRole("option", { name: /^\/skill:composer-scope-beta(?:\s|$)/ });
   const rename = page.getByRole("option", { name: /^\/rename(?:\s|$)/ });
   const title = `${seedPrompt} composer completion`;
-  await page.goto("/chat");
+  await page.goto("/");
   await applyProject(page, chat, isMobile, projectA);
   await sendTurn(chat, title, isMobile);
   await expect.poll(() => sends.slice()).toEqual(["createSession"]);
@@ -739,7 +739,7 @@ for (const height of [250, 200]) {
       const seedContext = await newChatContext(browser, testInfo);
       try {
         const seed = await seedContext.newPage();
-        await seed.goto("/chat");
+        await seed.goto("/");
         const original = chatControls(seed);
         await applyProject(seed, original, true, recentWorkspace);
         await sendTurn(original, title, true);
@@ -749,7 +749,7 @@ for (const height of [250, 200]) {
 
       const sends = observeSends(page);
       await page.setViewportSize({ width: 390, height });
-      await page.goto("/chat");
+      await page.goto("/");
       expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
       const chat = chatControls(page);
       const open = chat.main.getByRole("button", { name: "打开会话列表", exact: true });
@@ -897,7 +897,7 @@ test(
     const chat = chatControls(page);
     const sends = observeSends(page);
     await page.setViewportSize({ width: 1100, height: 320 });
-    await page.goto("/chat");
+    await page.goto("/");
     await chat.newChat.click();
     const picker = projectPicker(page, false);
     await expect(picker).toHaveAccessibleName("选择项目");
@@ -941,7 +941,7 @@ test(
     const historyPage = await context.newPage();
     try {
       await historyPage.setViewportSize({ width: 1100, height: 460 });
-      await historyPage.goto("/chat");
+      await historyPage.goto("/");
       const history = chatControls(historyPage);
       const first = "First long history prompt. ".repeat(90).trimEnd();
       const second = "Second long history prompt. ".repeat(90).trimEnd();

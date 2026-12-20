@@ -7,6 +7,7 @@ import type {
   AIReqProject,
   AIReqReleaseSummary,
   AIReqRequirementCounts,
+  AIReqRequirementBasis,
   AIReqRequirementGroup,
   AIReqSystemRequirement,
   AIReqWorkspace,
@@ -72,6 +73,7 @@ export function irDocumentActivity(
 
 /** 当前版本、来源活动与 SR 清单由文件读取提供，不回写工作流状态。 */
 interface LiveRequirementFacts {
+  basis?: AIReqRequirementBasis;
   documentVersion?: AIReqDocumentVersion;
   materialDigest?: string;
   irDocument?: AIReqIRDocumentActivity;
@@ -87,6 +89,7 @@ export function projectRequirement(
     sourceDescription: _sourceDescription,
     releaseName: _releaseName,
     documentVersion: _documentVersion,
+    redBasis: _redBasis,
     documentHistory,
     documentReviews,
     sessions,
@@ -96,6 +99,7 @@ export function projectRequirement(
   // 已读取的文件投影具有权威性；目录故障不能回退成已迁移的旧版本。
   const documentVersion = live ? live.documentVersion : group.documentVersion;
   const latestSnapshot = documentHistory.at(-1);
+  const red = productionStore().zone === "red";
   return {
     ...facts,
     documentHistory:
@@ -104,20 +108,25 @@ export function projectRequirement(
         : documentHistory,
     srIds: live?.srIds ?? group.srIds,
     irDocument: activity,
-    sessions: sessions.map(projectSessionRef),
+    ...(live?.basis ? { basis: live.basis } : {}),
+    sessions: sessions
+      .filter((session) => !red || session.phase !== "solution" || live?.basis?.landed || session.runtimeModel)
+      .map(projectSessionRef),
     documentVersion: documentVersion && {
       number: documentVersion.number,
       confirmation: documentVersion.confirmation,
+      ...(documentVersion.basis ? { basis: documentVersion.basis } : {}),
     },
     documentReviews: documentReviews
       .filter((review) => review.agent !== "solution" || canAccessSolution)
-      .map(({ materialDigest, ...review }) =>
+      .map(({ materialDigest, basisId, ...review }) =>
         live
           ? {
               ...review,
               stale:
                 review.version !== documentVersion?.number ||
-                materialDigest !== live.materialDigest,
+                materialDigest !== live.materialDigest ||
+                basisId !== live.basis?.id,
             }
           : review,
       ),
@@ -141,6 +150,7 @@ export function projectLiveDocuments(requirements: readonly RequirementGroup[]) 
   for (const requirement of requirements) {
     const snapshot = read(requirement);
     liveFacts.set(requirement, {
+      basis: snapshot.basis,
       documentVersion: snapshot.version,
       materialDigest: requirement.documentReviews.length
         ? liveMaterialDigest(snapshot.materials)

@@ -1,13 +1,14 @@
 import { mkdir, mkdtemp, readFile, realpath, utimes, writeFile } from "node:fs/promises";
-import { join, toNamespacedPath } from "node:path";
+import { basename, join, toNamespacedPath } from "node:path";
 import { expect, test } from "@playwright/test";
 import { activate, chooseWorkspace, openRecent } from "./chat-browser.ts";
 import { readNativeJournals } from "./chat-native-terminal.ts";
 import { e2ePaths } from "./runtime.ts";
 
 test("个人技能命令交付附件内容，重开原生日志仍可查看 Markdown", async ({ page, isMobile }) => {
-  const { workspace, agentSessions } = e2ePaths("yellow");
-  const directory = await realpath(await mkdtemp(join(workspace, "chat-skill-attachment-")));
+  const { workspace, agentSessions } = e2ePaths("chat");
+  const directoryPrefix = "chat-skill-attachment-";
+  const directory = await realpath(await mkdtemp(join(workspace, directoryPrefix)));
   const name = "attachment-proof";
   const skill = join(directory, ".omp", "skills", name);
   await mkdir(skill, { recursive: true });
@@ -21,10 +22,11 @@ test("个人技能命令交付附件内容，重开原生日志仍可查看 Mark
   const send = main.getByRole("button", { name: "发送消息", exact: true });
   const stop = main.getByRole("button", { name: "停止当前任务", exact: true });
   const timeline = main.getByTestId("v4-timeline");
-  const initial = "Open a chat for the attachment test";
+  // 桌面和触控共享个人历史，用本次项目后缀区分首发，避免重开时匹配另一设备的会话。
+  const initial = `附件技能核验 ${basename(directory).slice(directoryPrefix.length)}`;
   const command = `/skill:${name} check the notes`;
   const markdown = "# SDK attachment evidence\n\nRead the entire original.\n";
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, directory);
   await composer.fill(initial);
   await activate(send, isMobile);

@@ -7,6 +7,7 @@ import { V4PaneConversationProvider } from "@/v4/V4ConversationContext.js";
 import { useAIReq } from "../AIReqContext.js";
 import { releaseIRTitle } from "../projects/releaseOverviewData.js";
 import { AIReqSessionPane } from "../conversation/AIReqSessionPane.js";
+import { solutionReadOnlyReason } from "../proposals/solution-discussion.js";
 import { AIReqInsertOriginalButton } from "../conversation/AIReqInsertOriginalButton.js";
 import { useAIReqDataSource } from "../data-source.js";
 import { hasProjectRole } from "../contract.js";
@@ -28,11 +29,14 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
     (item) => item.projectId === projectId && item.id === irId,
   );
   const canEnter = group?.sessions.some((session) => session.phase === agent) ?? false;
+  const basisBlocked = agent === "solution" && canEnter && !group?.basis?.landed;
+  const basisReason = basisBlocked ? solutionReadOnlyReason(group?.basis, zh) : undefined;
   const employeeId = getEmployeeId();
   const canReview =
-    agent === "requirements" ||
-    hasProjectRole(ai.view, projectId, employeeId, "development") ||
-    hasProjectRole(ai.view, projectId, employeeId, "testing");
+    !basisBlocked &&
+    (agent === "requirements" ||
+      hasProjectRole(ai.view, projectId, employeeId, "development") ||
+      hasProjectRole(ai.view, projectId, employeeId, "testing"));
   const alternateAgent = agent === "requirements" ? "solution" : "requirements";
   const canSwitchAgent =
     group?.sessions.some((session) => session.phase === alternateAgent) ?? false;
@@ -51,9 +55,10 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
       : "Unassigned";
   const irTitle = group && (releaseIRTitle(group.title, releaseName ?? "") || group.title);
   const contextTitle = [projectName, releaseName].filter(Boolean).join(" / ");
-  const alternateLabel = zh
-    ? `切换到${agentLabels[alternateAgent]}`
-    : `Switch to the ${agentLabels[alternateAgent]}`;
+  const alternateLabel =
+    alternateAgent === "solution" && !group?.basis?.landed
+      ? zh ? "查看方案讨论" : "Read solution discussion"
+      : zh ? `切换到${agentLabels[alternateAgent]}` : `Switch to the ${agentLabels[alternateAgent]}`;
   const documentLayout = useRef<"initial" | "waiting" | "settled">("initial");
   const hasDocuments =
     ai.view?.materials.some((file) => file.projectId === projectId && file.irId === irId) ?? false;
@@ -306,9 +311,9 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
       </header>
       {selectionReady && !canEnter ? (
         <p role="status" className="m-auto p-6 text-ui-base text-foreground-subtle">
-          {zh
+          {basisReason ?? (zh
             ? "当前需求没有可访问的此类会话。"
-            : "This discussion is unavailable for the selected requirement."}
+            : "This discussion is unavailable for the selected requirement.")}
         </p>
       ) : session ? (
         <>
@@ -335,6 +340,8 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
               embedded
               focused={active}
               autoFocusEnabled={false}
+              readOnly={basisBlocked}
+              readOnlyReason={basisReason}
               composerTools={
                 canReview
                   ? (port) => (
@@ -418,9 +425,9 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
                   <p
                     className={`mx-auto py-6 text-ui-base text-foreground-subtle ${AIREQ_CONTENT_WIDTH_CLASSNAME}`}
                   >
-                    {zh
+                    {basisReason ?? (zh
                       ? "可让方案 Agent 基于当前需求和项目代码，起草或修改技术方案。"
-                      : "Ask the Solution Agent to draft or update the technical solution using the current requirements and project code."}
+                      : "Ask the Solution Agent to draft or update the technical solution using the current requirements and project code.")}
                   </p>
                 )
               }

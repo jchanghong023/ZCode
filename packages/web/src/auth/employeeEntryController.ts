@@ -1,4 +1,5 @@
-import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN, logger } from "@zcode/ui";
+import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN } from "@zcode/shared/employee-account";
+import { logger } from "@zcode/ui";
 import type { EmployeeEntryContract } from "./contract.js";
 
 /**

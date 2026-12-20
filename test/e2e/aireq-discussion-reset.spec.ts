@@ -45,7 +45,9 @@ for (const [zone, agent, reader, guide, file] of [
   test(`${zone} ${agent}讨论：清空共享聊天记录并从新的上下文开始`, async ({ page, browser }) => {
     test.setTimeout(120_000);
     await page.setViewportSize(viewport);
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [target, other] : undefined,
+    });
     const otherChat = await openDiscussion(page, agent, other);
     await otherChat.composer.fill(otherInput);
     await otherChat.send.click();

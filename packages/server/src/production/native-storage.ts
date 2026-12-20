@@ -4,7 +4,7 @@ import type {
   ReturnedConversationInput,
   WireConversationRow,
 } from "@zcode/shared/zcode-protocol-v4";
-import type { ProductionStore } from "../aireq/contract.js";
+import type { InstanceStore } from "./instance-store.js";
 import type { SessionRecord, QueuedInput } from "../native/runtime.js";
 import { removePublishedCopy } from "./published-files.js";
 
@@ -44,8 +44,8 @@ export class NativeStorage {
   private readonly prefix: string;
   private pending?: { committed: Array<() => void>; rolledBack: Array<(error: unknown) => void> };
   constructor(
-    private readonly store: ProductionStore,
-    private readonly scope: "team" | "chat",
+    private readonly store: InstanceStore,
+    private readonly scope: "team" | "chat" | "discussion",
   ) {
     this.prefix = "native:" + scope + ":";
     store.db.exec(`

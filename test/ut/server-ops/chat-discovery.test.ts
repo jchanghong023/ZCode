@@ -19,7 +19,7 @@ vi.mock("node:os", () => ({
 }));
 
 class Socket extends EventEmitter {
-  close = vi.fn();
+  close = vi.fn((callback: () => void) => callback());
   send = vi.fn<(message: string, port: number, address: string) => void>();
   bind = vi.fn(() => this);
   unref = vi.fn(() => this);

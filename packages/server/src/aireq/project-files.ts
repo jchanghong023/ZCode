@@ -258,7 +258,11 @@ export function publishImportedRequirement(
   documents: string,
   irId: string,
   content: string | undefined,
+  expectedSha256?: string,
 ): void {
+  if (content !== undefined && expectedSha256 !== undefined &&
+      createHash("sha256").update(content).digest("hex") !== expectedSha256)
+    throw businessRule("待投递正文与当前正式需求依据不一致。");
   prepareNativeIrDirectory(documents, irId);
   if (content === undefined) return;
   const target = join(documents, irId);
@@ -272,12 +276,21 @@ export function publishImportedRequirement(
   const stage = mkdtempSync(join(target, ".requirements-"));
   try {
     const file = join(stage, "requirements.md");
-    writeFileSync(file, bytes, { mode: 0o644 });
+    writeFileSync(file, bytes, { mode: 0o644, flush: true });
     chmodSync(file, 0o644);
     renameSync(file, output);
   } finally {
     discardSnapshot(stage);
   }
+}
+
+/** 只核验正式正文，避免原生发送前枚举和读取所有方案与 SR。 */
+export function readRequirementFileDigest(documents: string, irId: string): string | undefined {
+  const { path } = irDirectory(documents, irId);
+  if (!path) return;
+  const file = join(path, "requirements.md");
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
 
 /** 恢复单个受管材料：提交前再次核对当前摘要，成功后原子替换；不触碰定版快照与个人文件。 */

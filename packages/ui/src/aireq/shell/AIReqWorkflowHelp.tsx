@@ -24,25 +24,25 @@ const steps = [
     title: "将需求交接到红区",
     titleEn: "Hand requirements to the red zone",
     description:
-      "黄区定时把全部项目的 IR 和已定版需求正文单向交接给红区；未定版的需求只交接目录，草稿不进入交接。任一项目的开发或管理员也可在「项目交接」菜单中确认「同步全部项目到红区」。在 IR 详情中，本项目开发或管理员可把已定版文档作为评论追加到云龙对应需求，不覆盖原评论。",
+      "需求定版后立即发起交接，黄区也定时把全部项目的 IR 和最近已定版正文单向交接给红区；未定版的需求只交接目录。开发或管理员可在「项目交接」手动同步。核对故障时请记下交接编号：黄区的「发送已确认」不代表红区已接收；结果未知时先重连查看本区进度。红区列表显示本区接纳结果和待落地项目。在 IR 详情中，本项目开发或管理员可把已定版文档作为评论追加到云龙对应需求，不覆盖原评论。",
     descriptionEn:
-      "The yellow zone periodically hands all projects’ IRs and confirmed requirement text to the red zone; unconfirmed requirements are handed over as directory entries only, never as drafts. A developer or administrator of any project can also confirm “Sync all projects to the red zone” from the Project handoff menu. In IR details, a developer or administrator of that project can append a confirmed document as a comment to the matching CloudDragon requirement without replacing existing comments.",
+      "Confirmation starts a handoff immediately. Periodic or manual handoff sends all projects’ IRs and the latest confirmed requirements, never drafts. Developers and administrators can send manually from Project handoff. Note the handoff number when investigating: sending confirmed in the yellow zone is not receipt in the red zone. If the result is unknown, reconnect and check the local status. The red zone lists acceptance and projects still awaiting delivery. In IR details, a developer or administrator of that project can append a confirmed document as a comment to the matching CloudDragon requirement without replacing existing comments.",
   },
   {
     title: "红区讨论方案",
     titleEn: "Develop the solution in the red zone",
     description:
-      "从「讨论方案」结合代码拆分 SR（从需求拆出的方案条目），在右侧查阅设计和测试方案。项目开发或测试可发起独立方案评审，意见回到讨论。",
+      "正式需求正文落地后，从「讨论方案」结合代码拆分 SR（从需求拆出的方案条目），在右侧查阅设计和测试方案。缺少正式正文或新版待落地时，可查阅已有文档和讨论，不能继续编写。项目开发或测试可发起独立方案评审，意见回到讨论。",
     descriptionEn:
-      "Discuss the solution, split the IR into SRs (items to cover in the solution), and read their designs and test plans on the right. Project developers and testers can request an independent solution review.",
+      "Once confirmed requirements have arrived, discuss the solution, split the IR into SRs, and read their designs and test plans on the right. While confirmed text is missing or awaiting delivery, existing documents and discussions are read-only. Project developers and testers can request an independent solution review.",
   },
   {
     title: "在本区核对并定版",
     titleEn: "Check and confirm the version",
     description:
-      "开发或测试在右侧检查定版条件。黄区核对需求正文，红区核对需求依据和各 SR 材料。确认后记录工号和时间；后续修改开启下一版，旧版保留为历史定版。项目总览的「曾定版」按需求统计至少确认过一次的版本，同一需求只算一次，即使当前是草稿。",
+      "开发或测试在右侧检查定版条件。红区收到新版时不会改写方案；开发须明确核对最新需求依据，阅读不等于核对。检查后如果依据又变了，先核对新依据，再重新检查。定版记录工号、时间和当时采用的需求依据；旧版仍可查阅。项目总览的「曾定版」按需求统计至少确认过一次的版本，同一需求只算一次，即使当前是草稿。",
     descriptionEn:
-      "Developers and testers check the documents on the right. The yellow zone confirms requirements and the red zone confirms their basis and SR deliverables. Confirmation records who signed and when. Later edits start a new version and the old one remains a confirmed snapshot. The overview’s “Ever confirmed” counts each IR once when any version has been confirmed, even if the latest version is still a draft.",
+      "Developers and testers check the documents on the right. New requirements do not rewrite the solution. A developer must explicitly acknowledge the new basis; reading it is not acknowledgement. If the basis changes after a check, acknowledge the new basis and run the check again. Confirmation records who signed, when, and which requirements were used; the historical version remains readable. The overview’s “Ever confirmed” counts each IR once when any version has been confirmed, even if the latest version is still a draft.",
   },
 ];
 

@@ -39,10 +39,20 @@ export function withCloudDragonDiagnostic<T>(context: CloudDragonDiagnosticConte
   }, run);
 }
 
-type CloudDragonAction =
-  | ["project", "list"]
-  | ["ir", "list" | "fields" | "show" | "update" | "create" | "delete"]
-  | ["comment", "list" | "add" | "delete"];
+const cloudDragonActions = {
+  project: ["list"],
+  ir: ["list", "fields", "show", "update", "create", "delete"],
+  comment: ["list", "add", "delete"],
+} as const;
+type CloudDragonResource = keyof typeof cloudDragonActions;
+type CloudDragonAction = {
+  [Resource in CloudDragonResource]: [Resource, (typeof cloudDragonActions)[Resource][number]];
+}[CloudDragonResource];
+
+export function isCloudDragonWorkerAction(resource: string | undefined, action: string | undefined) {
+  return resource !== undefined && Object.hasOwn(cloudDragonActions, resource) &&
+    cloudDragonActions[resource as CloudDragonResource].some((verb) => verb === action);
+}
 type CloudDragonCommand =
   | "project.list"
   | `ir.${Extract<CloudDragonAction, ["ir", string]>[1]}`
@@ -142,7 +152,7 @@ export function runCloudDragon<T extends { project?: string | undefined }>(
   const mock = process.env["ZCODE_CLOUDDRAGON_MODE"] === "mock";
   const mockCommand =
     process.env["ZCODE_EMBEDDED_CLOUDDRAGON"] === "1"
-      ? "clouddragon"
+      ? "__clouddragon"
       : resolve("scripts/mock-clouddragon/cli.mjs");
   const { promise, resolve: succeed, reject } = Promise.withResolvers<T>();
   const executable = mock ? process.execPath : "clouddragon";

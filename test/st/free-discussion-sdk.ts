@@ -43,6 +43,8 @@ async function hostLeaseDaemon() {
   const [server, client] = await Promise.all(
     ["server", "client"].map((name) => import(pathToFileURL(join(directory, `${name}.ts`)).href)),
   );
+  // 冷归档要解包、安装并生成 SDK 资源；只有 SDK 模块可用后才计量真实租约启动时间。
+  process.stdout.write("daemon-starting\n");
   const finished: Promise<void> = server!.startDaemonFromEnvironment();
   // 由真实客户端完成握手，不能把生成 token 或 socket 文件当成已经能授予租约。
   async function waitForHandshake() {

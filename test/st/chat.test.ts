@@ -4,7 +4,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import type { ModelLevelChoice } from "@zcode/client/agent";
-import { IAIReqService, IModelSelectionService, IZCodeAgentService } from "@zcode/services";
+import { IModelSelectionService, IZCodeAgentService } from "@zcode/services";
+import { IAIReqService } from "@zcode/services/aireq";
 import {
   PROTOCOL_V4_LIMITS,
   conversationTopicWireFrameSchema,
@@ -24,7 +25,7 @@ import {
   unique,
   waitUntil,
 } from "./client.js";
-import { config, requireConfig, requireRedOrigin } from "./config.js";
+import { config, requireChatOrigin, requireConfig } from "./config.js";
 import {
   expectNativeLocalCommands,
   expectNativeSkillInput,
@@ -482,12 +483,12 @@ const toolsHigh: ModelLevelChoice = {
 
 it("round-trips OMP global roles with terminal config and respects the project layer", async () => {
   requireConfig(
-    config.isolatedRedZoneSync ? true : undefined,
-    "ST_ISOLATED_RED_ZONE_SYNC=1（当前服务必须使用隔离的 VidaiMock OMP 配置）",
+    config.isolatedChat ? true : undefined,
+    "ST_ISOLATED_CHAT=1（当前服务必须使用隔离的 VidaiMock OMP 配置）",
   );
   const workspace = requireConfig(
-    process.env["ST_SERVER_WORKSPACE"],
-    "ST_SERVER_WORKSPACE（必须是与隔离后端共享的本地工作目录）",
+    process.env["ST_CHAT_WORKSPACE"],
+    "ST_CHAT_WORKSPACE（必须是与隔离后端共享的本地工作目录）",
   );
   const profile = resolve(workspace, "../omp/agent");
   const configFile = resolve(profile, "config.yml");
@@ -705,8 +706,8 @@ it("round-trips OMP global roles with terminal config and respects the project l
 
 it("rejects forged model level changes and keeps their RPC off the AIReq connection", async () => {
   requireConfig(
-    config.isolatedRedZoneSync ? true : undefined,
-    "ST_ISOLATED_RED_ZONE_SYNC=1（当前服务必须使用隔离的 VidaiMock OMP 配置）",
+    config.isolatedChat ? true : undefined,
+    "ST_ISOLATED_CHAT=1（当前服务必须使用隔离的 VidaiMock OMP 配置）",
   );
   const chat = await connectChatST();
   let aiReq: Awaited<ReturnType<typeof connectST>> | undefined;
@@ -902,8 +903,8 @@ it("applies Chat model level overrides only to the current native session and re
 
 it("restores the latest project model and keeps hidden session roles on reconnect", async () => {
   const root = requireConfig(
-    config.isolatedRedZoneSync ? process.env["ST_SERVER_WORKSPACE"] : undefined,
-    "ST_ISOLATED_RED_ZONE_SYNC=1 and its shared Chat workspace",
+    config.isolatedChat ? process.env["ST_CHAT_WORKSPACE"] : undefined,
+    "ST_ISOLATED_CHAT=1 and its shared Chat workspace",
   );
   const workspacePath = unique("st-model-project");
   const directory = resolve(root, workspacePath);
@@ -1302,9 +1303,9 @@ it("groups an absolute directory with its examples and safely rejects invalid pa
       await expect(createChatSession(client, path, "不能接纳")).rejects.toThrow(expectedError);
     expect(await service.listRecentChatSessions()).toEqual(seeded);
 
-    // 自动启动时使用黄区后端的同一个根；连接外部实例时保留原有路径来源。
+    // 自动启动时使用个人后端的工作目录；外部实例仍可显式提供工作目录。
     const serverWorkspace =
-      process.env["ST_SERVER_WORKSPACE"]?.trim() ||
+      process.env["ST_CHAT_WORKSPACE"]?.trim() ||
       fileURLToPath(new URL("../../", import.meta.url));
     const absolute = await completeChatSession(
       client,
@@ -1368,7 +1369,7 @@ function expectFragmentedDelivery(
 }
 
 it("fragments online and snapshot payloads without publishing snapshots to other subscriptions", async () => {
-  const origin = requireRedOrigin();
+  const origin = requireChatOrigin();
   const client = await connectChatST(undefined, origin);
   const other = await connectChatST(client.clientId, origin);
   const firstWires: unknown[] = [];

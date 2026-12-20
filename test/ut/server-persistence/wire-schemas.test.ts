@@ -140,6 +140,8 @@ describe("targets and tuples", () => {
       "readPresence",
       "proposalTable.readPreferences",
       "proposals.syncToRedZone",
+      "handoff.readStatus",
+      "teamModels.read",
     ] as const) {
       ok(path, []);
       bad(path, [target]);
@@ -171,6 +173,39 @@ describe("targets and tuples", () => {
     ok("directory.searchPeople", ["x".repeat(100)]);
     bad("directory.searchPeople", ["x".repeat(101)]);
     bad("directory.searchPeople", [42]);
+  });
+});
+
+describe("basis acknowledgement and team models", () => {
+  it("only accepts the current basis reference with an explicit operation id", () => {
+    const input = { ...target, basisId: "basis-2", operationId: "ack-2" };
+    ok("proposals.acknowledgeBasis", [input]);
+    bad("proposals.acknowledgeBasis", [target]);
+    bad("proposals.acknowledgeBasis", [{ ...input, basisId: " " }]);
+    bad("proposals.acknowledgeBasis", [{ ...input, operationId: " " }]);
+    bad("proposals.acknowledgeBasis", [{ ...input, acknowledgedBy: "a12345678" }]);
+    bad("proposals.acknowledgeBasis", [input, 2]);
+  });
+
+  it("allows selecting or restoring the default model and enabling or disabling providers", () => {
+    const base = { revision: "r1", operationId: "change-1" };
+    const selection = { providerId: "p1", modelId: "m1" };
+    const defaults = { kind: "defaultModel", role: "slow", selection };
+    const provider = { kind: "provider", providerId: "p1", enabled: false };
+    ok("teamModels.update", [{ ...base, changes: defaults }]);
+    ok("teamModels.update", [{ ...base, changes: { ...defaults, selection: null } }]);
+    ok("teamModels.update", [{ ...base, changes: provider }]);
+    bad("teamModels.update", [{ ...base, revision: 1, changes: defaults }]);
+    bad("teamModels.update", [{ ...base, revision: "", changes: defaults }]);
+    bad("teamModels.update", [{ revision: base.revision, changes: defaults }]);
+    bad("teamModels.update", [{ ...base, changes: [provider] }]);
+    bad("teamModels.update", [{ ...base, changes: { ...defaults, role: "review" } }]);
+    bad("teamModels.update", [{ ...base, changes: { kind: "defaultModel", selection } }]);
+    bad("teamModels.update", [{ ...base, changes: { ...provider, enabled: "false" } }]);
+    bad("teamModels.update", [{ ...base, changes: { ...provider, apiKey: "secret" } }]);
+    bad("teamModels.update", [
+      { ...base, changes: { ...defaults, selection: { ...selection, reasoningLevel: "high" } } },
+    ]);
   });
 });
 

@@ -8,6 +8,7 @@ import {
   prepareDocumentWorkspace,
   workflowChanges,
   requireSolutionAccess,
+  requireLandedSolutionBasis,
   beginManagedMaterialTurn,
   recordDocumentRestoreBaseline,
 } from "./workflow.js";
@@ -90,7 +91,9 @@ export class AIReqNativeBusiness {
     this.requireDiscussion(sessionId);
   }
   prepareNativeInput(sessionId: string): void {
-    this.assertNativeWritable(sessionId);
+    if (!currentIdentity()) throw businessRule("连接身份无效，请重新进入工作区。");
+    const { ref } = this.requireDiscussion(sessionId);
+    if (ref.phase === "solution") requireLandedSolutionBasis(ref);
     ensureProductionDiscussionBinding(sessionId);
   }
 
@@ -102,6 +105,7 @@ export class AIReqNativeBusiness {
 
   async prepareOmpTurn(sessionId: string, text: string): Promise<BusinessOmpTurn> {
     const { ref } = this.requireDiscussion(sessionId);
+    if (ref.phase === "solution") requireLandedSolutionBasis(ref);
     const cwd = prepareDocumentWorkspace(ref.projectId, ref.irId);
     const before = beginManagedMaterialTurn(ref, ref.phase);
     let completed = false;
@@ -142,6 +146,7 @@ export class AIReqNativeBusiness {
       () =>
         withAIReqIdentity(actor, () => {
           this.assertReviewWritable(run);
+          requireLandedSolutionBasis(run);
           return configuredStorageDirectory(run.projectId);
         }),
       signal,

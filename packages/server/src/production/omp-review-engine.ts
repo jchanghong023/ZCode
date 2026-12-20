@@ -1,7 +1,7 @@
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import { mkdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import type { ProductionStore } from "../aireq/contract.js";
+import type { InstanceStore } from "./instance-store.js";
 import type { OmpModelCatalogue } from "./omp.js";
 import type { OmpRoleSettings, OmpSessionManager, SdkModules } from "./omp-sdk.js";
 import { openNativeReviewJournal, runNativeReview, type OmpReviewRequest } from "./omp-review.js";
@@ -39,7 +39,7 @@ function isManagedJournal(root: string, file: string): boolean {
 export class OmpReviews {
   constructor(
     private readonly sdk: SdkModules,
-    private readonly store: ProductionStore,
+    private readonly store: InstanceStore,
     private readonly getOwner: OmpSubagents["getOwner"],
   ) {}
 

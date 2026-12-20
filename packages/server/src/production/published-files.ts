@@ -4,15 +4,15 @@ import { copyFile, mkdir, rename, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import { diagnosticOperationId } from "../diagnostic-operation.js";
-import type { ProductionStore } from "../aireq/contract.js";
+import type { InstanceStore } from "./instance-store.js";
 
 const logger = createServiceLogger("published-files");
 
-function directory(store: ProductionStore, id: string) {
+function directory(store: InstanceStore, id: string) {
   return join(store.root, "published-files", id);
 }
 
-export function removePublishedCopy(store: ProductionStore, id: string, rollbackSessionId?: string) {
+export function removePublishedCopy(store: InstanceStore, id: string, rollbackSessionId?: string) {
   try {
     rmSync(directory(store, id), { recursive: true, force: true });
   } catch (error) {
@@ -28,7 +28,7 @@ export function removePublishedCopy(store: ProductionStore, id: string, rollback
 }
 
 export async function publishFile(
-  store: ProductionStore,
+  store: InstanceStore,
   sessionId: string,
   cwd: string,
   path: string,
@@ -94,7 +94,7 @@ export async function publishFile(
   }
 }
 
-export async function publishedFileResponse(store: ProductionStore, id: string) {
+export async function publishedFileResponse(store: InstanceStore, id: string) {
   const lookup = store.db.query<{ name: string; size: number; session: string }, [string]>(
     "SELECT name, size, session FROM published_files WHERE id=?",
   );
@@ -115,6 +115,8 @@ export async function publishedFileResponse(store: ProductionStore, id: string) 
     }
     return;
   }
+  // 副本检查让出了执行权；删除已提交时不能再发出旧文件的成功响应。
+  if (!lookup.get(id)) return;
   const encoded = encodeURIComponent(record.name).replace(
     /['()*]/g,
     (c) => `%${c.charCodeAt(0).toString(16)}`,

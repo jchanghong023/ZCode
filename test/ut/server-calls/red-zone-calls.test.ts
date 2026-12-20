@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { aireqMaterialPath } from "@zcode/services/aireq";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { fileTransfer } from "../../../packages/server/src/aireq/file-exchange.js";
+import { fileTransfer } from "../../../packages/server/src/aireq/handoff-sender.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { sharedPublicationPrefix } from "../../../packages/server/src/aireq/project-files.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
@@ -54,7 +54,8 @@ beforeAll(async () => {
   harness = await createHarness({ zone: "red", extraSeed: seedReceivedCatalogue });
   service = new AIReqService({
     publish: async () => ({
-      status: "completed" as const,
+      status: "confirmed" as const,
+      sequence: 1,
       projectCount: 0,
       count: 0,
       documentCount: 0,
@@ -63,6 +64,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await service.stopHandoff();
   await harness.cleanup();
 });
 
@@ -121,7 +123,7 @@ it("红区 IR 字段编辑/图片/评论一切云龙路径在触达目录前被�
   );
 });
 
-it("红区需求创建/删除被拒且全量同步先查开发权再查页面目录", async () => {
+it("红区需求创建/删除被拒，开发权限也不能在红区发送交接包", async () => {
   await expect(
     service.call(
       DEV,
@@ -138,7 +140,7 @@ it("红区需求创建/删除被拒且全量同步先查开发权再查页面目
     "只有开发成员可以执行此操作。",
   );
   await expect(service.call(ADMIN, "proposals.syncToRedZone", [], {})).rejects.toThrow(
-    "当前页面尚未加载云龙目录，请刷新项目后重试全量同步。",
+    "只允许黄区向红区发送交接包。",
   );
 });
 
@@ -148,7 +150,7 @@ it("共享投递队列不可读时目录读取明确失败，清除坏记录后�
     .query("INSERT INTO records VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value")
     .run(corruptKey, "{bad json");
   try {
-    expect(() => readCatalogue(true)).toThrow(SyntaxError);
+    await expect(readCatalogue(true)).rejects.toThrow(SyntaxError);
   } finally {
     harness.store.db.query("DELETE FROM records WHERE name=?").run(corruptKey);
   }

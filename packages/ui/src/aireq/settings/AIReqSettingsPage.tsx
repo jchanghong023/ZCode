@@ -27,6 +27,8 @@ import {
 import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/lib/settingsNavigation.js";
 import { AIREQ_PAGE_TITLE_CLASSNAME } from "../shell/pageLayout.js";
 import { AIReqPersonalizationSettings } from "./AIReqPersonalizationSettings.js";
+import { AIReqTeamModelSettings } from "./AIReqTeamModelSettings.js";
+import { useAIReq } from "../AIReqContext.js";
 import { useAIReqDataSource } from "../data-source.js";
 import { AIReqProjectSettings } from "./AIReqProjectSettings.js";
 import { AIReqSettingsTarget } from "./AIReqSettingsTarget.js";
@@ -80,6 +82,8 @@ export function AIReqSettingsPage({
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
   const showRepository = useAIReqDataSource().capabilities.canConfigureProjectRepository;
+  const administrator = useAIReq()?.view?.roleAdministrator === true;
+  const [isTeamSettings, setTeamSettings] = useState(false);
   const language = zh ? "zh" : "en";
   const aiSection = section === "personalization";
   const contentRef = useRef<HTMLElement>(null);
@@ -121,6 +125,15 @@ export function AIReqSettingsPage({
           label: zh ? "追加指令" : "Additional instructions",
           keywords: ["共享指令", "Agent 指令", "提示词", "系统提示词", "prompt", "instructions"],
         },
+        ...(administrator
+          ? [
+              {
+                id: "aireq.team-models" as const,
+                label: zh ? "团队模型和提供商" : "Team models and providers",
+                keywords: ["默认模型", "提供商", "OMP", "default model", "provider"],
+              },
+            ]
+          : []),
       ],
     } as const satisfies Record<SettingsSectionId, SettingsSearchSection["items"]>;
     return SETTINGS_SECTIONS.map((id) => ({
@@ -128,7 +141,7 @@ export function AIReqSettingsPage({
       label: sectionDisplay[id][language],
       items: items[id],
     }));
-  }, [language, zh, showRepository]);
+  }, [administrator, language, zh, showRepository]);
   useLayoutEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
   }, [section]);
@@ -268,6 +281,7 @@ export function AIReqSettingsPage({
               // 搜索结果沿用同一分区标识和离开门禁，接纳后才更换分区及定位目标。
               guard(() => {
                 onSectionChange(targetSection);
+                setTeamSettings(setting === "aireq.team-models");
                 setSearchTarget(setting ? { id: setting } : null);
               });
             }}
@@ -310,9 +324,53 @@ export function AIReqSettingsPage({
           <div className={`${SETTINGS_FRAME_CONTENT_CLASSNAME} flex min-w-0 flex-col gap-8`}>
             <h1 className={AIREQ_PAGE_TITLE_CLASSNAME}>{sectionDisplay[section][language]}</h1>
             {aiSection ? (
-              <div className="mt-6 space-y-8">
-                <h2 className="sr-only">{zh ? "Agent 指令" : "Agent instructions"}</h2>
-                <AIReqPersonalizationSettings onDraftActionsChange={updateActions} />
+              <div className="mt-6 space-y-6">
+                {administrator && (
+                  <div
+                    role="group"
+                    aria-label={zh ? "AI 配置范围" : "AI configuration scope"}
+                    className="flex flex-wrap gap-2"
+                  >
+                    <Button
+                      type="button"
+                      variant={isTeamSettings ? "ghost" : "secondary"}
+                      aria-pressed={!isTeamSettings}
+                      onClick={() => {
+                        if (isTeamSettings)
+                          guard(() => {
+                            setSearchTarget(null);
+                            setTeamSettings(false);
+                          });
+                      }}
+                    >
+                      {zh ? "Agent 指令" : "Agent instructions"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={isTeamSettings ? "secondary" : "ghost"}
+                      aria-pressed={isTeamSettings}
+                      onClick={() => {
+                        if (!isTeamSettings)
+                          guard(() => {
+                            setSearchTarget(null);
+                            setTeamSettings(true);
+                          });
+                      }}
+                    >
+                      {zh ? "团队模型" : "Team models"}
+                    </Button>
+                  </div>
+                )}
+                {administrator && isTeamSettings ? (
+                  active ? (
+                    <AIReqTeamModelSettings onDraftActionsChange={updateActions} />
+                  ) : null
+                ) : (
+                  <>
+                    <h2 className="sr-only">{zh ? "Agent 指令" : "Agent instructions"}</h2>
+                    <AIReqPersonalizationSettings onDraftActionsChange={updateActions} />
+                  </>
+                )}
               </div>
             ) : (
               <div key={section} className="space-y-8">

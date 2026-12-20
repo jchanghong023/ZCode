@@ -899,7 +899,10 @@ it("uses a readable journal to authorize a root-external history project, not an
     service.getConversationCommandCatalog({ ...target, historyProjectSessionId }),
   ).rejects.toBe(blocked);
 
-  const discussion = f.connect({ ...options, discussionDirectory: () => f.cwd }).service;
+  const discussion = f.connect({
+    actorKey: options.actorKey,
+    discussionDirectory: () => f.cwd,
+  }).service;
   await expect(discussion.getConversationCommandCatalog({ workspacePath: "." })).resolves.toEqual({
     commands: [],
   });

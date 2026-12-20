@@ -22,7 +22,7 @@ import { e2eWebOrigin } from "./runtime.ts";
 
 const project = "协作平台开发";
 const original = { id: "IR20990101000005", title: "批量汇总时序违例" };
-const other = { id: "IR20990101000006", title: "比较不同工艺角的时序报告" };
+const other = { id: "IR20990101000007", title: "记录 STA 运行参数" };
 const originalTitle = "讨论回执验证";
 const sent = `/rename ${originalTitle}`;
 type Send = Parameters<WebAIReqAgent["sendConversationCommandV4"]>[0];
@@ -134,7 +134,9 @@ for (const [zone, agent] of [
       },
     );
 
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [original, other] : undefined,
+    });
     const a = await openDiscussion(page, agent, original);
     const check = a.workspace.getByRole("button", { name: "核对发送结果", exact: true });
     const receipt = a.workspace.getByRole("status").filter({ hasText: "/rename" });
@@ -262,7 +264,9 @@ for (const [zone, agent, employee] of [
       },
     );
 
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [original] : undefined,
+    });
     const chat = await openDiscussion(page, agent, original);
     const check = chat.workspace.getByRole("button", { name: "核对发送结果", exact: true });
     const posted = chat.timeline

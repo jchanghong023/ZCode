@@ -115,8 +115,8 @@ async function loseExitReceipt(page: Page) {
 }
 
 async function startChat(page: Page, isMobile: boolean) {
-  const workspace = await realpath(await mkdtemp(join(e2ePaths("yellow").workspace, "chat-team-")));
-  await page.goto("/chat");
+  const workspace = await realpath(await mkdtemp(join(e2ePaths("chat").workspace, "chat-team-")));
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   return workspace;
 }
@@ -209,7 +209,7 @@ test("首发任务只交付一次，重开和丢失退出回执后仍同步实�
   await expect(chat.userMessages).toHaveText([firstTask]);
 
   const peer = await context.newPage();
-  await peer.goto("/chat");
+  await peer.goto("/");
   await reopen(peer, isMobile, workspace, firstTask);
   const peerChat = teamChat(peer, isMobile);
   await expect(peerChat.status).toBeVisible();

@@ -1,7 +1,6 @@
 // Descriptors & collection (browser-safe)
 export { type ServiceDescriptor, createServiceDescriptor } from "./descriptors.js";
 export { ServiceCollection, type ServiceExposurePolicy } from "./collection.js";
-export { IAIReqService } from "./aireq/contract.js";
 export {
   IModelSelectionService,
   WEB_MODEL_SELECTION_METHODS,

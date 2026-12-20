@@ -10,6 +10,7 @@ import { productionStore } from "./production-store.js";
 import { businessRule } from "./errors.js";
 import type { LiveDocumentSnapshot } from "./document-versions.js";
 import type { RequirementGroup } from "./workflow-state.js";
+import { requirementBasisIssue } from "./requirement-basis.js";
 
 export function validateDocumentVersion(
   requirement: RequirementGroup,
@@ -26,6 +27,7 @@ export function validateDocumentVersion(
     requirement.id,
     version,
     fileVersions(materials),
+    ...(scope === "solution" ? [snapshot.basis] : []),
     ...(directoryIssues.length ? [directoryIssues] : []),
   ]);
   if (expectedSnapshot !== undefined && expectedSnapshot !== snapshotDigest)
@@ -48,6 +50,10 @@ export function validateDocumentVersion(
     path,
     reason,
   }));
+  if (scope === "solution") {
+    const reason = requirementBasisIssue(snapshot.basis, true);
+    if (reason) issues.push({ kind: "invalid", path: basisPath, reason });
+  }
   const expectedPaths = [...required.keys()];
   if (scope === "solution") expectedPaths.push(dependencyPath);
   for (const path of expectedPaths) {

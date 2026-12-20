@@ -7,7 +7,7 @@ import { loadOmpSdk } from "../../packages/server/src/production/load-sdk.ts";
 import { prepareOmpSdkArchive } from "../../packages/server/src/production/sdk-archive.ts";
 import { developmentPaths } from "../../scripts/start-production.ts";
 import { prepareVidaiMockOmpProfile } from "../../scripts/vidaimock.ts";
-import { childExitCode, stopManagedChild } from "../st/launcher/backend.ts";
+import { childExitCode, startStWebProxy, stopManagedChild } from "../st/launcher/backend.ts";
 import { e2eRoot } from "./runtime.ts";
 
 const fixtureKeys = ["test-only-quota-alpha", "test-only-quota-beta"] as const;
@@ -156,7 +156,7 @@ if (import.meta.main) {
   const directory = process.argv[2];
   if (!directory || !/^quota-chat-[\w-]+$/.test(directory))
     throw new Error("历史夹具需要本次测试的额度目录。");
-  const { workspace, configRoot } = developmentPaths(join(e2eRoot(), directory), "yellow");
+  const { workspace, configRoot } = developmentPaths(join(e2eRoot(), directory), "chat");
   await seedQuotaProjects(workspace, configRoot);
 }
 
@@ -164,12 +164,13 @@ export async function startQuotaChat(
   options: UsageFixtureOptions & { browser?: boolean; seedProjects?: boolean },
 ) {
   const root = await mkdtemp(join(e2eRoot(), "quota-chat-"));
-  const { configRoot, workspace, data, home } = developmentPaths(root, "yellow");
+  const { configRoot, workspace, data, home } = developmentPaths(root, "chat");
   let quota: Awaited<ReturnType<typeof configureQuotaProfile>> | undefined;
   let launch: { child: ChildProcess; exited: Promise<number> } | undefined;
+  let stopProxy: (() => Promise<void>) | undefined;
   async function stop() {
     try {
-      if (launch) await stopManagedChild(launch.child, launch.exited);
+      await Promise.all([stopProxy?.(), launch && stopManagedChild(launch.child, launch.exited)]);
     } finally {
       await quota?.stop();
       // The E2E runner owns the root and removes it after the worker exits.
@@ -215,6 +216,7 @@ export async function startQuotaChat(
       await writeFile(
         configPath,
         JSON.stringify({
+          product: "omp-chat",
           host,
           workspace,
           dataDir: data,
@@ -234,7 +236,7 @@ export async function startQuotaChat(
       APPDATA: join(home, "AppData", "Roaming"),
       LOCALAPPDATA: join(home, "AppData", "Local"),
     };
-    const entry = options.browser ? ["run", "prod"] : ["packages/server/src/production/entry.ts"];
+    const entry = ["packages/server/src/production/entry-omp-chat.ts"];
     const child = spawn(process.execPath, ["--no-env-file", ...entry, "--config", configPath], {
       cwd: repo,
       env,
@@ -244,19 +246,18 @@ export async function startQuotaChat(
     });
     const exited = childExitCode(child);
     launch = { child, exited };
-    let spawnFailure: { error: unknown } | undefined;
-    void exited.catch((error: unknown) => {
-      spawnFailure = { error };
-    });
+    const stopped = new AbortController();
+    void exited.then(
+      (code) => stopped.abort(new Error(`额度测试服务已退出：${code}`)),
+      (error: unknown) => stopped.abort(error),
+    );
     const api = `http://${host}:${port}`;
-    const origin = web === undefined ? api : `http://${host}:${web}`;
+    let origin = api;
     async function waitForServer(address: string) {
       await expect
         .poll(
           async () => {
-            if (spawnFailure) throw spawnFailure.error;
-            if (child.exitCode !== null || child.signalCode !== null)
-              throw new Error(`额度测试服务已退出：${child.exitCode ?? child.signalCode}`);
+            stopped.signal.throwIfAborted();
             const response = await fetch(`${address}/api/v1/client/configs`, {
               signal: AbortSignal.timeout(500),
             }).catch(() => null);
@@ -268,7 +269,11 @@ export async function startQuotaChat(
         .toBe(true);
     }
     await waitForServer(api);
-    if (origin !== api) await waitForServer(origin);
+    if (web !== undefined) {
+      const proxy = await startStWebProxy("omp-chat", { api: port, web }, env, stopped.signal);
+      origin = proxy.url;
+      stopProxy = proxy.stop;
+    }
     return { origin, port, requests: quota.requests, finished: quota.finished, stop };
   } catch (error) {
     await stop();

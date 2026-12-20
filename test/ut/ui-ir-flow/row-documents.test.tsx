@@ -48,6 +48,7 @@ function renderRow() {
       { projectId: "project-a", irId: "IR001", sessionId: "solution-session", phase: "solution" },
     ],
     documentVersion: { number: 4 },
+    basis: { id: "basis-v1", version: 1, landed: true, requiresAcknowledgement: false },
     documentHistory: [
       {
         number: 3,

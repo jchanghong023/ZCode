@@ -15,6 +15,7 @@ import { productionStore } from "./production-store.js";
 import { inspectProjectDocumentDirectory, projectFileDiagnostic } from "./project-files.js";
 import { readProjectSetting } from "./project-settings.js";
 import type { WorkflowState } from "./workflow-state.js";
+import { requirementBasisIssue } from "./requirement-basis.js";
 
 type DocumentAction = Extract<AIReqCommand, { type: "reviewDocuments" | "confirmDocumentVersion" }>;
 
@@ -27,6 +28,7 @@ interface WorkflowOwner {
   logger: ServiceLogger;
   current(): WorkflowState;
   requireSolutionAccess(projectId: string): void;
+  isCurrentRequirement(projectId: string, irId: string): boolean;
   createReceipt(action: DocumentAction, irId: string | undefined): AIReqOperationReceipt;
   mutate(
     update: (next: WorkflowState) => boolean,
@@ -53,7 +55,8 @@ export function createDocumentWorkflowActions(owner: WorkflowOwner) {
     const target = project && owner.current().requirements.find(
       (item) => item.projectId === projectId && item.id === irId,
     );
-    if (!project || !target) throw businessRule("当前项目不存在该需求。");
+    if (!project || !target || !owner.isCurrentRequirement(projectId, target.id))
+      throw businessRule("当前项目不存在该需求。");
     if (action.type === "confirmDocumentVersion" || action.agent === "solution")
       owner.requireSolutionAccess(projectId);
 
@@ -66,14 +69,19 @@ export function createDocumentWorkflowActions(owner: WorkflowOwner) {
       : null;
     const snapshot = readDocumentSnapshot(target, documents);
     const directoryIssue = snapshot.directoryIssues[0];
-    if (action.type === "reviewDocuments" && directoryIssue)
-      throw businessRule(directoryIssue.reason);
+    if (action.type === "reviewDocuments") {
+      if (directoryIssue) throw businessRule(directoryIssue.reason);
+      if (action.agent === "solution") {
+        const issue = requirementBasisIssue(snapshot.basis, false);
+        if (issue) throw businessRule(issue);
+      }
+    }
     diagnostic.stage = "validate";
-    if (action.type === "confirmDocumentVersion" && snapshot.version?.confirmation)
-      throw businessRule("当前版本已定版，不能再次确认。");
 
     const receipt = owner.createReceipt(action, irId);
     if (action.type === "confirmDocumentVersion") {
+      if (snapshot.version?.confirmation && (productionStore().zone === "yellow" || snapshot.basis?.landed))
+        throw businessRule("当前版本已定版，不能再次确认。");
       const documentValidation = validateDocumentVersion(target, snapshot, action.snapshot);
       if (documentValidation.issues.length) {
         logger.warn(undefined, "Document confirmation validation failed", {
@@ -101,6 +109,7 @@ export function createDocumentWorkflowActions(owner: WorkflowOwner) {
         const current = next.requirements.find((item) => item.projectId === projectId && item.id === target.id)!;
         if (action.type === "reviewDocuments") {
           review = acceptDocumentReview(next, current, action.agent, getEmployeeId(), receipt.startedAt, snapshot);
+          if (snapshot.basis) current.documentReviews.at(-1)!.basisId = snapshot.basis.id;
         } else if (recordConfirmedVersion(current, snapshot, getEmployeeId(), receipt.startedAt)) {
           delete current.documentRestore;
           refreshReviewStaleness(current, snapshot);

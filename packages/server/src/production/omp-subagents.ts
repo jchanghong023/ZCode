@@ -2,23 +2,25 @@ import { relative } from "node:path";
 import {
   scoutId,
   openSubagentTranscript,
-  readJournal,
   sameJournal,
   type OmpSubagentIdentity,
 } from "./omp-child-journal.js";
 import type { SubagentRow } from "@zcode/shared/zcode-protocol-v4";
-import type { ProductionStore } from "../aireq/contract.js";
-import { appendedLocalCommandOutput } from "./omp-child-command.js";
+import type { InstanceStore } from "./instance-store.js";
 import { offerOmpComposerPrediction } from "./omp-composer-predictions.js";
 import {
   deliverChildInput,
   OmpSubagentUnavailable,
+  readChildAdmission,
+  readChildLocalOutput,
+  watchChildTaskEnd,
   type OmpSubagentInput,
 } from "./omp-child-input.js";
 import {
   actualChildModel,
   modelFromChildEvent,
   getOwnedOmpChild,
+  hasOmpBackgroundWork,
   hasOmpOwnerWork,
   hasOmpChildRun,
   nativeChildTerminalStatus,
@@ -71,6 +73,7 @@ export interface OmpSubagentTarget extends SubagentAssignment {
   sessionId: string;
   journal: OmpJournal;
   tui: boolean;
+  managedDiscussion?: true;
 }
 
 export class OmpSubagents {
@@ -78,11 +81,33 @@ export class OmpSubagents {
 
   constructor(
     private readonly sdk: SdkModules,
-    private readonly store: ProductionStore,
+    private readonly store: InstanceStore,
   ) {}
 
   getOwner(key: string) {
     return this.owners.get(key);
+  }
+
+  *activeTaskKeys(): Iterable<string> {
+    if (!this.owners.size) return;
+    const registry = this.sdk.AgentRegistry?.global();
+    for (const [key, owner] of this.owners) {
+      if (
+        owner.active ||
+        owner.pendingChildren.size ||
+        hasOmpOwnerWork(owner, registry) ||
+        hasOmpBackgroundWork(owner, registry)
+      )
+        yield key;
+    }
+  }
+
+  async stop(): Promise<void> {
+    const results = await Promise.allSettled(
+      Array.from(this.owners, ([key, owner]) => this.disposeOwner(key, owner)),
+    );
+    const errors = results.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
+    if (errors.length) throw new AggregateError(errors, "无法释放 OMP 会话写入权。");
   }
 
   resumeTurn(owner: OmpParentOwner, turn: OmpTurn): void {
@@ -762,53 +787,13 @@ export class OmpSubagents {
           }),
         ...(liveTask && {
           task: {
-            subscribeEnd: (listener) =>
-              bus.on("task:subagent:lifecycle", (value) => {
-                const frame = nativeRecord(value);
-                if (
-                  frame?.id !== identity.agentId ||
-                  frame.parentToolCallId !== target.parentToolCallId ||
-                  typeof frame.sessionFile !== "string" ||
-                  relative(frame.sessionFile, identity.sessionFile) ||
-                  !this.isOwnerJournal(owner)
-                )
-                  return;
-                const status =
-                  typeof frame.status === "string"
-                    ? nativeChildTerminalStatus(frame.status)
-                    : undefined;
-                if (status) listener(status === "cancelled");
-              }),
-            readAdmission: async (matches) => {
-              const manager = await readJournal(this.sdk, identity.sessionFile);
-              try {
-                if (manager.getHeader()?.id !== identity.sessionId) return;
-                const entries = manager.getBranchView();
-                const leafIndex =
-                  identity.leaf === null
-                    ? -1
-                    : entries.findIndex((entry) => nativeRecord(entry)?.id === identity.leaf);
-                if (identity.leaf !== null && leafIndex < 0) return;
-                for (let next = leafIndex + 1; next < entries.length; next++) {
-                  const entry = nativeRecord(entries[next]);
-                  if (entry?.type === "message" && matches(entry.message)) return true;
-                }
-              } finally {
-                await manager.close();
-              }
-            },
+            subscribeEnd: (listener) => watchChildTaskEnd(
+              bus, identity, target.parentToolCallId, () => this.isOwnerJournal(owner), listener,
+            ),
+            readAdmission: (matches) => readChildAdmission(this.sdk, identity, matches),
           },
         }),
-        readLocalOutput: async () => {
-          if (!matchesChild()) return;
-          const manager = await readJournal(this.sdk, identity.sessionFile);
-          try {
-            if (matchesChild() && manager.getHeader()?.id === identity.sessionId)
-              return appendedLocalCommandOutput(manager.getBranchView(), identity.leaf);
-          } finally {
-            await manager.close();
-          }
-        },
+        readLocalOutput: () => readChildLocalOutput(this.sdk, identity, matchesChild),
         isStreaming: () =>
           Boolean(matchesChild() && (ref.status === "running" || ref.session?.isStreaming)),
         onLocalOutput: () => {

@@ -316,6 +316,25 @@ function AIReqShellContent({ onLogout, freeDiscussion }: AIReqShellProps) {
                 </Button>
               </div>
             )}
+            {!fullView && ai.view?.cloudCatalogue && (
+              <div
+                role="alert"
+                className="mb-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-3 py-2 text-ui-caption"
+              >
+                <span>
+                  {ai.view.cloudCatalogue === "saved"
+                    ? zh
+                      ? "云龙目录暂不可用。可继续查阅上次读取的项目、文档和讨论；刷新成功后才能交接或修改云龙数据。"
+                      : "Yunlong is unavailable. You can read saved projects, documents, and discussions. Refresh before handing off or changing Yunlong data."
+                    : zh
+                      ? "尚未读到云龙项目目录。云龙恢复后，请刷新项目。"
+                      : "No Yunlong project directory is available yet. Refresh after Yunlong recovers."}
+                </span>
+                <Button variant="outline" disabled={ai.pending} onClick={() => void ai.refreshProjects()}>
+                  {zh ? "重新读取云龙目录" : "Retry Yunlong"}
+                </Button>
+              </div>
+            )}
             {!fullView && ai.error && (
               <div
                 role="alert"

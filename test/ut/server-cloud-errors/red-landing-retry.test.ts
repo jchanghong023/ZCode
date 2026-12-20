@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { aireqMaterialPath } from "@zcode/services/aireq";
 import { setServiceLogWriter } from "@zcode/services/logger";
 import { expect, it } from "vitest";
-import { fileTransfer } from "../../../packages/server/src/aireq/file-exchange.js";
+import { fileTransfer } from "../../../packages/server/src/aireq/handoff-sender.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
 import {
@@ -40,7 +40,7 @@ it("两份交接正文因同一个目录故障未落地，恢复目录后同一�
       harness.store.exchange,
     );
     try {
-      await fileTransfer(sender).publish({
+      const sent = await fileTransfer(sender).publish({
         projects: [
           {
             projectId: PROJECT,
@@ -65,6 +65,7 @@ it("两份交接正文因同一个目录故障未落地，恢复目录后同一�
           },
         ],
       });
+      expect(sent).toMatchObject({ status: "confirmed", sequence: 1, documentCount: 2 });
     } finally {
       sender.db.close();
     }

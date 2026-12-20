@@ -1,4 +1,4 @@
 interface:
-  display_name: "AIReq Windows 登录部署"
-  short_description: "打包、部署和验证 Windows 登录启动版"
-  default_prompt: "请用 $aireq-windows-deploy 打包当前代码，检测目标机上的 AIReq 服务，首次安装或保留配置升级，并验证启动结果。"
+  display_name: "AIReq 与 OMP Chat Windows 安装部署"
+  short_description: "构建、安装、维护和验证 Windows 当前用户离线安装版"
+  default_prompt: "请用 $aireq-windows-deploy 构建或检测目标机上的 AIReq／OMP Chat 离线安装版，按需安装、升级、修复、卸载，并验证运行与回滚结果。"

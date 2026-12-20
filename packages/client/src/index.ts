@@ -1,3 +1,5 @@
-export { RemoteServiceAccess } from "./remoteServiceAccess.js";
-export { connectViaProtocol, connectViaWebSocket } from "./websocket.js";
-export type { WebSocketConnectionCloseEvent } from "./websocket.js";
+export {
+  connectWebSocketChannel,
+  type WebSocketConnectionCloseEvent,
+  type WebSocketConnectionOptions,
+} from "./channelWebSocket.js";

@@ -35,7 +35,11 @@ function fakeSettings(): OmpRoleSettings {
     getGlobalModelRole: (role) => values.get(role),
     getProjectModelRole: () => undefined,
     getModelRoleProvenance: () => "default",
-    setModelRole: (role, value) => void values.set(role, value),
+    setModelRole: (role, value) => {
+      if (value === undefined) values.delete(role);
+      else values.set(role, value);
+    },
+    getGlobalSettings: () => ({ disabledProviders: [] }),
     flush: async () => {},
     cancelPendingSaves: () => {},
     reloadFromDisk: async () => {},
@@ -231,7 +235,7 @@ it("discover 成功：登记目录缓存、设置默认模型，当前模型不�
   const { sdk, state } = makeHarness();
   state.models = [m2];
   const models = new OmpModels(sdk);
-  await models.discover("/work");
+  await models.discover("/work", setOmpDefaultModel);
   expect(readOmpDefaultModel()).toEqual({ providerId: "p", modelId: "m1", reasoning: "default" });
   expect(models.chatDefaultConfig("/work")).toMatchObject({ provider: "p", model: "m1" });
   expect(models.config()).toMatchObject({ provider: "p", model: "m1", thought: "default" });
@@ -242,7 +246,8 @@ it("discover 失败：吞掉错误、目录缓存为空、默认模型清空", a
   const { sdk, state } = makeHarness();
   state.createError = new Error("no provider configured");
   const models = new OmpModels(sdk);
-  await expect(models.discover("/work")).resolves.toBeUndefined();
+  setOmpDefaultModel({ providerId: "p", modelId: "m2", reasoning: "default" });
+  await expect(models.discover("/work", setOmpDefaultModel)).resolves.toBeUndefined();
   expect(readOmpDefaultModel()).toBeUndefined();
   expect(models.chatDefaultConfig("/work")).toBeNull();
   expect(models.config()).toBeNull();

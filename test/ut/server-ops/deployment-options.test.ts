@@ -1,16 +1,20 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   developmentPaths,
   loadDeployment,
   parseDeploymentArgs,
   prepareDirectories,
   prepareWorkingDirectory,
+  readDeploymentConfig,
   resolveConfigPath,
+  resolveDeployment,
+  resolveProductRoot,
+  validateDeploymentConfig,
 } from "../../../packages/server/src/production/options.js";
 
 type Mode = Parameters<typeof loadDeployment>[1];
@@ -21,10 +25,14 @@ const launchers = {
 let root: string;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "aireq-deployment-"));
+  root = await realpath(await mkdtemp(join(tmpdir(), "aireq-deployment-")));
+  vi.stubEnv("AIREQ_CONFIG_ROOT", undefined);
+  vi.stubEnv("OMP_CHAT_CONFIG_ROOT", undefined);
+  vi.stubEnv("OMP_CONFIG_ROOT", undefined);
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -58,19 +66,162 @@ function launch(mode: "dev" | "prod", cwd: string, args: string[], env: NodeJS.P
   return { status: result.status, output: result.stdout + result.stderr };
 }
 
-it.each(["dev", "prod", "offline"] as const)(
-  "resolves the zero-argument %s file from the supplied base, not the caller's directory",
-  async (mode) => {
-    const base = join(root, "program directory");
-    const yaml =
-      mode === "offline" ? "zone: red\nworkspace: ../work\ndataDir: ../data\n" : "zone: red\n";
-    await writeConfig(yaml, base);
-    const { config } = parseDeploymentArgs([]);
-    const path = resolveConfigPath(config, base);
-    expect(path).toBe(join(base, "aireq.yaml"));
-    expect((await loadDeployment(path, mode, base)).zone).toBe("red");
-  },
-);
+it("chooses explicit, product environment, then current user's roots independently of OMP", async () => {
+  const program = join(root, "program directory");
+  const cli = join(root, "explicit root");
+  const aireq = join(root, "AIReq environment");
+  const chat = join(root, "Chat environment");
+  const native = join(root, "existing OMP");
+  vi.stubEnv("AIREQ_CONFIG_ROOT", aireq);
+  vi.stubEnv("OMP_CHAT_CONFIG_ROOT", chat);
+  vi.stubEnv("OMP_CONFIG_ROOT", native);
+  await writeConfig("native OMP configuration", native, "config.yml");
+
+  expect(await resolveDeployment(["--root", cli], "prod", program)).toMatchObject({
+    product: "aireq", productRoot: cli, configPath: join(cli, "aireq.yaml"), port: 9336, webPort: 9336,
+  });
+  expect(await resolveDeployment([], "prod", program)).toMatchObject({
+    productRoot: aireq, configPath: join(aireq, "aireq.yaml"),
+  });
+  expect(await resolveDeployment([], "prod", program, "omp-chat")).toMatchObject({
+    productRoot: chat, configPath: join(chat, "omp-chat.yaml"), port: 9335, webPort: 9335,
+  });
+  expect(await readFile(join(native, "config.yml"), "utf8")).toBe("native OMP configuration");
+  await expect(stat(join(native, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
+
+  vi.stubEnv("AIREQ_CONFIG_ROOT", undefined);
+  vi.stubEnv("OMP_CHAT_CONFIG_ROOT", undefined);
+  vi.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", root);
+  expect(await resolveProductRoot(undefined, "aireq", program)).toBe(join(root, ".aireq"));
+  expect(await resolveProductRoot(undefined, "omp-chat", program)).toBe(join(root, ".omp-chat"));
+});
+
+it("reads the same environment-selected configuration from different working directories", async () => {
+  const configDir = join(root, "configuration with spaces");
+  const path = await writeConfig("zone: yellow\nzone: red\n", configDir);
+  const first = join(root, "caller A");
+  const second = join(root, "caller B");
+  await writeConfig("apiPort: 8391\n", first);
+  await writeConfig("apiPort: 8392\n", second);
+  for (const cwd of [first, second]) {
+    const result = launch("prod", cwd, [], { AIREQ_CONFIG_ROOT: configDir });
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(path);
+    expect(result.output).not.toContain(join(cwd, "aireq.yaml"));
+  }
+});
+
+it("keeps invalid explicit or conflicting roots from falling back to valid configuration", async () => {
+  const program = join(root, "program");
+  const good = join(root, "environment root");
+  const invalid = join(root, "not a directory");
+  vi.stubEnv("AIREQ_CONFIG_ROOT", good);
+  await writeConfig("apiPort: 8200\n", good);
+  await writeFile(invalid, "existing file");
+  await expect(resolveDeployment(["--root", invalid], "prod", program)).rejects.toThrow(invalid);
+  await expect(resolveDeployment(["--root", join(program, "data")], "prod", program)).rejects.toThrow("重叠");
+  const native = join(root, "native");
+  await mkdir(native);
+  const alias = join(root, "native alias");
+  await symlink(native, alias, "junction");
+  vi.stubEnv("OMP_CONFIG_ROOT", native);
+  await expect(resolveDeployment(["--root", join(alias, "data")], "prod", program)).rejects.toThrow("重叠");
+
+  const occupied = join(root, "personal");
+  await writeConfig("product: omp-chat\n", occupied, "omp-chat.yaml");
+  await expect(resolveDeployment(["--root", occupied], "prod", program)).rejects.toThrow("其他产品");
+  await expect(stat(join(occupied, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
+
+  const lostConfig = join(root, "existing installation");
+  await writeConfig("unrelated", lostConfig, "old-data");
+  await expect(resolveDeployment(["--root", lostConfig], "prod", program)).rejects.toThrow("现有产品根非空");
+  await expect(stat(join(lostConfig, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect((await resolveDeployment([], "prod", program)).port).toBe(8200);
+});
+
+it("starts two home zones from one relocatable configuration and never shares zone data", async () => {
+  const oldRoot = join(root, "old location");
+  const program = join(root, "program");
+  const args = ["--root", oldRoot, "--mode", "home"];
+  const [yellow, red] = await Promise.all([
+    resolveDeployment([...args, "--zone", "yellow"], "prod", program),
+    resolveDeployment([...args, "--zone", "red"], "prod", program),
+  ]);
+  expect(yellow).toMatchObject({ port: 9336, root: join(oldRoot, "yellow"), cloud: "mock" });
+  expect(red).toMatchObject({ port: 9436, root: join(oldRoot, "red"), cloud: "disabled" });
+  expect(yellow.configPath).toBe(red.configPath);
+  expect(yellow.exchange).toBe(join(oldRoot, "exchange"));
+  expect(red.exchange).toBe(yellow.exchange);
+
+  await writeConfig("product: aireq\nmode: home\nworkspace: yellow/work area\nredWorkspace: red/work area\nexchange: family handoff\n", oldRoot);
+  await prepareDirectories(await resolveDeployment(args, "prod", program));
+  const newRoot = join(root, "copied location");
+  await rename(oldRoot, newRoot);
+  const movedArgs = ["--root", newRoot];
+  expect(await resolveDeployment(movedArgs, "prod", program)).toMatchObject({
+    mode: "home", workspace: join(newRoot, "yellow", "work area"), exchange: join(newRoot, "family handoff"),
+  });
+  expect(await resolveDeployment([...movedArgs, "--zone", "red"], "prod", program)).toMatchObject({
+    root: join(newRoot, "red"), workspace: join(newRoot, "red", "work area"), exchange: join(newRoot, "family handoff"),
+  });
+  await expect(stat(oldRoot)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("allows only one product to initialize an explicitly shared empty root", async () => {
+  const data = join(root, "shared by mistake");
+  const program = join(root, "program");
+  const args = ["--root", data];
+  const results = await Promise.allSettled([
+    resolveDeployment(args, "prod", program, "aireq"),
+    resolveDeployment(args, "prod", program, "omp-chat"),
+  ]);
+  const winner = results.find((result) => result.status === "fulfilled");
+  expect(winner).toBeDefined();
+  const loser = winner?.value.product === "aireq" ? "omp-chat" : "aireq";
+  expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+  await expect(stat(join(data, `${loser}.yaml`))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("does not touch the formal product roots in default development", async () => {
+  const program = join(root, "program");
+  const formal = join(root, "formal product");
+  vi.stubEnv("AIREQ_CONFIG_ROOT", formal);
+  vi.stubEnv("OMP_CHAT_CONFIG_ROOT", join(root, "formal Chat"));
+  const [yellow, red, chat] = await Promise.all([
+    resolveDeployment([], "dev", program),
+    resolveDeployment(["--zone", "red"], "dev", program),
+    resolveDeployment([], "dev", program, "omp-chat"),
+  ]);
+  expect([yellow.port, red.port, chat.port]).toEqual([9334, 9434, 9534]);
+  expect([yellow.webPort, red.webPort, chat.webPort]).toEqual([9332, 9432, 9532]);
+  expect(yellow.exchange).toBe(red.exchange);
+  expect(chat).toMatchObject({
+    root: developmentPaths(chat.developmentRoot!, "chat").data,
+    cloud: "disabled",
+  });
+  await expect(stat(formal)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(root, "formal Chat"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("identifies the canonical product root for diagnostics before reading malformed configuration", async () => {
+  const configDir = join(root, "selected configuration");
+  await writeConfig("product: aireq\nzone: yellow\nzone: red\n", configDir);
+  const alias = join(root, "alias");
+  await symlink(configDir, alias, "junction");
+  const context = vi.fn();
+  const failed = resolveDeployment(
+    ["--root", alias, "--zone", "red"], "prod", join(root, "program"), "aireq", context,
+  );
+  await expect(failed).rejects.toMatchObject({ reason: "duplicate-yaml-key" });
+  expect(context).toHaveBeenCalledWith({ product: "aireq", productRoot: configDir, zone: "red" });
+});
+
+it("leaves a new root untouched on a read-only request", async () => {
+  const selected = join(root, "no configuration yet");
+  await expect(readDeploymentConfig(["--root", selected], "prod", join(root, "program")))
+    .rejects.toMatchObject({ reason: "config-unreadable" });
+  await expect(stat(selected)).rejects.toMatchObject({ code: "ENOENT" });
+});
 
 it("uses the explicit file without merging, and resolves paths relative to the selected file", async () => {
   const base = join(root, "repo");
@@ -89,7 +240,7 @@ it("uses the explicit file without merging, and resolves paths relative to the s
     zone: "yellow",
     port: 9336,
     webPort: 1,
-    computer: true,
+    computer: process.platform === "win32",
     profile: "glm",
     workspace: join(directory, "Team Files", "work"),
     discussionDirectory: join(root, "App Data", "discussion"),
@@ -134,7 +285,6 @@ it.each([
 it.each([
   ["-P", "profile"],
   ["--profile", "profile"],
-  ["--zone", "zone"],
   ["--host", "host"],
   ["--apiPort", "apiPort"],
   ["--webPort", "webPort"],
@@ -202,6 +352,8 @@ it("ignores inherited deployment settings and .env, and keeps relative dataDir b
   await expect(stat(join(caller, discussion))).rejects.toMatchObject({ code: "ENOENT" });
   const log = await launchLog();
   expect(log).toContain("\torigin=source-launcher\toperation=start\tstage=dirs\t");
+  expect(log).toMatch(/\tproduct=aireq\b/);
+  expect(log).toMatch(/\tzone=yellow\b/);
   expect(log).toMatch(/\tcauseCode=(?:ENOENT|ENOTDIR|EEXIST)\b/);
   expect(log).not.toContain(discussion);
 });
@@ -219,6 +371,7 @@ it("rejects invalid YAML at startup without preparing directories or listening",
   expect(log).toMatch(
     /^AIReq-DIAGNOSTIC\/1\t[^\t]+\tversion=aireq\/[\w.+-]+ source\torigin=source-launcher\toperation=start\tstage=config\t/,
   );
+  expect(log).toMatch(/\tproduct=aireq\b/);
   expect(log).toContain("\treason=duplicate-yaml-key\tcode=DUPLICATE_YAML_KEY");
   expect(log).not.toContain(path);
   expect(log).not.toContain("private-profile-marker");
@@ -235,13 +388,14 @@ it("keeps the CLI message and records the OS error code when a selected config i
   expect(log).not.toContain(path);
 });
 
-it("does not fall back to parent or example files when the default is missing", async () => {
+it("does not substitute program or example files for an empty product root", async () => {
   const base = join(root, "program");
-  await writeConfig("{}\n");
-  await writeConfig("{}\n", base, "aireq.example.yaml");
-  const path = resolveConfigPath(undefined, base);
-  const rejected = loadDeployment(path, "prod", base);
-  await expect(rejected).rejects.toThrow(path);
+  const data = join(root, "fresh product root");
+  await writeConfig("apiPort: 8200\n", base);
+  await writeConfig("apiPort: 8201\n", base, "aireq.example.yaml");
+  const deployment = await resolveDeployment(["--root", data], "prod", base);
+  expect(deployment.configPath).toBe(join(data, "aireq.yaml"));
+  expect(deployment.port).toBe(9336);
 });
 
 it("reports the selected path when it cannot be read as a file", async () => {
@@ -312,7 +466,7 @@ it.each([
     host: "0.0.0.0",
     webPort,
     port,
-    computer: mode === "prod",
+    computer: mode === "prod" && process.platform === "win32",
     appendAdmins: [],
   });
   if (mode === "dev") {
@@ -344,7 +498,9 @@ it.each([
 
 it("uses only apiPort for offline deployment", async () => {
   const yaml = "workspace: ./work\ndataDir: ../persistent\n";
-  expect(await load(yaml, "offline")).toMatchObject({ port: 9336, webPort: 9336, computer: true });
+  expect(await load(yaml, "offline")).toMatchObject({
+    port: 9336, webPort: 9336, computer: process.platform === "win32",
+  });
   expect(await load(`${yaml}apiPort: 8200\ncomputer: true\n`, "offline")).toMatchObject({
     port: 8200,
     webPort: 8200,
@@ -466,7 +622,7 @@ it("reports ignored production settings in dev before preparing dependencies", a
 });
 
 it("selects the requested production profile and supports disabling computer", async () => {
-  expect(await load("{}\n")).toMatchObject({ computer: true });
+  expect(await load("{}\n")).toMatchObject({ computer: process.platform === "win32" });
   expect(await load("computer: false\n")).toMatchObject({ computer: false });
   expect(await load("profile: glm\ncomputer: true\n")).toMatchObject({
     profile: "glm",
@@ -500,11 +656,17 @@ it("normalizes and deduplicates configured administrator accounts without retain
 });
 
 it.each(["prod", "offline"] as const)(
-  "loads the shipped example in %s with computer enabled and no startup administrators",
+  "validates the example as a product-root configuration in %s",
   async (mode) => {
     const example = fileURLToPath(new URL("../../../aireq.example.yaml", import.meta.url));
-    expect(await loadDeployment(example, mode, dirname(example))).toMatchObject({
-      computer: true,
+    const source = await readFile(example, "utf8");
+    expect(await validateDeploymentConfig(
+      ["--root", join(root, "data")], mode, join(root, "program"), source, "aireq",
+    )).toMatchObject({
+      product: "aireq",
+      mode: "company",
+      port: 9336,
+      computer: process.platform === "win32",
       appendAdmins: [],
     });
   },

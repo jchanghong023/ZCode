@@ -238,6 +238,7 @@ export class PublishedFileService implements WebFileService {
   }
 }
 
+/** 工作台专用的项目、材料与设置；独立个人宿主不装配这一组。 */
 export async function registerProductionPlatformServices(
   services: ServiceCollection,
   runtime: SessionRuntime,

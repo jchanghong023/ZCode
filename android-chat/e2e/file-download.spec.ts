@@ -21,7 +21,7 @@ const filesRoute = "/api/v1/chat/files/";
 
 // 远程选项在模拟器中连接本机转发，不访问外网。实际转发同一服务的 WebSocket 和下载 HTTP。
 async function startRelay() {
-  const origin = new URL(e2eWebOrigin("yellow"));
+  const origin = new URL(e2eWebOrigin("chat"));
   const downloadRequests: string[] = [];
   let acceptChat = false;
   const sockets = new Set<Socket>();
@@ -97,7 +97,7 @@ test("安卓 APK：通过当前连接交付文件，保留聊天并提示无法�
   const adb = (...args: string[]) =>
     execFileSync("adb", ["-s", serial, ...args], { encoding: "utf8", timeout: 30_000 }).trim();
   const launch = ["shell", "am", "start", "-W", "--activity-single-top", "-n", activity];
-  const address = `http://10.0.2.2:${e2ePorts("yellow").web}`;
+  const address = `http://10.0.2.2:${e2ePorts("chat").web}`;
   const view = ["-a", "android.intent.action.VIEW", "-d", `${address}${filesRoute}`];
   const queryBrowsers = ["shell", "cmd", "package", "query-activities", "--components", ...view];
   const chrome = "com.android.chrome";

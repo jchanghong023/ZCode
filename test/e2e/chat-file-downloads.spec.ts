@@ -4,7 +4,6 @@ import { join, toNamespacedPath } from "node:path";
 import { devices, expect, test, type Page } from "@playwright/test";
 import JSZip from "jszip";
 import { developmentPaths } from "../../scripts/start-production.ts";
-import { seedAnonymousAllowlist } from "../anonymous-allowlist.ts";
 import { childExitCode, startLeaseDaemon, stopManagedChild } from "../st/launcher/backend.ts";
 import { activate, chooseWorkspace, newChatContext, openRecent, selectModel } from "./chat-browser.ts";
 import {
@@ -26,8 +25,7 @@ const zipName = "bundle.zip";
 // 使用独立于 Playwright 全局服务的真实双端口实例，测试中途重启不会影响其他场景。
 async function newRestartableChat() {
   const root = await realpath(await mkdtemp(join(e2eRoot(), "downloads-restart-")));
-  const paths = developmentPaths(join(root, ".zcode-runtime/dev"), "yellow");
-  seedAnonymousAllowlist(paths.data);
+  const paths = developmentPaths(join(root, ".zcode-runtime/dev"), "chat");
   const host = "127.0.0.1";
   const reserve = () => Bun.listen({ hostname: host, port: 0, socket: { data() {} } });
   const backend = reserve();
@@ -36,7 +34,7 @@ async function newRestartableChat() {
   const config = join(root, "download fixture.yaml");
   try {
     await writeFile(config, JSON.stringify({
-      zone: "yellow",
+      product: "omp-chat",
       host,
       apiPort: backend.port,
       webPort: web.port,
@@ -61,7 +59,7 @@ async function newRestartableChat() {
     paths,
     async restart() {
       await stop?.();
-      const child = spawn(process.execPath, ["--no-env-file", "run", "dev", "--config", config], {
+      const child = spawn(process.execPath, ["--no-env-file", "run", "dev:chat", "--config", config], {
         stdio: "inherit",
         detached: process.platform !== "win32",
         windowsHide: true,
@@ -86,7 +84,7 @@ async function newRestartableChat() {
 }
 
 async function startChat(page: Page, origin: string) {
-  await page.goto(`${origin}/chat`);
+  await page.goto(`${origin}/`);
   const main = page.getByRole("main");
   await expect(main.getByRole("textbox", exact("消息内容"))).toBeEditable();
 }

@@ -1,5 +1,7 @@
 import { fixtureEmployeeNumber } from "../anonymous-allowlist.ts";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { e2eRoot, e2eWebOrigin, type E2EZone } from "./runtime.ts";
 
@@ -178,24 +180,183 @@ export async function confirmRedZoneSync(page: Page) {
     .click();
 }
 
+export interface StartDiscussionProjectOptions {
+  workDirectory?: string;
+  /**
+   * 红区正式方案所依据的需求。只准备所选 IR：保留黄区已有正文或已定版版本，
+   * 不批量改写其他 IR，也不改动其他测试项目。
+   */
+  requirements?: readonly DiscussionIR[];
+}
+
+async function yellowWorkDirectory(page: Page, project: string) {
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const settings = page.getByTestId("aireq-settings");
+  await settings.getByRole("button", { name: "项目配置", exact: true }).click();
+  await settings.getByRole("textbox", { name: "搜索项目", exact: true }).fill(project);
+  const card = settings
+    .getByRole("article")
+    .filter({ has: page.getByRole("heading", { name: project, exact: true }) });
+  await expect(card).toBeVisible();
+  const shown = (
+    await card
+      .locator("dt", { hasText: "工作目录" })
+      .locator("xpath=following-sibling::dd[1]")
+      .innerText()
+  ).trim();
+  await page.getByRole("button", { name: "返回工作区", exact: true }).click();
+  if (shown && shown !== "尚未配置" && shown !== "Not configured") return shown;
+  const fallback = discussionWorkDirectory("yellow", project);
+  await configureDiscussionWorkspace(page, "yellow", project, fallback);
+  return fallback;
+}
+
+async function collapseDiscussionDocuments(page: Page) {
+  const pane = page.getByRole("complementary", { name: "右侧工作区", exact: true });
+  const collapse = pane.getByRole("button", { name: "收起文档", exact: true });
+  if (await collapse.isVisible()) await collapse.click();
+  await expect(pane).toBeHidden();
+}
+
+async function confirmYellowRequirement(
+  page: Page,
+  project: string,
+  ir: DiscussionIR,
+  workDirectory: string,
+) {
+  const file = join(workDirectory, "docs", "areq", ir.id, "requirements.md");
+  await mkdir(dirname(file), { recursive: true });
+  const existing = existsSync(file) ? await readFile(file, "utf8").catch(() => "") : "";
+  if (!existing.trim())
+    await writeFile(
+      file,
+      `# ${ir.title}\n\n## 目标与范围\n\n${ir.title}的正式需求正文。\n\n## 业务验收标准\n\n完成${ir.title}的验收。\n`,
+      "utf8",
+    );
+
+  await page.goto(e2eWebOrigin("yellow"));
+  await signIn(page, redAdministrator);
+  await openProject(page, project);
+  await page.getByRole("button", { name: `查看文档 · ${ir.title}`, exact: true }).click();
+  const docs = page.getByRole("region", { name: "需求文档", exact: true });
+  await expect(docs).toBeVisible();
+  const status = docs.locator("[data-aireq-version-status]");
+  await expect(status).toHaveText(/V\d+ · (?:草稿|已定版)/u, { timeout: 10_000 });
+  if (!(await status.innerText()).includes("已定版")) {
+    const versionSelect = docs.getByRole("combobox", { name: "选择文档版本", exact: true });
+    let previouslyConfirmed = false;
+    if (await versionSelect.count()) {
+      await versionSelect.click();
+      previouslyConfirmed = (await page.getByRole("option").filter({ hasText: "已定版" }).count()) > 0;
+      await page.keyboard.press("Escape");
+    }
+    if (!previouslyConfirmed) {
+      const check = docs.getByRole("region", { name: "定版核对", exact: true });
+      await check.getByRole("button", { name: "检查定版条件", exact: true }).click();
+      const summary = check.getByRole("status");
+      await expect(summary).toHaveText(/^需求 V\d+ · \d+ 个文件$/u);
+      const [, version, files] = /^需求 V(\d+) · (\d+) 个文件$/u.exec(
+        (await summary.innerText()).trim(),
+      )!;
+      await check
+        .getByRole("button", {
+          name: `确认需求 V${version} 定版（${files} 个文件）`,
+          exact: true,
+        })
+        .click();
+      await expect(docs).toContainText(`V${version} · 已定版`);
+      await expect(docs).toContainText("确认人 00000000");
+    }
+  }
+  await collapseDiscussionDocuments(page);
+}
+
+async function submitFullHandoff(page: Page, project: string) {
+  await page.goto(e2eWebOrigin("yellow"));
+  await signIn(page, redAdministrator);
+  await openProject(page, project);
+  await page.getByRole("button", { name: "项目交接", exact: true }).click();
+  await page.getByRole("menuitem", { name: "同步全部项目到红区", exact: true }).click();
+  await confirmRedZoneSync(page);
+  await expect(page.getByText(/^已提交交接：/)).toBeVisible();
+  await expect(
+    page.getByRole("status", { name: "本次手动交接", exact: true }),
+  ).toContainText(/发送已确认|发送已提交/, { timeout: 15_000 });
+}
+
+async function waitRedRequirementLanded(page: Page, ir: DiscussionIR) {
+  if (
+    await page
+      .getByRole("button", { name: `讨论方案 · ${ir.title}`, exact: true })
+      .isVisible()
+  )
+    return;
+  await expect
+    .poll(
+      async () => {
+        const refresh = page.getByRole("button", { name: "刷新项目", exact: true });
+        await refresh.click();
+        await expect(refresh).toBeEnabled();
+        return page
+          .getByRole("button", { name: `讨论方案 · ${ir.title}`, exact: true })
+          .isVisible();
+      },
+      { timeout: 30_000, intervals: [500, 1_000] },
+    )
+    .toBe(true);
+}
+
+/**
+ * 当前页面必须已在红区并登录。通过黄区真实定版、手动交接与红区落地，
+ * 只准备调用方明确选择的 IR。
+ */
+export async function prepareRedRequirementBasis(
+  page: Page,
+  project: string,
+  requirements: readonly DiscussionIR[],
+  workDirectory = discussionWorkDirectory("red", project),
+) {
+  await expect(page).toHaveURL((url) => url.origin === e2eWebOrigin("red"));
+  const browser = page.context().browser();
+  if (!browser) throw new Error("准备红区需求依据需要浏览器 context。");
+  const context = await browser.newContext({ locale: "zh-CN" });
+  try {
+    const yellow = await context.newPage();
+    await yellow.goto(e2eWebOrigin("yellow"));
+    await signIn(yellow, redAdministrator);
+    if (requirements.length) {
+      const directory = await yellowWorkDirectory(yellow, project);
+      for (const ir of requirements) await confirmYellowRequirement(yellow, project, ir, directory);
+    }
+    await submitFullHandoff(yellow, project);
+  } finally {
+    await context.close();
+  }
+  await configureDiscussionWorkspace(page, "red", project, workDirectory);
+  await openProject(page, project);
+  for (const ir of requirements) await waitRedRequirementLanded(page, ir);
+}
+
 export async function startDiscussionProject(
   page: Page,
   zone: E2EZone,
   project: string,
-  workDirectory?: string,
+  options: StartDiscussionProjectOptions = {},
 ) {
-  await page.goto("/");
-  await signIn(page, zone === "red" ? redAdministrator : yellowEmployee);
   if (zone === "red") {
-    await openProject(page, project);
-    await page.getByRole("button", { name: "项目交接", exact: true }).click();
-    await page.getByRole("menuitem", { name: "同步全部项目到红区", exact: true }).click();
-    await confirmRedZoneSync(page);
-    await expect(page.getByText(/^已提交交接：/)).toBeVisible();
-    await page.goto(e2eWebOrigin(zone));
+    await page.goto(e2eWebOrigin("red"));
     await signIn(page, redAdministrator);
+    await prepareRedRequirementBasis(
+      page,
+      project,
+      options.requirements ?? [],
+      options.workDirectory,
+    );
+    return;
   }
-  await configureDiscussionWorkspace(page, zone, project, workDirectory);
+  await page.goto("/");
+  await signIn(page, yellowEmployee);
+  await configureDiscussionWorkspace(page, zone, project, options.workDirectory);
   await openProject(page, project);
 }
 

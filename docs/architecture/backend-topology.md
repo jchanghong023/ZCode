@@ -1,283 +1,130 @@
 # 后端服务与部署拓扑
 
-本文记录当前实现、状态所有者和部署限制。精确公开面见[契约设计](../../openspec/specs/aireq-contract-design/spec.md)，浏览器接线、身份与顺序见[连接身份](../../openspec/specs/aireq-connection-identity/spec.md)。
+本文记录当前源码的装配边界、运行管理契约、部署限制和未实测范围。产品决策以 [DECISIONS.md](../../DECISIONS.md) 为准；精确公开面见[契约设计](../../openspec/specs/aireq-contract-design/spec.md)，浏览器接线与身份见[连接身份](../../openspec/specs/aireq-connection-identity/spec.md)，模块与依赖方向见[模块所有权](pure-web-module-ownership.md)。本文是源码与设计契约说明，不是成品验收记录；未验证事项见[交付与验证边界](#8-交付与验证边界)。
 
-## 1. 运行拓扑
+## 1. 产品运行拓扑
 
-黄区和红区使用同一服务实现、HTTP 契约与 v4 投影，分别保存本区 SQLite 和业务会话。两区个人 Chat 都使用运行账号的 OMP 原生历史，Agent 由真实 OMP SDK 执行。[启动说明](../../README.md#开发与产品入口)列出各区入口和联调目录。
+AIReq（`aireq`）与 OMP Chat（`omp-chat`）分别在 `packages/server/src/production/entry-aireq.ts` 和 `entry-omp-chat.ts` 启动，由各自的宿主装配建立单独的依赖图；共享代码不共享进程内单例、实例目录或会话来源。AIReq 公司黄区与 OMP Chat 可在同一台 Windows 电脑分别全新安装、同时运行和分别启停，但各自使用独立安装目录、产品根、端口、本机管理状态与网站根 `/`，不共用实例，不提供二合一模式。两个产品各有网站根路径 `/`，网页随各自服务端交付；旧 `/chat` 路径已移除，静态服务在 SPA 回退前拒绝它。两边都只在开发启动器（Vite + 后端）使用两个端口，生产与离线成品均以单个后端端口同时提供网页、HTTP API 和 WebSocket。
 
 ```text
-web/main.tsx → @zcode/client → 同源 /ws 二进制 Channel RPC
-  → server/http.ts：SocketProtocol + ChannelServer + 显式成员白名单
-  → AIReq 工作流：项目、材料、评审、SQLite 与云龙 CLI
-  → 原生会话适配：转发输入，投影 OMP SDK 的对话与状态
-  → 模型目录、文件与应用设置等辅助服务
+AIReq 网页 (/) → @zcode/client → 同源 /ws 二进制 Channel RPC
+  → packages/server/src/production/aireq-host.ts
+  → 团队路由与身份白名单：项目、材料、评审、团队会话、交接、云龙、发布副本
+  → 原生会话模块（团队会话来源）→ 真实 OMP SDK
+
+OMP Chat 网页/Android → @zcode/client → 同源 /ws/chat 二进制 Channel RPC
+  → packages/server/src/production/chat-host.ts
+  → 个人连接：原生会话、模型、工作目录、文件副本、额度、局域网发现
+  → 原生会话模块（个人原生会话来源）→ 真实 OMP SDK
 ```
 
-服务使用 `createHttpServer`，按监听地址配置绑定；HTTP 与 WebSocket 不校验请求的 `Host`、`Origin` 或部署令牌。每条 WebSocket 独占 socket、协议、ChannelServer、固定身份 facade 和 agent connection scope；关闭只释放连接资源和订阅，不销毁共享业务 owner。HTTP 层不复制业务或重放账本；server 返回可由调用者 `stop()` 的 Bun server。
+- **AIReq**：黄区与红区使用同一产品实现，各自持有本区 SQLite、团队会话、发布副本、工作文件和交接状态。两区都不提供个人 Chat、Android 接入或局域网发现。自由讨论经工号连接下的独立团队作用域工作，不读取部署账号的 TUI 个人历史；需求、方案和评审由工作流管理。团队管理员与普通成员的配置权限不同，会话临时选模不回写默认值。
+- **OMP Chat**：仅 Windows 正式部署，同时是 Android 后端。只面向一个运行账号及其多台设备，不包含 AIReq 的云龙、工作台账号、项目角色、需求定版或跨区交接。电脑浏览器、手机浏览器、Android 和同账号的 OMP TUI 共享一份 OMP 原生历史，不复制会话；保留团队模式、子代理、附件和文件下载。局域网发现只在 IPv4 非回环监听（含默认 `0.0.0.0`）的个人宿主启用，AIReq 不启用。
+- 两个产品共用真实 OMP SDK 和会话模块能力；执行、权限、审批、恢复及多会话桌面并发由 OMP 负责。Windows 正式默认开启 OMP 浏览器与计算机工具（同一个 `computer` 开关，显式 `false` 可关闭，不写回 OMP 原配置）；Linux 红区默认关闭，只提供非桌面能力。
 
-启动配置的 `appendAdmins` 列表为本进程追加管理员，保留内置 `g00000000`，不写业务数据库。名单保留在文件中时每次启动都会重新授权；撤销临时权限须从对应区的文件中删除账号并重启。权限来源和准入由 AIReq 服务统一判断，浏览器读取当前账号的权限投影。
+默认端口是部署配置的默认值，不参与会话归属；`9337` 保留给整机共用的 VidaiMock，部署配置拒绝使用。
 
-AIReq 页面使用 `/ws` 和工号身份。独立聊天页面 `/chat` 使用 `/ws/chat` 和匿名客户端身份，单独装配 Agent 与模型目录，不访问 AIReq 公开频道。
+| 运行方式 | AIReq 黄区 | AIReq 红区 | OMP Chat |
+| --- | --- | --- | --- |
+| 正式／源码生产（单端口） | `9336`（默认公司黄区或独立实例） | `9436`（仅家庭模式红区）；独立红区默认 `9336`，并行时须改配置 | `9335` |
+| 源码开发（Vite 网页 / 后端 API） | `9332` / `9334` | `9432` / `9434`（家庭模式） | `9532` / `9534` |
+| 本地模型替身 VidaiMock | `9337`（全机共用，保留） | `9337` | `9337` |
 
-项目录入来自云龙。只有页面目录中已登记且仍有效的项目可更新配置。两区均校验服务端绝对工作目录与项目配置版本，并按操作编号幂等裁决。黄区只接受工作目录修改，拒绝非空仓库地址或默认分支；红区同时校验仓库地址和默认分支。本地服务准备共享文档目录，红区接收黄区定版的需求正文。详见[项目工作目录](../../openspec/specs/aireq-contract-design/spec.md#requirement-项目工作目录)。
+## 2. 配置、环境变量与产品根
 
-运行时为 Bun，pnpm 管理依赖；`node:*` 为 Bun 兼容 API，不是独立 Node.js 后端。联调使用服务启动入口；具体命令见[开发与产品入口](../../README.md#开发与产品入口)及[构建与部署](../../README.md#构建与部署)。
+产品根按 `--root` > 产品专属环境变量 > 当前用户默认目录选择。环境变量必须是绝对路径；不可用的指定路径明确失败，不会悄悄回退到空根。开发启动不继承正式产品根环境变量，默认使用仓库内开发沙箱。
 
-根 `dev`、`prod` 启动命令默认读取仓库根的 `aireq.yaml`；用 `--config <路径>` 显式选择另一份文件，不叠加其他配置。`host` 缺省绑定所有网卡（`0.0.0.0`），`apiPort` 和 `webPort` 分别控制后端和 Web 监听。生产可用 `profile` 选择 OMP 配置；显式值优先，缺省沿用运行账号的 OMP 原生规则。凭据由 OMP 自身管理，不放进部署文件。开发只使用隔离的 VidaiMock 和 OMP 配置。
+| 归属 | 环境变量 | 默认位置 |
+| --- | --- | --- |
+| AIReq 产品根 | `AIREQ_CONFIG_ROOT` | `~/.aireq` |
+| OMP Chat 产品根（仅 Windows） | `OMP_CHAT_CONFIG_ROOT` | `~/.omp-chat` |
+| OMP 原生环境 | `OMP_CONFIG_ROOT` | 按 OMP 原生规则 |
 
-### 离线包与系统服务
+- 产品根只保存本产品的配置、数据库、业务会话、交接状态、发布副本、日志、缓存和默认备份；AIReq 在根内分 `yellow/`、`red/` 保存分区数据，家庭交换目录为根内独立的 `exchange/`。产品根不能与程序目录、另一产品根、`OMP_CONFIG_ROOT` 或 OMP 原生默认目录重叠，也不能是另一产品已占用的根；正式部署的根、区数据目录、自由讨论目录和家庭交换目录不能通过目录链接使用。
+- 每个产品根内只有一份严格 UTF-8 YAML：`aireq.yaml` 或 `omp-chat.yaml`。不叠加环境变量覆写、`.env` 或其他文件；字段清单与示例见 [README 配置字段](../../README.md#配置文件字段) 和 [aireq.example.yaml](../../aireq.example.yaml)。相对路径按配置文件目录解析。`dataDir` 只用于源码内部 `--config` 文件；正式产品根拒绝 `dataDir`，并拒绝与 `--root` 同时使用 `--config`。`webPort`／`redWebPort` 只在源码开发双端口或内部联调使用，单端口成品与正式源码生产拒绝它们。
+- 配置文件损坏、未知字段、重复键、YAML 标签/别名、非法端口或路径重叠时拒绝启动并定位字段；不会覆盖原有效配置，也不以默认值继续。首次启动空根（或尚未创建的根）时自动生成最小配置：AIReq 写入 `mode`、`zone`（Linux 离线固定公司红区），OMP Chat 只写入 `product: omp-chat`；非空根缺少配置时拒绝初始化，避免在错误目录建立空库。
+- 公司黄区默认接正式云龙，`useClouddragon: false` 可禁用；红区不接云龙；家庭模式黄区固定内置离线云龙，红区不接云龙，且 `useClouddragon: true` 在红区和家庭模式会被拒绝。公司黄区配置 `transferTool`、`transferLog` 才调用正式 GreeneTrans 适配器；否则只做本地目录交接。
+- `appendAdmins` 是 AIReq 启动追加管理员列表，去空格、转小写并去重，保留内置管理员 `g00000000`；不写业务数据库。名单保留在文件中时每次启动都会重新授权，移除后须重启撤销。OMP Chat 配置出现 AIReq 专属字段（`mode`、`zone`、`useClouddragon`、`appendAdmins`、`exchange`、`transferTool`、`transferLog`、`redApiPort`、`redWebPort`、`redWorkspace`）时拒绝启动。
 
-离线包包含主程序、配置模板和内嵌的网页及许可。Windows 包另含无窗口启动器，放入当前用户的「启动应用」即可随登录运行。升级只替换可执行文件，保留配置和外部数据。
+源码启动选择参数：
 
-包内配置显式包含 `computer: true`；省略也默认开启 OMP 浏览器和计算机工具。设为 `computer: false` 后重启可关闭，实际设置显示在启动输出中。
-
-前台直接执行 `aireq.exe`（Windows）或 `./aireq`（Linux），默认读取程序同级的 `aireq.yaml`，与终端所在目录无关。也可传 `--config "<路径>"`：相对参数从终端所在目录解析，文件里的相对路径从该文件的目录解析。离线配置须填写 位于程序目录之外的 `dataDir`，工作目录默认 `dataDir/workspace`，自由讨论固定在 `dataDir/discussion`；只用 `apiPort`（默认 `9336`）同时提供网页、HTTP API 和 WebSocket，填写 `webPort` 会报错。`--help`、`--version`、`--licenses` 和独立 `clouddragon` 工具不要求启动配置。`--version` 报告应用及 SDK 版本。用包内 `clouddragon` 操作黄区的离线库时，把 `ZCODE_CLOUDDRAGON_MOCK_DB` 指向该实例 `dataDir` 下的 `clouddragon.sqlite`；这是独立工具的库位置，不是服务启动参数。
-
-服务命令用同样的 `--config` 规则选择部署文件。例如在 Linux 执行 `sudo ./aireq install --config /etc/aireq/yellow.yaml`。后续操作使用同一登记路径；两区不得共用登记路径、数据目录或端口。
-
-- `install`：提升权限注册配置路径和区，自动绑定 发起 sudo 的普通用户，启用开机自启但不立即启动。程序仅允许受信任的管理员修改；先准备服务账号可读写的工作与数据目录，并授予配置文件读取权限。Linux 配置文件和各级父目录须归 root 所有、群组和其他用户不可写，路径不得经过符号链接（建议放在 `/etc/aireq/`）。管理员组成员运行服务时可能具有管理员权限，应限制未受信用户访问个人 Chat。
-- `start`：系统服务管理器以登记账号重新读取文件，Web 监听就绪才成功；文件损坏、身份变化或冲突都会阻止本次启动。重复启动不重启已运行的服务。
-- `status`：显示安装和运行状态、登记路径、账号、实际监听地址（运行时）和日志位置；不会把未重启的配置变化当成已生效。
-- `stop`：仅关闭选中服务的监听和本区持久存储，保留开机自启。
-- `uninstall`：停止并移除选中服务，取消开机自启，不删除程序、配置或业务数据。
-
-修改端口、`workspace` 等运行值后须重启才生效；更换区、账号或配置路径须重新注册。配置文件损坏或丢失时仍可按原登记路径执行 `status`、`stop` 和 `uninstall`。两区若使用相同的 OMP 根及自由讨论目录，可能共享原生日志，需隔离时使用不同讨论目录或运行用户。
-
-离线部署的运行日志位于生效的 `dataDir/logs/`，源码启动时位于项目根目录的 `logs/`。所有进程共用 `debug_aireq.log`、`info_aireq.log`、`warn_aireq.log` 和 `error_aireq.log`。每个文件达到 50 MB 时清理到 40 MB 以内，优先保留最新完整记录，不生成备份。调试输出关闭时调试文件可以为空。
-
-配置读取、目录和监听准备失败，或运行日志无法写入时，收集以下独立诊断；不必临时开启 debug：
-
-| 启动方式 | 默认诊断位置 |
-| --- | --- |
-| Windows 登录启动器 | `%LOCALAPPDATA%\AIReq\desktop-startup.log` |
-| Windows 离线前台或源码启动 | `%LOCALAPPDATA%\AIReq\startup.log` |
-| Linux 离线前台、源码启动或 `install` / `start` 命令前置检查 | 执行命令账号的 `${XDG_STATE_HOME:-$HOME/.local/state}/aireq/startup.log` |
-| Linux systemd 服务进程 | 对应服务单元的 journal，按 `status` 所示位置收集 |
-
-启动诊断包含版本、操作、阶段和已知的错误码或原因。查看运行故障时，优先收集同一时段的 `warn_aireq.log` 与 `error_aireq.log`；跨区交接另收集两区的 `info_aireq.log`，按交接序号核对发送、接纳与落地。
-
-```mermaid
-sequenceDiagram
-    participant CLI as aireq CLI
-    participant OS as systemd
-    participant Web as AIReq 服务
-    CLI->>OS: install 登记文件路径与账号并启用开机自启
-    CLI->>OS: start （或由系统开机触发）
-    OS->>Web: 以登记账号启动并读取已登记的文件
-    Web-->>OS: 监听就绪
-    OS-->>CLI: 已运行
-    CLI->>OS: stop
-    OS->>Web: 请求关闭
-    Web-->>OS: 监听和数据存储关闭
+```text
+run | start | status | stop | restart | version | logs
+config show | validate [--file <YAML>] | save --file <YAML> [--restart [--wait|--force]]
+backup [--output <目录>] | restore --input <目录> --confirm | doctor [--output <文件>]
+restore --sent-watermark <N> --received-watermark <N> --next-sequence <N>
+通用选择: [--root <产品根>] [--zone yellow|red] [--mode company|home] [--json]
 ```
 
-Linux systemd 验收：安装后查询为已安装、自动启动、尚未运行；启动后从另一终端查询监听状态，关闭原终端后 `/` 与 `/chat` 仍可访问；同区再次启动不创建第二个进程；端口冲突不得报告启动成功；停止后监听关闭，另一分区仍可用，重启宿主且不登录时服务自动恢复；卸载后状态为未安装，下次开机不再启动，原持久数据仍在。只允许在隔离且授权的验证主机启用开机自启或重启。
+- 根源码启动脚本 `bun run dev`（AIReq）、`bun run dev:chat`（OMP Chat）、`bun run prod`、`bun run prod:chat` 只接受 `--root <路径>` 或内部联调用的 `--config <YAML>`（互斥）、`--product aireq|omp-chat`、`--zone yellow|red`、`--mode company|home`。OMP Chat 不接受 `--zone`／`--mode`；Linux 官方离线只接受 AIReq 公司红区。
+- 开发配置在 `.zcode-runtime/dev-config/<product>/<product>.yaml`，各实例沙箱在 `.zcode-runtime/dev/{yellow,red,chat}/{data,workspace,omp,home}`，AIReq 黄红区共享 `.zcode-runtime/dev/exchange`；开发忽略配置中的 `profile`、`computer`、`dataDir`、`workspace`、`redWorkspace`、`exchange`，模型使用隔离的 VidaiMock。源码生产不启动 Vite，后端直接从 `packages/web/dist/<product>/` 提供网页，因此须先完成 `bun run build`（或 `bootstrap`）；如缺少网页资源会提示先构建对应产品。源码生产默认监听 `0.0.0.0`，AIReq 默认 `9336`，家庭红区 `9436`，OMP Chat `9335`。
+- 已移除的旧入口与参数：`/chat`、二合一运行、旧 Windows ZIP 与 `aireq-desktop-launcher.exe`、系统级 systemd `sudo ./aireq install/start`，以及旧启动参数 `-P`／`--profile`、`--host`、`--apiPort`、`--webPort`、`--workspace`、`--computer`、`--data-dir`、`--append-admin`、`--use-clouddragon` 和旧部署环境变量（`PORT`、`ZCODE_ZONE`、`ZCODE_SERVER_HOST`、`ZCODE_WEB_PORT`、`ZCODE_DATA_DIR`、`ZCODE_SERVER_WORKSPACE`、`ZCODE_CLOUDDRAGON_MODE`）。这些参数由配置字段取代并在解析时明确拒绝；旧数据库、配置、任务、接口、客户端和在途任务不迁移，首次切换使用新产品根。
 
-#### 离线包隔离验收（不安装系统服务）
+## 3. 生命周期与管理契约
 
-在 Windows x64 和 Linux x64 分别使用对应 ZIP。打包时已用编译后的程序执行 `--check-embedded-sdk`；下面另外检查解压后的部署行为。把代码保存为临时文件 `offline-smoke.ts`，运行 `bun --no-env-file offline-smoke.ts "<ZIP 路径>"`。脚本只操作新建的临时目录和一个动态回环端口，独立配置 OMP，不发送模型请求、不注册服务。Windows 使用系统 `tar.exe`，Linux 需有 `unzip`。
+### 进程模型与任务保护
 
-```ts
-import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+- 产品 `aireq.exe`／`omp-chat.exe`（Windows）或 `./aireq`（Linux）承担业务、后台监督和管理 CLI。无参数执行 `run` 为前台监督进程加工作进程；`start` 脱离控制终端启动监督进程，等待工作进程取得写权、准备目录、打开存储与监听就绪后返回运行状态，重复 `start` 不创建第二个实例；`status` 只查询本机管理信息，不启动后端。Linux 使用同一程序的监督进程而非单纯 `nohup`，后台输出重定向，关闭终端或断开 SSH 后是否存活必须在目标系统与清理策略下实测；Windows 不注册系统服务。
+- 工作进程在开始服务前取得该产品、根和区域的本机独占写权；停止后释放写权和监听才允许替换、升级或恢复。Windows 本机管理通道为当前用户命名管道（元数据位于 `%LOCALAPPDATA%\AIReq-OMP-Control` 或 `LOCALAPPDATA` 下的等价目录）；Linux 使用本机临时目录中当前用户私有目录的 Unix 套接字（优先 `/tmp/aireq-omp-<uid>`，不可写或为网络文件系统时尝试 `/var/tmp/aireq-omp-<uid>`，没有可用本机临时目录则报错）。跨进程响应校验实例标识和进程代次，不新增浏览器调试接口。
+- 后台异常退出时有限自动重启：五分钟内最多三次，连续失败达到上限后停止重试并在管理入口与日志报告；主动停止不触发重启。端口占用、数据库不可用或配置无效使启动失败；云龙或模型探测失败只影响依赖操作，不阻止已存历史与本地材料读取，恢复后可继续操作，不自动切换模拟服务。停止、重启、备份或恢复遇到在途任务时默认返回忙冲突（退出码 3），不中断任务；`--wait` 先排空（拒绝新写入、新定时生产和 Agent 回合，允许在途结算），`--force` 明确中断并记录未决状态；二者互斥，默认不强制中断。
+- 管理命令退出码：`0` 命令完成（只读查询可成功返回已停止），`1` 执行失败，`2` 输入参数错误，`3` 忙或冲突。`--json` 输出单行结构化结果，标准输出承载结果，标准错误留给诊断；缺参或未知命令立即退出，不等待交互。单实例结果含 `ok`、`command`、`product`、`root`、`zone`、`mode`、`version`、`configPath`、`logs`、`state`、`running`、`pid`、`supervisorPid`、`generation`、`workerGeneration`、`startedAt`、`uptimeMs`、`addresses`、`activeTasks`、`memoryBytes`、`runtime`、`configured`（配置命令）、`lastFailure`、`handoff` 和适用时的 `error { code, message }`；家庭模式批量操作用 `instances[]` 逐项报告，部分实例失败不能整体返回成功。Windows PowerShell 5.1 默认控制台代码页可能把 UTF-8 JSON 的中文解码成乱码：解析前先设置 `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)`，或以保留原始字节的重定向写入文件后用 UTF-8 读取后再 `ConvertFrom-Json`；命令结果以退出码为准，不以解码后的字段代替退出码判断。
 
-const zip = resolve(Bun.argv[2]);
-const windows = process.platform === "win32";
-const root = await mkdtemp(join(tmpdir(), "aireq offline "));
-const app = join(root, "app");
-const caller = join(root, "caller");
-const other = join(caller, "other config");
-const active = join(app, "aireq.yaml");
-const executable = join(app, windows ? "aireq.exe" : "aireq");
-const desktopLauncher = join(app, "aireq-desktop-launcher.exe");
-const local = join(root, "local");
-const state = join(root, "state");
-const startupLog = windows ? join(local, "AIReq", "startup.log") : join(state, "aireq", "startup.log");
-const desktopLog = join(local, "AIReq", "desktop-startup.log");
-const env = {
-  ...Object.fromEntries(
-    Object.entries(process.env).filter(([key]) =>
-      /^(path|systemroot|windir|temp|tmp|tmpdir)$/i.test(key),
-    ),
-  ),
-  HOME: root,
-  USERPROFILE: root,
-  LOCALAPPDATA: local,
-  XDG_STATE_HOME: state,
-  OMP_CONFIG_ROOT: join(root, "omp"),
-  PORT: "9337", // 旧部署环境变量不得覆盖 YAML
-};
+### 管理与维护命令
 
-function command(program: string, args: string[]) {
-  const result = spawnSync(program, args, { cwd: caller, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 15_000 });
-  if (result.error) throw result.error;
-  return result;
-}
+- `run`：前台运行监督进程（家庭模式必须用 `--zone` 选一个区）。`start`：后台启动并等待就绪。`status`：返回实际运行状态、版本、代次、地址、活动任务、内存与最近失败。`stop`：停止选中实例的监听与存储写入，不取消登录自启；`restart`：停止后重新启动；`version`：输出 `product version`。`logs`：打印 `<产品根>/[区/]logs` 路径。家庭模式不带 `--zone` 时 `start`、`status`、`stop`、`restart` 作用于两区；`run`、备份和恢复须指定区。
+- `config show`：读取保存的配置并投影当前有效值，附带运行状态与是否 `pendingRestart`（运行中且有效值与实际运行值不同）；不把未重启的修改当成已生效。`config validate [--file <YAML>]`：校验当前或候选完整 YAML，不写入；`config save --file <YAML>`：保存前对将使用的监听地址做实际端口预检，通过后校验并原子替换根内配置（权限与路径约束同启动），不覆盖非法候选，也不自动重启；已运行实例沿用原 host/port 时跳过该区预检。`config save --file <YAML> --restart [--wait|--force]`：在端口预检与保存后按原运行集停止、替换并重启（变更 `mode` 时按新模式的适用区启动；仅在没有任何带监督进程的运行实例时只保存）；候选启动失败会报告真实失败，恢复原配置并尝试恢复原运行实例，回滚失败返回执行失败并报告原因。端口被占用返回冲突（退出码 3）且不覆盖原配置，非法监听地址返回输入错误（2）；预检只代表当时可绑定，不保证保存与重启之间端口仍无人占用。`--wait`／`--force` 仅在带 `--restart` 时可用于处理在途任务，二者互斥；不带 `--restart` 时只保存，需要时另行重启使配置生效。
+- `backup [--output <目录>]`：手动备份，不带 `--output` 时写入 `<产品根>/backups/<product>[-<zone>]-<时间>-<标识>`；自定义输出只能位于产品根外或产品根 `backups/` 下，输出已存在返回冲突。备份内容是停止写入后的同一代产品持久数据：配置、数据库与配对回滚日志、团队会话、附件、发布副本、位于根内的工作目录、AIReq 的离线云龙库、交接待投递／接纳状态与恢复状态；清单记录 `format`、`product`、`zone`、创建时间、文件大小与 SHA-256、排除项和跳过的链接。**排除**日志、缓存、既有备份、家庭 `exchange` 文件、外部传输工具与日志、根外工作目录／项目／共享文档、OMP 原生配置与个人历史。家庭模式备份必须指定 `--zone`，且维护锁要求另一区也先停止。
+- `restore --input <目录> --confirm`：要求备份清单与目标产品或区域一致、所有文件摘要和大小校验通过，先在目标文件系统暂存再原子换入；目标已有数据必须显式 `--confirm`；失败回退原数据。错误产品／区域／格式、损坏或缺失文件、链接或未登记文件均拒绝；不会自动重放业务写命令。`restore --sent-watermark <N> --received-watermark <N> --next-sequence <N>`（不带 `--input`）仅用于 AIReq 黄区：恢复后的黄区带发送暂停标记，必须先人工核对红区显示的已接收水位，再确认 `--sent-watermark`（不得低于本地高水位）、`--received-watermark` 和更高的 `--next-sequence`；确认后清除暂停并设置新的下一发送序号，不建立红区回传链路，也不复用旧编号。黄区恢复命令只在嵌入对应能力的 Windows AIReq 构建可用；Linux 成品固定红区，不适用黄区恢复核对。
+- `doctor [--output <文件>]`：导出一份 JSON 诊断包，默认写入 `<产品根>/diagnostics/diagnostics-<时间>-<标识>.json`；家庭模式指定 `--output` 时须同时指定 `--zone`。内容含产品、版本、导出时间、系统与 Bun 版本、状态摘要、配置摘要、依赖检查（工作区、交换目录、交接工具／日志、云龙、SDK、模型）以及近期启动诊断和服务日志的受控字段；不导出凭据、业务正文或原始日志正文。配置损坏或后台已停止时仍导出可得字段并标明缺失原因。诊断包不替代业务回执或现场重新验证。
 
-function extract(upgrade = false) {
-  const files = upgrade ? (windows ? ['aireq.exe', 'aireq-desktop-launcher.exe'] : ['aireq']) : [];
-  const result = windows
-    ? command("tar.exe", ["-xf", zip, "-C", app, ...files])
-    : command("unzip", ["-oq", zip, ...files, "-d", app]);
-  assert.equal(result.status, 0, result.stderr);
-}
+### Windows 安装程序与管理程序
 
-function rejected(args: string[], expected: RegExp) {
-  const { status, stdout, stderr } = command(executable, args);
-  assert.ok(status !== null && status !== 0, `${stdout}\n${stderr}`);
-  assert.match(`${stdout}\n${stderr}`, expected);
-}
+Windows 正式发布当前用户离线安装 EXE（`aireq-<版本>-windows-x64-setup.exe`、`omp-chat-<版本>-windows-x64-setup.exe`）。无参数运行打开图形安装／维护界面；带命令运行不弹窗，始终向标准输出打印 JSON：
 
-async function websocket(url: string) {
-  const socket = new WebSocket(url);
-  try {
-    await new Promise<void>((ok, fail) => {
-      socket.addEventListener("open", () => ok(), { once: true });
-      socket.addEventListener("error", () => fail(new Error(url)), { once: true });
-      const timeout = AbortSignal.timeout(3_000);
-      timeout.addEventListener("abort", () => fail(new Error(url)), { once: true });
-    });
-  } finally {
-    socket.close();
-  }
-}
-
-try {
-  for (const dir of [other, join(root, "work"), env.OMP_CONFIG_ROOT, app]) {
-    await mkdir(dir, { recursive: true });
-  }
-  extract();
-  const files = windows
-    ? ["aireq-desktop-launcher.exe", "aireq.exe", "aireq.yaml"].sort()
-    : ["aireq", "aireq.yaml"].sort();
-  assert.deepEqual((await readdir(app)).sort(), files);
-  assert.match(await Bun.file(active).text(), /zone: yellow/);
-  await rm(active);
-  const licenses = command(executable, ["--licenses"]);
-  assert.equal(licenses.status, 0, licenses.stderr);
-  assert.match(licenses.stdout, /ZCode LICENSE/);
-  assert.match(licenses.stdout, /OMP native notices/);
-  await Bun.write(join(caller, "aireq.yaml"), "unexpected: true\n");
-  for (const args of [["--help"], ["--version"], ["clouddragon", "--help"]]) {
-    const result = command(executable, args);
-    assert.equal(result.status, 0, result.stderr);
-  }
-  const version = command(executable, ["--version"]).stdout.trim();
-  rejected([], /aireq\.yaml/); // 不读取调用目录的文件，也不使用示例
-  const configurationFailure = await Bun.file(startupLog).text();
-  assert(configurationFailure.includes(`version=${version}\t`));
-  assert.match(configurationFailure, /stage=config\b.*\bcode=ENOENT\b/);
-  if (windows) {
-    assert.notEqual(command(desktopLauncher, []).status, 0);
-    const log = await Bun.file(desktopLog).text();
-    assert(log.includes(`version=${version}\t`));
-    assert.match(log, /stage=config\b.*\bcode=ENOENT\b/);
-  }
-
-  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = probe.port;
-  const config = (parent: string, data: string) =>
-    `host: 127.0.0.1\napiPort: ${port}\nworkspace: ${parent}/work\n` +
-    `dataDir: ${data}\n`;
-  const defaults = config("..", "../default-data");
-  await Bun.write(active, config("..", "../occupied-port-data"));
-  try {
-    const { status } = command(executable, []);
-    assert.ok(status !== null && status !== 0);
-    const log = await Bun.file(startupLog).text();
-    assert(log.includes(`version=${version}\t`));
-    assert.match(log, /stage=listen\b.*\bcode=EADDRINUSE\b/);
-  } finally {
-    await probe.stop(true);
-  }
-  await Bun.write(active, defaults);
-  const selected = join("other config", "deploy.yaml");
-  await Bun.write(join(caller, selected), config("../..", "../../explicit-data"));
-
-  const origin = `http://127.0.0.1:${port}`;
-  async function foreground(args: string[], data: string, useLauncher = false) {
-    let backendPid: number | undefined;
-    const child = Bun.spawn([useLauncher ? desktopLauncher : executable, ...args], {
-      cwd: caller,
-      env,
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-    const get = (path: string) => fetch(origin + path, { signal: AbortSignal.timeout(1_000) });
-    const api = "/api/v1/client/configs";
-    try {
-      for (let retry = 0; retry < 100 && child.exitCode === null; retry++) {
-        const response = await get(api).catch(() => undefined);
-        if (response?.ok) break;
-        await Bun.sleep(100);
-      }
-      assert.equal((await (await get(api)).json()).code, 0);
-      for (const [path, page] of [["/", "AIReq"], ["/chat", "Agent 聊天"]]) {
-        const response = await get(path);
-        assert.equal(response.status, 200);
-        const html = await response.text();
-        assert(html.includes("<title>" + page));
-        const src = html.match(/<script type="module"[^>]*src="([^"]+)"/)?.[1];
-        assert(src);
-        const js = await get(src);
-        assert.match(js.headers.get("content-type") ?? "", /javascript/);
-        assert((await js.arrayBuffer()).byteLength > 0);
-      }
-      const id = crypto.randomUUID();
-      await websocket(`ws://127.0.0.1:${port}/ws?employeeId=g00000000&clientId=${id}`);
-      await websocket(`ws://127.0.0.1:${port}/ws/chat?clientId=${id}`);
-      assert(await Bun.file(join(root, data, "aireq.sqlite")).exists());
-      if (useLauncher) {
-        const log = await Bun.file(desktopLog).text();
-        assert(log.includes(`version=${version}\t`));
-        const pid = /operation=write-log\tstage=log-init\tpid=(\d+)\t/.exec(log)?.[1];
-        assert(pid);
-        backendPid = Number(pid);
-      }
-    } finally {
-      if (child.exitCode === null) child.kill();
-      await child.exited;
-      if (backendPid !== undefined) {
-        const { status, stderr } = command("powershell.exe", [
-          "-NoProfile", "-NonInteractive", "-Command",
-          `$p = Get-Process -Id ${backendPid} -ErrorAction SilentlyContinue; if ($p -and -not $p.WaitForExit(10000)) { exit 1 }; exit 0`,
-        ]);
-        assert.equal(status, 0, stderr || "登录启动器关闭后，后端未按预期退出");
-      }
-    }
-  }
-
-  await foreground([], "default-data");
-  await Bun.write(active, defaults + "webPort: 9335\n");
-  rejected([], /webPort/);
-  await Bun.write(active, config("..", "./inside"));
-  rejected([], /dataDir/);
-  await foreground(["--config", selected], "explicit-data"); // 默认文件仍无效，不会合并
-  await Bun.write(active, defaults);
-  assert.deepEqual((await readdir(app)).sort(), files);
-  extract(true);
-  assert.equal(await Bun.file(active).text(), defaults);
-  if (windows) {
-    const data = "blocked-log-data";
-    await mkdir(join(root, data));
-    await Bun.write(join(root, data, "logs"), "阻止创建日志目录");
-    await Bun.write(active, config("..", `../${data}`));
-    await foreground([], data, true); // 日志不可写但服务仍能工作；启动器必须即时保留这条失败
-  }
-} finally {
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-}
-console.log("离线包验收通过");
+```text
+install [--root <绝对路径>] [--mode company|home] | upgrade | repair | uninstall [--purge-data]
+status | verify | licenses | --help
 ```
 
-## 2. 权威状态
+- `install` 仅可首次安装；`--mode` 仅 AIReq 首次安装接受（默认 `company`），OMP Chat 不接受模式。默认数据根取本产品环境变量或 `%USERPROFILE%\.aireq`／`.omp-chat`，也可用绝对 `--root` 指定；不能是卷根、程序目录、用户主目录、另一产品根、OMP 原生目录或链接路径。`upgrade` 用于不同版本，`repair` 用于同版本，`upgrade`／`repair`／`uninstall` 可加 `--root` 核对已登记根，并可加 `--wait` 或 `--force`（互斥）。`verify` 在临时目录校验内嵌离线载荷并运行真实内嵌 SDK 自检；`status` 查询当前用户安装登记，不需要已安装即可返回 `not-installed`；`licenses` 输出内置许可全文。
+- 安装程序把程序放在 `%LOCALAPPDATA%\Programs\<product>\app`，内含 `<product>.exe`、`<product>-manager.exe` 和安装登记；先通过内嵌载荷和 SDK 自检再替换程序。成功后登记开始菜单产品快捷方式（打开管理窗口）、当前用户卸载入口（`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<product>`）和登录启动项（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，值名为显示名 `AIReq`／`OMP Chat`），调用管理程序启动后台并确认全部实例就绪才返回成功。首次安装启用登录启动；升级和修复保留已有自启状态；失败回滚程序目录、配置字节、快捷方式和注册表登记，并恢复原先运行的区。升级和修复遇到不兼容数据格式或校验失败时不会替换；同版本重复安装不创建第二套登记。
+- 安装和维护失败追加诊断到 `%LOCALAPPDATA%\<product>\setup.log`（参数输入错误不写执行日志）。输出 JSON 字段含 `ok`、`command`、`product`、`version`、`code`、`message`、`installed`、`installedVersion`、`root`、`mode`、`programDir`、`diagnosticLog` 与适用时的 `details`；退出码为 `0` 完成、`2` 输入错误、`3` 忙或冲突、`1` 执行失败。图形界面调用同一引擎，提供数据位置、AIReq 公司／家庭选择、修复／升级／卸载、在途任务停止策略及卸载清理确认。
+- `uninstall` 停止后台、退出管理程序、移除快捷方式、登录启动与卸载登记、删除程序目录，**默认保留产品数据**。`--purge-data` 只在安装前根为空或不存在（登记为产品独占根）时允许，并按已知产品路径清理配置、数据库与回滚日志、交接状态、会话、发布副本、离线云龙库、日志、缓存和备份；保留未知文件、工作目录、交换目录和所有目录链接，不删除外部项目、共享资料、其他产品或 OMP 原生环境。非独占根返回 `unowned-data-root`，用户可改为不带清理卸载。
+- 管理程序 `<product>-manager.exe`（安装目录 `app` 下）不带命令打开唯一管理窗口；命令形状为 `start|status|stop|restart|exit [--zone yellow|red] [--wait|--force]`、`autostart status|enable|disable`；支持 `--root`、`--json`，AIReq 另支持 `--mode`。`exit` 只退出托盘且要求后台全停；`tray`、`memory --pids` 是内部入口。登录自启登记以管理程序 `start` 启动后台并驻留托盘，`autostart` 读取／修改系统实际开关（`Run` 与 `StartupApproved\Run`），禁用只影响后续登录。管理窗口的配置、日志、备份、恢复和诊断通过业务程序 CLI 的同一事实执行；保存并重启只重启原来正在运行的区。关闭窗口释放窗口资源不停后台；托盘可打开窗口、打开网页、启动／重启／停止相应实例，家庭双区可分别或批量操作。登录、注销、锁屏、托盘、窗口内存去重和真实 GUI 流程须在真实 Windows 会话验收。
+
+### Linux 红区管理
+
+Linux 成品只提供 AIReq 公司红区命令行（无 GUI、无个人聊天、无黄区发送端）。`./aireq` 使用与 Windows 相同的适用管理命令和退出码；`--root`、`AIREQ_CONFIG_ROOT` 或 `~/.aireq` 决定产品根，配置首启写入 `mode: company` 与 `zone: red`，默认单端口 `9336`、监听 `0.0.0.0`。`run` 前台观察，`start` 后台启动并等待就绪，`status` 从当前用户本机 Unix 套接字读取真实状态，`stop` 释放写入者与监听，`restart`、`logs`、`config`、`backup`、`restore`、`doctor` 与上文约定一致；不需要、也不使用 sudo、root、系统服务、开机自启或容器。宿主重启后由人工或外部脚本重新执行 `start`。Linux 解压目录不注册安装，删除程序目录与保留／清理数据根由操作者决定。
+
+## Linux 红区前置条件与放行核验
+
+旧版系统级 systemd 的 `install`／`start` 路径（需 root/sudo 注册服务、服务进程可降权到登记账号）已移除，不属于现行普通用户部署，也不得用 systemd 开机自启结果替代无 root 验收。当前 Linux 红区按上节的用户态 `./aireq` 命令运行。
+
+红区交付目标是单台 CentOS 7 x64，由无 root 权限的用户解压离线 ZIP，从命令行前台运行或后台启动。部署不要求 sudo、Bun、Node.js、OMP TUI、Docker、图形桌面、系统服务或系统目录写入；宿主重启后由操作人员或外部脚本拉起。程序、用户主目录、配置、数据库、工作文件和日志须能放在可执行、可持久写入的 NFS 挂载上，无须另备持久本地盘。程序所在挂载不得 `noexec`，部署账号须能遍历、读取、创建、修改和更名所用目录中的文件；SQLite 须使用回滚日志，并且不能禁用其所需的文件锁。用户态管理套接字使用本机临时目录，不放在 NFS 上。
+
+### 已验证能力（当前成品；不含现场 SSH/NFS）
+
+AIReq Linux x64 离线 ZIP（内嵌 OMP SDK `19.8.6`、Bun `1.5.0`）已在 CentOS `7.9` WSL2 环境的普通非 root 账号中实际通过：
+
+- 内嵌 OMP SDK 会话租约（lease）获取与释放自检；
+- 前台运行与后台启动、状态查询及停止；
+- 本地伪终端（PTY）下的运行；
+- 手动备份、恢复与诊断导出。
+
+该验证使用隔离配置与本地环境，不代表真实目标服务器、实际 SSH 会话、真实 NFS 挂载、目标 CPU／内核或宿主重启后的行为。
+
+### 现场放行核验
+
+1. 核对成品 ZIP 的发布清单（产品、版本、SDK 与 Bun 要求与实际归档内 `omp-sdk.json` 一致）并记录摘要；以目标普通用户（`id -u` 不为 0）记录 `uname -rm`、`getconf GNU_LIBC_VERSION`、`lscpu`，确认系统库能提供可执行文件实际所需符号；在隔离配置下运行 `./aireq --version` 及 `./aireq --check-embedded-sdk`，确认内嵌 SDK 会话租约可获取、释放并可再次获取。
+2. 只在获准的目标 NFS 挂载上准备全新目录，用 `findmnt -n -o FSTYPE,OPTIONS --target <目录>` 确认它是可执行、可持久写入的实际共享挂载（非 `noexec`）；用新的 `HOME`、`XDG_*`、`OMP_CONFIG_ROOT`、`OMP_DAEMON_DIR`、`PI_NATIVES_DIR` 与工作目录运行，验证配置、数据库、会话、附件和工作文件的读写、重开与同目录原子更名；确认 SQLite 回滚日志、持久写入和排他锁生效。锁、同步或持久写不满足时拒绝该环境交付。
+3. 在目标宿主实际会话清理策略下关闭启动终端和断开 SSH，再从新终端查询状态、监听与数据访问，并确认停止后进程退出与锁释放；另验证宿主重启后由人工或外部脚本拉起。PTY、WSL2、`nohup` 或忽略 SIGHUP 的结果不能替代本项。
+
+## 4. 权威状态
 
 | 状态                                             | 唯一所有者                                       | 边界                                 |
 | ------------------------------------------------ | ------------------------------------------------ | ------------------------------------ |
+| 产品根、配置与路径校验                           | `production/product-config.ts`、`options.ts`     | GUI／CLI 共用同一解析、校验和保存规则 |
+| 实例进程、代次、管理通信与维护锁                 | `production/managed-service/runtime.ts`          | 跨进程校验实例与代次；读写者独占锁   |
 | 项目与 IR 来源字段、按 PI 派生的 Release         | 云龙；连接 owner 持有页面读取快照                | 普通读取复用已绑定目录               |
 | 项目仓库配置、角色、SR、当前材料、文档版本和评审 | `aireq/project-settings.ts`、`aireq/workflow.ts` | UI 重读与页面目录合并后的投影        |
 | 讨论初始模型与追加指令                           | `aireq/agent-models.ts`、`personalization.ts`    | OMP 提供模型，bootstrap 提供追加指令 |
@@ -288,64 +135,63 @@ console.log("离线包验收通过");
 
 服务端校验身份、参数和项目角色，再提交并通知。原生执行绑定对象和会话。材料变化更新当前未确认版本，或在上一版已确认时开启下一版。服务端提供只读文件检查。定版再次校验完整性与格式，通过后在同一事务保存当前全部文件。按需评审绑定发起时的文件快照。
 
-黄区按环境接入真实云龙 CLI 或[独立离线云龙 CLI](clouddragon-cli.md#家庭开发机)，共用进程输出解析和数据校验。角色、材料及项目仓库配置由 AIReq 工作流维护。
-
-云龙读取合并并发请求，完成后的结果共享 3 秒。项目可以包含多个需求域，评论定位保留并使用各 IR 自己的需求域。连接 owner 按工号、客户端和可选 `pageId` 保留页面快照，最后一个连接断开后仍可在 30 分钟内复用；没有 `pageId` 的快照只属于当前连接。首次普通读取可取得部分成功的目录，刷新必须等项目目录及所有 IR 列表完整成功才替换该页快照。刷新在途、失败或其他页面刷新均不更换本页普通读取的目录，本地材料和配置仍反映当前事实。
+## 5. 业务实现与数据隔离
 
 ### 业务数据与材料
 
 项目需求总数包括未分配 PI 的 IR；Release 仅由当前目录中的 IR 按 PI 归组，并统计其中状态为「完成」和正式需求正文至少定版过一次的需求数。后续草稿不撤销「曾定版」统计，同一 IR 不重复计数。
 
-专用测试项目与 IR 由隔离的云龙依赖提供，工作台不增删项目。IR 增删仅在独立离线云龙中验收，正式删除接口待正式确认。角色、材料、文档版本和既有项目的仓库配置由业务操作维护。确认快照保存正文、摘要和大小；依赖清单使用纯 JSON，由右侧文档区按对应版本绘制依赖图。
+专用测试项目与 IR 由隔离的云龙依赖提供，工作台不增删项目。IR 增删仅在独立离线云龙中验收，正式删除接口待正式确认。角色、材料、文档版本和既有项目的仓库配置由业务操作维护。确认快照保存正文、摘要和大小；依赖清单使用纯 JSON，由右侧文档区按对应版本绘制依赖图。云龙读取合并并发请求，完成结果共享 3 秒；项目可以包含多个需求域，评论定位保留各 IR 自己的需求域。连接 owner 按工号、客户端和可选 `pageId` 保留页面快照，最后一个连接断开后仍可在 30 分钟内复用；没有 `pageId` 的快照只属于当前连接。首次普通读取可取得部分成功的目录，刷新必须等项目目录及所有 IR 列表完整成功才替换该页快照。
 
-## 3. 当前实现能力
+### 团队会话、个人会话与文件交付
 
-- AIReq 在本区 SQLite 持久化材料、版本、角色和配置。模型目录来自 OMP 投影。
-- 两个讨论入口与按需评审使用真实 OMP 执行，评审报告通过发起评审的对话投影展示。
-- 原生会话提供握手、快照、增量、分页、命令决定查询、草稿退回确认与附件事务。AIReq 与 `/chat` 采用同一规则引导当前执行、按目标停止，并将尚未交付的输入退回原发送者草稿。AIReq 业务材料和聊天回复分别提交。详见[聊天命令和会话配置](../../openspec/specs/aireq-conversation/spec.md#requirement-聊天命令和会话配置)。
-- AIReq 讨论使用原生 `requirements`；个人 Chat 沿用普通聊天默认行为，选模意图由 OMP 决定是否接纳。请求范围见[公开契约](../../openspec/specs/aireq-contract-design/spec.md#requirement-2-原生-agent-精确公开成员)，不以 accepted 或空目录掩盖错误。
-- File 只读已公开的材料与 Skill 文件；Project 提供按业务目标定位的项目树及会话目录解析，不提供通用宿主目录浏览。
-- 思考、Todo 和子代理记录来自 OMP 实际执行。Web 不公开桌面 Agent 进程或独立会话生命周期控制。
+- AIReq 在本区 SQLite 持久化材料、版本、角色和配置；模型目录来自 OMP 投影。需求、方案讨论与评审使用真实 OMP 执行，记录在本区 `omp-sessions/aireq/` 下；自由讨论使用独立团队作用域和 `omp-sessions/discussion/`，固定工作目录 `discussion/`，通过工号连接下的团队会话公开方法恢复、续写和停止，不读取或混入个人 TUI 历史。团队记录按操作者归因，切换区域不会串用。
+- 原生会话提供握手、快照、增量、分页、命令决定查询、草稿退回确认与附件事务。Web 与宿主按当前执行目标和规则引导执行，将尚未交付的输入退回原发送者草稿；窗口关闭或设备断开不取消已接纳的后台任务。思考、Todo 和子代理记录来自 OMP 实际执行；Web 不公开桌面 Agent 进程或独立会话生命周期控制。既有技能由原生会话或工作区的 OMP 目录提供，Web 不提供私有制作、预览及发布流程。
+- 文件交付是普通聊天的工具扩展：宿主只在 OMP Chat 和 AIReq 自由讨论的根会话通过 OMP SDK 注册 `publish_file` 与交付指令，需求、方案和评审不加载该工具。原生会话服务按产品实例和会话保存不可变副本并登记归属，Web 只投影文件名、大小和发布标识，从 `GET /api/v1/chat/files/{id}` 下载；删除会话立即删除该会话副本，链接与重启后失效，不影响源文件、其他会话副本或已下载文件。OMP Chat 保留团队模式、个人角色与提供商额度界面；AIReq 不提供这些个人入口，团队全局模型与提供商配置只允许管理员按版本读写，普通成员只能临时切换当前会话模型。
 
-既有技能由原生会话或工作区的 OMP 目录提供，Web 不提供私有制作、预览及发布流程。已发布的技能文件保留。
+### 定版交接与红区依据
 
-## 4. HTTP、资源与访问控制
+- 黄区工作流在定版事务中登记待发送代次，提交后唤醒交接发送者；另有每五分钟的全量目录交接和手动交接。每次发送读取完整目录和各 IR 最近一次已定版快照，草稿不进入正文；缺项目或已定版快照不可读时整包拒绝。发送使用独立递增序号与不可变唯一文件名 `aireq-transfer-<序号>-<摘要>.json`；发送意图、未决包和回执保存在本区 SQLite。串行发送者合并自动触发，仅清除已覆盖代次，期间新的定版不会丢失。
+- 公司黄区通过 GreeneTrans 适配器提交不可变包，按提交后连续日志中唯一文件名的 `STOR` 与完整 `226 Transfer complete.` 判断发送确认；进程退出、同名历史、日志轮换或无法唯一关联都不能算确认。明确失败自动重试；结果未知时先按原编号核对日志区间，不盲重放外部写入，下一轮可用新编号发送最新全量包。家庭黄区在本机共享 `exchange/` 目录原子发布交接包，由红区自动扫描。接收方显示接纳、导入和落地状态，黄区发送成功不代表红区已接收。正式 GreeneTrans 命令与日志形状及未验证范围见[黄区向红区传送文件](greenetrans-client.md)。
+- 红区扫描前先恢复本区已有暂存状态；重复同包无副作用，同号异摘要拒绝，迟到包不回退水位；完整校验后可跳过中间版本。只有带定版依据的正文才更新需求依据；仅目录或不能确认定版的正文不能开始正式方案编写或定版。依据标识绑定项目、IR、黄区定版号与正文摘要；开发显式核对后才能基于新依据编写或定版，旧核对不能代替新版本核对，重复接收同版不撤销核对。方案写入与定版事务重新检查最新依据、投递、核对状态、角色与材料快照，历史版本不随新依据漂移；不自动改写、删除或重生成已有方案。云龙删除 IR 后的完整目录交接只将其移出红区当前列表，不删除本区已有设计、测试方案、历史版本和讨论。
+- 黄区与红区各持有自己的 SQLite、工作目录、业务会话和交接目录；红区恢复与导入结果不依赖黄区回传。家庭模式两区共用产品根内的交换目录但各有独立数据目录；开发联调把黄区写入共享 `.zcode-runtime/dev/exchange`，由红区自动读取或按测试夹具准备。详细业务规则与场景以[决策](../../DECISIONS.md)及[变更规格](../../openspec/changes/split-aireq-and-omp-chat/specs/product-deployment/spec.md)为准。
+
+## 6. HTTP、资源与访问控制
 
 | 接入面                          | 当前行为                                                                                                                                                                                               |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/`、`/chat`                    | 静态托管的 AIReq 与聊天页面，不要求登录、部署令牌或认证 cookie                                                                                                                                         |
-| `/ws`                           | 校验工号、客户端业务身份及可选 `pageId`；不校验部署令牌，仅二进制 Channel RPC，文本消息以 1003 关闭                                                                                                    |
-| `/ws/chat`                      | 校验 UUID `clientId`；不校验部署令牌，仅限聊天公开方法，不按用户或网络来源准入，使用同一二进制协议                                                                                                                                   |
+| `/`（各产品独立） | AIReq 与 OMP Chat 各自静态托管本产品单页；不要求登录、部署令牌或认证 cookie。工作台只支持桌面浏览器，个人聊天支持电脑／手机浏览器与安卓同源页面 |
+| `/chat`、`/chat/` | 旧双入口已移除：静态回退前返回 404，不重写到任一产品首页 |
+| `/ws` | 仅 AIReq 注册；校验工号、客户端业务身份及可选 `pageId`；不校验部署令牌，仅二进制 Channel RPC，文本消息以 1003 关闭。自由讨论经同一工号连接下的团队作用域，不借用匿名个人通道 |
+| `/ws/chat` | 仅 OMP Chat 注册；校验 UUID `clientId`；不校验部署令牌，仅限个人聊天公开方法，不按用户或网络来源准入，使用同一二进制协议 |
 | `GET /api/v1/client/configs`    | 兼容 HTTP 接口，独立于 RPC 配置服务，当前 Web 不消费。读取 [`config/default.json`](../../config/default.json)，以 `Cache-Control: no-store` 返回 `{code:0,data:{configs:{feedbackUrl:…}}}`；不要求认证 |
-| `GET /api/v1/chat/files/{id}`   | 按发布标识下载本区单个文件副本，返回原文件名、字节长度和附件内容，不缓存。不接受磁盘路径，不要求登录；会话删除后返回 404。双端口使用网页的 `/api` 代理，离线部署直接使用同源端口。 |
-| `POST /api/v1/telemetry/events` | 严格 shared `ui`／`arms` 信封；清洗副本交诊断后返回 202 空响应；非法 JSON／字段 400，内部失败安全 500；不要求认证                                                                                      |
-| 静态托管                        | 配置 staticRoot 后启用；HTML `no-cache`，带内容哈希 assets 一年 immutable，其他资源重新校验；支持 HEAD、br/gzip/identity 与 `Vary: Accept-Encoding`                                                    |
-| SPA fallback                    | 不覆盖 `/api/` 或 `/ws` 及其子路由；拒绝目录穿越、盘符路径及 `.map`；没有可接受编码返回 406                                                                                                            |
+| `GET /api/v1/chat/files/{id}`   | 按本产品实例与会话副本标识下载单个已发布文件，返回原文件名、字节长度和附件内容，不缓存；不接受磁盘路径，不要求登录；会话删除后返回 404。双端口开发使用网页 `/api` 代理，成品单端口同源访问 |
+| `POST /api/v1/telemetry/events` | 严格 shared `ui`／`arms` 信封；清洗副本交诊断后返回 202 空响应；非法 JSON／字段 400，内部失败安全 500；不要求认证 |
+| 静态托管                        | 配置 staticRoot 后启用；HTML `no-cache`，带内容哈希 assets 一年 immutable，其他资源重新校验；支持 HEAD、br/gzip/identity 与 `Vary: Accept-Encoding` |
+| SPA fallback                    | 不覆盖 `/api/` 或 `/ws` 及其子路由；拒绝 `chat` 旧路径、目录穿越、盘符路径及 `.map`；没有可接受编码返回 406 |
 
-浏览器标签页图标由 `packages/web/index.html` 内嵌 PNG 提供，静态发布目录不提供根路径的 `favicon.ico` 文件。
+浏览器标签页图标由各产品 `index.html` 内嵌 PNG 提供，静态发布目录不提供根路径的 `favicon.ico` 文件。只读材料摘要和大小取自实际正文的 UTF-8 字节。遥测 202 仅表示本服务诊断接纳，不表示第三方上传或持久化；无公开读取和重试队列。文件媒体返回字节或浏览器可达 URL，不能把服务器磁盘路径／`file://` 放入浏览器资源地址；跨源资源需 CORS，HTTPS 页面不能混用 HTTP 媒体。
 
-只读材料摘要和大小取自实际正文的 UTF-8 字节。
+服务使用 `createHttpServer` 按监听地址绑定；HTTP 与 WebSocket 不校验请求的 `Host`、`Origin` 或部署令牌。每条 WebSocket 独占 socket、协议、ChannelServer、固定身份 facade 和连接作用域；关闭只释放连接资源和订阅，不销毁共享业务所有者。HTTP 层不复制业务或重放账本；server 返回可由调用者 `stop()` 的 Bun server。页面、HTTP/API 与 WebSocket 的网络可达性由部署路由与防火墙约束；浏览器端按同源连接，AIReq 继续执行工号白名单和业务权限检查。在线名单记录接入进程看到的实际 TCP 对端；根开发启动器为 Vite 与后端生成同实例的转发凭据，外部反代接入时显示代理地址，不读 `X-Forwarded-For`；内部凭据不参与用户登录或 TUI 历史范围判断。身份来源、重连与回执见[连接身份](../../openspec/specs/aireq-connection-identity/spec.md)。
 
-遥测 202 仅表示本服务诊断接纳，不表示第三方上传或持久化；无公开读取和重试队列。文件媒体返回字节或浏览器可达 URL，不能把服务器磁盘路径／`file://` 放入浏览器资源地址；跨源资源需 CORS，HTTPS 页面不能混用 HTTP 媒体。
+## 7. 开发、测试与源码依据
 
-应用的监听地址、端口和工作目录取自所选启动文件，不由终端环境或 `.env` 覆盖。离线包的静态资源始终来自内嵌清单。
+开发与自动化验收使用同一真实 OMP SDK 和隔离的应用数据、OMP 配置及工作目录；模型请求只走本地 VidaiMock，云龙使用隔离的真实 CLI 或独立离线 mock CLI。浏览器验收启动隔离的 AIReq 黄区、红区和 OMP Chat 三个实例（动态端口避开 `9332–9337`），从各产品根路径验证，不把个人聊天挂到 AIReq 路径。后端 ST 自动模式在动态回环端口启动同样的隔离实例；外部模式要求显式 `ST_BASE_URL`、`ST_RED_BASE_URL`、`ST_CHAT_BASE_URL` 且端口不冲突。详见[测试说明](../testing/unit-test-quality.md)。
 
-页面、HTTP/API 与 WebSocket 的网络可达性由部署路由与防火墙约束。静态资源宿主与 Vite 入口均不限制请求 Host；服务端不因 Origin 拒绝请求。浏览器端仍按同源连接，AIReq 继续执行工号白名单和业务权限检查。详情见[连接身份](../../openspec/specs/aireq-connection-identity/spec.md#requirement-1-身份来源)及[发布边界](../../openspec/specs/aireq-contract-design/spec.md#requirement-发布边界)。
+- `packages/server/src/production/entry-aireq.ts`、`entry-omp-chat.ts`、`aireq-host.ts`、`chat-host.ts`、`host.ts`：产品入口、宿主装配与生命周期。
+- `packages/server/src/production/options.ts`、`product-config.ts`：产品根、环境变量、配置解析与路径校验。
+- `packages/server/src/production/managed-service/`：管理 CLI、本机通信、监督进程与工作进程。
+- `packages/server/src/production/maintenance/`：备份、恢复、黄区水位核对与诊断包。
+- `packages/server/src/aireq/http.ts`、`packages/server/src/chat/http.ts`、`packages/server/src/http.ts`：产品公开面与共享 HTTP/WebSocket 宿主。
+- `packages/server/src/aireq/handoff-queue.ts`、`handoff-sender.ts`、`greene-transfer.ts`、`zone-receiver.ts`：定版触发的交接队列、发送者、公司工具适配器与红区接收。
+- `packages/server/src/aireq/clouddragon.ts`：云龙 CLI 调用、返回校验与业务投影；精确原生契约见 `packages/services/src/zcode-agent/zcodeAgent.ts` 与 `packages/shared/src/zcode-protocol-v4/`。
+- 产品发布壳生成见 `scripts/build-production.ts`、`scripts/build-production-entry.ts`；Windows 安装与管理程序源码见 `scripts/windows/`。
 
-在线名单记录接入进程看到的实际 TCP 对端。根启动命令为 Vite 与后端生成同实例的临时转发凭据；Vite 用套接字对端覆盖内部地址头，后端验证该凭据后再采用此地址。外部反代接入时显示代理地址；不读 `X-Forwarded-For`。内部凭据仅校验地址来源，不参与用户登录或本机 TUI 历史范围判断。
+## 8. 交付与验证边界
 
-## 5. 数据隔离与联调
+正式交付物只有 AIReq Windows x64 离线安装 EXE、AIReq Linux x64 离线 ZIP、OMP Chat Windows x64 离线安装 EXE 和随 OMP Chat 发布的 Android APK。以下区分已有实际证据与仍需验收的外部条件；源码构建、静态检查、自动化测试和本地替身不代替成品证据：
 
-黄区与红区各持有自己的 SQLite、工作目录、业务会话和交接目录。需求共创列配置按工号保存；工作流向已配置项目的共享文档目录发布当前材料。业务角色仍由工作流校验；工号是连接自报的业务身份标识，`clientId` 不是凭据。不变更现有部署网络安全、OMP 配置或账号凭据规则。
-
-黄区向红区手动全量同步在接纳时固定该页已加载的目录，没有目录则拒绝；提交给传输端口时读取各 IR 最新已定版需求快照，不发送草稿或草稿元数据。每 5 分钟的自动任务读取云龙目录，不替换页面快照，与手动任务串行。红区按项目组 ID 和 IR 业务号导入交接文件，缺少随附正文不删除文件，导入副本不覆盖红区自有文件。不提供额外红区 RPC、持久交接队列或跨重启 exactly-once 保证。
-
-开发与自动化验收使用同一后端、真实 OMP SDK 和隔离的应用数据、OMP 配置及工作目录。模型请求使用官方本地 VidaiMock；所需云龙依赖可选隔离的真实 CLI 或独立离线 mock CLI。浏览器验收使用真实浏览器，不能以替换页面或服务实现代替。详见[测试说明](../testing/unit-test-quality.md)。
-
-## 6. 源码依据
-
-- `packages/server/src/production/entry.ts`：服务入口。
-- `packages/server/src/http.ts`：`publicMembers`、`setupChannelServer`、`createHttpServer`。
-- `packages/server/src/aireq/clouddragon.ts`：云龙 CLI 调用、返回校验与业务投影。
-- `packages/server/src/aireq/native-business.ts`：AIReq 业务会话与原生执行的绑定。
-- 精确原生契约：`packages/services/src/zcode-agent/zcodeAgent.ts`、`packages/shared/src/zcode-protocol-v4/`。
+- **已验证的 Windows 成品能力**：两款安装 EXE（内嵌 OMP SDK `19.8.6`、Bun `1.5.0`）已在普通用户账号下通过无交互 CLI 完成各自全新安装；登录自启后的实际运行状态与各自根路径 `/` 页面正常，对应同机独立全新安装与登录自启后的同时运行。两者以独立安装、产品根、端口和自启登记分别管理，可分别启停。
+- **已验证的 Linux 成品能力**：AIReq Linux x64 离线 ZIP（内嵌 OMP SDK `19.8.6`、Bun `1.5.0`）在 CentOS `7.9` WSL2 普通非 root 账号中实际通过内嵌 SDK 会话租约自检、前后台运行、本地伪终端（PTY）、手动备份与恢复及诊断导出；该结果不代表现场 SSH、NFS 或目标服务器验收。
+- **未验证与外部限制**：公司正式云龙、实际 GreeneTrans 单向投递的日志关联和红区落点尚未验收（家庭目录交接与离线云龙仅证明业务逻辑）；Linux 现场 CentOS 7 服务器、真实 NFS 挂载与文件锁、目标 CPU／内核、关闭终端或断开 SSH 后的存活及宿主重启后人工拉起尚未现场验证；Android 实机安装、局域网／远程连接、后台与锁屏提醒和文件下载尚未验收；Windows 图形安装界面、升级／修复／卸载回滚、注销／锁屏／托盘、内存统计和家庭双区完整流程等未列入已取得证据的场景，仍须按真实会话验收。
+- 发布验收按渠道记录通过、失败和未验证项，不以重新构建的其他包或另一平台结果替代；未通过的成品不发布，未取得证据的场景不标为通过。任务进度与验收证据见[变更任务表](../../openspec/changes/split-aireq-and-omp-chat/tasks.md)。

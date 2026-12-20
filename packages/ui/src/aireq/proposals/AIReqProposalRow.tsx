@@ -14,9 +14,11 @@ import {
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@/components/ui/button.js";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
-import { useAIReq } from "../AIReqContext.js";
+import { useAIReq, useAIReqProposalPageActions } from "../AIReqContext.js";
 import { hasDevelopmentOrTestingRole, type AIReqRequirementGroup } from "../contract.js";
 import { primaryDiscussionAgent } from "../proposalRoutes.js";
+import { solutionReadOnlyReason } from "./solution-discussion.js";
+import { AIReqProposalDwell } from "./AIReqProposalDwell.js";
 import { useAIReqSidePane } from "../side-pane/AIReqSidePaneContext.js";
 import { AIReqCopyDocumentLinkButton } from "./AIReqCopyDocumentLinkButton.js";
 import {
@@ -27,7 +29,6 @@ import { AIReqProposalDetails, AIReqProposalText } from "./AIReqProposalText.js"
 import { AIReqIRCellEdit, AIReqIRFieldEditor, AIReqIRQuickEdit } from "./AIReqIRFieldEditor.js";
 import { useAIReqDataSource } from "../data-source.js";
 import {
-  formatProposalDwellTime,
   proposalColumns,
   proposalDate,
   proposalDwellTime,
@@ -107,7 +108,14 @@ export function AIReqProposalRow({
     primaryAgent === "requirements" &&
     item.sessions.some((session) => session.phase === "solution");
   const requirementsLabel = zh ? "讨论需求" : "Discuss requirements";
-  const solutionLabel = zh ? "讨论方案" : "Discuss solution";
+  const handoff = useAIReqProposalPageActions()?.handoff;
+  const solutionReason =
+    !item.basis?.landed && (primaryAgent === "solution" || hasAlternateSolution || handoff?.value?.zone === "red")
+      ? solutionReadOnlyReason(item.basis, zh)
+      : undefined;
+  const solutionLabel = solutionReason
+    ? zh ? "查看方案讨论" : "Read solution discussion"
+    : zh ? "讨论方案" : "Discuss solution";
   const primaryLabel = primaryAgent === "solution" ? solutionLabel : requirementsLabel;
   const documentsLabel = zh ? "查看文档" : "View documents";
   const detailsLabel = zh ? "查看需求详情" : "View requirement details";
@@ -123,27 +131,7 @@ export function AIReqProposalRow({
   const locale = zh ? "zh-CN" : "en-US";
   const elapsed = dwellPlacement && proposalDwellTime(item, now);
   const longest = elapsed !== undefined && item.process !== "完成" && elapsed === longestDwell;
-  const dwell = (
-    <span
-      data-longest-stay={longest ? "" : undefined}
-      className={longest ? "font-bold tabular-nums text-primary" : "tabular-nums"}
-      title={
-        longest
-          ? zh
-            ? "当前结果中未完成需求的最长停留时间"
-            : "Longest in current status among matching open IRs"
-          : zh
-            ? "从进入当前进展起算"
-            : "Elapsed time in the current status"
-      }
-    >
-      <span className="sr-only">
-        {zh ? "停留时间 " : "Time in status "}
-        {longest && (zh ? "（最长）" : "(longest) ")}
-      </span>
-      {elapsed === undefined ? "—" : formatProposalDwellTime(elapsed, zh)}
-    </span>
-  );
+  const dwell = <AIReqProposalDwell elapsed={elapsed} longest={longest} zh={zh} />;
   const stageValue = item.process ? (
     <span data-aireq-theme-stage={item.process}>{proposalProcessLabel(item.process, zh)}</span>
   ) : (
@@ -328,7 +316,7 @@ export function AIReqProposalRow({
               </AIReqProposalDetails>
             )}
             {primaryAgent && (
-              <ControlHintTooltip title={primaryLabel}>
+              <ControlHintTooltip title={primaryLabel} description={primaryAgent === "solution" ? solutionReason : undefined}>
                 <Button
                   type="button"
                   variant="ghost"
@@ -349,7 +337,7 @@ export function AIReqProposalRow({
                 </Button>
               </ControlHintTooltip>
             )}
-            <ControlHintTooltip title={documentsLabel}>
+            <ControlHintTooltip title={documentsLabel} description={!primaryAgent ? solutionReason : undefined}>
               <Button
                 type="button"
                 size="icon"
@@ -433,6 +421,7 @@ export function AIReqProposalRow({
                     size="lg"
                     variant="ghost"
                     aria-label={`${solutionLabel} · ${item.title}`}
+                    title={solutionReason}
                     className="w-full justify-start gap-2"
                     onClick={() => {
                       setActionsOpen(false);

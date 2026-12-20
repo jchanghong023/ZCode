@@ -1,15 +1,15 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 import {
   AIREQ_ROLE_ADMINISTRATOR,
   type AIReqRequirementListSyncReceipt,
 } from "@zcode/services/aireq";
+import { fileTransfer } from "../../packages/server/src/aireq/handoff-sender.js";
 import { sharedPublicationPrefix } from "../../packages/server/src/aireq/project-files.js";
 import { openProduction } from "../../packages/server/src/aireq/production-store.js";
 import type { RequirementListSnapshot } from "../../packages/server/src/aireq/requirement-list-transfer.js";
@@ -30,19 +30,38 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
   const firstTransfer = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const published: RequirementListSnapshot[] = [];
-  const receipt: AIReqRequirementListSyncReceipt = {
-    status: "completed",
-    projectCount: 1,
-    count: 1,
-    documentCount: 1,
-  };
+  const secondConfirmationTransfer = Promise.withResolvers<void>();
+  const releaseSecondConfirmation = Promise.withResolvers<void>();
+  const fourthVersionTransfer = Promise.withResolvers<AIReqRequirementListSyncReceipt>();
+  const failedTimerTransfer = Promise.withResolvers<AIReqRequirementListSyncReceipt>();
+  const retriedTimerTransfer = Promise.withResolvers<AIReqRequirementListSyncReceipt>();
+  const transfer = fileTransfer(store);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const service = new AIReqService({
-    async publish(snapshot) {
-      published.push(snapshot);
-      if (published.length === 1) {
+    async publish(snapshot, options) {
+      const attempt = published.push(snapshot);
+      if (attempt === 1) {
         firstTransfer.resolve();
         await release.promise;
+      } else if (attempt === 3) {
+        secondConfirmationTransfer.resolve();
+        await releaseSecondConfirmation.promise;
       }
+      if (attempt === 3 || attempt === 5) {
+        const offline = join(root, "offline-exchange");
+        await rename(store.exchange, offline);
+        let receipt: AIReqRequirementListSyncReceipt;
+        try {
+          receipt = await transfer.publish(snapshot, options);
+        } finally {
+          await rename(offline, store.exchange);
+        }
+        if (attempt === 5) failedTimerTransfer.resolve(receipt);
+        return receipt;
+      }
+      const receipt = await transfer.publish(snapshot, options);
+      if (attempt === 4) fourthVersionTransfer.resolve(receipt);
+      if (attempt === 6) retriedTimerTransfer.resolve(receipt);
       return receipt;
     },
   });
@@ -171,30 +190,19 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       queuedPage,
     );
     expect(validation.issues).toEqual([]);
-    await service.call(
-      identity,
-      "command",
-      [
-        {
-          type: "confirmDocumentVersion",
-          ...target,
-          snapshot: validation.snapshot,
-          operationId: "confirm-handoff-v1",
-        },
-        {},
-        0,
-      ],
-      queuedPage,
-    );
-
+    const confirmation = {
+      type: "confirmDocumentVersion",
+      ...target,
+      snapshot: validation.snapshot,
+      operationId: "confirm-handoff-v1",
+    } as const;
+    const confirmed = await service.call(identity, "command", [confirmation, {}, 0], queuedPage);
+    // 在第一笔手动请求之前，成功事务已经唤醒真实队列。
+    await firstTransfer.promise;
+    expect(readEntry(published[0]!)?.requirementsMarkdown).toBe(earlierBody);
+    await expect(service.call(identity, "command", [confirmation, {}, 0], queuedPage))
+      .resolves.toEqual(confirmed);
     pending.push(service.call(identity, "proposals.syncToRedZone", [], earlierPage));
-    await Promise.race([
-      firstTransfer.promise,
-      pending[0]!.then(() => {
-        throw new Error("第一轮没有进入传输端口。");
-      }),
-    ]);
-    pending.push(service.call(identity, "proposals.syncToRedZone", [], queuedPage));
     await promisify(execFile)(
       process.execPath,
       [
@@ -212,32 +220,15 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       { env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: cloudDragonDb } },
     );
     await writeFile(documentPath, currentBody);
-    // 目录缓存窗口未在源码中导出，固定等待会在慢机器上假失败；轮询到服务端事实为止。
-    const refreshed = await (async () => {
-      const deadline = Date.now() + 30_000;
-      for (;;) {
-        await service.call(
-          identity,
-          "projects.refreshSnapshot",
-          [{ projectId: target.projectId }],
-          queuedPage,
-        );
-        const details = await service.call(
-          identity,
-          "readRequirementDetails",
-          [target],
-          queuedPage,
-        );
-        if (details.description === refreshedDescription) return details;
-        if (Date.now() >= deadline) throw new Error("ST 超时：目录刷新未越过缓存窗口");
-        await setTimeout(100);
-      }
-    })();
+    await service.call(identity, "projects.refreshSnapshot", [{ projectId: target.projectId }], earlierPage);
+    const refreshed = await service.call(identity, "readRequirementDetails", [target], earlierPage);
     expect(refreshed.description).toBe(refreshedDescription);
     expect(published).toHaveLength(1);
 
     release.resolve();
-    expect(await Promise.all(pending)).toEqual([receipt, receipt]);
+    expect(await Promise.all(pending)).toEqual([
+      expect.objectContaining({ status: "confirmed", sequence: 2 }),
+    ]);
     expect(published.map((snapshot) => readEntry(snapshot)?.source.description)).toEqual([
       original.description,
       original.description,
@@ -312,6 +303,18 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       } finally {
         store.db.exec("DROP TRIGGER reject_business_receipt");
       }
+      // 在原回执已写入之后让交接意图写入失败：定版、回执和发送必须一起回滚。
+      store.db.exec(`CREATE TRIGGER reject_handoff_intent BEFORE INSERT ON records
+        WHEN NEW.name = 'outgoing-intent'
+        BEGIN SELECT RAISE(ABORT, '${secret}'); END`);
+      try {
+        await expect(service.call(identity, "command", [faultConfirm, {}, 0], queuedPage))
+          .rejects.toThrow(secret);
+        expect(store.get("workflow")).toEqual(oldWorkflow);
+        expect(published).toHaveLength(2);
+      } finally {
+        store.db.exec("DROP TRIGGER reject_handoff_intent");
+      }
 
       // 直接结算真实登记记录，验证事务失败，不启动模型或替换原生执行器。
       const { review } = withAIReqIdentity(identity, () =>
@@ -376,16 +379,115 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
       ],
       queuedPage,
     );
-    await service.call(identity, "proposals.syncToRedZone", [], queuedPage);
-    expect(readEntry(published.at(-1)!)?.requirementsMarkdown).toBe(currentBody);
-    expect(readEntry(published.at(-1)!)?.irDocument).toMatchObject({
+    await secondConfirmationTransfer.promise;
+    expect(readEntry(published[2]!)?.requirementsMarkdown).toBe(currentBody);
+    expect(readEntry(published[2]!)?.irDocument).toMatchObject({
       version: 2,
       lastConfirmedVersion: 2,
     });
+    const thirdBody = "# 上一轮传输期间的定版正文\n";
+    await writeFile(documentPath, thirdBody);
+    const thirdValidation = await service.call(identity, "validateDocumentVersion", [target], queuedPage);
+    const third = await service.call(identity, "command", [{
+      ...confirmation,
+      snapshot: thirdValidation.snapshot,
+      operationId: "confirm-handoff-v3",
+    }, {}, 0], queuedPage);
+    expect(third.receipt.status).toBe("completed");
+    const fourthBody = "# 合并期间最后确认的正文\n";
+    await writeFile(documentPath, fourthBody);
+    const fourthValidation = await service.call(identity, "validateDocumentVersion", [target], queuedPage);
+    const fourth = await service.call(identity, "command", [{
+      ...confirmation,
+      snapshot: fourthValidation.snapshot,
+      operationId: "confirm-handoff-v4",
+    }, {}, 0], queuedPage);
+    expect(fourth.receipt.status).toBe("completed");
+    expect(published).toHaveLength(3);
+    releaseSecondConfirmation.resolve();
+    expect(await fourthVersionTransfer.promise).toMatchObject({ status: "confirmed", sequence: 4 });
+    expect(store.get("outgoing-receipt:3")).toMatchObject({ status: "failed", sequence: 3 });
+    expect(readEntry(published[3]!)).toMatchObject({
+      requirementsMarkdown: fourthBody,
+      irDocument: { version: 4, lastConfirmedVersion: 4 },
+    });
+    expect(published.map((snapshot) => readEntry(snapshot)?.irDocument?.version)).toEqual([1, 1, 2, 4]);
+
+    // 仅推进服务的五分钟时钟。失败完成后不发任何写请求，下一周期自行补发。
+    const period = 5 * 60_000;
+    await vi.advanceTimersByTimeAsync(period - 1);
+    expect(published).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await failedTimerTransfer.promise).toMatchObject({ status: "failed", sequence: 5 });
+
+    let disconnect!: () => void;
+    const firstConnection = service.bindCataloguePage(identity, "handoff-status", (close) => { disconnect = close; });
+    const failed = await service.call(identity, "handoff.readStatus", [], firstConnection);
+    expect(failed).toMatchObject({
+      zone: "yellow", status: "failed", sequence: 5, updatedAt: expect.any(Number),
+      reason: "无法写入交接包。",
+    });
+    disconnect();
+    let disconnectAgain!: () => void;
+    const reconnected = service.bindCataloguePage(identity, "handoff-status", (close) => { disconnectAgain = close; });
+    try {
+      await expect(service.call(identity, "handoff.readStatus", [], reconnected)).resolves.toEqual(failed);
+      expect(published).toHaveLength(5);
+      await vi.advanceTimersByTimeAsync(period);
+      expect(await retriedTimerTransfer.promise).toMatchObject({ status: "confirmed", sequence: 6 });
+      await expect(service.call(identity, "handoff.readStatus", [], reconnected)).resolves.toMatchObject({
+        zone: "yellow", status: "confirmed", sequence: 6, documentCount: 1,
+      });
+      expect(readEntry(published[5]!)).toMatchObject({
+        requirementsMarkdown: fourthBody,
+        irDocument: { version: 4, lastConfirmedVersion: 4 },
+      });
+    } finally {
+      disconnectAgain();
+    }
+
+    // 在旧页面仍有 IR 时，从更新的完整目录交接删除，再禁止旧页面把 IR 送回。
+    await promisify(execFile)(
+      process.execPath,
+      ["scripts/mock-clouddragon/cli.mjs", "--project", target.projectId,
+        "ir", "delete", draftOnly.irId, "--domain", "900007"],
+      { env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: cloudDragonDb } },
+    );
+    await service.call(identity, "projects.refreshSnapshot", [{ projectId: target.projectId }], earlierPage);
+    await service.call(identity, "proposals.syncToRedZone", [], earlierPage);
+    expect(readEntry(published[6]!, draftOnly)).toBeUndefined();
+    await expect(service.call(identity, "proposals.syncToRedZone", [], queuedPage))
+      .rejects.toThrow("较新的完整目录已交接，请刷新项目后重试全量同步。");
+    expect(published).toHaveLength(7);
+
+    // 停止接受新传输后留下定版意图，新服务启动无需浏览器操作就恢复。
+    service.pauseHandoff();
+    const fifthBody = "# 恢复后应发送的定版正文\n";
+    await writeFile(documentPath, fifthBody);
+    const fifthValidation = await service.call(identity, "validateDocumentVersion", [target], earlierPage);
+    await service.call(identity, "command", [{
+      ...confirmation,
+      snapshot: fifthValidation.snapshot,
+      operationId: "confirm-handoff-v5",
+    }, {}, 0], earlierPage);
+    await service.stopHandoff();
+    expect(published).toHaveLength(7);
+    const restarted = new AIReqService({
+      publish(snapshot, options) {
+        published.push(snapshot);
+        return transfer.publish(snapshot, options);
+      },
+    });
+    await restarted.stopHandoff();
+    expect(published).toHaveLength(8);
+    expect(readEntry(published[7]!)?.requirementsMarkdown).toBe(fifthBody);
   } finally {
     release.resolve();
+    releaseSecondConfirmation.resolve();
     await Promise.allSettled(pending);
+    await service.stopHandoff(true);
     store.db.close();
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   }

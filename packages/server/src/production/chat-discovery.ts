@@ -22,15 +22,17 @@ export function startChatDiscovery(host: string, webPort: number, dataRoot: stri
     .digest("hex")
     .slice(0, 32);
   const socket = createSocket("udp4");
-  let closed = false;
+  let closing: Promise<void> | undefined;
   const stop = () => {
-    if (closed) return;
-    closed = true;
-    socket.close();
+    if (closing) return closing;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    closing = promise;
+    socket.close(resolve);
+    return closing;
   };
 
   socket.on("message", (payload, peer) => {
-    if (closed || payload.length !== 53) return;
+    if (closing || payload.length !== 53) return;
     const nonce = query.exec(payload.toString("ascii"))?.[1];
     if (!nonce) return;
     const peerBits = ipv4Bits(peer.address);
@@ -59,7 +61,7 @@ export function startChatDiscovery(host: string, webPort: number, dataRoot: stri
       stage: bound ? "operate-socket" : "bind-socket",
       error: diagnosticError(error),
     });
-    stop();
+    void stop();
   });
   socket.bind(discoveryPort).unref();
   return stop;

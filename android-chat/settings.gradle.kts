@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ZCodeChat"
+rootProject.name = "OmpChat"
 include(":app")

@@ -1,5 +1,5 @@
 import { publishedFileDisplaySchema, type ToolCallRow } from "@zcode/shared/zcode-protocol-v4";
-import type { ProductionStore } from "../aireq/contract.js";
+import type { InstanceStore } from "./instance-store.js";
 import { nativeRecord, type OmpRateMessage } from "./omp-native-events.js";
 import { publishFile } from "./published-files.js";
 
@@ -44,7 +44,7 @@ function originalPathArgs(
 }
 
 export function ompPublishFileTool(
-  store: ProductionStore,
+  store: InstanceStore,
   sessionId: string,
   cwd: string,
   messages: () => readonly OmpRateMessage[],

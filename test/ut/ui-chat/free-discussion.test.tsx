@@ -4,20 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FreeDiscussion } from "../../../packages/web/src/chat/FreeDiscussion.js";
 import type { ChatPane } from "../../../packages/web/src/chat/ChatPane.js";
 import { render } from "../support/render.js";
-
-// FreeDiscussion reaches ChatAppearance (via ChatApp's connectionLabels), which
-// captures matchMedia at module load — install a minimal stub before imports run.
-vi.hoisted(() => {
-  const record = globalThis as Record<string, unknown>;
-  record.matchMedia = () => ({
-    matches: false,
-    media: "",
-    onchange: null,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    dispatchEvent: () => true,
-  });
-});
 import { flush, makeFakeConnection } from "./support.js";
 
 // Isolate the sidebar; the pane shows its target and owns a controlled input

@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WebSocketConnectionCloseEvent } from "@zcode/client";
 import { V4_WIRE_PROTOCOL_VERSION } from "@zcode/shared/zcode-protocol-v4";
 import {
-  getWebChatClientId,
+  ChatProtocolMismatchError,
   initializeChatConnection,
   observeAgentConnection,
   useAgentConnection,
   type AgentConnection,
   type ChatConnectionFactory,
 } from "../../../packages/web/src/chat/useAgentConnection.js";
+import { getWebChatClientId } from "../../../packages/web/src/chat/browserConnection.js";
 import { deferred, flush, renderHook } from "./harness.js";
 
 const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -119,12 +120,14 @@ describe("initializeChatConnection 握手", () => {
     const wrongVersion = {
       helloConversationV4: vi.fn(async () => ({
         kind: "hello",
-        protocolVersion: "0",
+        protocolVersion: 0,
         capabilities: {},
       })),
       initializeConversationV4: vi.fn(async () => undefined),
     };
-    await expect(initializeChatConnection("c", result(wrongVersion))).rejects.toThrow();
+    await expect(initializeChatConnection("c", result(wrongVersion))).rejects.toThrow(
+      ChatProtocolMismatchError,
+    );
     expect(wrongVersion.initializeConversationV4).not.toHaveBeenCalled();
 
     const badCapabilities = {
@@ -445,20 +448,6 @@ describe("useAgentConnection 重连状态机", () => {
     const connection = fakeConnection("client-x");
     await act(async () => second.attempts[0]!.result.resolve(connection));
     expect(view.result.connection).toBe(connection);
-    view.unmount();
-  });
-
-  it("默认客户端标识来自持久化存储且跨重渲染稳定", async () => {
-    localStorage.setItem("zcode-web-chat-client", "persisted-id");
-    const { factory, attempts } = controllableFactory();
-    const view = renderHook(
-      (p: { connect: ChatConnectionFactory }) => useAgentConnection(p.connect),
-      { connect: factory },
-    );
-    expect(view.result.clientId).toBe("persisted-id");
-    view.rerender({ connect: factory });
-    expect(view.result.clientId).toBe("persisted-id");
-    expect(attempts).toHaveLength(1);
     view.unmount();
   });
 });

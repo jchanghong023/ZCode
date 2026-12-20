@@ -12,11 +12,16 @@ import {
 import { join } from "node:path";
 import { format } from "node:util";
 import { diagnosticError, setServiceLogWriter, type ServiceLogLevel } from "@zcode/services/logger";
-import { StartupDiagnostics, StartupError } from "./startup-diagnostics.js";
+import { StartupDiagnostics, StartupError, type DiagnosticContext } from "./startup-diagnostics.js";
 
 const limit = 50 * 1024 * 1024;
 const retain = 40 * 1024 * 1024;
-const levels = ["debug", "info", "warn", "error"] as const;
+export const serviceLogLevels = ["debug", "info", "warn", "error"] as const;
+export const serviceLogDiagnosticMarker = "\t@diagnostic=";
+
+export function serviceLogPath(root: string, product: NonNullable<DiagnosticContext["product"]>, level: ServiceLogLevel) {
+  return join(root, "logs", `${level}_${product}.log`);
+}
 
 // 多读一个字节，恰好从完整记录开头截取时不能再丢掉这一条。
 function replaceTail(path: string, temporary: string, size: number, batch: Buffer) {
@@ -53,9 +58,14 @@ function replaceTail(path: string, temporary: string, size: number, batch: Buffe
   renameSync(temporary, path);
 }
 
-export function startServiceLogs(root: string, startup = new StartupDiagnostics("offline")) {
+export function startServiceLogs(
+  root: string,
+  startup = new StartupDiagnostics("offline"),
+  context: DiagnosticContext = {},
+) {
+  const { product = "aireq", zone } = startup.setContext(context);
   const directory = join(root, "logs");
-  const temporary = join(root, ".aireq-log-write.tmp");
+  const temporary = join(root, `.${product}-log-write.tmp`);
   const files = new Map<ServiceLogLevel, string>();
   const pending = new Map<ServiceLogLevel, string[]>();
   let timer: NodeJS.Timeout | undefined;
@@ -67,12 +77,12 @@ export function startServiceLogs(root: string, startup = new StartupDiagnostics(
   try {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     // 仅借用 SQLite 的进程锁，不建表、不写业务库。进程退出后系统自动释放锁。
-    lock = new Database(join(root, ".aireq-log-lock.sqlite"), { create: true });
+    lock = new Database(join(root, `.${product}-log-lock.sqlite`), { create: true });
     lock.exec("PRAGMA busy_timeout=250");
     lock
       .transaction(() => {
-        for (const level of levels) {
-          const path = join(directory, `${level}_aireq.log`);
+        for (const level of serviceLogLevels) {
+          const path = serviceLogPath(root, product, level);
           files.set(level, path);
           closeSync(openSync(path, "a", 0o600));
           const size = statSync(path).size;
@@ -118,9 +128,28 @@ export function startServiceLogs(root: string, startup = new StartupDiagnostics(
   }
 
   setServiceLogWriter((level, prefix, args) => {
-    const line = `${format(prefix, ...args)
+    const raw = format(`${prefix} [product:${product}]${zone ? ` [zone:${zone}]` : ""}`, ...args)
       .replaceAll("\r", "\\r")
-      .replaceAll("\n", "\\n")}\n`;
+      .replaceAll("\n", "\\n")
+      .replaceAll("\t", "\\t");
+    // Explicitly separate structured diagnostic fields from arbitrary human-readable messages.
+    const details = args.at(-1);
+    let metadata = "";
+    if (details && typeof details === "object") {
+      const fields = details as Record<string, unknown>;
+      const { operation, stage, sequence } = fields;
+      const cause = fields.error;
+      const reason = fields.reason ?? (cause && typeof cause === "object" && "reason" in cause ? cause.reason : undefined);
+      if (operation !== undefined || stage !== undefined || reason !== undefined || sequence !== undefined) {
+        metadata = serviceLogDiagnosticMarker + JSON.stringify({
+          operation: typeof operation === "string" ? operation.slice(0, 80) : undefined,
+          stage: typeof stage === "string" ? stage.slice(0, 80) : undefined,
+          reason: typeof reason === "string" ? reason.slice(0, 80) : undefined,
+          sequence: typeof sequence === "number" && Number.isSafeInteger(sequence) ? sequence : undefined,
+        });
+      }
+    }
+    const line = `${raw}${metadata}\n`;
     // 常规批次远小于上限；超长单条单独裁剪，避免截断同批次的其他记录。
     if (characters + line.length >= retain / 3) flush();
     const lines = pending.get(level);

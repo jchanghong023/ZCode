@@ -24,7 +24,9 @@ for (const [zone, agent] of [
   test(`${zone} ${agent}讨论：真实相机预览、取消释放、拍摄只进当前草稿且不自动发送`, async ({
     page,
   }) => {
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [commandIR] : undefined,
+    });
     const chat = await openDiscussion(page, agent, commandIR);
     const messages = chat.timeline.locator("[data-v4-user-input-bubble]");
     await chat.composer.fill("拍照正文");

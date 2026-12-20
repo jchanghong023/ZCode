@@ -521,65 +521,20 @@ test("通用更新在快捷参数后应用，保存显式时间与 nullable 字�
   expect(await show()).toMatchObject({ name: "最终比较报告", labels: null, testingEndTime: null });
 });
 
-test("目录升级只给符合当前进展的历史发布需求补阶段时间，其他项目不受迁移影响", async () => {
-  const release = "gmocklander";
-  const releaseDomain = "900007";
-  const records = [
-    { id: "9000000101", businessNo: ir, domain: releaseDomain, pi: "301", process: "开发" },
-    {
-      id: "9000000102",
-      businessNo: "IR20990101000002",
-      domain: releaseDomain,
-      pi: "301",
-      process: "完成",
-    },
-    {
-      id: "9000000103",
-      businessNo: "IR20990101000003",
-      domain: source,
-      pi: "301",
-      process: "完成",
-    },
-  ];
-  {
-    using db = new Database(database(), { create: true });
-    db.exec("CREATE TABLE catalogue (id INTEGER PRIMARY KEY, data TEXT NOT NULL)");
-    db.query("INSERT INTO catalogue (id, data) VALUES (1, ?)").run(
-      JSON.stringify({
-        projects: [
-          {
-            id: release,
-            name: "Lander开发",
-            domains: [{ id: releaseDomain, name: "Lander 版本交付" }],
-          },
-          { id: project, name: "协作平台开发", domains: [{ id: source, name: "协作平台开发" }] },
-        ],
-        nextSequence: 4,
-        issues: records.map((record) => ({
-          record: { ...record, name: "旧目录验收任务", createDate: "2026-11-01 09:00:00" },
-          projectId: record.domain === releaseDomain ? release : project,
-          comments: [],
-        })),
-      }),
-    );
-  }
-
-  const migrated = await list("--project", release, "--all");
-  expect(migrated.domains[0]?.items).toMatchObject([
-    { businessNo: ir, process: "开发", createDate: "2025-01-31 09:00:00" },
-    {
-      businessNo: "IR20990101000002",
-      process: "完成",
-      createDate: "2025-06-30 09:00:00",
-      completedDate: "2025-06-30 15:00:00",
-    },
+test("首次示例带发布时间和对应进展时间，仍可按完成进展分页", async () => {
+  const lander = await list("--project", "gmocklander", "--all");
+  expect(lander.domains[0]?.items.filter(({ pi }) => pi === "301")).toMatchObject([
+    { process: "完成", createDate: "2025-01-31 09:00:00", completedDate: "2025-01-31 15:00:00" },
+    { process: "完成", createDate: "2025-06-30 09:00:00", completedDate: "2025-06-30 15:00:00" },
   ]);
-  expect(migrated.domains[0]?.items[0]).not.toHaveProperty("completedDate");
-  const unaffected = await show("IR20990101000003");
-  expect(unaffected.createDate).toBe("2026-11-01 09:00:00");
-  expect(unaffected).not.toHaveProperty("completedDate");
-
-  const sailor = await list(
+  const sailor = await list("--project", "gmocksailor", "--all");
+  expect(sailor.domains[0]?.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ piName: "2026.Q4", process: "测试", turnTestTime: expect.any(String) }),
+      expect.objectContaining({ piName: "2026.Q3", process: "完成", completedDate: "2026-08-21 15:00:00" }),
+    ]),
+  );
+  const lastPage = await list(
     "--project",
     "gmocksailor",
     "--process",
@@ -589,14 +544,8 @@ test("目录升级只给符合当前进展的历史发布需求补阶段时间�
     "--page",
     "3",
   );
-  expect(sailor.domains[0]).toMatchObject({ count: 4, total: 24, page: 3, next_page: null });
-  expect(sailor.domains[0]?.items.map(({ process: stage }) => stage)).toEqual([
-    "完成",
-    "完成",
-    "完成",
-    "完成",
-  ]);
-  expect(await list("--project", release, "--all")).toEqual(migrated);
+  expect(lastPage.domains[0]).toMatchObject({ count: 4, total: 24, next_page: null });
+  expect(lastPage.domains[0]?.items.every(({ process: stage }) => stage === "完成")).toBe(true);
 });
 
 test("字段目录把旧门户专属属性列为只读，同批字段校验失败时完整保留旧记录", async () => {

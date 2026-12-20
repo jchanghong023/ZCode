@@ -24,6 +24,11 @@ import type {
   AIReqRequirementComment,
   AIReqProposalTablePreferences,
   AIReqRequirementListSyncReceipt,
+  AIReqHandoffStatus,
+  AIReqAcknowledgeBasisInput,
+  AIReqRequirementBasis,
+  AIReqTeamModels,
+  AIReqTeamModelsInput,
   AIReqCreateRequirementInput,
   AIReqDeleteRequirementInput,
   AIReqRequirementMutationResult,
@@ -95,6 +100,10 @@ export interface AIReqDataSource {
   ): Promise<AIReqRequirementComment>;
   deleteRequirementComment(target: AIReqObjectRef, commentId: string): Promise<null>;
   syncRequirementList(): Promise<AIReqRequirementListSyncReceipt>;
+  readHandoffStatus(): Promise<AIReqHandoffStatus>;
+  acknowledgeBasis(input: AIReqAcknowledgeBasisInput): Promise<AIReqRequirementBasis>;
+  readTeamModels(): Promise<AIReqTeamModels>;
+  updateTeamModels(input: AIReqTeamModelsInput): Promise<AIReqTeamModels>;
   readProposalTablePreferences(): Promise<AIReqProposalTablePreferences | null>;
   saveProposalTablePreferences(
     preferences: AIReqProposalTablePreferences,

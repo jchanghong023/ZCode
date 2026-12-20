@@ -229,7 +229,9 @@ test("黄区需求讨论创建、重开及刷新重连时均运行原生 require
 
 test("红区方案讨论创建、重开及刷新重连时均运行原生 solution", async ({ page }) => {
   test.setTimeout(90_000);
-  await startDiscussionProject(page, "red", project);
+  await startDiscussionProject(page, "red", project, {
+    requirements: [{ id: irId, title: irTitle }],
+  });
   await exerciseDiscussion(page, "方案", "red");
 });
 
@@ -239,7 +241,9 @@ for (const [zone, agent] of [
 ] as const) {
   test(`${agent}讨论：Write/Edit 有只读差异，重开仍可审查且没有撤销`, async ({ page }) => {
     test.setTimeout(90_000);
-    await startDiscussionProject(page, zone, project);
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [{ id: irId, title: irTitle }] : undefined,
+    });
     const cwd = discussionWorkDirectory(zone, project);
     const filename = zone === "yellow" ? "requirements.md" : "proposal.md";
     const parts = zone === "yellow" ? [filename] : ["SR-001", filename];

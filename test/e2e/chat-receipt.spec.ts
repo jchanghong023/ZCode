@@ -36,7 +36,7 @@ type CreateRequest = Parameters<WebChatAgent["sendConversationCommandV4"]>[0];
 type LookupRequest = Parameters<WebChatAgent["queryConversationCommandsV4"]>[0];
 
 async function selectReceiptWorkspace(page: Page, isMobile: boolean) {
-  const workspace = await mkdtemp(join(e2ePaths("yellow").workspace, "receipt-"));
+  const workspace = await mkdtemp(join(e2ePaths("chat").workspace, "receipt-"));
   await openRecent(page, isMobile);
   const project = projectPicker(page, isMobile);
   await activate(project, isMobile);
@@ -161,7 +161,7 @@ test("首发回执断线后查询原命令；核对中断保留草稿，恢复�
     },
   );
 
-  await page.goto("/chat");
+  await page.goto("/");
   const workspace = await selectReceiptWorkspace(page, isMobile);
   const chat = page.getByRole("main");
   const newChat = chat.getByRole("heading", { name: "新会话", exact: true });
@@ -288,7 +288,7 @@ for (const editDraft of [false, true]) {
       },
     );
 
-    await page.goto("/chat");
+    await page.goto("/");
     const initialViewport = page.viewportSize()!;
     const workspace = await selectReceiptWorkspace(page, isMobile);
     const chat = page.getByRole("main");
@@ -445,7 +445,7 @@ test("后续发送回执未知时仍能停止；原提交者可查询，另一�
     },
   );
 
-  await page.goto("/chat");
+  await page.goto("/");
   const workspace = await selectReceiptWorkspace(page, isMobile);
   await selectModel(page, isMobile, "zcode-chat");
   const main = page.getByRole("main");
@@ -504,7 +504,7 @@ test("后续发送回执未知时仍能停止；原提交者可查询，另一�
         });
       },
     );
-    await other.goto("/chat");
+    await other.goto("/");
     await openRecent(other, isMobile);
     await activate(receiptSession(other, workspace, /^Chat later receipt original$/), isMobile);
     await expect(other.getByTestId("v4-timeline").getByText(seed, { exact: true })).toBeVisible();

@@ -320,7 +320,7 @@ test("项目 URL、重复域别名及进展筛选先于分页，空域仍原位�
   });
 });
 
-test("旧目录补齐发布项目和样例创建日期，不覆盖自定义日期或已保存的阶段时间", async () => {
+test("旧库只从已有 IR 识别版本，不补项目或重写日期", async () => {
   const project = {
     id: "gmocklander",
     name: "Lander开发",
@@ -368,7 +368,11 @@ test("旧目录补齐发布项目和样例创建日期，不覆盖自定义日�
     "--project",
     "gmocklander",
   );
-  expect(projects.items).toEqual([{ id: "gmocksailor", name: "Sailor开发", current: false }]);
+  expect(projects.items).toEqual([]);
+  expect(await read("release", "list", "--project", project.id)).toEqual({
+    project: project.id,
+    items: [{ id: "301", name: "20250630" }],
+  });
 
   const lander = await read<DomainList>(
     "ir",
@@ -383,35 +387,31 @@ test("旧目录补齐发布项目和样例创建日期，不覆盖自定义日�
     {
       count: 2,
       items: [
-        { businessNo: ir, createDate: "2025-01-31 09:00:00", completedDate: "2026-12-12 18:42:00" },
+        { businessNo: ir, createDate: "2026-11-01 09:00:00", completedDate: "2026-12-12 18:42:00" },
         { businessNo: "IR20990101000002", createDate: "2024-01-12 11:00:00" },
       ],
     },
   ]);
   expect(lander.domains[0]?.items[1]).not.toHaveProperty("completedDate");
 
-  const sailorArgs = ["ir", "list", "--project", "gmocksailor", "--all"];
-  const sailor = await read<DomainList>(...sailorArgs);
-  expect(sailor.domains[0]?.items).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ piName: "2026.Q4", process: "初始" }),
-      expect.objectContaining({
-        piName: "2026.Q4",
-        process: "测试",
-        turnTestTime: expect.any(String),
-      }),
-      expect.objectContaining({
-        piName: "2026.Q3",
-        process: "完成",
-        completedDate: "2026-08-21 15:00:00",
-      }),
+  await read("ir", "delete", ir, "--project", project.id, "--domain", "900007");
+  await read("ir", "delete", "IR20990101000002", "--project", project.id, "--domain", "900007");
+  expect(await read("release", "list", "--project", project.id)).toMatchObject({
+    items: [{ id: "301", name: "20250630" }],
+  });
+  await read("release", "delete", "301", "--project", project.id);
+  expect(await read("release", "list", "--project", project.id)).toMatchObject({ items: [] });
+  expect(await read("project", "list")).toMatchObject({ items: [{ id: project.id }] });
+
+  // 旧格式只保留自身数据；显式重置才恢复当前首次示例，重置后再次重启保留后续修改。
+  expect(await read("demo", "reset", "--confirm")).toMatchObject({ reset: true });
+  expect(await read("project", "list")).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({ id: "gmockdev01" }),
+      expect.objectContaining({ id: "gmocksailor" }),
     ]),
-  );
-  const identities = sailor.domains.flatMap(({ items }) =>
-    items.map(({ businessNo }) => businessNo),
-  );
-  expect(identities).not.toContain(ir);
-  expect(identities).not.toContain("IR20990101000002");
-  expect(new Set(identities).size).toBe(identities.length);
-  expect(await read<DomainList>(...sailorArgs)).toEqual(sailor);
+  });
+  expect(await show()).toMatchObject({ name: "按需求域筛选需求列表" });
+  await update("--name", "重置后再次修改");
+  expect(await show()).toMatchObject({ name: "重置后再次修改" });
 });

@@ -7,6 +7,7 @@ import {
   useAgentConnection,
   type ChatConnectionFactory,
 } from "../../../packages/web/src/chat/useAgentConnection.js";
+import { connectBrowserChat } from "../../../packages/web/src/chat/browserConnection.js";
 import { deferred, flush, renderHook } from "../web/harness.js";
 import { makeFakeConnection } from "../ui-chat/support.js";
 
@@ -26,7 +27,7 @@ it.each(["http:", "https:"])(
       async (_url: string, _init: RequestInit) => new Response(null, { status: 202 }),
     );
     vi.stubGlobal("fetch", fetch);
-    vi.stubGlobal("location", new URL(`${protocol}//chat.example.test/chat`));
+    vi.stubGlobal("location", new URL(`${protocol}//chat.example.test/`));
     const clientId = "123e4567-e89b-42d3-a456-426614174001";
     const sockets: BrowserSocket[] = [];
     class BrowserSocket extends EventTarget {
@@ -42,7 +43,7 @@ it.each(["http:", "https:"])(
       }
     }
     vi.stubGlobal("WebSocket", BrowserSocket);
-    const view = renderHook(() => useAgentConnection(undefined, clientId), undefined);
+    const view = renderHook(() => useAgentConnection(connectBrowserChat, clientId), undefined);
     onTestFinished(view.unmount);
     const first = sockets[0];
     if (!first) throw new Error("Missing WebSocket");

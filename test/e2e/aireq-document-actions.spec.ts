@@ -97,13 +97,31 @@ async function verifyConfirmedByAdministrator(page: Page) {
   await expect(documentPane(page).getByText("确认人 00000000", { exact: true })).toBeVisible();
 }
 
+// 同一 IR 可能已由前置红区用例在黄区定版；按当前草稿版本确认，不假定必为 V1。
+async function confirmCurrentRequirementVersion(page: Page) {
+  const preview = versionCheck(page);
+  const action = preview.getByRole("button", { name: "检查定版条件", exact: true });
+  await expect(action).toBeEnabled();
+  await action.click();
+  const status = preview.getByRole("status");
+  await expect(status).toHaveText(/^需求 V\d+ · 1 个文件$/u);
+  const version = Number(/V(\d+)/u.exec(await status.innerText())![1]);
+  const confirm = preview.getByRole("button", {
+    name: `确认需求 V${version} 定版（1 个文件）`,
+    exact: true,
+  });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await verifyConfirmedByAdministrator(page);
+  return version;
+}
+
 test("阅读历史版时评审使用最新材料，同版再编辑使报告和定版预览过期", async ({ page }) => {
   test.setTimeout(90_000);
   await openRequirementsDiscussion(page, reviewIr);
   await saveDocument(page, "请保存第一版需求。 E2E material review-v1", "时序违例汇总初版");
-  await checkVersion(page, 1);
-  await confirmButton(page, 1).click();
-  await verifyConfirmedByAdministrator(page);
+  const firstVersion = await confirmCurrentRequirementVersion(page);
+  const nextVersion = firstVersion + 1;
 
   await saveDocument(
     page,
@@ -112,20 +130,25 @@ test("阅读历史版时评审使用最新材料，同版再编辑使报告和�
   );
   const docs = documentPane(page);
   const version = docs.getByRole("combobox", { name: "选择文档版本", exact: true });
-  await expect(version).toHaveText("V2 · 草稿");
+  await expect(version).toHaveText(`V${nextVersion} · 草稿`);
   await version.click();
-  await page.getByRole("option", { name: "V1 · 已定版", exact: true }).click();
+  await page
+    .getByRole("option", { name: `V${firstVersion} · 已定版`, exact: true })
+    .click();
   await expect(docs.getByRole("heading", { name: "时序违例汇总初版", exact: true })).toBeVisible();
   await expect(versionCheck(page)).toBeHidden();
 
   const chat = discussionControls(page, "需求");
-  const review = chat.workspace.getByRole("button", { name: "评审需求 · 最新 V2", exact: true });
+  const review = chat.workspace.getByRole("button", {
+    name: `评审需求 · 最新 V${nextVersion}`,
+    exact: true,
+  });
   for (const [width, height] of [
     [1280, 800],
     [1100, 700],
   ] as const) {
     await page.setViewportSize({ width, height });
-    await expect(review).toHaveText("评审需求 · 最新 V2");
+    await expect(review).toHaveText(`评审需求 · 最新 V${nextVersion}`);
     await expect(review).toBeInViewport({ ratio: 0.99 });
   }
   const status = chat.composerGroup.getByRole("button", { name: /^当前会话状态/ });
@@ -160,29 +183,33 @@ test("阅读历史版时评审使用最新材料，同版再编辑使报告和�
   await review.click();
   await expect(initialReport).toBeVisible({ timeout: 30_000 });
   await expect(chat.composer).toHaveText(unsentDraft);
-  await expect(version).toHaveText("V1 · 已定版 · 历史版本");
+  await expect(version).toHaveText(`V${firstVersion} · 已定版 · 历史版本`);
 
   await version.click();
-  await page.getByRole("option", { name: "最新版本 · V2 · 草稿", exact: true }).click();
-  const preview = await checkVersion(page, 2);
+  await page
+    .getByRole("option", { name: `最新版本 · V${nextVersion} · 草稿`, exact: true })
+    .click();
+  const preview = await checkVersion(page, nextVersion);
   await expect(
     preview.getByText(`${reviewIr.title} · ${reviewIr.id}`, { exact: true }),
   ).toBeVisible();
   await preview.getByText("本次定版文件", { exact: true }).click();
   await preview.getByRole("button", { name: "业务需求", exact: true }).click();
   await expect(docs.getByRole("region", { name: "业务需求", exact: true })).toBeFocused();
-  await expect(confirmButton(page, 2)).toBeEnabled();
+  await expect(confirmButton(page, nextVersion)).toBeEnabled();
 
   await saveDocument(
     page,
     "请补充零违例工艺角的展示。 E2E material review-v2-edit",
     "列出零违例工艺角",
   );
-  await expect(version).toHaveText("V2 · 草稿");
-  const staleReport = page.getByText("最近一次评审对应 V2 修改前的内容。", { exact: true });
+  await expect(version).toHaveText(`V${nextVersion} · 草稿`);
+  const staleReport = page.getByText(`最近一次评审对应 V${nextVersion} 修改前的内容。`, {
+    exact: true,
+  });
   await expect(staleReport).toBeVisible();
   await expect(preview.getByRole("alert")).toHaveText("文档已变化，请重新检查。");
-  await expect(confirmButton(page, 2)).toBeHidden();
+  await expect(confirmButton(page, nextVersion)).toBeHidden();
 
   await review.click();
   await expect(
@@ -191,11 +218,11 @@ test("阅读历史版时评审使用最新材料，同版再编辑使报告和�
     timeout: 30_000,
   });
   await expect(staleReport).toBeHidden();
-  await expect(confirmButton(page, 2)).toBeHidden();
+  await expect(confirmButton(page, nextVersion)).toBeHidden();
   await preview.getByRole("button", { name: "重新检查", exact: true }).click();
-  await confirmButton(page, 2).click();
+  await confirmButton(page, nextVersion).click();
   await verifyConfirmedByAdministrator(page);
-  await expect(version).toHaveText("V2 · 已定版");
+  await expect(version).toHaveText(`V${nextVersion} · 已定版`);
 
   await chat.back.click();
   await page.getByRole("button", { name: `${reviewIr.title} · 查看需求详情`, exact: true }).click();
@@ -203,8 +230,10 @@ test("阅读历史版时评审使用最新材料，同版再编辑使报告和�
   await details.getByRole("button", { name: "操作历史", exact: true }).click();
   const history = details.getByRole("region", { name: "操作历史", exact: true });
   const operations = history.locator("ol > li");
-  await expect(operations).toHaveCount(2);
-  await expect(operations.first().getByRole("heading")).toHaveText("需求文档定版 · V2");
+  await expect(operations).toHaveCount(nextVersion);
+  await expect(operations.first().getByRole("heading")).toHaveText(
+    `需求文档定版 · V${nextVersion}`,
+  );
   await expect(operations.first()).toContainText("管理员 00000000");
   await expect(operations.last().getByRole("heading")).toHaveText("需求文档定版 · V1");
 });
@@ -636,10 +665,11 @@ test("红区单份坏 UTF-8 材料按路径报错、同 IR 好材料仍可读且
   test.setTimeout(90_000);
   const workDirectory = join(e2ePaths("red").workspace, "aireq-invalid-material");
   const irRoot = join(workDirectory, "docs", "areq", noDocumentIr.id);
-  const badPath = join(irRoot, "requirements.md");
   const srRoot = join(irRoot, "SR-001");
+  // 红区需求正文现由黄区真实定版落地且只读；坏 UTF-8 材料放在同 IR 的可写 SR 材料中。
+  const badPath = join(srRoot, "design.md");
   const goodBody = "# SR 需求正文\n\nE2E invalid-material readable file\n";
-  const otherMaterials = ["proposal.md", "design.md", "tasks.md", "test-plan.md"];
+  const otherMaterials = ["proposal.md", "tasks.md", "test-plan.md"];
   const dependencyPath = join(irRoot, "sr-dependencies.json");
   await mkdir(srRoot, { recursive: true });
   await writeFile(badPath, Buffer.from([0xff, 0xfe, 0xfd, 0x80]));
@@ -648,17 +678,20 @@ test("红区单份坏 UTF-8 材料按路径报错、同 IR 好材料仍可读且
   for (const name of otherMaterials)
     await writeFile(join(srRoot, name), `# ${name}\n\nE2E 完整方案材料。\n`);
   try {
-    await startDiscussionProject(page, "red", workbenchProject, workDirectory);
+    await startDiscussionProject(page, "red", workbenchProject, {
+      workDirectory,
+      requirements: [noDocumentIr],
+    });
     await openDiscussion(page, "方案", noDocumentIr);
     const docs = documentPane(page);
     const reader = docs.getByTestId("material");
     const directory = docs.getByRole("combobox", { name: "文档目录", exact: true });
 
     await directory.click();
-    await page.getByRole("option", { name: "业务需求", exact: true }).click();
+    await page.getByRole("option", { name: "技术方案", exact: true }).click();
     await expect(reader).toHaveAttribute(
       "data-material-path",
-      `docs/areq/${noDocumentIr.id}/requirements.md`,
+      `docs/areq/${noDocumentIr.id}/SR-001/design.md`,
       { timeout: 30_000 },
     );
     await expect(reader).toHaveAttribute("data-material-valid", "false");
@@ -671,23 +704,28 @@ test("红区单份坏 UTF-8 材料按路径报错、同 IR 好材料仍可读且
     await expect(reader).toContainText("E2E invalid-material readable file");
     await expect(reader.getByRole("alert")).toHaveCount(0);
 
+    await directory.click();
+    await page.getByRole("option", { name: "业务需求", exact: true }).click();
+    await expect(reader).toHaveAttribute("data-material-valid", "true");
+    await expect(reader).toContainText(noDocumentIr.title);
+
     const preview = versionCheck(page);
     await preview.getByRole("button", { name: "检查定版条件", exact: true }).click();
     const issues = preview.getByTestId("document-validation-issues");
     await expect(issues).toBeVisible();
     await expect(issues).toContainText("不合法的文件 · 1");
-    await expect(issues).toContainText("业务需求");
+    await expect(issues).toContainText("技术方案");
     await expect(issues).toContainText("无法读取材料");
     await expect(issues.getByText(/缺失文件/)).toHaveCount(0);
     await expect(preview.getByRole("button", { name: /确认方案 V\d+ 定版/ })).toHaveCount(0);
 
     // 恢复同一路径后先用材料区的真实重读刷新投影，再重查确认按钮。
-    await writeFile(badPath, "# 已恢复业务需求\n\nE2E invalid-material restored file\n");
+    await writeFile(badPath, "# 已恢复技术方案\n\nE2E invalid-material restored file\n");
     await directory.click();
-    await page.getByRole("option", { name: "业务需求", exact: true }).click();
+    await page.getByRole("option", { name: "技术方案", exact: true }).click();
     await expect(reader).toHaveAttribute(
       "data-material-path",
-      `docs/areq/${noDocumentIr.id}/requirements.md`,
+      `docs/areq/${noDocumentIr.id}/SR-001/design.md`,
     );
     const retry = docs.getByTestId("material-retry");
     await expect(retry).toBeVisible();
@@ -702,8 +740,8 @@ test("红区单份坏 UTF-8 材料按路径报错、同 IR 好材料仍可读且
     await Promise.all([
       ...otherMaterials.map((name) => rm(join(srRoot, name), { force: true })),
       rm(join(srRoot, "spec.md"), { force: true }),
-      rm(dependencyPath, { force: true }),
       rm(badPath, { force: true }),
+      rm(dependencyPath, { force: true }),
     ]);
   }
 });

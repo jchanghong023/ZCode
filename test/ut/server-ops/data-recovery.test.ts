@@ -1,0 +1,321 @@
+import { Database } from "bun:sqlite";
+import { tmpdir } from "node:os";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import type * as FsPromises from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { createServiceLogger } from "@zcode/services/logger";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { assertStartupSafe, backupInstance, exportDiagnostics, restoreInstance } from "../../../packages/server/src/production/maintenance/index.js";
+import { confirmRestoredHandoff, markRestoredYellow } from "../../../packages/server/src/production/maintenance/handoff.js";
+import { startServiceLogs } from "../../../packages/server/src/production/service-logs.js";
+import { StartupDiagnostics } from "../../../packages/server/src/production/startup-diagnostics.js";
+import { loadOmpSdk } from "../../../packages/server/src/production/load-sdk.js";
+import { readDeploymentConfig } from "../../../packages/server/src/production/options.js";
+import { readNewTransfer } from "../../../packages/server/src/aireq/file-exchange.js";
+import { fileTransfer } from "../../../packages/server/src/aireq/handoff-sender.js";
+import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
+
+const renameFaults = vi.hoisted(() => [] as { from: string; to: string }[]);
+vi.mock("node:fs/promises", async (actual) => {
+  const fs = await actual<typeof FsPromises>();
+  return { ...fs, rename: async (source: string, destination: string) => {
+    if (renameFaults.some(({ from, to }) => source.includes(from) && destination === to))
+      throw Object.assign(new Error("isolated rename failure"), { code: "EIO" });
+    await fs.rename(source, destination);
+  } };
+});
+
+let sandbox: string;
+beforeEach(async () => {
+  sandbox = await mkdtemp(join(tmpdir(), "zcode-maintenance-"));
+  vi.stubEnv(process.platform === "win32" ? "LOCALAPPDATA" : "XDG_STATE_HOME", join(sandbox, "user-state"));
+});
+afterEach(async () => {
+  renameFaults.length = 0;
+  vi.unstubAllEnvs();
+  await rm(sandbox, { force: true, recursive: true });
+});
+
+async function put(path: string, value: string) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, value);
+}
+
+function records(path: string, seed?: Record<string, unknown>) {
+  const db = new Database(path, { create: seed !== undefined });
+  try {
+    if (seed) {
+      db.run("CREATE TABLE IF NOT EXISTS records (name TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      for (const [key, value] of Object.entries(seed)) db.run("INSERT OR REPLACE INTO records VALUES (?, ?)", [key, JSON.stringify(value)]);
+    }
+    return Object.fromEntries(db.query<{ name: string; value: string }, []>("SELECT name, value FROM records").all()
+      .map(({ name, value }) => [name, JSON.parse(value)]));
+  } finally {
+    db.close();
+  }
+}
+
+it("restores paired red data after a root move without importing external links or old transport", async () => {
+  const source = join(sandbox, "source");
+  const live = join(sandbox, "moved");
+  const external = join(sandbox, "external");
+  const target = { product: "aireq", zone: "red", productRoot: source } as const;
+  await put(join(source, "aireq.yaml"), "product: aireq\nmode: home\n");
+  await put(join(source, "red", "aireq-transfer-accepted.json"), "pending-landing-body");
+  await put(join(source, "red", "omp-sessions", "conversation.jsonl"), "team history");
+  await put(join(source, "red", "files", "attach.txt"), "attachment");
+  await put(join(source, "red", "published-files", "article"), "published payload");
+  await put(join(source, "red", "logs", "error_aireq.log"), "not backed up");
+  await put(join(source, "red", "cache", "local"), "not backed up");
+  await put(join(source, "exchange", "old.json"), "not replayed");
+  await put(join(source, "backups", "earlier", "junk"), "not nested");
+  await put(join(source, "yellow", "untouched"), "other zone");
+  await put(join(external, "private.txt"), "external");
+  await mkdir(join(source, "red", "workspace"));
+  await symlink(external, join(source, "red", "workspace", "project"), "junction");
+  const dbName = join("red", "aireq.sqlite");
+  records(join(source, dbName), { "received-catalogue": { sequence: 9 }, "published:article": { file: "published-files/article" } });
+
+  const snapshot = await backupInstance(target);
+  const manifest = JSON.parse(await readFile(join(snapshot.path, "manifest.json"), "utf8"));
+  expect(manifest.files.map((file: { path: string }) => file.path)).toEqual([
+    "aireq.yaml", "red/aireq-transfer-accepted.json", "red/aireq.sqlite", "red/files/attach.txt",
+    "red/omp-sessions/conversation.jsonl", "red/published-files/article",
+  ]);
+  expect(snapshot.skippedLinks).toEqual(["red/workspace/project"]);
+  await expect(restoreInstance({ ...target, productRoot: live, zone: "yellow" }, {
+    input: snapshot.path, confirm: true, prepareYellow: markRestoredYellow,
+  })).rejects.toMatchObject({ commandExit: 2, message: /产品或区域/ });
+
+  const movedSnapshot = join(live, "backups", "snapshot");
+  await mkdir(dirname(movedSnapshot), { recursive: true });
+  await rename(snapshot.path, movedSnapshot);
+  await put(join(live, "red", "workspace", "current.txt"), "obsolete managed workspace data");
+  await put(join(live, "red", "logs", "error_aireq.log"), "current logs stay");
+  await symlink(external, join(live, "red", "workspace", "project"), "junction");
+  await restoreInstance({ ...target, productRoot: live }, { input: movedSnapshot, confirm: true });
+
+  expect(records(join(live, dbName))).toMatchObject({ "received-catalogue": { sequence: 9 } });
+  expect(await readFile(join(live, "red", "published-files", "article"), "utf8")).toBe("published payload");
+  expect(await readFile(join(live, "red", "aireq-transfer-accepted.json"), "utf8")).toBe("pending-landing-body");
+  expect(await readFile(join(live, "red", "logs", "error_aireq.log"), "utf8")).toBe("current logs stay");
+  expect(await readFile(join(live, "red", "workspace", "project", "private.txt"), "utf8")).toBe("external");
+  await expect(lstat(join(live, "exchange"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("rejects wrong, unconfirmed and modified backups; an install-time rename failure restores the previous files", async () => {
+  const productRoot = join(sandbox, "chat");
+  const target = { product: "omp-chat", productRoot } as const;
+  const config = join(productRoot, "omp-chat.yaml");
+  const payload = join(productRoot, "files", "attachment");
+  await put(config, "previous");
+  await put(payload, "backup attachment");
+  const { path: input } = await backupInstance(target);
+  await put(config, "current");
+  await put(payload, "current attachment");
+  await expect(restoreInstance(target, { input, confirm: false })).rejects.toMatchObject({ commandExit: 3 });
+  await expect(restoreInstance({ ...target, product: "aireq", zone: "red" }, { input, confirm: true }))
+    .rejects.toMatchObject({ commandExit: 2, message: /产品或区域/ });
+  renameFaults.push({ from: join("staged", "files"), to: dirname(payload) });
+  await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow("isolated rename failure");
+  expect(await readFile(config, "utf8")).toBe("current");
+  expect(await readFile(payload, "utf8")).toBe("current attachment");
+  expect(await readdir(productRoot)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^\.restore-/)]));
+  await put(join(input, "data", "files", "attachment"), "tampered");
+  await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/校验失败/);
+  expect(await readFile(payload, "utf8")).toBe("current attachment");
+});
+
+it("rejects control characters and traversal in backup paths before changing live data", async () => {
+  const productRoot = join(sandbox, "path-validation");
+  const target = { product: "omp-chat", productRoot } as const;
+  const config = join(productRoot, "omp-chat.yaml");
+  await put(config, "backup");
+  const { path: input } = await backupInstance(target);
+  await put(config, "current");
+  const inventory = join(input, "manifest.json");
+  const manifest = JSON.parse(await readFile(inventory, "utf8"));
+  for (const path of ["files/control\u0001name", "files/../../outside.txt"]) {
+    await put(inventory, JSON.stringify({ ...manifest, files: [{ ...manifest.files[0], path }] }));
+    await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/备份清单/);
+  }
+  expect(await readFile(config, "utf8")).toBe("current");
+});
+
+it("retains the original and refuses startup if restoration and rollback both fail", async () => {
+  const productRoot = join(sandbox, "interrupted");
+  const target = { product: "omp-chat", productRoot } as const;
+  const config = join(productRoot, "omp-chat.yaml");
+  await put(config, "snapshot");
+  const { path: input } = await backupInstance(target);
+  await put(config, "current");
+  renameFaults.push(
+    { from: join("staged", "omp-chat.yaml"), to: config },
+    { from: join("original", "omp-chat.yaml"), to: config },
+  );
+  await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/恢复和撤回均失败/);
+  await expect(assertStartupSafe(target)).rejects.toMatchObject({ reason: "restore-incomplete" });
+  const original = (await readFile(join(productRoot, ".restore-incomplete"), "utf8")).trim();
+  expect(await readFile(join(productRoot, original, "omp-chat.yaml"), "utf8")).toBe("current");
+});
+
+it("a yellow rollback keeps the highest local send watermark and requires explicit red-side verification", async () => {
+  const productRoot = join(sandbox, "team");
+  const target = { product: "aireq", zone: "yellow", productRoot } as const;
+  const path = join(productRoot, "yellow", "aireq.sqlite");
+  await mkdir(dirname(path), { recursive: true });
+  records(path, {
+    "outgoing-sequence": 4,
+    "outgoing-unresolved:4": { file: "old-packet.json", generation: 1 },
+  });
+  const { path: input } = await backupInstance(target);
+  records(path, { "outgoing-sequence": 9 });
+  const restoration = await restoreInstance(target, { input, confirm: true, prepareYellow: markRestoredYellow });
+  expect(restoration.handoffRecovery).toEqual({ minimumSent: 9, restoredSent: 4 });
+  expect(records(path)).toMatchObject({ "outgoing-sequence": 4, "outgoing-recovery": { minimumSent: 9 } });
+  const exchange = join(productRoot, "exchange");
+  {
+    const reopened = new ProductionStore("yellow", dirname(path), exchange);
+    try {
+      await expect(fileTransfer(reopened).publish({ projects: [] })).rejects.toThrow(/请先核对/);
+      expect(await readdir(exchange)).toEqual([]);
+    } finally {
+      reopened.db.close();
+    }
+  }
+  await expect(confirmRestoredHandoff(target, { sent: 8, received: 12, next: 13 })).rejects.toMatchObject({ commandExit: 2 });
+  await expect(confirmRestoredHandoff(target, { sent: 9, received: 12, next: 12 })).rejects.toMatchObject({ commandExit: 2 });
+  expect(records(path)["outgoing-recovery"]).toBeDefined();
+  await confirmRestoredHandoff(target, { sent: 9, received: 12, next: 13 });
+  const verified = records(path);
+  expect(verified).toMatchObject({ "outgoing-sequence": 12, "outgoing-recovery-floor": 12 });
+  expect(verified["outgoing-recovery"]).toBeUndefined();
+  const reopened = new ProductionStore("yellow", dirname(path), exchange);
+  try {
+    await expect(fileTransfer(reopened).publish({ projects: [] })).resolves.toMatchObject({ status: "confirmed", sequence: 13 });
+    expect(await readdir(exchange)).toEqual([expect.stringMatching(/^aireq-transfer-13-/)]);
+    expect(reopened.get("outgoing-unresolved:4")).toBeUndefined();
+  } finally {
+    reopened.db.close();
+  }
+});
+
+it("keeps four OMP Chat logs and records a blocked log directory independently", async () => {
+  const target = { product: "omp-chat", productRoot: join(sandbox, "personal") } as const;
+  const startup = new StartupDiagnostics("offline", "omp-chat/1.2.3", target);
+  await put(join(target.productRoot, "logs"), "log path occupied");
+  expect(startServiceLogs(target.productRoot, startup, target)).toBeUndefined();
+  const blocked = await exportDiagnostics(target, { output: join(sandbox, "blocked.json") });
+  expect(JSON.parse(await readFile(blocked.path, "utf8")).logs.startup.records).toMatchObject([
+    { stage: "log-init", operation: "write-log", version: "omp-chat/1.2.3" },
+  ]);
+  await rm(join(target.productRoot, "logs"));
+  const stop = startServiceLogs(target.productRoot, startup)!;
+  stop();
+  expect((await readdir(join(target.productRoot, "logs"))).sort()).toEqual([
+    "debug_omp-chat.log", "error_omp-chat.log", "info_omp-chat.log", "warn_omp-chat.log",
+  ]);
+});
+
+it("the source entry records actual YAML and SDK startup failures without a running backend", async () => {
+  const productRoot = join(sandbox, "managed");
+  const target = { product: "omp-chat", productRoot } as const;
+  const config = join(productRoot, "omp-chat.yaml");
+  const web = join(sandbox, "web");
+  await put(join(web, "index.html"), "<!doctype html><title>Maintenance</title>");
+  const missing = join(sandbox, "PRIVATE-missing-sdk.zip");
+  const env = {
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
+    TEMP: sandbox, TMP: sandbox, TMPDIR: sandbox, HOME: sandbox, USERPROFILE: sandbox,
+    LOCALAPPDATA: join(sandbox, "user-state"), XDG_STATE_HOME: join(sandbox, "user-state"),
+    OMP_CONFIG_ROOT: join(sandbox, "omp"), OMP_SDK_ZIP: missing,
+  };
+  await put(config, "product: omp-chat\nbad: [PRIVATE-invalid-YAML\n");
+  const invalidConfig = Bun.spawn([process.execPath, "--no-env-file",
+    "packages/server/src/production/entry-omp-chat.ts", "--root", productRoot,
+  ], { env, stdout: "ignore", stderr: "ignore" });
+  expect(await invalidConfig.exited).toBe(1);
+  await put(config, "product: omp-chat\nhost: 127.0.0.1\n");
+  const missingSdk = Bun.spawn([process.execPath, "--no-env-file", "-e", `
+    import { startChatProduction } from "./packages/server/src/production/chat-host.ts";
+    import { loadOmpSdk } from "./packages/server/src/production/load-sdk.ts";
+    try {
+      await startChatProduction({ args: ["--root", ${JSON.stringify(productRoot)}],
+        sdk: loadOmpSdk, singlePort: true, staticRoot: ${JSON.stringify(web)} });
+      process.exitCode = 0;
+    } catch { process.exitCode = 1; }
+  `], { env, stdout: "ignore", stderr: "ignore" });
+  expect(await missingSdk.exited).toBe(1);
+  const serviceLog = await readFile(join(productRoot, "logs", "error_omp-chat.log"), "utf8");
+  expect(serviceLog).toMatch(/\[product:omp-chat\].*locate-archive.*not-found/);
+  expect(serviceLog).not.toContain(missing);
+  const { path } = await exportDiagnostics(target, { output: join(sandbox, "startup-report.json") });
+  const report = await readFile(path, "utf8");
+  expect(JSON.parse(report)).toMatchObject({
+    dependencies: { sdk: { stage: "locate-archive", reason: "not-found" } },
+    logs: { startup: { records: [
+      { stage: "config", reason: "invalid-yaml", origin: "source-api" },
+      { stage: "sdk", origin: "offline" },
+    ] } },
+  });
+  expect(report).not.toContain("PRIVATE");
+});
+
+it("exports stopped diagnostics with matching startup and transfer evidence, not configuration or payload text", async () => {
+  const productRoot = join(sandbox, "red-product");
+  const target = { product: "aireq", zone: "red", productRoot } as const;
+  const unrelated = new StartupDiagnostics("offline", "aireq/9.9.9", { ...target, productRoot: join(sandbox, "other") });
+  unrelated.write("sdk", new Error("provider has PRIVATE_TOKEN"));
+  const diagnostic = new StartupDiagnostics("offline", "aireq/1.2.3 omp-sdk/4.5.6", target);
+  const busy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  try {
+    try {
+      Bun.serve({ hostname: "127.0.0.1", port: busy.port, fetch: () => new Response() });
+    } catch (error) {
+      diagnostic.write("listen", error);
+    }
+  } finally {
+    await busy.stop(true);
+  }
+  await put(join(productRoot, "aireq.yaml"), "product: aireq\nbad: [PRIVATE_TOKEN\n");
+  const root = join(productRoot, "red");
+  await mkdir(root, { recursive: true });
+  const stop = startServiceLogs(root, diagnostic, target)!;
+  try {
+    vi.stubEnv("OMP_SDK_ZIP", join(sandbox, "PRIVATE_TOKEN-missing-sdk.zip"));
+    await expect(loadOmpSdk()).rejects.toThrow(/SDK ZIP/);
+    const exchange = join(productRoot, "exchange");
+    const store = new ProductionStore("red", root, exchange);
+    try {
+      const digest = "0".repeat(64);
+      await put(join(exchange, `aireq-transfer-39-${digest}.json`), JSON.stringify({
+        digest, data: { format: 2, sequence: 39, projects: [] },
+      }));
+      expect(() => readNewTransfer(store, undefined, "manual")).toThrow(/完整性校验失败/);
+    } finally {
+      store.db.close();
+    }
+    createServiceLogger("aireq.exchange").warn(undefined,
+      "BUSINESS_DOCUMENT_NO_EXPORT\t@diagnostic={\"sequence\":456789} PRIVATE_TOKEN");
+  } finally { stop(); }
+  const { path } = await exportDiagnostics(target, {
+    output: join(sandbox, "doctor.json"),
+    readStatus: () => ({ running: false, state: "stopped", handoff: { body: "BUSINESS_DOCUMENT_NO_EXPORT" } }),
+    readConfig: () => readDeploymentConfig(["--root", productRoot, "--zone", "red"], "offline", process.cwd(), "aireq"),
+  });
+  const text = await readFile(path, "utf8");
+  expect(JSON.parse(text)).toMatchObject({
+    product: "aireq", zone: "red", version: "aireq/1.2.3 omp-sdk/4.5.6", status: { running: false },
+    config: { available: false, error: { reason: "invalid-yaml" } },
+    dependencies: { sdk: { scope: "sdk-archive", stage: "locate-archive", reason: "not-found" } },
+    logs: {
+      startup: { records: [{ stage: "listen", reason: "address-in-use" }] },
+      warn: { records: [
+        { operation: "receive", stage: "validate", sequence: 39, reason: "digest-mismatch" },
+        { scope: "aireq.exchange" },
+      ] },
+    },
+  });
+  expect(text).not.toMatch(/PRIVATE_TOKEN|BUSINESS_DOCUMENT_NO_EXPORT|456789|9\.9\.9|red-product/);
+});

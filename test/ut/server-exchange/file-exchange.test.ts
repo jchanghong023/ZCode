@@ -1,21 +1,22 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { digestValue } from "../../../packages/server/src/aireq/content-digest.js";
 import type { CloudDragonRequirement } from "../../../packages/server/src/aireq/clouddragon.js";
 import {
   catalogueFromTransfer,
   confirmedRequirementBody,
-  fileTransfer,
   promotePendingTransfer,
   readAcceptedTransfer,
   readNewTransfer,
   readPendingTransfer,
   stageTransfer,
-  transferFilename,
+  transferPackageFilename,
   type TransferPackage,
 } from "../../../packages/server/src/aireq/file-exchange.js";
+import * as greene from "../../../packages/server/src/aireq/greene-transfer.js";
+import { fileTransfer } from "../../../packages/server/src/aireq/handoff-sender.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import type { RequirementListSnapshot } from "../../../packages/server/src/aireq/requirement-list-transfer.js";
 
@@ -63,11 +64,8 @@ function project(id: string, requirements: PacketData["projects"][number]["requi
   return { id, name: `项目${id}`, requirements };
 }
 const confirmed = { version: 2, lastConfirmedVersion: 2, updatedAt: "2026-01-02T00:00:00Z" };
-function writePacket(store: ProductionStore, value: unknown, name = transferFilename) {
-  writeFileSync(
-    join(store.exchange, name),
-    typeof value === "string" ? value : JSON.stringify(value),
-  );
+function writePacket(store: ProductionStore, value: TransferPackage) {
+  writeFileSync(join(store.exchange, transferPackageFilename(value)), JSON.stringify(value));
 }
 /** 待提交与已接纳文件存放在数据根目录，与黄区收件目录不同。 */
 function writeStoredPacket(store: ProductionStore, value: unknown, name: string) {
@@ -135,9 +133,7 @@ describe("新交接包的接收校验", () => {
     expect(readNewTransfer(store, undefined, "manual")).toEqual(pkg);
     const current = catalogueFromTransfer(pkg);
     expect(readNewTransfer(store, current, "manual")).toBeUndefined();
-    const older = packet([project("p1", [{ source: source() }])], { sequence: 1 });
     expect(readNewTransfer(store, { ...current, sequence: 9 }, "manual")).toBeUndefined();
-    void older;
     const conflicting = packet([project("p1", [{ source: source({ name: "不同内容" }) }])]);
     writePacket(store, conflicting);
     expect(() => readNewTransfer(store, current, "manual")).toThrow("同一交接序号的内容冲突");
@@ -145,18 +141,23 @@ describe("新交接包的接收校验", () => {
 
   it("坏 JSON、摘要不符、评论混入和结构错误分别拒绝", () => {
     const { store } = fixture("red");
-    writePacket(store, "{坏 JSON");
+    const pkg = packet([project("p1", [{ source: source() }])]);
+    const path = join(store.exchange, transferPackageFilename(pkg));
+    writeFileSync(path, "{坏 JSON");
     expect(() => readNewTransfer(store, undefined, "manual")).toThrow("交接包数据格式无效");
 
-    const pkg = packet([project("p1", [{ source: source() }])]);
-    writePacket(store, { ...pkg, digest: "0".repeat(64) });
+    rmSync(path);
+    const damaged = { ...pkg, digest: "0".repeat(64) };
+    writePacket(store, damaged);
     expect(() => readNewTransfer(store, undefined, "automatic")).toThrow("交接包完整性校验失败");
+    rmSync(join(store.exchange, transferPackageFilename(damaged)));
 
     const withComments = packet([
       project("p1", [{ source: source({ comments: [{ id: "c1" }] }) }]),
     ]);
     writePacket(store, withComments);
     expect(() => readNewTransfer(store, undefined, "manual")).toThrow("交接包数据格式无效");
+    rmSync(join(store.exchange, transferPackageFilename(withComments)));
 
     const badFormat = packet([project("p1", [{ source: source() }])], {
       format: 3 as never,
@@ -189,42 +190,46 @@ describe("新交接包的接收校验", () => {
 
   it("收件文件是目录时报告无法读取而不是当作缺失", () => {
     const { store } = fixture("red");
-    mkdirSync(join(store.exchange, transferFilename));
+    mkdirSync(join(store.exchange, transferPackageFilename(packet([]))));
     expect(() => readNewTransfer(store, undefined, "manual")).toThrow(
       "无法读取红区收件目录中的交接包",
     );
   });
+
+  it("读取最新完整包：半包和损坏的更高序号不会掩盖可用包", () => {
+    const { store } = fixture("red");
+    const current = packet([], { sequence: 2 });
+    const valid = packet([project("p1", [{ source: source() }])], { sequence: 5 });
+    const damaged = packet([], { sequence: 6 });
+    writePacket(store, current);
+    writePacket(store, valid);
+    writeFileSync(join(store.exchange, transferPackageFilename(damaged)), "{\"data\":");
+    writeFileSync(join(store.exchange, "aireq-transfer-7.tmp"), "{未完成");
+    expect(readNewTransfer(store, catalogueFromTransfer(current), "automatic")).toEqual(valid);
+  });
 });
 
 describe("待提交与已接纳文件的暂存恢复", () => {
-  it("暂存时为缺少正文的条目沿用同项目同 IR 的旧正文并重算摘要", () => {
+  it("较新的目录不沿用旧正文，恢复暂存后保留原包摘要及正文", () => {
     const { store } = fixture("red");
-    const previous = packet([
-      project("p1", [
-        { source: source(), markdown: "# 旧正文", irDocument: confirmed },
-        { source: source({ businessNo: "IR1002" }) },
-      ]),
-      project("p2", [{ source: source({ businessNo: "IR1003" }), markdown: "# 别项目正文" }]),
-    ]);
+    stageTransfer(store, packet([project("p1", [
+      { source: source(), markdown: "# 旧正文", irDocument: confirmed },
+    ])]), "manual");
+    promotePendingTransfer(store);
     const next = packet(
       [
         project("p1", [
           { source: source({ name: "新名" }) },
-          // 已有新正文的条目不被旧正文覆盖。
-          { source: source({ businessNo: "IR1002" }), markdown: "# 新正文" },
+          { source: source({ businessNo: "IR1002" }), markdown: "# 新正文", irDocument: confirmed },
         ]),
-        // 相同业务号只在原项目沿用，不跨项目借用。
         project("p2", [{ source: source({ businessNo: "IR1001" }) }]),
       ],
       { sequence: 2 },
     );
-    const pending = stageTransfer(store, next, previous, "manual");
+    const pending = stageTransfer(store, next, "manual");
     expect(pending.sourceDigest).toBe(next.digest);
-    expect(pending.digest).not.toBe(next.digest);
-    expect(pending.data.projects[0]?.requirements[0]).toMatchObject({
-      markdown: "# 旧正文",
-      irDocument: confirmed,
-    });
+    expect(pending.digest).toBe(next.digest);
+    expect(pending.data.projects[0]?.requirements[0]?.markdown).toBeUndefined();
     expect(pending.data.projects[0]?.requirements[1]?.markdown).toBe("# 新正文");
     expect(pending.data.projects[1]?.requirements[0]?.markdown).toBeUndefined();
     expect(readPendingTransfer(store, "manual")).toEqual(pending);
@@ -234,16 +239,13 @@ describe("待提交与已接纳文件的暂存恢复", () => {
     expect(readAcceptedTransfer(store, "manual")).toEqual(pending);
   });
 
-  it("没有可沿用正文时暂存摘要保持原包摘要，缺失的接纳/待提交文件返回空", () => {
+  it("缺失的接纳/待提交文件返回空，只有目录也保持原包摘要", () => {
     const { store } = fixture("red");
     expect(readAcceptedTransfer(store, "manual")).toBeUndefined();
     expect(readPendingTransfer(store, "manual")).toBeUndefined();
     const pkg = packet([project("p1", [{ source: source() }])]);
-    const pending = stageTransfer(store, pkg, undefined, "automatic");
+    const pending = stageTransfer(store, pkg, "automatic");
     expect(pending).toEqual({ ...pkg, sourceDigest: pkg.digest });
-    const previousNoBody = packet([project("p1", [{ source: source({ name: "旧" }) }])]);
-    const pending2 = stageTransfer(store, pkg, previousNoBody, "automatic");
-    expect(pending2.digest).toBe(pkg.digest);
   });
 
   it("待提交与已接纳文件损坏时以已接纳口径报错，待提交缺少来源摘要同样拒绝", () => {
@@ -289,15 +291,17 @@ describe("黄区交接包发布", () => {
   it("递增序号、剔除评论、统计有正文条目并写入可被接收端校验的文件", async () => {
     const { store } = fixture("yellow");
     const transfer = fileTransfer(store);
-    await expect(transfer.publish(snapshot())).resolves.toEqual({
-      status: "completed",
+    await expect(transfer.publish(snapshot())).resolves.toMatchObject({
+      status: "confirmed",
+      sequence: 1,
       projectCount: 2,
       count: 2,
       documentCount: 1,
+      updatedAt: expect.any(Number),
     });
-    const stored = JSON.parse(
-      readFileSync(join(store.exchange, transferFilename), "utf8"),
-    ) as TransferPackage;
+    const stored = readNewTransfer(store, undefined, "manual")!;
+    const firstFile = join(store.exchange, transferPackageFilename(stored));
+    const originalBytes = readFileSync(firstFile);
     expect(stored.data).toMatchObject({ format: 2, sequence: 1 });
     expect(stored.digest).toBe(digestValue(stored.data));
     const first = stored.data.projects[0]!.requirements[0]!;
@@ -309,15 +313,15 @@ describe("黄区交接包发布", () => {
     });
     expect(readNewTransfer(store, undefined, "manual")).toEqual(stored);
 
-    await expect(transfer.publish({ projects: [] })).resolves.toEqual({
-      status: "completed",
+    await expect(transfer.publish({ projects: [] })).resolves.toMatchObject({
+      status: "confirmed",
+      sequence: 2,
       projectCount: 0,
       count: 0,
       documentCount: 0,
     });
-    const again = JSON.parse(
-      readFileSync(join(store.exchange, transferFilename), "utf8"),
-    ) as TransferPackage;
+    expect(readFileSync(firstFile)).toEqual(originalBytes);
+    const again = readNewTransfer(store, catalogueFromTransfer(stored), "manual")!;
     expect(again.data.sequence).toBe(2);
     expect(again.data.projects).toEqual([]);
   });
@@ -327,7 +331,7 @@ describe("黄区交接包发布", () => {
     await expect(fileTransfer(red.store).publish(snapshot())).rejects.toThrow(
       "只允许黄区向红区发送交接包",
     );
-    expect(existsSync(join(red.store.exchange, transferFilename))).toBe(false);
+    expect(readdirSync(red.store.exchange)).toEqual([]);
 
     const yellow = fixture("yellow");
     const invalid: RequirementListSnapshot = {
@@ -341,21 +345,106 @@ describe("黄区交接包发布", () => {
     };
     await expect(fileTransfer(yellow.store).publish(invalid)).rejects.toThrow();
     expect(yellow.store.get("outgoing-sequence")).toBeUndefined();
-    expect(existsSync(join(yellow.store.exchange, transferFilename))).toBe(false);
+    expect(readdirSync(yellow.store.exchange)).toEqual([]);
   });
 
   it("写入失败仍消耗序号，下一次发布跳过该序号且不复用已发布序号", async () => {
     const { store } = fixture("yellow");
     const transfer = fileTransfer(store);
     await transfer.publish(snapshot());
-    rmSync(store.exchange, { recursive: true, force: true });
-    await expect(transfer.publish(snapshot())).rejects.toThrow();
-    expect(store.get<number>("outgoing-sequence")).toBe(2);
-    mkdirSync(store.exchange, { recursive: true });
-    await transfer.publish(snapshot());
-    const stored = JSON.parse(
-      readFileSync(join(store.exchange, transferFilename), "utf8"),
-    ) as TransferPackage;
-    expect(stored.data.sequence).toBe(3);
+    const offline = join(store.root, "test-offline-inbox");
+    renameSync(store.exchange, offline);
+    await expect(transfer.publish(snapshot())).resolves.toMatchObject({ sequence: 2, status: "failed" });
+    renameSync(offline, store.exchange);
+    await expect(transfer.publish(snapshot())).resolves.toMatchObject({ sequence: 3, status: "confirmed" });
+    expect(readNewTransfer(store, undefined, "manual")?.data.sequence).toBe(3);
+    expect(readdirSync(store.exchange).sort()).toEqual([
+      expect.stringMatching(/^aireq-transfer-1-/),
+      expect.stringMatching(/^aireq-transfer-3-/),
+    ]);
+  });
+
+  it("恢复闸门停用旧包，人工核对水位后以新编号提交", async () => {
+    const { store } = fixture("yellow");
+    const transfer = fileTransfer(store);
+    store.set("outgoing-recovery", { previous: 4 });
+    await expect(transfer.publish(snapshot())).rejects.toThrow("请先核对恢复前的黄区与红区序号");
+    expect(readdirSync(store.exchange)).toEqual([]);
+    store.db.query("DELETE FROM records WHERE name=?").run("outgoing-recovery");
+    store.set("outgoing-sequence", 9);
+    store.set("outgoing-recovery-floor", 9);
+    await expect(transfer.publish(snapshot())).resolves.toMatchObject({ sequence: 10, status: "confirmed" });
+  });
+
+  it("发布后回执事务中断，恢复核对原编号而不覆盖原包", async () => {
+    const { store } = fixture("yellow");
+    store.db.exec(`CREATE TRIGGER reject_confirmation BEFORE INSERT ON records
+      WHEN NEW.name = 'outgoing-receipt:1' AND json_extract(NEW.value, '$.status') = 'confirmed'
+      BEGIN SELECT RAISE(ABORT, 'interrupted-receipt'); END`);
+    await expect(fileTransfer(store).publish(snapshot(), { generation: 2 })).rejects.toThrow("interrupted-receipt");
+    store.db.exec("DROP TRIGGER reject_confirmation");
+    const first = readNewTransfer(store, undefined, "manual")!;
+    expect(store.get("outgoing-status")).toMatchObject({ sequence: 1, status: "submitted" });
+    expect(store.get("outgoing-covered")).toBeUndefined();
+    const firstFile = join(store.exchange, transferPackageFilename(first));
+    const firstBytes = readFileSync(firstFile);
+    await expect(fileTransfer(store).publish({ projects: [] }, { generation: 4 })).resolves
+      .toMatchObject({ sequence: 2, status: "confirmed" });
+    expect(store.get("outgoing-receipt:1")).toMatchObject({ sequence: 1, status: "confirmed", documentCount: 1 });
+    expect(store.get("outgoing-status")).toMatchObject({ sequence: 2, status: "confirmed", documentCount: 0 });
+    expect(store.get("outgoing-covered")).toBe(4);
+    expect(readFileSync(firstFile)).toEqual(firstBytes);
+  });
+
+  it("公司配置缺失明确失败，不投递到家庭目录", async () => {
+    const { store } = fixture();
+    await expect(fileTransfer(store, null).publish(snapshot())).resolves.toMatchObject({
+      status: "failed",
+      sequence: 1,
+      reason: "公司交接工具或日志路径未配置。",
+    });
+    expect(readdirSync(store.exchange)).toEqual([]);
+  });
+
+  it("工具结果未知时先核对原编号，迟到证据不应用于下一个编号", async () => {
+    const { root, store } = fixture();
+    const company = { executable: join(root, "isolated-tool"), logPath: join(root, "isolated-log") };
+    const first = "aireq-transfer-1-";
+    const second = "aireq-transfer-2-";
+    const submit = vi.spyOn(greene, "submitGreeneTransfer");
+    const check = vi.spyOn(greene, "reconcileGreeneTransfer");
+    const operations: string[] = [];
+    submit.mockImplementation(async ({ file, onCheckpoint }) => {
+      operations.push(file);
+      const filename = file.split(/[\\/]/).at(-1)!;
+      await onCheckpoint?.({
+        version: 1, filename, offset: 0, logDevice: "1", logInode: "2",
+        logBirthNs: "3", prefixSha256: digestValue(""),
+      });
+      return { status: "unknown", reason: "receipt-timeout" };
+    });
+    try {
+      check.mockImplementation(async ({ file, checkpoint }) => {
+        operations.push(file);
+        expect(file).toContain(checkpoint.filename);
+        return { status: "confirmed" };
+      });
+      await expect(fileTransfer(store, company).publish(snapshot(), { generation: 1 }))
+        .resolves.toMatchObject({ sequence: 1, status: "unknown" });
+      await expect(fileTransfer(store, company).publish({ projects: [] }, { generation: 4 }))
+        .resolves.toMatchObject({ sequence: 2, status: "unknown" });
+      expect(operations).toEqual([
+        expect.stringContaining(first),
+        expect.stringContaining(first),
+        expect.stringContaining(second),
+      ]);
+      expect(store.get("outgoing-receipt:1")).toMatchObject({ sequence: 1, status: "confirmed" });
+      expect(store.get("outgoing-status")).toMatchObject({ sequence: 2, status: "unknown" });
+      expect(store.get("outgoing-covered")).toBe(1);
+      expect(readdirSync(store.exchange)).toEqual([]);
+    } finally {
+      submit.mockRestore();
+      check.mockRestore();
+    }
   });
 });

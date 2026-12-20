@@ -5,10 +5,9 @@ import { IZCodeAgentService } from "@zcode/services";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
 import { expect, it, vi } from "vitest";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
-import {
-  bindWebChatConnection,
-  createWebChatServices,
-} from "../../../packages/server/src/chat/service.js";
+import { createDiscussionServices } from "../../../packages/server/src/aireq/discussion-service.js";
+import { createWebChatServices } from "../../../packages/server/src/chat/service.js";
+import { bindWebChatConnection } from "../../../packages/server/src/native/standalone-connection.js";
 import { workspaceRefOf, type WorkspaceRef } from "../../../packages/server/src/native/runtime.js";
 import { SkillCatalogueUnavailable } from "../../../packages/server/src/production/omp-errors.js";
 import { OmpEngine } from "../../../packages/server/src/production/omp.js";
@@ -54,8 +53,11 @@ async function fixture(onTestFinished: (cleanup: () => Promise<void>) => void) {
         throw new SkillCatalogueUnavailable(new Error(`local probe failed: ${directory}`));
       return [];
     });
-    const services = createWebChatServices(chatRoot, { engine, store });
+    const production = { engine, store };
+    const personal = createWebChatServices(chatRoot, production);
+    const discussionServices = createDiscussionServices(primary, production);
     function connect(clientId: string, discussion?: { employeeId: string; directory: string }) {
+      const services = discussion ? discussionServices : personal;
       const bound = bindWebChatConnection(services.get(IZCodeAgentService), {
         clientId,
         discussion,
@@ -270,10 +272,6 @@ it("keeps free-discussion drafts, subscriptions, and receipts within both the fi
   const inputs = [
     { actor: f.connect("different-client", { employeeId, directory: f.primary }), at: workspace },
     { actor: f.connect(client, { employeeId: "a00000002", directory: f.primary }), at: workspace },
-    {
-      actor: f.connect(client, { employeeId, directory: f.secondary }),
-      at: workspaceRefOf({ workspacePath: f.secondary }),
-    },
   ];
   for (const { actor, at } of inputs) {
     const duplicate = create("duplicate-from-other-scope", sessionId, {
@@ -305,6 +303,8 @@ it("keeps free-discussion drafts, subscriptions, and receipts within both the fi
       unavailable,
     );
   }
+  const wrongDirectory = f.connect(client, { employeeId, directory: f.secondary });
+  await expect(wrongDirectory.send(workspace, help)).rejects.toThrow("讨论连接身份无效");
   const historyCreate = create("prepare-via-history", "discussion-history-draft", {
     historyProjectSessionId: sessionId,
   });
@@ -312,18 +312,6 @@ it("keeps free-discussion drafts, subscriptions, and receipts within both the fi
     status: "rejected",
     reasonCode: capability,
   });
-  const deleteAttempt = {
-    type: "deleteSession",
-    sessionId,
-    commandId: "delete-discussion",
-    payload: {},
-  } satisfies Command;
-  const denied = await owner.send(workspace, deleteAttempt);
-  expect(denied).toMatchObject({ status: "rejected", reasonCode: capability });
-  const deletion = receipt(workspace, deleteAttempt);
-  await expect(owner.bound.queryConversationCommandsV4(deletion.query)).resolves.toEqual(
-    deletion.returns(denied),
-  );
   await expect(
     owner.bound.resyncConversationV4({ ...subscription, base: null }),
   ).resolves.toMatchObject({ ack: sub.ack });
@@ -337,10 +325,21 @@ it("keeps free-discussion drafts, subscriptions, and receipts within both the fi
       payload: { kind: "snapshot", snapshot: { rows: { totalCount: 0 } } },
     },
   ]);
-  const loaded = receipt(workspace, help);
-  await expect(owner.bound.queryConversationCommandsV4(loaded.query)).resolves.toEqual(
-    loaded.returns(info),
-  );
+  const deleteAttempt = {
+    type: "deleteSession",
+    sessionId,
+    commandId: "delete-discussion",
+    baseRevision: 0,
+    payload: {},
+  } satisfies Command;
+  const denied = await owner.send(workspace, deleteAttempt);
+  expect(denied).toMatchObject({ status: "rejected", reasonCode: capability });
+  for (const [command, decision] of [[deleteAttempt, denied], [help, info]] as const) {
+    const recorded = receipt(workspace, command);
+    await expect(owner.bound.queryConversationCommandsV4(recorded.query)).resolves.toEqual(
+      recorded.returns(decision),
+    );
+  }
   expect(f.run).not.toHaveBeenCalled();
 });
 

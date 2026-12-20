@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useAIReq } from "../AIReqContext.js";
+import { useAIReq, useAIReqProposalPageActions } from "../AIReqContext.js";
 import {
   hasProjectRole,
   hasDevelopmentOrTestingRole,
@@ -35,6 +35,7 @@ import { AIREQ_CONTENT_WIDTH_CLASSNAME } from "../shell/pageLayout.js";
 import { useAIReqSidePane } from "../side-pane/AIReqSidePaneContext.js";
 import { materialName } from "./materialName.js";
 import { AIReqDocumentConfirmation } from "./AIReqDocumentConfirmation.js";
+import { AIReqRequirementBasisStatus } from "./AIReqRequirementBasisStatus.js";
 import { AIReqDocumentRestore } from "./AIReqDocumentRestore.js";
 import { AIReqSrDependencyGraph } from "./AIReqSrDependencyGraph.js";
 
@@ -68,6 +69,7 @@ export function AIReqMaterialsPane({
   const { locale } = useZCodeIntl();
   const zh = locale === "zh-CN";
   const ai = useAIReq()!;
+  const handoff = useAIReqProposalPageActions()?.handoff;
   const { fullView, toggleFullView, open } = useAIReqSidePane();
   const [paneBoundary, setPaneBoundary] = useState<HTMLElement | null>(null);
   const [path, setPath] = useState(initialPath);
@@ -129,9 +131,11 @@ export function AIReqMaterialsPane({
   const baseline = group.documentRestore;
   const baselineFile = baseline?.files.find((file) => file.path === material?.path);
   const isRequirementBody = material?.path === group.documentPath;
-  const solutionZone = primaryAgent === "solution";
+  const solutionZone = primaryAgent === "solution" || handoff?.value?.zone === "red";
+  const solutionWritable = !solutionZone || group.basis?.landed === true;
   // 恢复沿用定版权限（开发、测试、管理员）；红区只读需求正文不提供恢复。
   const canRestore =
+    solutionWritable &&
     !(solutionZone && isRequirementBody) &&
     hasDevelopmentOrTestingRole(roles, group.projectId, employee);
   const restoreAvailable =
@@ -185,7 +189,8 @@ export function AIReqMaterialsPane({
       !versionToolbar.current?.isConnected ||
       ai.settingsOpen ||
       ai.selection.projectId !== group.projectId ||
-      !group.sessions.some((session) => session.phase === agent)
+      !group.sessions.some((session) => session.phase === agent) ||
+      (agent === "solution" && !solutionWritable)
     )
       return;
     // 完整视图会隐藏会话，即使目标已是当前会话，也要先让主区恢复可交互。
@@ -200,7 +205,7 @@ export function AIReqMaterialsPane({
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       data-testid="materials-pane"
     >
-      {(version || viewingHistory || materials.length > 0) && (
+      {(version || viewingHistory || materials.length > 0 || solutionZone) && (
         <div className="shrink-0 border-b border-border/50 pt-4 pb-3">
           <div className={`mx-auto min-w-0 space-y-3 ${AIREQ_CONTENT_WIDTH_CLASSNAME}`}>
             <div ref={versionToolbar} className="flex flex-wrap items-center gap-2">
@@ -318,6 +323,19 @@ export function AIReqMaterialsPane({
                 />
               )}
             </div>
+            {solutionZone && (
+              <AIReqRequirementBasisStatus
+                key={`${group.projectId}:${group.id}:${viewingHistory ? historyVersion : group.basis?.id ?? "missing"}`}
+                basis={viewingHistory ? historical?.basis : group.basis}
+                history={viewingHistory}
+                canAcknowledge={
+                  active && hasProjectRole(roles, group.projectId, employee, "development")
+                }
+                projectId={group.projectId}
+                irId={group.id}
+                reload={reload}
+              />
+            )}
             {confirmation && (
               <p
                 role="status"
@@ -376,7 +394,7 @@ export function AIReqMaterialsPane({
                       ? "暂无文档"
                       : "No documents yet"}
               </p>
-              {!version && !viewingHistory && primaryAgent && (
+              {!version && !viewingHistory && primaryAgent && solutionWritable && (
                 <>
                   <p className="text-ui-caption text-foreground-subtle">
                     {primaryAgent === "solution"
@@ -430,6 +448,7 @@ export function AIReqMaterialsPane({
       {active && !viewingHistory && canUseSolution && (
         <AIReqDocumentConfirmation
           group={group}
+          requiresBasis={solutionZone}
           materials={materials}
           srName={srName}
           validateVersion={validateVersion}
@@ -446,7 +465,7 @@ export function AIReqMaterialsPane({
           }
         />
       )}
-      {restoreOpen && baseline && baselineFile && material && (
+      {restoreOpen && restoreAvailable && baseline && baselineFile && material && (
         <div className={`mx-auto min-w-0 ${AIREQ_CONTENT_WIDTH_CLASSNAME}`}>
           <AIReqDocumentRestore
             group={group}

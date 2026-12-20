@@ -51,8 +51,8 @@ const reviewWorks: AIReqNativeReviewWork[] = [];
 beforeAll(async () => {
   harness = await createHarness({
     zone: "red",
+    redRequirement: "# 需求\n\n已交接正文。\n",
     files: {
-      [REQUIREMENTS_PATH]: "# 需求\n\n已交接正文。\n",
       [DEPS_PATH]: JSON.stringify({ [SR]: [] }),
       [`docs/areq/${IR}/${SR}/spec.md`]: "# SR1 规格\n",
       [`docs/areq/${IR}/${SR}/proposal.md`]: "# SR1 提案\n",
@@ -67,7 +67,8 @@ beforeAll(async () => {
   });
   service = new AIReqService({
     publish: async () => ({
-      status: "completed" as const,
+      status: "confirmed",
+      sequence: 1,
       projectCount: 0,
       count: 0,
       documentCount: 0,
@@ -182,6 +183,7 @@ it("目录故障快照不把下级材料误报为缺失且摘要随故障变化"
     materials: [] as AIReqMaterialView[],
     srs: [{ id: SR, projectId: PROJECT, irId: IR, title: SR, documentPath: SPEC_PATH }],
     directoryIssues: [issue],
+    basis: { id: "fixture-basis", version: 1, landed: true, requiresAcknowledgement: false },
   };
   const validation = validateDocumentVersion(group, snapshot);
   expect(validation.issues).toEqual([{ kind: "invalid", ...issue }]);

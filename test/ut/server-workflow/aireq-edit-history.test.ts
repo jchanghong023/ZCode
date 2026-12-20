@@ -62,7 +62,8 @@ it("操作历史只记确认写入，换域定位失败也不丢记录", async (
   try {
     const service = new AIReqService({
       publish: async () => ({
-        status: "completed" as const,
+        status: "confirmed",
+        sequence: 1,
         projectCount: 0,
         count: 0,
         documentCount: 0,

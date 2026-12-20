@@ -5,7 +5,12 @@ import { DefaultModels } from "@zcode/ui/web-chat-view";
 import { ChatPane } from "./ChatPane.js";
 import { ChatProjectPicker } from "./ChatProjectPicker.js";
 import { ChatRecentSessionGroups } from "./ChatRecentSessionGroups.js";
-import { useAgentConnection, type ChatConnectionFactory } from "./useAgentConnection.js";
+import { connectBrowserChat, getWebChatClientId } from "./browserConnection.js";
+import {
+  connectionLabels,
+  useAgentConnection,
+  type ChatConnectionFactory,
+} from "./useAgentConnection.js";
 import { useChatInput } from "./useChatInput.js";
 import { ChatSidebarFooter, useChatAppearance } from "./ChatAppearance.js";
 import { useChatViewport } from "./useChatViewport.js";
@@ -15,14 +20,6 @@ import {
   useRecentSessions,
   useUnreadSessions,
 } from "./useRecentSessions.js";
-
-export const connectionLabels = {
-  connecting: "正在连接",
-  connected: "已连接",
-  reconnecting: "正在重新连接",
-  offline: "连接暂不可用",
-  unconfigured: "未设置服务器",
-};
 
 export interface ChatAppProps {
   phoneApp?: boolean;
@@ -40,12 +37,13 @@ export function ChatApp({
   phoneApp = false,
   swipeToOpenSessions,
   observeTurn,
-  connect,
+  connect = connectBrowserChat,
   onConfigureConnection,
   connectionSettings,
   draftScope,
 }: ChatAppProps) {
-  const { clientId, connection, status, reconnect } = useAgentConnection(connect);
+  const [clientId] = useState(getWebChatClientId);
+  const { connection, status, reconnect } = useAgentConnection(connect, clientId);
   const [showDefaults, setShowDefaults] = useState(false);
   const recent = useRecentSessions(connection);
   const { list } = recent;
@@ -83,12 +81,17 @@ export function ChatApp({
     // 反向滚动容器以底部为零点。只在打开或切换筛选时复位，重读列表不打断翻阅。
     if ((!compact || showSessions) && recentNav.current) recentNav.current.scrollTop = 0;
   }, [compact, showSessions, filter.enabled]);
+  const connectionBlocked = status === "offline" || status === "incompatible";
+  const connectionLabel =
+    status === "incompatible"
+      ? "协议版本不匹配，请安装匹配版本的 OMP Chat。"
+      : connectionLabels[status];
   const connectionAction =
     status === "unconfigured" && onConfigureConnection ? (
       <button type="button" onClick={onConfigureConnection}>
         连接电脑
       </button>
-    ) : status === "offline" ? (
+    ) : connectionBlocked ? (
       <button type="button" onClick={reconnect}>
         重试
       </button>
@@ -139,7 +142,7 @@ export function ChatApp({
             >
               <ChevronLeft size={20} aria-hidden="true" />
             </Button>
-            Agent 聊天
+            OMP Chat
           </div>
           <button
             className="new-chat"
@@ -179,7 +182,7 @@ export function ChatApp({
               </p>
             )}
             {/* 尚未配置服务器时不会发起读取，侧栏底部已有「连接电脑」入口。 */}
-            {recent.status === "loading" && status !== "offline" && status !== "unconfigured" && (
+            {recent.status === "loading" && !connectionBlocked && status !== "unconfigured" && (
               <p className="sidebar-notice">正在读取会话…</p>
             )}
             {recent.status === "ready" && filter.groups.length === 0 && (
@@ -214,8 +217,11 @@ export function ChatApp({
           onToggleRecent={filter.toggle}
         >
           <div className="connection-status" role="status">
-            <span className={`status-dot ${status}`} aria-hidden="true" />
-            {connectionLabels[status]}
+            <span
+              className={`status-dot ${connectionBlocked ? "offline" : status}`}
+              aria-hidden="true"
+            />
+            {connectionLabel}
             {connectionAction}
           </div>
         </ChatSidebarFooter>
@@ -274,7 +280,7 @@ export function ChatApp({
               <List size={20} aria-hidden="true" />
             </Button>
             <span role="status" className="mobile-connection-status">
-              {showMobileConnectionLabel && connectionLabels[status]}
+              {showMobileConnectionLabel && connectionLabel}
               {connectionAction}
             </span>
           </div>

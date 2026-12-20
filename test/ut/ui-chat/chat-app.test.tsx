@@ -2,7 +2,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatApp } from "../../../packages/web/src/chat/ChatApp.js";
-import { WebChat } from "../../../packages/web/src/chat/index.js";
+import { ChatProtocolMismatchError, WebChat } from "../../../packages/web/src/chat/index.js";
 import { PublishedFileResult } from "../../../packages/ui/src/v4/PublishedFileResult.js";
 import { render } from "../support/render.js";
 import {
@@ -197,7 +197,8 @@ describe("ChatApp connection states", () => {
     expect(document.body.textContent).not.toContain("正在读取会话…");
   });
 
-  it("connecting: shows 正在连接 and reading notice; unmount aborts the pending connect signal", async () => {
+  it("连接沿用持久化标识、重渲染不重连，卸载时取消未完成的连接", async () => {
+    localStorage.setItem("zcode-web-chat-client", "persisted-id");
     let seenSignal: AbortSignal | undefined;
     const connect = vi.fn(
       ({ signal }: { signal: AbortSignal }) =>
@@ -210,6 +211,10 @@ describe("ChatApp connection states", () => {
     expect(document.querySelector(".connection-status")?.textContent).toContain("正在连接");
     expect(document.body.textContent).toContain("正在读取会话…");
     expect(seenSignal?.aborted).toBe(false);
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ clientId: "persisted-id" }));
+    view.rerender(<ChatApp connect={connect} />);
+    await flush();
+    expect(connect).toHaveBeenCalledTimes(1);
     view.unmount();
     expect(seenSignal?.aborted).toBe(true);
   });
@@ -236,6 +241,23 @@ describe("ChatApp connection states", () => {
     await flush(2);
     expect(connect).toHaveBeenCalledTimes(7);
     expect(document.querySelector(".connection-status")?.textContent).toContain("正在重新连接");
+  });
+
+  it("协议不匹配会提示安装匹配版本，并且仅在手动重试后连接", async () => {
+    vi.useFakeTimers();
+    const fake = makeFakeConnection();
+    const connect = vi.fn(async () => fake.connection);
+    connect.mockRejectedValueOnce(new ChatProtocolMismatchError());
+    render(<ChatApp connect={connect} />);
+    await flush();
+    expect(document.querySelector(".connection-status")?.textContent).toContain("安装匹配版本");
+    expect(document.body.textContent).not.toContain("正在读取会话…");
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(connect).toHaveBeenCalledTimes(1);
+
+    click(byText("重试"));
+    await flush();
+    expect(document.querySelector(".connection-status")?.textContent).toContain("已连接");
   });
 
   it("connected: settings button opens the default-models surface and its close button dismisses it", async () => {

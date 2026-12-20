@@ -44,9 +44,9 @@ async function pressSend(chat: ReturnType<typeof controls>, text: string, mobile
 }
 
 test("记录 OMP 模型失败与回合标识，不写入输入或原始响应", async ({ page, isMobile }) => {
-  const { workspace } = e2ePaths("yellow");
+  const { workspace, data } = e2ePaths("chat");
   const directory = await realpath(await mkdtemp(join(workspace, "model-fault-log-")));
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, directory);
   const chat = controls(page);
   const prompt = "Chat E2E unread failed turn";
@@ -58,7 +58,7 @@ test("记录 OMP 模型失败与回合标识，不写入输入或原始响应", 
   const logTurnId = diagnosticOperationId(turnId ?? undefined);
   let matching = "";
   await expect.poll(async () => {
-    const log = await readFile(new URL("../../logs/warn_aireq.log", import.meta.url), "utf8");
+    const log = await readFile(join(data, "logs", "warn_omp-chat.log"), "utf8");
     matching = log.split("\n").find((line) =>
       line.includes(`turnId: '${logTurnId}'`) && line.includes("stage: 'model-response'"),
     ) ?? "";
@@ -78,7 +78,7 @@ async function waitForStream(chat: ReturnType<typeof controls>, prompt: string) 
 
 test("真实流式正文增长时输入区与发送控件保持原位", async ({ page, isMobile }) => {
   test.setTimeout(60_000);
-  await page.goto("/chat");
+  await page.goto("/");
   const chat = controls(page);
   await expect(chat.model).toContainText("zcode-chat");
   expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
@@ -157,7 +157,7 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
 }, testInfo) => {
   test.setTimeout(90_000);
   const workspace = await realpath(
-    await mkdtemp(join(e2ePaths("yellow").workspace, "recent-running-")),
+    await mkdtemp(join(e2ePaths("chat").workspace, "recent-running-")),
   );
   const targetPrompt = "Chat E2E shared history original";
   const targetTitle = "最近会话运行标记验收：这是一个需要省略但能读取完整名称的很长标题";
@@ -204,7 +204,7 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
     }
   }
 
-  await page.goto("/chat");
+  await page.goto("/");
   await chooseWorkspace(page, isMobile, workspace);
   const observer = controls(page);
   await expect(observer.model).toContainText("zcode-chat");
@@ -230,7 +230,7 @@ test("另一客户端的主回合实时更新未选中会话的运行标记", as
   try {
     const executionPage = await executionContext.newPage();
     const executor = controls(executionPage);
-    await executionPage.goto("/chat");
+    await executionPage.goto("/");
     await openRecent(executionPage, isMobile);
     await activate(session(executionPage, targetTitle), isMobile);
     await expect(
@@ -468,7 +468,7 @@ test(
   async ({ page, viewport }) => {
     test.setTimeout(65_000);
     if (!viewport) throw new Error("The Android Chat project must provide its initial viewport.");
-    await page.goto("/chat");
+    await page.goto("/");
     const chat = controls(page);
     await expect(chat.model).toContainText("zcode-chat");
     const seed = "A previous history line must remain scrollable. ".repeat(32).trimEnd();
@@ -553,7 +553,7 @@ test(
   { tag: "@android-chat-layout" },
   async ({ page }) => {
     test.setTimeout(40_000);
-    await page.goto("/chat");
+    await page.goto("/");
     const chat = controls(page);
     await expect(chat.model).toContainText("zcode-chat");
     const insets = { top: 26, right: 18, bottom: 34, left: 22 };

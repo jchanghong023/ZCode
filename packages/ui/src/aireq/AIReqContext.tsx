@@ -22,6 +22,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type {
   AIReqAction,
   AIReqDataSource,
+  AIReqHandoffStatus,
   AIReqSelection,
   AIReqRequirementListSyncReceipt,
   AIReqWorkflowView,
@@ -45,10 +46,14 @@ type PageActionState = { status: "pending" | "succeeded" } | { status: "failed";
 type SyncState =
   | { status: "pending" }
   | { status: "failed"; cause: unknown }
+  | { status: "unknown" }
   | { status: "succeeded"; receipt: AIReqRequirementListSyncReceipt };
+type HandoffRead = { value?: AIReqHandoffStatus; failure?: { cause: unknown } };
 const ProposalPageActionsContext = createContext<{
   projectRefresh?: PageActionState;
   redSync?: SyncState;
+  handoff?: HandoffRead;
+  refreshHandoff(): Promise<void>;
   syncRequirementList(): Promise<void>;
 } | null>(null);
 export const useAIReqProposalPageActions = () => useContext(ProposalPageActionsContext);
@@ -191,6 +196,18 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
   const requestRevision = useRef(0);
   const [projectRefresh, setProjectRefresh] = useState<PageActionState>();
   const [redSync, setRedSync] = useState<SyncState>();
+  const [handoff, setHandoff] = useState<HandoffRead>();
+  const handoffRead = useRef(0);
+  const refreshHandoff = useCallback(async () => {
+    const revision = ++handoffRead.current;
+    const isCurrent = () => revision === handoffRead.current && sourceRef.current === source;
+    try {
+      const value = await source.readHandoffStatus();
+      if (isCurrent()) setHandoff({ value });
+    } catch (cause) {
+      if (isCurrent()) setHandoff((previous) => ({ ...previous, failure: { cause } }));
+    }
+  }, [source]);
   const projectRefreshFlight = useRef<Promise<void> | undefined>(undefined);
   const redSyncInFlight = useRef(false);
   const guardRef = useRef<((navigate: () => void) => void) | null>(null);
@@ -327,6 +344,7 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
           )
           .finally(() => {
             projectRefreshFlight.current = undefined;
+            if (sourceRef.current === source) void refreshHandoff();
           });
         projectRefreshFlight.current = flight;
       }
@@ -336,7 +354,7 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         if (throwOnError) throw cause;
       }
     },
-    [load, report],
+    [load, report, refreshHandoff, source],
   );
   const syncRequirementList = useCallback(async () => {
     if (redSyncInFlight.current || projectRefreshFlight.current) return;
@@ -347,21 +365,30 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
       const receipt = await source.syncRequirementList();
       setRedSync({ status: "succeeded", receipt });
     } catch (cause) {
-      setRedSync({ status: "failed", cause });
+      setRedSync(
+        cause instanceof Error && cause.name === "ConnectionClosed"
+          ? { status: "unknown" }
+          : { status: "failed", cause },
+      );
     } finally {
       redSyncInFlight.current = false;
+      if (sourceRef.current === source) void refreshHandoff();
     }
-  }, [source]);
+  }, [source, refreshHandoff]);
   useEffect(() => {
-    const read = () => void load(selectionRef.current);
+    const read = () => {
+      void load(selectionRef.current);
+      void refreshHandoff();
+    };
     read();
     const unsubscribe = source.subscribeWorkflow(read);
     return () => {
       unsubscribe();
+      handoffRead.current += 1;
       dismissCommandError.current = undefined;
       requestRevision.current += 1;
     };
-  }, [source, load]);
+  }, [source, load, refreshHandoff]);
   const select = useCallback(
     (
       value: AIReqSelection,
@@ -678,7 +705,9 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         navigate,
       }}
     >
-      <ProposalPageActionsContext.Provider value={{ projectRefresh, redSync, syncRequirementList }}>
+      <ProposalPageActionsContext.Provider
+        value={{ projectRefresh, redSync, syncRequirementList, handoff, refreshHandoff }}
+      >
         {children}
       </ProposalPageActionsContext.Provider>
     </AIReqContext.Provider>

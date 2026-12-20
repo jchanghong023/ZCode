@@ -2,6 +2,7 @@
 import type * as ReactDOMClient from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WebChatProps } from "../../../packages/web/src/chat/index.js";
+import { ChatProtocolMismatchError } from "../../../packages/web/src/chat/useAgentConnection.js";
 import * as nativeChannel from "../../../android-chat/web/src/native-channel.js";
 import { button, click, element, fill, interact } from "./dom.js";
 
@@ -11,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   discover: vi.fn<(signal: AbortSignal) => Promise<nativeChannel.LanServer[]>>(),
   connect: vi.fn<(url: string, direct: boolean, signal: AbortSignal) => Promise<object>>(),
   initialize: vi.fn<() => Promise<object>>(),
+  modelLevels: vi.fn<() => Promise<object>>(),
   external: vi.fn<(url: string) => Promise<void>>(),
 }));
 
@@ -26,6 +28,7 @@ vi.mock("react-dom/client", async (load) => {
   };
 });
 vi.mock("../../../packages/web/src/chat/index.js", () => ({
+  ChatProtocolMismatchError,
   WebChat(props: WebChatProps) {
     fixture.chat = props;
     return props.connectionSettings;
@@ -42,8 +45,8 @@ vi.mock("../../../android-chat/web/src/native-channel.js", async (load) => ({
 }));
 
 const storageKey = "zcode-android-chat-addresses";
-const relay = "https://relay.example.test/chat";
-const lan = { id: "office", name: "办公电脑", address: "http://192.168.1.22:9335/chat" };
+const relay = "https://relay.example.test/";
+const lan = { id: "office", name: "办公电脑", address: "http://192.168.1.22:9335/" };
 const settings = () => element<HTMLDialogElement>("dialog");
 const address = () => element<HTMLInputElement>("#server-address");
 const alert = () => element('[role="alert"]').textContent;
@@ -89,7 +92,8 @@ beforeEach(() => {
   }
   fixture.discover.mockReset().mockResolvedValue([]);
   fixture.connect.mockReset().mockResolvedValue({});
-  fixture.initialize.mockReset().mockResolvedValue({});
+  fixture.initialize.mockReset().mockResolvedValue({ models: { getModelLevels: fixture.modelLevels } });
+  fixture.modelLevels.mockReset().mockResolvedValue({});
   fixture.external.mockReset().mockResolvedValue(undefined);
 });
 
@@ -126,7 +130,7 @@ it("损坏的地址配置进入设置；发现故障保留手动入口，切换�
   await click("远程连接");
   await fill(address(), "not a url");
   await click("连接并保存");
-  expect(alert()).toContain("请输入 Chat 网页地址");
+  expect(alert()).toContain("请输入 OMP Chat 的根地址");
   await click("局域网");
   expect(address().value).toBe("localhost:9335");
   await click("远程连接");
@@ -163,7 +167,7 @@ it("切换模式和系统返回取消发现；迟到结果不覆盖重新打开�
   await click("手动填写地址");
   await fill(address(), "192.168.1.43:9335");
   await click("连接并保存");
-  expect(saved().addresses.lan).toBe("http://192.168.1.43:9335/chat");
+  expect(saved().addresses.lan).toBe("http://192.168.1.43:9335/");
   expect(saved().lanId).toBeUndefined();
   expect(settings().open).toBe(false);
 });
@@ -193,10 +197,10 @@ it("系统返回取消连接探测；旧请求完成也不能保存或干扰下�
   await interact(() => next.resolve({}));
   expect(saved()).toEqual({
     active: "relay",
-    addresses: { relay: "https://new.example.test/chat" },
+    addresses: { relay: "https://new.example.test/" },
   });
   expect(settings().open).toBe(false);
-  expect(chat().draftScope).toBe("https://new.example.test/chat");
+  expect(chat().draftScope).toBe("https://new.example.test/");
 });
 
 it("握手超时、网络错误和存储失败都保留原地址，并允许重试", async () => {
@@ -223,6 +227,11 @@ it("握手超时、网络错误和存储失败都保留原地址，并允许重�
   await click("连接并保存");
   expect(alert()).toContain("未能完成连接");
   expect(alert()).not.toContain("private handshake details");
+  fixture.modelLevels.mockRejectedValueOnce(new Error("private model catalog failure"));
+  await click("连接并保存");
+  expect(alert()).toContain("原连接设置已保留");
+  expect(address().value).toBe("https://replacement.example.test");
+  expect(saved().addresses.relay).toBe(relay);
   vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
     throw new DOMException("full", "QuotaExceededError");
   });
@@ -233,7 +242,29 @@ it("握手超时、网络错误和存储失败都保留原地址，并允许重�
   expect(saved().addresses.relay).toBe(relay);
   await click("连接并保存");
   expect(settings().open).toBe(false);
-  expect(saved().addresses.relay).toBe("https://replacement.example.test/chat");
+  expect(saved().addresses.relay).toBe("https://replacement.example.test/");
+});
+
+it("旧页面地址不恢复成 WebSocket；候选协议不匹配时保留当前连接和输入", async () => {
+  persist({
+    active: "relay",
+    addresses: { relay, lan: "http://192.168.1.10:9335/chat" },
+    lanId: lan.id,
+  });
+  await mount();
+  const connect = chat().connect;
+  fixture.initialize.mockRejectedValueOnce(new ChatProtocolMismatchError());
+  await click("服务器设置");
+  await click("局域网");
+  expect(address().value).toBe("");
+  await click("远程连接");
+  await fill(address(), "https://old-protocol.example.test/");
+  await click("连接并保存");
+  expect(alert()).toContain("请安装与电脑端 OMP Chat 配套的版本");
+  expect(address().value).toBe("https://old-protocol.example.test/");
+  expect(chat().connect).toBe(connect);
+  expect(chat().draftScope).toBe(relay);
+  expect(saved().addresses.relay).toBe(relay);
 });
 
 it("没有可用的已存地址时仍可进入设置，普通发现故障提供手动录入", async () => {
@@ -274,7 +305,7 @@ it("保存发现的设备标识；后续设置探测失败不会改变既有文�
 it("恢复保存的电脑时按设备标识定位，下载只使用握手完成的地址", async () => {
   persist({
     active: "lan",
-    addresses: { lan: "http://192.168.1.10:9335/chat", relay },
+    addresses: { lan: "http://192.168.1.10:9335/", relay },
     lanId: lan.id,
   });
   fixture.discover.mockResolvedValueOnce([{ ...lan, id: "other" }]).mockResolvedValueOnce([lan]);

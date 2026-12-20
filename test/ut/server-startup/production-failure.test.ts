@@ -14,6 +14,7 @@ const syntheticSecret = "test-only-token-not-for-output";
 function deployment(): Deployment {
   const data = join(root, "data");
   return {
+    product: "aireq",
     configPath: join(root, "unused.yaml"),
     zone: "yellow",
     host: "127.0.0.1",
@@ -63,8 +64,8 @@ afterEach(async () => {
 });
 
 it.each([
-  { singlePort: true, text: "aireq [--config", banner: "Service commands" },
-  { singlePort: false, text: "prod [--config", banner: undefined },
+  { singlePort: true, text: "aireq [--root", banner: "Service commands" },
+  { singlePort: false, text: "prod [--root", banner: undefined },
 ])(
   "prints the requested mode's help without starting the SDK or touching the supplied config",
   async ({ singlePort, text, banner }) => {
@@ -100,7 +101,9 @@ it("reports unreadable explicit offline configuration at config before calling t
   expect(sdk).not.toHaveBeenCalled();
   const line = await readFile(diagnosticPath(), "utf8");
   expect(line.trimEnd().split("\n")).toHaveLength(1);
-  expect(line).toContain("\torigin=offline\toperation=start\tstage=config\t");
+  expect(line.split(/\s+/)).toEqual(expect.arrayContaining([
+    "origin=offline", "product=aireq", "operation=start", "stage=config",
+  ]));
   expect(line).toContain("\treason=config-unreadable\tcode=ENOENT");
   expect(line).not.toContain(yaml);
 });

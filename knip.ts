@@ -60,6 +60,8 @@ export default {
       // Playwright 配置在加载时校验本轮隔离端口；扫描只跟踪入口，不能执行该配置。
       playwright: false,
       entry: [
+        // 离线云龙命令由 build-production-entry.ts 生成的宿主入口动态导入。
+        "scripts/build-production-cloud.ts",
         "scripts/licenses.mjs",
         "playwright.config.ts",
         "test/e2e/**/*.spec.ts",
@@ -68,10 +70,13 @@ export default {
       ignoreDependencies: ["concurrently", "oxfmt", "oxlint"],
     },
     "packages/server": {
-      entry: ["src/production/entry.ts!"],
+      entry: [
+        "src/production/entry-aireq.ts!",
+        "src/production/entry-omp-chat.ts!",
+      ],
     },
     "packages/web": {
-      entry: ["index.html!", "chat/index.html!"],
+      entry: ["aireq/index.html!", "omp-chat/index.html!"],
     },
   },
 } satisfies KnipConfig;

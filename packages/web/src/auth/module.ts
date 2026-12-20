@@ -4,7 +4,7 @@
  */
 export const browserEmployeeEntryModule = {
   id: "browser-employee-entry",
-  requires: ["ui"],
+  requires: ["ui", "shared"],
   provides: ["browser-employee-entry"],
   publicEntrypoints: ["index.ts", "contract.ts"],
 } as const;

@@ -1,12 +1,12 @@
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
 import type {
   RecentChatChange,
   RecentChatDirectory,
 } from "../../../packages/services/src/zcode-agent/zcodeAgent.js";
 import { workspaceKeyOf } from "../../../packages/server/src/native/runtime.js";
-import type { NativeZCodeAgentService } from "../../../packages/server/src/native/zcodeAgent.js";
+import { modelUnavailable } from "../../../packages/server/src/production/omp-errors.js";
 import {
   createTuiHarness,
   fakeSnapshot,
@@ -115,106 +115,152 @@ it("publishes the committed conversation rename before invalidating recent histo
   ]);
 });
 
-it("keeps recent listeners bound to their discussion directory and refuses foreign indexed history", async ({
+it("keeps team and personal recent events and subscriptions separate in the same work directory", async ({
   onTestFinished,
 }) => {
   const h = createTuiHarness();
   onTestFinished(h.cleanup);
-  const { service } = h;
-  type Standalone = NonNullable<ConstructorParameters<typeof NativeZCodeAgentService>[2]>;
-  const { standalone } = service as unknown as { standalone: Standalone };
-  let directory: string | undefined;
-  standalone.discussionDirectory = () => directory;
-  const a = archivedChat(h, h.root, "local-history");
-  const b = archivedChat(h, join(h.root, "other-project"), "other-history");
+  const personal = h.service;
+  const native = archivedChat(h, h.root, "local-tui-history");
   const chatOnly = makeSession(workspaceFor(h.root), {
     sessionId: "web-only",
     chatDirectory: h.root,
     rows: [userRow(1, "Chat only")],
   });
   h.runtime.sessions.set(chatOnly.sessionId, chatOnly);
-  await service.listChatMentionDirectories(); // Populate the shared index in Chat, before entering a discussion.
+  await personal.listChatMentionDirectories();
+  await personal.subscribeConversationV4(native.target);
+
+  const otherDirectory = join(h.root, "other-discussion");
+  const a = h.openDiscussion(h.root);
+  const b = h.openDiscussion(otherDirectory);
+  const leftTarget = { ...workspaceFor(h.root), sessionId: "local-discussion" };
+  const rightTarget = { ...workspaceFor(otherDirectory), sessionId: "other-discussion" };
+  for (const [side, target] of [[a, leftTarget], [b, rightTarget]] as const) {
+    side.runtime.sessions.set(target.sessionId, makeSession(target, {
+      sessionId: target.sessionId,
+      chatDirectory: target.workspacePath,
+      meta: { title: target.sessionId, titleSource: "generated" },
+      rows: [userRow(1, `${target.sessionId} original message`)],
+    }));
+  }
+
   const everyone = vi.fn<(change: RecentChatChange) => void>();
-  const all = service.onDynamicRecentChatSessionsChanged()(everyone);
-  onTestFinished(() => all.dispose());
-
-  directory = a.target.workspacePath;
   const left = vi.fn<(change: RecentChatChange) => void>();
-  const onlyA = service.onDynamicRecentChatSessionsChanged()(left);
-  onTestFinished(() => onlyA.dispose());
-  expect(() => service.onDynamicChatTurnState(a.target.sessionId)).toThrow(unavailable);
-  h.listSpy.mockResolvedValueOnce([a.summary]); // Native history applies the requested directory before returning summaries.
-  await expect(service.listRecentChatSessions()).resolves.toEqual([
-    {
-      sessions: [
-        {
-          ...workspaceFor(h.root),
-          sessionId: a.target.sessionId,
-          title: a.summary.title,
-          running: false,
-          lastActivityAt: a.summary.lastActivityAt,
-        },
-      ],
-    },
-  ]);
-  const scopedTarget = { workspacePath: h.root, sessionId: a.target.sessionId };
-  await expect(
-    service.subscribeConversationV4({ ...scopedTarget, sessionId: b.target.sessionId }),
-  ).rejects.toThrow(unavailable);
-  await expect(
-    service.subscribeConversationV4({ ...scopedTarget, sessionId: chatOnly.sessionId }),
-  ).rejects.toThrow(unavailable);
-  await expect(
-    service.subscribeConversationV4({
-      ...scopedTarget,
-      workspaceIdentity: b.target.workspaceIdentity,
-    }),
-  ).rejects.toThrow(unavailable);
-  expect(h.openSpy).not.toHaveBeenCalled();
-  const { ack } = await service.subscribeConversationV4(scopedTarget);
-  await expect(
-    service.conversationRowsRangeV4({ ...scopedTarget, limit: 5 }),
-  ).resolves.toMatchObject({
-    atLogEpoch: ack.logEpoch,
-    rows: [{ text: "local-history original message" }],
-  });
-
-  directory = b.target.workspacePath;
   const right = vi.fn<(change: RecentChatChange) => void>();
-  const onlyB = service.onDynamicRecentChatSessionsChanged()(right);
-  onTestFinished(() => onlyB.dispose());
-  await service.subscribeConversationV4(b.target);
+  const all = personal.onDynamicRecentChatSessionsChanged()(everyone);
+  const onlyA = a.service.onDynamicRecentChatSessionsChanged()(left);
+  const onlyB = b.service.onDynamicRecentChatSessionsChanged()(right);
+  onTestFinished(() => { all.dispose(); onlyA.dispose(); onlyB.dispose(); });
+
+  await expect(a.service.listRecentChatSessions()).resolves.toEqual([{
+    sessions: [{
+      ...leftTarget,
+      title: "local-discussion",
+      running: false,
+      lastActivityAt: a.runtime.sessions.get(leftTarget.sessionId)!.lastActivityAt,
+    }],
+  }]);
+  expect(() => a.service.onDynamicChatTurnState(leftTarget.sessionId)).toThrow(unavailable);
+  for (const target of [
+    native.target,
+    { ...leftTarget, sessionId: chatOnly.sessionId },
+    { ...leftTarget, sessionId: rightTarget.sessionId },
+    { ...leftTarget, workspaceIdentity: rightTarget.workspaceIdentity },
+  ])
+    await expect(a.service.subscribeConversationV4(target)).rejects.toThrow(unavailable);
+  await expect(personal.subscribeConversationV4(leftTarget)).rejects.toThrow(unavailable);
+
+  const { ack } = await a.service.subscribeConversationV4(leftTarget);
+  await expect(a.service.conversationRowsRangeV4({ ...leftTarget, limit: 5 }))
+    .resolves.toMatchObject({
+      atLogEpoch: ack.logEpoch,
+      rows: [{ text: "local-discussion original message" }],
+    });
+  await b.service.subscribeConversationV4(rightTarget);
   expect(everyone).not.toHaveBeenCalled();
   expect(left).not.toHaveBeenCalled();
   expect(right).not.toHaveBeenCalled();
 
-  directory = undefined;
-  const rename = ({ sessionId, ...workspace }: typeof a.target, commandId: string) => {
-    const envelope = h.envelope({
-      type: "sendText",
-      sessionId,
-      commandId,
-      payload: { text: `/rename ${commandId}` },
-    });
-    return service.sendConversationCommandV4({
-      ...workspace,
-      envelope: {
-        ...envelope,
-        workspace: { ...workspace, workspaceKey: workspace.workspaceIdentity },
-      },
-    });
-  };
-  await expect(rename(a.target, "rename-local")).resolves.toMatchObject({ status: "accepted" });
+  const rename = (
+    service: typeof personal,
+    { sessionId, ...workspace }: typeof leftTarget,
+    commandId: string,
+  ) => service.sendConversationCommandV4({
+    ...workspace,
+    envelope: {
+      ...h.envelope({ type: "sendText", sessionId, commandId, payload: { text: `/rename ${commandId}` } }),
+      workspace: { ...workspace, workspaceKey: workspace.workspaceIdentity },
+    },
+  });
+  await expect(rename(a.service, leftTarget, "rename-local")).resolves.toMatchObject({ status: "accepted" });
   expect(left.mock.calls).toEqual([[undefined]]);
   expect(right).not.toHaveBeenCalled();
+  expect(everyone).not.toHaveBeenCalled();
+
   onlyA.dispose();
-  await expect(rename(a.target, "rename-local-again")).resolves.toMatchObject({
-    status: "accepted",
-  });
-  await expect(rename(b.target, "rename-other")).resolves.toMatchObject({ status: "accepted" });
+  await expect(rename(a.service, leftTarget, "rename-local-again")).resolves.toMatchObject({ status: "accepted" });
+  await expect(rename(b.service, rightTarget, "rename-other")).resolves.toMatchObject({ status: "accepted" });
   expect(left.mock.calls).toEqual([[undefined]]);
   expect(right.mock.calls).toEqual([[undefined]]);
-  expect(everyone.mock.calls).toEqual([[undefined], [undefined], [undefined]]);
+  expect(everyone).not.toHaveBeenCalled();
+  await expect(rename(personal, native.target, "rename-tui")).resolves.toMatchObject({ status: "accepted" });
+  expect(everyone.mock.calls).toEqual([[undefined]]);
+});
+
+it.each([false, true])("invalidates a published first turn on model failure (discussion=%s)", async (discussion) => {
+  const h = createTuiHarness({ discussion });
+  onTestFinished(h.cleanup);
+  const { service } = h;
+  const failure = Promise.withResolvers<string>();
+  void failure.promise.catch(() => {});
+  h.engine.run.mockReturnValueOnce(failure.promise);
+  const deliveries: { change: RecentChatChange; list: Promise<RecentChatDirectory[]> }[] = [];
+  const listener = service.onDynamicRecentChatSessionsChanged()((change) => {
+    deliveries.push({ change, list: service.listRecentChatSessions() });
+  });
+  onTestFinished(() => listener.dispose());
+
+  const sessionId = "first-model-unavailable";
+  const target = { ...workspaceFor(h.root), sessionId };
+  const text = "原发送者未交付的正文";
+  const create = h.envelope({
+    type: "createSession",
+    sessionId: null,
+    commandId: "first-input",
+    payload: { sessionId, firstInput: { text } },
+  });
+  try {
+    await expect(h.send(create)).resolves.toMatchObject({ status: "accepted" });
+    await expect(deliveries[0]?.list).resolves.toMatchObject([
+      { sessions: [{ sessionId, running: true }] },
+    ]);
+    await expect(service.listRecentChatSessions()).resolves.toMatchObject([
+      { sessions: [{ sessionId, running: true }] },
+    ]);
+  } finally {
+    failure.reject(modelUnavailable());
+    await vi.waitFor(() => expect(h.runtime.sessions.get(sessionId)?.phase).toBe("error"));
+    await service.stop();
+  }
+  expect(deliveries.map(({ change }) => change)).toEqual([undefined, undefined]);
+  await expect(deliveries[1]?.list).resolves.toEqual([]);
+  const frames: ConversationTopicWireCandidate[] = [];
+  const frameListener = service.onDynamicConversationFrame(target)((frame) => frames.push(frame));
+  onTestFinished(() => frameListener.dispose());
+  await service.subscribeConversationV4(target);
+  expect(logicalFrames(frames)).toMatchObject([{
+    payload: {
+      kind: "snapshot",
+      snapshot: {
+        control: { phase: "error", canStop: false },
+        queue: { returnedInputs: [{ text, sourceCommandId: create.commandId }] },
+      },
+    },
+  }]);
+  h.setActor("other");
+  if (discussion) await expect(service.subscribeConversationV4(target)).rejects.toThrow(unavailable);
+  await expect(service.listRecentChatSessions()).resolves.toEqual([]);
 });
 
 it("blocks history reads while deletion is pending, then restores reads on failure without notifying recent listeners", async ({

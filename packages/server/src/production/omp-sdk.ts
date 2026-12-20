@@ -33,7 +33,8 @@ export interface OmpRoleSettings {
   getGlobalModelRole(role: string): string | undefined;
   getProjectModelRole(role: string): string | undefined;
   getModelRoleProvenance(role: string): string;
-  setModelRole(role: string, selector: string): void;
+  setModelRole(role: string, selector: string | undefined): void;
+  getGlobalSettings(): { disabledProviders?: unknown[] };
   flush(): Promise<void>;
   cancelPendingSaves(): void;
   reloadFromDisk(options?: { includeParents: true }): Promise<void>;
@@ -148,12 +149,21 @@ export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
   ): Promise<OmpSessionCommands>;
   ComposerPredictionController?: OmpComposerPredictionController;
   ModelsConfigFile: { getMtimeMs(): number | null; invalidate(): void };
+  getAgentDir(): string;
+  withFileLock<T>(path: string, callback: () => Promise<T>): Promise<T>;
+  disabledProvidersSetting: {
+    get(settings: OmpRoleSettings): readonly string[];
+    set(settings: OmpRoleSettings, values: readonly unknown[]): void;
+  };
   loadSessionSettings(cwd: string, roles?: RoleModels): Promise<OmpRoleSettings>;
   replaceSessionRoles(settings: OmpRoleSettings, roles: RoleModels): void;
   getDefaultThinkingLevel(settings: OmpRoleSettings): string;
   builtinModelRoleIds: readonly string[];
   getKnownRoleIds(settings: OmpRoleSettings): string[];
-  getRoleInfo(role: string, settings: OmpRoleSettings): {
+  getRoleInfo(
+    role: string,
+    settings: OmpRoleSettings,
+  ): {
     section: "chat" | "kind";
     accepts(model: Model): boolean;
   };

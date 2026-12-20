@@ -188,7 +188,7 @@ it("无可定版文档时记录确认版本明确失败", () => {
   expect(empty.materials).toHaveLength(1);
 });
 
-it("定版快照读取最近一次确有需求正文的版本并拒绝不可读正文", () => {
+it("取最新定版快照，缺失或不可读的最新正文不回退到旧版", () => {
   const group = requirementGroup({
     documentHistory: [
       snapshot(1, [material({ content: "第一版正文\n" })]),
@@ -227,6 +227,8 @@ it("定版快照读取最近一次确有需求正文的版本并拒绝不可读�
     ],
   });
   expect(() => readConfirmedRequirementSnapshot(unreadable)).toThrow("无法读取材料时故障。");
+  const missing = requirementGroup({ documentHistory: group.documentHistory.slice(0, 2) });
+  expect(() => readConfirmedRequirementSnapshot(missing)).toThrow(REQUIREMENTS_PATH);
   expect(readConfirmedRequirementSnapshot(requirementGroup())).toBeUndefined();
 });
 

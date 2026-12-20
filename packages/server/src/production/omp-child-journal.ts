@@ -38,7 +38,7 @@ export function readJournal(sdk: SdkModules, file: string) {
 async function canonicalJournal(
   sdk: SdkModules,
   rootDir: string,
-  scope: OmpSubagentTarget["scope"],
+  scope: OmpSubagentTarget["scope"] | "discussion",
   file: string,
   tui: boolean,
 ) {
@@ -67,7 +67,13 @@ export async function openSubagentTranscript(
   if (!/^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/.test(assignment.agentId)) return null;
   let stage = "resolve-parent";
   try {
-    const parent = await canonicalJournal(sdk, rootDir, scope, journal.file, tui);
+    const parent = await canonicalJournal(
+      sdk,
+      rootDir,
+      assignment.managedDiscussion ? "discussion" : scope,
+      journal.file,
+      tui,
+    );
     if (!parent) return null;
     stage = "resolve-child";
     const direct = join(parent.slice(0, -".jsonl".length), `${assignment.agentId}.jsonl`);

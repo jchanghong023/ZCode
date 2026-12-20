@@ -14,33 +14,36 @@ type NativeJournalEntry = {
 
 export async function readNativeJournals(root: string, workspaces: readonly string[]) {
   const journals: NativeJournal[] = [];
-  for (const bucket of await readdir(toNamespacedPath(root), { withFileTypes: true })) {
-    if (!bucket.isDirectory()) continue;
-    const dir = join(root, bucket.name);
-    for (const entry of await readdir(toNamespacedPath(dir), { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
-      const file = join(dir, entry.name);
-      const entries = (await readFile(toNamespacedPath(file), "utf8")).trim().split("\n");
-      let header: { id: string; cwd: string } | undefined;
-      const userTexts: string[] = [];
-      for (const line of entries) {
-        if (!line) continue;
-        const { type, id, cwd, message } = JSON.parse(line) as NativeJournalEntry;
-        // OMP can write title metadata before the session header.
-        if (type === "session") {
-          if (!id || !cwd || !workspaces.includes(cwd)) break;
-          header = { id, cwd };
-        }
-        if (!header || type !== "message" || message?.role !== "user") continue;
-        const { content } = message;
-        userTexts.push(
-          typeof content === "string"
-            ? content
-            : content.map((block) => (block.type === "text" ? block.text : "")).join(""),
-        );
+  const files: string[] = [];
+  for (const entry of await readdir(toNamespacedPath(root), { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (entry.isFile() && entry.name.endsWith(".jsonl")) files.push(path);
+    // TUI 原生目录按工作区分桶，团队指定的 sessionDir 直接保存文件。
+    if (!entry.isDirectory()) continue;
+    for (const file of await readdir(toNamespacedPath(path), { withFileTypes: true }))
+      if (file.isFile() && file.name.endsWith(".jsonl")) files.push(join(path, file.name));
+  }
+  for (const file of files) {
+    const entries = (await readFile(toNamespacedPath(file), "utf8")).trim().split("\n");
+    let header: { id: string; cwd: string } | undefined;
+    const userTexts: string[] = [];
+    for (const line of entries) {
+      if (!line) continue;
+      const { type, id, cwd, message } = JSON.parse(line) as NativeJournalEntry;
+      // OMP can write title metadata before the session header.
+      if (type === "session") {
+        if (!id || !cwd || !workspaces.includes(cwd)) break;
+        header = { id, cwd };
       }
-      if (header) journals.push({ file, ...header, userTexts });
+      if (!header || type !== "message" || message?.role !== "user") continue;
+      const { content } = message;
+      userTexts.push(
+        typeof content === "string"
+          ? content
+          : content.map((block) => (block.type === "text" ? block.text : "")).join(""),
+      );
     }
+    if (header) journals.push({ file, ...header, userTexts });
   }
   return journals.sort((a, b) => (a.userTexts[0] ?? "").localeCompare(b.userTexts[0] ?? ""));
 }

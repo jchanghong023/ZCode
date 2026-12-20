@@ -6,7 +6,8 @@ import type { OmpTurn, OmpTeamResult } from "./omp-turn.js";
 import type { SkillSummary } from "@zcode/shared";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
-import type { ProductionStore } from "../aireq/contract.js";
+import type { InstanceStore } from "./instance-store.js";
+import { OmpActivity } from "./omp-activity.js";
 import { applyOmpEffort, applyTemporaryModel } from "./omp-chat-model-levels.js";
 import { OmpDocumentModeLease, resetDiscussionJournal } from "./omp-discussion-turn.js";
 import {
@@ -16,6 +17,7 @@ import {
 } from "./omp-native-events.js";
 import {
   OmpSubagents,
+  OmpSubagentUnavailable,
   type OmpJournal,
   type OmpSubagentInput,
   type OmpSubagentTarget,
@@ -44,10 +46,16 @@ import {
 } from "./omp-skill-command.js";
 import { liveOmpTeamEnabled, savedOmpTeam } from "./omp-usage.js";
 import { OmpModels, type OmpModelConfig } from "./omp-models.js";
-import { deleteChatJournal, renameSharedJournal } from "./shared-chat-journal.js";
+import {
+  deleteChatJournal,
+  discussionJournalDirectory,
+  renameStoredJournal,
+  type SharedRenameTarget,
+} from "./shared-chat-journal.js";
 import {
   TuiChatHistory,
   TuiChatConflict,
+  sessionFileWithin,
   tuiChatFileVersion,
   type TuiChatSource,
 } from "./tui-chat-history.js";
@@ -78,14 +86,14 @@ type TeamCommands = {
 export class OmpEngine {
   readonly models: OmpModels;
   private live = new Map<string, ActiveSession>();
-  private turns = new Map<string, Promise<unknown>>();
+  private readonly activity = new OmpActivity();
   private teamCommands = new WeakMap<Session, TeamCommands>();
   private readonly subagents: OmpSubagents;
   private readonly reviews: OmpReviews;
 
   constructor(
     private sdk: SdkModules,
-    private store: ProductionStore,
+    private store: InstanceStore,
   ) {
     this.subagents = new OmpSubagents(sdk, store);
     this.reviews = new OmpReviews(sdk, store, (key) => this.subagents.getOwner(key));
@@ -94,8 +102,16 @@ export class OmpEngine {
   tuiChatHistory(): TuiChatHistory {
     return new TuiChatHistory(this.sdk);
   }
-  transcriptJournal(scope: OmpTurn["scope"], sessionId: string, turnId: string) {
-    return this.store.get<OmpJournal>(transcriptParentKey(scope, sessionId, turnId));
+  transcriptJournal(
+    scope: OmpTurn["scope"],
+    sessionId: string,
+    turnId: string,
+    managedDiscussion = false,
+  ) {
+    const journal = this.store.get<OmpJournal>(transcriptParentKey(scope, sessionId, turnId));
+    return journal && managedDiscussion
+      ? { ...journal, file: join(discussionJournalDirectory(this.store), journal.file) }
+      : journal;
   }
   async reviewSelection(cwd: string, slowOverride?: string): Promise<ModelSelection> {
     // 排队期间 SDK 项目或 profile 的模型及默认值可能已变化，不能复用此前的探测结果。
@@ -104,7 +120,19 @@ export class OmpEngine {
     );
   }
   runReview(request: OmpReviewRequest) {
-    return this.reviews.run(request);
+    return this.activity.track(
+      "review",
+      JSON.stringify(["aireq", request.sessionId, null]),
+      this.reviews.run({ ...request, signal: this.activity.signalFor(request.signal) }),
+    );
+  }
+
+  getActiveTaskCount(nativeTaskKeys: Iterable<string> = []): number {
+    return this.activity.count(nativeTaskKeys, this.subagents.activeTaskKeys());
+  }
+
+  stop(): Promise<void> {
+    return this.activity.stop(() => this.subagents.stop());
   }
   reviewChild(sessionId: string, turnId: string) {
     return this.reviews.child(sessionId, turnId);
@@ -133,7 +161,12 @@ export class OmpEngine {
   }
 
   sendSubagentText(target: OmpSubagentTarget, text: string, input: OmpSubagentInput) {
-    return this.subagents.sendSubagentText(target, text, input);
+    if (this.activity.stopped) return Promise.reject(new OmpSubagentUnavailable());
+    return this.activity.track(
+      "child",
+      JSON.stringify([target.scope, target.sessionId, null]),
+      this.subagents.sendSubagentText(target, text, input),
+    );
   }
 
   ownsParentWriter(scope: OmpTurn["scope"], sessionId: string, source: TuiChatSource) {
@@ -146,7 +179,7 @@ export class OmpEngine {
 
   resetDiscussionJournal(sessionId: string): (() => void) | undefined {
     const key = JSON.stringify(["aireq", sessionId, null]);
-    if (this.turns.has(key)) return;
+    if (this.activity.hasTurn(key)) return;
     const release = resetDiscussionJournal(this.store, this.subagents, key, (error) =>
       turnFailure({ scope: "aireq" }, "reset-discussion", "cleanup", error),
     );
@@ -246,72 +279,37 @@ export class OmpEngine {
       throw error;
     }
   }
-  async deleteChat(sessionId: string, directory: string, source?: TuiChatSource) {
+  async deleteChat(
+    sessionId: string,
+    directory: string,
+    source?: TuiChatSource,
+  ) {
     // Web 回合可能已结束展示，但 SDK 仍在关闭写者、更新日志绑定。
-    if (this.turns.has(JSON.stringify(["chat", sessionId, null])))
+    if (this.activity.hasTurn(JSON.stringify(["chat", sessionId, null])))
       throw new TuiChatConflict("会话仍有任务在运行。");
     await deleteChatJournal(this.sdk, this.store, this.subagents, sessionId, directory, source);
   }
   async rename(
     key: string,
     title: string,
-    shared?: { source: TuiChatSource; directory: string; sessionId: string },
+    shared?: SharedRenameTarget,
+    managedDiscussion = false,
   ): Promise<TuiChatSource | undefined> {
     const active = this.live.get(key);
     if (active) {
       await active.session.setSessionName(title, "user");
       return;
     }
-    const prior = this.turns.get(key);
-    if (prior) await prior.catch(() => {});
-    if (shared?.source.file) {
-      const source = { ...shared.source, file: shared.source.file };
-      const owner = this.subagents.getOwner(key);
-      if (owner?.closing) await owner.closing;
-      if (owner && this.subagents.getOwner(key) === owner && !owner.session.isDisposed) {
-        if (
-          owner.sessionId !== shared.sessionId ||
-          owner.nativeId !== shared.source.nativeId ||
-          !(await sameJournal(owner.file, shared.source.file)) ||
-          owner.session.sessionManager.isOwnedElsewhere()
-        )
-          throw new TuiChatConflict("OMP 会话当前不可写，请稍后重试。");
-        return renameSharedJournal(owner.session.sessionManager, source, title);
-      }
-      const writer = (
-        await this.tuiChatHistory().open(source, shared.directory, shared.sessionId, true)
-      )?.manager;
-      if (!writer) throw new Error("OMP 会话未取得写入权限。");
-      try {
-        return await renameSharedJournal(writer, source, title);
-      } finally {
-        await writer.close();
-      }
-    }
-    const owner = this.subagents.getOwner(key);
-    if (owner?.closing) await owner.closing;
-    if (owner && this.subagents.getOwner(key) === owner && !owner.session.isDisposed) {
-      if (owner.session.sessionManager.isOwnedElsewhere())
-        throw new TuiChatConflict("OMP 会话当前不可写，请稍后重试。");
-      await owner.session.setSessionName(title, "user");
-      await owner.session.sessionManager.flush();
-      return;
-    }
-    const file = this.store.get<string>("omp-file:" + key);
-    if (file) {
-      const manager = await this.sdk.SessionManager.open(file, undefined, undefined, {
-        throwIfMissing: true,
-      });
-      try {
-        await manager.setSessionName(title, "user");
-      } finally {
-        await manager.close();
-      }
-    }
-    return undefined;
+    const prior = this.activity.settleTurn(key);
+    if (prior) await prior;
+    return renameStoredJournal(
+      this.sdk, this.store, this.subagents, key, title, shared, managedDiscussion,
+    );
   }
   run(turn: OmpTurn): Promise<string> {
-    return this.schedule(turn.key, () => this.runSession(turn));
+    return this.activity.schedule(turn.key, () =>
+      this.runSession({ ...turn, signal: this.activity.signalFor(turn.signal) }),
+    );
   }
 
   async toggleTeam(turn: OmpTurn, confirmExit: boolean): Promise<OmpTeamResult> {
@@ -319,11 +317,16 @@ export class OmpEngine {
       await turn.writer?.close();
       throw new TuiChatConflict("此会话不支持团队模式。");
     }
-    if (this.turns.has(turn.key)) {
+    if (this.activity.hasTurn(turn.key)) {
       await turn.writer?.close();
       throw new TuiChatConflict("当前回复尚未结束，请稍后再切换团队模式。");
     }
-    return this.schedule(turn.key, () => this.runSession(turn, confirmExit));
+    return this.activity.schedule(turn.key, () =>
+      this.runSession(
+        { ...turn, signal: this.activity.signalFor(turn.signal) },
+        confirmExit,
+      ),
+    );
   }
 
   private async bindTeamCommands(session: Session): Promise<TeamCommands> {
@@ -336,18 +339,6 @@ export class OmpEngine {
     binding = { commands };
     this.teamCommands.set(session, binding);
     return binding;
-  }
-
-  private schedule<T>(key: string, run: () => Promise<T>): Promise<T> {
-    // 同一 Web 父会话串行执行；它要么继续本身的 writer，要么在释放后重开。
-    const previous = this.turns.get(key);
-    const result = previous ? previous.catch(() => {}).then(run) : run();
-    this.turns.set(key, result);
-    const release = () => {
-      if (this.turns.get(key) === result) this.turns.delete(key);
-    };
-    void result.then(release, release);
-    return result;
   }
 
   private runSession(turn: OmpTurn): Promise<string>;
@@ -382,7 +373,12 @@ export class OmpEngine {
     }
     const recordKey = "omp-file:" + turn.key;
     const source = turn.tuiSource;
-    const file = source ? source.file : this.store.get<string>(recordKey);
+    const discussionRoot = turn.managedDiscussion ? discussionJournalDirectory(this.store) : undefined;
+    const binding = source ? source.file : this.store.get<string>(recordKey);
+    const file =
+      binding && discussionRoot
+        ? await sessionFileWithin(discussionRoot, join(discussionRoot, binding))
+        : binding;
     let owner = this.subagents.getOwner(turn.key);
     if (owner?.closing) {
       await owner.closing;
@@ -441,7 +437,7 @@ export class OmpEngine {
         throwIfMissing: true,
       });
     } else {
-      const sessionDir = join(this.store.root, "omp-sessions", turn.scope);
+      const sessionDir = discussionRoot ?? join(this.store.root, "omp-sessions", turn.scope);
       await mkdir(sessionDir, { recursive: true });
       manager = this.sdk.SessionManager.create(turn.cwd, sessionDir);
     }
@@ -501,6 +497,9 @@ export class OmpEngine {
         await manager
           .close()
           .catch((cause: unknown) => turnFailure(turn, operation, "close-journal", cause));
+        // SDK 无法恢复日志指定模型时直接抛错；只有该错误归入模型不可用，其他初始化错误保留原诊断。
+        if (error instanceof Error && error.name === "SessionModelRestoreError")
+          throw modelUnavailable(error);
         throw Object.assign(
           new Error("OMP 会话启动失败，请联系管理员查看服务端日志。", { cause: error }),
           { publicMessage: true },
@@ -668,7 +667,10 @@ export class OmpEngine {
         turn.onSharedFile?.({ root: source.root, file: allocatedFile, nativeId });
       } else if (!source && allocatedFile && allocatedFile !== file) {
         await session.sessionManager.flush();
-        this.store.set(recordKey, allocatedFile);
+        this.store.set(
+          recordKey,
+          discussionRoot ? relative(discussionRoot, allocatedFile) : allocatedFile,
+        );
       }
       if (togglingTeam) {
         state.stage = "switch-team";
@@ -714,7 +716,7 @@ export class OmpEngine {
         const nativeId = manager.getHeader()?.id;
         if (nativeId)
           this.store.set(transcriptParentKey(turn.scope, sessionId, turnId), {
-            file: allocatedFile,
+            file: discussionRoot ? relative(discussionRoot, allocatedFile) : allocatedFile,
             nativeId,
           });
       }

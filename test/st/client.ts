@@ -1,9 +1,5 @@
-import { connectViaWebSocket, type RemoteServiceAccess } from "@zcode/client";
-import {
-  connectFreeDiscussion,
-  connectWebChatAgent,
-  type ChatMentionSources,
-} from "@zcode/client/agent";
+import { connectFreeDiscussion, connectViaWebSocket, type RemoteServiceAccess } from "@zcode/client/aireq";
+import { connectWebChatAgent, type ChatMentionSources } from "@zcode/client/agent";
 import {
   BufferReader,
   BufferWriter,
@@ -24,7 +20,7 @@ import {
   type AIReqRemoteResult,
   type AIReqWorkflowTarget,
 } from "@zcode/services/aireq";
-import { config, requireConfig, requireRedOrigin } from "./config.js";
+import { config, requireChatOrigin, requireConfig, requireRedOrigin } from "./config.js";
 
 export function unique(label = "st"): string {
   return `${label}-${crypto.randomUUID()}`;
@@ -247,7 +243,7 @@ export interface ChatSTClient {
 }
 export function connectChatST(
   clientId: string = crypto.randomUUID(),
-  origin = config.baseUrl,
+  origin = requireChatOrigin(),
 ): Promise<ChatSTClient> {
   const url = new URL("/ws/chat", origin);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";

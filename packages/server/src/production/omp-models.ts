@@ -8,7 +8,6 @@ import type {
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
-import { setOmpDefaultModel } from "../aireq/contract.js";
 import type { Model, SdkModules, Session } from "./omp-sdk.js";
 import { modelUnavailable } from "./omp-errors.js";
 import { getProviderUsage, ompUsageLogger } from "./omp-provider-usage.js";
@@ -53,9 +52,15 @@ export interface OmpModelConfig {
   modelSelection: ModelSelection;
 }
 
+type PublishModelDefault = (
+  model: { providerId: string; modelId: string; reasoning: "default" } | undefined,
+) => void;
+
 export class OmpModels {
   private readonly catalogues = new Map<string, OmpModelCatalogue>();
   private defaultDirectory?: string;
+  private publishModelDefault?: PublishModelDefault;
+  private defaultProbe?: Promise<void>;
   private modelsMtime?: number | null;
   readonly chatModels: OmpChatModelLevels;
 
@@ -137,19 +142,36 @@ export class OmpModels {
       throw error;
     }
   }
-  async discover(cwd: string): Promise<void> {
+  discover(cwd: string, setDefault?: PublishModelDefault): Promise<void> {
     this.defaultDirectory = resolve(cwd);
-    try {
-      await this.probe(cwd, "discover-models", (session) => this.inspectCatalogue(cwd, session));
-    } catch {
-      // 区内目录、文档与评论可独立使用。SDK 缺少供应商配置时，仅禁用模型操作。
-      this.catalogues.set(this.defaultDirectory, { models: [] });
-    }
-    const { preferred } = this.catalogue();
-    setOmpDefaultModel(preferred && { ...preferred, reasoning: "default" });
+    if (setDefault) this.publishModelDefault = setDefault;
+    return this.discoverDefault(this.defaultDirectory);
   }
+
+  private discoverDefault(cwd: string): Promise<void> {
+    // 模型暂不可用不阻止启动；之后再次打开模型选择器应重新探测，不固定空目录。
+    return (this.defaultProbe ??= this.probe(
+      cwd,
+      "discover-models",
+      (session) => this.inspectCatalogue(cwd, session),
+    )
+      .then(
+        ({ preferred }) => {
+          if (cwd === this.defaultDirectory)
+            this.publishModelDefault?.(preferred && { ...preferred, reasoning: "default" });
+        },
+        () => {
+          this.catalogues.delete(cwd);
+          if (cwd === this.defaultDirectory) this.publishModelDefault?.(undefined);
+        },
+      )
+      .finally(() => {
+        this.defaultProbe = undefined;
+      }));
+  }
+
   prepareChatModelCatalogue(cwd: string): Promise<boolean> | undefined {
-    if (this.catalogues.has(resolve(cwd))) return;
+    if (this.catalogues.get(resolve(cwd))?.models.length) return;
     // SQLite 恢复会话但不恢复进程内目录缓存，切换模型前须探测该项目。
     return this.refreshSessionModelCatalogue(cwd);
   }
@@ -259,11 +281,14 @@ export class OmpModels {
   }
   getModelLevels = (...args: [input?: { workspacePath: string }]) => this.chatModels.read(args);
   setModelLevel = (...args: [ModelLevelChange]) => this.chatModels.write(args);
-  getView: WebModelSelectionService["getView"] = async (...args) =>
-    projectModelSelectionView(
+  getView: WebModelSelectionService["getView"] = async (...args) => {
+    const cwd = this.defaultDirectory;
+    if (cwd && !this.catalogue().models.length) await this.discoverDefault(cwd);
+    return projectModelSelectionView(
       args,
       this.catalogue(),
       (model) => this.levels(model),
       (wanted) => this.config(wanted)?.modelSelection,
     );
+  };
 }

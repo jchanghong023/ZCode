@@ -39,6 +39,7 @@ beforeAll(async () => {
   await put(root, "app.js.map", "{}");
   await put(root, "..foo", "dotdot name");
   await put(root, "guide/index.html", "guide home");
+  await put(root, "chat/index.html", "obsolete chat page");
   await put(root, "assets/app-12345678.js", "hashed");
   await put(root, "assets/plain.js", "unhashed");
   await put(base, "secret.txt", "TOP-SECRET-OUTSIDE");
@@ -111,6 +112,10 @@ describe("filesystem static root", () => {
       "/ws/chat",
       "/api",
       "/api/v1/client/configs",
+      "/chat",
+      "/chat/",
+      "/chat/index.html",
+      "/ch%61t",
       "/app.js.map",
       "/APP.JS.MAP",
       "/C:/secret.txt",
@@ -216,6 +221,7 @@ describe("embedded map static root", () => {
       ["index.html", join(root, "index.html")],
       ["main.js", join(root, "app.js")],
       ["docs/index.html", join(root, "guide", "index.html")],
+      ["chat/index.html", join(root, "chat", "index.html")],
       ["secret.js.map", join(root, "app.js.map")],
     ]);
   }
@@ -242,6 +248,9 @@ describe("embedded map static root", () => {
       "/docs/..%2fmain.js",
       "/ws",
       "/api/x",
+      "/chat",
+      "/chat/",
+      "/chat/index.html",
     ]) {
       expect((await app.request(`http://t${path}`)).status, path).toBe(404);
     }

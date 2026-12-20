@@ -1,43 +1,60 @@
 import { chromium, expect, test, type Browser } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { connect, createServer, type Socket } from "node:net";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { selectModel } from "../../test/e2e/chat-browser.ts";
-import { e2ePorts } from "../../test/e2e/runtime.ts";
+import { e2ePorts, e2eRoot } from "../../test/e2e/runtime.ts";
+import { childExitCode, stopManagedChild } from "../../test/st/launcher/backend.ts";
 
 const appId = "com.zcode.chat.e2e";
 const apk = fileURLToPath(new URL("../app/build/outputs/apk/e2e/app-e2e.apk", import.meta.url));
 
-async function exposeRedServer() {
-  // 模拟器的 10.0.2.2 只访问宿主机的 127.0.0.1；红区可能绑定另一回环地址。
-  const red = e2ePorts("red");
-  const sockets = new Set<Socket>();
-  const relay = createServer((device) => {
-    const upstream = connect(red.web, red.host);
-    function close() {
-      device.destroy();
-      upstream.destroy();
-      sockets.delete(device);
-    }
-    sockets.add(device);
-    device.on("error", close).once("close", close);
-    upstream.on("error", close).once("close", close);
-    device.pipe(upstream).pipe(device);
+async function startSecondChat() {
+  // 独立配置目录隔离原生 OMP 历史，模拟器只通过宿主机回环访问第二个个人服务。
+  const root = await mkdtemp(join(e2eRoot(), "android-team-chat-"));
+  const config = join(root, "chat.yaml");
+  const host = "127.0.0.1";
+  const reserve = () => Bun.listen({ hostname: host, port: 0, socket: { data() {} } });
+  const backend = reserve();
+  const web = reserve();
+  const port = web.port;
+  try {
+    await writeFile(config, JSON.stringify({
+      product: "omp-chat",
+      host,
+      apiPort: backend.port,
+      webPort: port,
+    }));
+  } finally {
+    backend.stop();
+    web.stop();
+  }
+  const child = spawn(process.execPath, ["--no-env-file", "run", "dev:chat", "--config", config], {
+    cwd: fileURLToPath(new URL("../..", import.meta.url)),
+    stdio: "inherit",
+    detached: process.platform !== "win32",
+    windowsHide: true,
   });
-  const ready = Promise.withResolvers<void>();
-  relay.once("error", ready.reject);
-  relay.listen(0, "127.0.0.1", ready.resolve);
-  await ready.promise;
-  const address = relay.address();
-  if (!address || typeof address === "string") throw new Error("无法获取安卓红区测试转发端口。");
-  return {
-    port: address.port,
-    close() {
-      for (const socket of sockets) socket.destroy();
-      relay.close();
-    },
-  };
+  const exited = childExitCode(child);
+  void exited.catch(() => undefined);
+  const close = () => stopManagedChild(child, exited);
+  try {
+    await expect.poll(async () => {
+      if (child.exitCode !== null) throw new Error(`第二个 OMP Chat 已退出（${child.exitCode}）。`);
+      return fetch(`http://${host}:${port}/api/v1/client/configs`, {
+        signal: AbortSignal.timeout(500),
+      }).then(
+        (response) => response.ok && response.headers.get("content-type")?.includes("application/json"),
+        () => false,
+      );
+    }, { timeout: 60_000 }).toBe(true);
+    return { port, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }
 
 test("安卓团队模式：首发与续聊、返回取消、服务器隔离和息屏提醒", async () => {
@@ -67,8 +84,8 @@ test("安卓团队模式：首发与续聊、返回取消、服务器隔离和�
     }
   }
 
-  const red = await exposeRedServer();
-  const yellowPort = e2ePorts("yellow").web;
+  const chatPort = e2ePorts("chat").web;
+  const second = await startSecondChat();
   let browser: Browser | undefined;
   let debugPort: string | undefined;
   try {
@@ -130,7 +147,7 @@ test("安卓团队模式：首发与续聊、返回取消、服务器隔离和�
       await selectDefaultWorkspace();
     }
 
-    await connectTo(yellowPort);
+    await connectTo(chatPort);
     await test.step("裸命令仅切换模式，息屏没有等待或完成提醒", async () => {
       await selectDefaultWorkspace();
       await submit("/team");
@@ -201,14 +218,14 @@ test("安卓团队模式：首发与续聊、返回取消、服务器隔离和�
       await cancel.click();
       await expect(exit).toBeHidden();
 
-      await switchTo(red.port);
+      await switchTo(second.port);
       await expect(chat.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
       await expect(team).toBeHidden();
       await openRecent.click();
       await expect(recent.getByText("发送消息后，会话会显示在这里。")).toBeVisible();
       await expect(savedTeam).toHaveCount(0);
       await page.getByRole("button", { name: "返回聊天", exact: true }).click();
-      await switchTo(yellowPort);
+      await switchTo(chatPort);
       await openRecent.click();
       await savedTeam.click();
       await expect(team).toBeVisible();
@@ -219,9 +236,12 @@ test("安卓团队模式：首发与续聊、返回取消、服务器隔离和�
       await browser?.close();
       if (debugPort) adb("forward", "--remove", `tcp:${debugPort}`);
     } finally {
-      red.close();
-      adb("shell", "cmd", "audio", "set-ringer-mode", originalMode);
-      adb("uninstall", appId);
+      try {
+        await second.close();
+      } finally {
+        adb("shell", "cmd", "audio", "set-ringer-mode", originalMode);
+        adb("uninstall", appId);
+      }
     }
   }
 });

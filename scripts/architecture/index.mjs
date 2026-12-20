@@ -12,13 +12,18 @@ import {
   manifestRequires,
   moduleForFile,
   posix,
+  productForFile,
   publicEntrypointMatches,
   resolveImport,
 } from "./policy.mjs";
-import { loadWorkspace } from "./resolver.mjs";
+import { loadWorkspace, resolveSpecifier } from "./resolver.mjs";
 import { cycleViolations, violation } from "./violations.mjs";
 import { browserBoundaryViolations } from "./browser-boundary.mjs";
 import { findMissingPackageEntrypoints } from "./package-entrypoints.mjs";
+
+const BROWSER_RUNTIME_CONDITIONS = ["browser", "import", "default"];
+const BUN_RUNTIME_CONDITIONS = ["bun", "node", "import", "default"];
+const BUN_REQUIRE_CONDITIONS = ["bun", "node", "require", "default"];
 
 export async function checkArchitecture({ cwd = process.cwd(), changedFiles = null } = {}) {
   const policy = await loadPolicy(cwd);
@@ -29,6 +34,9 @@ export async function checkArchitecture({ cwd = process.cwd(), changedFiles = nu
     : null;
   const knownFiles = new Set(files);
   const modulesByFile = new Map(files.map((file) => [file, moduleForFile(file, policy)]));
+  const productsByFile = policy.productScopes.size
+    ? new Map(files.map((file) => [file, productForFile(file, policy.productScopes)]))
+    : null;
   const edges = new Map(files.map((file) => [file, []]));
   const violations = [];
   const declarationsByFile = new Map();
@@ -135,16 +143,42 @@ export async function checkArchitecture({ cwd = process.cwd(), changedFiles = nu
     // CONTRACT.md 只参与产物存在性检查，文档里的示例不能当成源码依赖或源码行数。
     if (path.extname(file) === ".md") continue;
     const module = modulesByFile.get(file);
-    if (!module) continue;
     const source = await fs.readFile(file, "utf8");
     const declarations = importDeclarationsOf(file, source);
     declarationsByFile.set(file, declarations);
-    // 边对所有文件建立（含 unmanaged），否则 --changed 的反向闭包与环检测都会缺边；规则只对 managed 生效。
-    for (const { specifier } of declarations) {
+    // 全部源码建边（含 unmanaged）；增量闭包、循环及产品依赖不能漏掉公共桶。
+    for (const { specifier, typeOnly } of declarations) {
       const target = resolveImport(file, specifier, knownFiles, workspace);
       if (target) edges.get(file).push(target);
+      if (typeOnly || !productsByFile) continue;
+      const product = productsByFile.get(file);
+      if (product === "sourceLauncher") continue;
+      // 默认查找可能落在 types/import 分支；兼查真正的浏览器与 Bun 运行目标。
+      const candidates = specifier.startsWith(".")
+        ? [target]
+        : new Set([
+            target,
+            resolveSpecifier(file, specifier, knownFiles, workspace, BROWSER_RUNTIME_CONDITIONS),
+            resolveSpecifier(file, specifier, knownFiles, workspace, BUN_RUNTIME_CONDITIONS),
+            resolveSpecifier(file, specifier, knownFiles, workspace, BUN_REQUIRE_CONDITIONS),
+          ]);
+      for (const candidate of candidates) {
+        const owner = productsByFile.get(candidate);
+        if (!owner || owner === "shared" || owner === product) continue;
+        violations.push(
+          violation({
+            cwd,
+            rule: "product-runtime-import",
+            file,
+            detail: candidate,
+            module,
+            message: `${product} 不能运行时依赖 ${owner} 的 ${posix(path.relative(cwd, candidate))}（import "${specifier}"）`,
+            global: true,
+          }),
+        );
+      }
     }
-    if (policy.global.managedOnly && !module.managed) continue;
+    if (!module || (policy.global.managedOnly && !module.managed)) continue;
 
     // 原因：split 对以换行结尾的文本会多出末尾空项，恰好 800 行的文件被报成 801 行；
     // 按换行数计算，与 `wc -l` 一致。

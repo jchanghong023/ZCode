@@ -21,6 +21,7 @@ export interface OmpTurn extends OmpInput {
   useChatDefaultModel?: boolean;
   roleModels?: RoleModels;
   personalChat?: boolean;
+  managedDiscussion?: true;
   expectedTeamEnabled?: boolean;
   expectedTeamEntryId?: string;
   onTeamState?: (enabled: boolean, entryId?: string) => void;

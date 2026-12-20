@@ -156,6 +156,7 @@ it("opens a solution-only discussion from the release detail without inventing a
   requirement.sessions = [
     { projectId: "project-a", irId: "IR001", sessionId: "solution-1", phase: "solution" },
   ];
+  requirement.basis = { id: "basis-v1", version: 1, landed: true, requiresAcknowledgement: false };
   const source = makeSource(view);
   const { container, box } = mount(source, <DocumentsPage />, { withSidePane: true });
   await flush();

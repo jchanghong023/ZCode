@@ -5,7 +5,7 @@ import { e2ePaths } from "./runtime.ts";
 const [workspace, parentPrompt, lastPrompt, childFile] = process.argv.slice(2);
 if (!workspace || !parentPrompt || !lastPrompt) throw new Error("缺少 Task 历史种子参数。");
 
-const { agentSessions } = e2ePaths("yellow");
+const { agentSessions } = e2ePaths("chat");
 const sdk = await loadOmpSdk();
 if (resolve(sdk.getSessionsDir()) !== agentSessions)
   throw new Error("Task 历史只能写入隔离的 OMP 目录。");
