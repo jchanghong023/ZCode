@@ -174,6 +174,10 @@ export interface AIReqRequirementMutationResult {
   irId?: string;
   id?: string;
 }
+export interface AIReqRequirementDeleteResult {
+  status: "confirmed" | "absent" | "pending";
+  irId: string;
+}
 export interface AIReqDocumentCommentPart {
   version: number;
   batchId: string;

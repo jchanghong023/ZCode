@@ -78,9 +78,14 @@ export function readDirectoryAccount(employeeNumber: string) {
   return employeeNumbers.get(employeeNumber)?.account;
 }
 
-export function readEmployeeName(employeeId: string): AIReqEmployeeName | undefined {
+export function readEmployeeName(
+  employeeId: string,
+  employeeNumber?: string,
+): AIReqEmployeeName | undefined {
   if (employeeId === AIREQ_ROLE_ADMINISTRATOR) return { zh: "管理员", en: "Administrator" };
-  const member = accounts.get(employeeId);
+  // 在线行使用已绑定的工号，账号改绑后不能显示新使用者的姓名。
+  const member =
+    employeeNumber === undefined ? accounts.get(employeeId) : employeeNumbers.get(employeeNumber);
   if (!member) return;
   const { nameZh, nameEn, nickname } = member;
   const zh = nameZh || nameEn || nickname;

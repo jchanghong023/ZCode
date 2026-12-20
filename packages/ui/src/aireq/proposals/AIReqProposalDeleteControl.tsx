@@ -38,7 +38,7 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
     const operation = mutations.get(key);
     const receipt = operation?.receipt;
     const refreshFailed = operation?.refreshFailed;
-    // 回执已确认时只能刷新；结果不明（待核对或未收到回执）才可放弃本次核对。
+    // 写入已确认或目录已核实后都只刷新列表，不提供再次删除。
     const unresolved =
       !!operation && (receipt ? receipt.status === "pending" : !!operation.submitFailure);
     const error = operation?.submitFailure
@@ -49,16 +49,23 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
             : "No delete receipt. Check the result before retrying.",
         )
       : undefined;
+    const directoryVerified = zh
+      ? "已核对：该需求不在项目目录。"
+      : "Verified: this IR is no longer in the project catalogue.";
     const status =
       receipt?.status === "pending"
         ? zh
           ? `云龙删除结果待核对${refreshFailed ? "，列表未更新" : ""}。刷新项目不会再次删除。`
           : `The delete result is pending${refreshFailed ? " and the list did not update" : ""}. Refresh projects to verify without deleting again.`
-        : refreshFailed
-          ? zh
-            ? "已删除云龙需求，但列表未更新。请刷新项目核对，不要重新删除。"
-            : "The IR was deleted, but the list did not update. Refresh projects to verify."
-          : undefined;
+        : receipt?.status === "absent" && refreshFailed
+          ? directoryVerified + (zh
+              ? "列表未更新，请刷新项目。"
+              : " The list did not update. Refresh projects.")
+          : refreshFailed
+            ? zh
+              ? "已删除云龙需求，但列表未更新。请刷新项目核对，不要重新删除。"
+              : "The IR was deleted, but the list did not update. Refresh projects to verify."
+            : undefined;
     const submitLabel = receipt
       ? deletingBusy
         ? zh
@@ -83,12 +90,28 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
       },
     }));
 
+    async function refreshDelete(verify: boolean): Promise<"absent" | undefined> {
+      await ai.refreshProjects(true);
+      if (!verify) return;
+      // 从该页刚刷新的快照读取原项目全量，不用当前筛选范围推断删除。
+      const { projectId, id } = item;
+      const view = await source.readWorkflow({ projectId });
+      if (
+        view.projects.some((project) => project.id === projectId) &&
+        !view.releaseReadFailures?.includes(projectId) &&
+        !view.requirements.some((row) => row.projectId === projectId && row.id === id)
+      ) return "absent";
+    }
+
     async function refreshOnly() {
       if (inFlight.current || operation?.inFlight) return;
       inFlight.current = true;
       setDeletingBusy(true);
       try {
-        await ai.refreshProjects(true);
+        if ((await refreshDelete(true)) === "absent" && mutations.discard(key)) {
+          setDeleting(false);
+          toast(directoryVerified, { variant: "info" });
+        }
       } catch (cause) {
         toast(
           formatUserFacingError(
@@ -119,9 +142,10 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
           key,
           (operationId) =>
             source.deleteRequirement({ projectId: item.projectId, irId: item.id, operationId }),
-          () => ai.refreshProjects(true),
+          (receipt) => refreshDelete(receipt.status === "pending"),
         );
-        if (result === "confirmed") setDeleting(false);
+        if (result === "confirmed" || result === "absent") setDeleting(false);
+        if (result === "absent") toast(directoryVerified, { variant: "info" });
       } finally {
         inFlight.current = false;
         setDeletingBusy(false);
@@ -225,7 +249,7 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
                   type="button"
                   disabled={deletingBusy}
                   onClick={(event) => {
-                    // 只有回执和目录刷新都确认后才关闭，待核对时保留原确认框。
+                    // 列表刷新并已核实目录后才关闭；未知时保留核对入口。
                     event.preventDefault();
                     void confirmDelete();
                   }}

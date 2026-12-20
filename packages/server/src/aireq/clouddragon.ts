@@ -10,6 +10,7 @@ import {
   type AIReqRequirementFieldChange,
   type AIReqRequirementEditReceipt,
   type AIReqRequirementMutationResult,
+  type AIReqRequirementDeleteResult,
 } from "@zcode/services/aireq";
 import { z } from "zod";
 import {
@@ -656,7 +657,7 @@ export async function deleteCloudDragonRequirement(target: {
   projectId: string;
   irId: string;
   domain: string;
-}): Promise<AIReqRequirementMutationResult> {
+}): Promise<AIReqRequirementDeleteResult> {
   if (process.env["ZCODE_CLOUDDRAGON_MODE"] === "disabled")
     throw businessRule("红区通过交接文件读取需求，不连接云龙。");
   if (!cloudDragonDeleteSupported())
@@ -674,13 +675,12 @@ export async function deleteCloudDragonRequirement(target: {
   });
   const catalogue = await readCloudDragonRequirementCatalogue(target.projectId, "ir.delete").catch(() => undefined);
   const listed = catalogue?.items.some((item) => item.businessNo === target.irId);
-  // 回读不可用时不能确认删除；IR 仍在也只保留待核对，不谎报成功。
-  if (listed !== false || !receipt)
+  // 完整目录只能证明目标已不在项目，不能代替本次写入的回执。
+  const status = listed !== false ? "pending" : receipt ? "confirmed" : "absent";
+  if (status !== "confirmed")
     report("info", "readback", listed === undefined ? "readback-failed" : listed ? "requirement-still-listed" : "requirement-no-longer-listed", {
       writeAcknowledged: !!receipt,
-      outcome: listed === false ? "confirmed" : "pending",
+      outcome: status,
     });
-  return listed === false
-    ? { status: "confirmed", irId: target.irId }
-    : { status: "pending", irId: target.irId };
+  return { status, irId: target.irId };
 }

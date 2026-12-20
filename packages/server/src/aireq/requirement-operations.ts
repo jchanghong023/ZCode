@@ -4,6 +4,7 @@ import type {
   AIReqObjectRef,
   AIReqRequirementFieldChange,
   AIReqRequirementMutationResult,
+  AIReqRequirementDeleteResult,
   AIReqRequirementOperation,
 } from "@zcode/services/aireq";
 import { businessRule } from "./errors.js";
@@ -13,7 +14,7 @@ import { readOperationEmployee } from "./system-allowlist.js";
 
 type StoredMutation = {
   fingerprint: unknown;
-  result: AIReqRequirementMutationResult;
+  result: AIReqRequirementMutationResult | AIReqRequirementDeleteResult;
 };
 
 function mutationKey(identity: AIReqIdentity, operationId: string): string {
@@ -25,7 +26,7 @@ export function readRequirementMutation(
   identity: AIReqIdentity,
   operationId: string,
   fingerprint: unknown,
-): AIReqRequirementMutationResult | undefined {
+): StoredMutation["result"] | undefined {
   const stored = productionStore().get<StoredMutation>(mutationKey(identity, operationId));
   if (!stored) return undefined;
   if (!isDeepStrictEqual(stored.fingerprint, fingerprint))
@@ -38,7 +39,7 @@ export function saveRequirementMutation(
   identity: AIReqIdentity,
   operationId: string,
   fingerprint: unknown,
-  result: AIReqRequirementMutationResult,
+  result: StoredMutation["result"],
 ): void {
   productionStore().set(mutationKey(identity, operationId), { fingerprint, result });
 }

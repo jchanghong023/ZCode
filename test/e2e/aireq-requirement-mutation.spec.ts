@@ -432,6 +432,61 @@ test("删除结果待核对时放弃核对需二次确认，之后删除仍需�
   }
 });
 
+for (const alreadyAbsent of [true, false]) {
+  test(`删除回执不明：${alreadyAbsent ? "立即回查" : "稍后刷新"}仅报告目录已无需求`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const title = "目录核对的需求";
+    const fixture = addFixture("删除目录核对", title);
+    const notice = "已核对：该需求不在项目目录。";
+    try {
+      const hold = await holdAIReqReply(page);
+      await openFixtureRequirements(page, fixture);
+      const irId = fixture.ids(title)[0]!;
+      const row = page.getByRole("row").filter({ has: requirement(page, title) });
+      await row.getByRole("button", { name: `更多操作 · ${title}`, exact: true }).click();
+      await page.getByRole("button", { name: "删除云龙需求", exact: true }).click();
+      const dialog = page.getByRole("alertdialog", { name: "删除云龙需求？", exact: true });
+      if (alreadyAbsent) {
+        updateCatalogue((state) => {
+          state.issues = state.issues.filter(
+            ({ projectId, record }) => projectId !== fixture.project.id || record.businessNo !== irId,
+          );
+        });
+        const refresh = hold("projects.refreshSnapshot");
+        await dialog.getByRole("button", { name: "确认删除", exact: true }).click();
+        (await refresh).fail();
+        await expect(dialog.getByRole("status")).toHaveText(`${notice}列表未更新，请刷新项目。`);
+        await expect(dialog.getByRole("button", { name: "放弃核对", exact: true })).toHaveCount(0);
+      } else {
+        // 初次删除时目标已移到另一需求域；目录仍能找到它，必须保留待核对。
+        updateCatalogue((state) => {
+          const issue = state.issues.find(
+            ({ projectId, record }) => projectId === fixture.project.id && record.businessNo === irId,
+          )!;
+          issue.record.domain = fixture.emptyDomain.id;
+        });
+        await dialog.getByRole("button", { name: "确认删除", exact: true }).click();
+        await expect(dialog.getByRole("status")).toContainText("云龙删除结果待核对");
+        // 首次提交自带一次列表刷新；等它结算后再让外部目录发生变化。
+        await expect(dialog.getByRole("button", { name: "刷新项目", exact: true })).toBeEnabled();
+        expect(fixture.count(title)).toBe(1);
+        updateCatalogue((state) => {
+          state.issues = state.issues.filter(
+            ({ projectId, record }) => projectId !== fixture.project.id || record.businessNo !== irId,
+          );
+        });
+      }
+      await dialog.getByRole("button", { name: "刷新项目", exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText(notice, { exact: true })).toBeVisible();
+      await expect(page.getByText(/已删除云龙需求/)).toHaveCount(0);
+      await expect(requirement(page, title)).toHaveCount(0);
+    } finally {
+      fixture.remove();
+    }
+  });
+}
+
 test("云龙增删已成功但列表刷新失败时，重开后只允许刷新核对", async ({ page }) => {
   test.setTimeout(120_000);
   const fixture = addFixture("刷新回执", "原有需求");

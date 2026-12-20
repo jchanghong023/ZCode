@@ -37,14 +37,13 @@ describe("presenceIP", () => {
 });
 
 describe("AIReqPresence", () => {
-  it("counts connections per employee+ip row and publishes only on first/last", () => {
+  it("换账号仍是同一工号和 IP 行，最后一个连接断开才移除", () => {
     const changed = vi.fn<(s: AIReqPresenceSnapshot) => void>();
     const presence = new AIReqPresence(changed, () => undefined);
     expect(presence.read()).toEqual({ revision: 0, rows: [] });
 
     const first = presence.connect("a00000001", "10.0.0.1", "10000001");
-    const second = presence.connect("a00000001", "10.0.0.1", "99999999");
-    // 第二次连接复用既有行，不发布、也不覆盖首次登记的工号编号。
+    const second = presence.connect("b00000001", "10.0.0.1", "10000001");
     expect(changed).toHaveBeenCalledTimes(1);
     expect(presence.read()).toEqual({
       revision: 1,
@@ -82,15 +81,20 @@ describe("AIReqPresence", () => {
     expect(presence.read().rows).toEqual([]);
   });
 
-  it("disposal of one row does not remove another employee or ip", () => {
+  it("旧账号复用不合并不同工号，清除旧连接不影响新使用者", () => {
     const presence = new AIReqPresence(vi.fn(), () => undefined);
-    const drop = presence.connect("a00000001", "10.0.0.1");
-    presence.connect("a00000002", "10.0.0.1");
-    presence.connect("a00000001", "10.0.0.2");
+    const drop = presence.connect("a00000001", "10.0.0.1", "10000001");
+    presence.connect("a00000001", "10.0.0.1", "10000002");
+    presence.connect("b00000001", "10.0.0.2", "10000001");
+    expect(presence.read().rows.map((r) => [r.employeeNumber, r.ip])).toEqual([
+      ["10000001", "10.0.0.1"],
+      ["10000001", "10.0.0.2"],
+      ["10000002", "10.0.0.1"],
+    ]);
     drop();
-    expect(presence.read().rows.map((r) => [r.employeeId, r.ip])).toEqual([
-      ["a00000001", "10.0.0.2"],
-      ["a00000002", "10.0.0.1"],
+    expect(presence.read().rows.map((r) => [r.employeeNumber, r.ip])).toEqual([
+      ["10000001", "10.0.0.2"],
+      ["10000002", "10.0.0.1"],
     ]);
   });
 

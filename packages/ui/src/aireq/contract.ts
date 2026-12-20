@@ -42,6 +42,7 @@ export type {
   AIReqRequirementFieldEdit,
   AIReqRequirementEditReceipt,
   AIReqRequirementMutationResult,
+  AIReqRequirementDeleteResult,
   AIReqCreateRequirementInput,
   AIReqDeleteRequirementInput,
   AIReqRequirementGroup,

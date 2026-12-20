@@ -27,6 +27,7 @@ import type {
   AIReqCreateRequirementInput,
   AIReqDeleteRequirementInput,
   AIReqRequirementMutationResult,
+  AIReqRequirementDeleteResult,
   AIReqDocumentCommentPart,
 } from "./types.js";
 
@@ -79,7 +80,7 @@ export interface AIReqDataSource {
   refreshProjects(target: AIReqWorkflowTarget): Promise<AIReqWorkflowView>;
   readRequirementDetails(target: AIReqObjectRef): Promise<AIReqRequirementDetails>;
   createRequirement(input: AIReqCreateRequirementInput): Promise<AIReqRequirementMutationResult>;
-  deleteRequirement(input: AIReqDeleteRequirementInput): Promise<AIReqRequirementMutationResult>;
+  deleteRequirement(input: AIReqDeleteRequirementInput): Promise<AIReqRequirementDeleteResult>;
   readRequirementEditFields(target: AIReqObjectRef): Promise<AIReqEditableRequirementField[]>;
   editRequirementField(
     target: AIReqObjectRef,

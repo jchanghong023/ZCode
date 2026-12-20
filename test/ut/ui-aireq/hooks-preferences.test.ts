@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactElement, type ReactNode, type RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AIREQ_ROLE_ADMINISTRATOR } from "@zcode/services/aireq";
 import { setEmployeeId } from "../../../packages/ui/src/aireq/identity.js";
 import { AIReqDataSourceProvider } from "../../../packages/ui/src/aireq/data-source.js";
 import { useProposalQuickEditFields } from "../../../packages/ui/src/aireq/proposals/useProposalQuickEditFields.js";
@@ -52,14 +53,15 @@ describe("useProposalTablePreferences", () => {
     captured.unmount();
   });
 
-  it("migrates and persists legacy local preferences when the server has none", async () => {
+  it("migrates legacy local preferences for the permanently bound administrator", async () => {
+    setEmployeeId(AIREQ_ROLE_ADMINISTRATOR);
     const source = makeSource();
     vi.mocked(source.readProposalTablePreferences).mockResolvedValue(null);
     const legacy: ProposalTablePreferences = {
       columns: ["title", "id", "release", "owner", "version"],
       sort: { column: "id", direction: "ascending" },
     };
-    const key = `aireq.proposal-columns:${JSON.stringify([undefined, "s12345678"])}`;
+    const key = `aireq.proposal-columns:${JSON.stringify([undefined, AIREQ_ROLE_ADMINISTRATOR])}`;
     localStorage.setItem(key, JSON.stringify(legacy));
     const captured = renderCapture(() => useProposalTablePreferences(true), withSource(source));
     await flush();
@@ -68,6 +70,19 @@ describe("useProposalTablePreferences", () => {
     expect(savedArg.sort).toEqual(legacy.sort);
     expect(savedArg.autoFit).toBe(true);
     expect(captured.box.current!.committed).toEqual(savedArg);
+    captured.unmount();
+  });
+
+  it("does not initialize a person's preferences from browser data owned only by their account", async () => {
+    const source = makeSource();
+    const key = `aireq.proposal-columns:${JSON.stringify([undefined, "s12345678"])}`;
+    const legacy = JSON.stringify(prefs("release"));
+    localStorage.setItem(key, legacy);
+    const captured = renderCapture(() => useProposalTablePreferences(true), withSource(source));
+    await flush();
+    expect(captured.box.current).toMatchObject({ ready: true, committed: defaultProposalPreferences });
+    expect(source.saveProposalTablePreferences).not.toHaveBeenCalled();
+    expect(localStorage.getItem(key)).toBe(legacy);
     captured.unmount();
   });
 

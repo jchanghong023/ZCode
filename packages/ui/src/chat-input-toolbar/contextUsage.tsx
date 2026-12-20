@@ -31,13 +31,17 @@ interface TaskContextUsage {
 
 export function projectTaskContextUsage(
   contextWindow: SessionUsageState["contextWindow"] | undefined,
+  cacheReadTokens = 0,
 ): TaskContextUsage | null {
-  return contextWindow
+  // OMP can report real reads without enough data to calculate a hit rate.
+  const cache =
+    contextWindow?.cache ?? (cacheReadTokens > 0 ? { cacheReadTokens, hitRate: null } : undefined);
+  return contextWindow || cache
     ? {
-        used: contextWindow.usedTokens,
-        size: contextWindow.maxTokens,
-        cache: contextWindow.cache,
-        breakdown: contextWindow.breakdown,
+        used: contextWindow?.usedTokens ?? null,
+        size: contextWindow?.maxTokens ?? null,
+        cache,
+        breakdown: contextWindow?.breakdown,
       }
     : null;
 }
@@ -52,8 +56,8 @@ export function OmpSessionStatus({
   const { intl, locale } = useZCodeIntl();
   const { config, usage } = snapshot;
   const taskUsage = useMemo(
-    () => projectTaskContextUsage(usage.contextWindow),
-    [usage.contextWindow],
+    () => projectTaskContextUsage(usage.contextWindow, usage.cumulative.cacheReadTokens),
+    [usage.contextWindow, usage.cumulative.cacheReadTokens],
   );
   const thought = usage.effectiveThinkingLevel ?? config.thought;
   const thoughtId = thoughtLevelLabelId(thought);
@@ -266,11 +270,12 @@ export function ChatContextUsage({
     if (omp && !(cache && cache.cacheReadTokens !== undefined && cache.cacheReadTokens > 0)) {
       return null;
     }
-    return formatContextCacheHitRateLabel(cache?.hitRate, locale, {
+    const rate = formatContextCacheHitRateLabel(cache?.hitRate, locale, {
       showBelowThreshold: omp || import.meta.env.DEV,
       fixedFractionDigits: omp ? 2 : undefined,
     });
-  }, [cache, locale, omp]);
+    return rate ?? (omp ? intl.formatMessage({ id: "chat.contextUsage.omp.cacheUnavailable" }) : null);
+  }, [cache, intl, locale, omp]);
   const breakdownSegments = useMemo(
     () => buildContextUsageBreakdownSegments(renderableTaskUsage?.breakdown),
     [renderableTaskUsage?.breakdown],

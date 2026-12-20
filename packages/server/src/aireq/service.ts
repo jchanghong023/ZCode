@@ -540,9 +540,11 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     identity: AIReqIdentity,
     pageId?: string,
     onClose?: (listener: () => void) => unknown,
+    employeeNumber = readDirectoryEmployeeNumber(identity.employeeId),
   ): CataloguePage {
     if (!pageId || !onClose) return {};
-    const key = JSON.stringify([identity.employeeId, identity.clientId, pageId]);
+    // 账号可以换人；此前页面采纳的目录不能被接手该账号的新工号复用。
+    const key = JSON.stringify([employeeNumber ?? identity.employeeId, identity.clientId, pageId]);
     const entry = this.pages.get(key) ?? { page: {}, connections: 0 };
     this.pages.set(key, entry);
     clearTimeout(entry.cleanup);
@@ -678,12 +680,18 @@ export function getConnectionServices(
   identity: AIReqIdentity,
   pageId?: string,
   onClose?: (listener: () => void) => unknown,
+  employeeNumber = readDirectoryEmployeeNumber(identity.employeeId),
 ): Map<string, unknown> {
   const fixed = Object.freeze(validateAIReqIdentity(identity));
   const native = services.get(IZCodeAgentService);
   const business = remoteOwners.get(services.get(AIReqDescriptor));
   if (!business) throw new Error("AIReq共享业务owner尚未装配。");
-  const page = business.bindCataloguePage(fixed, pageId, onClose);
+  const page = business.bindCataloguePage(fixed, pageId, onClose, employeeNumber);
+  const assertCurrentEmployee = () => {
+    // 关闭通知送达前，不允许旧门面按同账号的新工号访问业务数据。
+    if (readDirectoryEmployeeNumber(fixed.employeeId) !== employeeNumber)
+      throw businessRule("连接身份已变化，请重新进入工作区。");
+  };
   const facade = new Proxy(native, {
     get(target, key) {
       const value = Reflect.get(target, key, target);
@@ -691,6 +699,7 @@ export function getConnectionServices(
       return (...args: unknown[]) =>
         withAIReqIdentity(fixed, () => {
           assertAIReqEmployeeAllowed(fixed.employeeId);
+          assertCurrentEmployee();
           const request = args[0];
           // 握手由客户端自报；原生命令还须匹配 HTTP 连接固定身份，避免换握手冒用另一 clientId。
           if (
@@ -735,6 +744,7 @@ export function getConnectionServices(
     const incoming = validateAIReqIdentity(value);
     if (incoming.employeeId !== fixed.employeeId || incoming.clientId !== fixed.clientId)
       throw businessRule("连接身份已变化，请重新进入工作区。");
+    assertCurrentEmployee();
     return fixed;
   };
   const scopedBusiness: IAIReqService = {
@@ -760,13 +770,10 @@ export function registerAIReqConnection(
   services: ServiceCollection,
   identity: AIReqIdentity,
   ip: string | null,
+  employeeNumber = readDirectoryEmployeeNumber(identity.employeeId),
 ): () => void {
   const fixed = validateAIReqIdentity(identity);
   const owner = remoteOwners.get(services.get(AIReqDescriptor));
   if (!owner) throw new Error("AIReq连接owner尚未装配。");
-  return owner.presence.connect(
-    fixed.employeeId,
-    ip,
-    readDirectoryEmployeeNumber(fixed.employeeId),
-  );
+  return owner.presence.connect(fixed.employeeId, ip, employeeNumber);
 }

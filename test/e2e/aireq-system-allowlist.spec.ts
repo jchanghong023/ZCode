@@ -26,6 +26,12 @@ async function openAllowlist(page: Page) {
   await page.getByRole("menuitem", exact("系统白名单")).click();
 }
 
+async function openColumns(page: Page) {
+  await page.getByRole("button", exact("需求共创")).click();
+  await page.getByRole("button", exact("列配置")).click();
+  return page.getByRole("dialog", exact("列配置"));
+}
+
 async function workbook({
   duplicate = false,
   incomplete = false,
@@ -602,8 +608,20 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await expect(member.getByRole("button", exact("导入测试名单"))).toBeDisabled();
     const summary = member.getByRole("status").filter({ hasText: "我的项目角色：" });
     await expect(summary.getByText("我的项目角色：开发", { exact: true })).toBeVisible();
+    const oldColumns = await openColumns(member);
+    await oldColumns.getByRole("button", exact("责任分工")).click();
+    await expect(oldColumns.getByText("正在保存列配置…", { exact: true })).toBeHidden();
+    await expect(oldColumns.getByRole("alert")).toHaveCount(0);
+    await member.keyboard.press("Escape");
+    // 模拟升级前留下的账号级本机记录；它不能替新工号初始化列配置。
+    await member.evaluate((account) => {
+      localStorage.setItem(
+        `aireq.proposal-columns:${JSON.stringify(["aireq-service", account])}`,
+        JSON.stringify({ columns: ["date", "id"], sort: { column: "id", direction: "ascending" } }),
+      );
+    }, account);
 
-    // 工号 1002 换账号，旧账号同时分给新工号。旧连接失效，角色随工号 1002 投影。
+    // 工号 1002 换账号，旧账号同时分给新工号。旧连接失效，角色和列配置随工号 1002。
     const newAccount = "t00001002";
     await openAllowlist(page);
     await importFile(
@@ -624,6 +642,25 @@ test("系统白名单导入导出、人员查询和准入使用同一份名单",
     await member.getByRole("button", exact("重新连接")).click();
     await openProjectRoles(member);
     await expect(summary).toContainText("未加入开发或测试名单");
+    const reusedAccountColumns = await openColumns(member);
+    await expect(reusedAccountColumns.getByRole("button", exact("精简"))).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await member.keyboard.press("Escape");
+
+    const renamedMember = await prefixedContext.newPage();
+    await renamedMember.goto("/");
+    await signIn(renamedMember, newAccount);
+    await expect(
+      renamedMember.getByRole("button", exact(`工号与界面菜单，${personName} 00001002`)),
+    ).toBeVisible();
+    const keptColumns = await openColumns(renamedMember);
+    await expect(keptColumns.getByRole("button", exact("责任分工"))).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await renamedMember.close();
     await roleTable.getByRole("button", exact("从开发名单删除 00001002")).click();
     await page
       .getByRole("dialog", exact("删除角色成员"))

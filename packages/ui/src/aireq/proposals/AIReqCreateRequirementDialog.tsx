@@ -161,7 +161,7 @@ export function AIReqCreateRequirementDialog({
 
   const reference = receipt?.irId
     ? ` ${zh ? "业务号" : "IR"}: ${receipt.irId}`
-    : receipt?.id
+    : receipt && "id" in receipt && receipt.id
       ? ` ${zh ? "内部 ID" : "Internal ID"}: ${receipt.id}`
       : "";
   const status =

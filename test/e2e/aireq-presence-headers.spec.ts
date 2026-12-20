@@ -25,9 +25,9 @@ async function openRoster(page: Page) {
   await expect(roster(page).getByRole("columnheader")).toHaveText(["姓名", "工号", "访问 IP"]);
 }
 
-function connectFrom(sourceIP: string, webOrigin = origin) {
+function connectFrom(sourceIP: string, webOrigin = origin, account = remoteEmployee) {
   const endpoint = new URL("/ws", webOrigin);
-  endpoint.searchParams.set("employeeId", remoteEmployee);
+  endpoint.searchParams.set("employeeId", account);
   endpoint.searchParams.set("clientId", randomUUID());
   return new Promise<Duplex>((resolve, reject) => {
     // 从不同本机地址发起真实 TCP 连接，并经生产使用的 Vite WebSocket 代理转发。
@@ -54,29 +54,28 @@ function connectFrom(sourceIP: string, webOrigin = origin) {
   });
 }
 
-test("Vite 转发保留连接的对端 IP，在线名单区分不同来源", async ({ page }) => {
+test("Vite 转发保留连接的对端 IP，同工号多来源分行但人数只计一次", async ({ page }) => {
   const sourceIP = e2ePorts("red").host;
   test.skip(sourceIP === e2ePorts("yellow").host, "系统没有第二个可用的回环地址");
   test.setTimeout(45_000);
   await signIn(page);
   await openRoster(page);
-  const socket = await connectFrom(sourceIP);
+  const socket = await connectFrom(sourceIP, origin, employee);
+  const employeeRows = roster(page)
+    .getByRole("row")
+    .filter({
+      has: page.getByRole("cell", { name: fixtureEmployeeNumber(employee), exact: true }),
+    });
   try {
-    await expect(roster(page)).toHaveAccessibleName(/2 人/);
-    for (const [account, ip] of [
-      [employee, "127.0.0.1"],
-      [remoteEmployee, sourceIP],
-    ] as const) {
-      const row = roster(page)
-        .getByRole("row")
-        .filter({
-          has: page.getByRole("cell", { name: fixtureEmployeeNumber(account), exact: true }),
-        });
-      await expect(row.getByRole("cell").last()).toHaveText(ip);
-    }
+    await expect(employeeRows).toHaveCount(2);
+    await expect(roster(page)).toHaveAccessibleName(/1 人/);
+    for (const ip of ["127.0.0.1", sourceIP])
+      await expect(employeeRows.getByRole("cell", { name: ip, exact: true })).toBeVisible();
   } finally {
     socket.destroy();
   }
+  await expect(employeeRows).toHaveCount(1);
+  await expect(employeeRows.getByRole("cell", { name: "127.0.0.1", exact: true })).toBeVisible();
 });
 
 test("红区在线名单不采用 X-Forwarded-For", async ({ page }) => {

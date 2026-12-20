@@ -11,6 +11,11 @@
 - **WHEN** 用户在黄区创建或删除一条需求
 - **THEN** 仅项目开发、测试或内置管理员可提交。创建校验项目、需求域及非空标题；删除由服务端定位该项目下的需求域和业务号。相同操作编号不得重复写入，不同参数不得复用；未确认时提供回查而不自动重发。
 
+#### Scenario: 区分删除回执和目录核对
+
+- **WHEN** 同一项目的完整云龙目录不再包含目标业务号
+- **THEN** 有可靠写入回执才返回 `confirmed`；没有可靠回执返回 `absent`，只表示目录已核实。目录回读失败或仍有目标时返回 `pending`。已接纳操作保留原编号回执，不自动重放。
+
 #### Scenario: 伪造正文或目标
 
 - **WHEN** 客户端传入任意全文、非定版版本、错误目标或不存在的分条
@@ -189,7 +194,7 @@ AIReq 工作区 `kind` 仅为 `proposal`（已登记项目）或 `unavailable`�
 | requirementComments.add             | `[{projectId,irId},body]`                                                              | `AIReqRequirementComment`                 |
 | requirementComments.addDocumentPart | `[{projectId,irId},{version,batchId,part}]` | `AIReqRequirementComment` |
 | requirements.create | `[{projectId,domainId,title,operationId}]` | 已确认的云龙编号或待核对状态 |
-| requirements.delete | `[{projectId,irId,operationId}]` | 已确认删除或待核对状态 |
+| requirements.delete | `[{projectId,irId,operationId}]` | `confirmed` 确认删除、`absent` 仅核实目录无目标，或 `pending` 待核对 |
 | documents.restore | `[{projectId,irId,version,path,expected,operationId}]` | 成功返回 `null`，失败拒绝 |
 | requirementComments.delete          | `[{projectId,irId},commentId]`                                                         | `null`                                    |
 | validateDocumentVersion             | `[{projectId,irId}]`                                                                   | `AIReqDocumentValidation`                 |

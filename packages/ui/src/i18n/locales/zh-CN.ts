@@ -1514,6 +1514,7 @@ const zhCN: Record<string, string> = {
   "chat.contextUsage.omp.contextUnknown": "上下文未知",
   "chat.contextUsage.omp.partial": "已用 {used} / 总量 {total}（占用比例未知）",
   "chat.contextUsage.omp.cacheHitRate": "缓存命中率",
+  "chat.contextUsage.omp.cacheUnavailable": "不可用",
   "chat.contextUsage.omp.model": "模型",
   "chat.contextUsage.omp.thought": "思考档位",
   "chat.contextUsage.omp.mode": "工作模式",

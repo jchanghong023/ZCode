@@ -2,6 +2,7 @@ import { IZCodeAgentService, ServiceCollection } from "@zcode/services";
 import {
   IAIReqService as AIReqDescriptor,
   type AIReqIdentity,
+  type AIReqProposalTablePreferences,
   type IAIReqService,
 } from "@zcode/services/aireq";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -14,6 +15,7 @@ import {
 } from "../../../packages/server/src/aireq/service.js";
 import { sessionRef } from "../../../packages/server/src/aireq/session-refs.js";
 import {
+  ADMIN,
   createHarness,
   DEV,
   DEV_NUMBER,
@@ -217,6 +219,27 @@ it("registerAIReqConnection 登记在线来源，断开后移除且重复断开�
   disconnect();
   await expect(service.call(DEV, "readPresence", [])).resolves.toMatchObject({ rows: [] });
   expect(() => disconnect()).not.toThrow();
+});
+
+it("旧账号偏好仅在归属永久固定时保留，已保存的新工号偏好优先", async () => {
+  const legacy = {
+    columns: ["id"],
+    sort: { column: "id", direction: "ascending" },
+  } satisfies AIReqProposalTablePreferences;
+  const updated = { ...legacy, columns: ["title", "id"] } satisfies AIReqProposalTablePreferences;
+  harness.store.set(`table-preferences:${DEV.employeeId}`, legacy);
+  harness.store.set(`table-preferences:${ADMIN.employeeId}`, legacy);
+
+  await expect(scoped.call(DEV, "proposalTable.readPreferences", [])).resolves.toBeNull();
+  await expect(scoped.call(DEV, "proposalTable.savePreferences", [updated, false])).resolves.toEqual(updated);
+  await expect(scoped.call(DEV, "proposalTable.readPreferences", [])).resolves.toEqual(updated);
+  expect(harness.store.get(`table-preferences:${DEV.employeeId}`)).toEqual(legacy);
+  await expect(service.call(ADMIN, "proposalTable.readPreferences", [])).resolves.toEqual(legacy);
+  await expect(
+    service.call(ADMIN, "proposalTable.savePreferences", [updated, true]),
+  ).resolves.toEqual(legacy);
+  await service.call(ADMIN, "proposalTable.savePreferences", [updated, false]);
+  await expect(service.call(ADMIN, "proposalTable.readPreferences", [])).resolves.toEqual(updated);
 });
 
 it("无效连接身份在构造门面前被拒", () => {

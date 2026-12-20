@@ -1,10 +1,12 @@
 import { createUuid } from "@zcode/shared";
-import type { AIReqRequirementMutationResult } from "../contract.js";
+import type { AIReqRequirementDeleteResult, AIReqRequirementMutationResult } from "../contract.js";
+
+type MutationReceipt = AIReqRequirementMutationResult | AIReqRequirementDeleteResult;
 
 type Mutation = {
   operationId: string;
   inFlight: boolean;
-  receipt?: AIReqRequirementMutationResult;
+  receipt?: MutationReceipt;
   submitFailure?: { cause: unknown };
   refreshFailed?: boolean;
 };
@@ -23,15 +25,16 @@ export class RequirementMutations {
    */
   discard(key: string) {
     const operation = this.operations.get(key);
-    if (!operation || operation.inFlight || operation.receipt?.status === "confirmed") return false;
+    if (!operation || operation.inFlight || (operation.receipt && operation.receipt.status !== "pending"))
+      return false;
     this.operations.delete(key);
     return true;
   }
 
   async run(
     key: string,
-    submit: (operationId: string) => Promise<AIReqRequirementMutationResult>,
-    refresh: () => Promise<void>,
+    submit: (operationId: string) => Promise<MutationReceipt>,
+    refresh: (receipt: MutationReceipt) => Promise<void | "absent">,
   ) {
     let operation = this.operations.get(key);
     if (!operation) {
@@ -49,16 +52,17 @@ export class RequirementMutations {
         operation.submitFailure = { cause };
         return "submitFailed";
       }
+      let status = operation.receipt.status;
       try {
-        await refresh();
+        if ((await refresh(operation.receipt)) === "absent") status = "absent";
       } catch {
         operation.refreshFailed = true;
         return "refreshFailed";
       }
       operation.refreshFailed = false;
-      if (operation.receipt.status === "pending") return "pending";
+      if (status === "pending") return status;
       this.operations.delete(key);
-      return "confirmed";
+      return status;
     } finally {
       operation.inFlight = false;
     }

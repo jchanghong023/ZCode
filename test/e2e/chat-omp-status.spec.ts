@@ -4,12 +4,12 @@ import { expect, test } from "@playwright/test";
 import { loadOmpSdk } from "../../packages/server/src/production/load-sdk.ts";
 import { activate, openRecent, revealByTouch } from "./chat-browser.ts";
 import { e2ePaths } from "./runtime.ts";
-import { sessionStatusTrigger } from "./session-status-browser.ts";
+import { expectSessionStatus, sessionStatusTrigger } from "./session-status-browser.ts";
 
 const cachedPrompt = "Chat E2E restore anonymous conversation 01";
 const nativeTitle = "Native OMP plan status";
 
-async function seedNativeStatus() {
+async function seedNativeStatus({ omitCacheWrite = false } = {}) {
   const { workspace, configRoot, agentSessions } = e2ePaths("yellow");
   const cwd = await realpath(await mkdtemp(join(workspace, "status-")));
   const previous = process.env.OMP_CONFIG_ROOT;
@@ -31,8 +31,34 @@ async function seedNativeStatus() {
       // The terminal writes this SDK journal entry when switching modes between turns.
       const manager = session.sessionManager as typeof session.sessionManager & {
         appendModeChange(mode: string): string;
+        appendModelUsage(
+          record: Record<string, unknown>,
+          owner: { sessionId: string; parentId: string | null },
+        ): string | undefined;
       };
       manager.appendModeChange("plan");
+      if (omitCacheWrite) {
+        // An incomplete auxiliary usage entry is still indexed by the native journal.
+        expect(
+          manager.appendModelUsage(
+            {
+              purpose: "e2e-cache-status",
+              api: "openai-completions",
+              provider: "vidaimock-e2e",
+              model: "zcode-chat",
+              stopReason: "stop",
+              usage: {
+                input: 30,
+                output: 1,
+                cacheRead: 7,
+                totalTokens: 38,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+              },
+            },
+            { sessionId: manager.getSessionId(), parentId: manager.getLeafId() },
+          ),
+        ).toBeDefined();
+      }
       await manager.flush();
     } finally {
       await session.dispose();
@@ -133,4 +159,23 @@ test("重开 OMP 历史状态显示已保存的模式和低缓存命中率，不
   await expect(panel.getByText("运行中的子代理", { exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
+});
+
+test("重开 OMP 历史时，已读取缓存但分母缺失则明确显示命中率不可用", async ({ page, isMobile }) => {
+  const workspace = await seedNativeStatus({ omitCacheWrite: true });
+  await page.goto("/chat");
+  await openRecent(page, isMobile);
+  const recent = page.getByRole("navigation", { name: "最近会话" });
+  const session = recent
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: workspace, exact: true }) })
+    .getByRole("button", { name: nativeTitle, exact: true });
+  if (isMobile) await revealByTouch(recent, session);
+  await activate(session, isMobile);
+  await expectSessionStatus(page, page.getByRole("main"), isMobile, {
+    context: "unknown",
+    model: "zcode-chat",
+    mode: "plan",
+    cache: "不可用",
+  });
 });

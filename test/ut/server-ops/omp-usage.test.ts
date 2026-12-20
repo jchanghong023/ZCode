@@ -203,6 +203,12 @@ it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, "12", null, und
   },
 );
 
+it("projectOmpUsage 保留真实缓存读取量，但分母缺失时不计算命中率", () => {
+  const usage = projectOmpUsage(managerWithStats({ input: 100, output: 3, cacheRead: 7 }), {});
+  expect(usage.cumulative.cacheReadTokens).toBe(7);
+  expect(usage.contextWindow).toBeNull();
+});
+
 it("projectOmpUsage 仅有缓存时仍建立 contextWindow，计数全零时不建立缓存", () => {
   const withCache = projectOmpUsage(
     managerWithStats({ input: 0, output: 0, cacheRead: 7, cacheWrite: 0 }),

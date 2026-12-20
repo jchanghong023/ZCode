@@ -489,8 +489,10 @@ it("同页重连接续自己的目录，其他页与宽限期后的连接读取�
 
     const reconnected = service.bindCataloguePage(DEV, "workbench-a", onClose);
     const secondPage = service.bindCataloguePage(DEV, "workbench-b", onClose);
+    const reusedAccount = service.bindCataloguePage(DEV, "workbench-a", onClose, "90000009");
     expect(await readTitle(reconnected)).toBe("云龙需求");
     expect(await readTitle(secondPage)).toBe("目录已更新");
+    expect(await readTitle(reusedAccount)).toBe("目录已更新");
 
     closers[1]!();
     await vi.advanceTimersByTimeAsync(31 * 60_000);

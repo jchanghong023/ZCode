@@ -14,6 +14,7 @@ import type {
   AIReqCreateRequirementInput,
   AIReqDeleteRequirementInput,
   AIReqRequirementMutationResult,
+  AIReqRequirementDeleteResult,
   AIReqDocumentCommentPart,
   AIReqRestoreDocumentInput,
   AIReqWorkflowView,
@@ -30,7 +31,7 @@ import type {
   AIReqRequirementListSyncReceipt,
 } from "./types.js";
 /** Typed operations on the existing binary Channel RPC. */
-export const AIREQ_CONTRACT_VERSION = 51;
+export const AIREQ_CONTRACT_VERSION = 52;
 export type AIReqCommandTarget = Pick<AIReqWorkflowTarget, "projectId" | "irId">;
 export interface AIReqRemoteWorkflow {
   view: AIReqWorkflowView;
@@ -64,7 +65,7 @@ export interface AIReqRemoteOperations {
   "projects.refreshSnapshot": Operation<[target: AIReqWorkflowTarget], AIReqRemoteWorkflow>;
   readRequirementDetails: Operation<[target: AIReqObjectRef], AIReqRequirementDetails>;
   "requirements.create": Operation<[AIReqCreateRequirementInput], AIReqRequirementMutationResult>;
-  "requirements.delete": Operation<[AIReqDeleteRequirementInput], AIReqRequirementMutationResult>;
+  "requirements.delete": Operation<[AIReqDeleteRequirementInput], AIReqRequirementDeleteResult>;
   "documents.restore": Operation<[AIReqRestoreDocumentInput], null>;
   "requirements.editableFields": Operation<
     [target: AIReqObjectRef],

@@ -20,7 +20,7 @@ export function AIReqOnlinePresence() {
   const employeeCount = useMemo(() => {
     if (!snapshot) return undefined;
     const ids = new Set<string>();
-    for (const { employeeId } of snapshot.rows) ids.add(employeeId);
+    for (const { employeeId, employeeNumber } of snapshot.rows) ids.add(employeeNumber ?? employeeId);
     return ids.size;
   }, [snapshot]);
   const count =
@@ -107,7 +107,7 @@ export function AIReqOnlinePresence() {
               </thead>
               <tbody className="divide-y divide-card-border bg-card">
                 {snapshot.rows.map((row) => (
-                  <tr key={JSON.stringify([row.employeeId, row.ip])}>
+                  <tr key={JSON.stringify([row.employeeNumber ?? row.employeeId, row.ip])}>
                     <td className="wrap-anywhere px-4 py-3 align-top">
                       {row.employeeName?.[zh ? "zh" : "en"] ?? "—"}
                     </td>

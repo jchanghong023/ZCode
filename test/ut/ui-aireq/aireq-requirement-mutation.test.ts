@@ -55,6 +55,16 @@ it("已确认写入但刷新失败时不能放弃核对，只能刷新到确认"
   expect(mutations.get("IR-001")).toBeUndefined();
 });
 
+it("只核实目录已无需求后，列表刷新失败也不能放弃核对或再执行删除", async () => {
+  const mutations = new RequirementMutations();
+  const submit = vi.fn(async () => ({ status: "absent" as const, irId: "IR-001" }));
+  const refresh = vi.fn(async () => {}).mockRejectedValueOnce(new Error("列表刷新失败"));
+  await expect(mutations.run("IR-001", submit, refresh)).resolves.toBe("refreshFailed");
+  expect(mutations.discard("IR-001")).toBe(false);
+  await expect(mutations.run("IR-001", submit, refresh)).resolves.toBe("absent");
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
 it("未收到回执时放弃核对，下次提交使用新的操作号", async () => {
   const mutations = new RequirementMutations();
   const submitted: string[] = [];

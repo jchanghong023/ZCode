@@ -418,7 +418,7 @@ describe("创建与删除的待核对语义", () => {
     expect(calls.map(commandOf)).toEqual(["ir.delete", "ir.list"]);
   });
 
-  it("删除回执不明但目录已消失时以目录为准确认，明确参数拒绝则不回查", async () => {
+  it("删除回执不明但目录无目标时只确认目录事实，明确参数拒绝则不回查", async () => {
     vi.stubEnv("ZCODE_CLOUDDRAGON_MODE", "mock");
     handler = (args, done) => {
       if (commandOf(args) === "ir.delete") {
@@ -427,12 +427,21 @@ describe("创建与删除的待核对语义", () => {
         done(null, Buffer.from(reply(listWith([]))), Buffer.alloc(0));
       }
     };
-    // 回执不可用时目录仍是权威来源：条目已消失即可确认删除。
     await expect(deleteCloudDragonRequirement(target)).resolves.toEqual({
-      status: "confirmed",
+      status: "absent",
       irId: "IR1001",
     });
     expect(calls.map(commandOf)).toEqual(["ir.delete", "ir.list"]);
+    expect(logs).toContainEqual({
+      level: "info",
+      details: expect.objectContaining({
+        operation: "ir.delete",
+        stage: "readback",
+        reason: "requirement-no-longer-listed",
+        writeAcknowledged: false,
+        outcome: "absent",
+      }),
+    });
 
     calls.length = 0;
     failWith({ code: 2 }, { ok: false, error: { type: "ArgumentError", message: "参数错误" } });

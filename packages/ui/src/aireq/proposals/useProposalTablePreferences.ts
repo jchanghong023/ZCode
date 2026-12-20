@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatUserFacingError } from "@/lib/errorMessage.js";
 import { useAIReqDataSource } from "../data-source.js";
+import { AIREQ_ROLE_ADMINISTRATOR } from "../contract.js";
 import { getEmployeeId } from "../identity.js";
 import {
   defaultProposalPreferences,
@@ -11,7 +12,11 @@ import {
 
 export function useProposalTablePreferences(zh: boolean) {
   const source = useAIReqDataSource();
-  const legacyKey = `aireq.proposal-columns:${JSON.stringify([source.backend?.id, getEmployeeId()])}`;
+  // 旧浏览器记录只有账号；白名单当前映射不能证明记录创建时的工号。
+  const legacyKey =
+    getEmployeeId() === AIREQ_ROLE_ADMINISTRATOR
+      ? `aireq.proposal-columns:${JSON.stringify([source.backend?.id, AIREQ_ROLE_ADMINISTRATOR])}`
+      : undefined;
   // 表格渲染只认已提交配置；弹层草稿单独保留，保存失败仍可显式重试。
   const [committed, setCommitted] = useState<ProposalTablePreferences>();
   const [draft, setDraft] = useState<ProposalTablePreferences>();
@@ -33,7 +38,7 @@ export function useProposalTablePreferences(zh: boolean) {
       .readProposalTablePreferences()
       .then(async (saved) => {
         if (saved || !isCurrent()) return saved;
-        const legacy = readLegacyProposalPreferences(legacyKey);
+        const legacy = legacyKey ? readLegacyProposalPreferences(legacyKey) : undefined;
         return legacy
           ? source.saveProposalTablePreferences(migrateCompactPreferences(legacy), true)
           : defaultProposalPreferences;

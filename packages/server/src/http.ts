@@ -363,9 +363,12 @@ function setupAIReqChannelServer(
   socket: ISocket,
   services: ServiceCollection,
   identity: AIReqIdentity,
+  employeeNumber: string | undefined,
   diagnostics: ConnectionDiagnostics,
 ) {
-  const overrides = getConnectionServices(services, identity, diagnostics.pageId, socket.onClose);
+  const overrides = getConnectionServices(
+    services, identity, diagnostics.pageId, socket.onClose, employeeNumber,
+  );
   // 项目读取复用 AIReq 的可信连接身份，防止 mention 投影越权读取他人的私有会话。
   const project = services.get(IProjectService);
   const connectionIdentity = Object.freeze(validateAIReqIdentity(identity));
@@ -659,8 +662,8 @@ export function createHttpServer(services: ServiceCollection, options: HttpServe
               }, diagnostics);
               return;
             }
-            ws.data.leavePresence = registerAIReqConnection(services, identity, ip);
-            setupAIReqChannelServer(transport.socket, services, identity, diagnostics);
+            ws.data.leavePresence = registerAIReqConnection(services, identity, ip, employeeNumber);
+            setupAIReqChannelServer(transport.socket, services, identity, employeeNumber, diagnostics);
           }
         } catch (error) {
           logger.error(undefined, "WebSocket failure", {

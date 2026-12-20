@@ -195,16 +195,20 @@ test("真实长在线名单可键盘滚动、固定表头，在线变化不重�
 
     await openRoster(observer, employees.length - 1);
     const list = roster(observer).getByRole("region", { name: "在线人员列表", exact: true });
-    const header = list.getByRole("columnheader", { name: "工号", exact: true });
-    const headerTop = () => header.evaluate((element) => element.getBoundingClientRect().top);
+    // 弹窗入场可能还在移动；固定表头应相对滚动容器的内边缘不动。
+    const headerOffset = () =>
+      list.evaluate((element) =>
+        element.querySelector("thead")!.getBoundingClientRect().top -
+        element.getBoundingClientRect().top -
+        element.clientTop,
+      );
     const scroll = () => list.evaluate((element) => element.scrollTop);
     await expect(list).toBeFocused();
     await expect(row(observer, employees[0])).toBeInViewport();
     await expect(row(observer, employees.at(-2)!)).not.toBeInViewport();
-    const top = await headerTop();
     await observer.keyboard.press("PageDown");
     await expect.poll(scroll).toBeGreaterThan(0);
-    await expect.poll(headerTop).toBeCloseTo(top, 0);
+    await expect.poll(headerOffset).toBeCloseTo(0, 0);
     await expect(row(observer, employees[0])).not.toBeInViewport();
     await expect(list).toBeFocused();
     // End is a keyboard scroll to a stable anchor even while a lower-sorting row joins.
@@ -224,7 +228,7 @@ test("真实长在线名单可键盘滚动、固定表头，在线变化不重�
     await expect(list).toBeFocused();
     await observer.keyboard.press("End");
     await expect(row(observer, newcomer)).toBeInViewport();
-    await expect.poll(headerTop).toBeCloseTo(top, 0);
+    await expect.poll(headerOffset).toBeCloseTo(0, 0);
     await observer.keyboard.press("Home");
     await expect(row(observer, employees[0])).toBeInViewport();
     await observer.keyboard.press("Escape");

@@ -34,7 +34,10 @@ export class AIReqPresence {
 
   constructor(
     private readonly changed: (snapshot: AIReqPresenceSnapshot) => void,
-    private readonly readEmployeeName: (employeeId: string) => AIReqEmployeeName | undefined,
+    private readonly readEmployeeName: (
+      employeeId: string,
+      employeeNumber?: string,
+    ) => AIReqEmployeeName | undefined,
   ) {}
 
   refreshEmployeeNames(): void {
@@ -44,12 +47,13 @@ export class AIReqPresence {
   read(): AIReqPresenceSnapshot {
     const rows = [...this.rows.values()]
       .map(({ employeeId, employeeNumber, ip }) => {
-        const employeeName = this.readEmployeeName(employeeId);
+        const employeeName = this.readEmployeeName(employeeId, employeeNumber);
         return { employeeId, employeeNumber, ip, ...(employeeName ? { employeeName } : {}) };
       })
       .sort(
         (a, b) =>
-          a.employeeId.localeCompare(b.employeeId) || (a.ip ?? "").localeCompare(b.ip ?? ""),
+          (a.employeeNumber ?? a.employeeId).localeCompare(b.employeeNumber ?? b.employeeId) ||
+          (a.ip ?? "").localeCompare(b.ip ?? ""),
       );
     return {
       revision: this.revision,
@@ -58,7 +62,8 @@ export class AIReqPresence {
   }
 
   connect(employeeId: string, ip: string | null, employeeNumber?: string): () => void {
-    const key = JSON.stringify([employeeId, ip]);
+    // 未入册的启动管理员才没有工号，不把账号尾部当作其他人的真实工号。
+    const key = JSON.stringify([employeeNumber ?? employeeId, ip]);
     const existing = this.rows.get(key);
     if (existing) existing.connections += 1;
     else {

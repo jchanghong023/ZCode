@@ -356,6 +356,25 @@ describe("OmpSessionStatus", () => {
     ]);
   });
 
+  it("shows that the cache hit rate is unavailable when reads are known but usage is incomplete", () => {
+    const { container } = render(
+      <ZCodeIntlProvider>
+        <OmpSessionStatus
+          snapshot={{
+            ...snapshot,
+            usage: {
+              ...snapshot.usage,
+              contextWindow: null,
+              cumulative: { ...snapshot.usage.cumulative, cacheReadTokens: 7 },
+            },
+          }}
+        />
+      </ZCodeIntlProvider>,
+    );
+    openOnTouch(triggerEl(container));
+    expect(document.body.textContent).toContain("缓存命中率不可用");
+  });
+
   it("omits subagent and speed rows when they are absent", () => {
     const snap: typeof snapshot = {
       config: { ...snapshot.config, thought: "custom-reasoning" },
