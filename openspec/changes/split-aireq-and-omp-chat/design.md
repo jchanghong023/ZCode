@@ -166,7 +166,9 @@ sequenceDiagram
 | `product-deployment` | `test/ut/server-ops/managed-cli.test.ts`、`test/ut/engineering-release/windows-manager.test.ts`、`test/ut/windows-setup/setup.test.ts`：管理协议、排空、安装与托盘夹具；`aireq-sync.spec.ts`：家庭本地交接；`test/ut/engineering/clouddragon-mock-mutations.test.ts`：离线云龙重启和显式重置。 | 6.5 隔离验证两份 AIReq 程序载荷以 SDK 19.8.2→19.8.6 同根重开，离线库修改、删除项和原会话均保留，仅显式重置恢复示例；不算安装器升级。11.5 及 11.6 的本机证据见下文；公司通路、实际目标系统及锁屏另行取证。 |
 | `web-agent-chat` | `chat.spec.ts`、`http.test.ts`：个人根页、匿名准入、旧地址和错产品通道拒绝；`chat-shared-history.spec.ts`：TUI 双向、写权、根和代理；`chat-{team,subagent,skill-attachments,file-downloads,provider-usage,receipt}.spec.ts`、`chat-background.test.ts`：桌面和触控浏览器行为及断开后结算。`test/ut/web/android-chat-address.test.ts`、`android-chat/e2e/{chat-app,file-download}.spec.ts`：APK 地址、连接和文件交付。 | 4.5 用干净 Android 36 模拟器安装测试 APK 核对名称、根地址、实际端口及故障提示；4.3／4.4 的同实例换 IP、锁屏通知、实际设备和下载另行取证。原「黄区与 TUI 共用历史」由错路由拒绝及团队历史与 TUI 隔离验证。 |
 
-**本机全新安装与登录验收。** 已清理旧便携程序和自启，保留外部资料，分别用安装 EXE 创建两套安装和独立产品根。首次用户重启并登录后，Shell-Core 9707／9708 与两个托盘父进程匹配，两个入口均自动恢复。随后发现普通停止可能滞留在排空状态，修正后分别卸载旧程序、保留数据并从最终包重新安装。AIReq 黄区 0.1.0（安装包 SHA-256 前缀 `4461561a`）和 OMP Chat 0.2.0（`3f389c6f`）分别使用默认停止和启动命令，另一产品的进程、运行代次和 HTTP 响应均不变。两款各有一份托盘、开始菜单、卸载和启用的登录登记。Chromium 核实 9336、9335 首页均返回 200 且输入可用，UDP 39635 仅归个人产品，9436 未监听。11.6 仍需对最终包实际重启登录复核，初次取证不替代最终包。
+**本机全新安装与独立启停（11.5）。** 清理旧便携程序和自启，保留外部资料，分别用安装 EXE 创建两套安装和独立产品根。修正普通停机后，分别卸载旧程序、保留数据并从最终包重新安装。AIReq 黄区 0.1.0（安装包 SHA-256 前缀 `4461561a`）和 OMP Chat 0.2.0（`3f389c6f`）分别使用默认停止和启动命令，另一产品的进程、运行代次和 HTTP 响应均不变。两款各有一份托盘、开始菜单、卸载和启用的登录登记。
+
+**最终包实际重启登录（11.6）。** 2026-12-20 用户重启电脑，16:55:13 进入 Windows 桌面。Shell-Core 9707／9708 记录分别在 16:55:52 和 16:55:54 发起两款产品的登录启动，启动进程与对应托盘父进程逐一匹配。检查时未手动启动服务。两款状态均为 `running`，分别使用 `.aireq`（公司黄区，TCP 9336）和 `.omp-chat`（TCP 9335），UDP 39635 仅归 OMP Chat，红区 9436 未监听。Chromium 实测两个 `/` 均返回 200，账号框和消息框可编辑，旧 `/chat` 及错产品通道返回 404。黄区项目目录读取失败，登录恢复不代表正式云龙或跨区交接通过。
 
 11.1 静态检查范围：仓库根 `bun run typecheck`、`bun run test:ut:typecheck`、`bun run test:st:typecheck`、`bun run lint`（含 Hooks，未改忽略路径）和 `bun run architecture:check --changed` 均通过；lint 有一项既有告警。E2E／ST／Android 分别指向产品入口；旧页面 `/chat`、`/chat/` 保留的是拒绝断言，不与有效的 `/ws/chat`、下载 API 混同。此索引不替代 11.2 跨端回归或 11.3 成品验收。
 
