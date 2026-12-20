@@ -118,9 +118,9 @@ bun run prod:chat --root "D:\omp-chat-runtime"
 | `redApiPort` | AIReq 家庭 | 家庭红区端口，默认 `9436`；仅 `mode: home` 可用 |
 | `redWorkspace` | AIReq 家庭 | 家庭红区工作目录；仅 `mode: home` 可用 |
 | `useClouddragon` | AIReq 公司黄区 | 公司黄区默认使用正式云龙；设为 `false` 可禁用。红区与家庭模式不接受 `true`；家庭黄区固定使用内置离线云龙 |
-| `appendAdmins` | AIReq | 本次启动追加管理员的工号字符串列表，去空格、转小写并去重；保留在文件中时每次启动都会重新授权，移除后须重启才撤销；不写数据库 |
+| `appendAdmins` | AIReq | 本次启动追加管理员的公司账号字符串列表，去空格、转小写并去重；保留在文件中时每次启动都会重新授权，移除后须重启才撤销；不写数据库 |
 | `exchange` | AIReq | 交接目录。家庭默认 `<产品根>/exchange`，必须位于产品根内且独立于 `yellow/`、`red/`；公司默认写入各自区的 `outbox/` 或读取 `inbox/`。家庭根不接受链接 |
-| `transferTool`、`transferLog` | AIReq 公司黄区 | 正式单向传输工具（GreeneTrans）与日志路径；家庭模式不接受。未配置时只在本地目录交接，不构成公司传输 |
+| `transferTool`、`transferLog` | AIReq 公司黄区 | 正式单向传输工具（GreeneTrans）与日志路径；家庭模式不接受。公司黄区缺少配置时发送失败，不会改用家庭目录交接 |
 | `dataDir` | 内部 `--config` | 仅源码内部文件用法；正式产品根的数据位置由 `--root` 决定 |
 | `webPort`、`redWebPort` | 开发 | 仅开发 Vite 双端口，或内部 `--config` 联调；单端口成品拒绝 |
 
@@ -187,7 +187,7 @@ Windows 只发布当前用户离线安装 EXE，不要求管理员权限，不�
 安装程序文件名默认为 `aireq-<版本>-windows-x64-setup.exe` 或 `omp-chat-<版本>-windows-x64-setup.exe`（见[构建与发布](#构建与发布)）。无参数运行打开图形界面；带命令运行时始终向标准输出打印 JSON（也可显式加 `--json`），不弹窗、不等待交互输入。
 
 ```powershell
-# 首次安装：AIReq 可选 --mode home；默认 company。--root 可省略，默认使用产品环境变量或 ~/.aireq、~/.omp-chat
+# 首次安装：下面两条 AIReq 命令二选一，默认 company。--root 可省略，默认使用产品环境变量或 ~/.aireq、~/.omp-chat
 .\aireq-0.1.0-windows-x64-setup.exe install --root "C:\AIReq 数据"
 .\aireq-0.1.0-windows-x64-setup.exe install --root "C:\AIReq 家庭数据" --mode home
 .\omp-chat-0.2.0-windows-x64-setup.exe install
@@ -195,7 +195,7 @@ Windows 只发布当前用户离线安装 EXE，不要求管理员权限，不�
 .\omp-chat-0.2.0-windows-x64-setup.exe status
 .\omp-chat-0.2.0-windows-x64-setup.exe verify
 .\omp-chat-0.2.0-windows-x64-setup.exe licenses
-# 维护操作（可加 --root <已登记根>；--wait / --force 仅用于 upgrade、repair、uninstall 且互斥）
+# 维护操作示例，按需选一条，不要顺序执行（可加 --root <已登记根>；--wait / --force 仅用于 upgrade、repair、uninstall 且互斥）
 .\aireq-0.1.0-windows-x64-setup.exe upgrade --wait
 .\aireq-0.1.0-windows-x64-setup.exe repair
 .\aireq-0.1.0-windows-x64-setup.exe uninstall
@@ -204,10 +204,10 @@ Windows 只发布当前用户离线安装 EXE，不要求管理员权限，不�
 
 - 命令形状：`install [--root <绝对路径>] [--mode company|home] | upgrade | repair | uninstall [--purge-data] | status | verify | licenses | --help`。`--mode` 仅 AIReq 首次安装接受，OMP Chat 不接受 `--mode`、`--zone`；维护命令的 `--root` 只用于核对已登记的数据根，不能改换位置。
 - 程序安装到 `%LOCALAPPDATA%\Programs\<product>\app`，内含 `<product>.exe`、`<product>-manager.exe` 和安装登记；默认数据根为 `%USERPROFILE%\.aireq` 或 `%USERPROFILE%\.omp-chat`（或安装时指定的绝对路径），不能是卷根、用户主目录、程序目录、另一产品根、OMP 原生目录或其子目录，且安装根不能经过目录链接。
-- 首次安装先执行内嵌载荷与真实 OMP SDK 自检，再登记开始菜单快捷方式、当前用户系统卸载入口和登录启动项，并立即启动后台；全部实例就绪后才报告安装成功。安装登记与快捷方式使用产品显示名 `AIReq`／`OMP Chat`。
+- 首次安装先执行内嵌载荷与真实 OMP SDK 自检，启动后台并确认全部实例就绪后，再登记开始菜单快捷方式、当前用户系统卸载入口和登录启动项。安装登记与快捷方式使用产品显示名 `AIReq`／`OMP Chat`。
 - 退出码：`0` 完成；`2` 输入参数错误；`3` 忙或冲突（已安装、版本规则不符、根冲突、数据格式冲突、已有维护占用、非产品独占根等）；`1` 执行失败，包括校验失败或回退失败。JSON 包含 `ok`、`command`、`product`、`version`、`code`、`message`、`installed`、`installedVersion`、`root`、`mode`、`programDir`、`diagnosticLog` 和适用时的 `details`。图形界面的环境选择、数据位置、修复／升级／卸载、停止策略与清理选项调用同一实现；失败信息显示诊断日志路径。
 - Windows PowerShell 5.1 解析 JSON 注意事项：安装程序、管理程序与业务 CLI 的 JSON 输出为 UTF-8；直接管道给 `ConvertFrom-Json` 可能按控制台默认代码页解码，使中文错误信息乱码。调用前先设 `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)`，或用保留原始字节的重定向写入文件后以 `Get-Content -Raw -Encoding UTF8` 读取再解析；命令结果以进程退出码（`$LASTEXITCODE`）为准，`--json` 不改变退出码约定。
-- 同版本再次安装使用 `repair`，不同版本使用 `upgrade`；安装命令发现已安装会提示维护命令，不会重复登记。升级或修复会等待或按选择处理在途任务、停止相关实例、备份配置字节并替换程序目录；启动失败时恢复旧程序、原配置和原先运行的区。数据格式版本不兼容时拒绝停机替换。两步骤之间不会把半成品报为就绪。
+- 同版本再次安装使用 `repair`，不同版本使用 `upgrade`；安装命令发现已安装会提示维护命令，不会重复登记。升级、修复和卸载遇到在途任务默认返回忙冲突（退出码 `3`），可用 `--wait` 等待或 `--force` 明确中断。升级或修复停止相关实例、保留原配置并替换程序目录；启动失败时恢复旧程序、原配置和原先运行的区。数据格式版本不兼容时拒绝停机替换。两步骤之间不会把半成品报为就绪。
 
 ### 管理程序、托盘与登录启动
 
@@ -226,13 +226,13 @@ Windows 只发布当前用户离线安装 EXE，不要求管理员权限，不�
 - 管理命令：`start|status|stop|restart|exit`、`autostart status|enable|disable`；所有命令支持 `--root`（默认按产品环境变量或用户默认根）和 `--json`，AIReq 另支持 `--mode company|home`，分区操作支持 `--zone`；`--wait`／`--force` 仅用于 `stop`、`restart`。退出码同样为 `0/1/2/3`。`tray` 和 `memory --pids` 是内部入口，不供用户手工调用。配置读写、日志、备份、恢复和诊断由业务程序的 CLI 完成（`<product>.exe --help`）。
 - 登录启动登记在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`（值名为产品显示名），以无窗口方式启动管理程序及后台，不注册系统服务。可在 Windows「设置 → 应用 → 启动」或 `autostart` 命令开关；管理窗口显示系统实际状态。登录启动无弹窗，后台异常退出在托盘和管理窗口报告。
 - 管理窗口显示实际运行状态、版本、运行时长、应用内存总量、本机与局域网地址；AIReq 另显示区域、云龙模式、交接状态和恢复水位校对入口。内存只合计本产品归属进程（管理程序只计一次，不含外部浏览器或独立 TUI），采集不到时显示不可用而不是 0。按钮提供打开网页、启动、停止、重启、自启开关、配置、日志、数据目录、备份、恢复、导出诊断和家庭两区批量操作；配置界面区分期望值与原运行值，需要时提供「保存并重启」，只重启原来正在运行的区。
-- 关闭管理窗口不停止后台；托盘（双击或右键菜单）可重新打开窗口、打开网页、启动／重启／停止对应实例（家庭双区可分别或批量操作）。锁屏后后台、普通聊天和非桌面任务继续运行，不保证锁屏桌面的截图和输入可用；注销或关机时管理进程停止本产品后台。上述登录、注销、锁屏、托盘和真实安装界面行为须在真实 Windows 会话验收，未在文档编写时实测。
+- 关闭管理窗口不停止后台；托盘（双击或右键菜单）可重新打开窗口、打开网页、启动／重启／停止对应实例（家庭双区可分别或批量操作）。锁屏后后台、普通聊天和非桌面任务继续运行，不保证锁屏桌面的截图和输入可用；注销或关机时管理进程停止本产品后台。登录自启已在本机重启后验证；注销、锁屏、托盘和图形安装须单独验收。
 
 ### 升级、修复、卸载与数据归属
 
 - 日常升级由用户主动取得新版安装 EXE，再执行安装程序的 `upgrade`（不同版本）或 `repair`（同版本）；不提供联网自动更新。升级保留该产品的配置、数据目录与登录自启设置；配置由用户主动维护，升级不导入旧产品数据格式。
 - 升级当前有任务时默认等待确认，不会静默中断；`--wait` 等待在途任务结束，`--force` 明确中断并记录未决状态。替换前须确认旧进程释放写权和端口；替换失败回退旧程序、原配置与原先运行的实例。
-- `uninstall` 停止并移除选中产品，取消登录启动、开始菜单快捷方式和当前用户卸载登记，**默认保留产品数据**。只有在安装前根为空或不存在（产品独占根）时才能同时选择 `--purge-data`；清理只删除已知产品文件（配置、数据库与回滚日志、交接状态、会话记录、发布副本、离线云龙库、日志、缓存和产品备份），保留未知文件、工作目录、交换目录及所有目录链接，绝不删除外部项目、共享文档、另一产品数据、OMP 配置或 TUI 历史。安装前已有内容的根会以 `unowned-data-root` 拒绝清理，用户仍可取消清理并保留数据卸载。
+- `uninstall` 停止并移除选中产品，取消登录启动、开始菜单快捷方式和当前用户卸载登记，**默认保留产品数据**。只有在安装前根为空或不存在（产品独占根）时才能同时选择 `--purge-data`；清理只删除已知产品文件（配置、数据库与回滚日志、交接状态、会话记录、发布副本、离线云龙库、日志及 AIReq 自由讨论工作目录 `discussion/` 等），不清理 `workspace/`、`exchange/`、`backups/` 或缓存目录，不跟随目录链接，绝不删除外部项目、共享文档、另一产品数据、OMP 配置或 TUI 历史。安装前已有内容的根会以 `unowned-data-root` 拒绝清理，用户仍可取消清理并保留数据卸载。
 
 ## Linux 红区部署
 
@@ -310,7 +310,7 @@ Bun 和 Vite 直接消费 workspace 源码。跨包导入使用包 manifest 的�
 
 ### 已验证能力
 
-- **Windows 安装 EXE**：两款安装 EXE（内嵌 OMP SDK `19.8.6`、Bun `1.5.0`）已在普通用户账号下通过无交互 CLI 完成各自全新安装；登录自启后的实际运行状态与各自根路径 `/` 页面正常。这对应同机独立全新安装与登录自启后的同时运行；分别启停由各自独立的管理命令支持。上述证据范围不包括未列出的界面与维护场景。
+- **Windows 安装 EXE**：两款安装 EXE（内嵌 OMP SDK `19.8.6`、Bun `1.5.0`）已在普通用户账号下通过无交互 CLI 完成各自全新安装；登录自启后的实际运行状态与各自根路径 `/` 页面正常。这对应同机独立全新安装与登录自启后的同时运行；已分别启停并核对另一产品仍在运行。上述证据范围不包括未列出的界面与维护场景。
 - **Linux 红区 ZIP**：AIReq Linux x64 离线 ZIP（内嵌 OMP SDK `19.8.6`、Bun `1.5.0`）已在 CentOS 7.9 WSL2 环境的普通非 root 账号中实际通过内嵌 SDK 会话租约（lease）、前后台运行、本地伪终端（PTY）运行、手动备份与恢复及诊断导出。该证据不包含真实服务器、SSH 或 NFS。
 
 ### 未验证与外部限制

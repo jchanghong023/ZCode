@@ -45,7 +45,7 @@ AIReq 与个人 Chat SHALL 共用真实 OMP SDK 的原生会话能力。
 
 AIReq 和 [`/chat`](../web-agent-chat/spec.md) 共用与 OMP `AgentSession` 对齐的聊天命令和 v4 投影。黄区和红区均使用随服务发布的真实 OMP SDK，开发与验收不切换会话实现。OMP 核心、TUI、原有 Agent 聊天及其他原生界面的默认行为不属于本契约的变更范围。
 
-AIReq 工作流持有 IR、文档版本、评审记录及两个 Agent 的会话关联。原生会话服务向 OMP SDK 转交用户输入与操作意图，投影 SDK 的接纳结果、对话、思考、工具、子代理、状态与错误；浏览器不直接读取 OMP 日志、事件或宿主会话文件。Agent 核心边界见[系统范围](../../../docs/README.md#系统范围)。
+AIReq 工作流持有 IR、文档版本、评审记录及两个 Agent 的会话关联。原生会话服务向 OMP SDK 转交用户输入与操作意图，投影 SDK 的接纳结果、对话、思考、工具、子代理、状态与错误；浏览器不直接读取 OMP 日志、事件或宿主会话文件。Agent 核心边界见[产品与支持范围](../../../docs/README.md#产品与支持范围)。
 
 #### Scenario: 真实 OMP SDK 会话实现
 

@@ -43,10 +43,10 @@ OMP Chat 网页/Android → @zcode/client → 同源 /ws/chat 二进制 Channel 
 - 产品根只保存本产品的配置、数据库、业务会话、交接状态、发布副本、日志、缓存和默认备份；AIReq 在根内分 `yellow/`、`red/` 保存分区数据，家庭交换目录为根内独立的 `exchange/`。产品根不能与程序目录、另一产品根、`OMP_CONFIG_ROOT` 或 OMP 原生默认目录重叠，也不能是另一产品已占用的根；正式部署的根、区数据目录、自由讨论目录和家庭交换目录不能通过目录链接使用。
 - 每个产品根内只有一份严格 UTF-8 YAML：`aireq.yaml` 或 `omp-chat.yaml`。不叠加环境变量覆写、`.env` 或其他文件；字段清单与示例见 [README 配置字段](../../README.md#配置文件字段) 和 [aireq.example.yaml](../../aireq.example.yaml)。相对路径按配置文件目录解析。`dataDir` 只用于源码内部 `--config` 文件；正式产品根拒绝 `dataDir`，并拒绝与 `--root` 同时使用 `--config`。`webPort`／`redWebPort` 只在源码开发双端口或内部联调使用，单端口成品与正式源码生产拒绝它们。
 - 配置文件损坏、未知字段、重复键、YAML 标签/别名、非法端口或路径重叠时拒绝启动并定位字段；不会覆盖原有效配置，也不以默认值继续。首次启动空根（或尚未创建的根）时自动生成最小配置：AIReq 写入 `mode`、`zone`（Linux 离线固定公司红区），OMP Chat 只写入 `product: omp-chat`；非空根缺少配置时拒绝初始化，避免在错误目录建立空库。
-- 公司黄区默认接正式云龙，`useClouddragon: false` 可禁用；红区不接云龙；家庭模式黄区固定内置离线云龙，红区不接云龙，且 `useClouddragon: true` 在红区和家庭模式会被拒绝。公司黄区配置 `transferTool`、`transferLog` 才调用正式 GreeneTrans 适配器；否则只做本地目录交接。
+- 公司黄区默认接正式云龙，`useClouddragon: false` 可禁用；红区不接云龙；家庭模式黄区固定内置离线云龙，红区不接云龙，且 `useClouddragon: true` 在红区和家庭模式会被拒绝。公司黄区配置 `transferTool`、`transferLog` 才调用正式 GreeneTrans 适配器；缺少配置时发送失败，不回退到本地目录交接。
 - `appendAdmins` 是 AIReq 启动追加管理员列表，去空格、转小写并去重，保留内置管理员 `g00000000`；不写业务数据库。名单保留在文件中时每次启动都会重新授权，移除后须重启撤销。OMP Chat 配置出现 AIReq 专属字段（`mode`、`zone`、`useClouddragon`、`appendAdmins`、`exchange`、`transferTool`、`transferLog`、`redApiPort`、`redWebPort`、`redWorkspace`）时拒绝启动。
 
-源码启动选择参数：
+成品业务程序的管理命令与通用参数：
 
 ```text
 run | start | status | stop | restart | version | logs
@@ -87,9 +87,9 @@ status | verify | licenses | --help
 ```
 
 - `install` 仅可首次安装；`--mode` 仅 AIReq 首次安装接受（默认 `company`），OMP Chat 不接受模式。默认数据根取本产品环境变量或 `%USERPROFILE%\.aireq`／`.omp-chat`，也可用绝对 `--root` 指定；不能是卷根、程序目录、用户主目录、另一产品根、OMP 原生目录或链接路径。`upgrade` 用于不同版本，`repair` 用于同版本，`upgrade`／`repair`／`uninstall` 可加 `--root` 核对已登记根，并可加 `--wait` 或 `--force`（互斥）。`verify` 在临时目录校验内嵌离线载荷并运行真实内嵌 SDK 自检；`status` 查询当前用户安装登记，不需要已安装即可返回 `not-installed`；`licenses` 输出内置许可全文。
-- 安装程序把程序放在 `%LOCALAPPDATA%\Programs\<product>\app`，内含 `<product>.exe`、`<product>-manager.exe` 和安装登记；先通过内嵌载荷和 SDK 自检再替换程序。成功后登记开始菜单产品快捷方式（打开管理窗口）、当前用户卸载入口（`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<product>`）和登录启动项（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，值名为显示名 `AIReq`／`OMP Chat`），调用管理程序启动后台并确认全部实例就绪才返回成功。首次安装启用登录启动；升级和修复保留已有自启状态；失败回滚程序目录、配置字节、快捷方式和注册表登记，并恢复原先运行的区。升级和修复遇到不兼容数据格式或校验失败时不会替换；同版本重复安装不创建第二套登记。
+- 安装程序把程序放在 `%LOCALAPPDATA%\Programs\<product>\app`，内含 `<product>.exe`、`<product>-manager.exe` 和安装登记；先通过内嵌载荷和 SDK 自检再替换程序。调用管理程序启动后台并确认全部实例就绪，再登记开始菜单产品快捷方式（打开管理窗口）、当前用户卸载入口（`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<product>`）和登录启动项（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，值名为显示名 `AIReq`／`OMP Chat`）。首次安装启用登录启动；升级和修复保留已有自启状态；失败回滚程序目录、配置字节、快捷方式和注册表登记，并恢复原先运行的区。升级和修复遇到不兼容数据格式或校验失败时不会替换；同版本重复安装不创建第二套登记。
 - 安装和维护失败追加诊断到 `%LOCALAPPDATA%\<product>\setup.log`（参数输入错误不写执行日志）。输出 JSON 字段含 `ok`、`command`、`product`、`version`、`code`、`message`、`installed`、`installedVersion`、`root`、`mode`、`programDir`、`diagnosticLog` 与适用时的 `details`；退出码为 `0` 完成、`2` 输入错误、`3` 忙或冲突、`1` 执行失败。图形界面调用同一引擎，提供数据位置、AIReq 公司／家庭选择、修复／升级／卸载、在途任务停止策略及卸载清理确认。
-- `uninstall` 停止后台、退出管理程序、移除快捷方式、登录启动与卸载登记、删除程序目录，**默认保留产品数据**。`--purge-data` 只在安装前根为空或不存在（登记为产品独占根）时允许，并按已知产品路径清理配置、数据库与回滚日志、交接状态、会话、发布副本、离线云龙库、日志、缓存和备份；保留未知文件、工作目录、交换目录和所有目录链接，不删除外部项目、共享资料、其他产品或 OMP 原生环境。非独占根返回 `unowned-data-root`，用户可改为不带清理卸载。
+- `uninstall` 停止后台、退出管理程序、移除快捷方式、登录启动与卸载登记、删除程序目录，**默认保留产品数据**。`--purge-data` 只在安装前根为空或不存在（登记为产品独占根）时允许，并按已知产品路径清理配置、数据库与回滚日志、交接状态、会话、发布副本、离线云龙库、日志及 AIReq 自由讨论工作目录 `discussion/`；不清理 `workspace/`、`exchange/`、`backups/` 或缓存目录，不跟随目录链接，不删除外部项目、共享资料、其他产品或 OMP 原生环境。非独占根返回 `unowned-data-root`，用户可改为不带清理卸载。
 - 管理程序 `<product>-manager.exe`（安装目录 `app` 下）不带命令打开唯一管理窗口；命令形状为 `start|status|stop|restart|exit [--zone yellow|red] [--wait|--force]`、`autostart status|enable|disable`；支持 `--root`、`--json`，AIReq 另支持 `--mode`。`exit` 只退出托盘且要求后台全停；`tray`、`memory --pids` 是内部入口。登录自启登记以管理程序 `start` 启动后台并驻留托盘，`autostart` 读取／修改系统实际开关（`Run` 与 `StartupApproved\Run`），禁用只影响后续登录。管理窗口的配置、日志、备份、恢复和诊断通过业务程序 CLI 的同一事实执行；保存并重启只重启原来正在运行的区。关闭窗口释放窗口资源不停后台；托盘可打开窗口、打开网页、启动／重启／停止相应实例，家庭双区可分别或批量操作。登录、注销、锁屏、托盘、窗口内存去重和真实 GUI 流程须在真实 Windows 会话验收。
 
 ### Linux 红区管理
@@ -153,7 +153,7 @@ AIReq Linux x64 离线 ZIP（内嵌 OMP SDK `19.8.6`、Bun `1.5.0`）已在 Cent
 
 - 黄区工作流在定版事务中登记待发送代次，提交后唤醒交接发送者；另有每五分钟的全量目录交接和手动交接。每次发送读取完整目录和各 IR 最近一次已定版快照，草稿不进入正文；缺项目或已定版快照不可读时整包拒绝。发送使用独立递增序号与不可变唯一文件名 `aireq-transfer-<序号>-<摘要>.json`；发送意图、未决包和回执保存在本区 SQLite。串行发送者合并自动触发，仅清除已覆盖代次，期间新的定版不会丢失。
 - 公司黄区通过 GreeneTrans 适配器提交不可变包，按提交后连续日志中唯一文件名的 `STOR` 与完整 `226 Transfer complete.` 判断发送确认；进程退出、同名历史、日志轮换或无法唯一关联都不能算确认。明确失败自动重试；结果未知时先按原编号核对日志区间，不盲重放外部写入，下一轮可用新编号发送最新全量包。家庭黄区在本机共享 `exchange/` 目录原子发布交接包，由红区自动扫描。接收方显示接纳、导入和落地状态，黄区发送成功不代表红区已接收。正式 GreeneTrans 命令与日志形状及未验证范围见[黄区向红区传送文件](greenetrans-client.md)。
-- 红区扫描前先恢复本区已有暂存状态；重复同包无副作用，同号异摘要拒绝，迟到包不回退水位；完整校验后可跳过中间版本。只有带定版依据的正文才更新需求依据；仅目录或不能确认定版的正文不能开始正式方案编写或定版。依据标识绑定项目、IR、黄区定版号与正文摘要；开发显式核对后才能基于新依据编写或定版，旧核对不能代替新版本核对，重复接收同版不撤销核对。方案写入与定版事务重新检查最新依据、投递、核对状态、角色与材料快照，历史版本不随新依据漂移；不自动改写、删除或重生成已有方案。云龙删除 IR 后的完整目录交接只将其移出红区当前列表，不删除本区已有设计、测试方案、历史版本和讨论。
+- 红区扫描前先恢复本区已有暂存状态；重复同包无副作用，同号异摘要拒绝，迟到包不回退水位；完整校验后可跳过中间版本。只有带定版依据的正文才更新需求依据；仅目录或不能确认定版的正文不能开始正式方案编写或定版。依据标识绑定项目、IR、黄区定版号与正文摘要；当前正式正文落地后即可编写，依据变化后须由项目开发成员或管理员显式核对才能通过定版预检和定版，旧核对不能代替新版本核对，重复接收同版不撤销核对。方案写入检查最新依据和落地状态，定版事务还要重新检查核对状态、角色与材料快照，历史版本不随新依据漂移；不自动改写、删除或重生成已有方案。云龙删除 IR 后的完整目录交接只将其移出红区当前列表，不删除本区已有设计、测试方案、历史版本和讨论。
 - 黄区与红区各持有自己的 SQLite、工作目录、业务会话和交接目录；红区恢复与导入结果不依赖黄区回传。家庭模式两区共用产品根内的交换目录但各有独立数据目录；开发联调把黄区写入共享 `.zcode-runtime/dev/exchange`，由红区自动读取或按测试夹具准备。详细业务规则与场景以[决策](../../DECISIONS.md)及[变更规格](../../openspec/changes/split-aireq-and-omp-chat/specs/product-deployment/spec.md)为准。
 
 ## 6. HTTP、资源与访问控制

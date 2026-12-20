@@ -35,7 +35,7 @@ UT 从消费者可观察的行为编写断言，覆盖正常结果、边界和�
 
 至少实际运行一项用例（无论通过或失败）时，E2E 写入 `.tmp/e2e-timings.json` 并覆盖上次报告。文件记录整轮状态及墙钟耗时（毫秒），并按每条用例各次尝试的累计耗时降序列出项目、文件、用例名称、每次尝试的状态和耗时。同名用例在不同设备项目中分别记录；未执行的用例不计入耗时。`--list` 或其他未实际运行任何用例的命令不会创建或覆盖此报告。
 
-E2E 单用例默认 30 秒；包含多轮对话、重连或跨区交接的用例按实际流程设为 30–90 秒，最长 90 秒。服务启动和单条断言的等待时限独立，不通过延长整例时限掩盖缺失前置或不可达的操作。
+E2E 单用例默认 30 秒；包含多轮对话、重连或跨区交接的用例以各用例的显式时限为准。服务启动和单条断言的等待时限独立，不通过延长整例时限掩盖缺失前置或不可达的操作。
 
 共享开发场景只在验收需要可观察的流式、运行中或竞态窗口时保留模型延迟。只等待最终结果的回合不额外等待；排队与流式布局使用较短的完成窗口，停止、回执恢复及同版编辑触发评审过期的场景保留各自的操作窗口。共享可变业务夹具的用例继续串行执行。
 
@@ -47,7 +47,7 @@ Chat 多文件编辑场景使用共享开发模型 `vidaimock-e2e/zcode-tools` �
 
 | 目标             | 命令                                                                               |
 | ---------------- | ---------------------------------------------------------------------------------- |
-| 指定一个用例     | `bun run test:e2e -- test/e2e/chat-subagent.spec.ts:382 --project=chat-desktop`    |
+| 指定一个用例     | `bun run test:e2e -- test/e2e/chat-subagent.spec.ts --project=chat-desktop --grep 主代理与两个真实子代理`    |
 | 指定多个文件     | `bun run test:e2e -- test/e2e/chat-subagent.spec.ts test/e2e/chat-receipt.spec.ts` |
 | 按名称筛选       | `bun run test:e2e -- --grep "发送回执"`                                            |
 | 只预览选中的用例 | 给上述命令追加 `--list`，不启动服务或浏览器                                        |
@@ -78,7 +78,7 @@ E2E 必须和开发者手工运行 `bun run dev`／`bun run dev:chat` 走同一�
 
 - OMP Chat 团队模式：[电脑和手机浏览器](../../test/e2e/chat-team.spec.ts)、[安卓 App](../../android-chat/e2e/team.spec.ts)和[原生会话 ST](../../test/st/chat-team.test.ts)。核对 `/team` 开关、任务投递、跨端状态、退出确认及原生历史恢复，息屏提醒由安卓模拟器单独验收。
 - 双产品三实例分区：[E2E 启动器](../../test/e2e/run.ts)、[Playwright 配置](../../playwright.config.ts)、[ST 启动器](../../test/st/launcher/backend.ts)和[ST 启动选项](../../test/st/launch-options.ts)为黄区、红区与 OMP Chat 分别分配端口和隔离根。[个人根页匿名可用](../../test/e2e/chat.spec.ts)（`chat-desktop`、`galaxy-s9-plus`）核对 OMP Chat `/` 不出现 AIReq 菜单或身份，旧 `/chat` 不接管页面；[ST 实际端口路由](../../test/st/http.test.ts)核对 AIReq 只公开团队连接、OMP Chat 只公开个人连接，另一产品私有方法、身份、订阅和发现不可用。AIReq 黄区、红区与 OMP Chat 可在同一台电脑分别或同时运行，各自使用独立的产品根、端口和根路径 `/`，不合并为二合一服务。
-- 自由讨论与个人 TUI 互通：[自由讨论 E2E](../../test/e2e/aireq-free-discussion.spec.ts)和[自由讨论 ST](../../test/st/free-discussion.test.ts)核对 AIReq 团队记录跨成员共享，且同账号同目录的部署账号 TUI 个人历史不被列出、恢复或写入；[个人共享历史 E2E](../../test/e2e/chat-shared-history.spec.ts)核对 OMP Chat 与真实 OMP TUI 轮流续写同一原生日志、占用时保留草稿，以及 AIReq 不能通过团队通道读取个人日志。
+- 团队历史隔离与个人 TUI 互通：[自由讨论 E2E](../../test/e2e/aireq-free-discussion.spec.ts)和[自由讨论 ST](../../test/st/free-discussion.test.ts)核对 AIReq 团队记录跨成员共享，且同账号同目录的部署账号 TUI 个人历史不被列出、恢复或写入；[个人共享历史 E2E](../../test/e2e/chat-shared-history.spec.ts)核对 OMP Chat 与真实 OMP TUI 轮流续写同一原生日志、占用时保留草稿，以及 AIReq 不能通过团队通道读取个人日志。
 - 交接与红区依据：[定版驱动交接 ST](../../test/st/catalogue.test.ts)、[排队交接 ST](../../test/st/queued-handoff.test.ts)、[方案与依据 ST](../../test/st/proposal.test.ts)以及[两区交接 E2E](../../test/e2e/aireq-sync.spec.ts)、[交付评审 E2E](../../test/e2e/aireq-delivery-review.spec.ts)覆盖定版触发、固定目录快照、发送状态、失败／未知核对、红区待落地、开发核对与历史依据保留；家庭 V1 定版 → V2 草稿 → V2 定版的手工核对步骤见[业务说明](../briefings/business-context-and-usage.md#建议的手工核对链路家庭双区)。
 
 - [账号跨标签同步与退出](../../test/e2e/aireq-entry-cross-tab.spec.ts)、[项目配置、成员与指令权限](../../test/e2e/aireq-settings-roles.spec.ts)。同一账号的多个标签仍分别维护页面目录和草稿。
@@ -156,7 +156,7 @@ VidaiMock 的场景配置随普通开发入口提供。E2E 只选择共同场景
 
 ### 显式启用：当前开发地址验收
 
-默认隔离 E2E 不覆盖开发者当前地址。只有显式指定可安全使用的真实开发 origin 和区时，才按[当前地址验收说明](live-dev-acceptance.md)单独验收：记录实例身份、OMP Chat 在 `chat-desktop` 和 Galaxy S9+ 的普通发送与真实 Task，以及安全可达的黄区需求／红区方案桌面入口和实际默认状态。[取证浏览器](../../test/live-dev/capture.ts)只记录所见页面，不判定通过，也不属于默认 E2E。不能安全使用实例或目标区时记为阻塞，不换用隔离地址报作通过。逐项结果写入 `.zcode-runtime/live-dev-acceptance/<运行标识>/result.md`，注明 origin、区、Playwright 项目、用例、通过／失败／阻塞和证据路径，证据文件放入同目录下的 `<区>-<项目>/`。物理手机、系统软键盘和 OEM 行为另行验收，不属于 Playwright 模拟。
+默认隔离 E2E 不覆盖开发者当前地址。只有显式指定可安全使用的真实开发 origin 和区时，才按[当前地址验收说明](live-dev-acceptance.md)单独验收：记录实例身份、OMP Chat 在 `chat-desktop` 和 Galaxy S9+ 的普通发送与真实 Task，以及安全可达的黄区需求／红区方案桌面入口和实际默认状态。[取证脚本](../../test/live-dev/capture.ts)仅适用于当前红区桌面入口，黄区和 OMP Chat 应分别打开各自的根页。脚本只记录所见页面，不判定通过，也不属于默认 E2E。不能安全使用实例或目标区时记为阻塞，不换用隔离地址报作通过。逐项结果写入 `.zcode-runtime/live-dev-acceptance/<运行标识>/result.md`，注明 origin、产品与适用区域、Playwright 项目、用例、通过／失败／阻塞和证据路径，证据文件放入同目录下的 `<实例>-<项目>/`。物理手机、系统软键盘和 OEM 行为另行验收，不属于 Playwright 模拟。
 
 新增管理员验收见 [启动追加管理员 E2E](../../test/e2e/aireq-startup-administrators.spec.ts)：实际追加账号登录、白名单导入导出、项目角色添加删除、普通账号只读，以及未配置的另一部署区拒绝追加账号。产品根配置中的 `appendAdmins`、全项目权限与从配置移除后重启撤销授权另由[配置 UT](../../test/ut/server-ops/deployment-options.test.ts)和[权限 UT](../../test/ut/server-access/startup-administrators.test.ts)覆盖。
 

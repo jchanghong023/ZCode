@@ -1,33 +1,33 @@
 # 当前开发地址验收（显式选择，不属于默认 E2E）
 
-本流程查看开发者**已经运行**的 `bun run dev` 地址，区别于默认 Playwright 套件自己启动的隔离实例。它不会启动、停止、重启或部署服务，不修改部署或模型配置，也不注入浏览器状态。记录实际观察，不把隔离 E2E 的结果当作当前地址的证据。本文不是验收通过记录。
+本流程查看开发者**已经运行**的 AIReq（`bun run dev`）或 OMP Chat（`bun run dev:chat`）地址，区别于默认 Playwright 套件自己启动的隔离实例。它不会启动、停止、重启或部署服务，不修改部署或模型配置，也不注入浏览器状态。记录实际观察，不把隔离 E2E 的结果当作当前地址的证据。本文不是验收通过记录。
 
 ## 前置：由实例所有者确认
 
-- 先确认实际 Web origin、区域、当前实例启动命令与时间，以及前端服务和后端的对应关系。开发入口默认监听所有本机接口，Vite 输出本机真实 IPv4 的 Network 地址；显式配置也可能只监听回环。黄红区开发默认 Web/API 都是 `9332`/`9334`；并行实例通过各自文件的 `webPort`、`apiPort` 使用不同的地址，不能用端口推断区。没有已运行并明确获准的地址就记录「阻塞」，不要启动、重启、猜测或探测其它地址，也不改用隔离 E2E 地址冒充实际地址。
+- 先确认实际 Web origin、区域、当前实例启动命令与时间，以及前端服务和后端的对应关系。开发入口默认监听所有本机接口，Vite 输出本机真实 IPv4 的 Network 地址；显式配置也可能只监听回环。默认 Web/API 端口分别为 AIReq 黄区 `9332/9334`、红区 `9432/9434`、OMP Chat `9532/9534`。端口可配置，不能据此推断产品或区域。没有已运行并明确获准的地址就记录「阻塞」，不要启动、重启、猜测或探测其它地址，也不改用隔离 E2E 地址冒充实际地址。
 - 整个实例必须只含合成资料，并确认使用开发入口的隔离 `data`、`workspace`、OMP profile 和 home，以及本地 VidaiMock；黄区应是离线云龙。匿名 Chat 最近会话在实例内共享，新的浏览器上下文**不**隔离服务端历史。若不能确认没有实际会话、账号、业务记录、用户目录或模型凭据，连登录页也不打开。不得输入真实工号、凭据或资料，不用公司云龙、外部模型、个人 OMP profile 或已有浏览器登录态。
 - 开始前让所有者确认是否允许在这个 fixture-only 实例留下合成会话。关闭浏览器不会回滚服务端；个人 Chat 虽支持永久删除空闲主会话，验收不授权删除。不同 Playwright 项目分别用新建的合成工作目录；不要打开他人的会话、原地修改启动器生成的文件、直接编辑 SQLite/日志、清空实例或为验收重启。不能接受合成留存则不发送，相关用例记「阻塞」。
 - AIReq 每个区单独确认。只可用该区已有的合成登录和合成项目／IR；不得为补证据做跨区同步、导入资料、改设置、改变角色或写业务记录。一侧没有合成入口或数据，就只记录该侧实际可达的安全页面，其余标「阻塞」。
 
 ## 记录实例身份
 
-在某个运行标识的 `result.md` 中记录每个区的 origin、启动时间及已保存的启动日志中 Vite 的 Web 地址、后端「Web 服务已启动」区与端口。记录该进程启动所用 checkout 的提交和 `package.json` 版本（开发服务器还要注明是否有未提交改动），以及实际加载 OMP SDK 归档的 SHA-256 和其 `omp-sdk.json` 的 `version`。本地 SDK 准备目录是 `.zcode-runtime/sdk/cache/<sha256>/runtime/`；只用能和这次启动对应的归档与缓存，不用最新修改的归档猜测。记录开发 OMP profile 的隔离根、`agent/config.yml` 的默认／Task 模型角色、`agent/models.yml` 的供应商和回环模型地址，以及实际使用的 VidaiMock 版本证据。`127.0.0.1:9337` 是整机共用的模型地址，不是待验收的 Web origin；模型进程可能早于当前应用启动并在应用退出后继续运行，不能用应用启动记录推断模型已经重启或加载了新配置。只摘录上述非敏感字段，不复制完整配置、环境或日志，不新增或使用调试端点。
+在某个运行标识的 `result.md` 中记录每个产品实例的 origin、启动时间及已保存的启动日志中 Vite 的 Web 地址、后端「Web 服务已启动」区与端口。记录该进程启动所用 checkout 的提交和 `package.json` 版本（开发服务器还要注明是否有未提交改动），以及实际加载 OMP SDK 归档的 SHA-256 和其 `omp-sdk.json` 的 `version`。本地 SDK 准备目录是 `.zcode-runtime/sdk/cache/<sha256>/runtime/`；只用能和这次启动对应的归档与缓存，不用最新修改的归档猜测。记录开发 OMP profile 的隔离根、`agent/config.yml` 的默认／Task 模型角色、`agent/models.yml` 的供应商和回环模型地址，以及实际使用的 VidaiMock 版本证据。`127.0.0.1:9337` 是整机共用的模型地址，不是待验收的 Web origin；模型进程可能早于当前应用启动并在应用退出后继续运行，不能用应用启动记录推断模型已经重启或加载了新配置。只摘录上述非敏感字段，不复制完整配置、环境或日志，不新增或使用调试端点。
 
-在同一实际 origin 的 DevTools Network 中，确认页面主文档、本次加载的前端入口以及已有 `/ws/chat` 或 `/ws` 连接的地址对应上述启动记录；记录请求路径及可见连接结果，不导出包含载荷的 HAR。`/api/v1/client/configs` 可作为已有的 API 连通性佐证，它不证明构建、SDK 或 profile 版本。仅看到相同端口、代码里的版本或页面能打开都不能证明运行身份；证据对不上则身份记「阻塞」，且不提交任何内容。
+在同一实际 origin 的 DevTools Network 中，确认页面主文档、本次加载的前端入口以及已有 OMP Chat `/ws/chat` 或 AIReq `/ws` 连接的地址对应上述启动记录；记录请求路径及可见连接结果，不导出包含载荷的 HAR。`/api/v1/client/configs` 可作为已有的 API 连通性佐证，它不证明构建、SDK 或 profile 版本。仅看到相同端口、代码里的版本或页面能打开都不能证明运行身份；证据对不上则身份记「阻塞」，且不提交任何内容。
 
 ## 打开独立取证浏览器
 
-`test/live-dev/capture.ts` 不是 Playwright spec，不被 `bun run test:e2e` 执行。它只用标准 Playwright Chromium 打开显式提供的已有地址并截取操作者所见页面，不判定通过，也不发送消息。需已有 Playwright 完整 Chromium（有头浏览器，区别于仅安装 Chromium headless shell 的默认 E2E）。以下是以后获准取证时使用的参数模板；在仓库根目录替换 `<实际…>` 和 `<同一运行标识>`，没有默认地址。运行标识只含小写字母、数字、连字符。
+用干净、彼此独立的 Playwright Chromium 上下文分别打开获准的产品根地址 `/`。AIReq 黄区和红区仅使用桌面视口（1440×900）。OMP Chat 分别使用桌面视口和 Playwright 标准 `Galaxy S9+` 描述符，保留原触控、DPR 和 UA。各自截图并记录实际地址和时间，不跨站导航。
+
+现有 `test/live-dev/capture.ts` 的黄区模式仍打开已移除的 `/chat`，不能用来验收黄区或 OMP Chat。仅在获准的红区桌面实例上可选用以下命令（需有头 Chromium；运行标识仅用小写字母、数字和连字符）：
 
 ```text
-bun test/live-dev/capture.ts --origin <实际黄区HTTP-origin> --zone yellow --project desktop --run-id <同一运行标识> --confirm-fixture-only
-bun test/live-dev/capture.ts --origin <实际黄区HTTP-origin> --zone yellow --project galaxy-s9-plus --run-id <同一运行标识> --confirm-fixture-only
 bun test/live-dev/capture.ts --origin <实际红区HTTP-origin> --zone red --project desktop --run-id <同一运行标识> --confirm-fixture-only
 ```
 
-桌面视口为 1440×900，唯一模拟手机是 Playwright 标准 `Galaxy S9+` 描述符（320×658 CSS 像素，启用移动端和触控，保留描述符原有 DPR 和 UA）。桌面在同一黄区窗口先完成 Chat、再在原标签页前往黄区 `/`；模拟手机只取 Chat，红区只取桌面 AIReq，不重复 Chat。没有安全的红区不执行第三行。需要截图时，在取证终端输入不重复的名称，并在五秒内切回原标签页保持现场状态；空行关闭浏览器。每张 PNG 带有同名 JSON（实际页面地址与时间），`browser` 是保留名称，不能覆盖记录浏览器信息的 `browser.json`。不能截取外部 origin，不要在这个窗口导航到其它站点或打开实际数据。
+输入不重复的截图名后，在五秒内切回原标签页；空行关闭浏览器。脚本保存 PNG、同名 JSON 和 `browser.json`，不发送消息或判定通过。
 
-## Chat：黄区 `/chat`，桌面与 Galaxy S9+
+## OMP Chat：个人服务 `/`，桌面与 Galaxy S9+
 
 1. **项目布局和状态**。每个 Playwright 项目在经确认的开发工作区根下新建自己的两处合成目录 `alpha`、`beta`（放在含运行标识及项目名的新目录内）。在 Alpha 放入仅从开发工作区根复制的 `parent-tool.txt`、`child-tool.txt`、`child-second-tool.txt`；不要覆盖其它文件。新会话中，桌面只能在输入区上方找到「选择项目」；手机在聊天中无此按钮且不留空位，从页头进入「最近会话」，在侧栏找到「选择项目」。弹层显示默认或近期目录，点「选择其他目录…」才显示路径输入。填 Beta 不应用就关闭，确认 Alpha 未被改变（先用「应用」选中 Alpha）。应用不发送消息；手机返回聊天后保留已选目录和未发送草稿。切换 Beta 后再切回 Alpha，验证当前新草稿选项正确，未打开旧会话。截图 `chat-new`、`chat-project-picker`；手机另截 `chat-recent`。截图应使实际布局与所选合成路径或选中项可见。
 2. **普通发送和默认状态**。清除未发送试验文字，在 Beta 新会话保留默认 `vidaimock-e2e/zcode-chat`，使用页面发送按钮原样发送 `Chat E2E restore anonymous conversation 01`。应看到正文和单个 `VidaiMock E2E response.`，回复结束后停止按钮消失。新草稿无上下文状态；回复后工具栏圆环与发送按钮同排，桌面悬停或聚焦、手机点按，可见模型及原生上下文（该开发模型窗口为 32,768）、缓存命中率 `5.26%`，无虚构的工作模式。截图 `chat-normal`、`chat-default-status`。从 Beta 最近会话重开同一消息，不再发送，确认标题工作目录只读、历史仍属于 Beta；截图 `chat-restored`。
@@ -40,10 +40,10 @@ bun test/live-dev/capture.ts --origin <实际红区HTTP-origin> --zone red --pro
 
 ## 留证与收尾
 
-在 `.zcode-runtime/live-dev-acceptance/<运行标识>/result.md` 写实例身份及逐项结果，证据分区放在 `<区域>-<Playwright 项目>/`。每个用例一行：
+在 `.zcode-runtime/live-dev-acceptance/<运行标识>/result.md` 写实例身份及逐项结果，证据分区放在 `<实例>-<Playwright 项目>/`。每个用例一行：
 
 ```text
-实际 origin | 区 | Playwright 项目/视口 | 页面/用例 | 通过/失败/阻塞 | 实际结果或阻塞原因 | 截图、同名 JSON 及其它证据的相对路径
+实际 origin | 产品与适用区域 | Playwright 项目/视口 | 页面/用例 | 通过/失败/阻塞 | 实际结果或阻塞原因 | 截图及其它证据的相对路径
 ```
 
 未访问的页面不留伪造截图；将身份不明、实例不可达、无合成数据、只读能力前置不足和真实复现失败区分开。截图确认未含用户数据再保留或分享。关闭取证浏览器，记录本轮合成会话和工作目录留存；不要删改原生日志，也不要移除仍供该会话使用的目录。合成数据只在所有者按其独立 fixture 环境的生命周期退役时处置。

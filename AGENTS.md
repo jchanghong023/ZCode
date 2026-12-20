@@ -21,11 +21,11 @@
 
 ## 当前系统
 
-AIReq 工作台仅支持电脑浏览器，工作台 UI 验证使用桌面尺寸。个人聊天和原生管理界面按各自支持的平台验证。按任务从[文档索引](docs/README.md)选读对应规格。当前入口见[系统范围](docs/README.md#系统范围)，产品拆分后的边界见 [DECISIONS.md](DECISIONS.md)。
+AIReq 工作台仅支持电脑浏览器，工作台 UI 验证使用桌面尺寸。个人聊天和原生管理界面按各自支持的平台验证。按任务从[文档索引](docs/README.md)选读对应规格。当前入口见[产品与支持范围](docs/README.md#产品与支持范围)，产品边界见 [DECISIONS.md](DECISIONS.md)。
 
 ## 产品与接口边界
 
-- 现有合并入口在拆分前，`bun run prod` 使用 `profile: glm` 时默认监听所有网卡（`0.0.0.0`），黄区 `/chat` 必须能列出、打开并续写同一运行用户的原有 OMP TUI 会话。拆分后由独立 OMP Chat 的 `/` 承接该能力，AIReq 两区均不提供个人聊天。不准按监听地址、访问地址或代理设置隐藏个人历史，也不准要求用户改用回环监听。
+- AIReq（`bun run prod`）和 OMP Chat（`bun run prod:chat`）默认监听所有网卡（`0.0.0.0`），分别从各自的 `/` 进入。只有 OMP Chat 提供个人聊天，必须能列出、打开并续写同一运行账号和有效 OMP 配置下的原有 TUI 会话。不准按监听地址、访问地址或代理设置隐藏个人历史，也不准要求用户改用回环监听。AIReq 两区的团队会话与个人历史隔离。
 
 - 前端与公开接口遵守 [发布边界](openspec/specs/aireq-contract-design/spec.md#requirement-发布边界)。不得引入测试夹具、调试面板、故障注入、固定回复、占位成功或按后端类型分支的运行时代码。
 - 不保留模拟 Agent 执行。前端转交业务意图并显示事实；测试通过真实 OMP SDK 连接独立模型替身，仅按场景接入独立的离线云龙。生产诊断与“测试验收”业务不属于测试专用代码。
@@ -39,7 +39,7 @@ JavaScript／TypeScript 只用 `mise.toml` 固定的 Bun。`node:*` 与 `@types/
 
 启动与构建见[快速开始](README.md)，依赖诊断和清理见[依赖与清理](README.md#依赖与清理)。自动化测试分为前端 UT、浏览器 E2E 和后端 ST，见[测试说明](docs/testing/unit-test-quality.md)。
 
-需要 OMP SDK 时，优先使用显式 `OMP_SDK_ZIP`，未指定时使用 [README 的当前平台默认本地 ZIP](README.md#开发与产品入口)。仅在选定的本地文件不存在时，从 [OMP SDK 发行页](https://cnb.cool/jchanghong/bin/-/releases) 下载符合本机平台、架构及任务要求的 SDK ZIP；不得使用源码归档、OMP 可执行文件或其他来源的 ZIP。按发布方给出的 SHA-256 核验归档后使用下载后的本地路径。已有本地归档不兼容或摘要不符时报告问题，不将其视为缺失而改用其他版本；发行页无匹配附件或无可核验摘要时也报告，不静默降级。
+需要 OMP SDK 时，优先使用显式 `OMP_SDK_ZIP`，未指定时使用 [README 的当前平台默认本地 ZIP](README.md#环境与安装)。仅在选定的本地文件不存在时，从 [OMP SDK 发行页](https://cnb.cool/jchanghong/bin/-/releases) 下载符合本机平台、架构及任务要求的 SDK ZIP；不得使用源码归档、OMP 可执行文件或其他来源的 ZIP。按发布方给出的 SHA-256 核验归档后使用下载后的本地路径。已有本地归档不兼容或摘要不符时报告问题，不将其视为缺失而改用其他版本；发行页无匹配附件或无可核验摘要时也报告，不静默降级。
 
 ## 模块与接入
 
@@ -59,7 +59,7 @@ JavaScript／TypeScript 只用 `mise.toml` 固定的 Bun。`node:*` 与 `@types/
 
 - 按实际影响选择最小充分验证；单元测试验收须完整运行 `bun run test:ut`，各平台所有适用用例均须通过，全局行、语句和函数覆盖率各自至少 90%。当前及今后所有变更均不设分支覆盖率门槛，分支覆盖率只统计和展示，不因分支覆盖率低阻止验收，也不为凑分支覆盖率新增测试。仍须验证适用的行为场景。UI 行为必须在真实电脑浏览器验证；未执行或受环境限制时如实说明，不用静态检查代替运行证据。
 - 前端功能验收使用 `bun run test:e2e`，无需手动打开浏览器。每条非视觉前端验收场景都须对应有消费者可观察断言的 E2E 用例；新增或修改规则时同步维护用例。只有验收范围内的场景全部覆盖并通过，才可判定该范围满足需求；未覆盖、跳过或阻塞不算通过。布局、样式、动效等视觉效果按需人工检查。
-- 浏览器 E2E 只连接隔离的后端；`/chat` 使用真实 OMP SDK，VidaiMock 按功能和回合返回模型模板，不替换前端请求、聊天服务、工具执行或子代理。环境与当前覆盖范围见[无头浏览器 E2E](docs/testing/unit-test-quality.md#无头浏览器-e2e)。
+- 浏览器 E2E 只连接隔离的后端；OMP Chat 使用真实 OMP SDK，VidaiMock 按功能和回合返回模型模板，不替换前端请求、聊天服务、工具执行或子代理。环境与当前覆盖范围见[无头浏览器 E2E](docs/testing/unit-test-quality.md#无头浏览器-e2e)。
 - 后端测试与验收凡需调用模型，一律使用隔离的 OMP 配置连接本地 VidaiMock；不使用真实模型或凭据，模拟服务不可用时报告阻塞，不回退真实端点。接入说明见[不调用真实模型的后端联调](docs/testing/unit-test-quality.md#不调用真实模型的后端联调)。
 - 代码变更收口一次 `bun run typecheck`、`bun run lint`、`bun run architecture:check --changed`；文档修改只核验相关事实、命令、链接与格式。已有结果仍适用时不重复检查。
 - React 组件／hooks 改动必须复核 Hooks Lint，包括缺失、多余和不稳定依赖及调用位置；忽略文件按 [Hooks 检查说明](docs/testing/unit-test-quality.md#react-hooks-检查) 专项检查，不禁用规则或机械补整个对象依赖。
