@@ -22,6 +22,12 @@ AIReq 和 OMP Chat SHALL 各自构建、编号、发布和升级。正式渠道�
 - **WHEN** 用户主动取得新版 AIReq 或 OMP Chat
 - **THEN** 只升级该产品，保留重构后该产品的配置和数据，不后台联网自动更新；无须迁移重构前的应用数据、配置、旧客户端、接口和在途任务。
 
+#### Scenario: Android 正式发布包
+- **WHEN** 发布者使用 OMP Chat 发布密钥构建 Android Release
+- **THEN** 输出带正式签名、可直接安装的 APK，显示 OMP Chat 及配套电脑端的产品版本；后续正式版本沿用同一发布密钥，不要求覆盖安装旧调试签名包。
+- **WHEN** 缺少发布签名凭据
+- **THEN** Release 构建明确失败，不以调试签名或未签名的 APK 代替。
+
 ### Requirement: Windows 当前用户安装与登录启动
 
 每个 Windows 安装程序 MUST 允许当前普通用户离线通过图形界面或无交互命令执行同一套安装和维护操作。

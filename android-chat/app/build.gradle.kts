@@ -13,6 +13,22 @@ val ompChatVersion = productManifest.asText.map { text ->
     requireNotNull(versions?.get("omp-chat") as? String) { "package.json 缺少 productVersions.omp-chat" }
 }
 
+val releaseSigningValues = listOf(
+    "OMP_ANDROID_RELEASE_STORE_FILE",
+    "OMP_ANDROID_RELEASE_STORE_PASSWORD",
+    "OMP_ANDROID_RELEASE_KEY_ALIAS",
+    "OMP_ANDROID_RELEASE_KEY_PASSWORD",
+).associateWith { providers.environmentVariable(it).orNull?.takeUnless(String::isBlank) }
+val missingReleaseSigning = releaseSigningValues.filterValues { it == null }.keys
+val checkReleaseSigning by tasks.registering {
+    doLast {
+        // 正式包缺少签名配置时必须失败；不能沿用调试证书或输出无签名包。
+        check(missingReleaseSigning.isEmpty()) {
+            "OMP Chat ${ompChatVersion.get()} Release 签名配置缺失：${missingReleaseSigning.joinToString()}"
+        }
+    }
+}
+
 val buildChatWeb by tasks.registering(Exec::class) {
     workingDir(rootProject.file("web"))
     commandLine("bun", "--bun", "../../node_modules/vite/bin/vite.js", "build")
@@ -35,7 +51,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    val releaseSigning = if (missingReleaseSigning.isEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = file(releaseSigningValues.getValue("OMP_ANDROID_RELEASE_STORE_FILE")!!)
+            storePassword = releaseSigningValues.getValue("OMP_ANDROID_RELEASE_STORE_PASSWORD")
+            keyAlias = releaseSigningValues.getValue("OMP_ANDROID_RELEASE_KEY_ALIAS")
+            keyPassword = releaseSigningValues.getValue("OMP_ANDROID_RELEASE_KEY_PASSWORD")
+        }
+    } else null
+
     buildTypes {
+        getByName("release").signingConfig = releaseSigning
         create("e2e") {
             initWith(getByName("debug"))
             // 模拟器的回归包与正常安装隔离，不覆盖用户设置和草稿。
@@ -52,17 +78,27 @@ tasks.named("preBuild") {
     dependsOn(buildChatWeb)
 }
 
-androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
-    val exportApk = tasks.register<Copy>("exportDebugApk") {
-        val apkName = "omp-chat-${variant.outputs.single().versionName.get()}.apk"
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(checkReleaseSigning)
+}
+
+androidComponents.onVariants { variant ->
+    val suffix = when (variant.buildType) {
+        "debug" -> ""
+        "release" -> "-release"
+        else -> return@onVariants
+    }
+    val variantTaskName = variant.name.replaceFirstChar { it.uppercaseChar() }
+    val exportApk = tasks.register<Copy>("export${variantTaskName}Apk") {
+        val apkName = "omp-chat-${variant.outputs.single().versionName.get()}$suffix.apk"
         inputs.property("apkName", apkName)
         from(variant.artifacts.get(SingleArtifact.APK)) {
-            include("*.apk")
+            include("app-${variant.name}.apk")
             rename { apkName }
         }
         into(rootProject.layout.buildDirectory)
     }
-    tasks.matching { it.name == "assembleDebug" }.configureEach {
+    tasks.matching { it.name == "assemble$variantTaskName" }.configureEach {
         finalizedBy(exportApk)
     }
 }

@@ -26,13 +26,17 @@ App 在前台且屏幕亮起并已解锁时，不发本轮等待和完成通知�
 
 ## 打包
 
-使用仓库固定版本 Bun、已安装仓库前端依赖、JDK 17 或更高版本，以及 Android SDK 36。在本目录执行：
+使用仓库固定版本 Bun、已安装仓库前端依赖、JDK 17 或更高版本，以及 Android SDK 36。APK 与电脑端使用仓库根目录 `package.json` 中的 `productVersions["omp-chat"]`；请配套安装。
+
+正式发布前，从本机或 CI 的凭据存储设置以下环境变量：`OMP_ANDROID_RELEASE_STORE_FILE`（密钥库绝对路径）、`OMP_ANDROID_RELEASE_STORE_PASSWORD`（密钥库密码）、`OMP_ANDROID_RELEASE_KEY_ALIAS`（密钥别名）、`OMP_ANDROID_RELEASE_KEY_PASSWORD`（密钥密码）。PKCS#12 密钥库可为两项密码提供同一值。不要将密钥库或密码提交到仓库。然后在 `android-chat/` 中运行：
 
 ```powershell
-.\gradlew.bat :app:assembleDebug
+.\gradlew.bat --no-daemon :app:assembleRelease
 ```
 
-在 Linux / macOS 执行 `sh ./gradlew :app:assembleDebug`。可安装的调试包位于 `build/omp-chat-<版本号>.apk`，安装后显示为「OMP Chat」。APK 版本与电脑端 OMP Chat 共用仓库根目录 `package.json` 中的 `productVersions["omp-chat"]`；请配套安装。
+Linux / macOS 使用 `sh ./gradlew --no-daemon :app:assembleRelease`。签名凭据缺失时构建失败。可直接安装的正式包位于 `build/omp-chat-<版本号>-release.apk`。后续发布需使用同一密钥签名；从旧调试签名版切换时需先卸载旧 App，再安装正式包。卸载会清除手机上保存的设置和草稿，不影响电脑上的聊天历史。
+
+仅用于开发时，运行 `.\gradlew.bat :app:assembleDebug`（Linux / macOS 使用 `sh ./gradlew :app:assembleDebug`），输出 `build/omp-chat-<版本号>.apk`，不需要正式密钥。
 
 ## 局域网接入
 
