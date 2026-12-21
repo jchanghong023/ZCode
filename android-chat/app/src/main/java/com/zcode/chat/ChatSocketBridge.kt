@@ -86,7 +86,7 @@ internal class ChatSocketBridge(
         turnHeader = null
         observedTurnId = null
         expectedTurn = null
-        reminder.disconnect()
+        reminder.resetWaiting()
         syncStarting()
     }
 
@@ -137,12 +137,28 @@ internal class ChatSocketBridge(
         } catch (_: JSONException) {
             return
         }
+        val type = message.optString("type")
+        if (type == "completion-reminder.scope") {
+            val key = (message.opt("serverKey") as? String)?.takeIf { it.isNotEmpty() }
+            if (key != reminder.serverKey) {
+                input = null
+                detachTurn()
+                detachedSocket?.let(::closeDetachedIfDone)
+            }
+            reminder.setScope(key)
+            return
+        }
+        if (type == "completion-reminder.get" || type == "completion-reminder.set" || type == "completion-reminder.stop") {
+            reminder.handleControl(message)
+            return
+        }
         val value = message.optLong("id", -1)
         if (value !in 0..UInt.MAX_VALUE.toLong()) return
         val id = value.toUInt()
 
-        when (message.optString("type")) {
+        when (type) {
             "turn-listen" -> {
+                if (!isReminderSocket(id)) return
                 val sessionId = message.getString("sessionId")
                 if (input?.registration?.optString("sessionId") != sessionId) input = null
                 watchTurn(id, message, sessionId, message.getJSONArray("header").toBytes(),
@@ -152,7 +168,7 @@ internal class ChatSocketBridge(
             }
             "turn-dispose" -> if (turnSocket == id && turnDispose == null) detachTurn()
             "turn-input" -> {
-                if (sockets[id] == null) return
+                if (!isReminderSocket(id)) return
                 // 发出输入前先登记等待，即使在回执到来前锁屏，也能在 Activity 暂停时接管接收。
                 val failures = message.getJSONArray("errors")
                 val previousTurnId = observedTurnId.takeIf {
@@ -184,7 +200,9 @@ internal class ChatSocketBridge(
                 val url = message.optString("url")
                 val request = try {
                     require(url.startsWith("ws://") || url.startsWith("wss://"))
-                    Request.Builder().url(url).build()
+                    Request.Builder().url(url).apply {
+                        (message.opt("serverKey") as? String)?.let { tag(ReminderServer::class.java, ReminderServer(it)) }
+                    }.build()
                 } catch (_: IllegalArgumentException) {
                     reply.event(id, "error") { put("message", "服务器地址无效。") }
                     return
@@ -198,6 +216,13 @@ internal class ChatSocketBridge(
                 sockets[id] = connector.newWebSocket(request, listener(id, reply))
             }
         }
+    }
+
+    private data class ReminderServer(val key: String)
+
+    private fun isReminderSocket(id: UInt): Boolean {
+        val server = sockets[id]?.request()?.tag(ReminderServer::class.java) ?: return false
+        return server.key == reminder.serverKey
     }
 
     private fun connector(directLan: Boolean): OkHttpClient? {
@@ -230,6 +255,7 @@ internal class ChatSocketBridge(
         if (sessionId != recovery?.sessionId) {
             observedTurnId = null
             expectedTurn = null
+            reminder.resetWaiting()
         }
         recovery?.close()
         recovery = TurnRecovery(socket.request(), registration, sessionId, listen)
@@ -448,12 +474,14 @@ internal class ChatSocketBridge(
     // 锁屏可能冻结 WebView 的脚本。每次服务端 socket.write 对应一条二进制消息，
     // 只读取已登记的 EventFire；普通会话帧仍原样交给 WebView。
     private fun receiveTurn(bytes: ByteString): Boolean {
+        val watch = recovery ?: return false
+        val server = watch.request.tag(ReminderServer::class.java) ?: return false
         val header = turnHeader ?: return false
         val json = bytes.rpcJson(header) ?: return false
         if (json == "null") {
             if (expectedTurn == null) {
                 observedTurnId = null
-                reminder.update("", "", false)
+                reminder.resetWaiting()
             }
             return true
         }
@@ -464,7 +492,7 @@ internal class ChatSocketBridge(
         val expected = expectedTurn
         if (expected != null && turnId == expected.previousId) return true
         observedTurnId = turnId
-        reminder.update(turnId, state, expected != null)
+        reminder.update(server.key, watch.sessionId, turnId, state, expected != null)
         expectedTurn = null
         syncStarting()
         return true

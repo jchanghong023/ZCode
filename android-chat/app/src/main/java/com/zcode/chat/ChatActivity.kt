@@ -54,9 +54,6 @@ class ChatActivity : Activity() {
     private var webView: WebView? = null
     private var unregisterBack: (() -> Unit)? = null
     private var checkingBack = false
-    private var reminderInset = false
-    private var imeVisible = false
-    private var availableHeightDp = Float.MAX_VALUE
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var cameraUri: Uri? = null
     private val captures = mutableListOf<File>()
@@ -77,20 +74,7 @@ class ChatActivity : Activity() {
                     WindowInsetsCompat.Type.ime()
             )
             view.setPadding(visible.left, visible.top, visible.right, visible.bottom)
-            imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
-            val heightPx = if (view.height > 0) view.height else resources.displayMetrics.heightPixels
-            availableHeightDp = (heightPx - visible.top - visible.bottom) /
-                resources.displayMetrics.density
-            refreshReminderBar()
             WindowInsetsCompat.CONSUMED
-        }
-        frame.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
-            val heightDp = (bottom - top - view.paddingTop - view.paddingBottom) /
-                resources.displayMetrics.density
-            if (kotlin.math.abs(heightDp - availableHeightDp) > 0.5f) {
-                availableHeightDp = heightDp
-                refreshReminderBar()
-            }
         }
         setContentView(frame)
 
@@ -192,15 +176,6 @@ class ChatActivity : Activity() {
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     bridge.closeConnections()
                 }
-
-                override fun onPageFinished(view: WebView, url: String?) {
-                    if (reminderInset) {
-                        view.evaluateJavascript(
-                            "document.documentElement.classList.add('android-reminder-visible')",
-                            null,
-                        )
-                    }
-                }
             }
         }
         webView = browser
@@ -234,7 +209,7 @@ class ChatActivity : Activity() {
             }, "zcodeAndroidText")
         }
         frame.addView(browser, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        frame.addView(chat.reminder.attach(this))
+        chat.reminder.attach(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED && savedInstanceState == null
@@ -272,25 +247,14 @@ class ChatActivity : Activity() {
     private fun isBundledChat(browser: WebView): Boolean =
         webView === browser && browser.url?.substringBefore('#') == BUNDLE_ENTRY
 
-    // 原生提醒条在键盘展开且可视高度不足同时容纳提醒条与单行输入区时临时收起，
-    // 避免遮挡输入/发送；键盘关闭或空间足够时恢复，提醒状态本身不变。
-    fun refreshReminderBar() {
-        val alerting = chat.reminder.isAlerting
-        val show = alerting && !(imeVisible && availableHeightDp < 100f)
-        chat.reminder.setStopButtonVisible(show)
-        setReminderInset(show)
-    }
-
-    private fun setReminderInset(visible: Boolean) {
-        if (reminderInset == visible) return
-        reminderInset = visible
-        val script =
-            "document.documentElement.classList.toggle('android-reminder-visible', " +
-                if (visible) "true)" else "false)"
+    internal fun publishReminderState(state: JSONObject) {
         val browser = webView ?: return
-        browser.post {
-            if (isBundledChat(browser)) browser.evaluateJavascript(script, null)
-        }
+        if (!isBundledChat(browser)) return
+        browser.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('completion-reminder.state'," +
+                " { detail: JSON.parse(${JSONObject.quote(state.toString())}) }))",
+            null,
+        )
     }
 
     private fun sendLegacyMessage(browser: WebView, message: String) {
@@ -358,16 +322,15 @@ class ChatActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        chat.reminder.chatInForeground = true
+        chat.reminder.setResumed(this, true)
     }
 
     override fun onPause() {
-        chat.reminder.chatInForeground = false
+        chat.reminder.setResumed(this, false)
         super.onPause()
     }
 
     override fun onDestroy() {
-        reminderInset = false
         fileCallback?.onReceiveValue(null)
         captures.forEach { it.delete() }
         unregisterBack?.invoke()

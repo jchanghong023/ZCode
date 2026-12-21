@@ -10,24 +10,24 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
-import android.widget.FrameLayout
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.util.UUID
 
 private const val CHANNEL = "chat_turn"
 private const val WAITING = 41
@@ -36,7 +36,6 @@ private const val STOP = "com.zcode.chat.STOP_REMINDER"
 
 private fun Context.notification(title: String) =
     NotificationCompat.Builder(this, CHANNEL)
-        // 系统按透明度着色；使用带圆底的启动器图标会盖住气泡轮廓。
         .setSmallIcon(R.drawable.ic_chat_notification)
         .setContentTitle(title)
         .setSilent(true)
@@ -45,15 +44,17 @@ private fun Context.notification(title: String) =
             PendingIntent.FLAG_IMMUTABLE,
         ))
 
-private fun Context.completion(id: String): android.app.Notification {
-    val cancel = PendingIntent.getBroadcast(
-        this, 0, Intent(STOP).setPackage(packageName).putExtra("turn", id),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-    return notification("会话已完成")
-        .setDeleteIntent(cancel)
-        .addAction(R.drawable.ic_chat_notification, "停止提醒", cancel)
-        .build()
+private fun Context.completion(eventId: String? = null) = notification("任务已完成").apply {
+    if (eventId != null) {
+        val stop = PendingIntent.getBroadcast(
+            this@completion, 0, Intent(STOP).setPackage(packageName)
+                .setData(Uri.fromParts("zcode-reminder", eventId, null)), PendingIntent.FLAG_IMMUTABLE,
+        )
+        setDeleteIntent(stop)
+        addAction(R.drawable.ic_chat_notification, "停止响铃", stop)
+    } else {
+        setAutoCancel(true)
+    }
 }
 
 class ChatMessageService : Service() {
@@ -65,112 +66,90 @@ class ChatMessageService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val turn = intent?.getStringExtra("turn")
-        val offline = intent?.getBooleanExtra("offline", false) == true
-        if (turn == null) {
-            ServiceCompat.startForeground(
-                this, WAITING, notification(if (offline) "等待局域网恢复" else "正在接收会话消息")
-                    .setOngoing(true).build(),
-                if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0,
-            )
-        } else {
-            ServiceCompat.startForeground(
-                this, COMPLETE, completion(turn),
-                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
-            )
+        (application as ChatApplication).reminder.serviceStarted(this)
+        return START_NOT_STICKY
+    }
+
+    internal fun show(eventId: String?, offline: Boolean, ringing: Boolean) {
+        val notification = if (eventId != null) completion(eventId) else
+            notification(if (offline) "等待局域网恢复" else "正在接收会话消息").setOngoing(true)
+        val type = when {
+            ringing && Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+            else -> 0
         }
-        // 前台通知本身不保持 CPU 运行。只在接收、恢复连接及播放期间持有，重连失败或停止即释放。
-        if (offline) {
+        // 完成时替换等待通知；通知栏与后台接收方均按完成通知 ID 识别本轮结果。
+        ServiceCompat.startForeground(this, if (eventId == null) WAITING else COMPLETE, notification.build(), type)
+        // 播放和接收期间维持 CPU；失去局域网时只等系统网络回调。
+        if (offline && eventId == null) {
             if (wake.isHeld) wake.release()
         } else if (!wake.isHeld) wake.acquire()
-        return START_NOT_STICKY
+    }
+
+    internal fun finish() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        if (wake.isHeld) wake.release()
+        stopSelf()
     }
 
     override fun onDestroy() {
         if (wake.isHeld) wake.release()
+        (application as ChatApplication).reminder.serviceDestroyed(this)
         super.onDestroy()
     }
 }
 
 internal class ChatReminder(private val app: ChatApplication) {
+    private data class Session(val server: String, val id: String)
+    private data class Completion(val session: Session, val eventId: String = UUID.randomUUID().toString())
+    private enum class Playback { RING, VIBRATE }
+    private data class Alert(val completion: Completion, val playback: Playback, val startedAt: Long)
+
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val audio = app.getSystemService(AudioManager::class.java)
     private val power = app.getSystemService(PowerManager::class.java)
     private val keyguard = app.getSystemService(KeyguardManager::class.java)
-    private val inUse: Boolean
-        get() = chatInForeground && power.isInteractive && !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked
-
-    var chatInForeground = false
-        set(value) {
-            if (field == value) return
-            field = value
-            // 在 Activity 尚可启动前台服务的 onPause 阶段接管等待，不能等网页收到下一个数据包。
-            if (awaitingCompletion && !playing) syncService()
-        }
-
-    private var offline = false
+    @Suppress("DEPRECATION")
+    private val vibrator = app.getSystemService(Vibrator::class.java)
+    private val main = Handler(Looper.getMainLooper())
     private val service = Intent(app, ChatMessageService::class.java)
-    private var waiting: String? = null
-    private var starting = false
-    private var lastCompleted: String? = null
-    val awaitingCompletion: Boolean get() = starting || waiting != null
-    private var connected = false
-    private var playing = false
-    private var alerting: String? = null
-    val isAlerting: Boolean get() = alerting != null
-    private var player: MediaPlayer? = null
+    private var runningService: ChatMessageService? = null
+    private var serviceStarting = false
+    private val prefs = app.getSharedPreferences("completion_reminder", Context.MODE_PRIVATE)
     private val attributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
+    private var mode = prefs.getString("mode", "ring") ?: "ring"
+    private var autoStop = prefs.getBoolean("autoStop", true)
+    private var seconds = prefs.getInt("seconds", 60)
 
-    private var stopButton: Button? = null
+    var serverKey: String? = null
+        private set
+    private var completed: Completion? = null
+    private var alert: Alert? = null
+    private var player: MediaPlayer? = null
+    private val timeout = Runnable { stop(keepNotification = !inUse) }
     private var host: ChatActivity? = null
+    private var resumed = false
+    private val inUse: Boolean
+        get() = resumed && power.isInteractive && !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked
 
-    fun attach(activity: ChatActivity): Button {
-        host = activity
-        val density = activity.resources.displayMetrics.density
-        val touch = (48 * density).toInt()
-        val button = Button(activity).apply {
-            stopButton = this
-            text = "停止提醒"
-            minWidth = touch
-            minHeight = touch
-            minimumWidth = touch
-            minimumHeight = touch
-            setTextColor(Color.rgb(24, 38, 56))
-            setPadding((16 * density).toInt(), 0, (16 * density).toInt(), 0)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 24 * density
-                setColor(Color.rgb(232, 240, 250))
-                setStroke((1 * density).toInt(), Color.rgb(188, 203, 222))
-            }
-            // 顶部独立保留 48dp 的提醒条；WebView 通过 android-reminder-visible 让出同一高度。
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                WRAP_CONTENT, touch, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-            )
-            setOnClickListener { stop() }
-        }
-        stopButton = button
-        activity.refreshReminderBar()
-        return button
-    }
-
-    internal fun setStopButtonVisible(visible: Boolean) {
-        stopButton?.visibility = if (visible) View.VISIBLE else View.GONE
-    }
+    private var offline = false
+    private var waiting: Pair<Session, String>? = null
+    private var starting = false
+    private val settledTurns = mutableMapOf<Session, String>()
+    val awaitingCompletion: Boolean get() = starting || waiting != null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == STOP) {
-                if (intent.getStringExtra("turn") == alerting) stop()
-            } else if (intent.action == Intent.ACTION_SCREEN_OFF || intent.action == Intent.ACTION_USER_PRESENT) {
-                // 部分系统锁屏和 Activity 切换顺序不同，按真实屏幕状态更新接收服务。
-                if (awaitingCompletion && !playing) syncService()
-            } else if (alerting != null) {
-                silence()
+            when (intent.action) {
+                STOP -> if (intent.data?.schemeSpecificPart == alert?.completion?.eventId) stop()
+                Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> syncVisibility()
+                else -> {
+                    val current = alert ?: return
+                    if (allowedPlayback() != current.playback) stop(keepNotification = !inUse)
+                }
             }
         }
     }
@@ -181,112 +160,293 @@ internal class ChatReminder(private val app: ChatApplication) {
                 CHANNEL, "会话消息与完成提醒", NotificationManager.IMPORTANCE_LOW,
             ).apply { setSound(null, null) })
         }
+        ContextCompat.registerReceiver(app, receiver, IntentFilter(STOP).apply {
+            addDataScheme("zcode-reminder")
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
         ContextCompat.registerReceiver(app, receiver, IntentFilter().apply {
-            addAction(STOP)
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    fun attach(activity: ChatActivity) { host = activity }
+
+    fun detach(activity: ChatActivity) {
+        if (host !== activity) return
+        host = null
+        resumed = false
+        syncVisibility()
+    }
+
+    fun setResumed(activity: ChatActivity, value: Boolean) {
+        if (host !== activity) return
+        resumed = value
+        syncVisibility()
+    }
+
+    private fun syncVisibility() {
+        if (inUse) {
+            if (autoStop && alert != null) stop()
+            else if (alert == null) manager.cancel(COMPLETE)
+        }
+        if (alert == null) syncService()
+        publish()
+    }
+
+    fun setScope(key: String?) {
+        if (serverKey == key) {
+            publish()
+            return
+        }
+        serverKey = key
+        completed = null
+        stop()
+        manager.cancel(COMPLETE)
+        publish()
+    }
+
+    fun handleControl(message: JSONObject) {
+        when (message.optString("type")) {
+            "completion-reminder.set" -> {
+                val nextMode = (message.opt("mode") as? String)
+                    ?.takeIf { it == "ring" || it == "vibrate" || it == "notification" } ?: mode
+                val nextAutoStop = message.opt("autoStop") as? Boolean ?: autoStop
+                val nextSeconds = when (val value = message.opt("seconds")) {
+                    15, 30, 60, 120 -> value as Int
+                    else -> seconds
+                }
+                val modeChanged = mode != nextMode
+                mode = nextMode
+                autoStop = nextAutoStop
+                seconds = nextSeconds
+                prefs.edit().putString("mode", mode).putBoolean("autoStop", autoStop)
+                    .putInt("seconds", seconds).apply()
+                val current = alert
+                if (current != null) {
+                    if ((autoStop && inUse) || modeChanged) stop(keepNotification = !inUse)
+                    else scheduleTimeout(current)
+                }
+                publish()
+            }
+            "completion-reminder.stop" -> {
+                val current = alert?.completion ?: return
+                if (message.opt("serverKey") == current.session.server && message.opt("eventId") == current.eventId) stop()
+            }
+            "completion-reminder.get" -> publish()
+        }
+    }
+
+    private fun publish() {
+        val activity = host ?: return
+        val active = alert?.completion
+        activity.publishReminderState(JSONObject()
+            .put("serverKey", serverKey ?: JSONObject.NULL)
+            .put("mode", mode).put("autoStop", autoStop).put("seconds", seconds)
+            .put("foreground", inUse)
+            .put("activeSessionId", active?.session?.id ?: JSONObject.NULL)
+            .put("activeEventId", active?.eventId ?: JSONObject.NULL)
+            .put("completedSessionId", completed?.session?.id ?: JSONObject.NULL)
+            .put("completedEventId", completed?.eventId ?: JSONObject.NULL))
+    }
+
     fun setStarting(value: Boolean) {
         if (starting == value) return
         starting = value
-        syncService()
+        if (alert == null) syncService()
     }
 
     fun waitForLan(offline: Boolean) {
+        if (this.offline == offline) return
         this.offline = offline
-        if (awaitingCompletion && !playing) syncService()
+        if (awaitingCompletion && alert == null) syncService()
     }
 
-    private fun syncService() {
-        val intent = Intent(service).putExtra("offline", offline)
-        if (playing) intent.putExtra("turn", alerting)
-        else if (inUse || (!starting && (!connected || waiting == null))) {
-            app.stopService(service)
-            return
-        }
-        try {
-            ContextCompat.startForegroundService(app, intent)
-        } catch (_: IllegalStateException) {
-            // 系统限制后台启动时仍保留可手动停止的通知。
-            alerting?.let { manager.notify(COMPLETE, app.completion(it)) }
-        }
-    }
-
-    fun disconnect() {
-        connected = false
-        if (!playing) syncService()
-    }
-
-    fun update(id: String, state: String, firstSnapshot: Boolean) {
-        connected = true
-        offline = false
-        if (state == "busy" && id.isNotEmpty()) {
-            waiting = id
-            syncService()
-            return
-        }
-        val completed = state == "completed" && lastCompleted != id && (waiting == id || firstSnapshot)
+    fun resetWaiting() {
         waiting = null
-        if (!completed || !manager.areNotificationsEnabled() ||
-            (Build.VERSION.SDK_INT >= 26 &&
-                manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE)
-        ) {
-            syncService()
-            return
-        }
+        offline = false
+        if (alert == null) syncService()
+    }
 
-        lastCompleted = id
-        // 之前只跳过播放，仍会发送通知、显示停止按钮，振动模式还会振动。
-        // 先记录已结清，再按完成当刻分流；不改写另一轮已响起的提醒，也不在锁屏后补发。
-        if (inUse) {
-            if (!playing) syncService()
-            return
-        }
-        val mode = audio.ringerMode
-        stop()
-        alerting = id
-        host?.refreshReminderBar()
-        playing = manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
-            (mode == AudioManager.RINGER_MODE_VIBRATE ||
-                (mode == AudioManager.RINGER_MODE_NORMAL && audio.getStreamVolume(AudioManager.STREAM_RING) > 0))
-        // 等待直接切换到播放，避免在锁屏时先退出前台、再被系统禁止启动。
-        syncService()
-        if (!playing) {
-            manager.notify(COMPLETE, app.completion(id))
-            return
-        }
-        when (mode) {
-            AudioManager.RINGER_MODE_VIBRATE -> vibrate()
-            AudioManager.RINGER_MODE_NORMAL -> {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                val sound = MediaPlayer()
-                player = sound
-                runCatching {
-                    sound.setAudioAttributes(attributes)
-                    sound.setDataSource(app, uri)
-                    sound.isLooping = true
-                    sound.setOnPreparedListener {
-                        // 只拦截尚未起声的异步准备结果，不中断已经播放的后台铃声。
-                        if (player === it) {
-                            if (inUse) stop() else runCatching { it.start() }.onFailure { silence() }
-                        }
-                    }
-                    sound.setOnErrorListener { failed, _, _ ->
-                        if (player === failed) silence()
-                        true
-                    }
-                    sound.prepareAsync()
-                }.onFailure { silence() }
-            }
+    private val needsService: Boolean get() = alert != null || (!inUse && awaitingCompletion)
+
+    fun serviceStarted(instance: ChatMessageService) {
+        serviceStarting = false
+        val newlyRunning = runningService !== instance
+        runningService = instance
+        // 即使任务在系统交付 onStartCommand 前已经结束，也要先履行前台服务启动契约。
+        if (!showService(instance)) {
+            runningService = null
+            instance.finish()
+            stop(keepNotification = !inUse)
+        } else if (!needsService) {
+            runningService = null
+            instance.finish()
+        } else if (newlyRunning) {
+            alert?.let(::beginPlayback)
         }
     }
 
-    @Suppress("DEPRECATION")
-    private val vibrator = app.getSystemService(Vibrator::class.java)
+    fun serviceDestroyed(instance: ChatMessageService) {
+        if (runningService !== instance) return
+        runningService = null
+        // 系统停止接收服务时，不能继续持有铃声或重复拉起前台服务。
+        if (alert != null) {
+            releasePlayback()
+            publish()
+        }
+    }
+
+    private val version by lazy { app.packageManager.getPackageInfo(app.packageName, 0).versionName }
+
+    private fun reportFailure(stage: String, reason: String) {
+        Log.w("ChatReminder", "version=$version event=${completed?.eventId} stage=$stage reason=$reason")
+    }
+
+    private fun showService(instance: ChatMessageService): Boolean {
+        val current = alert
+        return try {
+            instance.show(current?.completion?.eventId, offline, current?.playback == Playback.RING)
+            true
+        } catch (error: IllegalStateException) {
+            reportFailure("foreground-notification", error.javaClass.simpleName)
+            false
+        } catch (error: SecurityException) {
+            reportFailure("foreground-permission", error.javaClass.simpleName)
+            false
+        }
+    }
+
+    private fun syncService(): Boolean {
+        val instance = runningService
+        if (!needsService) {
+            runningService = null
+            instance?.finish()
+            return true
+        }
+        // 已在前台时原地更新通知和服务类型，不从后台再次请求启动。
+        if (instance != null) return showService(instance)
+        if (serviceStarting) return true
+        return try {
+            ContextCompat.startForegroundService(app, service)
+            serviceStarting = true
+            true
+        } catch (error: IllegalStateException) {
+            reportFailure("start-service", error.javaClass.simpleName)
+            false
+        } catch (error: SecurityException) {
+            reportFailure("start-permission", error.javaClass.simpleName)
+            false
+        }
+    }
+
+    fun update(server: String, sessionId: String, id: String, state: String, firstSnapshot: Boolean) {
+        if (server != serverKey) return
+        offline = false
+        val session = Session(server, sessionId)
+        if (state == "busy") {
+            waiting = (session to id).takeIf { settledTurns[session] != id }
+            if (alert == null) syncService()
+            return
+        }
+        val eligible = waiting == (session to id) || firstSnapshot
+        waiting = null
+        val fresh = id.isNotEmpty() && settledTurns.put(session, id) != id
+        if (state != "completed" || !eligible || !fresh || inUse) {
+            if (alert == null) syncService()
+            return
+        }
+
+        val result = Completion(session)
+        completed = result
+        releasePlayback()
+        manager.cancel(COMPLETE)
+        val playback = allowedPlayback()
+        if (playback == null) {
+            syncService()
+            notifyCompletion()
+            publish()
+            return
+        }
+        val current = Alert(result, playback, SystemClock.elapsedRealtime())
+        alert = current
+        // 等待服务直接切到播放；系统拒绝后台启动时只保留普通完成通知。
+        if (!syncService()) {
+            stop(keepNotification = true)
+            return
+        }
+        scheduleTimeout(current)
+        if (runningService != null && alert === current) beginPlayback(current)
+        publish()
+    }
+
+    private fun beginPlayback(current: Alert) {
+        if (SystemClock.elapsedRealtime() >= current.startedAt + seconds * 1000L ||
+            (inUse && autoStop) || allowedPlayback() != current.playback
+        ) {
+            stop(keepNotification = !inUse)
+            return
+        }
+        when (current.playback) {
+            Playback.VIBRATE -> runCatching { vibrate() }.onFailure {
+                reportFailure("vibrate", it.javaClass.simpleName)
+                stop(keepNotification = !inUse)
+            }
+            Playback.RING -> playRingtone()
+        }
+    }
+
+    private fun notificationsAllowed(): Boolean = manager.areNotificationsEnabled() &&
+        (Build.VERSION.SDK_INT < 26 || manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE)
+
+    private fun allowedPlayback(): Playback? {
+        if (mode == "notification" || !notificationsAllowed() ||
+            manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return null
+        return when (audio.ringerMode) {
+            AudioManager.RINGER_MODE_VIBRATE -> Playback.VIBRATE.takeIf { vibrator.hasVibrator() }
+            AudioManager.RINGER_MODE_NORMAL -> if (mode == "vibrate") Playback.VIBRATE.takeIf { vibrator.hasVibrator() }
+                else Playback.RING.takeIf { audio.getStreamVolume(AudioManager.STREAM_RING) > 0 }
+            else -> null
+        }
+    }
+
+    private fun scheduleTimeout(current: Alert) {
+        main.removeCallbacks(timeout)
+        val remaining = current.startedAt + seconds * 1000L - SystemClock.elapsedRealtime()
+        if (remaining <= 0) timeout.run() else main.postDelayed(timeout, remaining)
+    }
+
+    private fun playRingtone() {
+        val sound = MediaPlayer()
+        player = sound
+        runCatching {
+            sound.setAudioAttributes(attributes)
+            sound.setDataSource(app, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+            sound.isLooping = true
+            sound.setOnPreparedListener {
+                if (player === it) {
+                    if ((inUse && autoStop) || allowedPlayback() != Playback.RING) stop(keepNotification = !inUse)
+                    else runCatching { it.start() }.onFailure { error ->
+                        reportFailure("ringtone-start", error.javaClass.simpleName)
+                        stop(keepNotification = !inUse)
+                    }
+                }
+            }
+            sound.setOnErrorListener { failed, what, extra ->
+                if (player === failed) {
+                    reportFailure("ringtone-play", "MediaPlayer code=$what extra=$extra")
+                    stop(keepNotification = !inUse)
+                }
+                true
+            }
+            sound.prepareAsync()
+        }.onFailure {
+            reportFailure("ringtone-prepare", it.javaClass.simpleName)
+            stop(keepNotification = !inUse)
+        }
+    }
 
     @Suppress("DEPRECATION")
     private fun vibrate() {
@@ -296,27 +456,24 @@ internal class ChatReminder(private val app: ChatApplication) {
         else vibrator.vibrate(pattern, 0, attributes)
     }
 
-    private fun silence() {
+    private fun releasePlayback() {
+        val current = alert ?: return
+        alert = null
+        main.removeCallbacks(timeout)
         player?.release()
         player = null
-        vibrator.cancel()
-        if (playing) {
-            playing = false
-            syncService()
-            alerting?.let { manager.notify(COMPLETE, app.completion(it)) }
-        }
+        if (current.playback == Playback.VIBRATE) vibrator.cancel()
     }
 
-    private fun stop() {
-        if (alerting == null) return
-        alerting = null
-        silence()
-        host?.refreshReminderBar()
-        manager.cancel(COMPLETE)
+    private fun notifyCompletion() {
+        if (notificationsAllowed()) manager.notify(COMPLETE, app.completion().build())
     }
 
-    fun detach(activity: ChatActivity) {
-        if (host === activity) host = null
-        if (stopButton?.context === activity) stopButton = null
+    private fun stop(keepNotification: Boolean = false) {
+        if (alert == null) return
+        releasePlayback()
+        syncService()
+        if (keepNotification) notifyCompletion() else manager.cancel(COMPLETE)
+        publish()
     }
 }

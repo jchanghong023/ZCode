@@ -14,7 +14,7 @@ function openOverlayContains(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[data-state="open"]') !== null;
 }
 
-function closeCurrentSurface(): boolean {
+function handleBack(): boolean {
   const cancelTeamExit = document.querySelector<HTMLButtonElement>(
     '[data-chat-team-exit][data-state="open"] [data-chat-team-cancel]',
   );
@@ -44,12 +44,26 @@ function closeCurrentSurface(): boolean {
     pressEscape(collapse)
   )
     return true;
-  if (pressEscape(document.activeElement ?? document.body)) return true;
+  // 聊天主界面不能派发 Esc：生成中会误停回复，空闲时则可能交回系统退出。
+  const openSessions = document.querySelector<HTMLButtonElement>(
+    '.chat-shell[data-mobile-view="chat"] button[aria-controls="chat-sessions"]',
+  );
+  if (
+    !openSessions ||
+    openOverlayContains(document.activeElement) ||
+    document.querySelector('[role="listbox"], [role="menu"], [role="dialog"][data-state="open"]')
+  ) {
+    if (pressEscape(document.activeElement ?? document.body)) return true;
+  }
   // 状态面板可能没有焦点（例如点按后仍保留正文焦点）。复用其键盘收起操作。
   if (collapse && collapsible && pressEscape(collapse)) return true;
+  if (openSessions) {
+    openSessions.click();
+    return true;
+  }
   // 触控后焦点可能不在侧栏，回退仍应关闭当前可见的会话列表。
   const sidebar = document.querySelector('.chat-shell[data-mobile-view="sessions"] #chat-sessions');
   return sidebar ? pressEscape(sidebar) : false;
 }
 
-Object.assign(window, { zcodeAndroidBack: closeCurrentSurface });
+Object.assign(window, { zcodeAndroidBack: handleBack });

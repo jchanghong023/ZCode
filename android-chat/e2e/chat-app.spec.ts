@@ -61,6 +61,8 @@ function startIncompatibleHandshake() {
 }
 
 test("安卓 APK：首次连接、分层返回、项目确认、待办和系统复制", async () => {
+  // 整机流程额外等待多次后台生成、真实 15 秒响铃上限和浮条消失；每步独立限时。
+  test.setTimeout(330_000);
   const serial = process.env.OMP_ANDROID_E2E_SERIAL;
   if (!serial || !/^emulator-\d+$/.test(serial)) {
     throw new Error("请设置 OMP_ANDROID_E2E_SERIAL 为测试模拟器的序列号（不使用真机）。");
@@ -94,13 +96,6 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
     adb("uninstall", appId);
   }
   const hasCompletion = () => adb("shell", "cmd", "notification", "list").includes(`|${appId}|42|`);
-  function stopReminder() {
-    const tree = adb("exec-out", "uiautomator", "dump", "/dev/tty");
-    const bounds = tree.match(/text="停止提醒"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-    if (!bounds) throw new Error("没有找到停止提醒按钮");
-    const [, left, top, right, bottom] = bounds.map(Number);
-    adb("shell", "input", "tap", String((left! + right!) >> 1), String((top! + bottom!) >> 1));
-  }
   const ringerMode = () =>
     adb("shell", "dumpsys", "audio").match(/mode \(external\) = (NORMAL|SILENT|VIBRATE)/)?.[1];
   const originalMode = ringerMode();
@@ -536,7 +531,7 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       }
     });
 
-    await test.step("从最近会话按系统返回，仍在聊天且保留草稿", async () => {
+    await test.step("普通左滑不返回，系统返回在聊天和项目栏间往返并保留草稿", async () => {
       const fullHeight = await page.evaluate(() => visualViewport!.height);
       const draft = "Android E2E keeps the draft";
       await composer.fill(draft);
@@ -552,9 +547,30 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(recent).toBeHidden();
       await swipe(history, "right");
       await expect(recent).toBeVisible();
+      await swipe(page.locator("#chat-sessions"), "left");
+      await expect(recent).toBeVisible();
       back();
       await expect(recent).toBeHidden();
       await expect(composer).toHaveText(draft);
+      back();
+      await expect(recent).toBeVisible();
+      back();
+      await expect(recent).toBeHidden();
+      await expect(composer).toHaveText(draft);
+      if (adb("shell", "settings", "get", "secure", "navigation_mode") === "2") {
+        const [width, height] = await page.evaluate(() => [
+          Math.round(screen.width * devicePixelRatio),
+          Math.round(screen.height * devicePixelRatio),
+        ] as const);
+        const y = String(Math.floor(height / 2));
+        const gesture = () =>
+          adb("shell", "input", "swipe", String(width - 2), y, String(Math.floor(width / 2)), y, "300");
+        gesture();
+        await expect(recent).toBeVisible();
+        gesture();
+        await expect(recent).toBeHidden();
+        await expect(composer).toHaveText(draft);
+      }
       await test.step("手机横屏保持单栏，项目入口留在侧栏", async () => {
         const rotation = adb("shell", "wm", "user-rotation").split(/\s+/);
         try {
@@ -641,7 +657,9 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
         back();
         await expect(composer).toBeEditable();
         await expect(composer).toHaveText(draft);
-        await expect(chat.getByTestId("v4-timeline").getByText(draft, { exact: true })).toHaveCount(0);
+        // 空会话的输入框也在时间线滚动区内，只检查消息层，避免把保留的草稿误判为已发送。
+        const messages = chat.locator("[data-v4-timeline-message-layer]");
+        await expect(messages.getByText(draft, { exact: true })).toHaveCount(0);
       } finally {
         incompatible.stop(true);
       }
@@ -899,8 +917,77 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       back();
     });
 
-    await test.step("息屏完成响铃，解锁回到应用继续响，切换静音才停声", async () => {
-      await composer.fill("Chat E2E controls slow turn");
+    const reminderPanel = page.getByRole("dialog", { name: "完成提醒", exact: true });
+    const automatic = reminderPanel.getByLabel("回到应用自动停铃");
+    const duration = reminderPanel.getByLabel("最长响铃时长");
+    const method = reminderPanel.getByLabel("提醒方式");
+    const banner = page.getByTestId("android-completion-reminder");
+    async function openReminders() {
+      await gear.click();
+      await allSettings.getByRole("button", { name: "完成提醒", exact: true }).click();
+      await expect(reminderPanel).toBeVisible();
+    }
+    async function closeReminders() {
+      back();
+      await expect(reminderPanel).toBeHidden();
+      await expect(allSettings).toBeVisible();
+      back();
+      await expect(allSettings).toBeHidden();
+    }
+    await test.step("完成提醒默认值、保存与手动停铃设置", async () => {
+      await openReminders();
+      await expect(automatic).toBeChecked();
+      await expect(duration).toHaveValue("60");
+      await expect(method).toHaveValue("ring");
+      await attachAndroidScreenshot("安卓完成提醒设置");
+      await duration.selectOption("15");
+      await automatic.uncheck();
+      await method.selectOption("notification");
+      await closeReminders();
+      await openReminders();
+      await expect(method).toHaveValue("notification");
+      await closeReminders();
+      await composer.fill("Chat E2E controls finite stream");
+      await send.click();
+      adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
+      try {
+        await expect.poll(hasCompletion, { timeout: 30_000 }).toBe(true);
+        expect(ringing()).toBe(false);
+      } finally {
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
+        adb("shell", "wm", "dismiss-keyguard");
+      }
+      await expect.poll(hasCompletion).toBe(false);
+      await expect(banner).toBeHidden();
+      await openReminders();
+      await method.selectOption("ring");
+      await expect(duration).toHaveValue("15");
+      await expect(automatic).not.toBeChecked();
+      await closeReminders();
+    });
+
+    await test.step("限时响铃结束后不再显示停止操作", async () => {
+      await composer.fill("Chat E2E controls finite stream");
+      await send.click();
+      adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
+      try {
+        await expect.poll(ringing, { timeout: 30_000 }).toBe(true);
+        const started = Date.now();
+        await expect.poll(ringing, { timeout: 19_000 }).toBe(false);
+        expect(Date.now() - started).toBeGreaterThan(12_000);
+      } finally {
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
+        adb("shell", "wm", "dismiss-keyguard");
+      }
+      await expect.poll(hasCompletion).toBe(false);
+      await expect(banner).toBeHidden();
+      await openReminders();
+      await duration.selectOption("60");
+      await closeReminders();
+    });
+
+    await test.step("息屏完成后手动停铃不挤压布局，切换静音立即停声", async () => {
+      await composer.fill("Chat E2E controls finite stream");
       await send.click();
       await expect(chat.getByRole("button", { name: "停止当前任务", exact: true })).toBeVisible();
       adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
@@ -913,11 +1000,17 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       }
       await expect(chat).toBeVisible();
       expect(ringing()).toBe(true);
+      const stopSound = banner.getByRole("button", { name: "停止响铃", exact: true });
+      await expect(stopSound).toBeInViewport({ ratio: 1 });
+      await expect(banner).toContainText("任务已完成");
+      const before = await composer.boundingBox();
+      expect((await banner.boundingBox())!.y).toBeLessThan(before!.y);
+      await attachAndroidScreenshot("输入框上方手动停铃");
       adb("shell", "cmd", "statusbar", "expand-notifications");
       try {
         await expect
           .poll(() => adb("exec-out", "uiautomator", "dump", "/dev/tty"))
-          .toContain('text="会话已完成"');
+          .toContain('text="任务已完成"');
         // 保留系统通知栏实际渲染的气泡；只看通知是否存在无法检出不透明圆底。
         await test.info().attach("安卓系统完成通知图标", {
           body: execFileSync("adb", ["-s", serial, "exec-out", "screencap", "-p"], {
@@ -931,8 +1024,11 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       setMode("SILENT");
       await expect.poll(ringerMode).toBe("SILENT");
       await expect.poll(ringing).toBe(false);
-      stopReminder();
-      await expect.poll(hasCompletion).toBe(false);
+      await expect(banner).toBeHidden();
+      expect(await composer.boundingBox()).toEqual(before);
+      await openReminders();
+      await automatic.check();
+      await closeReminders();
     });
 
     await test.step("Android 返回收起待办，不退出聊天", async () => {
@@ -1014,9 +1110,9 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
         adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
         adb("shell", "wm", "dismiss-keyguard");
       }
-      adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
+      // 仅解锁仍在桌面；重新进入应用才自动停铃。
       expect(ringing()).toBe(true);
-      stopReminder();
+      adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
       await expect.poll(hasCompletion).toBe(false);
       await expect.poll(ringing).toBe(false);
     });
@@ -1062,9 +1158,9 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
       await expect(
         activeChat.getByText("Chat controls terminal reply.", { exact: true }),
       ).toHaveCount(replyCount);
-      stopReminder();
       await expect.poll(hasCompletion).toBe(false);
       await expect.poll(ringing).toBe(false);
+      await expect(active.getByTestId("android-completion-reminder")).toBeHidden();
     }
 
     await test.step("首条消息发出后立即切到系统设置，网页未处理回执也会提醒", async () => {
@@ -1076,6 +1172,92 @@ test("安卓 APK：首次连接、分层返回、项目确认、待办和系统�
     await test.step("在同一会话连续续聊，每次发送后立即切到其他 App 仍会响铃", async () => {
       await finishInSettings(2);
       await finishInSettings(3);
+    });
+
+    await test.step("后台完成后可以直接从系统通知停止响铃", async () => {
+      await activeChat.getByRole("textbox", { name: "消息内容" }).fill("Chat E2E controls finite stream");
+      await activeChat.getByRole("button", { name: "发送消息" }).click();
+      adb("shell", "input", "keyevent", "KEYCODE_HOME");
+      await expect.poll(ringing, { timeout: 30_000 }).toBe(true);
+      adb("shell", "cmd", "statusbar", "expand-notifications");
+      try {
+        const action = /text="停止响铃"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/;
+        let tree = "";
+        const title = /text="任务已完成"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/;
+        await expect.poll(() => {
+          tree = adb("exec-out", "uiautomator", "dump", "/dev/tty");
+          return title.test(tree);
+        }).toBe(true);
+        if (!action.test(tree)) {
+          // 系统会折叠静默通知，沿目标标题下拉展开该条通知。
+          const [, x1, y1, x2, y2] = tree.match(title)!.map(Number);
+          const x = String((x1! + x2!) >> 1);
+          const y = (y1! + y2!) >> 1;
+          adb("shell", "input", "swipe", x, String(y), x, String(y + 5 * (y2! - y1!)), "400");
+          await expect.poll(() => {
+            tree = adb("exec-out", "uiautomator", "dump", "/dev/tty");
+            return tree;
+          }).toMatch(action);
+        }
+        const [, left, top, right, bottom] = tree.match(action)!.map(Number);
+        adb("shell", "input", "tap", String((left! + right!) >> 1), String((top! + bottom!) >> 1));
+        await expect.poll(ringing).toBe(false);
+        await expect.poll(hasCompletion).toBe(false);
+      } finally {
+        adb("shell", "cmd", "statusbar", "collapse");
+        adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
+      }
+    });
+
+    await test.step("关闭自动停铃后切换会话，手动停铃并查看原回复", async () => {
+      await activeChat.getByRole("button", { name: "设置", exact: true }).click();
+      await active.getByRole("button", { name: "完成提醒", exact: true }).click();
+      const panel = active.getByRole("dialog", { name: "完成提醒", exact: true });
+      await panel.getByLabel("回到应用自动停铃").uncheck();
+      back();
+      await expect(panel).toBeHidden();
+      back();
+      await activeChat.getByRole("textbox", { name: "消息内容" }).fill("Chat E2E controls finite stream");
+      await activeChat.getByRole("button", { name: "发送消息" }).click();
+      adb("shell", "input", "keyevent", "KEYCODE_HOME");
+      await expect.poll(ringing, { timeout: 30_000 }).toBe(true);
+      adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
+      const notice = active.getByTestId("android-completion-reminder");
+      await expect(notice).toContainText("停止响铃");
+      await activeChat.getByRole("button", { name: "打开会话列表" }).click();
+      await active.getByRole("button", { name: "新建会话", exact: true }).click();
+      const replies = activeChat.getByText("Chat controls terminal reply.", { exact: true });
+      await expect(replies).toHaveCount(0);
+      await notice.getByRole("button", { name: "停止响铃" }).click();
+      await notice.getByRole("button", { name: "查看", exact: true }).click();
+      await expect(replies).toHaveCount(5);
+      await expect(notice).toBeHidden();
+      await expect.poll(ringing).toBe(false);
+      await expect.poll(hasCompletion).toBe(false);
+    });
+
+    await test.step("仅振动不响铃，其他会话的查看提示三秒后自动收起", async () => {
+      await activeChat.getByRole("button", { name: "设置", exact: true }).click();
+      await active.getByRole("button", { name: "完成提醒", exact: true }).click();
+      const panel = active.getByRole("dialog", { name: "完成提醒", exact: true });
+      await panel.getByLabel("提醒方式").selectOption("vibrate");
+      back();
+      await expect(panel).toBeHidden();
+      back();
+      await activeChat.getByRole("textbox", { name: "消息内容" }).fill("Chat E2E controls finite stream");
+      await activeChat.getByRole("button", { name: "发送消息" }).click();
+      adb("shell", "input", "keyevent", "KEYCODE_HOME");
+      await expect.poll(hasCompletion, { timeout: 30_000 }).toBe(true);
+      expect(ringing()).toBe(false);
+      adb("shell", "am", "start", "-W", "-n", `${appId}/com.zcode.chat.ChatActivity`);
+      const notice = active.getByTestId("android-completion-reminder");
+      await activeChat.getByRole("button", { name: "打开会话列表" }).click();
+      await active.getByRole("button", { name: "新建会话", exact: true }).click();
+      await notice.getByRole("button", { name: "停止响铃" }).click();
+      await expect(notice).toContainText("查看");
+      const shown = Date.now();
+      await expect(notice).toBeHidden({ timeout: 4_500 });
+      expect(Date.now() - shown).toBeGreaterThan(2_500);
     });
 
     await test.step("安卓手机宽表操作区与深色会话日期", async () => {

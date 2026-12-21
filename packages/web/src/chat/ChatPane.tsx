@@ -48,6 +48,7 @@ export function ChatPane({
   recentScope,
   showDefaults = false,
   headerActions,
+  composerOverlay,
   discussion = false,
 }: {
   theme: ConversationRowRenderContext["theme"];
@@ -61,6 +62,7 @@ export function ChatPane({
   recentScope?: string;
   showDefaults?: boolean;
   headerActions?: ReactNode;
+  composerOverlay?: ReactNode;
   discussion?: boolean;
 }) {
   const { target, directory, draft } = input;
@@ -497,6 +499,7 @@ export function ChatPane({
           }
           bottomDock={
             <>
+              {composerOverlay}
               {!compact && composerNotices}
               {agentView.agents.length > 0 && (
                 <div className="chat-agent-strip min-w-0 shrink-0">

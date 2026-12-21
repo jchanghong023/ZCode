@@ -330,6 +330,7 @@ it("恢复保存的电脑时按设备标识定位，下载只使用握手完成�
     true,
     connection.signal,
     options.onClose,
+    JSON.stringify(["lan", "lan:office"]),
   );
   await download("报告/2026 #1");
   expect(fixture.external).toHaveBeenCalledWith(

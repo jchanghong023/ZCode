@@ -29,6 +29,11 @@ export interface ChatAppProps {
   connect?: ChatConnectionFactory | null;
   onConfigureConnection?: () => void;
   connectionSettings?: ReactNode;
+  deviceSettings?: ReactNode;
+  renderComposerOverlay?: (context: {
+    sessionId: string | undefined;
+    openSession: (sessionId: string, signal: AbortSignal) => Promise<void>;
+  }) => ReactNode;
   /** 用独立范围装配不同服务端的草稿和提示历史。 */
   draftScope?: string;
 }
@@ -40,6 +45,8 @@ export function ChatApp({
   connect = connectBrowserChat,
   onConfigureConnection,
   connectionSettings,
+  deviceSettings,
+  renderComposerOverlay,
   draftScope,
 }: ChatAppProps) {
   const [clientId] = useState(getWebChatClientId);
@@ -237,6 +244,30 @@ export function ChatApp({
         compact={compact}
         recentScope={draftScope}
         showDefaults={showDefaults}
+        composerOverlay={renderComposerOverlay?.({
+          sessionId: selectedId,
+          openSession: async (sessionId, signal) => {
+            for (const { sessions } of list) {
+              const target = sessions.find((session) => session.sessionId === sessionId);
+              if (target) {
+                input.select(target);
+                setShowSessions(false);
+                return;
+              }
+            }
+            if (!connection) throw new Error("尚未连接到聊天服务器。");
+            const tree = await connection.mentions.readSessionTree();
+            signal.throwIfAborted();
+            const task = tree.tasks.find((candidate) => candidate.taskId === sessionId);
+            if (!task) throw new Error("找不到完成的会话。");
+            input.select({
+              sessionId,
+              workspacePath: task.workspacePath,
+              workspaceIdentity: task.workspaceIdentity,
+            });
+            setShowSessions(false);
+          },
+        })}
         headerActions={
           <>
             <Button
@@ -258,6 +289,7 @@ export function ChatApp({
                 service={connection?.models}
                 close={() => setShowDefaults(false)}
                 connectionSettings={connectionSettings}
+                deviceSettings={deviceSettings}
                 recentScope={draftScope}
                 mode={compact ? "sheet" : "dialog"}
               />

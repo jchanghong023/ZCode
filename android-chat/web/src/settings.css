@@ -242,10 +242,90 @@
   outline-offset: -2px;
 }
 
-/* 原生「停止提醒」显示时，WebView 在顶部让出同一高度的独立提醒条，避免任何重叠。 */
-.android-chat.android-reminder-visible .chat-shell {
-  top: calc(var(--chat-viewport-top, 0px) + 48px);
-  height: calc(var(--chat-viewport-height, 100dvh) - 48px);
+.android-reminder-settings-description {
+  margin: 0;
+  color: var(--subtle);
+  font-size: var(--text-ui-base);
+}
+
+.android-reminder-fields {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.android-reminder-setting {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  min-block-size: 48px;
+}
+
+.android-reminder-setting select {
+  min-block-size: 48px;
+  padding-inline: 10px;
+  border: 1px solid var(--color-input-border);
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+
+.android-reminder-setting input {
+  inline-size: 22px;
+  block-size: 22px;
+  accent-color: var(--color-primary);
+}
+
+.android-completion-reminder {
+  position: absolute;
+  z-index: 30;
+  inset-block-end: calc(100% + 8px);
+  inset-inline: 0;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 16px);
+  padding-inline: 12px 4px;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 25%);
+  font-size: var(--text-ui-base);
+}
+
+.android-completion-reminder svg {
+  flex: none;
+  color: var(--subtle);
+}
+
+.android-completion-reminder button {
+  min-inline-size: 48px;
+  min-block-size: 48px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--focus);
+  font: inherit;
+  font-weight: 600;
+}
+
+.android-completion-reminder button:active {
+  background: var(--hover);
+}
+
+.android-completion-reminder button:focus-visible,
+.android-reminder-setting :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .android-chat .chat-main [data-v4-user-input-bubble] {

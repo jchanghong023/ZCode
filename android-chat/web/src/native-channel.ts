@@ -91,6 +91,43 @@ function getMessageSender() {
   return sendNativeMessage;
 }
 
+export const completionReminderModes = ["ring", "vibrate", "notification"] as const;
+export const completionReminderDurations = [15, 30, 60, 120] as const;
+
+export interface CompletionReminderPreferences {
+  mode: (typeof completionReminderModes)[number];
+  autoStop: boolean;
+  seconds: (typeof completionReminderDurations)[number];
+}
+
+export interface CompletionReminderState extends CompletionReminderPreferences {
+  serverKey: string | null;
+  foreground: boolean;
+  activeSessionId: string | null;
+  activeEventId: string | null;
+  completedSessionId: string | null;
+  completedEventId: string | null;
+}
+
+type CompletionReminderMessage =
+  | { type: "completion-reminder.scope"; serverKey: string | null }
+  | { type: "completion-reminder.get" }
+  | ({ type: "completion-reminder.set" } & Partial<CompletionReminderPreferences>)
+  | { type: "completion-reminder.stop"; serverKey: string; eventId: string };
+
+export function sendCompletionReminder(message: CompletionReminderMessage) {
+  const host = window as AndroidWindow;
+  if (host.zcodeAndroid || host.zcodeAndroidText) getMessageSender()(JSON.stringify(message));
+}
+
+export function onCompletionReminderState(receive: (state: CompletionReminderState) => void) {
+  function listener(event: Event) {
+    receive((event as CustomEvent<CompletionReminderState>).detail);
+  }
+  window.addEventListener("completion-reminder.state", listener);
+  return () => window.removeEventListener("completion-reminder.state", listener);
+}
+
 // 临时原生监听只占用连接生命周期内 ChannelClient 从 0 递增不会用到的编号。
 const nativeTurnRequest = 0x7fff_ffff;
 function rpcHeader(...fields: (string | number)[]) {
@@ -179,6 +216,7 @@ export function connectNativeChannel(
   directLan: boolean,
   signal: AbortSignal,
   onDisconnect?: (event: WebSocketConnectionCloseEvent) => void,
+  serverKey?: string,
 ): Promise<ChannelClient> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
@@ -308,7 +346,7 @@ export function connectNativeChannel(
     });
     signal.addEventListener("abort", abort, { once: true });
     try {
-      send(JSON.stringify({ type: "connect", id, url, directLan }));
+      send(JSON.stringify({ type: "connect", id, url, directLan, serverKey }));
     } catch {
       finish(new Error("Android WebSocket bridge could not connect"), false);
     }

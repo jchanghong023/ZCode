@@ -35,6 +35,7 @@ export type ChatLevelPickerProps = PanelProps & {
 type DefaultModelsProps = Omit<PanelProps, "load"> & {
   service?: WebModelSelectionService;
   connectionSettings?: ReactNode;
+  deviceSettings?: ReactNode;
 };
 
 function updateRecent(scope: string, entry: string) {
@@ -285,6 +286,12 @@ function LevelPanel({
             <section>
               <h3>连接</h3>
               {settings.connectionSettings}
+            </section>
+          )}
+          {settings?.deviceSettings && (
+            <section>
+              <h3>此设备</h3>
+              {settings.deviceSettings}
             </section>
           )}
         </div>

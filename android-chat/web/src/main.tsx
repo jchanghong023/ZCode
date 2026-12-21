@@ -1,8 +1,8 @@
 import "./webview-abort-compat.js";
 import "./back-navigation.js";
 import { createRoot } from "react-dom/client";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ChevronRight, Monitor, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Bell, ChevronRight, Monitor, X } from "lucide-react";
 import { createWebChatAgent } from "@zcode/client/agent";
 import {
   WebChat,
@@ -15,11 +15,15 @@ import {
   connectNativeChannel,
   discoverLanServers,
   NativeConnectionError,
+  onCompletionReminderState,
   openNativeExternalLink,
+  sendCompletionReminder,
+  type CompletionReminderState,
   type LanServer,
   writeNativeClipboard,
 } from "./native-channel.js";
 import { chatSocketUrl, LocalAddressError, normalizeChatAddress } from "./server-address.js";
+import { CompletionReminderBanner, CompletionReminderSettings } from "./completion-reminder.js";
 import "./settings.css";
 import "./reading.css";
 import "./composer.css";
@@ -74,12 +78,14 @@ async function connectChat(
   address: string,
   directLan: boolean,
   { clientId, signal, onClose }: Parameters<ChatConnectionFactory>[0],
+  serverKey?: string,
 ) {
   const channel = await connectNativeChannel(
     chatSocketUrl(address, clientId),
     directLan,
     signal,
     onClose,
+    serverKey,
   );
   return initializeChatConnection(clientId, createWebChatAgent(channel));
 }
@@ -114,6 +120,35 @@ function AndroidChat() {
   const directLan = saved.active === "lan";
   const activeLanId = directLan ? saved.lanId : undefined;
   const chatScope = activeLanId ? "lan:" + activeLanId : activeAddress;
+  const chatKey = JSON.stringify([saved.active, chatScope]);
+  const serverKey = activeAddress ? chatKey : null;
+  const reminderDialog = useRef<HTMLDialogElement>(null);
+  const [reminderState, setReminderState] = useState<CompletionReminderState | null>(null);
+  const reminder = reminderState?.serverKey === serverKey ? reminderState : null;
+  const consumedReminders = useRef(new Map<string, string>());
+
+  useLayoutEffect(() => {
+    const unsubscribe = onCompletionReminderState((state) => {
+      if (state.serverKey === serverKey) setReminderState(state);
+    });
+    sendCompletionReminder({ type: "completion-reminder.scope", serverKey });
+    sendCompletionReminder({ type: "completion-reminder.get" });
+    return unsubscribe;
+  }, [serverKey]);
+
+  const consumeReminder = useCallback((scope: string, eventId: string) => {
+    const key = `zcode-android-completion:${scope}`;
+    if (consumedReminders.current.get(scope) === eventId) return false;
+    consumedReminders.current.set(scope, eventId);
+    try {
+      if (sessionStorage.getItem(key) === eventId) return false;
+      sessionStorage.setItem(key, eventId);
+    } catch {
+      // WebView 禁用网页存储时，仍在当前页面内避免重播。
+    }
+    return true;
+  }, []);
+
   const { connect, downloadPublishedFile } = useMemo(() => {
     let connected: { address: string; signal: AbortSignal } | undefined;
     const connect: ChatConnectionFactory | null = activeAddress
@@ -121,7 +156,7 @@ function AndroidChat() {
           const endpoint = activeLanId
             ? await findLanAddress(activeLanId, options.signal)
             : activeAddress;
-          const connection = await connectChat(endpoint, directLan, options);
+          const connection = await connectChat(endpoint, directLan, options, serverKey ?? undefined);
           options.signal.throwIfAborted();
           connected = { address: endpoint, signal: options.signal };
           return connection;
@@ -137,7 +172,7 @@ function AndroidChat() {
         );
       },
     };
-  }, [activeAddress, activeLanId, directLan]);
+  }, [activeAddress, activeLanId, directLan, serverKey]);
 
   const searchLan = useCallback(() => {
     discovery.current?.abort();
@@ -286,7 +321,7 @@ function AndroidChat() {
   return (
     <>
       <WebChat
-        key={JSON.stringify([saved.active, chatScope])}
+        key={chatKey}
         connect={connect}
         draftScope={chatScope}
         observeTurn
@@ -295,6 +330,29 @@ function AndroidChat() {
         writeClipboardText={writeNativeClipboard}
         downloadPublishedFile={downloadPublishedFile}
         onConfigureConnection={openConnection}
+        renderComposerOverlay={({ sessionId, openSession }) => (
+          <CompletionReminderBanner
+            state={reminder}
+            sessionId={sessionId}
+            openSession={openSession}
+            consume={consumeReminder}
+          />
+        )}
+        deviceSettings={
+          <button
+            type="button"
+            className="level-server"
+            aria-haspopup="dialog"
+            onClick={() => {
+              sendCompletionReminder({ type: "completion-reminder.get" });
+              reminderDialog.current?.showModal();
+            }}
+          >
+            <Bell size={20} aria-hidden="true" />
+            <span>完成提醒</span>
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+        }
         connectionSettings={
           <button type="button" className="level-server" aria-label="服务器设置" onClick={openConnection}>
             <Monitor size={20} aria-hidden="true" />
@@ -434,6 +492,7 @@ function AndroidChat() {
           </button>
         </form>
       </dialog>
+      <CompletionReminderSettings dialog={reminderDialog} preferences={reminder} />
     </>
   );
 }
