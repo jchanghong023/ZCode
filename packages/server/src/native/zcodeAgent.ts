@@ -79,7 +79,12 @@ import type { OmpModelConfig } from "../production/omp-models.js";
 import type { OmpSessionManager } from "../production/omp-sdk.js";
 import { SkillCatalogueUnavailable } from "../production/omp-errors.js";
 import { DEFAULT_RESEARCH_AGENT } from "../production/research-agent.js";
-import { NativeRows } from "../production/native-rows.js";
+import {
+  isSettledTaskChild,
+  NativeRows,
+  projectTaskChild,
+} from "../production/native-rows.js";
+import { nativeRecord } from "../production/omp-native-events.js";
 import { NativeStorage, type NativeAttachment } from "../production/native-storage.js";
 import { sameOmpUsage } from "../production/omp-usage.js";
 import {
@@ -323,6 +328,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     string,
     {
       digest: string;
+      sessionId: string;
       source: TuiChatSource | undefined;
       result: Promise<TuiChatSource | undefined>;
     }
@@ -492,12 +498,17 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
                 ["inputStreaming", "pendingApproval", "running"].includes(row.status),
             ) ||
             this.production.engine.hasBackgroundWork("chat", session.sessionId))
-        )
+        ) {
+          // 主回合已结束时最近列表的「运行中」应立即消失，但完成事件须等后台工作结清。
+          this.invalidateRecentChatSessions(session);
           return;
+        }
         next = { turnId: previous.turnId, state: success ? "completed" : "interrupted" };
       }
       this.chatTurns.set(session, next);
       this.chatTurnChanged.fire(session);
+      if (next.state === "completed")
+        this.invalidateRecentChatSessions(session, { completedSessionId: session.sessionId });
     });
   }
 
@@ -1116,6 +1127,42 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   private nextRowId(session: SessionRecord): number {
     const last = session.rows.at(-1);
     return (last?.rowId ?? -1) + 1;
+  }
+
+  // 父回合结束后 owner 仍接收生命周期；直接更新既有子行，当前回合内则交给 NativeRows。
+  private projectBackgroundSubagentLifecycle(session: SessionRecord, event: unknown) {
+    if (this.runtime.sessions.get(session.sessionId) !== session) return;
+    const value = nativeRecord(event);
+    if (
+      typeof value?.parentToolCallId !== "string" ||
+      typeof value.id !== "string" ||
+      typeof value.status !== "string"
+    )
+      return;
+    const projected = projectTaskChild(value, false);
+    if (!projected) return;
+    const row = session.rows.find(
+      (entry): entry is SubagentRow =>
+        entry.kind === "subagent" &&
+        entry.parentToolCallId === value.parentToolCallId &&
+        entry.agentId === projected.id,
+    );
+    if (!row || row.status === projected.status || isSettledTaskChild(row.status)) return;
+    const settled = isSettledTaskChild(projected.status);
+    this.upsertRow(session, {
+      ...row,
+      status: projected.status,
+      ...(row.taskText === undefined && projected.taskText
+        ? { taskText: projected.taskText }
+        : {}),
+      ...(row.summaryText === undefined && projected.summaryText
+        ? { summaryText: projected.summaryText }
+        : {}),
+      ...(settled ? { endedAt: row.endedAt ?? Date.now() } : {}),
+      ...(projected.failureReason && projected.status === "failed" && !row.failureReason
+        ? { failureReason: projected.failureReason }
+        : {}),
+    });
   }
 
   private async runTurn(
@@ -1805,6 +1852,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           },
           onSubagent: (event) => {
             if (session.activeTurn === owner) rows.subagent(event);
+            this.projectBackgroundSubagentLifecycle(session, event);
           },
           onScout: ({ turnId, parentToolCallId, status, agent }, transcriptChanged) => {
             if (
@@ -1995,7 +2043,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     this.patchExecution(session);
     this.maybeStartFollowUp(session);
     this.publishChatTurn(session);
-    this.invalidateRecentChatSessions(session, { completedSessionId: session.sessionId });
   }
 
   // ── 会话与命令 ──
@@ -2983,7 +3030,15 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     if (session.logEpoch !== logEpoch || session.seq !== seq)
       throw businessRule("讨论记录已更新，请重新确认是否清空。");
     const busy = () => businessRule("请等待当前讨论和子代理结束后再清空聊天记录。");
-    if (session.activeTurn || session.queuedInputs.length || this.modelWrites.has(session))
+    if (
+      session.activeTurn ||
+      session.queuedInputs.length ||
+      this.modelWrites.has(session) ||
+      this.admittingChatInputs.has(session) ||
+      this.openingTuiChats.has(sessionId) ||
+      [...this.renames.values()].some((rename) => rename.sessionId === sessionId) ||
+      this.production.engine.hasBackgroundWork("aireq", sessionId)
+    )
       throw busy();
     if (!session.rows.length) return;
 
@@ -3671,10 +3726,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       return remember(
         this.reject(envelope, session, "proto.staleRevision", "会话状态已变化，请重新选择。"),
       );
-    if (this.discussionDirectory() && session.activeTurn)
-      return remember(
-        this.reject(envelope, session, "guard.session.busy", "会话正在运行，无法切换模型。"),
-      );
     if (!this.supportsModelSwitch(session))
       return remember(this.rejectUnsupported(envelope, session));
     this.business?.assertNativeWritable(session.sessionId);
@@ -4153,6 +4204,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           }
           const rename = pending ?? {
             digest,
+            sessionId: session.sessionId,
             source: session.tuiSource,
             result: this.production.engine.rename(
               JSON.stringify([this.standalone ? "chat" : "aireq", session.sessionId, null]),

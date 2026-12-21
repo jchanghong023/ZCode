@@ -50,6 +50,7 @@ export function makePlatform(): PlatformStub {
     downloadPublishedFile: async (id: string) => {
       downloads.push(id);
     },
+    publishedFilePreviewUrl: (id: string) => `/api/v1/chat/files/${id}/preview`,
     writeClipboardText: async (value: string) => {
       if (shouldFail) throw new Error("clipboard denied");
       clipboard.push(value);

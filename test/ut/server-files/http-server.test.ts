@@ -22,6 +22,12 @@ const download = vi.fn(
   async (id: string): Promise<Response | undefined> =>
     id === VALID_UUID ? new Response("file-bytes") : undefined,
 );
+const preview = vi.fn(
+  async (id: string): Promise<Response | undefined> =>
+    id === VALID_UUID
+      ? new Response("preview-bytes", { headers: { "content-type": "image/png" } })
+      : undefined,
+);
 const fakeServer = {
   requestIP: () => ({ address: "127.0.0.1" }),
   upgrade: (...args: unknown[]) => upgradeMock(...args),
@@ -40,7 +46,12 @@ beforeAll(() => {
     listeners.push(options);
     return { port: 4567 };
   };
-  const options = { host: "127.0.0.1", port: 0, downloadPublishedFile: download };
+  const options = {
+    host: "127.0.0.1",
+    port: 0,
+    downloadPublishedFile: download,
+    previewPublishedFile: preview,
+  };
   createAIReqHttpServer(new ServiceCollection(), {
     ...options,
     discussionServices: new ServiceCollection(),
@@ -83,6 +94,27 @@ describe("createHttpServer routes (serve stubbed, no port bound)", () => {
     expect(hit.status).toBe(200);
     expect(await hit.text()).toBe("file-bytes");
     expect(download).toHaveBeenCalledWith(VALID_UUID);
+  });
+
+  it("validates published-file preview ids and query strings before delegating", async () => {
+    expect((await request("/api/v1/chat/files/not-a-uuid/preview")).status).toBe(400);
+    expect((await request(`/api/v1/chat/files/${VALID_UUID}/preview?x=1`)).status).toBe(400);
+    const encoded = await request(`/api/v1/chat/files/${VALID_UUID}%2fcontent/preview`);
+    expect(encoded.status).toBe(400);
+    expect(await encoded.text()).toBe("预览地址无效。");
+    expect(preview).not.toHaveBeenCalled();
+
+    const missing = await request(
+      "/api/v1/chat/files/00000000-0000-0000-0000-000000000000/preview",
+    );
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toBe("文件不存在或已不可用。");
+
+    const hit = await request(`/api/v1/chat/files/${VALID_UUID}/preview`);
+    expect(hit.status).toBe(200);
+    expect(hit.headers.get("content-type")).toBe("image/png");
+    expect(await hit.text()).toBe("preview-bytes");
+    expect(preview).toHaveBeenCalledWith(VALID_UUID);
   });
 
   it("accepts telemetry events and rejects malformed payloads", async () => {

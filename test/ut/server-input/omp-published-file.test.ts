@@ -51,11 +51,16 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-async function source(rel: string, body = "payload"): Promise<void> {
+async function source(rel: string, body: string | Uint8Array = "payload"): Promise<void> {
   const p = join(cwd, rel);
   await mkdir(join(p, ".."), { recursive: true });
   await writeFile(p, body);
 }
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
 
 type Execute = (
   toolCallId: string,
@@ -117,6 +122,22 @@ describe("ompPublishFileTool.execute 成功路径", () => {
     const { execute } = tool(() => []);
     const result = await execute("c", { path: join(cwd, "我的 文件 (终版).zip") });
     expect(result.details).toMatchObject({ name: "我的 文件 (终版).zip", size: 1 });
+  });
+
+  it("实际字节为受支持图片时 details 携带 mediaType，伪装的扩展名不携带", async () => {
+    await source("chart.png", PNG);
+    await source("fake.png", "plain text");
+    const { execute } = tool(() => []);
+    const image = await execute("image", { path: "chart.png" });
+    expect(image.details).toMatchObject({
+      kind: "published_file",
+      name: "chart.png",
+      size: PNG.length,
+      mediaType: "image/png",
+    });
+    const text = await execute("text", { path: "fake.png" });
+    expect(text.details).toMatchObject({ kind: "published_file", name: "fake.png" });
+    expect(text.details).not.toHaveProperty("mediaType");
   });
 
   it("原生消息里同 id 同工具的原始字符串参数与 params 一致时正常发布", async () => {
@@ -260,6 +281,14 @@ describe("ompPublishedFileOutput", () => {
     expect(ompPublishedFileOutput(PUBLISH_FILE_TOOL, null)).toBeUndefined();
     expect(ompPublishedFileOutput(PUBLISH_FILE_TOOL, "published_file")).toBeUndefined();
     expect(ompPublishedFileOutput(PUBLISH_FILE_TOOL, undefined)).toBeUndefined();
+  });
+
+  it("只接受受支持的图片类型，未知或不可内联类型不产生展示", () => {
+    const image = { ...valid, mediaType: "image/webp" as const };
+    expect(ompPublishedFileOutput(PUBLISH_FILE_TOOL, image)).toEqual({ text: "", display: image });
+    for (const mediaType of ["image/svg+xml", "image/tiff", "text/plain", ""]) {
+      expect(ompPublishedFileOutput(PUBLISH_FILE_TOOL, { ...valid, mediaType })).toBeUndefined();
+    }
   });
 });
 

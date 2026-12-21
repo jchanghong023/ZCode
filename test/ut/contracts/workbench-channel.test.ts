@@ -23,7 +23,10 @@ import { sessionModelService } from "../../../packages/server/src/production/mod
 import { OmpEngine } from "../../../packages/server/src/production/omp.js";
 import type { SdkModules } from "../../../packages/server/src/production/omp-sdk.js";
 import { registerProductionPlatformServices } from "../../../packages/server/src/production/platform-services.js";
-import { publishedFileResponse } from "../../../packages/server/src/production/published-files.js";
+import {
+  publishedFilePreviewResponse,
+  publishedFileResponse,
+} from "../../../packages/server/src/production/published-files.js";
 import {
   ADMIN,
   createHarness,
@@ -85,6 +88,7 @@ beforeAll(async () => {
       webProxyToken: "test-only",
       isDraining: () => draining,
       downloadPublishedFile: (id) => publishedFileResponse(store, id),
+      previewPublishedFile: (id) => publishedFilePreviewResponse(store, id),
     });
   } finally {
     Bun.serve = original;

@@ -9,6 +9,7 @@ const sdkId = "@oh-my-pi/pi-coding-agent/sdk";
 const settingsId = "@oh-my-pi/pi-coding-agent/config/settings";
 const modelRolesId = "@oh-my-pi/pi-coding-agent/config/model-roles";
 const modelResolverId = "@oh-my-pi/pi-coding-agent/config/model-resolver";
+const modelPresetsId = "@oh-my-pi/pi-coding-agent/config/model-presets";
 export const OPTIONAL_SDK_MODULE_ID =
   "@oh-my-pi/pi-coding-agent/modes/controllers/composer-prediction-controller";
 
@@ -65,6 +66,20 @@ export const SDK_MODULE_SPECS = {
       return typeof namespace?.discoverAuthStorage === "function"
         ? namespace.discoverAuthStorage
         : undefined;
+    },
+  },
+  createAuthStorageSettingsSync: exportedFunction(
+    "@oh-my-pi/pi-coding-agent/session/auth-broker-config",
+    "createAuthStorageSettingsSync",
+  ),
+  bindSessionModelPreset: {
+    id: modelPresetsId,
+    read(namespace) {
+      const defaultPreset = checkedFunction(namespace, "defaultSessionModelPreset");
+      return (settings: Parameters<SdkModules["bindSessionModelPreset"]>[0]) => {
+        checkedFunction(settings as unknown as SdkNamespace, "setSessionModelPreset");
+        settings.setSessionModelPreset(defaultPreset(settings));
+      };
     },
   },
   createSessionCommands: exportedFunction(
@@ -172,6 +187,7 @@ export const SDK_MODULE_SPECS = {
         "getProjectModelRole",
         "getModelRoleProvenance",
         "setModelRole",
+        "setSessionModelPreset",
         "getGlobalSettings",
         "flush",
         "cancelPendingSaves",
@@ -236,6 +252,7 @@ export const SDK_MODULE_SPECS = {
 export async function loadSdkModules(
   load: (id: string) => Promise<SdkNamespace | undefined>,
   profile: string | undefined,
+  legacyProfile?: string | undefined,
 ): Promise<SdkModules> {
   const loadModule = async (moduleId: string) => {
     try {
@@ -252,9 +269,14 @@ export async function loadSdkModules(
   };
   const dirs = await loadModule(dirsId);
   // SDK 导入时会把无效环境值当成默认 profile；显式配置错误必须在启动时失败。
-  if (profile !== undefined) {
+  if (profile !== undefined || legacyProfile !== undefined) {
     try {
-      checkedFunction(dirs, "normalizeProfileName")(profile);
+      if (typeof dirs?.resolveProfileEnv === "function")
+        dirs.resolveProfileEnv(profile, legacyProfile);
+      else
+        checkedFunction(dirs, "normalizeProfileName")(
+          profile !== undefined ? profile : legacyProfile,
+        );
     } catch (error) {
       logger.error(undefined, "OMP SDK profile rejected", {
         operation: "load-sdk",

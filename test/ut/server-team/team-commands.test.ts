@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type {
   CommandAck,
   ConversationSnapshot,
@@ -14,7 +14,7 @@ import type { OmpTurn } from "../../../packages/server/src/production/omp-turn.j
 import { savedOmpTeam } from "../../../packages/server/src/production/omp-usage.js";
 import { TuiChatConflict } from "../../../packages/server/src/production/tui-chat-history.js";
 import { engineHarness } from "../server-engine/harness.js";
-import { logicalFrames, type Envelope } from "../server-native/helpers.js";
+import { logicalFrames, makeActiveTurn, type Envelope } from "../server-native/helpers.js";
 
 async function fixture(
   options: {
@@ -185,6 +185,73 @@ function exitToken(ack: CommandAck) {
     throw new Error("No team exit confirmation token");
   return ack.result.teamExitToken;
 }
+
+it("allows model and role switches during an active free-discussion turn", async () => {
+  const h = await fixture({ discussion: true });
+  const sessionId = "discussion-live-model";
+  await expect(
+    h.send(h.command("create-live-discussion", null, { sessionId })),
+  ).resolves.toMatchObject({ status: "accepted" });
+  const runtime = (h.service as unknown as { runtime: SessionRuntime }).runtime;
+  const engine = (h.service as unknown as { production: { engine: OmpEngine } }).production.engine;
+  const session = runtime.sessions.get(sessionId);
+  if (!session) throw new Error("Missing seeded discussion session");
+  const active = makeActiveTurn("turn-live-discussion");
+  session.activeTurn = active;
+  const refresh = vi.spyOn(engine.models, "refreshSessionModelCatalogue").mockResolvedValue(true);
+  const config = vi.spyOn(engine.models, "config").mockImplementation((selection) =>
+    selection
+      ? {
+          provider: selection.providerId,
+          model: selection.modelId,
+          thought: selection.options?.reasoningLevel ?? "default",
+          thoughtLevels: ["default"],
+          modelSelection: selection,
+        }
+      : null,
+  );
+  const liveSwitch = vi.spyOn(engine, "switchLiveSessionModel").mockResolvedValue(true);
+  const supportsRoles = vi.spyOn(engine.models, "supportsRoleModels").mockResolvedValue(true);
+  const liveRoles = vi.spyOn(engine, "switchLiveSessionRoles").mockResolvedValue(true);
+  try {
+    const modelAck = await h.send({
+      ...h.command("switch-live-model", sessionId, {
+        provider: "prov-live",
+        model: "model-live",
+        thought: "default",
+      }),
+      type: "switchModelConfig",
+      baseRevision: session.revision,
+    });
+    expect(modelAck.status).toBe("accepted");
+    expect(liveSwitch).toHaveBeenCalledWith(
+      "chat",
+      sessionId,
+      expect.objectContaining({ provider: "prov-live", model: "model-live" }),
+      false,
+    );
+    expect(session.config).toMatchObject({ provider: "prov-live", model: "model-live" });
+
+    const roleAck = await h.send({
+      ...h.command("switch-live-roles", sessionId, {
+        roleModels: { task: "prov-live/model-live" },
+      }),
+      type: "switchRoleModels",
+      baseRevision: session.revision,
+    });
+    expect(roleAck.status).toBe("accepted");
+    expect(liveRoles).toHaveBeenCalledWith("chat", sessionId, {
+      task: "prov-live/model-live",
+    });
+  } finally {
+    active.controller.abort();
+    refresh.mockRestore();
+    config.mockRestore();
+    liveSwitch.mockRestore();
+    supportsRoles.mockRestore();
+    liveRoles.mockRestore();
+  }
+});
 
 it("coalesces a concurrent /team first submission, then restores its create receipt and mode without a second toggle", async () => {
   const h = await fixture();

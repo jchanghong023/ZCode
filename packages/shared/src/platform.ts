@@ -700,6 +700,9 @@ export interface IPlatformService {
   /** 由当前聊天服务器按发布标识提供下载；无法打开时 reject，不表示文件已保存。 */
   downloadPublishedFile(id: string): Promise<void>;
 
+  /** 当前站点为已发布图片提供的预览地址；宿主不内联显示图片时省略或返回 undefined。 */
+  publishedFilePreviewUrl?(id: string): string | undefined;
+
   /** 用户触发的文本复制；支持 HTTP IP，复制被拒绝时 reject，不报告虚假成功。 */
   writeClipboardText(text: string): Promise<void>;
 

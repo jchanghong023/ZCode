@@ -24,21 +24,28 @@ export {
 export interface WebChatProps extends ChatAppProps {
   writeClipboardText?: IPlatformService["writeClipboardText"];
   downloadPublishedFile?: IPlatformService["downloadPublishedFile"];
+  publishedFilePreviewUrl?: IPlatformService["publishedFilePreviewUrl"];
 }
 
 const webPlatform = createWebPlatform();
 
-export function WebChat({ writeClipboardText, downloadPublishedFile, ...props }: WebChatProps) {
+export function WebChat({
+  writeClipboardText,
+  downloadPublishedFile,
+  publishedFilePreviewUrl,
+  ...props
+}: WebChatProps) {
   const platform = useMemo(
     () =>
-      writeClipboardText || downloadPublishedFile
+      writeClipboardText || downloadPublishedFile || publishedFilePreviewUrl
         ? {
             ...webPlatform,
             writeClipboardText: writeClipboardText ?? webPlatform.writeClipboardText,
             downloadPublishedFile: downloadPublishedFile ?? webPlatform.downloadPublishedFile,
+            publishedFilePreviewUrl: publishedFilePreviewUrl ?? webPlatform.publishedFilePreviewUrl,
           }
         : webPlatform,
-    [writeClipboardText, downloadPublishedFile],
+    [writeClipboardText, downloadPublishedFile, publishedFilePreviewUrl],
   );
   return (
     <PlatformProvider platform={platform}>

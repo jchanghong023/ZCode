@@ -6,7 +6,7 @@ import { startChatDiscovery } from "./chat-discovery.js";
 import { type HostDefinition, type ProductionOptions, runProduction } from "./host.js";
 import { openPersonalStore } from "./instance-store.js";
 import { OmpEngine } from "./omp.js";
-import { publishedFileResponse } from "./published-files.js";
+import { publishedFilePreviewResponse, publishedFileResponse } from "./published-files.js";
 
 export const chatHost: HostDefinition = {
   async assemble({ config, sdk, startup, http, webProxyToken, defer }) {
@@ -28,6 +28,7 @@ export const chatHost: HostDefinition = {
     const server = createChatHttpServer(services, {
       ...http,
       downloadPublishedFile: (id) => publishedFileResponse(store, id),
+      previewPublishedFile: (id) => publishedFilePreviewResponse(store, id),
     });
     defer(() => server.stop(true));
     startup.stage = "notify";

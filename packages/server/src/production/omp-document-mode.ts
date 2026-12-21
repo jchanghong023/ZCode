@@ -5,7 +5,12 @@ type VibeState = { enabled: boolean; workModeId?: string };
 export interface DocumentModeSession {
   readonly instanceKey?: string;
   readonly isDisposed?: boolean;
+  readonly isStreaming?: boolean;
   readonly asyncJobManager: unknown;
+  setClientBridge?(bridge: {
+    capabilities: Record<string, never>;
+    readonly deferAgentInitiatedTurns: boolean;
+  }): void;
   readonly sessionManager: {
     getBranchView(): readonly { type: string; mode?: string; data?: Record<string, unknown> }[];
     appendModeChange(
@@ -21,7 +26,9 @@ export interface DocumentModeSession {
   getGoalModeState(): { enabled: boolean; goal?: { status?: string } } | undefined;
   activateVibeTools(baseToolNames: string[], mode: AIReqDiscussionAgent): Promise<void>;
   deactivateVibeTools(toolNames: string[]): Promise<void>;
-  setVibeModeState(state: { enabled: true; workModeId: AIReqDiscussionAgent } | undefined): void;
+  setVibeModeState(
+    state: { enabled: true; workModeId: AIReqDiscussionAgent } | undefined,
+  ): Promise<void> | void;
   getSdkTeamWorkerReviveContext(): unknown;
 }
 
@@ -45,6 +52,25 @@ export interface DocumentModeSdk {
 
 function publicModeError(message: string): Error {
   return Object.assign(new Error(message), { publicMessage: true });
+}
+
+export async function prepareDocumentMode(
+  sdk: DocumentModeSdk,
+  session: DocumentModeSession,
+  mode: AIReqDiscussionAgent,
+  signal: AbortSignal,
+  foreground: () => boolean,
+  reuseLease: boolean,
+): Promise<(() => Promise<void>) | undefined> {
+  session.setClientBridge?.({
+    capabilities: {},
+    get deferAgentInitiatedTurns() {
+      return !foreground() || !session.isStreaming || signal.aborted;
+    },
+  });
+  if (reuseLease && session.getVibeModeState()?.enabled && session.getVibeModeState()?.workModeId === mode)
+    return;
+  return enterNativeDocumentMode(sdk, session, mode, signal);
 }
 
 /** Attach the actual SDK document mode; the SDK owns its tools and file writes. */
@@ -106,7 +132,7 @@ export async function enterNativeDocumentMode(
     installed = true;
     signal.throwIfAborted();
     if (session.isDisposed) throw new Error("OMP 会话已关闭。");
-    session.setVibeModeState({ enabled: true, workModeId: mode });
+    await session.setVibeModeState({ enabled: true, workModeId: mode });
     if (!restoring) {
       manager.appendModeChange("vibe", { workModeId: mode, previousTools });
       await manager.ensureOnDisk();
@@ -119,7 +145,7 @@ export async function enterNativeDocumentMode(
     } finally {
       if (installed && !session.isDisposed) {
         await session.deactivateVibeTools(previousTools);
-        session.setVibeModeState(undefined);
+        await session.setVibeModeState(undefined);
       }
     }
     throw error;

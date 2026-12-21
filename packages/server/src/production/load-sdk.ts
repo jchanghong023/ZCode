@@ -33,5 +33,5 @@ export async function loadOmpSdk(): Promise<SdkModules> {
       throw new Error(`OMP SDK 归档内缺少公开入口 ${id}。`);
     }
     return import(pathToFileURL(entry).href);
-  }, process.env["OMP_PROFILE"]);
+  }, process.env["OMP_PROFILE"], process.env["PI_PROFILE"]);
 }

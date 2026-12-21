@@ -396,6 +396,9 @@ describe("taskFailureReason / deliveredTaskErrorLine", () => {
     expect(taskFailureReason("w", "Output schema validation failed: x")).toBe("invalidResult");
     expect(taskFailureReason("w", "No available model configured")).toBe("modelUnavailable");
     expect(taskFailureReason("w", "model unavailable: x")).toBe("modelUnavailable");
+    expect(
+      taskFailureReason("w", "Could not restore model provider/private-model: unavailable"),
+    ).toBe("modelUnavailable");
   });
 
   it("只看第一行且剥离 Error: 前缀，非字符串与未知异常无映射", () => {
@@ -423,5 +426,33 @@ describe("taskFailureReason / deliveredTaskErrorLine", () => {
     expect(deliveredTaskFailure("b", content)).toBe("modelUnavailable");
     expect(deliveredTaskErrorLine("a", "纯文本无块")).toBeUndefined();
     expect(deliveredTaskErrorLine("a", undefined)).toBeUndefined();
+  });
+
+  it("deliveredTaskErrorLine 支持 meta、error 与 preview 模板，并优先使用 error 首行", () => {
+    const metaAndError = [
+      '<task-result id="a" agent="reviewer" status="failed (exit 1)" duration="1ms">',
+      '<meta lines="3" size="10B" />',
+      "<error>schema_violation: missing required fields: x</error>",
+      '<preview full-output="agent://a">',
+      "partial output",
+      "</preview>",
+      "</task-result>",
+    ].join("\n");
+    expect(deliveredTaskErrorLine("a", metaAndError)).toBe(
+      "schema_violation: missing required fields: x",
+    );
+    expect(deliveredTaskFailure("a", metaAndError)).toBe("invalidResult");
+
+    const previewOnly = [
+      '<task-result id="b" agent="reviewer" status="failed (exit 2)">',
+      '<meta lines="5" size="1KB" />',
+      '<preview full-output="agent://b">',
+      "Model not found: z",
+      "stack",
+      "</preview>",
+      "</task-result>",
+    ].join("\n");
+    expect(deliveredTaskErrorLine("b", previewOnly)).toBe("Model not found: z");
+    expect(deliveredTaskFailure("b", previewOnly)).toBe("modelUnavailable");
   });
 });

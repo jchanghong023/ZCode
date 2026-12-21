@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { ProviderUsageView } from "@zcode/services";
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import { diagnosticOperationId } from "../diagnostic-operation.js";
+import type { OmpAuthStorage, OmpRoleSettings, SdkModules } from "./omp-sdk.js";
 
 type Account = ProviderUsageView["accounts"][number];
 type Limit = Account["limits"][number];
@@ -31,6 +32,7 @@ export interface OmpProviderUsageRegistry {
   getAvailable(kind: "all"): readonly { provider: string }[];
   getProviderBaseUrl(provider: string): string | undefined;
   readonly authStorage: {
+    close?(): void;
     credentials: {
       revalidate(): Promise<void>;
       snapshot(): {
@@ -77,6 +79,20 @@ function logUsageFailure(stage: string, cause: unknown, provider?: string) {
 }
 
 // 有些提供商遇到 HTTP 错误后只发 SDK 告警并返回空报告，不能把正常的空报告当作故障。
+export function openOmpAuthStorage(
+  sdk: Pick<SdkModules, "discoverAuthStorage">,
+  cwd: string,
+  settings: OmpRoleSettings,
+): Promise<OmpAuthStorage | undefined> {
+  return Promise.resolve(
+    sdk.discoverAuthStorage?.(undefined, {
+      cwd,
+      settings,
+      authStorageOptions: { usageLogger: ompUsageLogger },
+    }),
+  );
+}
+
 export const ompUsageLogger = {
   debug() {},
   warn(message: string, meta?: Record<string, unknown>) {

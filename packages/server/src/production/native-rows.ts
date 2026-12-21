@@ -16,6 +16,7 @@ import type {
   WireConversationRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import { ompKnowledgeOutput } from "./omp-knowledge-output.js";
+import { nativeChildTerminalStatus } from "./omp-native-events.js";
 import {
   ompPublishedFileFailure,
   ompPublishedFileOutput,
@@ -58,6 +59,7 @@ interface SourceEvent {
     contentIndex?: number;
     content?: unknown;
     delta?: string;
+    partial?: unknown;
   };
   toolCallId?: string;
   toolName?: string;
@@ -409,6 +411,7 @@ export function projectTaskChild(value: unknown, result: boolean) {
 
 export class NativeRows {
   private blocks = new Map<number, TextRow>();
+  private durations = new Map<number, number>();
   private tools = new Map<string, ToolCallRow>();
   private writePreviews = new Map<string, ReturnType<typeof ompFileToolInput>>();
   private sentMessages = new Map<string, string>();
@@ -445,11 +448,18 @@ export class NativeRows {
       if (Array.isArray(jobs))
         for (const value of jobs) {
           const job = record(value);
+          // 与历史回放一致：取消和未分类失败也收敛终态，不能继续停留在运行中。
+          const status =
+            job?.status === "cancelled"
+              ? "cancelled"
+              : typeof job?.status === "string"
+                ? nativeChildTerminalStatus(job.status)
+                : undefined;
           if (
             job?.type !== "task" ||
-            job.status !== "failed" ||
             typeof job.agentId !== "string" ||
-            job.agentId !== job.jobId
+            job.agentId !== job.jobId ||
+            !status
           )
             continue;
           const matches = [...this.children.entries()].filter(
@@ -458,18 +468,28 @@ export class NativeRows {
           const entry = matches.length === 1 ? matches[0] : undefined;
           if (!entry) continue;
           const [key, child] = entry;
-          if (child.status === "success" || child.status === "cancelled" || child.failureReason)
-            continue;
-          const errorLine = deliveredTaskErrorLine(job.agentId, message.content);
-          const failureReason = taskFailureReason(job.agentId, errorLine);
-          if (!this.deliveredFailures?.has(key)) {
+          if (child.status === "success" || child.status === "cancelled") continue;
+          if (child.status === "failed" && status !== "failed") continue;
+          const errorLine =
+            status === "failed" ? deliveredTaskErrorLine(job.agentId, message.content) : undefined;
+          const failureReason =
+            status === "failed"
+              ? (child.failureReason ?? taskFailureReason(job.agentId, errorLine))
+              : undefined;
+          if (status === "failed" && !this.deliveredFailures?.has(key)) {
             (this.deliveredFailures ??= new Set()).add(key);
-            this.logTaskFailure("async-result", child.parentToolCallId, job.agentId, failureReason, errorLine);
+            this.logTaskFailure(
+              "async-result",
+              child.parentToolCallId,
+              job.agentId,
+              failureReason,
+              errorLine,
+            );
           }
-          if (!failureReason) continue;
+          if (child.status === status && child.failureReason === failureReason) continue;
           const row: SubagentRow = {
             ...child,
-            status: "failed",
+            status,
             failureReason,
             endedAt: child.endedAt ?? Date.now(),
           };
@@ -482,6 +502,7 @@ export class NativeRows {
     if (event.type === "message_start") {
       this.closeBlocks("interrupted");
       this.blocks.clear();
+      this.durations.clear();
       this.responseId =
         typeof message.responseId === "string" && message.responseId
           ? message.responseId
@@ -498,12 +519,25 @@ export class NativeRows {
       )
         return;
       const block = Array.isArray(message.content) ? record(message.content[index]) : undefined;
+      const partialBlock = (() => {
+        const partial = record(update.partial);
+        return Array.isArray(partial?.content) ? record(partial.content[index]) : undefined;
+      })();
       if (block?.type === "redactedThinking") return;
       const kind =
         type.startsWith("thinking") && block?.narration !== true ? "reasoning" : "assistantText";
-      if (type.endsWith("_delta") && update.delta) this.text(index, kind, update.delta, true);
+      const duration =
+        type === "thinking_end" && kind === "reasoning"
+          ? typeof block?.duration === "number"
+            ? block.duration
+            : typeof partialBlock?.duration === "number"
+              ? partialBlock.duration
+              : undefined
+          : undefined;
+      if (type.endsWith("_delta") && update.delta)
+        this.text(index, kind, update.delta, true, duration);
       if (type.endsWith("_end") && typeof update.content === "string") {
-        this.text(index, kind, update.content, false);
+        this.text(index, kind, update.content, false, duration);
         this.closeBlock(index, "complete");
       }
     } else if (event.type === "message_end") {
@@ -519,6 +553,7 @@ export class NativeRows {
               block.narration === true ? "assistantText" : "reasoning",
               block.thinking,
               false,
+              typeof block.duration === "number" ? block.duration : undefined,
             );
           }
         }
@@ -532,7 +567,15 @@ export class NativeRows {
     }
   }
 
-  private text(index: number, kind: TextRow["kind"], value: string, delta: boolean) {
+  private text(
+    index: number,
+    kind: TextRow["kind"],
+    value: string,
+    delta: boolean,
+    duration?: number,
+  ) {
+    if (kind === "reasoning" && typeof duration === "number" && Number.isFinite(duration))
+      this.durations.set(index, Math.max(0, duration));
     const previous = this.blocks.get(index);
     if (!previous && !value) return;
     const text = delta && previous ? previous.text + value : value;
@@ -560,12 +603,15 @@ export class NativeRows {
   private closeBlock(index: number, state: End) {
     const row = this.blocks.get(index);
     if (row?.state !== "streaming") return;
+    const nativeDuration = this.durations.get(index);
+    this.durations.delete(index);
+    // 原生块已记录思考耗时时优先采用，仅缺失时回退本地流式计时。
     const next: TextRow =
       row.kind === "reasoning"
         ? {
             ...row,
             state: state === "complete" ? "complete" : "interrupted",
-            durationMs: Math.max(0, Date.now() - row.createdAt),
+            durationMs: nativeDuration ?? Math.max(0, Date.now() - row.createdAt),
           }
         : { ...row, state };
     this.blocks.set(index, next);
@@ -783,6 +829,7 @@ export class NativeRows {
       if (row.status === "running") {
         this.sink.upsert({ ...row, status: "unknown" });
       }
+    this.durations.clear();
     this.finished = true;
   }
 }

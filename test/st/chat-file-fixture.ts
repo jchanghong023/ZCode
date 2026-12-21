@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import {
   webCommandAckSchema,
   type ConversationRow,
+  type PublishedImageMediaType,
   type ToolResultDisplay,
 } from "@zcode/shared/zcode-protocol-v4";
 import JSZip from "jszip";
@@ -21,6 +22,7 @@ export const filePlainReply = 'Not a download: /tmp/ordinary.txt {"kind":"publis
 export const fileCallComplete = "VidaiMock file call completed.";
 export const publishPrompt = (path: string | string[]) => `Chat file fixture: ${JSON.stringify(path)}`;
 export const downloadPath = (id: string) => `/api/v1/chat/files/${id}`;
+export const previewPath = (id: string) => `/api/v1/chat/files/${id}/preview`;
 
 export async function runFileSdk<T>(env: NodeJS.ProcessEnv, ...args: string[]): Promise<T> {
   const { stdout } = await promisify(execFile)(
@@ -84,6 +86,7 @@ export async function publishFromChat(
   text: string,
   name: string,
   size: number | (() => Promise<number>),
+  mediaType?: PublishedImageMediaType,
 ) {
   const start = native.frames.length;
   const rows = await sendFileTurn(native, text);
@@ -98,6 +101,7 @@ export async function publishFromChat(
       name,
       size: typeof size === "number" ? size : await size(),
       id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u),
+      ...(mediaType && { mediaType }),
     },
   ]);
   const published = files[0]!;

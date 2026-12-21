@@ -29,6 +29,10 @@ async function downloadPublishedFile(id: string): Promise<void> {
   tab.opener = null;
 }
 
+function publishedFilePreviewUrl(id: string): string {
+  return `/api/v1/chat/files/${encodeURIComponent(id)}/preview`;
+}
+
 async function reportBrowserTelemetryEvent(
   event: TelemetryEventRequest,
   credentials: RequestCredentials = "same-origin",
@@ -95,6 +99,7 @@ export function createWebPlatform(): IPlatformService {
   return {
     saveFile: saveBrowserFile,
     downloadPublishedFile,
+    publishedFilePreviewUrl,
     writeClipboardText,
     changeInterfaceZoom: (command) => {
       const root = document.documentElement;

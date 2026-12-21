@@ -711,6 +711,121 @@ describe("toolCall 行", () => {
     ).toBe(false);
   });
 
+  it("已发布图片在网页平台显示内联预览，点击可打开预览层并保留下载", async () => {
+    const platform = makePlatform();
+    const id = "3f6d1f52-7a1d-4c2e-9b8a-1234567890ab";
+    const row = tool({
+      rowId: 125,
+      toolName: "publish_file",
+      status: "success",
+      output: {
+        text: "published",
+        display: {
+          kind: "published_file",
+          id,
+          name: "图表 预览.png",
+          size: 68,
+          mediaType: "image/png",
+        },
+      } as never,
+    });
+    const { container } = renderWith(
+      <ConversationRowView row={row} context={makeContext({ showPublishedFiles: true })} />,
+      platform.service,
+    );
+    const image = container.querySelector("img");
+    expect(image?.getAttribute("src")).toBe(`/api/v1/chat/files/${id}/preview`);
+    expect(image?.getAttribute("alt")).toBe("图表 预览.png");
+    expect(container.textContent).toContain("图表 预览.png");
+    expect(container.textContent).toContain("68 B");
+    const previewButton = [...container.querySelectorAll("button")].find(
+      (button) => button.getAttribute("aria-label") === "打开图片预览: 图表 预览.png",
+    );
+    expect(previewButton?.getAttribute("aria-haspopup")).toBe("dialog");
+    const download = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("下载"),
+    );
+    expect(download).toBeDefined();
+    await click(download!);
+    await flush(20);
+    expect(platform.downloads).toEqual([id]);
+
+    await click(previewButton!);
+    await flush(20);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("已发布图片加载失败时显示可读说明并仍可下载", async () => {
+    const platform = makePlatform();
+    const id = "3f6d1f52-7a1d-4c2e-9b8a-1234567890ac";
+    const row = tool({
+      rowId: 126,
+      toolName: "publish_file",
+      status: "success",
+      output: {
+        text: "published",
+        display: {
+          kind: "published_file",
+          id,
+          name: "损坏 图片.webp",
+          size: 12,
+          mediaType: "image/webp",
+        },
+      } as never,
+    });
+    const { container } = renderWith(
+      <ConversationRowView row={row} context={makeContext({ showPublishedFiles: true })} />,
+      platform.service,
+    );
+    const image = container.querySelector("img");
+    expect(image).not.toBeNull();
+    await dispatch(image!, new Event("error"));
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("暂时无法显示这张图片。");
+    expect(container.textContent).toContain("损坏 图片.webp");
+    expect(container.textContent).toContain("12 B");
+    const download = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("下载"),
+    );
+    expect(download).toBeDefined();
+    await click(download!);
+    await flush(20);
+    expect(platform.downloads).toEqual([id]);
+  });
+
+  it("宿主未提供图片预览地址时不渲染图片或占位，仅保留原下载行", () => {
+    const platform = makePlatform();
+    const service = {
+      ...platform.service,
+      publishedFilePreviewUrl: undefined,
+    } as unknown as typeof platform.service;
+    const row = tool({
+      rowId: 127,
+      toolName: "publish_file",
+      status: "success",
+      output: {
+        text: "published",
+        display: {
+          kind: "published_file",
+          id: "3f6d1f52-7a1d-4c2e-9b8a-1234567890ad",
+          name: "仅下载.png",
+          size: 68,
+          mediaType: "image/png",
+        },
+      } as never,
+    });
+    const { container } = renderWith(
+      <ConversationRowView row={row} context={makeContext({ showPublishedFiles: true })} />,
+      service,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("仅下载.png");
+    expect(container.textContent).not.toContain("暂时无法显示这张图片。");
+    expect(
+      [...container.querySelectorAll("button")].some((button) => button.textContent?.includes("下载")),
+    ).toBe(true);
+  });
+
   it("已关联工作流运行的发起行画成紧凑摘要卡，点击打开运行详情", async () => {
     const onOpenWorkflowRun = vi.fn();
     const summary = {

@@ -10,7 +10,8 @@ import type { ModelSelection } from "@zcode/shared/model-selection";
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
 import type { Model, SdkModules, Session } from "./omp-sdk.js";
 import { modelUnavailable } from "./omp-errors.js";
-import { getProviderUsage, ompUsageLogger } from "./omp-provider-usage.js";
+import { getProviderUsage, openOmpAuthStorage } from "./omp-provider-usage.js";
+import { disposeOmpSession } from "./omp-runtime-observations.js";
 import {
   OmpChatModelLevels,
   chatDefaultSelection,
@@ -32,12 +33,7 @@ async function disposeProbe(
   operation: string,
 ): Promise<void> {
   try {
-    try {
-      await session.dispose();
-    } finally {
-      // SDK 只关闭它自行构造的凭据库。
-      authStorage?.close();
-    }
+    await disposeOmpSession(session, authStorage);
   } catch (error) {
     logProbeFailure(operation, "dispose-probe-session", error);
     throw error;
@@ -60,14 +56,14 @@ export class OmpModels {
   private readonly catalogues = new Map<string, OmpModelCatalogue>();
   private defaultDirectory?: string;
   private publishModelDefault?: PublishModelDefault;
-  private defaultProbe?: Promise<void>;
+  private readonly defaultProbes = new Map<string, Promise<void>>();
   private modelsMtime?: number | null;
   readonly chatModels: OmpChatModelLevels;
 
   constructor(private readonly sdk: SdkModules) {
     this.chatModels = new OmpChatModelLevels(
       sdk,
-      (cwd, read) => this.probe(cwd, "model-levels", read, false),
+      (cwd, read) => this.probe(cwd, "model-levels", read),
       () => this.defaultDirectory,
       (cwd) => this.catalogues.has(resolve(cwd)),
       (cwd, session) => this.inspectCatalogue(cwd, session),
@@ -78,7 +74,6 @@ export class OmpModels {
     cwd: string,
     operation: string,
     read: (session: Session) => T | Promise<T>,
-    bindProcessState = true,
     roles?: RoleModels,
   ): Promise<T> {
     // 探测使用 SDK 的内存会话。仅发送时才建立可恢复的 OMP 会话文件。
@@ -97,13 +92,12 @@ export class OmpModels {
       const manager = this.sdk.SessionManager.inMemory(cwd);
       stage = "load-settings";
       const settings = await this.sdk.loadSessionSettings(cwd, roles);
-      if (operation === "provider-usage" && this.sdk.discoverAuthStorage) {
+      // 探测会话不接管进程状态，但仍须按 OMP 配置的默认 preset 解析角色。
+      stage = "bind-session-preset";
+      this.sdk.bindSessionModelPreset(settings);
+      if (this.sdk.discoverAuthStorage) {
         stage = "open-credentials";
-        authStorage = await this.sdk.discoverAuthStorage(undefined, {
-          cwd,
-          settings,
-          authStorageOptions: { usageLogger: ompUsageLogger },
-        });
+        authStorage = await openOmpAuthStorage(this.sdk, cwd, settings);
       }
       stage = "create-probe-session";
       ({ session } = await this.sdk.createAgentSession({
@@ -114,7 +108,7 @@ export class OmpModels {
         ...(authStorage && { authStorage }),
         enableMCP: false,
         enableLsp: false,
-        bindProcessState,
+        bindProcessState: false,
       }));
     } catch (error) {
       logProbeFailure(operation, stage, error);
@@ -149,25 +143,32 @@ export class OmpModels {
   }
 
   private discoverDefault(cwd: string): Promise<void> {
+    const key = resolve(cwd);
+    const existing = this.defaultProbes.get(key);
+    if (existing) return existing;
+    const previousCatalogue = this.catalogues.get(key);
     // 模型暂不可用不阻止启动；之后再次打开模型选择器应重新探测，不固定空目录。
-    return (this.defaultProbe ??= this.probe(
-      cwd,
+    const probe = this.probe(
+      key,
       "discover-models",
-      (session) => this.inspectCatalogue(cwd, session),
+      (session) => this.inspectCatalogue(key, session),
     )
       .then(
         ({ preferred }) => {
-          if (cwd === this.defaultDirectory)
+          if (key === this.defaultDirectory)
             this.publishModelDefault?.(preferred && { ...preferred, reasoning: "default" });
         },
         () => {
-          this.catalogues.delete(cwd);
-          if (cwd === this.defaultDirectory) this.publishModelDefault?.(undefined);
+          // 迟到的失败不能删除探测期间更新的目录缓存。
+          if (this.catalogues.get(key) === previousCatalogue) this.catalogues.delete(key);
+          if (key === this.defaultDirectory) this.publishModelDefault?.(undefined);
         },
       )
       .finally(() => {
-        this.defaultProbe = undefined;
-      }));
+        if (this.defaultProbes.get(key) === probe) this.defaultProbes.delete(key);
+      });
+    this.defaultProbes.set(key, probe);
+    return probe;
   }
 
   prepareChatModelCatalogue(cwd: string): Promise<boolean> | undefined {
@@ -177,7 +178,7 @@ export class OmpModels {
   }
 
   refreshSessionModelCatalogue(cwd: string): Promise<boolean> {
-    return this.probe(cwd, "refresh-models", (session) => this.inspectCatalogue(cwd, session), false).then(
+    return this.probe(cwd, "refresh-models", (session) => this.inspectCatalogue(cwd, session)).then(
       () => true,
       () => false,
     );
@@ -198,7 +199,6 @@ export class OmpModels {
         const effective = readSessionModelLevels(this.sdk, session, defaultSelection);
         return { ...effective, inherited: inherited.levels };
       },
-      false,
       {},
     );
   }
@@ -226,7 +226,6 @@ export class OmpModels {
             ),
         );
       },
-      false,
     );
   }
   chatDefaultConfig(cwd?: string) {
@@ -270,7 +269,6 @@ export class OmpModels {
           throw error;
         }
       },
-      false,
     )
       .catch(() => {
         throw new Error("无法读取提供商额度。");

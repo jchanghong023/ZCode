@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   enterNativeDocumentMode,
+  prepareDocumentMode,
   type DocumentModeSdk,
   type DocumentModeSession,
 } from "../../../packages/server/src/production/omp-document-mode.js";
@@ -78,6 +79,26 @@ describe("Web 方案会话的原生模式", () => {
       expect.objectContaining({ parentSessionKey: "web-parent" }),
       undefined,
     );
+  });
+
+  it("复用已有同模式会话时只更新 bridge 而不追加模式记录", async () => {
+    const entries: Entry[] = [];
+    const { sdk, session } = sessionFixture(entries);
+    const setClientBridge = vi.fn();
+    session.setClientBridge = setClientBridge;
+    const signal = new AbortController().signal;
+    let foreground = true;
+    await prepareDocumentMode(sdk, session, "solution", signal, () => foreground, false);
+    expect(entries).toMatchObject([
+      { type: "mode_change", mode: "vibe", data: { workModeId: "solution" } },
+    ]);
+    foreground = false;
+    expect(await prepareDocumentMode(sdk, session, "solution", signal, () => foreground, true)).toBe(
+      undefined,
+    );
+    expect(setClientBridge).toHaveBeenCalledTimes(2);
+    expect(setClientBridge.mock.calls[1]![0].deferAgentInitiatedTurns).toBe(true);
+    expect(entries).toHaveLength(1);
   });
 
   it("SDK 没有 solution 时，不启动方案回合也不改写旧模式", async () => {

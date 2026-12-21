@@ -337,8 +337,11 @@ describe("OmpInputDispatch.prompt（技能消息）", () => {
     ]);
     expect(call.context.session).toBe(session);
     expect(customCalls).toHaveLength(1);
-    // 前台发送只给 queueChipText，不进原生队列
-    expect(customCalls[0]!.options).toEqual({ queueChipText: "/skill:review" });
+    // 前台发送只给 queueChipText，不进原生队列，并携带当前回合校验。
+    expect(customCalls[0]!.options).toMatchObject({ queueChipText: "/skill:review" });
+    expect(
+      (customCalls[0]!.options as { isStillCurrent?: unknown }).isStillCurrent,
+    ).toEqual(expect.any(Function));
     expect(customCalls[0]!.message.details).toEqual({
       name: "review",
       args: "A",
@@ -523,6 +526,7 @@ describe("OmpInputDispatch.steer", () => {
     expect(opts["queueChipText"]).toBe("/skill:review");
     expect(opts["streamingBehavior"]).toBe("steer");
     expect(typeof opts["onPromptQueued"]).toBe("function");
+    expect(typeof opts["isStillCurrent"]).toBe("function");
     expect(customCalls[0]!.message.details).toMatchObject({ webSkillInputId: "w-7" });
 
     const refused = fakeSession([skill("review")], true, {

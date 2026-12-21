@@ -371,6 +371,10 @@ it("clears only a quiescent published discussion on the confirmed revision and b
   expect(clear).toThrow(busy);
   session.activeTurn = null;
   expect(clear).toThrow(busy); // Native children may outlive the foreground turn.
+  const backgroundWork = engine.hasBackgroundWork as unknown as ReturnType<typeof vi.fn>;
+  backgroundWork.mockReturnValue(true);
+  expect(clear).toThrow(busy);
+  backgroundWork.mockReturnValue(false);
   journalBusy = false;
 
   const entered = Promise.withResolvers<void>();

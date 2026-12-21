@@ -322,6 +322,46 @@ it("WebChat sends actual download actions to the hosted handler, reverting to br
   }
 });
 
+it("WebChat passes host preview sources and lets a native host disable inline images", async () => {
+  const fake = makeFakeConnection();
+  const connect = async () => fake.connection;
+  const file = { id: "preview-8", name: "图表.png", size: 68, mediaType: "image/png" as const };
+  const settings = (
+    <div aria-label="已发布图片">
+      <PublishedFileResult file={file} />
+    </div>
+  );
+  const view = render(<WebChat connect={connect} connectionSettings={settings} />);
+  await flush();
+  click(byLabel("设置"));
+  await flush();
+  const root = () => document.querySelector('[aria-label="已发布图片"]');
+  expect(root()?.querySelector("img")?.getAttribute("src")).toBe(
+    "/api/v1/chat/files/preview-8/preview",
+  );
+
+  view.rerender(
+    <WebChat
+      connect={connect}
+      connectionSettings={settings}
+      publishedFilePreviewUrl={(id) => `/custom-preview/${id}`}
+    />,
+  );
+  await flush();
+  expect(root()?.querySelector("img")?.getAttribute("src")).toBe("/custom-preview/preview-8");
+
+  view.rerender(
+    <WebChat
+      connect={connect}
+      connectionSettings={settings}
+      publishedFilePreviewUrl={() => undefined}
+    />,
+  );
+  await flush();
+  expect(root()?.querySelector("img")).toBeNull();
+  expect(root()?.textContent).toContain("图表.png");
+});
+
 describe("ChatApp recent sessions and navigation", () => {
   it("lists recent sessions, opens one into the pane, and 新建会话 returns to a draft", async () => {
     const fake = makeFakeConnection({

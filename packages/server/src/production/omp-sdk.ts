@@ -28,12 +28,15 @@ export interface Model {
   thinking?: { unverified?: boolean };
 }
 
+export type OmpAuthStorage = { close(): void };
+
 export interface OmpRoleSettings {
   getModelRole(role: string): string | undefined;
   getGlobalModelRole(role: string): string | undefined;
   getProjectModelRole(role: string): string | undefined;
   getModelRoleProvenance(role: string): string;
   setModelRole(role: string, selector: string | undefined): void;
+  setSessionModelPreset(preset: { preset: string } | undefined): void;
   getGlobalSettings(): { disabledProviders?: unknown[] };
   flush(): Promise<void>;
   cancelPendingSaves(): void;
@@ -81,6 +84,7 @@ export interface OmpSessionManager extends DocumentSessionManager {
 export interface Session extends DocumentModeSession, OmpInputSession {
   readonly settings: OmpRoleSettings;
   readonly asyncJobManager: { getJob?(id: string): OmpAsyncJob | undefined } | undefined;
+  addDisposer?(dispose: () => void): void;
   getAgentId?(): string | undefined;
   readonly isDisposed?: boolean;
   model?: Model;
@@ -132,14 +136,20 @@ export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
     options: {
       cwd: string;
       settings: OmpRoleSettings;
-      authStorageOptions: {
+      authStorageOptions?: {
         usageLogger: {
           debug(message: string, meta?: Record<string, unknown>): void;
           warn(message: string, meta?: Record<string, unknown>): void;
         };
       };
     },
-  ): Promise<{ close(): void }>;
+  ): Promise<OmpAuthStorage>;
+  createAuthStorageSettingsSync(
+    session: Session,
+    authStorage: OmpAuthStorage,
+    modelRegistry: Session["modelRegistry"],
+  ): void;
+  bindSessionModelPreset(settings: OmpRoleSettings): void;
   VibeSessionRegistry: {
     global(): DocumentVibeRegistry & { hasActiveWork(scope: VibeScope): boolean };
   };

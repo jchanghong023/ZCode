@@ -10,5 +10,8 @@ it("只映射明确的原生失败，拒绝其他名称、普通正文和未知�
     "invalidResult",
   );
   expect(taskFailureReason("Installer", "Model not found: private")).toBe("modelUnavailable");
+  expect(taskFailureReason("Installer", "Could not restore model p/m: unavailable")).toBe(
+    "modelUnavailable",
+  );
   expect(taskFailureReason("Installer", "unclassified error")).toBeUndefined();
 });

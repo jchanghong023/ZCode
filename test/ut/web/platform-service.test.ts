@@ -97,6 +97,12 @@ describe("createWebPlatform 下载已发布文件", () => {
       "download_open_failed",
     );
   });
+
+  it("为图片预览提供编码后的同源地址", () => {
+    expect(createWebPlatform().publishedFilePreviewUrl?.("a/b?c=d&e")).toBe(
+      "/api/v1/chat/files/a%2Fb%3Fc%3Dd%26e/preview",
+    );
+  });
 });
 
 describe("createWebPlatform 界面缩放", () => {

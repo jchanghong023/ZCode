@@ -54,7 +54,7 @@ export function ompPublishFileTool(
   return {
     name: PUBLISH_FILE_TOOL,
     label: "发布文件",
-    description: "发布一个普通文件，供用户从聊天中下载。相对路径以当前工作目录为准。",
+    description: "发布一个普通文件，供用户从聊天中下载；支持的图片会直接在聊天网页中显示。相对路径以当前工作目录为准。",
     loadMode: "essential" as const,
     approval: "write" as const,
     parameters: {

@@ -141,8 +141,11 @@ it("diagnoses an unclassified delivery once, then applies a corrected failure wi
   delivery([job], "Worker connection closed");
   expect(children()).toMatchObject([
     { agentId: "stopped", status: "cancelled" },
-    { agentId: "reviewer", status: "running" },
+    { agentId: "reviewer", status: "failed" },
   ]);
+  expect(
+    children().find((row) => row.kind === "subagent" && row.agentId === "reviewer")?.failureReason,
+  ).toBeUndefined();
   delivery([job], "Model not found: model-a");
   live.finish("failed");
   expect(children()).toMatchObject([

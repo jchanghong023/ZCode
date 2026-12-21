@@ -105,6 +105,7 @@ it("settles restored Scouts against the current native journal while ignoring in
   }
   const owner = recorder.trackOwner(turn, session, bus, file, "native-review");
   if (!owner) throw new Error("Expected an observer for the restored journal");
+  expect([...owner.scouts!.keys()].sort()).toEqual(["worker-reviewed", "worker-stopped"]);
   try {
     const receive = (toolName: string, details: unknown) => {
       const event: OmpEvent = {
@@ -148,6 +149,14 @@ it("settles restored Scouts against the current native journal while ignoring in
     expect(recorder.scoutAssignment("web-review", "previous-turn", "worker-foreign")?.status).toBe(
       "unknown",
     );
+    (owner as unknown as { scoutJobs?: Map<string, { status: string }> }).scoutJobs = new Map([
+      ["worker-reviewed", { status: "running" }],
+    ]);
+    await recorder.finishTurn(turn.key, owner, false, true);
+    expect(recorder.getOwner(turn.key)).toBe(owner);
+    (owner as unknown as { scoutJobs?: Map<string, { status: string }> }).scoutJobs?.clear();
+    await recorder.finishTurn(turn.key, owner, true, false);
+    expect(recorder.getOwner(turn.key)).toBeUndefined();
   } finally {
     await recorder.disposeOwner(turn.key, owner);
   }

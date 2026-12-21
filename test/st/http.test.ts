@@ -28,6 +28,7 @@ import {
   fileScopeProbe,
   finishedFileTurn,
   firstFileTurn,
+  previewPath,
   publishFromChat,
   publishPrompt,
   publishedFiles,
@@ -79,6 +80,36 @@ async function expectDownload(origin: string, file: PublishedFile, expected: Buf
   const bytes = Buffer.from(await response.arrayBuffer());
   expect(bytes).toEqual(expected);
   return bytes;
+}
+
+function fetchPreview(origin: string, id: string) {
+  return fetch(new URL(previewPath(id), origin), {
+    signal: AbortSignal.timeout(config.timeoutMs),
+    redirect: "error",
+  });
+}
+
+async function expectPreview(origin: string, file: PublishedFile, expected: Buffer) {
+  const response = await fetchPreview(origin, file.id);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe(file.mediaType);
+  expect(response.headers.get("content-length")).toBe(String(expected.length));
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  const disposition = response.headers.get("content-disposition");
+  expect(disposition).toMatch(/^inline;/u);
+  const encoded = /filename\*=UTF-8''([^;]+)/iu.exec(disposition ?? "")?.[1];
+  expect(decodeURIComponent(encoded ?? "")).toBe(file.name);
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(expected);
+}
+
+async function expectPreviewUnavailable(origin: string, id: string) {
+  const response = await fetchPreview(origin, id);
+  expect(response.status).toBe(404);
+  expect(response.headers.get("content-disposition")).toBeNull();
+  const body = await response.text();
+  expect(body).toContain("文件不存在或已不可用");
+  expect(body).not.toMatch(/<!doctype html|<html/iu);
 }
 
 async function expectUnavailable(origin: string, id: string, source: string, missing = true) {
@@ -196,11 +227,13 @@ describe("ST public HTTP contract", () => {
         discussionServices: new ServiceCollection(),
         discussionDirectory: root,
         downloadPublishedFile: async () => undefined,
+        previewPublishedFile: async () => undefined,
       });
       stopServer = async () => { await server.stop(true); };
       const personal = createChatHttpServer(chat, {
         port: 0,
         downloadPublishedFile: async () => undefined,
+        previewPublishedFile: async () => undefined,
       });
       stopServer = async () => { await Promise.all([server.stop(true), personal.stop(true)]); };
       const chatUrl = new URL(`/ws/chat?clientId=${clientId}`, personal.url);
@@ -333,12 +366,21 @@ describe("ST public HTTP contract", () => {
       const empty = Buffer.alloc(0);
       const original = Buffer.from([0, 255, 10, 128, 0, 216]);
       const changed = Buffer.from("新版\n", "utf8");
+      const imageName = "图表 预览.png";
+      const imageBytes = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
       const storage = join(dataRoot, "published-files");
       const zipPath = join(workspace, "bundle.zip");
       const title = "Chat file plain text";
       const setup = {};
 
-      await Promise.all([writeFile(source, original), writeFile(join(workspace, emptyName), empty)]);
+      await Promise.all([
+        writeFile(source, original),
+        writeFile(join(workspace, emptyName), empty),
+        writeFile(join(workspace, imageName), imageBytes),
+      ]);
       const [journal] = await runFileSdk<DiscussionJournal[]>(sdkEnv, "seed", workspace, title);
       const clients: { close(): Promise<void> }[] = [];
       const sessions: NativeSession[] = [];
@@ -396,6 +438,23 @@ describe("ST public HTTP contract", () => {
         const bundle = await publishFromChat(oldChat, zipPrompt(), "bundle.zip", async () => (await stat(zipPath)).size);
         const zip = await readFile(zipPath);
         await zipEntries(await expectDownload(direct, bundle, zip), { [name]: changed, [emptyName]: empty });
+        const chart = await publishFromChat(
+          oldChat,
+          publishPrompt(imageName),
+          imageName,
+          imageBytes.length,
+          "image/png",
+        );
+        expect(chart.mediaType).toBe("image/png");
+        await expectPreview(direct, chart, imageBytes);
+        const textPreview = await fetchPreview(direct, first.id);
+        expect(textPreview.status).toBe(415);
+        expect(textPreview.headers.get("content-disposition")).toBeNull();
+        expect(textPreview.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+        expect(await textPreview.text()).toBe("该文件不能作为图片预览，仍可下载原文件。");
+        const invalidPreview = await fetch(new URL(`${previewPath(chart.id)}?x=1`, direct));
+        expect(invalidPreview.status).toBe(400);
+        expect(await invalidPreview.text()).toBe("预览地址无效。");
 
         const ownNew = await firstFileTurn(chat.agent, chat.clientId, workspace, fileScopeProbe);
         const keepChat = await open(chat, ownNew.target);
@@ -416,8 +475,8 @@ describe("ST public HTTP contract", () => {
         await expectUnavailable(direct, staged, source);
         await rm(stagedDir, { recursive: true });
 
-        const removed = [first, zero, second, bundle];
-        const versions = [original, empty, changed, zip];
+        const removed = [first, zero, second, bundle, chart];
+        const versions = [original, empty, changed, zip, imageBytes];
         const ids = removed.map(({ id }) => id);
         const allIds = [...ids, kept.id].sort();
         expect((await readdir(storage)).sort()).toEqual(allIds);
@@ -444,6 +503,7 @@ describe("ST public HTTP contract", () => {
         await expectUnavailable(direct, `${first.id}%2fcontent`, source, false);
         await expectUnavailable(direct, `${first.id}?path=${encodeURIComponent(source)}`, source, false);
         await expectUnavailable(requireRedOrigin(), first.id, source);
+        await expectPreviewUnavailable(requireRedOrigin(), chart.id);
 
         // 数据库中的发布记录仍在，但内容不存在；绝不能回读工作目录。
         await writeFile(source, changed);
@@ -486,6 +546,7 @@ describe("ST public HTTP contract", () => {
           expect(blocked).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
           expect(blocked.message).toMatch(/占用|不可写/u);
           await Promise.all(removed.map((file, index) => expectDownload(direct, file, versions[index]!)));
+          await expectPreview(direct, chart, imageBytes);
         });
 
         await close();
@@ -501,12 +562,14 @@ describe("ST public HTTP contract", () => {
         const resumedFree = await open(laterFree, freeNew.target);
         await sendFileTurn(resumedFree, fileScopeProbe, fileScopePresent);
         await Promise.all(removed.map((file, index) => expectDownload(offline, file, versions[index]!)));
+        await expectPreview(offline, chart, imageBytes);
         expect((await readdir(storage)).sort()).toEqual(allIds);
 
         requireAccepted(await recovered.send("deleteSession", {}, {
           baseRevision: (await recovered.snapshot()).revision,
         }));
         await Promise.all(ids.map((id) => expectUnavailable(offline, id, source)));
+        await Promise.all(ids.map((id) => expectPreviewUnavailable(offline, id)));
         expect(await readdir(storage)).toEqual([kept.id]);
         await expectDownload(offline, kept, changed);
         expect(await readFile(source)).toEqual(changed);
@@ -522,6 +585,7 @@ describe("ST public HTTP contract", () => {
         }
         const restarted = (await restart(setup)).origin;
         await Promise.all(ids.map((id) => expectUnavailable(restarted, id, source)));
+        await Promise.all(ids.map((id) => expectPreviewUnavailable(restarted, id)));
         await expectDownload(restarted, kept, changed);
       } finally {
         await close();

@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ConversationTopicFrame,
   ConversationTopicWireCandidate,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { ZCodeAgentCommandsQueryParams } from "../../../packages/services/src/zcode-agent/zcodeAgent.js";
+import type { OmpTurn } from "../../../packages/server/src/production/omp-turn.js";
 import {
   createDraftSession,
   createHarness,
@@ -841,6 +842,81 @@ describe("model switching", () => {
         }),
       ),
     ).rejects.toThrow(/会话不存在/);
+  });
+});
+
+describe("background completion", () => {
+  it("updates the existing subagent row and delays completion until background work settles", async () => {
+    const sessionId = "sess-background";
+    const existingChild = {
+      rowId: 2,
+      kind: "subagent" as const,
+      turnId: "old-turn",
+      createdAt: 100,
+      createdAtSeq: 1,
+      parentToolCallId: "task-1",
+      agentId: "child-1",
+      subagentType: "task",
+      taskText: "后台任务",
+      summaryText: "",
+      status: "unknown" as const,
+    };
+    const session = makeSession(harness.workspace, {
+      sessionId,
+      chatDirectory: harness.root,
+      phase: "completedSuccess",
+      rows: [userRow(1, "旧消息"), existingChild],
+      seq: 2,
+      revision: 1,
+    });
+    harness.runtime.sessions.set(sessionId, session);
+    let captured: OmpTurn | undefined;
+    harness.engine.run.mockImplementationOnce(async (...args: unknown[]) => {
+      captured = args[0] as OmpTurn;
+      return "回复完成";
+    });
+    const background = (
+      harness.service as unknown as {
+        production: { engine: { hasBackgroundWork: ReturnType<typeof vi.fn> } };
+      }
+    ).production.engine.hasBackgroundWork;
+    background.mockReturnValue(true);
+    const changes: Array<{ completedSessionId: string } | undefined> = [];
+    const listener = harness.service.onDynamicRecentChatSessionsChanged()((change) =>
+      changes.push(change ?? undefined),
+    );
+    try {
+      const ack = await harness.send(
+        harness.envelope({
+          type: "sendText",
+          sessionId,
+          commandId: "cmd-background",
+          payload: { text: "继续" },
+        }),
+      );
+      expect(ack.status).toBe("accepted");
+      await vi.waitFor(() => expect(session.activeTurn).toBeNull());
+      expect(changes).toContainEqual(undefined);
+      expect(changes.some((change) => change !== undefined)).toBe(false);
+      expect(captured).toBeDefined();
+      captured!.onSubagent?.({
+        parentToolCallId: "task-1",
+        id: "child-1",
+        agent: "task",
+        status: "completed",
+      });
+      expect(
+        session.rows.find((row) => row.kind === "subagent" && row.agentId === "child-1"),
+      ).toMatchObject({ status: "success", endedAt: expect.any(Number) });
+
+      background.mockReturnValue(false);
+      captured!.onChatWorkChanged?.();
+      await vi.waitFor(() =>
+        expect(changes).toContainEqual({ completedSessionId: sessionId }),
+      );
+    } finally {
+      listener.dispose();
+    }
   });
 });
 

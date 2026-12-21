@@ -275,6 +275,28 @@ describe("ompToolResultFields", () => {
       { personal: true },
     );
     expect(ok.output?.display).toMatchObject({ kind: "published_file" });
+    const image = ompToolResultFields(
+      "publish_file",
+      "success",
+      {
+        content: "已发布",
+        details: {
+          kind: "published_file",
+          id: "123e4567-e89b-42d3-a456-426614174000",
+          name: "chart.png",
+          size: 3,
+          mediaType: "image/png",
+        },
+      },
+      { personal: true },
+    );
+    expect(image.output?.display).toEqual({
+      kind: "published_file",
+      id: "123e4567-e89b-42d3-a456-426614174000",
+      name: "chart.png",
+      size: 3,
+      mediaType: "image/png",
+    });
     const bad = ompToolResultFields(
       "publish_file",
       "error",
@@ -1037,6 +1059,32 @@ describe("NativeRows 子代理行", () => {
     });
   });
 
+  it("async-result 取消和未分类失败也收敛子行状态", () => {
+    const { live, rows } = liveWithTask();
+    live.subagent({ parentToolCallId: "task-1", id: "c1", agent: "task", status: "running" });
+    live.subagent({ parentToolCallId: "task-1", id: "c2", agent: "task", status: "running" });
+    live.event({
+      type: "message_end",
+      message: {
+        role: "custom",
+        customType: "async-result",
+        content: "",
+        details: {
+          jobs: [
+            { type: "task", jobId: "c1", agentId: "c1", status: "cancelled" },
+            { type: "task", jobId: "c2", agentId: "c2", status: "failed" },
+          ],
+        },
+      },
+    });
+    expect(rows.find((row) => row.kind === "subagent" && row.agentId === "c1")).toMatchObject({
+      status: "cancelled",
+    });
+    const failed = rows.find((row) => row.kind === "subagent" && row.agentId === "c2");
+    expect(failed).toMatchObject({ status: "failed" });
+    expect(failed).toMatchObject({ failureReason: undefined });
+  });
+
   it("async-result 对已成功子行与无唯一匹配的作业不改行", () => {
     const { live, rows } = liveWithTask();
     live.event({
@@ -1152,6 +1200,43 @@ describe("NativeRows reasoning 收口", () => {
     });
     // 迟到增量不会把已完成块改回 streaming
     expect(rows[0]).toMatchObject({ state: "complete" });
+  });
+
+  it("reasoning 收口优先采用原生块 recording 时长，缺失时才回退本地耗时", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(5000);
+    const { live, rows } = makeLive({ now: 1000 });
+    live.event({
+      type: "message_update",
+      assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "想" },
+      message: { role: "assistant", content: [{ type: "thinking" }] },
+    });
+    live.event({
+      type: "message_update",
+      assistantMessageEvent: {
+        type: "thinking_end",
+        contentIndex: 0,
+        content: "想",
+        partial: { content: [{ type: "thinking", thinking: "想", duration: 1800 }] },
+      },
+      message: { role: "assistant", content: [{ type: "thinking", thinking: "想" }] },
+    });
+    expect(rows[0]).toMatchObject({ kind: "reasoning", state: "complete", durationMs: 1800 });
+
+    const second = makeLive({ now: 1000 });
+    second.live.event({
+      type: "message_update",
+      assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "想" },
+      message: { role: "assistant", content: [{ type: "thinking" }] },
+    });
+    now.mockReturnValue(9000);
+    second.live.event({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "想", duration: 1200 }],
+      },
+    });
+    expect(second.rows[0]).toMatchObject({ state: "complete", durationMs: 1200 });
   });
 
   it("message_end 完整正文修正已流出文本且相同内容不再重复落行", () => {

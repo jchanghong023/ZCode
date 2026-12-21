@@ -66,6 +66,7 @@ function fakeSettings(initial: Record<string, string> = {}): {
     getModelRoleProvenance: (role: string) => state.provenance.get(role) ?? "default",
     getGlobalSettings: () => ({ disabledProviders: [] }),
     setModelRole: state.setModelRole,
+    setSessionModelPreset: vi.fn(),
     flush: state.flush,
     cancelPendingSaves: state.cancelPendingSaves,
     reloadFromDisk: vi.fn(async () => {}),

@@ -11,6 +11,7 @@ const sdkId = "@oh-my-pi/pi-coding-agent/sdk";
 const settingsId = "@oh-my-pi/pi-coding-agent/config/settings";
 const modelRolesId = "@oh-my-pi/pi-coding-agent/config/model-roles";
 const modelResolverId = "@oh-my-pi/pi-coding-agent/config/model-resolver";
+const modelPresetsId = "@oh-my-pi/pi-coding-agent/config/model-presets";
 
 type Namespace = Record<string, unknown>;
 
@@ -23,6 +24,7 @@ function fakeNamespaces() {
       "getProjectModelRole",
       "getModelRoleProvenance",
       "setModelRole",
+      "setSessionModelPreset",
       "getGlobalSettings",
       "flush",
       "cancelPendingSaves",
@@ -33,9 +35,12 @@ function fakeNamespaces() {
     [
       dirsId,
       {
-        normalizeProfileName: vi.fn((profile: string) => {
-          if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(profile)) throw new Error("invalid profile");
-          return profile;
+        normalizeProfileName: vi.fn((profile?: string) => {
+          const normalized = profile?.trim();
+          if (!normalized || normalized === "default") return undefined;
+          if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(normalized))
+            throw new Error("invalid profile");
+          return normalized;
         }),
         getSessionsDir: vi.fn(() => "/sessions"),
         getAgentDir: vi.fn(() => "/agent"),
@@ -74,6 +79,14 @@ function fakeNamespaces() {
         resolveModelOverride: vi.fn(),
         resolveModelRoleValue: vi.fn(),
       },
+    ],
+    [
+      modelPresetsId,
+      { defaultSessionModelPreset: vi.fn(() => ({ preset: "default" })) },
+    ],
+    [
+      "@oh-my-pi/pi-coding-agent/session/auth-broker-config",
+      { createAuthStorageSettingsSync: vi.fn() },
     ],
     [
       "@oh-my-pi/pi-coding-agent/config/models-config",
@@ -233,20 +246,34 @@ it("loader 拒绝时记录 import-module 阶段并原样抛出", async () => {
   expect(captured).toContainEqual({ stage: "import-module", moduleId: modelResolverId });
 });
 
-it("profile 仅在显式传入时校验，非法 profile 记录 normalize-profile 并拒绝", async () => {
+it("profile 校验 OMP_PROFILE 与 PI_PROFILE 回退，非法值记录 normalize-profile 并拒绝", async () => {
   const namespaces = fakeNamespaces();
   const normalize = namespaces.get(dirsId)!.normalizeProfileName as ReturnType<typeof vi.fn>;
-  await loadSdkModules(loaderFor(namespaces), undefined);
+  await loadSdkModules(loaderFor(namespaces), undefined, undefined);
   expect(normalize).not.toHaveBeenCalled();
 
   await loadSdkModules(loaderFor(namespaces), "glm");
   expect(normalize).toHaveBeenCalledExactlyOnceWith("glm");
+
+  await loadSdkModules(loaderFor(namespaces), undefined, "glm");
+  expect(normalize).toHaveBeenLastCalledWith("glm");
+
+  // OMP_PROFILE 显式为空时按 SDK 语义选择默认 profile，不再看 PI_PROFILE。
+  await loadSdkModules(loaderFor(namespaces), "", "BAD PROFILE");
+  expect(normalize).toHaveBeenLastCalledWith("");
+
+  // OMP_PROFILE 优先于旧 PI_PROFILE。
+  await loadSdkModules(loaderFor(namespaces), "glm", "BAD PROFILE");
 
   captureLogs();
   await expect(loadSdkModules(loaderFor(namespaces), "BAD PROFILE")).rejects.toThrow(
     "invalid profile",
   );
   expect(captured).toContainEqual({ stage: "normalize-profile", moduleId: undefined });
+
+  await expect(loadSdkModules(loaderFor(namespaces), undefined, "BAD PROFILE")).rejects.toThrow(
+    "invalid profile",
+  );
 });
 
 it("ZCODE_OMP_COMPUTER 影响 isolatedSettings 与 loadSessionSettings 的覆盖值", async () => {
@@ -326,4 +353,14 @@ it("派生绑定：默认思考档位、newSessionThinkingLevel 三参组合、r
   const roles = { default: "p/m" };
   sdk.replaceSessionRoles(fakeSettings as never, roles);
   expect(modelSettingsNs.cfgModelRoles.override).toHaveBeenCalledWith(fakeSettings, roles);
+
+  const presetSettings = {
+    setSessionModelPreset: vi.fn(),
+  };
+  const presetsNs = namespaces.get(modelPresetsId)! as {
+    defaultSessionModelPreset: ReturnType<typeof vi.fn>;
+  };
+  sdk.bindSessionModelPreset(presetSettings as never);
+  expect(presetsNs.defaultSessionModelPreset).toHaveBeenCalledWith(presetSettings);
+  expect(presetSettings.setSessionModelPreset).toHaveBeenCalledWith({ preset: "default" });
 });

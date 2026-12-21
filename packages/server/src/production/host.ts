@@ -49,7 +49,7 @@ interface HostContext {
   config: ProductDeployment;
   sdk: SdkModules;
   startup: StartupDiagnostics;
-  http: Omit<HttpServerOptions, "downloadPublishedFile">;
+  http: Omit<HttpServerOptions, "downloadPublishedFile" | "previewPublishedFile">;
   webProxyToken?: string;
   defer: (cleanup: Cleanup) => void;
 }

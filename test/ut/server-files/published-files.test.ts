@@ -5,9 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import {
   publishFile,
+  publishedFilePreviewResponse,
   publishedFileResponse,
   removePublishedCopy,
 } from "../../../packages/server/src/production/published-files.js";
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
 
 interface PublishedRow {
   name: string;
@@ -181,6 +187,30 @@ describe("publishFile", () => {
     );
     expect(db.rows.size).toBe(0);
   });
+
+  it("只把实际字节为受支持位图的发布记为图片", async () => {
+    await source("report.txt", "plain");
+    await source("fake.png", "not an image");
+    await source("vector.svg", '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    await source("scan.tiff", Buffer.from([0x49, 0x49, 0x2a, 0x00]));
+    for (const name of ["report.txt", "fake.png", "vector.svg", "scan.tiff"]) {
+      const published = await publishFile(store, "s", join(root, "cwd"), name);
+      expect(published).toMatchObject({ kind: "published_file", name });
+      expect(published).not.toHaveProperty("mediaType");
+    }
+  });
+
+  it("按实际字节签名识别受支持的位图并返回 mediaType", async () => {
+    await source("chart.png", PNG);
+    await source("chart-renamed.dat", PNG);
+    for (const name of ["chart.png", "chart-renamed.dat"]) {
+      await expect(publishFile(store, "s", join(root, "cwd"), name)).resolves.toMatchObject({
+        kind: "published_file",
+        name,
+        mediaType: "image/png",
+      });
+    }
+  });
 });
 
 describe("publishedFileResponse", () => {
@@ -240,6 +270,80 @@ describe("publishedFileResponse", () => {
       if (calls === 2) db.rows.delete(published.id);
     };
     expect(await publishedFileResponse(store, published.id)).toBeUndefined();
+  });
+});
+
+describe("publishedFilePreviewResponse", () => {
+  it("serves a committed image inline with its detected type and encoded name", async () => {
+    const name = "图表 (终版)'x.png";
+    await source(name, PNG);
+    const published = await publishFile(store, "sess-1", join(root, "cwd"), name);
+    expect(published).toMatchObject({ mediaType: "image/png" });
+    const response = await publishedFilePreviewResponse(store, published.id);
+    expect(response?.status).toBe(200);
+    expect(response?.headers.get("cache-control")).toBe("no-store");
+    expect(response?.headers.get("content-type")).toBe("image/png");
+    expect(response?.headers.get("content-length")).toBe(String(PNG.length));
+    expect(response?.headers.get("x-content-type-options")).toBe("nosniff");
+    const disposition = response?.headers.get("content-disposition") ?? "";
+    expect(disposition).toMatch(/^inline; filename\*=UTF-8''/u);
+    expect(disposition).toContain("%28");
+    expect(disposition).toContain("%29");
+    expect(disposition).toContain("%27");
+    expect(Buffer.from(await response!.arrayBuffer())).toEqual(PNG);
+  });
+
+  it.each([
+    ["image/jpeg", Buffer.from([0xff, 0xd8, 0xff, 0xe0])],
+    ["image/gif", Buffer.from("GIF89a", "ascii")],
+    ["image/webp", Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP")])],
+    ["image/bmp", Buffer.concat([Buffer.from("BM"), Buffer.alloc(12)])],
+    ["image/avif", Buffer.concat([Buffer.alloc(4), Buffer.from("ftypavif")])],
+  ])("returns %s previews from the stored copy", async (contentType, bytes) => {
+    await source("asset.bin", bytes);
+    const published = await publishFile(store, "s", join(root, "cwd"), "asset.bin");
+    const response = await publishedFilePreviewResponse(store, published.id);
+    expect(response?.status).toBe(200);
+    expect(response?.headers.get("content-type")).toBe(contentType);
+    expect(Buffer.from(await response!.arrayBuffer())).toEqual(bytes);
+  });
+
+  it("returns 415 text for non-images and unsupported image formats", async () => {
+    await source("report.txt", "plain text");
+    await source("vector.svg", '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    await source("scan.tiff", Buffer.from([0x49, 0x49, 0x2a, 0x00]));
+    for (const name of ["report.txt", "vector.svg", "scan.tiff"]) {
+      const published = await publishFile(store, "s", join(root, "cwd"), name);
+      const response = await publishedFilePreviewResponse(store, published.id);
+      expect(response?.status).toBe(415);
+      expect(response?.headers.get("cache-control")).toBe("no-store");
+      expect(response?.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      expect(response?.headers.get("content-disposition")).toBeNull();
+      expect(await response?.text()).toBe("该文件不能作为图片预览，仍可下载原文件。");
+    }
+  });
+
+  it("returns undefined for unknown, missing, mismatched or deleted copies", async () => {
+    expect(
+      await publishedFilePreviewResponse(store, "00000000-0000-0000-0000-000000000000"),
+    ).toBeUndefined();
+    await source("chart.png", PNG);
+    const published = await publishFile(store, "s", join(root, "cwd"), "chart.png");
+    const contentPath = join(storeRoot, "published-files", published.id, "content");
+    await writeFile(contentPath, Buffer.concat([PNG, Buffer.from([0])]));
+    expect(await publishedFilePreviewResponse(store, published.id)).toBeUndefined();
+    await writeFile(contentPath, PNG);
+    expect(await publishedFilePreviewResponse(store, published.id)).toBeDefined();
+    await rm(contentPath);
+    expect(await publishedFilePreviewResponse(store, published.id)).toBeUndefined();
+
+    await writeFile(contentPath, PNG);
+    let calls = 0;
+    db.selectHook = () => {
+      calls++;
+      if (calls === 2) db.rows.delete(published.id);
+    };
+    expect(await publishedFilePreviewResponse(store, published.id)).toBeUndefined();
   });
 });
 

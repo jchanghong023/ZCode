@@ -5,10 +5,23 @@ import type { OmpDocumentModeLease } from "./omp-discussion-turn.js";
 import type { OmpModelConfig } from "./omp-models.js";
 import type { OmpEvent, OmpSubagentEventBus, OmpAsyncJob, OmpWakeState } from "./omp-native-events.js";
 import type { OmpChatRates } from "./omp-rates.js";
-import type { OmpSessionManager, Session } from "./omp-sdk.js";
-import type { OmpInput } from "./omp-skill-command.js";
+import type { OmpSessionCommands, OmpSessionManager, Session } from "./omp-sdk.js";
+import type { OmpInput, OmpInputDispatch } from "./omp-skill-command.js";
 import type { ResearchAgentName } from "./research-agent.js";
 import type { TuiChatSource } from "./tui-chat-history.js";
+
+export interface ActiveSession {
+  switching?: Promise<void>;
+  session: Session;
+  input: OmpInputDispatch;
+  turn: Pick<OmpTurn, "scope" | "transcriptParent" | "signal">;
+  userMessages?: Map<object | string, NonNullable<OmpTurn["onUserMessageStored"]>>;
+}
+
+export type TeamCommands = {
+  commands: OmpSessionCommands;
+  confirmExit?: () => boolean;
+};
 
 export interface OmpTurn extends OmpInput {
   key: string;
@@ -89,6 +102,7 @@ export interface OmpParentOwner {
   }>;
   onWorker?: OmpTurn["onWorker"];
   onChildModel?: OmpTurn["onChildModel"];
+  onSubagentLifecycle?: OmpTurn["onSubagent"];
   hasTeamWork?(): boolean;
   chatRates?: OmpChatRates;
   scouts?: Map<string, ScoutAssignment>;

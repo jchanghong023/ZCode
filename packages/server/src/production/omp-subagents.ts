@@ -8,6 +8,7 @@ import {
 import type { SubagentRow } from "@zcode/shared/zcode-protocol-v4";
 import type { InstanceStore } from "./instance-store.js";
 import { offerOmpComposerPrediction } from "./omp-composer-predictions.js";
+import { preloadOwnerAssignments } from "./omp-owner-assignments.js";
 import {
   deliverChildInput,
   OmpSubagentUnavailable,
@@ -42,6 +43,7 @@ import type { trackSharedProjection } from "./shared-chat-journal.js";
 import type { TuiChatSource } from "./tui-chat-history.js";
 import {
   closeOmpChildJournal,
+  disposeOmpSession,
   logOmpChildJournalFailure,
   logOmpParentCleanupFailure,
   logOmpScoutControlFailure,
@@ -113,6 +115,8 @@ export class OmpSubagents {
   resumeTurn(owner: OmpParentOwner, turn: OmpTurn): void {
     if (turn.onWorker) owner.onWorker = turn.onWorker;
     if (turn.onChildModel) owner.onChildModel = turn.onChildModel;
+    if (turn.onScout) owner.onScout = turn.onScout;
+    owner.onSubagentLifecycle = turn.onSubagent;
     owner.prediction?.cancel();
     delete owner.prediction;
     owner.active = true;
@@ -157,6 +161,7 @@ export class OmpSubagents {
     const offLifecycle = bus.on("task:subagent:lifecycle", (value) => {
       const frame = nativeRecord(value);
       if (typeof frame?.id !== "string") return;
+      owner.onSubagentLifecycle?.(value);
       if (frame.status === "started") failures.start(frame.id);
       const status =
         typeof frame.status === "string" ? nativeChildTerminalStatus(frame.status) : undefined;
@@ -265,6 +270,7 @@ export class OmpSubagents {
       children,
       onWorker: turn.onWorker,
       onChildModel: turn.onChildModel,
+      onSubagentLifecycle: turn.onSubagent,
       ...(turn.scope === "chat" && turn.personalChat && {
         hasTeamWork: () => {
           if (!liveOmpTeamEnabled(session)) return false;
@@ -286,6 +292,7 @@ export class OmpSubagents {
       inUse: turn.isParentInUse ?? (() => false),
       active: true,
     };
+    preloadOwnerAssignments(this.store, this.sdk, owner);
     const offRoster = watchOmpChildStatus(
       registry,
       owner,
@@ -502,11 +509,12 @@ export class OmpSubagents {
   async finishTurn(key: string, owner: OmpParentOwner, completed: boolean, stopped = false) {
     owner.active = false;
     if (owner.prediction) return;
-    // 父回合停止后，直接续聊的子代理可能不在父作业树里。复用运行中投影的判定，不随父回合释放。
+    const registry = this.sdk.AgentRegistry?.global();
+    // 父回合停止后，直接续聊的子代理或 scout 可能不在父作业树里，不随父回合释放。
     if (
-      (completed || (stopped && owner.scope === "chat")) &&
+      (completed || stopped) &&
       this.isOwnerJournal(owner) &&
-      hasOmpOwnerWork(owner, this.sdk.AgentRegistry?.global())
+      (hasOmpOwnerWork(owner, registry) || hasOmpBackgroundWork(owner, registry))
     ) {
       if (owner.documentMode) this.keepScoutWarm(owner);
       return;
@@ -554,7 +562,9 @@ export class OmpSubagents {
     owner.documentMode?.keepWarm(
       () => this.disposeOwner(owner.key, owner),
       () => {
-        if (ompHasPendingWork(owner.session)) return true;
+        if (owner.active || ompHasPendingWork(owner.session)) return true;
+        if (owner.scoutJobs)
+          for (const job of owner.scoutJobs.values()) if (job.status === "running") return true;
         if (!owner.scouts) return false;
         for (const id of owner.scouts.keys()) {
           if (hasOmpChildRun(this.nativeChild(owner, id))) return true;
@@ -590,10 +600,12 @@ export class OmpSubagents {
         candidate.scope === target.scope &&
         candidate.sessionId === target.sessionId &&
         child &&
-        child.parentToolCallId === target.parentToolCallId &&
+        (child.parentToolCallId === undefined ||
+          child.parentToolCallId === target.parentToolCallId) &&
         (target.journal.nativeId === undefined || candidate.nativeId === target.journal.nativeId) &&
         !candidate.closing &&
-        !candidate.session.isDisposed
+        !candidate.session.isDisposed &&
+        this.isOwnerJournal(candidate)
       ) {
         owner = candidate;
         break;
@@ -725,7 +737,7 @@ export class OmpSubagents {
           try {
             this.closeScoutObservation(owner);
           } finally {
-            await owner.session.dispose();
+            await disposeOmpSession(owner.session);
           }
         }
       } finally {

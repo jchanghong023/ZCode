@@ -329,6 +329,8 @@ function AndroidChat() {
         swipeToOpenSessions
         writeClipboardText={writeNativeClipboard}
         downloadPublishedFile={downloadPublishedFile}
+        // 本地打包页源没有聊天服务器的 /api 路由；保留下载入口，不发起不可用的图片预览。
+        publishedFilePreviewUrl={() => undefined}
         onConfigureConnection={openConnection}
         renderComposerOverlay={({ sessionId, openSession }) => (
           <CompletionReminderBanner

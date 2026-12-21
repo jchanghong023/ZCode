@@ -3,9 +3,12 @@ import { diagnosticOperationId } from "../diagnostic-operation.js";
 import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import {
   actualChildModel,
+  hasOmpBackgroundWork,
+  hasOmpOwnerWork,
   nativeRecord,
   ompAssistantFailure,
   operatorText,
+  type OmpAgentRegistry,
   type OmpAssistantFailure,
   type OmpParentStream,
 } from "./omp-native-events.js";
@@ -24,6 +27,7 @@ const childLogger = createServiceLogger("omp-subagents");
 type TurnStage =
   | "open-journal"
   | "load-role-settings"
+  | "open-credentials"
   | "create-session"
   | "initialize-session"
   | "wait-idle"
@@ -72,6 +76,32 @@ export function logTeamCommandIssue(
     reason: failed ? "team-command-failed" : "team-state-unchanged",
     ...(failed && { error: diagnosticError(output) }),
   });
+}
+
+export function shouldRetainAireqOwner(
+  owner: OmpParentOwner | undefined,
+  turn: OmpTurn,
+  registry: OmpAgentRegistry | undefined,
+): boolean {
+  return Boolean(
+    owner?.scope === "aireq" &&
+      turn.workMode !== undefined &&
+      owner.session.getVibeModeState()?.workModeId === turn.workMode &&
+      (hasOmpOwnerWork(owner, registry) || hasOmpBackgroundWork(owner, registry)),
+  );
+}
+
+export async function disposeOmpSession(
+  session: Session,
+  fallbackCredentials?: { close(): void },
+): Promise<void> {
+  try {
+    await session.dispose();
+  } finally {
+    const credentials = session.modelRegistry?.authStorage;
+    if (credentials?.close) credentials.close();
+    else fallbackCredentials?.close();
+  }
 }
 
 export async function cleanupOmpTurn(

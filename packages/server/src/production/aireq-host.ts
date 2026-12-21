@@ -28,7 +28,7 @@ import { type HostDefinition, type ProductionOptions, runProduction } from "./ho
 import { sessionModelService } from "./model-selection.js";
 import { OmpEngine } from "./omp.js";
 import { registerProductionPlatformServices } from "./platform-services.js";
-import { publishedFileResponse } from "./published-files.js";
+import { publishedFilePreviewResponse, publishedFileResponse } from "./published-files.js";
 
 export const aireqHost: HostDefinition = {
   configure(config) {
@@ -105,6 +105,7 @@ export const aireqHost: HostDefinition = {
     const server = createAIReqHttpServer(services, {
       ...http,
       downloadPublishedFile: (id) => publishedFileResponse(store, id),
+      previewPublishedFile: (id) => publishedFilePreviewResponse(store, id),
       discussionDirectory: config.discussionDirectory,
       discussionServices,
       webProxyToken,

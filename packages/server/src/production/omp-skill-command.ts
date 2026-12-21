@@ -56,6 +56,7 @@ export interface OmpInputSession {
       streamingBehavior?: SkillPromptOptions["streamingBehavior"];
       queueChipText: string;
       queueOnly?: boolean;
+      isStillCurrent?: () => boolean;
       onPromptQueued?: OnPromptQueued;
     },
   ): Promise<boolean>;
@@ -100,6 +101,7 @@ async function submitOmpSkillCommand(
   name: string,
   input: OmpInput,
   assertCurrent: () => void,
+  isStillCurrent: () => boolean,
   onPromptQueued?: OnPromptQueued,
 ): Promise<void> {
   // Admission used the Web catalogue; invocation must use the actual session's skill.
@@ -128,8 +130,8 @@ async function submitOmpSkillCommand(
     built.message,
     // A foreground send must start now or fail; only a steer may enter the native queue.
     onPromptQueued
-      ? { ...built.options, queueOnly: true, onPromptQueued }
-      : { queueChipText: built.options.queueChipText },
+      ? { ...built.options, queueOnly: true, isStillCurrent, onPromptQueued }
+      : { queueChipText: built.options.queueChipText, isStillCurrent },
   );
   if (!accepted) {
     throw Object.assign(new Error("OMP 未交付技能命令。"), { publicMessage: true });
@@ -163,8 +165,13 @@ export class OmpInputDispatch {
     const foreground = { delivered: false, onDelivered: onSkillDelivered };
     this.#foregroundSkill = foreground;
     try {
-      await submitOmpSkillCommand(this.sdk, this.session, input.skillName, input, () =>
-        this.signal.throwIfAborted(),
+      await submitOmpSkillCommand(
+        this.sdk,
+        this.session,
+        input.skillName,
+        input,
+        () => this.signal.throwIfAborted(),
+        () => !this.signal.aborted,
       );
       if (!foreground.delivered) throw new Error("OMP 未交付技能命令。");
     } finally {
@@ -205,6 +212,7 @@ export class OmpInputDispatch {
         if (!isCurrent() || !this.session.isStreaming)
           throw new Error("OMP 会话已结束可引导状态。");
       },
+      () => !this.signal.aborted && isCurrent() && this.session.isStreaming === true,
       onPromptQueued,
     );
   }

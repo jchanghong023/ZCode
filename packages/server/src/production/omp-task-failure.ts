@@ -17,7 +17,7 @@ export function taskFailureReason(id: string, value: unknown): SubagentRow["fail
     return "invalidResult";
   if (
     line &&
-    /^(?:No (?:available )?model (?:found|available|configured)|Model (?:not found|unavailable):)/i.test(
+    /^(?:No (?:available )?model (?:found|available|configured)|Model (?:not found|unavailable):|Could not restore model\b)/i.test(
       line,
     )
   )
@@ -39,8 +39,21 @@ export function deliveredTaskErrorLine(id: string, content: unknown): string | u
             .map((block) => block.text)
             .join("\n")
         : "";
-  const results = text.matchAll(
-    /^<task-result id="([^"]+)" [^>\r\n]*status="failed(?: \(exit \d+\))?"[^>\r\n]*>\r?\n<output>\r?\n([^\r\n]+)/gm,
+  // SDK 失败块可能带 meta/error/preview 或 output，不能假设 output 紧跟起始标签。
+  const blocks = text.matchAll(
+    /<task-result\b([^>]*)>([\s\S]*?)(?:<\/task-result>|(?=<task-result\b)|$)/g
   );
-  for (const match of results) if (match[1] === id) return match[2];
+  for (const match of blocks) {
+    const attributes = match[1] ?? "";
+    const blockId = /\bid="([^"]+)"/.exec(attributes)?.[1];
+    const status = /\bstatus="([^"]+)"/.exec(attributes)?.[1];
+    if (blockId !== id || !status || !/^failed(?: \(exit \d+\))?$/.test(status)) continue;
+    const body = match[2] ?? "";
+    const error = /<error>([\s\S]*?)<\/error>/.exec(body)?.[1];
+    const errorLine = error?.replace(/^\r?\n/, "").split(/\r?\n/, 1)[0];
+    if (errorLine) return errorLine;
+    const output = /<(output|preview)\b[^>]*>([\s\S]*?)<\/\1>/.exec(body)?.[2];
+    const outputLine = output?.replace(/^\r?\n/, "").split(/\r?\n/, 1)[0];
+    if (outputLine) return outputLine;
+  }
 }

@@ -47,12 +47,14 @@ beforeEach(() => {
       discussionServices: new ServiceCollection(),
       discussionDirectory: "unused",
       downloadPublishedFile: async () => undefined,
+      previewPublishedFile: async () => undefined,
       webProxyToken: "test-only-proxy-value",
     });
     const teamListener = listener;
     createChatHttpServer(new ServiceCollection(), {
       port: 0,
       downloadPublishedFile: async () => undefined,
+      previewPublishedFile: async () => undefined,
     });
     chatListener = listener;
     listener = teamListener;

@@ -336,6 +336,7 @@ it("恢复保存的电脑时按设备标识定位，下载只使用握手完成�
   expect(fixture.external).toHaveBeenCalledWith(
     "http://192.168.1.22:9335/api/v1/chat/files/%E6%8A%A5%E5%91%8A%2F2026%20%231",
   );
+  expect(chat().publishedFilePreviewUrl?.("report")).toBeUndefined();
   connection.abort();
   await expect(download("report")).rejects.toThrow("未连接到聊天服务器");
   expect(fixture.external).toHaveBeenCalledOnce();

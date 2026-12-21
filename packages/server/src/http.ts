@@ -287,6 +287,7 @@ export interface HttpServerOptions extends StaticAssetOptions {
   host?: string;
   port?: number;
   downloadPublishedFile: (id: string) => Promise<Response | undefined>;
+  previewPublishedFile: (id: string) => Promise<Response | undefined>;
   isDraining?: () => boolean;
 }
 
@@ -318,11 +319,20 @@ export function createHttpServer<Data extends ConnectionData>(options: HttpServe
     return c.json({ code: 0, data: { configs: { feedbackUrl: localAppConfig } } });
   });
 
+  const publishedFileId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
   app.get("/api/v1/chat/files/:id", async (c) => {
     const id = c.req.param("id");
-    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) || new URL(c.req.url).search)
+    if (!publishedFileId.test(id) || new URL(c.req.url).search)
       return c.text("下载地址无效。", 400);
     return (await options.downloadPublishedFile(id)) ?? c.text("文件不存在或已不可用。", 404);
+  });
+
+  app.get("/api/v1/chat/files/:id/preview", async (c) => {
+    const id = c.req.param("id");
+    if (!publishedFileId.test(id) || new URL(c.req.url).search)
+      return c.text("预览地址无效。", 400);
+    return (await options.previewPublishedFile(id)) ?? c.text("文件不存在或已不可用。", 404);
   });
 
   app.post("/api/v1/telemetry/events", async (c) => {

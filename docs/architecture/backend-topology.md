@@ -147,7 +147,7 @@ AIReq Linux x64 离线 ZIP（内嵌 OMP SDK `19.8.6`、Bun `1.5.0`）已在 Cent
 
 - AIReq 在本区 SQLite 持久化材料、版本、角色和配置；模型目录来自 OMP 投影。需求、方案讨论与评审使用真实 OMP 执行，记录在本区 `omp-sessions/aireq/` 下；自由讨论使用独立团队作用域和 `omp-sessions/discussion/`，固定工作目录 `discussion/`，通过工号连接下的团队会话公开方法恢复、续写和停止，不读取或混入个人 TUI 历史。团队记录按操作者归因，切换区域不会串用。
 - 原生会话提供握手、快照、增量、分页、命令决定查询、草稿退回确认与附件事务。Web 与宿主按当前执行目标和规则引导执行，将尚未交付的输入退回原发送者草稿；窗口关闭或设备断开不取消已接纳的后台任务。思考、Todo 和子代理记录来自 OMP 实际执行；Web 不公开桌面 Agent 进程或独立会话生命周期控制。既有技能由原生会话或工作区的 OMP 目录提供，Web 不提供私有制作、预览及发布流程。
-- 文件交付是普通聊天的工具扩展：宿主只在 OMP Chat 和 AIReq 自由讨论的根会话通过 OMP SDK 注册 `publish_file` 与交付指令，需求、方案和评审不加载该工具。原生会话服务按产品实例和会话保存不可变副本并登记归属，Web 只投影文件名、大小和发布标识，从 `GET /api/v1/chat/files/{id}` 下载；删除会话立即删除该会话副本，链接与重启后失效，不影响源文件、其他会话副本或已下载文件。OMP Chat 保留团队模式、个人角色与提供商额度界面；AIReq 不提供这些个人入口，团队全局模型与提供商配置只允许管理员按版本读写，普通成员只能临时切换当前会话模型。
+- 文件交付是普通聊天的工具扩展：宿主只在 OMP Chat 和 AIReq 自由讨论的根会话通过 OMP SDK 注册 `publish_file` 与交付指令，需求、方案和评审不加载该工具。原生会话服务按产品实例和会话保存不可变副本并登记归属，Web 只投影文件名、大小、发布标识和实际字节对应的受支持位图类型，从 `GET /api/v1/chat/files/{id}` 下载；受支持的已发布图片由网页经 `GET /api/v1/chat/files/{id}/preview` 直接显示，非图片、SVG 与安卓 App 仅保留下载。删除会话立即删除该会话副本，链接与重启后失效，不影响源文件、其他会话副本或已下载文件。OMP Chat 保留团队模式、个人角色与提供商额度界面；AIReq 不提供这些个人入口，团队全局模型与提供商配置只允许管理员按版本读写，普通成员只能临时切换当前会话模型。
 
 ### 定版交接与红区依据
 
@@ -166,6 +166,7 @@ AIReq Linux x64 离线 ZIP（内嵌 OMP SDK `19.8.6`、Bun `1.5.0`）已在 Cent
 | `/ws/chat` | 仅 OMP Chat 注册；校验 UUID `clientId`；不校验部署令牌，仅限个人聊天公开方法，不按用户或网络来源准入，使用同一二进制协议 |
 | `GET /api/v1/client/configs`    | 兼容 HTTP 接口，独立于 RPC 配置服务，当前 Web 不消费。读取 [`config/default.json`](../../config/default.json)，以 `Cache-Control: no-store` 返回 `{code:0,data:{configs:{feedbackUrl:…}}}`；不要求认证 |
 | `GET /api/v1/chat/files/{id}`   | 按本产品实例与会话副本标识下载单个已发布文件，返回原文件名、字节长度和附件内容，不缓存；不接受磁盘路径，不要求登录；会话删除后返回 404。双端口开发使用网页 `/api` 代理，成品单端口同源访问 |
+| `GET /api/v1/chat/files/{id}/preview` | 按同一发布标识和副本校验内联返回 PNG、JPEG、GIF、WebP、BMP 或 AVIF 图片，`Content-Type` 取实际字节类型，`Content-Disposition: inline`，不缓存；非图片返回 415，非法标识或查询返回 400，缺失、不完整或会话删除后返回 404；不接受磁盘路径，不要求登录 |
 | `POST /api/v1/telemetry/events` | 严格 shared `ui`／`arms` 信封；清洗副本交诊断后返回 202 空响应；非法 JSON／字段 400，内部失败安全 500；不要求认证 |
 | 静态托管                        | 配置 staticRoot 后启用；HTML `no-cache`，带内容哈希 assets 一年 immutable，其他资源重新校验；支持 HEAD、br/gzip/identity 与 `Vary: Accept-Encoding` |
 | SPA fallback                    | 不覆盖 `/api/` 或 `/ws` 及其子路由；拒绝 `chat` 旧路径、目录穿越、盘符路径及 `.map`；没有可接受编码返回 406 |

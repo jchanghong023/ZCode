@@ -39,6 +39,7 @@ function fakeSettings(): OmpRoleSettings {
       if (value === undefined) values.delete(role);
       else values.set(role, value);
     },
+    setSessionModelPreset: vi.fn(),
     getGlobalSettings: () => ({ disabledProviders: [] }),
     flush: async () => {},
     cancelPendingSaves: () => {},
@@ -76,6 +77,7 @@ function makeHarness() {
         // provider-usage registry 形状（同一对象）。
         getProviderBaseUrl: () => undefined,
         authStorage: {
+          close: state.authClose,
           credentials: {
             revalidate: async () => {},
             snapshot: () => ({ credentials: [] }),
@@ -104,6 +106,10 @@ function makeHarness() {
     },
     SessionManager: { inMemory: vi.fn(() => sessionManager) },
     loadSessionSettings: vi.fn(async () => settings),
+    bindSessionModelPreset: vi.fn((target: OmpRoleSettings) =>
+      target.setSessionModelPreset({ preset: "default" }),
+    ),
+    createAuthStorageSettingsSync: vi.fn(),
     createAgentSession,
     discoverAuthStorage: vi.fn(async () => ({ close: state.authClose })),
     getSupportedEfforts: (model: Model) => (model.reasoning ? ["low", "high"] : []),
@@ -153,7 +159,7 @@ afterEach(() => {
 it("probe：会话参数、设置加载、dispose 与结果透传；mtime 未变不重复 invalidate", async () => {
   const { sdk, state, settings } = makeHarness();
   const models = new OmpModels(sdk);
-  const result = await models.probe("/work", "op", (session) => session.model?.id, true, {
+  const result = await models.probe("/work", "op", (session) => session.model?.id, {
     smol: "p/m2",
   });
   expect(result).toBe("m1");
@@ -163,10 +169,14 @@ it("probe：会话参数、设置加载、dispose 与结果透传；mtime 未变
   expect(createOptions.cwd).toBe("/work");
   expect(createOptions.agentId).toBe("zcode-probe-sess-42");
   expect(createOptions.settings).toBe(settings);
-  expect(createOptions.bindProcessState).toBe(true);
+  expect(createOptions.bindProcessState).toBe(false);
   expect(createOptions.enableMCP).toBe(false);
   expect(createOptions.enableLsp).toBe(false);
   expect(sdk.loadSessionSettings).toHaveBeenCalledWith("/work", { smol: "p/m2" });
+  expect(sdk.bindSessionModelPreset).toHaveBeenCalledWith(settings);
+  expect(settings.setSessionModelPreset).toHaveBeenCalledWith({ preset: "default" });
+  expect(sdk.discoverAuthStorage).toHaveBeenCalledTimes(1);
+  expect(state.authClose).toHaveBeenCalledTimes(1);
   expect(sdk.ModelsConfigFile.invalidate).toHaveBeenCalledTimes(1);
 
   await models.probe("/work", "op", () => "again");
@@ -177,7 +187,7 @@ it("probe：会话参数、设置加载、dispose 与结果透传；mtime 未变
   expect(sdk.ModelsConfigFile.invalidate).toHaveBeenCalledTimes(2);
 });
 
-it("probe：创建失败原样抛出并记录阶段；非 provider-usage 操作不打开 authStorage", async () => {
+it("probe：创建失败原样抛出并记录阶段；已打开的 authStorage 被关闭", async () => {
   const { sdk, state } = makeHarness();
   state.createError = new Error("create exploded");
   const models = new OmpModels(sdk);
@@ -185,14 +195,15 @@ it("probe：创建失败原样抛出并记录阶段；非 provider-usage 操作�
     "create exploded",
   );
   expect(state.disposeCalls).toBe(0);
-  expect(sdk.discoverAuthStorage).not.toHaveBeenCalled();
+  expect(sdk.discoverAuthStorage).toHaveBeenCalledTimes(1);
+  expect(state.authClose).toHaveBeenCalledTimes(1);
   expect(capturedStages).toContain("create-probe-session");
 });
 
 it("probe provider-usage：打开带 usageLogger 的 authStorage，dispose 后关闭；read 抛错时也关闭", async () => {
   const { sdk, state } = makeHarness();
   const models = new OmpModels(sdk);
-  await models.probe("/work", "provider-usage", () => "ok", false);
+  await models.probe("/work", "provider-usage", () => "ok");
   expect(sdk.discoverAuthStorage).toHaveBeenCalledWith(
     undefined,
     expect.objectContaining({
@@ -203,14 +214,9 @@ it("probe provider-usage：打开带 usageLogger 的 authStorage，dispose 后�
   expect(state.authClose).toHaveBeenCalledTimes(1);
 
   await expect(
-    models.probe(
-      "/work",
-      "provider-usage",
-      () => {
-        throw new Error("read exploded");
-      },
-      false,
-    ),
+    models.probe("/work", "provider-usage", () => {
+      throw new Error("read exploded");
+    }),
   ).rejects.toThrow("read exploded");
   expect(state.authClose).toHaveBeenCalledTimes(2);
   expect(state.disposeCalls).toBe(2);
@@ -220,7 +226,7 @@ it("probe：创建失败时已打开的 authStorage 被关闭；dispose 失败�
   const { sdk, state } = makeHarness();
   const models = new OmpModels(sdk);
   state.createError = new Error("create exploded");
-  await expect(models.probe("/work", "provider-usage", () => 1, false)).rejects.toThrow(
+  await expect(models.probe("/work", "provider-usage", () => 1)).rejects.toThrow(
     "create exploded",
   );
   expect(state.authClose).toHaveBeenCalledTimes(1);
@@ -348,6 +354,41 @@ it("getSessionModelLevels：无覆盖时 effective 即 inherited；有 roleModel
     thought: "low",
   });
   expect(sdk.loadSessionSettings).toHaveBeenLastCalledWith("/work", {});
+});
+
+it("discover 并发切换目录分别探测，迟到结果不覆盖当前目录默认模型", async () => {
+  const { sdk, state, createAgentSession } = makeHarness();
+  const original = createAgentSession.getMockImplementation()!;
+  const first = Promise.withResolvers<{ session: Session }>();
+  createAgentSession.mockImplementationOnce(() => first.promise);
+  const models = new OmpModels(sdk);
+  const one = models.discover("/one", setOmpDefaultModel);
+  await vi.waitFor(() => expect(createAgentSession).toHaveBeenCalledTimes(1));
+  state.model = m2;
+  await expect(models.discover("/two", setOmpDefaultModel)).resolves.toBeUndefined();
+  expect(createAgentSession).toHaveBeenCalledTimes(2);
+  expect(readOmpDefaultModel()).toMatchObject({ providerId: "p", modelId: "m2" });
+  state.model = m1;
+  first.resolve(await original({}));
+  await expect(one).resolves.toBeUndefined();
+  expect(readOmpDefaultModel()).toMatchObject({ providerId: "p", modelId: "m2" });
+  expect(models.chatDefaultConfig("/one")).toMatchObject({ provider: "p", model: "m1" });
+  expect(models.chatDefaultConfig("/two")).toMatchObject({ provider: "p", model: "m2" });
+});
+
+it("discover 迟到失败不删除期间已刷新的目录缓存", async () => {
+  const { sdk, createAgentSession } = makeHarness();
+  const pending = Promise.withResolvers<{ session: Session }>();
+  createAgentSession.mockImplementationOnce(() => pending.promise);
+  const models = new OmpModels(sdk);
+  setOmpDefaultModel({ providerId: "p", modelId: "m2", reasoning: "default" });
+  const discover = models.discover("/work", setOmpDefaultModel);
+  await vi.waitFor(() => expect(createAgentSession).toHaveBeenCalledTimes(1));
+  await expect(models.refreshSessionModelCatalogue("/work")).resolves.toBe(true);
+  expect(models.chatDefaultConfig("/work")).toMatchObject({ provider: "p", model: "m1" });
+  pending.reject(new Error("late probe failure"));
+  await expect(discover).resolves.toBeUndefined();
+  expect(models.chatDefaultConfig("/work")).toMatchObject({ provider: "p", model: "m1" });
 });
 
 it("getView 在 discover 后投影目录与偏好选择；getModelLevels 委托 chatModels", async () => {

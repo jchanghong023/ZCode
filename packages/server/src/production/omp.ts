@@ -2,7 +2,7 @@ import { modelUnavailable, SkillCatalogueUnavailable } from "./omp-errors.js";
 import { mkdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 
-import type { OmpTurn, OmpTeamResult } from "./omp-turn.js";
+import type { ActiveSession, OmpTurn, OmpTeamResult, TeamCommands } from "./omp-turn.js";
 import type { SkillSummary } from "@zcode/shared";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
@@ -26,18 +26,26 @@ import { sameJournal } from "./omp-child-journal.js";
 import { ompPublishFileTool, PUBLISH_FILE_PROMPT } from "./omp-published-file.js";
 import { OmpReviews } from "./omp-review-engine.js";
 import type { OmpReviewRequest } from "./omp-review.js";
-import { enterNativeDocumentMode } from "./omp-document-mode.js";
+import { prepareDocumentMode } from "./omp-document-mode.js";
 import { OmpChatRates } from "./omp-rates.js";
+import { createOmpSessionWithCredentials } from "./omp-session-credentials.js";
 import {
   bindOmpStoredInputs,
   cleanupOmpTurn,
+  disposeOmpSession,
   logOmpOperation,
   logTeamCommandIssue,
   observeOmpTurnUsage,
+  shouldRetainAireqOwner,
   turnFailure,
   type TurnDiagnostic,
 } from "./omp-runtime-observations.js";
-import type { OmpSessionCommands, OmpSessionManager, SdkModules, Session } from "./omp-sdk.js";
+import type {
+  OmpRoleSettings,
+  OmpSessionManager,
+  SdkModules,
+  Session,
+} from "./omp-sdk.js";
 import {
   OmpInputDispatch,
   ompSkillSummaries,
@@ -71,17 +79,6 @@ function transcriptParentKey(scope: OmpTurn["scope"], sessionId: string, turnId:
 }
 
 export type { OmpModelCatalogue } from "./omp-chat-model-levels.js";
-interface ActiveSession {
-  switching?: Promise<void>;
-  session: Session;
-  input: OmpInputDispatch;
-  turn: Pick<OmpTurn, "scope" | "transcriptParent" | "signal">;
-  userMessages?: Map<object | string, NonNullable<OmpTurn["onUserMessageStored"]>>;
-}
-type TeamCommands = {
-  commands: OmpSessionCommands;
-  confirmExit?: () => boolean;
-};
 
 export class OmpEngine {
   readonly models: OmpModels;
@@ -179,7 +176,7 @@ export class OmpEngine {
 
   resetDiscussionJournal(sessionId: string): (() => void) | undefined {
     const key = JSON.stringify(["aireq", sessionId, null]);
-    if (this.activity.hasTurn(key)) return;
+    if (this.activity.hasTurn(key) || this.hasBackgroundWork("aireq", sessionId)) return;
     const release = resetDiscussionJournal(this.store, this.subagents, key, (error) =>
       turnFailure({ scope: "aireq" }, "reset-discussion", "cleanup", error),
     );
@@ -384,11 +381,16 @@ export class OmpEngine {
       await owner.closing;
       owner = this.subagents.getOwner(turn.key);
     }
+    const keepAireqOwner = shouldRetainAireqOwner(
+      owner,
+      turn,
+      this.sdk.AgentRegistry?.global(),
+    );
     if (owner) this.subagents.resumeTurn(owner, turn);
     if (
       owner &&
-      // AIReq 按本次指令和工作目录建立父回合，沿用原会话日志。
-      (owner.scope === "aireq" ||
+      // AIReq 通常按本次指令重建父会话以应用新配置；有后台工作时保留原会话，避免取消 scout/scan。
+      ((owner.scope === "aireq" && !keepAireqOwner) ||
         owner.session.isDisposed ||
         owner.scope !== turn.scope ||
         owner.sessionId !== turn.transcriptParent?.sessionId ||
@@ -463,34 +465,46 @@ export class OmpEngine {
           prePromptLeaf = manager.getLeafId();
         const chatSessionId = turn.scope === "chat" ? turn.transcriptParent?.sessionId : undefined;
         const { customTools, appendSystemPrompt } = turn.options ?? {};
-        const settings =
-          turn.options?.settings ??
+        const settings: OmpRoleSettings =
+          (turn.options?.settings as OmpRoleSettings | undefined) ??
           (await this.sdk.loadSessionSettings(turn.cwd, turn.roleModels ?? {}));
-        state.stage = "create-session";
-        ({ session, eventBus, subagentEventBus: bus } = await this.sdk.createAgentSession({
-          ...turn.options,
-          ...(chatSessionId && {
-            customTools: [
-              ...(Array.isArray(customTools) ? customTools : []),
-              ompPublishFileTool(
-                this.store,
-                chatSessionId,
-                turn.cwd,
-                () => session.messages,
-                turn.canPublishFile,
-              ),
-            ],
-            appendSystemPrompt:
-              typeof appendSystemPrompt === "string" && appendSystemPrompt
-                ? `${appendSystemPrompt}\n\n${PUBLISH_FILE_PROMPT}`
-                : PUBLISH_FILE_PROMPT,
-          }),
-          cwd: turn.cwd,
-          sessionManager: manager,
-          settings,
-          // Keep each root addressable in the shared registry, including after journal reopen.
-          agentId: `zcode-${turn.scope}-${manager.getSessionId()}`,
-        }));
+        ({ session, eventBus, subagentEventBus: bus } = await createOmpSessionWithCredentials(
+          this.sdk,
+          {
+            cwd: turn.cwd,
+            settings,
+            setStage: (stage) => {
+              state.stage = stage;
+            },
+            create: (authStorage) =>
+              this.sdk.createAgentSession({
+                ...turn.options,
+                ...(chatSessionId && {
+                  customTools: [
+                    ...(Array.isArray(customTools) ? customTools : []),
+                    ompPublishFileTool(
+                      this.store,
+                      chatSessionId,
+                      turn.cwd,
+                      () => session.messages,
+                      turn.canPublishFile,
+                    ),
+                  ],
+                  appendSystemPrompt:
+                    typeof appendSystemPrompt === "string" && appendSystemPrompt
+                      ? `${appendSystemPrompt}\n\n${PUBLISH_FILE_PROMPT}`
+                      : PUBLISH_FILE_PROMPT,
+                }),
+                cwd: turn.cwd,
+                sessionManager: manager,
+                settings,
+                ...(authStorage && { authStorage }),
+                // Keep each root addressable in the shared registry, including after journal reopen.
+                agentId: `zcode-${turn.scope}-${manager.getSessionId()}`,
+              }),
+            onCleanupError: (cause) => turnFailure(turn, operation, "close-session", cause),
+          },
+        ));
       } catch (error) {
         if (!turn.signal.aborted) turnFailure(turn, operation, state.stage, error);
         state.logged = true;
@@ -516,11 +530,12 @@ export class OmpEngine {
     const nativeId = manager.getHeader()?.id;
     owner ??= this.subagents.trackOwner(turn, session, bus, allocatedFile, nativeId);
     // 观察器与原生会话同寿命；前台回合结束、重新输入时仍需保留后台代理的登记。
-    let chatRates = owner?.chatRates;
-    if (turn.scope === "chat" && eventBus) {
-      chatRates = new OmpChatRates(this.sdk, session, eventBus, bus);
-      if (owner) owner.chatRates = chatRates;
-    }
+    const chatRates =
+      owner?.chatRates ??
+      (turn.scope === "chat" && eventBus
+        ? new OmpChatRates(this.sdk, session, eventBus, bus)
+        : undefined);
+    if (owner && chatRates) owner.chatRates = chatRates;
     let prompted = false;
     const sharedWriter =
       source && allocatedFile && nativeId && turn.onSharedFile
@@ -546,9 +561,9 @@ export class OmpEngine {
     const { publish: publishUsage, trackProjection } = observeOmpTurnUsage(
       turn, this.sdk, session, manager, stream, owner, chatRates, allocatedFile, nativeId,
     );
-    const unsubscribeSubagents = turn.onSubagent
-      ? bus?.on("task:subagent:lifecycle", turn.onSubagent)
-      : undefined;
+    // Owner 保留期间由 OmpSubagents 的生命周期监听持续转发；没有 owner 时随回合清理。
+    const unsubscribeSubagents =
+      turn.onSubagent && !owner ? bus?.on("task:subagent:lifecycle", turn.onSubagent) : undefined;
     let foregroundPrompt = false;
     let pendingUserMessage = turn.onUserMessageStored;
     let onTeamTaskDelivered = turn.onTeamTaskDelivered;
@@ -722,15 +737,15 @@ export class OmpEngine {
       }
       if (turn.workMode) {
         state.stage = "enter-document-mode";
-        const { signal } = turn;
-        session.setClientBridge?.({
-          capabilities: {},
-          get deferAgentInitiatedTurns() {
-            return !foregroundPrompt || !session.isStreaming || signal.aborted;
-          },
-        });
-        leaveDocumentMode = await enterNativeDocumentMode(this.sdk, session, turn.workMode, signal);
-        if (owner) owner.documentMode = new OmpDocumentModeLease(leaveDocumentMode);
+        leaveDocumentMode = await prepareDocumentMode(
+          this.sdk,
+          session,
+          turn.workMode,
+          turn.signal,
+          () => foregroundPrompt,
+          Boolean(owner?.documentMode),
+        );
+        if (owner && leaveDocumentMode) owner.documentMode = new OmpDocumentModeLease(leaveDocumentMode);
       }
       publishUsage();
       // 进入文档模式和持久化都会等待 I/O；停止可能已在等待期间完成，不能再启动旧输入。
@@ -813,7 +828,7 @@ export class OmpEngine {
             try {
               await leaveDocumentMode?.();
             } finally {
-              await session.dispose();
+              await disposeOmpSession(session);
             }
           }
         } finally {

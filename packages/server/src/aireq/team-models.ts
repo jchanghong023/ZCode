@@ -135,7 +135,7 @@ export class AIReqTeamModelSettings {
   }
 
   private probe<T>(read: (session: Session) => T | Promise<T>): Promise<T> {
-    return this.models.probe(this.cwd, "team-model-settings", read, false);
+    return this.models.probe(this.cwd, "team-model-settings", read);
   }
 
   private async report<T>(operation: "read" | "update", run: () => Promise<T>): Promise<T> {

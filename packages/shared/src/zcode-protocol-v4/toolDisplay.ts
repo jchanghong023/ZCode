@@ -102,12 +102,29 @@ export const knowledgeFetchDisplaySchema = z
   })
   .strict();
 
+/** 网页可直接内联显示的已发布位图类型；不含可执行脚本的 SVG 或浏览器不支持的格式。 */
+export const publishedImageMediaTypes = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/bmp",
+  "image/avif",
+] as const;
+
+export type PublishedImageMediaType = (typeof publishedImageMediaTypes)[number];
+
+export function isPublishedImageMediaType(value: string): value is PublishedImageMediaType {
+  return (publishedImageMediaTypes as readonly string[]).includes(value);
+}
+
 export const publishedFileDisplaySchema = z
   .object({
     kind: z.literal("published_file"),
     id: z.uuid(),
     name: z.string().min(1),
     size: z.number().int().nonnegative(),
+    mediaType: z.enum(publishedImageMediaTypes).optional(),
   })
   .strict();
 
