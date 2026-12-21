@@ -2,8 +2,8 @@
   "name": "zcode",
   "version": "0.0.1",
   "productVersions": {
-    "aireq": "0.1.0",
-    "omp-chat": "0.2.0"
+    "aireq": "0.1.1",
+    "omp-chat": "0.2.1"
   },
   "private": true,
   "license": "Apache-2.0",

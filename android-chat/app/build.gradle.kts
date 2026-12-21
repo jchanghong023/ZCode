@@ -42,7 +42,7 @@ android {
         applicationId = "com.zcode.chat"
         minSdk = 24
         targetSdk = 36
-        versionCode = 19
+        versionCode = 20
         versionName = ompChatVersion.get()
     }
 

@@ -19,13 +19,13 @@ description: 构建、安装、维护和验证 Windows x64 的 AIReq 与 OMP Cha
 安装程序无参数运行打开图形界面；带命令运行不弹窗，始终向标准输出打印 JSON（也可加 `--json`），不等待交互。把 `$setup` 换成本产品的安装 EXE 路径：
 
 ```powershell
-$setup = ".\aireq-0.1.0-windows-x64-setup.exe"
+$setup = ".\aireq-0.1.1-windows-x64-setup.exe"
 # AIReq 首次安装（以下两种环境二选一）：默认公司环境；--root 可省略，默认 AIReq 环境变量或 ~/.aireq
 & $setup install --root "C:\AIReq 数据" --json
 # AIReq 家庭测试：一次安装，分别管理黄红两区，端口默认 9336 / 9436
 & $setup install --root "C:\AIReq 家庭数据" --mode home --json
 # OMP Chat 首次安装：不接受 --mode；默认根为环境变量或 ~/.omp-chat
-$setup = ".\omp-chat-0.2.0-windows-x64-setup.exe"
+$setup = ".\omp-chat-0.2.1-windows-x64-setup.exe"
 & $setup install --root "C:\OMP Chat 数据" --json
 & $setup status --root "C:\OMP Chat 数据" --json
 & $setup verify --json

@@ -188,18 +188,18 @@ Windows 只发布当前用户离线安装 EXE，不要求管理员权限，不�
 
 ```powershell
 # 首次安装：下面两条 AIReq 命令二选一，默认 company。--root 可省略，默认使用产品环境变量或 ~/.aireq、~/.omp-chat
-.\aireq-0.1.0-windows-x64-setup.exe install --root "C:\AIReq 数据"
-.\aireq-0.1.0-windows-x64-setup.exe install --root "C:\AIReq 家庭数据" --mode home
-.\omp-chat-0.2.0-windows-x64-setup.exe install
+.\aireq-0.1.1-windows-x64-setup.exe install --root "C:\AIReq 数据"
+.\aireq-0.1.1-windows-x64-setup.exe install --root "C:\AIReq 家庭数据" --mode home
+.\omp-chat-0.2.1-windows-x64-setup.exe install
 # 查询、验证离线载荷与 SDK、查看许可
-.\omp-chat-0.2.0-windows-x64-setup.exe status
-.\omp-chat-0.2.0-windows-x64-setup.exe verify
-.\omp-chat-0.2.0-windows-x64-setup.exe licenses
+.\omp-chat-0.2.1-windows-x64-setup.exe status
+.\omp-chat-0.2.1-windows-x64-setup.exe verify
+.\omp-chat-0.2.1-windows-x64-setup.exe licenses
 # 维护操作示例，按需选一条，不要顺序执行（可加 --root <已登记根>；--wait / --force 仅用于 upgrade、repair、uninstall 且互斥）
-.\aireq-0.1.0-windows-x64-setup.exe upgrade --wait
-.\aireq-0.1.0-windows-x64-setup.exe repair
-.\aireq-0.1.0-windows-x64-setup.exe uninstall
-.\aireq-0.1.0-windows-x64-setup.exe uninstall --purge-data
+.\aireq-0.1.1-windows-x64-setup.exe upgrade --wait
+.\aireq-0.1.1-windows-x64-setup.exe repair
+.\aireq-0.1.1-windows-x64-setup.exe uninstall
+.\aireq-0.1.1-windows-x64-setup.exe uninstall --purge-data
 ```
 
 - 命令形状：`install [--root <绝对路径>] [--mode company|home] | upgrade | repair | uninstall [--purge-data] | status | verify | licenses | --help`。`--mode` 仅 AIReq 首次安装接受，OMP Chat 不接受 `--mode`、`--zone`；维护命令的 `--root` 只用于核对已登记的数据根，不能改换位置。
@@ -239,7 +239,7 @@ Windows 只发布当前用户离线安装 EXE，不要求管理员权限，不�
 Linux x64 只发布 AIReq 公司红区离线 ZIP（`aireq-<版本>-linux-x64-red.zip`），必须在 **CentOS 7 x64、普通用户、无 root 权限**环境中运行。ZIP 解压到可执行目录即可使用，含 `aireq` 可执行文件与 `release.json`，不要求 sudo、Bun、Node.js、OMP TUI、Docker、图形桌面或系统组件，不写系统目录，也不注册系统服务。没有 Linux GUI，也不发布个人聊天或黄区发送端。
 
 ```bash
-unzip aireq-0.1.0-linux-x64-red.zip -d "$HOME/aireq-app"
+unzip aireq-0.1.1-linux-x64-red.zip -d "$HOME/aireq-app"
 "$HOME/aireq-app/aireq" --version
 "$HOME/aireq-app/aireq" --help
 # 前台运行（可观察启动和关闭；不要求安装）
