@@ -6,7 +6,6 @@ import { filterMentionItemsWithOptions } from "@/mentions/mentionSearch.js";
 import type {
   MentionCategoryResult,
   MentionItem,
-  SessionOpenTarget,
 } from "@/mentions/mentionTypes.js";
 import type { SessionMentionWorkspaceScope } from "@/mentions/mentionPanelRouting.js";
 import { getWorkspaceKey } from "@/lib/workspaceKey.js";
@@ -14,11 +13,6 @@ import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js"
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 type SessionMentionTask = Omit<WebProjectTree["tasks"][number], "projectId">;
-
-interface SessionMentionItem extends MentionItem {
-  /** 根因：最近 10×4 不覆盖较旧 TUI 会话；显式打开动作按候选原工作区定位，不写进 mention。 */
-  openSessionTarget: SessionOpenTarget;
-}
 
 function compareSessionTasks(left: SessionMentionTask, right: SessionMentionTask) {
   if (right.updatedAt !== left.updatedAt) return right.updatedAt - left.updatedAt;
@@ -35,7 +29,7 @@ function mapTaskToMentionItem(
   task: SessionMentionTask,
   provider: ZCodeProvider,
   untitledLabel: string,
-): SessionMentionItem {
+): MentionItem {
   const sessionId = task.taskId;
   // 历史标题可为空或只有会话标记，候选应和任务列表使用同一语言的回退文案。
   const label =
@@ -48,11 +42,6 @@ function mapTaskToMentionItem(
     value: sessionId,
     markdown: buildSessionMentionMarkdown(sessionId, label),
     keywords: [task.title, task.taskId, task.workspacePath, task.workspaceIdentity ?? "", provider],
-    openSessionTarget: {
-      sessionId,
-      workspacePath: task.workspacePath,
-      workspaceIdentity: task.workspaceIdentity,
-    },
   };
 }
 
@@ -60,7 +49,7 @@ function collectSessionMentionItems(
   tasks: SessionMentionTask[],
   provider: ZCodeProvider,
   untitledLabel: string,
-): SessionMentionItem[] {
+): MentionItem[] {
   const taskBySessionId = new Map<string, SessionMentionTask>();
   for (const task of tasks) {
     const sessionId = task.taskId;

@@ -6,7 +6,7 @@ import {
   type WebProjectService,
 } from "@zcode/services";
 import {
-  WEB_CHAT_AGENT_EVENTS,
+  FREE_DISCUSSION_AGENT_EVENTS,
   WEB_CHAT_AGENT_METHODS,
   type WebChatAgent,
 } from "@zcode/services/zcode-agent";
@@ -21,13 +21,12 @@ export interface ChatMentionSources {
     request: Parameters<WebFileService["searchWorkspaceFiles"]>[0] & {
       sessionId?: string;
       workspaceIdentity?: string;
-      historyProjectSessionId?: string;
     },
   ): ReturnType<WebFileService["searchWorkspaceFiles"]>;
   readSessionTree: WebProjectService["readTree"];
 }
 
-const agentMembers = new Set([...WEB_CHAT_AGENT_METHODS, ...WEB_CHAT_AGENT_EVENTS]);
+const agentMembers = new Set([...WEB_CHAT_AGENT_METHODS, ...FREE_DISCUSSION_AGENT_EVENTS]);
 const modelSelectionMembers = new Set(CHAT_MODEL_METHODS);
 
 export function chatServices(

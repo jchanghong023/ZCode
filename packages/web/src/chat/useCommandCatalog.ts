@@ -12,19 +12,13 @@ export function useCommandCatalog(
   workspacePath: string,
   workspaceIdentity: string | undefined,
   sessionId: string | undefined,
-  historyProjectSessionId: string | undefined,
 ) {
   const [catalog, setCatalog] = useState<{
     connection: AgentConnection;
     scope: string;
     commands: readonly ConversationCommandCatalogEntry[];
   }>();
-  const scope = JSON.stringify([
-    workspacePath,
-    workspaceIdentity,
-    sessionId,
-    historyProjectSessionId,
-  ]);
+  const scope = JSON.stringify([workspacePath, workspaceIdentity, sessionId]);
   useEffect(() => {
     if (!connection || !workspacePath) return;
     let active = true;
@@ -33,7 +27,6 @@ export function useCommandCatalog(
         workspacePath,
         workspaceIdentity,
         sessionId,
-        ...(historyProjectSessionId && { historyProjectSessionId }),
       })
       .then(({ commands }) => {
         if (!active) return;
@@ -49,7 +42,7 @@ export function useCommandCatalog(
     return () => {
       active = false;
     };
-  }, [connection, scope, workspacePath, workspaceIdentity, sessionId, historyProjectSessionId]);
+  }, [connection, scope, workspacePath, workspaceIdentity, sessionId]);
   return catalog?.connection === connection && catalog.scope === scope
     ? catalog.commands
     : emptyCommands;

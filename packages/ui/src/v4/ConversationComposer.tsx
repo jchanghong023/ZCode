@@ -406,7 +406,6 @@ export interface ConversationComposerProps {
    * 竖切多 pane 时由宿主传入 SessionPane.focused，仅焦点 pane 聚焦、后台 pane 不抢焦点。
    */
   autoFocusEnabled?: boolean;
-  /** 当前 composer 是否运行在手机 Web 远控壳中。 */
   workspacePath: string;
   workspaceIdentity?: string;
   remoteSessionId?: string;
@@ -549,13 +548,17 @@ function ConversationComposerImpl({
 }: ConversationComposerProps) {
   const remoteAvailable = useRemoteConversationAvailable();
   const sessionBoundInput = conversationCommands !== undefined;
+  const [loadedDraftToken, setLoadedDraftToken] = useState<symbol>();
   const [targetSelectionPending, setTargetSelectionPending] = useState(false);
   const targetSelectionPendingRef = useRef(false);
   const updateTargetSelectionPending = useCallback((pending: boolean) => {
     targetSelectionPendingRef.current = pending;
     setTargetSelectionPending(pending);
   }, []);
-  const disabled = readOnly || disabledProp || !remoteAvailable || targetSelectionPending;
+  // 回填在编辑器就绪后执行；不能让本作用域的输入先于回填而被旧草稿覆盖。
+  const draftRestoring = sessionBoundInput && loadedDraftToken !== composerDraftScopeToken;
+  const disabled =
+    readOnly || disabledProp || !remoteAvailable || targetSelectionPending || draftRestoring;
   const [previewText, setPreviewText] = useState("");
   const [previewExpanded, setPreviewExpanded] = useState(false);
   const previewMatches = Boolean(
@@ -657,9 +660,8 @@ function ConversationComposerImpl({
   const isMobileTextInputViewport = useIsMobileTextInputViewport();
   const primaryModifierPressed = usePrimaryFollowupModifier();
   const appleKeyboardPlatform = isAppleKeyboardPlatform();
-  // Enter 发送是主规格（web-agent-chat「Enter 发送，Shift + Enter 换行」）。仅未绑定会话的
-  // AIReq 在 streamingChoice 时让 Enter 换行，由「加入队列」按钮显式提交；手机个人 Chat 走
-  // ChatComposer，子对话输入器由 SessionPane 按手机视口单独关闭 Enter 发送。本组件不按视口改发送键。
+  // Enter 发送，Shift + Enter 换行。未绑定会话的 streamingChoice 由「加入队列」按钮
+  // 显式提交，Enter 保留换行。
   const enterSubmits = resolveChatEnterSubmits({
     preferEnterNewline: !sessionBoundInput && snapshot?.inputRouting.mode === "streamingChoice",
   });
@@ -912,7 +914,6 @@ function ConversationComposerImpl({
     refreshPromptHistory,
   };
 
-  const [loadedDraftToken, setLoadedDraftToken] = useState<symbol>();
   const [composing, setComposing] = useState(false);
   // scope 切换：先落旧 scope 草稿，再恢复新 scope（editorStateJson 优先，退纯文本）。
   useEffect(() => {
@@ -1668,7 +1669,8 @@ function ConversationComposerImpl({
   const interactionState = composerInteractionState({
     readOnly,
     offline: !remoteAvailable,
-    waiting: disabledProp || targetSelectionPending || (!draftMode && snapshot === null),
+    waiting:
+      disabledProp || targetSelectionPending || draftRestoring || (!draftMode && snapshot === null),
     blocked: runtimeBlocked,
     mode,
   });

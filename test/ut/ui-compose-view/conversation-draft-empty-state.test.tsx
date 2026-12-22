@@ -63,16 +63,6 @@ describe("getNextChatEmptyGreetingDelayMs", () => {
 });
 
 describe("resolveGreetingFontSizePx", () => {
-  it("always uses the compact 20px size for remote control", () => {
-    expect(
-      resolveGreetingFontSizePx({
-        availableWidthPx: 1000,
-        naturalTextWidthPx: 10,
-        compactForRemoteControl: true,
-      }),
-    ).toBe(20);
-  });
-
   it("uses the 30px maximum when the text fits or measurements are unusable", () => {
     expect(resolveGreetingFontSizePx({ availableWidthPx: 300, naturalTextWidthPx: 200 })).toBe(30);
     expect(resolveGreetingFontSizePx({ availableWidthPx: 200, naturalTextWidthPx: 200 })).toBe(30);
@@ -106,7 +96,7 @@ describe("resolveGreetingFontSizePx", () => {
 });
 
 describe("ConversationDraftEmptyState", () => {
-  function mount(props: { className?: string; compactForRemoteControl?: boolean } = {}) {
+  function mount(props: { className?: string } = {}) {
     return render(
       <ZCodeIntlProvider>
         <ConversationDraftEmptyState {...props} />
@@ -134,16 +124,6 @@ describe("ConversationDraftEmptyState", () => {
       vi.advanceTimersByTime(60_000);
     });
     expect(container.textContent).toContain("中午好呀，要不要先休息一下");
-  });
-
-  it("uses the fixed compact title style in remote-control mode", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(at(20, 0));
-    const { container } = mount({ compactForRemoteControl: true });
-    const greeting = container.querySelector('[data-v4-draft-greeting="true"]')!;
-    expect(greeting.className).toContain("text-xl/[1.2]");
-    expect(greeting.className).not.toContain("--v4-draft-greeting-font-size");
-    expect(greeting.textContent).toContain("晚上好呀，今天辛苦啦");
   });
 
   it("uses the measured font-size variable and accepts a custom className by default", () => {

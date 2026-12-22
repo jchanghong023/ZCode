@@ -263,8 +263,6 @@ export interface ConversationTimelineProps {
   rows: readonly ConversationRow[];
   /** 宿主可为消息与输入框提供同一内容列宽，默认沿用原生布局。 */
   contentWidthClassName?: string;
-  /** 手机远控窄屏允许整条会话 flex 链按抽屉宽度收缩；桌面布局保持原样。 */
-  compactForRemoteControl?: boolean;
   /** CLI 权威 queue 中等待 model-step 注入的 guide；只改变 renderer 落位。 */
   pendingGuides?: readonly QueueItem[];
   /** runtime memory 状态，只交给当前 live turn，不进入历史虚拟列表。 */
@@ -309,8 +307,6 @@ export interface ConversationTimelineProps {
   headerSlot?: ReactNode;
   /** 草稿态让 emptyState 与同一个 bottomDock 作为整体居中，不重挂 composer。 */
   centerEmptyStateWithDock?: boolean;
-  /** 窄屏/粗指针视口保留紧凑居中布局，不复用桌面草稿安全间距。 */
-  compactEmptyStateWithDock?: boolean;
   /** 右侧状态面板对消息列的布局模式；auto 由 conversation container query 裁决。 */
   summaryPanelLayout?: "none" | "auto" | "inline";
   sessionPhase?: SessionPhase;
@@ -341,7 +337,6 @@ export interface ConversationTimelineProps {
 function ConversationTimelineImpl({
   rows,
   contentWidthClassName: contentWidthOverride,
-  compactForRemoteControl = false,
   pendingGuides = EMPTY_PENDING_GUIDES,
   apiRetry = null,
   totalCount,
@@ -359,7 +354,6 @@ function ConversationTimelineImpl({
   emptyState,
   headerSlot,
   centerEmptyStateWithDock = false,
-  compactEmptyStateWithDock = false,
   summaryPanelLayout = "none",
   sessionPhase,
   scrollToBottomActionRef,
@@ -434,7 +428,6 @@ function ConversationTimelineImpl({
   // 只认「会话首轮」而不是「窗口首项」：前插更早历史时旧首项若丢掉 inset，阅读位置会跳 56px。
   const sessionStartAtTop = !headerSlot && !canLoadOlder && totalCount <= rows.length;
   const centeredEmptyLayout = centerEmptyStateWithDock && renderUnitCount === 0;
-  const responsiveCenteredEmptyLayout = centeredEmptyLayout && !compactEmptyStateWithDock;
   // 高频值经 ref 供稳定回调读取（不进依赖数组）。
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
@@ -965,7 +958,7 @@ function ConversationTimelineImpl({
     markProgrammaticScroll();
     // 草稿安全居中允许内容在低高度下向下溢出；若沿用真实会话吸底，
     // 顶部安全留白会被滚走。草稿始终展示顶部，真实会话继续吸底。
-    element.scrollTop = responsiveCenteredEmptyLayout ? 0 : element.scrollHeight;
+    element.scrollTop = centeredEmptyLayout ? 0 : element.scrollHeight;
     // 回读取钳制后的落点入账（浏览器会把赋值钳到最大可滚动距离）。
     lastObservedScrollTopRef.current = element.scrollTop;
     syncTurnNavigatorViewport(element);
@@ -974,7 +967,7 @@ function ConversationTimelineImpl({
     notifyScrollObserversAfterCommit(element);
   }, [
     cacheCurrentScrollMemoryState,
-    responsiveCenteredEmptyLayout,
+    centeredEmptyLayout,
     markProgrammaticScroll,
     notifyScrollObserversAfterCommit,
     syncTurnNavigatorViewport,
@@ -1240,7 +1233,7 @@ function ConversationTimelineImpl({
       saveCurrentScrollMemory();
     }
     // 只在 64px 顶边才补页时，用户会先撞到窗口边界再看到内容跳入；提前两个
-    // 视口预取，让桌面和手机 Web 共用的 renderer 在用户抵达边界前完成补页。
+    // 视口预取，在用户抵达边界前完成补页。
     const loadOlder = loadOlderRef.current;
     const triggerPx = historyPrefetchTriggerPx(element.clientHeight);
     if (
@@ -1704,11 +1697,9 @@ function ConversationTimelineImpl({
         // 透明 sticky 区会让长回复滑到代理栏下方；业务讨论用独立滚动视口裁剪正文。
         dockOutsideScroll
           ? "shrink-0 bg-background"
-          : responsiveCenteredEmptyLayout
+          : centeredEmptyLayout
             ? "mt-3 shrink-0"
-            : centeredEmptyLayout
-              ? "shrink-0"
-              : "sticky bottom-0",
+            : "sticky bottom-0",
       )}
     >
       <div
@@ -1746,7 +1737,6 @@ function ConversationTimelineImpl({
       ref={timelineRootRef}
       className={cn(
         "relative flex min-h-0 flex-1 flex-col",
-        compactForRemoteControl && "min-w-0",
         // 原先消息层的 mask 靠 scroll 回调追赶合成滚动，快速滚动会闪黑并漏字。
         // 底部留白由原生 overflow 裁剪，不让滚动时的遮罩覆盖文字。
         hasBottomDock && !centeredEmptyLayout && "pb-4",
@@ -1803,11 +1793,10 @@ function ConversationTimelineImpl({
         onWheel={handleWheel}
         className={cn(
           // 原生滚动条按内容高度动态出现时会缩窄会话视口，导致消息与 composer
-          // 横向跳动；稳定预留 gutter，让桌面与手机 Web 共用的滚动区宽度保持不变。
+          // 横向跳动；稳定预留 gutter，让滚动区宽度保持不变。
           // 只声明 overflow-y-auto 会让浏览器把横轴计算为 auto，宽内容会把
           // 整条 Conversation 撑出横向滚动；表格和代码块应由各自内部容器滚动。
           "min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable_both-edges] [--markdown-table-layout-left-inset:16px] [--markdown-table-layout-right-inset:16px] max-md:[--markdown-table-layout-left-inset:8px] max-md:[--markdown-table-layout-right-inset:8px]",
-          compactForRemoteControl && "min-w-0",
           // 修复原因：Conversation turn map 覆盖 timeline 左侧 48px；表格增强滚动如果仍按
           // 普通 16px 边距借位，会有 32px 落到 turn map 下方，必须把完整占用计入左边界。
           turnNavigatorQueryRowIds.size >= 2 &&
@@ -1819,13 +1808,11 @@ function ConversationTimelineImpl({
             // 固定高度断点会在窗口跨过临界值时让问候语与 composer 整组跳动。
             // 顶部留白按视口高度伸缩，输入框的位置不再受下方推荐列表高度影响；
             // 空间不足时顶部可收缩到底线，底部继续随内容自然排布。
-            responsiveCenteredEmptyLayout
+            centeredEmptyLayout
               ? // Bugfix 根因：动态修改原生窗口下限会把内容换行反馈到窗口拖动，产生阻尼；
                 // 容器保留固有最小高度，由外层 timeline 统一承接受限高度下的溢出内容。
                 "flex min-h-full flex-col items-center px-2 before:block before:min-h-[52px] before:w-full before:shrink before:basis-[29dvh] before:content-[''] after:block after:min-h-4 after:w-full after:flex-1 after:content-['']"
-              : centeredEmptyLayout
-                ? "flex min-h-full flex-col items-center justify-center gap-4 px-2"
-                : "flex min-h-full flex-col",
+              : "flex min-h-full flex-col",
           )}
           // session 切到 draft 时内容高度骤降，Chrome 会把子树里的
           // sticky composer 选作原生 scroll anchor，并在切回后覆盖 layout/RAF 恢复值。

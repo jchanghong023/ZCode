@@ -1,7 +1,4 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import { setServiceLogWriter } from "@zcode/services/logger";
@@ -14,7 +11,6 @@ import {
   logOmpParentCleanupFailure,
   logOmpScoutControlFailure,
   logOmpScoutFailure,
-  logTeamCommandIssue,
   observeOmpChildFailures,
   observeOmpTurnUsage,
   projectOmpChildModel,
@@ -79,7 +75,6 @@ const scoutTarget = (over: Partial<OmpSubagentTarget> = {}): OmpSubagentTarget =
     scope: "chat",
     sessionId: "sess-1",
     journal: { file: "/f.jsonl" },
-    tui: false,
     ...over,
   }) as OmpSubagentTarget;
 
@@ -112,17 +107,6 @@ describe("日志脱敏与回合失败", () => {
     expect(d.stage).toBe("open-journal");
     expect(d.error).toMatchObject({ kind: "Error" });
     expect(JSON.stringify(d)).not.toContain("/secret/path");
-  });
-
-  it("logTeamCommandIssue 失败与未改变两种 reason，且失败时带诊断错误", () => {
-    logTeamCommandIssue({} as OmpTurn, "team", "switch-team", true, "team exploded");
-    logTeamCommandIssue({} as OmpTurn, "team", "switch-team", false, "no change");
-    logTeamCommandIssue({} as OmpTurn, "team", "switch-team", undefined, "unknown");
-    expect(logs[0]!.details.reason).toBe("team-command-failed");
-    expect(logs[0]!.details.error).toBeDefined();
-    expect(logs[1]!.details.reason).toBe("team-state-unchanged");
-    expect(logs[1]!.details.error).toBeUndefined();
-    expect(logs[2]!.details.reason).toBe("team-state-unchanged");
   });
 });
 
@@ -309,13 +293,10 @@ function usageHarness(
     streamRate?: number;
     model?: { provider: string; id: string; name: string } | undefined;
     aborted?: boolean;
-    usageFile?: string;
   } = {},
 ) {
-  const onUsage = vi.fn();
-  const onBackgroundUsage = vi.fn();
-  const onSharedStatus = vi.fn<NonNullable<OmpTurn["onSharedStatus"]>>();
-  const sessionListeners: Array<(e: { type: string }) => void> = [];
+  const onUsage = vi.fn<(usage: SessionUsageState) => void>();
+  const onBackgroundUsage = vi.fn<(usage: SessionUsageState, nativeId: string) => void>();
   const session = {
     isDisposed: false,
     model:
@@ -329,23 +310,15 @@ function usageHarness(
     getPrewalkState: () => undefined,
     getGoalModeState: () => undefined,
     getVibeModeState: () => ({ enabled: over.vibeEnabled ?? false }),
-    subscribe: (fn: (e: { type: string }) => void) => {
-      sessionListeners.push(fn);
-      return () => {};
-    },
   } as unknown as Session;
   const managerState = {
-    file: (over.usageFile ?? "/sess.jsonl") as string | undefined,
+    file: "/sess.jsonl" as string | undefined,
     headerId: "native-1" as string | null,
   };
   const manager = {
     getSessionFile: () => managerState.file,
     getHeader: () => (managerState.headerId === null ? null : { id: managerState.headerId }),
     getUsageStatistics: () => ({ input: 10, output: 5, cacheRead: 30, cacheWrite: 0 }),
-    flush: async () => {},
-    getLeafId: () => "leaf-now",
-    getLeafEntry: () => undefined,
-    close: async () => {},
   } as unknown as OmpSessionManager;
   const sdk = {
     calculateTokensPerSecond: vi.fn(() => 7.5),
@@ -359,7 +332,6 @@ function usageHarness(
     signal: { aborted: over.aborted ?? false },
     onUsage,
     onBackgroundUsage,
-    onSharedStatus,
     transcriptParent: { sessionId: "sess-1", turnId: "turn-1" },
   } as unknown as OmpTurn;
   const stream = { rate: over.streamRate ?? 2.5 } as never;
@@ -371,7 +343,7 @@ function usageHarness(
       }
     : undefined;
   const owner = fakeOwner({ nativeId: "native-1", active: true });
-  const observed = observeOmpTurnUsage(
+  const publish = observeOmpTurnUsage(
     turn,
     sdk,
     session,
@@ -379,31 +351,27 @@ function usageHarness(
     stream,
     owner as never,
     chatRates as never,
-    over.usageFile ?? "/sess.jsonl",
+    "/sess.jsonl",
     "native-1",
   );
   return {
     onUsage,
     onBackgroundUsage,
-    onSharedStatus,
     session,
-    manager,
     managerState,
-    sdk,
     turn,
     chatRates,
     owner,
-    observed,
-    sessionListeners,
+    publish,
   };
 }
 
 describe("observeOmpTurnUsage.publish", () => {
   it("前台：以 manager 统计 + 模型/思考/上下文/流速率发布 usage", () => {
     const h = usageHarness();
-    h.observed.publish();
+    h.publish();
     expect(h.onUsage).toHaveBeenCalledTimes(1);
-    const usage = h.onUsage.mock.calls[0]![0] as Record<string, unknown>;
+    const usage = h.onUsage.mock.calls[0]![0];
     expect(usage.activeModel).toEqual({ providerId: "p1", modelId: "m1", name: "Model 1" });
     expect(usage.effectiveThinkingLevel).toBe("high");
     expect(usage.tokensPerSecond).toBe(2.5);
@@ -419,8 +387,8 @@ describe("observeOmpTurnUsage.publish", () => {
 
   it("无模型时 usage 不含 activeModel；vibe 启用但无注册表回退流速率", () => {
     const h = usageHarness({ model: undefined, vibeEnabled: true });
-    h.observed.publish();
-    const usage = h.onUsage.mock.calls[0]![0] as Record<string, unknown>;
+    h.publish();
+    const usage = h.onUsage.mock.calls[0]![0];
     expect(usage.activeModel).toBeUndefined();
     expect(usage.tokensPerSecond).toBe(2.5);
   });
@@ -428,31 +396,34 @@ describe("observeOmpTurnUsage.publish", () => {
   it("已释放 / 文件切换 / header 切换时不发布", () => {
     const h = usageHarness();
     (h.session as unknown as { isDisposed: boolean }).isDisposed = true;
-    h.observed.publish();
+    h.publish();
     expect(h.onUsage).not.toHaveBeenCalled();
     const h2 = usageHarness();
     h2.managerState.file = "/别的.jsonl";
-    h2.observed.publish();
+    h2.publish();
     expect(h2.onUsage).not.toHaveBeenCalled();
     const h3 = usageHarness();
     h3.managerState.headerId = "别的";
-    h3.observed.publish();
+    h3.publish();
     expect(h3.onUsage).not.toHaveBeenCalled();
     const h4 = usageHarness();
     h4.managerState.headerId = null;
-    h4.observed.publish();
+    h4.publish();
     expect(h4.onUsage).not.toHaveBeenCalled();
   });
 
-  it("后台 owner（active=false）走 onBackgroundUsage 并传 nativeId；closing 时抑制", () => {
-    const h = usageHarness();
-    (h.owner as unknown as { active: boolean }).active = false;
-    h.observed.publish();
+  it("前台已停止时，后台作业更新仍携带速率和 nativeId；关闭后抑制发布", () => {
+    const h = usageHarness({ withChatRates: true, chatRate: 7.5, aborted: true });
+    h.owner.active = false;
+    h.chatRates!.onChange!();
     expect(h.onBackgroundUsage).toHaveBeenCalledTimes(1);
-    expect(h.onBackgroundUsage.mock.calls[0]![1]).toBe("native-1");
+    expect(h.onBackgroundUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ tokensPerSecond: 7.5 }),
+      "native-1",
+    );
     expect(h.onUsage).not.toHaveBeenCalled();
-    (h.owner as unknown as { closing?: Promise<void> }).closing = Promise.resolve();
-    h.observed.publish();
+    h.owner.closing = Promise.resolve();
+    h.publish();
     expect(h.onBackgroundUsage).toHaveBeenCalledTimes(1);
   });
 
@@ -460,11 +431,11 @@ describe("observeOmpTurnUsage.publish", () => {
     const h = usageHarness();
     (h.turn as unknown as { onBackgroundUsage?: unknown }).onBackgroundUsage = undefined;
     (h.owner as unknown as { active: boolean }).active = false;
-    expect(() => h.observed.publish()).not.toThrow();
+    h.publish();
     expect(h.onUsage).not.toHaveBeenCalled();
     const h2 = usageHarness();
     (h2.turn as unknown as { onUsage?: unknown }).onUsage = undefined;
-    h2.observed.publish();
+    h2.publish();
     expect(h2.onBackgroundUsage).not.toHaveBeenCalled();
   });
 
@@ -472,128 +443,32 @@ describe("observeOmpTurnUsage.publish", () => {
     let rate: number | undefined = 3;
     const h = usageHarness({ withChatRates: true, chatRate: 3 });
     h.chatRates!.read = () => rate;
-    h.observed.publish(true);
+    h.publish(true);
     expect(h.onUsage).toHaveBeenCalledTimes(1);
-    h.observed.publish(true);
+    h.publish(true);
     expect(h.onUsage).toHaveBeenCalledTimes(1);
     expect(h.chatRates!.onChange).toBeTypeOf("function");
     rate = 4;
     h.chatRates!.onChange!();
     expect(h.onUsage).toHaveBeenCalledTimes(2);
-    expect((h.onUsage.mock.calls[1]![0] as { tokensPerSecond?: number }).tokensPerSecond).toBe(4);
+    expect(h.onUsage.mock.calls[1]![0].tokensPerSecond).toBe(4);
     // chatRates.read 返回 undefined 时回退（仍发布，因为与已发布速率不同）
     rate = undefined;
     h.chatRates!.onChange!();
     expect(h.onUsage).toHaveBeenCalledTimes(3);
-    expect(
-      (h.onUsage.mock.calls[2]![0] as { tokensPerSecond?: number }).tokensPerSecond,
-    ).toBeUndefined();
+    expect(h.onUsage.mock.calls[2]![0].tokensPerSecond).toBeUndefined();
 
     const aborted = usageHarness({ withChatRates: true, chatRate: 9, aborted: true });
-    aborted.observed.publish(true);
+    aborted.publish(true);
     expect(aborted.onUsage).not.toHaveBeenCalled();
-    aborted.observed.publish();
+    aborted.publish();
     expect(aborted.onUsage).toHaveBeenCalledTimes(1);
   });
 
   it("chatRates 存在时优先于 vibe/流速率", () => {
     const h = usageHarness({ withChatRates: true, chatRate: 42, vibeEnabled: true, streamRate: 1 });
-    h.observed.publish();
-    expect((h.onUsage.mock.calls[0]![0] as { tokensPerSecond?: number }).tokensPerSecond).toBe(42);
-  });
-});
-
-describe("observeOmpTurnUsage.trackProjection 与后台检查点", () => {
-  async function tempJournal() {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "obs-proj-")));
-    const file = join(dir, "sess.jsonl");
-    await writeFile(file, "{}\n");
-    return { dir, file, cleanup: () => rm(dir, { recursive: true, force: true }) };
-  }
-
-  it("writer 缺失或 leaf 为 undefined 时返回 undefined 且不包装 close", async () => {
-    const h = usageHarness();
-    const origClose = h.manager.close;
-    expect(h.observed.trackProjection(undefined, "leaf-1")).toBeUndefined();
-    expect(
-      h.observed.trackProjection(
-        { root: "/r", file: "/sess.jsonl", nativeId: "native-1", publish: () => {} },
-        undefined,
-      ),
-    ).toBeUndefined();
-    expect(h.manager.close).toBe(origClose);
-    void origClose;
-  });
-
-  it("trackProjection 委托共享投影发布；agent_end（后台）触发 status 检查点", async () => {
-    const { file, cleanup } = await tempJournal();
-    try {
-      const h = usageHarness({ usageFile: file });
-      const published: unknown[] = [];
-      const writer = {
-        root: "/root",
-        file,
-        nativeId: "native-1",
-        publish: (source: unknown) => published.push(source),
-      };
-      const proj = h.observed.trackProjection(writer, "leaf-now");
-      expect(proj).toBeDefined();
-      await proj!.publish();
-      expect(published).toHaveLength(1);
-      // 后台 owner + agent_end → watchStatus 捕获并经 onSharedStatus 发布
-      h.owner.active = false;
-      const checkpoint = Promise.withResolvers<SessionUsageState>();
-      h.onSharedStatus.mockImplementation((_source, usage) => checkpoint.resolve(usage));
-      h.manager.getLeafId = () => "leaf-new";
-      for (const fn of h.sessionListeners) fn({ type: "agent_end" });
-      await expect(checkpoint.promise).resolves.toMatchObject({ tokensPerSecond: 7.5 });
-      expect(h.onSharedStatus).toHaveBeenCalledWith(
-        expect.objectContaining({ file, nativeId: "native-1" }),
-        expect.objectContaining({ tokensPerSecond: 7.5 }),
-      );
-    } finally {
-      await cleanup();
-    }
-  });
-
-  it("agent_end 在 owner 活跃、非 agent_end 事件、叶未切换时不触发 status", async () => {
-    const { file, cleanup } = await tempJournal();
-    try {
-      const h = usageHarness({ usageFile: file });
-      const proj = h.observed.trackProjection(
-        { root: "/root", file, nativeId: "native-1", publish: () => {} },
-        "leaf-now",
-      );
-      expect(proj).toBeDefined();
-      // owner 仍 active → 忽略
-      (h.manager as unknown as { getLeafId: () => string }).getLeafId = () => "leaf-other";
-      for (const fn of h.sessionListeners) fn({ type: "agent_end" });
-      await Promise.resolve();
-      expect(h.onSharedStatus).not.toHaveBeenCalled();
-      // owner 后台但事件类型不符 → 忽略
-      (h.owner as unknown as { active: boolean }).active = false;
-      for (const fn of h.sessionListeners) fn({ type: "message_end" });
-      await Promise.resolve();
-      expect(h.onSharedStatus).not.toHaveBeenCalled();
-    } finally {
-      await cleanup();
-    }
-  });
-
-  it("无 owner 或无 onSharedStatus 时不注册 watchStatus（投影仍可发布）", async () => {
-    const { file, cleanup } = await tempJournal();
-    try {
-      const h = usageHarness({ usageFile: file });
-      (h.turn as unknown as { onSharedStatus?: unknown }).onSharedStatus = undefined;
-      const proj = h.observed.trackProjection(
-        { root: "/root", file, nativeId: "native-1", publish: () => {} },
-        "leaf-now",
-      );
-      expect(proj).toBeDefined();
-      expect(h.sessionListeners).toEqual([]);
-    } finally {
-      await cleanup();
-    }
+    h.publish();
+    expect(h.onUsage.mock.calls[0]![0].tokensPerSecond).toBe(42);
   });
 });
 

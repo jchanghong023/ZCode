@@ -1,44 +1,23 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { vi, type Mock } from "vitest";
-import type { CommandAck, WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
+import { vi } from "vitest";
+import type { CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import type { ZCodeAgentConversationCommandParams } from "../../../packages/services/src/zcode-agent/zcodeAgent.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import {
   SessionRuntime,
   workspaceKeyOf,
-  type SessionRecord,
   type WorkspaceRef,
 } from "../../../packages/server/src/native/runtime.js";
 import { NativeZCodeAgentService } from "../../../packages/server/src/native/zcodeAgent.js";
 import type { OmpEngine } from "../../../packages/server/src/production/omp.js";
-import type {
-  TuiChatHistory,
-  TuiChatSource,
-  TuiChatSummary,
-} from "../../../packages/server/src/production/tui-chat-history.js";
-import { userRow, type EngineSpies } from "../server-native/helpers.js";
+import type { EngineSpies } from "../server-native/helpers.js";
 
 export type CommandParams = ZCodeAgentConversationCommandParams;
 export type Envelope = CommandParams["envelope"];
 
 type BusinessArg = NonNullable<ConstructorParameters<typeof NativeZCodeAgentService>[1]>;
-
-export interface FakeTuiSnapshot {
-  rows: WireConversationRow[];
-  phase: string;
-  usage: SessionRecord["usage"];
-  plan: SessionRecord["plan"];
-  title: string;
-  customTitle: boolean;
-  selection?: { providerId: string; modelId: string; options?: { reasoningLevel?: string } };
-  teamEnabled?: boolean;
-  teamEntryId?: string;
-  source: TuiChatSource;
-  lastActivityAt: number;
-  userEntryRows?: Map<string, number>;
-}
 
 function modelConfig() {
   return {
@@ -58,7 +37,6 @@ function makeEngineParts() {
     }),
     skills: vi.fn(async () => []),
     releaseUnusedParent: vi.fn(async () => {}),
-    deleteChat: vi.fn(async () => {}),
     rename: vi.fn(async () => undefined),
   };
   const engine = {
@@ -85,7 +63,6 @@ function makeEngineParts() {
       refreshSessionModelCatalogue: vi.fn(async () => true),
     },
     hasBackgroundWork: vi.fn(() => false),
-    ownsParentWriter: vi.fn(() => false),
   } as unknown as OmpEngine;
   return { engine, spies };
 }
@@ -116,128 +93,21 @@ function buildEnvelope(
   } as unknown as Envelope;
 }
 
-// ── Fake TUI history (chat mode with an external native journal) ──
-
-export interface TuiHarness {
-  root: string;
-  tuiRoot: string;
-  runtime: SessionRuntime;
-  service: NativeZCodeAgentService;
-  engine: EngineSpies;
-  summaries: TuiChatSummary[];
-  snapshots: Map<string, FakeTuiSnapshot>;
-  listSpy: Mock<(...args: never[]) => Promise<TuiChatSummary[]>>;
-  openSpy: Mock<(...args: never[]) => Promise<{ snapshot: FakeTuiSnapshot } | undefined>>;
-  setOpenError(error: Error | undefined): void;
-  setActor(actor: string): void;
-  openDiscussion(directory: string): { service: NativeZCodeAgentService; runtime: SessionRuntime };
-  reopen(): void;
-  cleanup(): void;
-  envelope(input: {
-    type: string;
-    sessionId: string | null;
-    commandId: string;
-    payload: unknown;
-    baseRevision?: number;
-  }): Envelope;
-  send(envelope: Envelope): Promise<CommandAck>;
-}
-
-export function tuiSummary(
-  partial: Partial<TuiChatSummary> & Pick<TuiChatSummary, "sessionId" | "nativeId" | "directory">,
-): TuiChatSummary {
-  return {
-    file: join(partial.directory, `${partial.nativeId}.jsonl`),
-    title: `摘要-${partial.nativeId}`,
-    customTitle: false,
-    createdAt: 1_000,
-    lastActivityAt: 2_000,
-    ...partial,
-  };
-}
-
-export function fakeSnapshot(input: {
-  tuiRoot: string;
-  nativeId: string;
-  version?: string;
-  rows?: WireConversationRow[];
-  title?: string;
-  customTitle?: boolean;
-  lastActivityAt?: number;
-  selection?: FakeTuiSnapshot["selection"];
-}): FakeTuiSnapshot {
-  return {
-    rows: input.rows ?? [userRow(1, "历史问题")],
-    phase: "completedSuccess",
-    usage: {
-      contextWindow: null,
-      cumulative: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
-    },
-    plan: null,
-    title: input.title ?? "历史标题",
-    customTitle: input.customTitle ?? true,
-    selection: input.selection,
-    teamEnabled: false,
-    teamEntryId: undefined,
-    source: {
-      root: input.tuiRoot,
-      file: join(input.tuiRoot, `${input.nativeId}.jsonl`),
-      nativeId: input.nativeId,
-      version: input.version ?? "v1:journal-1",
-    },
-    lastActivityAt: input.lastActivityAt ?? 2_000,
-  };
-}
-
-export function createTuiHarness({ discussion = false } = {}): TuiHarness {
-  const root = mkdtempSync(join(tmpdir(), "zcode-server-history-tui-"));
+export function createFreeDiscussionHarness() {
+  const root = mkdtempSync(join(tmpdir(), "zcode-server-free-discussion-"));
   const exchange = join(root, "exchange");
-  const tuiRoot = join(root, "tui-sessions");
   const workspaceIdentity = workspaceKeyOf({ workspacePath: root });
   const workspace: Required<WorkspaceRef> = { workspacePath: root, workspaceIdentity };
   const { engine, spies } = makeEngineParts();
-
-  const summaries: TuiChatSummary[] = [];
-  const snapshots = new Map<string, FakeTuiSnapshot>();
-  let openError: Error | undefined;
-
-  const listSpy = vi.fn(async (): Promise<TuiChatSummary[]> => [...summaries]);
-  const openSpy = vi.fn(
-    async (
-      target: { file: string; nativeId?: string; version?: string },
-      _directory: string,
-      webId: string,
-    ): Promise<{ snapshot: FakeTuiSnapshot } | undefined> => {
-      if (openError) throw openError;
-      const snapshot = snapshots.get(webId);
-      if (!snapshot) return undefined;
-      // Mirror the real journal reader: an unchanged version is not re-projected.
-      if (target.version !== undefined && target.version === snapshot.source.version)
-        return undefined;
-      return { snapshot };
-    },
-  );
-
-  const history = {
-    root: tuiRoot,
-    owns: (source: TuiChatSource) => source.root === tuiRoot,
-    list: listSpy,
-    open: openSpy,
-  } as unknown as TuiChatHistory;
-
   let actor = "actor-1";
   const actorKey = () => actor;
-  const standalone = discussion
-    ? { actorKey, discussionDirectory: () => root }
-    : { actorKey, resolveDirectory: async (path: string) => path, tuiHistory: history };
-
+  const standalone = { actorKey, discussionDirectory: () => root };
   let store = new ProductionStore("yellow", root, exchange);
   let runtime = new SessionRuntime();
   let service = new NativeZCodeAgentService(runtime, undefined, standalone, { engine, store });
 
   return {
     root,
-    tuiRoot,
     get runtime() {
       return runtime;
     },
@@ -245,17 +115,10 @@ export function createTuiHarness({ discussion = false } = {}): TuiHarness {
       return service;
     },
     engine: spies,
-    summaries,
-    snapshots,
-    listSpy: listSpy as unknown as TuiHarness["listSpy"],
-    openSpy: openSpy as unknown as TuiHarness["openSpy"],
-    setOpenError(error) {
-      openError = error;
-    },
-    setActor(nextActor) {
+    setActor(nextActor: string) {
       actor = nextActor;
     },
-    openDiscussion(directory) {
+    openDiscussion(directory: string) {
       const runtime = new SessionRuntime();
       const service = new NativeZCodeAgentService(
         runtime, undefined, { actorKey, discussionDirectory: () => directory }, { engine, store },
@@ -275,10 +138,10 @@ export function createTuiHarness({ discussion = false } = {}): TuiHarness {
         rmSync(root, { recursive: true, force: true });
       }
     },
-    envelope(input) {
+    envelope(input: Parameters<typeof buildEnvelope>[1]) {
       return buildEnvelope(workspace, input);
     },
-    send(envelope) {
+    send(envelope: Envelope) {
       return service.sendConversationCommandV4({
         workspacePath: workspace.workspacePath,
         workspaceIdentity: workspace.workspaceIdentity,

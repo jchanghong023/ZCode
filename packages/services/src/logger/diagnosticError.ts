@@ -56,7 +56,6 @@ const kindReasons: Readonly<Record<string, string>> = {
   RetryableError: "dependency-failed",
   SyntaxError: "invalid-syntax",
   TimeoutError: "timed-out",
-  TuiChatConflict: "native-history-conflict",
   YAMLParseError: "invalid-yaml",
   ZodError: "invalid-format",
 };

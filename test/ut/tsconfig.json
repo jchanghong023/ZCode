@@ -8,8 +8,7 @@
     "jsx": "react-jsx",
     "paths": {
       "@/*": ["../../packages/ui/src/*"],
-      "@zcode/ui": ["../../packages/ui/src/index.ts"],
-      "@zcode/web/chat": ["../../packages/web/src/chat/index.tsx"]
+      "@zcode/ui": ["../../packages/ui/src/index.ts"]
     },
     "types": ["node", "bun"]
   },

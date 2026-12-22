@@ -33,6 +33,5 @@ export function setupChatChannelServer(
     exposure,
     diagnostics,
     draining,
-    (channel, member) => channel === IModelSelectionService.channelName && member === "setModelLevel",
   );
 }

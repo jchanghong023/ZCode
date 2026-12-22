@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 export interface ChatConnection {
   clientId: string;
-  discussion?: { employeeId: string; directory: string };
+  discussion: { employeeId: string; directory: string };
 }
 
 const browser = new AsyncLocalStorage<ChatConnection>();

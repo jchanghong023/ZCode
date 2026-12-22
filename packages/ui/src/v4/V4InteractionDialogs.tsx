@@ -47,7 +47,7 @@ export interface V4InteractionDialogsProps {
   remoteSessionId?: string;
   provider?: ZCodeProvider;
   snapshot: ConversationSnapshot | null;
-  /** 与正文发送同一本对账账本：AIReq 页面用页内账本，个人 Chat 用持久账本。 */
+  /** 与正文发送使用同一个页内命令对账账本。 */
   commandRegistry: PendingCommandRegistry;
   onCommandSettled?: (commandId: string) => void;
   resolveRecentScope: (sessionId: string) => Promise<ComposerScope>;

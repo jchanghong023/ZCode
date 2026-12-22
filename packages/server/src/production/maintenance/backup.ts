@@ -19,8 +19,8 @@ const entry = z.strictObject({
 });
 const inventory = z.strictObject({
   format: z.literal(DATA_FORMAT_VERSION),
-  product: z.enum(["aireq", "omp-chat"]),
-  zone: z.enum(["yellow", "red"]).optional(),
+  product: z.literal("aireq"),
+  zone: z.enum(["yellow", "red"]),
   createdAt: z.iso.datetime(),
   files: z.array(entry).min(1),
   excluded: z.array(z.string()),
@@ -38,20 +38,14 @@ interface RestoreOptions {
   prepareYellow?: (staging: string, liveRoot: string) => Promise<HandoffRecovery>;
 }
 
-function layout({ product, zone }: MaintenanceTarget): Layout {
-  if ((product === "aireq") !== Boolean(zone))
-    throw new MaintenanceError("AIReq 维护必须指定区域；OMP Chat 不接受区域。", 2);
-  const at = (name: string) => zone ? `${zone}/${name}` : name;
-  const files = [product + ".yaml", at(`${product}.sqlite`), at(`${product}.sqlite-journal`)];
-  const directories = ["files", "published-files", "workspace"];
-  if (product === "aireq") {
-    files.push(...["clouddragon.sqlite", "clouddragon.sqlite-journal", "aireq-transfer-accepted.json",
-      "aireq-transfer-pending.json"].map(at));
-    directories.push("discussion", "omp-sessions", "projects", "skills", "handoff-outgoing");
-  }
+function layout({ zone }: MaintenanceTarget): Layout {
+  const files = ["aireq.sqlite", "aireq.sqlite-journal", "clouddragon.sqlite", "clouddragon.sqlite-journal",
+    "aireq-transfer-accepted.json", "aireq-transfer-pending.json"];
+  const directories = ["files", "published-files", "workspace", "discussion", "omp-sessions", "projects", "skills", "handoff-outgoing"];
   return new Map<string, "file" | "directory">([
-    ...files.map((path) => [path, "file"] as const),
-    ...directories.map((path) => [at(path), "directory"] as const),
+    ["aireq.yaml", "file"],
+    ...files.map((path) => [`${zone}/${path}`, "file"] as const),
+    ...directories.map((path) => [`${zone}/${path}`, "directory"] as const),
   ]);
 }
 
@@ -77,7 +71,7 @@ async function assertOrdinaryDirectory(path: string, missingOkay = false) {
 }
 
 /** Refuse to start over a partially switched restore (including a process crash). */
-export async function assertStartupSafe(target: MaintenanceTarget) {
+export async function assertStartupSafe(target: Pick<MaintenanceTarget, "productRoot">) {
   if (await statIfPresent(join(target.productRoot, restoreMarkerName)))
     throw new StartupError(
       "restore-incomplete",
@@ -88,7 +82,7 @@ export async function assertStartupSafe(target: MaintenanceTarget) {
 
 async function assertDataRoots(target: MaintenanceTarget) {
   await assertOrdinaryDirectory(target.productRoot, true);
-  if (target.zone) await assertOrdinaryDirectory(join(target.productRoot, target.zone), true);
+  await assertOrdinaryDirectory(join(target.productRoot, target.zone), true);
 }
 
 function validRelative(path: string) {
@@ -145,7 +139,7 @@ async function outputPath(target: MaintenanceTarget, requested?: string) {
     await assertOrdinaryDirectory(root);
     await mkdir(backups, { recursive: true, mode: 0o700 });
     await assertOrdinaryDirectory(backups);
-    return join(backups, `${target.product}${target.zone ? `-${target.zone}` : ""}-${Date.now()}-${randomUUID().slice(0, 8)}`);
+    return join(backups, `aireq-${target.zone}-${Date.now()}-${randomUUID().slice(0, 8)}`);
   }
   const path = resolve(requested);
   const physical = join(await realpath(dirname(path)), basename(path));
@@ -172,8 +166,7 @@ export async function backupInstance(target: MaintenanceTarget, options: { outpu
       manifest.files.push({ path, executable, ...details });
     });
     if (!manifest.files.length) throw new MaintenanceError("指定实例没有可备份的数据。", 2);
-    const database = `${target.zone ? `${target.zone}/` : ""}${target.product}.sqlite`;
-    if (manifest.skippedLinks.includes(database) || manifest.skippedLinks.includes(`${target.product}.yaml`))
+    if (manifest.skippedLinks.includes(`${target.zone}/aireq.sqlite`) || manifest.skippedLinks.includes("aireq.yaml"))
       throw new MaintenanceError("配置和数据库不能通过链接保存。", 2);
     manifest.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
     await writeFile(join(staging, manifestName), JSON.stringify(manifest, null, 2) + "\n", {
@@ -199,7 +192,7 @@ async function readManifest(input: string, target: MaintenanceTarget) {
   const result = inventory.safeParse(value);
   if (!result.success) throw new MaintenanceError("备份清单不完整或数据格式不匹配。", 2);
   const manifest = result.data;
-  if (manifest.product !== target.product || manifest.zone !== target.zone)
+  if (manifest.zone !== target.zone)
     throw new MaintenanceError("备份的产品或区域与恢复目标不匹配。", 2);
   return manifest;
 }
@@ -263,10 +256,8 @@ export async function restoreInstance(target: MaintenanceTarget, options: Restor
     });
     if (invalid.length || expected.size) throw new MaintenanceError("备份文件缺失或包含链接。", 2);
     const handoffRecovery = target.zone === "yellow" ? await options.prepareYellow!(staging, root) : undefined;
-    if (target.zone) {
-      await mkdir(join(root, target.zone), { recursive: true, mode: 0o700 });
-      await mkdir(join(original, target.zone), { recursive: true, mode: 0o700 });
-    } else await mkdir(original, { mode: 0o700 });
+    await mkdir(join(root, target.zone), { recursive: true, mode: 0o700 });
+    await mkdir(join(original, target.zone), { recursive: true, mode: 0o700 });
 
     const liveLinks: string[] = [];
     await eachFile(root, entries, liveLinks);

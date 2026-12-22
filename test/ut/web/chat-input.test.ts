@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ZCodeAgentSessionTarget } from "@zcode/client/agent";
+import type { ZCodeAgentSessionTarget } from "@zcode/client/aireq";
 import type { AttachmentRef, CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import {
   conversationCommand,
-  isTeamCommand,
   submitConversationCommand,
   useChatInput,
 } from "../../../packages/web/src/chat/useChatInput.js";
@@ -72,13 +71,13 @@ function fakeConnection(
 
 function mount(
   connection: AgentConnection | null,
-  options: { onActivity?: () => void; fixedDirectory?: boolean; clientId?: string } = {},
+  options: { onActivity?: () => void; clientId?: string } = {},
 ) {
   const onActivity = options.onActivity ?? vi.fn();
   const view = renderHook(
-    (p: { connection: AgentConnection | null; fixed: boolean }) =>
-      useChatInput(options.clientId ?? "client-1", p.connection, onActivity, p.fixed),
-    { connection, fixed: options.fixedDirectory ?? false },
+    (p: { connection: AgentConnection | null }) =>
+      useChatInput(options.clientId ?? "client-1", p.connection, onActivity),
+    { connection },
   );
   return { view, onActivity };
 }
@@ -123,24 +122,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   vi.restoreAllMocks();
-});
-
-describe("isTeamCommand", () => {
-  it.each([
-    ["/team", true],
-    ["/team 模式", true],
-    ["/team\n后续", true],
-    ["   /team", true],
-    ["\t/team start", true],
-    ["/teams", false],
-    ["/teamx", false],
-    ["/Team", false],
-    ["说 /team", false],
-    ["", false],
-    ["/", false],
-  ])("%j → %s", (text, expected) => {
-    expect(isTeamCommand(text)).toBe(expected);
-  });
 });
 
 describe("conversationCommand", () => {
@@ -271,38 +252,17 @@ describe("useChatInput 草稿隔离", () => {
     await select(view, targetA);
     expect(view.latest().draft.text).toBe("draft-a");
     await select(view, null);
-    expect(view.latest().draft.text).toBe("new-draft");
+    expect(view.latest().draft.text).toBe("");
     view.unmount();
   });
 
-  it("空的新建草稿从当前目标继承目录，已有输入时不继承", async () => {
+  it("新建自由讨论清草稿与临时模型选择", async () => {
     const { view } = mount(
       fakeConnection(
         vi.fn(async () => {
           throw new Error("unused");
         }),
       ),
-    );
-    await select(view, targetA);
-    await select(view, null);
-    expect(view.latest().directory).toBe("/proj-a");
-
-    await actCall(async () => view.latest().setText("occupied"));
-    await select(view, targetB);
-    await select(view, null);
-    expect(view.latest().directory).toBe("/proj-a");
-    expect(view.latest().draft.text).toBe("occupied");
-    view.unmount();
-  });
-
-  it("固定目录模式下新建会话清草稿与临时模型选择", async () => {
-    const { view } = mount(
-      fakeConnection(
-        vi.fn(async () => {
-          throw new Error("unused");
-        }),
-      ),
-      { fixedDirectory: true },
     );
     await actCall(async () => {
       view.latest().setDraftModel({ providerId: "p", modelId: "m" });
@@ -519,7 +479,6 @@ describe("useChatInput 回执核对与退回输入", () => {
         }),
         query,
       ),
-      fixed: false,
     });
     await flush();
 
@@ -553,7 +512,6 @@ describe("useChatInput 回执核对与退回输入", () => {
         foreignQuery,
         "client-2",
       ),
-      fixed: false,
     });
     await flush();
     expect(foreignQuery).not.toHaveBeenCalled();
@@ -570,7 +528,6 @@ describe("useChatInput 回执核对与退回输入", () => {
         ownQuery,
         "client-1",
       ),
-      fixed: false,
     });
     await flush();
     expect(ownQuery).toHaveBeenCalledTimes(1);
@@ -669,7 +626,6 @@ describe("useChatInput 首发创建会话", () => {
     );
     const { view } = mount(fakeConnection(send));
     await actCall(async () => {
-      view.latest().setDirectory("/proj-new");
       view.latest().setText("first words");
     });
 
@@ -702,7 +658,6 @@ describe("useChatInput 首发创建会话", () => {
     const { view } = mount(fakeConnection(send));
     const ref = attachmentRef("doc");
     await actCall(async () => {
-      view.latest().setDirectory("/proj-new");
       view.latest().setText("with file");
       view.latest().setFiles(() => [ref]);
     });
@@ -728,7 +683,6 @@ describe("useChatInput 首发创建会话", () => {
     const { view } = mount(fakeConnection(send));
     const ref = attachmentRef("doc");
     await actCall(async () => {
-      view.latest().setDirectory("/proj-new");
       view.latest().setText("keep");
       view.latest().setFiles(() => [ref]);
     });
@@ -744,7 +698,7 @@ describe("useChatInput 首发创建会话", () => {
   });
 });
 
-describe("useChatInput 本地命令与团队退出", () => {
+describe("useChatInput 本地命令", () => {
   it("本地结果展示后到期自动收起，手动关闭只收起当前结果", async () => {
     vi.useFakeTimers();
     const send = vi.fn(async (request: SendRequest) =>
@@ -771,179 +725,6 @@ describe("useChatInput 本地命令与团队退出", () => {
     expect(view.latest().draft.localResult?.output).toBe("已重命名");
     act(() => view.latest().dismissLocalResult());
     expect(view.latest().draft.localResult).toBeUndefined();
-    view.unmount();
-  });
-
-  it("团队命令携带附件被拒绝；团队退出经确认后附退出令牌发送", async () => {
-    const send = vi.fn(async (request: SendRequest) => {
-      const payload = request.envelope.payload;
-      if (payload.teamExitToken) {
-        return ackFor(request, {
-          result: { type: "localCommand", name: "team", output: "已退出团队" },
-        } as Partial<CommandAck>);
-      }
-      return ackFor(request, {
-        result: { type: "localCommand", name: "team", output: "团队模式", teamExitToken: "tok-1" },
-      } as Partial<CommandAck>);
-    });
-    const { view } = mount(fakeConnection(send));
-    await select(view, targetA);
-    await actCall(async () => {
-      view.latest().setText("/team");
-      view.latest().setFiles(() => [attachmentRef("nope")]);
-    });
-    const onConflict = vi.fn();
-    await sendText(view, "/team", { team: { version: "v1", onConflict } });
-    expect(send).not.toHaveBeenCalled();
-    expect(view.latest().draft.error).toBe("团队命令无法发送附件。请移除附件后重试。");
-
-    await actCall(async () => view.latest().setFiles(() => []));
-    await sendText(view, "/team", { team: { version: "v1", onConflict } });
-    expect(view.latest().teamExitVersion).toBe("v1");
-    expect(view.latest().draft.localResult).toBeUndefined();
-
-    await actCall(async () => view.latest().confirmTeamExit("wrong", onConflict));
-    expect(send).toHaveBeenCalledTimes(1);
-
-    await actCall(async () => view.latest().confirmTeamExit("v1", onConflict));
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1]![0].envelope.payload).toMatchObject({ teamExitToken: "tok-1" });
-    expect(view.latest().teamExitVersion).toBeUndefined();
-    view.unmount();
-  });
-
-  it("团队退出确认可被关闭否决，连接更换使退出确认失效", async () => {
-    const send = vi.fn(async (request: SendRequest) =>
-      ackFor(request, {
-        result: { type: "localCommand", name: "team", output: "团队模式", teamExitToken: "tok-2" },
-      } as Partial<CommandAck>),
-    );
-    const connection = fakeConnection(send);
-    const { view } = mount(connection);
-    await select(view, targetA);
-    await actCall(async () => view.latest().setText("/team"));
-    await sendText(view, "/team", { team: { version: "v2", onConflict: vi.fn() } });
-    expect(view.latest().teamExitVersion).toBe("v2");
-
-    act(() => view.latest().dismissTeamExit());
-    expect(view.latest().teamExitVersion).toBeUndefined();
-    await actCall(async () => view.latest().confirmTeamExit("v2", vi.fn()));
-    expect(send).toHaveBeenCalledTimes(1);
-
-    await sendText(view, "/team", { team: { version: "v2", onConflict: vi.fn() } });
-    expect(view.latest().teamExitVersion).toBe("v2");
-    view.rerender({ connection: fakeConnection(send, undefined, "client-2"), fixed: false });
-    await flush();
-    expect(view.latest().teamExitVersion).toBeUndefined();
-    view.unmount();
-  });
-
-  it("过期修订冲突触发团队 onConflict", async () => {
-    const send = vi.fn(async (request: SendRequest) =>
-      ackFor(request, { status: "rejected", reasonCode: "proto.staleRevision", message: "已变更" }),
-    );
-    const { view } = mount(fakeConnection(send));
-    await select(view, targetA);
-    await actCall(async () => view.latest().setText("/team"));
-    const onConflict = vi.fn();
-    await sendText(view, "/team", { team: { version: "v9", onConflict } });
-    expect(onConflict).toHaveBeenCalledTimes(1);
-    expect(view.latest().draft.error).toBe("已变更");
-    view.unmount();
-  });
-});
-
-describe("useChatInput 目录与删除返回", () => {
-  it("删除当前目标后沿用被删会话的目录并按配置继承模型", async () => {
-    const { view } = mount(
-      fakeConnection(
-        vi.fn(async () => {
-          throw new Error("unused");
-        }),
-      ),
-    );
-    await select(view, targetA);
-    expect(view.latest().directory).toBe(".");
-    const config = {
-      modelOverridden: true,
-      modelSelection: { providerId: "prov", modelId: "model-x" },
-    } as unknown as Parameters<ChatInputView["returnAfterDelete"]>[1];
-
-    act(() => view.latest().returnAfterDelete(targetA, config));
-    expect(view.latest().target).toBeNull();
-    expect(view.latest().draftModel).toEqual({ providerId: "prov", modelId: "model-x" });
-    expect(view.latest().directory).toBe("/proj-a");
-    expect(view.latest().historyProjectSessionId).toBeUndefined();
-    view.unmount();
-  });
-
-  it("删除历史项目来源时保留选定目录并清除来源，删除其它会话保留仍可用的来源", async () => {
-    const { view } = mount(
-      fakeConnection(
-        vi.fn(async () => {
-          throw new Error("unused");
-        }),
-      ),
-    );
-    await actCall(async () => view.latest().setDirectory("/proj-a", "sess-a"));
-    await select(view, targetA);
-    act(() => view.latest().returnAfterDelete(targetA));
-    expect(view.latest().target).toBeNull();
-    expect(view.latest().directory).toBe("/proj-a");
-    expect(view.latest().historyProjectSessionId).toBeUndefined();
-
-    await actCall(async () => view.latest().setDirectory("/proj-a", "sess-source"));
-    await select(view, targetA);
-    act(() => view.latest().returnAfterDelete(targetA));
-    expect(view.latest().target).toBeNull();
-    expect(view.latest().directory).toBe("/proj-a");
-    expect(view.latest().historyProjectSessionId).toBe("sess-source");
-    view.unmount();
-  });
-
-  it("删除其它目标不改变当前视图，新建草稿有输入时保留目录", async () => {
-    const { view } = mount(
-      fakeConnection(
-        vi.fn(async () => {
-          throw new Error("unused");
-        }),
-      ),
-    );
-    await select(view, targetB);
-    act(() => view.latest().returnAfterDelete(targetA));
-    expect(view.latest().target?.sessionId).toBe("sess-b");
-
-    await select(view, null);
-    await actCall(async () => {
-      view.latest().setDirectory("/kept", "sess-b");
-      view.latest().setText("draft");
-    });
-    await select(view, targetB);
-    act(() => view.latest().returnAfterDelete(targetB));
-    expect(view.latest().target).toBeNull();
-    // 新建草稿已有输入说明目录属于待发内容，不重置。
-    expect(view.latest().directory).toBe("/kept");
-    expect(view.latest().historyProjectSessionId).toBeUndefined();
-    view.unmount();
-  });
-
-  it("更换目录使团队退出确认失效，同目录（仅空白差异）不使其失效", async () => {
-    const send = vi.fn(async (request: SendRequest) =>
-      ackFor(request, {
-        result: { type: "localCommand", name: "team", output: "团队", teamExitToken: "tok" },
-      } as Partial<CommandAck>),
-    );
-    const { view } = mount(fakeConnection(send));
-    await select(view, targetA);
-    await actCall(async () => view.latest().setText("/team"));
-    await sendText(view, "/team", { team: { version: "v1", onConflict: vi.fn() } });
-    expect(view.latest().teamExitVersion).toBe("v1");
-
-    act(() => view.latest().setDirectory(" . "));
-    expect(view.latest().teamExitVersion).toBe("v1");
-
-    act(() => view.latest().setDirectory("/elsewhere"));
-    expect(view.latest().teamExitVersion).toBeUndefined();
     view.unmount();
   });
 });

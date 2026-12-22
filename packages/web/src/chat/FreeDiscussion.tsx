@@ -34,7 +34,7 @@ export function FreeDiscussion({
   const { connection, status, reconnect } = useAgentConnection(connect, clientId);
   const connectionBlocked = status === "offline" || status === "incompatible";
   const recent = useRecentSessions(connection);
-  const input = useChatInput(draftNamespace, connection, recent.invalidate, true);
+  const input = useChatInput(draftNamespace, connection, recent.invalidate);
   const [lastNewSessionKey, setLastNewSessionKey] = useState(newSessionKey);
   if (lastNewSessionKey !== newSessionKey) {
     setLastNewSessionKey(newSessionKey);
@@ -72,7 +72,6 @@ export function FreeDiscussion({
             ) : null}
             <ChatRecentSessionGroups
               groups={recent.list}
-              presentation="desktop"
               selectedId={selectedId}
               showRunning={recent.showRunning}
               unread={unread}
@@ -96,10 +95,7 @@ export function FreeDiscussion({
           input={input}
           connection={connection}
           draftNamespace={draftNamespace}
-          onActivity={recent.invalidate}
-          compact={false}
           recentScope={recentScope}
-          discussion
         />
       </div>
     </Activity>

@@ -1,13 +1,12 @@
 import { join } from "node:path";
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig } from "@playwright/test";
 import { employeeAvatarOrigin } from "./test/e2e/employee-avatar-fixture.ts";
 import { e2eOriginalImageOrigin, e2eRoot, e2eWebOrigin, type E2EZone } from "./test/e2e/runtime.ts";
 
-export function zoneServer(zone: E2EZone) {
-  const task = zone === "chat" ? "dev:chat" : "dev";
+function zoneServer(zone: E2EZone) {
   return {
-    name: `bun run ${task}（${{ yellow: "黄区", red: "红区", chat: "OMP Chat" }[zone]}）`,
-    command: `bun --no-env-file run ${task} --config "${join(e2eRoot(), `${zone}.yaml`)}"`,
+    name: `bun run dev（${{ yellow: "黄区", red: "红区" }[zone]}）`,
+    command: `bun --no-env-file run dev --config "${join(e2eRoot(), `${zone}.yaml`)}"`,
     // Check the API through the same Vite origin used by the browser, not a static page.
     url: `${e2eWebOrigin(zone)}/api/v1/client/configs`,
     reuseExistingServer: false,
@@ -44,26 +43,8 @@ export default defineConfig({
     {
       name: "desktop",
       testMatch: "**/*.spec.ts",
-      testIgnore: "**/chat*.spec.ts",
       use: { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false },
     },
-    {
-      name: "chat-desktop",
-      testMatch: "**/chat*.spec.ts",
-      grepInvert: /@android-chat-layout/,
-      use: {
-        baseURL: e2eWebOrigin("chat"),
-        viewport: { width: 1440, height: 900 },
-        isMobile: false,
-        hasTouch: false,
-      },
-    },
-    {
-      name: "galaxy-s9-plus",
-      testMatch: "**/chat*.spec.ts",
-      grepInvert: /@desktop-chat-layout/,
-      use: { ...devices["Galaxy S9+"], baseURL: e2eWebOrigin("chat") },
-    },
   ],
-  webServer: [zoneServer("yellow"), zoneServer("red"), zoneServer("chat")],
+  webServer: [zoneServer("yellow"), zoneServer("red")],
 });

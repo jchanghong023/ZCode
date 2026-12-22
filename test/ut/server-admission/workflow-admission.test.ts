@@ -320,7 +320,6 @@ it("rejects Chat-only creation options in AIReq instead of persisting a partly c
   for (const [id, options] of [
     ["chat-default", { config: { modelOverridden: false } }],
     ["chat-role-models", { config: { roleModels: { smol: "provider/model" } } }],
-    ["chat-history-project", { historyProjectSessionId: canonical.sessionId }],
   ] as const) {
     const command = create(`create-${id}`, id, options);
     const denied = await member.send(command);

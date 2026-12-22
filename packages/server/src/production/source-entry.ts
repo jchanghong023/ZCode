@@ -1,5 +1,5 @@
 import type { Deployment } from "./options.js";
-import { type HostProduct, type ProductRuntime, type ProductionOptions } from "./host.js";
+import type { ProductRuntime, ProductionOptions } from "./host.js";
 import { loadOmpSdk } from "./load-sdk.js";
 import { StartupDiagnostics } from "./startup-diagnostics.js";
 
@@ -10,9 +10,8 @@ interface LauncherPayload {
 
 export async function runSourceEntry(
   start: (options: ProductionOptions) => Promise<ProductRuntime | undefined>,
-  product?: HostProduct,
 ) {
-  const startup = new StartupDiagnostics("source-api", undefined, { product });
+  const startup = new StartupDiagnostics("source-api");
   try {
     const args = process.argv.slice(2);
     let options: ProductionOptions = { sdk: loadOmpSdk, args, startup };

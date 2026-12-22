@@ -1,23 +1,14 @@
 // @vitest-environment jsdom
 import { act, useState, type ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ChatComposer,
-  ConfirmTeamExitDialog,
-  DeleteChatButton,
-} from "../../../packages/web/src/chat/ChatComposer.js";
+import { ChatComposer } from "../../../packages/web/src/chat/ChatComposer.js";
 import type { ChatAttachment, ChatDraft } from "../../../packages/web/src/chat/useChatInput.js";
-import type { CommandAck } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { render } from "../support/render.js";
 import {
-  ackFor,
   attachmentPickerCalls,
-  deferred,
   editorProps,
   flush,
-  makeFakeConnection,
   resetStubs,
-  type SendRequestLike,
 } from "./support.js";
 
 // Deep-module mocks: the barrel re-export resolves to these files, so stubbing the
@@ -185,18 +176,6 @@ describe("ChatComposer typing and submit gate", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("existing-session mode (directory undefined) submits, but a blank draft directory blocks the button", () => {
-    const send = vi.fn();
-    const { rerender } = render(<Harness send={send} initialDraft={{ text: "hi" }} />);
-    expect(submitButton().disabled).toBe(false);
-
-    rerender(<Harness send={send} directory="   " initialDraft={{ text: "hi" }} />);
-    expect(submitButton().disabled).toBe(true);
-
-    rerender(<Harness send={send} directory="/proj" initialDraft={{ text: "hi" }} />);
-    expect(submitButton().disabled).toBe(false);
-  });
-
   it("a sending receipt disables submit while the draft is still editable", () => {
     const send = vi.fn();
     render(<Harness send={send} initialDraft={{ text: "in flight", receipt: "sending" }} />);
@@ -275,13 +254,6 @@ describe("ChatComposer predictions, attachments and toolbar slots", () => {
     expect(document.querySelectorAll('button[aria-label="移除附件：same.txt"]')).toHaveLength(1);
   });
 
-  it("team mode banner renders only when teamEnabled", () => {
-    const { rerender } = render(<Harness />);
-    expect(document.querySelector("[data-chat-team-mode]")).toBeNull();
-    rerender(<Harness teamEnabled />);
-    expect(document.querySelector("[data-chat-team-mode]")?.textContent).toContain("团队模式");
-  });
-
   it("stop vs receipt-check slots follow draft/receipt state", () => {
     const stopButton = <button type="button">停止任务</button>;
     const submitControl = <button type="button">核对发送回执</button>;
@@ -321,170 +293,5 @@ describe("ChatComposer predictions, attachments and toolbar slots", () => {
     );
     expect(byText("停止任务")).toBeTruthy();
     expect(byText("核对发送回执")).toBeTruthy();
-  });
-});
-
-describe("DeleteChatButton", () => {
-  const target = { workspacePath: "/proj", workspaceIdentity: "proj:1", sessionId: "sess-1" };
-
-  function DeleteHarness(props: {
-    send?: (request: SendRequestLike) => Promise<CommandAck>;
-    disabled?: boolean;
-    revision?: number;
-    onDeleted?: () => void;
-  }) {
-    const [fake] = useState(() => makeFakeConnection({ send: props.send }));
-    const [error, setError] = useState("");
-    return (
-      <div>
-        <DeleteChatButton
-          connection={fake.connection}
-          target={target}
-          revision={props.revision ?? 5}
-          disabled={props.disabled ?? false}
-          setError={setError}
-          onDeleted={props.onDeleted ?? (() => undefined)}
-        />
-        {error && <p role="alert">{error}</p>}
-      </div>
-    );
-  }
-
-  it("confirm sends deleteSession with the snapshot revision and reports deletion on acceptance", async () => {
-    const onDeleted = vi.fn();
-    render(<DeleteHarness onDeleted={onDeleted} />);
-    click(screen0("删除会话"));
-    expect(document.body.textContent).toContain("删除当前会话？");
-    expect(document.body.textContent).toContain("无法撤销");
-
-    click(byText("确认删除"));
-    await flush();
-    expect(onDeleted).toHaveBeenCalledTimes(1);
-    // Dialog closed again.
-    expect(document.body.textContent).not.toContain("将永久删除此会话");
-  });
-
-  it("cancel closes the dialog without sending any command", async () => {
-    const send = vi.fn(async (request: SendRequestLike) => ackFor(request));
-    const onDeleted = vi.fn();
-    render(<DeleteHarness send={send} onDeleted={onDeleted} />);
-    click(screen0("删除会话"));
-    click(byText("取消"));
-    await flush();
-    expect(send).not.toHaveBeenCalled();
-    expect(onDeleted).not.toHaveBeenCalled();
-    expect(document.body.textContent).not.toContain("删除当前会话？");
-  });
-
-  it("rejected acknowledgement surfaces its message and keeps the session", async () => {
-    const send = vi.fn(async (request: SendRequestLike) =>
-      ackFor(request, { status: "rejected", message: "修订已过期，请刷新" }),
-    );
-    const onDeleted = vi.fn();
-    render(<DeleteHarness send={send} onDeleted={onDeleted} revision={9} />);
-    click(screen0("删除会话"));
-    click(byText("确认删除"));
-    await flush();
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe("修订已过期，请刷新");
-    expect(onDeleted).not.toHaveBeenCalled();
-    const request = send.mock.calls[0]?.[0] as SendRequestLike;
-    expect(request.envelope.type).toBe("deleteSession");
-    expect(request.envelope.sessionId).toBe("sess-1");
-    expect(request.envelope.baseRevision).toBe(9);
-  });
-
-  it("thrown acknowledgement asks the user to refresh and verify", async () => {
-    const send = vi.fn(async () => {
-      throw new Error("socket gone");
-    });
-    render(<DeleteHarness send={send} />);
-    click(screen0("删除会话"));
-    click(byText("确认删除"));
-    await flush();
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
-      "暂时无法确认删除结果，请刷新后核对。",
-    );
-  });
-
-  it("duplicate acknowledgement also counts as deleted", async () => {
-    const send = vi.fn(async (request: SendRequestLike) =>
-      ackFor(request, { status: "duplicate" }),
-    );
-    const onDeleted = vi.fn();
-    render(<DeleteHarness send={send} onDeleted={onDeleted} />);
-    click(screen0("删除会话"));
-    click(byText("确认删除"));
-    await flush();
-    expect(onDeleted).toHaveBeenCalledTimes(1);
-  });
-
-  it("while a delete is in flight the confirm switches to deleting state and cancel/close are blocked", async () => {
-    const gate = deferred<CommandAck>();
-    let captured: SendRequestLike | undefined;
-    const send = vi.fn(async (request: SendRequestLike) => {
-      captured = request;
-      return gate.promise;
-    });
-    const onDeleted = vi.fn();
-    render(<DeleteHarness send={send} onDeleted={onDeleted} />);
-    click(screen0("删除会话"));
-    click(byText("确认删除"));
-    await flush(2);
-    expect(byText("删除中…")).toBeTruthy();
-    expect((byText("删除中…") as HTMLButtonElement).disabled).toBe(true);
-
-    click(byText("取消"));
-    await flush(2);
-    // Still open: onOpenChange is suppressed while deleting.
-    expect(document.body.textContent).toContain("删除当前会话？");
-    expect(send).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      gate.resolve(ackFor(captured!));
-    });
-    await flush();
-    expect(onDeleted).toHaveBeenCalledTimes(1);
-  });
-
-  it("disabled trigger cannot open the confirmation", () => {
-    render(<DeleteHarness disabled />);
-    const trigger = screen0("删除会话") as HTMLButtonElement | null;
-    expect(trigger?.disabled).toBe(true);
-    click(trigger);
-    expect(document.body.textContent).not.toContain("删除当前会话？");
-  });
-});
-
-describe("ConfirmTeamExitDialog", () => {
-  it("renders the warning copy when open and nothing when closed", () => {
-    const { rerender } = render(
-      <ConfirmTeamExitDialog open={false} compact={false} onCancel={vi.fn()} onConfirm={vi.fn()} />,
-    );
-    expect(document.body.textContent).not.toContain("退出团队模式？");
-    rerender(<ConfirmTeamExitDialog open compact={false} onCancel={vi.fn()} onConfirm={vi.fn()} />);
-    expect(document.body.textContent).toContain("退出团队模式？");
-    expect(document.body.textContent).toContain("退出会停止运行中的子代理，并取消排队中的工作。");
-  });
-
-  it("cancel invokes onCancel, confirm invokes onConfirm only", async () => {
-    const onCancel = vi.fn();
-    const onConfirm = vi.fn();
-    render(<ConfirmTeamExitDialog open compact onCancel={onCancel} onConfirm={onConfirm} />);
-    click(byText("取消"));
-    await flush(2);
-    expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(onConfirm).not.toHaveBeenCalled();
-  });
-
-  it("confirm button invokes onConfirm and not onCancel", async () => {
-    const onCancel = vi.fn();
-    const onConfirm = vi.fn();
-    render(
-      <ConfirmTeamExitDialog open compact={false} onCancel={onCancel} onConfirm={onConfirm} />,
-    );
-    click(byText("停止工作并退出"));
-    await flush(2);
-    expect(onConfirm).toHaveBeenCalledTimes(1);
-    expect(onCancel).not.toHaveBeenCalled();
   });
 });

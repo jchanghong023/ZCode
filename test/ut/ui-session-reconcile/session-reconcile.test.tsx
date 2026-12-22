@@ -356,6 +356,7 @@ it("retries only the confirmation after reconnect, without duplicating returned 
   const firstConfirmation = Promise.withResolvers<CommandAck>();
   transport.sendCommandImpl = () => firstConfirmation.promise;
   await view.insert("保留正在编辑的内容");
+  expect(view.text()).toBe("保留正在编辑的内容");
   view.update(sessionId, true, false);
   await act(async () => transport.emitSnapshot(sessionId, returned));
   expect(view.text()).toBe("保留正在编辑的内容");

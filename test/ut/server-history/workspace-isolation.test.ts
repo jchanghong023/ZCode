@@ -53,7 +53,7 @@ describe("standalone workspace isolation", () => {
     expect(harness.runtime.sessions.size).toBe(1);
     expect(session.rows).toHaveLength(1);
 
-    // The correct workspace (identity omitted is allowed in standalone chat) still reads.
+    // The correct workspace (identity omitted is allowed in the canonical discussion directory) still reads.
     const page = await harness.service.conversationRowsRangeV4({
       workspacePath: harness.workspace.workspacePath,
       sessionId,
@@ -144,12 +144,11 @@ describe("standalone workspace isolation", () => {
     });
     expect(own.results[0]?.result).toMatchObject({ status: "accepted" });
 
-    const leaked = await harness.service.queryConversationCommandsV4({
+    await expect(harness.service.queryConversationCommandsV4({
       workspacePath: foreign.workspacePath,
       workspaceIdentity: foreign.workspaceIdentity,
       commands: [{ sessionId, commandId: "cmd-iso-query-rename" }],
-    });
-    expect(leaked.results[0]).toMatchObject({ result: "unknown" });
+    })).rejects.toThrow(/会话不存在/);
   });
 });
 

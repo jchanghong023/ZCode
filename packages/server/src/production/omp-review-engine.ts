@@ -9,7 +9,7 @@ import { modelUnavailable, reviewNotRecoverable } from "./omp-errors.js";
 import type { OmpSubagents } from "./omp-subagents.js";
 import { sameJournal } from "./omp-child-journal.js";
 import { actualChildModel } from "./omp-native-events.js";
-import { projectTranscript } from "./tui-chat-history.js";
+import { projectTranscript } from "./omp-transcript.js";
 
 type ReviewAssignment = { agentId: string; journal: { file: string; nativeId: string } };
 

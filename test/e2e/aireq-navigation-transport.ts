@@ -24,13 +24,13 @@ function regularFrame(frame: string | Buffer) {
 }
 
 // 让两个浏览器都从空闲快照发送，等第一条开始运行再原样放行第二条。
-export async function deferSend(page: Page, text: string, subprotocol?: string) {
+export async function deferSend(page: Page, text: string, subprotocol: string) {
   const deferred = Promise.withResolvers<() => void>();
   await page.routeWebSocket(
-    (url) => url.pathname === (subprotocol ? "/ws" : "/ws/chat"),
+    (url) => url.pathname === "/ws",
     (browser) => {
       const server = browser.connectToServer();
-      if (subprotocol && !browser.protocols().includes(subprotocol)) return;
+      if (!browser.protocols().includes(subprotocol)) return;
       browser.onMessage((frame) => {
         const reader = regularFrame(frame);
         const header = reader && deserialize(reader);

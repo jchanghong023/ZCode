@@ -7,12 +7,12 @@ import { diagnosticError, setServiceLogVersion } from "@zcode/services/logger";
 export const startupMarker = "AIReq-DIAGNOSTIC/1";
 
 export interface DiagnosticContext {
-  product?: "aireq" | "omp-chat";
+  product?: "aireq";
   zone?: "yellow" | "red";
   productRoot?: string;
 }
 
-function sourceVersion(product: NonNullable<DiagnosticContext["product"]>): string {
+function sourceVersion(): string {
   // Bun 的后端 bundle 位于 dist/，比源码 production/ 入口少一级目录。
   const manifest = new URL(
     new URL(".", import.meta.url).pathname.endsWith("/dist/")
@@ -20,10 +20,8 @@ function sourceVersion(product: NonNullable<DiagnosticContext["product"]>): stri
       : "../../../../package.json",
     import.meta.url,
   );
-  const { productVersions } = JSON.parse(readFileSync(manifest, "utf8")) as {
-    productVersions: Record<NonNullable<DiagnosticContext["product"]>, string>;
-  };
-  return `${product}/${productVersions[product]} source`;
+  const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
+  return `aireq/${version} source`;
 }
 
 type Origin = "source-launcher" | "source-api" | "offline" | "managed-cli" | "managed-worker";
@@ -126,7 +124,7 @@ export function projectStartupFailure(error: unknown): ProjectedStartupFailure {
   return { ...detail, cause: { code: causeCode, reason: causeReason } };
 }
 
-export function startupLogPath(product: NonNullable<DiagnosticContext["product"]>) {
+export function startupLogPath() {
   const windows = process.platform === "win32";
   const state = windows ? process.env.LOCALAPPDATA : process.env.XDG_STATE_HOME;
   const directory = join(
@@ -135,7 +133,7 @@ export function startupLogPath(product: NonNullable<DiagnosticContext["product"]
       : windows
         ? join(homedir(), "AppData", "Local")
         : join(homedir(), ".local", "state"),
-    product === "omp-chat" ? "omp-chat" : windows ? "AIReq" : "aireq",
+    windows ? "AIReq" : "aireq",
   );
   return join(directory, "startup.log");
 }
@@ -149,21 +147,16 @@ export class StartupDiagnostics {
   operation: "start" | "install" | "status" | "stop" | "uninstall" = "start";
   private reported = false;
   private context: DiagnosticContext;
-  private version: string;
-  private readonly explicitVersion?: string;
+  private readonly version: string;
 
   constructor(public origin: Origin, version?: string, context: DiagnosticContext = {}) {
     this.context = context;
-    this.explicitVersion = version;
-    this.version = version ?? sourceVersion(context.product ?? "aireq");
+    this.version = version ?? sourceVersion();
     setServiceLogVersion(this.version);
   }
 
   setContext(context: DiagnosticContext): DiagnosticContext {
-    const previous = this.context.product ?? "aireq";
     this.context = { ...this.context, ...context };
-    const product = this.context.product ?? "aireq";
-    if (!this.explicitVersion && product !== previous) this.version = sourceVersion(product);
     setServiceLogVersion(this.version);
     return this.context;
   }
@@ -190,7 +183,7 @@ export class StartupDiagnostics {
     detail: ProjectedStartupFailure,
     child?: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | null },
   ): void {
-    const { product = "aireq", zone, productRoot } = this.context;
+    const { zone, productRoot } = this.context;
     // 固定字段和受控枚举。Windows 桌面启动器只收集符合该行协议的诊断，不收集普通 stderr。
     const line = `${[
       startupMarker,
@@ -209,14 +202,14 @@ export class StartupDiagnostics {
       ...(child?.pid ? [`childPid=${child.pid}`] : []),
       ...(child?.exit != null ? [`exit=${child.exit}`] : []),
       ...(child?.signal ? [`signal=${child.signal}`] : []),
-      `product=${product}`,
+      "product=aireq",
       ...(zone ? [`zone=${zone}`] : []),
       ...(productRoot ? [`root=${startupRootId(productRoot)}`] : []),
     ].join("\t")}\n`;
     // 同步写，退出前也可落盘；独立文件坏掉时仍交给桌面启动器或终端采集。
     if (this.origin !== "managed-worker" || productRoot) {
       try {
-        const path = startupLogPath(product);
+        const path = startupLogPath();
         mkdirSync(dirname(path), { mode: 0o700, recursive: true });
         appendFileSync(path, line, { mode: 0o600 });
       } catch {

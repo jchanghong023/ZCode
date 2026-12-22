@@ -6,6 +6,20 @@ import { connectWebSocketChannel, type WebSocketConnectionOptions } from "./chan
 import { chatServices } from "./chat-services.js";
 
 export { RemoteServiceAccess } from "./remoteServiceAccess.js";
+export type {
+  RecentChatDirectory,
+  RecentChatSession,
+  WebChatAgent,
+  ZCodeAgentSessionTarget,
+} from "@zcode/services/zcode-agent";
+export type {
+  ModelLevelChoice,
+  ModelLevelRole,
+  ModelLevelsView,
+  WebModelSelectionService,
+  WebModelSelectionView,
+} from "@zcode/services/model-selection";
+export type { ChatMentionSources } from "./chat-services.js";
 
 export async function connectViaWebSocket(
   wsUrl: string,
@@ -29,13 +43,5 @@ export function connectViaProtocol(
 
 export async function connectFreeDiscussion(url: string, options?: WebSocketConnectionOptions) {
   const client = await connectWebSocketChannel(url, options, FREE_DISCUSSION_PROTOCOL);
-  const channel = client.getChannel(IZCodeAgentService.channelName);
-  return chatServices(client, {
-    call: channel.call.bind(channel),
-    listen: (event, arg) =>
-      channel.listen(
-        event === "onDynamicRecentChatSessionsChanged" ? "onDynamicFreeDiscussionChanged" : event,
-        arg,
-      ),
-  });
+  return chatServices(client, client.getChannel(IZCodeAgentService.channelName));
 }

@@ -1,5 +1,5 @@
-import { CircleAlert, Folder, Square } from "lucide-react";
-import { memo, useCallback, useId, useMemo, useState, type ReactNode } from "react";
+import { CircleAlert, Square } from "lucide-react";
+import { memo, useCallback, useId, useMemo, useState } from "react";
 import { Button } from "@zcode/ui/button";
 import {
   ConversationAgentComposer,
@@ -15,19 +15,11 @@ import {
   type ConversationRowRenderContext,
 } from "@zcode/ui/web-chat-view";
 import { ChatLevelControl } from "./ChatLevelControl.js";
-import {
-  ChatComposer,
-  ConfirmTeamExitDialog,
-  DeleteChatButton,
-  chatInputSelector,
-} from "./ChatComposer.js";
-import { ChatDirectory } from "./ChatDirectory.js";
+import { ChatComposer, chatInputSelector } from "./ChatComposer.js";
 import { ChatLocalResult } from "./ChatLocalResult.js";
-import { ChatProjectPicker } from "./ChatProjectPicker.js";
 import type { AgentConnection } from "./useAgentConnection.js";
 import {
   conversationCommand,
-  isTeamCommand,
   submitConversationCommand,
   type useChatInput,
 } from "./useChatInput.js";
@@ -41,31 +33,15 @@ export function ChatPane({
   input,
   connection,
   draftNamespace,
-  onActivity,
-  projectPaths,
-  compact,
-  mobileNavigation,
   recentScope,
-  showDefaults = false,
-  headerActions,
-  composerOverlay,
-  discussion = false,
 }: {
   theme: ConversationRowRenderContext["theme"];
   input: ReturnType<typeof useChatInput>;
   connection: AgentConnection | null;
   draftNamespace: string;
-  onActivity: () => void;
-  projectPaths?: readonly string[];
-  compact: boolean;
-  mobileNavigation?: ReactNode;
-  recentScope?: string;
-  showDefaults?: boolean;
-  headerActions?: ReactNode;
-  composerOverlay?: ReactNode;
-  discussion?: boolean;
+  recentScope: string;
 }) {
-  const { target, directory, draft } = input;
+  const { target, draft } = input;
   const [statusPanelVariant, setStatusPanelVariant] = useState<"panel" | "mini" | null>(null);
   const conversation = useConversation(connection, target);
   const agentView = useConversationAgentView(
@@ -76,10 +52,9 @@ export function ChatPane({
   const viewingChild = agentView.selectedAgentId !== null;
   const scrollScope = useId();
   const { phase, error: historyError } = conversation;
-  const workspacePath = target?.workspacePath ?? directory.trim();
+  const workspacePath = target?.workspacePath ?? ".";
   const workspaceIdentity = target?.workspaceIdentity;
   const sessionId = target?.sessionId;
-  const historyProjectSessionId = target ? undefined : input.historyProjectSessionId;
   const mentionSources = useMemo(() => {
     const sources = connection?.mentions;
     if (!sources) return undefined;
@@ -89,10 +64,9 @@ export function ChatPane({
         sources.searchWorkspaceFiles({
           ...request,
           ...(sessionId && { sessionId, workspaceIdentity }),
-          ...(historyProjectSessionId && { historyProjectSessionId }),
         }),
     };
-  }, [connection, historyProjectSessionId, sessionId, workspaceIdentity]);
+  }, [connection, sessionId, workspaceIdentity]);
   const viewSessionKey = viewingChild
     ? `subagent:${agentView.selectedAgentId}`
     : (sessionId ?? "draft");
@@ -101,7 +75,6 @@ export function ChatPane({
     workspacePath,
     workspaceIdentity,
     sessionId,
-    historyProjectSessionId,
   );
   const { logEpoch } = conversation;
   const rowContext = useMemo<ConversationRowRenderContext>(
@@ -133,7 +106,6 @@ export function ChatPane({
   const [switchingModel, setSwitchingModel] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [composing, setComposing] = useState(false);
-  const busy = phase === "running" || phase === "prewarming";
   const routing = target ? conversation.inputRouting?.mode : "startNow";
   const canRouteInput = routing === "startNow" || routing === "streamingChoice";
   const stopTarget =
@@ -200,17 +172,9 @@ export function ChatPane({
   }, [connection, target, stopTarget, stopping, workspacePath, workspaceIdentity]);
 
   const { config, usage } = conversation.statusSnapshot ?? {};
-  const team = discussion ? undefined : config?.team;
   const send = useCallback(
     (text: string) => {
       if (stopPending || switchingModel || (target && !conversation.ready)) return;
-      if (!discussion && isTeamCommand(text)) {
-        // 模式指令独立于普通消息路由，即使已有任务运行也不作为引导消息投递。
-        void input.send(text, {
-          team: { version: team?.version, onConflict: conversation.reload },
-        });
-        return;
-      }
       if (!canRouteInput) return;
       // 执行中的普通发送直接引导当前回合，发送键与 Enter 共用这条路径。
       void input.send(
@@ -223,15 +187,12 @@ export function ChatPane({
     [
       canRouteInput,
       conversation.ready,
-      conversation.reload,
-      discussion,
       input,
       routing,
       stopPending,
       stopTarget,
       switchingModel,
       target,
-      team?.version,
     ],
   );
 
@@ -242,22 +203,11 @@ export function ChatPane({
       : undefined;
   const composer = (
     <ChatComposer
-      directory={target || discussion ? undefined : directory}
-      projectPicker={
-        !target && !compact && projectPaths ? (
-          <ChatProjectPicker
-            directory={directory}
-            projectPaths={projectPaths}
-            onSelect={input.setDirectory}
-          />
-        ) : undefined
-      }
       workspacePath={workspacePath}
       workspaceIdentity={workspaceIdentity}
       sessionId={sessionId}
       predictions={predictions}
       mentionSources={mentionSources}
-      onOpenSession={discussion ? undefined : input.select}
       sessionStatus={
         config && usage ? (
           <OmpSessionStatus
@@ -266,30 +216,12 @@ export function ChatPane({
           />
         ) : undefined
       }
-      teamEnabled={team?.enabled}
       draft={draft}
       promptHistory={input.promptHistory}
       setText={input.setText}
       setFiles={input.setFiles}
       send={send}
       conversationCommands={commands}
-      deleteButton={
-        !discussion &&
-        target &&
-        connection && (
-          <DeleteChatButton
-            connection={connection}
-            target={target}
-            revision={conversation.revision}
-            disabled={!conversation.ready || busy || switchingModel || Boolean(draft.receipt)}
-            setError={setError}
-            onDeleted={() => {
-              input.returnAfterDelete(target, conversation.statusSnapshot?.config);
-              onActivity();
-            }}
-          />
-        )
-      }
       stopButton={
         stopTarget && (
           <Button
@@ -320,9 +252,7 @@ export function ChatPane({
         ) : undefined
       }
       disabled={!connection || switchingModel || Boolean(target && !conversation.ready)}
-      canSubmitText={(text) =>
-        !stopPending && (canRouteInput || (!discussion && isTeamCommand(text)))
-      }
+      canSubmitText={() => !stopPending && canRouteInput}
       modelPicker={
         <ChatLevelControl
           input={input}
@@ -330,9 +260,7 @@ export function ChatPane({
           conversation={conversation}
           disabled={switchingModel || Boolean(draft.receipt) || Boolean(target && !canSwitchModel)}
           setPending={setSwitchingModel}
-          compact={compact}
           recentScope={recentScope}
-          showDefaults={showDefaults}
         />
       }
     />
@@ -347,12 +275,7 @@ export function ChatPane({
       draft.error ||
       error ||
       historyError) ? (
-      <div
-        className="composer-notices"
-        role={compact ? "region" : undefined}
-        aria-label={compact ? "聊天操作反馈" : undefined}
-        tabIndex={compact ? 0 : undefined}
-      >
+      <div className="composer-notices">
         {stopPending && (
           <div className="chat-dock-notice" role="status">
             正在停止当前任务…
@@ -394,42 +317,16 @@ export function ChatPane({
       </div>
     ) : null;
 
-  const Pane = discussion ? "section" : "main";
   return (
-    <Pane
+    <section
       className="chat-main"
-      id={discussion ? undefined : "chat-main"}
       onCompositionStart={viewingChild ? undefined : () => setComposing(true)}
       onCompositionEnd={viewingChild ? undefined : () => setComposing(false)}
     >
-      {!discussion && (
-        <ConfirmTeamExitDialog
-          open={!viewingChild && team?.enabled === true && input.teamExitVersion === team.version}
-          compact={compact}
-          onCancel={input.dismissTeamExit}
-          onConfirm={() => input.confirmTeamExit(team?.version, conversation.reload)}
-        />
-      )}
       <header className="conversation-header">
-        {mobileNavigation}
         <h1 className="conversation-title" title={conversation.title}>
           {target ? conversation.title || "会话" : "新会话"}
         </h1>
-        {!discussion &&
-          (compact ? (
-            <ChatDirectory directory={workspacePath} draft={!target} />
-          ) : target ? (
-            <div className="workspace-chip" title={target.workspacePath}>
-              <Folder size={15} aria-hidden="true" />
-              <span className="chat-path">
-                <bdi dir="ltr">
-                  {target.workspacePath === "." ? "默认目录" : target.workspacePath}
-                </bdi>
-              </span>
-            </div>
-          ) : null)}
-        {compact && composerNotices}
-        {headerActions && <div className="chat-header-actions">{headerActions}</div>}
       </header>
       <div className="chat-conversation relative flex min-h-0 flex-1 flex-col @container/conversation">
         {!viewingChild && target && conversation.plan && (
@@ -458,7 +355,7 @@ export function ChatPane({
           }
           loadingOlder={viewingChild ? agentView.loading : conversation.loadingOlder}
           onLoadOlder={viewingChild ? agentView.loadOlder : conversation.loadOlder}
-          centerEmptyStateWithDock={!target && !compact}
+          centerEmptyStateWithDock={!target}
           headerSlot={
             viewingChild && connection && agentView.error ? (
               <div role="alert" className="request-error px-4 py-2">
@@ -493,14 +390,13 @@ export function ChatPane({
               </p>
             ) : target ? undefined : (
               <div className="chat-draft-empty">
-                <ConversationDraftEmptyState compactForRemoteControl={compact} />
+                <ConversationDraftEmptyState />
               </div>
             )
           }
           bottomDock={
             <>
-              {composerOverlay}
-              {!compact && composerNotices}
+              {composerNotices}
               {agentView.agents.length > 0 && (
                 <div className="chat-agent-strip min-w-0 shrink-0">
                   <ConversationAgentStrip
@@ -510,10 +406,7 @@ export function ChatPane({
                     runningSubagents={agentView.runningSubagentCount}
                     selectedAgentId={agentView.selectedAgentId}
                     onSelect={(agentId) => {
-                      if (agentId !== null) {
-                        setComposing(false);
-                        input.dismissTeamExit();
-                      }
+                      if (agentId !== null) setComposing(false);
                       agentView.selectAgent(agentId);
                     }}
                   />
@@ -538,6 +431,6 @@ export function ChatPane({
           }
         />
       </div>
-    </Pane>
+    </section>
   );
 }

@@ -2,10 +2,8 @@ import { join } from "node:path";
 import { expect, it, type Mock } from "vitest";
 import type { SkillSummary } from "@zcode/shared";
 import type { AIReqNativeBridge } from "../../../packages/server/src/aireq/contract.js";
-import { workspaceKeyOf } from "../../../packages/server/src/native/runtime.js";
 import { SkillCatalogueUnavailable } from "../../../packages/server/src/production/omp-errors.js";
-import { createTuiHarness, fakeSnapshot, tuiSummary } from "../server-history/harness.js";
-import { createHarness, makeSession, type EngineSpies } from "../server-native/helpers.js";
+import { createDraftSession, createHarness, makeSession, type EngineSpies } from "../server-native/helpers.js";
 
 function discovery(engine: EngineSpies) {
   return engine.skills as unknown as Mock<(directory: string) => Promise<SkillSummary[]>>;
@@ -24,7 +22,7 @@ function skill(name: string, description: string, root: string, pluginName?: str
   };
 }
 
-it("leaves a new chat’s local team command visible when the workspace skill catalogue is unavailable", async ({
+it("restores draft skill commands when the free-discussion catalogue recovers", async ({
   onTestFinished,
 }) => {
   const harness = createHarness();
@@ -34,7 +32,7 @@ it("leaves a new chat’s local team command visible when the workspace skill ca
   await expect(
     harness.service.getConversationCommandCatalog(harness.workspace),
   ).resolves.toMatchObject({
-    commands: [{ name: "team", source: "builtin" }],
+    commands: [],
   });
 
   const lint = skill("lint", "检查格式", harness.root, "tooling");
@@ -43,7 +41,6 @@ it("leaves a new chat’s local team command visible when the workspace skill ca
     harness.service.getConversationCommandCatalog(harness.workspace),
   ).resolves.toMatchObject({
     commands: [
-      { name: "team", source: "builtin" },
       { name: "skill:lint", description: "检查格式", source: "skill" },
     ],
   });
@@ -66,37 +63,20 @@ it("leaves a new chat’s local team command visible when the workspace skill ca
   );
 });
 
-it("recovers an unavailable imported-session catalogue once, then retains the frozen skill definitions across restart", async ({
+it("keeps the skills from a free-discussion draft frozen across restart and filters unavailable commands", async ({
   onTestFinished,
 }) => {
-  const harness = createTuiHarness();
+  const harness = createHarness();
   onTestFinished(harness.cleanup);
-  const sessionId = "tui-catalogue";
-  const nativeId = "catalogue-journal";
-  const imported = fakeSnapshot({ tuiRoot: harness.tuiRoot, nativeId });
-  harness.summaries.push(
-    tuiSummary({ sessionId, nativeId, directory: harness.root, file: imported.source.file! }),
-  );
-  harness.snapshots.set(sessionId, imported);
-  await harness.service.listRecentChatSessions();
-  const workspacePath = harness.root;
-  const target = { workspacePath, workspaceIdentity: workspaceKeyOf({ workspacePath }), sessionId };
   const readSkills = discovery(harness.engine);
-  readSkills.mockRejectedValue(new SkillCatalogueUnavailable(new Error("discovery failed")));
-  const names = async () =>
-    (await harness.service.getConversationCommandCatalog(target)).commands.map(({ name }) => name);
-  await expect(names()).resolves.toEqual(["session", "rename", "team"]);
-
   const format = skill("format", "冻结的格式说明", harness.root);
   const review = skill("review", "评审说明", harness.root);
   readSkills.mockResolvedValue([format, review]);
-  await expect(names()).resolves.toEqual([
-    "session",
-    "rename",
-    "team",
-    "skill:format",
-    "skill:review",
-  ]);
+  const sessionId = await createDraftSession(harness);
+  const target = { ...harness.workspace, sessionId };
+  const names = async () =>
+    (await harness.service.getConversationCommandCatalog(target)).commands.map(({ name }) => name);
+  await expect(names()).resolves.toEqual(["session", "rename", "skill:format", "skill:review"]);
 
   harness.reopen();
   readSkills.mockResolvedValue([
@@ -117,9 +97,9 @@ it("recovers an unavailable imported-session catalogue once, then retains the fr
   readSkills.mockRejectedValue(
     new SkillCatalogueUnavailable(new Error("transient discovery failure")),
   );
-  await expect(names()).resolves.toEqual(["session", "rename", "team"]);
+  await expect(names()).resolves.toEqual(["session", "rename"]);
   readSkills.mockResolvedValue([review]);
-  await expect(names()).resolves.toEqual(["session", "rename", "team", "skill:review"]);
+  await expect(names()).resolves.toEqual(["session", "rename", "skill:review"]);
 });
 
 it("prefers the discussion’s native command for a duplicate name and withholds results if access is revoked mid-read", async ({

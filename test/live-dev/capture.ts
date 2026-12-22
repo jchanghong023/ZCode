@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { chromium, devices } from "@playwright/test";
+import { chromium } from "@playwright/test";
 
 const { values } = parseArgs({
   options: {
@@ -22,12 +22,12 @@ if (
   !slug.test(runId) ||
   !values["confirm-fixture-only"] ||
   (zone !== "yellow" && zone !== "red") ||
-  (project !== "desktop" && !(zone === "yellow" && project === "galaxy-s9-plus")) ||
+  project !== "desktop" ||
   !process.stdin.isTTY
 ) {
   throw new Error(
     "须使用交互终端并显式提供 --origin、--zone、--project、--run-id 和 --confirm-fixture-only；" +
-      "红区只取证 desktop。请先读 docs/testing/live-dev-acceptance.md。",
+      "两区均只取证 desktop。请先读 docs/testing/live-dev-acceptance.md。",
   );
 }
 
@@ -55,11 +55,8 @@ await mkdir(output); // 不覆盖已有验收产物。
 const browser = await chromium.launch({ headless: false });
 const terminal = createInterface({ input: process.stdin, output: process.stdout });
 try {
-  const profile =
-    project === "galaxy-s9-plus"
-      ? devices["Galaxy S9+"]
-      : { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false };
-  const context = await browser.newContext({ ...profile, locale: "zh-CN" });
+  const viewport = { width: 1440, height: 900 };
+  const context = await browser.newContext({ viewport, locale: "zh-CN" });
   const page = await context.newPage();
   await writeFile(
     resolve(output, "browser.json"),
@@ -69,7 +66,7 @@ try {
         zone,
         project,
         runId,
-        viewport: profile.viewport,
+        viewport,
         chromium: browser.version(),
         startedAt: new Date().toISOString(),
       },
@@ -77,7 +74,7 @@ try {
       2,
     ) + "\n",
   );
-  await page.goto(new URL(zone === "yellow" ? "/chat" : "/", url).href);
+  await page.goto(url.href);
 
   // 截图的同名 JSON 不能覆盖已写入的浏览器环境记录。
   const captured = new Set(["browser"]);

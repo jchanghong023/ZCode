@@ -1,3 +1,4 @@
+import { posix, win32 } from "node:path";
 import type {
   CommandAck,
   ConversationDelta,
@@ -5,8 +6,7 @@ import type {
   WireConversationRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { InstanceStore } from "./instance-store.js";
-import type { SessionRecord, QueuedInput } from "../native/runtime.js";
-import { removePublishedCopy } from "./published-files.js";
+import { workspaceKeyOf, type SessionRecord, type QueuedInput, type WorkspaceRef } from "../native/runtime.js";
 
 type Receipt = { digest: string; ack: CommandAck };
 export type NativeAttachment = {
@@ -39,13 +39,59 @@ type StoredSession = Omit<
   queuedInputs: Pick<QueuedInput, "actor" | "item">[];
 };
 
+type DiscussionWorkspace = { directory: string; namespace: Required<WorkspaceRef> };
+
+export function storedDiscussionNamespace(store: InstanceStore): Required<WorkspaceRef> | undefined {
+  const namespace = store.get<Required<WorkspaceRef>>("native:discussion:workspace");
+  if (namespace !== undefined && (!namespace || !isDiscussionNamespace(namespace)))
+    throw discussionOwnershipError();
+  return namespace;
+}
+
+function discussionOwnershipError() {
+  return new Error("自由讨论存储的工作区归属不一致，无法安全恢复。");
+}
+
+function isDiscussionNamespace(value: Required<WorkspaceRef>): boolean {
+  const { workspacePath, workspaceIdentity } = value;
+  return typeof workspacePath === "string" &&
+    [posix, win32].some((path) =>
+      path.isAbsolute(workspacePath) &&
+      path.normalize(workspacePath) === workspacePath &&
+      path.basename(workspacePath) === "discussion"
+    ) &&
+    typeof workspaceIdentity === "string" && /^workspace:[a-f0-9]{64}$/u.test(workspaceIdentity);
+}
+
+function assertDiscussionSessionOwner(
+  session: Pick<StoredSession, "chatDirectory" | "workspaceRef" | "workspaceKey">,
+  namespace: Required<WorkspaceRef>,
+): void {
+  if (
+    session.chatDirectory !== namespace.workspacePath ||
+    session.workspaceRef.workspacePath !== namespace.workspacePath ||
+    session.workspaceRef.workspaceIdentity !== namespace.workspaceIdentity ||
+    session.workspaceKey !== namespace.workspaceIdentity
+  )
+    throw discussionOwnershipError();
+}
+
+function atDiscussionPath(ack: CommandAck, path: string): CommandAck {
+  const result = ack.result;
+  if (result?.type !== "createSession" || !result.workspace || result.workspace.workspacePath === path)
+    return ack;
+  return { ...ack, result: { ...result, workspace: { ...result.workspace, workspacePath: path } } };
+}
+
 /** SQLite mirrors the native projection, not SDK internals. Session rows and attachment bytes are separate from frequently changed headers. */
 export class NativeStorage {
+  readonly discussionWorkspace?: DiscussionWorkspace;
   private readonly prefix: string;
   private pending?: { committed: Array<() => void>; rolledBack: Array<(error: unknown) => void> };
   constructor(
     private readonly store: InstanceStore,
-    private readonly scope: "team" | "chat" | "discussion",
+    private readonly scope: "team" | "discussion",
+    managedDiscussionDirectory?: string,
   ) {
     this.prefix = "native:" + scope + ":";
     store.db.exec(`
@@ -61,7 +107,46 @@ export class NativeStorage {
         scope TEXT NOT NULL, owner TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL,
         PRIMARY KEY(scope,owner,part)
       );`);
+    if (managedDiscussionDirectory !== undefined)
+      this.discussionWorkspace = this.openDiscussionWorkspace(managedDiscussionDirectory);
   }
+
+  private openDiscussionWorkspace(directory: string): DiscussionWorkspace {
+    const saved = storedDiscussionNamespace(this.store);
+    if (saved) return { directory, namespace: saved };
+
+    // 旧库在同一区域始终只有一个固定讨论目录。旧路径只作为历史回执的内部命名空间，
+    // 不访问其文件系统，也不把旧路径加入客户端可读范围。
+    let namespace: Required<WorkspaceRef> | undefined;
+    const adopt = (candidate: Required<WorkspaceRef>) => {
+      if (
+        !isDiscussionNamespace(candidate) ||
+        (namespace && (namespace.workspacePath !== candidate.workspacePath ||
+          namespace.workspaceIdentity !== candidate.workspaceIdentity))
+      )
+        throw discussionOwnershipError();
+      namespace ??= candidate;
+    };
+    for (const [, session] of this.store.entries<StoredSession>(this.prefix + "session:")) {
+      const candidate = { workspacePath: session.workspaceRef.workspacePath, workspaceIdentity: session.workspaceKey };
+      assertDiscussionSessionOwner(session, candidate);
+      adopt(candidate);
+    }
+    // 只有失败的首发、没有会话的旧库也可能已经保存幂等回执。
+    for (const [receiptKey] of this.store.entries<Receipt>(this.prefix + "receipt:")) {
+      const parts: unknown = JSON.parse(receiptKey);
+      if (!Array.isArray(parts) || parts.length !== 5 ||
+        typeof parts[0] !== "string" || !parts[0].startsWith("discussion:") ||
+        typeof parts[1] !== "string" || typeof parts[2] !== "string" ||
+        (parts[3] !== null && typeof parts[3] !== "string") || typeof parts[4] !== "string")
+        throw discussionOwnershipError();
+      adopt({ workspacePath: parts[1], workspaceIdentity: parts[2] });
+    }
+    namespace ??= { workspacePath: directory, workspaceIdentity: workspaceKeyOf({ workspacePath: directory }) };
+    this.store.set("native:discussion:workspace", namespace);
+    return { directory, namespace };
+  }
+
   transaction<T>(fn: () => T): T {
     if (this.pending) return fn();
     const committed: Array<() => void> = [];
@@ -94,7 +179,10 @@ export class NativeStorage {
     });
   }
   saveReceipt(key: string, value: Receipt) {
-    this.store.set(this.prefix + "receipt:" + key, value);
+    const workspace = this.discussionWorkspace;
+    this.store.set(this.prefix + "receipt:" + key, workspace
+      ? { ...value, ack: atDiscussionPath(value.ack, workspace.namespace.workspacePath) }
+      : value);
   }
   checkpoint(session: SessionRecord) {
     // 接纳命令在同步事务中只会追加新行。保留尾部长度和可变的队列/配置，不为每次输入复制整段历史。
@@ -123,9 +211,11 @@ export class NativeStorage {
       composerPrediction: _composerPrediction,
       ...meta
     } = session;
+    const workspace = this.discussionWorkspace;
     this.transaction(() => {
       this.store.set(this.prefix + "session:" + session.sessionId, {
         ...meta,
+        ...(workspace && { chatDirectory: workspace.namespace.workspacePath, workspaceRef: workspace.namespace }),
         interrupted: !!activeTurn,
         returnedInputs: [...(returnedInputs ?? [])],
         queuedInputs: queuedInputs
@@ -155,34 +245,6 @@ export class NativeStorage {
         if (row) this.saveRow(session.sessionId, row);
       }
     });
-  }
-  private chatInputPrefix(sessionId: string): string {
-    return `${this.prefix}chat-input:${JSON.stringify(sessionId)}:`;
-  }
-  bindChatInput(sessionId: string, nativeId: string, entityId: string, entryId: string): void {
-    this.store.set(
-      this.chatInputPrefix(sessionId) + `${JSON.stringify(nativeId)}:${entityId}`,
-      entryId,
-    );
-  }
-  chatInputEntries(sessionId: string, nativeId: string): Map<string, string> {
-    const prefix = this.chatInputPrefix(sessionId) + `${JSON.stringify(nativeId)}:`;
-    return new Map(this.store.entries<string>(prefix));
-  }
-  deleteSession(id: string, attachments: readonly string[], uploads: readonly string[]) {
-    this.store.db.query("DELETE FROM native_rows WHERE scope=? AND session=?").run(this.scope, id);
-    this.store.db.query("DELETE FROM records WHERE name=?").run(this.prefix + "session:" + id);
-    this.store.db.query("DELETE FROM records WHERE instr(name,?)=1").run(this.chatInputPrefix(id));
-    const copies = this.store.db
-      .query<{ id: string }, [string]>("DELETE FROM published_files WHERE session=? RETURNING id")
-      .all(id);
-    // 回滚时下载链接和副本必须一起保留；成功后只清理本会话的发布版本。
-    this.afterCommit(() => {
-      for (const copy of copies) removePublishedCopy(this.store, copy.id);
-    });
-    // 会话删除与上传字节在同一事务提交；命令回执独立保留供断线后核对。
-    for (const ref of attachments) this.remove("attachment", ref);
-    for (const key of uploads) this.remove("upload", key);
   }
   private saveRow(id: string, row: WireConversationRow) {
     this.store.db
@@ -249,9 +311,13 @@ export class NativeStorage {
       this.prefix + "upload:",
     ))
       uploads.set(id, { ...meta, chunks: this.bytes("upload:" + id) });
+    const workspace = this.discussionWorkspace;
     for (const [id, value] of this.store.entries<Receipt>(this.prefix + "receipt:"))
-      receipts.set(id, value);
+      receipts.set(id, workspace
+        ? { ...value, ack: atDiscussionPath(value.ack, workspace.directory) }
+        : value);
     for (const [id, meta] of this.store.entries<StoredSession>(this.prefix + "session:")) {
+      if (workspace) assertDiscussionSessionOwner(meta, workspace.namespace);
       const { interrupted, returnedInputs, queuedInputs, ...snapshot } = meta;
       const rows = this.store.db
         .query<{ row: string }, [string, string]>(
@@ -261,16 +327,28 @@ export class NativeStorage {
         .map((record) => JSON.parse(record.row) as WireConversationRow);
       const session: SessionRecord = {
         ...snapshot,
+        ...(workspace && {
+          chatDirectory: workspace.directory,
+          workspaceRef: { ...workspace.namespace, workspacePath: workspace.directory },
+        }),
         rows,
         returnedInputs: new Map(returnedInputs),
         queuedInputs: [],
         activeTurn: null,
       };
-      if (interrupted || queuedInputs.length) {
-        // 服务重启丢失了 SDK 的活跃执行，只恢复投影和提交者各自的输入，不能重放工具或用户消息。
+      const interruptedForeground = interrupted || queuedInputs.length > 0;
+      let backgroundTurns: Set<string> | undefined;
+      if (!interruptedForeground && this.scope === "discussion") {
+        for (const row of rows)
+          if (row.kind === "turnHeader" && row.origin === "backgroundResult" && row.state === "running")
+            (backgroundTurns ??= new Set()).add(row.turnId);
+      }
+      if (interruptedForeground || backgroundTurns) {
+        // 服务重启丢失了 SDK 的活跃执行，只收口未完成投影和提交者各自的输入，不重放工具或消息。
         this.transaction(() => {
           const now = Date.now();
           for (const row of rows) {
+            if (!interruptedForeground && !backgroundTurns?.has(row.turnId)) continue;
             if (!markInterrupted(row, now)) continue;
             this.saveRow(id, row);
           }
@@ -287,7 +365,7 @@ export class NativeStorage {
               }
             }
           }
-          session.phase = "completedInterrupted";
+          if (interruptedForeground) session.phase = "completedInterrupted";
           session.revision++;
           session.seq++;
           this.saveSession(session);

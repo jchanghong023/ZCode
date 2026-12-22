@@ -1,4 +1,4 @@
-import { connectWebChatAgent } from "@zcode/client/agent";
+import { connectViaWebSocket } from "@zcode/client/aireq";
 import { expect, test } from "@playwright/test";
 import type { WebAIReqAgent } from "@zcode/services/zcode-agent";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
@@ -38,7 +38,7 @@ async function openReceiptClient(
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("employeeId", employee);
   url.searchParams.set("clientId", clientId);
-  const { agent } = await connectWebChatAgent(url.href, { signal });
+  const { zcodeAgentService: agent } = await connectViaWebSocket(url.href, { signal });
   const hello = await agent.helloConversationV4();
   await agent.initializeConversationV4({
     kind: "clientHello",

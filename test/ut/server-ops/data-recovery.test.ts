@@ -104,38 +104,43 @@ it("restores paired red data after a root move without importing external links 
 });
 
 it("rejects wrong, unconfirmed and modified backups; an install-time rename failure restores the previous files", async () => {
-  const productRoot = join(sandbox, "chat");
-  const target = { product: "omp-chat", productRoot } as const;
-  const config = join(productRoot, "omp-chat.yaml");
-  const payload = join(productRoot, "files", "attachment");
+  const productRoot = join(sandbox, "rollback");
+  const target = { product: "aireq", zone: "red", productRoot } as const;
+  const config = join(productRoot, "aireq.yaml");
+  const payload = join(productRoot, "red", "files", "attachment");
   await put(config, "previous");
   await put(payload, "backup attachment");
   const { path: input } = await backupInstance(target);
   await put(config, "current");
   await put(payload, "current attachment");
   await expect(restoreInstance(target, { input, confirm: false })).rejects.toMatchObject({ commandExit: 3 });
-  await expect(restoreInstance({ ...target, product: "aireq", zone: "red" }, { input, confirm: true }))
+  await expect(restoreInstance({ ...target, zone: "yellow" }, { input, confirm: true }))
     .rejects.toMatchObject({ commandExit: 2, message: /产品或区域/ });
-  renameFaults.push({ from: join("staged", "files"), to: dirname(payload) });
+  const manifestPath = join(input, "manifest.json");
+  const manifestText = await readFile(manifestPath, "utf8");
+  await put(manifestPath, JSON.stringify({ ...JSON.parse(manifestText), product: "unrecognized" }));
+  await expect(restoreInstance(target, { input, confirm: true })).rejects.toMatchObject({ commandExit: 2 });
+  await put(manifestPath, manifestText);
+  renameFaults.push({ from: join("staged", "red", "files"), to: dirname(payload) });
   await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow("isolated rename failure");
   expect(await readFile(config, "utf8")).toBe("current");
   expect(await readFile(payload, "utf8")).toBe("current attachment");
   expect(await readdir(productRoot)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^\.restore-/)]));
-  await put(join(input, "data", "files", "attachment"), "tampered");
+  await put(join(input, "data", "red", "files", "attachment"), "tampered");
   await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/校验失败/);
   expect(await readFile(payload, "utf8")).toBe("current attachment");
 });
 
 it("rejects control characters and traversal in backup paths before changing live data", async () => {
   const productRoot = join(sandbox, "path-validation");
-  const target = { product: "omp-chat", productRoot } as const;
-  const config = join(productRoot, "omp-chat.yaml");
+  const target = { product: "aireq", zone: "red", productRoot } as const;
+  const config = join(productRoot, "aireq.yaml");
   await put(config, "backup");
   const { path: input } = await backupInstance(target);
   await put(config, "current");
   const inventory = join(input, "manifest.json");
   const manifest = JSON.parse(await readFile(inventory, "utf8"));
-  for (const path of ["files/control\u0001name", "files/../../outside.txt"]) {
+  for (const path of ["red/files/control\u0001name", "red/files/../../../outside.txt"]) {
     await put(inventory, JSON.stringify({ ...manifest, files: [{ ...manifest.files[0], path }] }));
     await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/备份清单/);
   }
@@ -144,19 +149,19 @@ it("rejects control characters and traversal in backup paths before changing liv
 
 it("retains the original and refuses startup if restoration and rollback both fail", async () => {
   const productRoot = join(sandbox, "interrupted");
-  const target = { product: "omp-chat", productRoot } as const;
-  const config = join(productRoot, "omp-chat.yaml");
+  const target = { product: "aireq", zone: "red", productRoot } as const;
+  const config = join(productRoot, "aireq.yaml");
   await put(config, "snapshot");
   const { path: input } = await backupInstance(target);
   await put(config, "current");
   renameFaults.push(
-    { from: join("staged", "omp-chat.yaml"), to: config },
-    { from: join("original", "omp-chat.yaml"), to: config },
+    { from: join("staged", "aireq.yaml"), to: config },
+    { from: join("original", "aireq.yaml"), to: config },
   );
   await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/恢复和撤回均失败/);
   await expect(assertStartupSafe(target)).rejects.toMatchObject({ reason: "restore-incomplete" });
   const original = (await readFile(join(productRoot, ".restore-incomplete"), "utf8")).trim();
-  expect(await readFile(join(productRoot, original, "omp-chat.yaml"), "utf8")).toBe("current");
+  expect(await readFile(join(productRoot, original, "aireq.yaml"), "utf8")).toBe("current");
 });
 
 it("a yellow rollback keeps the highest local send watermark and requires explicit red-side verification", async () => {
@@ -200,27 +205,28 @@ it("a yellow rollback keeps the highest local send watermark and requires explic
   }
 });
 
-it("keeps four OMP Chat logs and records a blocked log directory independently", async () => {
-  const target = { product: "omp-chat", productRoot: join(sandbox, "personal") } as const;
-  const startup = new StartupDiagnostics("offline", "omp-chat/1.2.3", target);
-  await put(join(target.productRoot, "logs"), "log path occupied");
-  expect(startServiceLogs(target.productRoot, startup, target)).toBeUndefined();
+it("keeps four AIReq logs and records a blocked log directory independently", async () => {
+  const target = { product: "aireq", zone: "red", productRoot: join(sandbox, "log-product") } as const;
+  const startup = new StartupDiagnostics("offline", "aireq/1.2.3", target);
+  const root = join(target.productRoot, target.zone);
+  await put(join(root, "logs"), "log path occupied");
+  expect(startServiceLogs(root, startup, target)).toBeUndefined();
   const blocked = await exportDiagnostics(target, { output: join(sandbox, "blocked.json") });
   expect(JSON.parse(await readFile(blocked.path, "utf8")).logs.startup.records).toMatchObject([
-    { stage: "log-init", operation: "write-log", version: "omp-chat/1.2.3" },
+    { stage: "log-init", operation: "write-log", version: "aireq/1.2.3" },
   ]);
-  await rm(join(target.productRoot, "logs"));
-  const stop = startServiceLogs(target.productRoot, startup)!;
+  await rm(join(root, "logs"));
+  const stop = startServiceLogs(root, startup)!;
   stop();
-  expect((await readdir(join(target.productRoot, "logs"))).sort()).toEqual([
-    "debug_omp-chat.log", "error_omp-chat.log", "info_omp-chat.log", "warn_omp-chat.log",
+  expect((await readdir(join(root, "logs"))).sort()).toEqual([
+    "debug_aireq.log", "error_aireq.log", "info_aireq.log", "warn_aireq.log",
   ]);
 });
 
 it("the source entry records actual YAML and SDK startup failures without a running backend", async () => {
   const productRoot = join(sandbox, "managed");
-  const target = { product: "omp-chat", productRoot } as const;
-  const config = join(productRoot, "omp-chat.yaml");
+  const target = { product: "aireq", zone: "red", productRoot } as const;
+  const config = join(productRoot, "aireq.yaml");
   const web = join(sandbox, "web");
   await put(join(web, "index.html"), "<!doctype html><title>Maintenance</title>");
   const missing = join(sandbox, "PRIVATE-missing-sdk.zip");
@@ -231,24 +237,24 @@ it("the source entry records actual YAML and SDK startup failures without a runn
     LOCALAPPDATA: join(sandbox, "user-state"), XDG_STATE_HOME: join(sandbox, "user-state"),
     OMP_CONFIG_ROOT: join(sandbox, "omp"), OMP_SDK_ZIP: missing,
   };
-  await put(config, "product: omp-chat\nbad: [PRIVATE-invalid-YAML\n");
+  await put(config, "product: aireq\nbad: [PRIVATE-invalid-YAML\n");
   const invalidConfig = Bun.spawn([process.execPath, "--no-env-file",
-    "packages/server/src/production/entry-omp-chat.ts", "--root", productRoot,
+    "packages/server/src/production/entry-aireq.ts", "--root", productRoot, "--zone", "red",
   ], { env, stdout: "ignore", stderr: "ignore" });
   expect(await invalidConfig.exited).toBe(1);
-  await put(config, "product: omp-chat\nhost: 127.0.0.1\n");
+  await put(config, "product: aireq\nhost: 127.0.0.1\n");
   const missingSdk = Bun.spawn([process.execPath, "--no-env-file", "-e", `
-    import { startChatProduction } from "./packages/server/src/production/chat-host.ts";
+    import { startAIReqProduction } from "./packages/server/src/production/aireq-host.ts";
     import { loadOmpSdk } from "./packages/server/src/production/load-sdk.ts";
     try {
-      await startChatProduction({ args: ["--root", ${JSON.stringify(productRoot)}],
+      await startAIReqProduction({ args: ["--root", ${JSON.stringify(productRoot)}, "--zone", "red"],
         sdk: loadOmpSdk, singlePort: true, staticRoot: ${JSON.stringify(web)} });
       process.exitCode = 0;
     } catch { process.exitCode = 1; }
   `], { env, stdout: "ignore", stderr: "ignore" });
   expect(await missingSdk.exited).toBe(1);
-  const serviceLog = await readFile(join(productRoot, "logs", "error_omp-chat.log"), "utf8");
-  expect(serviceLog).toMatch(/\[product:omp-chat\].*locate-archive.*not-found/);
+  const serviceLog = await readFile(join(productRoot, "red", "logs", "error_aireq.log"), "utf8");
+  expect(serviceLog).toMatch(/\[product:aireq\] \[zone:red\].*locate-archive.*not-found/);
   expect(serviceLog).not.toContain(missing);
   const { path } = await exportDiagnostics(target, { output: join(sandbox, "startup-report.json") });
   const report = await readFile(path, "utf8");
@@ -302,7 +308,7 @@ it("exports stopped diagnostics with matching startup and transfer evidence, not
   const { path } = await exportDiagnostics(target, {
     output: join(sandbox, "doctor.json"),
     readStatus: () => ({ running: false, state: "stopped", handoff: { body: "BUSINESS_DOCUMENT_NO_EXPORT" } }),
-    readConfig: () => readDeploymentConfig(["--root", productRoot, "--zone", "red"], "offline", process.cwd(), "aireq"),
+    readConfig: () => readDeploymentConfig(["--root", productRoot, "--zone", "red"], "offline", process.cwd()),
   });
   const text = await readFile(path, "utf8");
   expect(JSON.parse(text)).toMatchObject({

@@ -49,19 +49,17 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("首发接纳但没有会话身份时保留草稿；核对到历史项目的规范会话后才打开", async () => {
+it("首发接纳但没有会话身份时保留草稿；核对到服务端的规范会话后才打开", async () => {
   const fake = makeFakeConnection();
   const { view, activity } = mount(fake.connection);
-  act(() => view.result.setDirectory(" /project ", "project-origin"));
   await actCall(() => view.result.send("请核对发布范围"));
   const request = onlyRequest(fake);
   expect(request).toMatchObject({
-    workspacePath: "/project",
+    workspacePath: ".",
     envelope: {
       type: "createSession",
       sessionId: null,
       payload: {
-        historyProjectSessionId: "project-origin",
         firstInput: { text: "请核对发布范围" },
       },
     },
@@ -162,41 +160,6 @@ it.each(["accepted", "disconnected"] as const)(
     expect(secondRetry.send).not.toHaveBeenCalled();
   },
 );
-
-it("旧连接查到退出令牌后不会打开过期确认；重新输入 /team 才能确认", async () => {
-  const original = deferred<CommandAck>();
-  const first = makeFakeConnection({ send: () => original.promise });
-  const { view } = mount(first.connection);
-  act(() => view.result.select(target));
-  const onConflict = vi.fn();
-  const done = start(view, "/team", { team: { version: "team-1", onConflict } });
-  const request = onlyRequest(first);
-  const result = {
-    type: "localCommand" as const,
-    name: "team" as const,
-    output: "退出？",
-    teamExitToken: "old-token",
-  };
-  const second = makeFakeConnection({
-    query: async () => queryResult(request, { result }),
-    send: async (next) => ackFor(next, { result: { ...result, teamExitToken: "new-token" } }),
-  });
-  view.rerender(second.connection);
-  await flush();
-  expect(view.result.teamExitVersion).toBeUndefined();
-  expect(view.result.draft).toMatchObject({
-    text: "/team",
-    error: "退出确认已失效。若要退出，请重新发送 /team。",
-  });
-  await actCall(async () => {
-    original.resolve(ackFor(request, { result }));
-    await done;
-  });
-  expect(view.result.teamExitVersion).toBeUndefined();
-  await actCall(() => view.result.send("/team", { team: { version: "team-2", onConflict } }));
-  expect(view.result.teamExitVersion).toBe("team-2");
-  expect(view.result.draft.error).toBeUndefined();
-});
 
 it("较早本地通知到期不会清除替换后的重命名通知", async () => {
   vi.useFakeTimers();
@@ -327,27 +290,21 @@ it.each(["before", "after"] as const)(
   },
 );
 
-it("附件首发的建会话错误没有详情时仍保留项目、档位和本地文件供重试", async () => {
+it("附件首发的建会话错误没有详情时仍保留档位和本地文件供重试", async () => {
   const fake = makeFakeConnection({
     send: async (request) => ackFor(request, { status: "rejected" }),
   });
   const { view } = mount(fake.connection);
   const file = { ref: "returned-file", fileName: "notes.txt", mime: "text/plain", bytes: 3 };
   act(() => {
-    view.result.setDirectory("  ", "history-project");
     view.result.setDraftRoleModels({ smol: "p/fast:low" });
     view.result.setFiles(() => [file]);
     view.result.setText("核对附件");
   });
   await actCall(() => view.result.send("核对附件"));
-  expect(fake.send).not.toHaveBeenCalled();
-  expect(view.result.draft.files).toEqual([file]);
-  act(() => view.result.setDirectory("/project", "history-project"));
-  await actCall(() => view.result.send("核对附件"));
   expect(onlyRequest(fake).envelope).toMatchObject({
     type: "createSession",
     payload: {
-      historyProjectSessionId: "history-project",
       config: { roleModels: { smol: "p/fast:low" } },
     },
   });

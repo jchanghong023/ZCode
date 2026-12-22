@@ -8,6 +8,7 @@ import {
   logicalFrames,
   makeActiveTurn,
   makeSession,
+  userRow,
   type Harness,
 } from "../server-native/helpers.js";
 
@@ -85,7 +86,7 @@ describe("sendText guards before queue admission", () => {
     expect(harness.engine.run).not.toHaveBeenCalled();
   });
 
-  it("handles builtins while busy instead of queueing them, and rejects malformed builtin forms", async () => {
+  it("answers session info while busy, rejects busy renames without queueing, and validates builtin forms", async () => {
     const sessionId = await createDraftSession(harness, "sess-builtin", "cmd-builtin-1");
     const session = sessionOf(sessionId);
     session.meta = { title: "忙碌会话", titleSource: "custom" };
@@ -103,8 +104,9 @@ describe("sendText guards before queue admission", () => {
     const renamed = await sendText(sessionId, "cmd-builtin-rename", {
       text: "/rename 忙碌改名",
     });
-    expect(renamed.status).toBe("accepted");
-    expect(session.meta).toEqual({ title: "忙碌改名", titleSource: "custom" });
+    expect(renamed).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
+    expect(session.meta).toEqual({ title: "忙碌会话", titleSource: "custom" });
+    expect(harness.engine.rename).not.toHaveBeenCalled();
 
     const badSession = await sendText(sessionId, "cmd-builtin-bad-session", {
       text: "/session 其他",
@@ -127,8 +129,14 @@ describe("sendText guards before queue admission", () => {
       status: "rejected",
       reasonCode: "fault.command.invalidArguments",
     });
-    expect(session.meta.title).toBe("忙碌改名");
+    expect(session.meta.title).toBe("忙碌会话");
     expect(session.queuedInputs).toEqual([]);
+
+    session.activeTurn = null;
+    await expect(
+      sendText(sessionId, "cmd-builtin-idle-rename", { text: "/rename 空闲改名" }),
+    ).resolves.toMatchObject({ status: "accepted", result: { type: "localCommand", name: "rename" } });
+    expect(session.meta.title).toBe("空闲改名");
     expect(harness.engine.run).not.toHaveBeenCalled();
   });
 
@@ -354,9 +362,14 @@ describe("acknowledgeReturnedInputs edges", () => {
 });
 
 describe("per-actor returned drafts in frames", () => {
-  it("snapshot and queue deltas carry each subscriber only its own returned inputs", async () => {
-    const sessionId = await createDraftSession(harness, "sess-frames", "cmd-frames-1");
-    const session = sessionOf(sessionId);
+  it("snapshot and queue deltas carry each subscriber only its own returned inputs", async ({ onTestFinished }) => {
+    const session = makeSession(harness.workspace, {
+      chatDirectory: harness.root,
+      rows: [userRow(1, "已发布的讨论")],
+      phase: "completedSuccess",
+    });
+    harness.runtime.sessions.set(session.sessionId, session);
+    const { sessionId } = session;
     session.returnedInputs = new Map([
       [
         "actor-a",
@@ -368,13 +381,16 @@ describe("per-actor returned drafts in frames", () => {
       ["actor-b", [{ sourceCommandId: "cmd-ret-b1", text: "B 一", attachments: [] }]],
     ]);
 
-    const { frames, disposable } = collectFrames();
     harness.setActor("actor-a");
+    const feedA = collectFrames();
+    onTestFinished(() => feedA.disposable.dispose());
     const subA = await subscribe(sessionId);
     harness.setActor("actor-b");
+    const feedB = collectFrames();
+    onTestFinished(() => feedB.disposable.dispose());
     const subB = await subscribe(sessionId);
 
-    const snapshotFor = (subscriptionId: string) => {
+    const snapshotFor = (frames: ConversationTopicWireCandidate[], subscriptionId: string) => {
       const frame = logicalFrames(frames).find(
         (candidate) =>
           candidate.subscriptionId === subscriptionId && candidate.payload.kind === "snapshot",
@@ -382,15 +398,16 @@ describe("per-actor returned drafts in frames", () => {
       if (!frame || frame.payload.kind !== "snapshot") throw new Error("expected snapshot");
       return frame.payload.snapshot;
     };
-    expect(snapshotFor(subA.ack.subscriptionId).queue.returnedInputs?.map((i) => i.text)).toEqual([
+    const idA = subA.ack.subscriptionId;
+    const idB = subB.ack.subscriptionId;
+    expect(snapshotFor(feedA.frames, idA).queue.returnedInputs?.map((i) => i.text)).toEqual([
       "A 一",
       "A 二",
     ]);
-    expect(snapshotFor(subB.ack.subscriptionId).queue.returnedInputs?.map((i) => i.text)).toEqual([
-      "B 一",
-    ]);
+    expect(snapshotFor(feedB.frames, idB).queue.returnedInputs?.map((i) => i.text)).toEqual(["B 一"]);
 
-    frames.length = 0;
+    feedA.frames.length = 0;
+    feedB.frames.length = 0;
     harness.setActor("actor-a");
     const ack = await harness.send(
       harness.envelope({
@@ -402,7 +419,7 @@ describe("per-actor returned drafts in frames", () => {
     );
     expect(ack.status).toBe("accepted");
 
-    const queuePatchFor = (subscriptionId: string) => {
+    const queuePatchFor = (frames: ConversationTopicWireCandidate[], subscriptionId: string) => {
       const patches = logicalFrames(frames).flatMap((frame) =>
         frame.subscriptionId === subscriptionId && frame.payload.kind === "deltas"
           ? frame.payload.deltas.filter(
@@ -414,13 +431,10 @@ describe("per-actor returned drafts in frames", () => {
       if (!patch || patch.op !== "state.updated") throw new Error("expected queue patch");
       return patch.patch.queue?.returnedInputs;
     };
-    expect(queuePatchFor(subA.ack.subscriptionId)?.map((i) => i.sourceCommandId)).toEqual([
-      "cmd-ret-a2",
-    ]);
-    // B 的订阅收到同一入队补丁，但投影仍是 B 自己的退回草稿。
-    expect(queuePatchFor(subB.ack.subscriptionId)?.map((i) => i.sourceCommandId)).toEqual([
-      "cmd-ret-b1",
-    ]);
-    disposable.dispose();
+    expect(queuePatchFor(feedA.frames, idA)?.map((i) => i.sourceCommandId)).toEqual(["cmd-ret-a2"]);
+    // B 的订阅收到同一队列补丁，但投影仍是 B 自己的退回草稿。
+    expect(queuePatchFor(feedB.frames, idB)?.map((i) => i.sourceCommandId)).toEqual(["cmd-ret-b1"]);
+    expect(feedA.frames.map(({ subscriptionId }) => subscriptionId)).not.toContain(idB);
+    expect(feedB.frames.map(({ subscriptionId }) => subscriptionId)).not.toContain(idA);
   });
 });

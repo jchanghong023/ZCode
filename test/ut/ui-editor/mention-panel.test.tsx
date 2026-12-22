@@ -149,6 +149,12 @@ it("an explicit row action is independent of primary selection and respects disa
   act(() => action.click());
   expect(open).toHaveBeenCalledTimes(1);
   expect(select).not.toHaveBeenCalled();
+
+  const primary = row.querySelector<HTMLButtonElement>("button:first-child");
+  if (!primary) throw new Error("missing primary option button");
+  act(() => primary.click());
+  expect(select).toHaveBeenCalledExactlyOnceWith(0);
+  expect(open).toHaveBeenCalledTimes(1);
 });
 
 it("reference rows show file paths, folder names and unscoped values without inventing a root badge", () => {

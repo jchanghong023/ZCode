@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { WebSocketConnectionCloseEvent } from "@zcode/client";
 import { abnormalWebCloseCode, reportWebConnectionDiagnostic } from "#src/platform/index.js";
-import type { ChatMentionSources, WebChatAgent, WebModelSelectionService } from "@zcode/client/agent";
+import type { ChatMentionSources, WebChatAgent, WebModelSelectionService } from "@zcode/client/aireq";
 import { V4_WIRE_PROTOCOL_VERSION, webHelloMessageSchema } from "@zcode/shared/zcode-protocol-v4";
 
 export const connectionLabels = {
@@ -10,7 +10,6 @@ export const connectionLabels = {
   reconnecting: "正在重新连接",
   offline: "连接暂不可用",
   incompatible: "协议版本不匹配",
-  unconfigured: "未设置服务器",
 };
 
 interface AgentServices {
@@ -31,7 +30,7 @@ export type ChatConnectionFactory = (options: {
 
 export class ChatProtocolMismatchError extends Error {
   constructor() {
-    super("OMP Chat 协议版本不匹配，请安装匹配版本。");
+    super("自由讨论协议版本不匹配，请刷新页面后重试。");
   }
 }
 
@@ -62,7 +61,6 @@ export async function initializeChatConnection(
 }
 
 export function observeAgentConnection(
-  surface: "chat" | "discussion",
   pageId: string | undefined,
   connect: ChatConnectionFactory,
 ): ChatConnectionFactory {
@@ -79,13 +77,13 @@ export function observeAgentConnection(
         onClose(event) {
           if (!signal.aborted) {
             if (!ready) {
-              reportWebConnectionDiagnostic(surface, identity, {
+              reportWebConnectionDiagnostic("discussion", identity, {
                 phase, status: event.code === 4003 ? "denied" : "failed",
               });
             } else {
               const closeCode = abnormalWebCloseCode(event.code);
               if (closeCode !== undefined) {
-                reportWebConnectionDiagnostic(surface, identity, { phase: "close", status: "abnormal", closeCode });
+                reportWebConnectionDiagnostic("discussion", identity, { phase: "close", status: "abnormal", closeCode });
               }
             }
           }
@@ -95,7 +93,7 @@ export function observeAgentConnection(
       ready = true;
       return connection;
     } catch (error) {
-      if (!signal.aborted) reportWebConnectionDiagnostic(surface, identity, { phase, status: "failed" });
+      if (!signal.aborted) reportWebConnectionDiagnostic("discussion", identity, { phase, status: "failed" });
       throw error;
     }
   };
@@ -106,12 +104,11 @@ type ConnectionView = {
   status: "connecting" | "connected" | "reconnecting" | "offline" | "incompatible";
 };
 
-export function useAgentConnection(connect: ChatConnectionFactory | null, clientId: string) {
+export function useAgentConnection(connect: ChatConnectionFactory, clientId: string) {
   const [retry, setRetry] = useState(0);
   const [view, setView] = useState<ConnectionView>({ connection: null, status: "connecting" });
 
   useEffect(() => {
-    if (!connect) return;
     let disposed = false;
     let activeTransport: AbortController | undefined;
     let attempt = 0;
@@ -158,8 +155,7 @@ export function useAgentConnection(connect: ChatConnectionFactory | null, client
   }, [clientId, connect, retry]);
 
   return {
-    ...(connect ? view : { connection: null, status: "unconfigured" as const }),
-    clientId,
+    ...view,
     reconnect: () => {
       setView({ connection: null, status: "reconnecting" });
       setRetry((value) => value + 1);

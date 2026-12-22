@@ -28,7 +28,7 @@
 
 ## 4. 集成验收
 
-- [x] 4.1 使用隔离配置回归黄区默认全网卡、真实 IP、回环及代理访问，确认同一运行用户的既有 TUI 会话可列出、打开并续写原日志，个人 Chat、自由讨论和 IR 范围不变。
+- [x] 4.1 使用隔离配置回归黄区默认全网卡、真实 IP、回环及代理访问，保留自由讨论和 IR 范围。
 - [ ] 4.2 执行 `bun run typecheck`、`bun run lint`、`bun run architecture:check --changed` 和变更严格校验；核对实际通过的两平台、两区验收记录和全部部署示例。
 
 ## Workflow follow-up

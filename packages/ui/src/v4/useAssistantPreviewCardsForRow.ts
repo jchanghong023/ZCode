@@ -11,7 +11,6 @@ interface UseAssistantPreviewCardsForAssistantTextRowParams {
   assistantTextRows: readonly AssistantTextRow[];
   latestAssistantTextRow?: AssistantTextRow;
   workspacePath: string;
-  compactForRemoteControl?: boolean;
   changedFilePaths?: readonly string[];
 }
 
@@ -29,7 +28,6 @@ export function useAssistantPreviewCardsForAssistantTextRow({
   assistantTextRows,
   latestAssistantTextRow,
   workspacePath,
-  compactForRemoteControl,
   changedFilePaths = EMPTY_CHANGED_FILE_PATHS,
 }: UseAssistantPreviewCardsForAssistantTextRowParams): AssistantPreviewCard[] {
   const turnText = useMemo(() => joinAssistantTurnText(assistantTextRows), [assistantTextRows]);
@@ -47,13 +45,11 @@ export function useAssistantPreviewCardsForAssistantTextRow({
       canBuildCards
         ? buildAssistantPreviewCardsFromReferences(turnText, workspacePath, fileReferences, {
             changedFilePaths,
-            suppressWebRemoteCards: compactForRemoteControl === true,
           })
         : [],
     [
       canBuildCards,
       changedFilePaths,
-      compactForRemoteControl,
       fileReferences,
       turnText,
       workspacePath,

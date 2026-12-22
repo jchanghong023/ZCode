@@ -44,10 +44,7 @@ export interface ZCodeAgentSkillReferenceCatalogParams extends ZCodeAgentWorkspa
   sessionId?: string;
 }
 
-interface ConversationCommandCatalogParams extends ZCodeAgentSkillReferenceCatalogParams {
-  /** 仅个人 Chat 的新会话草稿可引用最近列表中的本机历史项目。 */
-  historyProjectSessionId?: string;
-}
+type ConversationCommandCatalogParams = ZCodeAgentSkillReferenceCatalogParams;
 
 export interface ZCodeAgentSessionTarget extends ZCodeAgentWorkspaceTarget {
   sessionId: string;
@@ -192,11 +189,6 @@ export interface ZCodeAgentAttachmentReadParams extends ZCodeAgentSessionTarget 
   limit: number;
 }
 
-export interface ChatTurnState {
-  turnId: string;
-  state: "busy" | "completed" | "interrupted";
-}
-
 export interface RecentChatSession extends Pick<
   ZCodeAgentSessionTarget,
   "sessionId" | "workspacePath" | "workspaceIdentity"
@@ -216,11 +208,8 @@ export interface RecentChatDirectory {
 
 export interface IZCodeAgentService {
   listRecentAIReqDiscussions?(): Promise<AIReqRecentDiscussion[]>;
-  /** 独立聊天连接中有历史的最近目录与会话，最多十个目录、每组四条。 */
+  /** 自由讨论连接中有历史的最近会话。 */
   listRecentChatSessions?(): Promise<RecentChatDirectory[]>;
-  /** 独立聊天连接在握手后监听。 */
-  onDynamicChatTurnState?(sessionId: string): Event<ChatTurnState | null>;
-  onDynamicRecentChatSessionsChanged?(): Event<RecentChatChange>;
   /** 仅向通过 AIReq 准入的固定目录连接发布。 */
   onDynamicFreeDiscussionChanged?(): Event<RecentChatChange>;
   /** Composer Skill 引用 catalog；带 sessionId 时读取该 runtime 的冻结快照。 */
@@ -323,12 +312,6 @@ export const FREE_DISCUSSION_AGENT_EVENTS = [
   "onDynamicFreeDiscussionChanged",
 ] as const satisfies readonly (keyof IZCodeAgentService)[];
 
-export const WEB_CHAT_AGENT_EVENTS = [
-  ...WEB_AIREQ_AGENT_EVENTS,
-  "onDynamicChatTurnState",
-  "onDynamicRecentChatSessionsChanged",
-] as const satisfies readonly (keyof IZCodeAgentService)[];
-
 type WebAgentService = Omit<
   IZCodeAgentService,
   | "helloConversationV4"
@@ -417,7 +400,7 @@ export type WebAIReqAgent = Required<
 >;
 
 export type WebChatAgent = Required<
-  Pick<WebAgentService, (typeof WEB_CHAT_AGENT_METHODS | typeof WEB_CHAT_AGENT_EVENTS)[number]>
+  Pick<WebAgentService, (typeof WEB_CHAT_AGENT_METHODS | typeof FREE_DISCUSSION_AGENT_EVENTS)[number]>
 >;
 
 export const IZCodeAgentService = createServiceDescriptor<IZCodeAgentService>(

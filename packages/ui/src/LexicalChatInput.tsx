@@ -54,7 +54,7 @@ import {
   type ParagraphNode,
 } from "lexical";
 import { SlashCommandPlugin } from "./SlashCommandPlugin.js";
-import type { PromptMentionSources, SessionOpenTarget } from "@/mentions/mentionTypes.js";
+import type { PromptMentionSources } from "@/mentions/mentionTypes.js";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
 import { MentionPlugin } from "./mentions/MentionPlugin.js";
 import { useConversationActiveTaskProvider } from "@/v4/activeTaskProvider.js";
@@ -1191,8 +1191,6 @@ interface LexicalChatInputProps {
   enableAtMentionPanel?: boolean;
   enableSlashCommandPanel?: boolean;
   mentionSources?: PromptMentionSources;
-  /** 独立 /chat 显式打开会话候选的回调；不传时候选只插入。 */
-  onOpenSession?: (target: SessionOpenTarget) => void;
 }
 
 const EDITOR_THEME = {
@@ -1228,7 +1226,6 @@ export function LexicalChatInput({
   enableAtMentionPanel,
   enableSlashCommandPanel = true,
   mentionSources,
-  onOpenSession,
 }: LexicalChatInputProps) {
   const hasSlashCatalog = enableSlashCommandPanel && conversationCommands !== undefined;
   // 没有可见的补全面板时应保留顿号原文，不能悄悄改写为斜杠。
@@ -1390,7 +1387,6 @@ export function LexicalChatInput({
             enableAtTrigger={enableAtMentionPanel}
             container={triggerPanelContainer}
             disabled={disabled}
-            onOpenSession={onOpenSession}
           />
         ) : null}
       </LexicalComposer>

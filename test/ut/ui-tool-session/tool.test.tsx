@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   Tool,
   ToolContent,
@@ -73,33 +73,16 @@ it("动态工具状态更新不重置展开，消费方可提供标题覆盖技�
   expect(textOf(container)).not.toContain("calendar_lookup");
 });
 
-it("参数始终显示为缩进 JSON，Android 视口出现长行时自动折行", async () => {
-  const root = document.documentElement;
-  const hadAndroidClass = root.classList.contains("android-chat");
-  onTestFinished(() => {
-    root.classList.toggle("android-chat", hadAndroidClass);
-  });
-  root.classList.remove("android-chat");
+it("参数显示为缩进 JSON，长行可横向滚动", async () => {
   const query = "周一".repeat(80);
   const node = wrap(<ToolInput input={{ query, dates: [2, 3] }} />);
-  const { container, rerender } = render(node);
+  const { container } = render(node);
   const lines = ["{", `  "query": "${query}",`, '  "dates": [', "    2,", "    3", "  ]", "}"];
   expect(container.querySelector("h4")?.textContent).toBe("调用参数");
   await expectCode(container, lines);
   const block = container.querySelector("diffs-container")?.shadowRoot?.querySelector("pre");
   expect(block?.getAttribute("data-overflow")).toBe("scroll");
 
-  root.classList.add("android-chat");
-  rerender(wrap(<ToolInput input={{ query, dates: [2, 3] }} />));
-  await vi.waitFor(() => {
-    expect(
-      container
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelector("pre")
-        ?.getAttribute("data-overflow"),
-    ).toBe("wrap");
-  });
-  await expectCode(container, lines);
 });
 
 it("结构化输出展示保留层级的 JSON，不隐式转成对象字符串", async () => {

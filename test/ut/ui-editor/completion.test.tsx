@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "./env.js";
 import { act } from "react";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   coerceEnabledMentionIndex,
   getNextEnabledMentionIndex,
@@ -201,41 +201,9 @@ it("switches from a dismissed @ query to skills, wraps selection and inserts a s
   expect(mentionChips(ui.container)[0]?.dataset.mentionCategory).toBe("skills");
 });
 
-it.each(["Alt+Enter", "row action"])(
-  "opens a # session via %s without inserting or submitting it",
-  async (action) => {
-    const open = vi.fn();
-    const submit = vi.fn();
-    const ui = mountEditor({ mentionSources: sources, onOpenSession: open, onSubmit: submit });
-    focusEditor(ui.container);
-    await typeText(ui.container, "#Beta");
-    await flushAsync(3);
-    expect(ui.panel.textContent).toContain("Beta project");
-    expect(ui.panel.textContent).toContain("Beta review");
-    expect(ui.panel.textContent).not.toContain("Alpha work");
-    if (action === "Alt+Enter") {
-      expect(keyDown(ui.container, { key: "Enter", altKey: true }).defaultPrevented).toBe(true);
-    } else {
-      const button = ui.panel.querySelector('button[aria-keyshortcuts="Alt+Enter"]');
-      if (!button) throw new Error("open session action missing");
-      expect(dispatchMouse(button, "mousedown").defaultPrevented).toBe(true);
-      dispatchMouse(button, "click");
-    }
-    expect(open).toHaveBeenCalledExactlyOnceWith({
-      sessionId: "sess_2",
-      workspacePath: "/workspace/other",
-      workspaceIdentity: "other-workspace",
-    });
-    expect(submit).not.toHaveBeenCalled();
-    expect(ui.apiRef.current?.getMarkdown()).toBe("#Beta");
-    expect(ui.panel.textContent).toBe("");
-  },
-);
-
 it("Shift+Enter in session search edits the draft rather than choosing the highlighted session", async () => {
-  const open = vi.fn();
   const submit = vi.fn();
-  const ui = mountEditor({ mentionSources: sources, onOpenSession: open, onSubmit: submit });
+  const ui = mountEditor({ mentionSources: sources, onSubmit: submit });
   focusEditor(ui.container);
   await typeText(ui.container, "#Beta");
   await flushAsync(3);
@@ -244,22 +212,20 @@ it("Shift+Enter in session search edits the draft rather than choosing the highl
   await flushAsync(3);
   expect(ui.apiRef.current?.getMarkdown()).toBe("#Beta\n");
   expect(mentionChips(ui.container)).toEqual([]);
-  expect(open).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });
 
-it("ordinary # row selection inserts a reference instead of opening the session", async () => {
-  const open = vi.fn();
-  const ui = mountEditor({ mentionSources: sources, onOpenSession: open });
+it("# row selection inserts a session reference", async () => {
+  const ui = mountEditor({ mentionSources: sources });
   focusEditor(ui.container);
   await typeText(ui.container, "#Alpha");
   await flushAsync(3);
   const option = panelOptions(ui.panel)[0];
   if (!option) throw new Error("session result missing");
   expect(dispatchMouse(option, "mousedown").defaultPrevented).toBe(true);
+  dispatchMouse(option, "click");
   await flushAsync(3);
   expect(ui.apiRef.current?.getMarkdown()).toBe("[#Alpha work](#sess_1) ");
-  expect(open).not.toHaveBeenCalled();
 });
 
 it("shows pending and failed file lookup without letting an empty option accept Tab", async () => {
@@ -320,27 +286,6 @@ it("does not repeatedly replace desktop IME candidates while their reference que
     root.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
   });
   await typeText(ui.container, "t");
-  await flushAsync(3);
-  expect(ui.panel.textContent).toContain("Button.tsx");
-  expect(ui.panel.textContent).not.toContain("README.md");
-});
-
-it("Android keyboard composition still previews filtered file references before committing", async () => {
-  const original = Object.getOwnPropertyDescriptor(navigator, "userAgent");
-  Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Android Chrome" });
-  onTestFinished(() => {
-    if (original) Object.defineProperty(navigator, "userAgent", original);
-    else Reflect.deleteProperty(navigator, "userAgent");
-  });
-  const ui = mountEditor({ mentionSources: sources });
-  const root = focusEditor(ui.container);
-  await typeText(ui.container, "@");
-  await flushAsync(3);
-  expect(ui.panel.textContent).toContain("README.md");
-  act(() => {
-    root.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-  });
-  await typeText(ui.container, "ut");
   await flushAsync(3);
   expect(ui.panel.textContent).toContain("Button.tsx");
   expect(ui.panel.textContent).not.toContain("README.md");

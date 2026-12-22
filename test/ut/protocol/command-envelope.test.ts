@@ -68,11 +68,10 @@ describe("parseCommandEnvelope: happy paths", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("webCreateSession drops workspaceId requirement and adds history id", () => {
-    expect(webCreateSessionPayloadSchema.parse({ historyProjectSessionId: " h1 " })).toEqual({
-      historyProjectSessionId: "h1",
-    });
+  it("web createSession accepts no client-supplied workspace or history project", () => {
+    expect(webCreateSessionPayloadSchema.parse({})).toEqual({});
     expect(webCreateSessionPayloadSchema.safeParse({ workspaceId: "ws" }).success).toBe(false);
+    expect(webCreateSessionPayloadSchema.safeParse({ historyProjectSessionId: "h1" }).success).toBe(false);
   });
 });
 

@@ -21,17 +21,15 @@ const models = [
 ] as const;
 
 // SDK 按代理声明决定是否等待；旧的 async.enabled 无法阻止普通 Task 只返回分配通知。
-export function vidaiMockTaskAgent(blocking: boolean): string {
-  return `---
+const taskAgent = `---
 name: task
 description: Execute delegated work with native tools
 model: "@task"
 spawns: "*"
-blocking: ${blocking}
+blocking: true
 ---
 Complete the assigned task using native tools and report the result to the parent.
 `;
-}
 
 export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<void> {
   const agent = join(configRoot, "agent");
@@ -120,7 +118,7 @@ export async function prepareVidaiMockOmpProfile(configRoot: string): Promise<vo
   const agents = join(agent, "agents");
   await mkdir(agents, { recursive: true });
   await Promise.all([
-    writeFile(join(agents, "task.md"), vidaiMockTaskAgent(true)),
+    writeFile(join(agents, "task.md"), taskAgent),
     writeFile(join(agent, "models.yml"), JSON.stringify(registry)),
     writeFile(join(agent, "config.yml"), JSON.stringify(settings)),
   ]);

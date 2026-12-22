@@ -9,28 +9,20 @@ description = "Install root workspace dependencies with the pinned pnpm."
 run = "mise exec -- bun scripts/spawn-command.mjs install"
 
 [tasks.bootstrap]
-description = "Install dependencies and build both product backends and Web clients (same as bun run bootstrap)."
+description = "Install dependencies and build the AIReq backend and Web client (same as bun run bootstrap)."
 run = "mise exec -- bun run bootstrap"
 
 [tasks.build]
-description = "Build both product backends then both Web clients (same as bun run build)."
+description = "Build the AIReq backend and Web client (same as bun run build)."
 run = "mise exec -- bun run build"
 
 [tasks.dev]
 description = "Start the AIReq dev backend (:9334) and web client (:9332)."
 run = "mise exec -- bun run dev"
 
-[tasks."dev:chat"]
-description = "Start the OMP Chat dev backend (:9534) and web client (:9532)."
-run = "mise exec -- bun run dev:chat"
-
 [tasks.prod]
 description = "Start the AIReq source production backend and embedded Web client on one port (default :9336)."
 run = "mise exec -- bun run prod"
-
-[tasks."prod:chat"]
-description = "Start the OMP Chat source production backend and embedded Web client on one port (default :9335)."
-run = "mise exec -- bun run prod:chat"
 
 [tasks.typecheck]
 description = "Run the root TypeScript project references check."

@@ -4,9 +4,7 @@ import {
   mkdtemp,
   readFile,
   realpath,
-  readdir,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,14 +17,14 @@ import type {
   SdkModules,
 } from "../../../packages/server/src/production/omp-sdk.js";
 import type { OmpTurn } from "../../../packages/server/src/production/omp-turn.js";
-import type { OmpTuiMessage } from "../../../packages/server/src/production/tui-chat-history.js";
+import type { OmpTranscriptMessage } from "../../../packages/server/src/production/omp-transcript-tools.js";
 
 export const parentKey = (scope: OmpTurn["scope"], sessionId: string) =>
   JSON.stringify([scope, sessionId, null]);
 
 type Header = NonNullable<ReturnType<OmpSessionManager["getHeader"]>> & { type: "session" };
 type Entry =
-  | { type: "message"; id: string; message: OmpTuiMessage }
+  | { type: "message"; id: string; message: OmpTranscriptMessage }
   | {
       type: "title_change";
       id: string;
@@ -131,40 +129,13 @@ export async function engineHarness() {
     return manager as unknown as OmpSessionManager;
   };
 
-  const listAll: SdkModules["SessionManager"]["listAll"] = async () => {
-    const files = (await readdir(sessions)).filter((name) => name.endsWith(".jsonl"));
-    return Promise.all(
-      files.map(async (name) => {
-        const path = join(sessions, name);
-        const [{ header, entries }, info] = await Promise.all([readJournal(path), stat(path)]);
-        const first = entries.find(
-          (entry) => entry.type === "message" && entry.message.role === "user",
-        );
-        return {
-          id: header.id,
-          path,
-          cwd: header.cwd ?? "",
-          created: info.birthtime,
-          modified: info.mtime,
-          title: entries.findLast((entry) => entry.type === "title_change")?.title,
-          firstMessage:
-            first?.type === "message" && typeof first.message.content === "string"
-              ? first.message.content
-              : "(no messages)",
-        };
-      }),
-    );
-  };
-
   // The only SDK double is the boundary: local journal operations, configuration failure, no Agent.
   const settingsFailure = new Error("fixture settings could not be read");
   const sdk = {
     SessionManager: {
       open,
-      listAll,
       inMemory: () => ({ getSessionId: () => "settings-probe" }),
     },
-    getSessionsDir: () => sessions,
     ModelsConfigFile: { getMtimeMs: () => null, invalidate: () => {} },
     loadSessionSettings: async () => {
       throw settingsFailure;

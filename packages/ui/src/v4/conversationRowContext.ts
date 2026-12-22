@@ -36,8 +36,6 @@ export interface ConversationRowRenderContext {
   sessionId?: string | null;
   /** 当前下钻树的顶层 session；详情 tab 跨嵌套层级按该 id 分组。 */
   rootSessionId?: string | null;
-  /** 手机 /remote 紧凑模式：隐藏外部 App 打开下拉，只保留应用内预览。 */
-  compactForRemoteControl?: boolean;
   /** 当前 session 正在 compact 或 goal verify；专用状态 UI 独占进度反馈。 */
   chatLoadingBlockedByActiveWork?: boolean;
   /** 当前 session 正在等待权限确认或 AskUserQuestion 回答，隐藏底部 ChatLoading。 */
@@ -48,7 +46,7 @@ export interface ConversationRowRenderContext {
   messageStreamFirstReasoningRowId?: number;
   /** 常规设置：是否在对话消息流中渲染 Todo 工具卡片。 */
   messageStreamShowTodos?: boolean;
-  /** 仅个人 Chat 和自由讨论展示已发布文件的下载入口。 */
+  /** 仅自由讨论展示已发布文件的下载入口。 */
   showPublishedFiles?: boolean;
   /** Chat 轮尾从真实 Write/Edit 工具行生成只读文件列表。 */
   showToolFileSummary?: boolean;
@@ -168,7 +166,7 @@ export interface ConversationRowRenderContext {
    * 颜色；缺席时卡片不编号。
    */
   workflowDraftByToolCallId?: ReadonlyMap<string, WorkflowDraftPosition>;
-  /** 个人 Chat 只允许打开历史消息采用的 Markdown，不开启其它附件读取。 */
+  /** 自由讨论可读取历史消息采用的 Markdown，不通过此端口读取其它附件。 */
   readMarkdownAttachment?: ConversationTransport["attachmentRead"];
   /** 已发送 image/video 预览；由 pane 绑定的 workspace transport 注入。 */
   readAttachment?: (

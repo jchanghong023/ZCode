@@ -1,6 +1,5 @@
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import { diagnosticOperationId } from "../diagnostic-operation.js";
-import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import {
   actualChildModel,
   hasOmpBackgroundWork,
@@ -18,8 +17,8 @@ import { journalInputIdentity } from "./omp-skill-command.js";
 import type { OmpSubagentTarget } from "./omp-subagents.js";
 import type { OmpParentOwner, OmpTurn, ScoutAssignment } from "./omp-turn.js";
 import { liveOmpMode, projectOmpUsage } from "./omp-usage.js";
-import { trackSharedProjection } from "./shared-chat-journal.js";
-import { projectTranscript, type OmpTuiMessage } from "./tui-chat-history.js";
+import { projectTranscript } from "./omp-transcript.js";
+import type { OmpTranscriptMessage } from "./omp-transcript-tools.js";
 
 const turnLogger = createServiceLogger("omp");
 const childLogger = createServiceLogger("omp-subagents");
@@ -31,10 +30,8 @@ type TurnStage =
   | "create-session"
   | "initialize-session"
   | "wait-idle"
-  | "restore-team"
   | "select-model"
   | "persist-journal"
-  | "switch-team"
   | "enter-document-mode"
   | "prompt"
   | "dispatch-skill";
@@ -63,19 +60,6 @@ export function logOmpOperation(
 
 export function turnFailure(turn: TurnLogContext, operation: string, stage: string, error: unknown) {
   logOmpOperation(turn, operation, stage, { error: diagnosticError(error) });
-}
-
-export function logTeamCommandIssue(
-  turn: OmpTurn,
-  operation: string,
-  stage: TurnStage,
-  failed: boolean | undefined,
-  output: string,
-): void {
-  logOmpOperation(turn, operation, stage, {
-    reason: failed ? "team-command-failed" : "team-state-unchanged",
-    ...(failed && { error: diagnosticError(output) }),
-  });
 }
 
 export function shouldRetainAireqOwner(
@@ -122,13 +106,6 @@ export async function cleanupOmpTurn(
   }
 }
 
-type TurnProjectionWriter = {
-  root: string;
-  file: string;
-  nativeId: string;
-  publish: NonNullable<OmpTurn["onSharedFile"]>;
-};
-
 export function observeOmpTurnUsage(
   turn: OmpTurn,
   sdk: SdkModules,
@@ -170,39 +147,7 @@ export function observeOmpTurnUsage(
     else turn.onUsage?.(readUsage(rate));
   };
   if (chatRates) chatRates.onChange = () => publish(true);
-  return {
-    publish,
-    trackProjection(writer: TurnProjectionWriter | undefined, leaf: string | null | undefined) {
-      if (!writer || leaf === undefined) return;
-      return trackSharedProjection(
-        manager,
-        {
-          ...writer,
-          publishStatus: turn.onSharedStatus,
-          ...(owner && turn.onSharedStatus && {
-            watchStatus: (capture: (usage: SessionUsageState) => Promise<void>) =>
-              session.subscribe((event) => {
-                if (
-                  event.type !== "agent_end" ||
-                  owner.active ||
-                  owner.closing ||
-                  manager.getSessionFile() !== file ||
-                  manager.getHeader()?.id !== nativeId
-                )
-                  return;
-                const mainRate = chatRates
-                  ? undefined
-                  : (sdk.calculateTokensPerSecond(session.messages, false) ?? undefined);
-                void capture(readUsage(readRate(mainRate))).catch((error: unknown) =>
-                  turnFailure(turn, "checkpoint-background", "persist-journal", error),
-                );
-              }),
-          }),
-        },
-        leaf,
-      );
-    },
-  };
+  return publish;
 }
 
 export async function bindOmpStoredInputs(
@@ -327,8 +272,8 @@ type ChildTranscript = {
   childInfo: { birthtimeMs: number; mtimeMs: number };
 };
 type ChildTranscriptState = {
-  messages?: readonly OmpTuiMessage[];
-  message?: OmpTuiMessage | null;
+  messages?: readonly OmpTranscriptMessage[];
+  message?: OmpTranscriptMessage | null;
   pendingToolCalls?: ReadonlySet<string>;
 } | undefined;
 

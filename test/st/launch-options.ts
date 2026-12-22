@@ -26,19 +26,11 @@ export function parseStRedOrigin(value: string, basePort: number): string {
   return red.origin;
 }
 
-export function parseStChatOrigin(value: string, otherPorts: readonly (number | undefined)[]) {
-  const { url, port } = parseOrigin(value, "ST_CHAT_BASE_URL");
-  if (otherPorts.includes(port))
-    throw new Error("ST_CHAT_BASE_URL 必须与 AIReq 实例使用不同端口。");
-  return url.origin;
-}
-
 export function selectStLaunchMode(env: NodeJS.ProcessEnv): "managed" | "external" {
-  const { ST_BASE_URL: base, ST_RED_BASE_URL: red, ST_CHAT_BASE_URL: chat } = env;
+  const { ST_BASE_URL: base, ST_RED_BASE_URL: red } = env;
   if (!base && red)
     throw new Error("ST 配置错误：指定 ST_RED_BASE_URL 时必须同时指定 ST_BASE_URL。");
   const basePort = base ? parseStBaseOrigin(base).port : undefined;
   if (red && basePort !== undefined) parseStRedOrigin(red, basePort);
-  if (chat) parseStChatOrigin(chat, [basePort, red ? parseOrigin(red, "ST_RED_BASE_URL").port : undefined]);
-  return base || chat ? "external" : "managed";
+  return base ? "external" : "managed";
 }

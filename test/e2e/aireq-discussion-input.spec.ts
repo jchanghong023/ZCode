@@ -254,7 +254,7 @@ for (const [zone, agent, reader] of [
       page.getByRole("complementary", { name: "右侧工作区", exact: true }),
     ).toBeVisible();
     await expectSingleModelControl();
-    const reviewLabel = agent === "需求" ? "评审需求" : "审查方案";
+    const reviewLabel = zone === "yellow" ? "评审需求" : "审查方案 · 最新 V1";
     const review = chat.composerGroup.getByRole("button", { name: reviewLabel, exact: true });
     for (const [width, height] of [
       [1100, 700],

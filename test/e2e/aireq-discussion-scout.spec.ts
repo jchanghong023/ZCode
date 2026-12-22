@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { connectWebChatAgent } from "@zcode/client/agent";
+import { connectFreeDiscussion, connectViaWebSocket } from "@zcode/client/aireq";
 import {
   BufferReader,
   BufferWriter,
@@ -29,9 +29,9 @@ import {
   discussionModels,
   discussionWorkDirectory,
   openDiscussion,
+  showAllProjectRequirements,
   startDiscussionProject,
 } from "./aireq-discussion-browser.ts";
-import { e2eWebOrigin } from "./runtime.ts";
 import { sessionStatusTrigger } from "./session-status-browser.ts";
 
 const project = "协作平台开发";
@@ -153,10 +153,10 @@ function rpcFrame(message: string | Buffer) {
   return { tag, id, method, header, reader };
 }
 
-async function openProtocol(url: URL, signal: AbortSignal) {
-  const clientId = url.searchParams.get("clientId");
-  if (!clientId) throw new Error("原生连接缺少客户端身份。");
-  const { agent } = await connectWebChatAgent(url.href, { signal });
+async function initializeConversation(
+  agent: Pick<WebAIReqAgent, "helloConversationV4" | "initializeConversationV4">,
+  clientId: string,
+) {
   // 独立连接也要完成 v4 握手，避免把握手拒绝误当成会话隔离。
   const hello = await agent.helloConversationV4();
   await agent.initializeConversationV4({
@@ -164,7 +164,15 @@ async function openProtocol(url: URL, signal: AbortSignal) {
     protocolVersion: hello.protocolVersion,
     clientId,
   });
-  return agent;
+}
+
+async function openBusinessConversation(url: URL, signal: AbortSignal) {
+  const clientId = url.searchParams.get("clientId");
+  if (!clientId) throw new Error("原生连接缺少客户端身份。");
+  url.searchParams.delete("pageId");
+  const { zcodeAgentService } = await connectViaWebSocket(url.href, { signal });
+  await initializeConversation(zcodeAgentService, clientId);
+  return zcodeAgentService;
 }
 
 function hasRead(page: ChildPage | undefined, callId: string) {
@@ -668,6 +676,7 @@ for (const [zone, agent] of [
     await expect(userLine(localCommand)).toHaveCount(0);
 
     await chat.back.click();
+    await showAllProjectRequirements(page);
     watchOther = true;
     const other = await openDiscussion(page, agent, otherIR);
     watchOther = false;
@@ -688,8 +697,7 @@ for (const [zone, agent] of [
     const lifetime = new AbortController();
     try {
       const url = new URL(connection);
-      url.searchParams.delete("pageId");
-      const aiReq = await openProtocol(url, lifetime.signal);
+      const aiReq = await openBusinessConversation(url, lifetime.signal);
       const sent = [running, warm, control];
       const results = sent.map(({ request, ack }) => ({
         key: { sessionId, commandId: request.commandId },
@@ -793,20 +801,23 @@ for (const [zone, agent] of [
         aiReq.conversationSubagentRowsRangeV4({ ...wrongIR, limit: 20 }),
       ).rejects.toThrow(/会话不存在或当前无法访问/);
       await expectDeniedSend(aiReq, wrongIR, rejectedText);
-      const personalUrl = new URL("/ws/chat", e2eWebOrigin("chat"));
-      personalUrl.protocol = "ws:";
-      personalUrl.searchParams.set("clientId", randomUUID());
-      const personalChat = await openProtocol(personalUrl, lifetime.signal);
+      // 同一个工号也不能从自由讨论通道读取或续写业务讨论的子对话。
+      const discussionUrl = new URL(url);
+      const discussionClientId = randomUUID();
+      discussionUrl.searchParams.set("clientId", discussionClientId);
+      const { agent: freeDiscussion } = await connectFreeDiscussion(discussionUrl.href, { signal: lifetime.signal });
+      await initializeConversation(freeDiscussion, discussionClientId);
       await expect(
-        personalChat.conversationSubagentRowsRangeV4({ ...target, agentId, limit: 20 }),
+        freeDiscussion.conversationSubagentRowsRangeV4({ ...target, agentId, limit: 20 }),
       ).rejects.toThrow(/会话不存在或当前无法访问/);
-      await expectDeniedSend(personalChat, { ...target, agentId }, rejectedText);
+      await expectDeniedSend(freeDiscussion, { ...target, agentId }, rejectedText);
     } finally {
       lifetime.abort();
     }
 
     await other.back.click();
-    await openDiscussion(page, agent, ir);
+    await showAllProjectRequirements(page);
+    await openDiscussion(page, agent, targetIR);
     await expect(main).toHaveAttribute("aria-pressed", "true");
     await expect(line(dispatch)).toHaveCount(1);
     await expect(chat.composer).toHaveText(draft);
@@ -1097,7 +1108,7 @@ test(`黄区需求讨论：同一个 ${volumeYellow.Agent} 完成多批工具调
   try {
     const url = new URL(connection);
     url.searchParams.set("clientId", randomUUID());
-    const agent = await openProtocol(url, lifetime.signal);
+    const agent = await openBusinessConversation(url, lifetime.signal);
     const parent = {
       sessionId: target.sessionId,
       workspacePath: target.workspacePath,

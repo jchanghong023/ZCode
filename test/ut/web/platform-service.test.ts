@@ -235,7 +235,7 @@ describe("reportWebConnectionDiagnostic", () => {
 
     expect(() =>
       reportWebConnectionDiagnostic(
-        "chat",
+        "aireq",
         { clientId: validClientId, pageId: validPageId },
         { phase: "initial", status: "failed" },
       ),
@@ -255,7 +255,7 @@ describe("reportWebConnectionDiagnostic", () => {
     expect(body.payload.properties).toMatchObject({
       phase: "initial",
       status: "failed",
-      surface: "chat",
+      surface: "aireq",
       pageId: validPageId,
       clientId: validClientId,
     });
@@ -309,7 +309,7 @@ describe("reportWebConnectionDiagnostic", () => {
     const fetchSpy = stubFetch(202);
 
     reportWebConnectionDiagnostic(
-      "chat",
+      "aireq",
       { clientId: "bogus", pageId: validPageId },
       { phase: "close", status: "abnormal", closeCode: 1006 },
     );

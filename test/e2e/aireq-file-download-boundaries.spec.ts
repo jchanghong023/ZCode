@@ -7,7 +7,7 @@ import {
   openDiscussion,
   startDiscussionProject,
 } from "./aireq-discussion-browser.ts";
-import { downloadName, filePlainReply, publishPrompt } from "./chat-download-browser.ts";
+import { downloadName, filePlainReply, publishPrompt } from "./published-file-browser.ts";
 
 const project = "协作平台开发";
 const ir = { id: "IR20990101000007", title: "记录 STA 运行参数" };

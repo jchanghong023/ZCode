@@ -14,20 +14,8 @@ request_mapping:
           chat-model
         {%- elif json.model == "zcode-chat" and not aireq_discussion and prompt is not containing('"reviewId"') -%}
           {%- if prompt == "Chat E2E controls slow turn" -%}chat-slow
-          {%- elif prompt == "Chat E2E Android layout slow turn" -%}chat-layout-slow
           {%- elif prompt == "Chat E2E controls finite stream" -%}chat-finite-stream
-          {%- elif prompt == "Chat E2E unread failed turn" -%}chat-unread-error
-          {%- elif prompt == "Chat E2E Markdown artifact examples" -%}chat-markdown-artifact-examples
-          {%- elif prompt == "Chat E2E Markdown wide table and large diagram" -%}chat-markdown-wide-table
-          {%- elif prompt == "Chat E2E later receipt slow turn" -%}chat-receipt-slow
           {%- elif prompt == "Chat E2E controls queue" -%}chat-queue
-          {%- elif prompt == "Chat E2E controls steer" -%}chat-steer
-          {%- elif prompt in [
-            "Chat E2E shared history original",
-            "Chat E2E shared history from first browser",
-            "Chat E2E shared history from second browser",
-            "Chat E2E shared history separate conversation"
-          ] -%}chat-shared-history
           {%- endif -%}
         {%- elif aireq_discussion or prompt is containing('"reviewId"') -%}
           {%- set encoded_prompt = prompt | json_encode() -%}
@@ -72,17 +60,15 @@ scenarios:
     {%- import "response.j2" as response -%}
     {%- if json.model == "zcode-workpool" and json.stream | default(value=false) -%}
       workpool
-    {%- elif browser_observable == "chat-unread-error" -%}
-      unexpected
     {%- elif browser_observable | default(value="") != "" -%}
       browser-observables
     {%- elif json.stream | default(value=false) -%}
       {%- set stage = response::stage(req=json) -%}
-      {%- if stage in ["child-second-done", "child-second-await-stop"] -%}
+      {%- if stage == "child-second-done" -%}
         second-child-running
       {%- elif stage in ["scout-volume-read-a", "scout-volume-read-b", "scout-volume-report"] -%}
         scout-volume
-      {%- elif stage in ["native-aireq-todo-init", "native-aireq-todo-done", "native-chat-todo-done", "child-followup", "child-detached-done", "team-worker-held", "delivery-code", "delivery-hold-finish", "delivery-red-hold-finish", "scout-inspected", "scout-inspected-second", "scout-inspected-finished-follow-up"] or stage is starting_with("delivery-report-") -%}
+      {%- elif stage in ["native-aireq-todo-init", "native-aireq-todo-done", "child-followup", "child-detached-done", "delivery-code", "delivery-hold-finish", "delivery-red-hold-finish", "scout-inspected", "scout-inspected-second", "scout-inspected-finished-follow-up"] or stage is starting_with("delivery-report-") -%}
         held-completion
       {%- elif stage == "delivery-review-rule" and json.model == "zcode-tools" -%}
         held-completion

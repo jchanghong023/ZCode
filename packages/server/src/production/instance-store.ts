@@ -1,15 +1,15 @@
 import { Database, SQLiteError } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
 export class InstanceStore {
   readonly db: Database;
   readonly root: string;
 
-  constructor(root: string, readonly product: "aireq" | "omp-chat") {
-    this.root = resolve(root);
-    mkdirSync(this.root, { recursive: true });
-    this.db = new Database(resolve(this.root, `${product}.sqlite`), { create: true, strict: true });
+  constructor(root: string) {
+    mkdirSync(root, { recursive: true });
+    this.root = realpathSync(root);
+    this.db = new Database(resolve(this.root, "aireq.sqlite"), { create: true, strict: true });
     try {
       this.db.exec(`PRAGMA busy_timeout=3000; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
       PRAGMA locking_mode=EXCLUSIVE;
@@ -49,8 +49,4 @@ export class InstanceStore {
       .all(prefix)
       .map((row) => [row.name.slice(prefix.length), JSON.parse(row.value) as T]);
   }
-}
-
-export function openPersonalStore(root: string): InstanceStore {
-  return new InstanceStore(root, "omp-chat");
 }

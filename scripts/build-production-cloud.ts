@@ -35,7 +35,6 @@ try {
       [...(outer.root !== undefined ? ["--root", outer.root] : []), "--zone", "yellow"],
       "offline",
       dirname(process.execPath),
-      "aireq",
     );
     if (deployment.mode !== "home" || deployment.cloud !== "mock") {
       throw new Error("离线云龙仅可用于家庭测试黄区。");

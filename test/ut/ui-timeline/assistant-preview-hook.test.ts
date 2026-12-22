@@ -14,7 +14,6 @@ function Harness(props: {
   assistantTextRows: readonly Row[];
   latestAssistantTextRow?: Row;
   workspacePath: string;
-  compactForRemoteControl?: boolean;
 }) {
   const cards = useAssistantPreviewCardsForAssistantTextRow(props);
   return createElement(
@@ -99,26 +98,4 @@ describe("useAssistantPreviewCardsForAssistantTextRow", () => {
     ).toBeGreaterThanOrEqual(1);
   });
 
-  it("compactForRemoteControl 抑制网站卡但保留文件卡", () => {
-    const latest = text({
-      rowId: 3,
-      text: "Open http://localhost:3000/ and docs/report.pdf",
-    });
-    const normal = mount({
-      row: latest,
-      assistantTextRows: [latest],
-      latestAssistantTextRow: latest,
-      workspacePath: WS,
-    });
-    const compact = mount({
-      row: latest,
-      assistantTextRows: [latest],
-      latestAssistantTextRow: latest,
-      workspacePath: WS,
-      compactForRemoteControl: true,
-    });
-    expect(normal.types()).toContain("website");
-    expect(compact.types()).not.toContain("website");
-    expect(compact.titles()).toContain("report.pdf");
-  });
 });

@@ -3,7 +3,7 @@ import { isAbsolute, join, relative } from "node:path";
 import { diagnosticError, type DiagnosticError } from "@zcode/services/logger";
 import type { SubagentRow } from "@zcode/shared/zcode-protocol-v4";
 import type { OmpParentOwner } from "./omp-turn.js";
-import type { OmpTuiMessage } from "./tui-chat-history.js";
+import type { OmpTranscriptMessage } from "./omp-transcript-tools.js";
 import { isOmpUserSkillMessage } from "./omp-skill-command.js";
 import { isResearchAgent } from "./research-agent.js";
 
@@ -98,12 +98,12 @@ export interface OmpAgentRef {
     readonly messages: readonly OmpRateMessage[];
     readonly agent?: {
       readonly state: {
-        readonly streamMessage?: OmpTuiMessage | null;
+        readonly streamMessage?: OmpTranscriptMessage | null;
         readonly pendingToolCalls?: ReadonlySet<string>;
       };
     };
     buildTranscriptSessionContext?(options: { keepInFlightToolCalls: boolean }): {
-      messages: readonly OmpTuiMessage[];
+      messages: readonly OmpTranscriptMessage[];
     };
     subscribe?(listener: (event: OmpEvent) => void): () => void;
     subscribeRunState?(listener: (state: "running" | "idle") => void): () => void;
@@ -145,7 +145,7 @@ export function hasOmpChildRun(ref: OmpAgentRef | undefined): boolean {
   return session?.runStartedAt !== undefined || session?.isStreaming === true;
 }
 
-export function watchChatWork(
+export function watchDiscussionWork(
   owner: OmpParentOwner,
   changed: (() => void) | undefined,
   release: () => Promise<void>,
@@ -156,8 +156,7 @@ export function watchChatWork(
     if (
       !owner.active &&
       !owner.inUse() &&
-      !ompHasPendingWork(owner.session) &&
-      !owner.hasTeamWork?.()
+      !ompHasPendingWork(owner.session)
     )
       void release().catch(() => {});
   };
@@ -184,7 +183,6 @@ export function hasOmpBackgroundWork(
   if (
     session.runStartedAt !== undefined ||
     ompHasPendingWork(session) ||
-    owner.hasTeamWork?.() ||
     owner.pendingChildren.size
   )
     return true;
@@ -220,7 +218,7 @@ function hasRunningOmpScout(
 }
 
 /** 只认子任务助手消息，不把分配参数、标题等辅助调用当成执行证据。 */
-export function actualChildModel(messages: readonly Pick<OmpTuiMessage, "role" | "model">[]) {
+export function actualChildModel(messages: readonly Pick<OmpTranscriptMessage, "role" | "model">[]) {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
     if (message.role !== "assistant") continue;

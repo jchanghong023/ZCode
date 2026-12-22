@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ZCodeAgentSessionTarget } from "@zcode/client/agent";
+import type { ZCodeAgentSessionTarget } from "@zcode/client/aireq";
 import {
   applyConversationDeltas,
   conversationTopicFrameSchema,

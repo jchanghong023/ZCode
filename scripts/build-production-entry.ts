@@ -6,7 +6,6 @@ import {
   SDK_MODULE_SPECS,
 } from "../packages/server/src/production/sdk-modules.js";
 
-export type Product = "aireq" | "omp-chat";
 export const CHECK_EMBEDDED_SDK = "--check-embedded-sdk";
 
 const quote = JSON.stringify;
@@ -40,21 +39,16 @@ export async function readWebAssets(directory: string) {
 
 export function renderSdkHost(options: {
   root: string;
-  product: Product;
   version: string;
   sdkVersion: string;
   windows: boolean;
   includePrediction: boolean;
   assets: readonly { key: string; path: string }[];
 }) {
-  const { root, product, version, sdkVersion, windows, includePrediction, assets } = options;
+  const { root, version, sdkVersion, windows, includePrediction, assets } = options;
   const productionDir = "packages/server/src/production/";
   const production = (name: string) => modulePath(root, productionDir + name + ".ts");
-  const [host, start] = product === "aireq"
-    ? ["aireq-host", "startAIReqProduction"]
-    : ["chat-host", "startChatProduction"];
-  const windowsAIReq = windows && product === "aireq";
-  const releaseVersion = `${product}/${version} omp-sdk/${sdkVersion}`;
+  const releaseVersion = `aireq/${version} omp-sdk/${sdkVersion}`;
   const sdkCases = Array.from(new Set(Object.values(SDK_MODULE_SPECS).map(({ id }) => id)), (id) =>
     `    case ${quote(id)}: return ${id === OPTIONAL_SDK_MODULE_ID && !includePrediction ? "Promise.resolve(undefined)" : `import(${quote(id)})`};`,
   );
@@ -70,7 +64,6 @@ ${assetImports.join("\n")}
 import { loadSdkModules } from ${production("sdk-modules")};
 
 const args = process.argv.slice(2);
-const product = ${quote(product)};
 const version = ${quote(version)};
 function loadEmbeddedSdk(profile: string | undefined) {
   return loadSdkModules((id) => {
@@ -90,7 +83,7 @@ if (!Bun.isMainThread && isWorkerHostSelector(args[0])) {
   const lease = tryAcquireSessionLease(crypto.randomUUID(), process.cwd());
   if (!lease) throw new Error("Embedded OMP session lease unavailable");
   lease.release();
-  process.exit(0);${windowsAIReq ? `
+  process.exit(0);${windows ? `
 } else if (args[0] === "clouddragon" || args[0] === "__clouddragon") {
   // This command module evaluates immediately and is only compiled into Windows AIReq.
   await import(${modulePath(root, "scripts/build-production-cloud.ts")});` : ""}
@@ -102,22 +95,22 @@ if (!Bun.isMainThread && isWorkerHostSelector(args[0])) {
   process.stdout.write(await Bun.file(buildInfo).text());
 } else {
   // SDK workers and package introspection do not initialize lifecycle or product server modules.
-  const { runProductCli } = await import(${production("managed-service/cli")});${windowsAIReq ? `
+  const { runProductCli } = await import(${production("managed-service/cli")});${windows ? `
   const { markRestoredYellow, confirmRestoredHandoff } = await import(${production("maintenance/handoff")});` : ""}
-  await runProductCli({ args, product, version,${windowsAIReq ? `
+  await runProductCli({ args, version,${windows ? `
     yellowMaintenance: { prepareYellow: markRestoredYellow, confirmHandoff: confirmRestoredHandoff },` : ""} async start(deployment) {
     const { StartupDiagnostics } = await import(${production("startup-diagnostics")});
-    const { ${start}: startProduction } = await import(${production(host)});
+    const { startAIReqProduction } = await import(${production("aireq-host")});
     const production = {
       sdk: () => loadEmbeddedSdk(deployment.profile ?? process.env.OMP_PROFILE),
       staticRoot: new Map([${assetEntries.join(",\n")}]),
       singlePort: true,
       startup: new StartupDiagnostics("managed-worker", ${quote(releaseVersion)}, {
-        product, productRoot: deployment.productRoot ?? deployment.root,${product === "aireq" ? " zone: deployment.zone," : ""}
+        product: "aireq", productRoot: deployment.productRoot ?? deployment.root, zone: deployment.zone,
       }),
-    };${windowsAIReq ? `
+    };${windows ? `
     process.env.ZCODE_EMBEDDED_CLOUDDRAGON = "1";` : ""}
-    return startProduction({ ...production, product, deployment });
+    return startAIReqProduction({ ...production, deployment });
   } });
   if (args[0] === "__worker") {
     // 业务停止已等待 SDK 写者、监听和 IPC 释放。第三方后台连接可能继续持有事件循环；

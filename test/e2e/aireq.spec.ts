@@ -35,11 +35,14 @@ function requirementButton(page: Page, title: string) {
   return page.getByRole("button", { name: `${title} · 查看需求详情`, exact: true });
 }
 
-async function openRequirementDetails(page: Page) {
-  await requirementButton(page, developmentTitle).click();
-  const details = page.getByRole("dialog", { name: developmentTitle, exact: true });
+async function openRequirementDetails(
+  page: Page,
+  { id, title } = { id: developmentId, title: developmentTitle },
+) {
+  await requirementButton(page, title).click();
+  const details = page.getByRole("dialog", { name: title, exact: true });
   await expect(
-    details.locator('[data-slot="dialog-header"]').getByText(developmentId, { exact: true }),
+    details.locator('[data-slot="dialog-header"]').getByText(id, { exact: true }),
   ).toBeVisible();
   return details;
 }
@@ -87,27 +90,88 @@ for (const recovery of ["更多操作重读", "完整编辑器读取"] as const)
   });
 }
 
-test("IR 字段可从表格和详情编辑并回读，外部变更与未确认均如实显示", async ({
+const historyTester = "a00000009";
+const testWithFreshHistory = test.extend<{
+  historyFixture: {
+    edited: { id: string; title: string };
+    other: { id: string; title: string };
+    updateOutsidePage: (...args: string[]) => void;
+  };
+}>({
+  historyFixture: async ({ page }, provideHistoryFixture) => {
+    const cli = fileURLToPath(new URL("../../scripts/mock-clouddragon/cli.mjs", import.meta.url));
+    const offlineIr = (...args: string[]) =>
+      execFileSync(process.execPath, [cli, "ir", ...args, "--project", "gmockdev01"], {
+        encoding: "utf8",
+        env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: e2ePaths("yellow").cloudDragonDb },
+      });
+    const ids: string[] = [];
+    const readIrField = (key: "business_no" | "domain", ...args: string[]) => {
+      const reply: unknown = JSON.parse(offlineIr(...args));
+      const data = reply && typeof reply === "object" && "data" in reply ? reply.data : null;
+      const value = data && typeof data === "object" && key in data ? Reflect.get(data, key) : null;
+      if (typeof value !== "string") {
+        throw new Error(`离线云龙 ir ${args[0]} 未返回 ${key}。`);
+      }
+      return value;
+    };
+    const create = (title: string, ...args: string[]) => {
+      const id = readIrField("business_no", "create", "--domain", "900001", "--name", title, ...args);
+      ids.push(id);
+      return { id, title };
+    };
+    try {
+      // 目录样例 IR 会被其他用例定版；用新 IR 才能独立核对空历史与精确的新增记录。
+      const description = Array.from(
+        { length: 12 },
+        (_, index) =>
+          `### 验收场景 ${index + 1}\n\n打开原始需求后切换到操作历史，再返回同一段需求说明。`,
+      ).join("\n\n");
+      const edited = create(
+        "字段与操作历史验收",
+        "--description",
+        description,
+        "--priority",
+        "高",
+        "--current-owner",
+        "a00000003",
+      );
+      offlineIr("update", edited.id, "--process", "开发");
+      offlineIr("update", edited.id, "--field", "pi=101", "--field", "estimatedWorkloadManday=3");
+      const other = create("无操作历史的验收需求");
+      await page.goto("/");
+      await signIn(page, historyTester);
+      await provideHistoryFixture({
+        edited,
+        other,
+        updateOutsidePage: (...args) => {
+          offlineIr("update", edited.id, ...args);
+        },
+      });
+    } finally {
+      // 用例会迁移需求空间，删除必须使用此时的实际需求域。
+      for (const id of ids) offlineIr("delete", id, "--domain", readIrField("domain", "show", id));
+    }
+  },
+});
+
+testWithFreshHistory("IR 字段可从表格和详情编辑并回读，外部变更与未确认均如实显示", async ({
   page,
   browser,
   baseURL,
+  historyFixture: { edited, other, updateOutsidePage },
 }) => {
   test.setTimeout(90_000);
-  const tester = "a00000009";
-  const cli = fileURLToPath(new URL("../../scripts/mock-clouddragon/cli.mjs", import.meta.url));
-  const updateOutsidePage = (...args: string[]) =>
-    execFileSync(process.execPath, [cli, "ir", "update", developmentId, ...args], {
-      env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: e2ePaths("yellow").cloudDragonDb },
-    });
-  await page.goto("/");
-  await signIn(page, tester);
+  const tester = historyTester;
   await openProjectRequirements(page, { signIn: false });
-  const row = page.getByRole("row").filter({ has: requirementButton(page, developmentTitle) });
+  await page.getByRole("button", { name: "刷新项目", exact: true }).click();
+  await expect(page.getByText("已更新项目和需求。", { exact: true })).toBeVisible();
+  const row = page.getByRole("row").filter({ has: requirementButton(page, edited.title) });
   const status = row.getByRole("combobox", { name: "编辑进展", exact: true });
-  const rowMenu = row.getByRole("button", { name: `更多操作 · ${developmentTitle}`, exact: true });
+  const rowMenu = row.getByRole("button", { name: `更多操作 · ${edited.title}`, exact: true });
   const instantSaveHint = "选择后立即保存到云龙";
   const existingRelatedPerson = { account: "a00000005", name: "演示关联人员" };
-  const readonlyDetails = await openRequirementDetails(page);
+  const readonlyDetails = await openRequirementDetails(page, edited);
   await expect(readonlyDetails.getByRole("button", { name: "编辑字段", exact: true })).toHaveCount(
     0,
   );
@@ -132,7 +196,7 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
   await expect(historyButton).toBeFocused();
   await expect(historyButton).toHaveAttribute("aria-pressed", "true");
   await expect(
-    readonlyDetails.getByRole("heading", { name: developmentTitle, exact: true }),
+    readonlyDetails.getByRole("heading", { name: edited.title, exact: true }),
   ).toBeVisible();
   await expect(readonlyDetails.getByRole("button", { name: "关闭", exact: true })).toBeVisible();
   await expect(
@@ -163,11 +227,14 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
   // 同源账号跨标签共享；管理员必须是独立 context，换号不能同步测试员的身份。
   const administratorContext = await browser.newContext({ baseURL, locale: "zh-CN" });
   const administrator = await administratorContext.newPage();
+  const openTestRoles = async () => {
+    await openProjectRoles(administrator);
+    await administrator.getByRole("combobox", { name: "项目", exact: true }).click();
+    await administrator.getByRole("option", { name: projectName, exact: true }).click();
+  };
   await administrator.goto("/");
   await signIn(administrator, redAdministrator);
-  await openProjectRoles(administrator);
-  await administrator.getByRole("combobox", { name: "项目", exact: true }).click();
-  await administrator.getByRole("option", { name: projectName, exact: true }).click();
+  await openTestRoles();
   const testing = administrator.getByRole("table", { name: "测试名单", exact: true });
   await administrator.getByRole("button", { name: "添加测试成员", exact: true }).click();
   await pickDirectoryPerson(
@@ -238,7 +305,7 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await rowMenu.click();
     await page.getByRole("button", { name: "编辑字段", exact: true }).click();
     const tableEditor = page.getByRole("region", {
-      name: `编辑字段 · ${developmentTitle}`,
+      name: `编辑字段 · ${edited.title}`,
       exact: true,
     });
     const fieldSearch = tableEditor.getByRole("textbox", { name: "搜索字段" });
@@ -275,7 +342,7 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await tableEditor.getByRole("button", { name: "收起字段编辑", exact: true }).click();
     await expect(rowMenu).toBeFocused();
 
-    const detail = await openRequirementDetails(page);
+    const detail = await openRequirementDetails(page, edited);
     const fieldsPanel = detail.getByRole("complementary", { name: "需求信息", exact: true });
     const editDetails = fieldsPanel.getByRole("button", { name: "编辑字段", exact: true });
     await expect(editDetails).toBeVisible();
@@ -403,7 +470,7 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await openProjectRequirements(page, { signIn: false });
     await expect(status).toHaveText("测试");
     await expect(priority).toHaveText("中");
-    const persisted = await openRequirementDetails(page);
+    const persisted = await openRequirementDetails(page, edited);
     await expect(persisted.getByRole("complementary", { name: "需求信息" })).toContainText("中");
     await historyButton.click();
     await expect(operations).toHaveCount(8);
@@ -440,31 +507,23 @@ test("IR 字段可从表格和详情编辑并回读，外部变更与未确认�
     await expect(text).toHaveCSS("-webkit-line-clamp", "2");
 
     await page.keyboard.press("Escape");
-    await expect(requirementButton(page, developmentTitle)).toBeFocused();
-    await requirementButton(page, completedTitle).click();
+    await expect(requirementButton(page, edited.title)).toBeFocused();
+    await openRequirementDetails(page, other);
     await historyButton.click();
     await expect(history.getByText("暂无平台操作记录", { exact: true })).toBeVisible();
   } finally {
-    await removeTester.click();
-    await administrator
-      .getByRole("dialog", { name: "删除角色成员", exact: true })
-      .getByRole("button", { name: "确认删除", exact: true })
-      .click();
-    await expect(removeTester).toHaveCount(0);
-    await administratorContext.close();
-    updateOutsidePage("--process", "开发");
-    updateOutsidePage(
-      "--priority",
-      "高",
-      "--field-json",
-      "serviceName=null",
-      "--field-json",
-      "relatedOwner=null",
-      "--field",
-      "delivererOwner=a00000003",
-      "--field",
-      "domain=900001",
-    );
+    try {
+      // 测试员修改 IR 会推进工作流版本；管理员删除测试角色前必须重新读取。
+      await administrator.reload();
+      await openTestRoles();
+      await removeTester.click();
+      const dialog = administrator.getByRole("dialog", { name: "删除角色成员", exact: true });
+      await dialog.getByRole("button", { name: "确认删除", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(removeTester).toHaveCount(0);
+    } finally {
+      await administratorContext.close();
+    }
   }
 });
 

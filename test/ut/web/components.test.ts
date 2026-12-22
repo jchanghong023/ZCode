@@ -2,7 +2,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RecentChatDirectory, RecentChatSession } from "@zcode/client/agent";
+import type { RecentChatDirectory, RecentChatSession } from "@zcode/client/aireq";
 import { ChatLocalResult } from "../../../packages/web/src/chat/ChatLocalResult.js";
 import { ChatRecentSessionGroups } from "../../../packages/web/src/chat/ChatRecentSessionGroups.js";
 import {
@@ -74,51 +74,6 @@ describe("ChatRecentSessionGroups", () => {
     vi.setSystemTime(new Date(2026, 6, 18, 15, 0));
   });
 
-  it("桌面分组只反转渲染顺序，根目录显示默认目录，新建任务携带首个来源会话", () => {
-    const onCreate = vi.fn();
-    const onSelect = vi.fn();
-    const view = mount(
-      createElement(ChatRecentSessionGroups, {
-        groups: [
-          group(
-            session({ sessionId: "a1", workspacePath: "." }),
-            session({ sessionId: "a2", workspacePath: "." }),
-          ),
-          group(session({ sessionId: "b1", workspacePath: "/beta" })),
-        ],
-        selectedId: "a2",
-        showRunning: true,
-        unread: new Set<string>(),
-        presentation: "desktop" as const,
-        onCreate,
-        onSelect,
-      }),
-    );
-
-    const sections = [...view.container.querySelectorAll("section.directory-group")];
-    expect(sections).toHaveLength(2);
-    expect(sections[0]?.querySelector("h3")?.textContent).toContain("/beta");
-    expect(sections[1]?.querySelector("h3")?.textContent).toContain("默认目录");
-    const titles = [...view.container.querySelectorAll("button")].map((b) =>
-      b.getAttribute("aria-label"),
-    );
-    expect(titles).toContain("新建任务：/beta");
-
-    const defaultRows = [...(sections[1]?.querySelectorAll("li button") ?? [])];
-    expect(defaultRows.map((b) => b.getAttribute("aria-label"))).toEqual(["会话 a2", "会话 a1"]);
-
-    const createButton = view.container.querySelector('button[aria-label="新建任务：."]');
-    act(() => createButton?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    expect(onCreate).toHaveBeenCalledWith(".", "a1");
-
-    const rowA2 = defaultRows[0]!;
-    expect(rowA2.getAttribute("aria-current")).toBe("true");
-    act(() => rowA2.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(onSelect.mock.calls[0]?.[0].sessionId).toBe("a2");
-    view.unmount();
-  });
-
   it("运行中优先于未阅读展示状态，桌面同时展示本地时间，空标题回退为会话", () => {
     const view = mount(
       createElement(ChatRecentSessionGroups, {
@@ -132,25 +87,22 @@ describe("ChatRecentSessionGroups", () => {
         selectedId: undefined,
         showRunning: true,
         unread: new Set(["run", "unread"]),
-        presentation: "desktop" as const,
-        onCreate: vi.fn(),
         onSelect: vi.fn(),
       }),
     );
 
-    // 组内行倒序渲染：plain → unread → run。
     const rows = [...view.container.querySelectorAll("li")];
     const statuses = rows.map((li) => li.querySelector(".chat-session-status"));
-    expect(statuses.map((s) => s?.textContent)).toEqual([undefined, "未阅读", "运行中"]);
-    expect(rows[0]?.querySelector("time")?.textContent).toBe("昨天");
+    expect(statuses.map((s) => s?.textContent)).toEqual(["运行中", "未阅读", undefined]);
+    expect(rows[2]?.querySelector("time")?.textContent).toBe("昨天");
     expect(rows[1]?.querySelector(".chat-session-status")?.getAttribute("data-unread")).toBe(
       "true",
     );
-    expect(rows[2]?.querySelector(".chat-session-status")?.getAttribute("data-unread")).toBe(
+    expect(rows[0]?.querySelector(".chat-session-status")?.getAttribute("data-unread")).toBe(
       "false",
     );
-    expect(rows[2]?.querySelector("button")?.getAttribute("aria-label")).toBe("会话");
-    expect(rows[2]?.querySelector("time")?.textContent).toBe("09:05");
+    expect(rows[0]?.querySelector("button")?.getAttribute("aria-label")).toBe("会话");
+    expect(rows[0]?.querySelector("time")?.textContent).toBe("09:05");
     view.unmount();
   });
 
@@ -161,8 +113,6 @@ describe("ChatRecentSessionGroups", () => {
         selectedId: undefined,
         showRunning: false,
         unread: new Set(["run"]),
-        presentation: "desktop" as const,
-        onCreate: vi.fn(),
         onSelect: vi.fn(),
       }),
     );
@@ -170,47 +120,13 @@ describe("ChatRecentSessionGroups", () => {
     view.unmount();
   });
 
-  it("手机普通版不展示时间，手机App版有状态时隐藏时间", () => {
-    const base = {
-      groups: [group(session({ sessionId: "s1" }))],
-      selectedId: undefined,
-      showRunning: true,
-      unread: new Set<string>(),
-      onCreate: vi.fn(),
-      onSelect: vi.fn(),
-    };
-    const mobile = mount(
-      createElement(ChatRecentSessionGroups, { ...base, presentation: "mobile" as const }),
-    );
-    expect(mobile.container.querySelector("time")).toBeNull();
-    mobile.unmount();
-
-    const phone = mount(
-      createElement(ChatRecentSessionGroups, { ...base, presentation: "phoneApp" as const }),
-    );
-    expect(phone.container.querySelector("time")?.textContent).toBe("09:05");
-    phone.unmount();
-
-    const phoneUnread = mount(
-      createElement(ChatRecentSessionGroups, {
-        ...base,
-        presentation: "phoneApp" as const,
-        unread: new Set(["s1"]),
-      }),
-    );
-    expect(phoneUnread.container.querySelector("time")).toBeNull();
-    expect(phoneUnread.container.querySelector(".chat-session-status")?.textContent).toBe("未阅读");
-    phoneUnread.unmount();
-  });
-
-  it("无新建入口时保持来源顺序单列表，空分组渲染为空", () => {
+  it("按来源顺序显示单列表，空分组渲染为空", () => {
     const view = mount(
       createElement(ChatRecentSessionGroups, {
         groups: [group(session({ sessionId: "first" }), session({ sessionId: "second" }))],
         selectedId: undefined,
         showRunning: true,
         unread: new Set<string>(),
-        presentation: "desktop" as const,
         onSelect: vi.fn(),
       }),
     );
@@ -227,7 +143,6 @@ describe("ChatRecentSessionGroups", () => {
         selectedId: undefined,
         showRunning: true,
         unread: new Set<string>(),
-        presentation: "desktop" as const,
         onSelect: vi.fn(),
       }),
     );
@@ -247,8 +162,6 @@ describe("ChatRecentSessionGroups", () => {
         selectedId: undefined,
         showRunning: true,
         unread: new Set<string>(),
-        presentation: "desktop" as const,
-        onCreate: vi.fn(),
         onSelect: vi.fn(),
       }),
     );
@@ -281,8 +194,8 @@ describe("ChatLocalResult", () => {
     const onDismiss = vi.fn();
     const view = mount(
       createElement(
-        "main",
-        null,
+        "section",
+        { className: "chat-main" },
         createElement("button", { id: "composer", type: "button" }, "编辑区"),
         createElement(ChatLocalResult, {
           result: { name: "session", output: "查询结果" },

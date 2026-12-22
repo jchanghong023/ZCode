@@ -11,12 +11,11 @@ import {
   type StartupStage,
 } from "../startup-diagnostics.js";
 
-export type Product = "aireq" | "omp-chat";
 export type Zone = "yellow" | "red";
 export type Mode = "company" | "home";
 export type StopPolicy = "idle" | "wait" | "force";
 export interface Target {
-  product: Product;
+  product: "aireq";
   productRoot: string;
   zone?: Zone;
 }
@@ -123,7 +122,7 @@ function localControlDirectory() {
   throw new Error("当前用户没有可写的本机临时目录，无法建立本机管理通信。");
 }
 
-export function instance(target: Target): Instance {
+export function instance<T extends Target>(target: T): Instance & T {
   const windows = process.platform === "win32";
   const directory = windows
     ? join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "AIReq-OMP-Control")

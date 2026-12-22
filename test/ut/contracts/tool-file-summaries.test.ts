@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { projectTranscript } from "../../../packages/server/src/production/tui-chat-history.js";
+import { projectTranscript } from "../../../packages/server/src/production/omp-transcript.js";
 import { readRawToolCallFileSummaries } from "../../../packages/ui/src/ToolCallBlocks/fileSummaries.js";
 import { buildReadSummary } from "../../../packages/ui/src/ToolCallBlocks/renderers/read.js";
 import { FOLDER_FILE_ICON_SRC } from "../../../packages/ui/src/lib/fileDisplay.js";

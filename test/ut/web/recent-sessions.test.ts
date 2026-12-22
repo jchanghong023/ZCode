@@ -1,16 +1,14 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RecentChatDirectory, RecentChatSession } from "@zcode/client/agent";
+import type { RecentChatDirectory, RecentChatSession } from "@zcode/client/aireq";
 import {
-  useRecentSessionFilter,
   useUnreadSessions,
   useRecentSessions,
 } from "../../../packages/web/src/chat/useRecentSessions.js";
 import type { AgentConnection } from "../../../packages/web/src/chat/useAgentConnection.js";
 import { deferred, flush, renderHook } from "./harness.js";
 
-const TWO_HOURS = 2 * 60 * 60 * 1000;
 const NOW = 1_800_000_000_000;
 
 function session(id: string, lastActivityAt: number): RecentChatSession {
@@ -45,165 +43,6 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe("useRecentSessionFilter 最近两小时筛选", () => {
-  it("开关关闭或列表不可见时原样透传列表", () => {
-    const list = [group(session("old", NOW - TWO_HOURS - 1))];
-    const view = renderHook((p: { visible: boolean }) => useRecentSessionFilter(list, p.visible), {
-      visible: true,
-    });
-    expect(view.result.groups).toBe(list);
-    expect(view.result.enabled).toBe(false);
-    view.unmount();
-  });
-
-  it("只恢复开关不恢复旧窗口：恰在两小时前的一毫秒仍在范围内", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
-    localStorage.setItem("zcode.chat.recentOnly", "true");
-    const boundary = session("boundary", NOW - TWO_HOURS);
-    const inside = session("inside", NOW - 1000);
-    const outside = session("outside", NOW - TWO_HOURS - 1);
-    const list = [group(outside, boundary), group(inside)];
-    const deadGroup = group(session("dead", NOW - TWO_HOURS - 5));
-
-    const view = renderHook(
-      (p: { list: RecentChatDirectory[]; visible: boolean }) =>
-        useRecentSessionFilter(p.list, p.visible),
-      { list: [deadGroup, ...list], visible: true },
-    );
-
-    expect(view.result.enabled).toBe(true);
-    expect(view.result.groups).toHaveLength(2);
-    expect(view.result.groups[0]!.sessions).toEqual([boundary]);
-    expect(view.result.groups[1]!.sessions).toEqual([inside]);
-    // 标签页隐藏时即使其它会话存在，也需可见才过滤。
-    view.rerender({ list: view.result.groups, visible: false });
-    expect(view.result.enabled).toBe(true);
-    view.unmount();
-  });
-
-  it("隐藏面板恢复可见后恢复过滤且会话对象不被改写", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
-    localStorage.setItem("zcode.chat.recentOnly", "true");
-    const old = session("old", NOW - TWO_HOURS - 1);
-    const fresh = session("fresh", NOW - 10);
-    const list = [group(old, fresh)];
-    const view = renderHook((p: { visible: boolean }) => useRecentSessionFilter(list, p.visible), {
-      visible: false,
-    });
-    expect(view.result.groups).toBe(list);
-
-    view.rerender({ visible: true });
-    expect(view.result.groups).toEqual([group(fresh)]);
-    expect(list[0]!.sessions).toEqual([old, fresh]);
-    view.unmount();
-  });
-
-  it("最早会话到期时自动刷新使恰好逾龄的会话移出，无匹配会话则不排程", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
-    localStorage.setItem("zcode.chat.recentOnly", "true");
-    const expiring = session("expiring", NOW - TWO_HOURS + 5_000);
-    const list = [group(expiring)];
-    const view = renderHook((p: { visible: boolean }) => useRecentSessionFilter(list, p.visible), {
-      visible: true,
-    });
-    expect(view.result.groups).toHaveLength(1);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4_999);
-    });
-    expect(view.result.groups).toHaveLength(1);
-
-    // 到期点为 lastActivityAt + 两小时 + 1ms，此刻仍在范围内，下一毫秒移出。
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(view.result.groups).toHaveLength(1);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(view.result.groups).toEqual([]);
-    view.unmount();
-  });
-
-  it("页面隐藏期间不排程，重新可见时按当前时刻立即校正", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
-    localStorage.setItem("zcode.chat.recentOnly", "true");
-    Object.defineProperty(document, "hidden", { value: true, configurable: true });
-    const expiring = session("expiring", NOW - TWO_HOURS + 1_000);
-    const list = [group(expiring)];
-    const view = renderHook((p: { visible: boolean }) => useRecentSessionFilter(list, p.visible), {
-      visible: true,
-    });
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
-    expect(view.result.groups).toHaveLength(1);
-
-    Object.defineProperty(document, "hidden", { value: false, configurable: true });
-    act(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(view.result.groups).toEqual([]);
-    Object.defineProperty(document, "hidden", { value: false, configurable: true });
-    view.unmount();
-  });
-
-  it("切换开关写回存储，后续启动恢复且开关在存储写入失败时仍生效于本页", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
-    const old = session("old", NOW - TWO_HOURS - 1);
-    const list = [group(old)];
-    const view = renderHook((p: { visible: boolean }) => useRecentSessionFilter(list, p.visible), {
-      visible: true,
-    });
-    expect(view.result.enabled).toBe(false);
-    act(() => view.result.toggle());
-    expect(view.result.enabled).toBe(true);
-    expect(view.result.groups).toEqual([]);
-    expect(localStorage.getItem("zcode.chat.recentOnly")).toBe("true");
-
-    act(() => view.result.toggle());
-    expect(view.result.enabled).toBe(false);
-    expect(localStorage.getItem("zcode.chat.recentOnly")).toBe("false");
-    expect(view.result.groups).toBe(list);
-    view.unmount();
-
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("quota");
-    });
-    const second = renderHook(
-      (p: { visible: boolean }) => useRecentSessionFilter(list, p.visible),
-      { visible: true },
-    );
-    act(() => second.result.toggle());
-    expect(second.result.enabled).toBe(true);
-    expect(second.result.groups).toEqual([]);
-    second.unmount();
-  });
-
-  it("读取存储开关失败默认关闭", () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    const list = [group(session("a", NOW))];
-    const view = renderHook((p: { visible: boolean }) => useRecentSessionFilter(list, p.visible), {
-      visible: true,
-    });
-    expect(view.result.enabled).toBe(false);
-    expect(view.result.groups).toBe(list);
-    view.unmount();
-  });
-});
-
 describe("useUnreadSessions 未读跟踪", () => {
   function unreadHarness() {
     let listener: ((change: { completedSessionId: string } | void) => void) | undefined;
@@ -212,7 +51,7 @@ describe("useUnreadSessions 未读跟踪", () => {
       listener = callback;
       return { dispose };
     });
-    const connection = fakeConnection({ onDynamicRecentChatSessionsChanged: subscribe });
+    const connection = fakeConnection({ onDynamicFreeDiscussionChanged: subscribe });
     const invalidate = vi.fn();
     const view = renderHook(
       (p: {
@@ -297,7 +136,7 @@ describe("useUnreadSessions 未读跟踪", () => {
   it("更换连接或 invalidate 身份时退订旧订阅并订阅新连接", () => {
     const harness = unreadHarness();
     const nextSubscribe = vi.fn(() => (_callback: unknown) => ({ dispose: vi.fn() }));
-    const next = fakeConnection({ onDynamicRecentChatSessionsChanged: nextSubscribe });
+    const next = fakeConnection({ onDynamicFreeDiscussionChanged: nextSubscribe });
 
     harness.view.rerender({
       connection: next,

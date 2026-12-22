@@ -11,7 +11,7 @@
 
 import { act, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { vi } from "vitest";
-import type { ModelLevelChoice, ModelLevelRole } from "@zcode/client/agent";
+import type { ModelLevelChoice, ModelLevelRole } from "@zcode/client/aireq";
 import {
   V4_WIRE_PROTOCOL_VERSION,
   type CommandAck,
@@ -448,24 +448,6 @@ export function StubChatLevelPicker(props: LevelPickerStubProps) {
   );
 }
 
-interface DefaultModelsStubProps {
-  connectionSettings?: ReactNode;
-  close?: () => void;
-  [key: string]: unknown;
-}
-
-export function StubDefaultModels(props: DefaultModelsStubProps) {
-  return (
-    <div data-default-models="">
-      <span>默认模型设置</span>
-      {props.connectionSettings}
-      <button type="button" onClick={() => props.close?.()}>
-        关闭默认模型设置
-      </button>
-    </div>
-  );
-}
-
 export function stubOpenAttachmentPicker(input: unknown, kind: unknown) {
   attachmentPickerCalls.push({ input, kind });
 }
@@ -488,7 +470,6 @@ export interface FakeMentions {
 export interface FakeModels {
   getModelLevels: (request: unknown) => Promise<unknown>;
   getSessionModelLevels: (request: unknown) => Promise<unknown>;
-  getProviderUsage: () => Promise<unknown>;
   [key: string]: unknown;
 }
 
@@ -533,8 +514,6 @@ export function makeFakeConnection(options: FakeConnectionOptions = {}) {
   const query = vi.fn(options.query ?? (async () => ({ results: [] })));
   const recentDispose = vi.fn();
   let recentListener: ((change: unknown) => void) | undefined;
-  const turnDispose = vi.fn();
-  const turnListeners = new Map<string, () => void>();
   const agent: Record<string, unknown> = {
     sendConversationCommandV4: send,
     queryConversationCommandsV4: query,
@@ -548,13 +527,9 @@ export function makeFakeConnection(options: FakeConnectionOptions = {}) {
         return { dispose: disposeFrame };
       },
     ),
-    onDynamicRecentChatSessionsChanged: vi.fn(() => (callback: (change: unknown) => void) => {
+    onDynamicFreeDiscussionChanged: vi.fn(() => (callback: (change: unknown) => void) => {
       recentListener = callback;
       return { dispose: recentDispose };
-    }),
-    onDynamicChatTurnState: vi.fn((sessionId: string) => (callback: () => void) => {
-      turnListeners.set(sessionId, callback);
-      return { dispose: turnDispose };
     }),
     listRecentChatSessions: vi.fn(options.recentSessions ?? (async () => [])),
     getConversationCommandCatalog: vi.fn(async () => ({ commands: [] })),
@@ -567,7 +542,6 @@ export function makeFakeConnection(options: FakeConnectionOptions = {}) {
     getSessionModelLevels: vi.fn(async () => {
       throw new Error("no session model levels");
     }),
-    getProviderUsage: vi.fn(async () => ({ accounts: [] })),
   };
   const mentions: FakeMentions = options.mentions ?? {
     readSessionTree: vi.fn(async () => []),
@@ -640,8 +614,6 @@ export function makeFakeConnection(options: FakeConnectionOptions = {}) {
     rowsRange,
     disposeFrame,
     recentDispose,
-    turnDispose,
-    turnListeners,
     emitRecent: (change: unknown) => recentListener?.(change),
     wire,
     snapshotFrame,

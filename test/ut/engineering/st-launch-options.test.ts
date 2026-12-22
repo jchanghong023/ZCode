@@ -55,20 +55,6 @@ it("rejects red and base aliases with the same numeric port, even when URL strip
   ).toThrow("必须使用不同端口");
 });
 
-it("allows a standalone personal ST target", () => {
-  expect(selectStLaunchMode({ ST_CHAT_BASE_URL: "http://localhost:9402" })).toBe("external");
-});
-
-it.each([9400, 9401])("rejects a personal target reusing an AIReq port %i", (port) => {
-  expect(() =>
-    selectStLaunchMode({
-      ST_BASE_URL: "http://127.0.0.1:9400",
-      ST_RED_BASE_URL: "http://127.0.0.1:9401",
-      ST_CHAT_BASE_URL: `http://localhost:${port}`,
-    }),
-  ).toThrow(/ST_CHAT_BASE_URL.*不同端口/);
-});
-
 it.each(["https://localhost:9401", "http://red.example:9401"])(
   "rejects red origins that are not loopback HTTP (%s)",
   (red) => {

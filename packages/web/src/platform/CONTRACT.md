@@ -2,8 +2,8 @@
 
 `createWebPlatform` 是纯浏览器前端的 `IPlatformService` 实现，承载浏览器本机能力与同源遥测接收端口：
 
-- 已发布图片预览：`publishedFilePreviewUrl?.(id)` 返回当前站点同源编码地址
-  `/api/v1/chat/files/<id>/preview`；不读取文件字节。宿主不内联显示图片时可覆盖或停用。
+- 自由讨论文件交付：下载与图片预览使用当前站点按发布标识编码的同源地址。预览由浏览器从
+  `/api/v1/chat/files/<id>/preview` 读取；平台适配不缓冲文件，也不使用服务端路径。
 - 下载保存：`saveFile` 接收原始 ArrayBuffer 或 URL 读取结果，最多 50 MiB；URL 只接受
   HTTP、HTTPS、data、blob；异常停止读取。`success` 只表示交给浏览器下载器，不代表已落盘。
 - 外链入口：`openExternal` 只允许 HTTP、HTTPS，在新标签页打开。

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ZCodeAgentSessionTarget } from "@zcode/client/agent";
+import type { ZCodeAgentSessionTarget } from "@zcode/client/aireq";
 import {
   V4_WIRE_PROTOCOL_VERSION,
   type ConversationDelta,

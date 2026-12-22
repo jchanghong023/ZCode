@@ -154,7 +154,7 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
   // 修复原因：断线只替换 accessor 并重读，不卸载未发送草稿与业务工作区。
   let currentServices: Awaited<ReturnType<typeof connectViaWebSocket>> | undefined;
 
-  const connectDiscussion = observeAgentConnection("discussion", pageId, async ({
+  const connectDiscussion = observeAgentConnection(pageId, async ({
     clientId, signal, onClose,
   }) => {
     const url = new URL(wsEndpoint);

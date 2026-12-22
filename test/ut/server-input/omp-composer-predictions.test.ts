@@ -13,12 +13,6 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 30; i++) await Promise.resolve();
 }
 
-interface Leaf {
-  type?: string;
-  purpose?: string;
-  parentId?: string | null;
-}
-
 function makeSession(over: Record<string, unknown> = {}) {
   const turn = deferred<unknown>();
   const session: Record<string, unknown> = {
@@ -30,10 +24,7 @@ function makeSession(over: Record<string, unknown> = {}) {
     messages: [{ role: "user" }],
     hasPendingWake: undefined,
     hasUnsettledAsyncJobTree: undefined,
-    sessionManager: {
-      getLeafEntry: () => null as Leaf | null,
-      getLeafId: () => "leaf-new",
-    },
+    sessionManager: {},
     ephemeralMaxTokensPreservesRequest(this: unknown) {
       return this === session;
     },
@@ -114,21 +105,21 @@ describe("offerOmpComposerPrediction 门禁", () => {
     const h1 = harness(() => {});
     const s1 = makeSession().session;
     const owner1: Owner = { session: s1, active: false };
-    offerOmpComposerPrediction(undefined, owner1 as never, publish, undefined, release);
-    offerOmpComposerPrediction(h1.Controller, owner1 as never, undefined, undefined, release);
+    offerOmpComposerPrediction(undefined, owner1 as never, publish, release);
+    offerOmpComposerPrediction(h1.Controller, owner1 as never, undefined, release);
     expect(h1.constructed).toBe(0);
     expect(owner1.prediction).toBeUndefined();
 
     const h2 = harness(() => {});
     const busy = makeSession({ hasPendingWake: true }).session;
     const owner2: Owner = { session: busy, active: false };
-    offerOmpComposerPrediction(h2.Controller, owner2 as never, publish, undefined, release);
+    offerOmpComposerPrediction(h2.Controller, owner2 as never, publish, release);
     expect(h2.constructed).toBe(0);
 
     const h3 = harness(() => {});
     const busy2 = makeSession({ hasUnsettledAsyncJobTree: () => true }).session;
     const owner3: Owner = { session: busy2, active: false };
-    offerOmpComposerPrediction(h3.Controller, owner3 as never, publish, undefined, release);
+    offerOmpComposerPrediction(h3.Controller, owner3 as never, publish, release);
     expect(h3.constructed).toBe(0);
     expect(published).toEqual([]);
     expect(releases).toBe(0);
@@ -144,7 +135,6 @@ describe("offerOmpComposerPrediction 门禁", () => {
         h.Controller,
         owner as never,
         () => {},
-        undefined,
         async () => {},
       );
       expect(h.constructed).toBe(0);
@@ -165,7 +155,6 @@ describe("offerOmpComposerPrediction happy path", () => {
       h.Controller,
       owner as never,
       (c) => published.push(c),
-      undefined,
       async () => {
         releases++;
       },
@@ -190,7 +179,6 @@ describe("offerOmpComposerPrediction happy path", () => {
       h.Controller,
       owner as never,
       (c) => published.push(c),
-      undefined,
       async () => {
         releases++;
       },
@@ -212,7 +200,6 @@ describe("offerOmpComposerPrediction happy path", () => {
       h.Controller,
       owner as never,
       (c) => published.push(c),
-      undefined,
       async () => {},
     );
     turn.resolve(undefined);
@@ -230,7 +217,6 @@ describe("offerOmpComposerPrediction happy path", () => {
       h.Controller,
       owner as never,
       (c) => published.push(c),
-      undefined,
       async () => {
         releases++;
       },
@@ -251,7 +237,6 @@ describe("offerOmpComposerPrediction happy path", () => {
       h.Controller,
       owner as never,
       () => {},
-      undefined,
       async () => {},
     );
     owner.prediction!.cancel();
@@ -270,7 +255,6 @@ describe("offerOmpComposerPrediction happy path", () => {
       h.Controller,
       owner as never,
       (c) => published.push(c),
-      undefined,
       async () => {
         releases++;
       },
@@ -298,7 +282,6 @@ describe("viewSession 代理与控制器上下文", () => {
       h.Controller,
       owner as never,
       () => {},
-      undefined,
       async () => {},
     );
     const ctx = captured! as {
@@ -348,7 +331,6 @@ describe("启动失败与被取代", () => {
       h.Controller,
       owner as never,
       (c) => published.push(c),
-      undefined,
       async () => {},
     );
     await flush();
@@ -368,7 +350,6 @@ describe("启动失败与被取代", () => {
       h.Controller,
       owner as never,
       (c) => published.push(c),
-      undefined,
       async () => {},
     );
     await flush();
@@ -393,7 +374,7 @@ describe("启动失败与被取代", () => {
       h.Controller,
       owner as never,
       (c) => published.push(c),
-      undefined,
+
       release,
     );
     const first = h.instances[0]!;
@@ -401,7 +382,7 @@ describe("启动失败与被取代", () => {
       h.Controller,
       owner as never,
       (c) => published.push(c),
-      undefined,
+
       release,
     );
     const second = h.instances[1]!;
@@ -420,117 +401,5 @@ describe("启动失败与被取代", () => {
     expect(published).toEqual([["新"]]);
     expect(owner.prediction).toBeUndefined();
     expect(releases).toBe(1);
-  });
-});
-
-describe("共享投影的用量叶推进", () => {
-  function setup(
-    leaf: Leaf | null,
-    shared: { leaf: string | null; publish: () => Promise<void> } | undefined,
-    events: string[],
-  ) {
-    const { session, turn } = makeSession({
-      sessionManager: {
-        getLeafEntry: () => leaf,
-        getLeafId: () => "leaf-advanced",
-      },
-    });
-    const h = harness((c) => callRun(c));
-    const owner: Owner = { session, active: true };
-    offerOmpComposerPrediction(
-      h.Controller,
-      owner as never,
-      () => {
-        events.push("publish-prediction");
-      },
-      shared as never,
-      async () => {
-        events.push("release");
-      },
-    );
-    return { h, turn, owner };
-  }
-
-  it("叶是本预测的 model_usage 且父叶等于共享叶时，先推进并发布共享投影再发布预测", async () => {
-    const events: string[] = [];
-    const shared = {
-      leaf: "leaf-1" as string | null,
-      publish: async () => {
-        events.push(`shared-publish:${shared.leaf}`);
-      },
-    };
-    const { h, turn } = setup(
-      { type: "model_usage", purpose: "composer-prediction", parentId: "leaf-1" },
-      shared,
-      events,
-    );
-    h.instances[0]!.choices = ["x"];
-    turn.resolve(undefined);
-    await flush();
-    expect(events).toEqual(["shared-publish:leaf-advanced", "publish-prediction"]);
-    expect(shared.leaf).toBe("leaf-advanced");
-  });
-
-  it.each([
-    ["无共享投影", undefined],
-    ["叶类型不符", { type: "message", purpose: "composer-prediction", parentId: "leaf-1" }],
-    ["purpose 不符", { type: "model_usage", purpose: "other", parentId: "leaf-1" }],
-    ["父叶不一致", { type: "model_usage", purpose: "composer-prediction", parentId: "leaf-other" }],
-    ["无叶", null],
-  ])("%s 时不推进共享叶，但预测仍可发布", async (_label, leaf) => {
-    const events: string[] = [];
-    const shared =
-      leaf === undefined
-        ? undefined
-        : {
-            leaf: "leaf-1" as string | null,
-            publish: async () => {
-              events.push("shared-publish");
-            },
-          };
-    const { h, turn } = setup(leaf as Leaf | null, shared, events);
-    h.instances[0]!.choices = ["x"];
-    turn.resolve(undefined);
-    await flush();
-    expect(shared?.leaf).toBe(leaf === undefined ? undefined : "leaf-1");
-    expect(events).toEqual(["publish-prediction"]);
-  });
-
-  it("共享投影发布抛错时预测不发布，但 prediction 仍被清除且会话仍 release", async () => {
-    const events: string[] = [];
-    const shared = {
-      leaf: "leaf-1" as string | null,
-      publish: async () => {
-        throw new Error("shared boom");
-      },
-    };
-    const { session, turn } = makeSession({
-      sessionManager: {
-        getLeafEntry: () => ({
-          type: "model_usage",
-          purpose: "composer-prediction",
-          parentId: "leaf-1",
-        }),
-        getLeafId: () => "leaf-advanced",
-      },
-    });
-    const h = harness((c) => callRun(c));
-    const owner: Owner = { session, active: false };
-    offerOmpComposerPrediction(
-      h.Controller,
-      owner as never,
-      () => {
-        events.push("publish-prediction");
-      },
-      shared as never,
-      async () => {
-        events.push("release");
-      },
-    );
-    h.instances[0]!.choices = ["x"];
-    turn.resolve(undefined);
-    await flush();
-    expect(events).toEqual(["release"]);
-    expect(owner.prediction).toBeUndefined();
   });
 });

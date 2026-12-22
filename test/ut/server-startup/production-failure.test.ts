@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { startProduction } from "../../../packages/server/src/production/server.js";
+import { startAIReqProduction } from "../../../packages/server/src/production/aireq-host.js";
 import type { Deployment } from "../../../packages/server/src/production/options.js";
 import type { SdkModules } from "../../../packages/server/src/production/omp-sdk.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
@@ -74,7 +74,7 @@ it.each([
       throw new Error("help should not load the SDK");
     });
     await expect(
-      startProduction({
+      startAIReqProduction({
         singlePort,
         serviceHelp: banner,
         sdk,
@@ -96,7 +96,7 @@ it("reports unreadable explicit offline configuration at config before calling t
     throw new Error("unreadable config should not load the SDK");
   });
   await expect(
-    startProduction({ singlePort: true, sdk, args: ["--config", yaml] }),
+    startAIReqProduction({ singlePort: true, sdk, args: ["--config", yaml] }),
   ).rejects.toThrow();
   expect(sdk).not.toHaveBeenCalled();
   const line = await readFile(diagnosticPath(), "utf8");
@@ -115,7 +115,7 @@ it("stops at the unavailable discussion directory before touching the workspace 
   const sdk = vi.fn(async () => {
     throw new Error("directory failure should not load the SDK");
   });
-  await expect(startProduction({ deployment: config, singlePort: true, sdk })).rejects.toThrow(
+  await expect(startAIReqProduction({ deployment: config, singlePort: true, sdk })).rejects.toThrow(
     /自由讨论工作目录不可用/,
   );
   expect(sdk).not.toHaveBeenCalled();
@@ -142,7 +142,7 @@ it("makes offline settings and directories available to SDK setup, then propagat
     expect(process.env.ZCODE_INTERNAL_WEB_PROXY_TOKEN).toBeUndefined();
     throw sdkError;
   });
-  await expect(startProduction({ deployment: config, singlePort: true, sdk })).rejects.toBe(
+  await expect(startAIReqProduction({ deployment: config, singlePort: true, sdk })).rejects.toBe(
     sdkError,
   );
   expect(sdk).toHaveBeenCalledTimes(1);
@@ -165,7 +165,7 @@ it("reports a blocked log directory but still attempts SDK preparation once", as
   const sdk = vi.fn(async () => {
     throw sdkError;
   });
-  await expect(startProduction({ deployment: config, singlePort: true, sdk })).rejects.toBe(
+  await expect(startAIReqProduction({ deployment: config, singlePort: true, sdk })).rejects.toBe(
     sdkError,
   );
   expect(sdk).toHaveBeenCalledTimes(1);
@@ -190,7 +190,7 @@ it("rejects a data directory initialized for the other zone without changing its
       },
     });
 
-  await expect(startProduction({ deployment: config, singlePort: true, sdk })).rejects.toThrow(
+  await expect(startAIReqProduction({ deployment: config, singlePort: true, sdk })).rejects.toThrow(
     "黄区和红区须使用独立的数据目录。",
   );
   expect(await readFile(diagnosticPath(), "utf8")).toContain("\toperation=start\tstage=db\t");

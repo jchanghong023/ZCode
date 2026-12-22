@@ -24,10 +24,10 @@ export function ChatLocalResult({
           className="chat-local-command-dismiss"
           aria-label="关闭会话查询结果"
           onClick={(event) => {
-            // 键盘关闭后继续编辑；触屏关闭不主动唤起软键盘。
+            // 键盘关闭后继续编辑；指针操作不抢焦点。
             if (event.detail === 0) {
               event.currentTarget
-                .closest("main")
+                .closest(".chat-main")
                 ?.querySelector<HTMLElement>(focusSelectorOnDismiss)
                 ?.focus();
             }

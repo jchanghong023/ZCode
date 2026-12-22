@@ -20,7 +20,6 @@ export const Canvas = ({ children, ...props }: CanvasProps) => (
     zoomOnDoubleClick={false}
     {...props}
   >
-    {/* 工作台与对话入口只定义了 --color-sidebar；--sidebar 仅在 /chat 入口存在，用作底色会落空。 */}
     <Background bgColor="var(--color-sidebar)" />
     {children}
   </ReactFlow>

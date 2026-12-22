@@ -1,5 +1,5 @@
-import { utimes } from "node:fs/promises";
-import { resolve, toNamespacedPath } from "node:path";
+import { realpath, utimes } from "node:fs/promises";
+import { isAbsolute, relative, sep, toNamespacedPath } from "node:path";
 import { loadOmpSdk } from "../../packages/server/src/production/load-sdk.ts";
 import { e2ePaths } from "./runtime.ts";
 
@@ -11,13 +11,21 @@ export type DiscussionSeed = {
 
 // 独立进程确保 SDK 的路径解析不会继承其他测试已加载的 OMP 配置。
 const zone = process.argv[2];
-if (zone !== "yellow" && zone !== "red" && zone !== "chat")
+if (zone !== "yellow" && zone !== "red")
   throw new Error("个人 TUI 日志夹具只能写入已选择的验收实例。");
 const seeds = (await Bun.stdin.json()) as DiscussionSeed[];
-const sdk = await loadOmpSdk();
-if (resolve(sdk.getSessionsDir()) !== e2ePaths(zone).agentSessions) {
-  throw new Error("个人 TUI 日志夹具只能写入浏览器测试的隔离 OMP 配置。");
+const configRoot = await realpath(e2ePaths(zone).configRoot);
+
+async function isolatedPath(path: string) {
+  const actual = await realpath(path);
+  const subpath = relative(configRoot, actual);
+  if (!subpath || subpath === ".." || subpath.startsWith(`..${sep}`) || isAbsolute(subpath))
+    throw new Error("个人 TUI 日志夹具只能写入浏览器测试的隔离 OMP 配置。");
+  return actual;
 }
+
+const sdk = await loadOmpSdk();
+await isolatedPath(sdk.getAgentDir());
 for (const seed of seeds) {
   const { cwd, lastActivityAt } = seed;
   const manager = sdk.SessionManager.create(cwd);
@@ -35,5 +43,5 @@ for (const seed of seeds) {
   }
   if (!file) throw new Error("OMP 未保存自由讨论的测试会话。");
   const activity = new Date(lastActivityAt);
-  await utimes(toNamespacedPath(file), activity, activity);
+  await utimes(toNamespacedPath(await isolatedPath(file)), activity, activity);
 }

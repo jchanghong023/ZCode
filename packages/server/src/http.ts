@@ -1,4 +1,4 @@
-// 两个产品共用传输与静态资源。业务身份、RPC 白名单和路由由各自入口装配。
+// 工作台与自由讨论共用 HTTP 传输、静态资源和诊断。
 import localAppConfig from "../../../config/default.json" with { type: "json" };
 import { Hono } from "hono";
 import type { ServerWebSocket } from "bun";
@@ -89,7 +89,7 @@ const rpcTransportReasons = {
 
 export type ConnectionDiagnostics = {
   connectionId: string;
-  surface: "aireq" | "discussion" | "chat";
+  surface: "aireq" | "discussion";
   clientId?: string;
   pageId?: string;
 };
@@ -115,7 +115,7 @@ function createBrowserDiagnosticReceiver() {
     const { phase, status, surface, closeCode, pageId, clientId, version } = properties ?? {};
     const identity = pageId ?? clientId;
     if (
-      (surface !== "aireq" && surface !== "discussion" && surface !== "chat") ||
+      (surface !== "aireq" && surface !== "discussion") ||
       (phase !== "startup" && phase !== "initial" && phase !== "reconnect" && phase !== "close") ||
       (pageId !== undefined && (typeof pageId !== "string" || !opaqueUuid.test(pageId))) ||
       (clientId !== undefined && (typeof clientId !== "string" || !opaqueClientId.test(clientId))) ||
@@ -291,12 +291,12 @@ export interface HttpServerOptions extends StaticAssetOptions {
   isDraining?: () => boolean;
 }
 
-type HttpProductRoutes<Data extends ConnectionData> = {
+type HttpRoutes<Data extends ConnectionData> = {
   register(app: Hono<{ Bindings: { server: Bun.Server<Data> } }>): void;
   open(ws: ServerWebSocket<Data>, socket: ISocket): void;
 };
 
-export function createHttpServer<Data extends ConnectionData>(options: HttpServerOptions, routes: HttpProductRoutes<Data>) {
+export function createHttpServer<Data extends ConnectionData>(options: HttpServerOptions, routes: HttpRoutes<Data>) {
   const host = options.host?.trim() || "127.0.0.1";
   const app = new Hono<{ Bindings: { server: Bun.Server<Data> } }>();
   const receiveBrowserDiagnostic = createBrowserDiagnosticReceiver();

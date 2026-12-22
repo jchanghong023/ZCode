@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { QueueItem } from "@zcode/shared/zcode-protocol-v4";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
-import { SessionRuntime, type SessionRecord } from "../../../packages/server/src/native/runtime.js";
+import { SessionRuntime, workspaceKeyOf, type SessionRecord } from "../../../packages/server/src/native/runtime.js";
 import { NativeZCodeAgentService } from "../../../packages/server/src/native/zcodeAgent.js";
 import type { OmpEngine } from "../../../packages/server/src/production/omp.js";
 
@@ -22,13 +22,13 @@ it("turn-init write failure returns the admitted input to its actor and the same
     const service = new NativeZCodeAgentService(
       runtime,
       undefined,
-      { actorKey: () => "client", resolveDirectory: async (path: string) => path },
+      { actorKey: () => "client", discussionDirectory: () => root },
       { engine: { run } as unknown as OmpEngine, store },
     );
     const session: SessionRecord = {
       sessionId: "sess-recovery",
-      workspaceKey: "workspace:recovery",
-      workspaceRef: { workspacePath: root, workspaceIdentity: "workspace:recovery" },
+      workspaceKey: workspaceKeyOf({ workspacePath: root }),
+      workspaceRef: { workspacePath: root, workspaceIdentity: workspaceKeyOf({ workspacePath: root }) },
       skills: [],
       logEpoch: "epoch-recovery",
       seq: 0,

@@ -1,38 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
-import type { ChatMentionSources, ZCodeAgentSessionTarget } from "@zcode/client/agent";
+import type { ChatMentionSources } from "@zcode/client/aireq";
 import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
   ChatPromptEditor,
   openAttachmentPicker,
   type LexicalChatInputHandle,
-  type SessionOpenTarget,
 } from "@zcode/ui/web-chat-view";
 
-import { Trash2, UsersRound, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Button } from "@zcode/ui/button";
-import type { AgentConnection } from "./useAgentConnection.js";
-import {
-  conversationCommand,
-  submitConversationCommand,
-  type ChatDraft,
-  type useChatInput,
-} from "./useChatInput.js";
+import type { ChatDraft, useChatInput } from "./useChatInput.js";
 
 const chatInputTestId = "web-chat-input";
 export const chatInputSelector = `[data-testid="${chatInputTestId}"]`;
 
-// 只接入原生输入外壳；目录、匿名命令和发送回执仍由个人 Chat 管理。
 export function ChatComposer({
-  directory,
-  projectPicker,
   workspacePath,
   workspaceIdentity,
   sessionId,
@@ -45,17 +27,12 @@ export function ChatComposer({
   disabled,
   modelPicker,
   sessionStatus,
-  teamEnabled,
   canSubmitText,
   send,
   conversationCommands,
-  deleteButton,
   stopButton,
   submitControl,
-  onOpenSession,
 }: {
-  directory?: string;
-  projectPicker?: ReactNode;
   workspacePath: string;
   workspaceIdentity?: string;
   sessionId?: string;
@@ -68,23 +45,18 @@ export function ChatComposer({
   disabled: boolean;
   modelPicker?: ReactNode;
   sessionStatus?: ReactNode;
-  teamEnabled?: boolean;
   canSubmitText: (text: string) => boolean;
   send: (text: string) => void;
   conversationCommands: readonly ConversationCommandCatalogEntry[];
-  deleteButton?: ReactNode;
   stopButton?: ReactNode;
   submitControl?: ReactNode;
-  /** 仅独立 /chat 的 `#` 会话候选使用，走已有会话选择。 */
-  onOpenSession?: (target: SessionOpenTarget) => void;
 }) {
   const editor = useRef<LexicalChatInputHandle>(null);
   const editorText = useRef("");
   const picker = useRef<HTMLInputElement>(null);
   const files = draft.files ?? [];
   const hasDraft = Boolean(draft.text.trim() || files.length);
-  const canSubmit =
-    !disabled && !draft.receipt && (directory === undefined || Boolean(directory.trim()));
+  const canSubmit = !disabled && !draft.receipt;
   const canSend = canSubmit && hasDraft && canSubmitText(draft.text);
   // 回执未知时草稿不能发送，保留停止和核对两项操作。
   const showStop = Boolean(stopButton) && (!hasDraft || draft.receipt === "unknown");
@@ -129,7 +101,6 @@ export function ChatComposer({
         },
       }}
       inputApiRef={editor}
-      onOpenSession={onOpenSession}
       promptHistory={promptHistory}
       enableMentionPanel={Boolean(mentionSources)}
       mentionSources={mentionSources}
@@ -139,18 +110,6 @@ export function ChatComposer({
       composerPredictions={
         !disabled && !draft.text && files.length === 0 && !draft.receipt ? predictions : undefined
       }
-      topContent={
-        teamEnabled && (
-          <div
-            data-chat-team-mode
-            role="status"
-            className="flex shrink-0 items-center gap-1.5 text-ui-sm leading-4 text-foreground"
-          >
-            <UsersRound className="size-4" aria-hidden="true" />
-            团队模式
-          </div>
-        )
-      }
       submitDisabled={!canSend}
       submitLabel="发送消息"
       submitControl={showStop ? stopButton : submitControl}
@@ -159,7 +118,6 @@ export function ChatComposer({
           {modelPicker && <div className="composer-model">{modelPicker}</div>}
           {sessionStatus}
           {showStop && submitControl}
-          {deleteButton}
         </>
       }
       onChange={onChange}
@@ -168,18 +126,7 @@ export function ChatComposer({
   );
 
   return (
-    <div
-      className={
-        projectPicker
-          ? "chat-composer-frame relative w-full rounded-2xl bg-surface shadow-xl/5"
-          : "chat-composer-frame"
-      }
-    >
-      {projectPicker && (
-        <div className="relative z-10 flex min-w-0 flex-none items-center p-1.5">
-          {projectPicker}
-        </div>
-      )}
+    <div className="chat-composer-frame">
       <input
         hidden
         type="file"
@@ -212,140 +159,5 @@ export function ChatComposer({
       )}
       {prompt}
     </div>
-  );
-}
-
-export function ConfirmTeamExitDialog({
-  open,
-  compact,
-  onCancel,
-  onConfirm,
-}: {
-  open: boolean;
-  compact: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onCancel();
-      }}
-    >
-      <AlertDialogContent
-        data-chat-team-exit
-        onCloseAutoFocus={(event) => {
-          // 无触发按钮；桌面回到编辑区，触屏不因取消弹窗重新唤起键盘。
-          event.preventDefault();
-          if (!compact) {
-            document.querySelector<HTMLElement>(`#chat-main ${chatInputSelector}`)?.focus();
-          }
-        }}
-      >
-        <AlertDialogHeader>
-          <AlertDialogTitle>退出团队模式？</AlertDialogTitle>
-          <AlertDialogDescription>
-            退出会停止运行中的子代理，并取消排队中的工作。
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel data-chat-team-cancel>取消</AlertDialogCancel>
-          <Button type="button" variant="destructive" onClick={onConfirm}>
-            停止工作并退出
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
-export function DeleteChatButton({
-  connection,
-  target,
-  revision,
-  disabled,
-  setError,
-  onDeleted,
-}: {
-  connection: AgentConnection;
-  target: ZCodeAgentSessionTarget;
-  revision?: number;
-  disabled: boolean;
-  setError: (message: string) => void;
-  onDeleted: () => void;
-}) {
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-
-  const { workspacePath, workspaceIdentity } = target;
-  const deleteDisabled = disabled || deleting;
-  async function deleteSession() {
-    if (deleteDisabled) return;
-    setDeleting(true);
-    setError("");
-    try {
-      const request = conversationCommand(
-        connection,
-        { workspacePath, workspaceIdentity },
-        target.sessionId,
-        "deleteSession",
-        {},
-        revision,
-      );
-      const ack = await submitConversationCommand(connection, request);
-      if (ack.status === "accepted" || ack.status === "duplicate") {
-        onDeleted();
-      } else {
-        setError(ack.message ?? "无法删除会话。");
-      }
-    } catch {
-      setError("暂时无法确认删除结果，请刷新后核对。");
-    } finally {
-      setDeleting(false);
-      setConfirmDelete(false);
-    }
-  }
-
-  return (
-    <AlertDialog
-      open={confirmDelete}
-      onOpenChange={(open) => {
-        if (!deleting) setConfirmDelete(open);
-      }}
-    >
-      <AlertDialogTrigger asChild>
-        <Button
-          type="button"
-          size="icon-md"
-          variant="ghost"
-          className="text-foreground-subtle hover:text-destructive"
-          disabled={deleteDisabled}
-          aria-label="删除会话"
-          title="删除会话"
-        >
-          <Trash2 className="size-4" aria-hidden="true" />
-        </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>删除当前会话？</AlertDialogTitle>
-          <AlertDialogDescription>
-            将永久删除此会话的 OMP 原始记录和关联文件，网页和命令行（OMP
-            TUI）两端都会失去这段历史，无法撤销。
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
-          <Button
-            variant="destructive"
-            disabled={deleteDisabled}
-            onClick={() => void deleteSession()}
-          >
-            {deleting ? "删除中…" : "确认删除"}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

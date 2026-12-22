@@ -8,21 +8,16 @@ import { thirdPartyNoticesVitePlugin } from "../../scripts/third-party-notices.m
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = resolve(HERE, "../..");
-export type WebProduct = "aireq" | "omp-chat";
-
-const { productVersions } = JSON.parse(
+const { version } = JSON.parse(
   readFileSync(resolve(REPO_ROOT, "package.json"), "utf-8"),
-) as { productVersions: Record<WebProduct, string> };
+) as { version: string };
 
 function resolveZCodeEnv(value: string | undefined): "test" | "production" {
   return value?.trim().toLowerCase() === "production" ? "production" : "test";
 }
 
-export function createProductWebConfig({ mode }: ConfigEnv, product: WebProduct): UserConfig {
-  const productRoot = resolve(HERE, product);
-  const version = productVersions[product];
-  const chat = product === "omp-chat";
-  const entry = chat ? "/src/chat/main.tsx" : "/src/main.tsx";
+export function createAIReqWebConfig({ mode }: ConfigEnv): UserConfig {
+  const webRoot = resolve(HERE, "aireq");
   const webProxyToken = process.env.ZCODE_INTERNAL_WEB_PROXY_TOKEN;
   // 源码启动只接受启动器传入的监听与代理值；独立构建仍可读取构建环境。
   const env = {
@@ -30,18 +25,17 @@ export function createProductWebConfig({ mode }: ConfigEnv, product: WebProduct)
     ...process.env,
   };
   const zcodeEnv = resolveZCodeEnv(env.ZCODE_ENV);
-  const backendPort = Number(process.env.ZCODE_INTERNAL_WEB_API_PORT ?? (chat ? 9534 : 9334));
+  const backendPort = Number(process.env.ZCODE_INTERNAL_WEB_API_PORT ?? 9334);
   const bindAddress = process.env.ZCODE_INTERNAL_WEB_HOST ?? "0.0.0.0";
   // 指定网卡时后端不监听回环；Vite 必须代理到同一监听地址。
   const proxyAddress =
     bindAddress === "0.0.0.0" ? "127.0.0.1" : bindAddress === "::" ? "::1" : bindAddress;
   const backendAuthority = `${proxyAddress.includes(":") ? `[${proxyAddress}]` : proxyAddress}:${backendPort}`;
-  const webPort = Number(process.env.ZCODE_INTERNAL_WEB_PORT ?? (chat ? 9532 : 9332));
-  const wsPath = chat ? "/ws/chat" : "/ws";
+  const webPort = Number(process.env.ZCODE_INTERNAL_WEB_PORT ?? 9332);
 
   return {
-    root: productRoot,
-    // 单一 HTML 根目录且不做 SPA 兜底，旧路径和另一产品的页面不会被改写到首页。
+    root: webRoot,
+    // 单一 HTML 根目录且不做 SPA 兜底，不把非入口路径改写到首页。
     appType: "mpa",
     ...(webProxyToken && { envDir: false as const }),
     cacheDir: resolve(HERE, "node_modules", `.vite-${webPort}`),
@@ -49,7 +43,7 @@ export function createProductWebConfig({ mode }: ConfigEnv, product: WebProduct)
       react(),
       tailwindcss(),
       {
-        name: "web-product-version",
+        name: "aireq-web-version",
         transformIndexHtml() {
           return [{ tag: "meta", attrs: { name: "application-version", content: version } }];
         },
@@ -72,7 +66,7 @@ export function createProductWebConfig({ mode }: ConfigEnv, product: WebProduct)
     ],
     resolve: {
       alias: [
-        { find: entry, replacement: normalizePath(resolve(HERE, `.${entry}`)) },
+        { find: "/src/main.tsx", replacement: normalizePath(resolve(HERE, "src/main.tsx")) },
         // 需求管理只分发文档语法；同时收口第三方 diff 库及 worker 的 Shiki 根入口。
         {
           find: /^shiki$/,
@@ -104,7 +98,7 @@ export function createProductWebConfig({ mode }: ConfigEnv, product: WebProduct)
       port: webPort,
       strictPort: true,
       proxy: {
-        [`^${wsPath}(?:\\?|$)`]: {
+        "^/ws(?:\\?|$)": {
           target: `ws://${backendAuthority}`,
           ws: true,
           configure(proxy) {
@@ -141,17 +135,15 @@ export function createProductWebConfig({ mode }: ConfigEnv, product: WebProduct)
       __ZCODE_MIN_COMPATIBLE_VERSION__: JSON.stringify(version),
       __ZCODE_COMMIT__: JSON.stringify(env.ZCODE_COMMIT || "unknown"),
       __ZCODE_ENV__: JSON.stringify(zcodeEnv),
-      ...(!chat && {
-        "import.meta.env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE": JSON.stringify(
-          env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE?.trim() ?? "",
-        ),
-      }),
+      "import.meta.env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE": JSON.stringify(
+        env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE?.trim() ?? "",
+      ),
     },
     build: {
-      outDir: resolve(HERE, "dist", product),
+      outDir: resolve(HERE, "dist", "aireq"),
       emptyOutDir: true,
       rolldownOptions: {
-        input: resolve(productRoot, "index.html"),
+        input: resolve(webRoot, "index.html"),
         output: {
           // 按入口可达性和功能拆包，避免把仅异步使用的模块合进首屏。
           // 不递归吸收依赖，让公共模块保持独立；跨 chunk 仍按导入顺序执行。
@@ -198,10 +190,4 @@ export function createProductWebConfig({ mode }: ConfigEnv, product: WebProduct)
   };
 }
 
-export default defineConfig((env) => {
-  const product = process.env.ZCODE_INTERNAL_PRODUCT ?? "aireq";
-  if (product !== "aireq" && product !== "omp-chat") {
-    throw new Error(`未知 Web 产品：${product}。`);
-  }
-  return createProductWebConfig(env, product);
-});
+export default defineConfig(createAIReqWebConfig);

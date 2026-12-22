@@ -6,8 +6,6 @@ export {
   WEB_MODEL_SELECTION_METHODS,
   CHAT_MODEL_METHODS,
   type ModelLevelsView,
-  type ProviderUsageView,
-  type ModelLevelChange,
   type ModelLevelChoice,
   type ModelLevelRole,
   type SessionModelService,

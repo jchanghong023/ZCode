@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ModelLevelsView } from "@zcode/client/agent";
+import type { ModelLevelsView } from "@zcode/client/aireq";
 import { ChatLevelControl } from "../../../packages/web/src/chat/ChatLevelControl.js";
 import type { AgentConnection } from "../../../packages/web/src/chat/useAgentConnection.js";
 import type { useChatInput } from "../../../packages/web/src/chat/useChatInput.js";
@@ -9,7 +9,6 @@ import type { useConversation } from "../../../packages/web/src/chat/useConversa
 import { render } from "../support/render.js";
 import {
   ackFor,
-  deferred,
   flush,
   levelPickerProps,
   resetStubs,
@@ -63,8 +62,6 @@ interface FakeInputOverrides {
     options?: { reasoningLevel?: string };
   } | null;
   draftRoleModels?: Record<string, string>;
-  directory?: string;
-  historyProjectSessionId?: string;
 }
 
 function fakeInput(overrides: FakeInputOverrides = {}) {
@@ -72,8 +69,6 @@ function fakeInput(overrides: FakeInputOverrides = {}) {
     target: overrides.target === undefined ? null : overrides.target,
     draftModel: overrides.draftModel ?? null,
     draftRoleModels: overrides.draftRoleModels,
-    directory: overrides.directory ?? "/proj",
-    historyProjectSessionId: overrides.historyProjectSessionId,
     setDraftModel: vi.fn(),
     setDraftRoleModels: vi.fn(),
   } as unknown as ReturnType<typeof useChatInput>;
@@ -126,7 +121,6 @@ interface HarnessProps {
   conversation?: ReturnType<typeof useConversation>;
   disabled?: boolean;
   setPending?: (pending: boolean) => void;
-  showDefaults?: boolean;
 }
 
 function mount(props: HarnessProps = {}) {
@@ -143,8 +137,6 @@ function mount(props: HarnessProps = {}) {
       conversation={props.conversation ?? fakeConversation()}
       disabled={props.disabled ?? false}
       setPending={setPending}
-      compact={false}
-      showDefaults={props.showDefaults ?? false}
     />,
   );
   return { view, pendingCalls };
@@ -187,31 +179,17 @@ beforeEach(() => {
 });
 
 describe("ChatLevelControl draft mode", () => {
-  it("previews the draft model from getModelLevels with trimmed directory and history scope", async () => {
+  it("previews the draft model from getModelLevels in the free discussion workspace", async () => {
     const { connection, models } = fakeConnection();
     mount({
       connection,
-      input: fakeInput({ directory: "  /work/x  ", historyProjectSessionId: "sess-hist" }),
     });
     await flush();
     expect(models.getModelLevels).toHaveBeenCalledWith({
-      workspacePath: "/work/x",
-      historyProjectSessionId: "sess-hist",
+      workspacePath: ".",
     });
     expect(trigger().textContent).toContain("gpt-5");
     expect(trigger().textContent).toContain("高");
-  });
-
-  it("blank directory skips the preview load and disables loading in the picker", async () => {
-    const { connection, models } = fakeConnection();
-    mount({ connection, input: fakeInput({ directory: "   " }) });
-    await flush();
-    expect(models.getModelLevels).not.toHaveBeenCalled();
-    expect(trigger().textContent?.trim()).toBe("模型");
-
-    await openPicker();
-    expect(levelPickerProps.current?.load).toBeUndefined();
-    expect(levelPickerProps.current?.disabled).toBe(true);
   });
 
   it("applying draft choices only mutates draft state and never sends a command", async () => {
@@ -272,7 +250,7 @@ describe("ChatLevelControl draft mode", () => {
     expect(view.inherited?.default).toEqual(VIEW.levels.default);
   });
 
-  it("preview loads stop while the picker is open or defaults are shown, and resume on close", async () => {
+  it("preview loads stop while the picker is open, and resume on close", async () => {
     const { connection, models } = fakeConnection();
     mount({ connection });
     await flush();
@@ -287,51 +265,6 @@ describe("ChatLevelControl draft mode", () => {
     expect(models.getModelLevels).toHaveBeenCalledTimes(2);
   });
 
-  it("a late response for the old project cannot replace the new project's preview", async () => {
-    const oldPreview = deferred<ModelLevelsView>();
-    const newChoice = { providerId: "zai", modelId: "glm-5", thought: "low" };
-    const getModelLevels = vi
-      .fn()
-      .mockReturnValueOnce(oldPreview.promise)
-      .mockResolvedValueOnce({ ...VIEW, levels: { ...VIEW.levels, default: newChoice } });
-    const { connection } = fakeConnection({ getModelLevels });
-    const setPending = vi.fn();
-    const conversation = fakeConversation();
-    const control = (directory: string) => (
-      <ChatLevelControl
-        input={fakeInput({ directory })}
-        conversation={conversation}
-        connection={connection}
-        disabled={false}
-        setPending={setPending}
-        compact={false}
-        showDefaults={false}
-      />
-    );
-    const view = render(control("/first"));
-    await flush();
-    view.rerender(control("/second"));
-    await flush();
-    expect(getModelLevels).toHaveBeenLastCalledWith({
-      workspacePath: "/second",
-      historyProjectSessionId: undefined,
-    });
-    expect(trigger().textContent).toContain("glm-5 · 低");
-
-    await act(async () => {
-      oldPreview.resolve(VIEW);
-    });
-    expect(trigger().textContent).toContain("glm-5 · 低");
-    expect(trigger().textContent).not.toContain("gpt-5");
-  });
-
-  it("showDefaults suppresses the draft preview load entirely", async () => {
-    const { connection, models } = fakeConnection();
-    mount({ connection, showDefaults: true });
-    await flush();
-    expect(models.getModelLevels).not.toHaveBeenCalled();
-    expect(trigger().textContent?.trim()).toBe("模型");
-  });
 });
 
 describe("ChatLevelControl session mode", () => {
@@ -349,7 +282,7 @@ describe("ChatLevelControl session mode", () => {
 
     await openPicker();
     expect(levelPickerProps.current?.scopeKey).toBe(
-      JSON.stringify(["/proj", "proj:1", "sess-1", undefined]),
+      JSON.stringify(["/proj", "proj:1", "sess-1"]),
     );
   });
 

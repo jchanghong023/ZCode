@@ -11,10 +11,8 @@ import {
   type AgentConnection,
   type ChatConnectionFactory,
 } from "../../../packages/web/src/chat/useAgentConnection.js";
-import { getWebChatClientId } from "../../../packages/web/src/chat/browserConnection.js";
 import { deferred, flush, renderHook } from "./harness.js";
 
-const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const originalFetch = globalThis.fetch;
 let fetchSpy: ReturnType<typeof vi.fn>;
 
@@ -48,37 +46,6 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   localStorage.clear();
   vi.restoreAllMocks();
-});
-
-describe("getWebChatClientId", () => {
-  it("复用已保存标识，缺失时生成 UUID 并持久化", () => {
-    localStorage.setItem("zcode-web-chat-client", "saved-client");
-    expect(getWebChatClientId()).toBe("saved-client");
-
-    localStorage.removeItem("zcode-web-chat-client");
-    const generated = getWebChatClientId();
-    expect(generated).toMatch(UUID);
-    expect(localStorage.getItem("zcode-web-chat-client")).toBe(generated);
-    expect(getWebChatClientId()).toBe(generated);
-  });
-
-  it("读取失败时每次返回新 UUID，写入失败时也不影响返回", () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    const first = getWebChatClientId();
-    const second = getWebChatClientId();
-    expect(first).toMatch(UUID);
-    expect(second).toMatch(UUID);
-    expect(second).not.toBe(first);
-    vi.restoreAllMocks();
-
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("quota");
-    });
-    expect(getWebChatClientId()).toMatch(UUID);
-    expect(localStorage.getItem("zcode-web-chat-client")).toBeNull();
-  });
 });
 
 describe("initializeChatConnection 握手", () => {
@@ -183,7 +150,7 @@ describe("observeAgentConnection 连接诊断", () => {
       capturedOnClose = onClose;
       return pending.promise;
     };
-    const observed = observeAgentConnection("chat", undefined, connect);
+    const observed = observeAgentConnection(undefined, connect);
     const parentClose = vi.fn();
     const attempt = observed({
       clientId: "123e4567-e89b-42d3-a456-426614174001",
@@ -195,7 +162,7 @@ describe("observeAgentConnection 连接诊断", () => {
     act(() => capturedOnClose?.({ code: 4003, reason: "denied", wasClean: false }));
     expect(parentClose).toHaveBeenCalledWith({ code: 4003, reason: "denied", wasClean: false });
     expect(diagnosticBodies()).toEqual([
-      expect.objectContaining({ phase: "initial", status: "denied", surface: "chat" }),
+      expect.objectContaining({ phase: "initial", status: "denied", surface: "discussion" }),
     ]);
     pending.resolve(fakeConnection());
     await attempt;
@@ -205,7 +172,7 @@ describe("observeAgentConnection 连接诊断", () => {
     freshClock();
     let capturedOnClose: (event: WebSocketConnectionCloseEvent) => void;
     const connection = fakeConnection();
-    const observed = observeAgentConnection("discussion", undefined, async ({ onClose }) => {
+    const observed = observeAgentConnection(undefined, async ({ onClose }) => {
       capturedOnClose = onClose;
       return connection;
     });
@@ -226,7 +193,7 @@ describe("observeAgentConnection 连接诊断", () => {
 
   it("连接失败记 initial failed；同一观察器第二次尝试记 reconnect", async () => {
     freshClock();
-    const observed = observeAgentConnection("chat", undefined, async () => {
+    const observed = observeAgentConnection(undefined, async () => {
       throw new Error("connect down");
     });
     const options = () => ({
@@ -245,7 +212,7 @@ describe("observeAgentConnection 连接诊断", () => {
 
   it("信号已中止时关闭与失败都不上报诊断", async () => {
     freshClock();
-    const observed = observeAgentConnection("chat", undefined, async () => {
+    const observed = observeAgentConnection(undefined, async () => {
       throw new Error("aborted failure");
     });
     const controller = new AbortController();
@@ -283,18 +250,6 @@ describe("useAgentConnection 重连状态机", () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
   }
-
-  it("无工厂时为未配置状态且不发连接", async () => {
-    const view = renderHook(
-      (p: { connect: ChatConnectionFactory | null; clientId: string }) =>
-        useAgentConnection(p.connect, p.clientId),
-      { connect: null, clientId: "fixed-client" },
-    );
-    expect(view.result.status).toBe("unconfigured");
-    expect(view.result.connection).toBeNull();
-    expect(view.result.clientId).toBe("fixed-client");
-    view.unmount();
-  });
 
   it("连接成功经历 connecting→connected，关闭后以 500ms 起重新连接并重置退避", async () => {
     vi.useFakeTimers();

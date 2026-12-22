@@ -31,7 +31,7 @@ import {
   readOmpChildTranscriptState,
   scoutFile,
   scoutJournalStatus,
-  watchChatWork,
+  watchDiscussionWork,
   watchOmpChildStatus,
   type OmpAgentRef,
   type OmpEvent,
@@ -39,8 +39,6 @@ import {
 } from "./omp-native-events.js";
 import type { OmpTurn, OmpParentOwner, ScoutUpdate, ScoutAssignment } from "./omp-turn.js";
 import type { SdkModules, Session } from "./omp-sdk.js";
-import type { trackSharedProjection } from "./shared-chat-journal.js";
-import type { TuiChatSource } from "./tui-chat-history.js";
 import {
   closeOmpChildJournal,
   disposeOmpSession,
@@ -52,13 +50,11 @@ import {
   projectOmpChildModel,
   projectOmpChildTranscript,
 } from "./omp-runtime-observations.js";
-import { liveOmpTeamEnabled } from "./omp-usage.js";
-import { teamJournalWorkers } from "./omp-worker-history.js";
 import { isResearchAgent } from "./research-agent.js";
 
 export { OmpSubagentUnavailable, type OmpSubagentInput } from "./omp-child-input.js";
 
-export type OmpJournal = { file: string; nativeId?: string };
+export type OmpJournal = { file: string; nativeId?: string; recordedPath?: string };
 export type SubagentAssignment = {
   agentId: string;
   parentToolCallId?: string;
@@ -74,7 +70,6 @@ export interface OmpSubagentTarget extends SubagentAssignment {
   scope: OmpTurn["scope"];
   sessionId: string;
   journal: OmpJournal;
-  tui: boolean;
   managedDiscussion?: true;
 }
 
@@ -117,6 +112,7 @@ export class OmpSubagents {
     if (turn.onChildModel) owner.onChildModel = turn.onChildModel;
     if (turn.onScout) owner.onScout = turn.onScout;
     owner.onSubagentLifecycle = turn.onSubagent;
+    owner.onBackgroundEvent = turn.onBackgroundEvent;
     owner.prediction?.cancel();
     delete owner.prediction;
     owner.active = true;
@@ -126,13 +122,11 @@ export class OmpSubagents {
   predictAfterTurn(
     owner: OmpParentOwner,
     publish: OmpTurn["onComposerPredictions"],
-    sharedProjection: ReturnType<typeof trackSharedProjection> | undefined,
   ): void {
     offerOmpComposerPrediction(
       this.sdk.ComposerPredictionController,
       owner,
       publish,
-      sharedProjection,
       () => this.finishTurn(owner.key, owner, true),
     );
   }
@@ -271,13 +265,7 @@ export class OmpSubagents {
       onWorker: turn.onWorker,
       onChildModel: turn.onChildModel,
       onSubagentLifecycle: turn.onSubagent,
-      ...(turn.scope === "chat" && turn.personalChat && {
-        hasTeamWork: () => {
-          if (!liveOmpTeamEnabled(session)) return false;
-          const registry = this.sdk.VibeSessionRegistry.global();
-          return registry.hasActiveWork(registry.ownerScope(this.sdk.vibeParentSession(session)));
-        },
-      }),
+      onBackgroundEvent: turn.onBackgroundEvent,
       pendingChildren: new Map(),
       scouts,
       onScout: turn.onScout,
@@ -288,6 +276,8 @@ export class OmpSubagents {
         offMessages?.();
         offRoster?.();
         offWork?.();
+        offBackground?.();
+        owner.onBackgroundEvent?.();
       },
       inUse: turn.isParentInUse ?? (() => false),
       active: true,
@@ -303,21 +293,17 @@ export class OmpSubagents {
       },
       () => this.isOwnerJournal(owner),
     );
-    const offWork = watchChatWork(owner, turn.onChatWorkChanged, () =>
+    const offWork = watchDiscussionWork(owner, turn.onChatWorkChanged, () =>
       this.disposeOwner(owner.key, owner, true),
     );
+    // SDK 会在 Web 首发返回后恢复暂停的父回合，且不一定再发 agent_start。
+    // 父日志仍由同一个 owner 持有；这里不能跟随浏览器或单次 prompt 解绑。
+    const offBackground = turn.onBackgroundEvent && session.subscribe((event) => {
+      if ((!owner.foregroundPrompt || event.type === "agent_end") && this.isOwnerJournal(owner))
+        owner.onBackgroundEvent?.(event);
+    });
     this.owners.set(turn.key, owner);
     return owner;
-  }
-
-  rebindTeamWorkers(owner: OmpParentOwner): void {
-    if (!liveOmpTeamEnabled(owner.session) || !this.isOwnerJournal(owner)) return;
-    for (const [id] of teamJournalWorkers(owner.session.sessionManager, owner.nativeId)) {
-      if (owner.children.has(id)) continue;
-      const ref = this.nativeChild(owner, id);
-      if (ref?.sessionFile && !relative(ref.sessionFile, scoutFile(owner.file, id)))
-        owner.children.set(id, {});
-    }
   }
 
   private isOwnerJournal(owner: OmpParentOwner) {
@@ -692,18 +678,6 @@ export class OmpSubagents {
       ref.status !== "aborted" &&
       (ref.session || ref.status === "parked"),
     );
-  }
-
-  ownsParentWriter(scope: OmpTurn["scope"], sessionId: string, source: TuiChatSource): boolean {
-    for (const owner of this.owners.values())
-      if (
-        owner.scope === scope &&
-        owner.sessionId === sessionId &&
-        owner.nativeId === source.nativeId &&
-        source.file
-      )
-        return true;
-    return false;
   }
 
   async releaseUnusedParent(scope: OmpTurn["scope"], sessionId: string): Promise<void> {

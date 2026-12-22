@@ -1,6 +1,7 @@
-import { access } from "node:fs/promises";
-import { join } from "node:path";
+import { access, rename, symlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { workspaceRefOf } from "../../../packages/server/src/native/runtime.js";
 import {
   OmpSubagentUnavailable,
   type OmpSubagentTarget,
@@ -8,11 +9,9 @@ import {
 import type { OmpReviewRequest } from "../../../packages/server/src/production/omp-review.js";
 import { engineHarness, parentKey } from "./harness.js";
 
-const sources = ["personal TUI", "managed team discussion"] as const;
-it.each(sources)("replays a verified offline child in %s without granting a live writer", async (source) => {
-  const { engine, cwd, sessions, journal, store } = await engineHarness();
-  const managed = source === "managed team discussion";
-  const directory = managed ? join(store.root, "omp-sessions", "discussion") : sessions;
+it("replays a verified offline free-discussion child without granting a live writer", async () => {
+  const { engine, cwd, journal, store } = await engineHarness();
+  const directory = join(store.root, "omp-sessions", "discussion");
   const file = await journal(join(directory, "root.jsonl"), { id: "parent-native", cwd });
   await journal(
     join(directory, "root", "worker-1.jsonl"),
@@ -35,8 +34,7 @@ it.each(sources)("replays a verified offline child in %s without granting a live
     scope: "chat",
     sessionId: "web-parent",
     journal: { file, nativeId: "parent-native" },
-    tui: !managed,
-    ...(managed && { managedDiscussion: true }),
+    managedDiscussion: true,
     ambiguous: true,
     agentId: "worker-1",
     parentToolCallId: "call-3",
@@ -68,21 +66,73 @@ it.each(sources)("replays a verified offline child in %s without granting a live
   await expect(
     engine.subagentCapability({ ...target, parentToolCallId: "call-4" }),
   ).resolves.toEqual({ canSend: false });
-  expect(
-    engine.ownsParentWriter("chat", "web-parent", {
-      root: sessions,
-      file,
-      nativeId: "parent-native",
-    }),
-  ).toBe(false);
   expect(engine.hasBackgroundWork("chat", "web-parent")).toBe(false);
-  const otherSource = managed
-    ? { ...target, managedDiscussion: undefined, tui: true }
-    : { ...target, managedDiscussion: true as const, tui: false };
-  await expect(engine.readSubagentTranscript(otherSource)).resolves.toBeNull();
+  await expect(engine.readSubagentTranscript({ ...target, managedDiscussion: undefined })).resolves.toBeNull();
   await engine.releaseUnusedParent("chat", "web-parent");
   await access(file);
 });
+
+it.each(["legacy namespace", "recorded journal path"] as const)(
+  "opens relocated child history using %s without trusting a same-name foreign parent",
+  async (source) => {
+    const { engine, cwd, journal, store } = await engineHarness();
+    const parentName = "parent.jsonl";
+    const directory = join(store.root, "omp-sessions", "discussion");
+    await journal(join(directory, parentName), { id: "native-parent", cwd });
+    const oldRoot = join(store.root, "nonexistent-old-root");
+    const originalPath = join(oldRoot, "omp-sessions", "discussion", parentName);
+    store.set("native:discussion:workspace", workspaceRefOf({
+      workspacePath: join(store.root, source === "legacy namespace" ? "nonexistent-old-root" : "first-root", "discussion"),
+    }));
+    const child = join(directory, "parent", "worker.jsonl");
+    const childJournal = (parentSession: string) => journal(
+      child,
+      { id: "native-child", cwd, parentSession },
+      [
+        { type: "session_init", id: "init", parentToolCallId: "call-1" },
+        { type: "message", id: "u", message: { role: "user", content: "还有进展吗？" } },
+        { type: "message", id: "a", message: { role: "assistant", content: "已恢复记录" } },
+      ],
+    );
+    const key = "omp-turn-journal:" + JSON.stringify(["chat", "discussion", "turn"]);
+    store.set(key, {
+      file: parentName,
+      nativeId: "native-parent",
+      ...(source === "recorded journal path" && { recordedPath: originalPath }),
+    });
+    const parent = engine.transcriptJournal("chat", "discussion", "turn", true);
+    if (!parent) throw new Error("Missing persisted parent");
+    const target: OmpSubagentTarget = {
+      scope: "chat",
+      sessionId: "discussion",
+      managedDiscussion: true,
+      agentId: "worker",
+      parentToolCallId: "call-1",
+      ambiguous: true,
+      journal: parent,
+    };
+    await childJournal(originalPath);
+    await expect(engine.readSubagentTranscript(target)).resolves.toMatchObject({
+      nativeId: "native-child",
+      live: false,
+      rows: expect.arrayContaining([expect.objectContaining({ kind: "assistantText", text: "已恢复记录" })]),
+    });
+    await expect(engine.readSubagentTranscript({ ...target, parentToolCallId: "other-call" })).resolves.toBeNull();
+    await expect(engine.readSubagentTranscript({
+      ...target, journal: { ...parent, nativeId: "another-native-parent" },
+    })).resolves.toBeNull();
+    await expect(engine.readSubagentTranscript({
+      ...target, journal: { ...parent, nativeId: undefined },
+    })).resolves.toBeNull();
+    await childJournal(join(store.root, "another-old-root", "omp-sessions", "discussion", parentName));
+    await expect(engine.readSubagentTranscript(target)).resolves.toBeNull();
+    await childJournal(originalPath);
+    const linkedDirectory = join(store.root, "external-child-directory");
+    await rename(dirname(child), linkedDirectory);
+    await symlink(linkedDirectory, dirname(child), "junction");
+    await expect(engine.readSubagentTranscript(target)).resolves.toBeNull();
+  },
+);
 
 it("drops the current AIReq parent binding transactionally while old transcript and review history remain readable", async () => {
   const { engine, cwd, journal, store } = await engineHarness();

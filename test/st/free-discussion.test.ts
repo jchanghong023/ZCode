@@ -2,7 +2,6 @@ import { seedAnonymousAllowlist } from "../anonymous-allowlist.js";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { IModelSelectionService, IZCodeAgentService } from "@zcode/services";
 import { AIREQ_ROLE_ADMINISTRATOR, IAIReqService } from "@zcode/services/aireq";
@@ -13,7 +12,6 @@ import {
 } from "@zcode/shared/zcode-protocol-v4";
 import { expect, it } from "vitest";
 import {
-  connectChatST,
   connectDiscussionST,
   connectSTAt,
   expectRpcUnavailable,
@@ -21,7 +19,8 @@ import {
   waitUntil,
   type DiscussionSTClient,
 } from "./client.js";
-import { discussionFixtureResult, type DiscussionJournal } from "./free-discussion-sdk.js";
+import { runFileSdk, sdkFixture } from "./chat-file-fixture.js";
+import type { DiscussionJournal } from "./free-discussion-sdk.js";
 import { withManagedStSessionHost } from "./launcher/backend.js";
 import {
   initializeNative,
@@ -33,7 +32,6 @@ import {
 } from "./native.js";
 
 const execute = promisify(execFile);
-const sdkFixture = fileURLToPath(new URL("./free-discussion-sdk.ts", import.meta.url));
 const alice = "s00000001";
 const bob = "s00000002";
 const temporaryAdministrator = "s00000003";
@@ -42,7 +40,7 @@ const draft = { workspacePath: "." };
 const mockReply = "VidaiMock E2E response.";
 const firstText = "自由讨论首发写入原生日志";
 const retryText = "切回团队数据根后显式续聊";
-const personalTitle = "同目录的个人 TUI 历史";
+const externalTitle = "同目录的外部 OMP 历史";
 const busyText = "另一工号从空闲快照提交的跟进消息";
 const slowText = "Chat E2E controls slow turn";
 const modelText = "Chat E2E controls selected model";
@@ -149,9 +147,8 @@ function prompts(rows: ConversationSnapshot["rows"]["window"]) {
   return rows.flatMap((row) => (row.kind === "userInput" ? [row.text] : []));
 }
 
-it("自由讨论不读取同目录个人 TUI 历史；两工号共享团队会话，回执与 IR 入口隔离", async () => {
-  await withManagedStSessionHost("omp-chat", sdkFixture, async ({ sdkEnv, restart: restartPersonal }) => {
-    await withManagedStSessionHost("aireq", sdkFixture, async ({ root, sdkEnv: teamSdkEnv, restart }) => {
+it("自由讨论不读取外部 OMP 历史；两工号共享团队会话，回执与 IR 入口隔离", async () => {
+  await withManagedStSessionHost("yellow", sdkFixture, async ({ root, sdkEnv, restart }) => {
       const dataA = join(root, "Discussion A");
       const dataB = join(root, "Discussion B");
       seedAnonymousAllowlist(dataA);
@@ -164,30 +161,16 @@ it("自由讨论不读取同目录个人 TUI 历史；两工号共享团队会�
       await writeFile(join(a, "only-a-marker.txt"), "in A");
       await writeFile(join(childOfA, "child-marker.txt"), "outside exact workspace identity");
 
-      const sdkArgs = (mode: string, cwd: string, ...args: string[]) => [
-        "--no-env-file",
-        sdkFixture,
-        mode,
-        cwd,
-        ...args,
-      ];
-      async function sdk<T>(env: NodeJS.ProcessEnv, mode: string, cwd: string, ...args: string[]): Promise<T> {
-        const { stdout } = await execute(process.execPath, sdkArgs(mode, cwd, ...args), {
-          env,
-          windowsHide: true,
-          timeout: 60_000,
-        });
-        const result = stdout
-          .split("\n")
-          .findLast((line) => line.startsWith(discussionFixtureResult));
-        if (!result) throw new Error(`ST SDK ${mode} 未返回隔离日志结果。`);
-        return JSON.parse(result.slice(discussionFixtureResult.length)) as T;
-      }
-      const [tui] = await sdk<DiscussionJournal[]>(sdkEnv, "seed", a, personalTitle);
-      await sdk(teamSdkEnv, "seed", a, personalTitle);
-      await sdk(sdkEnv, "seed", childOfA, "目录 A 的子目录历史");
-      await sdk(sdkEnv, "seed", similarToA, "与目录 A 同前缀的历史");
-      const { origin: personalOrigin } = await restartPersonal({});
+      const seedExternal = async (workspacePath: string, title: string) => {
+        const [entry] = await runFileSdk<DiscussionJournal[]>(sdkEnv, "seed", workspacePath, title);
+        expect(entry?.userTexts).toEqual([title]);
+        return { workspacePath, sessionId: entry!.id };
+      };
+      const [outside, child, prefix] = await Promise.all([
+        seedExternal(a, externalTitle),
+        seedExternal(childOfA, "目录 A 的子目录历史"),
+        seedExternal(similarToA, "与目录 A 同前缀的历史"),
+      ]);
       const { origin: originA, output: closedOperations } = await restart({
         dataDir: dataA,
         appendAdmins: [temporaryAdministrator],
@@ -237,12 +220,10 @@ it("自由讨论不读取同目录个人 TUI 历史；两工号共享团队会�
       };
 
       try {
-        const [first, second, personal] = await Promise.all([
+        const [first, second] = await Promise.all([
           connect(originA, alice),
           connect(originA, bob),
-          trackClient(connectChatST(undefined, personalOrigin)),
         ]);
-        await initializeNative(personal.services.zcodeAgentService, personal.clientId);
         await expect(connectDiscussionST(originA, "s99999999")).rejects.toThrow();
         await Promise.all([
           expectRpcUnavailable(
@@ -274,36 +255,17 @@ it("自由讨论不读取同目录个人 TUI 历史；两工号共享团队会�
             "setModelLevel",
             [],
           ),
-          expectRpcUnavailable(
-            personal.probeRpc,
-            "listen",
-            channel,
-            "onDynamicFreeDiscussionChanged",
-          ),
         ]);
         expect(await first.agent.listRecentChatSessions()).toEqual([]);
         expect(await second.agent.listRecentChatSessions()).toEqual([]);
-        const normal = await personal.services.zcodeAgentService.listRecentChatSessions();
-        const main = normal.find(({ sessions }) => sessions[0]?.workspacePath === a)?.sessions;
-        expect(main?.map(({ title }) => title)).toEqual([personalTitle]);
-        const prefix = normal.find(({ sessions }) => sessions[0]?.workspacePath === similarToA)
-          ?.sessions[0];
-        const child = normal.find(({ sessions }) => sessions[0]?.workspacePath === childOfA)
-          ?.sessions[0];
-        expect(prefix?.title).toBe("与目录 A 同前缀的历史");
-        expect(child?.title).toBe("目录 A 的子目录历史");
-        const personalTarget = target(main![0]!);
-        expect(prompts(await history(personal.services.zcodeAgentService, personalTarget))).toEqual(tui!.userTexts);
-        for (const foreign of [personalTarget, target(prefix!), target(child!)]) {
-          await expectCannotOpen(first, foreign);
-        }
+        for (const foreign of [outside, prefix, child]) await expectCannotOpen(first, foreign);
         const seed = await firstSend(first, "工作台保存的自由讨论历史");
         const seeded = await open(first, seed.target);
         await waitCompleted(seeded, seed.key.commandId);
         const rowsA = await recent(first, a);
         expect(rowsA.map(({ title }) => title)).toEqual(["工作台保存的自由讨论历史"]);
         expect(await recent(second, a)).toEqual(rowsA);
-        for (const foreign of [target(prefix!), target(child!)]) {
+        for (const foreign of [prefix, child]) {
           await expectCannotOpen(first, { ...target(rowsA[0]!), workspacePath: foreign.workspacePath });
         }
         await first.agent.getConversationCommandCatalog(draft);
@@ -332,7 +294,7 @@ it("自由讨论不读取同目录个人 TUI 历史；两工号共享团队会�
         expect(prompts((await received.snapshot()).rows.window)).toEqual([firstText]);
 
         const changes: (string | undefined)[] = [];
-        const notice = second.agent.onDynamicRecentChatSessionsChanged()((event) => {
+        const notice = second.agent.onDynamicFreeDiscussionChanged()((event) => {
           changes.push(event?.completedSessionId);
         });
         try {
@@ -443,11 +405,6 @@ it("自由讨论不读取同目录个人 TUI 历史；两工号共享团队会�
             (text) => text === firstText,
           ),
         ).toEqual([firstText]);
-        const personalAgent = personal.services.zcodeAgentService;
-        const personalRows = (await personalAgent.listRecentChatSessions())
-          .flatMap(({ sessions }) => sessions);
-        expect(personalRows.some(({ title }) => title === firstText)).toBe(false);
-        await expect(personalAgent.conversationRowsRangeV4({ ...created.target, limit: 5 })).rejects.toThrow();
         await checkBusinessIsolation(originA, root, reconnected, teamTarget);
 
         await closeClients();
@@ -490,7 +447,6 @@ it("自由讨论不读取同目录个人 TUI 历史；两工号共享团队会�
       } finally {
         await closeClients();
       }
-    });
   });
 });
 

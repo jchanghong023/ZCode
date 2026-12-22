@@ -6,7 +6,6 @@ import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protoco
 import { expect, it, vi } from "vitest";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { createDiscussionServices } from "../../../packages/server/src/aireq/discussion-service.js";
-import { createWebChatServices } from "../../../packages/server/src/chat/service.js";
 import { bindWebChatConnection } from "../../../packages/server/src/native/standalone-connection.js";
 import { workspaceRefOf, type WorkspaceRef } from "../../../packages/server/src/native/runtime.js";
 import { SkillCatalogueUnavailable } from "../../../packages/server/src/production/omp-errors.js";
@@ -35,12 +34,9 @@ async function fixture(onTestFinished: (cleanup: () => Promise<void>) => void) {
   const outside = join(root, "outside");
   await Promise.all([primary, secondary, outside].map((path) => mkdir(path, { recursive: true })));
   const workspace = workspaceRefOf({ workspacePath: primary });
-  const history = join(root, "history-one");
-  const alternateHistory = join(root, "history-two");
   const catalogueFailures = new Set<string>();
-  function open(historyRoot: string) {
+  function open() {
     const sdk = {
-      getSessionsDir: () => historyRoot,
       createAgentSession() {
         throw new Error("No agent may execute in an admission test");
       },
@@ -54,11 +50,9 @@ async function fixture(onTestFinished: (cleanup: () => Promise<void>) => void) {
       return [];
     });
     const production = { engine, store };
-    const personal = createWebChatServices(chatRoot, production);
     const discussionServices = createDiscussionServices(primary, production);
-    function connect(clientId: string, discussion?: { employeeId: string; directory: string }) {
-      const services = discussion ? discussionServices : personal;
-      const bound = bindWebChatConnection(services.get(IZCodeAgentService), {
+    function connect(clientId: string, discussion = { employeeId, directory: primary }) {
+      const bound = bindWebChatConnection(discussionServices.get(IZCodeAgentService), {
         clientId,
         discussion,
       });
@@ -70,7 +64,7 @@ async function fixture(onTestFinished: (cleanup: () => Promise<void>) => void) {
     }
     return { connect, run };
   }
-  const initial = open(history);
+  const initial = open();
   return {
     ...initial,
     workspace,
@@ -78,10 +72,10 @@ async function fixture(onTestFinished: (cleanup: () => Promise<void>) => void) {
     primary,
     secondary,
     catalogueFailures,
-    restart({ changeHistory = false } = {}) {
+    restart() {
       store.db.close();
       store = new ProductionStore("yellow", data, exchange);
-      return open(changeHistory ? alternateHistory : history);
+      return open();
     },
   };
 }
@@ -203,12 +197,10 @@ it("distinguishes a directory admission failure from a durable, sanitized skills
     firstInput: { text: "保存这份草稿" },
   });
   await expect(conn.send(invalidDirectory, attempt)).rejects.toMatchObject({
-    code: "fault.chat.invalidDirectory",
+    code: "BUSINESS_RULE_VIOLATION",
   });
   const absent = receipt(invalidDirectory, attempt);
-  await expect(conn.bound.queryConversationCommandsV4(absent.query)).resolves.toEqual(
-    absent.returns("unknown"),
-  );
+  await expect(conn.bound.queryConversationCommandsV4(absent.query)).rejects.toMatchObject(unavailable);
 
   f.catalogueFailures.add(f.primary);
   const rejection = await conn.send(workspace, attempt);
@@ -305,13 +297,6 @@ it("keeps free-discussion drafts, subscriptions, and receipts within both the fi
   }
   const wrongDirectory = f.connect(client, { employeeId, directory: f.secondary });
   await expect(wrongDirectory.send(workspace, help)).rejects.toThrow("讨论连接身份无效");
-  const historyCreate = create("prepare-via-history", "discussion-history-draft", {
-    historyProjectSessionId: sessionId,
-  });
-  expect(await owner.send(alias, historyCreate)).toMatchObject({
-    status: "rejected",
-    reasonCode: capability,
-  });
   await expect(
     owner.bound.resyncConversationV4({ ...subscription, base: null }),
   ).resolves.toMatchObject({ ack: sub.ack });
@@ -341,42 +326,4 @@ it("keeps free-discussion drafts, subscriptions, and receipts within both the fi
     );
   }
   expect(f.run).not.toHaveBeenCalled();
-});
-
-it("does not disclose persisted session state or its receipts under a different native history owner", async ({
-  onTestFinished,
-}) => {
-  const f = await fixture(onTestFinished);
-  const sessionId = "history-profile-session";
-  const target = { ...f.workspace, sessionId };
-  const original = f.connect(client);
-  const draft = create("create-in-original-history", sessionId);
-  expect(await original.send(f.workspace, draft)).toMatchObject({ status: "accepted" });
-  const info = input("info-in-original-history", sessionId, "/session info");
-  const originalDecision = await original.send(f.workspace, info);
-  expect(originalDecision).toMatchObject({ status: "accepted" });
-  const initial = await original.bound.conversationRowsRangeV4({ ...target, limit: 10 });
-
-  const foreign = f.restart({ changeHistory: true }).connect(client);
-  const duplicate = create("create-in-alternate-history", sessionId);
-  await expect(foreign.send(f.workspace, duplicate)).rejects.toMatchObject(unavailable);
-  await expect(
-    foreign.bound.conversationRowsRangeV4({ ...target, limit: 10 }),
-  ).rejects.toMatchObject(unavailable);
-  const lookup = receipt(f.workspace, info);
-  await expect(foreign.bound.queryConversationCommandsV4(lookup.query)).resolves.toEqual(
-    lookup.returns("unknown"),
-  );
-
-  const recovered = f.restart().connect(client);
-  await expect(recovered.bound.conversationRowsRangeV4({ ...target, limit: 10 })).resolves.toEqual(
-    initial,
-  );
-  await expect(recovered.bound.queryConversationCommandsV4(lookup.query)).resolves.toEqual(
-    lookup.returns(originalDecision),
-  );
-  const denied = receipt(f.workspace, duplicate);
-  await expect(recovered.bound.queryConversationCommandsV4(denied.query)).resolves.toEqual(
-    denied.returns("unknown"),
-  );
 });

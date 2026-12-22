@@ -25,8 +25,7 @@ afterEach(() => {
   harness.cleanup();
 });
 
-// The chat frame event broadcasts every subscription's frames; routing to a
-// subscription is by subscriptionId, which is how the transport consumes them.
+// The actor-scoped feed can carry multiple subscriptions; the transport routes by subscriptionId.
 function framesForSubscription(
   frames: ConversationTopicWireCandidate[],
   subscriptionId: string,
@@ -109,7 +108,7 @@ describe("createSession command validation", () => {
     expect(sessionOf(sessionId)).toBe(session);
   });
 
-  it("rejects firstInput against an existing session and tui- ids deterministically", async () => {
+  it("rejects firstInput against an existing session deterministically", async () => {
     await createDraftSession(harness, "sess-exists", "cmd-create-c");
     const busy = await harness.send(
       harness.envelope({
@@ -121,19 +120,6 @@ describe("createSession command validation", () => {
     );
     expect(busy).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
 
-    const tui = await harness.send(
-      harness.envelope({
-        type: "createSession",
-        sessionId: null,
-        commandId: "cmd-create-e",
-        payload: { sessionId: "tui-123" },
-      }),
-    );
-    expect(tui).toMatchObject({
-      status: "rejected",
-      reasonCode: "fault.command.capabilityUnsupported",
-    });
-    expect(harness.runtime.sessions.has("tui-123")).toBe(false);
     expect(harness.engine.run).not.toHaveBeenCalled();
   });
 
@@ -354,7 +340,11 @@ describe("subscription lifecycle", () => {
       sessionId,
     };
 
-    const tail = await harness.service.conversationRowsRangeV4({ ...target, limit: 2 });
+    const tail = await harness.service.conversationRowsRangeV4({
+      ...target,
+      limit: 2,
+      residency: "resident-only",
+    });
     expect(tail.rows.map((row) => row.rowId)).toEqual([4, 5]);
     expect(tail.hasMore).toBe(true);
     expect(tail.atRevision).toBe(session.revision);
@@ -387,14 +377,14 @@ describe("subscription lifecycle", () => {
     await expect(
       harness.service.conversationRowsRangeV4({ ...target, limit: 201 }),
     ).rejects.toThrow();
+    const residentQuery = { ...target, limit: 5, residency: "resident-only" as const };
     await expect(
-      harness.service.conversationRowsRangeV4({
-        ...target,
-        sessionId: "sess-not-resident",
-        limit: 5,
-        residency: "resident-only",
-      }),
-    ).rejects.toThrow(/sessionNotResident/);
+      harness.service.conversationRowsRangeV4({ ...residentQuery, sessionId: "sess-not-resident" }),
+    ).rejects.toThrow("会话不存在或当前无法访问。");
+    harness.setActor("other-actor");
+    await expect(harness.service.conversationRowsRangeV4(residentQuery)).rejects.toThrow(
+      "会话不存在或当前无法访问。",
+    );
   });
 });
 
@@ -539,49 +529,6 @@ describe("builtin and session commands", () => {
     expect(active.controller.signal.aborted).toBe(true);
   });
 
-  it("deleteSession requires the current revision and an idle session, then removes it", async () => {
-    const sessionId = await createDraftSession(harness, "sess-delete", "cmd-del-1");
-    const session = sessionOf(sessionId);
-
-    const stale = await harness.send(
-      harness.envelope({
-        type: "deleteSession",
-        sessionId,
-        commandId: "cmd-del-stale",
-        payload: {},
-        baseRevision: session.revision + 5,
-      }),
-    );
-    expect(stale).toMatchObject({ status: "rejected", reasonCode: "proto.staleRevision" });
-    expect(harness.engine.deleteChat).not.toHaveBeenCalled();
-
-    session.activeTurn = makeActiveTurn("turn-del");
-    const busy = await harness.send(
-      harness.envelope({
-        type: "deleteSession",
-        sessionId,
-        commandId: "cmd-del-busy",
-        payload: {},
-        baseRevision: session.revision,
-      }),
-    );
-    expect(busy).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
-    expect(harness.engine.deleteChat).not.toHaveBeenCalled();
-    session.activeTurn = null;
-
-    const ok = await harness.send(
-      harness.envelope({
-        type: "deleteSession",
-        sessionId,
-        commandId: "cmd-del-ok",
-        payload: {},
-        baseRevision: session.revision,
-      }),
-    );
-    expect(ok.status).toBe("accepted");
-    expect(harness.engine.deleteChat).toHaveBeenCalledTimes(1);
-    expect(harness.runtime.sessions.has(sessionId)).toBe(false);
-  });
 });
 
 describe("queue admission while a turn is active", () => {
@@ -882,7 +829,7 @@ describe("background completion", () => {
     ).production.engine.hasBackgroundWork;
     background.mockReturnValue(true);
     const changes: Array<{ completedSessionId: string } | undefined> = [];
-    const listener = harness.service.onDynamicRecentChatSessionsChanged()((change) =>
+    const listener = harness.service.onDynamicFreeDiscussionChanged()((change) =>
       changes.push(change ?? undefined),
     );
     try {
@@ -951,7 +898,7 @@ describe("recent sessions and snapshot tail", () => {
 });
 
 describe("command catalog", () => {
-  it("lists builtins plus team for a chat session and only team for a fresh draft workspace", async () => {
+  it("lists builtins for an existing discussion but no slash actions for a fresh draft", async () => {
     const sessionId = await createDraftSession(harness, "sess-catalog", "cmd-cat-1");
     const skillCalls = harness.engine.skills.mock.calls.length;
     const sessionCatalog = await harness.service.getConversationCommandCatalog({
@@ -962,7 +909,6 @@ describe("command catalog", () => {
     expect(sessionCatalog.commands.map((command) => command.name)).toEqual([
       "session",
       "rename",
-      "team",
     ]);
     expect(harness.engine.skills.mock.calls.length).toBe(skillCalls);
 
@@ -970,7 +916,7 @@ describe("command catalog", () => {
       workspacePath: harness.workspace.workspacePath,
       workspaceIdentity: harness.workspace.workspaceIdentity,
     });
-    expect(workspaceCatalog.commands.map((command) => command.name)).toEqual(["team"]);
+    expect(workspaceCatalog.commands.map((command) => command.name)).toEqual([]);
 
     await expect(
       harness.service.getConversationCommandCatalog({
@@ -983,7 +929,7 @@ describe("command catalog", () => {
 });
 
 describe("aireq-mode command set", () => {
-  it("renameSession is a first-class aireq command (chat mode only accepts it via /rename)", async () => {
+  it("renameSession is a first-class aireq command (free discussion only accepts it via /rename)", async () => {
     const aireq = createHarness("aireq");
     try {
       const session = makeSession(aireq.workspace, { sessionId: "sess-aireq-rename" });

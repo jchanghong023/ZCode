@@ -14,6 +14,7 @@ import {
   resolveConfigPath,
   resolveDeployment,
   resolveProductRoot,
+  saveDeploymentConfig,
   validateDeploymentConfig,
 } from "../../../packages/server/src/production/options.js";
 
@@ -27,7 +28,6 @@ let root: string;
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "aireq-deployment-")));
   vi.stubEnv("AIREQ_CONFIG_ROOT", undefined);
-  vi.stubEnv("OMP_CHAT_CONFIG_ROOT", undefined);
   vi.stubEnv("OMP_CONFIG_ROOT", undefined);
 });
 
@@ -70,10 +70,8 @@ it("chooses explicit, product environment, then current user's roots independent
   const program = join(root, "program directory");
   const cli = join(root, "explicit root");
   const aireq = join(root, "AIReq environment");
-  const chat = join(root, "Chat environment");
   const native = join(root, "existing OMP");
   vi.stubEnv("AIREQ_CONFIG_ROOT", aireq);
-  vi.stubEnv("OMP_CHAT_CONFIG_ROOT", chat);
   vi.stubEnv("OMP_CONFIG_ROOT", native);
   await writeConfig("native OMP configuration", native, "config.yml");
 
@@ -83,17 +81,12 @@ it("chooses explicit, product environment, then current user's roots independent
   expect(await resolveDeployment([], "prod", program)).toMatchObject({
     productRoot: aireq, configPath: join(aireq, "aireq.yaml"),
   });
-  expect(await resolveDeployment([], "prod", program, "omp-chat")).toMatchObject({
-    productRoot: chat, configPath: join(chat, "omp-chat.yaml"), port: 9335, webPort: 9335,
-  });
   expect(await readFile(join(native, "config.yml"), "utf8")).toBe("native OMP configuration");
   await expect(stat(join(native, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
 
   vi.stubEnv("AIREQ_CONFIG_ROOT", undefined);
-  vi.stubEnv("OMP_CHAT_CONFIG_ROOT", undefined);
   vi.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", root);
-  expect(await resolveProductRoot(undefined, "aireq", program)).toBe(join(root, ".aireq"));
-  expect(await resolveProductRoot(undefined, "omp-chat", program)).toBe(join(root, ".omp-chat"));
+  expect(await resolveProductRoot(undefined, program)).toBe(join(root, ".aireq"));
 });
 
 it("reads the same environment-selected configuration from different working directories", async () => {
@@ -127,14 +120,11 @@ it("keeps invalid explicit or conflicting roots from falling back to valid confi
   vi.stubEnv("OMP_CONFIG_ROOT", native);
   await expect(resolveDeployment(["--root", join(alias, "data")], "prod", program)).rejects.toThrow("重叠");
 
-  const occupied = join(root, "personal");
-  await writeConfig("product: omp-chat\n", occupied, "omp-chat.yaml");
-  await expect(resolveDeployment(["--root", occupied], "prod", program)).rejects.toThrow("其他产品");
-  await expect(stat(join(occupied, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
-
   const lostConfig = join(root, "existing installation");
   await writeConfig("unrelated", lostConfig, "old-data");
-  await expect(resolveDeployment(["--root", lostConfig], "prod", program)).rejects.toThrow("现有产品根非空");
+  const lostArgs = ["--root", lostConfig];
+  await expect(resolveDeployment(lostArgs, "prod", program)).rejects.toThrow("现有产品根非空");
+  await expect(saveDeploymentConfig(lostArgs, "prod", program, "apiPort: 8400\n")).rejects.toThrow("现有产品根非空");
   await expect(stat(join(lostConfig, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
   expect((await resolveDeployment([], "prod", program)).port).toBe(8200);
 });
@@ -167,40 +157,18 @@ it("starts two home zones from one relocatable configuration and never shares zo
   await expect(stat(oldRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("allows only one product to initialize an explicitly shared empty root", async () => {
-  const data = join(root, "shared by mistake");
-  const program = join(root, "program");
-  const args = ["--root", data];
-  const results = await Promise.allSettled([
-    resolveDeployment(args, "prod", program, "aireq"),
-    resolveDeployment(args, "prod", program, "omp-chat"),
-  ]);
-  const winner = results.find((result) => result.status === "fulfilled");
-  expect(winner).toBeDefined();
-  const loser = winner?.value.product === "aireq" ? "omp-chat" : "aireq";
-  expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
-  await expect(stat(join(data, `${loser}.yaml`))).rejects.toMatchObject({ code: "ENOENT" });
-});
-
 it("does not touch the formal product roots in default development", async () => {
   const program = join(root, "program");
   const formal = join(root, "formal product");
   vi.stubEnv("AIREQ_CONFIG_ROOT", formal);
-  vi.stubEnv("OMP_CHAT_CONFIG_ROOT", join(root, "formal Chat"));
-  const [yellow, red, chat] = await Promise.all([
+  const [yellow, red] = await Promise.all([
     resolveDeployment([], "dev", program),
     resolveDeployment(["--zone", "red"], "dev", program),
-    resolveDeployment([], "dev", program, "omp-chat"),
   ]);
-  expect([yellow.port, red.port, chat.port]).toEqual([9334, 9434, 9534]);
-  expect([yellow.webPort, red.webPort, chat.webPort]).toEqual([9332, 9432, 9532]);
+  expect([yellow.port, red.port]).toEqual([9334, 9434]);
+  expect([yellow.webPort, red.webPort]).toEqual([9332, 9432]);
   expect(yellow.exchange).toBe(red.exchange);
-  expect(chat).toMatchObject({
-    root: developmentPaths(chat.developmentRoot!, "chat").data,
-    cloud: "disabled",
-  });
   await expect(stat(formal)).rejects.toMatchObject({ code: "ENOENT" });
-  await expect(stat(join(root, "formal Chat"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("identifies the canonical product root for diagnostics before reading malformed configuration", async () => {
@@ -210,7 +178,7 @@ it("identifies the canonical product root for diagnostics before reading malform
   await symlink(configDir, alias, "junction");
   const context = vi.fn();
   const failed = resolveDeployment(
-    ["--root", alias, "--zone", "red"], "prod", join(root, "program"), "aireq", context,
+    ["--root", alias, "--zone", "red"], "prod", join(root, "program"), context,
   );
   await expect(failed).rejects.toMatchObject({ reason: "duplicate-yaml-key" });
   expect(context).toHaveBeenCalledWith({ product: "aireq", productRoot: configDir, zone: "red" });
@@ -661,7 +629,7 @@ it.each(["prod", "offline"] as const)(
     const example = fileURLToPath(new URL("../../../aireq.example.yaml", import.meta.url));
     const source = await readFile(example, "utf8");
     expect(await validateDeploymentConfig(
-      ["--root", join(root, "data")], mode, join(root, "program"), source, "aireq",
+      ["--root", join(root, "data")], mode, join(root, "program"), source,
     )).toMatchObject({
       product: "aireq",
       mode: "company",

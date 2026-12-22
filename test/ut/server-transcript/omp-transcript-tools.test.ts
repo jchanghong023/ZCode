@@ -4,7 +4,7 @@ import {
   appendTool,
   knownAssignments,
   toolResultsByCall,
-  type OmpTuiMessage,
+  type OmpTranscriptMessage,
 } from "../../../packages/server/src/production/omp-transcript-tools.js";
 import { assignedTaskChildren } from "../../../packages/server/src/production/omp-task-history.js";
 import {
@@ -13,11 +13,11 @@ import {
   deliveredTaskFailure,
 } from "../../../packages/server/src/production/omp-task-failure.js";
 
-const call = (id: string, name: string, args?: unknown): OmpTuiMessage => ({
+const call = (id: string, name: string, args?: unknown): OmpTranscriptMessage => ({
   role: "assistant",
   content: [{ type: "toolCall", id, name, arguments: args }],
 });
-const result = (over: Partial<OmpTuiMessage> & { toolCallId: string }): OmpTuiMessage => ({
+const result = (over: Partial<OmpTranscriptMessage> & { toolCallId: string }): OmpTranscriptMessage => ({
   role: "toolResult",
   toolName: "read",
   isError: false,
@@ -143,7 +143,7 @@ describe("knownAssignments", () => {
 describe("appendTool 状态推导", () => {
   const base = { turnId: "t", createdAt: 100, createdAtSeq: 0 };
   function run(extra: {
-    res?: OmpTuiMessage;
+    res?: OmpTranscriptMessage;
     knownStatus?: string;
     liveStatus?: "inputStreaming" | "running";
     name?: string;

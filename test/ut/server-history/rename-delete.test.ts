@@ -1,13 +1,9 @@
-import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { workspaceKeyOf } from "../../../packages/server/src/native/runtime.js";
-import { TuiChatConflict } from "../../../packages/server/src/production/tui-chat-history.js";
+import { OmpJournalBusy } from "../../../packages/server/src/production/omp-journal.js";
 import {
   createDraftSession,
   createHarness,
   makeSession,
-  userRow,
-  type Envelope,
   type Harness,
 } from "../server-native/helpers.js";
 
@@ -68,10 +64,10 @@ describe("/rename validation", () => {
 });
 
 describe("rename engine failures", () => {
-  it("a TUI conflict is a remembered busy rejection and does not rename", async () => {
+  it("an OMP journal conflict is a remembered busy rejection and does not rename", async () => {
     useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-rename-conflict", "cmd-rc-1");
-    harness.engine.rename.mockRejectedValueOnce(new TuiChatConflict("日志正由 TUI 占用"));
+    harness.engine.rename.mockRejectedValueOnce(new OmpJournalBusy("原生日志正在使用"));
 
     const envelope = harness.envelope({
       type: "sendText",
@@ -83,7 +79,7 @@ describe("rename engine failures", () => {
     expect(first).toMatchObject({
       status: "rejected",
       reasonCode: "guard.session.busy",
-      message: "日志正由 TUI 占用",
+      message: "原生日志正在使用",
     });
     expect(sessionOf(sessionId).meta.title).not.toBe("冲突标题");
 
@@ -124,179 +120,8 @@ describe("rename engine failures", () => {
   });
 });
 
-describe("deleteSession failures and aftermath", () => {
-  it("a generic delete failure is a remembered busy rejection and the session stays usable", async () => {
-    useChatHarness();
-    const sessionId = await createDraftSession(harness, "sess-del-fail", "cmd-df-1");
-    const session = sessionOf(sessionId);
-    session.rows.push(userRow(1, "待删失败"));
-    harness.engine.deleteChat.mockRejectedValueOnce(new Error("disk busy"));
-
-    const envelope = harness.envelope({
-      type: "deleteSession",
-      sessionId,
-      commandId: "cmd-dfail-1",
-      payload: {},
-      baseRevision: session.revision,
-    });
-    const first = await harness.send(envelope);
-    expect(first).toMatchObject({
-      status: "rejected",
-      reasonCode: "guard.session.busy",
-      message: "无法删除会话，请刷新后核对。",
-    });
-    expect(harness.runtime.sessions.has(sessionId)).toBe(true);
-
-    const replayed = await harness.send(envelope);
-    expect(replayed).toEqual(first);
-    expect(harness.engine.deleteChat).toHaveBeenCalledTimes(1);
-
-    const recent = await harness.service.listRecentChatSessions?.();
-    expect(recent?.[0]?.sessions.map((entry) => entry.sessionId)).toContain(sessionId);
-
-    const retried = await harness.send(
-      harness.envelope({
-        type: "deleteSession",
-        sessionId,
-        commandId: "cmd-dfail-2",
-        payload: {},
-        baseRevision: session.revision,
-      }),
-    );
-    expect(retried.status).toBe("accepted");
-    expect(harness.runtime.sessions.has(sessionId)).toBe(false);
-  });
-
-  it("a TUI conflict message is passed through on delete", async () => {
-    useChatHarness();
-    const sessionId = await createDraftSession(harness, "sess-del-conflict", "cmd-dc-1");
-    harness.engine.deleteChat.mockRejectedValueOnce(new TuiChatConflict("回收站正被另一窗口操作"));
-
-    const ack = await harness.send(
-      harness.envelope({
-        type: "deleteSession",
-        sessionId,
-        commandId: "cmd-dconf-1",
-        payload: {},
-        baseRevision: sessionOf(sessionId).revision,
-      }),
-    );
-    expect(ack).toMatchObject({
-      status: "rejected",
-      reasonCode: "guard.session.busy",
-      message: "回收站正被另一窗口操作",
-    });
-    expect(harness.runtime.sessions.has(sessionId)).toBe(true);
-  });
-
-  it("a session without a chat directory cannot be deleted and never reaches the engine", async () => {
-    useChatHarness();
-    const session = makeSession(harness.workspace, { sessionId: "sess-del-nodir" });
-    harness.runtime.sessions.set(session.sessionId, session);
-
-    const ack = await harness.send(
-      harness.envelope({
-        type: "deleteSession",
-        sessionId: session.sessionId,
-        commandId: "cmd-dnodir-1",
-        payload: {},
-        baseRevision: session.revision,
-      }),
-    );
-    expect(ack).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
-    expect(harness.engine.deleteChat).not.toHaveBeenCalled();
-    expect(harness.runtime.sessions.has(session.sessionId)).toBe(true);
-  });
-
-  it("deleting from another workspace throws and keeps the session", async () => {
-    useChatHarness();
-    const sessionId = await createDraftSession(harness, "sess-del-iso", "cmd-di-1");
-    const foreignPath = join(harness.root, "foreign");
-    const foreign = {
-      workspacePath: foreignPath,
-      workspaceIdentity: workspaceKeyOf({ workspacePath: foreignPath }),
-    };
-    const envelope = {
-      ...harness.envelope({
-        type: "deleteSession",
-        sessionId,
-        commandId: "cmd-diso-1",
-        payload: {},
-        baseRevision: sessionOf(sessionId).revision,
-      }),
-      workspace: {
-        workspacePath: foreign.workspacePath,
-        workspaceIdentity: foreign.workspaceIdentity,
-        workspaceKey: foreign.workspaceIdentity,
-      },
-    } as Envelope;
-
-    await expect(
-      harness.service.sendConversationCommandV4({ ...foreign, envelope } as never),
-    ).rejects.toThrow(/会话不存在/);
-    expect(harness.engine.deleteChat).not.toHaveBeenCalled();
-    expect(harness.runtime.sessions.has(sessionId)).toBe(true);
-  });
-
-  it("after deletion the session leaves recent lists and reads, while its receipt stays queryable", async () => {
-    useChatHarness();
-    const sessionId = await createDraftSession(harness, "sess-del-after", "cmd-da-1");
-    const session = sessionOf(sessionId);
-    session.rows.push(userRow(1, "马上删除"));
-    const before = await harness.service.listRecentChatSessions?.();
-    expect(before?.[0]?.sessions.map((entry) => entry.sessionId)).toEqual([sessionId]);
-
-    const deleted = await harness.send(
-      harness.envelope({
-        type: "deleteSession",
-        sessionId,
-        commandId: "cmd-da-del",
-        payload: {},
-        baseRevision: session.revision,
-      }),
-    );
-    expect(deleted.status).toBe("accepted");
-
-    expect(await harness.service.listRecentChatSessions?.()).toEqual([]);
-    await expect(
-      harness.service.subscribeConversationV4({
-        workspacePath: harness.workspace.workspacePath,
-        workspaceIdentity: harness.workspace.workspaceIdentity,
-        sessionId,
-      }),
-    ).rejects.toThrow(/会话不存在/);
-    await expect(
-      harness.service.conversationRowsRangeV4({
-        workspacePath: harness.workspace.workspacePath,
-        workspaceIdentity: harness.workspace.workspaceIdentity,
-        sessionId,
-        limit: 5,
-        residency: "resident-only",
-      }),
-    ).rejects.toThrow(/sessionNotResident/);
-    await expect(
-      harness.send(
-        harness.envelope({
-          type: "deleteSession",
-          sessionId,
-          commandId: "cmd-da-del-again",
-          payload: {},
-          baseRevision: 0,
-        }),
-      ),
-    ).rejects.toThrow(/会话不存在/);
-
-    const query = await harness.service.queryConversationCommandsV4({
-      workspacePath: harness.workspace.workspacePath,
-      workspaceIdentity: harness.workspace.workspaceIdentity,
-      commands: [{ sessionId, commandId: "cmd-da-del" }],
-    });
-    expect(query.results[0]?.result).toMatchObject({ status: "accepted" });
-  });
-});
-
 describe("aireq renameSession guards", () => {
-  it("renameSession in chat mode is unsupported and never reaches the engine rename port", async () => {
+  it("renameSession in free discussion is unsupported and never reaches the engine rename port", async () => {
     useChatHarness();
     const sessionId = await createDraftSession(harness, "sess-chat-renamecmd", "cmd-crc-1");
     const ack = await harness.send(
@@ -335,7 +160,7 @@ describe("aireq renameSession guards", () => {
       meta: { title: "原标题", titleSource: "generated" },
     });
     aireq.runtime.sessions.set(session.sessionId, session);
-    aireq.engine.rename.mockRejectedValueOnce(new TuiChatConflict("原生日志被占用"));
+    aireq.engine.rename.mockRejectedValueOnce(new OmpJournalBusy("原生日志被占用"));
 
     const ack = await aireq.send(
       aireq.envelope({

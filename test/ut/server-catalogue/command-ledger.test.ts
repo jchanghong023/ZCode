@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import { businessRule } from "../../../packages/server/src/aireq/errors.js";
 import type { AIReqNativeBridge } from "../../../packages/server/src/aireq/contract.js";
-import { createTuiHarness } from "../server-history/harness.js";
 import { createDraftSession, createHarness, makeSession } from "../server-native/helpers.js";
 
 it("does not report a pending rename as committed and publishes just one receipt to its actor", async ({
@@ -61,7 +60,7 @@ it("does not report a pending rename as committed and publishes just one receipt
 it("admits draft receipts via the discussion alias without exposing session receipts across that alias", async ({
   onTestFinished,
 }) => {
-  const harness = createTuiHarness({ discussion: true });
+  const harness = createHarness();
   onTestFinished(harness.cleanup);
   const sessionId = "discussion-draft";
   const draftKey = { sessionId: null, commandId: "create-discussion" };
@@ -137,7 +136,7 @@ it("rechecks the parent and native binding before disclosing a recorded subagent
   expect(rejected).toMatchObject({
     status: "rejected",
     reasonCode: "fault.command.unsupportedSlashCommand",
-    message: "请在个人主会话使用 /team。",
+    message: "当前服务不支持此命令。",
   });
   const query = { ...harness.workspace, commands: [key] };
   await expect(harness.service.queryConversationCommandsV4(query)).resolves.toEqual({

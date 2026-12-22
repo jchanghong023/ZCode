@@ -44,45 +44,17 @@ export interface ModelLevelsView {
     defaultThought: string;
   }[];
 }
-export interface ModelLevelChange {
-  revision: string;
-  role: string;
-  selection: ModelLevelChoice;
-}
-
-export interface ProviderUsageView {
-  accounts: {
-    provider: string;
-    /** 仅限服务端生成的脱敏标识。 */
-    account: string;
-    status: "ok" | "unsupported" | "unavailable" | "failed";
-    fetchedAt?: number;
-    limits: {
-      label: string;
-      remaining?: number;
-      remainingFraction?: number;
-      limit?: number;
-      unit: string;
-      resetsAt?: number;
-      shared?: boolean;
-    }[];
-  }[];
-}
-
 export interface WebModelSelectionService {
   getSessionModelLevels(input: {
     workspacePath: string;
     workspaceIdentity?: string;
     sessionId: string;
   }): Promise<ModelLevelsView>;
-  getProviderUsage(): Promise<ProviderUsageView>;
   getModelLevels(input?: {
     workspacePath: string;
     workspaceIdentity?: string;
     sessionId?: string;
-    historyProjectSessionId?: string;
   }): Promise<ModelLevelsView>;
-  setModelLevel(change: ModelLevelChange): Promise<ModelLevelsView>;
   getView(input?: ModelSelectionViewInput): Promise<WebModelSelectionView>;
 }
 
@@ -98,9 +70,7 @@ export type SessionModelService = Pick<
 
 export const CHAT_MODEL_METHODS = [
   ...WEB_MODEL_SELECTION_METHODS,
-  "getProviderUsage",
   "getModelLevels",
-  "setModelLevel",
 ] as const satisfies readonly (keyof WebModelSelectionService)[];
 export const IModelSelectionService = createServiceDescriptor<WebModelSelectionService>(
   ServiceChannels.ModelSelection,

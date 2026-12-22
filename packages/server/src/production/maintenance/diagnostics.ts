@@ -17,7 +17,7 @@ const stages = [
   "rename-pending", "merge", "commit", "recovery-required", "write-packet", "dispatch", "receipt",
   "send", "confirmed", "failed", "unknown", "pending", "prepare", "send-paused", "watermark-check",
   "read-model-config", "load-settings", "open-credentials", "create-probe-session", "dispose-probe-session",
-  "read-registry", "project-reports", "write-outbox", "submit", "submitted", "publish-inbox",
+  "write-outbox", "submit", "submitted", "publish-inbox",
   "load-catalogue", "catalogue-superseded", "capture-snapshot", "publish",
   "locate-archive", "read-archive", "verify-checksum", "prepare-cache", "open-cache-lock",
   "acquire-cache-lock", "read-cache-record", "prepare-runtime", "write-archive-snapshot",
@@ -28,7 +28,7 @@ const stages = [
 const operations = [
   "start", "install", "status", "stop", "uninstall", "write-log", "load-sdk", "send", "receive", "land",
   "catalogue", "transfer", "desktop-tool", "restart", "serve", "check", "prepare", "recover",
-  "model-catalogue", "provider-usage", "default-model", "active-model",
+  "model-catalogue", "default-model", "active-model",
   "prepare-sdk-archive",
 ] as const;
 const reasons = [
@@ -60,7 +60,7 @@ const reasons = [
 ] as const;
 const origins = ["source-launcher", "source-api", "offline", "managed-cli", "managed-worker"] as const;
 const stateNames = ["stopped", "starting", "running", "draining", "recovering", "failed"] as const;
-const knownScope = /^(?:production|http|rpc|aireq(?:\.(?:exchange|workflow|project-settings))?|clouddragon|chat-discovery|omp-(?:sdk|session|task-results|model-levels|child-input|child-journal|composer-predictions|models|provider-usage|review)|sdk-archive|published-files)$/;
+const knownScope = /^(?:production|http|rpc|aireq(?:\.(?:exchange|workflow|project-settings))?|clouddragon|omp-(?:sdk|session|task-results|model-levels|child-input|child-journal|composer-predictions|models|review)|sdk-archive|published-files)$/;
 const timestampPattern = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\.\d{3}Z?$/;
 const assetTail = 48 * 1024;
 
@@ -81,7 +81,7 @@ function number(value: unknown) {
 }
 
 const releaseToken = "v?\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}(?:-(?:rc|beta|alpha)[.\\d]{0,8})?";
-const releaseVersion = new RegExp(`^(?:(?:aireq|omp-chat)/)?${releaseToken}(?: source| omp-sdk/${releaseToken})?$`);
+const releaseVersion = new RegExp(`^(?:aireq/)?${releaseToken}(?: source| omp-sdk/${releaseToken})?$`);
 
 function safeVersion(value: unknown) {
   if (typeof value !== "string") return;
@@ -147,10 +147,10 @@ function startupRecord(line: string, target: MaintenanceTarget, rootId: string) 
 }
 
 function serviceRecord(line: string, target: MaintenanceTarget) {
-  const fields = /^\[([^\]]+)\] \[pid:(\d+)\] \[([^\]]+)\](?:\[version:([^\]]+)\])?(?:\[trace:[^\]]+\])? \[product:(aireq|omp-chat)\](?: \[zone:(yellow|red)\])? (.*)$/.exec(line);
+  const fields = /^\[([^\]]+)\] \[pid:(\d+)\] \[([^\]]+)\](?:\[version:([^\]]+)\])?(?:\[trace:[^\]]+\])? \[product:aireq\] \[zone:(yellow|red)\] (.*)$/.exec(line);
   if (!fields) return;
-  const [, time = "", pid, scope = "", version, product, zone, message = ""] = fields;
-  if (!timestampPattern.test(time) || !knownScope.test(scope) || product !== target.product || zone !== target.zone) return;
+  const [, time = "", pid, scope = "", version, zone, message = ""] = fields;
+  if (!timestampPattern.test(time) || !knownScope.test(scope) || zone !== target.zone) return;
   // Only the writer's structured suffix is read. Never parse fields out of message text.
   const suffix = message.indexOf(serviceLogDiagnosticMarker);
   let details: Record<string, unknown> = {};
@@ -192,12 +192,12 @@ async function pathCheck(value: unknown, executable = false) {
 }
 
 export async function exportDiagnostics(target: MaintenanceTarget, options: DiagnosticsOptions = {}) {
-  const root = target.zone ? join(target.productRoot, target.zone) : target.productRoot;
+  const root = join(target.productRoot, target.zone);
   const rootId = startupRootId(target.productRoot);
   const [statusSource, configSource, startup, ...logs] = await Promise.all([
     readObject(options.readStatus), readObject(options.readConfig),
-    readTail(startupLogPath(target.product), (line) => startupRecord(line, target, rootId)),
-    ...serviceLogLevels.map((level) => readTail(serviceLogPath(root, target.product, level), (line) => serviceRecord(line, target))),
+    readTail(startupLogPath(), (line) => startupRecord(line, target, rootId)),
+    ...serviceLogLevels.map((level) => readTail(serviceLogPath(root, level), (line) => serviceRecord(line, target))),
   ]);
   const status = statusSource.available ? statusSource.value : {};
   const statusRuntime = object(status.runtime);
@@ -237,7 +237,7 @@ export async function exportDiagnostics(target: MaintenanceTarget, options: Diag
     config: configSource.available ? { available: true, ...productConfig } : configSource,
     dependencies: {
       workspace,
-      ...(target.product === "aireq" ? { exchange, transferTool, transferLog, cloud: dependency("clouddragon") } : {}),
+      exchange, transferTool, transferLog, cloud: dependency("clouddragon"),
       sdk: status.running === true ? { available: true, source: "running-host" }
         : latestStartup?.stage === "sdk" && latestStartup.reason !== "unclassified" ? latestStartup
         : dependency("omp-sdk", "sdk-archive"),

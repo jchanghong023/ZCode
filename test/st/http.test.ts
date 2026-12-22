@@ -1,10 +1,9 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { Database } from "bun:sqlite";
+import { FREE_DISCUSSION_PROTOCOL } from "@zcode/services/zcode-agent";
 import { v4ConversationRowsRangeResultSchema } from "@zcode/shared/zcode-protocol-v4";
 import { describe, expect, it } from "vitest";
 import { connectWebSocketChannel } from "@zcode/client";
@@ -19,7 +18,6 @@ import {
 } from "@zcode/services";
 import type { WebModelSelectionService } from "@zcode/services/model-selection";
 import { createAIReqHttpServer } from "../../packages/server/src/aireq/http.js";
-import { createChatHttpServer } from "../../packages/server/src/chat/http.js";
 import { startServiceLogs } from "../../packages/server/src/production/service-logs.js";
 import {
   downloadPath,
@@ -32,22 +30,20 @@ import {
   publishFromChat,
   publishPrompt,
   publishedFiles,
-  runFileSdk,
   sdkFixture,
   sendFileTurn,
   zipEntries,
   zipPrompt,
   type PublishedFile,
 } from "./chat-file-fixture.js";
-import { connectChatST, connectDiscussionST, stFetch, unique, wsUrl } from "./client.js";
-import { config, requireChatOrigin, requireRedOrigin } from "./config.js";
-import { discussionFixtureResult, type DiscussionJournal } from "./free-discussion-sdk.js";
-import { childExitCode, stopManagedChild, withManagedStSessionHost } from "./launcher/backend.js";
-import { initializeNative, openNativeSession, requireAccepted, type NativeSession } from "./native.js";
+import { connectDiscussionST, stFetch, unique, wsUrl, type DiscussionSTClient } from "./client.js";
+import { config, requireRedOrigin } from "./config.js";
+import { withManagedStSessionHost } from "./launcher/backend.js";
+import { initializeNative, openNativeSession, type NativeSession } from "./native.js";
 
 const alternateHeaders = {
-  Host: "chat-endpoint.example.invalid:9443",
-  Origin: "https://chat-client.example.invalid:8443",
+  Host: "aireq-endpoint.example.invalid:9443",
+  Origin: "https://aireq-client.example.invalid:8443",
 };
 // ST 由 Bun 执行；DOM 类型只声明浏览器的 WebSocket 构造参数。
 const BunWebSocket = WebSocket as typeof WebSocket & {
@@ -162,42 +158,6 @@ async function withUnreadableFile(file: string, run: () => Promise<void>) {
   }
 }
 
-async function withTuiLease(
-  env: NodeJS.ProcessEnv,
-  workspace: string,
-  journal: DiscussionJournal,
-  run: () => Promise<void>,
-) {
-  const lease = spawn(process.execPath, [
-    "--no-env-file", sdkFixture, "lease", workspace, journal.file, "终端继续写入普通内容",
-  ], {
-    env, detached: process.platform !== "win32", windowsHide: true,
-    stdio: ["pipe", "pipe", "inherit"],
-  });
-  const exited = childExitCode(lease);
-  const lines = createInterface({ input: lease.stdout });
-  const ready = Promise.withResolvers<void>();
-  lines.on("line", (line) => {
-    if (line.startsWith(discussionFixtureResult)) ready.resolve();
-  });
-  // 超时仅约束失败路径；正常路径由 SDK 实际获得租约的回执推进。
-  const timer = setTimeout(() => ready.reject(new Error("ST TUI 未取得会话租约。")), 10_000);
-  void exited.then(
-    (code) => ready.reject(new Error(`ST TUI 未进入占用状态：${code}`)),
-    ready.reject,
-  );
-  try {
-    await ready.promise;
-    await run();
-    lease.stdin.end();
-    expect(await exited).toBe(0);
-  } finally {
-    clearTimeout(timer);
-    lines.close();
-    await stopManagedChild(lease, exited);
-  }
-}
-
 describe("ST public HTTP contract", () => {
   it("records transport failures through default service logs without changing public replies", async () => {
     const root = await mkdtemp(join(tmpdir(), "aireq-transport-"));
@@ -212,7 +172,7 @@ describe("ST public HTTP contract", () => {
     let stopLogs = startServiceLogs(root);
     let stopServer: (() => Promise<void>) | undefined;
     try {
-      const chat = new ServiceCollection()
+      const discussion = new ServiceCollection()
         .register<Partial<IZCodeAgentService>>(IZCodeAgentService, {})
         .register<Partial<WebFileService>>(IFileService, {})
         .register<Partial<WebModelSelectionService>>(IModelSelectionService, {})
@@ -224,20 +184,13 @@ describe("ST public HTTP contract", () => {
         });
       const server = createAIReqHttpServer(new ServiceCollection(), {
         port: 0,
-        discussionServices: new ServiceCollection(),
+        discussionServices: discussion,
         discussionDirectory: root,
         downloadPublishedFile: async () => undefined,
         previewPublishedFile: async () => undefined,
       });
       stopServer = async () => { await server.stop(true); };
-      const personal = createChatHttpServer(chat, {
-        port: 0,
-        downloadPublishedFile: async () => undefined,
-        previewPublishedFile: async () => undefined,
-      });
-      stopServer = async () => { await Promise.all([server.stop(true), personal.stop(true)]); };
-      const chatUrl = new URL(`/ws/chat?clientId=${clientId}`, personal.url);
-      chatUrl.protocol = "ws:";
+      const discussionUrl = new URL(wsUrl({ employeeId: "g00000000", clientId }, pageId, server.url.origin));
       const deniedUrl = new URL(`/ws?employeeId=${unlisted}&clientId=${clientId}&pageId=${pageId}`, server.url);
       const denied = await fetch(deniedUrl, {
         // 和 WebSocket 握手一样走准入；未升级时仍可断言原始 HTTP 回包。
@@ -248,9 +201,9 @@ describe("ST public HTTP contract", () => {
         error: { code: "NOT_ALLOWLISTED", message: "当前账号未加入系统白名单。" },
       });
 
-      const socketClose = (url: URL, onOpen?: (socket: WebSocket) => void) => {
+      const socketClose = (url: URL, onOpen?: (socket: WebSocket) => void, protocol?: string) => {
         const { promise, resolve, reject } = Promise.withResolvers<CloseEvent>();
-        const socket = new WebSocket(url);
+        const socket = new WebSocket(url, protocol);
         // 只为网络测试设置失败截止期，成功仍由真实的 close 事件推动。
         const timer = setTimeout(() => {
           socket.close();
@@ -267,11 +220,11 @@ describe("ST public HTTP contract", () => {
       const setupUrl = new URL(wsUrl({ employeeId: "g00000000", clientId }, pageId, server.url.origin));
       expect((await socketClose(setupUrl)).code).toBe(1011);
 
-      let openChatSocket: WebSocket | undefined;
-      const channelClient = await connectWebSocketChannel(chatUrl.href, {
+      let openDiscussionSocket: WebSocket | undefined;
+      const channelClient = await connectWebSocketChannel(discussionUrl.href, {
         signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(4000)]),
-        onOpenSocket(socket) { openChatSocket = socket; },
-      });
+        onOpenSocket(socket) { openDiscussionSocket = socket; },
+      }, FREE_DISCUSSION_PROTOCOL);
       const projects = channelClient.getChannel(IProjectService.channelName);
       await expect(projects.call("readTree")).rejects.toMatchObject({
         code: "ENOENT",
@@ -281,22 +234,23 @@ describe("ST public HTTP contract", () => {
         code: "UNSUPPORTED_OPERATION",
         message: "此操作暂不可用。",
       });
-      const rpcSocket = openChatSocket!;
-      const closedChat = Promise.withResolvers<void>();
-      rpcSocket.addEventListener("close", () => closedChat.resolve(), { once: true });
+      const rpcSocket = openDiscussionSocket!;
+      const closedDiscussion = Promise.withResolvers<void>();
+      rpcSocket.addEventListener("close", () => closedDiscussion.resolve(), { once: true });
       rpcSocket.close(4001, privateReason);
-      await closedChat.promise;
+      await closedDiscussion.promise;
 
       // 真实二进制传输，完整外层帧携带不能解码的 RPC 类型标记。
       const malformed = new Uint8Array(14);
       malformed[0] = 1;
       malformed[12] = 1;
       malformed[13] = 0xff;
-      await socketClose(chatUrl, (socket) => socket.send(malformed));
-      const normalUrl = new URL(chatUrl);
+      await socketClose(discussionUrl, (socket) => socket.send(malformed), FREE_DISCUSSION_PROTOCOL);
+      const normalUrl = new URL(discussionUrl);
       normalUrl.searchParams.set("clientId", normalClientId);
-      expect((await socketClose(normalUrl, (socket) => socket.close(1000))).code).toBe(1000);
-      await socketClose(normalUrl, (socket) => socket.close());
+      expect((await socketClose(normalUrl, (socket) => socket.close(1000), FREE_DISCUSSION_PROTOCOL)).code)
+        .toBe(1000);
+      await socketClose(normalUrl, (socket) => socket.close(), FREE_DISCUSSION_PROTOCOL);
 
       const telemetry = (properties: Record<string, string>) =>
         fetch(new URL("/api/v1/telemetry/events", server.url), {
@@ -358,8 +312,10 @@ describe("ST public HTTP contract", () => {
     }
   });
 
-  it("downloads immutable Chat releases through direct, proxied and offline HTTP, until deletion", async () => {
-    await withManagedStSessionHost("omp-chat", sdkFixture, async ({ workspace, dataRoot, sdkEnv, stop, restart }) => {
+  it("downloads immutable discussion releases through direct, proxied and offline HTTP", async () => {
+    await withManagedStSessionHost("yellow", sdkFixture, async ({ dataRoot, restart }) => {
+      const workspace = join(dataRoot, "discussion");
+      await mkdir(workspace, { recursive: true });
       const name = "版本 data.bin";
       const source = join(workspace, name);
       const emptyName = "empty.txt";
@@ -381,7 +337,6 @@ describe("ST public HTTP contract", () => {
         writeFile(join(workspace, emptyName), empty),
         writeFile(join(workspace, imageName), imageBytes),
       ]);
-      const [journal] = await runFileSdk<DiscussionJournal[]>(sdkEnv, "seed", workspace, title);
       const clients: { close(): Promise<void> }[] = [];
       const sessions: NativeSession[] = [];
       const close = async () => {
@@ -391,21 +346,15 @@ describe("ST public HTTP contract", () => {
           await Promise.all(clients.splice(0).map((client) => client.close()));
         }
       };
-      async function chatAt(origin: string) {
-        const client = await connectChatST(undefined, origin);
+      async function discussionAt(origin: string, employeeId = "s00000001") {
+        const client = await connectDiscussionST(origin, employeeId);
         clients.push(client);
-        const agent = client.services.zcodeAgentService;
-        await initializeNative(agent, client.clientId);
-        return { agent, clientId: client.clientId };
-      }
-      async function freeAt() {
-        const client = await connectDiscussionST(config.baseUrl, "s00000001");
-        clients.push(client);
+        await initializeNative(client.agent, client.clientId);
         return client;
       }
       type Target = NativeSession["workspace"] & { sessionId: string };
       const open = async (
-        { agent, clientId }: Awaited<ReturnType<typeof chatAt>>,
+        { agent, clientId }: DiscussionSTClient,
         target: Target,
       ) => {
         const session = await openNativeSession(agent, clientId, target.sessionId, target);
@@ -414,12 +363,10 @@ describe("ST public HTTP contract", () => {
       };
       try {
         const direct = (await restart(setup)).origin;
-        const chat = await chatAt(direct);
-        const target = (await chat.agent.listRecentChatSessions())
-          .flatMap(({ sessions }) => sessions).find((session) => session.title === title);
-        if (!target) throw new Error("ST 未找到旧 OMP TUI 会话。");
+        const chat = await discussionAt(direct);
+        const { target, commandId } = await firstFileTurn(chat.agent, chat.clientId, ".", title);
         const oldChat = await open(chat, target);
-        const oldRows = (await oldChat.snapshot()).rows.window;
+        const oldRows = await finishedFileTurn(oldChat, commandId, filePlainReply);
         expect(oldRows).toContainEqual(expect.objectContaining({ kind: "userInput", text: title }));
         expect(oldRows).toContainEqual(expect.objectContaining({
           kind: "assistantText",
@@ -456,15 +403,10 @@ describe("ST public HTTP contract", () => {
         expect(invalidPreview.status).toBe(400);
         expect(await invalidPreview.text()).toBe("预览地址无效。");
 
-        const ownNew = await firstFileTurn(chat.agent, chat.clientId, workspace, fileScopeProbe);
+        const ownNew = await firstFileTurn(chat.agent, chat.clientId, ".", fileScopeProbe);
         const keepChat = await open(chat, ownNew.target);
         await finishedFileTurn(keepChat, ownNew.commandId, fileScopePresent);
         const kept = await publishFromChat(keepChat, publishPrompt(name), name, changed.length);
-
-        const free = await freeAt();
-        const freeNew = await firstFileTurn(free.agent, free.clientId, ".", fileScopeProbe);
-        const freeSession = await open(free, freeNew.target);
-        await finishedFileTurn(freeSession, freeNew.commandId, fileScopePresent);
 
         const staged = crypto.randomUUID();
         const stagedDir = join(storage, staged);
@@ -475,10 +417,9 @@ describe("ST public HTTP contract", () => {
         await expectUnavailable(direct, staged, source);
         await rm(stagedDir, { recursive: true });
 
-        const removed = [first, zero, second, bundle, chart];
+        const releases = [first, zero, second, bundle, chart];
         const versions = [original, empty, changed, zip, imageBytes];
-        const ids = removed.map(({ id }) => id);
-        const allIds = [...ids, kept.id].sort();
+        const allIds = [...releases.map(({ id }) => id), kept.id].sort();
         expect((await readdir(storage)).sort()).toEqual(allIds);
 
         await expectPublishFailure(oldChat, [name, emptyName], /只接受一个文件路径字符串/u);
@@ -512,12 +453,12 @@ describe("ST public HTTP contract", () => {
         await expectUnavailable(direct, first.id, source);
         await writeFile(firstCopy, original);
 
-        // 只断开观察，不提交删除。下一台设备仍看到原来四个发布结果和原地址。
+        // 两工号可从同一自由讨论历史打开当时的交付副本。
         await close();
-        const peer = await chatAt(direct);
+        const peer = await discussionAt(direct, "s00000002");
         const reopened = await open(peer, target);
         const current = (await reopened.snapshot()).rows.window;
-        expect(publishedFiles(current)).toEqual(removed);
+        expect(publishedFiles(current)).toEqual(releases);
         const pageTarget = { ...reopened.workspace, sessionId: reopened.sessionId };
         const tail = v4ConversationRowsRangeResultSchema.parse(
           await peer.agent.conversationRowsRangeV4({ ...pageTarget, limit: 4 }),
@@ -531,23 +472,12 @@ describe("ST public HTTP contract", () => {
             limit: 60,
           }),
         );
-        expect(publishedFiles(earlier.rows)).toEqual(removed);
-        const revision = (await reopened.snapshot()).revision;
-        expect(await reopened.send("deleteSession", {}, { baseRevision: revision - 1 })).toMatchObject({
-          status: "rejected", reasonCode: "proto.staleRevision",
-        });
-        await expectDownload(direct, first, original);
-
-        // 实际的 SDK 原生租约让删除执行失败，且所有发布仍可下载。
-        await withTuiLease(sdkEnv, workspace, journal!, async () => {
-          const blocked = await reopened.send("deleteSession", {}, {
-            baseRevision: (await reopened.snapshot()).revision,
-          });
-          expect(blocked).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
-          expect(blocked.message).toMatch(/占用|不可写/u);
-          await Promise.all(removed.map((file, index) => expectDownload(direct, file, versions[index]!)));
-          await expectPreview(direct, chart, imageBytes);
-        });
+        expect(publishedFiles(earlier.rows)).toEqual(releases);
+        expect(await reopened.send("deleteSession", {}, {
+          baseRevision: (await reopened.snapshot()).revision,
+        })).toMatchObject({ status: "rejected" });
+        await Promise.all(releases.map((file, index) => expectDownload(direct, file, versions[index]!)));
+        await expectPreview(direct, chart, imageBytes);
 
         await close();
         const proxy = (await restart(setup, "proxy")).origin;
@@ -555,38 +485,17 @@ describe("ST public HTTP contract", () => {
         const offline = (await restart(setup, "offline")).origin;
         expect(await (await fetch(new URL("/", offline))).text()).toContain("ST offline");
         await expectUnavailable(offline, crypto.randomUUID(), source);
-        const after = await chatAt(offline);
+        const after = await discussionAt(offline);
         const recovered = await open(after, target);
-        expect(publishedFiles((await recovered.snapshot()).rows.window)).toEqual(removed);
-        const laterFree = await freeAt();
-        const resumedFree = await open(laterFree, freeNew.target);
-        await sendFileTurn(resumedFree, fileScopeProbe, fileScopePresent);
-        await Promise.all(removed.map((file, index) => expectDownload(offline, file, versions[index]!)));
+        expect(publishedFiles((await recovered.snapshot()).rows.window)).toEqual(releases);
+        const resumed = await open(after, ownNew.target);
+        await sendFileTurn(resumed, fileScopeProbe, fileScopePresent);
+        await Promise.all(releases.map((file, index) => expectDownload(offline, file, versions[index]!)));
         await expectPreview(offline, chart, imageBytes);
         expect((await readdir(storage)).sort()).toEqual(allIds);
-
-        requireAccepted(await recovered.send("deleteSession", {}, {
-          baseRevision: (await recovered.snapshot()).revision,
-        }));
-        await Promise.all(ids.map((id) => expectUnavailable(offline, id, source)));
-        await Promise.all(ids.map((id) => expectPreviewUnavailable(offline, id)));
-        expect(await readdir(storage)).toEqual([kept.id]);
         await expectDownload(offline, kept, changed);
         expect(await readFile(source)).toEqual(changed);
         expect(await readFile(zipPath)).toEqual(zip);
-
-        await close();
-        await stop();
-        const db = new Database(join(dataRoot, "omp-chat.sqlite"), { readonly: true });
-        try {
-          expect(db.query("SELECT id FROM published_files").all()).toEqual([{ id: kept.id }]);
-        } finally {
-          db.close();
-        }
-        const restarted = (await restart(setup)).origin;
-        await Promise.all(ids.map((id) => expectUnavailable(restarted, id, source)));
-        await Promise.all(ids.map((id) => expectPreviewUnavailable(restarted, id)));
-        await expectDownload(restarted, kept, changed);
       } finally {
         await close();
       }
@@ -684,14 +593,9 @@ describe("ST public HTTP contract", () => {
     config.timeoutMs,
   );
 
-  it("独立实际端口拒绝旧页面与跨产品 WebSocket 握手", async () => {
-    const chatOrigin = requireChatOrigin();
-    for (const origin of [config.baseUrl, requireRedOrigin(), chatOrigin]) {
-      for (const path of [
-        "/chat",
-        "/chat/",
-        origin === chatOrigin ? `/ws?employeeId=${config.employeeId}` : "/ws/chat",
-      ]) {
+  it("黄红两区都拒绝旧个人页面和 WebSocket 入口", async () => {
+    for (const origin of [config.baseUrl, requireRedOrigin()]) {
+      for (const path of ["/chat", "/chat/", "/ws/chat"]) {
         const response = await fetch(new URL(path, origin), {
           redirect: "manual",
           headers: { Upgrade: "websocket", Connection: "Upgrade" },
@@ -699,48 +603,32 @@ describe("ST public HTTP contract", () => {
         expect(response.status).toBe(404);
       }
     }
-    const invalid = await fetch(new URL("/ws/chat", chatOrigin));
-    expect(invalid.status).toBe(400);
   });
 
-  it.each(["/ws", "/ws/chat"] as const)(
-    "%s accepts a different Host and Origin but still closes text frames with 1003",
-    async (path) => {
-      const url = path === "/ws"
-        ? new URL(wsUrl({ employeeId: config.employeeId, clientId: unique("text-frame") }))
-        : new URL(`/ws/chat?clientId=${crypto.randomUUID()}`, requireChatOrigin());
-      url.protocol = url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:";
-      const code = await new Promise<number>((resolve, reject) => {
-        const socket = new BunWebSocket(url, { headers: alternateHeaders });
-        const timer = setTimeout(
-          () => {
-            socket.close();
-            reject(new Error("ST文本帧拒绝超时"));
-          },
-          Math.min(config.timeoutMs, 10_000),
-        );
-        socket.addEventListener("open", () => socket.send("st-text-is-not-binary-rpc"), {
-          once: true,
-        });
-        socket.addEventListener(
-          "close",
-          (event) => {
-            clearTimeout(timer);
-            resolve(event.code);
-          },
-          { once: true },
-        );
-        socket.addEventListener(
-          "error",
-          () => {
-            clearTimeout(timer);
-            socket.close();
-            reject(new Error("ST文本帧验证连接失败"));
-          },
-          { once: true },
-        );
-      });
-      expect(code).toBe(1003);
+  it.each([
+    { surface: "workbench", protocols: [] },
+    { surface: "free discussion", protocols: [FREE_DISCUSSION_PROTOCOL] },
+  ])(
+    "$surface accepts a different Host and Origin but still closes text frames with 1003",
+    async ({ protocols }) => {
+      const url = new URL(wsUrl({ employeeId: config.employeeId, clientId: crypto.randomUUID() }));
+      const { promise, resolve, reject } = Promise.withResolvers<number>();
+      const socket = new BunWebSocket(url, { headers: alternateHeaders, protocols });
+      const timer = setTimeout(() => {
+        socket.close();
+        reject(new Error("ST文本帧拒绝超时"));
+      }, Math.min(config.timeoutMs, 10_000));
+      socket.addEventListener("open", () => socket.send("st-text-is-not-binary-rpc"), { once: true });
+      socket.addEventListener("close", (event) => {
+        clearTimeout(timer);
+        resolve(event.code);
+      }, { once: true });
+      socket.addEventListener("error", () => {
+        clearTimeout(timer);
+        socket.close();
+        reject(new Error("ST文本帧验证连接失败"));
+      }, { once: true });
+      expect(await promise).toBe(1003);
     },
     config.timeoutMs,
   );

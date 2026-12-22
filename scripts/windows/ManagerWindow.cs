@@ -165,7 +165,7 @@ internal sealed class ManagerTray : ApplicationContext
     private async Task<Result> BusyOperation(string zone, params string[] command)
     {
         var result = await Task.Run(() => instance.Call(zone, command));
-        var policy = closing ? null : PickStopPolicy(window, zone == null ? Manager.Name : Manager.ZoneName(zone), result);
+        var policy = closing ? null : PickStopPolicy(window, Manager.ZoneName(zone), result);
         return policy == null ? result : await Task.Run(() => instance.Call(zone, command.Concat(new[] { policy }).ToArray()));
     }
 
@@ -275,7 +275,7 @@ internal sealed class ManagerTray : ApplicationContext
         PaintWindow();
     }
 
-    internal void Data(string zone) { Open(zone == null ? instance.Root : Path.Combine(instance.Root, zone)); }
+    internal void Data(string zone) { Open(Path.Combine(instance.Root, zone)); }
 
     internal Task Logs(string zone)
     {
@@ -327,7 +327,7 @@ internal sealed class ManagerTray : ApplicationContext
     internal Task Export(string zone, string verb)
     {
         return Run(verb == "backup" ? "正在准备备份…" : "正在准备诊断…", async () => {
-            string name = ManagerBuild.Product + (zone == null ? "" : "-" + zone) + "-" + verb + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            string name = ManagerBuild.Product + "-" + zone + "-" + verb + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             string output;
             if (verb == "backup")
             {
@@ -478,8 +478,8 @@ internal sealed class ManagerWindow : Form
         Text = Manager.Name + " 管理";
         Font = SystemFonts.MessageBoxFont;
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(540, Manager.IsTeam ? 408 : 348);
-        ClientSize = new Size(552, Manager.IsTeam ? 375 : 320);
+        MinimumSize = new Size(540, 408);
+        ClientSize = new Size(552, 375);
         var stack = Ui.Stack();
         var scroll = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
         Controls.Add(scroll);
@@ -501,11 +501,8 @@ internal sealed class ManagerWindow : Form
         else Ui.Add(stack, status);
         details = Ui.Label("", 490);
         Ui.Add(stack, details);
-        if (Manager.IsTeam)
-        {
-            handoff = Ui.Label("", 490);
-            Ui.Add(stack, handoff);
-        }
+        handoff = Ui.Label("", 490);
+        Ui.Add(stack, handoff);
         address = new ComboBox { Width = 344, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "本机和局域网访问地址" };
         open = Ui.Button("打开网页", () => { var entry = address.SelectedItem as Address; if (entry != null) actions.Open(entry.Url); });
         Ui.Add(stack, Ui.Actions(address, open));
@@ -532,11 +529,8 @@ internal sealed class ManagerWindow : Form
             Ui.Button("数据目录", () => actions.Data(Zone)), Ui.Button("备份…", async () => await actions.Export(Zone, "backup")),
             Ui.Button("恢复…", async () => await actions.Restore(Zone)), Ui.Button("导出诊断…", async () => await actions.Export(Zone, "doctor")));
         Ui.Add(stack, maintenance);
-        if (Manager.IsTeam)
-        {
-            watermarks = Ui.Button("校对恢复交接水位…", async () => await actions.CheckHandoff());
-            Ui.Add(stack, watermarks);
-        }
+        watermarks = Ui.Button("校对恢复交接水位…", async () => await actions.CheckHandoff());
+        Ui.Add(stack, watermarks);
         feedback = Ui.Label("", 490);
         Ui.Add(stack, feedback);
         Render();
@@ -573,7 +567,7 @@ internal sealed class ManagerWindow : Form
         string used = memory is IConvertible && Convert.ToDouble(memory, CultureInfo.InvariantCulture) > 0
             ? (Convert.ToDouble(memory, CultureInfo.InvariantCulture) / (1024 * 1024)).ToString("N1") + " MiB" : "不可用";
         string elapsed = running && uptime is IConvertible ? TimeSpan.FromMilliseconds(Convert.ToDouble(uptime, CultureInfo.InvariantCulture)).ToString(@"d\.hh\:mm\:ss") : "—";
-        status.Text = Manager.ZoneName(Zone) + (Zone == null ? "" : " · ") + ManagerTray.StateTitle(state);
+        status.Text = Manager.ZoneName(Zone) + " · " + ManagerTray.StateTitle(state);
         if (zones.Length == 2 && states != null)
         {
             int other = 1 - Selected;
@@ -584,13 +578,10 @@ internal sealed class ManagerWindow : Form
         if (string.IsNullOrEmpty(error) && failure is Dictionary<string, object>) error = Describe((Dictionary<string, object>)failure, "message", "reason", "code");
         if (string.IsNullOrEmpty(error) && failure is string) error = (string)failure;
         details.Text = "版本 " + version + "    运行时长 " + elapsed + "    应用内存 " + used + (string.IsNullOrEmpty(error) ? "" : "\n" + error);
-        if (handoff != null)
-        {
-            string cloud = Manager.Text(runtime, "cloud");
-            string transfer = HandoffDescription(Manager.Map(value, "handoff"));
-            handoff.Text = "云龙 " + (cloud == "real" ? "正式" : cloud == "mock" ? "离线" : cloud == "disabled" ? "禁用" : "—") +
-                "    最近交接 " + (string.IsNullOrEmpty(transfer) ? "暂无已报告状态" : transfer);
-        }
+        string cloud = Manager.Text(runtime, "cloud");
+        string transfer = HandoffDescription(Manager.Map(value, "handoff"));
+        handoff.Text = "云龙 " + (cloud == "real" ? "正式" : cloud == "mock" ? "离线" : cloud == "disabled" ? "禁用" : "—") +
+            "    最近交接 " + (string.IsNullOrEmpty(transfer) ? "暂无已报告状态" : transfer);
         string previous = (address.SelectedItem as Address) == null ? null : ((Address)address.SelectedItem).Url;
         var listed = ManagerTray.Addresses(state);
         if (!listed.SequenceEqual(address.Items.OfType<Address>().Select(item => item.Url)))
@@ -608,7 +599,8 @@ internal sealed class ManagerWindow : Form
         restart.Enabled = !working && running;
         if (both != null) both.Enabled = !working;
         maintenance.Enabled = !working;
-        if (watermarks != null) { watermarks.Visible = Zone == "yellow"; watermarks.Enabled = !working && !running; }
+        watermarks.Visible = Zone == "yellow";
+        watermarks.Enabled = !working && !running;
         updating = true;
         autostart.Checked = actions.Autostart();
         updating = false;
@@ -667,7 +659,7 @@ internal sealed class ManagerSettings : Form
         Font = SystemFonts.MessageBoxFont;
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(620, 450);
-        ClientSize = new Size(642, Manager.IsTeam ? 555 : 380);
+        ClientSize = new Size(642, 555);
         var body = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
         fields = new TableLayoutPanel { ColumnCount = 3, Dock = DockStyle.Top, AutoSize = true, Width = 590 };
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
@@ -680,25 +672,21 @@ internal sealed class ManagerSettings : Form
         Ui.Add(content, fields);
         Row(Ui.Label("设置"), Ui.Label("待生效配置"), Ui.Label("当前运行值"));
         bool homeRed = instance.Mode == "home" && zone == "red";
-        if (Manager.IsTeam)
-            Row(Ui.Label("部署区域"), Ui.Label((instance.Mode == "home" ? "家庭测试 · " : "公司环境 · ") + Manager.ZoneName(zone)),
-                Ui.Label(runtime == null ? "—" : Manager.ZoneName(zone)));
+        Row(Ui.Label("部署区域"), Ui.Label((instance.Mode == "home" ? "家庭测试 · " : "公司环境 · ") + Manager.ZoneName(zone)),
+            Ui.Label(runtime == null ? "—" : Manager.ZoneName(zone)));
         Input("端口", homeRed ? "redApiPort" : "apiPort", "port", true);
         Input("工作目录", homeRed ? "redWorkspace" : "workspace", "workspace", false);
         Input("监听地址", "host", "host", false);
         Input("OMP Profile", "profile", "profile", false);
         Choice("桌面与浏览器", "computer", RenderBool(Manager.Field(runtime, "computer")));
-        if (Manager.IsTeam)
+        if (instance.Mode == "company" && zone == "yellow")
         {
-            if (instance.Mode == "company" && zone == "yellow")
-            {
-                Choice("正式云龙", "useClouddragon", Manager.Text(runtime, "cloud") == "real" ? "启用" : Manager.Text(runtime, "cloud") == "disabled" ? "禁用" : "—");
-                Input("单向传输程序", "transferTool", "transferTool", false);
-                Input("单向传输日志", "transferLog", "transferLog", false);
-            }
-            Input("交接目录", "exchange", "exchange", false);
-            Input("追加管理员", "appendAdmins", "appendAdmins", false, true);
+            Choice("正式云龙", "useClouddragon", Manager.Text(runtime, "cloud") == "real" ? "启用" : Manager.Text(runtime, "cloud") == "disabled" ? "禁用" : "—");
+            Input("单向传输程序", "transferTool", "transferTool", false);
+            Input("单向传输日志", "transferLog", "transferLog", false);
         }
+        Input("交接目录", "exchange", "exchange", false);
+        Input("追加管理员", "appendAdmins", "appendAdmins", false, true);
         feedback = Ui.Label("", 580);
         Ui.Add(content, feedback);
         save = Ui.Button("保存", async () => await Save(false));
@@ -787,7 +775,7 @@ internal sealed class ManagerSettings : Form
             result = await Task.Run(() => instance.Call(zone, command));
             if (restart)
             {
-                string target = instance.Mode == "home" ? "家庭双区" : zone == null ? Manager.Name : Manager.ZoneName(zone);
+                string target = instance.Mode == "home" ? "家庭双区" : Manager.ZoneName(zone);
                 string policy = ManagerTray.PickStopPolicy(this, target, result);
                 if (policy != null)
                 {

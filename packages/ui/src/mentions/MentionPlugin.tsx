@@ -46,7 +46,7 @@ import { $createPromptMentionNode } from "./nodes/PromptMentionNode.js";
 import { useFileMentionProvider } from "./providers/fileMentionProvider.js";
 import { useSessionsMentionProvider } from "./providers/sessionsMentionProvider.js";
 import { useSkillsMentionProvider } from "./providers/skillsMentionProvider.js";
-import type { MentionItem, PromptMentionSources, SessionOpenTarget } from "./mentionTypes.js";
+import type { MentionItem, PromptMentionSources } from "./mentionTypes.js";
 import {
   getActivePromptInputTokenReplacementRange,
   reconcileActivePromptInputTokenSnapshot,
@@ -64,8 +64,6 @@ interface MentionPluginProps {
   disabled?: boolean;
   sources?: PromptMentionSources;
   skillCommands?: readonly ConversationCommandCatalogEntry[];
-  /** 独立 /chat 才传入；`#` 会话候选的显式打开动作走调用方已有的会话选择。 */
-  onOpenSession?: (target: SessionOpenTarget) => void;
 }
 
 export function getWrappedMentionIndex(
@@ -123,19 +121,6 @@ export function coerceEnabledMentionIndex(
   return firstEnabledIndex >= 0 ? firstEnabledIndex : boundedIndex;
 }
 
-/**
- * IME 组合期间（拼音未上屏）是否冻结 @ 面板重算：中间态字母会被当作 query 逐字过滤一轮，
- * 面板闪烁且中间态结果错误；composition 提交后 Lexical 会再派发一次 update 完成重算。
- * Android 例外：Chrome + Gboard 对拉丁词也走 composition（整词到空格才 compositionend），
- * 冻结会让手机 Web 的 @ 面板失去逐字过滤，因此 Android 保持实时重算。
- */
-export function shouldFreezeMentionRecalcWhileComposing(
-  isComposing: boolean,
-  userAgent: string,
-): boolean {
-  return isComposing && !/Android/i.test(userAgent);
-}
-
 export function MentionPlugin({
   workspacePath,
   workspaceIdentity,
@@ -146,7 +131,6 @@ export function MentionPlugin({
   enableAtTrigger = true,
   sources,
   skillCommands,
-  onOpenSession,
 }: MentionPluginProps & { provider: ZCodeProvider }) {
   const [editor] = useLexicalComposerContext();
   const { intl } = useZCodeIntl();
@@ -277,66 +261,41 @@ export function MentionPlugin({
 
   const flatItems = useMemo(() => panelGroups.flatMap((group) => group.items), [panelGroups]);
 
-  // 根因：显式打开会话与插入是两条独立路径；关闭时复用已有 refs/setter，不新增状态。
-  const closePanelAfterOpen = useCallback(() => {
-    dismissedSignatureRef.current = null;
-    activeTokenRef.current = null;
-    setActiveTrigger(null);
-    setSelectedIndex(0);
-  }, []);
-  const selectedOpenTarget =
-    isSessionTrigger && onOpenSession ? flatItems[selectedIndex]?.openSessionTarget : undefined;
   const panelSections = useMemo<MentionPanelSection[]>(
     () =>
       panelGroups.map((group) => ({
         id: group.id,
         title: group.title,
         showHeader: activeTrigger?.trigger === "#" || group.showHeader === true,
-        options: group.items.map<MentionPanelOption>((item) => {
-          const openTarget = item.openSessionTarget;
-          return {
-            id: item.id,
-            label: item.displayLabel ?? item.label,
-            description: item.description,
-            // 禁选项保持可见但不可选择。
-            disabled: item.disabled,
-            disabledReason: item.disabledReason,
-            // @ 面板之前只用 label/description 自己拼文件行，导致图标、文件名和路径展示
-            // 跟输入框里的 mention token 不一致。这里统一复用 fileDisplay，让面板和 token 使用同一套文件语义展示。
-            content:
-              item.category === "files" ? (
-                <ContextMentionOptionContent item={item} workspacePath={workspacePath} />
-              ) : item.category === "skills" ? (
-                <span className="min-w-0 flex flex-1 items-center gap-2">
-                  {/* Bugfix: skills 候选项需要和命令类项保持一致的主次信息密度，
-                      这里保留图标 + 名称主文案，再把描述压成右侧弱信息，而不是额外占第二行。 */}
-                  <WandSparkles className="size-3.5 shrink-0 text-foreground" />
-                  <span className="shrink-0 whitespace-nowrap text-ui-base font-medium text-foreground">
-                    {item.label}
-                  </span>
-                  {/* subtlest 仅 40% 混合，不满足菜单浮层上次级文字 ≥4.5:1；描述升到 subtle 层级。 */}
-                  <span className="min-w-0 truncate text-ui-xs text-foreground-subtle">
-                    {item.description}
-                  </span>
+        options: group.items.map<MentionPanelOption>((item) => ({
+          id: item.id,
+          label: item.displayLabel ?? item.label,
+          description: item.description,
+          // 禁选项保持可见但不可选择。
+          disabled: item.disabled,
+          disabledReason: item.disabledReason,
+          // @ 面板之前只用 label/description 自己拼文件行，导致图标、文件名和路径展示
+          // 跟输入框里的 mention token 不一致。这里统一复用 fileDisplay，让面板和 token 使用同一套文件语义展示。
+          content:
+            item.category === "files" ? (
+              <ContextMentionOptionContent item={item} workspacePath={workspacePath} />
+            ) : item.category === "skills" ? (
+              <span className="min-w-0 flex flex-1 items-center gap-2">
+                {/* Bugfix: skills 候选项需要和命令类项保持一致的主次信息密度，
+                    这里保留图标 + 名称主文案，再把描述压成右侧弱信息，而不是额外占第二行。 */}
+                <WandSparkles className="size-3.5 shrink-0 text-foreground" />
+                <span className="shrink-0 whitespace-nowrap text-ui-base font-medium text-foreground">
+                  {item.label}
                 </span>
-              ) : item.category === "sessions" ? (
-                <ContextMentionOptionContent item={item} workspacePath={workspacePath} />
-              ) : undefined,
-            // 根因：旧 TUI 会话在最近 10×4 之外无法打开；只有独立 /chat 的 `#` 候选提供该动作。
-            // 点选/Enter 仍由 selectOption 只插入；打开动作只由按钮或 Alt+Enter 触发。
-            action:
-              onOpenSession && isSessionTrigger && item.category === "sessions" && openTarget
-                ? {
-                    label: intl.formatMessage({ id: "chat.mention.sessions.openSession" }),
-                    keyshortcuts: "Alt+Enter",
-                    onAction: () => {
-                      onOpenSession(openTarget);
-                      closePanelAfterOpen();
-                    },
-                  }
-                : undefined,
-          };
-        }),
+                {/* subtlest 仅 40% 混合，不满足菜单浮层上次级文字 ≥4.5:1；描述升到 subtle 层级。 */}
+                <span className="min-w-0 truncate text-ui-xs text-foreground-subtle">
+                  {item.description}
+                </span>
+              </span>
+            ) : item.category === "sessions" ? (
+              <ContextMentionOptionContent item={item} workspacePath={workspacePath} />
+            ) : undefined,
+        })),
         loading: group.loading,
         loadingText: intl.formatMessage({
           id: "chat.mention.category.loading",
@@ -350,9 +309,6 @@ export function MentionPlugin({
       panelGroups,
       workspacePath,
       activeTrigger?.trigger,
-      isSessionTrigger,
-      onOpenSession,
-      closePanelAfterOpen,
     ],
   );
 
@@ -386,14 +342,8 @@ export function MentionPlugin({
         setActiveTrigger(null);
         return;
       }
-      if (
-        shouldFreezeMentionRecalcWhileComposing(
-          editor.isComposing(),
-          typeof navigator === "undefined" ? "" : navigator.userAgent,
-        )
-      ) {
-        return;
-      }
+      // 拼音未上屏时的字母不是提及查询，等组合提交后由 Lexical 重新计算。
+      if (editor.isComposing()) return;
       editorState.read(() => {
         if (disabled) {
           activeTokenRef.current = null;
@@ -580,14 +530,6 @@ export function MentionPlugin({
     const unregisterEnter = editor.registerCommand(
       KEY_ENTER_COMMAND,
       (event) => {
-        // 根因：键盘用户需要打开较旧 TUI 会话的路径；Alt+Enter 与 Enter/Tab 的插入语义分离。
-        if (event?.altKey && selectedOpenTarget && onOpenSession) {
-          event.preventDefault();
-          event.stopPropagation();
-          onOpenSession(selectedOpenTarget);
-          closePanelAfterOpen();
-          return true;
-        }
         // 与斜杠面板一致：输入法确认与修饰键换行不能被当成选中，否则会吞掉换行/组字确认。
         if (event?.isComposing || event?.shiftKey || event?.ctrlKey || event?.metaKey) {
           return false;
@@ -658,9 +600,6 @@ export function MentionPlugin({
     isOpen,
     selectOption,
     selectedIndex,
-    selectedOpenTarget,
-    onOpenSession,
-    closePanelAfterOpen,
   ]);
 
   const panelTitle = intl.formatMessage({ id: "chat.mention.title" });

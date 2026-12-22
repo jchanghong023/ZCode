@@ -212,7 +212,7 @@ it("没有助手正文时，已执行 Hook 只在回合结束后留下可操作�
   const tree = (state: TurnHeaderRow["state"]) =>
     wrap(
       <ConversationTurnGroup
-        context={makeContext({ compactForRemoteControl: true })}
+        context={makeContext()}
         unit={turn([header({ state }), user(), execution])}
       />,
     );

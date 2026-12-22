@@ -1,13 +1,11 @@
-import { once } from "node:events";
-import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep, toNamespacedPath } from "node:path";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import JSZip from "jszip";
 import type { Session } from "../../packages/server/src/production/omp-sdk.js";
 
 export interface DiscussionJournal {
   id: string;
-  file: string;
   userTexts: string[];
 }
 
@@ -19,8 +17,7 @@ function report(value: unknown) {
 
 function journal({ sessionManager }: Session): DiscussionJournal {
   const header = sessionManager.getHeader();
-  const file = sessionManager.getSessionFile();
-  if (!header || !file) throw new Error("ST 未创建 OMP 原生日志。");
+  if (!header) throw new Error("ST 原生日志缺少会话标识。");
   const userTexts = sessionManager
     .buildSessionContext({ transcript: true })
     .messages.flatMap(({ role, content }) =>
@@ -28,11 +25,11 @@ function journal({ sessionManager }: Session): DiscussionJournal {
         ? [
             typeof content === "string"
               ? content
-              : (content ?? []).map((block) => (block.type === "text" ? block.text : "")).join(""),
+              : content?.map((block) => (block.type === "text" ? block.text : "")).join("") ?? "",
           ]
         : [],
     );
-  return { id: header.id, file, userTexts };
+  return { id: header.id, userTexts };
 }
 
 async function hostLeaseDaemon() {
@@ -89,105 +86,47 @@ if (import.meta.main && Bun.argv[2] === "daemon") {
   await mkdir(staticRoot, { recursive: true });
   await writeFile(join(staticRoot, "index.html"), "<!doctype html><title>ST offline</title>");
   // Vitest imports this fixture's journal shape but only the Bun child loads the offline entry.
-  const [{ startProduction }, { loadOmpSdk }] = await Promise.all([
-    import("../../packages/server/src/production/server.js"),
+  const [{ startAIReqProduction }, { loadOmpSdk }] = await Promise.all([
+    import("../../packages/server/src/production/aireq-host.js"),
     import("../../packages/server/src/production/load-sdk.js"),
   ]);
-  await startProduction({ sdk: loadOmpSdk, staticRoot, singlePort: true, args: [flag, configPath] });
+  await startAIReqProduction({ sdk: loadOmpSdk, staticRoot, singlePort: true, args: [flag, configPath] });
 } else if (import.meta.main) {
-  const [mode, cwd, file, text] = Bun.argv.slice(2);
+  const [mode, cwd, text] = Bun.argv.slice(2);
   const configRoot = process.env.OMP_CONFIG_ROOT;
-  if (!mode || !cwd || !configRoot) throw new Error("缺少 ST 原生会话夹具参数。");
+  if (mode !== "seed" || !cwd || !text || !configRoot)
+    throw new Error("缺少 ST 外部 OMP 会话夹具参数。");
   // Vitest 只导入夹具的输出前缀；原生 SDK 加载器只在隔离的 Bun 子进程中执行。
   const { loadOmpSdk } = await import("../../packages/server/src/production/load-sdk.js");
   const sdk = await loadOmpSdk();
-  const subdir = relative(await realpath(configRoot), sdk.getSessionsDir());
-  if (!subdir || subdir === ".." || subdir.startsWith(`..${sep}`) || isAbsolute(subdir))
-    throw new Error("ST SDK 日志必须位于独占 OMP 配置树下。");
+  const privateRoot = await realpath(configRoot);
+  const assertPrivatePath = async (path: string) => {
+    const subdir = relative(privateRoot, await realpath(path));
+    if (!subdir || subdir === ".." || subdir.startsWith(`..${sep}`) || isAbsolute(subdir))
+      throw new Error("ST SDK 配置和日志必须位于独占 OMP 配置树下。");
+  };
+  await assertPrivatePath(sdk.getAgentDir());
 
-  async function open(id: string, manager?: Session["sessionManager"]) {
-    const { session } = await sdk.createAgentSession({
-      cwd,
-      agentId: id,
-      ...(manager && { sessionManager: manager }),
-      disableExtensionDiscovery: true,
-      enableMCP: false,
-      enableLsp: false,
-    });
+  const { session } = await sdk.createAgentSession({
+    cwd,
+    agentId: "discussion-external-history",
+    disableExtensionDiscovery: true,
+    enableMCP: false,
+    enableLsp: false,
+  });
+  try {
     if (session.model?.provider !== "vidaimock-e2e") {
-      await session.dispose();
       throw new Error("ST 原生会话只允许使用回环 VidaiMock。");
     }
-    return session;
-  }
-  async function prompt(session: Session, value: string) {
-    const replies = session.messages.filter(({ role }) => role === "assistant").length;
-    await session.prompt(value, { throwOnDrop: true });
+    await session.prompt(text, { throwOnDrop: true });
     await session.sessionManager.flush();
-    if (session.messages.filter(({ role }) => role === "assistant").length <= replies)
+    const file = session.sessionManager.getSessionFile();
+    if (!file) throw new Error("ST 未创建 OMP 原生日志。");
+    await assertPrivatePath(file);
+    if (!session.messages.some(({ role }) => role === "assistant"))
       throw new Error("VidaiMock 没有完成 ST 原生回合。");
-  }
-
-  if (mode === "seed") {
-    const titles = Bun.argv.slice(4);
-    const journals: DiscussionJournal[] = [];
-    // 真实会话，给定明确的活动次序，不依靠并发请求或文件时间精度决定排名。
-    for (let offset = 0; offset < titles.length; offset += 5) {
-      const group = await Promise.allSettled(
-        titles.slice(offset, offset + 5).map(async (title, index) => {
-          const session = await open(`discussion-st-seed-${offset + index}`);
-          let result: DiscussionJournal;
-          try {
-            await prompt(session, title);
-            result = journal(session);
-          } finally {
-            await session.dispose();
-          }
-          const modified = new Date(Date.UTC(2025, 0, 1, 0, offset + index));
-          await utimes(toNamespacedPath(result.file), modified, modified);
-          return result;
-        }),
-      );
-      for (const result of group) {
-        if (result.status === "rejected") throw result.reason;
-        journals.push(result.value);
-      }
-    }
-    report(journals);
-  } else if (mode === "probe-lease") {
-    if (!file) throw new Error("ST 缺少待核对的原生日志。");
-    const manager = await sdk.SessionManager.open(file, undefined, undefined, {
-      throwIfMissing: true,
-      suppressBreadcrumb: true,
-    });
-    try {
-      report(manager.isOwnedElsewhere());
-    } finally {
-      await manager.close();
-    }
-  } else if (mode === "resume" || mode === "lease") {
-    if (!file || !text) throw new Error("ST 恢复日志缺少参数。");
-    const manager = await sdk.SessionManager.open(file, undefined, undefined, {
-      throwIfMissing: true,
-      runtimeOwnership: true,
-      suppressBreadcrumb: true,
-    });
-    const session = await open("discussion-st-tui", manager);
-    try {
-      if (mode === "lease") {
-        if (manager.isOwnedElsewhere()) throw new Error("ST 未持有 SDK 原生写者租约。");
-        report(journal(session));
-        process.stdin.resume();
-        await once(process.stdin, "end");
-      }
-      await prompt(session, text);
-      report(journal(session));
-    } finally {
-      await session.dispose();
-    }
-  } else if (mode === "list") {
-    report(await sdk.SessionManager.listAll());
-  } else {
-    throw new Error(`未知 ST SDK 夹具操作：${mode}`);
+    report([journal(session)]);
+  } finally {
+    await session.dispose();
   }
 }

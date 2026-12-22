@@ -9,9 +9,7 @@ const sessionTarget = z.strictObject({
   sessionId: z.string().min(1),
 });
 
-export const draftModelTarget = sessionTarget.partial({ sessionId: true }).extend({
-  historyProjectSessionId: z.string().min(1).optional(),
-});
+export const draftModelTarget = sessionTarget.partial({ sessionId: true });
 
 export function sessionModelService(
   engine: OmpEngine,

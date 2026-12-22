@@ -8,7 +8,7 @@ import { SessionRuntime, workspaceKeyOf } from "../../../packages/server/src/nat
 import { NativeZCodeAgentService } from "../../../packages/server/src/native/zcodeAgent.js";
 import type { OmpEngine } from "../../../packages/server/src/production/omp.js";
 import { engineHarness } from "../server-engine/harness.js";
-import { createTuiHarness } from "../server-history/harness.js";
+import { createFreeDiscussionHarness } from "../server-history/harness.js";
 import {
   createHarness,
   logicalFrames,
@@ -164,12 +164,10 @@ it("blocks an unpublished draft from other actors and stops resync and online de
 it("keeps standalone discussion frames and subscription controls scoped to actor and canonical directory", async ({
   onTestFinished,
 }) => {
-  const h = createTuiHarness({ discussion: true });
-  const personal = createTuiHarness();
+  const h = createFreeDiscussionHarness();
+  const other = h.openDiscussion(h.root);
   onTestFinished(h.cleanup);
-  onTestFinished(personal.cleanup);
   h.setActor("participant-a");
-  personal.setActor("participant-a");
   const canonical = { workspacePath: h.root };
   const alias = { workspacePath: "." };
   const sessionId = "private-discussion";
@@ -209,11 +207,11 @@ it("keeps standalone discussion frames and subscription controls scoped to actor
   );
   await expect(h.service.conversationRowsRangeV4(rows)).rejects.toThrow(/会话不存在或当前无法访问/);
   h.setActor("participant-a");
-  // 同一操作者在个人宿主查询或注销团队订阅，不应接管或清除其订阅。
-  await expect(personal.service.resyncConversationV4({ ...sub, base: null })).rejects.toThrow(
+  // 同一操作者通过另一个连接对象不能接管或清除已有讨论订阅。
+  await expect(other.service.resyncConversationV4({ ...sub, base: null })).rejects.toThrow(
     "fault.subscription.unknownSubscription",
   );
-  await personal.service.unsubscribeConversationV4(sub);
+  await other.service.unsubscribeConversationV4(sub);
   await expect(h.service.unsubscribeConversationV4({ ...sub, ...alias })).rejects.toThrow(
     /会话不存在或当前无法访问/,
   );
@@ -250,88 +248,50 @@ it("keeps standalone discussion frames and subscription controls scoped to actor
   );
 });
 
-it.each(["subscribe", "resync"] as const)(
-  "discards a pending %s after its session or subscription is removed",
-  async (operation) => {
-    const h = createHarness();
-    onTestFinished(h.cleanup);
-    const sessionId = "chat-inherited";
-    const target = { ...h.workspace, sessionId };
-    await expect(
-      h.send(
-        h.envelope({
-          type: "createSession",
-          commandId: "create-inherited",
-          sessionId: null,
-          payload: { sessionId, config: { modelOverridden: false } },
-        }),
-      ),
-    ).resolves.toMatchObject({ status: "accepted" });
-    const frames = collect(h.service, h.workspace);
-    const subscription =
-      operation === "resync"
-        ? {
-            ...h.workspace,
-            subscriptionId: (await h.service.subscribeConversationV4(target)).ack.subscriptionId,
-          }
-        : undefined;
-    frames.length = 0;
-    const refreshing = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<boolean>();
-    ports(h).production.engine.models.refreshSessionModelCatalogue = vi.fn(() => {
-      refreshing.resolve();
-      return resume.promise;
-    });
-    const pending = subscription
-      ? h.service.resyncConversationV4({ ...subscription, base: null })
-      : h.service.subscribeConversationV4(target);
-    const rejected = expect(pending).rejects.toThrow(
-      subscription ? "fault.subscription.unknownSubscription" : /会话不存在或当前无法访问/,
-    );
-    try {
-      await Promise.race([
-        refreshing.promise,
-        pending.then(() => {
-          throw new Error("Subscription completed before reading the model catalogue");
-        }),
-      ]);
-      if (subscription) {
-        await h.service.unsubscribeConversationV4(subscription);
-      } else {
-        await expect(
-          h.send(
-            h.envelope({
-              type: "deleteSession",
-              commandId: "delete-during-subscribe",
-              sessionId,
-              baseRevision: 0,
-              payload: {},
-            }),
-          ),
-        ).resolves.toMatchObject({ status: "accepted" });
-        // Recreating the same ID must not make the old subscription publish the previous generation.
-        await expect(
-          h.send(
-            h.envelope({
-              type: "createSession",
-              commandId: "create-replacement",
-              sessionId: null,
-              payload: { sessionId },
-            }),
-          ),
-        ).resolves.toMatchObject({ status: "accepted" });
-      }
-    } finally {
-      resume.resolve(true);
-      await rejected;
-    }
-    expect(frames).toEqual([]);
-    const { ack } = await h.service.subscribeConversationV4(target);
-    expect(logicalFrames(frames).map((frame) => frame.subscriptionId)).toEqual([
-      ack.subscriptionId,
+it("discards a pending resync after its subscription is removed", async () => {
+  const h = createHarness();
+  onTestFinished(h.cleanup);
+  const sessionId = "chat-inherited";
+  const target = { ...h.workspace, sessionId };
+  await expect(
+    h.send(
+      h.envelope({
+        type: "createSession",
+        commandId: "create-inherited",
+        sessionId: null,
+        payload: { sessionId, config: { modelOverridden: false } },
+      }),
+    ),
+  ).resolves.toMatchObject({ status: "accepted" });
+  const frames = collect(h.service, h.workspace);
+  const subscription = { ...h.workspace, subscriptionId: (await h.service.subscribeConversationV4(target)).ack.subscriptionId };
+  frames.length = 0;
+  const refreshing = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<boolean>();
+  ports(h).production.engine.models.refreshSessionModelCatalogue = vi.fn(() => {
+    refreshing.resolve();
+    return resume.promise;
+  });
+  const pending = h.service.resyncConversationV4({ ...subscription, base: null });
+  const rejected = expect(pending).rejects.toThrow("fault.subscription.unknownSubscription");
+  try {
+    await Promise.race([
+      refreshing.promise,
+      pending.then(() => {
+        throw new Error("Subscription completed before reading the model catalogue");
+      }),
     ]);
-  },
-);
+    await h.service.unsubscribeConversationV4(subscription);
+  } finally {
+    resume.resolve(true);
+    await rejected;
+  }
+  expect(frames).toEqual([]);
+  const { ack } = await h.service.subscribeConversationV4(target);
+  expect(logicalFrames(frames).map((frame) => frame.subscriptionId)).toEqual([
+    ack.subscriptionId,
+  ]);
+});
 
 it("clears only a quiescent published discussion on the confirmed revision and bumps the persisted epoch", async ({
   onTestFinished,

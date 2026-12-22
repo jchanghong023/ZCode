@@ -107,13 +107,13 @@ function allocatePorts() {
   };
   try {
     const instance = () => ({ api: pick(), web: pick() });
-    return { yellow: instance(), red: instance(), chat: instance() };
+    return { yellow: instance(), red: instance() };
   } finally {
     for (const listener of reservations) listener.stop();
   }
 }
 
-type Instance = "yellow" | "red" | "chat";
+type Instance = "yellow" | "red";
 
 type ZoneDirectories = {
   dataDir: string;
@@ -252,31 +252,12 @@ async function prepareZone(root: string, zone: Instance, env: NodeJS.ProcessEnv,
   const local = join(home, "AppData", "Local");
   const temporary = join(sandbox, "tmp");
   const directories = [data, workspace, roaming, local, temporary];
-  // 个人工作区起初为空；只为本轮个人目录验收准备可观察的目录和普通文件。
-  if (zone === "chat") {
-    for (const name of [
-      "docs",
-      "packages",
-      "test",
-      "scripts",
-      "patches",
-      "config",
-      "assets",
-      "examples",
-      "tools",
-      "lib",
-      "src",
-    ])
-      directories.push(join(workspace, name));
-  }
   const prepared = await Promise.allSettled([
     ...directories.map((dir) => mkdir(dir, { recursive: true })),
     prepareVidaiMockOmpProfile(profile ? join(configRoot, "profiles", profile) : configRoot),
   ]);
   for (const result of prepared) if (result.status === "rejected") throw result.reason;
-  if (zone !== "chat") seedAnonymousAllowlist(data);
-  // 文件必须实际存在，才能验证拒绝的是普通文件而非不存在的路径。
-  if (zone === "chat") await writeFile(join(workspace, "package.json"), "{}\n", { flag: "wx" });
+  seedAnonymousAllowlist(data);
   return {
     directories: {
       dataDir: data,
@@ -315,7 +296,7 @@ async function writeZoneConfig(
   await writeFile(
     configPath,
     JSON.stringify({
-      ...(zone === "chat" ? { product: "omp-chat" } : { product: "aireq", zone }),
+      zone,
       host,
       apiPort: api,
       webPort: web,
@@ -389,9 +370,8 @@ function configsRespond(url: string, signal: AbortSignal): Promise<boolean> {
   });
 }
 
-/** Use Vite's real product proxy without replacing the backend's isolated OMP profile. */
+/** Use Vite's real proxy without replacing the backend's isolated OMP profile. */
 export async function startStWebProxy(
-  product: "aireq" | "omp-chat",
   { api, web }: { api: number; web: number },
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
@@ -402,7 +382,6 @@ export async function startStWebProxy(
       ...env,
       // Vite 启动器开关同时关闭项目 .env 装载，测试只传入隔离环境。
       ZCODE_INTERNAL_WEB_PROXY_TOKEN: randomUUID(),
-      ZCODE_INTERNAL_PRODUCT: product,
       ZCODE_INTERNAL_WEB_HOST: host,
       ZCODE_INTERNAL_WEB_PORT: String(web),
       ZCODE_INTERNAL_WEB_API_PORT: String(api),
@@ -414,7 +393,7 @@ export async function startStWebProxy(
   const exited = childExitCode(child);
   const stopped = new AbortController();
   void exited.then(
-    (code) => stopped.abort(new Error(`ST ${product} 网页代理意外退出（退出码 ${code}）。`)),
+    (code) => stopped.abort(new Error(`ST 网页代理意外退出（退出码 ${code}）。`)),
     (error: unknown) => stopped.abort(error),
   );
   const bounded = AbortSignal.any([signal, stopped.signal, AbortSignal.timeout(20_000)]);
@@ -447,7 +426,7 @@ async function waitForBackend(
   throw new Error(`ST ${zone} 后端启动超时：${url}/api/v1/client/configs。`);
 }
 
-// TUI 的守护进程会在最后一个客户端退出后继续持有 SQLite；由验收进程持有并回收，避免 Windows 目录清理与空闲退出竞争。
+// SDK 租约守护进程会在最后一个客户端退出后继续持有 SQLite；由验收进程持有并回收。
 export async function startLeaseDaemon(
   sdkFixture: string,
   env: NodeJS.ProcessEnv,
@@ -502,7 +481,7 @@ export async function startLeaseDaemon(
 
 /** Restart a dedicated service without changing its SDK configuration or journals. */
 export async function withManagedStSessionHost<T>(
-  target: "aireq" | "red" | "omp-chat",
+  zone: Instance,
   sdkFixture: string,
   run: (fixture: {
     root: string;
@@ -520,9 +499,7 @@ export async function withManagedStSessionHost<T>(
   signal?.throwIfAborted();
   await ensureSharedModel(process.env);
   signal?.throwIfAborted();
-  const temporary = await mkdtemp(join(tmpdir(), `zcode-st-${target}-`));
-  const product = target === "omp-chat" ? "omp-chat" : "aireq";
-  const zone = target === "omp-chat" ? "chat" : target === "red" ? "red" : "yellow";
+  const temporary = await mkdtemp(join(tmpdir(), `zcode-st-${zone}-`));
   let backend: StBackend | undefined;
   let stopProxy: (() => Promise<void>) | undefined;
   let stopDaemon: (() => Promise<void>) | undefined;
@@ -568,17 +545,17 @@ export async function withManagedStSessionHost<T>(
       const entry =
         topology === "offline"
           ? [sdkFixture, "offline"]
-          : [`packages/server/src/production/entry-${product}.ts`];
+          : ["packages/server/src/production/entry-aireq.ts"];
       const next = (backend = startBackend(backendEnv, configPath, ports.api, entry));
       const stopped = new AbortController();
       void next.exited.then(
-        (code) => stopped.abort(new Error(`ST ${product} 后端意外退出（退出码 ${code}）。`)),
+        (code) => stopped.abort(new Error(`ST ${zone} 后端意外退出（退出码 ${code}）。`)),
         (error: unknown) => stopped.abort(error),
       );
       const starting = signal ? AbortSignal.any([signal, stopped.signal]) : stopped.signal;
       await waitForBackend(zone, next, starting);
       if (topology === "proxy") {
-        const proxy = await startStWebProxy(product, ports, backendEnv, starting);
+        const proxy = await startStWebProxy(ports, backendEnv, starting);
         stopProxy = proxy.stop;
         return { origin: proxy.url, output: next.startupOutput() };
       }
@@ -625,7 +602,6 @@ export async function withManagedStBackends(
     // Wait for each zone's writes before proceeding or removing the tree after a setup error.
     const yellowZone = await prepareZone(root, "yellow", env);
     const redZone = await prepareZone(root, "red", env);
-    const chatZone = await prepareZone(root, "chat", env);
     // 在隔离环境挂载同一交接目录，应用仍使用生产的固定收发路径。
     await symlink(
       join(root, "exchange"),
@@ -643,16 +619,13 @@ export async function withManagedStBackends(
     const configs = {
       yellow: join(root, "yellow.yaml"),
       red: join(root, "red.yaml"),
-      chat: join(root, "chat.yaml"),
     };
     await writeZoneConfig(configs.yellow, "yellow", yellowZone.directories, ports.yellow);
     await writeZoneConfig(configs.red, "red", redZone.directories, ports.red);
-    await writeZoneConfig(configs.chat, "chat", chatZone.directories, ports.chat);
     lifetime.throwIfAborted();
     function launch(zone: Instance, zoneEnv: NodeJS.ProcessEnv) {
-      const product = zone === "chat" ? "omp-chat" : "aireq";
       const backend = startBackend(zoneEnv, configs[zone], ports[zone].api, [
-        `packages/server/src/production/entry-${product}.ts`,
+        "packages/server/src/production/entry-aireq.ts",
       ]);
       backends.push(backend);
       void backend.exited.then(
@@ -663,11 +636,9 @@ export async function withManagedStBackends(
     }
     const yellow = launch("yellow", yellowZone.env);
     const red = launch("red", redZone.env);
-    const chat = launch("chat", chatZone.env);
     await Promise.all([
       waitForBackend("yellow", yellow, lifetime),
       waitForBackend("red", red, lifetime),
-      waitForBackend("chat", chat, lifetime),
     ]);
     lifetime.throwIfAborted();
     const result = await run(
@@ -675,9 +646,6 @@ export async function withManagedStBackends(
         ...env,
         ST_BASE_URL: yellow.url,
         ST_RED_BASE_URL: red.url,
-        ST_CHAT_BASE_URL: chat.url,
-        ST_CHAT_WORKSPACE: chatZone.directories.workspace,
-        ST_ISOLATED_CHAT: "1",
         ST_RESOURCES_FILE: join(root, "st-resources.jsonl"),
         ST_ISOLATED_RED_ZONE_SYNC: "1",
         ST_WORK_DIRECTORY_ROOT: workRoot,
@@ -706,7 +674,7 @@ export async function withManagedStBackends(
 
 if (import.meta.main) {
   const [action, zone, root] = process.argv.slice(2);
-  if (action !== "--prepare-session-host" || (zone !== "yellow" && zone !== "red" && zone !== "chat") || !root)
+  if (action !== "--prepare-session-host" || (zone !== "yellow" && zone !== "red") || !root)
     throw new Error("ST 会话宿主缺少隔离实例或目录。");
   const prepared = await prepareZone(root, zone, process.env, "glm");
   process.stdout.write(JSON.stringify(prepared));

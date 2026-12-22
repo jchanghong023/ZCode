@@ -2,7 +2,6 @@
  * 草稿态空态问候：时间问候语 + ZCode Logo。
  * 自旧版 ChatView/ChatViewEmptyState.tsx 恢复（该组件随旧 ChatView 删除，
  * i18n key `chat.empty.greeting.*` 一直保留）；边界时刻自动换档逻辑保真。
- * 手机远控复用同一组件，但继续保留 20px 紧凑标题；桌面草稿首页才按标题自身宽度适配。
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import darkEmptyStateLogoUrl from "@/assets/Z.svg";
@@ -54,15 +53,10 @@ export function getNextChatEmptyGreetingDelayMs(date: Date = new Date()) {
 export function resolveGreetingFontSizePx({
   availableWidthPx,
   naturalTextWidthPx,
-  compactForRemoteControl = false,
 }: {
   availableWidthPx: number;
   naturalTextWidthPx: number;
-  compactForRemoteControl?: boolean;
 }) {
-  if (compactForRemoteControl) {
-    return GREETING_MIN_FONT_SIZE_PX;
-  }
   if (
     !Number.isFinite(availableWidthPx) ||
     !Number.isFinite(naturalTextWidthPx) ||
@@ -84,10 +78,8 @@ export function resolveGreetingFontSizePx({
 
 export function ConversationDraftEmptyState({
   className,
-  compactForRemoteControl = false,
 }: {
   className?: string;
-  compactForRemoteControl?: boolean;
 }) {
   const { intl } = useZCodeIntl();
   const isOfficeMode = useIsOfficeMode();
@@ -109,9 +101,6 @@ export function ConversationDraftEmptyState({
   }, [greetingDate]);
 
   useLayoutEffect(() => {
-    if (compactForRemoteControl) {
-      return;
-    }
     const container = greetingContainerRef.current;
     const measurement = greetingMeasurementRef.current;
     if (!container || !measurement) {
@@ -166,7 +155,7 @@ export function ConversationDraftEmptyState({
     return () => {
       observer.disconnect();
     };
-  }, [compactForRemoteControl, greeting]);
+  }, [greeting]);
 
   return (
     <div
@@ -189,9 +178,7 @@ export function ConversationDraftEmptyState({
         data-v4-draft-greeting="true"
         className={cn(
           "relative z-10 w-full px-4 text-center font-medium text-foreground",
-          compactForRemoteControl
-            ? "text-xl/[1.2]"
-            : "text-[length:var(--v4-draft-greeting-font-size,30px)]/[1.2]",
+          "text-[length:var(--v4-draft-greeting-font-size,30px)]/[1.2]",
         )}
       >
         <span

@@ -32,16 +32,6 @@
   display: flex;
   flex-direction: column;
 }
-.level-dialog.level-mobile {
-  --level-target: 48px;
-
-  width: min(100%, 36rem);
-  height: 100dvh;
-  max-height: 100dvh;
-  border: 0;
-  border-radius: 0;
-  font-size: var(--text-ui-lg);
-}
 .level-dialog::backdrop {
   background: rgb(0 0 0 / 55%);
 }
@@ -73,7 +63,6 @@
   flex: none;
 }
 .level-dialog h2,
-.level-dialog h3,
 .level-dialog p {
   margin: 0;
 }
@@ -82,33 +71,12 @@
   line-height: 1.35;
   font-weight: 600;
 }
-.level-dialog h3 {
-  font-size: var(--text-ui-lg);
-  font-weight: 600;
-  color: var(--focus);
-  margin-bottom: 8px;
-}
 .level-dialog p,
 .level-dialog small,
 .level-dialog .level-progress {
   font-size: var(--text-ui-base);
   color: var(--subtle);
   font-weight: 400;
-}
-.level-dialog.level-sheet {
-  inset: auto 0 0;
-  height: auto;
-  max-height: calc(100dvh - 12px);
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  background: var(--panel);
-}
-.level-handle {
-  width: 36px;
-  height: 4px;
-  border-radius: 5px;
-  flex: none;
-  margin: 9px auto 0;
-  background: color-mix(in srgb, var(--subtle) 56%, transparent);
 }
 .level-header {
   display: flex;
@@ -130,9 +98,6 @@
   border-radius: var(--radius-md);
   color: var(--subtle);
 }
-.level-sheet .level-header {
-  padding: 12px 8px 12px 20px;
-}
 .level-body,
 .level-results {
   min-height: 0;
@@ -141,21 +106,12 @@
   padding: 0 16px max(20px, env(safe-area-inset-bottom));
   scrollbar-width: thin;
 }
-.level-body :is(section, .level-list + .level-list) {
-  margin-top: 16px;
-}
-.level-body p {
-  margin: 0 0 12px;
-  line-height: 1.5;
-}
-.level-list,
-.level-server {
+.level-list {
   border-radius: 15px;
   overflow: hidden;
   background: var(--panel);
 }
 .level-row,
-.level-server,
 .level-option {
   display: flex;
   width: 100%;
@@ -173,19 +129,11 @@
   grid-column: 4;
 }
 .level-row + .level-row,
-.level-option + .level-option,
-.level-sheet .level-row:first-child {
+.level-option + .level-option {
   border-top: 1px solid var(--line);
 }
-.level-row > svg,
-.level-server > svg:last-child {
+.level-row > svg {
   color: var(--subtle);
-}
-.level-sheet .level-list {
-  border-radius: 0;
-}
-.level-sheet .level-row {
-  padding-inline: 4px;
 }
 .level-role {
   overflow-wrap: anywhere;
@@ -217,13 +165,6 @@
   color: var(--focus);
   font-size: var(--text-ui-base);
   white-space: nowrap;
-}
-.level-server {
-  min-height: 60px;
-  gap: 12px;
-}
-.level-server span {
-  flex: 1;
 }
 .level-dialog .level-loading {
   padding: 14px 20px;
@@ -379,7 +320,7 @@
 .level-efforts:is([data-count="1"], [data-count="2"], [data-count="4"], [data-count="7"], [data-count="8"]) {
   grid-template-columns: repeat(auto-fit, minmax(max(58px, 22%), 1fr));
 }
-/* 五档在普通手机上排成一行，小屏或大字时按可用宽度换行。 */
+/* 五档优先同一行，空间不足时按可用宽度换行。 */
 .level-efforts[data-count="5"] {
   display: flex;
   flex-wrap: wrap;
@@ -406,16 +347,13 @@
   .level-header h2 {
     font-size: var(--text-ui-lg);
   }
-  .level-mobile[open]:not(.level-sheet) .level-header:has(.level-icon:first-child) p {
-    display: none;
-  }
   .level-filters {
     padding-top: 0;
   }
   .level-providers {
     padding-block: 0;
   }
-  /* 收起软键盘后搜索框仍可保持焦点，不能据此隐藏档位和恢复操作。 */
+  /* 搜索框聚焦时仍保留档位和恢复操作。 */
   .level-footer {
     padding-block: 6px max(6px, env(safe-area-inset-bottom));
     max-height: 32dvh;
@@ -425,7 +363,7 @@
   }
 }
 @media (max-height: 340px) {
-  /* 横屏叠加输入法时允许整个面板滚动，保留可点按的结果区。 */
+  /* 极矮窗口允许整个面板滚动，保留可操作的结果区。 */
   .level-dialog {
     overflow-y: auto;
   }

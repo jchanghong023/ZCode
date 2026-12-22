@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="ChatSystemTheme" parent="android:style/Theme.Material.Light.NoActionBar" />
-    <style name="Theme.OmpChat" parent="ChatSystemTheme">
-        <item name="android:windowBackground">#161616</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
-    </style>
-</resources>

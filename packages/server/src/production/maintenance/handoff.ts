@@ -76,7 +76,7 @@ export async function markRestoredYellow(staging: string, liveRoot: string) {
 }
 
 export async function confirmRestoredHandoff(target: MaintenanceTarget, { sent, received, next }: Verification) {
-  if (target.product !== "aireq" || target.zone !== "yellow")
+  if (target.zone !== "yellow")
     throw new MaintenanceError("交接水位核对仅适用于 AIReq 黄区。", 2);
   if (![sent, received, next].every((value) => Number.isSafeInteger(value) && value >= 0) ||
       next <= Math.max(sent, received) || next >= Number.MAX_SAFE_INTEGER)

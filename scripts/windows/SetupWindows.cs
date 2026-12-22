@@ -169,22 +169,14 @@ internal static class SetupFiles
     {
         // 只清产品已知的持久数据，保留工作目录、交换目录、其他路径和所有重解析点。
         DeleteFile(root, SetupBuild.Product + ".yaml");
-        if (SetupEngine.IsAIReq)
+        foreach (var zone in new[] { "yellow", "red" })
         {
-            foreach (var zone in new[] { "yellow", "red" })
-            {
-                var region = Path.Combine(root, zone);
-                if (!IsOrdinaryDirectory(region)) continue;
-                foreach (var name in new[] { "aireq", "clouddragon" }) DeleteDatabase(region, name);
-                foreach (var name in new[] { "aireq-transfer-accepted.json", "aireq-transfer-pending.json" }) DeleteFile(region, name);
-                DeleteDirectories(region, "handoff-outgoing", "omp-sessions", "files", "published-files", "discussion", "logs");
-                if (!Directory.EnumerateFileSystemEntries(region).Any()) Directory.Delete(region);
-            }
-        }
-        else
-        {
-            DeleteDatabase(root, "omp-chat");
-            DeleteDirectories(root, "files", "published-files", "logs");
+            var region = Path.Combine(root, zone);
+            if (!IsOrdinaryDirectory(region)) continue;
+            foreach (var name in new[] { "aireq", "clouddragon" }) DeleteDatabase(region, name);
+            foreach (var name in new[] { "aireq-transfer-accepted.json", "aireq-transfer-pending.json" }) DeleteFile(region, name);
+            DeleteDirectories(region, "handoff-outgoing", "omp-sessions", "files", "published-files", "discussion", "logs");
+            if (!Directory.EnumerateFileSystemEntries(region).Any()) Directory.Delete(region);
         }
         if (Directory.Exists(root) && !Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
     }
@@ -253,7 +245,7 @@ internal static class SetupProcesses
             info.EnvironmentVariables["USERPROFILE"] = workingDir;
             info.EnvironmentVariables["OMP_CONFIG_ROOT"] = Path.Combine(workingDir, "omp");
             info.EnvironmentVariables["OMP_DAEMON_DIR"] = Path.Combine(workingDir, "daemon");
-            foreach (var name in new[] { "OMP_DAEMON_TCP", "OMP_PROFILE", "AIREQ_CONFIG_ROOT", "OMP_CHAT_CONFIG_ROOT" })
+            foreach (var name in new[] { "OMP_DAEMON_TCP", "OMP_PROFILE", "AIREQ_CONFIG_ROOT" })
                 info.EnvironmentVariables.Remove(name);
         }
         using (var child = Process.Start(info))
@@ -283,8 +275,7 @@ internal static class SetupProcesses
     {
         var args = new List<string>();
         if (verb != null) args.Add(verb);
-        args.AddRange(new[] { "--root", record.root });
-        if (record.mode != null) args.AddRange(new[] { "--mode", record.mode });
+        args.AddRange(new[] { "--root", record.root, "--mode", record.mode });
         return args;
     }
 

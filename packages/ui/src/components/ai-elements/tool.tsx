@@ -117,17 +117,13 @@ export type ToolInputProps = ComponentProps<"div"> & {
 
 export const ToolInput = ({ className, input, ...props }: ToolInputProps) => {
   const { intl } = useZCodeIntl();
-  // Android 端参数块允许换行，避免长 JSON 右侧被裁切且难以发现横向滚动。
-  const wrapLongLines =
-    typeof document !== "undefined" &&
-    document.documentElement.classList.contains("android-chat");
   return (
     <div className={cn("space-y-2 overflow-hidden", className)} {...props}>
       <h4 className="font-medium text-muted-foreground text-ui-base">
         {intl.formatMessage({ id: "chat.toolCall.mcp.parameters" })}
       </h4>
       <div className="max-h-60 overflow-auto rounded-md bg-muted/50" data-tool-input-scroll>
-        <CodeBlock code={JSON.stringify(input, null, 2)} language="json" wrapLongLines={wrapLongLines} />
+        <CodeBlock code={JSON.stringify(input, null, 2)} language="json" />
       </div>
     </div>
   );

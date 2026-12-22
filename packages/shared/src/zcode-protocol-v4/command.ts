@@ -395,9 +395,9 @@ export type CommandPayloadMap = {
     : z.infer<(typeof commandPayloadSchemas)[T]>;
 };
 
-export const webCreateSessionPayloadSchema = commandPayloadSchemas.createSession
-  .omit({ workspaceId: true })
-  .extend({ historyProjectSessionId: z.string().trim().min(1).optional() });
+export const webCreateSessionPayloadSchema = commandPayloadSchemas.createSession.omit({
+  workspaceId: true,
+});
 export type WebCreateSessionPayload = z.infer<typeof webCreateSessionPayloadSchema>;
 
 export const commandTypeSchema = z.enum(

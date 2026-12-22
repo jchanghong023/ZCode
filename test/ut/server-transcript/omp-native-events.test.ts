@@ -15,7 +15,7 @@ import {
   projectOmpChildStatus,
   readOmpChildTranscriptState,
   scoutJournalStatus,
-  watchChatWork,
+  watchDiscussionWork,
   watchOmpChildStatus,
   type OmpAgentRef,
 } from "../../../packages/server/src/production/omp-native-events.js";
@@ -109,7 +109,7 @@ describe("getOwnedOmpChild / hasOmpChildRun", () => {
   });
 });
 
-describe("watchChatWork", () => {
+describe("watchDiscussionWork", () => {
   function chatOwner(overrides: Record<string, unknown> = {}) {
     const listeners: Array<() => void> = [];
     const session = {
@@ -137,10 +137,10 @@ describe("watchChatWork", () => {
     return { owner, listeners };
   }
 
-  it("非 chat 作用域不订阅也不返回清理函数", () => {
-    const { owner, listeners } = chatOwner({ scope: "foreground" });
+  it("文档会话不订阅自由讨论的工作通知", () => {
+    const { owner, listeners } = chatOwner({ scope: "aireq" });
     expect(
-      watchChatWork(
+      watchDiscussionWork(
         owner,
         () => {},
         async () => {},
@@ -153,7 +153,7 @@ describe("watchChatWork", () => {
     const changed = vi.fn();
     const release = vi.fn(async () => {});
     const { owner, listeners } = chatOwner();
-    const off = watchChatWork(owner, changed, release);
+    const off = watchDiscussionWork(owner, changed, release);
     listeners.forEach((fn) => fn());
     await vi.waitFor(() => expect(release).toHaveBeenCalled());
     expect(changed).toHaveBeenCalled();
@@ -162,13 +162,12 @@ describe("watchChatWork", () => {
     for (const patch of [
       { active: true },
       { inUse: () => true },
-      { hasTeamWork: () => true },
       { session: { hasPendingWake: true } },
       { session: { hasUnsettledAsyncJobTree: () => true } },
     ]) {
       const release2 = vi.fn(async () => {});
       const ctx = chatOwner(patch);
-      const off2 = watchChatWork(ctx.owner, undefined, release2);
+      const off2 = watchDiscussionWork(ctx.owner, undefined, release2);
       ctx.listeners.forEach((fn) => fn());
       expect(release2).not.toHaveBeenCalled();
       off2?.();
@@ -180,7 +179,7 @@ describe("watchChatWork", () => {
       throw new Error("释放失败");
     });
     const { owner, listeners } = chatOwner();
-    const off = watchChatWork(owner, undefined, release);
+    const off = watchDiscussionWork(owner, undefined, release);
     listeners.forEach((fn) => fn());
     await vi.waitFor(() => expect(release).toHaveBeenCalled());
     off?.();
@@ -201,7 +200,7 @@ describe("hasOmpBackgroundWork", () => {
       scope: "chat",
       file: "C:\\s\\p.jsonl",
       nativeId: "parent-1",
-      pendingChildren: new Set(),
+      pendingChildren: new Map(),
       children: new Map(),
       session: session(),
       ...over,
@@ -236,7 +235,7 @@ describe("hasOmpBackgroundWork", () => {
     ).toBe(false);
   });
 
-  it("chat 作用域：运行/挂起/团队工作/待登记子任务任一为真即有后台工作", () => {
+  it("自由讨论仍有运行、待唤醒、未结算作业或待登记子任务时保有后台工作", () => {
     expect(hasOmpBackgroundWork(chat(), undefined)).toBe(false);
     expect(hasOmpBackgroundWork(chat({ session: session({ runStartedAt: 1 }) }), undefined)).toBe(
       true,
@@ -244,8 +243,15 @@ describe("hasOmpBackgroundWork", () => {
     expect(
       hasOmpBackgroundWork(chat({ session: session({ hasPendingWake: true }) }), undefined),
     ).toBe(true);
-    expect(hasOmpBackgroundWork(chat({ hasTeamWork: () => true }), undefined)).toBe(true);
-    expect(hasOmpBackgroundWork(chat({ pendingChildren: new Set(["c"]) }), undefined)).toBe(true);
+    expect(
+      hasOmpBackgroundWork(
+        chat({ session: session({ hasUnsettledAsyncJobTree: () => true }) }),
+        undefined,
+      ),
+    ).toBe(true);
+    expect(
+      hasOmpBackgroundWork(chat({ pendingChildren: new Map([["c", () => {}]]) }), undefined),
+    ).toBe(true);
   });
 
   it("chat 作用域：已登记子任务在注册表运行中时有后台工作", () => {

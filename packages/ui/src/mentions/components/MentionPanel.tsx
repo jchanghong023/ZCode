@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -36,7 +35,7 @@ export interface MentionPanelOption {
   disabled?: boolean;
   /** 禁选原因；无自定义 content 时展示在描述位。 */
   disabledReason?: string;
-  /** 候选行内与插入并列的显式动作；仅调用方提供时出现。 */
+  /** 调用方可提供与选中候选独立的行操作。 */
   action?: {
     label: string;
     keyshortcuts?: string;
@@ -486,14 +485,6 @@ function OptionRow({
     "data-selected": isSelected ? "true" : "false",
     "data-disabled": isDisabled ? "true" : "false",
   };
-  const handleRowMouseDown = (event: ReactMouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    // 禁选项不触发选择。
-    if (isDisabled) {
-      return;
-    }
-    onSelect(flatOptionIndex);
-  };
   const handleRowMouseEnter = () => onHover(isDisabled ? null : flatOptionIndex);
   const body = option.content ? (
     <>{option.content}</>
@@ -511,71 +502,57 @@ function OptionRow({
     </span>
   );
 
-  if (!option.action) {
+  const action = option.action;
+  if (action) {
     return (
       <div className="h-full w-full py-px">
-        <button
-          type="button"
-          disabled={isDisabled}
+        <div
           {...rowDataProps}
-          className={cn(
-            "flex h-full w-full items-center gap-3 rounded-xl px-3 text-left transition-colors",
-            stateClass,
-          )}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onSelect(flatOptionIndex)}
+          className={cn("flex h-full w-full items-center rounded-xl pr-2 text-left", stateClass)}
           onMouseEnter={handleRowMouseEnter}
         >
-          {body}
-        </button>
+          <button
+            type="button"
+            disabled={isDisabled}
+            className="flex h-full min-w-0 flex-1 items-center gap-3 pl-3 text-left"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onSelect(flatOptionIndex)}
+          >
+            {body}
+          </button>
+          <button
+            type="button"
+            disabled={isDisabled}
+            aria-label={`${action.label}：${option.label}`}
+            aria-keyshortcuts={action.keyshortcuts}
+            title={action.keyshortcuts ? `${action.label}（${action.keyshortcuts}）` : action.label}
+            className="shrink-0 rounded-md px-2 py-1 text-ui-xs text-foreground-subtle hover:text-foreground"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => action.onAction()}
+          >
+            {action.label}
+          </button>
+        </div>
       </div>
     );
   }
 
-  // 根因：# 会话候选点选/Enter 只能插入引用，旧 TUI 会话还需要独立的打开动作。
-  // 同一行并列两个按钮：打开动作不继承插入行的 mousedown，既不插入也不发送。
   return (
-    <div className="py-px w-full">
-      <div
+    <div className="h-full w-full py-px">
+      <button
+        type="button"
+        disabled={isDisabled}
         {...rowDataProps}
         className={cn(
-          "flex h-8 w-full items-center rounded-xl pr-2 text-left transition-colors",
+          "flex h-full w-full items-center gap-3 rounded-xl px-3 text-left transition-colors",
           stateClass,
         )}
-        onMouseDown={handleRowMouseDown}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => onSelect(flatOptionIndex)}
         onMouseEnter={handleRowMouseEnter}
       >
-        <button
-          type="button"
-          disabled={isDisabled}
-          className="flex h-full min-w-0 flex-1 items-center gap-3 pl-3 text-left"
-        >
-          {body}
-        </button>
-        <button
-          type="button"
-          disabled={isDisabled}
-          aria-label={`${option.action.label}：${option.label}`}
-          aria-keyshortcuts={option.action.keyshortcuts}
-          title={
-            option.action.keyshortcuts
-              ? `${option.action.label}（${option.action.keyshortcuts}）`
-              : option.action.label
-          }
-          className="shrink-0 rounded-md px-2 py-1 text-ui-xs text-foreground-subtle hover:text-foreground"
-          onMouseDown={(event) => {
-            // 阻止冒泡到候选行，避免打开会话时插入引用。
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-          onClick={(event) => {
-            event.stopPropagation();
-            option.action?.onAction();
-          }}
-        >
-          {option.action.label}
-        </button>
-      </div>
+        {body}
+      </button>
     </div>
   );
 }

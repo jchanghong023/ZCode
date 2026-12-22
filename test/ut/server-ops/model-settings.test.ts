@@ -38,10 +38,6 @@ const m3: Model = {
 interface FakeSettingsState {
   values: Map<string, string>;
   globals: Map<string, string>;
-  provenance: Map<string, string>;
-  setModelRole: ReturnType<typeof vi.fn>;
-  flush: ReturnType<typeof vi.fn>;
-  cancelPendingSaves: ReturnType<typeof vi.fn>;
 }
 
 function fakeSettings(initial: Record<string, string> = {}): {
@@ -51,26 +47,19 @@ function fakeSettings(initial: Record<string, string> = {}): {
   const state: FakeSettingsState = {
     values: new Map(Object.entries(initial)),
     globals: new Map(Object.entries(initial)),
-    provenance: new Map(),
-    setModelRole: vi.fn((role: string, value: string) => {
-      state.values.set(role, value);
-      state.globals.set(role, value);
-    }),
+  };
+  const settings: OmpRoleSettings = {
+    getModelRole: (role) => state.values.get(role),
+    getGlobalModelRole: (role) => state.globals.get(role),
+    getProjectModelRole: () => undefined,
+    getModelRoleProvenance: () => "default",
+    getGlobalSettings: () => ({ disabledProviders: [] }),
+    setModelRole: vi.fn(),
+    setSessionModelPreset: vi.fn(),
     flush: vi.fn(async () => {}),
     cancelPendingSaves: vi.fn(),
-  };
-  const settings = {
-    getModelRole: (role: string) => state.values.get(role),
-    getGlobalModelRole: (role: string) => state.globals.get(role),
-    getProjectModelRole: () => undefined,
-    getModelRoleProvenance: (role: string) => state.provenance.get(role) ?? "default",
-    getGlobalSettings: () => ({ disabledProviders: [] }),
-    setModelRole: state.setModelRole,
-    setSessionModelPreset: vi.fn(),
-    flush: state.flush,
-    cancelPendingSaves: state.cancelPendingSaves,
     reloadFromDisk: vi.fn(async () => {}),
-  } as OmpRoleSettings;
+  };
   return { settings, state };
 }
 
@@ -371,154 +360,6 @@ it("全局域：自定义角色分组与已验证模型不含 auto", async () =>
   expect(m1?.thoughts).toEqual(["default", "off", "auto", ...EFFORTS]);
 });
 
-it("write 全流程：revision 校验、拼装选择器、落盘验证与目录更新", async () => {
-  const { settings, state } = fakeSettings({ smol: "p/m2" });
-  const session = wireSettings(fakeSession({ settings }));
-  const { levels, updateCatalogue } = fakeLevels({ session });
-  const before = await levels.read([]);
-  updateCatalogue.mockClear();
-
-  const after = await levels.write([
-    {
-      revision: before.revision,
-      role: "smol",
-      selection: { providerId: "p", modelId: "m1", thought: "high" },
-    },
-  ]);
-  expect(state.setModelRole).toHaveBeenCalledWith("smol", "p/m1:high");
-  expect(state.flush).toHaveBeenCalledTimes(1);
-  expect(after.levels.smol).toEqual({ providerId: "p", modelId: "m1", thought: "high" });
-  expect(updateCatalogue).toHaveBeenCalled();
-
-  // thought=default 时写入裸选择器。
-  const current = await levels.read([]);
-  await levels.write([
-    {
-      revision: current.revision,
-      role: "slow",
-      selection: { providerId: "p", modelId: "m2", thought: "default" },
-    },
-  ]);
-  expect(state.setModelRole).toHaveBeenLastCalledWith("slow", "p/m2");
-});
-
-it("write 拒绝：参数无效、revision 过时、角色未知、选择不兼容、选择器解析不一致", async () => {
-  const { settings } = fakeSettings();
-  const session = wireSettings(fakeSession({ settings }));
-  const { levels } = fakeLevels({ session });
-  const view = await levels.read([]);
-
-  await expect(
-    levels.write([
-      {
-        revision: "zz",
-        role: "smol",
-        selection: { providerId: "p", modelId: "m1", thought: "high" },
-      },
-    ]),
-  ).rejects.toThrow("模型设置参数无效。");
-  await expect(levels.write([])).rejects.toThrow("模型设置参数无效。");
-  await expect(
-    levels.write([
-      {
-        revision: view.revision,
-        role: "smol",
-        selection: { providerId: "p", modelId: "m1", thought: "high" },
-        extra: 1,
-      },
-    ]),
-  ).rejects.toThrow("模型设置参数无效。");
-
-  await expect(
-    levels.write([
-      {
-        revision: "0".repeat(64),
-        role: "smol",
-        selection: { providerId: "p", modelId: "m1", thought: "high" },
-      },
-    ]),
-  ).rejects.toThrow("OMP 设置已变化，请刷新后重试。");
-
-  await expect(
-    levels.write([
-      {
-        revision: view.revision,
-        role: "nope",
-        selection: { providerId: "p", modelId: "m1", thought: "high" },
-      },
-    ]),
-  ).rejects.toThrow("OMP 模型角色不可用。");
-
-  await expect(
-    levels.write([
-      {
-        revision: view.revision,
-        role: "task",
-        selection: { providerId: "q", modelId: "m3", thought: "low" },
-      },
-    ]),
-  ).rejects.toThrow("模型或思考档位与此角色不兼容。");
-
-  await expect(
-    levels.write([
-      {
-        revision: view.revision,
-        role: "smol",
-        selection: { providerId: "p", modelId: "m1", thought: "bogus" },
-      },
-    ]),
-  ).rejects.toThrow("模型或思考档位与此角色不兼容。");
-});
-
-it("write 拒绝更高优先级来源与不可解析的选择器，flush 失败时取消pending", async () => {
-  const { settings, state } = fakeSettings();
-  const session = wireSettings(fakeSession({ settings }));
-  const { levels } = fakeLevels({ session });
-  state.provenance.set("smol", "project");
-  const view = await levels.read([]);
-  await expect(
-    levels.write([
-      {
-        revision: view.revision,
-        role: "smol",
-        selection: { providerId: "p", modelId: "m1", thought: "high" },
-      },
-    ]),
-  ).rejects.toThrow("此角色受更高优先级的项目或 OMP 配置控制，不能在此覆盖。");
-  state.provenance.delete("smol");
-
-  const freshView = await levels.read([]);
-  state.flush.mockRejectedValueOnce(new Error("flush exploded"));
-  await expect(
-    levels.write([
-      {
-        revision: freshView.revision,
-        role: "smol",
-        selection: { providerId: "p", modelId: "m1", thought: "high" },
-      },
-    ]),
-  ).rejects.toThrow("OMP 设置未能保存，请刷新后重试。");
-  expect(state.cancelPendingSaves).toHaveBeenCalledTimes(1);
-});
-
-it("write 落盘后验证不一致时拒绝并提示重新读取", async () => {
-  const { settings, state } = fakeSettings();
-  // setModelRole 不真正写入，模拟 SDK 同键并发保护跳过陈旧写入。
-  state.setModelRole.mockImplementation(() => {});
-  const session = wireSettings(fakeSession({ settings }));
-  const { levels } = fakeLevels({ session });
-  const view = await levels.read([]);
-  await expect(
-    levels.write([
-      {
-        revision: view.revision,
-        role: "smol",
-        selection: { providerId: "p", modelId: "m1", thought: "high" },
-      },
-    ]),
-  ).rejects.toThrow("未能确认已保存，请重新读取 OMP 设置。");
-});
-
 it("读探针在 open-probe 阶段失败时仅给通用文案，不记录阶段日志", async () => {
   const failing = new OmpChatModelLevels(
     fakeSdk(),
@@ -530,60 +371,6 @@ it("读探针在 open-probe 阶段失败时仅给通用文案，不记录阶段�
     () => {},
   );
   await expect(failing.read([])).rejects.toThrow("无法读取 OMP 模型设置。");
-});
-
-it("并发 write 串行执行：第二个写在第一个完成后才开始", async () => {
-  const { settings } = fakeSettings();
-  const session = wireSettings(fakeSession({ settings }));
-  const events: string[] = [];
-  const { promise: gate, resolve: releaseFirst } = Promise.withResolvers<void>();
-  let probeCalls = 0;
-  let gateArmed = false;
-  const sdk = fakeSdk();
-  const levels = new OmpChatModelLevels(
-    sdk,
-    async (_cwd, read) => {
-      probeCalls++;
-      if (gateArmed && probeCalls === 1) {
-        events.push("first-probe-start");
-        await gate;
-        events.push("first-probe-end");
-      }
-      return read(session);
-    },
-    () => "/work",
-    () => true,
-    () => {},
-  );
-  const changes = (revision: string) => ({
-    revision,
-    role: "ghostname" as string,
-    selection: { providerId: "p", modelId: "m1", thought: "high" },
-  });
-  // 先取一个 revision 供两次写入共用（第一个写入因未知角色失败，revision 不变）。
-  const view = await levels.read([]);
-  events.length = 0;
-  probeCalls = 0;
-  gateArmed = true;
-  const first = levels.write([changes(view.revision)]).then(
-    () => events.push("first-settled-ok"),
-    () => events.push("first-settled-error"),
-  );
-  const second = levels.write([changes(view.revision)]).then(
-    () => events.push("second-settled-ok"),
-    () => events.push("second-settled-error"),
-  );
-  await vi.waitFor(() => expect(probeCalls).toBeGreaterThan(0));
-  expect(events).toEqual(["first-probe-start"]);
-  releaseFirst();
-  await Promise.all([first, second]);
-  expect(events[0]).toBe("first-probe-start");
-  expect(events.findIndex((e) => e.startsWith("second-settled"))).toBeGreaterThan(
-    events.indexOf("first-probe-end"),
-  );
-  expect(events.findIndex((e) => e.startsWith("second-settled"))).toBeGreaterThan(
-    events.indexOf("first-settled-error"),
-  );
 });
 
 it("turnSelection 返回默认选择并更新目录，无模型时拒绝", async () => {

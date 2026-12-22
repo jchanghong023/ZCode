@@ -37,8 +37,8 @@ async function fixture() {
     revision: 8,
     seq: 8,
   });
-  new NativeStorage(h.store, "chat").saveSession(parent);
-  const options = { actorKey: () => "operator", resolveDirectory: async (path: string) => path };
+  new NativeStorage(h.store, "discussion").saveSession(parent);
+  const options = { actorKey: () => "operator", discussionDirectory: () => h.cwd };
   const connect = () =>
     new NativeZCodeAgentService(new SessionRuntime(), undefined, options, {
       engine: h.engine,
@@ -51,8 +51,9 @@ async function fixture() {
   const range = { ...target, agentId, limit: 1 };
   const submission = { ...target, agentId, commandId: "insert-note", text: "请补充结论" };
   async function writeJournals() {
-    const rootPath = join(h.store.root, "omp-sessions", "chat", "parent");
-    const file = await h.journal(`${rootPath}.jsonl`, { cwd: h.cwd, id: rootId }, [
+    const journalName = "parent.jsonl";
+    const directory = join(h.store.root, "omp-sessions", "discussion");
+    const file = await h.journal(join(directory, journalName), { cwd: h.cwd, id: rootId }, [
       {
         type: "message",
         id: "parent-message",
@@ -60,7 +61,7 @@ async function fixture() {
       },
     ]);
     const child = await h.journal(
-      join(rootPath, `${worker}.jsonl`),
+      join(directory, "parent", `${worker}.jsonl`),
       {
         cwd: h.cwd,
         id: "native-child",
@@ -77,7 +78,7 @@ async function fixture() {
       ],
     );
     h.store.set("omp-turn-journal:" + JSON.stringify(["chat", target.sessionId, turnId]), {
-      file,
+      file: journalName,
       nativeId: rootId,
     });
     return () => Promise.all([readFile(file, "utf8"), readFile(child, "utf8")]);
@@ -121,7 +122,7 @@ it("releases a pending child decision after the receipt store rejects its first 
   const readLogs = await writeJournals();
   const original = await readLogs();
   store.db.exec(`CREATE TEMP TRIGGER unavailable_child_receipt BEFORE INSERT ON records
-    WHEN NEW.name LIKE 'native:chat:receipt:%'
+    WHEN NEW.name LIKE 'native:discussion:receipt:%'
     BEGIN SELECT RAISE(ABORT, 'child receipt store unavailable'); END;`);
   try {
     const [first, different, duplicate] = await Promise.allSettled([
@@ -160,7 +161,7 @@ it("does not recycle a possibly admitted command if its final decision cannot be
   const readLogs = await writeJournals();
   const original = await readLogs();
   store.db.exec(`CREATE TEMP TRIGGER unavailable_child_decision BEFORE UPDATE ON records
-    WHEN NEW.name LIKE 'native:chat:receipt:%'
+    WHEN NEW.name LIKE 'native:discussion:receipt:%'
     BEGIN SELECT RAISE(ABORT, 'final child receipt unavailable'); END;`);
   try {
     await expect(service.sendConversationSubagentTextV4(submission)).rejects.toThrow(

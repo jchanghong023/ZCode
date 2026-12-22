@@ -57,15 +57,15 @@ Web SHALL 只装配白名单指定的频道和成员。
 | setting         | get、update                                                                  | 无          |
 | model-selection | getView                                                                      | 无          |
 
-AIReq 的七个频道在 `/ws` 连接上复用同一二进制传输。独立聊天 `/chat` 通过 `/ws/chat` 连接，只公开 Agent、ModelSelection 的 Web 成员，以及[提及候选](../web-agent-chat/spec.md#requirement-装配接口与状态)使用的 `file.searchWorkspaceFiles` 和 `project.readTree`。文件查询除 `rootPath`、`query`、`limit` 外，续聊可带 `sessionId`、`workspaceIdentity`，本机历史项目草稿可带 `historyProjectSessionId`；按原生会话目录规则校验后只返回相对路径，不开放其他文件方法。该连接的 `project.readTree()` 只返回个人 Chat 可访问的目录分组及会话，不受侧栏最近列表的条目数限制，也不读取 AIReq 项目或会话。父会话范围内的子对话能力见[发布边界](#requirement-发布边界)。
+AIReq 的七个频道在 `/ws` 连接上复用同一二进制传输。父会话范围内的子对话能力见[发布边界](#requirement-发布边界)。
 
-浏览器构建只提供 AIReq `/` 与个人 `/chat`。旧 `/remote` 路径和 `remote` 查询参数不触发专门的跳转、登录或远端连接。
+浏览器构建只提供 AIReq `/`。旧 `/remote` 路径和 `remote` 查询参数不触发专门的跳转、登录或远端连接。
 
 Git、文件监听、MCP 同步、独立媒体预览、client-config RPC、skills RPC、任务分组、跨宿主附件转移不属于公开服务。保留 HTTP configs 和原生技能目录，工作台可引用已有技能，不公开制作接口。受管 worktree、插件、终端等纯类型或通用展示组件存留不授权对应 RPC。
 
 Web 不提供 `system` 或 `subagents` 服务声明与代理，不读取宿主主目录，不加载子代理目录。工作区目录继续使用业务工作区标识及路径；子代理工作记录从父会话帧投影展示。
 
-Web 不公开 `provider-settings`。AIReq 和 `/chat` 通过 `model-selection.getView` 读取模型目录，不订阅目录事件。供应商条目不包含 `templateId`；供应商的 `config` 只包含可选的 `logo`、`api` 和 `access`，不下发分组、可见性规则或模型 ID／排序配置。`config.api` 只投影 `type`，不下发 `baseUrl` 或 `headers`；`config.access` 只投影访问类型和套餐展示字段，不下发 `apiKey` 或 `apiKeyManagementUrl`。Web 发送遥测保留模型与供应商 ID，不上报端点主机名。候选供应商、模型和会话参数的运行可用性以 OMP 为准；Web 选择器按 `providers[].models` 显示候选和顺序，不因缺少可选的 `config.api` 隐藏候选。模型配置不另返回 `enabled`。模型的 `config.optionSpecs` 只包含 `reasoningLevel.values`，用于展示思考档位；`config.properties` 只包含 `inputFormat.supportsImage`，用于展示图片能力。运行中的上下文窗口由会话用量快照提供。
+Web 不公开 `provider-settings`。AIReq 通过 `model-selection.getView` 读取模型目录，不订阅目录事件。供应商条目不包含 `templateId`；供应商的 `config` 只包含可选的 `logo`、`api` 和 `access`，不下发分组、可见性规则或模型 ID／排序配置。`config.api` 只投影 `type`，不下发 `baseUrl` 或 `headers`；`config.access` 只投影访问类型和套餐展示字段，不下发 `apiKey` 或 `apiKeyManagementUrl`。Web 发送遥测保留模型与供应商 ID，不上报端点主机名。候选供应商、模型和会话参数的运行可用性以 OMP 为准；Web 选择器按 `providers[].models` 显示候选和顺序，不因缺少可选的 `config.api` 隐藏候选。模型配置不另返回 `enabled`。模型的 `config.optionSpecs` 只包含 `reasoningLevel.values`，用于展示思考档位；`config.properties` 只包含 `inputFormat.supportsImage`，用于展示图片能力。运行中的上下文窗口由会话用量快照提供。
 
 `model-selection.getView` 可无参调用，或接收一个 `{ selection }` 参数；第二个实参在读取目录前拒绝。`selection` 为 `null` 时和无参查询一样使用当前入口的默认选择；非空选择只包含 `providerId`、`modelId` 和可选的 `options.reasoningLevel`。请求及嵌套对象中的额外字段在读取目录前拒绝，响应只使用校验后的选择。
 
@@ -319,7 +319,7 @@ Web 回读和补丁均排除宿主网络配置 `httpProxy`、`httpProxyNoProxy`�
 
 Web 回读和补丁也均排除桌面远程宿主配置 `sourceServers`、`connectionProfiles`、`sourceServerWorkspaceHistory`、`remoteConversationWorkspaceBySourceServerId`、`remoteStartupAutoReconnectEnabled`、`sourceServerDirectoryMigrationVersion`、`remoteBoundaryOnboardingVersion` 和 `remoteBoundaryIntroAcknowledgedVersion`。浏览器的重连仍按当前 Web 连接协议处理。
 
-Web 回读和补丁均排除桌面最近项目与恢复字段 `recentProjects`、`lastActiveWorkspace`、`lastWorkspaceSession`、`lastActiveTabIndex` 和 `lastActiveTaskByWorkspace`。AIReq 项目入口与 `/chat` 最近会话不从这些设置读取。
+Web 回读和补丁均排除桌面最近项目与恢复字段 `recentProjects`、`lastActiveWorkspace`、`lastWorkspaceSession`、`lastActiveTabIndex` 和 `lastActiveTaskByWorkspace`。AIReq 项目入口不从这些设置读取。
 
 Web 回读和补丁均排除旧 ZCode Agent 的工具搜索配置 `nativeSearchEnhancementsEnabled`、`toolSearchMode` 和记忆开关 `memoryEnabled`。
 
@@ -335,7 +335,7 @@ Web 不提供自动归档设置：回读不返回 `taskAutoArchiveEnabled`、`ta
 
 Web 回读和补丁均排除桌面数据目录 `dataBaseDir` 和首次设置同步提示标记 `settingsSyncFirstRunPromptHandled`。
 
-Web 回读和补丁均排除旧端点覆盖字段 `zcodeEndpointOrigin`。AIReq 的 WebSocket 地址由启动配置提供，`/chat` 使用同源 `/ws/chat`；连接地址不归设置服务管理。
+Web 回读和补丁均排除旧端点覆盖字段 `zcodeEndpointOrigin`。AIReq 的 WebSocket 地址由启动配置提供；连接地址不归设置服务管理。
 
 严格 patch 全部验证后一次合并，partial 不补默认，混合非法输入原子失败。语言沿 locale/localePreference，外观沿正式 theme 与 12—20 整数字号 uiFontSizePx。该服务不改变浏览器本地 store owner，也不自动发送广播。`state:theme` 只同步会话内外观。当前页面已有主动选择时，该选择优先于广播。AIReq 新页面固定从钴蓝日间主题启动。AIReq 顶栏主题按钮与外观设置共用同一主题状态，只接受钴蓝日间或动效主题。工作台也只接收这两种主题的广播。
 

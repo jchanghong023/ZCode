@@ -55,7 +55,7 @@ vi.mock("../../../packages/web/src/chat/FreeDiscussion.js", () => ({
 }));
 vi.mock("../../../packages/web/src/chat/useAgentConnection.js", () => ({
   initializeChatConnection: vi.fn(),
-  observeAgentConnection: (_app: string, _page: string, connect: ChatConnectionFactory) => connect,
+  observeAgentConnection: (_page: string, connect: ChatConnectionFactory) => connect,
 }));
 vi.mock("../../../packages/web/src/platform/index.js", async (load) => ({
   ...(await load<typeof WebPlatform>()),

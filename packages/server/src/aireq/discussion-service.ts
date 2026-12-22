@@ -11,7 +11,7 @@ export function createDiscussionServices(
     {
       actorKey() {
         const connection = currentChatConnection();
-        if (!connection?.discussion || connection.discussion.directory !== directory)
+        if (!connection || connection.discussion.directory !== directory)
           throw new Error("讨论连接身份无效。");
         return `discussion:${connection.discussion.employeeId}:${connection.clientId}`;
       },

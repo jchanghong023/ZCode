@@ -1,5 +1,5 @@
-import { appendFile, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { expect, it } from "vitest";
 import {
   PROTOCOL_V4_LIMITS,
@@ -21,7 +21,6 @@ import { NativeStorage } from "../../../packages/server/src/production/native-st
 import type { OmpJournal } from "../../../packages/server/src/production/omp.js";
 import type { SdkModules } from "../../../packages/server/src/production/omp-sdk.js";
 import { engineHarness } from "../server-engine/harness.js";
-import { tuiSummary } from "../server-history/harness.js";
 import { logicalFrames, makeActiveTurn, makeSession, userRow } from "../server-native/helpers.js";
 
 type Scope = "chat" | "aireq";
@@ -66,12 +65,11 @@ function byName(roster: ZCodeAgentSubagentSummary[], name: string) {
 
 async function fixture(scope: Scope = "chat") {
   const harness = await engineHarness();
-  const { cwd, engine, store, sessions, journal } = harness;
+  const { cwd, engine, store, journal } = harness;
   const workspace = {
     workspacePath: cwd,
     workspaceIdentity: workspaceKeyOf({ workspacePath: cwd }),
   };
-  const history = engine.tuiChatHistory();
   const readable = new Set<string>();
   let actor = "operator";
   const unexpectedMutation = () => {
@@ -93,19 +91,13 @@ async function fixture(scope: Scope = "chat") {
     isPublishedNativeSession: (id) => readable.has(id),
     actorKey: () => actor,
   };
-  function connect(
-    options?: NonNullable<ConstructorParameters<typeof NativeZCodeAgentService>[2]>,
-  ) {
+  function connect() {
     const runtime = new SessionRuntime();
     const service = new NativeZCodeAgentService(
       runtime,
       scope === "aireq" ? business : undefined,
       scope === "chat"
-        ? (options ?? {
-            tuiHistory: history,
-            actorKey: () => actor,
-            resolveDirectory: async (directory) => directory,
-          })
+        ? { actorKey: () => actor, discussionDirectory: () => cwd }
         : undefined,
       { engine, store },
     );
@@ -125,10 +117,10 @@ async function fixture(scope: Scope = "chat") {
     readable.add(session.sessionId);
     return { session, target: { ...workspace, sessionId: session.sessionId } };
   }
-  async function parentJournal(name = "parent", tui = false) {
+  async function parentJournal(name = "parent") {
     const nativeId = `native-${name}`;
     const file = await journal(
-      join(tui ? sessions : join(store.root, "omp-sessions", scope), `${name}.jsonl`),
+      join(store.root, "omp-sessions", scope === "chat" ? "discussion" : scope, `${name}.jsonl`),
       { id: nativeId, cwd },
       [
         {
@@ -182,7 +174,10 @@ async function fixture(scope: Scope = "chat") {
     );
   }
   function bindTurn(sessionId: string, turnId: string, root: NativeJournal) {
-    store.set("omp-turn-journal:" + JSON.stringify([scope, sessionId, turnId]), root);
+    store.set(
+      "omp-turn-journal:" + JSON.stringify([scope, sessionId, turnId]),
+      scope === "chat" ? { ...root, file: basename(root.file) } : root,
+    );
   }
   async function snapshot(connection: NativeZCodeAgentService, target: ZCodeAgentSessionTarget) {
     const frames: ConversationTopicWireCandidate[] = [];
@@ -220,24 +215,13 @@ async function fixture(scope: Scope = "chat") {
   };
 }
 
-it("combines an active chat's projected assignments with read-only TUI history and bounds older rows to the selected child", async () => {
+it("reads the selected child's archived rows from an active free discussion's recorded assignment", async () => {
   const f = await fixture();
-  const root = await f.parentJournal("personal", true);
+  const root = await f.parentJournal();
   await f.childJournal(root, "worker-1", { call: "call-1", model: "child-current" });
-  const {
-    directory,
-    file: parentFile,
-    nativeId,
-  } = tuiSummary({
-    ...root,
-    directory: f.cwd,
-    sessionId: "web-parent",
-  });
   const { target, session } = f.parent({
     phase: "running",
     activeTurn: makeActiveTurn("turn-work"),
-    tuiSource: { root: f.sessions, file: parentFile, nativeId },
-    chatDirectory: directory,
     rows: [
       userRow(1, "父对话独有内容"),
       child(2, { agentId: "worker-1", parentToolCallId: "call-1", status: "running" }),
@@ -251,9 +235,10 @@ it("combines an active chat's projected assignments with read-only TUI history a
       }),
       child(5, { agentId: "worker.pool", subagentType: "工作池", actualModel: "pool-model" }),
       child(6, { subagentType: "没有原生 ID 的旧行" }),
-      tool(7, "not-a-personal-assignment"),
+      tool(7, "not-a-discussion-assignment"),
     ],
   });
+  f.bindTurn(target.sessionId, "turn-work", root);
   const roster = await f.service.listConversationSubagentsV4(target);
   expect(roster).toMatchObject([
     {
@@ -328,7 +313,7 @@ it("combines an active chat's projected assignments with read-only TUI history a
   expect(settled?.atLogEpoch).not.toBe(tail.atLogEpoch);
 });
 
-it("keeps reused personal task IDs readable when their old transcripts belong to different native roots", async () => {
+it("keeps reused discussion task IDs readable when their transcripts belong to different native roots", async () => {
   const f = await fixture();
   const prior = await f.parentJournal("prior");
   const current = await f.parentJournal("current");
@@ -395,7 +380,7 @@ it("restores verified child models in the first snapshot and does not rewrite na
     ],
   });
   f.bindTurn(target.sessionId, "turn-work", root);
-  new NativeStorage(f.store, "chat").saveSession(session);
+  new NativeStorage(f.store, "discussion").saveSession(session);
   const logsBefore = await Promise.all([readFile(root.file, "utf8"), readFile(trusted, "utf8")]);
   const reopened = f.connect();
   const before = reopened.runtime.sessions.get(target.sessionId);
@@ -654,7 +639,7 @@ it("keeps rejected subagent input out of both journals and replayable only in th
       (commandId) => ({ sessionId: target.sessionId, commandId }),
     ),
   };
-  new NativeStorage(f.store, "chat").saveSession(session);
+  new NativeStorage(f.store, "discussion").saveSession(session);
   const reopened = f.connect();
   await expect(reopened.service.sendConversationSubagentTextV4(team)).resolves.toEqual(teamAck);
   const { results } = await reopened.service.queryConversationCommandsV4(query);
@@ -665,6 +650,9 @@ it("keeps rejected subagent input out of both journals and replayable only in th
     "unknown",
   ]);
   f.setActor("different-operator");
+  await expect(reopened.service.listConversationSubagentsV4(target)).resolves.toMatchObject([
+    { id: agentId, name: "资料检查", canSend: false },
+  ]);
   const foreign = await reopened.service.queryConversationCommandsV4(query);
   expect(foreign.results.map(({ result }) => result)).toEqual([
     "unknown",
@@ -779,137 +767,16 @@ it.each(["roster", "range"] as const)(
   },
 );
 
-it("opens a previously nonresident TUI worker using recorded Team ownership, not a browser-supplied native ID", async () => {
+it("allows the free discussion command catalog only in the configured discussion workspace", async () => {
   const f = await fixture();
-  const root = await f.parentJournal("team-history", true);
-  const worker = "discoverable-worker";
-  const file = await f.childJournal(root, worker, { model: "terminal-model" });
-  const decoy = await f.childJournal(root, "unassigned", { model: "unassigned-model" });
-  const createdAt = 1_700_000_000_000;
-  const init = {
-    type: "session_init",
-    id: "init",
-    agent: "检查员",
-    timestamp: new Date(createdAt).toISOString(),
-  };
-  const spawn = {
-    type: "custom",
-    id: "spawn",
-    customType: "vibe-session-lifecycle",
-    data: {
-      action: "spawn",
-      version: 1,
-      parentSessionId: root.nativeId,
-      ownerId: "team-owner",
-      id: worker,
-      childSessionFile: `${worker}.jsonl`,
-      agent: init.agent,
-      createdAt,
-    },
-  };
-  const append = (target: string, ...entries: unknown[]) =>
-    appendFile(target, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
-  await Promise.all([
-    append(
-      root.file,
-      { type: "mode_change", id: "team", mode: "vibe", data: { workModeId: "team" } },
-      spawn,
-    ),
-    append(file, init),
-    append(decoy, init),
-  ]);
-  const directories = await f.service.listRecentChatSessions();
-  const sessionId = directories[0]?.sessions[0]?.sessionId;
-  if (!sessionId) throw new Error("Missing TUI parent in recent chats");
-  const target = { workspacePath: f.cwd, sessionId };
-  expect(f.runtime.sessions.has(sessionId)).toBe(false);
-  await expect(
-    f.service.listConversationSubagentsV4({ ...target, workspacePath: f.root }),
-  ).rejects.toThrow(/会话不存在/);
-  expect(f.runtime.sessions.has(sessionId)).toBe(false);
-  const roster = await f.service.listConversationSubagentsV4(target);
-  expect(roster).toMatchObject([
-    {
-      name: "检查员",
-      taskName: worker,
-      actualModel: "terminal-model",
-      canSend: false,
-      status: "unknown",
-      sendDisabledReason: "nativeUnavailable",
-    },
-  ]);
-  const { id } = byName(roster, "检查员");
-  await expect(
-    f.service.conversationSubagentRowsRangeV4({ ...target, agentId: id, limit: 1 }),
-  ).resolves.toMatchObject({ rows: [{ text: "复核依据完毕" }], status: "unknown" });
-  await expect(
-    f.service.conversationSubagentRowsRangeV4({ ...target, agentId: worker, limit: 1 }),
-  ).rejects.toThrow(/会话不存在/);
-  await expect(
-    f.service.sendConversationSubagentTextV4({
-      ...target,
-      agentId: id,
-      commandId: "team-worker-offline",
-      text: "修改状态",
-    }),
-  ).resolves.toMatchObject({ status: "rejected", reasonCode: unavailable });
-});
-
-it("uses a readable journal to authorize a root-external history project, not an ID from a different directory", async () => {
-  const f = await fixture();
-  const root = await f.parentJournal("external-project", true);
-  const blocked = new Error("不属于可选择的工作区");
-  const options = {
-    tuiHistory: f.engine.tuiChatHistory(),
-    actorKey: () => "operator",
-    resolveDirectory: async (_directory: string) => {
-      throw blocked;
-    },
-  };
-  const { service } = f.connect(options);
-  const target = { workspacePath: f.cwd };
-  const directories = await service.listRecentChatSessions();
-  const historyProjectSessionId = directories[0]?.sessions[0]?.sessionId;
-  if (!historyProjectSessionId) throw new Error("Missing external history project");
-  await expect(service.getConversationCommandCatalog(target)).rejects.toBe(blocked);
-  await expect(
-    service.getConversationCommandCatalog({ ...target, historyProjectSessionId: "not-indexed" }),
-  ).rejects.toBe(blocked);
-  await expect(
-    service.getConversationCommandCatalog({
-      ...target,
-      workspacePath: f.root,
-      historyProjectSessionId,
-    }),
-  ).rejects.toBe(blocked);
-  await expect(
-    service.getConversationCommandCatalog({ ...target, historyProjectSessionId }),
-  ).resolves.toMatchObject({ commands: [{ name: "team" }] });
-
-  const { target: existing } = f.parent({ sessionId: "local-web-same-project" });
-  const local = new NativeZCodeAgentService(f.runtime, undefined, options, {
-    store: f.store,
-    engine: f.engine,
-  });
-  await expect(
-    local.getConversationCommandCatalog({ ...target, historyProjectSessionId: existing.sessionId }),
-  ).resolves.toMatchObject({ commands: [{ name: "team" }] });
-  await rm(root.file);
-  await expect(
-    service.getConversationCommandCatalog({ ...target, historyProjectSessionId }),
-  ).rejects.toBe(blocked);
-
-  const discussion = f.connect({
-    actorKey: options.actorKey,
-    discussionDirectory: () => f.cwd,
-  }).service;
-  await expect(discussion.getConversationCommandCatalog({ workspacePath: "." })).resolves.toEqual({
+  await expect(f.service.getConversationCommandCatalog({ workspacePath: "." })).resolves.toEqual({
     commands: [],
   });
-  await expect(
-    discussion.getConversationCommandCatalog({ ...target, historyProjectSessionId }),
-  ).rejects.toThrow(/会话不存在/);
-  await expect(discussion.getConversationCommandCatalog({ workspacePath: f.root })).rejects.toThrow(
+  const { target } = f.parent();
+  const { commands } = await f.service.getConversationCommandCatalog(target);
+  expect(commands.map(({ name }) => name)).toContain("rename");
+  expect(commands.map(({ name }) => name)).not.toContain("team");
+  await expect(f.service.getConversationCommandCatalog({ workspacePath: f.root })).rejects.toThrow(
     /会话不存在/,
   );
 });

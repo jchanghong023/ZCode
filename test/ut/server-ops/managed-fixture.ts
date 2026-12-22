@@ -10,7 +10,7 @@ import { StartupDiagnostics } from "../../../packages/server/src/production/star
 
 // A real listener, exclusive SQLite writer and handoff queue. The background child
 // is a gated local task, not a model or a simulated SDK.
-await runProductCli({ args: Bun.argv.slice(2), product: "aireq", version: "test-management", start: async (deployment) => {
+await runProductCli({ args: Bun.argv.slice(2), version: "test-management", start: async (deployment) => {
   const { root, zone } = deployment;
   if (zone === "red" && existsSync(join(deployment.productRoot!, "red-unavailable"))) {
     throw new Error("red listener unavailable");

@@ -286,7 +286,7 @@ describe("sameJournal", () => {
 
 // ---------- trackOwner ----------
 
-function trackHarness(over: { withRegistry?: boolean; hasTeamWork?: () => boolean } = {}) {
+function trackHarness(over: { withRegistry?: boolean } = {}) {
   const rootPromise = tempDir("track-");
   return rootPromise.then(async (root) => {
     const file = join(root, "parent.jsonl");
@@ -308,7 +308,6 @@ function trackHarness(over: { withRegistry?: boolean; hasTeamWork?: () => boolea
       VibeSessionRegistry: {
         global: () => ({
           ownerScope: (_s: unknown) => ({ ownerId: "owner-1" }),
-          hasActiveWork: over.hasTeamWork ?? (() => false),
         }),
       },
       vibeParentSession: (s: unknown) => s,
@@ -665,7 +664,7 @@ describe("resumeTurn 与 predictAfterTurn", () => {
       "native-1",
     )!;
     const publish = vi.fn();
-    h.subs.predictAfterTurn(owner, publish as never, undefined);
+    h.subs.predictAfterTurn(owner, publish);
     expect(owner.prediction).toBeUndefined();
     expect(publish).not.toHaveBeenCalled();
   });
@@ -681,7 +680,7 @@ describe("resumeTurn 与 predictAfterTurn", () => {
     const session = Object.assign(h.sess.session, { hasPendingWake: true });
     const owner = h.subs.trackOwner(makeTurn(), session, h.busH.bus, h.file, "native-1")!;
     const publish = vi.fn();
-    h.subs.predictAfterTurn(owner, publish, undefined);
+    h.subs.predictAfterTurn(owner, publish);
     await h.subs.finishTurn("key-1", owner, true);
     expect(controllerRequested).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
@@ -886,28 +885,21 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
     expect(hasWork()).toBe(true);
   });
 
-  it("停止前台回复不会取消个人聊天仍在运行的工作池", async () => {
-    const hasTeamWork = vi.fn(() => true);
-    const h = await trackHarness({ hasTeamWork });
-    const turn = makeTurn({ personalChat: true });
-    const owner = h.subs.trackOwner(turn, h.sess.session, h.busH.bus, h.file, "native-1")!;
-    expect(owner.hasTeamWork?.()).toBe(false);
-    expect(hasTeamWork).not.toHaveBeenCalled();
-    h.sess.session.getVibeModeState = () => ({ enabled: true, workModeId: "team" });
+  it("停止自由讨论的前台回复不取消仍在运行的后台作业", async () => {
+    const h = await trackHarness();
+    let hasPendingJob = true;
+    const session = Object.assign(h.sess.session, {
+      hasUnsettledAsyncJobTree: () => hasPendingJob,
+    });
+    const owner = h.subs.trackOwner(makeTurn(), session, h.busH.bus, h.file, "native-1")!;
 
     await h.subs.finishTurn(owner.key, owner, false, true);
-    expect(
-      h.subs.ownsParentWriter("chat", "sess-1", {
-        root: h.root,
-        file: h.file,
-        nativeId: "native-1",
-      }),
-    ).toBe(true);
+    expect([...h.subs.activeTaskKeys()]).toEqual([owner.key]);
     expect(h.sess.dispose).not.toHaveBeenCalled();
 
-    hasTeamWork.mockReturnValue(false);
+    hasPendingJob = false;
     await h.subs.releaseUnusedParent("chat", "sess-1");
-    expect(h.subs.getOwner(owner.key)).toBeUndefined();
+    expect([...h.subs.activeTaskKeys()]).toEqual([]);
     expect(h.sess.dispose).toHaveBeenCalledTimes(1);
   });
 
@@ -981,30 +973,6 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
     expect(subs.getOwner("k-doc")).toBe(doc);
     expect(subs.getOwner("k-other")).toBe(otherSess);
     expect(sess.dispose).toHaveBeenCalledTimes(1);
-  });
-
-  it("ownsParentWriter 仅同 scope/session/nativeId 且 source.file 存在时为 true", async () => {
-    const h = await trackHarness();
-    h.subs.trackOwner(makeTurn(), h.sess.session, h.busH.bus as never, h.file, "native-1");
-    expect(
-      h.subs.ownsParentWriter("chat", "sess-1", { root: "/r", file: h.file, nativeId: "native-1" }),
-    ).toBe(true);
-    expect(
-      h.subs.ownsParentWriter("aireq", "sess-1", {
-        root: "/r",
-        file: h.file,
-        nativeId: "native-1",
-      }),
-    ).toBe(false);
-    expect(
-      h.subs.ownsParentWriter("chat", "sess-2", { root: "/r", file: h.file, nativeId: "native-1" }),
-    ).toBe(false);
-    expect(
-      h.subs.ownsParentWriter("chat", "sess-1", { root: "/r", file: h.file, nativeId: "x" }),
-    ).toBe(false);
-    expect(h.subs.ownsParentWriter("chat", "sess-1", { root: "/r", nativeId: "native-1" })).toBe(
-      false,
-    );
   });
 });
 
@@ -1279,7 +1247,7 @@ describe("observeScoutTool", () => {
   });
 });
 
-describe("scoutAssignment 与 rebindTeamWorkers", () => {
+describe("归属恢复", () => {
   it("scoutAssignment：无记录 undefined；非 running 原样返回；running 无存活 owner 时降为 unknown", async () => {
     const h = await trackHarness();
     expect(h.subs.scoutAssignment("sess-1", "turn-1", "call-1")).toBeUndefined();
@@ -1310,52 +1278,38 @@ describe("scoutAssignment 与 rebindTeamWorkers", () => {
     expect(h.subs.scoutAssignment("sess-1", "turn-1", "call-1")).toBe(running);
   });
 
-  it("rebindTeamWorkers：team 启用且日志归属通过时补齐缺失工作者，已有条目不覆盖", async () => {
-    const h = await trackHarness();
-    const owner = h.subs.trackOwner(
-      makeTurn(),
-      h.sess.session,
-      h.busH.bus as never,
-      h.file,
-      "native-1",
-    )!;
-    const teamEntries = () => [
-      { type: "mode_change", mode: "vibe", data: { workModeId: "team" } },
-      spawnEntry("w7", { cli: "eval", agent: "eval" }),
-      spawnEntry("w8", { cli: "eval", agent: "eval" }),
-    ];
-    h.manager.branch = teamEntries();
-    // vibe 未启用 team 时不补
-    h.subs.rebindTeamWorkers(owner);
-    expect(owner.children.size).toBe(0);
-    (h.sess.session as unknown as { getVibeModeState: () => unknown }).getVibeModeState = () => ({
-      enabled: true,
-      workModeId: "team",
-    });
-    const stem = h.file.slice(0, -".jsonl".length);
-    h.reg.refs.set("w7", makeRef({ id: "w7", sessionFile: join(stem, "w7.jsonl") }));
-    h.reg.refs.set("w8", makeRef({ id: "w8", sessionFile: join(stem, "w8.jsonl") }));
-    owner.children.set("w8", { parentToolCallId: "keep" });
-    h.subs.rebindTeamWorkers(owner);
-    expect(owner.children.get("w7")).toEqual({});
-    expect(owner.children.get("w8")).toEqual({ parentToolCallId: "keep" });
-    // 父日志被切换后不再补
-    owner.children.delete("w7");
-    h.manager.header = { id: "别人" };
-    h.subs.rebindTeamWorkers(owner);
-    expect(owner.children.has("w7")).toBe(false);
+  it("自由讨论恢复原生登记的工作者，但不串用别的根日志或父实例", async () => {
+    const fx = await journalFixture();
+    journalRef(fx);
+    for (const ref of [
+      makeRef({ id: "other-root", sessionFile: fx.childFile, history: { rootSessionId: "foreign" } }),
+      makeRef({ id: "other-instance", sessionFile: fx.childFile, parentSessionKey: "foreign" }),
+    ]) {
+      fx.reg.refs.set(ref.id, ref);
+    }
+    const { owner } = await trackedJournalOwner(fx);
+    expect([...owner.children.keys()]).toEqual(["w1"]);
+    await expect(
+      fx.subs.subagentCapability(
+        targetOf({
+          parentToolCallId: undefined,
+          journal: { file: fx.parentFile, nativeId: "parent-1" },
+        }),
+      ),
+    ).resolves.toMatchObject({ canSend: true });
   });
 });
 
 // ---------- 子日志夹具（capability / transcript / send） ----------
 
-async function journalFixture() {
+async function journalFixture(scope: "discussion" | "aireq" = "discussion") {
   const root = await tempDir("sub-journal-");
-  const parentFile = join(root, "parent.jsonl");
-  const childDir = join(root, "parent");
+  const dir = join(root, "omp-sessions", scope);
+  const parentFile = join(dir, "parent.jsonl");
+  const childDir = join(dir, "parent");
   const childFile = join(childDir, "w1.jsonl");
-  await writeFile(parentFile, "");
   await mkdir(childDir, { recursive: true });
+  await writeFile(parentFile, "");
   await writeFile(childFile, "");
   const parentMgr = makeManager({
     file: parentFile,
@@ -1440,7 +1394,7 @@ const targetOf = (over: Partial<OmpSubagentTarget> = {}): OmpSubagentTarget =>
     scope: "chat",
     sessionId: "sess-1",
     journal: { file: "/unset/parent.jsonl", nativeId: "parent-1" },
-    tui: true,
+    ...(over.scope !== "aireq" && { managedDiscussion: true as const }),
     ...over,
   }) as OmpSubagentTarget;
 
@@ -1629,7 +1583,7 @@ describe("subagentCapability", () => {
   });
 
   it("日志分支 scout：父日志需 spawn 记录，运行中记录投影为 unknown 且只读不挡发送", async () => {
-    const fx = await journalFixture();
+    const fx = await journalFixture("aireq");
     fx.parentMgr.entries = [spawnEntry("w1", { parentSessionId: "parent-1" })];
     const { owner } = await trackedJournalOwner(fx, { scope: "aireq", workMode: "requirements" });
     owner.scouts!.set("w1", {
@@ -2043,7 +1997,7 @@ describe("sendSubagentText", () => {
   });
 
   it("scout 发送：不活跃时 keepWarm，本地输出触发 onScout(scout, true)，只读 ref 亦可发", async () => {
-    const fx = await journalFixture();
+    const fx = await journalFixture("aireq");
     fx.parentMgr.entries = [spawnEntry("w1", { parentSessionId: "parent-1" })];
     const { owner } = await trackedJournalOwner(fx, { scope: "aireq", workMode: "requirements" });
     const scout: ScoutAssignment = {

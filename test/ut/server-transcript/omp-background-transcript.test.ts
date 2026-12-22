@@ -1,9 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { OmpDocumentModeLease } from "../../../packages/server/src/production/omp-discussion-turn.js";
-import {
-  projectTranscript,
-  type OmpTuiMessage,
-} from "../../../packages/server/src/production/tui-chat-history.js";
+import { projectTranscript } from "../../../packages/server/src/production/omp-transcript.js";
+import type { OmpTranscriptMessage } from "../../../packages/server/src/production/omp-transcript-tools.js";
 
 it("keeps the OMP discussion available across sixteen minutes of Scout work", async () => {
   vi.useFakeTimers();
@@ -26,7 +24,7 @@ it("keeps the OMP discussion available across sixteen minutes of Scout work", as
   }
 });
 
-const start: OmpTuiMessage[] = [
+const start: OmpTranscriptMessage[] = [
   { role: "user", content: "Delegate a background task." },
   { role: "assistant", content: [{ type: "toolCall", id: "task-1", name: "task" }] },
   {
@@ -46,14 +44,14 @@ const start: OmpTuiMessage[] = [
   { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Dispatched." }] },
 ];
 
-const delivery = (jobs: unknown[]): OmpTuiMessage => ({
+const delivery = (jobs: unknown[]): OmpTranscriptMessage => ({
   role: "custom",
   customType: "async-result",
   timestamp: 100,
   details: { jobs },
 });
 
-function children(messages: readonly OmpTuiMessage[]) {
+function children(messages: readonly OmpTranscriptMessage[]) {
   return projectTranscript(messages, 1).rows.filter((row) => row.kind === "subagent");
 }
 
@@ -81,7 +79,7 @@ it("重建父会话时保留已确认模型，迟到结果和同名新分配不�
   const late = delivery([
     { type: "task", jobId: "finished", agentId: "finished", status: "failed", model: "configured" },
   ]);
-  const next: OmpTuiMessage[] = [
+  const next: OmpTranscriptMessage[] = [
     { role: "user", content: "Review another task." },
     { role: "assistant", content: [{ type: "toolCall", id: "task-2", name: "task" }] },
     {
@@ -158,7 +156,7 @@ it("工作池只按已绑定的代理恢复批次，排队或错配的回执不�
     status: "unknown" as const,
     createdAt: 10 + index,
   }));
-  const replay = (messages: OmpTuiMessage[]) =>
+  const replay = (messages: OmpTranscriptMessage[]) =>
     projectTranscript([request, ...messages], 1, { workers }).rows.filter(
       (row) => row.kind === "subagent",
     );
@@ -176,8 +174,8 @@ it("工作池只按已绑定的代理恢复批次，排队或错配的回执不�
 });
 
 it("projects live child reasoning and pending tools without interrupting the active turn", () => {
-  const request: OmpTuiMessage = { role: "user", content: "Inspect the evidence." };
-  const partial: OmpTuiMessage = {
+  const request: OmpTranscriptMessage = { role: "user", content: "Inspect the evidence." };
+  const partial: OmpTranscriptMessage = {
     role: "assistant",
     content: [{ type: "thinking", thinking: "Checking the evidence." }],
   };
@@ -196,7 +194,7 @@ it("projects live child reasoning and pending tools without interrupting the act
     ]),
   );
 
-  const invocation: OmpTuiMessage = {
+  const invocation: OmpTranscriptMessage = {
     role: "assistant",
     stopReason: "toolUse",
     content: [

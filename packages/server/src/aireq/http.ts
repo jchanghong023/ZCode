@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { Emitter, type ISocket } from "@zcode/rpc";
 import {
   IBroadcastService, IFileService, IModelSelectionService, IProjectService, ISettingService,
-  IZCodeAgentService, WEB_MODEL_SELECTION_METHODS, type ServiceCollection, type ServiceExposurePolicy,
+  IZCodeAgentService, CHAT_MODEL_METHODS, WEB_MODEL_SELECTION_METHODS, type ServiceCollection, type ServiceExposurePolicy,
   type WebBroadcastMessage, type WebBroadcastService, type WebProjectService, type SessionModelService,
 } from "@zcode/services";
 import { IAIReqService, type AIReqIdentity } from "@zcode/services/aireq";
@@ -56,7 +56,7 @@ const discussionExposure: ServiceExposurePolicy = {
   allowedMembers: new Map([
     publicService(IFileService, ["searchWorkspaceFiles"]),
     publicService(IProjectService, ["readTree"]),
-    publicService(IModelSelectionService, [...WEB_MODEL_SELECTION_METHODS, "getModelLevels"]),
+    publicService(IModelSelectionService, CHAT_MODEL_METHODS),
     publicService(IZCodeAgentService, WEB_CHAT_AGENT_METHODS, FREE_DISCUSSION_AGENT_EVENTS),
   ]),
 };

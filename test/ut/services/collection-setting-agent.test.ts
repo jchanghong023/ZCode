@@ -15,7 +15,6 @@ import {
   FREE_DISCUSSION_PROTOCOL,
   WEB_AIREQ_AGENT_EVENTS,
   WEB_AIREQ_AGENT_METHODS,
-  WEB_CHAT_AGENT_EVENTS,
   WEB_CHAT_AGENT_METHODS,
   zcodeAgentSendSubagentTextParamsSchema,
 } from "../../../packages/services/src/zcode-agent/zcodeAgent.js";
@@ -202,15 +201,14 @@ describe("isEffectiveDevelopmentNodeEnv", () => {
 });
 
 describe("Web Agent 方法/事件清单", () => {
-  it("AIReq 清单含最近讨论与 Skill 目录，不含 Chat 专属最近会话能力", () => {
+  it("工作台清单含最近讨论与 Skill 目录，不含自由讨论的最近会话能力", () => {
     expect(WEB_AIREQ_AGENT_METHODS).toContain("listRecentAIReqDiscussions");
     expect(WEB_AIREQ_AGENT_METHODS).toContain("getSkillReferenceCatalog");
     expect(WEB_AIREQ_AGENT_METHODS).toContain("sendConversationCommandV4");
     expect(WEB_AIREQ_AGENT_METHODS).not.toContain("listRecentChatSessions");
-    expect(WEB_AIREQ_AGENT_METHODS).not.toContain("onDynamicChatTurnState");
   });
 
-  it("Chat 清单含最近会话与附件，不含 AIReq 讨论能力；两清单共有同一组会话通道", () => {
+  it("自由讨论含最近会话与附件，不含工作台讨论能力；两清单共有同一组会话通道", () => {
     expect(WEB_CHAT_AGENT_METHODS).toContain("listRecentChatSessions");
     expect(WEB_CHAT_AGENT_METHODS).toContain("attachmentBeginV4");
     expect(WEB_CHAT_AGENT_METHODS).not.toContain("listRecentAIReqDiscussions");
@@ -228,13 +226,11 @@ describe("Web Agent 方法/事件清单", () => {
       expect(new Set(list).size).toBe(list.length);
     }
     expect(WEB_AIREQ_AGENT_EVENTS).toEqual(["onDynamicConversationFrame"]);
-    expect(WEB_CHAT_AGENT_EVENTS).toContain("onDynamicConversationFrame");
-    expect(WEB_CHAT_AGENT_EVENTS).toContain("onDynamicChatTurnState");
     expect(FREE_DISCUSSION_AGENT_EVENTS).toEqual([
       ...WEB_AIREQ_AGENT_EVENTS,
       "onDynamicFreeDiscussionChanged",
     ]);
-    for (const ev of [...WEB_CHAT_AGENT_EVENTS, ...FREE_DISCUSSION_AGENT_EVENTS]) {
+    for (const ev of FREE_DISCUSSION_AGENT_EVENTS) {
       expect(WEB_AIREQ_AGENT_METHODS).not.toContain(ev);
       expect(WEB_CHAT_AGENT_METHODS).not.toContain(ev);
     }

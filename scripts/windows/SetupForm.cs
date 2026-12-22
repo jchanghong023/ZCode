@@ -163,7 +163,7 @@ internal sealed class SetupForm : Form
     {
         var maintenance = installed != null;
         var uninstall = IsUninstall();
-        modeLabel.Visible = modes.Visible = SetupEngine.IsAIReq && !maintenance && hasPayload;
+        modeLabel.Visible = modes.Visible = !maintenance && hasPayload;
         operationLabel.Visible = operations.Visible = maintenance;
         stopLabel.Visible = stopOptions.Visible = maintenance;
         purge.Visible = uninstall;
@@ -195,7 +195,7 @@ internal sealed class SetupForm : Form
         var request = new SetupRequest {
             Command = installed == null ? "install" : uninstall ? "uninstall" : installed.version == SetupBuild.Version ? "repair" : "upgrade",
             Root = dataRoot.Text,
-            Mode = SetupEngine.IsAIReq && installed == null ? modes.SelectedIndex == 1 ? "home" : "company" : null,
+            Mode = installed == null ? modes.SelectedIndex == 1 ? "home" : "company" : null,
             StopOption = installed == null ? null : force ? "--force" : stopOptions.SelectedIndex == 1 ? "--wait" : null,
             Purge = purgeData,
         };

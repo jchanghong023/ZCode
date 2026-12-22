@@ -13,7 +13,6 @@ import type {
   QueueItem,
   ReturnedConversationInput,
   RoleModels,
-  SessionConfigState,
   SessionMetaState,
   SessionPhase,
   SessionUsageState,
@@ -21,7 +20,6 @@ import type {
 } from "@zcode/shared/zcode-protocol-v4";
 
 import type { AIReqNativeReviewWork } from "../aireq/contract.js";
-import type { TuiChatSource } from "../production/tui-chat-history.js";
 
 export type WorkspaceRef = { workspacePath: string; workspaceIdentity?: string };
 
@@ -66,12 +64,8 @@ export interface SessionRecord {
   draftCreatorActor?: string;
   /** 独立聊天的归组目录，服务端解析路径别名后保存。 */
   chatDirectory?: string;
-  /** 本机个人聊天绑定的 OMP 配置根、原生日志和已投影版本。 */
-  tuiSource?: TuiChatSource;
   /** 首次初始化时冻结的可引用技能；目录更新不能泄漏进既有会话。 */
   skills: SkillSummary[];
-  /** 历史打开时探测失败，下一次命令目录读取可重新初始化技能。 */
-  chatSkillsUnavailable?: true;
   logEpoch: string;
   historyReset?: true;
   /** topic 帧水位；(fromSeq, toSeq] 记账。 */
@@ -94,8 +88,6 @@ export interface SessionRecord {
   composerPrediction?: { turnId: string; choices: string[] };
   lastError?: SessionErrorInfo;
   nativeBindingApplied?: boolean;
-  /** OMP 最近一次进入团队模式的日志条目，用于区分同一会话的不同团队。 */
-  teamEntryId?: string;
   /** 显式选择覆盖会话的初始模型。 */
   explicitModelSelection?: boolean;
   /** 用户明确恢复目录默认，不再从同一原生日志继承过去执行所用的模型。 */
@@ -109,7 +101,6 @@ export interface SessionRecord {
     followupMode: "queue" | "guide";
     mode: string;
     roleModels?: RoleModels;
-    team?: SessionConfigState["team"];
     modelSelection?: {
       providerId: string;
       modelId: string;
@@ -159,7 +150,7 @@ export function projectSessionQueue(session: SessionRecord): QueueState {
   };
 }
 
-export function projectSessionConfig(session: SessionRecord): SessionConfigState {
+export function projectSessionConfig(session: SessionRecord): ConversationSnapshot["config"] {
   if (session.explicitModelSelection) return { ...session.config, modelOverridden: true };
   if (session.useChatDefaultModel) return { ...session.config, modelOverridden: false };
   return session.config;

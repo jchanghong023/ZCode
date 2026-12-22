@@ -243,21 +243,6 @@ describe("assistantText 行", () => {
     expect(platform.clipboard).toEqual(["第一段\n\n最后一段"]);
   });
 
-  it("远控紧凑模式操作栏常显，桌面端默认靠悬停显隐", () => {
-    const row = text({ rowId: 59, text: "答" });
-    const desktop = renderWith(<ConversationRowView row={row} context={makeContext()} />);
-    expect(
-      desktop.container.querySelector('[data-v4-message-actions="assistant"]')?.className,
-    ).toContain("opacity-0");
-    const remote = renderWith(
-      <ConversationRowView row={row} context={makeContext({ compactForRemoteControl: true })} />,
-    );
-    const cls =
-      remote.container.querySelector('[data-v4-message-actions="assistant"]')?.className ?? "";
-    expect(cls).toContain("opacity-100");
-    expect(cls).not.toContain("opacity-0");
-  });
-
   it("Website 预览卡显示标题，点击交给宿主打开浏览器；空卡数组不渲染卡片区", async () => {
     const onOpenBrowserUrl = vi.fn();
     const withCard = render(
@@ -1263,14 +1248,4 @@ describe("userInput 行", () => {
     expect(container.querySelector('[role="button"][aria-label="打开图片预览"]')).toBeNull();
   });
 
-  it("远控模式下用户复制入口常显", () => {
-    const remote = renderWith(
-      <ConversationRowView
-        row={user({ rowId: 161, text: "远控的问题" })}
-        context={makeContext({ compactForRemoteControl: true })}
-      />,
-    );
-    const cls = remote.container.querySelector('[data-v4-message-actions="user"]')?.className ?? "";
-    expect(cls).toContain("opacity-100");
-  });
 });

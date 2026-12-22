@@ -21,24 +21,6 @@ export function liveOmpMode(session: Session): string | undefined {
   return vibe?.enabled ? (vibe.workModeId ?? "vibe") : undefined;
 }
 
-export function liveOmpTeamEnabled(session: Session): boolean {
-  const vibe = session.getVibeModeState();
-  return vibe?.enabled === true && vibe.workModeId === "team";
-}
-
-export function savedOmpTeam(manager: OmpSessionManager): { enabled: boolean; entryId?: string } {
-  let latest: string | undefined;
-  const branch = manager.getBranchView();
-  for (let index = branch.length - 1; index >= 0; index--) {
-    const change = branch[index];
-    if (change?.type !== "mode_change") continue;
-    if (change.mode === "vibe" && change.data?.workModeId === "team")
-      return { enabled: latest === undefined, entryId: latest ?? change.id };
-    latest ??= change.id;
-  }
-  return { enabled: false };
-}
-
 export function savedOmpMode(manager: OmpSessionManager): string | undefined {
   const branch = manager.getBranchView();
   for (let index = branch.length - 1; index >= 0; index--) {

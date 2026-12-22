@@ -15,15 +15,11 @@ import type { SdkModules } from "./omp-sdk.js";
 import { startServiceLogs } from "./service-logs.js";
 import { StartupDiagnostics, StartupError } from "./startup-diagnostics.js";
 
-export type HostProduct = NonNullable<Deployment["product"]>;
-export type ProductDeployment = Deployment & { product: HostProduct };
-
 export interface ProductionOptions {
   sdk: () => Promise<SdkModules>;
   staticRoot?: string | ReadonlyMap<string, string>;
   args?: string[];
   deployment?: Deployment;
-  product?: HostProduct;
   singlePort?: boolean;
   serviceHelp?: string;
   startup?: StartupDiagnostics;
@@ -46,7 +42,7 @@ interface HostAssembly {
 }
 
 interface HostContext {
-  config: ProductDeployment;
+  config: Deployment;
   sdk: SdkModules;
   startup: StartupDiagnostics;
   http: Omit<HttpServerOptions, "downloadPublishedFile" | "previewPublishedFile">;
@@ -55,7 +51,7 @@ interface HostContext {
 }
 
 export interface HostDefinition {
-  configure?(config: ProductDeployment): void;
+  configure(config: Deployment): void;
   assemble(context: HostContext): Promise<HostAssembly>;
 }
 
@@ -77,13 +73,9 @@ function accessAddresses(host: string, port: number) {
 
 export async function runProduction(
   options: ProductionOptions,
-  loadHost: (product: HostProduct) => HostDefinition | Promise<HostDefinition>,
-  fixedProduct?: HostProduct,
+  definition: HostDefinition,
 ): Promise<ProductRuntime | undefined> {
-  const startup = options.startup ?? new StartupDiagnostics(
-    options.singlePort ? "offline" : "source-api", undefined,
-    { product: fixedProduct ?? options.product ?? options.deployment?.product },
-  );
+  const startup = options.startup ?? new StartupDiagnostics(options.singlePort ? "offline" : "source-api");
   const cleanup: Cleanup[] = [];
   const finish = async () => {
     const errors: unknown[] = [];
@@ -104,45 +96,25 @@ export async function runProduction(
     startup.stage = "config";
     const args = options.args ?? process.argv.slice(2);
     const parsed = options.deployment ? undefined : parseDeploymentArgs(args);
-    const product = fixedProduct ?? options.product ?? options.deployment?.product ?? parsed?.product;
-    startup.setContext({ product });
     if (parsed?.help) {
-      const usage = singlePort ? `${product ?? "aireq"} ${offlineHelp}` : productionHelp;
+      const usage = singlePort ? `aireq ${offlineHelp}` : productionHelp;
       process.stdout.write(serviceHelp ? `${serviceHelp}\n${usage}\n` : `${usage}\n`);
       return;
     }
-    const deployment = options.deployment ?? await resolveDeployment(
-      args, singlePort ? "offline" : "prod", base, product,
-      (context) => startup.setContext(context),
+    const config = options.deployment ?? await resolveDeployment(
+      args, singlePort ? "offline" : "prod", base, (context) => startup.setContext(context),
     );
-    const selected = product ?? deployment.product ?? "aireq";
-    if ((deployment.product && deployment.product !== selected) ||
-        (options.product && options.product !== selected)) {
-      throw new StartupError("invalid-configuration", "启动入口与部署配置的产品不匹配。");
-    }
-    const config: ProductDeployment = { ...deployment, product: selected };
-    const diagnosticContext = {
-      product: config.product,
-      zone: config.product === "aireq" ? config.zone : undefined,
-      productRoot: config.productRoot,
-    };
+    const diagnosticContext = { zone: config.zone, productRoot: config.productRoot };
     startup.setContext(diagnosticContext);
-    if (config.productRoot) {
-      await assertStartupSafe({
-        product: config.product,
-        zone: diagnosticContext.zone,
-        productRoot: config.productRoot,
-      });
-    }
+    if (config.productRoot) await assertStartupSafe({ productRoot: config.productRoot });
     const mode = singlePort ? "offline" : config.developmentRoot ? "dev" : "prod";
     // 内部 --config 也用于仅启动 API 的隔离验收；正式源码启动默认使用该产品自己的网页。
     const staticRoot = options.staticRoot ??
       (mode === "prod" && !options.deployment && !parsed?.config
-        ? join(base, "packages", "web", "dist", config.product)
+        ? join(base, "packages", "web", "dist", "aireq")
         : undefined);
     if (typeof staticRoot === "string" && !await Bun.file(join(staticRoot, "index.html")).exists()) {
-      const target = config.product === "aireq" ? "aireq" : "chat";
-      throw new StartupError("invalid-configuration", `缺少网页资源，请先运行 bun run build:web:${target}。`);
+      throw new StartupError("invalid-configuration", "缺少网页资源，请先运行 bun run build:web。");
     }
     startup.stage = "dirs";
     await prepareDirectories(config);
@@ -158,10 +130,9 @@ export async function runProduction(
     delete process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"];
     if (config.profile !== undefined) process.env["OMP_PROFILE"] = config.profile;
     startup.stage = "services";
-    const definition = await loadHost(config.product);
-    definition.configure?.(config);
+    definition.configure(config);
     startup.stage = "sdk";
-    logger.info(undefined, "正在准备 OMP SDK", { mode, product: config.product, zone: diagnosticContext.zone });
+    logger.info(undefined, "正在准备 OMP SDK", { mode, product: "aireq", zone: config.zone });
     const sdk = await options.sdk();
     let draining = false;
     const host = await definition.assemble({
@@ -181,8 +152,7 @@ export async function runProduction(
     const addresses = accessAddresses(config.host, webPort);
     startup.stage = "notify";
     logger.info(undefined, "Web 服务已启动", {
-      product: config.product, zone: diagnosticContext.zone, port: host.port, webPort,
-      ...(config.product === "aireq" && { cloud: config.cloud }),
+      product: "aireq", zone: config.zone, port: host.port, webPort, cloud: config.cloud,
     });
     function beginDrain() {
       if (draining) return;

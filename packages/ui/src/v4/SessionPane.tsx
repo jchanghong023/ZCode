@@ -260,7 +260,7 @@ export interface SessionPaneProps {
   workspacePath: string;
   workspaceIdentity?: string;
   remoteSessionId?: string | null;
-  /** Prompt 模板埋点当前仅覆盖 Desktop；Web / 手机远控保留 UI 行为但不触发该事件。 */
+  /** Web 保留提示词模板交互，不发送桌面模板遥测事件。 */
   isDesktop?: boolean;
   provider?: ZCodeProvider;
   onSessionCreated?: (sessionId: string, origin?: "draft-promotion") => void;
@@ -345,7 +345,7 @@ function BoundSessionModelControl({
   model,
   thought,
   ...picker
-}: Omit<ChatLevelPickerProps, "open" | "close" | "mode"> & {
+}: Omit<ChatLevelPickerProps, "open" | "close"> & {
   label: string;
   model?: string;
   thought?: string;
@@ -372,7 +372,7 @@ function BoundSessionModelControl({
           {label}
         </Button>
       </ControlHintTooltip>
-      <ChatLevelPicker {...picker} open={open} close={close} mode="dialog" />
+      <ChatLevelPicker {...picker} open={open} close={close} />
     </>
   );
 }

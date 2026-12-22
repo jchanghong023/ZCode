@@ -3,7 +3,7 @@ import { ServiceCollection } from "@zcode/services";
 import { setServiceLogWriter, type ServiceLogLevel } from "@zcode/services/logger";
 import { AIREQ_ROLE_ADMINISTRATOR } from "@zcode/services/aireq";
 import { createAIReqHttpServer } from "../../../packages/server/src/aireq/http.js";
-import { createChatHttpServer } from "../../../packages/server/src/chat/http.js";
+import { FREE_DISCUSSION_PROTOCOL } from "@zcode/services/zcode-agent";
 import { configureAIReqAdministrators } from "../../../packages/server/src/aireq/system-allowlist.js";
 
 const page = "123e4567-e89b-42d3-a456-426614174000";
@@ -30,7 +30,6 @@ interface Listener {
   };
 }
 let listener: Listener;
-let chatListener: Listener;
 const logs: { level: ServiceLogLevel; args: unknown[] }[] = [];
 
 beforeEach(() => {
@@ -50,14 +49,6 @@ beforeEach(() => {
       previewPublishedFile: async () => undefined,
       webProxyToken: "test-only-proxy-value",
     });
-    const teamListener = listener;
-    createChatHttpServer(new ServiceCollection(), {
-      port: 0,
-      downloadPublishedFile: async () => undefined,
-      previewPublishedFile: async () => undefined,
-    });
-    chatListener = listener;
-    listener = teamListener;
   } finally {
     Bun.serve = serve;
   }
@@ -99,7 +90,7 @@ it("projects browser connection reports, dropping private properties and unrecog
     privateUrl: "private-marker",
   });
   await report({
-    surface: "chat",
+    surface: "aireq",
     phase: "initial",
     status: "denied",
     clientId: client,
@@ -132,7 +123,7 @@ it("projects browser connection reports, dropping private properties and unrecog
       level: "warn",
       args: [
         "Browser connection diagnostic",
-        { surface: "chat", phase: "initial", status: "denied", clientId: client },
+        { surface: "aireq", phase: "initial", status: "denied", clientId: client },
       ],
     },
     {
@@ -148,7 +139,7 @@ it("projects browser connection reports, dropping private properties and unrecog
 
 it("acknowledges but never logs malformed or misgrouped browser reports", async () => {
   const close = {
-    surface: "chat",
+    surface: "discussion",
     phase: "close",
     status: "abnormal",
     closeCode: 1002,
@@ -178,7 +169,7 @@ it("acknowledges but never logs malformed or misgrouped browser reports", async 
 it("deduplicates by case-insensitive page, surface and phase within one window", async () => {
   const now = vi.spyOn(Date, "now").mockReturnValue(1000);
   const initial = {
-    surface: "chat",
+    surface: "aireq",
     phase: "initial",
     status: "failed",
     pageId: page,
@@ -191,9 +182,9 @@ it("deduplicates by case-insensitive page, surface and phase within one window",
   now.mockReturnValue(60_999);
   await report(initial);
   expect(logs.map(({ args }) => args[1])).toEqual([
-    expect.objectContaining({ surface: "chat", phase: "initial", status: "failed" }),
+    expect.objectContaining({ surface: "aireq", phase: "initial", status: "failed" }),
     expect.objectContaining({ surface: "discussion", phase: "initial" }),
-    expect.objectContaining({ surface: "chat", phase: "reconnect" }),
+    expect.objectContaining({ surface: "aireq", phase: "reconnect" }),
   ]);
   now.mockReturnValue(61_000);
   await report(initial);
@@ -203,7 +194,7 @@ it("deduplicates by case-insensitive page, surface and phase within one window",
 it("caps diagnostic logs across distinct pages and resumes after the window expires", async () => {
   const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
   const makeReport = (n: number) => ({
-    surface: "chat",
+    surface: "discussion",
     phase: "startup",
     status: "failed",
     pageId: `00000000-0000-0000-0000-${n.toString(16).padStart(12, "0")}`,
@@ -298,20 +289,19 @@ it.each([
 );
 
 it.each([
-  { url: wsUrl(AIREQ_ROLE_ADMINISTRATOR), surface: "aireq" },
-  { url: `${address}/ws/chat?clientId=${page}`, surface: "chat" },
+  { surface: "aireq", protocol: undefined },
+  { surface: "discussion", protocol: FREE_DISCUSSION_PROTOCOL },
 ])(
   "logs unsuccessful $surface upgrade attempts but not ordinary HTTP requests",
-  async ({ url, surface }) => {
-    const server = surface === "chat" ? chatListener : listener;
+  async ({ surface, protocol }) => {
+    const url = wsUrl(AIREQ_ROLE_ADMINISTRATOR);
+    const headers = new Headers(protocol ? { "Sec-WebSocket-Protocol": protocol } : undefined);
     const peer = { requestIP: () => undefined, upgrade: () => false };
-    const plain = await server.fetch(new Request(url), peer);
+    const plain = await listener.fetch(new Request(url, { headers }), peer);
     expect(plain.status).toBe(400);
     expect(logs).toEqual([]);
-    const response = await server.fetch(
-      new Request(url, { headers: { Upgrade: "websocket" } }),
-      peer,
-    );
+    headers.set("Upgrade", "websocket");
+    const response = await listener.fetch(new Request(url, { headers }), peer);
     expect(response.status).toBe(400);
     expect(await response.text()).toBe("WebSocket upgrade required");
     expect(logs).toEqual([
@@ -355,24 +345,27 @@ it("rejects an account that loses admission in between the upgrade and socket op
   ]);
 });
 
-it("closes an accepted chat socket when required services are missing and logs abnormal closures", async () => {
+it("closes an accepted discussion socket when required services are missing and logs abnormal closures", async () => {
   const peer: Peer = { data: undefined, close: vi.fn() };
-  await chatListener.fetch(new Request(`${address}/ws/chat?clientId=${page}`), {
+  await listener.fetch(new Request(wsUrl(AIREQ_ROLE_ADMINISTRATOR), {
+    headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": FREE_DISCUSSION_PROTOCOL },
+  }), {
+    requestIP: () => undefined,
     upgrade(_request: Request, { data }: Upgrade) {
       peer.data = data;
       return true;
     },
   });
-  chatListener.websocket.open(peer);
+  listener.websocket.open(peer);
   expect(peer.close).toHaveBeenCalledExactlyOnceWith(1011, "Connection setup failed");
-  chatListener.websocket.close(peer, 1011);
+  listener.websocket.close(peer, 1011);
   expect(logs).toEqual([
     {
       level: "error",
       args: [
         "WebSocket failure",
         expect.objectContaining({
-          surface: "chat",
+          surface: "discussion",
           stage: "setup",
           reason: "service_not_registered",
         }),
@@ -382,7 +375,7 @@ it("closes an accepted chat socket when required services are missing and logs a
       level: "warn",
       args: [
         "WebSocket failure",
-        expect.objectContaining({ surface: "chat", stage: "close", closeCode: 1011 }),
+        expect.objectContaining({ surface: "discussion", stage: "close", closeCode: 1011 }),
       ],
     },
   ]);

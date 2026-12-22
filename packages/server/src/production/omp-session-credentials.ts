@@ -1,4 +1,3 @@
-import { openOmpAuthStorage } from "./omp-provider-usage.js";
 import { disposeOmpSession } from "./omp-runtime-observations.js";
 import type { OmpAuthStorage, OmpRoleSettings, SdkModules, Session } from "./omp-sdk.js";
 
@@ -16,7 +15,7 @@ export async function createOmpSessionWithCredentials<T extends { session: Sessi
   let authStorage: OmpAuthStorage | undefined;
   if (sdk.discoverAuthStorage) {
     options.setStage("open-credentials");
-    authStorage = await openOmpAuthStorage(sdk, options.cwd, options.settings);
+    authStorage = await sdk.discoverAuthStorage(undefined, { cwd: options.cwd, settings: options.settings });
   }
   options.setStage("create-session");
   let created: T | undefined;

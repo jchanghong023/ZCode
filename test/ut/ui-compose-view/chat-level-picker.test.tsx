@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  ModelLevelChoice,
-  ModelLevelsView,
-  WebModelSelectionService,
-} from "../../../packages/services/src/index.js";
-import { ChatLevelPicker, DefaultModels } from "../../../packages/ui/src/v4/ChatLevelPicker.js";
+import type { ModelLevelChoice, ModelLevelsView } from "../../../packages/services/src/index.js";
+import { ChatLevelPicker } from "../../../packages/ui/src/v4/ChatLevelPicker.js";
 import { render } from "../support/render.js";
 
 const CHOICE: ModelLevelChoice = { providerId: "omp", modelId: "gpt-5", thought: "high" };
@@ -491,82 +487,4 @@ describe("ChatLevelPicker loading", () => {
     );
   });
 
-  it("renders the sheet variant with a drag handle in sheet mode at list level", () => {
-    render(
-      <ChatLevelPicker
-        open
-        scopeKey="s1"
-        close={vi.fn()}
-        mode="sheet"
-        initialView={VIEW}
-        overridden={() => false}
-        apply={vi.fn()}
-      />,
-    );
-    const dialog = dialogEl();
-    expect(dialog.className).toContain("level-sheet");
-    expect(dialog.querySelector(".level-handle")).toBeTruthy();
-  });
-});
-
-describe("DefaultModels", () => {
-  function fakeService(
-    overrides: Partial<WebModelSelectionService> = {},
-  ): WebModelSelectionService {
-    return {
-      getModelLevels: vi.fn().mockResolvedValue(VIEW),
-      setModelLevel: vi.fn().mockResolvedValue({ ...VIEW, revision: "rev-2" }),
-      getSessionModelLevels: vi.fn(),
-      getProviderUsage: vi.fn(),
-      getView: vi.fn(),
-      ...overrides,
-    };
-  }
-
-  it("loads through the service, groups extra roles, and writes with the current revision", async () => {
-    const service = fakeService();
-    render(
-      <DefaultModels service={service} close={vi.fn()} connectionSettings={<p>连接设置内容</p>} />,
-    );
-    await flush();
-    expect(service.getModelLevels).toHaveBeenCalledTimes(1);
-    const dialog = dialogEl();
-    expect(dialog.getAttribute("aria-label")).toBe("默认模型");
-    expect(dialog.textContent).toContain("同一运行账号共享");
-    expect(dialog.textContent).toContain("专用角色");
-    expect(dialog.textContent).toContain("自定义角色");
-    expect(byLabel("reviewer")).toBeTruthy();
-    expect(byLabel("planner").textContent).toContain("暂无法确定");
-    expect(dialog.textContent).toContain("连接设置内容");
-
-    click(byLabel("default"));
-    await flush();
-    click(byLabel("zai/glm-5"));
-    await flush();
-    expect(service.setModelLevel).toHaveBeenCalledWith({
-      revision: "rev-1",
-      role: "default",
-      selection: { providerId: "zai", modelId: "glm-5", thought: "default" },
-    });
-  });
-
-  it("without a service shows the unavailable status and no rows", async () => {
-    render(<DefaultModels close={vi.fn()} />);
-    await flush();
-    expect(document.body.textContent).toContain("连接暂不可用，重连后将读取最新配置。");
-    expect(document.querySelector(".level-row")).toBeNull();
-  });
-
-  it("shows a Chinese service rejection in the alert", async () => {
-    const service = fakeService({
-      setModelLevel: vi.fn().mockRejectedValue(new Error("供应商配置冲突")),
-    });
-    render(<DefaultModels service={service} close={vi.fn()} />);
-    await flush();
-    click(byLabel("default"));
-    await flush();
-    click(byLabel("zai/glm-5"));
-    await flush();
-    expect(document.querySelector('[role="alert"]')!.textContent).toContain("供应商配置冲突");
-  });
 });

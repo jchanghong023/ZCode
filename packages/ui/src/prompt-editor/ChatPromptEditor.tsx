@@ -1,7 +1,7 @@
 /* oxlint-disable eslint(max-lines) -- 输入壳同时收口 Lexical 同步和工具栏插槽。 */
 // 输入展示壳：纯 props 组件、无 store/协议依赖；mention 面板通过 enableMentionPanel 透传。
 import type { KeyboardEventHandler, FormEventHandler, MutableRefObject, ReactNode } from "react";
-import type { PromptMentionSources, SessionOpenTarget } from "@/mentions/mentionTypes.js";
+import type { PromptMentionSources } from "@/mentions/mentionTypes.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TID_CHAT_SEND_BUTTON } from "@zcode/shared/test-ids";
 import { ArrowUpIcon, XIcon } from "lucide-react";
@@ -85,7 +85,6 @@ export function ChatPromptEditor({
   enableAtMentionPanel,
   enableSlashCommandPanel,
   mentionSources,
-  onOpenSession,
 }: {
   workspacePath: string;
   workspaceIdentity?: string;
@@ -150,8 +149,6 @@ export function ChatPromptEditor({
   enableAtMentionPanel?: boolean;
   enableSlashCommandPanel?: boolean;
   mentionSources?: PromptMentionSources;
-  /** 独立 /chat 显式打开会话候选的回调；不传时候选只插入。 */
-  onOpenSession?: (target: SessionOpenTarget) => void;
 }) {
   const { intl } = useZCodeIntl();
   const toolbarRef = useComposerToolbarFit();
@@ -363,7 +360,6 @@ export function ChatPromptEditor({
         enableAtMentionPanel={enableAtMentionPanel}
         enableSlashCommandPanel={enableSlashCommandPanel}
         mentionSources={mentionSources}
-        onOpenSession={onOpenSession}
       />
     </div>
   );

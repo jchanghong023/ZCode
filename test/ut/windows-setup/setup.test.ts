@@ -2,7 +2,7 @@ import { copyFile, mkdir, mkdtemp, open, readdir, readFile, rm, symlink, writeFi
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
-import { buildWindowsInstaller, type WindowsInstallerOptions } from "../../../scripts/windows/setup.js";
+import { buildWindowsInstaller } from "../../../scripts/windows/setup.js";
 
 const windows = process.platform === "win32" && process.arch === "x64";
 const setup = resolve(import.meta.dir, "../../../scripts/windows");
@@ -11,7 +11,6 @@ const harnessSource = join(import.meta.dir, "SetupHarness.cs");
 const suppressRealRoots = {
   ...process.env,
   AIREQ_CONFIG_ROOT: undefined,
-  OMP_CHAT_CONFIG_ROOT: undefined,
   OMP_CONFIG_ROOT: undefined,
 };
 
@@ -40,20 +39,19 @@ async function sdkFixture(directory: string) {
 async function bundle(
   sandbox: string,
   fixture: string,
-  product: WindowsInstallerOptions["product"],
   version: string,
   behavior = version,
 ) {
   const sourceDir = join(sandbox, "payload " + version);
   await mkdir(sourceDir);
   await Promise.all([
-    copyFile(fixture, join(sourceDir, `${product}.exe`)),
-    copyFile(fixture, join(sourceDir, `${product}-manager.exe`)),
+    copyFile(fixture, join(sourceDir, "aireq.exe")),
+    copyFile(fixture, join(sourceDir, "aireq-manager.exe")),
     writeFile(join(sourceDir, "behavior.txt"), behavior),
-    writeFile(join(sourceDir, "release.json"), JSON.stringify({ product, version, dataFormatVersion: 1 })),
+    writeFile(join(sourceDir, "release.json"), JSON.stringify({ product: "aireq", version, dataFormatVersion: 1 })),
   ]);
-  const output = join(sandbox, `${product}-${version}-setup.exe`);
-  await buildWindowsInstaller({ product, version, sourceDir, output });
+  const output = join(sandbox, `aireq-${version}-setup.exe`);
+  await buildWindowsInstaller({ version, sourceDir, output });
   return output;
 }
 
@@ -63,10 +61,10 @@ async function invoke(sandbox: string, ...command: string[]) {
   return { exit, stdout: JSON.parse(stdout) as Record<string, unknown>, stderr };
 }
 
-async function transactionHarness(sandbox: string, product: string, version: string) {
+async function transactionHarness(sandbox: string, version: string) {
   const output = join(sandbox, `transaction-${version}.exe`);
   const metadata = join(sandbox, `build-${version}.cs`);
-  await writeFile(metadata, `internal static class SetupBuild { internal const string Product = ${JSON.stringify(product)}; internal const string Version = ${JSON.stringify(version)}; }`);
+  await writeFile(metadata, `internal static class SetupBuild { internal const string Product = "aireq"; internal const string Version = ${JSON.stringify(version)}; }`);
   await compile(sandbox, output, [
     "/main:SetupHarness", "/codepage:65001",
     ...["System.Drawing", "System.Windows.Forms", "System.IO.Compression", "System.Web.Extensions"].map((name) => `/reference:${name}.dll`),
@@ -77,12 +75,12 @@ async function transactionHarness(sandbox: string, product: string, version: str
 }
 
 it.skipIf(!windows)("delivers one Windows GUI executable with a capturable CLI, licenses and a checked offline payload", async () => {
-  const sandbox = await mkdtemp(join(tmpdir(), "omp setup protocol "));
+  const sandbox = await mkdtemp(join(tmpdir(), "aireq setup protocol "));
   try {
-    const installer = await bundle(sandbox, await sdkFixture(sandbox), "omp-chat", "1.0.0");
+    const installer = await bundle(sandbox, await sdkFixture(sandbox), "1.0.0");
     expect(await invoke(sandbox, installer, "install", "--root")).toMatchObject({ exit: 2, stdout: { ok: false, code: "invalid-input" } });
-    expect(await invoke(sandbox, installer, "install", "--mode", "home")).toMatchObject({ exit: 2, stdout: { code: "invalid-input" } });
-    expect(await invoke(sandbox, installer, "verify")).toMatchObject({ exit: 0, stdout: { ok: true, code: "verified", product: "omp-chat", version: "1.0.0" } });
+    expect(await invoke(sandbox, installer, "install", "--mode", "invalid")).toMatchObject({ exit: 2, stdout: { code: "invalid-input" } });
+    expect(await invoke(sandbox, installer, "verify")).toMatchObject({ exit: 0, stdout: { ok: true, code: "verified", product: "aireq", version: "1.0.0" } });
     expect(await invoke(sandbox, installer, "licenses")).toMatchObject({ exit: 0, stdout: { details: { licenses: expect.stringContaining("Fixture license notice") } } });
     const handle = await open(installer, "r+");
     try {
@@ -102,14 +100,15 @@ it.skipIf(!windows)("protects active tasks and restores old programs, config and
   const sandbox = await mkdtemp(join(tmpdir(), "aireq setup transactions "));
   try {
     const fixture = await sdkFixture(sandbox);
-    const install = await bundle(sandbox, fixture, "aireq", "1.0.0");
-    const bad = await bundle(sandbox, fixture, "aireq", "1.1.0", "partial-failure");
-    const newer = await bundle(sandbox, fixture, "aireq", "1.2.0");
-    const { run: first } = await transactionHarness(sandbox, "aireq", "1.0.0");
-    const { run: failure } = await transactionHarness(sandbox, "aireq", "1.1.0");
-    const { run: upgraded } = await transactionHarness(sandbox, "aireq", "1.2.0");
+    const install = await bundle(sandbox, fixture, "1.0.0");
+    const bad = await bundle(sandbox, fixture, "1.1.0", "partial-failure");
+    const newer = await bundle(sandbox, fixture, "1.2.0");
+    const { run: first } = await transactionHarness(sandbox, "1.0.0");
+    const { run: failure } = await transactionHarness(sandbox, "1.1.0");
+    const { run: upgraded } = await transactionHarness(sandbox, "1.2.0");
     const root = join(sandbox, "product data");
     const config = join(root, "aireq.yaml");
+    const userConfig = "product: aireq\nmode: home\n# user settings\n";
     const state = (zone: string) => join(root, `state-${zone}`);
     const app = join(sandbox, "Programs", "aireq", "app");
     const firstFailure = await failure(bad, "install", "--root", root, "--mode", "home");
@@ -122,7 +121,7 @@ it.skipIf(!windows)("protects active tasks and restores old programs, config and
     await expect(readFile(join(app, "sdk-check-output.txt"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(state("red"), "utf8")).toBe("1.0.0");
     expect(await first(install, "install", "--root", root, "--mode", "home")).toMatchObject({ exit: 3, stdout: { code: "already-installed" } });
-    await writeFile(config, "user settings");
+    await writeFile(config, userConfig);
     await writeFile(join(root, "busy"), "active tasks");
     expect(await upgraded(newer, "upgrade")).toMatchObject({ exit: 3, stdout: { code: "stop-conflict" } });
     expect(await readFile(state("red"), "utf8")).toBe("1.0.0");
@@ -138,49 +137,62 @@ it.skipIf(!windows)("protects active tasks and restores old programs, config and
     });
     expect(await readFile(state("yellow"), "utf8")).toBe("1.0.0");
     await expect(readFile(state("red"))).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readFile(config, "utf8")).toBe("user settings");
+    expect(await readFile(config, "utf8")).toBe(userConfig);
     expect(await readFile(join(app, "behavior.txt"), "utf8")).toBe("1.0.0");
     expect(await upgraded(newer, "upgrade", "--wait")).toMatchObject({ exit: 0, stdout: { installedVersion: "1.2.0", code: "upgraded" } });
     await rm(join(app, "aireq-manager.exe"));
     expect(await upgraded(newer, "repair")).toMatchObject({ exit: 0, stdout: { installedVersion: "1.2.0", code: "repaired" } });
     expect(await readFile(state("red"), "utf8")).toBe("1.2.0");
     expect(await upgraded(newer, "uninstall")).toMatchObject({ exit: 0, stdout: { installed: false, details: { dataRoot: root, dataPurged: false } } });
-    expect(await readFile(config, "utf8")).toBe("user settings");
+    expect(await readFile(config, "utf8")).toBe(userConfig);
     await expect(readFile(join(app, "aireq.exe"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await upgraded(newer, "install", "--root", root, "--mode", "home")).toMatchObject({ exit: 0 });
     expect(await upgraded(newer, "uninstall", "--purge-data")).toMatchObject({ exit: 3, stdout: { code: "unowned-data-root" } });
-    expect(await readFile(config, "utf8")).toBe("user settings");
+    expect(await readFile(config, "utf8")).toBe(userConfig);
   } finally { await rm(sandbox, { recursive: true, force: true }); }
 }, 20_000);
 
 it.skipIf(!windows)("cleans known owned data without traversing a directory junction or deleting a workspace", async () => {
-  const sandbox = await mkdtemp(join(tmpdir(), "omp setup purge "));
+  const sandbox = await mkdtemp(join(tmpdir(), "aireq setup purge "));
   try {
-    const installer = await bundle(sandbox, await sdkFixture(sandbox), "omp-chat", "2.0.0");
-    const { output, run } = await transactionHarness(sandbox, "omp-chat", "2.0.0");
+    const installer = await bundle(sandbox, await sdkFixture(sandbox), "2.0.0");
+    const { output, run } = await transactionHarness(sandbox, "2.0.0");
     const root = join(sandbox, "dedicated root");
     const external = join(sandbox, "external project");
     const workspace = join(root, "workspace");
-    const logs = join(root, "logs");
-    expect(await run(installer, "install", "--root", root)).toMatchObject({ exit: 0 });
-    await Promise.all([mkdir(workspace), mkdir(logs), mkdir(external)]);
+    const logs = join(root, "yellow", "logs");
+    const discussion = join(root, "yellow", "discussion");
+    await mkdir(external);
+    const history = join(external, "user session.jsonl");
+    await writeFile(history, "native history");
+    expect(await run(installer, "install", "--root", external)).toMatchObject({ exit: 3, stdout: { code: "unowned-data-root" } });
+    expect(await readdir(external)).toEqual(["user session.jsonl"]);
+    expect(await run(installer, "install", "--root", root)).toMatchObject({ exit: 0, stdout: { mode: "company" } });
+    await Promise.all([mkdir(workspace), mkdir(logs, { recursive: true }), mkdir(discussion, { recursive: true })]);
     await Promise.all([
-      writeFile(join(root, "omp-chat.sqlite"), "product data"),
+      writeFile(join(root, "yellow", "aireq.sqlite"), "product data"),
+      writeFile(join(discussion, "team session.jsonl"), "discussion data"),
       writeFile(join(workspace, "user project.txt"), "mine"),
-      writeFile(join(external, "user session.jsonl"), "native history"),
       writeFile(join(logs, "retired.log"), "product log"),
       symlink(external, join(logs, "external-link"), "junction"),
     ]);
+    const config = join(root, "aireq.yaml");
+    const configBytes = await readFile(config);
+    await rm(config);
+    expect(await run(installer, "uninstall", "--purge-data")).toMatchObject({ exit: 3, stdout: { code: "unowned-data-root" } });
+    expect(await readFile(join(logs, "retired.log"), "utf8")).toBe("product log");
+    await writeFile(config, configBytes);
     const programs = join(sandbox, "Programs");
-    const maintenanceHost = join(programs, "omp-chat", "app", ".setup-maintenance.exe");
+    const maintenanceHost = join(programs, "aireq", "app", ".setup-maintenance.exe");
     await copyFile(output, maintenanceHost);
     expect(await invoke(sandbox, maintenanceHost, sandbox, maintenanceHost, "uninstall", "--purge-data")).toMatchObject({
       exit: 0, stdout: { installed: false, details: { dataPurged: true } },
     });
     await expect.poll(() => readdir(programs), { timeout: 3000 }).toEqual([]);
-    for (const removed of [join(root, "omp-chat.yaml"), join(root, "omp-chat.sqlite"), join(logs, "retired.log")])
+    for (const removed of [config, join(root, "yellow", "aireq.sqlite"), join(logs, "retired.log")])
       await expect(readFile(removed)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readdir(discussion)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(join(workspace, "user project.txt"), "utf8")).toBe("mine");
-    expect(await readFile(join(external, "user session.jsonl"), "utf8")).toBe("native history");
+    expect(await readFile(history, "utf8")).toBe("native history");
   } finally { await rm(sandbox, { recursive: true, force: true }); }
 }, 15_000);

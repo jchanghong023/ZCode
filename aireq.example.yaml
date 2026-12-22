@@ -5,7 +5,7 @@
 product: aireq
 # mode: company # company（默认）运行一个区；home 家庭测试用同一份配置运行黄红两区
 # zone: yellow # 默认入口：Windows 与源码为 yellow，Linux 离线为 red；red 只接收交接文件
-# host: 0.0.0.0 # 默认监听所有网卡，个人 Chat 不要求登录，只在可信网络部署
+# host: 0.0.0.0 # 默认监听所有网卡
 # apiPort: 9336 # 离线单端口默认 9336；源码生产 9336，开发 9334；9337 保留给 VidaiMock
 # redApiPort: 9436 # 仅 home 红区；开发默认 9434
 # workspace: ./workspace # 默认 <分区数据目录>/workspace；自由讨论固定使用分区数据目录下的 discussion

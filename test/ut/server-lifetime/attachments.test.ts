@@ -63,11 +63,17 @@ it("rejects another actor's or session's references and embedded NUL, but queues
 }) => {
   const h = createHarness();
   onTestFinished(h.cleanup);
-  const sessionId = await createDraftSession(h);
+  // Both participants can use a published discussion, but cannot submit each other's uploads.
+  const session = makeSession(h.workspace, {
+    chatDirectory: h.root,
+    rows: [userRow(1, "已发布的讨论")],
+    phase: "running",
+    activeTurn: makeActiveTurn(),
+  });
+  h.runtime.sessions.set(session.sessionId, session);
+  const { sessionId } = session;
   const otherId = await createDraftSession(h, "sess-other", "create-other");
   const target = { ...h.workspace, sessionId };
-  const session = h.runtime.sessions.get(sessionId)!;
-  session.activeTurn = makeActiveTurn();
   const nul = Buffer.from("valid UTF-8\0with a NUL");
   const hidden = await upload(h, uploadParams(target, "nul", nul), nul);
   const text = Buffer.from("private note");
@@ -352,7 +358,7 @@ it("reads private attachment ranges and shares adopted bytes only after publicat
   ).rejects.toThrow(/不属于当前会话投影/);
 });
 
-it("only serves Markdown from the archived chat row whose native input proves adoption", async ({
+it("only serves Markdown from the archived discussion row whose native input proves adoption", async ({
   onTestFinished,
 }) => {
   const h = createHarness();
@@ -373,12 +379,16 @@ it("only serves Markdown from the archived chat row whose native input proves ad
 
   // Restore an archived projection and its journal evidence without executing the historical turn.
   const session = h.runtime.sessions.get(target.sessionId)!;
-  const archive = new NativeStorage(h.store, "chat");
-  session.rows.push(
-    userRow(1, "Recorded input", { attachments: [markdown, other] }),
-    userRow(2, "Unrelated input", { attachments: [markdown, privateMarkdown] }),
-  );
-  archive.saveSession(session);
+  const archive = new NativeStorage(h.store, "discussion");
+  archive.saveSession({
+    ...session,
+    draftCreatorActor: undefined,
+    phase: "completedSuccess",
+    rows: [
+      userRow(1, "Recorded input", { attachments: [markdown, other] }),
+      userRow(2, "Unrelated input", { attachments: [markdown, privateMarkdown] }),
+    ],
+  });
   for (const { ref } of [markdown, other]) {
     archive.bindChatAttachment(ref, {
       nativeId: "archived-chat",
@@ -410,67 +420,4 @@ it("only serves Markdown from the archived chat row whose native input proves ad
   await expect(h.service.attachmentReadV4(readParams(target, privateMarkdown.ref))).rejects.toThrow(
     /Markdown 历史/,
   );
-});
-
-it("deleting a chat removes all uploaders' blobs and receipts without touching a neighboring chat", async ({
-  onTestFinished,
-}) => {
-  const h = createHarness();
-  onTestFinished(h.cleanup);
-  const target = { ...h.workspace, sessionId: await createDraftSession(h) };
-  const neighbor = {
-    ...h.workspace,
-    sessionId: await createDraftSession(h, "neighbor", "create-neighbor"),
-  };
-  const bytes = Buffer.from("chat file");
-  const first = uploadParams(target, "first", bytes);
-  const secondBytes = Buffer.from("second uploader");
-  const second = uploadParams(target, "first", secondBytes, "second.md");
-  const untouched = uploadParams(neighbor, "untouched", bytes);
-  const removed = await upload(h, first, bytes);
-  h.setActor("other-actor");
-  await expect(h.service.attachmentCommitV4(first)).rejects.toThrow(/附件上传不存在/);
-  await h.service.attachmentAbortV4(first);
-  await expect(h.service.attachmentBeginV4(second)).resolves.toEqual({
-    state: "staging",
-    nextChunkIndex: 0,
-  });
-  await h.service.attachmentChunkV4({
-    ...second,
-    chunkIndex: 0,
-    dataBase64: secondBytes.toString("base64"),
-  });
-  const kept = await upload(h, untouched, bytes);
-  h.setActor("actor-1");
-  await expect(h.service.attachmentCommitV4(first)).resolves.toEqual({ ref: removed.ref });
-  await expect(
-    h.send(
-      h.envelope({
-        type: "deleteSession",
-        sessionId: target.sessionId,
-        commandId: "delete-with-uploads",
-        baseRevision: 0,
-        payload: {},
-      }),
-    ),
-  ).resolves.toMatchObject({ status: "accepted" });
-  h.reopen();
-  await expect(h.service.attachmentBeginV4(first)).rejects.toThrow(/会话不存在/);
-  await createDraftSession(h, target.sessionId, "create-replacement");
-  await expect(h.service.attachmentReadV4(readParams(target, removed.ref))).rejects.toThrow(
-    "附件不存在。",
-  );
-  await expect(h.service.attachmentBeginV4(first)).resolves.toEqual({
-    state: "staging",
-    nextChunkIndex: 0,
-  });
-  h.setActor("other-actor");
-  await expect(h.service.attachmentBeginV4(second)).resolves.toEqual({
-    state: "staging",
-    nextChunkIndex: 0,
-  });
-  await expect(h.service.attachmentBeginV4(untouched)).resolves.toEqual({
-    state: "committed",
-    ref: kept.ref,
-  });
 });

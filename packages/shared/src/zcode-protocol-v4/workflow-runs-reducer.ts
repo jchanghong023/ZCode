@@ -2,9 +2,7 @@
 // workflowRuns 的纯归约：一条 dwf 进度事件 → 新的 workflowRuns 状态
 // ============================================================
 // 与 workflow-runs.ts（状态 schema）同居，因为它们是同一份词汇表的两半：schema 说"状态长什么样"，
-// 这里说"事件怎么把它推进一格"。归约必须单一实现：它若长在 bootstrap 的 v4 product-projection 里，
-// 而 TUI 也要同一份状态——
-// 抽出来是为了守住**单时钟**原则（workflow-runs.ts）：投影与 TUI 镜像不允许各归约一份。
+// 这里说"事件怎么把它推进一格"。工作流状态只准通过同一归约实现推进（见 workflow-runs.ts）。
 //
 // 本模块是纯函数：无 Date.now、无随机、无 I/O。投影的**非纯部分**（身份闸门、
 // recordDynamicWorkflowRunProgress 接线、cold hydration 归类、state.updated 发射）留在 bootstrap。

@@ -19,7 +19,7 @@ internal static class SetupFixture
         var version = File.ReadAllText(Path.Combine(payload, "behavior.txt"));
         var home = args.Contains("home");
         var target = Array.IndexOf(args, "--zone");
-        var zones = target >= 0 ? new[] { args[target + 1] } : home ? new[] { "yellow", "red" } : new[] { "default" };
+        var zones = target >= 0 ? new[] { args[target + 1] } : home ? new[] { "yellow", "red" } : new[] { "yellow" };
         var states = zones.Select(zone => Path.Combine(root, "state-" + zone)).ToArray();
         switch (args[0])
         {
@@ -28,7 +28,7 @@ internal static class SetupFixture
                 return 0;
             case "start":
                 Directory.CreateDirectory(root);
-                var config = Path.Combine(root, home ? "aireq.yaml" : "omp-chat.yaml");
+                var config = Path.Combine(root, "aireq.yaml");
                 foreach (var state in states)
                 {
                     File.WriteAllText(state, version);
@@ -39,7 +39,7 @@ internal static class SetupFixture
                         return 1;
                     }
                 }
-                if (!File.Exists(config)) File.WriteAllText(config, "original config");
+                if (!File.Exists(config)) File.WriteAllText(config, "product: aireq\nmode: " + (home ? "home" : "company") + "\n");
                 break;
             case "stop":
                 if (File.Exists(Path.Combine(root, "busy")) && !args.Contains("--force") && !args.Contains("--wait"))

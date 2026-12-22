@@ -14,7 +14,7 @@ import type {
   OmpSessionManager,
   SdkModules,
 } from "../../../packages/server/src/production/omp-sdk.js";
-import type { OmpTuiMessage } from "../../../packages/server/src/production/omp-transcript-tools.js";
+import type { OmpTranscriptMessage } from "../../../packages/server/src/production/omp-transcript-tools.js";
 
 type Header = { id: string; parentSession?: string };
 type Assignment = { agentId: string; journal: { file: string; nativeId: string } };
@@ -55,7 +55,7 @@ function journalReader(onClose?: () => void): JournalOpen {
       > = {
         getHeader: () => header,
         getSessionFile: () => file,
-        buildSessionContext: () => ({ messages: JSON.parse(body) as OmpTuiMessage[], models: {} }),
+        buildSessionContext: () => ({ messages: JSON.parse(body) as OmpTranscriptMessage[], models: {} }),
         close: async () => {
           await handle.close();
           occupied.delete(file);
@@ -82,7 +82,7 @@ async function journal(name: string, nativeId: string, report: string) {
   const file = join(sessions, `${name}.jsonl`);
   const childFile = join(sessions, name, `${agentId}.jsonl`);
   const childHeader = { id: `${nativeId}-child`, parentSession: file };
-  const messages: OmpTuiMessage[] = [
+  const messages: OmpTranscriptMessage[] = [
     { role: "user", content: "Review the document", timestamp: 1000 },
     { role: "assistant", content: report, model: "reviewer-v2", timestamp: 2000 },
   ];

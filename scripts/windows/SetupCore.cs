@@ -45,7 +45,7 @@ internal sealed class SetupRequest
                     request.Root = ReadValue(args, ref i, option);
                     break;
                 case "--mode":
-                    if (command != "install" || SetupBuild.Product != "aireq") throw Input("仅 AIReq 首次安装接受 " + option);
+                    if (command != "install") throw Input("仅首次安装接受 " + option);
                     request.Mode = ReadValue(args, ref i, option);
                     if (request.Mode != "home" && request.Mode != "company") throw Input("--mode 仅接受 company 或 home。");
                     break;
@@ -123,8 +123,7 @@ internal sealed class SetupEngine
 {
     internal const string MaintenanceHost = ".setup-maintenance.exe";
     private const string InstallRecord = ".setup-install.json";
-    internal static readonly string DisplayName = SetupBuild.Product == "aireq" ? "AIReq" : "OMP Chat";
-    internal static readonly bool IsAIReq = SetupBuild.Product == "aireq";
+    internal const string DisplayName = "AIReq";
     internal static readonly Encoding Utf8 = new UTF8Encoding(false);
     private readonly string package, program, app, home;
     private readonly ISetupRegistration registration;
@@ -148,7 +147,7 @@ internal sealed class SetupEngine
 
     internal string DefaultDataRoot()
     {
-        var configured = Environment.GetEnvironmentVariable(IsAIReq ? "AIREQ_CONFIG_ROOT" : "OMP_CHAT_CONFIG_ROOT");
+        var configured = Environment.GetEnvironmentVariable("AIREQ_CONFIG_ROOT");
         return String.IsNullOrWhiteSpace(configured) ? Path.Combine(home, "." + SetupBuild.Product) : configured;
     }
 
@@ -163,7 +162,7 @@ internal sealed class SetupEngine
         SetupFiles.RequireNoLinks(marker);
         var record = new JavaScriptSerializer().Deserialize<SetupRecord>(File.ReadAllText(marker));
         if (record == null || record.product != SetupBuild.Product || String.IsNullOrWhiteSpace(record.version) ||
-            String.IsNullOrWhiteSpace(record.root) || (IsAIReq ? record.mode != "company" && record.mode != "home" : record.mode != null))
+            String.IsNullOrWhiteSpace(record.root) || (record.mode != "company" && record.mode != "home"))
             throw new SetupError(3, "invalid-installation", "程序目录中的安装登记不匹配，未做覆盖：" + app);
         return record;
     }
@@ -287,22 +286,10 @@ internal sealed class SetupEngine
     {
         var root = SetupFiles.Absolute(value);
         var usersOmp = Environment.GetEnvironmentVariable("OMP_CONFIG_ROOT");
-        var otherProduct = IsAIReq ? "omp-chat" : "aireq";
-        var otherRoot = Environment.GetEnvironmentVariable(IsAIReq ? "OMP_CHAT_CONFIG_ROOT" : "AIREQ_CONFIG_ROOT");
-        var otherRecordPath = Path.Combine(Path.GetDirectoryName(program), otherProduct, "app", InstallRecord);
         if (SetupFiles.Contains(root, home) || SetupFiles.Overlaps(root, program) ||
             SetupFiles.Overlaps(root, Path.Combine(home, ".omp")) ||
-            (!String.IsNullOrWhiteSpace(usersOmp) && SetupFiles.Overlaps(root, Path.GetFullPath(usersOmp))) ||
-            SetupFiles.Overlaps(root, Path.Combine(home, "." + otherProduct)) ||
-            (!String.IsNullOrWhiteSpace(otherRoot) && SetupFiles.Overlaps(root, Path.GetFullPath(otherRoot))))
-            throw SetupRequest.Input("数据目录必须与程序、用户主目录、另一个产品和原生 OMP 数据分开。");
-        if (File.Exists(otherRecordPath))
-        {
-            SetupFiles.RequireNoLinks(otherRecordPath);
-            var other = new JavaScriptSerializer().Deserialize<SetupRecord>(File.ReadAllText(otherRecordPath));
-            if (other != null && other.product == otherProduct && SetupFiles.Overlaps(root, other.root))
-                throw new SetupError(3, "root-conflict", "数据目录与另一产品的安装登记重叠。");
-        }
+            (!String.IsNullOrWhiteSpace(usersOmp) && SetupFiles.Overlaps(root, Path.GetFullPath(usersOmp))))
+            throw SetupRequest.Input("数据目录必须与程序、用户主目录和原生 OMP 数据分开。");
         SetupFiles.RequireNoLinks(root);
         if (File.Exists(root)) throw SetupRequest.Input("数据目录是文件：" + root);
         return root;
@@ -319,7 +306,7 @@ internal sealed class SetupEngine
         var candidate = Path.Combine(transaction, "candidate");
         At("extract-payload", candidate, delegate {
             Directory.CreateDirectory(candidate);
-            payload.Extract(candidate, SetupBuild.Product);
+            payload.Extract(candidate);
         });
         var probe = publish ? Path.Combine(transaction, "probe") : candidate;
         var format = At("validate-release", Path.Combine(candidate, "release.json"), () => DataFormat(candidate));
@@ -357,12 +344,17 @@ internal sealed class SetupEngine
     private SetupOutcome Deploy(SetupRequest request, SetupRecord old, string parent)
     {
         var root = CheckDataRoot(old == null ? request.Root ?? DefaultDataRoot() : old.root);
+        var configPath = Path.Combine(root, SetupBuild.Product + ".yaml");
+        SetupFiles.RequireNoLinks(configPath);
+        var newDataRoot = old == null && !Directory.Exists(root);
+        var empty = old == null && (newDataRoot || !Directory.EnumerateFileSystemEntries(root).Any());
+        if (old == null && !empty && !File.Exists(configPath))
+            throw new SetupError(3, "unowned-data-root", "非空数据目录未找到 AIReq 配置。请选择空目录或已有的 AIReq 数据目录。");
         var record = new SetupRecord { product = SetupBuild.Product, version = SetupBuild.Version, root = root,
-            mode = old == null ? (IsAIReq ? request.Mode ?? "company" : null) : old.mode,
-            dedicatedRoot = old == null ? (!Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root).Any()) : old.dedicatedRoot };
+            mode = old == null ? request.Mode ?? "company" : old.mode,
+            dedicatedRoot = old == null ? empty : old.dedicatedRoot };
         var transaction = At("create-staging", parent, () => SetupFiles.CreateTemp(parent, SetupBuild.Product));
         var previous = Path.Combine(transaction, "previous");
-        var configPath = Path.Combine(root, SetupBuild.Product + ".yaml");
         var wasRunning = new List<string>();
         byte[] oldConfig = null;
         Action restoreRegistration = null;
@@ -370,7 +362,6 @@ internal sealed class SetupEngine
         var newMoved = false;
         var startAttempted = false;
         var programCreated = false;
-        var newDataRoot = old == null && !Directory.Exists(root);
         try
         {
             StagedPayload stage;
@@ -459,9 +450,17 @@ internal sealed class SetupEngine
     {
         if (request.Purge)
         {
-            CheckDataRoot(old.root);
+            var root = CheckDataRoot(old.root);
             if (!old.dedicatedRoot)
                 throw new SetupError(3, "unowned-data-root", "该数据目录安装前已有内容，未认定为产品独占目录，不能自动清理。可取消清理并保留数据。", old);
+            if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
+            {
+                // 登记仍在不代表原数据目录未被移走；没有本产品配置时不清理当前位置。
+                var configPath = Path.Combine(root, SetupBuild.Product + ".yaml");
+                SetupFiles.RequireNoLinks(configPath);
+                if (!File.Exists(configPath))
+                    throw new SetupError(3, "unowned-data-root", "该数据目录已找不到 AIReq 配置，不能自动清理。可取消清理并保留数据。", old);
+            }
         }
         var transaction = At("create-staging", parent, () => SetupFiles.CreateTemp(parent, SetupBuild.Product));
         var retired = Path.Combine(transaction, "retired");
@@ -508,7 +507,7 @@ internal sealed class SetupEngine
 
     private static void StopForMaintenance(SetupRecord record, string option, List<string> wasRunning, string tools)
     {
-        var zones = record.mode == "home" ? new[] { "yellow", "red" } : new string[] { null };
+        var zones = record.mode == "home" ? new[] { "yellow", "red" } : new[] { "yellow" };
         foreach (var zone in zones)
             if (SetupProcesses.Manager(tools, record, "status", zone).Running) wasRunning.Add(zone);
         SetupProcesses.Manager(tools, record, "stop", option: option);

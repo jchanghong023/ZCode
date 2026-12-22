@@ -9,9 +9,9 @@ import { flush, makeFakeConnection } from "./support.js";
 // Isolate the sidebar; the pane shows its target and owns a controlled input
 // backed by FreeDiscussion's real useChatInput state.
 vi.mock("../../../packages/web/src/chat/ChatPane.js", () => ({
-  ChatPane({ input, discussion, draftNamespace }: ComponentProps<typeof ChatPane>) {
+  ChatPane({ input }: ComponentProps<typeof ChatPane>) {
     return (
-      <section data-discussion={discussion} data-draft-namespace={draftNamespace}>
+      <section>
         <span data-pane-target="">{input.target?.sessionId ?? "draft"}</span>
         <textarea
           aria-label="讨论输入"
@@ -79,7 +79,7 @@ afterEach(() => {
 });
 
 describe("FreeDiscussion", () => {
-  it("becoming active invalidates and refetches the recent list; the pane receives discussion wiring", async () => {
+  it("becoming active refreshes the recent discussion list", async () => {
     const recentSessions = vi.fn(async () => [recentGroup("sess-1", "讨论会话")]);
     const fake = makeFakeConnection({ recentSessions });
     const connect = vi.fn(async () => fake.connection);
@@ -109,11 +109,6 @@ describe("FreeDiscussion", () => {
     // Activation invalidates the recent list, causing a fresh fetch.
     expect(recentSessions.mock.calls.length).toBeGreaterThan(callsWhileHidden);
     expect(byLabel("讨论会话")).toBeTruthy();
-    // The embedded pane is a discussion pane in desktop presentation.
-    const discussion = document.querySelector("[data-discussion='true']");
-    expect(discussion?.getAttribute("data-draft-namespace")).toBe(
-      JSON.stringify(["free-discussion:emp-1", "client-1"]),
-    );
   });
 
   it("selecting a recent session opens it in the pane; the sidebar 新建会话 returns to a cleared draft", async () => {

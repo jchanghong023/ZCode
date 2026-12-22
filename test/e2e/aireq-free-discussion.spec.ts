@@ -1,22 +1,16 @@
-import { copyFile, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { copyFile, readFile, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { connectFreeDiscussion } from "@zcode/client/aireq";
-import { FREE_DISCUSSION_PROTOCOL, type WebChatAgent } from "@zcode/services/zcode-agent";
+import { connectFreeDiscussion, type WebChatAgent } from "@zcode/client/aireq";
+import { FREE_DISCUSSION_PROTOCOL } from "@zcode/services/zcode-agent";
 import { webCommandAckSchema } from "@zcode/shared/zcode-protocol-v4";
 import { signIn } from "./aireq-discussion-browser.ts";
 import type { DiscussionSeed } from "./aireq-free-discussion-seed.ts";
 import { deferSend, holdAIReqReply } from "./aireq-navigation-transport.ts";
-import { closeSessionModelRow, openModelRow, pickModel, sessionModels } from "./chat-browser.ts";
-import {
-  downloadFile,
-  downloadName,
-  fileCallCompleted,
-  publishPrompt,
-} from "./chat-download-browser.ts";
-import { readNativeJournals } from "./chat-native-terminal.ts";
-import { e2ePaths, e2eWebOrigin, freeDiscussionDirectory, type AIReqE2EZone, type E2EZone } from "./runtime.ts";
+import { selectSessionModel } from "./aireq-session-model-browser.ts";
+import { readNativeJournals } from "./native-journal.ts";
+import { e2ePaths, e2eWebOrigin, freeDiscussionDirectory, type E2EZone } from "./runtime.ts";
 
 const exact = (name: string) => ({ name, exact: true });
 const firstEmployee = "a00000021";
@@ -78,10 +72,7 @@ function discussion(page: Page) {
       await expect(button).toHaveAttribute("aria-current", "true");
     },
     async model(name: string) {
-      await main.getByRole("button", exact("模型")).click();
-      const picker = await openModelRow(sessionModels(page), false, "default");
-      await pickModel(picker, false, name);
-      await closeSessionModelRow(picker, false);
+      await selectSessionModel(main, name);
     },
     async send(text: string) {
       await editor.fill(text);
@@ -110,7 +101,7 @@ async function seedPersonalHistory(zone: E2EZone, seeds: DiscussionSeed[]) {
 }
 
 async function withTeamSessionHost<T>(
-  zone: AIReqE2EZone,
+  zone: E2EZone,
   run: (agent: WebChatAgent, clientId: string) => Promise<T>,
 ) {
   const lifetime = new AbortController();
@@ -133,7 +124,7 @@ async function withTeamSessionHost<T>(
   }
 }
 
-async function seedTeamHistory(zone: AIReqE2EZone, titles: string[]) {
+async function seedTeamHistory(zone: E2EZone, titles: string[]) {
   return withTeamSessionHost(zone, async (agent, clientId) => {
     const targets = [];
     for (const title of titles) {
@@ -521,46 +512,7 @@ test("自由讨论首发丢失回执和离线重连不重放，离开后仍完�
   expect(logs.map(({ userTexts }) => userTexts)).toEqual([[`${prefix}\n${secondLine}`, finitePrompt, finitePrompt]]);
 });
 
-test("自由讨论下载真实交付文件并保留聊天草稿", async ({ page }, info) => {
-  test.setTimeout(60_000);
-  const directory = await mkdtemp(join(freeDiscussionDirectory("yellow"), "published-"));
-  const name = "自由讨论 交付说明.txt";
-  const bytes = Buffer.from("自由讨论下载的是发布时的文件内容。\n");
-  await writeFile(join(directory, name), bytes);
-  await page.goto("/");
-  await signIn(page, secondEmployee);
-  const chat = discussion(page);
-  await chat.enter();
-  await chat.model(model);
-  const prompt = publishPrompt(`${basename(directory)}/${name}`);
-  await chat.send(prompt);
-  await expect(chat.message(fileCallCompleted)).toBeVisible({ timeout: 25_000 });
-  await expect(chat.message(prompt)).toBeVisible();
-  await expect(chat.stop).toBeHidden();
-  await expect(chat.timeline.getByText(name, { exact: true })).toBeVisible();
-  const download = chat.timeline.getByRole("button", downloadName);
-  await expect(download).toHaveCount(1);
-  const draft = "下载附件后继续编辑这条自由讨论草稿。";
-  await chat.editor.fill(draft);
-  await capture(page, info, "自由讨论下载及草稿");
-  const published = await downloadFile(download, false, name, bytes);
-  await expect(chat.editor).toHaveText(draft);
-  // 下载提示包含完整相对路径，列表展示的是自动标题。记录已选中的精确名称，重开后验证
-  // 原始提示和同一发布下载 ID，避免用共享前缀匹配到其他会话。
-  const selected = chat.list.getByRole("button").and(chat.list.locator('[aria-current="true"]'));
-  await expect(selected).toHaveCount(1);
-  const title = await selected.getAttribute("aria-label");
-  expect(title).toBeTruthy();
-
-  await page.reload();
-  await chat.enter();
-  await chat.open(title!);
-  await expect(chat.message(prompt)).toBeVisible();
-  await expect(download).toHaveCount(1);
-  expect((await downloadFile(download, false, name, bytes)).id).toBe(published.id);
-});
-
-test("自由讨论的附件首发与历史重开、原生工具和子对话沿用桌面聊天", async ({ page }) => {
+test("自由讨论附件首发后可从历史打开，原生工具和子对话可继续操作", async ({ page }) => {
   test.setTimeout(75_000);
   await page.setViewportSize(viewports[1]);
   const directory = freeDiscussionDirectory("yellow");

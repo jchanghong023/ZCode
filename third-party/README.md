@@ -1,8 +1,8 @@
 # 第三方材料维护
 
-`packages/web` 和 `packages/server` 的 workspace 依赖与复制资产归入根目录的 [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md)。Web 构建把同一份声明置于发布根目录，并从两个 HTML 入口以 `rel="license"` 引用。
+`packages/web` 和 `packages/server` 的 workspace 依赖与复制资产归入根目录的 [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md)。AIReq Web 构建把同一份声明置于网站根目录，并从首页以 `rel="license"` 引用。
 
-包含 OMP SDK 的发行包另合并 OMP 的许可和声明。黄／红区 ZIP 随包提供 `LICENSES.txt`。发布方式见[构建与部署](../README.md#构建与部署)。
+Windows 安装 EXE 和 Linux 红区 ZIP 随包提供 AIReq 和 OMP SDK 的许可与声明，可通过 AIReq 程序的 `--licenses` 查看。发布方式见[构建与发布](../README.md#构建与发布)。
 
 ## 生成与新鲜度校验
 
@@ -74,4 +74,4 @@ bun scripts/licenses.mjs check
 
 ## Web 交付验证
 
-运行 `bun run build:web`。核对 `packages/web/dist/THIRD-PARTY-NOTICES.md` 与根声明字节一致，且 `index.html` 和 `chat/index.html` 都通过 `rel="license"` 引用声明。
+运行 `bun run build:web`。核对 `packages/web/dist/aireq/THIRD-PARTY-NOTICES.md` 与根声明字节一致，且同目录的 `index.html` 通过 `rel="license"` 引用声明。

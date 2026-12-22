@@ -34,7 +34,6 @@ export interface EngineSpies {
   run: Mock<() => Promise<string>>;
   skills: Mock<() => Promise<never[]>>;
   releaseUnusedParent: Mock<() => Promise<void>>;
-  deleteChat: Mock<() => Promise<void>>;
   rename: Mock<() => Promise<undefined>>;
 }
 
@@ -156,7 +155,6 @@ export function createHarness(mode: "chat" | "aireq" = "chat", existingRoot?: st
     }),
     skills: vi.fn(async () => []),
     releaseUnusedParent: vi.fn(async () => {}),
-    deleteChat: vi.fn(async () => {}),
     rename: vi.fn(async () => undefined),
   };
   const engine = {
@@ -183,12 +181,11 @@ export function createHarness(mode: "chat" | "aireq" = "chat", existingRoot?: st
       refreshSessionModelCatalogue: vi.fn(async () => true),
     },
     hasBackgroundWork: vi.fn(() => false),
-    ownsParentWriter: vi.fn(() => false),
   } as unknown as OmpEngine;
 
   const standalone =
     mode === "chat"
-      ? { actorKey: () => actor, resolveDirectory: async (path: string) => path }
+      ? { actorKey: () => actor, discussionDirectory: () => root }
       : undefined;
   const business =
     mode === "aireq"

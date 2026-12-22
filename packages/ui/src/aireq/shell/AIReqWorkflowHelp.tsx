@@ -24,9 +24,9 @@ const steps = [
     title: "将需求交接到红区",
     titleEn: "Hand requirements to the red zone",
     description:
-      "需求定版后立即发起交接，黄区也每五分钟检查一次全部项目的 IR 和最近已定版正文，内容变化或上次发送未确认时才再次单向交接给红区；未定版的需求只交接目录。开发或管理员可在「项目交接」手动同步。核对故障时请记下交接编号：黄区的「发送已确认」不代表红区已接收；结果未知时先重连查看本区进度。红区列表显示本区接纳结果和待落地项目。在 IR 详情中，本项目开发或管理员可把已定版文档作为评论追加到云龙对应需求，不覆盖原评论。",
+      "黄区将全部项目的 IR 目录单向交接给红区。从未定版的需求只交接目录；已有定版的需求只交接最近一次已定版正文，草稿不进入交接。定版后立即发起交接；黄区每五分钟检查一次，内容变化或上次发送未确认时才再次自动交接。任一项目的开发成员或管理员可在「项目交接」手动同步。核对故障时请记下交接编号：黄区的「发送已确认」不代表红区已接收；结果未知时先重连查看本区进度。红区列表显示本区接纳结果和待落地项目。另在黄区 IR 详情中，本项目开发或管理员可手动将该条 IR 的已定版文档作为评论追加到云龙对应需求，不覆盖原评论。",
     descriptionEn:
-      "Confirmation starts a handoff immediately. Every five minutes the yellow zone checks all projects’ IRs and the latest confirmed requirements and hands them off again only when the content changed or the previous send was not confirmed; drafts are never sent. Developers and administrators can send manually from Project handoff. Note the handoff number when investigating: sending confirmed in the yellow zone is not receipt in the red zone. If the result is unknown, reconnect and check the local status. The red zone lists acceptance and projects still awaiting delivery. In IR details, a developer or administrator of that project can append a confirmed document as a comment to the matching CloudDragon requirement without replacing existing comments.",
+      "The yellow zone hands off the IR catalog for all projects to the red zone. An IR that has never been confirmed is sent as a catalog entry only. Otherwise, the handoff includes only the latest confirmed document, never a draft. Confirmation starts a handoff immediately. The yellow zone checks every five minutes and sends again only if the content changed or the previous send was not confirmed. A developer on any project or an administrator can send manually from Project handoff. Note the handoff number when investigating: confirmed sending does not mean the red zone has received it. If the result is unknown, reconnect and check the local status. The red zone shows what it accepted and which projects are still awaiting delivery. Separately, in the yellow-zone IR details, a developer on that project or an administrator can manually append the IR’s confirmed document as a CloudDragon comment without replacing existing comments.",
   },
   {
     title: "红区讨论方案",
@@ -40,9 +40,9 @@ const steps = [
     title: "在本区核对并定版",
     titleEn: "Check and confirm the version",
     description:
-      "开发或测试在右侧检查定版条件。红区收到新版时不会改写方案；开发须明确核对最新需求依据，阅读不等于核对。检查后如果依据又变了，先核对新依据，再重新检查。定版记录工号、时间和当时采用的需求依据；旧版仍可查阅。项目总览的「曾定版」按需求统计至少确认过一次的版本，同一需求只算一次，即使当前是草稿。",
+      "本项目开发、测试或管理员在右侧点击「检查定版条件」：黄区核对需求正文，红区核对需求依据和各 SR 材料。红区收到新版时不会改写方案；开发须明确核对最新需求依据，阅读不等于核对。检查后如果依据又变了，先核对新依据，再重新检查。定版记录工号、时间和当时采用的需求依据；旧版仍可查阅。项目总览的「曾定版」统计至少确认过一次的需求，同一需求只算一次，即使当前是草稿。",
     descriptionEn:
-      "Developers and testers check the documents on the right. New requirements do not rewrite the solution. A developer must explicitly acknowledge the new basis; reading it is not acknowledgement. If the basis changes after a check, acknowledge the new basis and run the check again. Confirmation records who signed, when, and which requirements were used; the historical version remains readable. The overview’s “Ever confirmed” counts each IR once when any version has been confirmed, even if the latest version is still a draft.",
+      "Project developers, testers, and administrators use “Check version for confirmation” in the right pane. The yellow zone checks the requirements document; the red zone checks the requirements basis and the materials for each SR. New requirements do not rewrite the solution. A developer must explicitly acknowledge the new basis; reading it is not acknowledgement. If the basis changes after a check, acknowledge the new basis and run the check again. Confirmation records who signed, when, and which requirements were used; the historical version remains readable. The overview’s “Ever confirmed” counts each IR once when any version has been confirmed, even if the latest version is still a draft.",
   },
 ];
 

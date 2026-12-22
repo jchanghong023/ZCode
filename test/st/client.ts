@@ -1,5 +1,11 @@
-import { connectFreeDiscussion, connectViaWebSocket, type RemoteServiceAccess } from "@zcode/client/aireq";
-import { connectWebChatAgent, type ChatMentionSources } from "@zcode/client/agent";
+import {
+  connectFreeDiscussion,
+  connectViaWebSocket,
+  type ChatMentionSources,
+  type RemoteServiceAccess,
+  type WebChatAgent,
+  type WebModelSelectionService,
+} from "@zcode/client/aireq";
 import {
   BufferReader,
   BufferWriter,
@@ -20,7 +26,7 @@ import {
   type AIReqRemoteResult,
   type AIReqWorkflowTarget,
 } from "@zcode/services/aireq";
-import { config, requireChatOrigin, requireConfig, requireRedOrigin } from "./config.js";
+import { config, requireConfig, requireRedOrigin } from "./config.js";
 
 export function unique(label = "st"): string {
   return `${label}-${crypto.randomUUID()}`;
@@ -231,38 +237,9 @@ async function connectSTTransport<T extends object>(
   return { guardedServices, services, close, rpc, probeRpc, isClosing: () => closing };
 }
 
-type ChatAgentConnection = Awaited<ReturnType<typeof connectWebChatAgent>>;
-export interface ChatSTClient {
-  services: {
-    zcodeAgentService: ChatAgentConnection["agent"];
-    modelSelectionService: ChatAgentConnection["models"];
-  };
-  close(): Promise<void>;
-  clientId: string;
-  probeRpc: RpcProbe;
-}
-export function connectChatST(
-  clientId: string = crypto.randomUUID(),
-  origin = requireChatOrigin(),
-): Promise<ChatSTClient> {
-  const url = new URL("/ws/chat", origin);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.searchParams.set("clientId", clientId);
-
-  return connectSTTransport(url.toString(), async (target) => {
-    const { agent, models } = await connectWebChatAgent(target);
-    return { zcodeAgentService: agent, modelSelectionService: models };
-  }).then(({ guardedServices, close, probeRpc }) => ({
-    services: guardedServices,
-    close,
-    clientId,
-    probeRpc,
-  }));
-}
-
 export interface DiscussionSTClient {
-  agent: ChatSTClient["services"]["zcodeAgentService"];
-  models: ChatSTClient["services"]["modelSelectionService"];
+  agent: WebChatAgent;
+  models: WebModelSelectionService;
   mentions: ChatMentionSources;
   clientId: string;
   close(): Promise<void>;
@@ -270,8 +247,8 @@ export interface DiscussionSTClient {
 }
 
 export function connectDiscussionST(
-  origin: string,
-  employeeId: string,
+  origin = config.baseUrl,
+  employeeId = config.employeeId,
   clientId: string = crypto.randomUUID(),
 ): Promise<DiscussionSTClient> {
   return connectSTTransport(wsUrl({ employeeId, clientId }, undefined, origin), async (target) => {

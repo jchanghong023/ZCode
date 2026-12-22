@@ -4,10 +4,11 @@ import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protoco
 import { expect, it, vi } from "vitest";
 import { SessionRuntime, workspaceRefOf } from "../../../packages/server/src/native/runtime.js";
 import { NativeZCodeAgentService } from "../../../packages/server/src/native/zcodeAgent.js";
+import { NativeStorage } from "../../../packages/server/src/production/native-storage.js";
 import { OmpEngine } from "../../../packages/server/src/production/omp.js";
 import { create, input, receipt, request, type Command } from "../server-admission/helpers.js";
-import { engineHarness } from "../server-engine/harness.js";
-import { logicalFrames } from "../server-native/helpers.js";
+import { engineHarness, parentKey } from "../server-engine/harness.js";
+import { logicalFrames, makeSession, userRow } from "../server-native/helpers.js";
 
 type RevisionedCommand = Command & { baseRevision?: number };
 
@@ -24,11 +25,7 @@ async function fixture() {
       undefined,
       {
         actorKey: () => actor,
-        resolveDirectory: async (path) => {
-          if (path !== h.cwd) throw new Error("Unexpected fixture workspace");
-          return path;
-        },
-        tuiHistory: engine.tuiChatHistory(),
+        discussionDirectory: () => h.cwd,
       },
       { engine, store: h.store },
     );
@@ -75,9 +72,11 @@ async function fixture() {
     owner,
     run,
     reopen: (actor = "browser-owner") => makeClient(new OmpEngine(h.sdk, h.store), actor),
-    async importJournal() {
+    async seedJournal() {
+      const sessionId = "discussion-history";
+      const journalName = "rename-history.jsonl";
       const file = await h.journal(
-        join(h.sessions, "rename-history.jsonl"),
+        join(h.store.root, "omp-sessions", "discussion", journalName),
         { id: "native-history", cwd: h.cwd },
         [
           {
@@ -87,9 +86,14 @@ async function fixture() {
           },
         ],
       );
-      const [directory] = await owner.service.listRecentChatSessions();
-      const sessionId = directory?.sessions[0]?.sessionId;
-      if (!sessionId) throw new Error("Missing native history session");
+      const session = makeSession(workspace, {
+        sessionId, chatDirectory: h.cwd, phase: "completedSuccess",
+        rows: [userRow(1, "保留原始消息")],
+      });
+      const runtime = (owner.service as unknown as { runtime: SessionRuntime }).runtime;
+      runtime.sessions.set(sessionId, session);
+      new NativeStorage(h.store, "discussion").saveSession(session);
+      h.store.set("omp-file:" + parentKey("chat", sessionId), journalName);
       const initial = await owner.snapshot(sessionId);
       return { file, sessionId, initial };
     },
@@ -123,13 +127,23 @@ it("joins duplicate model writes, releases waiting input after a failed probe, a
     payload: { provider: "missing-provider", model: "missing-model", thought: "default" },
   } satisfies RevisionedCommand;
   const info = input("info-behind-model", sessionId, "/session info");
+  const saved = vi.spyOn(f.store, "set");
+  const savedCommandIds = () =>
+    saved.mock.calls.flatMap(([, record]) => {
+      if (!record || typeof record !== "object" || !("ack" in record)) return [];
+      const { ack } = record;
+      if (!ack || typeof ack !== "object" || !("commandId" in ack)) return [];
+      const { commandId } = ack;
+      return commandId === change.commandId || commandId === info.commandId ? [commandId] : [];
+    });
   const writing = owner.send(change);
   await entered.promise;
   const duplicate = owner.send(change);
   const waiting = owner.send(info);
-  const order: string[] = [];
-  void writing.then(() => order.push("model"));
-  void waiting.then(() => order.push("info"));
+  const settled: string[] = [];
+  void writing.then(() => settled.push(change.commandId));
+  void duplicate.then(() => settled.push(change.commandId));
+  void waiting.then(() => settled.push(info.commandId));
   try {
     expect(await owner.receipt(change)).toBe("unknown");
     expect(await owner.receipt(info)).toBe("unknown");
@@ -139,16 +153,8 @@ it("joins duplicate model writes, releases waiting input after a failed probe, a
       status: "accepted",
       result: { type: "localCommand", name: "session" },
     });
-    expect(
-      await owner.send({
-        type: "deleteSession",
-        commandId: "delete-during-model-write",
-        sessionId,
-        baseRevision: before.revision,
-        payload: {},
-      }),
-    ).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
-    expect(order).toEqual([]);
+    expect(settled).toEqual([]);
+    expect(savedCommandIds()).toEqual([]);
   } finally {
     finish.resolve();
   }
@@ -165,11 +171,15 @@ it("joins duplicate model writes, releases waiting input after a failed probe, a
     status: "accepted",
     result: { type: "localCommand", name: "session" },
   });
-  expect(order).toEqual(["model", "info"]);
-  expect(probe).toHaveBeenCalledOnce();
+  // 输入依赖模型裁决先落盘，不依赖两个调用 Promise 的回调顺序。
+  expect(savedCommandIds()).toEqual([change.commandId, info.commandId]);
   const reopened = f.reopen();
   expect(await reopened.receipt(change)).toEqual(rejected);
   expect(await reopened.receipt(info)).toEqual(resumed);
+  expect(await reopened.send(change)).toEqual(rejected);
+  expect(await reopened.send(info)).toEqual(resumed);
+  expect(savedCommandIds()).toEqual([change.commandId, info.commandId]);
+  expect(probe).toHaveBeenCalledOnce();
   expect(await reopened.snapshot(sessionId)).toMatchObject({
     revision: before.revision,
     config: before.config,
@@ -260,7 +270,7 @@ it("rejects an oversized UTF-8 submission before delivery and allows a smaller n
 it("does not let a conflicting retry overwrite an in-flight native rename or expose its receipt to another browser", async () => {
   const f = await fixture();
   const { owner } = f;
-  const { file, sessionId, initial } = await f.importJournal();
+  const { file, sessionId, initial } = await f.seedJournal();
   const saved = await readFile(file, "utf8");
   const entered = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
@@ -320,7 +330,7 @@ it("does not let a conflicting retry overwrite an in-flight native rename or exp
 
 it("leaves the native title unchanged when the rename's foreground execution has ended", async () => {
   const f = await fixture();
-  const { file, sessionId, initial } = await f.importJournal();
+  const { file, sessionId, initial } = await f.seedJournal();
   const original = await readFile(file, "utf8");
   const stale = {
     ...input("rename-after-foreground-ended", sessionId, "/rename 不应落盘"),
@@ -369,7 +379,7 @@ it("leaves the native title unchanged when the rename's foreground execution has
 it("rejects a rename while the foreground is stopping without mutating its native journal", async () => {
   const f = await fixture();
   const { owner } = f;
-  const { file, sessionId, initial } = await f.importJournal();
+  const { file, sessionId, initial } = await f.seedJournal();
   const original = await readFile(file, "utf8");
   const enteredSettings = Promise.withResolvers<void>();
   const finishSettings = Promise.withResolvers<void>();
@@ -381,9 +391,18 @@ it("rejects a rename while the foreground is stopping without mutating its nativ
   });
   const foreground = Promise.withResolvers<string>();
   const interrupted = Promise.withResolvers<void>();
-  const listener = owner.service.onDynamicChatTurnState(sessionId)((state) => {
-    if (state?.state === "busy") foreground.resolve(state.turnId);
-    if (state?.state === "interrupted") interrupted.resolve();
+  const sub = await owner.service.subscribeConversationV4({ ...f.workspace, sessionId });
+  const listener = owner.service.onDynamicConversationFrame(f.workspace)((wire) => {
+    for (const { payload } of logicalFrames([wire])) {
+      if (payload.kind !== "deltas") continue;
+      for (const delta of payload.deltas) {
+        if (delta.op !== "state.updated") continue;
+        const control = delta.patch.control;
+        const active = control?.activeWorks[0]?.foregroundExecutionId;
+        if (active) foreground.resolve(active);
+        if (control?.phase === "completedInterrupted") interrupted.resolve();
+      }
+    }
   });
 
   try {
@@ -422,5 +441,6 @@ it("rejects a rename while the foreground is stopping without mutating its nativ
   } finally {
     finishSettings.resolve();
     listener.dispose();
+    await owner.service.unsubscribeConversationV4({ ...f.workspace, subscriptionId: sub.ack.subscriptionId });
   }
 });

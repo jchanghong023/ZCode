@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseStBaseOrigin, parseStChatOrigin, parseStRedOrigin } from "./launch-options.js";
+import { parseStBaseOrigin, parseStRedOrigin } from "./launch-options.js";
 
 interface STRequirementFixture extends Record<string, unknown> {
   projectId: string;
@@ -124,7 +124,6 @@ export const config = {
   branch: process.env.ST_REPOSITORY_BRANCH || "main",
   workDirectoryRoot: process.env.ST_WORK_DIRECTORY_ROOT || join(tmpdir(), "zcode-st-projects"),
   isolatedRedZoneSync: process.env.ST_ISOLATED_RED_ZONE_SYNC === "1",
-  isolatedChat: process.env.ST_ISOLATED_CHAT === "1",
   fixtures: fixtureFile(),
   file: undefined as
     | undefined
@@ -148,8 +147,4 @@ export function requireRedOrigin(): string {
     requireConfig(config.redBaseUrl, "ST_RED_BASE_URL"),
     requireConfig(base?.port, "ST_BASE_URL"),
   );
-}
-
-export function requireChatOrigin(): string {
-  return parseStChatOrigin(requireConfig(process.env.ST_CHAT_BASE_URL, "ST_CHAT_BASE_URL"), [base?.port]);
 }

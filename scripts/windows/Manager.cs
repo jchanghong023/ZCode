@@ -17,12 +17,11 @@ using Microsoft.Win32.SafeHandles;
 
 internal static class Manager
 {
-    internal static readonly bool IsTeam = ManagerBuild.Product == "aireq";
-    internal static readonly string Name = IsTeam ? "AIReq" : "OMP Chat";
+    internal const string Name = "AIReq";
     internal const string ManagerWindowTitle = "ProductManager/";
     internal const string Help = "start|status|stop|restart|exit [--zone yellow|red] [--wait|--force]\n" +
         "autostart status|enable|disable\n" +
-        "所有命令支持 --root <绝对路径>、--json，AIReq 另支持 --mode company|home。\n" +
+        "所有命令支持 --root <绝对路径>、--json、--mode company|home。\n" +
         "不指定命令时打开管理窗口。配置、日志、备份、恢复和诊断见业务程序 --help。";
 
     [DllImport("kernel32.dll")] private static extern bool AttachConsole(uint processId);
@@ -234,10 +233,10 @@ internal static class Manager
             if (verb != null && !new[] { "tray", "start", "status", "stop", "restart", "exit", "autostart", "memory" }.Contains(verb))
                 throw new ArgumentException("未知命令：" + verb);
             if (value.Json && (verb == null || verb == "tray")) throw new ArgumentException("--json 需要管理命令。");
-            if (value.Mode != null && (!IsTeam || (value.Mode != "company" && value.Mode != "home")))
-                throw new ArgumentException("--mode 仅适用于 AIReq，允许 company 或 home。");
-            if (value.Zone != null && (!IsTeam || !new[] { "start", "status", "stop", "restart" }.Contains(verb) ||
-                (value.Zone != "yellow" && value.Zone != "red"))) throw new ArgumentException("--zone 仅适用于 AIReq 分区启停和状态，允许 yellow 或 red。");
+            if (value.Mode != null && value.Mode != "company" && value.Mode != "home")
+                throw new ArgumentException("--mode 仅允许 company 或 home。");
+            if (value.Zone != null && (!new[] { "start", "status", "stop", "restart" }.Contains(verb) ||
+                (value.Zone != "yellow" && value.Zone != "red"))) throw new ArgumentException("--zone 仅适用于分区启停和状态，允许 yellow 或 red。");
             if (value.Policy != null && verb != "stop" && verb != "restart") throw new ArgumentException("--wait/--force 仅适用于 stop 和 restart。");
             if ((verb == "memory") != (value.Pids != null)) throw new ArgumentException("memory 需要 --pids。");
             if (verb == "autostart" && !new[] { "status", "enable", "disable" }.Contains(value.Action))
@@ -282,7 +281,7 @@ internal static class Manager
         internal string Mode { get; private set; }
         internal Instance(Options options)
         {
-            string root = options.Root ?? Environment.GetEnvironmentVariable(IsTeam ? "AIREQ_CONFIG_ROOT" : "OMP_CHAT_CONFIG_ROOT");
+            string root = options.Root ?? Environment.GetEnvironmentVariable("AIREQ_CONFIG_ROOT");
             if (root == null) root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "." + ManagerBuild.Product);
             if (root.Length < 3 || (!root.StartsWith(@"\\", StringComparison.Ordinal) &&
                 (root[1] != ':' || (root[2] != '\\' && root[2] != '/')))) throw new ArgumentException("数据根必须是绝对路径。");
@@ -296,7 +295,7 @@ internal static class Manager
         }
         internal void ResolveMode()
         {
-            if (!IsTeam || Mode != null) return;
+            if (Mode != null) return;
             var config = Call("yellow", "config", "show");
             var configured = Text(Map(config.Value, "configured"), "mode");
             if (config.Code == 0 && (configured == "company" || configured == "home")) Mode = configured;
@@ -307,12 +306,18 @@ internal static class Manager
                 Mode = effective == "company" || effective == "home" ? effective : "company";
             }
         }
-        internal string[] Zones { get { return !IsTeam ? new[] { (string)null } : Mode == "home" ? new[] { "yellow", "red" } : new[] { "yellow" }; } }
+        internal string[] Zones { get { return Mode == "home" ? new[] { "yellow", "red" } : new[] { "yellow" }; } }
         private IEnumerable<string> Target(string zone)
         {
             yield return "--root"; yield return Root;
             if (Mode != null) { yield return "--mode"; yield return Mode; }
+            // 托盘和登录自启面向整个部署；家庭模式不指定区才会启动两区。
             if (zone != null) { yield return "--zone"; yield return zone; }
+        }
+
+        private string CommandArguments(IEnumerable<string> command, string zone = null)
+        {
+            return string.Join(" ", command.Concat(Target(zone)).Select(Quote));
         }
 
         internal Result Call(string zone, params string[] command)
@@ -320,7 +325,7 @@ internal static class Manager
             string app = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ManagerBuild.Product + ".exe");
             try
             {
-                using (var process = Process.Start(new ProcessStartInfo(app, string.Join(" ", command.Concat(Target(zone)).Concat(new[] { "--json" }).Select(Quote))) {
+                using (var process = Process.Start(new ProcessStartInfo(app, CommandArguments(command, zone) + " --json") {
                     WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                     StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -462,7 +467,7 @@ internal static class Manager
                 if (!TrayOwnsMutex())
                 {
                     // Shell execution keeps the long-lived GUI from inheriting the CLI caller's pipes.
-                    using (Process.Start(new ProcessStartInfo(executable, string.Join(" ", new[] { "tray" }.Concat(Target(null)).Select(Quote))) {
+                    using (Process.Start(new ProcessStartInfo(executable, CommandArguments(new[] { "tray" })) {
                         UseShellExecute = true, WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory
                     })) { }
                 }
@@ -519,7 +524,7 @@ internal static class Manager
             using (var approved = Registry.CurrentUser.CreateSubKey(ApprovedKey))
             {
                 if (!enabled && !MatchesStartup(run)) return;
-                if (enabled) run.SetValue(Name, string.Join(" ", new[] { executable, "start" }.Concat(Target(null)).Select(Quote)), RegistryValueKind.String);
+                if (enabled) run.SetValue(Name, CommandArguments(new[] { executable, "start" }), RegistryValueKind.String);
                 var data = new byte[12];
                 data[0] = enabled ? (byte)2 : (byte)3;
                 if (!enabled) Array.Copy(BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()), 0, data, 4, 8);

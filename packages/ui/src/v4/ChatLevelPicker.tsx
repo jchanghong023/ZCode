@@ -1,17 +1,15 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronRight, RefreshCw, X } from "lucide-react";
 import type {
   ModelLevelChoice,
   ModelLevelRole,
   ModelLevelsView,
-  WebModelSelectionService,
 } from "@zcode/services/model-selection";
 import { LevelEditor, thoughtLabel } from "./LevelEditor.js";
 import "./chatLevelPicker.css";
 
 const sessionRoles = ["default", "smol", "slow", "task"] as const;
-const roleGroups = { chat: "其他对话角色", special: "专用角色", custom: "自定义角色" } as const;
 const unavailableLabels = { unconfigured: "未配置", unavailable: "不可用", unknown: "暂无法确定" };
 
 type PanelProps = {
@@ -19,7 +17,6 @@ type PanelProps = {
   load?: () => Promise<ModelLevelsView>;
   disabled?: boolean;
   recentScope?: string;
-  mode?: "sheet" | "dialog";
 };
 
 export type ChatLevelPickerProps = PanelProps & {
@@ -30,12 +27,6 @@ export type ChatLevelPickerProps = PanelProps & {
   overridden: (role: ModelLevelRole) => boolean;
   thoughtIsDefault?: (role: ModelLevelRole, choice: ModelLevelChoice) => boolean;
   apply: (role: ModelLevelRole, choice: ModelLevelChoice | null) => Promise<void>;
-};
-
-type DefaultModelsProps = Omit<PanelProps, "load"> & {
-  service?: WebModelSelectionService;
-  connectionSettings?: ReactNode;
-  deviceSettings?: ReactNode;
 };
 
 function updateRecent(scope: string, entry: string) {
@@ -58,12 +49,7 @@ function readRecent(scope: string): string[] {
 }
 
 export function ChatLevelPicker({ open, scopeKey, ...props }: ChatLevelPickerProps) {
-  return open ? <LevelPanel key={scopeKey} {...props} session={props} /> : null;
-}
-
-export function DefaultModels({ service, ...props }: DefaultModelsProps) {
-  const load = useMemo(() => (service ? () => service.getModelLevels() : undefined), [service]);
-  return <LevelPanel {...props} load={load} settings={{ service, ...props }} />;
+  return open ? <LevelPanel key={scopeKey} {...props} /> : null;
 }
 
 function LevelPanel({
@@ -71,16 +57,15 @@ function LevelPanel({
   load,
   disabled,
   recentScope,
-  mode = "dialog",
-  session,
-  settings,
-}: PanelProps & {
-  session?: Omit<ChatLevelPickerProps, "open" | "scopeKey">;
-  settings?: DefaultModelsProps;
-}) {
+  refreshKey,
+  initialView,
+  overridden,
+  thoughtIsDefault,
+  apply: applySelection,
+}: Omit<ChatLevelPickerProps, "open" | "scopeKey">) {
   const [row, selectRow] = useState<{ name: string; editing: boolean }>();
   const role = row?.editing ? row.name : undefined;
-  const [data, setData] = useState(session?.initialView);
+  const [data, setData] = useState(initialView);
   const [error, setError] = useState("");
   const [reading, setReading] = useState(!!load);
   const [pending, setPending] = useState(false);
@@ -102,14 +87,12 @@ function LevelPanel({
     if (row.editing) closeButton.current?.focus();
     else (rowToFocus.current ?? closeButton.current)?.focus();
   }, [row]);
-  const service = settings?.service;
   useLayoutEffect(() => {
-    setPending(false);
     return () => {
       write.current?.abort();
       write.current = null;
     };
-  }, [service]);
+  }, []);
   useLayoutEffect(() => {
     if (!load) return;
     const request = new AbortController();
@@ -128,12 +111,11 @@ function LevelPanel({
       },
     );
     return () => request.abort();
-  }, [load, reload, session?.refreshKey]);
+  }, [load, reload, refreshKey]);
 
   const busy = pending || reading;
   const writeDisabled = Boolean(disabled || !load || busy || error);
-  const sheet = Boolean(session && !role && mode === "sheet");
-  const title = role ? `${role}模型` : session ? "会话模型" : "默认模型";
+  const title = role ? `${role}模型` : "会话模型";
   const status = !load ? "连接暂不可用，重连后将读取最新配置。" : error;
 
   function back() {
@@ -148,13 +130,8 @@ function LevelPanel({
     write.current = operation;
     setPending(true);
     try {
-      if (session) {
-        await session.apply(role as ModelLevelRole, choice);
-        if (!operation.signal.aborted) refresh((n) => n + 1);
-      } else if (settings?.service && choice) {
-        const result = await settings.service.setModelLevel({ revision: data.revision, role, selection: choice });
-        if (!operation.signal.aborted) setData(result);
-      }
+      await applySelection(role as ModelLevelRole, choice);
+      if (!operation.signal.aborted) refresh((n) => n + 1);
       if (!operation.signal.aborted && choice) updateRecent(recentKey, `${choice.providerId}/${choice.modelId}`);
     } catch (cause) {
       if (!operation.signal.aborted) {
@@ -172,7 +149,7 @@ function LevelPanel({
 
   function renderRow(name: string) {
     const choice = data?.levels[name];
-    const modified = session?.overridden(name as ModelLevelRole);
+    const modified = overridden(name as ModelLevelRole);
     const statusLabel = unavailableLabels[data?.unavailable?.[name] ?? "unknown"];
     const description = choice ? `${choice.modelId}，${choice.providerId}，${thoughtLabel(choice.thought)}` : statusLabel;
     return (
@@ -202,14 +179,11 @@ function LevelPanel({
     );
   }
 
-  const defaultRoles = !role && settings && data
-    ? data.roles.filter((name) => !(sessionRoles as readonly string[]).includes(name))
-    : [];
   const activeChoice = role ? data?.levels[role] : undefined;
 
   return createPortal(
     <dialog
-      className={`level-dialog${mode === "sheet" ? " level-mobile" : ""}${sheet ? " level-sheet" : ""}`}
+      className="level-dialog"
       ref={dialog}
       aria-label={title}
       onCancel={(event) => {
@@ -218,7 +192,6 @@ function LevelPanel({
       }}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      {sheet && <div className="level-handle" aria-hidden="true" />}
       <header className="level-header">
         {role && (
           <button ref={closeButton} type="button" className="level-icon" aria-label="返回" onClick={back}>
@@ -227,7 +200,7 @@ function LevelPanel({
         )}
         <div>
           <h2>{title}</h2>
-          <p>{session ? "仅对本次会话生效" : "更改即写入所连电脑的 OMP 配置，同一运行账号共享。"}</p>
+          <p>仅对本次会话生效</p>
         </div>
         {pending && <span role="status" className="level-progress">应用中…</span>}
         {!role && (
@@ -256,11 +229,11 @@ function LevelPanel({
           recent={recent}
           disabled={writeDisabled}
           restore={
-            session?.overridden(role as ModelLevelRole) ? (data.inherited?.[role] ?? null) : undefined
+            overridden(role as ModelLevelRole) ? (data.inherited?.[role] ?? null) : undefined
           }
           thoughtIsDefault={
-            session && activeChoice
-              ? (session.thoughtIsDefault?.(role as ModelLevelRole, activeChoice)
+            activeChoice
+              ? (thoughtIsDefault?.(role as ModelLevelRole, activeChoice)
                 ?? activeChoice.thought === "default")
               : undefined
           }
@@ -269,31 +242,6 @@ function LevelPanel({
       ) : (
         <div className="level-body">
           {data && <div className="level-list">{sessionRoles.map(renderRow)}</div>}
-          {defaultRoles.length > 0 && (
-            data?.roleGroups
-              ? (Object.keys(roleGroups) as (keyof typeof roleGroups)[]).map((group) => {
-                  const names = defaultRoles.filter((name) => (data.roleGroups?.[name] ?? "chat") === group);
-                  return names.length > 0 && (
-                    <section key={group}>
-                      <h3>{roleGroups[group]}</h3>
-                      <div className="level-list">{names.map(renderRow)}</div>
-                    </section>
-                  );
-                })
-              : <div className="level-list">{defaultRoles.map(renderRow)}</div>
-          )}
-          {settings?.connectionSettings && (
-            <section>
-              <h3>连接</h3>
-              {settings.connectionSettings}
-            </section>
-          )}
-          {settings?.deviceSettings && (
-            <section>
-              <h3>此设备</h3>
-              {settings.deviceSettings}
-            </section>
-          )}
         </div>
       )}
     </dialog>,

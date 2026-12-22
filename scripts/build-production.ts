@@ -30,41 +30,33 @@ async function removeTree(path: string) {
 }
 
 const root = resolve(import.meta.dir, "..");
-const { positionals, values } = parseArgs({
+const { positionals } = parseArgs({
   args: process.argv.slice(2),
   allowPositionals: true,
-  options: { product: { type: "string", multiple: true } },
 });
 const [archiveArg, expectedHash, outputArg] = positionals;
-const [product] = values.product ?? [];
 const platform = process.platform;
 const windows = platform === "win32";
 if (
   (!windows && platform !== "linux") ||
   process.arch !== "x64" ||
-  (product !== "aireq" && product !== "omp-chat") ||
-  values.product?.length !== 1 ||
   !archiveArg ||
   !expectedHash ||
   !/^[\da-f]{64}$/i.test(expectedHash) ||
   positionals.length > 3
 ) {
   throw new Error(
-    "Usage on Windows/Linux x64: bun run build:prod <omp-sdk.zip> <sha256> [output] --product aireq|omp-chat",
+    "Usage on Windows/Linux x64: bun run build:prod <omp-sdk.zip> <sha256> [output]",
   );
 }
-if (!windows && product === "omp-chat") throw new Error("OMP Chat is only released on Windows x64");
 
-const { productVersions } = (await Bun.file(join(root, "package.json")).json()) as {
-  productVersions?: Partial<Record<typeof product, string>>;
-};
-const version = productVersions?.[product];
+const { version } = (await Bun.file(join(root, "package.json")).json()) as { version?: string };
 if (typeof version !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.+-]{0,79}$/.test(version)) {
-  throw new Error(`Missing or invalid package.json productVersions.${product}`);
+  throw new Error("Missing or invalid package.json version");
 }
 const suffix = windows ? ".exe" : ".zip";
 const target = windows ? "windows-x64-setup" : "linux-x64-red";
-const output = resolve(outputArg ?? join(root, "dist", `${product}-${version}-${target}${suffix}`));
+const output = resolve(outputArg ?? join(root, "dist", `aireq-${version}-${target}${suffix}`));
 const archivePath = resolve(archiveArg);
 // Compare file identity to cover hard links, Windows casing and directory junctions.
 const existingOutput = statSync(output, { bigint: true, throwIfNoEntry: false });
@@ -90,7 +82,7 @@ if ((await revision.exited) !== 0 || !/^(?:[\da-f]{40}|[\da-f]{64})$/.test(commi
 }
 
 await mkdir(dirname(output), { recursive: true });
-const stage = await mkdtemp(join(dirname(output), `.${product}-build-`));
+const stage = await mkdtemp(join(dirname(output), ".aireq-build-"));
 let sdkRoot: string | undefined;
 try {
   sdkRoot = await mkdtemp(join(tmpdir(), "omp-sdk-"));
@@ -136,9 +128,8 @@ try {
 
   const release = join(stage, "release");
   await mkdir(release);
-  const webScript = product === "aireq" ? "build:web:aireq" : "build:web:chat";
-  await run(root, [process.execPath, "run", webScript], { ...process.env, ZCODE_COMMIT: commit });
-  const web = await readWebAssets(join(root, "packages/web/dist", product));
+  await run(root, [process.execPath, "run", "build:web"], { ...process.env, ZCODE_COMMIT: commit });
+  const web = await readWebAssets(join(root, "packages/web/dist/aireq"));
 
   const licenses = [
     ["Application LICENSE", join(root, "LICENSE")],
@@ -154,14 +145,14 @@ try {
   await Bun.write(join(sdkRoot, "notices.bin"), notices.join("\n\n"));
 
   const manifest = JSON.stringify({
-    product,
+    product: "aireq",
     version,
     target,
     commit,
     bun: Bun.version,
     sdk: { version: sdk.version, sha256: sdkSha256 },
     sessionWireVersion: V4_WIRE_PROTOCOL_VERSION,
-    ...(product === "aireq" && { aiReqContractVersion: AIREQ_CONTRACT_VERSION }),
+    aiReqContractVersion: AIREQ_CONTRACT_VERSION,
     dataFormatVersion: DATA_FORMAT_VERSION,
     webSha256: web.sha256,
   }, null, 2) + "\n";
@@ -169,17 +160,16 @@ try {
     Bun.write(join(release, "release.json"), manifest),
     Bun.write(join(sdkRoot, "release.json"), manifest),
   ]);
-  const entrypoint = join(sdkRoot, `${product}-entry.ts`);
+  const entrypoint = join(sdkRoot, "aireq-entry.ts");
   await Bun.write(entrypoint, renderSdkHost({
     root,
-    product,
     version,
     sdkVersion: sdk.version,
     windows,
     includePrediction: optionalSdkModuleAvailable(join(sdkRoot, "packages/coding-agent")),
     assets: web.assets,
   }));
-  const executableName = windows ? `${product}.exe` : product;
+  const executableName = windows ? "aireq.exe" : "aireq";
   const executable = join(release, executableName);
   await run(root, [process.execPath, sdkHostCompiler, entrypoint, executable]);
   // Validate loading plus a real temporary SDK session lease before publishing the artifact.
@@ -196,8 +186,8 @@ try {
   if (windows) {
     const { buildWindowsManager } = await import("./windows/manager.js");
     const { buildWindowsInstaller } = await import("./windows/setup.js");
-    await buildWindowsManager({ product, version, output: join(release, `${product}-manager.exe`) });
-    await buildWindowsInstaller({ product, version, sourceDir: release, output: artifact });
+    await buildWindowsManager({ version, output: join(release, "aireq-manager.exe") });
+    await buildWindowsInstaller({ version, sourceDir: release, output: artifact });
   } else {
     await run(release, ["zip", "-q", artifact, executableName, "release.json"]);
   }

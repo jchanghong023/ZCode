@@ -12,7 +12,7 @@ import {
 import { nativeRecord } from "./omp-native-events.js";
 import { assignedTaskChildren } from "./omp-task-history.js";
 
-interface OmpTuiContentBlock {
+interface OmpTranscriptContentBlock {
   type: string;
   text?: string;
   thinking?: string;
@@ -23,14 +23,14 @@ interface OmpTuiContentBlock {
   arguments?: unknown;
 }
 
-export interface OmpTuiMessage {
+export interface OmpTranscriptMessage {
   role: string;
   customType?: string;
   attribution?: string;
   timestamp?: number;
   display?: boolean;
   excludeFromContext?: boolean;
-  content?: string | readonly OmpTuiContentBlock[];
+  content?: string | readonly OmpTranscriptContentBlock[];
   stopReason?: string;
   model?: string;
   responseId?: string;
@@ -58,10 +58,10 @@ export interface OmpTuiMessage {
   };
 }
 
-export function toolResultsByCall(messages: readonly OmpTuiMessage[]) {
+export function toolResultsByCall(messages: readonly OmpTranscriptMessage[]) {
   // 只配对先出现的真实调用；未执行的占位结果不能还原为实际工作记录。
-  const pending = new Map<string, OmpTuiContentBlock>();
-  const results = new Map<OmpTuiContentBlock, OmpTuiMessage | null>();
+  const pending = new Map<string, OmpTranscriptContentBlock>();
+  const results = new Map<OmpTranscriptContentBlock, OmpTranscriptMessage | null>();
   for (const message of messages) {
     if (message.role === "assistant" && typeof message.content !== "string") {
       for (const block of message.content ?? []) {
@@ -114,7 +114,7 @@ export function appendTool(
   base: Pick<ToolCallRow, "turnId" | "createdAt" | "createdAtSeq" | "assistantResponseId">,
   toolCallId: string,
   toolName: string,
-  result: OmpTuiMessage | undefined,
+  result: OmpTranscriptMessage | undefined,
   known: KnownAssignment | undefined,
   backgroundTasks: Map<string, number | null>,
   args: unknown,

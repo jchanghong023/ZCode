@@ -2,13 +2,13 @@
 
 ## Context
 
-工作台以工号、项目和区域判定业务权限；个人 Chat 按服务运行账号共享 OMP 历史。多数访谈决定延续现行行为。下方对照表用于界定回归范围，未改写的细则仍见同名主规格。增量中的规则取代相应旧条款，不能将未交付的规则解释为当前线上能力。
+工作台以工号、项目和区域判定业务权限。多数访谈决定延续现行行为。下方对照表用于界定回归范围，未改写的细则仍见同名主规格。增量中的规则取代相应旧条款，不能将未交付的规则解释为当前线上能力。
 
 ## Goals / Non-Goals
 
 **Goals:** 将准入、外部写入、文件写入和定版分别交由有权判断结果的一方处理；同一决定可在端到端场景中核对。
 
-**Non-Goals:** 不重建独立桌面客户端，不把 Chat 变成多人账号系统，不替代云龙项目或版本管理，不向生产产品添加测试开关，不改变底层 OMP 执行授权。不因取消制作入口删除已发布技能或用户资料。
+**Non-Goals:** 不重建独立桌面客户端，不替代云龙项目或版本管理，不向生产产品添加测试开关，不改变底层 OMP 执行授权。不因取消制作入口删除已发布技能或用户资料。
 
 ## Decisions
 
@@ -24,7 +24,6 @@
 | 黄区 IR 创建、字段编辑、删除；红区方案评审；本区定版 | 本项目开发、测试或管理员 |
 | 黄区手动同步全部项目 | 任一项目开发或管理员，不限本项目 |
 | 红区写 IR、需求正文、云龙评论 | 无人可操作；交接接收方只更新已核实的来源 |
-| 个人 Chat | 无用户或来源准入，匿名标识不能作为访问权限 |
 
 ### 云龙和快照
 
@@ -50,7 +49,7 @@ sequenceDiagram
 
 ### 人工恢复的实施选择
 
-问题针对团队执行停止或失败，不是撤销任意工具调用。采用已有定版版本作为恢复来源，沿用本项目定版权限，避免新增全量文件备份和旁路写权限；这是实施选择，不是访谈另行指定的新角色。原生会话提供停止或失败及该轮实际写入证据，工作流以受管路径、内容摘要及版本作为恢复基线。无法确认最近写入、执行仍在进行、基线变化或文件不是本区负责的材料时禁止写。核对后提交需要再次比较基线，串行处理并在文件写入成功后通知重读；不覆盖定版记录，不恢复个人 Chat 文件。红区只读约束覆盖助手、恢复及所有普通写路径。
+问题针对团队执行停止或失败，不是撤销任意工具调用。采用已有定版版本作为恢复来源，沿用本项目定版权限，避免新增全量文件备份和旁路写权限；这是实施选择，不是访谈另行指定的新角色。原生会话提供停止或失败及该轮实际写入证据，工作流以受管路径、内容摘要及版本作为恢复基线。无法确认最近写入、执行仍在进行、基线变化或文件不是本区负责的材料时禁止写。核对后提交需要再次比较基线，串行处理并在文件写入成功后通知重读；不覆盖定版记录。红区只读约束覆盖助手、恢复及所有普通写路径。
 
 ### 客户端与服务边界
 
@@ -58,7 +57,7 @@ sequenceDiagram
 
 云龙增删的待核对记录归当前页。刷新只读目录；明确放弃只解除对应的未决操作，不撤销云龙请求。下一次主动操作使用新编号，删除仍需正常确认。写入已确认、仅刷新失败时不得借放弃入口重复写入。
 
-个人 Chat 文件搜索在服务端遍历前按目录名排除依赖、版本控制与缓存子树，不扩大读取权限。工具差异预览使用该次改动的坐标，不用当前磁盘文件推断历史位置。
+工具差异预览使用该次改动的坐标，不用当前磁盘文件推断历史位置。
 
 子对话输入器只管理当前目标的待查回执与草稿，不撤销服务端的原请求。
 
@@ -80,7 +79,7 @@ sequenceDiagram
   end
 ```
 
-移除聊天框的内置语音入口和专用识别逻辑；不限制系统输入法听写。拍照区分真实相机能力与普通图片选择，保留原有画图、标注和附件行为。手机接受建议只处理空草稿且不处于输入法组合中的空格，不增加触控入口。
+移除聊天框的内置语音入口和专用识别逻辑；不限制系统输入法听写。拍照区分真实相机能力与普通图片选择，保留原有画图、标注和附件行为。
 
 AIReq 按输入框所在分栏的可用宽度排布工具。优先收起模型名称，再按组换行；附件和评审操作靠左，清空与会话状态保持相邻，画图和发送／停止保持在末尾靠右。宽度恢复后工具回到同一行。只调整布局，不改变控件顺序、草稿或会话行为。
 
@@ -88,9 +87,8 @@ AIReq 按输入框所在分栏的可用宽度排布工具。优先收起模型�
 
 ## Risks / Trade-offs
 
-- 能连上 Chat 的访问者可读写和删除共享历史。可信局域网、可选外部认证转发是部署选择，不增加产品侧门禁；共享终端退出工作台不能隔离 Chat。
 - 没有确认记录的旧正文可能是草稿。保留历史和红区已有方案，但在核实来源前不得把它显示为已定版或用于新的方案依据。
-- 已交给浏览器的下载不等于磁盘落地。语音、相机、系统输入法、后台提醒受浏览器和系统能力限制，缺少真机证据单独报告。
+- 已交给浏览器的下载不等于磁盘落地。语音、相机、系统输入法受浏览器和系统能力限制，缺少真机证据单独报告。
 
 ## Migration Plan
 
@@ -106,10 +104,9 @@ AIReq 按输入框所在分栏的可用宽度排布工具。优先收起模型�
 
 | 验收范围 | 决策编号 | 观察结果与独立证据 |
 | --- | --- | --- |
-| 桌面浏览器、公开边界与关键尺寸 | scope、retired、style、viewport、exact、specDetail | [aireq-navigation-documents](../../../test/e2e/aireq-navigation-documents.spec.ts)、[aireq-settings-structure](../../../test/e2e/aireq-settings-structure.spec.ts)。桌面窗口下列表、分栏和键盘操作；退役 RPC 由 smoke ST 拒绝，视觉效果另查。 |
+| 桌面浏览器、公开边界与关键尺寸 | scope、retired、viewport、exact、specDetail | [aireq-navigation-documents](../../../test/e2e/aireq-navigation-documents.spec.ts)、[aireq-settings-structure](../../../test/e2e/aireq-settings-structure.spec.ts)。桌面窗口下列表、分栏和键盘操作；退役 RPC 由 smoke ST 拒绝，视觉效果另查。 |
 | 文件副本、临时缩放、诊断 | native、zoom、diag | 下载交由浏览器；缩放刷新重置需人工验证。同站诊断清理见 HTTP ST，不证明文件已落盘。 |
-| 匿名共享与访问边界 | chatMobile、audience | [chat-shared-history](../../../test/e2e/chat-shared-history.spec.ts)、[chat-android](../../../test/e2e/chat-android.spec.ts)。跨客户端可见、TUI 续写；模拟设备不等于真机。 |
-| 部署与共享目录 | service、profiles、portable | [aireq-document-actions](../../../test/e2e/aireq-document-actions.spec.ts)、[chat-shared-history](../../../test/e2e/chat-shared-history.spec.ts)。核对共享命令、服务运行用户和原生记录；另查部署包、真实系统账号切换与备份。 |
+| 部署与共享目录 | service、portable | [aireq-document-actions](../../../test/e2e/aireq-document-actions.spec.ts)。核对共享命令、服务运行用户和团队记录；另查部署包与备份。 |
 | 准入与角色 | Access0、Access0_b、Access1、Access4、Access4_b、Access5、directory、Access6 | [aireq](../../../test/e2e/aireq.spec.ts)、[aireq-system-allowlist](../../../test/e2e/aireq-system-allowlist.spec.ts)、[aireq-settings-roles](../../../test/e2e/aireq-settings-roles.spec.ts)、[aireq-presence](../../../test/e2e/aireq-presence.spec.ts)。自报、跨标签、名单更新、按工号授权、无角色可讨论；另由权限 ST 核对越权拒绝。 |
 | 云龙目录、属性和历史 | Cloud0、Cloud1、Cloud2、refresh、Cloud4、Cloud5、Cloud6、Cloud17、Cloud17_b、Cloud19、Cloud20 | [aireq](../../../test/e2e/aireq.spec.ts)、[aireq-navigation-documents](../../../test/e2e/aireq-navigation-documents.spec.ts)、[aireq-object-identity](../../../test/e2e/aireq-object-identity.spec.ts)。筛选、刷新失败保留、角色字段与工作量、编辑冲突及本页草稿；目录移除留存另查 catalogue ST。 |
 | 新增与删除 IR | Cloud3 | 独立离线云龙核对增删后列表、取消、越权及未知回执；正式删除待正式确认。 |
@@ -119,45 +116,35 @@ AIReq 按输入框所在分栏的可用宽度排布工具。优先收起模型�
 | 默认列表和在线明细 | Desktop0、Desktop1、Desktop6、Desktop7、Desktop8、Desktop9、Desktop10、Desktop11、Desktop2、Desktop13、Desktop14、Desktop5、Desktop18 | [aireq-navigation-documents](../../../test/e2e/aireq-navigation-documents.spec.ts)、[aireq-recent-discussions](../../../test/e2e/aireq-recent-discussions.spec.ts)、[aireq-presence](../../../test/e2e/aireq-presence.spec.ts)、[aireq-presence-headers](../../../test/e2e/aireq-presence-headers.spec.ts)。落点、参与标签、曾定版、分工和筛选、在线详情；单位头像、跨环境地址另取证。 |
 | 文档阅读与布局 | Materials13、Materials14、Materials16、Topics17、Topics24 | [aireq-side-pane-defaults](../../../test/e2e/aireq-side-pane-defaults.spec.ts)、[aireq-navigation-documents](../../../test/e2e/aireq-navigation-documents.spec.ts)、[aireq-settings-roles](../../../test/e2e/aireq-settings-roles.spec.ts)。首份材料、手动收起、分栏、代码样式；已有批注和多语言颜色需视觉核对。 |
 | 讨论与输入恢复 | Topics1、Topics3、Topics4、Topics5、Topics6、Topics7、recovery、Topics8 | [aireq-discussion-reset](../../../test/e2e/aireq-discussion-reset.spec.ts)、[aireq-discussion-input](../../../test/e2e/aireq-discussion-input.spec.ts)、[aireq-discussion-receipt](../../../test/e2e/aireq-discussion-receipt.spec.ts)、[aireq-conversation](../../../test/e2e/aireq-conversation.spec.ts)。共享清空、草稿边界、建议、排队退回及未知回执核对。 |
-| 人工核对及文件恢复 | Topics21、Personal5 | [aireq-discussion-material](../../../test/e2e/aireq-discussion-material.spec.ts)、[chat-tools](../../../test/e2e/chat-tools.spec.ts)。核对停止后文件保留与旧版恢复；个人 Chat 工具卡仅回看，不能替代团队恢复场景。 |
-| 代理、提及与状态 | Topics9、Topics11、Topics12、Topics14、Topics18、Topics19、statusView、Topics20 | [aireq-discussion-scout](../../../test/e2e/aireq-discussion-scout.spec.ts)、[aireq-discussion-work](../../../test/e2e/aireq-discussion-work.spec.ts)、[aireq-insert-original](../../../test/e2e/aireq-insert-original.spec.ts)、[aireq-status-late](../../../test/e2e/aireq-status-late.spec.ts)、[chat-composer](../../../test/e2e/chat-composer.spec.ts)。角色、子代理输入、执行详情、补全与原文图片；真实缺失指标不以假值补齐。 |
-| 个人历史、附件和手机输入 | Personal1、inherit、Personal2、Personal3、Personal4、Personal10、Personal8、Personal9 | [chat-projects](../../../test/e2e/chat-projects.spec.ts)、[chat-shared-history](../../../test/e2e/chat-shared-history.spec.ts)、[chat-composer](../../../test/e2e/chat-composer.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)、[chat-tools](../../../test/e2e/chat-tools.spec.ts)。短列表、项目继承、两端删除、附件限制、摘要和手机空格；系统输入法另需真机。 |
-| 安卓应用与转发 | apk、offsite、remote、Personal15、Personal16、Personal17、Personal19、Personal21、alerts、Personal12、Personal11、Personal13、Personal14 | [chat-android](../../../test/e2e/chat-android.spec.ts)。网页布局模拟不证明 APK 功能；局域网地址发现、验证、直连、旧设备、通知、锁屏及可选外部转发需独立系统验收。 |
+| 人工核对及文件恢复 | Topics21 | [aireq-discussion-material](../../../test/e2e/aireq-discussion-material.spec.ts)。核对停止后文件保留、工具卡只读与旧版恢复。 |
+| 代理、提及与状态 | Topics9、Topics11、Topics12、Topics14、Topics18、Topics19、statusView、Topics20 | [aireq-discussion-scout](../../../test/e2e/aireq-discussion-scout.spec.ts)、[aireq-discussion-work](../../../test/e2e/aireq-discussion-work.spec.ts)、[aireq-insert-original](../../../test/e2e/aireq-insert-original.spec.ts)、[aireq-status-late](../../../test/e2e/aireq-status-late.spec.ts)。角色、子代理输入、执行详情、补全与原文图片；真实缺失指标不以假值补齐。 |
 | 设置与项目权限 | Config0、Config3、Config4、Config5、Config6、Config10、Config12 | [aireq-settings-structure](../../../test/e2e/aireq-settings-structure.spec.ts)、[aireq-settings-roles](../../../test/e2e/aireq-settings-roles.spec.ts)。主题重置、阅读样式、分区、离开门禁及两区项目配置；系统关闭提示取决于浏览器。 |
-| 模型与团队指令 | Config13、modelScope、Config15、Config19、editPrompts、Config21、Config22、noHistory、Config23 | [aireq-settings-roles](../../../test/e2e/aireq-settings-roles.spec.ts)、[aireq-delivery-review](../../../test/e2e/aireq-delivery-review.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)。显式空值、跨角色编辑、权限、冲突、模板与新旧会话；执行选择另见 project-agent-config ST。 |
-| 附件与输入工具 | Config24、Config25、Config28、Config36 | [aireq-settings-sketch](../../../test/e2e/aireq-settings-sketch.spec.ts)、[aireq-discussion-input](../../../test/e2e/aireq-discussion-input.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)。画图、选图、相机、语音入口移除和窄分栏操作；系统相机及独立图片下载另验。 |
-| 调用已有技能 | Config29、useSkills | [aireq-discussion-input](../../../test/e2e/aireq-discussion-input.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)、[chat-tools](../../../test/e2e/chat-tools.spec.ts)。目录补全、显式调用、读取失败阻止首发；退役路径由 ST 拒绝。 |
-| 跨设备验收 | mobileQa | [chat-android](../../../test/e2e/chat-android.spec.ts)、[chat-controls](../../../test/e2e/chat-controls.spec.ts)。桌面与安卓模拟浏览器分别运行；软键盘、锁屏、通知需真机证据。 |
+| 模型与团队指令 | Config13、modelScope、Config15、Config19、editPrompts、Config21、Config22、noHistory、Config23 | [aireq-settings-roles](../../../test/e2e/aireq-settings-roles.spec.ts)、[aireq-delivery-review](../../../test/e2e/aireq-delivery-review.spec.ts)。显式空值、跨角色编辑、权限、冲突、模板与新旧会话；执行选择另见 project-agent-config ST。 |
+| 附件与输入工具 | Config24、Config25、Config28、Config36 | [aireq-settings-sketch](../../../test/e2e/aireq-settings-sketch.spec.ts)、[aireq-discussion-input](../../../test/e2e/aireq-discussion-input.spec.ts)。画图、选图、相机、语音入口移除和窄分栏操作；系统相机及独立图片下载另验。 |
+| 调用已有技能 | Config29 | [aireq-discussion-input](../../../test/e2e/aireq-discussion-input.spec.ts)。目录补全、显式调用；退役路径由 ST 拒绝。 |
 
 ## 验收决策对照
 
-每行表示适用的选择，含保留的预选项；不表示单独审阅或已通过测试。Chat 的无准入决定优先于部署建议；工作台增删 IR 的角色按后续明确选择与字段编辑一致。取消技能制作后的三个制作分支不适用。
+每行表示适用的选择，含保留的预选项；不表示单独审阅或已通过测试。工作台增删 IR 的角色按后续明确选择与字段编辑一致。取消技能制作后的三个制作分支不适用。
 
 ### 01 · 产品范围与旧桌面版
 
-[aireq-section-navigation](specs/aireq-section-navigation/spec.md)、[web-agent-chat](specs/web-agent-chat/spec.md)、[aireq-contract-design](specs/aireq-contract-design/spec.md)
+[aireq-section-navigation](specs/aireq-section-navigation/spec.md)、[aireq-contract-design](specs/aireq-contract-design/spec.md)
 
 | 决策 | 适用规则 |
 | --- | --- |
 | scope · 团队工作台需要在哪些设备上正式可用？ | 只支持电脑浏览器，不恢复独立桌面客户端 |
 | retired · 旧桌面版已经移除的功能，需求里还要逐项列出吗？ | 产品需求只写用户可见边界，具体排除清单集中留在接口契约 |
-| chatMobile · 个人聊天还要正式支持手机浏览器吗？ | 保留电脑和手机浏览器，核心聊天能力一致 |
-| apk · 独立的安卓安装包还算正式产品吗？ | 保留为正式入口，继续写明安卓专属能力和验收 |
-| style · 个人聊天的界面应以什么作为验收依据？ | 以当前网页的操作结果和设备适配为准，保留文档明确要求的熟悉交互 |
 | native · 用户从网页导出文件，预期到哪一步才算完成？ | 维持浏览器下载副本，明确只是已交给浏览器，不提供本机应用菜单 |
 | zoom · 刷新后是否保留网页自己的缩放比例？ | 保持网页临时缩放，刷新恢复默认 |
 
 ### 02 · 访问、部署与数据
 
-[aireq-connection-identity](specs/aireq-connection-identity/spec.md)、[web-agent-chat](specs/web-agent-chat/spec.md)、[aireq-contract-design](specs/aireq-contract-design/spec.md)、[aireq-proposals](specs/aireq-proposals/spec.md)
+[aireq-connection-identity](specs/aireq-connection-identity/spec.md)、[aireq-contract-design](specs/aireq-contract-design/spec.md)、[aireq-proposals](specs/aireq-proposals/spec.md)
 
 | 决策 | 适用规则 |
 | --- | --- |
-| audience · 多人使用团队工作台时，个人聊天应该向谁开放？ | 个人 Chat 不做任何用户权限或网络准入控制，此项优先于其他访问建议。 |
-| offsite · 是否仍要支持从局域网以外连接个人电脑？ | 保留受保护的远程转发方式 |
-| remote · 受保护的远程转发也要列入正式验收吗？ | 正式承诺可信局域网，经过身份验证的远程转发作为可选方式 |
 | service · 离线交付还需要哪些启动方式？ | 保留两种系统的离线包、手动启动和后台服务 |
-| profiles · 后台服务与个人电脑的聊天记录如何区分？ | 保留账号隔离，在使用说明中明确记录归属和备份范围 |
 | portable · 项目工作目录与浏览器所在电脑不是同一台时，阅读材料以什么为准？ | 网页是共同入口，开发人员按需复制命令连接共享目录 |
 | diag · 网页发生故障时，哪些诊断信息可以交给服务端？ | 仅允许清理后的诊断事件送往本站，不承诺对外上传或长期保存 |
 
@@ -278,47 +265,14 @@ AIReq 按输入框所在分栏的可用宽度排布工具。优先收起模型�
 | recovery · 发送结果不明时，用户从哪里继续？ | 保留明确的核对按钮，确认未送达再手动处理 |
 | Topics8 · 停止后，尚未交到助手手上的输入怎么处理？ | 退回原发送人的草稿，与正在写的内容分隔 |
 | Topics21 · 停止或失败后，助手已经写好的文件怎么办？ | 增加人工核对后恢复旧版本的流程；便于纠错，但需先确认没有后续修改 |
-| Topics9 · 团队讨论是否允许换成其他工作模式？ | 团队讨论固定职责，通用任务留给个人聊天 |
+| Topics9 · 团队讨论是否允许换成其他工作模式？ | 业务讨论固定职责，不提供切换工作模式的入口 |
 | Topics11 · 助手把任务分给其他助手后，要显示多少过程？ | 保留独立对话和工作记录 |
 | Topics12 · 用户能否直接向分工助手补充信息？ | 引擎允许时开放文字输入 |
 | Topics14 · 主回复结束但分工任务还在跑，怎样提示？ | 保留数量提示，不阻止下一轮 |
-| Topics18 · 个人聊天和团队讨论的快捷输入是否要一致？ | 保留两种入口的区别，选择候选只填入草稿 |
+| Topics18 · 团队讨论如何处理快捷输入？ | 选择可用候选只填入草稿，不自动提交 |
 | Topics19 · 流式回复是否保留逐字出现的效果？ | 维持按屏幕和偏好区分 |
 | statusView · 会话状态面板保留哪些信息？ | 保留完整可展开详情，缺少数据时标明不可用 |
 | Topics20 · 从云龙把需求原文插入讨论时，要带图片吗？ | 尽量带上图片，发送前可编辑和移除 |
-
-### 10 · 个人聊天与手机网页
-
-[web-agent-chat](specs/web-agent-chat/spec.md)
-
-| 决策 | 适用规则 |
-| --- | --- |
-| Personal1 · 个人聊天侧栏应该列多少历史？ | 保留短列表和搜索打开旧会话 |
-| inherit · 点“新建会话”时，项目从哪里来？ | 保留空草稿继承上个项目，已有草稿不被覆盖 |
-| Personal2 · 删除个人聊天时，是否永久删除原始记录？ | 保留确认后永久删除，明确提示两个入口都会受影响 |
-| Personal3 · 在旧项目下新建任务，能否沿用原来的文件夹？ | 保留已核实的历史项目入口 |
-| Personal4 · 个人聊天每次能发多少文件？ | 保留八个和单文件二十兆的上限 |
-| Personal5 · 助手改过的文件，聊天记录里应能做什么？ | 保留只读回看，恢复由项目工具处理 |
-| Personal10 · 执行计划要常驻展开吗？ | 默认摘要，按需展开 |
-| Personal8 · 手机网页把切换项目放在哪里？ | 保留侧栏选择，给输入和发送留空间 |
-| Personal9 · 手机上怎样接受下一句建议？ | 手机只以空格接受下一句建议，不增加任何额外界面。 |
-
-### 11 · 安卓连接与提醒
-
-[web-agent-chat](specs/web-agent-chat/spec.md)
-
-| 决策 | 适用规则 |
-| --- | --- |
-| Personal15 · 安卓手机要自动寻找附近的电脑吗？ | 保留自动发现和手动输入 |
-| Personal16 · 手机连电脑时，遇到单位代理或虚拟专网怎么办？ | 保持直连要求，不可用就明确提示 |
-| Personal17 · 手动填电脑地址时，要默认补齐端口吗？ | 保留快捷填写，明确展示补齐后的地址并先验证 |
-| Personal19 · 第一次切到远程转发连接时，地址从哪来？ | 保留可编辑的预填值，用户验证后才切换 |
-| Personal21 · 较旧的安卓系统网页组件还要兼容吗？ | 保留旧设备兼容和原设置 |
-| alerts · 安卓要不要在任务完成后发系统提醒？ | 保留系统完成提醒 |
-| Personal12 · 安卓要提醒哪些对话的完成情况？ | 只提醒当前主对话 |
-| Personal11 · 任务完成的提示音持续多久？ | 正常模式下前台亮屏解锁时不新响、不补响；后台或锁屏已启动的铃声回到前台仍循环至手动停止，遵循系统声音设置 |
-| Personal13 · 连续排队的工作什么时候提醒？ | 保留整批完成后提醒一次 |
-| Personal14 · 离开安卓聊天界面后还需要提醒吗？ | 保留锁屏和后台提醒，遵守系统权限 |
 
 ### 12 · 设置、模型与团队指令
 
@@ -345,7 +299,7 @@ AIReq 按输入框所在分栏的可用宽度排布工具。优先收起模型�
 
 ### 13 · 图片、语音与技能
 
-[aireq-tools-settings](specs/aireq-tools-settings/spec.md)、[aireq-conversation](specs/aireq-conversation/spec.md)、[web-agent-chat](specs/web-agent-chat/spec.md)
+[aireq-tools-settings](specs/aireq-tools-settings/spec.md)、[aireq-conversation](specs/aireq-conversation/spec.md)
 
 | 决策 | 适用规则 |
 | --- | --- |
@@ -354,15 +308,13 @@ AIReq 按输入框所在分栏的可用宽度排布工具。优先收起模型�
 | Config28 · 语音转文字还属于网页的正式需求吗？ | 所有聊天框均不提供应用内语音输入，不影响系统输入法听写。 |
 | Config36 · 图片标注完成后，结果去哪儿？ | 保留按入口区分，标注图和原图分开 |
 | Config29 · 网页还需要让用户制作可复用的助手技能吗？ | 取消制作能力的产品要求，仅保留调用已有技能；不再承诺维护制作流程 |
-| useSkills · 个人聊天首次发送时，若读不到项目技能清单怎么办？ | 继续拦住首次发送，恢复后由用户重试 |
 
 ### 14 · 验收范围与文档精度
 
-[aireq-section-navigation](specs/aireq-section-navigation/spec.md)、[web-agent-chat](specs/web-agent-chat/spec.md)、[aireq-contract-design](specs/aireq-contract-design/spec.md)
+[aireq-section-navigation](specs/aireq-section-navigation/spec.md)、[aireq-contract-design](specs/aireq-contract-design/spec.md)
 
 | 决策 | 适用规则 |
 | --- | --- |
 | viewport · 电脑工作台应该保证多小的窗口仍能完整使用？ | 保留 1100 × 700 的小窗口验收，同时覆盖常见更大窗口 |
 | exact · 旧版留下的精确像素和动画时长，要继续作为硬性需求吗？ | 保留可用性、无障碍和明确的关键尺寸，装饰细节作为设计参考 |
-| mobileQa · 手机网页需要哪些真实设备证据？ | 维持桌面和模拟设备完整覆盖，涉及系统键盘等真机体验时另取证 |
 | specDetail · 整理需求后，产品读者需要看到多少工程细节？ | 产品条目写用户动作、结果和例外，技术细节归对应契约或验收说明并互链 |

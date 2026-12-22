@@ -1,7 +1,6 @@
 import { createServiceLogger } from "@zcode/services/logger";
 import type { Session } from "./omp-sdk.js";
 import { ompHasPendingWork, type OmpWakeState } from "./omp-native-events.js";
-import type { trackSharedProjection } from "./shared-chat-journal.js";
 
 type EphemeralTurn = (options: Record<string, unknown>) => Promise<unknown>;
 
@@ -90,7 +89,6 @@ export function offerOmpComposerPrediction(
     prediction?: { cancel(): void };
   },
   publish: ((choices: readonly string[]) => void) | undefined,
-  sharedProjection: ReturnType<typeof trackSharedProjection> | undefined,
   release: () => Promise<void>,
 ) {
   if (!Controller || !publish || ompHasPendingWork(owner.session)) return;
@@ -101,18 +99,6 @@ export function offerOmpComposerPrediction(
     .then(async (choices) => {
       if (owner.prediction !== prediction) return;
       try {
-        const manager = owner.session.sessionManager;
-        const leaf = manager.getLeafEntry();
-        // 侧回合只记用量，允许原生版本沿同一个对话叶更新，不重建 Web 时间线。
-        if (
-          sharedProjection &&
-          leaf?.type === "model_usage" &&
-          leaf.purpose === "composer-prediction" &&
-          leaf.parentId === sharedProjection.leaf
-        ) {
-          sharedProjection.leaf = manager.getLeafId();
-          await sharedProjection.publish();
-        }
         if (owner.prediction === prediction && choices?.length && !owner.closing) publish(choices);
       } finally {
         if (owner.prediction === prediction) {

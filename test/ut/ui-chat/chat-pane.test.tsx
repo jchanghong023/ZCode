@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ModelLevelsView } from "@zcode/client/agent";
+import type { ModelLevelsView } from "@zcode/client/aireq";
 import {
   COMMAND_QUERY_UNAVAILABLE_REASON,
   type CommandAck,
@@ -83,7 +83,6 @@ vi.mock("@/v4/ChatLevelPicker.js", async (importOriginal) => {
   const stubs = await import("./support.js");
   return stubs.withOverrides(await importOriginal(), {
     ChatLevelPicker: stubs.StubChatLevelPicker,
-    DefaultModels: stubs.StubDefaultModels,
   });
 });
 vi.mock("@/v4/useConversationAgentView.js", async (importOriginal) => {
@@ -119,14 +118,11 @@ function fakeModels() {
   return {
     getModelLevels: vi.fn(async () => MODELS_VIEW),
     getSessionModelLevels: vi.fn(async () => MODELS_VIEW),
-    getProviderUsage: vi.fn(async () => ({ accounts: [] })),
   };
 }
 
 interface PaneHarnessProps {
   fake: ReturnType<typeof makeFakeConnection>;
-  compact?: boolean;
-  discussion?: boolean;
   connectionOverride?: AgentConnection | null;
   onActivity?: () => void;
 }
@@ -142,12 +138,7 @@ function PaneHarness(props: PaneHarnessProps) {
       input={input}
       connection={connection}
       draftNamespace="chat:client-1"
-      onActivity={props.onActivity ?? (() => undefined)}
-      projectPaths={[".", "/proj-a"]}
-      compact={props.compact ?? false}
-      discussion={props.discussion ?? false}
-      mobileNavigation={<div data-mobile-nav="">移动导航</div>}
-      headerActions={<button type="button">表头动作</button>}
+      recentScope="free-discussion:client-1"
     />
   );
 }
@@ -235,7 +226,6 @@ describe("ChatPane draft flow", () => {
     await flush();
     expect(models.getModelLevels).toHaveBeenCalledWith({
       workspacePath: ".",
-      historyProjectSessionId: undefined,
     });
     const trigger = byLabel("模型");
     expect(trigger.textContent).toContain("gpt-5");
@@ -255,35 +245,10 @@ describe("ChatPane draft flow", () => {
     expect(fake.send).not.toHaveBeenCalled();
   });
 
-  it("mention sources for a draft carry the history project session id", async () => {
-    const mentions = {
-      readSessionTree: vi.fn(async () => []),
-      searchWorkspaceFiles: vi.fn(async () => []),
-    };
-    const fake = makeFakeConnection({ models: fakeModels(), mentions });
-    mountPane(fake);
-    await act(async () => {
-      apiRef.current?.setDirectory("/from-history", "sess-hist");
-    });
-    await flush();
-    const provided = editorProps.current?.mentionSources as
-      | {
-          searchWorkspaceFiles?: (request: Record<string, unknown>) => Promise<unknown>;
-          readSessionTree?: unknown;
-        }
-      | undefined;
-    expect(provided?.readSessionTree).toBe(mentions.readSessionTree);
-    await provided?.searchWorkspaceFiles?.({ workspacePath: "/from-history", query: "报" });
-    expect(mentions.searchWorkspaceFiles).toHaveBeenCalledWith({
-      workspacePath: "/from-history",
-      query: "报",
-      historyProjectSessionId: "sess-hist",
-    });
-  });
 });
 
 describe("ChatPane existing session", () => {
-  it("renders snapshot title, workspace chip and rows; mention search is scoped to the session", async () => {
+  it("renders snapshot title and rows; mention search is scoped to the session", async () => {
     const searchWorkspaceFiles = vi.fn(async () => []);
     const fake = makeFakeConnection({
       models: fakeModels(),
@@ -295,7 +260,6 @@ describe("ChatPane existing session", () => {
 
     emitReady(fake, snapshotFor([headerRow(), textRow(2, "历史回复")]));
     expect(title()).toBe("测试会话");
-    expect(document.querySelector(".workspace-chip")?.textContent).toContain("/project");
     expect(document.querySelector("[data-testid='timeline']")?.textContent).toContain("历史回复");
     // Session status slot is fed from the snapshot config.
     expect(document.querySelector("[data-session-status]")?.textContent).toContain("状态 model");
@@ -310,21 +274,6 @@ describe("ChatPane existing session", () => {
       sessionId: "sess-1",
       workspaceIdentity: "project:one",
     });
-  });
-
-  it("default-directory session chip reads 默认目录 instead of the raw dot path", async () => {
-    const fake = makeFakeConnection({ models: fakeModels() });
-    mountPane(fake);
-    await act(async () => {
-      apiRef.current?.select({
-        workspacePath: ".",
-        workspaceIdentity: "root:id",
-        sessionId: "sess-1",
-      });
-    });
-    await flush();
-    emitReady(fake, snapshotFor([headerRow(), textRow(2)]));
-    expect(document.querySelector(".workspace-chip")?.textContent).toContain("默认目录");
   });
 
   it("plan snapshot mounts the status panel and the variant toggle sticks", async () => {
@@ -452,147 +401,23 @@ describe("ChatPane send routing", () => {
     });
   });
 
-  it("enqueue routing blocks ordinary text but still lets /team through to the exit-confirmation flow", async () => {
-    const fake = makeFakeConnection({
-      models: fakeModels(),
-      send: async (request) => {
-        if (request.envelope.payload.teamExitToken) {
-          return ackFor(request);
-        }
-        if (request.envelope.type === "sendText") {
-          return ackFor(request, {
-            result: {
-              type: "localCommand",
-              name: "team",
-              output: "团队模式",
-              teamExitToken: "tok-1",
-            },
-          });
-        }
-        return ackFor(request);
-      },
-    });
+  it("enqueue routing blocks sending ordinary text", async () => {
+    const fake = makeFakeConnection({ models: fakeModels() });
     mountPane(fake);
     await selectSession();
-    const snapshot = snapshotFor([headerRow(), textRow(2)], {
-      config: {
-        provider: "provider",
-        model: "model",
-        thought: "medium",
-        thoughtLevels: ["medium"],
-        followupMode: "queue",
-        mode: "build",
-        team: { enabled: true, version: "v1" },
-      },
-    });
+    const snapshot = runningSnapshot();
     snapshot.inputRouting = { mode: "enqueue" };
     emitReady(fake, snapshot);
-
-    typeText("普通消息");
-    expect((document.querySelector("button[data-stub-submit]") as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-
-    typeText("/team");
-    expect((document.querySelector("button[data-stub-submit]") as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    typeText("补充一点");
     submit();
     await flush();
-    // Exit confirmation dialog appears; confirming sends the token-carrying follow-up.
-    expect(document.body.textContent).toContain("退出团队模式？");
-    const teamRequest = fake.send.mock.calls[0]?.[0] as unknown as SendRequestLike;
-    expect(teamRequest.envelope.payload).toMatchObject({ text: "/team", teamVersion: "v1" });
-
-    click(byText("停止工作并退出"));
-    await flush();
-    const confirmRequest = fake.send.mock.calls[1]?.[0] as unknown as SendRequestLike;
-    expect(confirmRequest.envelope.payload).toMatchObject({ teamExitToken: "tok-1" });
-    expect(document.body.textContent).not.toContain("退出团队模式？");
+    expect(fake.send).not.toHaveBeenCalled();
+    expect(apiRef.current?.draft.text).toBe("补充一点");
   });
 
-  it("cancelling the team-exit dialog dismisses the pending exit without a follow-up command", async () => {
-    const fake = makeFakeConnection({
-      models: fakeModels(),
-      send: async (request) =>
-        ackFor(request, {
-          result: {
-            type: "localCommand",
-            name: "team",
-            output: "团队模式",
-            teamExitToken: "tok-2",
-          },
-        }),
-    });
-    mountPane(fake);
-    await selectSession();
-    emitReady(
-      fake,
-      snapshotFor([headerRow(), textRow(2)], {
-        config: {
-          provider: "provider",
-          model: "model",
-          thought: "medium",
-          thoughtLevels: ["medium"],
-          followupMode: "queue",
-          mode: "build",
-          team: { enabled: true, version: "v9" },
-        },
-      }),
-    );
-    typeText("/team");
-    submit();
-    await flush();
-    expect(byText("取消")).toBeTruthy();
-    click(byText("取消"));
-    await flush();
-    expect(document.body.textContent).not.toContain("退出团队模式？");
-    expect(fake.send).toHaveBeenCalledTimes(1);
-    expect(apiRef.current?.teamExitVersion).toBeUndefined();
-  });
-
-  it("discussion mode never opens the team-exit dialog and hides delete/directory chrome", async () => {
-    const fake = makeFakeConnection({
-      models: fakeModels(),
-      send: async (request) =>
-        ackFor(request, {
-          result: {
-            type: "localCommand",
-            name: "team",
-            output: "团队模式",
-            teamExitToken: "tok-d",
-          },
-        }),
-    });
-    mountPane(fake, { discussion: true });
-    await selectSession();
-    emitReady(
-      fake,
-      snapshotFor([headerRow(), textRow(2)], {
-        config: {
-          provider: "provider",
-          model: "model",
-          thought: "medium",
-          thoughtLevels: ["medium"],
-          followupMode: "queue",
-          mode: "build",
-          team: { enabled: true, version: "v1" },
-        },
-      }),
-    );
-    expect(document.querySelector("main#chat-main")).toBeNull();
-    expect(document.querySelector('[aria-label="删除会话"]')).toBeNull();
-    typeText("/team");
-    submit();
-    await flush();
-    expect(document.body.textContent).not.toContain("退出团队模式？");
-    // In discussion the /team text goes out as an ordinary message (no teamVersion).
-    const request = fake.send.mock.calls[0]?.[0] as unknown as SendRequestLike;
-    expect(request.envelope.payload).not.toHaveProperty("teamVersion");
-  });
 });
 
-describe("ChatPane stop, receipt and delete", () => {
+describe("ChatPane stop and receipts", () => {
   const runningSnapshot = () =>
     snapshotFor([headerRow(), textRow(2)], {
       phase: "running",
@@ -703,34 +528,6 @@ describe("ChatPane stop, receipt and delete", () => {
     expect(document.body.textContent).not.toContain("发送结果待确认");
   });
 
-  it("deleting from the pane sends revision-scoped deleteSession and returns to a fresh draft with activity callback", async () => {
-    const onActivity = vi.fn();
-    const fake = makeFakeConnection({ models: fakeModels() });
-    mountPane(fake, { onActivity });
-    await selectSession();
-    emitReady(fake, snapshotFor([headerRow(), textRow(2)]));
-
-    click(byLabel("删除会话"));
-    click(byText("确认删除"));
-    await flush();
-    const request = fake.send.mock.calls[0]?.[0] as unknown as SendRequestLike;
-    expect(request.envelope.type).toBe("deleteSession");
-    expect(request.envelope.baseRevision).toBe(5);
-    expect(title()).toBe("新会话");
-    expect(apiRef.current?.target).toBeNull();
-    expect(onActivity).toHaveBeenCalled();
-  });
-
-  it("delete trigger is disabled while the session is running (busy)", async () => {
-    const fake = makeFakeConnection({ models: fakeModels() });
-    mountPane(fake);
-    await selectSession();
-    emitReady(fake, runningSnapshot());
-    const trigger = byLabel("删除会话") as HTMLButtonElement;
-    expect(trigger.disabled).toBe(true);
-    click(trigger);
-    expect(document.body.textContent).not.toContain("将永久删除此会话");
-  });
 });
 
 describe("ChatPane notices and history failure", () => {
@@ -831,6 +628,10 @@ describe("ChatPane notices and history failure", () => {
     emitReady(fake, snapshotFor([headerRow(), textRow(2)]));
     await flush();
 
+    const submitButton = () =>
+      document.querySelector<HTMLButtonElement>("button[data-stub-submit]")!;
+    typeText("保留待发送草稿");
+    expect(submitButton().disabled).toBe(false);
     const trigger = byLabel("模型");
     expect(trigger.textContent).toContain("model");
     click(trigger);
@@ -839,22 +640,14 @@ describe("ChatPane notices and history failure", () => {
     await flush(2);
     expect(captured?.envelope.type).toBe("switchModelConfig");
     expect(captured?.envelope.baseRevision).toBe(5);
-    expect((document.querySelector("button[data-stub-submit]") as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    expect((byLabel("删除会话") as HTMLButtonElement).disabled).toBe(true);
+    expect(submitButton().disabled).toBe(true);
 
     await act(async () => {
       gate.resolve(ackFor(captured!));
     });
     await flush();
-    expect((document.querySelector("button[data-stub-submit]") as HTMLButtonElement).disabled).toBe(
-      true,
-    ); // still disabled: empty draft
-    typeText("恢复后可发送");
-    expect((document.querySelector("button[data-stub-submit]") as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(textarea().value).toBe("保留待发送草稿");
+    expect(submitButton().disabled).toBe(false);
   });
 });
 
@@ -977,37 +770,6 @@ describe("Draft receipts and history recovery through the pane", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("附件不再可用");
   });
 
-  it("does not navigate to a late first-send receipt after the user chooses a different project", async () => {
-    const receipt = deferred<CommandAck>();
-    const fake = makeFakeConnection({ send: () => receipt.promise });
-    mountPane(fake);
-    typeText("旧目录首发");
-    submit();
-    const request = fake.send.mock.calls[0]?.[0];
-    if (!request) throw new Error("missing first-send command");
-
-    act(() => {
-      apiRef.current?.setDirectory("/next-project");
-    });
-    typeText("新目录草稿");
-    await act(async () => {
-      receipt.resolve(
-        ackFor(request, {
-          result: {
-            type: "createSession",
-            sessionId: "late-session",
-            workspace: { workspacePath: "." },
-          },
-        }),
-      );
-    });
-
-    expect(fake.subscribe).not.toHaveBeenCalled();
-    expect(title()).toBe("新会话");
-    expect(byLabel("选择项目：/next-project").textContent).toContain("/next-project");
-    expect(textarea().value).toBe("新目录草稿");
-  });
-
   it("waits for IME composition to end before merging and acknowledging returned input", async () => {
     const fake = makeFakeConnection();
     mountPane(fake);
@@ -1078,29 +840,7 @@ describe("Draft receipts and history recovery through the pane", () => {
   });
 });
 
-describe("ChatPane compact chrome and child view", () => {
-  it("compact header carries the directory chip, mobile nav and notices as a labelled region", async () => {
-    const fake = makeFakeConnection({
-      models: fakeModels(),
-      send: async () => {
-        throw new Error("socket lost");
-      },
-    });
-    mountPane(fake, { compact: true });
-    await flush();
-    expect(document.querySelector("[data-mobile-nav]")).toBeTruthy();
-    expect(document.querySelector('[aria-label="查看工作目录"]')).toBeTruthy();
-
-    typeText("发不出去的话");
-    submit();
-    await flush();
-    const notices = document.querySelector(".composer-notices");
-    expect(notices?.getAttribute("role")).toBe("region");
-    expect(notices?.getAttribute("aria-label")).toBe("聊天操作反馈");
-    expect(notices?.textContent).toContain("发送结果待确认");
-    expect(document.querySelector("header")?.contains(notices)).toBe(true);
-  });
-
+describe("ChatPane feedback and child view", () => {
   it("desktop notices live above the composer, not in the header", async () => {
     const fake = makeFakeConnection({
       models: fakeModels(),

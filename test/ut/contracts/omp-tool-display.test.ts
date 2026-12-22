@@ -1,10 +1,8 @@
 import { expect, it } from "vitest";
 import type { WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { NativeRows } from "../../../packages/server/src/production/native-rows.js";
-import {
-  projectTranscript,
-  type OmpTuiMessage,
-} from "../../../packages/server/src/production/tui-chat-history.js";
+import { projectTranscript } from "../../../packages/server/src/production/omp-transcript.js";
+import type { OmpTranscriptMessage } from "../../../packages/server/src/production/omp-transcript-tools.js";
 import { toolCallRowToToolCallTreeNode } from "../../../packages/ui/src/v4/toolCallRowAdapter.js";
 
 it("并行 Eval 逆序结束：实时和重开看到各自代码、结果和脱敏原因", () => {
@@ -42,7 +40,7 @@ it("并行 Eval 逆序结束：实时和重开看到各自代码、结果和脱�
   }
   expect(rows[0]).toMatchObject({ status: "running", input: calls[0]!.arguments });
   expect(JSON.stringify(rows)).not.toContain("sensitive-value");
-  const messages: OmpTuiMessage[] = [
+  const messages: OmpTranscriptMessage[] = [
     { role: "user", content: "计算" },
     { role: "assistant", content: calls },
   ];

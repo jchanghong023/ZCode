@@ -1,7 +1,7 @@
 import { AIREQ_EMPLOYEE_ACCOUNT_PATTERN } from "@zcode/shared/employee-account";
 import { randomUUID } from "node:crypto";
 import {
-  link, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile,
+  link, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -9,15 +9,13 @@ import { isMap, isScalar, parseDocument, visit } from "yaml";
 import { z } from "zod";
 import { StartupError } from "./startup-diagnostics.js";
 
-export const productSchema = z.enum(["aireq", "omp-chat"]);
 export const zoneSchema = z.enum(["yellow", "red"]);
 export const deploymentModeSchema = z.enum(["company", "home"]);
-export type Product = z.infer<typeof productSchema>;
 
 const text = z.string().trim().min(1).refine((value) => !value.includes("\0") && !/[\r\n]/.test(value));
 const port = z.int().min(1).max(65535).refine((value) => value !== 9337);
 const schema = z.strictObject({
-  product: productSchema.optional(),
+  product: z.literal("aireq").optional(),
   mode: deploymentModeSchema.optional(),
   zone: zoneSchema.optional(),
   host: text.refine((value) => !/[\s/\\]/.test(value)).default("0.0.0.0"),
@@ -125,22 +123,19 @@ export function isWithin(directory: string, path: string): boolean {
   return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
-const rootEnv = { aireq: "AIREQ_CONFIG_ROOT", "omp-chat": "OMP_CHAT_CONFIG_ROOT" } as const;
-
-export function productConfigPath(root: string, product: Product): string {
-  return join(root, `${product}.yaml`);
+export function productConfigPath(root: string): string {
+  return join(root, "aireq.yaml");
 }
 
-export async function resolveProductRoot(root: string | undefined, product: Product, base?: string): Promise<string> {
+export async function resolveProductRoot(root: string | undefined, base?: string): Promise<string> {
   const home = homedir();
-  const env = process.env[rootEnv[product]];
+  const env = process.env.AIREQ_CONFIG_ROOT;
   if (root === undefined && env !== undefined && !isAbsolute(env))
-    configError(rootEnv[product], "产品根环境变量必须是绝对路径");
-  const path = root ?? env ?? join(home, `.${product}`);
+    configError("AIREQ_CONFIG_ROOT", "产品根环境变量必须是绝对路径");
+  const path = root ?? env ?? join(home, ".aireq");
   if (!path.trim() || path.includes("\0") || /[\r\n]/.test(path))
     configError("--root", "无效的产品根目录");
-  const other = product === "aireq" ? "omp-chat" : "aireq";
-  const forbidden = [join(home, ".omp"), join(home, `.${other}`), process.env.OMP_CONFIG_ROOT, process.env[rootEnv[other]], base];
+  const forbidden = [join(home, ".omp"), process.env.OMP_CONFIG_ROOT, base];
   try {
     const directory = resolve(path);
     const canonical = await physicalPath(directory);
@@ -154,16 +149,7 @@ export async function resolveProductRoot(root: string | undefined, product: Prod
       const target = resolve(conflict);
       const physical = await physicalPath(target).catch(() => target);
       if (isWithin(physical, canonical) || isWithin(canonical, physical))
-        configError(path, "产品根不能与程序目录、其他产品或 OMP 原生环境重叠");
-    }
-    // 自定义根未必能由环境变量得知，已存在的其他产品配置仍然拥有该目录。
-    for (let ancestor = canonical;; ancestor = dirname(ancestor)) {
-      const marker = productConfigPath(ancestor, other);
-      if (await lstat(marker).then(() => true, (error: unknown) => {
-        if (errorCode(error) === "ENOENT") return false;
-        throw error;
-      })) configError(path, "产品根已被其他产品使用");
-      if (dirname(ancestor) === ancestor) break;
+        configError(path, "产品根不能与程序目录或 OMP 原生环境重叠");
     }
     return canonical;
   } catch (cause) {
@@ -172,45 +158,23 @@ export async function resolveProductRoot(root: string | undefined, product: Prod
   }
 }
 
-export async function initializeConfig(path: string, source: string): Promise<void> {
+export async function initializeConfig(path: string, source: string): Promise<boolean> {
   const root = dirname(path);
-  const pending = ".initializing-product";
-  const claimed = join(root, pending);
-  const temporary = join(root, `${pending}.${randomUUID()}.tmp`);
-  const name = basename(path);
-  const other = name === "aireq.yaml" ? "omp-chat.yaml" : "aireq.yaml";
+  const temporary = join(root, `.initializing-product.${randomUUID()}.tmp`);
   try {
     await mkdir(root, { mode: 0o700, recursive: true });
     const files = await readdir(root);
-    if (files.includes(name)) return;
-    if (files.some((file) => file !== pending && !/^\.initializing-product\.[\da-f-]{36}\.tmp$/.test(file)))
+    if (files.includes(basename(path))) return false;
+    if (files.some((file) => !/^\.initializing-product\.[\da-f-]{36}\.tmp$/.test(file)))
       configError(path, "配置文件缺失，现有产品根非空；请恢复配置，避免在错误目录初始化");
     await writeFile(temporary, source, { encoding: "utf8", flag: "wx", mode: 0o600 });
     try {
-      // 同时首启两区时共用已完整落盘的候选，不会读到空文件，也不会让两个产品各自认领同一根。
-      const ownsClaim = await link(temporary, claimed).then(
-        () => true,
-        (error: unknown) => {
-          if (errorCode(error) !== "EEXIST") throw error;
-          return false;
-        },
-      );
-      try {
-        if ((await readdir(root)).includes(other))
-          configError(path, "产品根已被其他产品使用");
-        const seed = await readConfig(claimed, true);
-        if (`${seed.product}.yaml` !== name) configError(path, "产品根正由其他产品初始化");
-        await link(claimed, path).catch((error: unknown) => {
-          if (errorCode(error) !== "EEXIST") throw error;
-        });
-      } finally {
-        // 只有创建者删除候选；Windows 下并发删除同一路径会报告 EFAULT。
-        if (ownsClaim) await unlink(claimed);
-      }
+      // 并行首启只发布一份完整配置，后来的进程读取已经发布的文件。
+      await link(temporary, path);
+      return true;
     } catch (error) {
-      // 同一产品的另一进程可能已发布配置并清除了候选。
-      if (errorCode(error instanceof StartupError ? error.cause : error) !== "ENOENT") throw error;
-      await lstat(path);
+      if (errorCode(error) !== "EEXIST") throw error;
+      return false;
     } finally {
       await rm(temporary, { force: true });
     }
@@ -223,10 +187,16 @@ export async function initializeConfig(path: string, source: string): Promise<vo
 export async function replaceConfig(path: string, source: string): Promise<void> {
   const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
   try {
-    await mkdir(dirname(path), { mode: 0o700, recursive: true });
+    const current = await lstat(path).catch((error: unknown) => {
+      if (errorCode(error) !== "ENOENT") throw error;
+      return undefined;
+    });
+    if (!current && await initializeConfig(path, source)) return;
+    if (!(current ?? await lstat(path)).isFile()) configError(path, "配置必须是根内的普通文件");
     await writeFile(temporary, source, { encoding: "utf8", flag: "wx", mode: 0o600 });
     await rename(temporary, path);
   } catch (cause) {
+    if (cause instanceof StartupError) throw cause;
     throw new StartupError("invalid-configuration", `${path}：无法保存产品配置。`, { cause });
   } finally {
     await rm(temporary, { force: true });

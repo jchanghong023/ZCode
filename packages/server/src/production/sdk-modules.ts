@@ -82,10 +82,6 @@ export const SDK_MODULE_SPECS = {
       };
     },
   },
-  createSessionCommands: exportedFunction(
-    "@oh-my-pi/pi-coding-agent/sdk-commands",
-    "createSessionCommands",
-  ),
   ModelsConfigFile: exportedWithMethods(
     "@oh-my-pi/pi-coding-agent/config/models-config",
     "ModelsConfigFile",
@@ -220,12 +216,10 @@ export const SDK_MODULE_SPECS = {
     "@oh-my-pi/pi-coding-agent/task/persisted-revive",
     "createPersistedSubagentReviverFactory",
   ),
-  getSessionsDir: exportedFunction(dirsId, "getSessionsDir"),
   SessionManager: exportedWithMethods(
     "@oh-my-pi/pi-coding-agent/session/session-manager",
     "SessionManager",
     "create",
-    "listAll",
     "open",
     "inMemory",
   ),

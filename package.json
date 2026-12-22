@@ -1,25 +1,17 @@
 {
   "name": "zcode",
-  "version": "0.0.1",
-  "productVersions": {
-    "aireq": "0.1.1",
-    "omp-chat": "0.2.1"
-  },
+  "version": "0.1.1",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "bun --no-env-file scripts/start-development.ts",
-    "dev:chat": "bun --no-env-file scripts/start-development.ts --product omp-chat",
     "prod": "bun --no-env-file scripts/start-production.ts",
-    "prod:chat": "bun --no-env-file scripts/start-production.ts --product omp-chat",
     "updateOmpSdk": "bun scripts/update-omp-sdk.ts",
     "clouddragon": "bun scripts/mock-clouddragon/cli.mjs",
     "build": "bun run build:server && bun run build:web",
     "build:server": "bun run --cwd packages/server build",
-    "build:web": "bun run build:web:aireq && bun run build:web:chat",
-    "build:web:aireq": "ZCODE_INTERNAL_PRODUCT=aireq bun run --cwd packages/web build",
-    "build:web:chat": "ZCODE_INTERNAL_PRODUCT=omp-chat bun run --cwd packages/web build",
+    "build:web": "bun run --cwd packages/web build",
     "build:prod": "bun scripts/build-production.ts",
     "typecheck": "bun --bun run tsc -b packages/rpc packages/shared packages/services packages/client packages/server packages/ui packages/web",
     "lint": "bun --bun run oxlint",

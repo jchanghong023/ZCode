@@ -10,14 +10,12 @@ interface Props {
   workspacePath: string;
   workspaceIdentity: string | undefined;
   sessionId: string | undefined;
-  historyProjectSessionId: string | undefined;
 }
 
 const base: Omit<Props, "connection"> = {
   workspacePath: "/project",
   workspaceIdentity: "project:one",
   sessionId: "session-1",
-  historyProjectSessionId: undefined,
 };
 
 function fakeConnection(
@@ -35,7 +33,6 @@ function mount(props: Props) {
         current.workspacePath,
         current.workspaceIdentity,
         current.sessionId,
-        current.historyProjectSessionId,
       ),
     props,
   );
@@ -94,31 +91,6 @@ describe("useCommandCatalog", () => {
       workspaceIdentity: "project:one",
       sessionId: "session-1",
     });
-    view.unmount();
-  });
-
-  it("带历史项目会话时透传 historyProjectSessionId，并随作用域变化重新请求", async () => {
-    const connection = fakeConnection(async () => ({ commands: [] }));
-    const view = mount({ ...base, connection, historyProjectSessionId: "hist-1" });
-    await flush();
-    expect(connection.agent.getConversationCommandCatalog).toHaveBeenCalledWith(
-      expect.objectContaining({ historyProjectSessionId: "hist-1" }),
-    );
-
-    view.rerender({ ...base, connection, historyProjectSessionId: "hist-1" });
-    expect(connection.agent.getConversationCommandCatalog).toHaveBeenCalledTimes(1);
-
-    view.rerender({
-      ...base,
-      connection,
-      sessionId: "session-2",
-      historyProjectSessionId: "hist-1",
-    });
-    await flush();
-    expect(connection.agent.getConversationCommandCatalog).toHaveBeenCalledTimes(2);
-    expect(connection.agent.getConversationCommandCatalog).toHaveBeenLastCalledWith(
-      expect.objectContaining({ sessionId: "session-2" }),
-    );
     view.unmount();
   });
 

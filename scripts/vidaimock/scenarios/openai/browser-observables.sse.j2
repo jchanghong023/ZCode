@@ -25,11 +25,8 @@
 {%- set delay = 15000 -%}
 {%- if stage == "chat-model" -%}
   {%- set text = "Chat controls selected model: " ~ json.model ~ "." -%}
-{%- elif stage in ["chat-slow", "chat-finite-stream", "chat-receipt-slow", "chat-layout-slow"] -%}
-  {%- if stage == "chat-finite-stream" -%}{%- set delay = 6000 -%}
-  {%- elif stage == "chat-receipt-slow" -%}{%- set delay = 25000 -%}
-  {%- elif stage == "chat-layout-slow" -%}{%- set delay = 60000 -%}
-  {%- endif -%}
+{%- elif stage in ["chat-slow", "chat-finite-stream"] -%}
+  {%- if stage == "chat-finite-stream" -%}{%- set delay = 6000 -%}{%- endif -%}
   {# Keep the opening paragraph observable before the pinned SDK's streaming redactor releases its tail. #}
   {%- set text = "Chat controls partial reply.
 
@@ -39,60 +36,6 @@ The fixture is still in progress. Wait for the terminal reply, or stop this turn
   {%- set terminal = "Chat controls terminal reply." -%}
 {%- elif stage == "chat-queue" -%}
   {%- set text = "Chat controls queued reply." -%}
-{%- elif stage == "chat-steer" -%}
-  {%- set text = "Chat controls steered reply." -%}
-{%- elif stage == "chat-shared-history" -%}
-  {%- set text = "VidaiMock E2E response." -%}
-{%- elif stage == "chat-markdown-artifact-examples" -%}
-  {%- set text = "行内示例：`![单个](zcode-artifact://examples/single.png)`。
-
-长分隔符示例：``![不同长度](zcode-artifact://examples/mixed.png) ` 保留``。
-
-~~~text
-![代码块](zcode-artifact://examples/fence.png)
-~~~
-
-未闭合的反引号：```` 后面仍有 ![制品图片](zcode-artifact://examples/missing.png)。" -%}
-{%- elif stage == "chat-markdown-wide-table" -%}
-  {%- set text = "~~~mermaid
-flowchart TD
-A[需求] --> B[评审] --> C[设计] --> D[实现] --> E[验证]
-~~~
-
-~~~mermaid
-flowchart TD
-A --> B
-" -%}
-  {%- for n in range(end=601) -%}
-    {%- set_global text = text ~ "%% 备注
-" -%}
-  {%- endfor -%}
-  {%- set text = text ~ "~~~
-
-| 链接 | 路径 | 图片" -%}
-  {%- for n in range(end=30) -%}
-    {%- set_global text = text ~ " | 列 " ~ n -%}
-  {%- endfor -%}
-  {%- set text = text ~ " |
-| --- | --- | ---" -%}
-  {%- for n in range(end=30) -%}
-    {%- set_global text = text ~ " | ---" -%}
-  {%- endfor -%}
-  {%- set text = text ~ " |
-| [外链](https://example.test/a?x=1&y=2) | [文件](./src/report.txt:8) | ![制品图](zcode-artifact://examples/table.png)" -%}
-  {%- for n in range(end=30) -%}
-    {%- set_global text = text ~ " | 值 " ~ n -%}
-  {%- endfor -%}
-  {%- set text = text ~ " |" -%}
-  {%- for row in range(end=26) -%}
-    {# 模板字符串中的反斜线转义会按字面出现在模型输出里，用实际换行生成表格行。 #}
-    {%- set_global text = text ~ "
-| 第 " ~ row ~ " 行 | 路径 | 图片" -%}
-    {%- for col in range(end=30) -%}
-      {%- set_global text = text ~ " | 值 " ~ col -%}
-    {%- endfor -%}
-    {%- set_global text = text ~ " |" -%}
-  {%- endfor -%}
 {%- elif stage == "aireq-slow" -%}
   {%- set text = "正在核对需求边界。" -%}
   {%- set terminal = "需求边界核对完毕。" -%}

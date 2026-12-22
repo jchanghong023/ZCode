@@ -1,7 +1,7 @@
 import { isSettledTaskChild, projectTaskChild } from "./native-rows.js";
-import type { OmpTuiMessage } from "./tui-chat-history.js";
+import type { OmpTranscriptMessage } from "./omp-transcript-tools.js";
 
-export function assignedTaskChildren(details: OmpTuiMessage["details"]) {
+export function assignedTaskChildren(details: OmpTranscriptMessage["details"]) {
   type Child = NonNullable<ReturnType<typeof projectTaskChild>> & {
     index: number;
     hasResult?: true;

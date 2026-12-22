@@ -61,7 +61,7 @@ function decodeBase64Chunk(value: string): Uint8Array {
   return bytes;
 }
 
-// AIReq 传输和已握手的个人 Chat 共用分片、校验与取消语义。
+// 自由讨论与业务会话采用同一套分片、校验与取消语义。
 export async function readConversationAttachment(
   agent: Pick<ConversationV4AgentService, "attachmentReadV4">,
   workspace: AgentConversationTransportTarget,

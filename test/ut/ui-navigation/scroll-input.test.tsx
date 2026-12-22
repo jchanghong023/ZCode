@@ -241,7 +241,7 @@ it("触摸手势尚未有方向时接受浏览器滚动，手势结束后旧意�
   }
 });
 
-it("短屏草稿保留问候语顶部，切换紧凑模式保留输入，创建会话后定位最新消息", async () => {
+it("短屏草稿保留问候语顶部，创建会话后定位最新消息", async () => {
   const dom = browser();
   dom.layout.emptyHeight = 570;
   const view = mount([], {
@@ -252,13 +252,6 @@ it("短屏草稿保留问候语顶部，切换紧凑模式保留输入，创建�
     bottomDock: <textarea aria-label="消息" />,
   });
   await dom.frame(2);
-  expect(view.viewport.scrollTop).toBe(0);
-  const composer = get<HTMLTextAreaElement>(view.viewport, "textarea");
-  composer.value = "尚未发送的输入";
-  view.update({ compactEmptyStateWithDock: true, compactForRemoteControl: true });
-  expect(view.viewport.querySelector("textarea")).toBe(composer);
-  expect(composer.value).toBe("尚未发送的输入");
-  view.update({ compactEmptyStateWithDock: false, compactForRemoteControl: false });
   expect(view.viewport.scrollTop).toBe(0);
   await act(async () => view.update({ rows: turns(1, 5), sessionKey: "created" }));
   expect(view.viewport.textContent).not.toContain("开始新的会话");

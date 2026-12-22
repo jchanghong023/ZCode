@@ -2,9 +2,8 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import type { RecentChatChange } from "@zcode/services/zcode-agent";
-import { filePlainReply, finishedFileTurn, firstFileTurn, runFileSdk, sdkFixture } from "./chat-file-fixture.js";
-import { connectChatST, connectDiscussionST, unique, waitUntil } from "./client.js";
-import type { DiscussionJournal } from "./free-discussion-sdk.js";
+import { filePlainReply, finishedFileTurn, firstFileTurn, sdkFixture } from "./chat-file-fixture.js";
+import { connectDiscussionST, unique, waitUntil } from "./client.js";
 import { withManagedStSessionHost } from "./launcher/backend.js";
 import { initializeNative, openNativeSession, requireAccepted } from "./native.js";
 
@@ -21,10 +20,22 @@ async function holdIsolatedModels(env: NodeJS.ProcessEnv) {
   return { agentDir, restore: () => rename(held, models) };
 }
 
-it("opens the personal page and TUI history without models and discovers a restored configuration", async ({ signal }) => {
-  await withManagedStSessionHost("omp-chat", sdkFixture, async ({ dataRoot, workspace, sdkEnv, restart }) => {
-    const title = unique("history-without-models");
-    await runFileSdk<DiscussionJournal[]>(sdkEnv, "seed", workspace, title);
+it("opens the workbench and existing discussion without models and discovers restored configuration", async ({ signal }) => {
+  await withManagedStSessionHost("yellow", sdkFixture, async ({ dataRoot, sdkEnv, restart }) => {
+    const title = "Chat file plain text";
+    const ready = await restart({}, "offline");
+    const writer = await connectDiscussionST(ready.origin, "s00000001");
+    try {
+      const { target, commandId } = await firstFileTurn(writer.agent, writer.clientId, ".", title);
+      const session = await openNativeSession(writer.agent, writer.clientId, target.sessionId, target);
+      try {
+        await finishedFileTurn(session, commandId, filePlainReply);
+      } finally {
+        await session.close();
+      }
+    } finally {
+      await writer.close();
+    }
     const { agentDir, restore } = await holdIsolatedModels(sdkEnv);
     let restored = false;
     try {
@@ -32,9 +43,9 @@ it("opens the personal page and TUI history without models and discovers a resto
       const page = await fetch(origin, { signal: AbortSignal.timeout(5_000) });
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("<title>ST offline</title>");
-      const client = await connectChatST(undefined, origin);
+      const client = await connectDiscussionST(origin, "s00000002");
       try {
-        const { zcodeAgentService: agent, modelSelectionService: selection } = client.services;
+        const { agent, models: selection } = client;
         await initializeNative(agent, client.clientId);
         expect(await selection.getView()).toMatchObject({ providers: [] });
         const target = (await agent.listRecentChatSessions())
@@ -58,10 +69,10 @@ it("opens the personal page and TUI history without models and discovers a resto
           }));
           const logs = await waitUntil(
             "默认警告日志定位模型不可用",
-            () => readFile(join(dataRoot, "logs", "warn_omp-chat.log"), "utf8"),
+            () => readFile(join(dataRoot, "logs", "warn_aireq.log"), "utf8"),
             (lines) => lines.includes('"operation":"run-turn","stage":"execute-sdk-turn","reason":"model-unavailable"'),
           );
-          expect(logs).toContain("[version:omp-chat/");
+          expect(logs).toContain("[version:aireq/");
           expect(logs).toContain("fault.omp.modelUnavailable");
           expect(logs).not.toContain(attempted);
           expect(logs).not.toContain(agentDir);
@@ -87,21 +98,12 @@ it("opens the personal page and TUI history without models and discovers a resto
   }, signal);
 });
 
-for (const product of ["aireq", "omp-chat"] as const) {
-  it(`${product} invalidates recent history when a first turn fails and returns the input only to its sender`, async ({ signal }) => {
-    await withManagedStSessionHost(product, sdkFixture, async ({ sdkEnv, restart }) => {
+it("invalidates recent discussion history when a first turn fails and returns input only to its sender", async ({ signal }) => {
+    await withManagedStSessionHost("yellow", sdkFixture, async ({ sdkEnv, restart }) => {
       const { restore } = await holdIsolatedModels(sdkEnv);
       const { origin } = await restart({});
       const clientId = crypto.randomUUID();
-      const connect = async (id: string, employeeId = "s00000001") => {
-        if (product === "aireq") return connectDiscussionST(origin, employeeId, id);
-        const client = await connectChatST(id, origin);
-        return {
-          ...client,
-          agent: client.services.zcodeAgentService,
-          models: client.services.modelSelectionService,
-        };
-      };
+      const connect = (id: string, employeeId = "s00000001") => connectDiscussionST(origin, employeeId, id);
       const first = await connect(clientId);
       const text = "只退回给首发者的未交付正文";
       const { target, commandId } = await (async () => {
@@ -109,7 +111,7 @@ for (const product of ["aireq", "omp-chat"] as const) {
           await initializeNative(first.agent, clientId);
           expect(await first.models.getView()).toMatchObject({ providers: [] });
           const changes: RecentChatChange[] = [];
-          const listener = first.agent.onDynamicRecentChatSessionsChanged()((change) => {
+          const listener = first.agent.onDynamicFreeDiscussionChanged()((change) => {
             changes.push(change);
           });
           try {
@@ -146,12 +148,7 @@ for (const product of ["aireq", "omp-chat"] as const) {
       try {
         await initializeNative(peer.agent, peer.clientId);
         expect(await peer.agent.listRecentChatSessions()).toEqual([]);
-        if (product === "aireq") {
-          await expect(peer.agent.subscribeConversationV4(target)).rejects.toThrow(/会话不存在/);
-        } else {
-          const shared = await openNativeSession(peer.agent, peer.clientId, target.sessionId, target);
-          expect((await shared.snapshot()).queue.returnedInputs).toBeUndefined();
-        }
+        await expect(peer.agent.subscribeConversationV4(target)).rejects.toThrow(/会话不存在/);
       } finally {
         await peer.close();
       }
@@ -187,5 +184,4 @@ for (const product of ["aireq", "omp-chat"] as const) {
         await reconnected.close();
       }
     }, signal);
-  }, 40_000);
-}
+}, 40_000);

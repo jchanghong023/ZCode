@@ -14,16 +14,6 @@ import type { Model, SdkModules, Session } from "./omp-sdk.js";
 const logger = createServiceLogger("omp-model-levels");
 
 const sessionRoles = ["default", "smol", "slow", "task"] as const satisfies readonly ModelLevelRole[];
-const modelId = z.string().min(1).max(1024).trim();
-const changeSchema = z.strictObject({
-  revision: z.string().regex(/^[a-f0-9]{64}$/),
-  role: z.string().min(1).max(1024),
-  selection: z.strictObject({
-    providerId: modelId,
-    modelId,
-    thought: z.string().min(1).max(32),
-  }),
-});
 const directorySchema = z.strictObject({ workspacePath: z.string().min(1).max(4096) }).optional();
 const revisionKey = randomBytes(32);
 const selector = ({ provider, id }: Model) => `${provider}/${id}`;
@@ -235,8 +225,6 @@ export function readSessionModelLevels(
 type Probe = <T>(cwd: string, read: (session: Session) => T | Promise<T>) => Promise<T>;
 
 export class OmpChatModelLevels {
-  private queue: Promise<void> = Promise.resolve();
-
   constructor(
     private readonly sdk: SdkModules,
     private readonly probe: Probe,
@@ -251,13 +239,7 @@ export class OmpChatModelLevels {
     const directory = parsed.data?.workspacePath;
     if (directory && !this.knownDirectory(directory))
       throw new ChatModelLevelsError("无法读取此工作目录的模型。");
-    return this.run(directory);
-  }
-
-  async write(args: readonly unknown[]): Promise<ModelLevelsView> {
-    const parsed = changeSchema.safeParse(args[0]);
-    if (args.length !== 1 || !parsed.success) throw new ChatModelLevelsError("模型设置参数无效。");
-    return this.run(undefined, parsed.data);
+    return this.readForDirectory(directory);
   }
 
   turnSelection(cwd: string): Promise<ModelSelection> {
@@ -269,104 +251,23 @@ export class OmpChatModelLevels {
     });
   }
 
-  private run(directory?: string, change?: z.infer<typeof changeSchema>): Promise<ModelLevelsView> {
-    const run = this.queue.then(async () => {
-      const cwd = directory ?? this.defaultDirectory();
-      if (!cwd) throw new ChatModelLevelsError("OMP 尚未初始化。");
-      const operation = change ? "write-role-setting" : "read-role-settings";
-      let stage = "open-probe";
-      try {
-        const target =
-          change &&
-          (await this.probe(cwd, async (session) => {
-            stage = "resolve-role-selection";
-            const { role, selection } = change;
-            const view = readLevels(this.sdk, session, "global");
-            if (view.revision !== change.revision)
-              throw new ChatModelLevelsError("OMP 设置已变化，请刷新后重试。");
-            if (!view.roles.includes(role))
-              throw new ChatModelLevelsError("OMP 模型角色不可用。");
-            const model = view.models.find(
-              (item) =>
-                item.providerId === selection.providerId &&
-                item.modelId === selection.modelId &&
-                item.roles.includes(role),
-            );
-            if (!model?.thoughts.includes(selection.thought))
-              throw new ChatModelLevelsError("模型或思考档位与此角色不兼容。");
-            const base = `${selection.providerId}/${selection.modelId}`;
-            const value = selection.thought === "default" ? base : `${base}:${selection.thought}`;
-            const { settings, modelRegistry } = session;
-            const source = settings.getModelRoleProvenance(role);
-            if (source !== "default" && source !== "global") {
-              throw new ChatModelLevelsError(
-                "此角色受更高优先级的项目或 OMP 配置控制，不能在此覆盖。",
-              );
-            }
-            // OMP 将相同拼法的字面模型 ID 优先于思考后缀。
-            const { accepts } = this.sdk.getRoleInfo(role, settings);
-            const resolved = this.sdk.resolveModelRoleValue(
-              value,
-              modelRegistry.getAvailable("all").filter(accepts),
-              { settings },
-            );
-            if (
-              resolved.model?.provider !== selection.providerId ||
-              resolved.model.id !== selection.modelId ||
-              (selection.thought !== "default" && !resolved.explicitThinkingLevel)
-            ) {
-              throw new ChatModelLevelsError("OMP 无法按此模型和思考档位解析该角色。");
-            }
-            try {
-              stage = "set-role";
-              settings.setModelRole(role, value);
-              stage = "flush-settings";
-              await settings.flush();
-            } catch (error) {
-              settings.cancelPendingSaves();
-              throw error;
-            }
-            return { role, value };
-          }));
-        stage = "open-probe";
-        return await this.probe(cwd, (session) => {
-          stage = target ? "verify-settings" : "read-settings";
-          // SDK 的同键并发保护可以跳过陈旧写入而不抛错，必须重读核对落盘值。
-          if (
-            target &&
-            (session.settings.getGlobalModelRole(target.role) !== target.value ||
-              session.settings.getModelRole(target.role) !== target.value)
-          ) {
-            logger.warn(undefined, "OMP role setting not confirmed", {
-              operation,
-              stage,
-              reason: "persisted-selection-mismatch",
-            });
-            throw new ChatModelLevelsError("未能确认已保存，请重新读取 OMP 设置。");
-          }
-          const view = readLevels(this.sdk, session, directory ? "session" : "global");
-          this.updateCatalogue(cwd, session);
-          return view;
-        });
-      } catch (error) {
-        if (error instanceof ChatModelLevelsError) throw error;
-        if (stage !== "open-probe") {
-          logger.warn(undefined, "OMP model settings failed", {
-            operation,
-            stage,
-            error: diagnosticError(error),
-          });
-        }
-        throw new ChatModelLevelsError(
-          change ? "OMP 设置未能保存，请刷新后重试。" : "无法读取 OMP 模型设置。",
-        );
-      }
-    });
-    this.queue = run.then(
-      () => {},
-      () => {},
-    );
-    return run;
+  private async readForDirectory(directory?: string): Promise<ModelLevelsView> {
+    const cwd = directory ?? this.defaultDirectory();
+    if (!cwd) throw new ChatModelLevelsError("OMP 尚未初始化。");
+    try {
+      return await this.probe(cwd, (session) => {
+        const view = readLevels(this.sdk, session, directory ? "session" : "global");
+        this.updateCatalogue(cwd, session);
+        return view;
+      });
+    } catch (error) {
+      logger.warn(undefined, "OMP model settings failed", {
+        operation: "read-role-settings",
+        stage: "read-settings",
+        error: diagnosticError(error),
+      });
+      throw new ChatModelLevelsError("无法读取 OMP 模型设置。");
+    }
   }
 }
 

@@ -223,19 +223,6 @@ describe("parseMentionMarkdown", () => {
     ]);
   });
 
-  it("accepts tui-64 session ids inline and in links, rejects short ones", () => {
-    const id = `tui-${"a".repeat(64)}`;
-    expect(parseMentionMarkdown(`see #${id} end`)).toEqual([
-      { type: "text", text: "see " },
-      { type: "session", label: id },
-      { type: "text", text: " end" },
-    ]);
-    expect(parseMentionMarkdown(`[Chat](#${id})`)).toEqual([{ type: "session", label: "Chat" }]);
-    expect(parseMentionMarkdown("see #tui-abc end")).toEqual([
-      { type: "text", text: "see #tui-abc end" },
-    ]);
-  });
-
   it("mid-word tokens and trailing punctuation are not mentions", () => {
     expect(parseMentionMarkdown("mail a@b.com end")).toEqual([
       { type: "text", text: "mail a@b.com end" },

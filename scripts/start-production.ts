@@ -26,7 +26,7 @@ import {
   StartupDiagnostics,
   StartupError,
 } from "../packages/server/src/production/startup-diagnostics.js";
-import { ensureVidaiMock, prepareVidaiMockOmpProfile, vidaiMockTaskAgent } from "./vidaimock.js";
+import { ensureVidaiMock, prepareVidaiMockOmpProfile } from "./vidaimock.js";
 
 export { developmentPaths };
 
@@ -53,35 +53,28 @@ export async function launch(mode: "dev" | "prod", args = process.argv.slice(2))
 
 async function launchChildren(mode: "dev" | "prod", args: string[], startup: StartupDiagnostics) {
   startup.stage = "config";
-  const { help, product: selectedProduct, zone } = parseDeploymentArgs(args);
+  const { help, zone } = parseDeploymentArgs(args);
   // 查看用法不需要配置文件，也不启动任何依赖。
   if (help) {
     process.stdout.write((mode === "dev" ? developmentHelp : productionHelp) + "\n");
     return;
   }
-  startup.setContext({ product: selectedProduct ?? "aireq", zone });
-  const deployment = await resolveDeployment(args, mode, root, undefined, (context) =>
+  startup.setContext({ product: "aireq", zone });
+  const deployment = await resolveDeployment(args, mode, root, (context) =>
     startup.setContext(context),
   );
-  const product = deployment.product ?? "aireq";
-  const chat = product === "omp-chat";
-  const instance = chat ? "chat" : deployment.zone;
-  startup.setContext({
-    product,
-    zone: chat ? undefined : deployment.zone,
-    productRoot: deployment.productRoot,
-  });
+  const { zone: instance } = deployment;
+  startup.setContext({ zone: instance, productRoot: deployment.productRoot });
   const dev = mode === "dev";
   startup.stage = "dirs";
   await prepareDirectories(deployment);
 
   startup.stage = "dev-setup";
-  const homeEnv = dev ? await prepareDevelopment(deployment, instance) : {};
+  const homeEnv = dev ? await prepareDevelopment(deployment) : {};
   const launcherToken = randomBytes(32).toString("hex");
   const serverEnv = { ...homeEnv, ZCODE_INTERNAL_WEB_PROXY_TOKEN: launcherToken };
   const webEnv = {
     ...serverEnv,
-    ZCODE_INTERNAL_PRODUCT: product,
     ZCODE_INTERNAL_WEB_HOST: deployment.host,
     ZCODE_INTERNAL_WEB_PORT: String(deployment.webPort),
     ZCODE_INTERNAL_WEB_API_PORT: String(deployment.port),
@@ -89,12 +82,12 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
   const launchConfig = {
     deployment,
     // 源码生产启动与成品一样由后端直接提供本产品网页，不依赖 Vite 或额外监听端口。
-    ...(dev ? {} : { staticRoot: join(root, "packages", "web", "dist", product) }),
+    ...(dev ? {} : { staticRoot: join(root, "packages", "web", "dist", "aireq") }),
   };
   const commands = {
     server: [
       "--no-env-file",
-      `packages/server/src/production/entry-${product}.ts`,
+      "packages/server/src/production/entry-aireq.ts",
       "--from-launcher",
     ],
     web: ["--no-env-file", "--bun", "run", "vite"],
@@ -180,11 +173,8 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
   });
 }
 
-async function prepareDevelopment(
-  deployment: Deployment,
-  instance: Deployment["zone"] | "chat",
-) {
-  const { home, configRoot } = developmentPaths(deployment.developmentRoot!, instance);
+async function prepareDevelopment(deployment: Deployment) {
+  const { home, configRoot } = developmentPaths(deployment.developmentRoot!, deployment.zone);
   const bunCache = process.env.BUN_INSTALL_CACHE_DIR || join(homedir(), ".bun", "install", "cache");
   await Promise.all([
     mkdir(home, { recursive: true }),
@@ -227,13 +217,11 @@ async function prepareDevelopment(
 }
 
 async function prepareToolWorkspace(workspace: string) {
-  const backgroundAgents = join("background-task", ".omp", "agents");
-  await mkdir(join(workspace, backgroundAgents), { recursive: true });
+  await mkdir(workspace, { recursive: true });
   const files = [
     ["parent-tool.txt", `E2E_PARENT_TOOL_PROOF_${randomBytes(16).toString("hex")}\n`],
     ["child-tool.txt", "E2E_CHILD_TOOL_PROOF\n"],
     ["child-second-tool.txt", "E2E_CHILD_SECOND_TOOL_PROOF\n"],
-    [join(backgroundAgents, "task.md"), vidaiMockTaskAgent(false)],
   ] as const;
   await Promise.all(
     files.map(([name, text]) =>

@@ -88,12 +88,17 @@ it("reads discussion levels from the owner’s canonical directory and workflow-
   expect(readLevels).toHaveBeenCalledTimes(1);
 });
 
-it("reports a missing working directory without consulting model options", async () => {
-  harness = createHarness();
+it("reports a missing working directory for an accessible workflow discussion without consulting model options", async () => {
+  harness = createHarness("aireq");
   const session = makeSession(harness.workspace);
   harness.runtime.sessions.set(session.sessionId, session);
+  const { business, production } = ports();
+  business.getDiscussionWorkspace = () => ({
+    path: harness.workspace.workspacePath,
+    identity: harness.workspace.workspaceIdentity,
+  });
   const readLevels = vi.fn<OmpEngine["models"]["getSessionModelLevels"]>();
-  ports().production.engine.models.getSessionModelLevels = readLevels;
+  production.engine.models.getSessionModelLevels = readLevels;
 
   await expect(
     harness.service.getSessionModelLevels({ ...harness.workspace, sessionId: session.sessionId }),

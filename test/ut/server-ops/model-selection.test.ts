@@ -50,12 +50,11 @@ it("参数个数不是 1 时拒绝且不调用 agent", async () => {
   expect(getSessionModelLevels).not.toHaveBeenCalled();
 });
 
-it("严格校验会话引用：空路径、缺 sessionId、未知字段（含 historyProjectSessionId）拒绝", async () => {
+it("严格校验会话引用：空路径、缺 sessionId、未知字段被拒绝", async () => {
   const { service, getSessionModelLevels } = makeService();
   for (const target of [
     { workspacePath: "", sessionId: "s" },
     { workspacePath: "/w" },
-    { workspacePath: "/w", sessionId: "s", historyProjectSessionId: "h-1" },
     { workspacePath: "/w", sessionId: "s", extra: true },
   ]) {
     await expect(

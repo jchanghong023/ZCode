@@ -20,9 +20,7 @@ const bunCommand = "bun";
 const packageJsonPath = resolve(rootDir, "package.json");
 const expectedArtifacts = [
   "packages/server/dist/aireq.js",
-  "packages/server/dist/omp-chat.js",
   "packages/web/dist/aireq/index.html",
-  "packages/web/dist/omp-chat/index.html",
 ];
 
 function readPinnedBunVersion() {

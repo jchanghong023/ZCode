@@ -65,7 +65,6 @@ afterEach(async () => {
 async function start(
   mode: "dev" | "prod",
   onStart?: (children: Children) => void,
-  product?: "aireq" | "omp-chat",
 ) {
   const pair = Promise.withResolvers<Children>();
   boundary.start.mockImplementation((commands: { command: string }[], opts: RunOptions) => {
@@ -73,7 +72,6 @@ async function start(
       PORT: "wrong",
       ZCODE_SERVER_HOST: "wrong",
       ZCODE_INTERNAL_WEB_PROXY_TOKEN: "stale",
-      ZCODE_INTERNAL_PRODUCT: "stale",
       ZCODE_DEBUG: "1",
       LANG: "C",
     };
@@ -84,64 +82,52 @@ async function start(
     pair.resolve(children);
     return { result: Promise.resolve().then(() => onStart?.(children)) };
   });
-  await launch(mode, ["--config", config, ...(product ? ["--product", product] : [])]);
+  await launch(mode, ["--config", config]);
   expect(boundary.start).toHaveBeenCalledOnce();
   return pair.promise;
 }
 
-it.each(["aireq", "omp-chat"] as const)(
-  "生产 %s 在一个端口提供本产品网页，独立入口仅接收一次已解析配置",
-  async (product) => {
-    const { api, web } = await start("prod", undefined, product === "aireq" ? undefined : product);
-    expect(web).toBeUndefined();
-    expect(api.args).toEqual([
-      "--no-env-file",
-      `packages/server/src/production/entry-${product}.ts`,
-      "--from-launcher",
-    ]);
-    expect(api.env).toMatchObject({ ZCODE_DEBUG: "1", LANG: "C" });
-    expect(api.env.PORT).toBeUndefined();
-    expect(api.env.ZCODE_SERVER_HOST).toBeUndefined();
-    expect(api.env.ZCODE_INTERNAL_WEB_PROXY_TOKEN).toMatch(/^[a-f0-9]{64}$/);
-    expect(api.env.ZCODE_INTERNAL_WEB_PORT).toBeUndefined();
-    expect(api.stdin.end).not.toHaveBeenCalled();
+it("生产在一个端口提供 AIReq 网页，后端只接收一次已解析配置", async () => {
+  const { api, web } = await start("prod");
+  expect(web).toBeUndefined();
+  expect(api.args).toEqual([
+    "--no-env-file",
+    "packages/server/src/production/entry-aireq.ts",
+    "--from-launcher",
+  ]);
+  expect(api.env).toMatchObject({ ZCODE_DEBUG: "1", LANG: "C" });
+  expect(api.env.PORT).toBeUndefined();
+  expect(api.env.ZCODE_SERVER_HOST).toBeUndefined();
+  expect(api.env.ZCODE_INTERNAL_WEB_PROXY_TOKEN).toMatch(/^[a-f0-9]{64}$/);
+  expect(api.env.ZCODE_INTERNAL_WEB_PORT).toBeUndefined();
+  expect(api.stdin.end).not.toHaveBeenCalled();
 
-    await writeFile(config, "zone: red\n");
-    api.emit("spawn");
-    api.emit("spawn");
-    expect(api.stdin.end).toHaveBeenCalledOnce();
-    const launchConfig = JSON.parse(api.stdin.end.mock.calls[0]![0]);
-    expect(launchConfig.deployment).toMatchObject({
-      product,
-      host: "0.0.0.0",
-      zone: "yellow",
-      profile: "glm",
-      port: 18642,
-      root: join(root, "data"),
-    });
-    expect(launchConfig.staticRoot).toMatch(
-      new RegExp(`[\\\\/]packages[\\\\/]web[\\\\/]dist[\\\\/]${product}$`, "u"),
-    );
-    expect(boundary.ensure).not.toHaveBeenCalled();
-  },
-);
+  await writeFile(config, "zone: red\n");
+  api.emit("spawn");
+  api.emit("spawn");
+  expect(api.stdin.end).toHaveBeenCalledOnce();
+  const launchConfig = JSON.parse(api.stdin.end.mock.calls[0]![0]);
+  expect(launchConfig.deployment).toMatchObject({
+    host: "0.0.0.0",
+    zone: "yellow",
+    profile: "glm",
+    port: 18642,
+    root: join(root, "data"),
+  });
+  expect(launchConfig.staticRoot).toMatch(/[\\/]packages[\\/]web[\\/]dist[\\/]aireq$/u);
+  expect(boundary.ensure).not.toHaveBeenCalled();
+});
 
-it.each([
-  ["aireq", "yellow"],
-  ["aireq", "red"],
-  ["omp-chat", "chat"],
-] as const)(
-  "开发 %s/%s 使用隔离模型与数据目录，重启不覆盖工作区",
-  async (product, instance) => {
-    const zone = instance === "chat" ? "" : `zone: ${instance}\n`;
-    await writeFile(config, `product: ${product}\n${zone}apiPort: 18642\nwebPort: 18643\n`);
+it.each(["yellow", "red"] as const)(
+  "开发 %s 使用隔离模型与数据目录，重启不覆盖工作区",
+  async (zone) => {
+    await writeFile(config, `zone: ${zone}\napiPort: 18642\nwebPort: 18643\n`);
     vi.stubEnv("OMP_CONFIG_ROOT", join(root, "must-not-reuse"));
-    const { api, web } = await start("dev", undefined, product);
-    const sandbox = join(root, ".zcode-runtime", "dev", instance);
+    const { api, web } = await start("dev");
+    const sandbox = join(root, ".zcode-runtime", "dev", zone);
     expect(api.env.OMP_CONFIG_ROOT).toBe(join(sandbox, "omp"));
     expect(web?.env.HOME).toBe(join(sandbox, "home"));
     expect(web?.env).toMatchObject({
-      ZCODE_INTERNAL_PRODUCT: product,
       ZCODE_INTERNAL_WEB_HOST: "0.0.0.0",
       ZCODE_INTERNAL_WEB_PORT: "18643",
       ZCODE_INTERNAL_WEB_API_PORT: "18642",
@@ -153,7 +139,7 @@ it.each([
     web?.emit("spawn");
     expect(web?.stdin.end).not.toHaveBeenCalled();
     expect(JSON.parse(api.stdin.end.mock.calls[0]![0])).toMatchObject({
-      deployment: { product, root: join(sandbox, "data") },
+      deployment: { zone, root: join(sandbox, "data") },
     });
     expect(JSON.parse(api.stdin.end.mock.calls[0]![0]).staticRoot).toBeUndefined();
     const models = JSON.parse(await readFile(join(sandbox, "omp", "agent", "models.yml"), "utf8"));
@@ -164,31 +150,10 @@ it.each([
     const workspaceFile = join(sandbox, "workspace", "parent-tool.txt");
     await writeFile(workspaceFile, "existing content");
     boundary.start.mockClear();
-    await start("dev", undefined, product);
+    await start("dev");
     await expect(readFile(workspaceFile, "utf8")).resolves.toBe("existing content");
   },
 );
-
-it("同一开发根下个人与黄区使用不同的原生历史目录，个人配置传给个人进程", async () => {
-  const yellow = await start("dev");
-  boundary.start.mockClear();
-  await writeFile(config, "product: omp-chat\napiPort: 18644\nwebPort: 18645\n");
-  const { api, web } = await start("dev", undefined, "omp-chat");
-  const sandbox = join(root, ".zcode-runtime", "dev", "chat");
-  expect(api.env.OMP_CONFIG_ROOT).toBe(join(sandbox, "omp"));
-  expect(api.env.OMP_CONFIG_ROOT).not.toBe(yellow.api.env.OMP_CONFIG_ROOT);
-  expect(web?.env).toMatchObject({
-    ZCODE_INTERNAL_PRODUCT: "omp-chat",
-    ZCODE_INTERNAL_WEB_PORT: "18645",
-    ZCODE_INTERNAL_WEB_API_PORT: "18644",
-  });
-  api.emit("spawn");
-  expect(JSON.parse(api.stdin.end.mock.calls[0]![0]).deployment).toMatchObject({
-    product: "omp-chat",
-    port: 18644,
-    workspace: join(sandbox, "workspace"),
-  });
-});
 
 it.each(["api-config-pipe", "web-spawn", "api-spawn", "web-exit", "api-exit"])(
   "%s 只记录首个故障，不用连带退出覆盖原因或泄漏配置",

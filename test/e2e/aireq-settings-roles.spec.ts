@@ -113,6 +113,8 @@ async function deleteDeveloper(page: Page) {
   await removeMember(page).click();
   const dialog = page.getByRole("dialog", exact("删除角色成员"));
   await dialog.getByRole("button", exact("确认删除")).click();
+  // 模态弹窗会把名单移出无障碍树；先确认删除成功关闭，再查名单。
+  await expect(dialog).toBeHidden();
   await expect(memberRow(page)).toHaveCount(0);
 }
 
@@ -685,6 +687,7 @@ test("管理员添加和删除开发成员，普通成员看到本人角色且�
     locale: "zh-CN",
   });
   const memberPage = await memberContext.newPage();
+  let deleted = false;
   await withCleanup(
     async () => {
       await addDeveloper(page).click();
@@ -716,6 +719,9 @@ test("管理员添加和删除开发成员，普通成员看到本人角色且�
       await expect(addDeveloper(memberPage)).toBeDisabled();
       await expect(removeMember(memberPage)).toBeDisabled();
 
+      // 普通成员在独立页面载入云龙目录后，管理员重新读取删除所用的工作流版本。
+      await page.reload();
+      await openRoles(page);
       const remove = removeMember(page);
       const dialog = page.getByRole("dialog", exact("删除角色成员"));
       await remove.press("Enter");
@@ -726,6 +732,7 @@ test("管理员添加和删除开发成员，普通成员看到本人角色且�
       await page.keyboard.press("Escape");
       await expect(remove).toBeFocused();
       await deleteDeveloper(page);
+      deleted = true;
       await expect(addDeveloper(page)).toBeFocused();
       await memberPage.reload();
       await openRoles(memberPage);
@@ -735,7 +742,12 @@ test("管理员添加和删除开发成员，普通成员看到本人角色且�
     },
     async () => {
       await memberContext.close();
-      if (await memberRow(page).isVisible()) await deleteDeveloper(page);
+      if (!deleted) {
+        await withFreshAdmin(page, async (fresh) => {
+          await openRoles(fresh);
+          if (await memberRow(fresh).isVisible()) await deleteDeveloper(fresh);
+        });
+      }
     },
   );
 });

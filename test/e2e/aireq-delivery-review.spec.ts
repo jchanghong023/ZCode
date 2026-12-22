@@ -11,6 +11,7 @@ import {
   discussionWorkDirectory,
   openDiscussion,
   openProject,
+  openProjectRoles as openRolesNavigation,
   redAdministrator,
   signIn,
   type DiscussionAgent,
@@ -56,12 +57,11 @@ async function saveSetting(page: Page, name: string, receipt: string, restore = 
   await button(page, "返回工作区").click();
 }
 
- async function openProjectRoles(page: Page) {
-  await page.getByRole("button", exact("权限管理")).click();
-  await page.getByRole("menuitem", exact("项目角色")).click();
+async function openProjectRoles(page: Page) {
+  await openRolesNavigation(page);
   await page.getByRole("combobox", exact("项目")).click();
   await page.getByRole("option", exact(project)).click();
- }
+}
 
 async function role(page: Page, member: string, name: "开发" | "测试", add: boolean) {
   const table = page.getByRole("table", exact(`${name}名单`));
@@ -126,6 +126,17 @@ async function preview(page: Page, summary: string, recheck = false) {
   return footer;
 }
 
+function documentConfirmationTime(page: Page, employeeNumber: string) {
+  return docs(page)
+    .getByRole("status")
+    .filter({
+      has: page.getByText(`确认人 ${employeeNumber}`, exactOptions),
+      // 定版核对区也能显示同一确认人；只有核对区的回执把版本和确认人放在同一条状态里。
+      hasNot: page.getByText(/^V\d+ · 已定版$/u),
+    })
+    .locator("time[datetime]");
+}
+
 async function confirmAs(
   page: Page,
   scope: "需求" | "方案",
@@ -135,14 +146,11 @@ async function confirmAs(
 ) {
   const before = Date.now();
   await confirm(page, scope, version, files).click();
-  const record = docs(page)
-    .getByRole("status")
-    .filter({ hasText: `确认人 ${employeeNumber}` });
-  await expect(record).toBeVisible();
+  const time = documentConfirmationTime(page, employeeNumber);
+  await expect(time).toBeVisible();
   const signedVersion = docs(page).locator("[data-aireq-version-status]");
   await expect(signedVersion).toHaveText(`V${version} · 已定版`);
   await expect(signedVersion).toBeFocused();
-  const time = record.locator("time");
   await expect(time).toHaveText(/\d{4}.*\d{1,2}:\d{2}/);
   const signedAt = Date.parse((await time.getAttribute("datetime")) ?? "");
   expect(signedAt).toBeGreaterThanOrEqual(before);
@@ -151,11 +159,13 @@ async function confirmAs(
 
 async function expectPeerConfirmation(peer: Page, signer: Page, employeeNumber: string) {
   const panel = check(peer);
-  const signed = panel.getByRole("status");
+  const signed = panel.getByRole("status").filter({
+    has: peer.getByText("V1 · 已定版", exactOptions),
+  });
   await expect(signed.getByText("V1 · 已定版", exactOptions)).toBeVisible();
   await expect(signed.getByText(`确认人 ${employeeNumber}`, exactOptions)).toBeVisible();
-  const signedTime = docs(signer).locator("time[datetime]");
-  const recordTime = signed.locator("time");
+  const signedTime = documentConfirmationTime(signer, employeeNumber);
+  const recordTime = signed.locator("time[datetime]");
   await expect(recordTime).toHaveAttribute(
     "datetime",
     (await signedTime.getAttribute("datetime")) ?? "",
@@ -362,6 +372,25 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await devCheck.getByRole("button", exact("关闭")).click();
     await expect(devCheck).toBeHidden();
     await expect(docs(member).getByRole("article")).toContainText("每个工艺角单独展示违例及裕量。");
+
+    // 先验证 V1 自动交接并落地，避免红区跳过中间包后把 V2 当作首份依据。
+    const page = await signedInPage(yellow.context(), "red", redAdministrator);
+    await openProject(page, project);
+    await expect(button(page, "项目交接")).toBeHidden();
+    await button(page, `${ir.title} · 查看需求详情`).click();
+    const redDetails = page.getByRole("dialog", exact(ir.title));
+    await expect(redDetails.getByRole("region", exact("描述"))).toBeVisible();
+    await expect(redDetails.getByRole("region", exact("评论"))).toBeHidden();
+    await expect(redDetails.getByRole("button", exact("将本需求正文发到云龙评论"))).toBeHidden();
+    await page.keyboard.press("Escape");
+    await configureDiscussionWorkspace(page, "red", project);
+    await button(page, `查看文档 · ${ir.title}`).click();
+    const initialBasis = currentBasis(page);
+    await expect(initialBasis).toContainText("当前需求依据 V1");
+    await expect(initialBasis).toContainText("正式需求正文只读");
+    await expect(initialBasis.getByRole("button")).toBeHidden();
+    await expect(heading(page, "按工艺角汇总时序违例")).toBeVisible();
+
     // 改回与上次确认相同的正文仍是 V1；使用另一份真实正文才能开启 V2。
     await deliver(yellow, "需求", "yellow valid");
     await expect(heading(yellow, "时序审查需求")).toBeVisible();
@@ -384,16 +413,6 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await confirmRedZoneSync(yellow);
     await expect(yellow.getByRole("status").filter({ hasText: /^已提交交接：/ })).toBeVisible();
 
-    const page = await signedInPage(yellow.context(), "red", redAdministrator);
-    await openProject(page, project);
-    await expect(button(page, "项目交接")).toBeHidden();
-    await button(page, `${ir.title} · 查看需求详情`).click();
-    const redDetails = page.getByRole("dialog", exact(ir.title));
-    await expect(redDetails.getByRole("region", exact("描述"))).toBeVisible();
-    await expect(redDetails.getByRole("region", exact("评论"))).toBeHidden();
-    await expect(redDetails.getByRole("button", exact("将本需求正文发到云龙评论"))).toBeHidden();
-    await page.keyboard.press("Escape");
-    await configureDiscussionWorkspace(page, "red", project);
     await openDiscussion(page, "方案", ir);
     await expect(heading(page, "时序审查需求")).toBeVisible();
     await expect(heading(page, "目标与范围")).toBeVisible();
@@ -401,8 +420,14 @@ test("黄区真实角色复核缺失需求、定版后交接，红区双 SR 定�
     await expect(docs(page).getByRole("region", exact("业务需求")).getByRole("article")).toHaveText(
       confirmedBasis,
     );
-    await expect(currentBasis(page)).toContainText("当前需求依据 V2");
-    await expect(currentBasis(page).getByRole("button")).toBeHidden();
+    const updatedBasis = currentBasis(page);
+    await expect(updatedBasis).toContainText("当前需求依据 V2");
+    await expect(updatedBasis).toContainText("需求已变化，须由开发核对后才可定版。");
+    await expect(check(page)).toBeHidden();
+    const acknowledgeV2 = updatedBasis.getByRole("button", exact("确认已核对需求 V2"));
+    await acknowledgeV2.click();
+    await expect(updatedBasis).toContainText("核对人 00000000");
+    await expect(acknowledgeV2).toBeHidden();
     const redCheck = await preview(page, "方案 V1 · 1 个文件");
     const missing = redCheck.getByRole("listitem").filter({ hasText: dependencyPath });
     await expect(missing).toContainText("SR 依赖");

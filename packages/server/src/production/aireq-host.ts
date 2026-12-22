@@ -30,7 +30,7 @@ import { OmpEngine } from "./omp.js";
 import { registerProductionPlatformServices } from "./platform-services.js";
 import { publishedFilePreviewResponse, publishedFileResponse } from "./published-files.js";
 
-export const aireqHost: HostDefinition = {
+const aireqHost: HostDefinition = {
   configure(config) {
     process.env["ZCODE_CLOUDDRAGON_MODE"] = config.cloud;
     if (config.zone === "yellow" && config.cloud === "mock") {
@@ -126,5 +126,5 @@ export const aireqHost: HostDefinition = {
 };
 
 export function startAIReqProduction(options: ProductionOptions) {
-  return runProduction(options, () => aireqHost, "aireq");
+  return runProduction(options, aireqHost);
 }

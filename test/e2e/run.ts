@@ -29,7 +29,6 @@ const forwarded = new Set([
   "OMP_SDK_ZIP",
   "OMP_SDK_SHA256",
   "VIDAIMOCK_BIN",
-  "OMP_ANDROID_E2E_SERIAL",
 ]);
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => forwarded.has(key.toUpperCase())),
@@ -57,19 +56,18 @@ function allocatePorts(): E2EPorts {
   };
   const zone = (host: string, bind = host) => ({ host, backend: pick(bind), web: pick(bind) });
   try {
-    // 黄区和个人配置按默认全网卡绑定挑选端口，回环仍是测试的默认入口。
+    // 黄区按默认全网卡绑定挑选端口，回环仍是测试的默认入口。
     const yellow = zone("127.0.0.1", "0.0.0.0");
-    const chat = zone("127.0.0.1", "0.0.0.0");
     const originalImage = pick("127.0.0.1");
     try {
       // 红区使用另一回环 IP 验证 HTTP 和 WebSocket 代理，不依赖默认监听地址。
-      return { yellow, red: zone("127.0.0.2"), chat, originalImage };
+      return { yellow, red: zone("127.0.0.2"), originalImage };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "EADDRNOTAVAIL" && code !== "EAFNOSUPPORT") throw error;
       // 有些环境只配置了 127.0.0.1，保留基础回归而不声称覆盖非默认监听。
       process.stderr.write("当前环境无法绑定 127.0.0.2；红区使用 127.0.0.1，不验收非默认监听。\n");
-      return { yellow, red: zone("127.0.0.1"), chat, originalImage };
+      return { yellow, red: zone("127.0.0.1"), originalImage };
     }
   } finally {
     for (const listener of reservations) listener.stop();
@@ -120,12 +118,12 @@ try {
   );
   if ((await childExitCode(catalogue)) !== 0) throw new Error("初始化 E2E 离线云龙目录失败。");
   const ports = allocatePorts();
-  for (const zone of ["yellow", "red", "chat"] as const) {
+  for (const zone of ["yellow", "red"] as const) {
     const { host, backend, web } = ports[zone];
     await writeFile(
       join(root, `${zone}.yaml`),
       JSON.stringify({
-        ...(zone === "chat" ? { product: "omp-chat" } : { product: "aireq", zone }),
+        zone,
         apiPort: backend,
         webPort: web,
         ...(zone === "yellow" ? { appendAdmins: [appendedAdministrator] } : {}),
@@ -138,7 +136,7 @@ try {
   const args = process.argv.slice(2);
   if (process.platform === "win32" && interrupted === undefined && !args.includes("--list")) {
     // 原生守护进程可能在客户端退出后仍持有文件；只停止本轮隔离根的守护进程。
-    for (const zone of ["yellow", "red", "chat"] as const) {
+    for (const zone of ["yellow", "red"] as const) {
       if (interrupted !== undefined) break;
       const { home, configRoot } = developmentPaths(
         join(canonicalRoot, ".zcode-runtime/dev"),

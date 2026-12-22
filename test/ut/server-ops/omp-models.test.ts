@@ -74,21 +74,6 @@ function makeHarness() {
         },
         find: (provider: string, id: string) =>
           state.models.find((m) => m.provider === provider && m.id === id),
-        // provider-usage registry 形状（同一对象）。
-        getProviderBaseUrl: () => undefined,
-        authStorage: {
-          close: state.authClose,
-          credentials: {
-            revalidate: async () => {},
-            snapshot: () => ({ credentials: [] }),
-          },
-          keys: { source: () => undefined },
-          usage: {
-            providerFor: () => undefined,
-            reports: async () => [],
-            authRejection: () => undefined,
-          },
-        },
       },
       dispose: vi.fn(async () => {
         state.disposeCalls++;
@@ -200,33 +185,11 @@ it("probe：创建失败原样抛出并记录阶段；已打开的 authStorage �
   expect(capturedStages).toContain("create-probe-session");
 });
 
-it("probe provider-usage：打开带 usageLogger 的 authStorage，dispose 后关闭；read 抛错时也关闭", async () => {
-  const { sdk, state } = makeHarness();
-  const models = new OmpModels(sdk);
-  await models.probe("/work", "provider-usage", () => "ok");
-  expect(sdk.discoverAuthStorage).toHaveBeenCalledWith(
-    undefined,
-    expect.objectContaining({
-      cwd: "/work",
-      authStorageOptions: { usageLogger: expect.objectContaining({ warn: expect.any(Function) }) },
-    }),
-  );
-  expect(state.authClose).toHaveBeenCalledTimes(1);
-
-  await expect(
-    models.probe("/work", "provider-usage", () => {
-      throw new Error("read exploded");
-    }),
-  ).rejects.toThrow("read exploded");
-  expect(state.authClose).toHaveBeenCalledTimes(2);
-  expect(state.disposeCalls).toBe(2);
-});
-
 it("probe：创建失败时已打开的 authStorage 被关闭；dispose 失败被记录并抛出", async () => {
   const { sdk, state } = makeHarness();
   const models = new OmpModels(sdk);
   state.createError = new Error("create exploded");
-  await expect(models.probe("/work", "provider-usage", () => 1)).rejects.toThrow(
+  await expect(models.probe("/work", "model-catalogue", () => 1)).rejects.toThrow(
     "create exploded",
   );
   expect(state.authClose).toHaveBeenCalledTimes(1);
@@ -300,29 +263,6 @@ it("supportsRoleModels：已知角色与选择器校验，default 角色被排�
   await expect(models.supportsRoleModels({ default: "p/m1" }, "/work")).resolves.toBe(false);
   await expect(models.supportsRoleModels({ other: "p/m1" }, "/work")).resolves.toBe(false);
   await expect(models.supportsRoleModels({}, "/work")).resolves.toBe(true);
-});
-
-it("providerUsage：无默认目录拒绝，并发共享同一探测、完成后再探测，失败转通用文案", async () => {
-  const { sdk, state } = makeHarness();
-  const models = new OmpModels(sdk);
-  expect(() => models.providerUsage()).toThrow(
-    expect.objectContaining({ code: "fault.omp.modelUnavailable" }),
-  );
-
-  await models.discover("/work");
-  const created = (sdk.createAgentSession as ReturnType<typeof vi.fn>).mock.calls.length;
-  const first = models.providerUsage();
-  const second = models.providerUsage();
-  expect(second).toBe(first);
-  await expect(first).resolves.toEqual({ accounts: [] });
-  expect((sdk.createAgentSession as ReturnType<typeof vi.fn>).mock.calls.length).toBe(created + 1);
-
-  await models.providerUsage();
-  expect((sdk.createAgentSession as ReturnType<typeof vi.fn>).mock.calls.length).toBe(created + 2);
-
-  state.availableError = new Error("registry exploded at /private/path");
-  await expect(models.providerUsage()).rejects.toThrow("无法读取提供商额度。");
-  await expect(models.providerUsage()).rejects.not.toThrow("registry exploded");
 });
 
 it("getSessionModelLevels：无覆盖时 effective 即 inherited；有 roleModels 时整表替换后读有效值", async () => {

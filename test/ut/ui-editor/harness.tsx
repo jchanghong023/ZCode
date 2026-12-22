@@ -164,11 +164,6 @@ export interface MountEditorOptions {
     preventDefault: () => void;
     stopPropagation?: () => void;
   }) => void;
-  onOpenSession?: (t: {
-    sessionId: string;
-    workspacePath: string;
-    workspaceIdentity?: string;
-  }) => void;
   placeholder?: string;
   disabled?: boolean;
   submitDisabled?: boolean;
@@ -229,7 +224,6 @@ export function mountEditor(initialOptions: MountEditorOptions = {}): MountedEdi
         enableAtMentionPanel={options.enableAtMentionPanel}
         enableSlashCommandPanel={options.enableSlashCommandPanel}
         mentionSources={options.mentionSources ?? defaultSources}
-        onOpenSession={options.onOpenSession}
       />
     </EditorProviders>
   );

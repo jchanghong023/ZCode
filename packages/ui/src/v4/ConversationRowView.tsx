@@ -1003,15 +1003,11 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
           {status}
         </div>
       ) : null}
-      {/* Bugfix：手机远控没有 hover，v4 迁移时漏掉了旧 UserMessage 的常显分支，
-          导致复制入口不可发现；远控直接显示，桌面端继续通过 hover/focus 降噪。 */}
       <MessageActions
         data-v4-message-actions="user"
         className={cn(
           "mt-1",
-          context.compactForRemoteControl
-            ? "opacity-100"
-            : "opacity-0 transition-opacity group-hover/user-row:opacity-100 focus-within:opacity-100",
+           "opacity-0 transition-opacity group-hover/user-row:opacity-100 focus-within:opacity-100",
         )}
       >
         <CopyRowAction
@@ -1047,7 +1043,6 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   rowId,
   text,
   createdAt,
-  compactForRemoteControl = false,
   hookInvocations,
   turnId,
   retryTarget,
@@ -1056,7 +1051,6 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   rowId: number;
   text: string;
   createdAt: number;
-  compactForRemoteControl?: boolean;
   hookInvocations?: readonly HookInvocationRow[];
   turnId?: string;
   retryTarget?: { target: ConversationRowTarget; onRetry: (target: ConversationRowTarget) => void };
@@ -1072,13 +1066,13 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
         text={text}
         rowId={rowId}
         label={copyLabel}
-        tooltip={compactForRemoteControl ? undefined : copyLabel}
+        tooltip={copyLabel}
       />
       {retryTarget ? (
         <MessageAction
           aria-label={retryLabel}
           label={retryLabel}
-          tooltip={compactForRemoteControl ? undefined : retryLabel}
+          tooltip={retryLabel}
           data-testid={`v4-retry-${rowId}`}
           onClick={() => retryTarget.onRetry(retryTarget.target)}
         >
@@ -1170,7 +1164,6 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
           // 此分支只在非 streaming 终态挂载，按完成态剥离即可。
           text={copyText ?? stripAssistantGenUiDirectives(row.text)}
           createdAt={row.createdAt}
-          compactForRemoteControl={context.compactForRemoteControl}
           retryTarget={
             onRetry && row.entityId
               ? { target: { rowId: row.rowId, entityId: row.entityId }, onRetry }
@@ -1178,9 +1171,7 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
           }
           className={cn(
             "mt-1",
-            context.compactForRemoteControl
-              ? "opacity-100"
-              : "opacity-0 transition-opacity group-hover/assistant-row:opacity-100 focus-within:opacity-100",
+             "opacity-0 transition-opacity group-hover/assistant-row:opacity-100 focus-within:opacity-100",
           )}
         />
       ) : null}

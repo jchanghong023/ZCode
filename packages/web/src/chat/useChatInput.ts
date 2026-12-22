@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ZCodeAgentSessionTarget } from "@zcode/client/agent";
+import type { ZCodeAgentSessionTarget } from "@zcode/client/aireq";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import { createUuid } from "@zcode/shared/uuid";
 import {
@@ -12,7 +12,6 @@ import {
   type CommandKey,
   type CommandPayloadMap,
   type CommandEnvelope,
-  type ConversationSnapshot,
   type ReturnedConversationInput,
   type RoleModels,
 } from "@zcode/shared/zcode-protocol-v4";
@@ -30,25 +29,6 @@ type StreamingOptions = Pick<
 >;
 
 export type ChatAttachment = File | AttachmentRef;
-
-interface TeamExit {
-  connection: AgentConnection;
-  token: string;
-  version: string;
-  text: string;
-  viewVersion: number;
-}
-
-interface TeamCommandContext {
-  version?: string;
-  onConflict: () => void;
-}
-
-type SendOptions = StreamingOptions & { team?: TeamCommandContext & { exit?: TeamExit } };
-
-export function isTeamCommand(text: string) {
-  return /^\/team(?:\s|$)/u.test(text.trimStart());
-}
 
 type LocalCommandResult = Extract<CommandAck["result"], { type: "localCommand" }>;
 const localNoticeDurationMs = 5_000;
@@ -74,11 +54,8 @@ interface InputState {
   target: ZCodeAgentSessionTarget | null;
   viewVersion: number;
   drafts: Record<string, ChatDraft>;
-  directory: string;
-  historyProjectSessionId?: string;
   draftModel: ModelSelection | null;
   draftRoleModels?: RoleModels;
-  teamExit?: TeamExit;
 }
 
 type WorkspaceTarget = Pick<ZCodeAgentSessionTarget, "workspacePath" | "workspaceIdentity">;
@@ -116,8 +93,6 @@ interface PendingSend {
   key: string;
   batch?: ReturnType<typeof createChatAttachmentBatch>;
   viewVersion: number;
-  team?: TeamCommandContext;
-  discardTeamExit?: boolean;
 }
 
 // 发送待核对时仍可编辑草稿；只消费原提交的内容，不误删后加的附件。
@@ -166,13 +141,11 @@ export function useChatInput(
   clientId: string,
   connection: AgentConnection | null,
   onActivity: () => void,
-  fixedDirectory = false,
 ) {
   const [state, setState] = useState<InputState>({
     target: null,
     viewVersion: 0,
     drafts: {},
-    directory: ".",
     draftModel: null,
   });
   // This map owns the original RPC identity and prevents a second dispatch before React renders.
@@ -190,12 +163,6 @@ export function useChatInput(
   }, []);
   const key = draftKeyOf(state.target);
   const draft = state.drafts[key] ?? emptyDraft;
-  const teamExit =
-    state.teamExit &&
-    state.teamExit.connection === connection &&
-    state.teamExit.viewVersion === state.viewVersion
-      ? state.teamExit
-      : undefined;
   const dismissLocalResult = useCallback((resultKey: string, result: LocalCommandResult) => {
     // 关闭或到期只清理这一条结果，不影响迟到的新回执和错误。
     setState((current) =>
@@ -306,65 +273,33 @@ export function useChatInput(
         return;
       }
       const result = accepted && ack.result?.type === "localCommand" ? ack.result : undefined;
-      const exitToken = result?.name === "team" ? result.teamExitToken : undefined;
-      const localResult = exitToken ? undefined : result;
-      const version = send.team?.version;
-      const fresh = !receiptConnection && latestConnection.current === send.sentOn;
-      const canConfirm = fresh && !send.discardTeamExit;
-      const delivered = accepted && !exitToken;
+      const localResult = result;
       pending.delete(send.key);
       if (!accepted) releaseRejectedUploads(send, receiptConnection ?? send.sentOn);
-      if (fresh && ack?.reasonCode === "proto.staleRevision") send.team?.onConflict();
       // 首发前没有会话作用域；用接纳回执中的规范工作区和会话 ID 记入历史。
-      if (delivered) recordAcceptedPrompt(created ? draftKeyOf(created) : send.key, send.text);
+      if (accepted) recordAcceptedPrompt(created ? draftKeyOf(created) : send.key, send.text);
       setState((current) => {
         const previous = current.drafts[send.key] ?? emptyDraft;
         const matchesText = previous.text === send.text;
         const matchesDraft = matchesText && previous.files === send.files;
         const next = updateDraft(current, send.key, (draft) => ({
           ...draft,
-          files: delivered ? remainingFiles(send, draft.files) : draft.files,
-          text: delivered && matchesText ? "" : draft.text,
+          files: accepted ? remainingFiles(send, draft.files) : draft.files,
+          text: accepted && matchesText ? "" : draft.text,
           receipt: undefined,
-          error:
-            exitToken && !fresh
-              ? "退出确认已失效。若要退出，请重新发送 /team。"
-              : accepted
-                ? undefined
-                : (error ?? ack?.message ?? "消息未发送，请重试。"),
+          error: accepted ? undefined : (error ?? ack?.message ?? "消息未发送，请重试。"),
           localResult: localResult ?? draft.localResult,
         }));
-        if (canConfirm && exitToken && version && current.viewVersion === send.viewVersion) {
-          return {
-            ...next,
-            teamExit: {
-              connection: send.sentOn,
-              token: exitToken,
-              version,
-              text: send.text,
-              viewVersion: send.viewVersion,
-            },
-          };
-        }
         // 附件首发可能已创建上传目标；消息被拒时仍应留在原草稿。
         if (
           !accepted ||
           !created ||
           current.viewVersion !== send.viewVersion ||
-          (!send.team && !matchesDraft)
+          !matchesDraft
         )
           return next;
         return {
           ...next,
-          // 首发开启后仍进入同一团队会话；等待回执时新写的内容随输入框一起迁移。
-          ...(send.team &&
-            !matchesDraft && {
-              drafts: {
-                ...next.drafts,
-                [send.key]: emptyDraft,
-                [draftKeyOf(created)]: next.drafts[send.key]!,
-              },
-            }),
           target: created,
           viewVersion: current.viewVersion + 1,
           draftModel: null,
@@ -372,7 +307,7 @@ export function useChatInput(
         };
       });
       const timers = localNoticeTimers.current;
-      if ((localResult?.name === "rename" || localResult?.name === "team") && timers) {
+      if (localResult?.name === "rename" && timers) {
         const resultKey = send.key;
         const timer = window.setTimeout(() => {
           timers.delete(timer);
@@ -429,11 +364,6 @@ export function useChatInput(
 
   useLayoutEffect(() => {
     latestConnection.current = connection;
-    setState((current) =>
-      current.teamExit && current.teamExit.connection !== connection
-        ? { ...current, teamExit: undefined }
-        : current,
-    );
     return () => {
       latestConnection.current = null;
     };
@@ -448,50 +378,25 @@ export function useChatInput(
     for (const send of pendingReleases) releaseRejectedUploads(send, connection);
   }, [checkReceipt, connection, pending, pendingReleases, releaseRejectedUploads]);
 
-  function dismissTeamExit() {
-    const attempt = pending.get(key);
-    if (attempt?.team) attempt.discardTeamExit = true;
-    setState((current) => (current.teamExit ? { ...current, teamExit: undefined } : current));
-  }
-
-  async function send(text: string, { team, ...streamingOptions }: SendOptions = {}) {
-    const exit = team?.exit;
-    const files = exit ? undefined : draft.files;
+  async function send(text: string, streamingOptions: StreamingOptions = {}) {
+    const files = draft.files;
     if (!connection || pending.has(key) || (!text.trim() && !files?.length)) return;
-    if (team && files?.length) {
-      setState((current) =>
-        updateDraft(current, key, (previous) => ({
-          ...previous,
-          error: "团队命令无法发送附件。请移除附件后重试。",
-        })),
-      );
-      return;
-    }
     const target = state.target;
     const workspace = target
       ? { workspacePath: target.workspacePath, workspaceIdentity: target.workspaceIdentity }
-      : { workspacePath: state.directory.trim() };
-    if (!workspace.workspacePath) return;
+      : { workspacePath: "." };
     const config = {
       modelOverridden: state.draftModel !== null,
       modelSelection: state.draftModel ?? undefined,
       roleModels: state.draftRoleModels,
     };
-    const create = {
-      config,
-      ...(state.historyProjectSessionId && {
-        historyProjectSessionId: state.historyProjectSessionId,
-      }),
-    };
     let request = target
       ? conversationCommand(connection, workspace, target.sessionId, "sendText", {
           text,
           ...streamingOptions,
-          ...(team?.version !== undefined && { teamVersion: team.version }),
-          ...(exit && { teamExitToken: exit.token }),
         })
       : conversationCommand(connection, workspace, null, "createSession", {
-          ...create,
+          config,
           ...(!files?.length && { firstInput: { text } }),
         });
     const attempt: PendingSend = {
@@ -503,21 +408,20 @@ export function useChatInput(
       sentOn: connection,
       key,
       viewVersion: state.viewVersion,
-      team: team && { version: team.version, onConflict: team.onConflict },
     };
     pending.set(key, attempt);
     setState((current) =>
       updateDraft(
-        current.teamExit ? { ...current, teamExit: undefined } : current,
+        current,
         key,
         (previous) => ({
           ...previous,
-          text: exit ? previous.text : text,
+          text,
           receipt: "sending",
           error: undefined,
-          // 查询和模式变更结果属于上一次操作；新提交即收起，不等发送成功。
+          // 查询结果属于上一次操作；新提交即收起，不等发送成功。
           localResult:
-            previous.localResult?.name === "session" || previous.localResult?.name === "team"
+            previous.localResult?.name === "session"
               ? undefined
               : previous.localResult,
         }),
@@ -581,63 +485,19 @@ export function useChatInput(
     target: state.target,
     draftKey: key,
     draft,
-    teamExitVersion: teamExit?.version,
-    dismissTeamExit,
-    confirmTeamExit: (version: string | undefined, onConflict: () => void) => {
-      if (
-        !teamExit ||
-        teamExit.connection !== latestConnection.current ||
-        teamExit.version !== version
-      )
-        return;
-      void send(teamExit.text, { team: { version, onConflict, exit: teamExit } });
-    },
     dismissLocalResult: () => {
       if (draft.localResult) dismissLocalResult(key, draft.localResult);
     },
     promptHistory: promptHistories[key] ?? savedPromptHistory,
     restoreReturnedInputs,
-    directory: state.directory,
-    historyProjectSessionId: state.historyProjectSessionId,
     draftModel: state.draftModel,
     draftRoleModels: state.draftRoleModels,
     setDraftRoleModels: (draftRoleModels: RoleModels) =>
       setState((current) => ({ ...current, draftRoleModels })),
-    returnAfterDelete: (
-      deleted: ZCodeAgentSessionTarget,
-      config?: ConversationSnapshot["config"],
-    ) =>
-      setState((current) => {
-        if (draftKeyOf(current.target) !== draftKeyOf(deleted)) return current;
-        const draft = current.drafts[""];
-        const hasInput = draft?.text || draft?.files?.length || draft?.receipt;
-        // 安卓从最近会话直接打开项目会话时草稿目录仍是默认根，删除后要沿用被删会话的
-        // 工作目录，否则当前目录会跳回默认目录；已有待发内容保留原目录，避免悄悄换项目。
-        const directory = hasInput ? current.directory : deleted.workspacePath;
-        const directoryChanged = directory.trim() !== current.directory.trim();
-        // 被删的正是项目来源时不能再证明目录可用；换到其它目录后原来源也不再适用。
-        const clearHistorySource =
-          current.historyProjectSessionId === deleted.sessionId ||
-          (directoryChanged && current.historyProjectSessionId !== undefined);
-        return {
-          ...current,
-          target: null,
-          viewVersion: current.viewVersion + 1,
-          teamExit: undefined,
-          // 只复制已确认的临时选择；继承默认的行仍由目录解析，不覆盖另一份待发草稿。
-          ...(!hasInput &&
-            config && {
-              draftModel: config.modelOverridden === false ? null : (config.modelSelection ?? null),
-              draftRoleModels: config.roleModels,
-            }),
-          directory,
-          ...(clearHistorySource && { historyProjectSessionId: undefined }),
-        };
-      }),
     select: (target: ZCodeAgentSessionTarget | null) =>
       setState((current) => {
         const firstDraft = current.drafts[""];
-        if (fixedDirectory && !target) {
+        if (!target) {
           return {
             ...current,
             target: null,
@@ -651,33 +511,10 @@ export function useChatInput(
           };
         }
         if (draftKeyOf(current.target) === draftKeyOf(target)) return current;
-        // 只有空草稿才继承当前目录；顶部入口不继承项目旁「新建任务」的根外授权。
-        const inherited =
-          !target && !firstDraft?.text && !firstDraft?.files?.length && !firstDraft?.receipt
-            ? current.target
-            : null;
         return {
           ...current,
           target,
-          teamExit: undefined,
-          ...(inherited && {
-            directory: inherited.workspacePath,
-            historyProjectSessionId: undefined,
-          }),
           viewVersion: current.viewVersion + 1,
-        };
-      }),
-    setDirectory: (directory: string, historyProjectSessionId?: string) =>
-      setState((current) => {
-        // 目录影响首发应该打开哪个会话，而不改变已提交的正文或附件身份。
-        const changed =
-          directory.trim() !== current.directory.trim() ||
-          historyProjectSessionId !== current.historyProjectSessionId;
-        return {
-          ...current,
-          directory,
-          historyProjectSessionId,
-          viewVersion: changed ? current.viewVersion + 1 : current.viewVersion,
         };
       }),
     setFiles: (update: (files: ChatAttachment[]) => ChatAttachment[]) =>

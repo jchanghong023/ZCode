@@ -6,7 +6,6 @@
     "#src/*": "./src/*"
   },
   "exports": {
-    "./chat": "./src/chat/index.tsx",
     "./vite-config": "./vite.config.ts"
   },
   "scripts": {

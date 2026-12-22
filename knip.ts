@@ -46,7 +46,6 @@ const opaqueAsset = () => "";
 
 export default {
   tags: ["-lintignore"],
-  ignore: ["android-chat/**/build/**"],
   compilers: {
     css: compileCss,
     html: compileHtml,
@@ -70,13 +69,10 @@ export default {
       ignoreDependencies: ["concurrently", "oxfmt", "oxlint"],
     },
     "packages/server": {
-      entry: [
-        "src/production/entry-aireq.ts!",
-        "src/production/entry-omp-chat.ts!",
-      ],
+      entry: ["src/production/entry-aireq.ts!"],
     },
     "packages/web": {
-      entry: ["aireq/index.html!", "omp-chat/index.html!"],
+      entry: ["aireq/index.html!"],
     },
   },
 } satisfies KnipConfig;

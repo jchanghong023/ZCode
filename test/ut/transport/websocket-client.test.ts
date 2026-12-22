@@ -18,7 +18,7 @@ import {
   connectViaWebSocket,
   RemoteServiceAccess,
 } from "@zcode/client/aireq";
-import { createWebChatAgent, connectWebChatAgent } from "@zcode/client/agent";
+import type { RecentChatChange } from "@zcode/services/zcode-agent";
 import { linkedProtocolPair } from "./memory-rpc.js";
 import {
   ProtocolMessage,
@@ -537,122 +537,98 @@ describe("RemoteServiceAccess", () => {
   });
 });
 
-describe("createWebChatAgent", () => {
-  it("聊天代理只公开聊天成员，models 公开聊天模型成员", async () => {
-    const rec = recordingClient();
-    const { agent, models } = createWebChatAgent(rec.client);
-    const agentRecord = agent as unknown as AnyRecord;
-    const modelsRecord = models as unknown as AnyRecord;
-    expect(typeof agentRecord["listRecentChatSessions"]).toBe("function");
-    expect(agentRecord["listRecentAIReqDiscussions"]).toBeUndefined();
-    expect(typeof modelsRecord["getProviderUsage"]).toBe("function");
-    expect(modelsRecord["notAMember"]).toBeUndefined();
-
-    await (agentRecord["listRecentChatSessions"] as () => Promise<unknown>)();
-    expect(rec.calls).toContainEqual({
-      channel: "zcode-agent",
-      command: "listRecentChatSessions",
-      arg: [],
-    });
-  });
-
-  it("mentions 只委托文件搜索与项目树的最小成员", async () => {
-    const rec = recordingClient();
-    const { mentions } = createWebChatAgent(rec.client);
-    await (mentions.searchWorkspaceFiles as (request: unknown) => Promise<unknown>)({
-      query: "a.ts",
-      sessionId: "s1",
-    });
-    await mentions.readSessionTree();
-    expect(rec.calls).toEqual([
-      {
-        channel: "file",
-        command: "searchWorkspaceFiles",
-        arg: [{ query: "a.ts", sessionId: "s1" }],
-      },
-      { channel: "project", command: "readTree", arg: [] },
-    ]);
-  });
-});
-
-describe("connectWebChatAgent", () => {
-  it("以普通 WebSocket 子协议连接并返回可用的聊天代理", async () => {
+describe("connectFreeDiscussion", () => {
+  it("自由讨论连接可读最近会话、模型、文件和目录，但不公开工作台或个人方法", async () => {
     installFakeWebSocket();
-    const pending = connectWebChatAgent("wss://example.test/chat");
+    const pending = connectFreeDiscussion("wss://example.test/free");
     const fixture = startServer();
+    const calls: { channel: string; command: string; arg: unknown }[] = [];
+    const groups = [
+      {
+        sessions: [
+          {
+            sessionId: "s1",
+            workspacePath: "/work",
+            title: "讨论待办",
+            lastActivityAt: 10,
+            running: false,
+          },
+        ],
+      },
+    ];
+    const files = [{ path: "/work/notes.md", relativePath: "notes.md" }];
+    const tree = { projects: [{ id: "p1", name: "工作台" }], tasks: [] };
     try {
-      fixture.server.registerChannel("zcode-agent", {
-        call: async <T>(_ctx: string, command: string): Promise<T> =>
-          `agent:${command}` as unknown as T,
-        listen: () => RpcEvent.None,
-      });
-      fixture.server.registerChannel("file", {
-        call: async <T>(): Promise<T> => [] as unknown as T,
-        listen: () => RpcEvent.None,
-      });
-      fixture.server.registerChannel("project", {
-        call: async <T>(): Promise<T> => [] as unknown as T,
-        listen: () => RpcEvent.None,
-      });
-      fixture.server.registerChannel("model-selection", {
-        call: async <T>(): Promise<T> => ({}) as T,
-        listen: () => RpcEvent.None,
-      });
+      for (const [channel, response] of [
+        ["zcode-agent", groups],
+        ["model-selection", { revision: "models-1", levels: {} }],
+        ["file", files],
+        ["project", tree],
+      ] as const) {
+        fixture.server.registerChannel(channel, {
+          call: async <T>(_ctx: string, command: string, arg: unknown): Promise<T> => {
+            calls.push({ channel, command, arg });
+            return response as unknown as T;
+          },
+          listen: () => RpcEvent.None,
+        });
+      }
       fixture.ws.open();
       fixture.server.ready();
       const { agent, models, mentions } = await pending;
-      expect(fixture.ws.protocolArg).toBeUndefined();
-      const agentRecord = agent as unknown as AnyRecord;
-      await expect(
-        (agentRecord["listRecentChatSessions"] as () => Promise<unknown>)(),
-      ).resolves.toBe("agent:listRecentChatSessions");
-      expect(typeof (models as unknown as AnyRecord)["getView"]).toBe("function");
-      expect(mentions.readSessionTree).toBeTypeOf("function");
+      expect(fixture.ws.protocolArg).toBe("aireq.free-discussion");
+      expect((agent as unknown as AnyRecord)["listRecentAIReqDiscussions"]).toBeUndefined();
+      expect((agent as unknown as AnyRecord)["onDynamicChatTurnState"]).toBeUndefined();
+      expect((models as unknown as AnyRecord)["getProviderUsage"]).toBeUndefined();
+      expect((models as unknown as AnyRecord)["setModelLevel"]).toBeUndefined();
+      await expect(agent.listRecentChatSessions()).resolves.toEqual(groups);
+      await expect(models.getModelLevels()).resolves.toMatchObject({ revision: "models-1" });
+      const request = { query: "notes", sessionId: "s1", rootPath: "/work" };
+      await expect(mentions.searchWorkspaceFiles(request)).resolves.toEqual(files);
+      await expect(mentions.readSessionTree()).resolves.toEqual(tree);
+      expect(calls).toEqual([
+        { channel: "zcode-agent", command: "listRecentChatSessions", arg: [] },
+        { channel: "model-selection", command: "getModelLevels", arg: [] },
+        { channel: "file", command: "searchWorkspaceFiles", arg: [request] },
+        { channel: "project", command: "readTree", arg: [] },
+      ]);
     } finally {
       fixture.cleanup();
     }
   });
-});
 
-describe("connectFreeDiscussion", () => {
-  it("以自由讨论子协议连接并把最近会话变更事件重命名为自由讨论事件", async () => {
+  it("通过自由讨论事件接收完成会话标识，且不影响 v4 帧订阅", async () => {
     installFakeWebSocket();
     const pending = connectFreeDiscussion("wss://example.test/free");
     const fixture = startServer();
-    const frames = new Emitter<string>();
+    const changes = new Emitter<RecentChatChange>();
     const heard: { event: string; arg: unknown }[] = [];
     try {
       fixture.server.registerChannel("zcode-agent", {
         call: async <T>(): Promise<T> => undefined as unknown as T,
         listen: (_ctx: string, event: string, arg: unknown) => {
           heard.push({ event, arg });
-          return frames.event as never;
+          return event === "onDynamicFreeDiscussionChanged" ? changes.event as never : RpcEvent.None;
         },
       });
       fixture.ws.open();
       fixture.server.ready();
       const { agent } = await pending;
-      expect(fixture.ws.protocolArg).toBe("aireq.free-discussion");
-      const seen: string[] = [];
-      const agentRecord = agent as unknown as AnyRecord;
-      const subscription = (
-        agentRecord["onDynamicRecentChatSessionsChanged"] as (arg: unknown) => RpcEvent<string>
-      )("sub-7")((v) => seen.push(v));
-      expect(heard).toEqual([{ event: "onDynamicFreeDiscussionChanged", arg: "sub-7" }]);
-      const otherSubscription = (
-        agentRecord["onDynamicConversationFrame"] as (arg: unknown) => RpcEvent<string>
-      )("sub-8")((v) => seen.push(v));
+      const seen: RecentChatChange[] = [];
+      const subscription = agent.onDynamicFreeDiscussionChanged()((value) => seen.push(value));
+      const target = { workspacePath: "/work" };
+      const frameSubscription = agent.onDynamicConversationFrame(target)(() => {});
       expect(heard).toEqual([
-        { event: "onDynamicFreeDiscussionChanged", arg: "sub-7" },
-        { event: "onDynamicConversationFrame", arg: "sub-8" },
+        { event: "onDynamicFreeDiscussionChanged", arg: undefined },
+        { event: "onDynamicConversationFrame", arg: target },
       ]);
-      otherSubscription.dispose();
-      frames.fire("changed");
+      changes.fire({ completedSessionId: "s1" });
+      frameSubscription.dispose();
       subscription.dispose();
-      expect(seen).toEqual(["changed"]);
+      expect(seen).toEqual([{ completedSessionId: "s1" }]);
     } finally {
       fixture.cleanup();
-      frames.dispose();
+      changes.dispose();
     }
   });
 });

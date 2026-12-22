@@ -40,7 +40,7 @@ internal sealed class SetupPayload : IDisposable
 
     internal bool Available { get { return length > 0; } }
 
-    internal void Extract(string target, string product)
+    internal void Extract(string target)
     {
         if (!Available)
             throw new SetupError(1, "missing-payload", "没有内置离线安装载荷，请使用完整安装包。");
@@ -77,7 +77,7 @@ internal sealed class SetupPayload : IDisposable
                             source.CopyTo(output);
                     }
                 }
-                if (!files.Contains(product + ".exe") || !files.Contains(product + "-manager.exe"))
+                if (!files.Contains("aireq.exe") || !files.Contains("aireq-manager.exe"))
                     throw new SetupError(1, "incomplete-payload", "安装包缺少本产品的后台或管理程序。");
             }
         }

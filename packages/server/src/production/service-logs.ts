@@ -19,8 +19,8 @@ const retain = 40 * 1024 * 1024;
 export const serviceLogLevels = ["debug", "info", "warn", "error"] as const;
 export const serviceLogDiagnosticMarker = "\t@diagnostic=";
 
-export function serviceLogPath(root: string, product: NonNullable<DiagnosticContext["product"]>, level: ServiceLogLevel) {
-  return join(root, "logs", `${level}_${product}.log`);
+export function serviceLogPath(root: string, level: ServiceLogLevel) {
+  return join(root, "logs", `${level}_aireq.log`);
 }
 
 // 多读一个字节，恰好从完整记录开头截取时不能再丢掉这一条。
@@ -63,9 +63,9 @@ export function startServiceLogs(
   startup = new StartupDiagnostics("offline"),
   context: DiagnosticContext = {},
 ) {
-  const { product = "aireq", zone } = startup.setContext(context);
+  const { zone } = startup.setContext(context);
   const directory = join(root, "logs");
-  const temporary = join(root, `.${product}-log-write.tmp`);
+  const temporary = join(root, ".aireq-log-write.tmp");
   const files = new Map<ServiceLogLevel, string>();
   const pending = new Map<ServiceLogLevel, string[]>();
   let timer: NodeJS.Timeout | undefined;
@@ -77,12 +77,12 @@ export function startServiceLogs(
   try {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     // 仅借用 SQLite 的进程锁，不建表、不写业务库。进程退出后系统自动释放锁。
-    lock = new Database(join(root, `.${product}-log-lock.sqlite`), { create: true });
+    lock = new Database(join(root, ".aireq-log-lock.sqlite"), { create: true });
     lock.exec("PRAGMA busy_timeout=250");
     lock
       .transaction(() => {
         for (const level of serviceLogLevels) {
-          const path = serviceLogPath(root, product, level);
+          const path = serviceLogPath(root, level);
           files.set(level, path);
           closeSync(openSync(path, "a", 0o600));
           const size = statSync(path).size;
@@ -128,7 +128,7 @@ export function startServiceLogs(
   }
 
   setServiceLogWriter((level, prefix, args) => {
-    const raw = format(`${prefix} [product:${product}]${zone ? ` [zone:${zone}]` : ""}`, ...args)
+    const raw = format(`${prefix} [product:aireq]${zone ? ` [zone:${zone}]` : ""}`, ...args)
       .replaceAll("\r", "\\r")
       .replaceAll("\n", "\\n")
       .replaceAll("\t", "\\t");

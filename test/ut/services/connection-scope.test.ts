@@ -99,10 +99,8 @@ function frameFor(
   } as unknown as ConversationTopicWireCandidate;
 }
 
-function makeBase(opts: { recent?: boolean; free?: boolean } = {}) {
+function makeBase() {
   const upstream = new Emitter<ConversationTopicWireCandidate>();
-  const turnEmitter = new Emitter<unknown>();
-  const recentEmitter = new Emitter<unknown>();
   const freeEmitter = new Emitter<unknown>();
   const ackObj = {
     commandId: "cmd-1",
@@ -132,33 +130,25 @@ function makeBase(opts: { recent?: boolean; free?: boolean } = {}) {
     attachmentAbortV4: vi.fn(async () => undefined),
     attachmentReadV4: vi.fn(async () => ({ dataBase64: "AA==" })),
     getSkillReferenceCatalog: vi.fn(async () => ({ skills: [] })),
-    ...(opts.recent === false
-      ? {}
-      : {
-          listRecentChatSessions: vi.fn(async () => ({
-            sessions: [
-              [
-                {
-                  sessionId: "s1",
-                  workspacePath: "/project",
-                  title: "t",
-                  lastActivityAt: 1,
-                  running: false,
-                },
-              ],
-            ],
-          })),
-          onDynamicChatTurnState: vi.fn(() => turnEmitter.event),
-          onDynamicRecentChatSessionsChanged: vi.fn(() => recentEmitter.event),
-        }),
-    ...(opts.free ? { onDynamicFreeDiscussionChanged: vi.fn(() => freeEmitter.event) } : {}),
+    listRecentChatSessions: vi.fn(async () => [
+      {
+        sessions: [
+          {
+            sessionId: "s1",
+            workspacePath: "/project",
+            title: "t",
+            lastActivityAt: 1,
+            running: false,
+          },
+        ],
+      },
+    ]),
+    onDynamicFreeDiscussionChanged: vi.fn(() => freeEmitter.event),
   };
   return {
     base: base as unknown as IZCodeAgentService,
     upstream,
     ackObj,
-    turnEmitter,
-    recentEmitter,
     freeEmitter,
     raw: base,
   };
@@ -1112,34 +1102,7 @@ describe("trusted-host-relay 连接命名空间", () => {
   });
 });
 
-describe("动态事件与最近会话门禁", () => {
-  it("onDynamicChatTurnState：未握手抛错、空白/多余实参 INVALID_ARGUMENT、合法只传 sessionId", async () => {
-    const { base, raw, turnEmitter } = makeBase();
-    const scope = createZCodeAgentConnectionScope(base, {
-      connectionId: "c",
-      clientMode: "desktop-continuous",
-    });
-    expect(() => scope.service.onDynamicChatTurnState!("s1")).toThrow(
-      "fault.connection.handshakeRequired",
-    );
-    await scope.service.helloConversationV4();
-    await scope.service.initializeConversationV4(clientHello() as never);
-    expect(() => scope.service.onDynamicChatTurnState!("  ")).toThrow(
-      expect.objectContaining({ code: "INVALID_ARGUMENT" }),
-    );
-    const asFn = scope.service.onDynamicChatTurnState as unknown as (...a: unknown[]) => unknown;
-    expect(() => asFn("s1", "extra")).toThrow(
-      expect.objectContaining({ code: "INVALID_ARGUMENT" }),
-    );
-    const ev = scope.service.onDynamicChatTurnState!("s1");
-    expect(raw.onDynamicChatTurnState!).toHaveBeenCalledTimes(1);
-    expect(raw.onDynamicChatTurnState!.mock.calls[0]).toEqual(["s1"]);
-    const seen: unknown[] = [];
-    ev((v) => seen.push(v));
-    turnEmitter.fire({ turnId: "t1", state: "busy" });
-    expect(seen).toEqual([{ turnId: "t1", state: "busy" }]);
-  });
-
+describe("自由讨论最近会话门禁", () => {
   it("listRecentChatSessions：未握手拒绝、web 带参拒绝、非 web 带通道空槽参数仍放行", async () => {
     const { base, raw } = makeBase();
     const scope = createZCodeAgentConnectionScope(base, {
@@ -1184,39 +1147,36 @@ describe("动态事件与最近会话门禁", () => {
     await scope.service.initializeConversationV4(clientHello() as never);
   }
 
-  it("最近会话变更事件：带参抛 INVALID_ARGUMENT、未握手抛错；基座缺 recent 时 freeDiscussion 直通基座", async () => {
-    const { base, raw, recentEmitter } = makeBase();
-    const scope = await terminalScope(base);
-    const changed = scope.service.onDynamicRecentChatSessionsChanged as unknown as (
+  it("最近会话变更只在握手后接受无参订阅并交付已完成会话标识", async () => {
+    const { base, freeEmitter } = makeBase();
+    const scope = createZCodeAgentConnectionScope(
+      base,
+      { connectionId: "w", clientMode: "web-remote-replayable" },
+      { webProtocol: true },
+    );
+    expect(() => scope.service.onDynamicFreeDiscussionChanged!()).toThrow(
+      "fault.connection.handshakeRequired",
+    );
+    await scope.service.helloConversationV4();
+    await scope.service.initializeConversationV4({
+      kind: "clientHello",
+      protocolVersion: V4_WIRE_PROTOCOL_VERSION,
+      clientId: "web-1",
+    });
+
+    const changed = scope.service.onDynamicFreeDiscussionChanged as unknown as (
       ...a: unknown[]
     ) => unknown;
     expect(() => changed({})).toThrow(
       expect.objectContaining({ code: "INVALID_ARGUMENT", publicMessage: true }),
     );
     const seen: unknown[] = [];
-    scope.service.onDynamicRecentChatSessionsChanged!()((v) => seen.push(v));
-    recentEmitter.fire({ completedSessionId: "s9" });
-    expect(seen).toEqual([{ completedSessionId: "s9" }]);
-    expect(raw.onDynamicRecentChatSessionsChanged).toHaveBeenCalledTimes(1);
-    // 基座有 recent 时 freeDiscussion 别名复用同一守卫与同一基座发射器
-    const freeSeen: unknown[] = [];
-    scope.service.onDynamicFreeDiscussionChanged!()((v) => freeSeen.push(v));
-    recentEmitter.fire({ completedSessionId: "s10" });
-    expect(freeSeen).toEqual([{ completedSessionId: "s10" }]);
-
-    const noRecent = makeBase({ recent: false, free: true });
-    const bare = createZCodeAgentConnectionScope(noRecent.base, {
-      connectionId: "c",
-      clientMode: "desktop-continuous",
-    });
-    expect(bare.service.listRecentChatSessions).toBeUndefined();
-    expect(bare.service.onDynamicChatTurnState).toBeUndefined();
-    expect(bare.service.onDynamicRecentChatSessionsChanged).toBeUndefined();
-    // 无 recent 覆盖时 freeDiscussion 透传基座绑定方法且不需要握手
-    const bareSeen: unknown[] = [];
-    bare.service.onDynamicFreeDiscussionChanged!()((v) => bareSeen.push(v));
-    noRecent.freeEmitter.fire({ completedSessionId: "sx" });
-    expect(bareSeen).toEqual([{ completedSessionId: "sx" }]);
+    const listener = scope.service.onDynamicFreeDiscussionChanged!()((value) => seen.push(value));
+    freeEmitter.fire(undefined);
+    freeEmitter.fire({ completedSessionId: "s9" });
+    listener.dispose();
+    await scope.dispose();
+    expect(seen).toEqual([undefined, { completedSessionId: "s9" }]);
   });
 });
 

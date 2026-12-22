@@ -10,7 +10,7 @@ import { openNative } from "./native.js";
 import { completeBusinessMaterial, getMaterials } from "./proposal-flow.js";
 
 it("restores AIReq documents and team discussions after a cold start without Yunlong", async () => {
-  await withManagedStSessionHost("aireq", sdkFixture, async ({ dataRoot, workspace, stop, restart }) => {
+  await withManagedStSessionHost("yellow", sdkFixture, async ({ dataRoot, workspace, stop, restart }) => {
     const first = await restart({});
     const writer = await connectSTAt(first.origin, AIREQ_ROLE_ADMINISTRATOR);
     const prepared = await (async () => {

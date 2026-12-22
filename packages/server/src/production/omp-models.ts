@@ -1,16 +1,12 @@
 import { resolve } from "node:path";
 import type {
-  ModelLevelChange,
   ModelLevelsView,
-  ProviderUsageView,
   WebModelSelectionService,
 } from "@zcode/services";
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
 import type { Model, SdkModules, Session } from "./omp-sdk.js";
-import { modelUnavailable } from "./omp-errors.js";
-import { getProviderUsage, openOmpAuthStorage } from "./omp-provider-usage.js";
 import { disposeOmpSession } from "./omp-runtime-observations.js";
 import {
   OmpChatModelLevels,
@@ -97,7 +93,7 @@ export class OmpModels {
       this.sdk.bindSessionModelPreset(settings);
       if (this.sdk.discoverAuthStorage) {
         stage = "open-credentials";
-        authStorage = await openOmpAuthStorage(this.sdk, cwd, settings);
+        authStorage = await this.sdk.discoverAuthStorage(undefined, { cwd, settings });
       }
       stage = "create-probe-session";
       ({ session } = await this.sdk.createAgentSession({
@@ -254,31 +250,7 @@ export class OmpModels {
       modelSelection: wanted,
     };
   }
-  private usageQuery?: Promise<ProviderUsageView>;
-  providerUsage() {
-    if (!this.defaultDirectory) throw modelUnavailable();
-    // 多个页面同时打开时只探测一次，后续刷新间隔和缓存仍由 OMP 决定。
-    return (this.usageQuery ??= this.probe(
-      this.defaultDirectory,
-      "provider-usage",
-      async (session) => {
-        try {
-          return await getProviderUsage(session.modelRegistry);
-        } catch (error) {
-          logProbeFailure("provider-usage", "project-reports", error);
-          throw error;
-        }
-      },
-    )
-      .catch(() => {
-        throw new Error("无法读取提供商额度。");
-      })
-      .finally(() => {
-        this.usageQuery = undefined;
-      }));
-  }
   getModelLevels = (...args: [input?: { workspacePath: string }]) => this.chatModels.read(args);
-  setModelLevel = (...args: [ModelLevelChange]) => this.chatModels.write(args);
   getView: WebModelSelectionService["getView"] = async (...args) => {
     const cwd = this.defaultDirectory;
     if (cwd && !this.catalogue().models.length) await this.discoverDefault(cwd);

@@ -13,11 +13,10 @@ import type {
   OmpRateMessage,
   OmpSubagentEventBus,
 } from "./omp-native-events.js";
-import type { OmpProviderUsageRegistry } from "./omp-provider-usage.js";
 import type { ReviewSdk } from "./omp-review.js";
 import type { OmpInputSession, OmpSkillSdk } from "./omp-skill-command.js";
 import type { OmpTokenStatistics } from "./omp-usage.js";
-import type { OmpTuiMessage, OmpTuiSessionInfo } from "./tui-chat-history.js";
+import type { OmpTranscriptMessage } from "./omp-transcript-tools.js";
 
 export interface Model {
   provider: string;
@@ -46,7 +45,7 @@ export interface OmpRoleSettings {
 type DocumentSessionManager = DocumentModeSession["sessionManager"];
 type BranchEntry = ReturnType<DocumentSessionManager["getBranchView"]>[number] & {
   id: string;
-  message?: OmpTuiMessage;
+  message?: OmpTranscriptMessage;
   customType?: string;
   attribution?: string;
   timestamp?: string;
@@ -67,7 +66,7 @@ export interface OmpSessionManager extends DocumentSessionManager {
   getSessionFile(): string | undefined;
   getSessionName(): string | undefined;
   buildSessionContext(options: { transcript: true }): {
-    messages: readonly OmpTuiMessage[];
+    messages: readonly OmpTranscriptMessage[];
     models: Readonly<Record<string, string>>;
     configuredThinkingLevel?: string;
     thinkingLevel?: string;
@@ -92,7 +91,8 @@ export interface Session extends DocumentModeSession, OmpInputSession {
   readonly messages: readonly OmpRateMessage[];
   sessionFile?: string;
   sessionManager: OmpSessionManager;
-  modelRegistry: Omit<OmpProviderUsageRegistry, "getAvailable"> & {
+  modelRegistry: {
+    readonly authStorage?: { close?(): void };
     getAvailable(kind?: "all"): Model[];
     find(provider: string, id: string): Model | undefined;
   };
@@ -122,26 +122,12 @@ export interface Session extends DocumentModeSession, OmpInputSession {
   getContextUsage(): { tokens: number | null; contextWindow: number } | undefined;
 }
 
-export interface OmpSessionCommands {
-  getAvailableCommands(): readonly { name: string; source: "builtin" | "skill" }[];
-  submit(
-    text: string,
-    options: { isStillCurrent(): boolean },
-  ): Promise<{ output: readonly string[]; failed?: boolean }>;
-}
-
 export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
   discoverAuthStorage?(
     agentDir: undefined,
     options: {
       cwd: string;
       settings: OmpRoleSettings;
-      authStorageOptions?: {
-        usageLogger: {
-          debug(message: string, meta?: Record<string, unknown>): void;
-          warn(message: string, meta?: Record<string, unknown>): void;
-        };
-      };
     },
   ): Promise<OmpAuthStorage>;
   createAuthStorageSettingsSync(
@@ -153,10 +139,6 @@ export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
   VibeSessionRegistry: {
     global(): DocumentVibeRegistry & { hasActiveWork(scope: VibeScope): boolean };
   };
-  createSessionCommands(
-    session: Session,
-    options: { confirmTeamExit(): boolean },
-  ): Promise<OmpSessionCommands>;
   ComposerPredictionController?: OmpComposerPredictionController;
   ModelsConfigFile: { getMtimeMs(): number | null; invalidate(): void };
   getAgentDir(): string;
@@ -203,10 +185,8 @@ export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
     dispose(): void;
   };
   isSessionTreeRef(ref: { sessionFile: string | null }, rootSessionFile: string): boolean;
-  getSessionsDir(): string;
   SessionManager: {
     create(cwd: string, sessionDir?: string): OmpSessionManager;
-    listAll(): Promise<OmpTuiSessionInfo[]>;
     open(
       path: string,
       sessionDir?: undefined,

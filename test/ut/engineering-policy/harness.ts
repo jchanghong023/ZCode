@@ -169,7 +169,6 @@ export function makePolicy(
     modules,
     global: makeGlobal(globalOverrides),
     exceptions,
-    productScopes: new Map(),
   };
 }
 

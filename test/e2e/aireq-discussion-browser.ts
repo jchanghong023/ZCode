@@ -159,9 +159,14 @@ export async function openProject(page: Page, project: string) {
 }
 
 export async function openProjectRoles(page: Page) {
-  // 使用菜单支持的键盘导航，避免浏览器自动滚动或移动鼠标关闭刚打开的菜单。
-  await page.getByRole("button", { name: "权限管理", exact: true }).press("Enter");
+  // 顶栏早于项目目录显示；等首屏就绪，避免目录提交时标题的初始聚焦抢走 Enter。
+  await expect(page.getByRole("button", { name: "需求共创", exact: true })).toBeEnabled();
+  const permissions = page.getByRole("button", { name: "权限管理", exact: true });
+  await permissions.press("Enter");
+  await expect(permissions).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("menuitem", { name: "项目角色", exact: true }).press("Enter");
+  await expect(permissions).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("heading", { name: "项目角色", exact: true })).toBeVisible();
 }
 
 export async function pickDirectoryPerson(page: Page, trigger: Locator, account: string) {

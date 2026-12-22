@@ -40,7 +40,6 @@ export default defineConfig({
         "@zcode/shared": "packages/shared/src/index.ts",
         "@zcode/rpc": "packages/rpc/src/index.ts",
         "@zcode/ui": "packages/ui/src/index.ts",
-        "@zcode/web/chat": "packages/web/src/chat/index.tsx",
       }).map(([name, path]) => ({
         find: new RegExp(`^${name}$`),
         replacement: resolve(__dirname, path),
@@ -61,7 +60,6 @@ export default defineConfig({
       provider: "istanbul",
       include: [
         "packages/*/src/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
-        "android-chat/web/src/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         "scripts/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
       ],
       exclude: ["**/*.d.{ts,mts,cts}"],

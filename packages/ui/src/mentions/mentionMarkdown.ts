@@ -1,7 +1,7 @@
 const LINK_MENTION_MARKDOWN_PATTERN =
   /\[((?:\\.|[^\\\]])*)\]\((?:<((?:\\.|[^>])*?)>|((?:\\.|[^)])*))\)/g;
 const INLINE_MENTION_TOKEN_PATTERN =
-  /(^|\s)(\$[a-zA-Z0-9._-]+|\/[a-zA-Z0-9._-]+|@[a-zA-Z0-9._-]+|#(?:(?:sess|session)_[a-zA-Z0-9._-]+|tui-[a-f0-9]{64}))(?=$|\s)/g;
+  /(^|\s)(\$[a-zA-Z0-9._-]+|\/[a-zA-Z0-9._-]+|@[a-zA-Z0-9._-]+|#(?:sess|session)_[a-zA-Z0-9._-]+)(?=$|\s)/g;
 
 function escapeMarkdownLabel(label: string): string {
   return label.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
@@ -176,8 +176,7 @@ export function parseMentionMarkdown(content: string): MentionTextPart[] {
     if (matchStart > cursor) {
       parts.push(...parseInlineMentionTokens(content.slice(cursor, matchStart)));
     }
-    // TUI 历史使用公开投影 ID；和旧 session_ 引用一样，不能按文件链接渲染。
-    if (/^#(?:(?:sess|session)_[a-zA-Z0-9._-]+|tui-[a-f0-9]{64})$/.test(destination)) {
+    if (/^#(?:sess|session)_[a-zA-Z0-9._-]+$/.test(destination)) {
       parts.push({ type: "session", label: label.startsWith("#") ? label.slice(1) : label });
     } else if (destination.startsWith(ELEMENT_MENTION_SCHEME)) {
       parts.push({ type: "element", label: label.startsWith("@") ? label.slice(1) : label });

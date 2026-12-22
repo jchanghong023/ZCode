@@ -18,7 +18,7 @@ const providerId = "vidaimock-e2e";
 const alternateProvider = "vidaimock-e2e-alternate";
 
 it("writes real OMP role defaults, without replay or replacing a running review", async () => {
-  await withManagedStSessionHost("aireq", sdkFixture, async ({ restart, workspace, sdkEnv }) => {
+  await withManagedStSessionHost("yellow", sdkFixture, async ({ restart, workspace, sdkEnv }) => {
     const startup = { appendAdmins: [secondAdministrator] };
     const { origin } = await restart(startup);
     const [admin, rival, member] = await Promise.all([
@@ -152,7 +152,8 @@ it("writes real OMP role defaults, without replay or replacing a running review"
             ),
         );
         const [first] = getProposal(firstResult, proposal).documentReviews;
-        expect(first?.report).toBe("独立评审已收到项目 AGENTS.md。");
+        // VidaiMock 的普通流会给每个分词片段补分隔空格，包括最后一个。
+        expect(first?.report?.trimEnd()).toBe("独立评审已收到项目 AGENTS.md。");
         expect((await reviewInvocation(member, proposal, first!)).model).toContain("zcode-agent");
         const { review: second } = await reviewDocuments(member, proposal, "requirements");
         expect((await reviewInvocation(member, proposal, second)).model).toContain("zcode-tools");

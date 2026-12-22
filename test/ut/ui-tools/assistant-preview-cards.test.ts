@@ -213,17 +213,6 @@ describe("buildAssistantPreviewCardsFromReferences", () => {
     });
   });
 
-  it("suppressWebRemoteCards drops localhost and html file cards but keeps pdf", () => {
-    const content = "open http://localhost:3000/ page.html doc.pdf";
-    const refs = extractAssistantFileReferences(content, WS);
-    const cards = buildAssistantPreviewCardsFromReferences(content, WS, refs, {
-      changedFilePaths: ["F:/work/page.html"],
-      suppressWebRemoteCards: true,
-    });
-    expect(cards.map((c) => c.type)).toEqual(["file"]);
-    expect(cards[0]).toMatchObject({ kind: "pdf" });
-  });
-
   it("duplicate cards (same file/url) collapse to one", () => {
     const content = "a.pdf a.pdf http://localhost:3000/ http://localhost:3000/";
     const refs = extractAssistantFileReferences(content, WS);

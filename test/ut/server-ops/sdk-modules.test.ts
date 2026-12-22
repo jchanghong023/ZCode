@@ -42,7 +42,6 @@ function fakeNamespaces() {
             throw new Error("invalid profile");
           return normalized;
         }),
-        getSessionsDir: vi.fn(() => "/sessions"),
         getAgentDir: vi.fn(() => "/agent"),
       },
     ],
@@ -113,7 +112,6 @@ function fakeNamespaces() {
       { cfgDefaultThinkingLevel: { get: vi.fn(() => "medium") } },
     ],
     [OPTIONAL_SDK_MODULE_ID, { ComposerPredictionController: class {} }],
-    ["@oh-my-pi/pi-coding-agent/sdk-commands", { createSessionCommands: vi.fn() }],
     ["@oh-my-pi/pi-coding-agent/task/executor", { runSubprocess: vi.fn() }],
     ["@oh-my-pi/pi-coding-agent/utils/event-bus", { EventBus: class {} }],
     [
@@ -133,7 +131,6 @@ function fakeNamespaces() {
       {
         SessionManager: {
           create: vi.fn(),
-          listAll: vi.fn(),
           open: vi.fn(),
           inMemory: vi.fn(),
         },

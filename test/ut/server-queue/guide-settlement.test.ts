@@ -39,7 +39,7 @@ it("rolls back a guide whose receipt cannot be saved and recovers only durably q
 
       const write = harness.store.set.bind(harness.store);
       const failingWrite = vi.spyOn(harness.store, "set").mockImplementation((key, value) => {
-        if (key.startsWith("native:chat:receipt:")) throw new Error("receipt write failed");
+        if (key.startsWith("native:discussion:receipt:")) throw new Error("receipt write failed");
         return write(key, value);
       });
       try {

@@ -97,9 +97,8 @@ interface FakeManager {
   leaf?: string | null;
   closed: number;
 }
-function fakeSdk(managers: Map<string, FakeManager>, sessionsDir: string) {
+function fakeSdk(managers: Map<string, FakeManager>) {
   const sdk = {
-    getSessionsDir: () => sessionsDir,
     SessionManager: {
       open: async (file: string) => {
         const m = managers.get(file);
@@ -118,12 +117,13 @@ function fakeSdk(managers: Map<string, FakeManager>, sessionsDir: string) {
   return sdk;
 }
 
-async function journalFixture() {
+async function journalFixture(scope: "discussion" | "aireq" = "discussion") {
   const root = await tempDir();
-  const parentFile = join(root, "parent.jsonl");
+  const dir = join(root, "omp-sessions", scope);
+  const parentFile = join(dir, "parent.jsonl");
+  const childDir = join(dir, "parent");
+  await mkdir(childDir, { recursive: true });
   await writeFile(parentFile, "");
-  const childDir = join(root, "parent");
-  await mkdir(childDir);
   const childFile = join(childDir, "w1.jsonl");
   await writeFile(childFile, "");
   return { root, parentFile, childFile };
@@ -133,7 +133,7 @@ const assignment = (over: Record<string, unknown> = {}) => ({
   parentToolCallId: "call-1",
   journal: { file: "unset", nativeId: "parent-1" },
   scope: "chat",
-  tui: true,
+  managedDiscussion: true,
   scout: false,
   ambiguous: false,
   sessionId: "sess-1",
@@ -165,7 +165,6 @@ describe("openSubagentTranscript", () => {
         [parentFile, parent],
         [childFile, child],
       ]),
-      root,
     );
     const opened = await openSubagentTranscript(
       sdk,
@@ -186,7 +185,7 @@ describe("openSubagentTranscript", () => {
 
   it("agentId 形态非法（路径分隔/点首）直接拒绝，不打开日志", async () => {
     const { root, parentFile } = await journalFixture();
-    const sdk = fakeSdk(new Map([[parentFile, parentMgr()]]), root);
+    const sdk = fakeSdk(new Map([[parentFile, parentMgr()]]));
     for (const agentId of ["../w1", "w1/evil", ".w1", "w1.", "", "w 1"]) {
       const opened = await openSubagentTranscript(
         sdk,
@@ -202,7 +201,7 @@ describe("openSubagentTranscript", () => {
     const outside = await tempDir("omp-child-outside-");
     const outsideFile = join(outside, "parent.jsonl");
     await writeFile(outsideFile, "");
-    const sdk = fakeSdk(new Map([[outsideFile, parentMgr()]]), root);
+    const sdk = fakeSdk(new Map([[outsideFile, parentMgr()]]));
     const opened = await openSubagentTranscript(
       sdk,
       root,
@@ -219,7 +218,6 @@ describe("openSubagentTranscript", () => {
         [parentFile, wrongParent],
         [childFile, childMgr()],
       ]),
-      root,
     );
     expect(
       await openSubagentTranscript(
@@ -238,7 +236,6 @@ describe("openSubagentTranscript", () => {
         [parentFile, parentMgr()],
         [childFile, child],
       ]),
-      root,
     );
     const ok = await openSubagentTranscript(
       sdk2,
@@ -253,7 +250,6 @@ describe("openSubagentTranscript", () => {
         [parentFile, parentMgr()],
         [childFile, stray],
       ]),
-      root,
     );
     expect(
       await openSubagentTranscript(
@@ -274,7 +270,6 @@ describe("openSubagentTranscript", () => {
         [parentFile, parentMgr()],
         [childFile, wrongCall],
       ]),
-      root,
     );
     expect(await openSubagentTranscript(sdk1, root, assignment({ journal }) as never)).toBeNull();
 
@@ -284,7 +279,6 @@ describe("openSubagentTranscript", () => {
         [parentFile, parentMgr()],
         [childFile, unlinked],
       ]),
-      root,
     );
     expect(
       await openSubagentTranscript(sdk2, root, assignment({ journal, ambiguous: true }) as never),
@@ -297,15 +291,15 @@ describe("openSubagentTranscript", () => {
         [parentFile, parentMgr()],
         [childFile, unlinked2],
       ]),
-      root,
     );
     const ok = await openSubagentTranscript(sdk3, root, assignment({ journal }) as never);
     expect(ok?.identity.agentId).toBe("w1");
   });
 
   it("scout 分配需 journal 中存在 spawn 记录且无歧义", async () => {
-    const { root, parentFile, childFile } = await journalFixture();
+    const { root, parentFile, childFile } = await journalFixture("aireq");
     const journal = { file: parentFile, nativeId: "parent-1" };
+    const scout = { journal, scout: true, scope: "aireq", managedDiscussion: undefined };
     const parentWithSpawn = parentMgr({
       entries: [
         {
@@ -329,12 +323,11 @@ describe("openSubagentTranscript", () => {
         [parentFile, parentWithSpawn],
         [childFile, childMgr()],
       ]),
-      root,
     );
     const ok = await openSubagentTranscript(
       sdk,
       root,
-      assignment({ journal, scout: true }) as never,
+      assignment(scout) as never,
     );
     expect(ok).not.toBeNull();
 
@@ -344,23 +337,22 @@ describe("openSubagentTranscript", () => {
         [parentFile, plain],
         [childFile, childMgr()],
       ]),
-      root,
     );
     expect(
-      await openSubagentTranscript(sdk2, root, assignment({ journal, scout: true }) as never),
+      await openSubagentTranscript(sdk2, root, assignment(scout) as never),
     ).toBeNull();
     expect(
       await openSubagentTranscript(
         sdk,
         root,
-        assignment({ journal, scout: true, ambiguous: true }) as never,
+        assignment({ ...scout, ambiguous: true }) as never,
       ),
     ).toBeNull();
   });
 
   it("子日志不存在时返回 null 而非抛出", async () => {
     const { root, parentFile } = await journalFixture();
-    const sdk = fakeSdk(new Map([[parentFile, parentMgr()]]), root);
+    const sdk = fakeSdk(new Map([[parentFile, parentMgr()]]));
     const opened = await openSubagentTranscript(
       sdk,
       root,

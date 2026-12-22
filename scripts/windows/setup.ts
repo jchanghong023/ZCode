@@ -5,7 +5,6 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 export interface WindowsInstallerOptions {
-  product: "aireq" | "omp-chat";
   version: string;
   sourceDir: string;
   output: string;
@@ -31,17 +30,16 @@ async function validateSource(directory: string): Promise<void> {
 }
 
 export async function buildWindowsInstaller(options: WindowsInstallerOptions): Promise<void> {
-  const { product, version } = options;
+  const { version } = options;
   const systemRoot = process.env.SystemRoot;
   if (process.platform !== "win32" || process.arch !== "x64" || !systemRoot)
     throw new Error("Windows x64 and SystemRoot are required to build the installer");
-  if (product !== "aireq" && product !== "omp-chat") throw new Error("Unknown Windows product");
   if (!/^[A-Za-z0-9][A-Za-z0-9.+-]{0,127}$/.test(version)) throw new Error("Invalid release version");
   const output = resolve(options.output);
   if (!output.toLowerCase().endsWith(".exe")) throw new Error("Installer output must end in .exe");
   const source = await realpath(options.sourceDir);
-  const executable = join(source, `${product}.exe`);
-  for (const name of [executable, join(source, `${product}-manager.exe`)]) {
+  const executable = join(source, "aireq.exe");
+  for (const name of [executable, join(source, "aireq-manager.exe")]) {
     if (!(await lstat(name)).isFile()) throw new Error(`Missing regular payload executable: ${name}`);
   }
   await validateSource(source);
@@ -67,7 +65,7 @@ export async function buildWindowsInstaller(options: WindowsInstallerOptions): P
       Bun.write(license, notices),
       Bun.write(
         metadata,
-        `using System.Reflection;\n[assembly: AssemblyProduct(${JSON.stringify(product === "aireq" ? "AIReq" : "OMP Chat")})]\n[assembly: AssemblyInformationalVersion(${JSON.stringify(version)})]\ninternal static class SetupBuild { internal const string Product = ${JSON.stringify(product)}; internal const string Version = ${JSON.stringify(version)}; }\n`,
+        `using System.Reflection;\n[assembly: AssemblyProduct("AIReq")]\n[assembly: AssemblyInformationalVersion(${JSON.stringify(version)})]\ninternal static class SetupBuild { internal const string Product = "aireq"; internal const string Version = ${JSON.stringify(version)}; }\n`,
       ),
     ]);
     const compiler = join(systemRoot, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
@@ -118,8 +116,8 @@ export async function buildWindowsInstaller(options: WindowsInstallerOptions): P
 }
 
 if (import.meta.main) {
-  const [product, version, sourceDir, output, ...extra] = process.argv.slice(2);
-  if ((product !== "aireq" && product !== "omp-chat") || !version || !sourceDir || !output || extra.length)
-    throw new Error(`Usage: ${process.execPath} scripts/windows/setup.ts <aireq|omp-chat> <version> <source-dir> <output.exe>`);
-  await buildWindowsInstaller({ product, version, sourceDir, output });
+  const [version, sourceDir, output, ...extra] = process.argv.slice(2);
+  if (!version || !sourceDir || !output || extra.length)
+    throw new Error(`Usage: ${process.execPath} scripts/windows/setup.ts <version> <source-dir> <output.exe>`);
+  await buildWindowsInstaller({ version, sourceDir, output });
 }

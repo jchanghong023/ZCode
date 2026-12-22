@@ -750,7 +750,6 @@ function ConversationTurnFlow({
     assistantTextRows: unit.assistantTextRows,
     latestAssistantTextRow: unit.latestAssistantTextRow,
     workspacePath: context.workspacePath,
-    compactForRemoteControl: context.compactForRemoteControl,
   });
 
   if (unit.timelineOnly) {
@@ -920,7 +919,6 @@ function ConversationBackgroundResultWork({
     assistantTextRows: unit.assistantTextRows,
     latestAssistantTextRow,
     workspacePath: context.workspacePath,
-    compactForRemoteControl: context.compactForRemoteControl,
   });
 
   // 后台唤醒轮与普通回复使用相同的完成态折叠；耗时只统计本次唤醒轮。
@@ -1307,7 +1305,6 @@ function ConversationTurnGroupImpl({
                 rowId={latestAssistantTextRow.rowId}
                 text={assistantCopyText}
                 createdAt={latestAssistantTextRow.createdAt}
-                compactForRemoteControl={context.compactForRemoteControl}
                 retryTarget={
                   canRetryLatestAssistant && onRetry && latestAssistantTextRow.entityId
                     ? {
@@ -1323,18 +1320,14 @@ function ConversationTurnGroupImpl({
                 turnId={unit.turnId}
                 className={cn(
                   "flex items-center gap-1",
-                  context.compactForRemoteControl
-                    ? "opacity-100"
-                    : "opacity-0 transition-opacity group-hover/assistant-turn:opacity-100 focus-within:opacity-100",
+                   "opacity-0 transition-opacity group-hover/assistant-turn:opacity-100 focus-within:opacity-100",
                 )}
               />
             ) : hasHookActions ? (
               // 仅展示实际存在的 Hook 操作；纯标记轮不为轮尾工具栏留出间距。
               <MessageActions
                 className={cn(
-                  context.compactForRemoteControl
-                    ? "opacity-100"
-                    : "opacity-0 transition-opacity group-hover/assistant-turn:opacity-100 focus-within:opacity-100",
+                   "opacity-0 transition-opacity group-hover/assistant-turn:opacity-100 focus-within:opacity-100",
                 )}
               >
                 <ConversationHookDetailsAction rows={unit.hookInvocations} turnId={unit.turnId} />

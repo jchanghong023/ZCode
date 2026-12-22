@@ -11,7 +11,7 @@ export class ProductionStore extends InstanceStore {
     root: string,
     exchange: string,
   ) {
-    super(root, "aireq");
+    super(root);
     this.exchange = resolve(exchange);
     try {
       const previous = this.get<string>("zone");

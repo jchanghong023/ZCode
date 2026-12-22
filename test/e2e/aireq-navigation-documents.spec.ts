@@ -941,7 +941,8 @@ for (const viewport of [
     await expect(workflow).toContainText("IR（云龙中的原始需求）");
     await expect(workflow).toContainText("SR（从需求拆出的方案条目）");
     await expect(workflow).toContainText("可从顶栏「最近讨论」继续之前的讨论");
-    await expect(workflow).toContainText("未定版的需求只交接目录，草稿不进入交接");
+    await expect(workflow).toContainText("从未定版的需求只交接目录");
+    await expect(workflow).toContainText("只交接最近一次已定版正文，草稿不进入交接");
     await expect(workflow).toContainText("已定版文档作为评论追加到云龙对应需求");
     await expect(workflow).toContainText("至少确认过一次");
     await page.keyboard.press("Escape");
@@ -972,13 +973,17 @@ test("跳过链接、帮助、列表与会话之间恢复键盘焦点", async ({
 
   const help = page.getByRole("button", { name: "帮助", exact: true });
   await help.press("Enter");
-  const helpDialog = page.getByRole("dialog");
-  await expect(helpDialog.getByText(/单向交接给红区/)).toContainText(
-    "作为评论追加到云龙对应需求，不覆盖原评论",
-  );
-  await expect(helpDialog.getByText(/在右侧检查定版条件/)).toContainText(
-    "黄区核对需求正文，红区核对需求依据和各 SR 材料",
-  );
+  const helpDialog = page.getByRole("dialog", { name: "业务流程帮助", exact: true });
+  const handoff = helpDialog.getByRole("listitem").filter({
+    has: page.getByRole("heading", { name: "将需求交接到红区", exact: true }),
+  });
+  await expect(handoff).toContainText("全部项目的 IR 目录单向交接给红区");
+  await expect(handoff).toContainText("作为评论追加到云龙对应需求，不覆盖原评论");
+  const confirmation = helpDialog.getByRole("listitem").filter({
+    has: page.getByRole("heading", { name: "在本区核对并定版", exact: true }),
+  });
+  await expect(confirmation).toContainText("在右侧点击「检查定版条件」");
+  await expect(confirmation).toContainText("黄区核对需求正文，红区核对需求依据和各 SR 材料");
   await page.keyboard.press("Escape");
   await expect(helpDialog).toBeHidden();
   await expect(help).toBeFocused();

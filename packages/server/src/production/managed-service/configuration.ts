@@ -38,23 +38,21 @@ interface SaveSettings {
 export async function saveSettings({ target, base, source, restart, policy }: SaveSettings) {
   const { product, productRoot } = target;
   const rootArgs = ["--root", productRoot];
-  const resolveCandidate = (candidateArgs: string[]) => validateDeploymentConfig(candidateArgs, "offline", base, source, product);
+  const resolveCandidate = (candidateArgs: string[]) => validateDeploymentConfig(candidateArgs, "offline", base, source);
   return withConfiguration(instance({ product, productRoot }), async () => {
     const saved = await resolveCandidate(rootArgs);
-    const nextZones: (Zone | undefined)[] = product === "omp-chat" ? [undefined]
-      : saved.mode === "home" ? ["yellow", "red"] : [saved.zone];
+    const nextZones: Zone[] = saved.mode === "home" ? ["yellow", "red"] : [saved.zone];
     if (process.platform === "win32" && saved.mode === "company" && saved.zone !== "yellow") {
       throw new CommandError(2, "invalid-zone", "Windows 公司环境仅支持黄区。");
     }
-    const zones: (Zone | undefined)[] = product === "omp-chat" ? [undefined]
-      : process.platform === "win32" ? ["yellow", "red"] : ["red"];
+    const zones: Zone[] = process.platform === "win32" ? ["yellow", "red"] : ["red"];
     const observations = await Promise.all(zones.map(async (zone) => {
       const current = instance({ product, productRoot, zone });
       return { current, status: await readStatus(current) };
     }));
     const next = await Promise.all(nextZones.map(async (zone) => {
-      const candidateArgs = zone ? [...rootArgs, "--zone", zone] : rootArgs;
-      const effective = zone && zone !== saved.zone ? await resolveCandidate(candidateArgs) : saved;
+      const candidateArgs = [...rootArgs, "--zone", zone];
+      const effective = zone !== saved.zone ? await resolveCandidate(candidateArgs) : saved;
       const old = observations.find((one) => one.current.zone === zone)?.status;
       // This is only a preflight; the actual worker still has to bind the port.
       if (!old?.running || old.runtime?.host !== effective.host || old.runtime.port !== effective.port) await checkPort(effective);
@@ -62,7 +60,7 @@ export async function saveSettings({ target, base, source, restart, policy }: Sa
     }));
     const selected = next.find((one) => one.target.key === target.key)?.effective ?? saved;
     const commit = async () => {
-      await saveDeploymentConfig(rootArgs, "offline", base, source, product);
+      await saveDeploymentConfig(rootArgs, "offline", base, source);
       return selected;
     };
     const active = observations.filter(({ status }) => status.supervisorPid);
@@ -73,8 +71,8 @@ export async function saveSettings({ target, base, source, restart, policy }: Sa
     if (policy === "idle" && active.some(({ status }) => (status.activeTasks ?? 0) > 0)) {
       throw new CommandError(3, "tasks-active", "仍有任务运行，请使用 --wait 或 --force 保存并重启。");
     }
-    const original = await readFile(productConfigPath(productRoot, product), "utf8");
-    await validateDeploymentConfig(rootArgs, "offline", base, original, product);
+    const original = await readFile(productConfigPath(productRoot), "utf8");
+    await validateDeploymentConfig(rootArgs, "offline", base, original);
     const rollbackDirectory = await mkdtemp(join(productRoot, ".config-rollback-"));
     const rollbackPath = join(rollbackDirectory, `${product}.yaml`);
     const stopped: typeof active = [];
@@ -103,7 +101,7 @@ export async function saveSettings({ target, base, source, restart, policy }: Sa
         } catch (cause) { rollback.push(commandFailure(cause).message); }
       }
       if (committed) {
-        try { await saveDeploymentConfig(rootArgs, "offline", base, original, product); }
+        try { await saveDeploymentConfig(rootArgs, "offline", base, original); }
         catch (cause) {
           retainOriginal = true;
           rollback.push(`${commandFailure(cause).message} 原配置保留在 ${rollbackPath}。`);
@@ -111,7 +109,7 @@ export async function saveSettings({ target, base, source, restart, policy }: Sa
       }
       if (!rollback.length) {
         for (const { current, status } of stopped) {
-          const originalArgs = [...rootArgs, ...(current.zone ? ["--zone", current.zone] : []),
+          const originalArgs = [...rootArgs, "--zone", current.zone,
             ...(status.mode ? ["--mode", status.mode] : [])];
           try { await startBackground(current, originalArgs, status.mode); }
           catch (cause) { rollback.push(commandFailure(cause).message); }

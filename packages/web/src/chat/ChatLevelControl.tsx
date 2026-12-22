@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import type { ModelLevelChoice, ModelLevelRole, ModelLevelsView } from "@zcode/client/agent";
+import type { ModelLevelChoice, ModelLevelRole, ModelLevelsView } from "@zcode/client/aireq";
 import type { RoleModels } from "@zcode/shared/zcode-protocol-v4";
 import { ChatLevelPicker, thoughtLabel } from "@zcode/ui/web-chat-view";
 import type { AgentConnection } from "./useAgentConnection.js";
@@ -56,18 +56,14 @@ export function ChatLevelControl({
   conversation,
   disabled,
   setPending,
-  compact,
   recentScope,
-  showDefaults,
 }: {
   input: ReturnType<typeof useChatInput>;
   connection: AgentConnection | null;
   conversation: ReturnType<typeof useConversation>;
   disabled: boolean;
   setPending: (pending: boolean) => void;
-  compact: boolean;
   recentScope?: string;
-  showDefaults: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const { target, draftModel, draftRoleModels } = input;
@@ -75,12 +71,11 @@ export function ChatLevelControl({
   const snapshot = conversation.statusSnapshot;
   const config = snapshot?.config;
   const roles = target ? config?.roleModels : draftRoleModels;
-  const workspacePath = target?.workspacePath ?? input.directory.trim();
+  const workspacePath = target?.workspacePath ?? ".";
   const workspaceIdentity = target?.workspaceIdentity;
   const sessionId = target?.sessionId;
-  const historyProjectSessionId = target ? undefined : input.historyProjectSessionId;
   const scopeKey = open
-    ? JSON.stringify([workspacePath, workspaceIdentity, sessionId, historyProjectSessionId])
+    ? JSON.stringify([workspacePath, workspaceIdentity, sessionId])
     : "";
   const refreshKey =
     open && target && config
@@ -96,18 +91,18 @@ export function ChatLevelControl({
   const load = useCallback(async () => {
     if (!models) throw new Error("连接暂不可用。");
     if (sessionId) return models.getSessionModelLevels({ workspacePath, workspaceIdentity, sessionId });
-    const view = await models.getModelLevels({ workspacePath, historyProjectSessionId });
+    const view = await models.getModelLevels({ workspacePath });
     return readDraftRoles(view, draftModel ? {
       providerId: draftModel.providerId,
       modelId: draftModel.modelId,
       thought: draftModel.options?.reasoningLevel ?? "default",
     } : undefined, draftRoleModels);
-  }, [models, sessionId, workspacePath, workspaceIdentity, historyProjectSessionId, draftModel, draftRoleModels]);
+  }, [models, sessionId, workspacePath, workspaceIdentity, draftModel, draftRoleModels]);
 
-  // 草稿还没有原生快照。关闭设置或切换项目后重新解析，不借用其他目录的默认值。
+  // 草稿还没有原生快照；关闭模型面板后重新解析继承的默认值。
   const [preview, setPreview] = useState<{ source: typeof load; view: ModelLevelsView }>();
   useEffect(() => {
-    if (sessionId || !models || !workspacePath || open || showDefaults) return;
+    if (sessionId || !models || !workspacePath || open) return;
     let current = true;
     void load().then(
       (view) => {
@@ -120,7 +115,7 @@ export function ChatLevelControl({
     return () => {
       current = false;
     };
-  }, [sessionId, models, workspacePath, open, showDefaults, load]);
+  }, [sessionId, models, workspacePath, open, load]);
   const draftView = preview?.source === load ? preview.view : undefined;
   const draft = draftView?.levels.default;
   const name = target ? config?.model : draft?.modelId;
@@ -176,7 +171,6 @@ export function ChatLevelControl({
       <ChatLevelPicker
         open={open}
         close={() => setOpen(false)}
-        mode={compact ? "sheet" : "dialog"}
         scopeKey={scopeKey}
         refreshKey={refreshKey}
         initialView={draftView}

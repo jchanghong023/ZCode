@@ -89,8 +89,8 @@ async function expectInitialDocuments(page: Page, zone: E2EZone, project: string
   const { workspace } = discussionControls(page, agent);
   const pane = page.getByRole("complementary", { name: "右侧工作区", exact: true });
   const review = workspace.getByTestId("aireq-review-documents");
-  // 同一轮浏览器套件会交接黄区已保存的正文；红区无 SR 时也应默认展示该 IR 的正文。
-  if (zone === "red" && existsSync(nativePath(zone, project, irId, requirementsFile))) {
+  // 同一轮套件可能已经在黄区保存正文，并通过正式交接送达红区。
+  if (existsSync(nativePath(zone, project, irId, requirementsFile))) {
     await expect(pane).toBeVisible();
     await expect(pane.getByRole("tabpanel").getByTestId("material")).toHaveAttribute(
       "data-material-path",
@@ -160,6 +160,16 @@ for (const [zone, agent, employee, behavior] of [
     const reply = writtenReply;
     const review = a.workspace.getByTestId("aireq-review-documents");
     const documents = page.getByRole("complementary", { name: "右侧工作区", exact: true });
+    const readOtherMaterials = () =>
+      Promise.all(
+        [requirementsFile, dependencyFile].map((file) =>
+          nativeFile(zone, project, other.id, file).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return undefined;
+            throw error;
+          }),
+        ),
+      );
+    const otherMaterials = await readOtherMaterials();
     const post = async (prompt: string, title: string) => {
       await a.composer.fill(prompt);
       await a.send.click();
@@ -227,7 +237,11 @@ for (const [zone, agent, employee, behavior] of [
       await expect(b.timeline.getByText(late, { exact: true })).toHaveCount(0);
       await expect(b.timeline.getByText(reply, { exact: true })).toHaveCount(0);
       await expect(b.composer).toHaveText(draft);
+      expect(await readOtherMaterials()).toEqual(otherMaterials);
       await expectInitialDocuments(page, zone, project, other.id);
+      for (const title of [cancelledTitle, lateTitle]) {
+        await expect(documents.getByRole("heading", { name: title, exact: true })).toHaveCount(0);
+      }
 
       await b.back.click();
       await openDiscussion(page, agent, original);

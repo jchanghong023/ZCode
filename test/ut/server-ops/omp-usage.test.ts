@@ -6,11 +6,9 @@ import type {
 } from "../../../packages/server/src/production/omp-sdk.js";
 import {
   liveOmpMode,
-  liveOmpTeamEnabled,
   projectOmpUsage,
   sameOmpUsage,
   savedOmpMode,
-  savedOmpTeam,
 } from "../../../packages/server/src/production/omp-usage.js";
 
 type BranchEntry = {
@@ -70,19 +68,6 @@ it("liveOmpMode 按 plan > prewalk > goal > vibe 优先级投影", () => {
   expect(liveOmpMode(sessionWith({}))).toBeUndefined();
 });
 
-it("liveOmpTeamEnabled 仅在 vibe 启用且 workModeId 为 team 时为真", () => {
-  expect(liveOmpTeamEnabled(sessionWith({ vibe: { enabled: true, workModeId: "team" } }))).toBe(
-    true,
-  );
-  expect(liveOmpTeamEnabled(sessionWith({ vibe: { enabled: true, workModeId: "solo" } }))).toBe(
-    false,
-  );
-  expect(liveOmpTeamEnabled(sessionWith({ vibe: { enabled: false, workModeId: "team" } }))).toBe(
-    false,
-  );
-  expect(liveOmpTeamEnabled(sessionWith({}))).toBe(false);
-});
-
 it.each([
   [[{ id: "1", type: "mode_change", mode: "plan" }], "plan"],
   [[{ id: "1", type: "mode_change", mode: "prewalk" }], "prewalk"],
@@ -116,49 +101,6 @@ it("savedOmpMode 跳过非模式条目、取最近模式，未知模式直接返
   ).toBeUndefined();
   expect(savedOmpMode(managerWithBranch([]))).toBeUndefined();
   expect(savedOmpMode(managerWithBranch([{ id: "1", type: "message" }]))).toBeUndefined();
-});
-
-it("savedOmpTeam 以最近一次模式变更为准：其后无变更才算启用", () => {
-  expect(
-    savedOmpTeam(
-      managerWithBranch([
-        { id: "t1", type: "mode_change", mode: "vibe", data: { workModeId: "team" } },
-      ]),
-    ),
-  ).toEqual({ enabled: true, entryId: "t1" });
-  expect(
-    savedOmpTeam(
-      managerWithBranch([
-        { id: "p0", type: "mode_change", mode: "plan" },
-        { id: "t1", type: "mode_change", mode: "vibe", data: { workModeId: "team" } },
-        { id: "m9", type: "message" },
-      ]),
-    ),
-  ).toEqual({ enabled: true, entryId: "t1" });
-  // team 之后又有模式变更：禁用，entryId 指向其后的变更。
-  expect(
-    savedOmpTeam(
-      managerWithBranch([
-        { id: "t1", type: "mode_change", mode: "vibe", data: { workModeId: "team" } },
-        { id: "p2", type: "mode_change", mode: "plan" },
-      ]),
-    ),
-  ).toEqual({ enabled: false, entryId: "p2" });
-  // 非 team 的 vibe 变更同样覆盖在先的 team。
-  expect(
-    savedOmpTeam(
-      managerWithBranch([
-        { id: "t1", type: "mode_change", mode: "vibe", data: { workModeId: "team" } },
-        { id: "v2", type: "mode_change", mode: "vibe", data: { workModeId: "solo" } },
-      ]),
-    ),
-  ).toEqual({ enabled: false, entryId: "v2" });
-  expect(
-    savedOmpTeam(managerWithBranch([{ id: "p1", type: "mode_change", mode: "plan" }])),
-  ).toEqual({
-    enabled: false,
-  });
-  expect(savedOmpTeam(managerWithBranch([]))).toEqual({ enabled: false });
 });
 
 it("projectOmpUsage 投影累计量、缓存命中率与上下文窗口", () => {

@@ -49,7 +49,7 @@ async function reportBrowserTelemetryEvent(
   if (response.status !== 202) throw new Error("遥测事件未被接收，请稍后重试。");
 }
 
-type WebConnectionSurface = "aireq" | "discussion" | "chat";
+type WebConnectionSurface = "aireq" | "discussion";
 type WebConnectionDiagnostic =
   | { phase: "startup"; status: "failed" }
   | { phase: "initial" | "reconnect"; status: "failed" | "denied" }

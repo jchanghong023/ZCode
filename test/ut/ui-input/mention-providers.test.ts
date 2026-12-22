@@ -303,13 +303,7 @@ describe("sessions mention provider", () => {
     expect(latest!.items[1]?.markdown).toBe("[#Alpha work](#sess_1)");
     // 只有会话标记的标题回退 Untitled。
     expect(latest!.items[0]?.label).toBe("Untitled");
-    expect(latest!.items[1]?.openSessionTarget).toEqual({
-      sessionId: "sess_1",
-      workspacePath: "/ws/alpha",
-      workspaceIdentity: undefined,
-    });
   });
-
   it("same-authority scope groups by project (unknown falls back) and caps each group at 20", async () => {
     const many = Array.from({ length: 25 }, (_, i) =>
       task({ taskId: `sess_${i}`, title: `T${i}`, updatedAt: 100 + i, projectId: "proj-a" }),

@@ -1,7 +1,7 @@
 export type MaintenanceTarget = {
-  product: "aireq" | "omp-chat";
+  product: "aireq";
   productRoot: string;
-  zone?: "yellow" | "red";
+  zone: "yellow" | "red";
 };
 
 export class MaintenanceError extends Error {

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -10,10 +10,6 @@ import {
   type NativeAttachment,
   type NativeUpload,
 } from "../../../packages/server/src/production/native-storage.js";
-import {
-  publishedFileResponse,
-  publishFile,
-} from "../../../packages/server/src/production/published-files.js";
 import { makeActiveTurn, makeSession, userRow } from "../server-native/helpers.js";
 
 let root: string;
@@ -325,18 +321,14 @@ it("returns queued-only drafts without rewriting completed rows or recreating ab
   expect(restored.attachments.has(missing.ref)).toBe(false);
 });
 
-it("isolates scopes, chat bindings, and binary uploads, even when IDs are reused", () => {
-  const chat = new NativeStorage(store, "chat");
+it("isolates team and free-discussion rows and binary uploads, even when IDs are reused", () => {
+  const chat = new NativeStorage(store, "discussion");
   const teamRow = userRow(1, "Team");
   const chatRow = userRow(1, "Chat");
   const session = makeSession({ workspacePath: root }, { rows: [teamRow] });
   const id = session.sessionId;
   storage.saveSession(session);
   chat.saveSession({ ...session, rows: [chatRow] });
-  storage.bindChatInput(id, "native:a", "entity", "team-entry");
-  chat.bindChatInput(id, "native:a", "entity", "chat-entry");
-  chat.bindChatInput(`${id}:suffix`, "native:a", "entity", "other-session");
-  chat.bindChatInput(id, "native:b", "entity", "other-native");
   const bytes = Buffer.from([0, 255, 61, 77]);
   chat.saveUpload("up", {
     ...attachment(id),
@@ -356,19 +348,17 @@ it("isolates scopes, chat bindings, and binary uploads, even when IDs are reused
   chat.returnAttachment("missing");
 
   const team = restoreAll();
-  const personal = restoreAll(chat);
+  const discussion = restoreAll(chat);
   expect(team.sessions.get(id)?.rows).toEqual([teamRow]);
   expect(team.uploads.has("up")).toBe(false);
   expect(team.attachments.has("att")).toBe(false);
-  expect(personal.sessions.get(id)?.rows).toEqual([chatRow]);
-  expect(personal.uploads.get("up")?.chunks).toEqual([bytes.subarray(0, 2), bytes.subarray(2)]);
-  expect(personal.attachments.get("att")).toMatchObject({
+  expect(discussion.sessions.get(id)?.rows).toEqual([chatRow]);
+  expect(discussion.uploads.get("up")?.chunks).toEqual([bytes.subarray(0, 2), bytes.subarray(2)]);
+  expect(discussion.attachments.get("att")).toMatchObject({
     nativeChatMessage: binding,
     returnedToDraft: true,
   });
-  expect(personal.attachments.has("missing")).toBe(false);
-  expect(storage.chatInputEntries(id, "native:a")).toEqual(new Map([["entity", "team-entry"]]));
-  expect(chat.chatInputEntries(id, "native:a")).toEqual(new Map([["entity", "chat-entry"]]));
+  expect(discussion.attachments.has("missing")).toBe(false);
 });
 
 it("fails recovery if a committed attachment has no bytes", () => {
@@ -377,57 +367,4 @@ it("fails recovery if a committed attachment has no bytes", () => {
     .query("DELETE FROM native_bytes WHERE scope=? AND owner=?")
     .run("team", "attachment:att");
   expect(() => restoreAll()).toThrow("无法恢复已提交附件");
-});
-
-it("keeps published files and upload bytes on rollback, deletes only the target session on commit, and retains receipts", async () => {
-  const rows = [userRow(1, "Entry")];
-  const session = makeSession({ workspacePath: root }, { rows });
-  const id = session.sessionId;
-  const independentId = `${id}:other`;
-  const input = join(root, "source.txt");
-  writeFileSync(input, "download payload");
-  const file = await publishFile(store, id, root, input);
-  const otherFile = await publishFile(store, independentId, root, input);
-  const copy = join(store.root, "published-files", file.id, "content");
-  storage.saveSession(session);
-  storage.saveSession({ ...session, sessionId: independentId });
-  storage.bindChatInput(id, "native", "entity", "first");
-  storage.bindChatInput(independentId, "native", "entity", "other");
-  const att = attachment(id);
-  storage.saveAttachment("att", att);
-  storage.saveUpload("up", {
-    ...att,
-    totalBytes: att.bytes.length,
-    totalChunks: 1,
-    checksum: "fixture",
-    chunks: [],
-  });
-  storage.saveChunk("up", 0, att.bytes);
-  storage.saveReceipt("cmd-1", receipt);
-
-  expect(() =>
-    storage.transaction(() => {
-      storage.deleteSession(id, ["att"], ["up"]);
-      expect(existsSync(copy)).toBe(true);
-      throw new Error("abort delete");
-    }),
-  ).toThrow("abort delete");
-  const before = restoreAll();
-  expect(before.sessions.get(id)?.rows).toEqual(rows);
-  expect(before.attachments.get("att")?.bytes).toEqual(att.bytes);
-  expect(before.uploads.get("up")?.chunks).toEqual([att.bytes]);
-  expect(await (await publishedFileResponse(store, file.id))?.text()).toBe("download payload");
-
-  storage.transaction(() => storage.deleteSession(id, ["att"], ["up"]));
-  const after = restoreAll();
-  expect(after.sessions.has(id)).toBe(false);
-  expect(after.sessions.get(independentId)?.rows).toEqual(rows);
-  expect(after.attachments.has("att")).toBe(false);
-  expect(after.uploads.has("up")).toBe(false);
-  expect(storage.chatInputEntries(id, "native").size).toBe(0);
-  expect(storage.chatInputEntries(independentId, "native").get("entity")).toBe("other");
-  expect(after.receipts.get("cmd-1")).toEqual(receipt);
-  expect(existsSync(copy)).toBe(false);
-  await expect(publishedFileResponse(store, file.id)).resolves.toBeUndefined();
-  expect(await (await publishedFileResponse(store, otherFile.id))?.text()).toBe("download payload");
 });

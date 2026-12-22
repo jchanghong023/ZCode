@@ -48,18 +48,14 @@ describe("build-production.ts pre-build validation", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it("requires a product, an archive and a 64-hex expected hash", () => {
-    const product = ["--product", "aireq"];
+  it("requires an archive and a 64-hex expected hash", () => {
     for (const args of [
-      ["archive.zip", wrongHash],
-      ["archive.zip", wrongHash, "--product", "chat"],
-      ["archive.zip", wrongHash, "--product", "aireq", "--product", "omp-chat"],
-      product,
-      ["only-archive.zip", ...product],
-      ["archive.zip", "g".repeat(64), ...product],
-      ["archive.zip", "a".repeat(63), ...product],
-      ["archive.zip", "a".repeat(65), ...product],
-      ["a.zip", wrongHash, "out.zip", "extra-positional", ...product],
+      [],
+      ["only-archive.zip"],
+      ["archive.zip", "g".repeat(64)],
+      ["archive.zip", "a".repeat(63)],
+      ["archive.zip", "a".repeat(65)],
+      ["a.zip", wrongHash, "out.zip", "extra-positional"],
     ]) {
       const result = run("build-production.ts", args);
       expect(result.status).not.toBe(0);
@@ -67,10 +63,10 @@ describe("build-production.ts pre-build validation", () => {
     }
   });
 
-  it.skipIf(process.platform !== "linux")("does not release OMP Chat on Linux", () => {
-    const result = run("build-production.ts", ["archive.zip", wrongHash, "--product", "omp-chat"]);
+  it.each(["aireq", "omp-chat"])("rejects old product selection %s before opening the SDK", (product) => {
+    const result = run("build-production.ts", ["archive.zip", wrongHash, "--product", product]);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("OMP Chat is only released on Windows x64");
+    expect(result.stderr).toMatch(/Unknown option.*--product/);
   });
 
   it("rejects a valid hash of different archive bytes without writing the output", async () => {
@@ -78,7 +74,7 @@ describe("build-production.ts pre-build validation", () => {
     const output = join(root, `release${releaseExtension}`);
     await writeFile(archive, "bytes A");
     const hashOfB = createHash("sha256").update("bytes B").digest("hex");
-    const result = run("build-production.ts", [archive, hashOfB, output, "--product", "aireq"]);
+    const result = run("build-production.ts", [archive, hashOfB, output]);
     expect(result.status).not.toBe(0);
     expect(`${result.stdout}\n${result.stderr}`).toContain("OMP SDK ZIP SHA-256 mismatch");
     expect(existsSync(output)).toBe(false);
@@ -88,7 +84,7 @@ describe("build-production.ts pre-build validation", () => {
     const archive = join(root, "fake-sdk.zip");
     const incompatibleExtension = releaseExtension === ".zip" ? ".exe" : ".zip";
     const result = run("build-production.ts", [
-      archive, wrongHash, join(root, `release${incompatibleExtension}`), "--product", "aireq",
+      archive, wrongHash, join(root, `release${incompatibleExtension}`),
     ]);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(`must end in ${releaseExtension}`);
@@ -98,7 +94,7 @@ describe("build-production.ts pre-build validation", () => {
     const archive = join(root, "sdk.zip");
     const original = "do not clobber me";
     await writeFile(archive, original);
-    const result = run("build-production.ts", [archive, wrongHash, archive, "--product", "aireq"]);
+    const result = run("build-production.ts", [archive, wrongHash, archive]);
     expect(result.status).not.toBe(0);
     expect(`${result.stdout}\n${result.stderr}`).toContain(
       "The output path must differ from the SDK ZIP",
