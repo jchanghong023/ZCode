@@ -1,4 +1,4 @@
 interface:
-  display_name: "AIReq Windows 安装部署"
-  short_description: "构建、安装、维护和验证 Windows 当前用户离线安装版"
-  default_prompt: "请用 $aireq-windows-deploy 构建或检测目标机上的 AIReq 离线安装版，按需安装、升级、修复、卸载，并验证运行与回滚结果。"
+  display_name: "AIReq Windows 源码部署、升级与卸载"
+  short_description: "从当前源码构建并安装部署或升级 AIReq，卸载时默认保留数据"
+  default_prompt: "请用 $aireq-windows-deploy 按我的要求安装部署、升级或卸载本机 AIReq。安装和升级每次从当前源码重新构建；卸载使用本机维护程序，默认保留数据。"

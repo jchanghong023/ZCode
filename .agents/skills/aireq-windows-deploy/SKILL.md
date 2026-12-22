@@ -1,12 +1,30 @@
 ---
 name: aireq-windows-deploy
-description: 构建、安装、维护和验证 Windows x64 的 AIReq 当前用户离线安装版。
+description: 从当前本地源码构建并安装部署或升级 Windows x64 的 AIReq，卸载本机 AIReq 时默认保留数据。
 ---
 
-# Windows 离线安装版部署
+# AIReq Windows 源码部署、升级与卸载
+
+按用户指定的操作执行，不把升级当成全新安装：
+
+- **安装部署**：检查本机是否已安装，未安装时从当前源码构建新 EXE，验证后用该 EXE 执行 `install`。默认公司黄区，明确选择家庭模式才安装双区。已有安装时报告现状，不自动卸载。
+- **升级**：核对已有安装和数据根，从当前源码重新构建并验证新 EXE。用新 EXE 更新已安装程序：版本号不同执行 `upgrade`，版本号相同执行 `repair`。保留配置、数据和自启设置，不先卸载。
+- **卸载**：直接使用本机登记的维护程序，不构建、不安装，默认保留数据。
+- 安装或升级后核对管理程序 `status --json`、原应运行区域的网页入口和自启状态，报告实际结果。若只是询问状态，不执行变更。
 
 - 产品决策以 [DECISIONS.md](../../../DECISIONS.md) 为准；构建与发布命令见 [README 构建与发布](../../../README.md#构建与发布)，安装、管理、备份与诊断契约见 [README Windows 安装与管理](../../../README.md#windows-安装与管理) 和[后端拓扑](../../../docs/architecture/backend-topology.md#windows-安装程序与管理程序)。本文是部署与验证步骤，不表示成品已经实测通过。
 - AIReq Windows 首次安装可选公司环境（仅黄区）或家庭测试（黄红双区）。两区均从各自的 `/` 进入。不要使用旧 `/chat`、Windows ZIP、旧桌面启动器、手工 `shell:startup` 快捷方式或旧 staging 脚本。
+
+## 区分本机安装与仓库安装包
+
+- 查本机服务先核对当前用户卸载登记、程序路径、进程和登录自启；已安装时再查管理程序 `status --json`。`dist` 中的 EXE 是离线安装包，数据目录也不是安装证明。分别报告安装、运行、数据保留和安装包状态。
+- 只查状态或卸载时无需构建、安装或启动服务。卸载优先使用已登记的 AIReq 维护程序，核实路径后执行 `uninstall --json`，不自行加 `--force` 或 `--purge-data`。核对后台、托盘、程序、快捷方式、卸载登记和登录自启均已移除。无登记时先排查便携实例，不凭目录名删除文件。
+
+## 安装部署和升级：每次从当前源码构建
+
+1. “最新代码”默认指本地工作树，不自动同步远端。构建前记录 `git rev-parse HEAD` 和 `git status --porcelain=v1 --untracked-files=all`。有暂存、未暂存或未跟踪的构建输入时，提交号不能代表当前源码。保留改动，不擅自提交或还原。
+2. 按下节命令构建到本次独立的新输出路径，将 `$setup` 设为该 EXE 的绝对路径。不复用 `dist` 中的旧包，即使版本号和提交号相同。构建或验证失败就停止，不替换现有安装。
+3. 构建后复核提交和工作树；构建输入发生变化时重新构建，有本地改动时标注为本地构建。按 [构建脚本](../../../scripts/build-production.ts) 核对本次 EXE 内嵌的 `release.json`，不是旁边的同名文件。可用支持自解压前缀的 ZIP 读取器只读打开 EXE，读取归档根的 `release.json`（可能带 `./`）。比对 `product`、`target`、`version` 和完整 `commit`。部署前核对 EXE 的 SHA-256 与本次已核验产物一致。清单不可读或信息不符时停止。
 
 ## 构建安装程序
 
@@ -19,7 +37,7 @@ description: 构建、安装、维护和验证 Windows x64 的 AIReq 当前用�
 安装程序无参数运行打开图形界面；带命令运行不弹窗，始终向标准输出打印 JSON（也可加 `--json`），不等待交互。把 `$setup` 换成本产品的安装 EXE 路径：
 
 ```powershell
-$setup = ".\aireq-0.1.1-windows-x64-setup.exe"
+# $setup 已指向本次从源码构建并核验的 EXE，按所选操作执行对应命令。
 # AIReq 首次安装（以下两种环境二选一）：默认公司环境；--root 可省略，默认 AIReq 环境变量或 ~/.aireq
 & $setup install --root "C:\AIReq 数据" --json
 # AIReq 家庭测试：一次安装，分别管理黄红两区，端口默认 9336 / 9436
@@ -36,7 +54,7 @@ $setup = ".\aireq-0.1.1-windows-x64-setup.exe"
 
 ## 管理窗口、托盘、自启与管理 CLI
 
-- 已安装目录 `%LOCALAPPDATA%\Programs\<product>\app` 下的 `<product>-manager.exe` 不带命令打开唯一管理窗口，带命令执行管理操作并输出 JSON。`start` 启动后台并驻留托盘，`status`/`stop`/`restart` 管理后台，`exit` 仅在后台全停时退出托盘；`autostart status|enable|disable` 读取或修改 Windows 实际登录自启开关。所有命令支持 `--root`、`--json`；AIReq 另支持 `--mode` 与 `--zone yellow|red`，家庭模式不带 `--zone` 时 `start`/`status`/`stop`/`restart` 作用于两区。`--wait`／`--force` 仅用于 `stop`、`restart`。`tray`、`memory --pids` 是内部入口，不写入用户流程。
+- 已安装目录 `%LOCALAPPDATA%\Programs\aireq\app` 下的 `aireq-manager.exe` 不带命令打开唯一管理窗口，带命令执行管理操作并输出 JSON。`start` 启动后台并驻留托盘，`status`/`stop`/`restart` 管理后台，`exit` 仅在后台全停时退出托盘；`autostart status|enable|disable` 读取或修改 Windows 实际登录自启开关。所有命令支持 `--root`、`--json`；可用 `--mode` 与 `--zone yellow|red` 指定环境和区域，家庭模式不带 `--zone` 时 `start`/`status`/`stop`/`restart` 作用于两区。`--wait`／`--force` 仅用于 `stop`、`restart`。`tray`、`memory --pids` 是内部入口，不写入用户流程。
 
 ```powershell
 $mgr = "$env:LOCALAPPDATA\Programs\aireq\app\aireq-manager.exe"
@@ -50,7 +68,7 @@ $mgr = "$env:LOCALAPPDATA\Programs\aireq\app\aireq-manager.exe"
 - 关闭管理窗口只释放窗口资源，不停止后台；托盘菜单可打开窗口、打开网页、启动／重启／停止对应区（家庭双区可分别或批量操作）。登录启动无弹窗；禁用只影响后续登录。注销或关机时管理进程停止本产品后台；锁屏不停止后台、普通聊天及非桌面任务，但不保证锁定桌面的截图和输入可用。这些行为须在真实 Windows 会话验证，不能只凭注册表值声称通过。
 - 管理窗口显示真实运行状态、版本、运行时长、去重后的本产品进程内存（不含外部浏览器和独立 TUI，采集缺失显示不可用）、本机与局域网地址；AIReq 另显示区域、云龙模式、交接状态和恢复水位校对入口。配置、日志、数据目录、备份、恢复和导出诊断按钮调用与业务程序 CLI 相同的命令；保存并重启只重启原来运行的区；期望值不等于实际运行值。
 
-业务程序 CLI（`%LOCALAPPDATA%\Programs\<product>\app\<product>.exe`，Linux 为随包 AIReq `./aireq`）提供 `config show|validate [--file <YAML>]|save --file <YAML> [--restart [--wait|--force]]`、`logs`、`backup [--output <目录>]`、`restore --input <目录> --confirm`、`doctor [--output <文件>]` 和启停管理；退出码 `0/1/2/3`，与 Windows 安装／管理程序一致：
+业务程序 CLI（`%LOCALAPPDATA%\Programs\aireq\app\aireq.exe`）提供 `config show|validate [--file <YAML>]|save --file <YAML> [--restart [--wait|--force]]`、`logs`、`backup [--output <目录>]`、`restore --input <目录> --confirm`、`doctor [--output <文件>]` 和启停管理；退出码 `0/1/2/3`，与 Windows 安装／管理程序一致：
 
 ```powershell
 $app = "$env:LOCALAPPDATA\Programs\aireq\app\aireq.exe"
@@ -72,7 +90,15 @@ $app = "$env:LOCALAPPDATA\Programs\aireq\app\aireq.exe"
 
 - 再次运行同产品新版安装程序时识别已有安装：同版本用 `repair`，不同版本用 `upgrade`；重复 `install` 不会创建第二套登记。升级／修复保留产品配置、数据根与已有登录自启状态，不联网自动更新，不迁移重构前的旧数据、配置或任务。
 - 维护前确认待替换的区；有在途任务时默认返回忙冲突（退出码 3），按用户选择 `--wait` 等待排空或 `--force` 明确中断。确认写权释放与端口关闭后才替换程序目录；新程序启动失败时回滚旧程序、原配置字节、快捷方式、注册表登记与原先运行的区，并重启旧实例。安装程序不会把未就绪或回退中的实例报告为成功；不兼容的数据格式在停止旧实例前拒绝替换。
-- 卸载默认保留数据。`uninstall --purge-data` 只允许安装前根为空或不存在（产品独占根）的安装，删除已知产品文件及 AIReq 自由讨论目录 `discussion/` 中的内容；不清理 `workspace/`、`exchange/`、`backups/` 或缓存目录，不跟随目录链接，不删除外部项目、共享文档、另一产品或 OMP 原生环境。非独占根返回 `unowned-data-root`，应不带清理卸载或手工保留数据。
+- 卸载默认保留数据。仅在用户明确要求清理数据且安装前根为空或不存在（产品独占根）时使用 `uninstall --purge-data`，删除已知产品文件及 AIReq 自由讨论目录 `discussion/` 中的内容；不清理 `workspace/`、`exchange/`、`backups/` 或缓存目录，不跟随目录链接，不删除外部项目、共享文档或 OMP 原生环境。非独占根返回 `unowned-data-root`，不手工绕过保护。
+
+## 当前电脑的 Windows 成品验收
+
+仅用于明确要求的全新安装验收，不用于日常升级、单独卸载或只读检查。
+
+1. 先核验候选 EXE，再卸载有登记的旧安装。对无登记的旧便携部署，先停止旧实例、移除对应自启，再经确认删除已核实归属的旧程序目录。仅该旧程序目录可不备份；保留外置项目、外部数据根及 OMP 配置和历史。
+2. 确认旧程序、进程和启动登记无残留后，在用户当前电脑使用已核验的 EXE，以 `install --mode company --root "<新产品根绝对路径>" --json` 全新安装公司黄区。不得用覆盖安装、升级、修复、解包运行或隔离账号测试替代。
+3. 核对黄区运行状态、网页入口和登录自启登记。不要替用户重启或注销。由用户本人重启并重新登录后，先查状态，确认未手动启动即自动恢复；此前将登录恢复单列为未验证。
 
 ## 验证清单与未验证范围
 

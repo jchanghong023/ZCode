@@ -173,17 +173,17 @@ Windows 只发布当前用户离线安装 EXE，不要求管理员权限，不�
 
 ```powershell
 # 首次安装：以下两条二选一，默认 company；--root 可省略
-.\aireq-0.1.1-windows-x64-setup.exe install --root "C:\AIReq 数据"
-.\aireq-0.1.1-windows-x64-setup.exe install --root "C:\AIReq 家庭数据" --mode home
+.\aireq-0.1.2-windows-x64-setup.exe install --root "C:\AIReq 数据"
+.\aireq-0.1.2-windows-x64-setup.exe install --root "C:\AIReq 家庭数据" --mode home
 # 查询、验证离线载荷与 SDK、查看许可
-.\aireq-0.1.1-windows-x64-setup.exe status
-.\aireq-0.1.1-windows-x64-setup.exe verify
-.\aireq-0.1.1-windows-x64-setup.exe licenses
+.\aireq-0.1.2-windows-x64-setup.exe status
+.\aireq-0.1.2-windows-x64-setup.exe verify
+.\aireq-0.1.2-windows-x64-setup.exe licenses
 # 维护操作示例，按需选一条，不要顺序执行（可加 --root <已登记根>；--wait / --force 仅用于 upgrade、repair、uninstall 且互斥）
-.\aireq-0.1.1-windows-x64-setup.exe upgrade --wait
-.\aireq-0.1.1-windows-x64-setup.exe repair
-.\aireq-0.1.1-windows-x64-setup.exe uninstall
-.\aireq-0.1.1-windows-x64-setup.exe uninstall --purge-data
+.\aireq-0.1.2-windows-x64-setup.exe upgrade --wait
+.\aireq-0.1.2-windows-x64-setup.exe repair
+.\aireq-0.1.2-windows-x64-setup.exe uninstall
+.\aireq-0.1.2-windows-x64-setup.exe uninstall --purge-data
 ```
 
 - 命令形状：`install [--root <绝对路径>] [--mode company|home] | upgrade | repair | uninstall [--purge-data] | status | verify | licenses | --help`。`--mode` 仅首次安装接受；维护命令的 `--root` 只用于核对已登记的数据根，不能改换位置。
@@ -223,7 +223,7 @@ Windows 只发布当前用户离线安装 EXE，不要求管理员权限，不�
 Linux x64 只发布 AIReq 公司红区离线 ZIP（`aireq-<版本>-linux-x64-red.zip`），必须支持 **CentOS 7 x64、普通用户、无 root 权限**部署。ZIP 解压到可执行目录即可使用，内含 `aireq` 和 `release.json`，不要求 sudo、Bun、Node.js、OMP TUI、Docker、图形桌面或其他系统组件，不写系统目录，也不注册系统服务。Linux 仅提供红区命令行管理，不包含黄区发送端。
 
 ```bash
-unzip aireq-0.1.1-linux-x64-red.zip -d "$HOME/aireq-app"
+unzip aireq-0.1.2-linux-x64-red.zip -d "$HOME/aireq-app"
 "$HOME/aireq-app/aireq" --version
 "$HOME/aireq-app/aireq" --help
 # 前台运行（可观察启动和关闭；不要求安装）
@@ -255,7 +255,7 @@ bun run build:web      # 生成 packages/web/dist/aireq
 
 ### 正式交付物构建
 
-在目标平台 x64 构建机上，使用与固定 Bun 版本匹配的 OMP SDK 归档和发布方 SHA-256 构建。发布版本取根 `package.json` 的 `version`（当前为 `0.1.1`）。
+在目标平台 x64 构建机上，使用与固定 Bun 版本匹配的 OMP SDK 归档和发布方 SHA-256 构建。发布版本取根 `package.json` 的 `version`（当前为 `0.1.2`）。
 
 ```sh
 bun run build:prod <omp-sdk.zip> <sha256> [输出路径]
