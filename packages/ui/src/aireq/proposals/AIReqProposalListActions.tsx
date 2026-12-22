@@ -125,8 +125,8 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
                 className="whitespace-normal text-ui-caption font-normal text-foreground-subtle"
               >
                 {zh
-                  ? `交接全部项目的 IR、描述和已定版正文。需求定版后立即交接，也每 ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} 分钟自动同步一次。`
-                  : `Sends all projects’ IRs, descriptions and confirmed text immediately after confirmation and every ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} minutes.`}
+                  ? `交接全部项目的 IR、描述和已定版正文。需求定版后立即交接；每 ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} 分钟检查一次，内容变化或上次发送未确认时才自动同步。`
+                  : `Sends all projects’ IRs, descriptions and confirmed text immediately after confirmation. Every ${AIREQ_FULL_SYNC_INTERVAL_MINUTES} minutes it checks again and syncs only when the content changed or the previous send was not confirmed.`}
                 {!canSync && (
                   <span className="mt-1 block">
                     {zh ? "只有开发成员可以手动同步。" : "Only developers can sync manually."}

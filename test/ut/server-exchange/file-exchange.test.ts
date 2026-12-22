@@ -396,6 +396,66 @@ describe("黄区交接包发布", () => {
     expect(readFileSync(firstFile)).toEqual(firstBytes);
   });
 
+  it("自动检查内容未变化时跳过，手动发送不跳过", async () => {
+    const { root, store } = fixture("yellow");
+    const transfer = fileTransfer(store);
+    const outbox = join(root, "data", "handoff-outgoing");
+    const files = () => readdirSync(outbox).filter((name) => name.startsWith("aireq-transfer-"));
+
+    await expect(transfer.publish(snapshot(), { source: "automatic" }))
+      .resolves.toMatchObject({ status: "confirmed", sequence: 1 });
+    expect(files()).toHaveLength(1);
+
+    await expect(transfer.publish(snapshot(), { source: "automatic" }))
+      .resolves.toMatchObject({ status: "confirmed", sequence: 1, projectCount: 2, count: 2, documentCount: 1 });
+    expect(store.get("outgoing-sequence")).toBe(1);
+    expect(files()).toHaveLength(1);
+
+    const changed = snapshot();
+    changed.projects[0]!.projectName = "项目p1已改名";
+    await expect(transfer.publish(changed, { source: "automatic" }))
+      .resolves.toMatchObject({ status: "confirmed", sequence: 2 });
+    expect(files()).toHaveLength(2);
+
+    await expect(transfer.publish(changed, { source: "manual" }))
+      .resolves.toMatchObject({ status: "confirmed", sequence: 3 });
+    expect(files()).toHaveLength(3);
+  });
+
+  it("上次发送未确认时相同内容继续自动重试，确认后才跳过", async () => {
+    const { store } = fixture("yellow");
+    const failed = fileTransfer(store, null);
+    await expect(failed.publish(snapshot(), { source: "automatic" }))
+      .resolves.toMatchObject({ status: "failed", sequence: 1 });
+    await expect(failed.publish(snapshot(), { source: "automatic" }))
+      .resolves.toMatchObject({ status: "failed", sequence: 2 });
+    expect(store.get("outgoing-confirmed-digest")).toBeUndefined();
+
+    const transfer = fileTransfer(store);
+    await expect(transfer.publish(snapshot(), { source: "automatic" }))
+      .resolves.toMatchObject({ status: "confirmed", sequence: 3 });
+    await expect(transfer.publish(snapshot(), { source: "automatic" }))
+      .resolves.toMatchObject({ status: "confirmed", sequence: 3 });
+    expect(store.get("outgoing-sequence")).toBe(3);
+  });
+
+  it("已结束交接包只保留最近五份文件，回执和未决包不清理", async () => {
+    const { root, store } = fixture("yellow");
+    const transfer = fileTransfer(store);
+    const outbox = join(root, "data", "handoff-outgoing");
+    const files = () => readdirSync(outbox).filter((name) => name.startsWith("aireq-transfer-")).sort();
+
+    const first = await transfer.publish(snapshot(), { source: "manual" });
+    store.set(`outgoing-unresolved:${first.sequence}`, { generation: 0 });
+    for (let index = 0; index < 6; index++)
+      await transfer.publish(snapshot(), { source: "manual" });
+
+    expect(store.get("outgoing-sequence")).toBe(7);
+    expect(files().map((name) => Number(name.split("-")[2]))).toEqual([1, 3, 4, 5, 6, 7]);
+    expect(store.get("outgoing-receipt:2")).toBeDefined();
+    expect(store.get("outgoing-receipt:7")).toBeDefined();
+  });
+
   it("公司配置缺失明确失败，不投递到家庭目录", async () => {
     const { store } = fixture();
     await expect(fileTransfer(store, null).publish(snapshot())).resolves.toMatchObject({

@@ -24,9 +24,9 @@ const steps = [
     title: "将需求交接到红区",
     titleEn: "Hand requirements to the red zone",
     description:
-      "需求定版后立即发起交接，黄区也定时把全部项目的 IR 和最近已定版正文单向交接给红区；未定版的需求只交接目录。开发或管理员可在「项目交接」手动同步。核对故障时请记下交接编号：黄区的「发送已确认」不代表红区已接收；结果未知时先重连查看本区进度。红区列表显示本区接纳结果和待落地项目。在 IR 详情中，本项目开发或管理员可把已定版文档作为评论追加到云龙对应需求，不覆盖原评论。",
+      "需求定版后立即发起交接，黄区也每五分钟检查一次全部项目的 IR 和最近已定版正文，内容变化或上次发送未确认时才再次单向交接给红区；未定版的需求只交接目录。开发或管理员可在「项目交接」手动同步。核对故障时请记下交接编号：黄区的「发送已确认」不代表红区已接收；结果未知时先重连查看本区进度。红区列表显示本区接纳结果和待落地项目。在 IR 详情中，本项目开发或管理员可把已定版文档作为评论追加到云龙对应需求，不覆盖原评论。",
     descriptionEn:
-      "Confirmation starts a handoff immediately. Periodic or manual handoff sends all projects’ IRs and the latest confirmed requirements, never drafts. Developers and administrators can send manually from Project handoff. Note the handoff number when investigating: sending confirmed in the yellow zone is not receipt in the red zone. If the result is unknown, reconnect and check the local status. The red zone lists acceptance and projects still awaiting delivery. In IR details, a developer or administrator of that project can append a confirmed document as a comment to the matching CloudDragon requirement without replacing existing comments.",
+      "Confirmation starts a handoff immediately. Every five minutes the yellow zone checks all projects’ IRs and the latest confirmed requirements and hands them off again only when the content changed or the previous send was not confirmed; drafts are never sent. Developers and administrators can send manually from Project handoff. Note the handoff number when investigating: sending confirmed in the yellow zone is not receipt in the red zone. If the result is unknown, reconnect and check the local status. The red zone lists acceptance and projects still awaiting delivery. In IR details, a developer or administrator of that project can append a confirmed document as a comment to the matching CloudDragon requirement without replacing existing comments.",
   },
   {
     title: "红区讨论方案",

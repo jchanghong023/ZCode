@@ -392,7 +392,7 @@ describe("AIReqProposalListActions", () => {
     expect(item).toBeTruthy();
     expect(item!.getAttribute("data-disabled")).not.toBeNull();
     expect(document.body.textContent).toContain("只有开发成员可以手动同步。");
-    expect(document.body.textContent).toContain("每 5 分钟自动同步一次");
+    expect(document.body.textContent).toContain("每 5 分钟检查一次，内容变化或上次发送未确认时才自动同步");
   });
 
   it("开发成员经确认框同步并展示交接统计", async () => {

@@ -197,28 +197,33 @@ export function promotePendingTransfer(store: ProductionStore): void {
   renameSync(join(store.root, pendingTransferFilename), join(store.root, acceptedTransferFilename));
 }
 
+function transferProjects(snapshot: RequirementListSnapshot) {
+  return snapshot.projects.map((project) => ({
+    id: project.projectId,
+    name: project.projectName,
+    requirements: project.requirements.map((item) => {
+      const { comments: _comments, ...source } = item.source;
+      return {
+        source,
+        domainName: item.domainName,
+        markdown: item.requirementsMarkdown,
+        irDocument: item.irDocument,
+      };
+    }),
+  }));
+}
+
+/** 内容摘要不含序号，用于判断自动检查是否需要生成新包。 */
+export function transferContentDigest(snapshot: RequirementListSnapshot): string {
+  return digestValue(transferProjects(snapshot));
+}
+
 export function createTransferPackage(
   snapshot: RequirementListSnapshot,
   sequence: number,
   source: TransferSource,
 ): TransferPackage {
-  const data = payload.parse({
-    format: 2,
-    sequence,
-    projects: snapshot.projects.map((project) => ({
-      id: project.projectId,
-      name: project.projectName,
-      requirements: project.requirements.map((item) => {
-        const { comments: _comments, ...source } = item.source;
-        return {
-          source,
-          domainName: item.domainName,
-          markdown: item.requirementsMarkdown,
-          irDocument: item.irDocument,
-        };
-      }),
-    })),
-  });
+  const data = payload.parse({ format: 2, sequence, projects: transferProjects(snapshot) });
   validateProjects(data, source);
   return { data, digest: digestValue(data) };
 }

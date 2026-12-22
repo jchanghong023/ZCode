@@ -4,19 +4,21 @@ import { join } from "node:path";
 import type { AIReqHandoffStatus, AIReqRequirementListSyncReceipt } from "@zcode/services/aireq";
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import { businessRule } from "./errors.js";
-import { createTransferPackage, transferPackageFilename } from "./file-exchange.js";
+import { createTransferPackage, transferContentDigest, transferPackageFilename } from "./file-exchange.js";
 import {
   reconcileGreeneTransfer,
   submitGreeneTransfer,
   type GreeneTransferCheckpoint,
 } from "./greene-transfer.js";
 import type { ProductionStore } from "./production-store.js";
-import type { RequirementListTransfer } from "./requirement-list-transfer.js";
+import type { RequirementListSnapshot, RequirementListTransfer } from "./requirement-list-transfer.js";
 
 export const outgoingIntent = "outgoing-intent";
 const outgoingCovered = "outgoing-covered";
 export const outgoingStatus = "outgoing-status";
 const sequenceKey = "outgoing-sequence";
+const confirmedDigestKey = "outgoing-confirmed-digest";
+const settledKeep = 5;
 const recoveryGate = "outgoing-recovery";
 const recoveryFloor = "outgoing-recovery-floor";
 const receiptPrefix = "outgoing-receipt:";
@@ -33,6 +35,7 @@ interface StoredAttempt extends Attempt {
 }
 interface Unresolved {
   generation: number;
+  digest?: string;
   checkpoint?: GreeneTransferCheckpoint;
 }
 interface CompanyTransfer {
@@ -92,7 +95,13 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
       store.set(outgoingStatus, { zone: "yellow", ...receipt });
   }
 
-  function settle(receipt: Attempt, file: string, generation: number, result: AttemptResult) {
+  function settle(
+    receipt: Attempt,
+    file: string,
+    generation: number,
+    result: AttemptResult,
+    digest?: string,
+  ) {
     const settled: AIReqRequirementListSyncReceipt = {
       ...receipt,
       reason: result.reason,
@@ -103,10 +112,43 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
       saveReceipt(settled, file);
       if (result.status !== "unknown" && result.status !== "submitted")
         store.db.query("DELETE FROM records WHERE name=?").run(unresolvedPrefix + receipt.sequence);
-      if (result.status === "confirmed" && generation > (store.get<number>(outgoingCovered) ?? 0))
-        store.set(outgoingCovered, generation);
+      if (result.status === "confirmed") {
+        // 已确认内容摘要只随确认回执一起提交，自动周期据此跳过未变化的全量发送。
+        if (digest !== undefined) store.set(confirmedDigestKey, digest);
+        if (generation > (store.get<number>(outgoingCovered) ?? 0)) store.set(outgoingCovered, generation);
+      }
     })();
     return settled;
+  }
+
+  function counts(snapshot: RequirementListSnapshot) {
+    let count = 0;
+    let documentCount = 0;
+    for (const { requirements } of snapshot.projects) {
+      count += requirements.length;
+      for (const { requirementsMarkdown } of requirements)
+        if (requirementsMarkdown !== undefined) documentCount++;
+    }
+    return { projectCount: snapshot.projects.length, count, documentCount };
+  }
+
+  /** 保留最近若干已结束包文件；回执、未决包和更早的包记录都不在这里删除。 */
+  async function pruneSettled(outbox: string) {
+    const settled = store
+      .entries<StoredAttempt>(receiptPrefix)
+      .filter(([, receipt]) => receipt.status !== "pending" && receipt.status !== "submitted")
+      .sort(([left], [right]) => Number(right) - Number(left));
+    for (const [key, receipt] of settled.slice(settledKeep)) {
+      const sequence = Number(key);
+      if (!Number.isSafeInteger(sequence) || store.get(unresolvedPrefix + sequence) !== undefined) continue;
+      try {
+        await rm(join(outbox, receipt.file), { force: true });
+      } catch (error) {
+        logger.warn(undefined, "Transfer retention cleanup failed", {
+          operation: "retention", stage: "delete", sequence, error: diagnosticError(error),
+        });
+      }
+    }
   }
 
   async function recover(signal?: AbortSignal, changed?: (status: Attempt["status"]) => void): Promise<void> {
@@ -145,7 +187,7 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
       }
       signal?.throwIfAborted();
       if (result.status === receipt.status && result.reason === receipt.reason) continue;
-      const settled = settle(receipt, file, unresolved.generation, result);
+      const settled = settle(receipt, file, unresolved.generation, result, unresolved.digest);
       logger.info(undefined, "Transfer evidence recovered", {
         operation: "send", stage: settled.status, sequence, reason: settled.reason,
       });
@@ -157,20 +199,31 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
     async publish(snapshot, { source = "manual", generation = 0, signal, changed } = {}) {
       if (store.zone !== "yellow") throw businessRule("只允许黄区向红区发送交接包。");
       requireOutgoingRecoveryCleared(store);
+      const digest = transferContentDigest(snapshot);
+      // 定时任务先读取并比较完整内容；上次已确认且没有未决发送时不生成新包、不消耗编号。
+      if (source === "automatic" && digest === store.get<string>(confirmedDigestKey) && !hasOutgoingWork(store)) {
+        const last = store.get<number>(sequenceKey) ?? 0;
+        const receipt = last ? store.get<StoredAttempt>(receiptPrefix + last) : undefined;
+        if (receipt?.status === "confirmed") {
+          logger.debug(undefined, "Transfer content unchanged; automatic send skipped", {
+            operation: "send", stage: "unchanged", sequence: last,
+          });
+          return {
+            status: "confirmed",
+            sequence: last,
+            ...counts(snapshot),
+            updatedAt: receipt.updatedAt,
+          };
+        }
+      }
       const sequence = (store.get<number>(sequenceKey) ?? 0) + 1;
       const packet = createTransferPackage(snapshot, sequence, source);
       await recover(signal, changed);
       signal?.throwIfAborted();
       requireOutgoingRecoveryCleared(store);
-      let count = 0;
-      let documentCount = 0;
-      for (const { requirements } of packet.data.projects) {
-        count += requirements.length;
-        for (const { markdown } of requirements) if (markdown !== undefined) documentCount++;
-      }
-      const projectCount = packet.data.projects.length;
+      const { projectCount, count, documentCount } = counts(snapshot);
       const file = transferPackageFilename(packet);
-      const unresolved: Unresolved = { generation };
+      const unresolved: Unresolved = { generation, digest };
       const pending = { status: "pending", sequence, projectCount, count, documentCount, updatedAt: Date.now() } as const;
       store.db.transaction(() => {
         store.set(sequenceKey, sequence);
@@ -216,7 +269,8 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
           ? { status: "unknown", reason: "交接工具提交结果无法核实。" }
           : { status: "failed", reason: signal?.aborted ? "交接已中断。" : "无法写入交接包。" };
       }
-      const receipt = settle(pending, file, generation, result);
+      const receipt = settle(pending, file, generation, result, digest);
+      await pruneSettled(outbox);
       const fields = { operation: "send", source, sequence, stage: receipt.status, reason: receipt.reason };
       if (receipt.status === "confirmed") logger.info(undefined, "Transfer package sent", fields);
       else logger.warn(undefined, "Transfer package not confirmed", fields);
