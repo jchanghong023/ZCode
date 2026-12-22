@@ -86,11 +86,13 @@ export function cloudDragonReporter(
 }
 
 const knownCliFailureTypes: Record<string, true> = {
+  ApiError: true,
   ArgumentError: true,
   AuthenticationError: true,
   CloudDragonError: true,
   CommentNotWritten: true,
   ConnectionError: true,
+  IncompleteResponseError: true,
   NotFoundError: true,
   PermissionError: true,
   RateLimitError: true,
@@ -104,6 +106,7 @@ const failure = z.object({
     message: z.string(),
     code: z.unknown().optional(),
     status: z.unknown().optional(),
+    trace_id: z.string().max(200).optional(),
   }),
 });
 
@@ -159,6 +162,14 @@ export function runCloudDragon<T extends { project?: string | undefined }>(
   function failed(error: ExecFileException, stderr?: Uint8Array) {
     const result = failure.safeParse(parseJson(stderr && decodeOutput(stderr)));
     const failureType = result.success ? result.data.error.type : undefined;
+    const rawStatus = result.success ? result.data.error.status : undefined;
+    const cliStatus =
+      typeof rawStatus === "number" && Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus < 600
+        ? rawStatus
+        : undefined;
+    const traceId = result.success ? result.data.error.trace_id?.trim() : undefined;
+    const safeTraceId =
+      traceId && /^[A-Za-z0-9._,\-: ]{1,200}$/.test(traceId) ? traceId : undefined;
     const timedOut = error.killed === true && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
     const spawnFailed = error.syscall === "spawn" || error.syscall === `spawn ${executable}`;
     // EACCES/EPERM 也可能来自终止进程；只有启动系统调用失败才证明 CLI 未执行。
@@ -199,6 +210,8 @@ export function runCloudDragon<T extends { project?: string | undefined }>(
         failureType: failureType && Object.hasOwn(knownCliFailureTypes, failureType) ? failureType : "Unknown",
         cliError: diagnosticError({ ...result.data.error, name: failureType }),
       }),
+      ...(cliStatus !== undefined && { status: cliStatus }),
+      ...(safeTraceId !== undefined && { traceId: safeTraceId }),
       ...(writingComment && { writeOutcome: commentNotWritten ? "not-written" : "unconfirmed" }),
     });
     const rejection = Object.assign(businessRule(message), {

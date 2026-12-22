@@ -81,6 +81,7 @@ const textReasons: readonly (readonly [RegExp, string])[] = [
   [/no such file|file (?:not found|does not exist)|找不到文件/i, "not-found"],
   [/not a directory|不是目录/i, "not-a-directory"],
   [/connection refused|connect failed|connection reset|socket hang up|failed to fetch/i, "connection-failed"],
+  [/non-json data|unterminated|incomplete (?:json|response)|truncated response|unexpected end of (?:json|data)/i, "incomplete-response"],
   [/unable to verify the first certificate|certificate has expired|self.signed certificate/i, "certificate-invalid"],
   [/session (?:is )?(?:busy|changed|disposed)|another live omp (?:owner|process)|会话刚刚更新/i, "native-session-unavailable"],
   [/prompt (?:was |is )?dropped|input (?:was |is )?dropped/i, "input-not-delivered"],

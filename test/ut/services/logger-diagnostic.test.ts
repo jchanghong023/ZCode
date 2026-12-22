@@ -265,6 +265,12 @@ describe("diagnosticError 分类与文本规则", () => {
     expect(diagnosticError(new Error("prompt was dropped"))).toMatchObject({
       reason: "input-not-delivered",
     });
+    expect(
+      diagnosticError(new Error('POST /items/query returned non-JSON data: {"result":')),
+    ).toMatchObject({ reason: "incomplete-response" });
+    expect(diagnosticError(new Error("Unterminated string starting at line 1"))).toMatchObject({
+      reason: "incomplete-response",
+    });
   });
 
   it("非对象输入不抛错：字符串按文本分类，null/数字/undefined 为 unclassified", () => {
