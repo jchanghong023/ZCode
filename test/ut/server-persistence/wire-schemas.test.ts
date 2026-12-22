@@ -187,22 +187,20 @@ describe("basis acknowledgement and team models", () => {
     bad("proposals.acknowledgeBasis", [input, 2]);
   });
 
-  it("allows selecting or restoring the default model and enabling or disabling providers", () => {
+  it("allows selecting or restoring the default model and rejects provider changes", () => {
     const base = { revision: "r1", operationId: "change-1" };
     const selection = { providerId: "p1", modelId: "m1" };
     const defaults = { kind: "defaultModel", role: "slow", selection };
     const provider = { kind: "provider", providerId: "p1", enabled: false };
     ok("teamModels.update", [{ ...base, changes: defaults }]);
     ok("teamModels.update", [{ ...base, changes: { ...defaults, selection: null } }]);
-    ok("teamModels.update", [{ ...base, changes: provider }]);
     bad("teamModels.update", [{ ...base, revision: 1, changes: defaults }]);
     bad("teamModels.update", [{ ...base, revision: "", changes: defaults }]);
     bad("teamModels.update", [{ revision: base.revision, changes: defaults }]);
     bad("teamModels.update", [{ ...base, changes: [provider] }]);
+    bad("teamModels.update", [{ ...base, changes: provider }]);
     bad("teamModels.update", [{ ...base, changes: { ...defaults, role: "review" } }]);
     bad("teamModels.update", [{ ...base, changes: { kind: "defaultModel", selection } }]);
-    bad("teamModels.update", [{ ...base, changes: { ...provider, enabled: "false" } }]);
-    bad("teamModels.update", [{ ...base, changes: { ...provider, apiKey: "secret" } }]);
     bad("teamModels.update", [
       { ...base, changes: { ...defaults, selection: { ...selection, reasoningLevel: "high" } } },
     ]);

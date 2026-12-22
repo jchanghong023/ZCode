@@ -131,14 +131,11 @@ export const argumentSchemas = {
     z.strictObject({
       revision: opaqueId,
       operationId,
-      changes: z.discriminatedUnion("kind", [
-        z.strictObject({
-          kind: z.literal("defaultModel"),
-          role: z.enum(AIREQ_TEAM_MODEL_ROLES),
-          selection: teamModelSelection.nullable(),
-        }),
-        z.strictObject({ kind: z.literal("provider"), providerId: opaqueId, enabled: z.boolean() }),
-      ]),
+      changes: z.strictObject({
+        kind: z.literal("defaultModel"),
+        role: z.enum(AIREQ_TEAM_MODEL_ROLES),
+        selection: teamModelSelection.nullable(),
+      }),
     }),
   ]),
   "proposalTable.readPreferences": z.tuple([]),

@@ -26,7 +26,7 @@
 - `aireq-connection-identity`: 分离连接身份与回执，区分交接接纳和完成。
 - `web-agent-chat`: 独立根入口、TUI 互通、安卓连接发现及多端验收。
 - `aireq-conversation`: 团队会话来源、自由讨论、文件交付与方案执行条件。
-- `aireq-tools-settings`: 团队全局模型及提供商的管理权限和会话级选择。
+- `aireq-tools-settings`: 团队全局默认模型的管理权限和会话级选择。
 - `aireq-proposals`: 仅定版交接、重试、只读依据、红区核对与定版。
 - `aireq-section-navigation`: 两区状态入口和方案可用性。
 - `aireq-unified-side-pane`: 当前依据、变更核对与历史依据的区分。

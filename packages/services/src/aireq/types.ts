@@ -164,15 +164,16 @@ export interface AIReqTeamModels {
   revision: string;
   roles: { role: AIReqTeamModelRole; model?: AIReqTeamModelSelection; hasOverride: boolean }[];
   models: (AIReqTeamModelSelection & { name: string; roles: AIReqTeamModelRole[] })[];
-  providers: { id: string; enabled: boolean }[];
 }
 
 export interface AIReqTeamModelsInput {
   revision: string;
   operationId: string;
-  changes:
-    | { kind: "defaultModel"; role: AIReqTeamModelRole; selection: AIReqTeamModelSelection | null }
-    | { kind: "provider"; providerId: string; enabled: boolean };
+  changes: {
+    kind: "defaultModel";
+    role: AIReqTeamModelRole;
+    selection: AIReqTeamModelSelection | null;
+  };
 }
 
 export interface AIReqRequirementFieldChange {

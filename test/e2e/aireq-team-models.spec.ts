@@ -60,22 +60,28 @@ test("管理员团队模型保存、冲突重读和恢复不会覆盖普通成�
       await expect(settings.getByRole("button", { name: /提供商额度/ })).toHaveCount(0);
       await settings.getByRole("combobox", exact("审查默认模型")).click();
       await page.getByRole("option", exact("VidaiMock E2E Tools · vidaimock-e2e")).click();
-      const provider = rivalSettings.getByRole("checkbox", exact("启用 vidaimock-e2e-alternate"));
-      await rivalSettings.getByText("模型提供商", { exact: true }).click();
-      await provider.uncheck();
+      const rivalSlow = rivalSettings.getByRole("combobox", exact("审查默认模型"));
+      await rivalSlow.click();
+      await rival
+        .getByRole("option", exact("VidaiMock E2E Tools · vidaimock-e2e-alternate"))
+        .click();
       await saveTeamSettings(settings);
       await rivalSettings.getByRole("button", exact("保存团队配置")).click();
       await expect(rivalSettings.getByRole("alert")).toContainText("团队模型设置已变化");
-      await expect(provider).not.toBeChecked();
+      await expect(rivalSlow).toContainText("VidaiMock E2E Tools");
       await rivalSettings.getByRole("button", exact("丢弃修改并重新读取")).click();
-      await expect(provider).toBeChecked();
-      await provider.uncheck();
-      await saveTeamSettings(rivalSettings);
-      await rivalSettings.getByRole("combobox", exact("审查默认模型")).click();
       await expect(
-        rival.getByRole("option", exact("VidaiMock E2E Tools · vidaimock-e2e-alternate")),
-      ).toHaveCount(0);
-      await rival.keyboard.press("Escape");
+        rivalSettings.getByText("已设置 · VidaiMock E2E Tools", { exact: true }),
+      ).toBeVisible();
+      await rivalSlow.click();
+      await rival
+        .getByRole("option", exact("VidaiMock E2E Tools · vidaimock-e2e-alternate"))
+        .click();
+      await saveTeamSettings(rivalSettings);
+      await expect(
+        rivalSettings.getByText("已设置 · VidaiMock E2E Tools", { exact: true }),
+      ).toBeVisible();
+      await expect(rivalSettings.getByText("模型提供商", { exact: true })).toHaveCount(0);
 
       await settings.getByRole("button", exact("项目配置")).click();
       await settings.getByRole("textbox", exact("搜索项目")).fill(project);

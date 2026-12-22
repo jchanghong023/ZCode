@@ -17,12 +17,8 @@ import { businessRule } from "./errors.js";
 const roles = AIREQ_TEAM_MODEL_ROLES;
 const logger = createServiceLogger("aireq.team-models");
 const uncertain = () => businessRule("无法确认 OMP 设置是否已保存。请重新读取设置，不要直接重发。");
-const isProvider = (value: unknown, id: string) =>
-  typeof value === "string" && value.trim().toLowerCase() === id.toLowerCase();
 
-type NativeWrite =
-  | { kind: "role"; role: AIReqTeamModelRole; selector: string | null }
-  | { kind: "provider"; providerId: string; enabled: boolean };
+type NativeWrite = { role: AIReqTeamModelRole; selector: string | null };
 type Receipt = { digest: string; write: NativeWrite; committed: boolean };
 
 /** This owns AIReq admission and receipts, not OMP model or credential storage. */
@@ -79,7 +75,7 @@ export class AIReqTeamModelSettings {
             const current = this.view(session);
             if (current.revision !== input.revision)
               throw businessRule("团队模型设置已变化，请重新读取后再保存。");
-            const write = this.prepareWrite(session, current, input.changes);
+            const write = this.prepareWrite(session, input.changes);
             const receipt: Receipt = {
               digest,
               write,
@@ -131,7 +127,7 @@ export class AIReqTeamModelSettings {
 
   private requireAdministrator(employeeId: string) {
     if (!this.isAdministrator(employeeId))
-      throw businessRule("只有管理员可以管理团队模型和提供商。");
+      throw businessRule("只有管理员可以管理团队模型。");
   }
 
   private probe<T>(read: (session: Session) => T | Promise<T>): Promise<T> {
@@ -156,17 +152,11 @@ export class AIReqTeamModelSettings {
 
   private view(session: Session): AIReqTeamModels {
     const { modelRegistry, settings } = session;
-    const configuredDisabled = settings.getGlobalSettings().disabledProviders;
-    const disabled = Array.isArray(configuredDisabled) ? configuredDisabled : [];
-    const providers = new Set(this.sdk.disabledProvidersSetting.get(settings));
-    for (const id of disabled) if (typeof id === "string") providers.add(id);
     const available = modelRegistry.getAvailable("all");
-    for (const { provider } of available) providers.add(provider);
     const roleInfo = roles.map((role) => [role, this.sdk.getRoleInfo(role, settings)] as const);
     return {
       revision: digestValue([
         this.profileRevision(),
-        disabled,
         roles.map((role) => [settings.getGlobalModelRole(role), settings.getModelRole(role)]),
       ]),
       roles: roles.map((role) => {
@@ -178,12 +168,6 @@ export class AIReqTeamModelSettings {
           ...(model && { model: { providerId: model.provider, modelId: model.id } }),
         };
       }),
-      providers: Array.from(providers)
-        .sort()
-        .map((id) => ({
-          id,
-          enabled: !disabled.some((value) => isProvider(value, id)),
-        })),
       models: available.flatMap((model) => {
         const supported = roleInfo.filter(([, info]) => info.accepts(model)).map(([role]) => role);
         return supported.length
@@ -193,22 +177,13 @@ export class AIReqTeamModelSettings {
     };
   }
 
-  private prepareWrite(
-    session: Session,
-    view: AIReqTeamModels,
-    change: AIReqTeamModelsInput["changes"],
-  ): NativeWrite {
-    if (change.kind === "provider") {
-      if (!view.providers.some(({ id }) => id === change.providerId))
-        throw businessRule("此提供商不在 OMP 目录中，请重新读取设置。");
-      return { kind: "provider", providerId: change.providerId, enabled: change.enabled };
-    }
+  private prepareWrite(session: Session, change: AIReqTeamModelsInput["changes"]): NativeWrite {
     const { role, selection } = change;
     const { settings, modelRegistry } = session;
     const source = settings.getModelRoleProvenance(role);
     if (source !== "default" && source !== "global")
       throw businessRule("此角色受更高优先级的 OMP 配置控制，不能在此覆盖。");
-    if (!selection) return { kind: "role", role, selector: null };
+    if (!selection) return { role, selector: null };
     const { providerId, modelId } = selection;
     const selector = `${providerId}/${modelId}`;
     const { accepts } = this.sdk.getRoleInfo(role, settings);
@@ -223,30 +198,14 @@ export class AIReqTeamModelSettings {
       resolved.explicitThinkingLevel
     )
       throw businessRule("该模型不适用于此角色或当前不可用。");
-    return { kind: "role", role, selector };
+    return { role, selector };
   }
 
   private matches(settings: OmpRoleSettings, write: NativeWrite) {
-    if (write.kind === "role")
-      return (settings.getGlobalModelRole(write.role) ?? null) === write.selector;
-    const disabled = settings.getGlobalSettings().disabledProviders;
-    return (
-      (Array.isArray(disabled) && disabled.some((value) => isProvider(value, write.providerId))) !==
-      write.enabled
-    );
+    return (settings.getGlobalModelRole(write.role) ?? null) === write.selector;
   }
 
   private apply(settings: OmpRoleSettings, write: NativeWrite) {
-    if (write.kind === "role") {
-      settings.setModelRole(write.role, write.selector ?? undefined);
-      return;
-    }
-    const existing = settings.getGlobalSettings().disabledProviders;
-    const disabled = Array.isArray(existing)
-      ? existing.filter((value) => !isProvider(value, write.providerId))
-      : [];
-    if (!write.enabled) disabled.push(write.providerId);
-    // Preserve path-scoped provider entries and settings that the web UI doesn't expose.
-    this.sdk.disabledProvidersSetting.set(settings, disabled);
+    settings.setModelRole(write.role, write.selector ?? undefined);
   }
 }

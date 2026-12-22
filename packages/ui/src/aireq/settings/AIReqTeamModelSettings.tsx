@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createUuid } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
-import { Checkbox } from "@/components/ui/checkbox.js";
 import {
   Select,
   SelectContent,
@@ -258,49 +257,6 @@ export function AIReqTeamModelSettings({
                 </div>
               );
             })}
-          </SettingsGroupCard>
-          <SettingsGroupCard>
-            <details className="px-4 py-3">
-              <summary className="cursor-pointer rounded-sm font-semibold focus-visible:outline focus-visible:outline-input-border-focused">
-                {zh ? "模型提供商" : "Model providers"}
-              </summary>
-              <p className="mt-2 text-ui-caption text-foreground-subtle">
-                {zh
-                  ? "启用已在 OMP 中配置的提供商。密钥、端点和其他连接设置仍在 OMP 中管理。"
-                  : "Enable providers configured by OMP. Manage keys, endpoints and other connection settings in OMP."}
-              </p>
-              {modelSettings.providers.length === 0 && (
-                <p className="mt-2">
-                  {zh ? "OMP 尚未列出提供商。" : "OMP did not list any providers."}
-                </p>
-              )}
-              <div className="mt-2 divide-y divide-border">
-                {modelSettings.providers.map(({ id, enabled }) => {
-                  const change =
-                    draft?.changes.kind === "provider" && draft.changes.providerId === id
-                      ? draft.changes
-                      : undefined;
-                  return (
-                    <label
-                      key={id}
-                      className="flex min-h-9 cursor-pointer items-center justify-between gap-3 py-1"
-                    >
-                      <span className="min-w-0 break-all">{id}</span>
-                      <Checkbox
-                        aria-label={zh ? `启用 ${id}` : `Enable ${id}`}
-                        checked={change?.enabled ?? enabled}
-                        disabled={busy || loading || Boolean(draft && !change)}
-                        onCheckedChange={(value) => {
-                          const checked = value === true;
-                          if (checked === enabled) setDraft(undefined);
-                          else choose({ kind: "provider", providerId: id, enabled: checked });
-                        }}
-                      />
-                    </label>
-                  );
-                })}
-              </div>
-            </details>
           </SettingsGroupCard>
         </>
       )}

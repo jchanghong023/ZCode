@@ -50,4 +50,4 @@ AIReq 是本产品唯一的网页界面，从服务根路径 `/` 进入，只面
 
 公开服务及发布边界见[契约设计](../../../../openspec/specs/aireq-contract-design/spec.md)。
 
-管理员专用入口、白名单操作、团队模型与提供商管理及全项目权限读取当前账号的服务端 `roleAdministrator` 投影，覆盖内置账号与启动配置 `appendAdmins` 追加的管理员；浏览器不维护管理员账号列表。
+管理员专用入口、白名单操作、团队模型管理及全项目权限读取当前账号的服务端 `roleAdministrator` 投影，覆盖内置账号与启动配置 `appendAdmins` 追加的管理员；浏览器不维护管理员账号列表。

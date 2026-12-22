@@ -6,9 +6,21 @@ import { click, makeSource, renderWith, waitFor } from "../ui-proposals/helpers.
 
 const fixture: AIReqTeamModels = {
   revision: "initial",
-  roles: [],
-  models: [],
-  providers: [{ id: "isolated-provider", enabled: true }],
+  roles: [
+    {
+      role: "slow",
+      hasOverride: true,
+      model: { providerId: "isolated-provider", modelId: "slow-model" },
+    },
+  ],
+  models: [
+    {
+      providerId: "isolated-provider",
+      modelId: "slow-model",
+      name: "Slow model",
+      roles: ["slow"],
+    },
+  ],
 };
 
 afterEach(() => {
@@ -16,7 +28,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("preserves a pending provider change after disconnect; explicit retry keeps its original identity", async () => {
+it("preserves a pending model change after disconnect; explicit retry keeps its original identity", async () => {
   const source = makeSource();
   const read = vi.mocked(source.readTeamModels);
   const update = vi.mocked(source.updateTeamModels);
@@ -25,27 +37,28 @@ it("preserves a pending provider change after disconnect; explicit retry keeps i
   update.mockResolvedValueOnce({
     ...fixture,
     revision: "saved",
-    providers: [{ id: "isolated-provider", enabled: false }],
+    roles: [{ role: "slow", hasOverride: false }],
   });
   const { container, unmount } = renderWith(
     source,
     <AIReqTeamModelSettings onDraftActionsChange={() => {}} />,
   );
-  const provider = () => container.querySelector('[role="checkbox"]');
+  const restore = () => container.querySelector('[aria-label="审查恢复默认"]');
   const save = () =>
     Array.from(container.querySelectorAll("button")).find((button) =>
       /保存团队配置|Save team settings/.test(button.textContent ?? ""),
     );
   try {
-    await waitFor(() => expect(provider()?.getAttribute("aria-checked")).toBe("true"));
-    click(provider());
+    await waitFor(() => expect(restore()).not.toBeNull());
+    click(restore());
+    expect(container.textContent).toContain("待恢复 OMP 默认");
     click(save());
     await waitFor(() =>
       expect(container.querySelector('[role="alert"]')?.textContent).toMatch(
         /未能确认保存|Could not confirm the save/,
       ),
     );
-    expect(provider()?.getAttribute("aria-checked")).toBe("false");
+    expect(container.textContent).toContain("待恢复 OMP 默认");
     expect(update).toHaveBeenCalledTimes(1);
     click(save());
     await waitFor(() => expect(save()).toBeUndefined());
@@ -54,9 +67,9 @@ it("preserves a pending provider change after disconnect; explicit retry keeps i
     expect(retry?.[0]).toMatchObject({
       revision: "initial",
       operationId: expect.any(String),
-      changes: { kind: "provider", providerId: "isolated-provider", enabled: false },
+      changes: { kind: "defaultModel", role: "slow", selection: null },
     });
-    expect(provider()?.getAttribute("aria-checked")).toBe("false");
+    await waitFor(() => expect(restore()).toBeNull());
     expect(read).toHaveBeenCalledTimes(1);
   } finally {
     unmount();
@@ -79,14 +92,14 @@ it("reloads a conflicted snapshot without submitting the stale draft again", asy
     source,
     <AIReqTeamModelSettings onDraftActionsChange={() => {}} />,
   );
-  const provider = () => container.querySelector('[role="checkbox"]');
+  const restore = () => container.querySelector('[aria-label="审查恢复默认"]');
   const button = (name: RegExp) =>
     Array.from(container.querySelectorAll("button")).find((element) =>
       name.test(element.textContent ?? ""),
     );
   try {
-    await waitFor(() => expect(provider()?.getAttribute("aria-checked")).toBe("true"));
-    click(provider());
+    await waitFor(() => expect(restore()).not.toBeNull());
+    click(restore());
     click(button(/保存团队配置|Save team settings/));
     await waitFor(() =>
       expect(container.querySelector('[role="alert"]')?.textContent).toContain(
@@ -94,7 +107,7 @@ it("reloads a conflicted snapshot without submitting the stale draft again", asy
       ),
     );
     click(button(/丢弃修改并重新读取|Discard and reload/));
-    await waitFor(() => expect(provider()?.getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => expect(restore()).not.toBeNull());
     expect(update).toHaveBeenCalledTimes(1);
     expect(button(/保存团队配置|Save team settings/)).toBeUndefined();
   } finally {

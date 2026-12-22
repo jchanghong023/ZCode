@@ -17,7 +17,7 @@ const secondAdministrator = "s00000003";
 const providerId = "vidaimock-e2e";
 const alternateProvider = "vidaimock-e2e-alternate";
 
-it("writes real OMP provider switches and role defaults, without replay or replacing a running review", async () => {
+it("writes real OMP role defaults, without replay or replacing a running review", async () => {
   await withManagedStSessionHost("aireq", sdkFixture, async ({ restart, workspace, sdkEnv }) => {
     const startup = { appendAdmins: [secondAdministrator] };
     const { origin } = await restart(startup);
@@ -30,7 +30,6 @@ it("writes real OMP provider switches and role defaults, without replay or repla
     const loadConfig = async () =>
       Bun.YAML.parse(await readFile(configFile, "utf8")) as {
         modelRoles: Record<string, string>;
-        disabledProviders: string[];
       };
     const slowChange = (revision: string, modelId: string | null): AIReqTeamModelsInput => ({
       revision,
@@ -40,11 +39,6 @@ it("writes real OMP provider switches and role defaults, without replay or repla
         role: "slow",
         selection: modelId ? { providerId, modelId } : null,
       },
-    });
-    const providerChange = (revision: string, enabled: boolean): AIReqTeamModelsInput => ({
-      revision,
-      operationId: unique("team-provider"),
-      changes: { kind: "provider", providerId: alternateProvider, enabled },
     });
     try {
       const initial = await admin.call("teamModels.read", []);
@@ -65,7 +59,7 @@ it("writes real OMP provider switches and role defaults, without replay or repla
       expect(changed.revision).not.toBe(initial.revision);
       expect((await loadConfig()).modelRoles.slow).toBe(`${providerId}/zcode-tools`);
       await expect(
-        rival.call("teamModels.update", [providerChange(initial.revision, false)]),
+        rival.call("teamModels.update", [slowChange(initial.revision, "zcode-agent")]),
       ).rejects.toThrow("团队模型设置已变化");
       const repeated = await admin.call("teamModels.update", [write]);
       expect(repeated.revision).toBe(changed.revision);
@@ -73,25 +67,25 @@ it("writes real OMP provider switches and role defaults, without replay or repla
       expect((await loadConfig()).modelRoles.slow).toBe(`${providerId}/zcode-tools`);
       await expect(
         admin.call("teamModels.update", [
-          { ...write, changes: providerChange(changed.revision, false).changes },
+          {
+            ...write,
+            changes: {
+              kind: "defaultModel",
+              role: "slow",
+              selection: { providerId, modelId: "zcode-agent" },
+            },
+          },
         ]),
       ).rejects.toThrow("操作编号不能复用");
-      const disabled = await rival.call("teamModels.update", [
-        providerChange(changed.revision, false),
+      const changedByRival = await rival.call("teamModels.update", [
+        slowChange(changed.revision, "zcode-agent"),
       ]);
-      expect(disabled.providers).toContainEqual({ id: alternateProvider, enabled: false });
-      expect(disabled.models.some(({ providerId }) => providerId === alternateProvider)).toBe(
-        false,
-      );
-      expect((await loadConfig()).disabledProviders).toContain(alternateProvider);
-      const enabled = await admin.call("teamModels.update", [
-        providerChange(disabled.revision, true),
-      ]);
-      expect(enabled.providers).toContainEqual({ id: alternateProvider, enabled: true });
-      expect(enabled.models).toContainEqual(
-        expect.objectContaining({ providerId: alternateProvider, modelId: "zcode-tools" }),
-      );
-      expect((await loadConfig()).disabledProviders).not.toContain(alternateProvider);
+      expect(changedByRival.roles).toContainEqual({
+        role: "slow",
+        hasOverride: true,
+        model: { providerId, modelId: "zcode-agent" },
+      });
+      expect((await loadConfig()).modelRoles.slow).toBe(`${providerId}/zcode-agent`);
 
       const projectId = "gmockdev02";
       const irId = "IR20990101000008";
@@ -142,12 +136,12 @@ it("writes real OMP provider switches and role defaults, without replay or repla
           ),
         );
         const next = await rival.call("teamModels.update", [
-          slowChange(enabled.revision, "zcode-agent"),
+          slowChange(changedByRival.revision, "zcode-tools"),
         ]);
         expect(next.roles).toContainEqual({
           role: "slow",
           hasOverride: true,
-          model: { providerId, modelId: "zcode-agent" },
+          model: { providerId, modelId: "zcode-tools" },
         });
         const firstResult = await waitUntil(
           "original model completes review",
@@ -159,9 +153,9 @@ it("writes real OMP provider switches and role defaults, without replay or repla
         );
         const [first] = getProposal(firstResult, proposal).documentReviews;
         expect(first?.report).toBe("独立评审已收到项目 AGENTS.md。");
-        expect((await reviewInvocation(member, proposal, first!)).model).toContain("zcode-tools");
+        expect((await reviewInvocation(member, proposal, first!)).model).toContain("zcode-agent");
         const { review: second } = await reviewDocuments(member, proposal, "requirements");
-        expect((await reviewInvocation(member, proposal, second)).model).toContain("zcode-agent");
+        expect((await reviewInvocation(member, proposal, second)).model).toContain("zcode-tools");
         const restored = await admin.call("teamModels.update", [slowChange(next.revision, null)]);
         expect(restored.roles).toContainEqual(
           expect.objectContaining({ role: "slow", hasOverride: false }),

@@ -129,8 +129,8 @@ export function AIReqSettingsPage({
           ? [
               {
                 id: "aireq.team-models" as const,
-                label: zh ? "团队模型和提供商" : "Team models and providers",
-                keywords: ["默认模型", "提供商", "OMP", "default model", "provider"],
+                label: zh ? "团队模型" : "Team models",
+                keywords: ["默认模型", "OMP", "default model"],
               },
             ]
           : []),

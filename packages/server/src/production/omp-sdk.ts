@@ -161,10 +161,6 @@ export interface SdkModules extends ReviewSdk, DocumentModeSdk, OmpSkillSdk {
   ModelsConfigFile: { getMtimeMs(): number | null; invalidate(): void };
   getAgentDir(): string;
   withFileLock<T>(path: string, callback: () => Promise<T>): Promise<T>;
-  disabledProvidersSetting: {
-    get(settings: OmpRoleSettings): readonly string[];
-    set(settings: OmpRoleSettings, values: readonly unknown[]): void;
-  };
   loadSessionSettings(cwd: string, roles?: RoleModels): Promise<OmpRoleSettings>;
   replaceSessionRoles(settings: OmpRoleSettings, roles: RoleModels): void;
   getDefaultThinkingLevel(settings: OmpRoleSettings): string;

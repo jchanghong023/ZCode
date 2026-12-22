@@ -325,7 +325,7 @@ export function makeSource(
       status: "idle" as const,
     })),
     acknowledgeBasis: vi.fn(async () => { throw new Error("No pending basis in this fixture."); }),
-    readTeamModels: vi.fn(async () => ({ revision: "0", roles: [], models: [], providers: [] })),
+    readTeamModels: vi.fn(async () => ({ revision: "0", roles: [], models: [] })),
     updateTeamModels: vi.fn(async () => { throw new Error("No models in this fixture."); }),
     readProposalTablePreferences: vi.fn(async () => prefs),
     saveProposalTablePreferences: vi.fn<AIReqDataSource["saveProposalTablePreferences"]>(
