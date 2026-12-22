@@ -14,6 +14,21 @@ import {
   renderSdkHost,
 } from "./build-production-entry.js";
 
+// Windows 在 --check-embedded-sdk 子进程退出后会短暂锁定刚执行的映像，而构建必须立即清理
+// stage；对共享冲突做有限重试，其余错误照常抛出。
+async function removeTree(path: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 50 || (code !== "EBUSY" && code !== "EPERM" && code !== "EACCES")) throw error;
+      await Bun.sleep(200);
+    }
+  }
+}
+
 const root = resolve(import.meta.dir, "..");
 const { positionals, values } = parseArgs({
   args: process.argv.slice(2),
@@ -190,7 +205,7 @@ try {
   console.log(output);
 } finally {
   await Promise.all([
-    rm(stage, { recursive: true, force: true }),
-    sdkRoot && rm(sdkRoot, { recursive: true, force: true }),
+    removeTree(stage),
+    sdkRoot && removeTree(sdkRoot),
   ]);
 }

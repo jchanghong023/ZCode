@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 internal static class SetupFiles
@@ -91,7 +92,24 @@ internal static class SetupFiles
         foreach (var directory in Directory.EnumerateDirectories(source)) CopyTree(directory, Path.Combine(target, Path.GetFileName(directory)));
     }
 
-    internal static void DeleteTree(string path) { DeleteEntry(path, false); }
+    internal static void DeleteTree(string path)
+    {
+        // Windows 在自检子进程退出后会短暂保留可执行映像（实测约 5 秒，杀毒扫描会延长），
+        // 而 verify 与切换事务都需要立即清理刚执行过的载荷；对共享冲突做有限重试，其余错误照常抛出。
+        for (var attempt = 0; ; attempt++)
+        {
+            try { DeleteEntry(path, false); return; }
+            catch (IOException)
+            {
+                if (attempt >= 50) throw;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (attempt >= 50) throw;
+            }
+            Thread.Sleep(200);
+        }
+    }
 
     private static void DeleteEntry(string path, bool retainLinks)
     {
