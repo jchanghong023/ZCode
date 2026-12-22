@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { toPersistedSettingsLocaleFields } from "../../../packages/shared/src/locale.js";
 import {
   createPluginAgentStateId,
@@ -37,7 +37,7 @@ it("restores older remote tabs whose history has no local mapping or optional er
     ],
     lastOpenTabs: ["/projects/notes", "/projects/dashboard"],
   });
-  expect(restored.lastWorkspaceSession).toEqual([
+  expect(restored.lastWorkspaceSession).toEqual<unknown>([
     {
       kind: "remote",
       workspacePath: history.workspacePath,

@@ -10,7 +10,7 @@
 // through the DOM.
 
 import { act, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { vi } from "vitest";
+import { vi } from "bun:test";
 import type { ModelLevelChoice, ModelLevelRole } from "@zcode/client/aireq";
 import {
   V4_WIRE_PROTOCOL_VERSION,

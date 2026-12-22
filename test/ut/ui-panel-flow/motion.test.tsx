@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useRef } from "react";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "bun:test";
 import { AIReqMotion } from "../../../packages/ui/src/aireq/shell/AIReqMotion.js";
 import { useZCodeStore } from "../../../packages/ui/src/store/StoreProvider.js";
 import { render } from "../support/render.js";
@@ -158,7 +158,7 @@ it("keeps the mouse aura within the scroll surface and removes it on content, sc
   expect(aura()?.style.opacity).toBe("0");
 
   pointer(second, "pointermove", 0, 0, { timeStamp: 120 });
-  expect(aura()?.parentElement).toBe(second);
+  expect(aura()?.parentElement).toBe<typeof second>(second);
   expect(aura()?.style.opacity).toBe("1");
   expect(main.classList.contains("aireq-motion-surface")).toBe(false);
   second.dispatchEvent(new Event("scroll"));
@@ -168,7 +168,7 @@ it("keeps the mouse aura within the scroll surface and removes it on content, sc
   expect(aura()).toBeNull();
   shell.setHidden(false);
   pointer(second, "pointermove", 0, 0);
-  expect(aura()?.parentElement).toBe(second);
+  expect(aura()?.parentElement).toBe<typeof second>(second);
   await click(buttonByLabel(container, "Save resources"));
   pointer(second, "pointermove", 0, 0, { timeStamp: 100 });
   expect(aura()).toBeNull();

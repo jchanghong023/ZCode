@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { AIReqRemoteBootstrap } from "@zcode/services/aireq";
 import { USER_INSTRUCTIONS_MAX_BYTES } from "../../packages/shared/src/userInstructions.js";
 import { connectAdminForClient, connectST, unique, waitUntil, type STClient } from "./client.js";

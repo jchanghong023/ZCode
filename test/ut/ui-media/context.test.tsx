@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, Component, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import {
   Context,

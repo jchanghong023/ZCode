@@ -9,7 +9,7 @@ import {
   type TextNode,
   type RangeSelection,
 } from "lexical";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   $getAtomicPromptSelection,
   $getPromptMarkdown,

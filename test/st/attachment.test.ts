@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "bun:test";
 import { takeRequirement } from "./business.js";
 import { connectST, unique, waitUntil } from "./client.js";
 import { config, requireConfig } from "./config.js";

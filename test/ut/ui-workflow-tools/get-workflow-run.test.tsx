@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { GetWorkflowRunToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/get-workflow-run.js";
 import {
   WorkflowRunHealthLine,

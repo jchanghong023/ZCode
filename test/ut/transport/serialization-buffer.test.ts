@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import {
   BufferReader,
   BufferWriter,
@@ -181,7 +181,7 @@ describe("serialize / deserialize 标量与容器", () => {
       b: [true, null],
       c: { d: "e" },
     });
-    expect(roundTrip({ when: new Date(0) })).toEqual({ when: new Date(0).toISOString() });
+    expect(roundTrip({ when: new Date(0) })).toEqual<unknown>({ when: new Date(0).toISOString() });
   });
 });
 

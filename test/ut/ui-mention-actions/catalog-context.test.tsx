@@ -3,7 +3,7 @@ import "../ui-editor/env.js";
 import { act, type ComponentProps } from "react";
 import { Emitter } from "@zcode/rpc";
 import type { IServiceAccessor, WebProjectTree } from "@zcode/services";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "bun:test";
 import {
   LexicalChatInput,
   type LexicalChatInputHandle,

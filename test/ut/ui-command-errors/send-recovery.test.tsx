@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "bun:test";
 import { ZCODE_AGENT_PROVIDER_NOT_READY_CODE } from "../../../packages/shared/src/model-selection-types.js";
 import { conversationRowSchema } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { SessionPane, type SessionPaneProps } from "../../../packages/ui/src/v4/SessionPane.js";

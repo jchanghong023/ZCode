@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { vi, type Mock } from "vitest";
+import { vi, type Mock } from "bun:test";
 import {
   conversationTopicFrameSchema,
   type CommandAck,

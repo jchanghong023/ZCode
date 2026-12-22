@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { projectTranscript } from "../../../packages/server/src/production/omp-transcript.js";
 import { readRawToolCallFileSummaries } from "../../../packages/ui/src/ToolCallBlocks/fileSummaries.js";
 import { buildReadSummary } from "../../../packages/ui/src/ToolCallBlocks/renderers/read.js";

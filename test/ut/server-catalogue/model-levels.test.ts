@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import type { ModelLevelsView } from "@zcode/services";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
 import type { AIReqNativeBridge } from "../../../packages/server/src/aireq/contract.js";

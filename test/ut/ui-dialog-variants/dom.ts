@@ -1,5 +1,5 @@
 import { act } from "react";
-import { vi } from "vitest";
+import { vi } from "bun:test";
 
 export function element<T extends HTMLElement>(root: ParentNode, selector: string): T {
   const match = root.querySelector<T>(selector);

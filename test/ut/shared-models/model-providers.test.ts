@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   BUILTIN_MODEL_PROVIDER_IDS,
   BUILTIN_PROVIDER_TEMPLATE_IDS,
@@ -212,7 +212,7 @@ describe("model provider families", () => {
       ["https://open.bigmodel.cn/api/paas/v4", "bigmodel"],
     ];
     for (const [url, family] of hits) {
-      expect(resolveModelProviderFamilyIdByBaseURL(url), url).toBe(family);
+      expect(resolveModelProviderFamilyIdByBaseURL(url), url).toBe<typeof family>(family);
     }
     const misses: Array<string | null | undefined> = [
       null,

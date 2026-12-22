@@ -12,7 +12,7 @@ import {
   type SessionModelService,
 } from "@zcode/services";
 import { IAIReqService } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished } from "bun:test";
 import { AIReqService, fileTransfer } from "../../../packages/server/src/aireq/contract.js";
 import { readPublishedSkills } from "../../../packages/server/src/aireq/published-skills.js";
 import { createAIReqHttpServer } from "../../../packages/server/src/aireq/http.js";

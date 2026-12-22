@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { AIReqInsertOriginalButton } from "../../../packages/ui/src/aireq/conversation/AIReqInsertOriginalButton.js";
 import type { ComposerToolsPort } from "../../../packages/ui/src/v4/ConversationComposer.js";

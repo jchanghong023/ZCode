@@ -46,6 +46,8 @@ const opaqueAsset = () => "";
 
 export default {
   tags: ["-lintignore"],
+  // Knip 将 Bun 1.5 的内置子命令识别成外部可执行文件。
+  ignoreBinaries: ["check"],
   compilers: {
     css: compileCss,
     html: compileHtml,
@@ -65,14 +67,16 @@ export default {
         "playwright.config.ts",
         "test/e2e/**/*.spec.ts",
         "test/e2e/timings-reporter.ts",
+        "test/ut/preload.ts",
+        "test/ut/**/*.test.{ts,tsx}",
+        "test/st/*.test.ts",
       ],
-      ignoreDependencies: ["concurrently", "oxfmt", "oxlint"],
     },
     "packages/server": {
       entry: ["src/production/entry-aireq.ts!"],
     },
     "packages/web": {
-      entry: ["aireq/index.html!"],
+      entry: ["aireq/index.html!", "dev-plugin.ts"],
     },
   },
 } satisfies KnipConfig;

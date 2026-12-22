@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../ui-editor/env.js";
 import { act } from "react";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "bun:test";
 import { ChatPromptEditor } from "../../../packages/ui/src/prompt-editor/ChatPromptEditor.js";
 import { render } from "../support/render.js";
 import {

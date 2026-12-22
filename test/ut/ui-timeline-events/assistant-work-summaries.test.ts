@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import type { ToolCallRow } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { UI_MESSAGES } from "../../../packages/ui/src/i18n/localeMessages.js";
 import {

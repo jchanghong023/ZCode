@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import type { ZCodeTaskSnapshotToolFieldRef } from "../../../packages/shared/src/index.js";
 import { ToolSnapshotFieldNotice } from "../../../packages/ui/src/ToolCallBlocks/ToolSnapshotFieldNotice.js";
 import {

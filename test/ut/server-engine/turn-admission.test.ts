@@ -1,6 +1,6 @@
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { engineHarness, parentKey } from "./harness.js";
 
 it("keeps queued turns reserved until their journals close before renaming a discussion", async () => {

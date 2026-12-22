@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { SettingsSearch } from "../../../packages/ui/src/settings-search/SettingsSearch.js";
 import {
@@ -361,7 +361,7 @@ describe("useSettingsSearchTarget hook", () => {
 
   it("a fresh target object with the same id starts a new highlight round", async () => {
     vi.useFakeTimers();
-    const scrollIntoView = HTMLElement.prototype.scrollIntoView as unknown as Mock;
+    const scrollIntoView = HTMLElement.prototype.scrollIntoView as unknown as ReturnType<typeof vi.fn>;
     const first = { id: "settings.themeMode" as SettingsSearchId };
     const { container, rerender } = render(
       wrapIntl(
@@ -391,7 +391,7 @@ describe("useSettingsSearchTarget hook", () => {
   });
 
   it("never highlights when asked for a different id or no id", async () => {
-    const scrollIntoView = HTMLElement.prototype.scrollIntoView as unknown as Mock;
+    const scrollIntoView = HTMLElement.prototype.scrollIntoView as unknown as ReturnType<typeof vi.fn>;
     const target = { id: "settings.themeMode" as SettingsSearchId };
     const { container } = render(
       wrapIntl(

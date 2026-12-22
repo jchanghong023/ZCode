@@ -1,5 +1,5 @@
 import { PROTOCOL_V4_LIMITS } from "@zcode/shared/zcode-protocol-v4";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { ompBashOutput } from "../../../packages/server/src/production/omp-tool-excerpts.js";
 import { projectTranscript } from "../../../packages/server/src/production/omp-transcript.js";
 

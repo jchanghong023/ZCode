@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { AIReqCreateRequirementDialog } from "../../../packages/ui/src/aireq/proposals/AIReqCreateRequirementDialog.js";
 import {
   AIReqProposalDeleteControl,

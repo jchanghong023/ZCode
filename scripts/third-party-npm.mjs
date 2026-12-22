@@ -1,11 +1,7 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir, realpath } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { promisify } from "node:util";
-import { pnpmArgs } from "./spawn-command.mjs";
 
-const exec = promisify(execFile);
 export const hashBytes = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const noticeName =
   /(?:^|[._-])(?:licen[sc]es?|copying|notice|copyright|unlicense|third.party|ofl)(?:[._-]|$)/iu;
@@ -38,187 +34,178 @@ async function readPackageNotices(directory) {
   return files.sort((a, b) => a.member.localeCompare(b.member, "en"));
 }
 
-// 解析锁文件（v9）packages 段的平台约束：`  'name@version':` 下的 `    os/cpu/libc: [..]` 行。
-function readLockfilePlatformConstraints(lockfileText) {
-  const constraints = new Map();
-  let inPackages = false;
-  let key = null;
-  for (const line of lockfileText.split(/\r?\n/u)) {
-    if (/^\S/u.test(line)) {
-      inPackages = line === "packages:";
-      key = null;
-      continue;
-    }
-    if (!inPackages) continue;
-    const header = /^ {2}(?:'([^']+)'|([^\s'][^:]*)):$/u.exec(line);
-    if (header) {
-      key = header[1] ?? header[2];
-      continue;
-    }
-    const field = key && /^ {4}(os|cpu|libc): \[(.*)\]$/u.exec(line);
-    if (field) {
-      const values = field[2]
-        .split(",")
-        .map((value) => value.trim().replace(/^'(.*)'$/u, "$1"))
-        .filter(Boolean);
-      constraints.set(key, { ...constraints.get(key), [field[1]]: values });
-    }
-  }
-  return constraints;
-}
-
-// 照搬 pnpm package-is-installable 的 checkList，保证与实际安装结果一致（含否定项语义）。
-function pnpmCheckList(values, list) {
-  if (list.length === 1 && list[0] === "any") return true;
-  let match = false;
-  let blc = 0;
-  for (const value of values) {
-    for (const item of list) {
-      if (item[0] === "!") {
-        if (item.slice(1) === value) return false;
-        ++blc;
-      } else {
-        match = match || item === value;
-      }
-    }
-  }
-  return match || blc === list.length;
-}
-
-// targets.libc 为 null 表示宿主 libc 未知（非 Linux），pnpm 此时不检查 libc。
-function createInstallablePackageFilter(constraints, targets) {
-  return (name, version) => {
-    const wanted = constraints.get(`${name}@${version.split("(")[0]}`);
-    if (!wanted) return true;
-    if (wanted.os && !pnpmCheckList(targets.os, wanted.os)) return false;
-    if (wanted.cpu && !pnpmCheckList(targets.cpu, wanted.cpu)) return false;
-    if (wanted.libc && targets.libc && !pnpmCheckList(targets.libc, wanted.libc)) return false;
-    return true;
-  };
+function matchesPlatform(constraint, host) {
+  if (!constraint) return true;
+  const values = typeof constraint === "string" ? [constraint] : constraint;
+  return (
+    !values.includes(`!${host}`) &&
+    (values.includes(host) ||
+      values.includes("any") ||
+      values.every((value) => value.startsWith("!")))
+  );
 }
 
 function hostLibc() {
   if (process.platform !== "linux") return null;
-  return process.report?.getReport?.()?.header?.glibcVersionRuntime ? "glibc" : "musl";
+  return process.report.getReport().header.glibcVersionRuntime ? "glibc" : "musl";
 }
 
-// 与 pnpm checkPlatform 相同：supportedArchitectures 未配置时只取宿主，`current` 替换为宿主值。
-async function readInstallTargets(root) {
-  const { parse } = await import("yaml");
-  const workspace = parse(await readFile(join(root, "pnpm-workspace.yaml"), "utf8")) ?? {};
-  const supported = workspace.supportedArchitectures ?? {};
-  const resolveCurrent = (list, current) =>
-    (list ?? ["current"]).map((value) => (value === "current" ? current : value));
-  const libc = hostLibc();
-  return {
-    os: resolveCurrent(supported.os, process.platform),
-    cpu: resolveCurrent(supported.cpu, process.arch),
-    libc: libc ? resolveCurrent(supported.libc, libc) : null,
-  };
-}
+const dependencyFields = [
+  "dependencies",
+  "optionalDependencies",
+  "peerDependencies",
+  "devDependencies",
+];
+const packageSegments = /(?:@[^/]+\/)?[^/]+/gu;
+const resolutionPattern = /^((?:@[^/]+\/)?[^@/]+)@(.+)$/u;
+const npmVersion = /^\d+\.\d+\.\d+(?:[-+].*)?$/u;
 
-// 修复：pnpm 按 supportedArchitectures 跳过的平台包（如 sharp 的 s390x/wasm32 构建）从不安装、不分发，
-// 此前靠按包名的例外名单放行，新依赖一引入就会误报缺失；现在按锁文件平台约束整棵子树跳过。
-function productionPackages(projects, isInstallable = () => true) {
-  const own = new Set(projects.map((project) => project.name));
-  const required = new Map();
-  function dependencies(deps) {
-    for (const [alias, info] of Object.entries(deps ?? {})) {
-      const name = info.name ?? alias;
-      if (!isInstallable(name, info.version)) continue;
-      if (!own.has(name) && !name.startsWith("@zcode/") && !info.version.startsWith("link:")) {
-        required.set(`${name}@${info.version}`, { name, version: info.version });
-      }
-      dependencies(info.dependencies);
-      dependencies(info.optionalDependencies);
-    }
-  }
-  for (const project of projects) {
-    dependencies(project.dependencies);
-    dependencies(project.optionalDependencies);
-  }
-  return required;
-}
-
-function assertInstalledLockfileSnapshot(rootLockfile, installedLockfile) {
-  // Windows autocrlf 工作区的根 lockfile 可能是 CRLF，而 pnpm 安装快照始终写 LF；
-  // 换行风格不改变依赖图，归一化后比较（评审 CR-03：原始字符串比较会把
-  // 依赖图一致的 CRLF 工作区误判为安装快照过期，且重装无法消除差异）。
-  const normalize = (value) => value.replaceAll("\r\n", "\n");
-  if (normalize(rootLockfile) !== normalize(installedLockfile)) {
-    throw new Error(
-      "Installed dependency snapshot differs from pnpm-lock.yaml. Run pnpm install --frozen-lockfile.",
-    );
-  }
-}
-
-async function readWorkspaceProjects(root) {
-  const args = pnpmArgs(["-r", "list", "--depth", "-1", "--json"]);
-  const { stdout } = await exec(process.execPath, args, {
-    cwd: root,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return JSON.parse(stdout);
-}
-
-function createPnpmLockfileOnlyEnv(env = process.env) {
-  return { ...env, NPM_CONFIG_LOCKFILE_ONLY: "true" };
-}
-
-async function readLockedWorkspaceProductionGraph(root, workspaceProjects) {
-  const projects = [];
-  // pnpm 10.33.2 的递归 list 在 Windows 会一次打开整个 workspace，超过句柄上限。
-  // 固定根 lockfile 后按唯一 workspace 名称逐项过滤，保留完整 deduped 子树并限制峰值句柄数。
-  for (const project of workspaceProjects) {
-    const args = pnpmArgs([
-      "--filter",
-      project.name,
-      "list",
-      "--prod",
-      "--json",
-      "--depth",
-      "Infinity",
-    ]);
-    const { stdout } = await exec(process.execPath, args, {
-      cwd: root,
-      env: createPnpmLockfileOnlyEnv(),
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    const rows = JSON.parse(stdout);
-    if (rows.length !== 1) {
-      throw new Error(`Unexpected pnpm production graph rows for ${project.name}: ${rows.length}`);
-    }
-    projects.push(rows[0]);
-  }
-  return projects;
+function sameDependencies(first = {}, second = {}) {
+  const entries = Object.entries(first);
+  return (
+    entries.length === Object.keys(second).length &&
+    entries.every(([name, range]) => Object.hasOwn(second, name) && second[name] === range)
+  );
 }
 
 export async function readWorkspaceProductionGraph(root) {
   root = await realpath(root);
-  const rootLockfile = await readFile(join(root, "pnpm-lock.yaml"), "utf8");
-  let installedLockfile;
-  try {
-    installedLockfile = await readFile(join(root, "node_modules/.pnpm/lock.yaml"), "utf8");
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-    throw new Error(
-      "Installed dependency snapshot is missing. Run pnpm install --frozen-lockfile.",
-      { cause: error },
-    );
+  const lock = Bun.JSONC.parse(await readFile(join(root, "bun.lock"), "utf8"));
+  if (lock.lockfileVersion !== 2 || !Object.hasOwn(lock.workspaces ?? {}, "") || !lock.packages) {
+    throw new Error("Unsupported bun.lock format. Expected a Bun v2 text lockfile.");
   }
-  assertInstalledLockfileSnapshot(rootLockfile, installedLockfile);
-  const workspaceProjects = await readWorkspaceProjects(root);
-  const lockedProjects = await readLockedWorkspaceProductionGraph(root, workspaceProjects);
-  const isInstallable = createInstallablePackageFilter(
-    readLockfilePlatformConstraints(rootLockfile),
-    await readInstallTargets(root),
-  );
-  const required = productionPackages(lockedProjects, isInstallable);
-  return { required, projects: workspaceProjects };
+
+  const projects = [];
+  const workspacePaths = new Map();
+  for (const [workspacePath, manifest] of Object.entries(lock.workspaces)) {
+    const path = join(root, workspacePath);
+    const current = JSON.parse(await readFile(join(path, "package.json"), "utf8"));
+    if (
+      current.name !== manifest.name ||
+      dependencyFields.some((field) => !sameDependencies(current[field], manifest[field]))
+    ) {
+      throw new Error(
+        `Workspace dependencies differ from bun.lock: ${workspacePath || "."}/package.json. Run bun install.`,
+      );
+    }
+    projects.push({ name: manifest.name, path });
+    workspacePaths.set(workspacePath, path);
+  }
+
+  const packages = new Map(Object.entries(lock.packages));
+  const workspacePrefixes = new Map();
+  for (const [workspacePath, info] of Object.entries(lock.workspaces)) {
+    if (!workspacePath) continue;
+    const linked = packages.get(info.name)?.[0] === `${info.name}@workspace:${workspacePath}`;
+    workspacePrefixes.set(linked ? info.name : `./${info.name}`, {
+      path: workspacePaths.get(workspacePath),
+      info,
+    });
+  }
+  const required = new Map();
+  const slots = new Map();
+  const visited = new Set();
+  const libc = hostLibc();
+
+  function findPackage(segments, alias) {
+    // bun.lock uses package-name path segments (including scoped names), not workspace paths.
+    for (let length = segments.length; length >= 0; length--) {
+      const key = length ? `${segments.slice(0, length).join("/")}/${alias}` : alias;
+      if (packages.has(key)) return key;
+    }
+  }
+
+  function visitDependencies(segments, info) {
+    const edges = { ...info.peerDependencies, ...info.dependencies, ...info.optionalDependencies };
+    for (const alias of Object.keys(edges)) {
+      const direct = Object.hasOwn(info.dependencies ?? {}, alias);
+      const optional = Object.hasOwn(info.optionalDependencies ?? {}, alias);
+      // Optional peers do not install a package: their provider must be reachable by another edge.
+      if (!direct && !optional && info.optionalPeers?.includes(alias)) continue;
+      if (optional && info.unresolved?.includes(alias)) continue;
+      const key = findPackage(segments, alias);
+      if (!key) {
+        if (optional) continue;
+        throw new Error(`Missing locked dependency: ${alias} (from ${segments.join("/") || "."})`);
+      }
+      visitPackage(key);
+    }
+  }
+
+  function visitPackage(key) {
+    if (visited.has(key)) return;
+    visited.add(key);
+    const [resolution, registryOrInfo, npmInfo] = packages.get(key);
+    const [, name, version] = resolutionPattern.exec(resolution) ?? [];
+    if (!name) throw new Error(`Invalid bun.lock package resolution: ${key}`);
+    const segments = key.match(packageSegments);
+    const workspaceLength = segments[0] === "." ? 2 : 1;
+    const owner =
+      segments.length > workspaceLength
+        ? workspacePrefixes.get(segments.slice(0, workspaceLength).join("/"))
+        : undefined;
+    let directory = owner?.path ?? root;
+    for (let index = owner ? workspaceLength : 0; index < segments.length; index++) {
+      directory = join(directory, "node_modules", segments[index]);
+    }
+
+    if (version.startsWith("workspace:")) {
+      const workspacePath = workspacePaths.get(version.slice("workspace:".length));
+      if (!workspacePath) throw new Error(`Unknown bun.lock workspace: ${resolution}`);
+      slots.set(directory, { name, workspacePath });
+      return;
+    }
+    if (!npmVersion.test(version)) {
+      throw new Error(`Unsupported bun.lock production package resolution: ${resolution}`);
+    }
+    const info = typeof registryOrInfo === "string" ? npmInfo : registryOrInfo;
+    if (
+      !matchesPlatform(info.os, process.platform) ||
+      !matchesPlatform(info.cpu, process.arch) ||
+      (libc && !matchesPlatform(info.libc, libc))
+    ) {
+      return;
+    }
+    const item = { name, version };
+    slots.set(directory, item);
+    required.set(resolution, item);
+    visitDependencies(segments, info);
+  }
+
+  visitDependencies([], lock.workspaces[""]);
+  for (const [prefix, { info }] of workspacePrefixes) {
+    visitDependencies(prefix.match(packageSegments), info);
+  }
+  return { required, projects, slots };
+}
+
+export async function readInstalledProductionPackages(slots) {
+  const installed = new Map();
+  for (const [directory, { name, version, workspacePath }] of slots) {
+    const key = workspacePath ? name : `${name}@${version}`;
+    let entry;
+    try {
+      if (workspacePath) {
+        if ((await realpath(directory)) === workspacePath) continue;
+      } else {
+        const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+        if (pkg.name === name && pkg.version === version) entry = { pkg, directory };
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    }
+    if (!entry) {
+      throw new Error(
+        `Missing installed dependency: ${key} at ${directory}. Run bun install --frozen-lockfile.`,
+      );
+    }
+    if (!installed.has(key)) installed.set(key, entry);
+  }
+  return installed;
 }
 
 export async function scanInstalledPackages(root, projects) {
-  // pnpm hoisted 布局的 ls.path 仍可能指向不存在的 .pnpm 路径；按真实安装目录和精确版本匹配。
+  // Include development packages as well as production packages, deduping linked trees.
   const installed = new Map();
   const visited = new Set();
   async function scanNodeModules(directory) {
@@ -256,21 +243,10 @@ export async function scanInstalledPackages(root, projects) {
   return installed;
 }
 
-export function assertInstalledProductionPackages(required, installed) {
-  // 缺包时不会生成清单，直接报告第一个缺失的生产依赖。
-  for (const [key, item] of required) {
-    if (!installed.has(key)) {
-      throw new Error(`Missing installed dependency: ${item.name}@${item.version}`);
-    }
-  }
-}
-
 export async function collectNpmNotices(root, overrides) {
   root = await realpath(root);
-  const { required, projects } = await readWorkspaceProductionGraph(root);
-  // 修复：标识门禁和声明生成必须扫描同一安装集合，避免嵌套版本只进声明、不进门禁。
-  const installed = await scanInstalledPackages(root, projects);
-  assertInstalledProductionPackages(required, installed);
+  const { required, projects, slots } = await readWorkspaceProductionGraph(root);
+  const installed = await readInstalledProductionPackages(slots);
   const packages = [];
   for (const [key, item] of [...required].sort(([a], [b]) => a.localeCompare(b, "en"))) {
     const { pkg, directory } = installed.get(key);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ModelSelection } from "../../../packages/shared/src/index.js";
 import type { SessionConfigState } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import type { WebModelSelectionView } from "../../../packages/services/src/index.js";

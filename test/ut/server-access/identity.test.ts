@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   currentIdentity,
   getEmployeeId,
@@ -36,7 +36,7 @@ describe("工号与连接身份校验", () => {
     expect(isEmployeeId(value)).toBe(false);
   });
 
-  it.each([undefined, null, 123456789, true, {}, []])("拒绝非字符串账号 %j", (value) => {
+  it.each([[undefined], [null], [123456789], [true], [{}], [[]]] as const)("拒绝非字符串账号 %j", (value) => {
     expect(isEmployeeId(value)).toBe(false);
   });
 

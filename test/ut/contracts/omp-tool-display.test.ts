@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import type { WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { NativeRows } from "../../../packages/server/src/production/native-rows.js";
 import { projectTranscript } from "../../../packages/server/src/production/omp-transcript.js";

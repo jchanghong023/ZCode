@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import {
   SLIDE_MS,
@@ -95,7 +95,7 @@ describe("slideClass / slideStyle", () => {
     expect(slideClass(2, slide)).toBeUndefined();
     expect(slideClass(3, slide)).toBe("wf-slide");
     expect(slideClass(3, undefined)).toBeUndefined();
-    expect(slideStyle(3, slide)).toEqual({ "--wf-slide": "-192px" });
+    expect(slideStyle(3, slide)).toEqual<unknown>({ "--wf-slide": "-192px" });
     expect(slideStyle(2, slide)).toEqual({});
     expect(slideStyle(3, undefined)).toEqual({});
   });
@@ -390,7 +390,7 @@ describe("useTimelineViewport", () => {
     });
     // 内容层也观察（草稿笔揭示新站会变宽）。
     expect(observers[0]?.observed).toContain(el);
-    expect(observers[0]?.observed).toContain(el.firstElementChild);
+    expect(observers[0]?.observed).toContain<unknown>(el.firstElementChild);
   });
 
   it("contentKey 变了就重测；数没变时不换对象", () => {

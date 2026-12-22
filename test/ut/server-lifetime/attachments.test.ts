@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { onTestFinished, expect, it } from "bun:test";
 import type { ZCodeAgentAttachmentBeginParams } from "../../../packages/services/src/zcode-agent/zcodeAgent.js";
 import type { AIReqNativeBridge } from "../../../packages/server/src/aireq/contract.js";
 import { NativeStorage } from "../../../packages/server/src/production/native-storage.js";
@@ -58,9 +58,7 @@ function readParams(target: Target, ref: string) {
   return { ...target, ref, offset: 0, limit: 256 };
 }
 
-it("rejects another actor's or session's references and embedded NUL, but queues supported image bytes", async ({
-  onTestFinished,
-}) => {
+it("rejects another actor's or session's references and embedded NUL, but queues supported image bytes", async () => {
   const h = createHarness();
   onTestFinished(h.cleanup);
   // Both participants can use a published discussion, but cannot submit each other's uploads.
@@ -136,9 +134,7 @@ it("rejects another actor's or session's references and embedded NUL, but queues
   });
 });
 
-it("rolls back failed begin, chunk and commit writes without making their receipts visible", async ({
-  onTestFinished,
-}) => {
+it("rolls back failed begin, chunk and commit writes without making their receipts visible", async () => {
   const h = createHarness("aireq");
   onTestFinished(h.cleanup);
   const target = publishedTarget(h);
@@ -189,9 +185,7 @@ it("rolls back failed begin, chunk and commit writes without making their receip
   await expect(h.service.attachmentBeginV4(meta)).resolves.toEqual({ state: "committed", ref });
 });
 
-it("frees an unused committed upload atomically, including an empty file", async ({
-  onTestFinished,
-}) => {
+it("frees an unused committed upload atomically, including an empty file", async () => {
   const h = createHarness("aireq");
   onTestFinished(h.cleanup);
   const target = publishedTarget(h);
@@ -219,9 +213,7 @@ it("frees an unused committed upload atomically, including an empty file", async
   expect((await h.service.attachmentCommitV4(meta)).ref).not.toBe(ref);
 });
 
-it("retains bytes of queued attachments after abort and of returned drafts after reconnect", async ({
-  onTestFinished,
-}) => {
+it("retains bytes of queued attachments after abort and of returned drafts after reconnect", async () => {
   const h = createHarness("aireq");
   onTestFinished(h.cleanup);
   const target = publishedTarget(h);
@@ -284,9 +276,7 @@ it("retains bytes of queued attachments after abort and of returned drafts after
   await expect(h.service.attachmentReadV4(readOne)).rejects.toThrow(/不属于当前会话投影/);
 });
 
-it("reads private attachment ranges and shares adopted bytes only after publication", async ({
-  onTestFinished,
-}) => {
+it("reads private attachment ranges and shares adopted bytes only after publication", async () => {
   const h = createHarness("aireq");
   onTestFinished(h.cleanup);
   const session = makeSession(h.workspace);
@@ -358,9 +348,7 @@ it("reads private attachment ranges and shares adopted bytes only after publicat
   ).rejects.toThrow(/不属于当前会话投影/);
 });
 
-it("only serves Markdown from the archived discussion row whose native input proves adoption", async ({
-  onTestFinished,
-}) => {
+it("only serves Markdown from the archived discussion row whose native input proves adoption", async () => {
   const h = createHarness();
   onTestFinished(h.cleanup);
   const target = { ...h.workspace, sessionId: await createDraftSession(h) };

@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished } from "bun:test";
 import { OmpJournalBusy } from "../../../packages/server/src/production/omp-journal.js";
 import {
   createDraftSession,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   credentialCipherReplySchema,
   credentialCipherRequestSchema,
@@ -316,7 +316,7 @@ describe("zcode task mode schema", () => {
       "build",
     ];
     for (const mode of modes) {
-      expect(zcodeTaskModeSchema.parse(mode), mode).toBe(mode);
+      expect(zcodeTaskModeSchema.parse(mode), mode).toBe<typeof mode>(mode);
     }
     for (const bad of ["", "DEFAULT", "yolo ", "ask", null, undefined]) {
       expect(zcodeTaskModeSchema.safeParse(bad).success, String(bad)).toBe(false);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type MutableRefObject } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import {
   TID_V4_COMPOSER,
   TID_V4_COMPOSER_CLEAR_QUEUE_SEND,

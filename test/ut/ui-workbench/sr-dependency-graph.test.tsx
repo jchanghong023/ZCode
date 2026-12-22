@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
 import type { EdgeChange } from "@xyflow/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { AIReqSrDependencyGraph } from "../../../packages/ui/src/aireq/documents/AIReqSrDependencyGraph.js";
 import {

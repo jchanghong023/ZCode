@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   AIREQ_ROLE_ADMINISTRATOR,
   aireqMaterialPath,
@@ -35,7 +35,7 @@ async function expectRejection(operation: Promise<unknown>) {
     (error: unknown) => ({ ok: false as const, error }),
   );
   expect(outcome.ok, "拒绝路径不能返回成功").toBe(false);
-  if (!outcome.ok) {
+  if (outcome.ok === false) {
     expect(outcome.error).toBeInstanceOf(Error);
     expect((outcome.error as Error).message).toMatch(/\S/);
   }

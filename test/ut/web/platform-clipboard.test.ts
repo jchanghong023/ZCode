@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { writeClipboardText } from "../../../packages/web/src/platform/writeClipboardText.js";
 
 function setClipboard(value: unknown): void {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   buildWorkflowFillGraphByRunId,
   buildWorkflowGraphByToolCallId,
@@ -435,7 +435,7 @@ describe("resolveWorkflowTurnCompletion", () => {
     const completion = resolveWorkflowTurnCompletion(headerWith(), {
       byRunId: new Map([["run-1", summary]]),
     });
-    expect(completion).toEqual({
+    expect(completion).toEqual<unknown>({
       runId: "run-1",
       name: "夜班报表",
       durationMs: 1234,

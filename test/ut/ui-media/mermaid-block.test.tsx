@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
 

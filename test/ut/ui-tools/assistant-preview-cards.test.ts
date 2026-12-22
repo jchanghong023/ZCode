@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import {
   ASSISTANT_PREVIEW_CARD_VISIBLE_LIMIT,
   buildAssistantPreviewCardsFromReferences,

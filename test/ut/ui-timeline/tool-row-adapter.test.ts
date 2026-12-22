@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { toolCallRowToToolCallTreeNode } from "../../../packages/ui/src/v4/toolCallRowAdapter.js";
 import { tool } from "./fixtures.js";
 

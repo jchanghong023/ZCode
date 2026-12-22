@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { onTestFinished } from "vitest";
+import { onTestFinished } from "bun:test";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { OmpEngine } from "../../../packages/server/src/production/omp.js";
 import type {
@@ -45,10 +45,14 @@ async function readJournal(file: string) {
 
 export async function engineHarness() {
   const temp = await mkdtemp(join(tmpdir(), "aireq-omp-engine-"));
-  let database: ProductionStore | undefined;
+  const databases: ProductionStore[] = [];
+  const trackStore = (store: ProductionStore) => {
+    databases.push(store);
+    return store;
+  };
   onTestFinished(async () => {
     try {
-      database?.db.close();
+      for (const store of databases) store.db.close();
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
@@ -57,8 +61,7 @@ export async function engineHarness() {
   const sessions = join(root, "tui");
   const cwd = join(root, "project");
   await Promise.all([mkdir(cwd), mkdir(sessions)]);
-  const store = new ProductionStore("yellow", join(root, "data"), join(root, "exchange"));
-  database = store;
+  const store = trackStore(new ProductionStore("yellow", join(root, "data"), join(root, "exchange")));
   const leases = new Set<string>();
 
   async function journal(file: string, header: Omit<Header, "type">, entries: Entry[] = []) {
@@ -159,5 +162,5 @@ export async function engineHarness() {
     transcriptParent: { sessionId, turnId: "turn-1" },
     ...args,
   });
-  return { root, cwd, sessions, store, sdk, open, engine, journal, makeTurn, settingsFailure };
+  return { root, cwd, sessions, store, trackStore, sdk, open, engine, journal, makeTurn, settingsFailure };
 }

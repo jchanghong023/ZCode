@@ -29,7 +29,7 @@ export function readOccupiedRequirements(): Set<string> {
 
 export function occupyRequirement({ projectId, irId }: Requirement): void {
   const key = requirementKey({ projectId, irId });
-  // Vitest 单 worker 串行运行，但模块随测试文件隔离；从本轮账本复查，防止重复占用。
+  // Bun 单 worker 串行运行，但模块随测试文件隔离；从本轮账本复查，防止重复占用。
   if (readOccupiedRequirements().has(key)) throw new Error(`ST 前置阻塞：本轮已占用 IR ${key}`);
   appendFileSync(
     resourceFile(),

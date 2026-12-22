@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { ZodError } from "zod";
 import type { ModelSelection } from "../../../packages/shared/src/model-selection.js";
 import {

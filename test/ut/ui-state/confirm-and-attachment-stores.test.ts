@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { ChatComposerAttachment } from "../../../packages/ui/src/lib/chatAttachments.js";
 import { useConfirmDialogStore } from "../../../packages/ui/src/store/confirmDialogStore.js";
 import {

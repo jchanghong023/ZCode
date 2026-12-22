@@ -254,6 +254,10 @@ Original copyright, license and NOTICE text is retained below. Identical text is
 
 - @streamdown/mermaid@1.0.2 — Apache-2.0
 
+- @tanstack/react-virtual@3.13.23 — MIT
+
+- @tanstack/virtual-core@3.13.23 — MIT
+
 - @types/d3-array@3.2.2 — MIT
 
 - @types/d3-axis@3.0.6 — MIT
@@ -335,8 +339,6 @@ Original copyright, license and NOTICE text is retained below. Identical text is
 - @types/node@14.18.63 — MIT
 
 - @types/prismjs@1.26.6 — MIT
-
-- @types/react-dom@19.2.3 — MIT
 
 - @types/react@19.2.14 — MIT
 
@@ -1349,8 +1351,6 @@ The original import revisions of copied components are not recorded in the curre
 - @radix-ui/react-menu@2.1.16: modified by ZCode; the changes are recorded in patches/@radix-ui__react-menu@2.1.16.patch in the source repository.
 
 - @uiw/react-markdown-preview@5.2.1: modified by ZCode; the changes are recorded in patches/@uiw__react-markdown-preview@5.2.1.patch in the source repository.
-
-- vite@8.0.8: modified by ZCode; the changes are recorded in patches/vite@8.0.8.patch in the source repository.
 
 ## License and NOTICE texts
 
@@ -2803,6 +2803,39 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
+### Notice a405ee70c632bb938acb7ac5f210e814409b3760ea9d2329d8ed8ffcfd11a0e7
+
+- @tanstack/react-virtual@3.13.23: LICENSE
+
+- @tanstack/virtual-core@3.13.23: LICENSE
+
+
+
+````text
+MIT License
+
+Copyright (c) 2021-present Tanner Linsley
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+````
+
 ### Notice c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
 
 - @types/d3-array@3.2.2: LICENSE
@@ -2886,8 +2919,6 @@ limitations under the License.
 - @types/node@14.18.63: LICENSE
 
 - @types/prismjs@1.26.6: LICENSE
-
-- @types/react-dom@19.2.3: LICENSE
 
 - @types/react@19.2.14: LICENSE
 

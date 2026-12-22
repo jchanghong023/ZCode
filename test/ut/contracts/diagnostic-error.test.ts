@@ -1,5 +1,5 @@
 import { createServiceLogger, diagnosticError, setServiceLogVersion } from "@zcode/services/logger";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { diagnosticOperationId } from "../../../packages/server/src/diagnostic-operation.js";
 
 it("默认告警能区分执行限流，同时不落依赖返回的地址或凭据", () => {

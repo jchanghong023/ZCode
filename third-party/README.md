@@ -7,7 +7,7 @@ Windows 安装 EXE 和 Linux 红区 ZIP 随包提供 AIReq 和 OMP SDK 的许可
 ## 生成与新鲜度校验
 
 ```sh
-bun x --bun --package pnpm@10.33.2 pnpm install --frozen-lockfile
+bun install --frozen-lockfile
 bun scripts/licenses.mjs notices
 bun scripts/licenses.mjs check
 ```
@@ -17,7 +17,7 @@ bun scripts/licenses.mjs check
 - `notices` 与 `check` 遇到应安装而未安装的生产依赖都立即失败，并报告缺失的包及版本；不会产出包含缺失依赖的清单。
 - 构建只读取已有声明，不更新清单；inventory 过期或存在待核验项不阻断 Web 构建。
 - 修改 `copied-components.json`、`npm-overrides.json` 或依赖后必须先运行 `notices` 再运行 `check`。直接对旧 inventory 运行 `check` 会因输入哈希或已删除登记失败，这是预期的过期信号，不是绕过检查的理由。
-- 生成器先归一化 CRLF 再严格比对 `pnpm-lock.yaml` 与 `node_modules/.pnpm/lock.yaml`；安装快照过期时必须先执行 frozen install，不能直接重生成。
+- Bun 不写独立的安装快照。生成与检查按 `bun.lock` 解析各 workspace 的生产依赖，并核对每个可达安装位置的实际包名和精确版本（包括嵌套版本）；不适用于当前平台的包及其专属子树不计入。锁与工作区依赖声明不一致时先更新锁，安装与锁不一致时先执行 frozen install。
 
 当前输入以生成后的 `inventory.json` 为准。本文不记录易过期的包数量；数量、精确版本和待核验项从清单读取。
 
@@ -29,7 +29,7 @@ bun scripts/licenses.mjs check
 | `third-party/npm-overrides.json`                                     | 生产图中缺少完整许可文件的精确版本及固定上游原文                     |
 | `third-party/upstream/`                                              | 上述登记的原文快照与包元数据快照                                     |
 | `scripts/license-texts/Apache-2.0.txt`                               | Apache-2.0 复制组件的完整许可全文                                    |
-| `pnpm-lock.yaml`、`pnpm-workspace.yaml`、各 workspace `package.json` | 生产依赖图与早退校验的输入                                           |
+| `bun.lock`、`bunfig.toml`、各 workspace `package.json`                | 生产依赖图、安装布局与新鲜度校验的输入                               |
 
 `npm-overrides.json` 的每条记录只对当前生产图中的 `name@version` 有效。包离开生产图后登记即过期，生成器报 `Stale npm notice override`；必须按实际依赖删除或替换记录，不能保留无关条目。升级包版本时重新核对上游来源和原文 SHA-256；不得把旧版本材料套到新版本，也不得编造版权人。
 
@@ -41,7 +41,7 @@ bun scripts/licenses.mjs check
 
 - `elkjs` 不在当前锁图，原消费者 `apps/dev-docs` 已删除；不能继续按内部文档站理由放行。
 - `sharp`/`@img/sharp-*` 不在当前锁图，原 Computer Use 分发路径已退役；不能继续按截图用途放行。
-- 判断可达性以当前 `pnpm-lock.yaml` 的生产闭包为准，不以残留 `node_modules` 或日志中的旧包为准。
+- 判断可达性以当前 `bun.lock` 的生产闭包为准，不以残留 `node_modules` 或日志中的旧包为准。
 - 任何 LGPL/GPL/EPL 或 MPL-only 包重新进入生产图时，必须按真实调用方、二进制分发方式和替换策略重新登记；未登记即由 `check` 阻断。
 
 ## 复制内容与改编声明

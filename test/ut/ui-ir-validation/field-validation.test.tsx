@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import type {
   AIReqDataSource,
   AIReqEditableRequirementField,
@@ -179,7 +179,7 @@ it("必填布尔从未设置改为 No 时提交 JSON false，而不是空值或�
   await waitFor(() => expect(trigger().textContent).toContain("Select"));
   submit(container);
   expect(alert(container)?.textContent).toContain("This field is required.");
-  expect(trigger().getAttribute("aria-describedby")).toBe(alert(container)?.id);
+  expect(trigger().getAttribute("aria-describedby")).toBe<unknown>(alert(container)?.id);
   expect(source.editRequirementField).not.toHaveBeenCalled();
 
   await selectOption(trigger(), "No");
@@ -278,7 +278,7 @@ it("可选责任人清空后可重新选择，写入新的目录账号而不是�
   expect(picker().textContent).toContain("Select people");
   expect(container.querySelector('[aria-label="Clear selected people"]')).toBeNull();
   click(picker());
-  await waitFor(() => expect(optionByText("Li Si").textContent).toContain("87654321"), 200);
+  await waitFor(() => expect(optionByText("Li Si").textContent).toContain("87654321"));
   click(optionByText("Li Si"));
   expect(picker().textContent).toContain("Li Si");
   click(buttonByText(container, "Save"));

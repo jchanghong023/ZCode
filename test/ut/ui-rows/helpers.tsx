@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
-import { vi } from "vitest";
+import { vi } from "bun:test";
 import type { IPlatformService } from "@zcode/shared";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
 import { PlatformProvider } from "../../../packages/ui/src/hooks/usePlatform.js";

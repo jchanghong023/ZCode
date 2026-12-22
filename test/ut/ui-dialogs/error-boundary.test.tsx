@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { AppErrorBoundary, ScopedErrorBoundary } from "../../../packages/ui/src/ErrorBoundary.js";
 import { logger } from "../../../packages/ui/src/logger.js";
 import { render } from "../support/render.js";

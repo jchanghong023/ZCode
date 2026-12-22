@@ -2,7 +2,7 @@ import { readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { aireqMaterialPath } from "@zcode/services/aireq";
 import { setServiceLogWriter } from "@zcode/services/logger";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { fileTransfer } from "../../../packages/server/src/aireq/handoff-sender.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";

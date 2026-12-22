@@ -13,8 +13,8 @@
     "./logger": "./src/logger/serviceLogger.ts"
   },
   "scripts": {
-    "lint": "bun --bun run oxlint",
-    "lint:fix": "bun --bun run oxlint --fix"
+    "lint": "bun lint --no-script",
+    "lint:fix": "bun lint --no-script --fix"
   },
   "dependencies": {
     "@zcode/rpc": "workspace:*",
@@ -22,7 +22,6 @@
     "zod": "4.6.5"
   },
   "devDependencies": {
-    "@types/node": "^25.5.0",
-    "typescript": "^6.0.2"
+    "@types/node": "^25.5.0"
   }
 }

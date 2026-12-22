@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import {
   hostIncomingMessageSchema,
   hostResponseMessageSchema,
@@ -27,7 +27,7 @@ const parseSnapshot = (value: unknown) =>
   conversationSnapshotSchema.safeParse({ ...makeSnapshot(), pendingInteractions: [value] });
 
 it("restores historical plugin confirmations and rejects oversized localized text and maps", () => {
-  expect(parseSnapshot(interaction).data?.pendingInteractions[0]).toEqual({
+  expect(parseSnapshot(interaction).data?.pendingInteractions[0]).toEqual<unknown>({
     ...interaction,
     payload: { ...plugin, reason: plugin.reason.trim() },
   });
@@ -81,7 +81,7 @@ it("does not deliver a blocking interaction to the wrong UI or make it auto-reso
     ...ask,
     payload: { ...ask.payload, display: { kind: "future-preview" } },
   });
-  expect(restored.data?.pendingInteractions[0]).toEqual(ask);
+  expect(restored.data?.pendingInteractions[0]).toEqual<typeof ask>(ask);
 });
 
 it("binds the restored workspace-hook dialog to its immutable interaction ID", () => {
@@ -107,7 +107,7 @@ it("binds the restored workspace-hook dialog to its immutable interaction ID", (
       warningCode: "workspace_hooks_execute_code",
     },
   };
-  expect(parseSnapshot(hook).data?.pendingInteractions[0]).toEqual(hook);
+  expect(parseSnapshot(hook).data?.pendingInteractions[0]).toEqual<typeof hook>(hook);
   expect(parseSnapshot({ ...hook, interactionId: "other-flow" }).error?.issues[0]?.path).toEqual([
     "pendingInteractions",
     0,
@@ -129,7 +129,7 @@ it("routes exactly one project navigation intent and allows reuse only for uncla
     { projectId: null, draftId, reuseDraft: true },
   ]) {
     const message = { ...request, ...intent };
-    expect(hostIncomingMessageSchema.parse(message)).toEqual(message);
+    expect(hostIncomingMessageSchema.parse(message)).toEqual<typeof message>(message);
   }
   for (const intent of [
     {},
@@ -166,7 +166,7 @@ it("keeps sandbox provenance and permissions distinct for extension, widget, and
   };
   for (const provenance of [extension, widget, mcp]) {
     const message = { ...request, ...provenance };
-    expect(hostResponseMessageSchema.parse(message)).toEqual(message);
+    expect(hostResponseMessageSchema.parse(message)).toEqual<typeof message>(message);
   }
   for (const provenance of [
     { ...extension, sessionId: "session-8" },
@@ -193,11 +193,11 @@ it("preserves a concrete resolved WSL retry target but rejects an unspecified us
     retryable: true,
   };
   const resolvedWslTarget = { kind: "wsl", distro: "Workspace Linux", user: " workspace-user " };
-  expect(hostResponseMessageSchema.parse({ ...failure, resolvedWslTarget })).toEqual({
+  expect(hostResponseMessageSchema.parse({ ...failure, resolvedWslTarget })).toEqual<unknown>({
     ...failure,
     resolvedWslTarget: { ...resolvedWslTarget, user: "workspace-user" },
   });
-  expect(hostResponseMessageSchema.parse(failure)).toEqual(failure);
+  expect(hostResponseMessageSchema.parse(failure)).toEqual<typeof failure>(failure);
   for (const user of [" ", "distro/user"]) {
     const rejected = hostResponseMessageSchema.safeParse({
       ...failure,
@@ -216,7 +216,7 @@ it("accepts plugin lifecycle, usage, and error events on the host channel withou
   };
   for (const elementName of ["plugin_lifecycle", "plugin_usage", "plugin_runtime_error"]) {
     const response = { type: "plugin-telemetry", event: { ...event, elementName } };
-    expect(hostResponseMessageSchema.parse(response)).toEqual(response);
+    expect(hostResponseMessageSchema.parse(response)).toEqual<typeof response>(response);
   }
   expect(
     hostResponseMessageSchema.safeParse({

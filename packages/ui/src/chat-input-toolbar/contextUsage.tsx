@@ -271,7 +271,7 @@ export function ChatContextUsage({
       return null;
     }
     const rate = formatContextCacheHitRateLabel(cache?.hitRate, locale, {
-      showBelowThreshold: omp || import.meta.env.DEV,
+      showBelowThreshold: omp || process.env.NODE_ENV === "development",
       fixedFractionDigits: omp ? 2 : undefined,
     });
     return rate ?? (omp ? intl.formatMessage({ id: "chat.contextUsage.omp.cacheUnavailable" }) : null);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import {
   TID_V4_COMPOSER_INPUT,
   TID_V4_COMPOSER_SEND,

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState, type ComponentProps } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { ChatComposer } from "../../../packages/web/src/chat/ChatComposer.js";
 import type { ChatAttachment, ChatDraft } from "../../../packages/web/src/chat/useChatInput.js";
 import { render } from "../support/render.js";

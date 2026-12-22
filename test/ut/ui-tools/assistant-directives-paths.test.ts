@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   extractAssistantDirectives,
   findAssistantDirectivePrefixStart,
@@ -28,7 +28,7 @@ describe("extractAssistantDirectives", () => {
       parameters: { path: "F:/a b.md", note: "hello" },
       raw: '::cite{path="F:/a b.md", note=hello}',
     });
-    expect(content.slice(d?.start, d?.end)).toBe(d?.raw);
+    expect(content.slice(d?.start, d?.end)).toBe<unknown>(d?.raw);
   });
 
   it("handles escapes in quoted values but preserves unknown escapes (windows paths)", () => {

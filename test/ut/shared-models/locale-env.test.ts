@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   hasLegacyIncompatiblePersistedLocale,
   isLocale,
@@ -88,7 +88,7 @@ describe("language tag resolution", () => {
       [undefined, "en-US"],
     ];
     for (const [tag, expected] of cases) {
-      expect(resolveLocaleFromLanguageTag(tag), String(tag)).toBe(expected);
+      expect(resolveLocaleFromLanguageTag(tag), String(tag)).toBe<typeof expected>(expected);
     }
   });
 
@@ -281,7 +281,7 @@ describe("app runtime preferences payloads", () => {
 
   it("accepts exactly the three tool-search modes", () => {
     for (const mode of ["auto", "local", "off"]) {
-      expect(appToolSearchModeSchema.parse(mode)).toBe(mode);
+      expect(appToolSearchModeSchema.parse(mode)).toBe<typeof mode>(mode);
     }
     for (const bad of ["", "AUTO", "always", null, undefined]) {
       expect(appToolSearchModeSchema.safeParse(bad).success, String(bad)).toBe(false);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { isAgentToolCall, ToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks.js";
 import type { TaskChatToolCallTreeNode } from "../../../packages/ui/src/lib/toolCallTree.js";
 import type { TaskChatToolCall } from "../../../packages/ui/src/lib/taskChatMessageTypes.js";

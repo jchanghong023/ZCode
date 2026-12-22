@@ -4,7 +4,7 @@ import {
   subscribeParamsSchema,
   webConversationSubscribeResultSchema,
 } from "@zcode/shared/zcode-protocol-v4";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 
 it("有效订阅可从零水位恢复，拒绝没有代际或无效水位的恢复请求", () => {
   const request = { topic: "conversation/session-1", base: { logEpoch: "epoch-1", seq: 0 } };
@@ -32,7 +32,7 @@ it("订阅确认、帧和快照只接纳可路由的标识与整数水位", () =
     sentAt: 0,
     payload: { kind: "deltas", deltas: [{ op: "row.removed", fromRowId: 1 }] },
   };
-  expect(conversationTopicFrameSchema.parse(frame)).toEqual(frame);
+  expect(conversationTopicFrameSchema.parse(frame)).toEqual<typeof frame>(frame);
   for (const invalid of [{ subscriptionId: "" }, { fromSeq: -1 }, { toSeq: 0.5 }]) {
     expect(conversationTopicFrameSchema.safeParse({ ...frame, ...invalid }).success).toBe(false);
   }

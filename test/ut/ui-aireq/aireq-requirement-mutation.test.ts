@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { RequirementMutations } from "../../../packages/ui/src/aireq/proposals/requirement-mutation.js";
 
 it("已知云龙写入成功时，目录重读失败不重发写入", async () => {

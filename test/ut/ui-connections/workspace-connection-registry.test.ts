@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { V4_WIRE_PROTOCOL_VERSION } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import {
   acquireWorkspaceConnection,

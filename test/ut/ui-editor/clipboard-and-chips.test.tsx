@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "./env.js";
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type { ComposerMentionPrefill } from "../../../packages/ui/src/v4/composer/composerDraftStore.js";
 import {
   FILE_PREFILL,

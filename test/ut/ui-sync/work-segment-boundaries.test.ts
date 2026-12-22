@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { buildConversationTurnWorkSegments } from "../../../packages/ui/src/v4/conversationTurnWorkSegments.js";
 import { header, text, tool, user } from "../ui-timeline/fixtures.js";
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 
 const mocks = vi.hoisted(() => ({ toast: vi.fn(), warn: vi.fn() }));
 vi.mock("@/components/ui/toast.js", () => ({ toast: mocks.toast }));

@@ -9,7 +9,7 @@ import {
 import { rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "bun:test";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
 import {
   invalidateCloudCatalogueAfterEdit,
@@ -153,7 +153,7 @@ it("换域后目录出错且域归属不唯一时，保留旧定位的审计记�
     service.call(DEV, "requirements.editField", [target, domainEdit], page),
   ).rejects.toThrow("云龙已更新需求空间，项目目录未能回读，请刷新项目核对。");
   const retained = await service.call(DEV, "readRequirementDetails", [target], page);
-  expect(detailTitle(retained)).toBe(original.name);
+  expect(detailTitle(retained)).toBe<unknown>(original.name);
   expect(retained.operationHistory).toEqual([
     expect.objectContaining({
       changes: [{ field: "domain", label: "需求空间", before: DOMAIN, after: moved.domain }],
@@ -234,10 +234,10 @@ it("同一页面的一个连接关闭时，另一个连接仍保有旧快照", a
     await vi.advanceTimersByTimeAsync(31 * 60_000);
     const page3 = service.bindCataloguePage(DEV, "two-live-connections", onClose);
     const latest = service.bindCataloguePage(DEV, "another-tab", onClose);
-    expect(detailTitle(await service.call(DEV, "readRequirementDetails", [target], latest))).toBe(
+    expect(detailTitle(await service.call(DEV, "readRequirementDetails", [target], latest))).toBe<unknown>(
       current.name,
     );
-    expect(detailTitle(await service.call(DEV, "readRequirementDetails", [target], page3))).toBe(
+    expect(detailTitle(await service.call(DEV, "readRequirementDetails", [target], page3))).toBe<unknown>(
       original.name,
     );
   } finally {
@@ -277,7 +277,7 @@ it("删除无明确回执时同编号可在断线后核对，不重发；在途�
   const pending = remove();
   await invoked.promise;
   try {
-    await expect(remove(input, {})).resolves.toEqual({ status: "pending" });
+    await expect(remove(input, {})).resolves.toEqual<unknown>({ status: "pending" });
     await expect(remove({ ...input, operationId: "different-number" })).rejects.toThrow(
       "该需求正在处理，请稍后操作。",
     );

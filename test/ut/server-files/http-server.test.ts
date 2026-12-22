@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "bun:test";
 import { ServiceCollection } from "@zcode/services";
 import { FREE_DISCUSSION_PROTOCOL } from "@zcode/services/zcode-agent";
 import { createAIReqHttpServer } from "../../../packages/server/src/aireq/http.js";

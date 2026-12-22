@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { AIReqMaterialView } from "@zcode/services/aireq";
 import {
   cloudDragonProposalFields,
@@ -404,7 +404,7 @@ describe("需求清单快照构建", () => {
     const catalogue = listCatalogue({ requirements: [catalogueRow] });
     const snapshot = buildRequirementList(catalogue, [row]);
     const entry = snapshot.projects[0]!.requirements[0]!;
-    expect(entry.source).toBe(catalogue.details.get("p1")!.get("IR1001"));
+    expect(entry.source).toBe<unknown>(catalogue.details.get("p1")!.get("IR1001"));
     expect(entry).toMatchObject({
       domainName: "支付域",
       requirementsMarkdown: "# 第二版定版",
@@ -437,7 +437,7 @@ describe("需求清单快照构建", () => {
     );
 
     row.documentHistory = [];
-    expect(buildRequirementList(catalogue, [row]).projects[0]!.requirements).toEqual([{
+    expect(buildRequirementList(catalogue, [row]).projects[0]!.requirements).toEqual<unknown>([{
       source: catalogue.details.get("p1")!.get("IR1001"),
       domainName: row.cloudFields?.domain,
     }]);

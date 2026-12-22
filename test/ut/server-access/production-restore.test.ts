@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import {
   openProduction,
@@ -126,7 +126,7 @@ describe("业务库重启恢复与旧角色迁移", () => {
       status: "failed",
       report: "服务重启中断了本次评审，请重新发起。",
     });
-    expect(reviews[1]).toEqual({ id: "r-done", status: "completed", report: "通过" });
+    expect(reviews[1]).toEqual<unknown>({ id: "r-done", status: "completed", report: "通过" });
   });
 
   it("迁移后的开发角色立即生效，测试角色不授予开发权限", () => {

@@ -10,7 +10,7 @@
 
 ## 记录实例身份
 
-在该轮 `result.md` 中记录每区实例的 origin、启动时间、Vite Web 地址及后端启动日志中的区域和端口。记录进程启动所用源码提交、未提交改动、根 `package.json` 的版本、实际加载的 OMP SDK 归档 SHA-256 及 `omp-sdk.json` 的版本。SDK 缓存为 `.zcode-runtime/sdk/cache/<sha256>/runtime/`，不要以最新修改的归档猜测实际加载包。记录隔离的 OMP profile 根、实际模型与 VidaiMock 版本证据。`127.0.0.1:9337` 是共用模型服务，不是应用 origin；不能从应用重启推断模型服务已重启。只摘录非敏感字段，不复制完整配置、环境或日志，不使用调试端点。
+在该轮 `result.md` 中记录每区实例的 origin、启动时间、开发网页地址及后端启动日志中的区域和端口。记录进程启动所用源码提交、未提交改动、根 `package.json` 的版本、实际加载的 OMP SDK 归档 SHA-256 及 `omp-sdk.json` 的版本。SDK 缓存为 `.zcode-runtime/sdk/cache/<sha256>/runtime/`，不要以最新修改的归档猜测实际加载包。记录隔离的 OMP profile 根、实际模型与 VidaiMock 版本证据。`127.0.0.1:9337` 是共用模型服务，不是应用 origin；不能从应用重启推断模型服务已重启。只摘录非敏感字段，不复制完整配置、环境或日志，不使用调试端点。
 
 在实际 origin 的 DevTools Network 中核对页面主文档、加载的前端入口和已有 `/ws` 连接对应上述启动记录。记录路径和连接结果，不导出含载荷的 HAR。`/api/v1/client/configs` 只佐证连通性，不证明构建、SDK 或 profile 版本；证据对不上则记「阻塞」。
 

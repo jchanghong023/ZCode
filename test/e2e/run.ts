@@ -35,7 +35,7 @@ const env = Object.fromEntries(
 );
 
 function allocatePorts(): E2EPorts {
-  // Windows 释放 port:0 后可能立即将同一临时端口分配给探测 HTTP 请求，导致还未启动的 Vite 绑定失败。
+  // Windows 释放 port:0 后可能立即将同一临时端口分配给探测 HTTP 请求，导致还未启动的 Bun 绑定失败。
   // 测试监听在常用系统临时端口区间之外取随机可用端口，确定全部目标后再释放监听。
   const reservations: { stop(): void }[] = [];
   const picked = new Set<number>();

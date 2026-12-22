@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { formatWorktreeLabel } from "../../../packages/ui/src/managed-worktrees/worktreeLabel.js";
 import { formatManagedWorktreeError } from "../../../packages/ui/src/managed-worktrees/managedWorktreeErrors.js";
 import type { useZCodeIntl } from "../../../packages/ui/src/i18n/IntlProvider.js";

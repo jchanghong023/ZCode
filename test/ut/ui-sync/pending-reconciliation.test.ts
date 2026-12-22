@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type {
   CommandAck,
   CommandEnvelope,
@@ -227,7 +227,7 @@ it("does not reuse an interrupted reconciliation across browser namespaces or pe
   const settlements = Promise.allSettled([pending, coalesced]);
   const offline = new Error("transport disconnected");
   blocked.reject(offline);
-  expect(await settlements).toEqual(
+  expect(await settlements).toEqual<unknown>(
     Array.from({ length: 2 }, () => ({ status: "rejected", reason: offline })),
   );
   await registry.reconcileSession(first.sessionId, queryA, undefined, "actor-a");

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "bun:test";
 import { WorkflowTimeline } from "../../../packages/ui/src/components/workflow-timeline/WorkflowTimeline.js";
 import { WorkflowLedge } from "../../../packages/ui/src/components/workflow-timeline/WorkflowTimelineLedge.js";
 import type {

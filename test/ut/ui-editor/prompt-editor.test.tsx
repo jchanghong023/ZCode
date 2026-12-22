@@ -2,7 +2,7 @@
 import "./env.js";
 import { act, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "bun:test";
 import { ChatPromptEditor } from "../../../packages/ui/src/prompt-editor/ChatPromptEditor.js";
 import type { LexicalChatInputHandle } from "../../../packages/ui/src/LexicalChatInput.js";
 import { render } from "../support/render.js";

@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { conversationTopic, type WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { buildConversationSnapshot } from "../../../packages/server/src/native/runtime.js";
 import {

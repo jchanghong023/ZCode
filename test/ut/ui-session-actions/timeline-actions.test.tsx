@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { conversationRowSchema } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { rootElement } from "../ui-editor/harness.js";
 import { headerRow, textRow, userRow } from "../ui-session/fakeTransport.js";

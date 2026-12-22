@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
-import { vi } from "vitest";
+import { vi } from "bun:test";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
 import { TooltipProvider } from "../../../packages/ui/src/components/ui/tooltip.js";
 

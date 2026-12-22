@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "bun:test";
 import type { AIReqWorkflowResult } from "../../../packages/services/src/aireq/index.js";
 import { AIReqRolesPage } from "../../../packages/ui/src/aireq/shell/AIReqRolesPage.js";
 import {

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import {
   ChunkStream,
   Emitter,
@@ -459,7 +459,8 @@ describe("MessagePortProtocol", () => {
     protoA.send(buf(1));
     disposable.dispose();
     protoA.send(buf(2));
-    expect(first.mock.calls).toEqual([[expect.any(VSBuffer)]]);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(first.mock.calls[0]?.[0]).toBeInstanceOf(VSBuffer);
     expect(second).toHaveBeenCalledTimes(2);
     protoA.disconnect();
     protoB.disconnect();

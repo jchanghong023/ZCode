@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ModelLevelsView } from "@zcode/client/aireq";
 import { ChatLevelControl } from "../../../packages/web/src/chat/ChatLevelControl.js";
 import type { AgentConnection } from "../../../packages/web/src/chat/useAgentConnection.js";

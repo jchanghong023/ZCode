@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import {
   IFileService,
   IModelSelectionService,
@@ -272,14 +272,14 @@ describe("createDiscussionServices", () => {
     const model = bindWebChatConnection(services.get(IModelSelectionService), {
       clientId: "client-1", discussion: { employeeId: "employee-1", directory: workspace },
     });
-    await expect(model.getModelLevels()).resolves.toEqual({ levelsFor: null });
+    await expect(model.getModelLevels()).resolves.toEqual<unknown>({ levelsFor: null });
 
-    await expect(model.getModelLevels({ workspacePath: "." })).resolves.toEqual({
+    await expect(model.getModelLevels({ workspacePath: "." })).resolves.toEqual<unknown>({
       levelsFor: { workspacePath: workspace },
     });
     expect(models.prepareChatModelCatalogue).toHaveBeenCalledWith(workspace);
 
-    await expect(model.getView()).resolves.toEqual({ view: "fake-view" });
+    await expect(model.getView()).resolves.toEqual<unknown>({ view: "fake-view" });
   });
 
   it("getModelLevels fails cleanly when the catalogue cannot be prepared", async () => {

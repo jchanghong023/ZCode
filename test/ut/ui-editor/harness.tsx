@@ -16,7 +16,7 @@ import type {
   WebWorkspaceFileEntry,
 } from "@zcode/services";
 import { render } from "../support/render.js";
-import { onTestFinished } from "vitest";
+import { onTestFinished } from "bun:test";
 
 // jsdom 缺少 Text/Range 的几何 API，Lexical 提交选区时会直接读取；补零矩形使真实编辑器可运行。
 function zeroRect(): DOMRect {

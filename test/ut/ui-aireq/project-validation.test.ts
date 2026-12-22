@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { materialName } from "../../../packages/ui/src/aireq/documents/materialName.js";
 import { documentLinkCommand } from "../../../packages/ui/src/aireq/proposals/document-link-command.js";
 import { validateRepository } from "../../../packages/ui/src/aireq/settings/projectValidation.js";

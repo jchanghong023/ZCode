@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type { PlanState } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { ConversationStatusPanel } from "../../../packages/ui/src/v4/ConversationStatusPanel.js";
 import { render } from "../support/render.js";

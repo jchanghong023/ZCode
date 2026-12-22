@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
 import { ChatLoading } from "../../../packages/ui/src/components/ai-elements/chat-loading.js";
@@ -30,7 +30,7 @@ function stubMatchMedia(matches: boolean): void {
   });
 }
 
-function stubAnimationFrame(): { request: Mock } {
+function stubAnimationFrame(): { request: ReturnType<typeof vi.fn> } {
   const request = vi.fn(() => 1);
   Object.defineProperty(window, "requestAnimationFrame", {
     configurable: true,

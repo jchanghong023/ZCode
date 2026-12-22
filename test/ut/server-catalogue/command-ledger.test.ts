@@ -1,11 +1,9 @@
-import { expect, it } from "vitest";
+import { onTestFinished, expect, it } from "bun:test";
 import { businessRule } from "../../../packages/server/src/aireq/errors.js";
 import type { AIReqNativeBridge } from "../../../packages/server/src/aireq/contract.js";
 import { createDraftSession, createHarness, makeSession } from "../server-native/helpers.js";
 
-it("does not report a pending rename as committed and publishes just one receipt to its actor", async ({
-  onTestFinished,
-}) => {
+it("does not report a pending rename as committed and publishes just one receipt to its actor", async () => {
   const harness = createHarness();
   onTestFinished(harness.cleanup);
   const sessionId = await createDraftSession(harness);
@@ -57,9 +55,7 @@ it("does not report a pending rename as committed and publishes just one receipt
   });
 });
 
-it("admits draft receipts via the discussion alias without exposing session receipts across that alias", async ({
-  onTestFinished,
-}) => {
+it("admits draft receipts via the discussion alias without exposing session receipts across that alias", async () => {
   const harness = createHarness();
   onTestFinished(harness.cleanup);
   const sessionId = "discussion-draft";
@@ -116,9 +112,7 @@ it("admits draft receipts via the discussion alias without exposing session rece
   });
 });
 
-it("rechecks the parent and native binding before disclosing a recorded subagent command decision", async ({
-  onTestFinished,
-}) => {
+it("rechecks the parent and native binding before disclosing a recorded subagent command decision", async () => {
   const harness = createHarness("aireq");
   onTestFinished(harness.cleanup);
   const session = makeSession(harness.workspace);
@@ -163,9 +157,7 @@ it("rechecks the parent and native binding before disclosing a recorded subagent
   await expect(harness.service.queryConversationCommandsV4(query)).rejects.toBe(failure);
 });
 
-it("returns actionable slash usage and session information locally without writing to the conversation", async ({
-  onTestFinished,
-}) => {
+it("returns actionable slash usage and session information locally without writing to the conversation", async () => {
   const harness = createHarness();
   onTestFinished(harness.cleanup);
   const sessionId = await createDraftSession(harness);
@@ -206,9 +198,7 @@ it("returns actionable slash usage and session information locally without writi
   expect(harness.engine.rename).not.toHaveBeenCalled();
 });
 
-it("requires an existing session for slash assistance rather than turning the command into a first chat message", async ({
-  onTestFinished,
-}) => {
+it("requires an existing session for slash assistance rather than turning the command into a first chat message", async () => {
   const harness = createHarness();
   onTestFinished(harness.cleanup);
   const sessionId = "sess-not-created";

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   channelContentPartsSchema,
   channelContentText,
@@ -98,7 +98,7 @@ describe("resolveChannelReplyParts", () => {
       ],
       source,
     );
-    expect(resolved).toEqual([
+    expect(resolved).toEqual<unknown>([
       { type: "text", text: "thanks " },
       mention,
       { type: "text", text: " & " },

@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { OmpReviews } from "../../../packages/server/src/production/omp-review-engine.js";
 import type { OmpReviewRequest } from "../../../packages/server/src/production/omp-review.js";

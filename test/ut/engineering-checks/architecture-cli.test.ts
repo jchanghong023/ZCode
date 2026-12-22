@@ -1,7 +1,7 @@
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { git, gitCommitAll, gitInit, inTemp, put } from "../engineering-policy/harness.js";
 
 const policy = `version: 1

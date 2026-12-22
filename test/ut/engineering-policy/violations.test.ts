@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { cycleViolations, makeModule, makePolicy, violation, type ArchModule } from "./harness.js";
 
 const ROOT = path.join(tmpdir(), "arch-cycle-root");
@@ -36,7 +36,7 @@ describe("violation", () => {
   test("relative files pass through posix-ified; non-string details are untouched", () => {
     const item = violation({
       rule: "r",
-      file: `src\\nested\\a.ts`,
+      file: path.join("src", "nested", "a.ts"),
       detail: 42,
       message: "m",
       cwd: ROOT,

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { isolatedManagement, zone } from "../server-ops/managed-process.js";
 
 it("limits crash recovery, and restarts a failed instance only on request", async () => {

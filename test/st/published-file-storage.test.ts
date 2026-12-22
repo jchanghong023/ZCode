@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { InstanceStore } from "../../packages/server/src/production/instance-store.js";
 import { NativeStorage } from "../../packages/server/src/production/native-storage.js";
 import {

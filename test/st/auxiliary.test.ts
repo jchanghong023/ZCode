@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { IAIReqService } from "@zcode/services/aireq";
 import { IModelSelectionService, IProjectService } from "@zcode/services";
 import { connectST, expectRpcUnavailable, unique } from "./client.js";

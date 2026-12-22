@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { startLeaseDaemon } from "../../st/launcher/backend.js";
 
 // 只替换子进程边界；真实 SDK 的启动与租约握手由 ST 验收。

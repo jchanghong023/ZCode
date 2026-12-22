@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { connectST, unique, type STClient } from "./client.js";
 import { takeRequirement } from "./business.js";
 import {

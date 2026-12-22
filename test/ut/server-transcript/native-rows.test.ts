@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import type { WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import {
   isSettledTaskChild,
@@ -104,7 +105,7 @@ describe("ompToolInput 文件工具", () => {
   it("无个人权限且无预览根时不投影文件路径；有预览根时绝对路径相对化", () => {
     expect(ompToolInput("read", { path: "src/a.ts" }, {})).toBeUndefined();
     expect(
-      ompToolInput("read", { path: "C:\\proj\\src\\a.ts" }, { filePreviewRoot: "C:\\proj" }),
+      ompToolInput("read", { path: resolve("proj/src/a.ts") }, { filePreviewRoot: resolve("proj") }),
     ).toEqual({ path: "src/a.ts" });
   });
 

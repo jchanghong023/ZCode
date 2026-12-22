@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { encodeCustomModelValue } from "../../../packages/ui/src/lib/zcodeCustomModelValue.js";
 import type {
@@ -185,7 +185,7 @@ describe("useWorkflowSettingsModelChoices：ready 目录", () => {
       modelId: "model",
       level: "high",
     });
-    expect(face).toEqual({
+    expect(face).toEqual<unknown>({
       value: listed,
       triggerLabel: "Prov/model",
       unavailable: false,

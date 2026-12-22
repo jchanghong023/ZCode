@@ -1,5 +1,5 @@
 import { act } from "react";
-import { onTestFinished } from "vitest";
+import { onTestFinished } from "bun:test";
 import { AIReqShell } from "../../../packages/ui/src/aireq/shell/AIReqShell.js";
 import { writeLastSettingsSectionPreference } from "../../../packages/ui/src/lib/settingsNavigation.js";
 import { createZCodeStore } from "../../../packages/ui/src/store/index.js";

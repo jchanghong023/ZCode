@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "bun:test";
 import type {
   AIReqIdentity,
   AIReqMaterialView,
@@ -123,7 +123,7 @@ it("new single-part batch is generated server-side from the confirmed snapshot a
   const id = batchId("happy");
   const result = await send(group, { version: 1, batchId: id, part: 1 }, addComment);
   expect(addComment).toHaveBeenCalledWith(scope, expect.stringContaining("# 需求"));
-  expect(result.body).toBe(addComment.mock.calls[0]?.[1]);
+  expect(result.body).toBe<unknown>(addComment.mock.calls[0]?.[1]);
   expect(result.body).toContain(`【${IR} · V1 · 已确认 · 第1条／共1条 · ${id}】`);
   expect(result.body).toContain("# 需求\n第一版正文\n");
   expect(productionStore().get(`document-comment-batch:${id}`)).toEqual({

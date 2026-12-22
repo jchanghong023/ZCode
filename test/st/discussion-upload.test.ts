@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, test } from "bun:test";
 import { filePlainReply, finishedFileTurn, firstFileTurn, sdkFixture } from "./chat-file-fixture.js";
 import { connectDiscussionST, unique, waitUntil } from "./client.js";
 import { withManagedStSessionHost } from "./launcher/backend.js";
 import { openNativeSession } from "./native.js";
 
+const it = test.extend({});
 it("默认日志关联自由讨论上传的一致性故障，不记录附件内容", async ({ signal }) => {
   await withManagedStSessionHost("yellow", sdkFixture, async ({ dataRoot, restart }) => {
     const { origin } = await restart({});

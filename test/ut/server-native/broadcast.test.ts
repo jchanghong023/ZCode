@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { InMemoryBroadcastService } from "../../../packages/server/src/native/broadcast.js";
 
 describe("InMemoryBroadcastService", () => {

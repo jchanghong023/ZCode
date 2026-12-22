@@ -8,7 +8,7 @@ import {
   target,
 } from "./offline-cloud.js";
 import { createHarness, DEV, DEV_NUMBER, IR, type Harness } from "../server-workflow/harness.js";
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it } from "bun:test";
 import {
   addCloudDragonComment,
   createCloudDragonRequirement,

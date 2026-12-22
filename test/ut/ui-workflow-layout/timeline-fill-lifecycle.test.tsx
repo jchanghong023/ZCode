@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import { WorkflowRunDigest } from "../../../packages/ui/src/components/workflow-timeline/WorkflowRunDigest.js";
 import { WorkflowTimeline } from "../../../packages/ui/src/components/workflow-timeline/WorkflowTimeline.js";
 import type { TimelineFill } from "../../../packages/ui/src/components/workflow-timeline/timeline-holes.js";

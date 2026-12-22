@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFil
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import {
   developmentPaths,
   loadDeployment,
@@ -13,7 +13,6 @@ import {
   readDeploymentConfig,
   resolveConfigPath,
   resolveDeployment,
-  resolveProductRoot,
   saveDeploymentConfig,
   validateDeploymentConfig,
 } from "../../../packages/server/src/production/options.js";
@@ -85,8 +84,14 @@ it("chooses explicit, product environment, then current user's roots independent
   await expect(stat(join(native, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
 
   vi.stubEnv("AIREQ_CONFIG_ROOT", undefined);
-  vi.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", root);
-  expect(await resolveProductRoot(undefined, program)).toBe(join(root, ".aireq"));
+  // Bun 在 Linux 下缓存进程启动时的用户目录，须在新进程启动前注入隔离目录。
+  const moduleUrl = new URL("../../../packages/server/src/production/options.ts", import.meta.url);
+  const probe = spawnSync(process.execPath, ["--no-env-file", "-e",
+    `import { resolveProductRoot } from ${JSON.stringify(moduleUrl.href)};
+     console.log(await resolveProductRoot(undefined, ${JSON.stringify(program)}));`,
+  ], { encoding: "utf8", env: { ...process.env, HOME: root, USERPROFILE: root } });
+  expect(probe.status, probe.stderr).toBe(0);
+  expect(probe.stdout.trim()).toBe(join(root, ".aireq"));
 });
 
 it("reads the same environment-selected configuration from different working directories", async () => {
@@ -247,7 +252,7 @@ it.each([
   { args: ["--config", "a.yaml", "--config", "b.yaml"] },
   { args: ["--config", "a.yaml", "extra"] },
 ])("rejects invalid --config invocations: $args", ({ args }) => {
-  expect(() => parseDeploymentArgs(args)).toThrow("--config");
+  expect(() => parseDeploymentArgs([...args])).toThrow("--config");
 });
 
 it.each([

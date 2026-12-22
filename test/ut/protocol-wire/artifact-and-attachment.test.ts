@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { PROTOCOL_V4_LIMITS } from "../../../packages/shared/src/zcode-protocol-v4/core.js";
 import {
   v4AttachmentPreviewSourceParamsSchema,
@@ -102,7 +102,7 @@ it("keeps historical versions in the artifact directory but out of live refresh 
     ],
     itemCount: 0,
   };
-  expect(workflowRunArtifactSummarySchema.parse(summary)).toEqual(summary);
+  expect(workflowRunArtifactSummarySchema.parse(summary)).toEqual<typeof summary>(summary);
   expect(workflowRunArtifactSummarySchema.safeParse(directory).success).toBe(false);
   expect(
     v4ConversationWorkflowRunArtifactsResultSchema.parse({ artifacts: [directory] }).artifacts[0]
@@ -182,7 +182,7 @@ it("rejects partial row-scoped video preview lookups even when attachment zero i
   const request = { sessionId: "session-7", ref: "video-4", clientMode: "web-remote-replayable" };
   const target = { rowId: 12, entityId: "user-row-12" };
   const rowScoped = { ...request, target, attachmentIndex: 0 };
-  expect(v4AttachmentPreviewSourceParamsSchema.parse(rowScoped)).toEqual(rowScoped);
+  expect(v4AttachmentPreviewSourceParamsSchema.parse(rowScoped)).toEqual<typeof rowScoped>(rowScoped);
   expect(
     v4AttachmentPreviewSourceParamsSchema.safeParse({ ...request, target }).error?.issues[0]?.path,
   ).toEqual(["attachmentIndex"]);

@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { ProductionStore as SeedStore } from "../../../packages/server/src/aireq/production-store.js";
 import type { WorkflowState } from "../../../packages/server/src/aireq/workflow-state.js";
@@ -103,7 +103,7 @@ it("旧角色成员仅按白名单已知账号迁移，运行中评审改为失�
       ];
       expect(workflow.readWorkflowRevision()).toBe(4);
       expect(store.get<WorkflowState>("workflow")?.revision).toBe(4);
-      expect(store.get<WorkflowState>("workflow")?.projectRoleMembers).toEqual(expectedMembers);
+      expect(store.get<WorkflowState>("workflow")?.projectRoleMembers).toEqual<typeof expectedMembers>(expectedMembers);
       expect(identity.withAIReqIdentity(DEV, () => workflow.canAccessSolution(PROJECT))).toBe(true);
       expect(
         identity.withAIReqIdentity(

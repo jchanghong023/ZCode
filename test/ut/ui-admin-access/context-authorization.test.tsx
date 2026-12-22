@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "bun:test";
 import type { AIReqAction } from "../../../packages/services/src/aireq/index.js";
 import { useAIReq } from "../../../packages/ui/src/aireq/AIReqContext.js";
 import { deferred, flush, makeSource, makeView, mount } from "../ui-projects/helpers.js";

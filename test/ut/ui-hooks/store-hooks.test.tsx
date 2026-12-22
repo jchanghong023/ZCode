@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { useYoloModeConfirmation } from "../../../packages/ui/src/hooks/useConfirmDialog.js";
 import { usePerformanceMode } from "../../../packages/ui/src/hooks/usePerformanceMode.js";

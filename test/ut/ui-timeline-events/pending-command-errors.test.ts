@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type {
   CommandAck,
   CommandEnvelope,
@@ -215,7 +215,7 @@ it("retains a valid recovery draft alongside damaged entries in older browser st
   expect(reloaded.listRecoverable(command.sessionId)).toMatchObject([
     { commandId: command.commandId, replay: { payload: command.payload } },
   ]);
-  expect(reloaded.consumeReplay(key(command))?.payload).toEqual(command.payload);
+  expect(reloaded.consumeReplay(key(command))?.payload).toEqual<unknown>(command.payload);
 });
 
 it("can reconcile an unacknowledged submission after refresh and stops querying once its input is projected", async () => {

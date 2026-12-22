@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { useAIReq } from "../../../packages/ui/src/aireq/AIReqContext.js";
 import { AIReqSidePaneHost } from "../../../packages/ui/src/aireq/side-pane/AIReqSidePaneHost.js";
 import { useAIReqSidePane } from "../../../packages/ui/src/aireq/side-pane/AIReqSidePaneContext.js";
@@ -165,7 +165,7 @@ it("focuses the overview after closing all tabs and focuses the tab when restori
   expect(container.querySelector("[role='tabpanel']:not([hidden])")?.textContent).toContain(
     "导出完整记录。",
   );
-  expect(document.activeElement).toBe(tabs()[0]);
+  expect(document.activeElement).toBe<unknown>(tabs()[0]);
 });
 
 it("does not exit full view on a consumed Escape, outside focus or an open overlay", async () => {

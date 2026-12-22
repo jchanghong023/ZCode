@@ -179,7 +179,7 @@ function setupAIReqChannelServer(
 export interface AIReqHttpOptions extends HttpServerOptions {
   discussionServices: ServiceCollection;
   discussionDirectory: string;
-  /** 启动时颁发给同实例 Vite 的转发凭据，仅用于在线名单 IP。 */
+  /** 启动时颁发给同实例网页开发服务的转发凭据，仅用于在线名单 IP。 */
   webProxyToken?: string;
 }
 

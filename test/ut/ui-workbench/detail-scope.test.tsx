@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { AIReqDetailScope } from "../../../packages/ui/src/aireq/side-pane/AIReqDetailScope.js";
 import {

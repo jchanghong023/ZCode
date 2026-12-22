@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { projectTranscript } from "../../../packages/server/src/production/omp-transcript.js";
 import type { OmpTranscriptMessage } from "../../../packages/server/src/production/omp-transcript-tools.js";
 

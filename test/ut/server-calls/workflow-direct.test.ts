@@ -1,7 +1,7 @@
 import { stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { AIReqDocumentSnapshot } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "bun:test";
 import type * as CloudDragonModule from "../../../packages/server/src/aireq/clouddragon.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import { syncProjectNames } from "../../../packages/server/src/aireq/project-settings.js";

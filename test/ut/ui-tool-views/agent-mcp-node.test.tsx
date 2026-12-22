@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { AgentToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/agent.js";
 import { NodeReplToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/node-repl.js";
 import type { CodeViewerSource } from "../../../packages/ui/src/lib/codeViewer.js";
@@ -653,7 +653,7 @@ describe("NodeReplToolCallBlock rendering", () => {
     expect(activeImage()?.getAttribute("src")).toBe(icon);
     await click(buttonByLabel(document.body, "关闭"));
     expect(activeImage()).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(second));
+    await vi.waitFor(() => expect(document.activeElement).toBe<typeof second>(second));
   });
 
   it("browser turn-end images remain available directly in the transcript without a synthetic tool disclosure", () => {

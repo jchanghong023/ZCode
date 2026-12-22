@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { MarchLight } from "../../../packages/ui/src/components/workflow-timeline/WorkflowMarchLight.js";
 import {
   StreamChevrons,

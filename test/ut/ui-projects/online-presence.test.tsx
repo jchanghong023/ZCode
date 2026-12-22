@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { AIReqOnlinePresence } from "@/aireq/shell/AIReqOnlinePresence.js";
 import type { AIReqPresenceSnapshot } from "@/aireq/contract.js";
 import {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { WorkflowRunDigest } from "../../../packages/ui/src/components/workflow-timeline/WorkflowRunDigest.js";
 import type { WorkflowRunState } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { render } from "../support/render.js";

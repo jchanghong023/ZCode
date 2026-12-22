@@ -1,4 +1,4 @@
-/* oxlint-disable eslint(max-lines) -- composer 集中收口输入区 wiring（附件/草稿/历史/mention），拆分会打散收口粒度。 */
+/* eslint-disable max-lines -- composer 集中收口输入区 wiring（附件/草稿/历史/mention），拆分会打散收口粒度。 */
 import { useRemoteConversationAvailable } from "@/v4/RemoteConversationAvailability.js";
 /**
  * v4 会话 composer（composer parity）。

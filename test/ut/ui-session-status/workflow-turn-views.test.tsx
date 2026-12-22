@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { WorkflowRunState } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import type { ConversationRowRenderContext } from "../../../packages/ui/src/v4/conversationRowContext.js";
 import { ServiceProvider } from "../../../packages/ui/src/hooks/useServices.js";

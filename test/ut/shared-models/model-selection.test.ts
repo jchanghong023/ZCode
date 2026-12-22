@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   formatModelPickerValue,
   modelSelectionSchema,
@@ -387,13 +387,13 @@ describe("modelExecutionSchema", () => {
       "highspeed_request_failed",
       "highspeed_selection_unavailable",
     ]) {
-      expect(modelExecutionSelectionFallbackReasonSchema.parse(reason)).toBe(reason);
+      expect(modelExecutionSelectionFallbackReasonSchema.parse(reason)).toBe<typeof reason>(reason);
       expect(
         modelExecutionSchema.parse({
           selectionScope: "execution",
           selectionFallback: { providerId: "p", rules: [{ reason }] },
         }).selectionFallback?.rules[0]?.reason,
-      ).toBe(reason);
+      ).toBe<typeof reason>(reason);
     }
     expect(
       modelExecutionSchema.parse({

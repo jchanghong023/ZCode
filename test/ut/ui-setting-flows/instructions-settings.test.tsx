@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "bun:test";
 import { USER_INSTRUCTIONS_MAX_BYTES } from "../../../packages/shared/src/index.js";
 import { AIReqSettingsPage } from "../../../packages/ui/src/aireq/settings/AIReqSettingsPage.js";
 import type { SettingsSectionId } from "../../../packages/ui/src/lib/settingsNavigation.js";

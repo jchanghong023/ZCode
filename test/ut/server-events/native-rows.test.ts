@@ -1,4 +1,4 @@
-import { onTestFinished, expect, it } from "vitest";
+import { onTestFinished, expect, it } from "bun:test";
 import { setServiceLogWriter } from "@zcode/services/logger";
 import { PROTOCOL_V4_LIMITS, type WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { join, resolve } from "node:path";

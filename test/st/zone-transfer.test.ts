@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { AIREQ_ROLE_ADMINISTRATOR, aireqMaterialPath } from "@zcode/services/aireq";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { createTransferPackage, transferPackageFilename } from "../../packages/server/src/aireq/file-exchange.js";
 import type { RequirementListSnapshot } from "../../packages/server/src/aireq/requirement-list-transfer.js";
 import { sdkFixture } from "./chat-file-fixture.js";

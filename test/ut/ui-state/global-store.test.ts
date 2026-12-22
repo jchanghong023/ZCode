@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "bun:test";
 import type { WebBroadcastMessage, WebBroadcastService } from "@zcode/services";
 import type { UserInfo } from "@zcode/shared";
 import { createZCodeStore } from "../../../packages/ui/src/store/index.js";

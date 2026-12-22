@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "bun:test";
 import { SessionDataLayer } from "../../../packages/ui/src/v4/sessionDataLayer.js";
 import {
   FakeTransport,
@@ -120,7 +120,7 @@ describe("SessionDataLayer 租约生命周期", () => {
     await delay(50);
     await tick();
 
-    expect(transport.unsubscribeCalls).toContain(oldSub);
+    expect(transport.unsubscribeCalls).toContain<typeof oldSub>(oldSub);
     expect(oldStore.getState().status).toBe("closed");
 
     seed(transport, "s1", "second-open");

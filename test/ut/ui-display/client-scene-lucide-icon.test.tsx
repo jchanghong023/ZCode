@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { Activity, Bell } from "lucide-react";
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { ClientSceneLucideIcon } from "../../../packages/ui/src/components/ClientSceneLucideIcon.js";
 import { render } from "../support/render.js";
 

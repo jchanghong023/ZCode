@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   getAskUserQuestionAnswerText,
   normalizeAskUserQuestionInput,
@@ -304,7 +304,7 @@ describe("mergeTaskWithOptimisticMeta", () => {
       task({ unreadAt: "2024-01-01T00:00:00Z" } as never),
       task({ updatedAt: 200 }),
     );
-    expect(withUnread.unreadAt).toBe("2024-01-01T00:00:00Z");
+    expect(withUnread.unreadAt).toBe<unknown>("2024-01-01T00:00:00Z");
     const optHasOwn = {
       taskId: "t1",
       title: "Newer",

@@ -7,7 +7,7 @@ import {
   aireqMaterialPath,
   type AIReqRestoreDocumentInput,
 } from "@zcode/services/aireq";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import {
   openProduction,
   ProductionStore,

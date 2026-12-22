@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert.js";

@@ -1,5 +1,5 @@
 // 队列入队守卫与退回草稿确认：复用 server-native helpers，不重复其基础入队用例。
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { onTestFinished, afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
 import type { AIReqNativeReviewWork } from "../../../packages/server/src/aireq/contract.js";
 import {
@@ -362,7 +362,7 @@ describe("acknowledgeReturnedInputs edges", () => {
 });
 
 describe("per-actor returned drafts in frames", () => {
-  it("snapshot and queue deltas carry each subscriber only its own returned inputs", async ({ onTestFinished }) => {
+  it("snapshot and queue deltas carry each subscriber only its own returned inputs", async () => {
     const session = makeSession(harness.workspace, {
       chatDirectory: harness.root,
       rows: [userRow(1, "已发布的讨论")],

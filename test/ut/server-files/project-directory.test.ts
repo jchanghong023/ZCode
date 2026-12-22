@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import { syncProjectNames } from "../../../packages/server/src/aireq/project-settings.js";
 import { SessionRuntime, type SessionRecord } from "../../../packages/server/src/native/runtime.js";

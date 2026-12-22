@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import type {
   ZCodePermissionOption,
   ZCodePermissionRequest,

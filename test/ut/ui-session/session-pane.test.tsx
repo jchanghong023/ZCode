@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "bun:test";
 import { SessionPane, type SessionPaneProps } from "../../../packages/ui/src/v4/SessionPane.js";
 import { render } from "../support/render.js";
 import {

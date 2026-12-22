@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { buildConversationTurnWorkSegments } from "../../../packages/ui/src/v4/conversationTurnWorkSegments.js";
 
 function buildSegments(headerState: "failed" | "completedInterrupted") {

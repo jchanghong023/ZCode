@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished } from "bun:test";
 import { workspaceKeyOf } from "../../../packages/server/src/native/runtime.js";
 import {
   createDraftSession,

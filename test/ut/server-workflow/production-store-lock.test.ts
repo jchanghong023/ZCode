@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 
 it("reports which data directory a running instance is occupying", () => {

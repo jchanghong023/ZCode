@@ -1,5 +1,5 @@
 import { setServiceLogWriter } from "@zcode/services/logger";
-import { expect, it, vi, type Mock } from "vitest";
+import { expect, it, vi, type Mock } from "bun:test";
 import type { OmpEngine } from "../../../packages/server/src/production/omp.js";
 import { createDraftSession, createHarness } from "../server-native/helpers.js";
 

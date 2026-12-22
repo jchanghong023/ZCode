@@ -173,7 +173,7 @@ export class StartupDiagnostics {
   write(
     stage: StartupStage,
     error: unknown,
-    child?: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | null },
+    child?: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | number | null },
   ): void {
     this.writeProjected(stage, projectStartupFailure(error), child);
   }
@@ -181,7 +181,7 @@ export class StartupDiagnostics {
   writeProjected(
     stage: StartupStage,
     detail: ProjectedStartupFailure,
-    child?: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | null },
+    child?: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | number | null },
   ): void {
     const { zone, productRoot } = this.context;
     // 固定字段和受控枚举。Windows 桌面启动器只收集符合该行协议的诊断，不收集普通 stderr。

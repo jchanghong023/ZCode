@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { taskFailureReason } from "../../../packages/server/src/production/omp-task-failure.js";
 
 it("只映射明确的原生失败，拒绝其他名称、普通正文和未知异常", () => {

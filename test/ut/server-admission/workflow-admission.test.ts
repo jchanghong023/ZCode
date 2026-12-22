@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { IZCodeAgentService, ServiceCollection } from "@zcode/services";
 import { IAIReqService, type AIReqIdentity } from "@zcode/services/aireq";
 import type { CommandAck, ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import { AIReqService, getConnectionServices } from "../../../packages/server/src/aireq/service.js";
 import { sessionRef } from "../../../packages/server/src/aireq/session-refs.js";

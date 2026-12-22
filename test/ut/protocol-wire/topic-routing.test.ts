@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { V4_WIRE_PROTOCOL_VERSION } from "../../../packages/shared/src/zcode-protocol-v4/core.js";
 import {
   conversationTopicWireFrameSchema,
@@ -91,8 +91,8 @@ it.each([
   (frame, logicalSchema, physicalSchema, candidateSchema) => {
     const [fragment] = makeFragments(frame, 1);
     const complete = { ...wireHeader(frame, 1), kind: "complete", frame };
-    expect(routedTopicWireFrameSchema.parse(complete)).toEqual(complete);
-    expect(physicalSchema.parse(fragment)).toEqual(fragment);
+    expect(routedTopicWireFrameSchema.parse(complete)).toEqual<typeof complete>(complete);
+    expect(physicalSchema.parse(fragment)).toEqual<typeof fragment>(fragment);
     const emptyRoute = frame.topic.slice(0, frame.topic.indexOf("/") + 1);
     const other = frame.topic === sidebar.topic ? config : sidebar;
     for (const topic of [emptyRoute, other.topic]) {

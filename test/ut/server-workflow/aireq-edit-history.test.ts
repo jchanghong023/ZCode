@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AIREQ_ROLE_ADMINISTRATOR, type AIReqRequirementFieldEdit } from "@zcode/services/aireq";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { openProduction } from "../../../packages/server/src/aireq/production-store.js";
 import { readRequirementEdits } from "../../../packages/server/src/aireq/requirement-operations.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";

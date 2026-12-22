@@ -1,5 +1,5 @@
 import type { AIReqDocumentSnapshot } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import type { CloudDragonRequirement } from "../../../packages/server/src/aireq/clouddragon.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import { sessionRef } from "../../../packages/server/src/aireq/session-refs.js";
@@ -250,11 +250,17 @@ it("需求与 PI 汇总按确认历史计数并对无名 PI 使用占位标题",
     completedRequirementCount: 0,
     confirmedRequirementCount: 0,
   });
-  expect(releases.map(({ id, title }) => ({ id, title }))).toEqual([
+  // 中英文的相对位置取决于宿主语言，具名 PI 在所有平台都应按编号降序。
+  const namedReleases = [
     { id: "release-1", title: "PI-10" },
     { id: "release-2", title: "PI-2" },
-    { id: "release-9", title: "未提供名称" },
-  ]);
+  ];
+  const placeholder = { id: "release-9", title: "未提供名称" };
+  expect(releases.map(({ id, title }) => ({ id, title }))).toEqual(
+    placeholder.title.localeCompare("PI-10") > 0
+      ? [placeholder, ...namedReleases]
+      : [...namedReleases, placeholder],
+  );
   expect(releases.find(({ id }) => id === "release-1")).toMatchObject({
     requirementCount: 2,
     completedRequirementCount: 1,

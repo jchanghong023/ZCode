@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type MutableRefObject } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { WebCommandAck } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { COMMAND_QUERY_UNAVAILABLE_REASON } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import type { ConversationAgentDisplayItem } from "../../../packages/ui/src/v4/ConversationAgentStrip.js";

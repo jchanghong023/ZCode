@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ToolCallCreateWorkflowCausalityGraph } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import type { ZCodePermissionRequest } from "../../../packages/shared/src/zcode-task-types-core.js";
 import type { IServiceAccessor } from "../../../packages/services/src/index.js";

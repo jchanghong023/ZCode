@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ReactNode, type RefObject } from "react";
-import { expect, vi } from "vitest";
+import { expect, vi } from "bun:test";
 import { createWebPlatform } from "../../../packages/web/src/platform/index.js";
 import { render } from "../support/render.js";
 import { AIReqProvider, useAIReq } from "@/aireq/AIReqContext.js";
@@ -22,20 +22,22 @@ import {
   type FakeSource,
 } from "../ui-aireq/helpers.js";
 
-declare module "vitest" {
+declare module "bun:test" {
   interface Matchers<T> {
     toBeDisabled(): T;
   }
 }
 
 expect.extend({
-  toBeDisabled(received: { disabled?: boolean } | null | undefined) {
-    const pass = received?.disabled === true;
+  toBeDisabled(received: unknown) {
+    const disabled =
+      received instanceof HTMLElement && "disabled" in received ? received.disabled : undefined;
+    const pass = disabled === true;
     return {
       pass,
       message: () =>
-        `expected element ${pass ? "enabled" : "disabled"}, disabled=${String(received?.disabled)}`,
-      actual: received?.disabled,
+        `expected element ${pass ? "enabled" : "disabled"}, disabled=${String(disabled)}`,
+      actual: disabled,
     };
   },
 });

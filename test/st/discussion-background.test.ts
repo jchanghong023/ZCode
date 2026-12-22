@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, toNamespacedPath } from "node:path";
-import { expect, it } from "vitest";
+import { expect, test } from "bun:test";
 import { firstFileTurn, finishedFileTurn, sdkFixture } from "./chat-file-fixture.js";
 import { connectDiscussionST, waitUntil } from "./client.js";
 import { withManagedStSessionHost } from "./launcher/backend.js";
@@ -24,6 +24,7 @@ async function journalMessages(file: string) {
   });
 }
 
+const it = test.extend({});
 it("lets a detached SDK Task finish with no connected browser and restores the original parent and child once", async ({ signal }) => {
   await withManagedStSessionHost("yellow", sdkFixture, async ({ dataRoot, sdkEnv, restart }) => {
     const workspace = join(dataRoot, "discussion");
@@ -51,7 +52,12 @@ it("lets a detached SDK Task finish with no connected browser and restores the o
         const { target, commandId } = await firstFileTurn(agent, starter.clientId, ".", prompt);
         const parent = await openNativeSession(agent, starter.clientId, target.sessionId, target);
         await finishedFileTurn(parent, commandId, dispatched);
-        const roster = await agent.listConversationSubagentsV4(target);
+        // 父回合的派发回执不代表 SDK 已登记子任务运行状态。只在确实运行时断开浏览器。
+        const roster = await waitUntil(
+          "后台子任务开始运行",
+          () => agent.listConversationSubagentsV4(target),
+          (rows) => rows.length === 1 && rows[0]?.status === "running",
+        );
         expect(roster).toEqual([expect.objectContaining({ status: "running" })]);
         return { target, commandId, agentId: roster[0]!.id };
       } finally {

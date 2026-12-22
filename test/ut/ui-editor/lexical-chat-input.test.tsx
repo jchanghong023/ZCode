@@ -3,7 +3,7 @@ import "./env.js";
 import { act } from "react";
 import { $getSelection, $isRangeSelection } from "lexical";
 import { createDefaultWebAppSettings } from "@zcode/services";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { LexicalChatInput } from "../../../packages/ui/src/LexicalChatInput.js";
 import { render } from "../support/render.js";
 import {

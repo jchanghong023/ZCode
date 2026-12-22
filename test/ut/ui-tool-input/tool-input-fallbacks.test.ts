@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { isShellToolCallAwaitingCommand } from "../../../packages/ui/src/lib/exploreToolCall.js";
 import { buildNodeReplDisplayModel } from "../../../packages/ui/src/lib/nodeReplToolDisplay.js";
 import { extractPlanToolCallContent } from "../../../packages/ui/src/lib/planToolCall.js";

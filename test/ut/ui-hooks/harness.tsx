@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
-import { vi, type Mock } from "vitest";
+import { vi, type Mock } from "bun:test";
 import type { IServiceAccessor } from "@zcode/services";
 import type { IPlatformService } from "@zcode/shared";
 import { TooltipProvider } from "../../../packages/ui/src/components/ui/tooltip.js";

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { BUILTIN_MODEL_PROVIDER_IDS, type ZCodeConfigOption } from "@zcode/shared";
 import {
   getConfigOptionEntryLabel,
@@ -433,7 +433,7 @@ describe("context usage projection", () => {
         cache: { hitRate: 0.5, cacheReadTokens: 7 },
         breakdown,
       } as never),
-    ).toEqual({
+    ).toEqual<unknown>({
       used: 42,
       size: 100,
       cache: { hitRate: 0.5, cacheReadTokens: 7 },

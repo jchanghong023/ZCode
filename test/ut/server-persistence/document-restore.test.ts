@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { aireqMaterialPath, type AIReqMaterialView } from "@zcode/services/aireq";
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it } from "bun:test";
 import {
   changedMaterials,
   readManagedMaterialDigests,

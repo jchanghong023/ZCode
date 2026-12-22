@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { FallbackToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/fallback.js";
 import { SkillToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/skill.js";
 import type { CodeViewerSource } from "../../../packages/ui/src/lib/codeViewer.js";

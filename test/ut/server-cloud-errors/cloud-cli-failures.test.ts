@@ -1,6 +1,6 @@
 import { connectOfflineCloud, resetOfflineCloud, target } from "./offline-cloud.js";
 import { setServiceLogWriter } from "@zcode/services/logger";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "bun:test";
 import {
   addCloudDragonComment,
   readCloudDragonComments,

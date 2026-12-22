@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFil
 import type * as FsPromises from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createServiceLogger } from "@zcode/services/logger";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { assertStartupSafe, backupInstance, exportDiagnostics, restoreInstance } from "../../../packages/server/src/production/maintenance/index.js";
 import { confirmRestoredHandoff, markRestoredYellow } from "../../../packages/server/src/production/maintenance/handoff.js";
 import { startServiceLogs } from "../../../packages/server/src/production/service-logs.js";
@@ -83,9 +83,11 @@ it("restores paired red data after a root move without importing external links 
     "red/omp-sessions/conversation.jsonl", "red/published-files/article",
   ]);
   expect(snapshot.skippedLinks).toEqual(["red/workspace/project"]);
-  await expect(restoreInstance({ ...target, productRoot: live, zone: "yellow" }, {
+  const wrongZone = restoreInstance({ ...target, productRoot: live, zone: "yellow" }, {
     input: snapshot.path, confirm: true, prepareYellow: markRestoredYellow,
-  })).rejects.toMatchObject({ commandExit: 2, message: /产品或区域/ });
+  });
+  await expect(wrongZone).rejects.toMatchObject({ commandExit: 2 });
+  await expect(wrongZone).rejects.toThrow(/产品或区域/);
 
   const movedSnapshot = join(live, "backups", "snapshot");
   await mkdir(dirname(movedSnapshot), { recursive: true });
@@ -114,8 +116,9 @@ it("rejects wrong, unconfirmed and modified backups; an install-time rename fail
   await put(config, "current");
   await put(payload, "current attachment");
   await expect(restoreInstance(target, { input, confirm: false })).rejects.toMatchObject({ commandExit: 3 });
-  await expect(restoreInstance({ ...target, zone: "yellow" }, { input, confirm: true }))
-    .rejects.toMatchObject({ commandExit: 2, message: /产品或区域/ });
+  const wrongZone = restoreInstance({ ...target, zone: "yellow" }, { input, confirm: true });
+  await expect(wrongZone).rejects.toMatchObject({ commandExit: 2 });
+  await expect(wrongZone).rejects.toThrow(/产品或区域/);
   const manifestPath = join(input, "manifest.json");
   const manifestText = await readFile(manifestPath, "utf8");
   await put(manifestPath, JSON.stringify({ ...JSON.parse(manifestText), product: "unrecognized" }));

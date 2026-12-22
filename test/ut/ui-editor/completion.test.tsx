@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "./env.js";
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import {
   coerceEnabledMentionIndex,
   getNextEnabledMentionIndex,
@@ -192,9 +192,9 @@ it("switches from a dismissed @ query to skills, wraps selection and inserts a s
     expect.stringContaining("triage"),
   ]);
   keyDown(ui.container, { key: "ArrowUp" });
-  expect(selectedOptionId(ui.panel)).toBe(items[1]?.dataset.optionId);
+  expect(selectedOptionId(ui.panel)).toBe<unknown>(items[1]?.dataset.optionId);
   keyDown(ui.container, { key: "ArrowDown" });
-  expect(selectedOptionId(ui.panel)).toBe(items[0]?.dataset.optionId);
+  expect(selectedOptionId(ui.panel)).toBe<unknown>(items[0]?.dataset.optionId);
   keyDown(ui.container, { key: "Tab" });
   await flushAsync(3);
   expect(ui.apiRef.current?.getMarkdown()).toBe("$review ");

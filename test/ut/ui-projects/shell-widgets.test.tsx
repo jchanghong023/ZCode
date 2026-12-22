@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { TID_TASK_SETTINGS_BUTTON, TID_THEME_TOGGLE } from "@zcode/shared/test-ids";
 import type { WebBroadcastService } from "@zcode/services";
 import { AIReqPersonPicker } from "@/aireq/shell/AIReqPersonPicker.js";

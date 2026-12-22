@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { ReplaceableConversationTransport } from "../../../packages/ui/src/v4/replaceableConversationTransport.js";
 import type { ConversationTransport } from "../../../packages/ui/src/v4/transport.js";
 

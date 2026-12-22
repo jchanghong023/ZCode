@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { extractAssistantFileReferences } from "../../../packages/ui/src/lib/assistantFileReferences.js";
 
 const workspace = "/home/demo/project";

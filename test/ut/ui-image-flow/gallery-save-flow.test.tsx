@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import type { IPlatformService, SaveFileResult } from "@zcode/shared";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import {
   ImagePreviewDialog,
   type ImagePreviewDialogItem,
@@ -167,7 +167,7 @@ it("freezes an active stroke on exit, retains it on cancel, and only switches im
     pointer(surface, "pointerdown", { pointerId: 4, x: 80, y: 60 });
     pointer(surface, "pointermove", { pointerId: 4, x: 240, y: 180 });
     keydown(window, "ArrowRight");
-    expect(exitDialog().textContent).toContain(UI_MESSAGES["imageEditor.unsavedTitle"]);
+    expect(exitDialog().textContent).toContain<unknown>(UI_MESSAGES["imageEditor.unsavedTitle"]);
     expect(release).toHaveBeenCalledExactlyOnceWith(4);
     pointer(surface, "pointermove", { pointerId: 4, x: 400, y: 300 });
     pointer(surface, "pointerup", { pointerId: 4 });

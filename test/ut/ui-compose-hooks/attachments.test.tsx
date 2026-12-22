@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ReactElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type {
   AttachmentRef,
   V4AttachmentPutParams,

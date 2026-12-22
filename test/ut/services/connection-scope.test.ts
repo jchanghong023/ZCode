@@ -5,7 +5,7 @@ import {
   type CommandEnvelope,
   type ConversationTopicWireCandidate,
 } from "@zcode/shared/zcode-protocol-v4";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import {
   createZCodeAgentConnectionScope,
   readTrustedZCodeAgentV4Connection,
@@ -432,7 +432,7 @@ describe("命令发送门禁（terminal-client）", () => {
 
     const params = commandParams();
     const result = await scope.service.sendConversationCommandV4(params);
-    expect(result).toBe(ackObj);
+    expect(result).toBe<typeof ackObj>(ackObj);
     const forwarded = lastArg(raw.sendConversationCommandV4);
     expect(forwarded.envelope).toBe(params.envelope);
     expect(readTrustedZCodeAgentV4Connection(forwarded)).toEqual({
@@ -554,7 +554,7 @@ describe("webProtocol 命令与查询约束", () => {
 
     const term = makeBase();
     const tScope = await terminalScope(term.base);
-    await expect(tScope.service.sendConversationCommandV4(commandParams())).resolves.toBe(
+    await expect(tScope.service.sendConversationCommandV4(commandParams())).resolves.toBe<unknown>(
       term.ackObj,
     );
   });
@@ -1287,7 +1287,7 @@ describe("其余转发路径", () => {
       text: "继续",
       commandId: "cmd-9",
     });
-    expect(sent).toBe(ackObj);
+    expect(sent).toBe<typeof ackObj>(ackObj);
     expect(lastArg(raw.sendConversationSubagentTextV4)).toMatchObject({
       text: "继续",
       commandId: "cmd-9",

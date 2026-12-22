@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import { AIReqProposalRow } from "../../../packages/ui/src/aireq/proposals/AIReqProposalRow.js";
 import { useAIReq } from "../../../packages/ui/src/aireq/AIReqContext.js";
 import { useAIReqSidePane } from "../../../packages/ui/src/aireq/side-pane/AIReqSidePaneContext.js";
@@ -121,6 +121,6 @@ it("查看上次定版把焦点交给指定版本，并把被表头盖住的需�
   await flushAsync();
   click(buttonByLabel(container, "Last confirmed V3 · Audit exports"));
   expect(document.activeElement?.textContent).toBe("IR001 · 3");
-  await waitFor(() => expect(scroll).toHaveBeenCalledWith({ top: -25, behavior: "instant" }), 100);
+  await waitFor(() => expect(scroll).toHaveBeenCalledWith({ top: -25, behavior: "instant" }));
   expect(scroll).toHaveBeenCalledTimes(1);
 });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import {
   createHarness,

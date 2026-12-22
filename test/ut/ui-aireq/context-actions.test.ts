@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { AIReqProvider, useAIReq } from "../../../packages/ui/src/aireq/AIReqContext.js";
 import { AIReqDataSourceProvider } from "../../../packages/ui/src/aireq/data-source.js";
 import { setEmployeeId } from "../../../packages/ui/src/aireq/identity.js";

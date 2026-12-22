@@ -1,5 +1,5 @@
 import { act, type ReactNode } from "react";
-import { vi, type Mock } from "vitest";
+import { vi, type Mock } from "bun:test";
 import type { IServiceAccessor } from "../../../packages/services/src/index.js";
 import type { IPlatformService } from "../../../packages/shared/src/platform.js";
 import { PlatformProvider } from "../../../packages/ui/src/hooks/usePlatform.js";

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "bun:test";
 import type { CommandAck, QueueItem, WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import type { QueuedInput, SessionRecord } from "../../../packages/server/src/native/runtime.js";

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { WorkflowRunRail } from "../../../packages/ui/src/components/workflow-run-line/WorkflowRunRail.js";
 import type { WorkflowRunRail as WorkflowRunRailModel } from "../../../packages/ui/src/lib/workflowRunLine.js";
 import { render } from "../support/render.js";

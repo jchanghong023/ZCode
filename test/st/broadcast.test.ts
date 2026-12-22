@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { IBroadcastService, type WebBroadcastMessage } from "@zcode/services";
 import { connectST, unique, waitUntil, type STClient } from "./client.js";
 import { config } from "./config.js";

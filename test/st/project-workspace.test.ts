@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { AIREQ_ROLE_ADMINISTRATOR, aireqIrRoot, aireqMaterialPath } from "@zcode/services/aireq";
 import { connectRedST, connectST, unique, waitUntil, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
@@ -79,7 +79,7 @@ it(
           // IR 已经在云龙目录中，但尚未生成材料；开发端始终使用同一个共享目录链接。
           await expect(stat(requirements)).rejects.toMatchObject({ code: "ENOENT" });
           const initial = await completeBusinessMaterial(client, target);
-          expect(await readFile(requirements, "utf8")).toBe(
+          expect<string | undefined>(await readFile(requirements, "utf8")).toBe(
             getMaterials(initial, target).find((file) => file.kind === "ir")?.content,
           );
           expect((await stat(irDirectory)).isDirectory()).toBe(true);
@@ -197,7 +197,7 @@ it(
             const secondRequirements = join(link, second.irId, "requirements.md");
             await expect(stat(secondRequirements)).rejects.toMatchObject({ code: "ENOENT" });
             const generated = await completeBusinessMaterial(client, second);
-            expect(await readFile(secondRequirements, "utf8")).toBe(
+            expect<string | undefined>(await readFile(secondRequirements, "utf8")).toBe(
               getMaterials(generated, second).find((file) => file.kind === "ir")?.content,
             );
             expect(await readFile(requirements, "utf8")).toBe(updated);

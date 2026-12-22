@@ -49,7 +49,7 @@ export async function stopManagedChild(
 ): Promise<void> {
   const pid = child.pid;
   if (pid !== undefined && child.exitCode === null && child.signalCode === null) {
-    // The managed children can fork (Vitest workers, SDK preparation). Never target a port,
+    // The managed children can fork (Bun workers, SDK preparation). Never target a port,
     // process name, or the launcher's own process group, which may contain the shared model.
     if (windows) {
       const systemRoot = process.env.SYSTEMROOT ?? process.env.WINDIR ?? "C:\\Windows";
@@ -76,7 +76,7 @@ export async function stopManagedChild(
 
 async function ensureSharedModel(env: NodeJS.ProcessEnv): Promise<void> {
   // ensureVidaiMock launches a shared daemon with its own environment inherited from the
-  // helper. Keep the caller's Vitest environment intact and never stop the shared daemon.
+  // helper. Keep the caller's Bun environment intact and never stop the shared daemon.
   const child = spawn(
     process.execPath,
     [
@@ -370,17 +370,16 @@ function configsRespond(url: string, signal: AbortSignal): Promise<boolean> {
   });
 }
 
-/** Use Vite's real proxy without replacing the backend's isolated OMP profile. */
-export async function startStWebProxy(
+/** Use Bun's real proxy without replacing the backend's isolated OMP profile. */
+async function startStWebProxy(
   { api, web }: { api: number; web: number },
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
 ) {
-  const child = spawn(process.execPath, ["--no-env-file", "--bun", "run", "vite"], {
+  const child = spawn(process.execPath, ["--no-env-file", "dev.ts"], {
     cwd: join(repo, "packages", "web"),
     env: {
       ...env,
-      // Vite 启动器开关同时关闭项目 .env 装载，测试只传入隔离环境。
       ZCODE_INTERNAL_WEB_PROXY_TOKEN: randomUUID(),
       ZCODE_INTERNAL_WEB_HOST: host,
       ZCODE_INTERNAL_WEB_PORT: String(web),
@@ -506,7 +505,6 @@ export async function withManagedStSessionHost<T>(
   try {
     const root = await realpath(temporary);
     await mkdir(join(root, "exchange"));
-    // 配置生成器依赖 Bun 的原生 import.meta.dir，不经 Vitest 转译。
     const { stdout } = await execute(
       process.execPath,
       ["--no-env-file", fileURLToPath(import.meta.url), "--prepare-session-host", zone, root],

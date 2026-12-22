@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { formatSessionActivityTime } from "../../../packages/web/src/chat/sessionActivityTime.js";
 
 it("按本地日历显示时间，跨年昨天优先于年份", () => {

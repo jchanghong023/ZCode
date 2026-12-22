@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import { AIReqProposalTable } from "../../../packages/ui/src/aireq/proposals/AIReqProposalTable.js";
 import type { ProposalTablePreferences } from "../../../packages/ui/src/aireq/proposals/proposalColumns.js";
 import {

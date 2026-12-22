@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { fitComposerToolbar } from "../../../packages/ui/src/prompt-editor/useComposerToolbarFit.js";
 import { useAttachmentFileDragging } from "../../../packages/ui/src/prompt-editor/useAttachmentFileDragging.js";
 import {

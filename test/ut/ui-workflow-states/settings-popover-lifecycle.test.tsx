@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type { WebModelSelectionView } from "../../../packages/services/src/index.js";
 import {
   WORKFLOW_RUN_SETTINGS_REJECTED_FAULT_PREFIX,
@@ -197,7 +197,7 @@ it("目录加载后，已退役模型阻止提交；选新模型及思考档后�
     expect(el("workflow-run-settings-consequence")?.textContent).toContain("将停止当前运行");
     click(applyButton());
     await act(async () => {});
-    expect(apply.mock.calls).toEqual([
+    expect(apply.mock.calls).toEqual<unknown>([
       [{ subagentModel: "fixture/analysis-v1$low", maxConcurrency: 6 }],
     ]);
     expect(el("workflow-run-settings-popover")).toBeNull();

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it } from "bun:test";
 import { UI_MESSAGES } from "../../../packages/ui/src/i18n/localeMessages.js";
 import {
   buttonByLabel,
@@ -63,7 +63,7 @@ it("cancels only the unfinished stroke when a second touch starts zooming", () =
   expect(marks(surface)).toHaveLength(2);
 
   pointer(surface, "pointerdown", { pointerId: 8, x: 240, y: 100 });
-  expect(marks(surface)).toEqual([original]);
+  expect(marks(surface)).toEqual<unknown>([original]);
   pointer(surface, "pointermove", { pointerId: 8, x: 340, y: 100 });
   expect(control(container, "markdownImage.zoomIn").disabled).toBe(false);
   expect(surface.style.transform).toMatch(/scale\(2\)$/);
@@ -73,7 +73,7 @@ it("cancels only the unfinished stroke when a second touch starts zooming", () =
   pointer(surface, "pointerup", { pointerId: 8 });
   pointer(surface, "pointermove", { pointerId: 5, x: 180, y: 140 });
   pointer(surface, "pointerup", { pointerId: 5 });
-  expect(marks(surface)).toEqual([original]);
+  expect(marks(surface)).toEqual<unknown>([original]);
   click(control(container, "imageEditor.undo"));
   expect(marks(surface)).toHaveLength(0);
 });

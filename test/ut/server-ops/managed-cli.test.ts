@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { access, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "bun:test";
 import { isolatedManagement, windows, zone } from "./managed-process.js";
 
 let testHost: Awaited<ReturnType<typeof isolatedManagement>>;

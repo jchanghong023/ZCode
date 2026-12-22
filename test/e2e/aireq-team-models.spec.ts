@@ -37,7 +37,7 @@ async function saveTeamSettings(settings: Locator) {
 
 test("管理员团队模型保存、冲突重读和恢复不会覆盖普通成员的会话选择", async ({ page, browser }) => {
   test.setTimeout(90_000);
-  // An independent Vite/AIReq pair: changes must never affect a parallel scenario's OMP profile.
+  // An independent Bun/AIReq pair: changes must never affect a parallel scenario's OMP profile.
   await withManagedStSessionHost("yellow", sdkFixture, async ({ restart, workspace }) => {
     const { origin } = await restart({ appendAdmins: [rivalAdmin] }, "proxy");
     const rivalContext = await browser.newContext();

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { AIReqDocumentConfirmation } from "../../../packages/ui/src/aireq/documents/AIReqDocumentConfirmation.js";
 import type {

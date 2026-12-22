@@ -2,7 +2,7 @@
 import { act, useState } from "react";
 import { Cog, FolderKanban } from "lucide-react";
 import type { BundledTheme } from "shiki";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import {
   SettingsGroupCard,

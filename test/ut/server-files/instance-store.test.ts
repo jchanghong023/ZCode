@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { onTestFinished, expect, it } from "bun:test";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { SessionRuntime, workspaceRefOf } from "../../../packages/server/src/native/runtime.js";
 import { NativeZCodeAgentService } from "../../../packages/server/src/native/zcodeAgent.js";
@@ -10,38 +10,49 @@ import { NativeStorage } from "../../../packages/server/src/production/native-st
 import { publishFile, publishedFileResponse } from "../../../packages/server/src/production/published-files.js";
 import { makeSession, userRow } from "../server-native/helpers.js";
 
-async function isolatedRoot(onTestFinished: (cleanup: () => Promise<void>) => void) {
+async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "zcode-instance-"));
-  onTestFinished(() => rm(root, { recursive: true, force: true }));
-  return root;
+  const stores = new Set<ProductionStore>();
+  onTestFinished(async () => {
+    try {
+      for (const store of stores) store.db.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  function open(...args: ConstructorParameters<typeof ProductionStore>) {
+    const store = new ProductionStore(...args);
+    stores.add(store);
+    return store;
+  }
+  function close(store: ProductionStore) {
+    store.db.close();
+    stores.delete(store);
+  }
+  return { root, open, close };
 }
 
-it("does not mix AIReq yellow and red records even with a shared exchange directory", async ({ onTestFinished }) => {
-  const root = await isolatedRoot(onTestFinished);
+it("does not mix AIReq yellow and red records even with a shared exchange directory", async () => {
+  const { root, open, close } = await fixture();
   const yellowRoot = join(root, "yellow");
   const exchange = join(root, "exchange");
-  const yellow = new ProductionStore("yellow", yellowRoot, exchange);
-  const red = new ProductionStore("red", join(root, "red"), exchange);
-  onTestFinished(() => red.db.close());
-  try {
-    yellow.set("only-yellow", "state");
-    red.set("only-red", "state");
-    expect(yellow.get("only-red")).toBeUndefined();
-    expect(red.get("only-yellow")).toBeUndefined();
-  } finally {
-    yellow.db.close();
-  }
-  expect(() => new ProductionStore("red", yellowRoot, exchange)).toThrow("须使用独立的数据目录");
+  const yellow = open("yellow", yellowRoot, exchange);
+  const red = open("red", join(root, "red"), exchange);
+  yellow.set("only-yellow", "state");
+  red.set("only-red", "state");
+  expect(yellow.get("only-red")).toBeUndefined();
+  expect(red.get("only-yellow")).toBeUndefined();
+  close(yellow);
+  expect(() => open("red", yellowRoot, exchange)).toThrow("须使用独立的数据目录");
 });
 
-it("restores the fixed discussion through the canonical directory when SQLite opened through a root alias", async ({ onTestFinished }) => {
-  const root = await isolatedRoot(onTestFinished);
+it("restores the fixed discussion through the canonical directory when SQLite opened through a root alias", async () => {
+  const { root, open } = await fixture();
   const data = join(root, "current");
   const alias = join(root, "root-alias");
   await mkdir(join(data, "discussion"), { recursive: true });
   await symlink(data, alias, "junction");
-  const store = new ProductionStore("yellow", alias, join(root, "exchange"));
-  onTestFinished(() => store.db.close());
+  const store = open("yellow", alias, join(root, "exchange"));
   const directory = await realpath(join(data, "discussion"));
   const oldDirectory = join(root, "retired", "discussion");
   const oldWorkspace = workspaceRefOf({ workspacePath: oldDirectory });
@@ -69,11 +80,10 @@ it("restores the fixed discussion through the canonical directory when SQLite op
   })).rejects.toThrow("会话不存在或当前无法访问");
 });
 
-it("downloads each discussion’s immutable bytes only in the publishing AIReq instance", async ({ onTestFinished }) => {
-  const root = await isolatedRoot(onTestFinished);
-  const yellow = new ProductionStore("yellow", join(root, "yellow"), join(root, "exchange"));
-  const red = new ProductionStore("red", join(root, "red"), join(root, "exchange"));
-  onTestFinished(() => { yellow.db.close(); red.db.close(); });
+it("downloads each discussion’s immutable bytes only in the publishing AIReq instance", async () => {
+  const { root, open } = await fixture();
+  const yellow = open("yellow", join(root, "yellow"), join(root, "exchange"));
+  const red = open("red", join(root, "red"), join(root, "exchange"));
   new NativeStorage(yellow, "discussion");
   new NativeStorage(red, "discussion");
   const name = "交付.txt";

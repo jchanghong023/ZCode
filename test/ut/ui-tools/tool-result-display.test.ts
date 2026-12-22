@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { readToolResultDisplay } from "../../../packages/ui/src/ToolCallBlocks/toolResultDisplay.js";
 
 describe("readToolResultDisplay local kinds", () => {
@@ -37,7 +37,7 @@ describe("readToolResultDisplay local kinds", () => {
 
   it("task_stop: requires taskId/taskType/message, optional command/truncated booleans validated", () => {
     const base = { kind: "task_stop", taskId: "t1", taskType: "agent", message: "stopped" };
-    expect(readToolResultDisplay({ display: base })).toEqual(base);
+    expect(readToolResultDisplay({ display: base })).toEqual<typeof base>(base);
     expect(
       readToolResultDisplay({ display: { ...base, command: "do x", truncated: true } }),
     ).toMatchObject({ command: "do x", truncated: true });
@@ -51,7 +51,7 @@ describe("readToolResultDisplay local kinds", () => {
 
   it("task_output: retrievalStatus enum, taskStatus <=64, output <=2000, truncated only true", () => {
     const base = { kind: "task_output", retrievalStatus: "success" as const };
-    expect(readToolResultDisplay({ display: base })).toEqual(base);
+    expect(readToolResultDisplay({ display: base })).toEqual<typeof base>(base);
     expect(
       readToolResultDisplay({
         display: {
@@ -96,7 +96,7 @@ describe("readToolResultDisplay local kinds", () => {
 describe("readToolResultDisplay candidate precedence and workflow kinds", () => {
   it("searches result, raw, metadata, rawOutput, output in that order; first valid wins", () => {
     const good = { kind: "respond_to_coordinator", status: "failed" as const };
-    expect(readToolResultDisplay({ result: { display: good }, display: { kind: "nope" } })).toEqual(
+    expect(readToolResultDisplay({ result: { display: good }, display: { kind: "nope" } })).toEqual<typeof good>(
       good,
     );
     // invalid result.display falls through to later candidates
@@ -105,9 +105,9 @@ describe("readToolResultDisplay candidate precedence and workflow kinds", () => 
         result: { display: { kind: "respond_to_coordinator", status: "pending" } },
         output: { display: good },
       }),
-    ).toEqual(good);
-    expect(readToolResultDisplay({ metadata: { display: good } })).toEqual(good);
-    expect(readToolResultDisplay({ rawOutput: { display: good } })).toEqual(good);
+    ).toEqual<typeof good>(good);
+    expect(readToolResultDisplay({ metadata: { display: good } })).toEqual<typeof good>(good);
+    expect(readToolResultDisplay({ rawOutput: { display: good } })).toEqual<typeof good>(good);
     expect(readToolResultDisplay("string")).toBeUndefined();
     expect(readToolResultDisplay(null)).toBeUndefined();
     expect(readToolResultDisplay({ display: "not-record" })).toBeUndefined();
@@ -123,7 +123,7 @@ describe("readToolResultDisplay candidate precedence and workflow kinds", () => 
         { id: "p/m2", providerId: "p", modelId: "m2", reasoningLevels: [] },
       ],
     };
-    expect(readToolResultDisplay({ display: listModels })).toEqual(listModels);
+    expect(readToolResultDisplay({ display: listModels })).toEqual<typeof listModels>(listModels);
     expect(readToolResultDisplay({ display: { ...listModels, surprise: 1 } })).toBeUndefined();
     expect(
       readToolResultDisplay({
@@ -166,7 +166,7 @@ describe("readToolResultDisplay candidate precedence and workflow kinds", () => 
       response: "done",
       durationMs: 12,
     };
-    expect(readToolResultDisplay({ display: snippet })).toEqual(snippet);
+    expect(readToolResultDisplay({ display: snippet })).toEqual<typeof snippet>(snippet);
     expect(readToolResultDisplay({ display: { kind: "eval_workflow_snippet" } })).toBeUndefined();
     expect(readToolResultDisplay({ display: { ...snippet, ok: "yes" } })).toBeUndefined();
     expect(readToolResultDisplay({ display: { ...snippet, durationMs: -1 } })).toBeUndefined();

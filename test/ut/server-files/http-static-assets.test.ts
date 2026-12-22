@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { brotliDecompress, gunzip } from "node:zlib";
 import { promisify } from "node:util";
 import { Hono } from "hono";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { registerStaticAssets } from "../../../packages/server/src/http-static-assets.js";
 
 const decompressBrotli = promisify(brotliDecompress);

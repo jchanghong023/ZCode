@@ -2,7 +2,7 @@ import {
   WorkflowAgentFace,
   SubagentCollectionIcon,
 } from "@/components/workflow-timeline/WorkflowAgentFace.js";
-/* oxlint-disable eslint(max-lines) -- 状态面板同时维护收起态摘要、展开态分区和宽度自适应，同文件能保证两种形态共享同一内容优先级。 */
+/* eslint-disable max-lines -- 状态面板同时维护收起态摘要、展开态分区和宽度自适应，同文件能保证两种形态共享同一内容优先级。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import {
   forwardRef,

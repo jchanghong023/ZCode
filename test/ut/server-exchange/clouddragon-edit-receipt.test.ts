@@ -1,5 +1,5 @@
 import { setServiceLogWriter } from "@zcode/services/logger";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { diagnosticOperationId } from "../../../packages/server/src/diagnostic-operation.js";
 import {
   addCloudDragonComment,

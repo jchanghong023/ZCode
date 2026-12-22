@@ -6,7 +6,7 @@ import {
   type AIReqMaterialView,
   type AIReqWorkflowResult,
 } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import { validateDocumentVersion } from "../../../packages/server/src/aireq/document-validation.js";
 import type { AIReqNativeReviewWork } from "../../../packages/server/src/aireq/document-review.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";

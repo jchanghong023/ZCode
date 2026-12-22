@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   BIGMODEL_PROVIDER_ID,
   CREDENTIAL_DECRYPT_ERROR_CODE,
@@ -439,12 +439,12 @@ describe("process diagnostic lines", () => {
   it("parses a well-formed diagnostic line", () => {
     expect(
       parseZCodeProcessDiagnostic(`${ZCODE_PROCESS_DIAGNOSTIC_PREFIX}${JSON.stringify(valid)}`),
-    ).toEqual(valid);
+    ).toEqual<typeof valid>(valid);
     const minimal = { ...valid, stack: undefined };
     delete (minimal as Record<string, unknown>).stack;
     expect(
       parseZCodeProcessDiagnostic(`${ZCODE_PROCESS_DIAGNOSTIC_PREFIX}${JSON.stringify(minimal)}`),
-    ).toEqual(minimal);
+    ).toEqual<typeof minimal>(minimal);
   });
 
   it("rejects lines without the prefix, malformed json and schema violations", () => {

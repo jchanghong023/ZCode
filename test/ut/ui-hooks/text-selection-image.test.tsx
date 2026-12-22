@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useRef } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { useTextSelection } from "../../../packages/ui/src/hooks/useTextSelection.js";
 import { useImageFilePreview } from "../../../packages/ui/src/hooks/useImageFilePreview.js";

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { readChatSessionScrollMemoryState } from "../../../packages/ui/src/lib/chatSessionScrollMemory.js";
 import { bottomButton, browser, click, mount, scroll, turns, wheel } from "./fixtures.js";
 

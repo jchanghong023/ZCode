@@ -1,13 +1,3 @@
-import {
-  createConcurrently,
-  KillOnSignal,
-  KillOthers,
-  LogError,
-  LogExit,
-  LogOutput,
-  Logger,
-} from "concurrently";
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -31,6 +21,7 @@ import { ensureVidaiMock, prepareVidaiMockOmpProfile } from "./vidaimock.js";
 export { developmentPaths };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const shutdownSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const productionControls = [
   "ZCODE_CLOUDDRAGON_IMAGE_ORIGIN",
   "ZCODE_COMMIT",
@@ -81,96 +72,121 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
   };
   const launchConfig = {
     deployment,
-    // 源码生产启动与成品一样由后端直接提供本产品网页，不依赖 Vite 或额外监听端口。
+    // 源码生产启动与成品一样由后端直接提供本产品网页，不依赖网页开发服务或额外监听端口。
     ...(dev ? {} : { staticRoot: join(root, "packages", "web", "dist", "aireq") }),
   };
-  const commands = {
-    server: [
-      "--no-env-file",
-      "packages/server/src/production/entry-aireq.ts",
-      "--from-launcher",
-    ],
-    web: ["--no-env-file", "--bun", "run", "vite"],
+  // 部署字段只从本次解析结果传入，不能由父进程环境覆盖。
+  const parentEnv: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    const name = key.toUpperCase();
+    if (
+      name !== "PORT" &&
+      !Object.hasOwn(homeEnv, name) &&
+      (!name.startsWith("ZCODE_") || productionControls.includes(name))
+    ) {
+      parentEnv[key] = value;
+    }
+  }
+
+  const children = new Set<Bun.Subprocess>();
+  const exits: Promise<void>[] = [];
+  let stopping = false;
+  let shutdownSignal: NodeJS.Signals | undefined;
+  const stop = (signal: NodeJS.Signals = "SIGTERM") => {
+    stopping = true;
+    for (const child of children) child.kill(signal);
   };
-  const logger = new Logger({});
-  const abortController = new AbortController();
-  let firstChildFailure = false;
-  const reportChild = (
-    stage: "api-spawn" | "api-config-pipe" | "api-exit" | "web-spawn" | "web-exit",
+  const onSignal = (signal: NodeJS.Signals) => {
+    shutdownSignal = signal;
+    stop(signal);
+  };
+  const fail = (
+    stage: "api-spawn" | "api-config-pipe" | "web-spawn",
     error: unknown,
-    child: { pid?: number; exit?: number | null; signal?: NodeJS.Signals | null },
+    pid?: number,
   ) => {
-    if (firstChildFailure || abortController.signal.aborted) return;
-    firstChildFailure = true;
-    startup.write(stage, error, child);
-  };
-  startup.stage = "entry";
-  const { result } = createConcurrently(
-    [
-      { command: "server", name: `${instance}-server` },
-      ...(dev
-        ? [{ command: "web", name: `${instance}-web`, cwd: join(root, "packages", "web") }]
-        : []),
-    ],
-    {
-      cwd: root,
-      logger,
-      outputStream: process.stdout,
-      abortSignal: abortController.signal,
-      spawn: (command, spawnOptions) => {
-        const isServer = command === "server";
-        // concurrently 默认继承父进程环境；部署字段只从本次解析结果传入。
-        const env: NodeJS.ProcessEnv = isServer ? { ...serverEnv } : { ...webEnv };
-        for (const [key, value] of Object.entries(spawnOptions.env ?? {})) {
-          const name = key.toUpperCase();
-          if (
-            name !== "PORT" &&
-            !Object.hasOwn(homeEnv, name) &&
-            (!name.startsWith("ZCODE_") || productionControls.includes(name))
-          ) {
-            env[key] = value;
-          }
-        }
-        const child = spawn(process.execPath, commands[isServer ? "server" : "web"], {
-          ...spawnOptions,
-          env,
-        });
-        child.once("error", (error) => reportChild(isServer ? "api-spawn" : "web-spawn", error, child));
-        child.once("exit", (exit, signal) => {
-          reportChild(
-            isServer ? "api-exit" : "web-exit",
-            new StartupError("unexpected-child-exit", "启动的子进程退出"),
-            { pid: child.pid, exit, signal },
-          );
-        });
-        if (isServer) {
-          // 通过管道传递完整配置一次，后端不再读取可能已修改的文件。
-          const stdin = child.stdin!;
-          stdin.once("error", (error) => {
-            reportChild("api-config-pipe", error, child);
-            process.exitCode = 1;
-          });
-          child.once("spawn", () => stdin.end(JSON.stringify(launchConfig)));
-        }
-        return child;
-      },
-      controllers: [
-        new LogError({ logger }),
-        new LogOutput({ logger }),
-        new LogExit({ logger }),
-        new KillOnSignal({ process, abortController }),
-        new KillOthers({
-          logger,
-          abortController,
-          conditions: ["success", "failure"],
-          killSignal: undefined,
-        }),
-      ],
-    },
-  );
-  await result.catch(() => {
+    if (stopping) return;
+    startup.write(stage, error, { pid });
     process.exitCode = 1;
-  });
+    stop();
+  };
+  const spawnChild = <Input extends "pipe" | "ignore">(
+    kind: "api" | "web",
+    args: string[],
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+    stdin: Input,
+  ) => {
+    try {
+      const child = Bun.spawn([process.execPath, "--no-env-file", ...args], {
+        cwd,
+        env,
+        stdin,
+        stdout: "inherit",
+        stderr: "inherit",
+      });
+      children.add(child);
+      exits.push(
+        child.exited.then(
+          (code) => {
+            children.delete(child);
+            if (shutdownSignal !== "SIGINT" && (code !== 0 || child.signalCode))
+              process.exitCode = 1;
+            if (stopping) return;
+            startup.write(
+              `${kind}-exit`,
+              new StartupError("unexpected-child-exit", "启动的子进程退出"),
+              {
+                pid: child.pid,
+                exit: child.exitCode,
+                signal: child.signalCode,
+              },
+            );
+            stop();
+          },
+          (error) => {
+            children.delete(child);
+            fail(`${kind}-spawn`, error, child.pid);
+          },
+        ),
+      );
+      return child;
+    } catch (error) {
+      fail(`${kind}-spawn`, error);
+    }
+  };
+
+  startup.stage = "entry";
+  for (const signal of shutdownSignals) process.on(signal, onSignal);
+  try {
+    const api = spawnChild(
+      "api",
+      ["packages/server/src/production/entry-aireq.ts", "--from-launcher"],
+      root,
+      { ...parentEnv, ...serverEnv },
+      "pipe",
+    );
+    if (!api) return;
+    try {
+      // 通过管道传递完整配置一次，后端不再读取可能已修改的文件。
+      api.stdin.write(JSON.stringify(launchConfig));
+      await api.stdin.end();
+    } catch (error) {
+      fail("api-config-pipe", error, api.pid);
+    }
+    if (dev && !stopping) {
+      spawnChild(
+        "web",
+        ["dev.ts"],
+        join(root, "packages", "web"),
+        { ...parentEnv, ...webEnv },
+        "ignore",
+      );
+    }
+    await Promise.all(exits);
+  } finally {
+    for (const signal of shutdownSignals) process.off(signal, onSignal);
+  }
 }
 
 async function prepareDevelopment(deployment: Deployment) {

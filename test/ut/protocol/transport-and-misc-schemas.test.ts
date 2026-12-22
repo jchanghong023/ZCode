@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { z } from "zod";
 import {
   clientHelloSchema,
@@ -187,7 +187,7 @@ describe("hello / capabilities negotiation", () => {
 
   it("conversation subscribe params: legacy task ids bounded, workspace optional ref strict", () => {
     const base = { topic: "conversation/s1", connectionId: "c1", clientMode: "desktop-continuous" };
-    expect(v4ConversationSubscribeParamsSchema.parse(base)).toEqual(base);
+    expect(v4ConversationSubscribeParamsSchema.parse(base)).toEqual<typeof base>(base);
     expect(
       v4ConversationSubscribeParamsSchema.safeParse({
         ...base,
@@ -287,7 +287,7 @@ describe("hello / capabilities negotiation", () => {
       sentAt: 0,
       payload: { kind: "snapshot", snapshot: { v: 1 } },
     };
-    expect(schema.parse(good)).toEqual(good);
+    expect(schema.parse(good)).toEqual<typeof good>(good);
     expect(
       schema.safeParse({ ...good, payload: { kind: "deltas", deltas: [{ d: 1 }] } }).success,
     ).toBe(false);
@@ -357,7 +357,7 @@ describe("topic key roundtrips", () => {
         slashCommands: [],
       },
     };
-    expect(workspaceConfigSnapshotSchema.parse(snap)).toEqual(snap);
+    expect(workspaceConfigSnapshotSchema.parse(snap)).toEqual<typeof snap>(snap);
     expect(workspaceConfigSnapshotSchema.safeParse({ ...snap, protocolVersion: 2 }).success).toBe(
       false,
     );
@@ -587,7 +587,7 @@ describe("context composition contract", () => {
       freeTokens: null,
       categories: [category],
     };
-    expect(contextCompositionSchema.parse(composition)).toEqual(composition);
+    expect(contextCompositionSchema.parse(composition)).toEqual<typeof composition>(composition);
     expect(
       contextCompositionSchema.safeParse({ ...composition, tokenMethod: "exact" }).success,
     ).toBe(false);
@@ -632,7 +632,7 @@ describe("input prediction contract", () => {
       candidates: [{ text: " continue", confidence: 0.5 }],
       topConfidence: 0.5,
     };
-    expect(v4ConversationInputPredictionResultSchema.parse(result)).toEqual(result);
+    expect(v4ConversationInputPredictionResultSchema.parse(result)).toEqual<typeof result>(result);
     for (const text of ["", "   ", "a\nb", "x".repeat(41)]) {
       expect(
         v4ConversationInputPredictionResultSchema.safeParse({
@@ -694,7 +694,7 @@ describe("session data contracts", () => {
       failed: [{ code: "io" }],
       memory: [],
     };
-    expect(v4SessionDataPurgeResultSchema.parse(purge)).toEqual(purge);
+    expect(v4SessionDataPurgeResultSchema.parse(purge)).toEqual<typeof purge>(purge);
     expect(
       v4SessionDataPurgeResultSchema.safeParse({
         ...purge,
@@ -886,7 +886,7 @@ describe("workspace hook review payload consistency", () => {
   };
 
   it("consistent payload parses; each summary counter is independently enforced", () => {
-    expect(workspaceHookReviewRequestPayloadSchema.parse(payload)).toEqual(payload);
+    expect(workspaceHookReviewRequestPayloadSchema.parse(payload)).toEqual<typeof payload>(payload);
     expect(
       workspaceHookReviewRequestPayloadSchema.safeParse({
         ...payload,
@@ -946,7 +946,7 @@ describe("workspace hook review payload consistency", () => {
       settingsSection: "hooks",
       settingsScope: "workspace",
     };
-    expect(presentWorkspaceHookReviewRequestSchema.parse(present)).toEqual(present);
+    expect(presentWorkspaceHookReviewRequestSchema.parse(present)).toEqual<typeof present>(present);
     expect(
       presentWorkspaceHookReviewRequestSchema.safeParse({ ...present, settingsScope: "user" })
         .success,
@@ -1044,7 +1044,7 @@ describe("telemetry facts", () => {
       modelId: "m",
       durationMs: 10,
     };
-    expect(modelRequestMetricsFactSchema.parse(metrics)).toEqual(metrics);
+    expect(modelRequestMetricsFactSchema.parse(metrics)).toEqual<typeof metrics>(metrics);
     expect(modelRequestMetricsFactSchema.safeParse({ ...metrics, outputTokens: -1 }).success).toBe(
       false,
     );

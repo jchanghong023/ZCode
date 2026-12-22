@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { AIReqProposalWorkspace } from "../../../packages/ui/src/aireq/shell/AIReqProposalWorkspace.js";
 import { AIReqSidePaneTabs } from "../../../packages/ui/src/aireq/side-pane/AIReqSidePaneTabs.js";

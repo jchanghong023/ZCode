@@ -1,5 +1,5 @@
 // 修改配置（模型/思考档位/恢复默认/角色模型/实时切换门禁）：引擎端口以 mock 替代，不执行模型。
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "bun:test";
 import type { ModelLevelsView } from "@zcode/services";
 import type {
   ConversationTopicWireCandidate,

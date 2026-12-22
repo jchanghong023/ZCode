@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { prepareOriginalDiscussionDraft } from "../../../packages/ui/src/aireq/conversation/originalDiscussionDraft.js";
 import type { OriginalImage } from "../../../packages/shared/src/aireq-original.js";
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useRef } from "react";
 import { Pencil } from "lucide-react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import type { copyPreviewImage } from "../../../packages/ui/src/lib/copyPreviewImage.js";
 
 const mocks = vi.hoisted(() => ({

@@ -10,7 +10,7 @@ import {
   type CommandAck,
   type ConversationSnapshot,
 } from "@zcode/shared/zcode-protocol-v4";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import {
   connectDiscussionST,
   connectSTAt,
@@ -295,7 +295,7 @@ it("自由讨论不读取外部 OMP 历史；两工号共享团队会话，回�
 
         const changes: (string | undefined)[] = [];
         const notice = second.agent.onDynamicFreeDiscussionChanged()((event) => {
-          changes.push(event?.completedSessionId);
+          changes.push(event ? event.completedSessionId : undefined);
         });
         try {
           const runningAck = await active.send("sendText", { text: slowText });

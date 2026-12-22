@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { Workflow } from "lucide-react";
 import type { ToolCallListWorkflowRunsDisplay } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { ListWorkflowRunsToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/list-workflow-runs.js";

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type { ConversationTurnNavigatorHydrationResult } from "../../../packages/ui/src/v4/conversationTurnNavigatorHelpers.js";
 import {
   bottomButton,

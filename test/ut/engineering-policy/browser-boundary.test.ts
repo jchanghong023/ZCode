@@ -1,5 +1,5 @@
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import {
   browserBoundaryViolations,
   importDeclarationsOf,
@@ -247,6 +247,7 @@ describe("browserBoundaryViolations", () => {
 
   test("nodeEntrypoint specifiers and their subpaths are forbidden at runtime", async () => {
     await inTemp(async (cwd) => {
+      await put(cwd, "package.json", JSON.stringify({ workspaces: ["packages/*"] }));
       await put(
         cwd,
         "packages/server/package.json",
@@ -287,7 +288,7 @@ describe("browserBoundaryViolations", () => {
 
   test("browser package entrypoints become roots governed by the boundary", async () => {
     await inTemp(async (cwd) => {
-      await put(cwd, "pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+      await put(cwd, "package.json", JSON.stringify({ workspaces: ["packages/*"] }));
       await put(
         cwd,
         "packages/shared/package.json",
@@ -315,7 +316,7 @@ describe("browserBoundaryViolations", () => {
 
   test("wildcard browser package exports govern every matching file", async () => {
     await inTemp(async (cwd) => {
-      await put(cwd, "pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+      await put(cwd, "package.json", JSON.stringify({ workspaces: ["packages/*"] }));
       await put(
         cwd,
         "packages/shared/package.json",
@@ -344,7 +345,7 @@ describe("browserBoundaryViolations", () => {
 
   test("browser conditions select browser exports, never the node implementation", async () => {
     await inTemp(async (cwd) => {
-      await put(cwd, "pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+      await put(cwd, "package.json", JSON.stringify({ workspaces: ["packages/*"] }));
       await put(
         cwd,
         "packages/shared/package.json",
@@ -371,7 +372,7 @@ describe("browserBoundaryViolations", () => {
 
   test("a package exposing only a node condition resolves to nothing for the browser", async () => {
     await inTemp(async (cwd) => {
-      await put(cwd, "pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+      await put(cwd, "package.json", JSON.stringify({ workspaces: ["packages/*"] }));
       await put(
         cwd,
         "packages/shared/package.json",
@@ -394,7 +395,7 @@ describe("browserBoundaryViolations", () => {
 
   test("package imports (#) aliases of builtins are caught through the mapping", async () => {
     await inTemp(async (cwd) => {
-      await put(cwd, "pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+      await put(cwd, "package.json", JSON.stringify({ workspaces: ["packages/*"] }));
       await put(
         cwd,
         "packages/web/package.json",

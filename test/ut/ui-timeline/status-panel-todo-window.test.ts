@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { getStatusPanelTodoFocusWindow } from "../../../packages/ui/src/v4/ConversationStatusPanel.js";
 
 const items = (spec: string) =>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import {
   commandPayloadSchemas,
   V4_WIRE_PROTOCOL_VERSION,

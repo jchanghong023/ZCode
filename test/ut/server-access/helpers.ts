@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { expect } from "vitest";
+import { expect } from "bun:test";
 
 export const ALLOWLIST_HEADERS = ["账号", "工号", "中文名", "英文名", "昵称", "部门"] as const;
 

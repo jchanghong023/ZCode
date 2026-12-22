@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { ServiceCollection } from "@zcode/services";
 import { setServiceLogWriter, type ServiceLogLevel } from "@zcode/services/logger";
 import { AIREQ_ROLE_ADMINISTRATOR } from "@zcode/services/aireq";

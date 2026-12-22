@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { CreateWorkflowToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/create-workflow.js";
 import {
   buttonByLabel,

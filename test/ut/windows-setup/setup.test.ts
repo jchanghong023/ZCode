@@ -1,7 +1,7 @@
 import { copyFile, mkdir, mkdtemp, open, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { buildWindowsInstaller } from "../../../scripts/windows/setup.js";
 
 const windows = process.platform === "win32" && process.arch === "x64";

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ZCodePromptAttachment } from "@zcode/shared";
 import type { WebModelSelectionView } from "@zcode/services";
 import {
@@ -306,7 +306,7 @@ describe("uploadComposerAttachment mapping", () => {
       sourceKind: "document",
       messageCount: 3,
     } as never);
-    expect(ref).toEqual({
+    expect(ref).toEqual<unknown>({
       sourceKind: "document",
       messageCount: 3,
       ref: "/tmp/doc.pdf",

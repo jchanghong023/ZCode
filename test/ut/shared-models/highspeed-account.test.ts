@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   HIGHSPEED_CARD_EXPIRED_PROVIDER_ERROR_CODE,
   HIGHSPEED_DRAW_PROVIDER_IDS,
@@ -218,7 +218,7 @@ describe("account provider state schemas", () => {
       "credential-failed",
       "not-entitled",
     ]) {
-      expect(accountProviderUnavailableReasonSchema.parse(reason)).toBe(reason);
+      expect(accountProviderUnavailableReasonSchema.parse(reason)).toBe<typeof reason>(reason);
     }
     for (const bad of ["", "expired", "NOT-ENTITLED", "unauthorized", null, 3102]) {
       expect(accountProviderUnavailableReasonSchema.safeParse(bad).success, String(bad)).toBe(
@@ -243,7 +243,7 @@ describe("account provider state schemas", () => {
             mode,
             entitled: true,
           }),
-        ).toEqual({ type: "zhipu-account", accountType, mode, entitled: true });
+        ).toEqual<unknown>({ type: "zhipu-account", accountType, mode, entitled: true });
       }
     }
     const bad: unknown[] = [

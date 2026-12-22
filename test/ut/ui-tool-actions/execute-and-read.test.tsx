@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { ExecuteToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/execute.js";
 import type { CodeViewerSource } from "../../../packages/ui/src/lib/codeViewer.js";
 import {

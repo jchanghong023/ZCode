@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { WebModelSelectionView } from "../../../packages/services/src/index.js";
 import type { IServiceAccessor } from "../../../packages/services/src/index.js";
 import {

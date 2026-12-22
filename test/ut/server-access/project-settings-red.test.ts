@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "bun:test";
 import type { AIReqRemoteRepositoryInput } from "../../../packages/services/src/aireq/index.js";
 import { sharedPublicationPrefix } from "../../../packages/server/src/aireq/project-files.js";
 import {
@@ -402,7 +402,10 @@ describe("红区项目设置保存生效与持久化", () => {
         undefined,
         writable,
       ),
-      "无法准备项目工作目录，请检查服务端路径和写入权限。",
+      // Linux 在解析路径时即返回 ENOTDIR；Windows 到创建子目录时才失败。
+      process.platform === "win32"
+        ? "无法准备项目工作目录，请检查服务端路径和写入权限。"
+        : "无法访问项目工作目录，请检查服务端路径及权限。",
     );
     expect(readProjectSetting(projectB)).toEqual(before);
   });

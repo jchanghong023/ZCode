@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   COMMANDS_REQUIRING_BASE_REVISION,
   ROW_TARGETING_COMMANDS,
@@ -427,7 +427,7 @@ describe("commands/query schemas", () => {
         result: "unknown",
         turn,
       }).turn,
-    ).toEqual(turn);
+    ).toEqual<typeof turn>(turn);
     expect(
       commandQueryItemSchema.safeParse({
         key: { sessionId: null, commandId: "c" },

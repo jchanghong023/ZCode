@@ -2,26 +2,15 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import {
   noticesFileName,
   readVerifiedNotices,
-  thirdPartyNoticesVitePlugin,
+  webNotices,
 } from "../../../scripts/third-party-notices.mjs";
 
 const sha256 = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
-
-type PluginShape = {
-  name: string;
-  apply: string;
-  configResolved: (config: { base: string }) => void;
-  generateBundle: (this: { emitFile: (file: unknown) => void }) => Promise<void>;
-  transformIndexHtml: {
-    order: string;
-    handler: () => { tag: string; attrs: Record<string, string>; injectTo: string }[];
-  };
-};
 
 let root: string;
 beforeEach(async () => {
@@ -134,44 +123,21 @@ describe("readVerifiedNotices", () => {
 
   it("verifies an empty notices file with no registered inputs", async () => {
     const notices = await writeFixture({ notices: "" });
-    await expect(readVerifiedNotices(root)).resolves.toEqual(notices);
+    await expect(readVerifiedNotices(root)).resolves.toEqual<typeof notices>(notices);
     expect(notices.length).toBe(0);
   });
 });
 
-describe("thirdPartyNoticesVitePlugin", () => {
-  it("emits the notices asset verbatim and injects a license link under the resolved base", async () => {
+describe("webNotices", () => {
+  it("preserves the original bytes and links the root license asset", async () => {
     const notices = await writeFixture({ notices: "exact original bytes\n" });
-    const plugin = thirdPartyNoticesVitePlugin(root) as unknown as PluginShape;
-    expect(plugin.name).toBe("zcode-third-party-notices");
-    expect(plugin.apply).toBe("build");
-    plugin.configResolved({ base: "/aireq/" });
-    const tags = plugin.transformIndexHtml.handler();
-    expect(tags).toEqual([
-      {
-        tag: "link",
-        attrs: { rel: "license", href: `/aireq/${noticesFileName}` },
-        injectTo: "head",
-      },
-    ]);
-    const emitted: unknown[] = [];
-    await plugin.generateBundle.call({ emitFile: (file: unknown) => emitted.push(file) });
-    expect(emitted).toEqual([{ type: "asset", fileName: noticesFileName, source: notices }]);
-  });
-
-  it("uses the default base '/' before configResolved runs", async () => {
-    await writeFixture({});
-    const plugin = thirdPartyNoticesVitePlugin(root) as unknown as PluginShape;
-    const tags = plugin.transformIndexHtml.handler();
-    expect(tags[0]?.attrs.href).toBe(`/${noticesFileName}`);
+    const asset = await webNotices(root);
+    expect(asset.fileName).toBe(noticesFileName);
+    expect(asset.bytes.equals(notices)).toBe(true);
+    expect(asset.link).toBe(`<link rel="license" href="/${noticesFileName}">`);
   });
 
   it("fails the bundle instead of emitting an empty asset when notices are absent", async () => {
-    const plugin = thirdPartyNoticesVitePlugin(root) as unknown as PluginShape;
-    const emitted: unknown[] = [];
-    await expect(
-      plugin.generateBundle.call({ emitFile: (file: unknown) => emitted.push(file) }),
-    ).rejects.toThrowError(/ENOENT/);
-    expect(emitted).toEqual([]);
+    await expect(webNotices(root)).rejects.toThrowError(/ENOENT/);
   });
 });

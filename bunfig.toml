@@ -1,0 +1,6 @@
+[install]
+linker = "hoisted"
+
+[test]
+coverageReporter = ["lcov"]
+coverageDir = ".tmp/ut-coverage"

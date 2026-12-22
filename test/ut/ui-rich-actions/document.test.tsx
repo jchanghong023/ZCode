@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type { IServiceAccessor } from "../../../packages/services/src/index.js";
 import { UI_MESSAGES } from "../../../packages/ui/src/i18n/localeMessages.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "../../../packages/ui/src/lib/codePreviewSettings.js";
@@ -147,7 +147,7 @@ it("静态阅读器保留图文混排、两图画廊和工作区图片，只有�
     container.querySelector('[role="status"][title]')?.getAttribute("title")?.replaceAll("\\", "/"),
   ).toBe("F:/project/assets/layout.png");
   await flushAsync();
-  expect(readMediaPreview.mock.calls).toEqual([
+  expect(readMediaPreview.mock.calls).toEqual<unknown>([
     [{ path: expect.stringMatching(/assets[/\\]layout\.png$/) }],
   ]);
   const local = container.querySelector<HTMLImageElement>('img[alt="Local"]')!;

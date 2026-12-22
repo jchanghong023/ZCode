@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type MutableRefObject } from "react";
 import type * as ReactModule from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { TooltipProvider } from "../../../packages/ui/src/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ModelSelection } from "../../../packages/shared/src/index.js";
 import type { ModelSelectionRead } from "../../../packages/ui/src/hooks/useModelSelectionView.js";
 import {

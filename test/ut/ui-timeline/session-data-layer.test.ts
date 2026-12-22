@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { conversationTopic } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { SessionDataLayer } from "../../../packages/ui/src/v4/sessionDataLayer.js";
 import type { ConversationTransport } from "../../../packages/ui/src/v4/transport.js";

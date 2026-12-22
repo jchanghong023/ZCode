@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { vi } from "vitest";
+import { vi } from "bun:test";
 import type { CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import type { ZCodeAgentConversationCommandParams } from "../../../packages/services/src/zcode-agent/zcodeAgent.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";

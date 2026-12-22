@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import type { ConversationTopicFrame } from "@zcode/shared/zcode-protocol-v4";
 import type { AgentConnection } from "../../../packages/web/src/chat/useAgentConnection.js";
 import { useConversation } from "../../../packages/web/src/chat/useConversation.js";
@@ -9,18 +9,23 @@ import { actCall, deferred, flush, renderHook } from "../web/harness.js";
 
 const target = { workspacePath: "/project", workspaceIdentity: "project:one", sessionId: "sess-1" };
 const nextTarget = { ...target, sessionId: "sess-2" };
+let unmount: (() => void) | undefined;
 
 function mount(connection: AgentConnection) {
   const view = renderHook(
     (selected: typeof target) => useConversation(connection, selected),
     target,
   );
-  onTestFinished(view.unmount);
+  unmount = view.unmount;
   return view;
 }
 
 beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  unmount?.();
+  unmount = undefined;
+  vi.unstubAllGlobals();
+});
 
 it("旧会话订阅拒绝不会遮盖随后已就绪的会话", async () => {
   const fake = makeFakeConnection();

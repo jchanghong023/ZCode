@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import {
   buttonByLabel,
   click,
@@ -37,10 +37,10 @@ describe("fallback record disclosure", () => {
       if (keys.length) {
         expect(
           Array.from(details?.querySelectorAll("dt") ?? [], (term) => term.textContent),
-        ).toEqual(keys);
+        ).toEqual<typeof keys>(keys);
         expect(
           Array.from(details?.querySelectorAll("dd") ?? [], (definition) => definition.textContent),
-        ).toEqual(values);
+        ).toEqual<typeof values>(values);
       } else {
         expect(details?.querySelector("pre")?.textContent).toBe(payload);
       }

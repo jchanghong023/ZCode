@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { getPlainTextPatchPreview } from "../../../packages/ui/src/lib/patchDiffPreview.js";
 import {
   buildUnifiedDiff,

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import {
   loadDeployment,
   parseDeploymentArgs,
@@ -217,14 +217,18 @@ it("保存拒绝家庭区端口冲突、外部交换目录及无效工作目录"
 });
 
 it("公司配置保持工具、日志和 OMP Profile 路径语义，不为云龙失败切换离线云龙", async () => {
-  const args = ["--root", join(root, "company product")];
+  const productRoot = join(root, "company product");
+  const args = ["--root", productRoot];
   const base = join(root, "program");
+  // This case edits an existing company configuration, not the first-launch hard-link fixture.
+  await mkdir(productRoot);
+  await writeFile(join(productRoot, "aireq.yaml"), "product: aireq\nmode: company\nzone: yellow\n");
   const candidate = "product: aireq\nmode: company\nzone: yellow\ntransferTool: ../tool/client\ntransferLog: transfer/report.log\n";
   const saved = await saveDeploymentConfig(args, "prod", base, candidate);
   expect(saved).toMatchObject({
     cloud: "real",
     transferTool: join(root, "tool", "client"),
-    transferLog: join(root, "company product", "transfer", "report.log"),
+    transferLog: join(productRoot, "transfer", "report.log"),
   });
   await saveDeploymentConfig(args, "prod", base, `${candidate}useClouddragon: false\n`);
   expect((await resolveDeployment(args, "prod", base)).cloud).toBe("disabled");

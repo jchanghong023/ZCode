@@ -8,7 +8,7 @@ import {
   type ToolResultDisplay,
 } from "@zcode/shared/zcode-protocol-v4";
 import JSZip from "jszip";
-import { expect } from "vitest";
+import { expect } from "bun:test";
 import { unique, waitUntil, type DiscussionSTClient } from "./client.js";
 import { discussionFixtureResult } from "./free-discussion-sdk.js";
 import { initializeNative, requireAccepted, type NativeSession } from "./native.js";

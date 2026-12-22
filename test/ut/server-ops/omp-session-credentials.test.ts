@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { createOmpSessionWithCredentials } from "../../../packages/server/src/production/omp-session-credentials.js";
 import type {
   OmpRoleSettings,

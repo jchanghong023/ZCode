@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { digestValue } from "../../../packages/server/src/aireq/content-digest.js";
 import type { CloudDragonRequirement } from "../../../packages/server/src/aireq/clouddragon.js";
 import {

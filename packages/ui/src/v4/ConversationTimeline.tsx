@@ -1,4 +1,4 @@
-/* oxlint-disable eslint(max-lines) -- ConversationTimeline 集中承载虚拟滚动、滚动锚定与历史分页；拆散会让同一滚动状态跨文件传递。 */
+/* eslint-disable max-lines -- ConversationTimeline 集中承载虚拟滚动、滚动锚定与历史分页；拆散会让同一滚动状态跨文件传递。 */
 import {
   Component,
   lazy,

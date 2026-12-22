@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "bun:test";
 import { saveBrowserFile } from "../../../packages/web/src/platform/saveBrowserFile.js";
 
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;

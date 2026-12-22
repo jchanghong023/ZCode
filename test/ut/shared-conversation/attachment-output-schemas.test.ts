@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { attachmentSourceKindSchema } from "../../../packages/shared/src/attachment-source.js";
 import { executionOutputPreviewSchema } from "../../../packages/shared/src/execution-output-preview.js";
 import { bashOutputDisplaySchema } from "../../../packages/shared/src/bash-output-display.js";

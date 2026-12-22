@@ -1,0 +1,15 @@
+{
+  "files": [],
+  "compilerOptions": {
+    "paths": { "@/*": ["./packages/ui/src/*"] }
+  },
+  "references": [
+    { "path": "./packages/rpc" },
+    { "path": "./packages/shared" },
+    { "path": "./packages/services" },
+    { "path": "./packages/client" },
+    { "path": "./packages/server" },
+    { "path": "./packages/ui" },
+    { "path": "./packages/web" }
+  ]
+}

@@ -1,7 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AIREQ_ROLE_ADMINISTRATOR, aireqMaterialPath } from "@zcode/services/aireq";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { interruptOfflineYunlong } from "../offline-yunlong.js";
 import { sdkFixture } from "./chat-file-fixture.js";
 import { connectSTAt, unique, waitUntil } from "./client.js";

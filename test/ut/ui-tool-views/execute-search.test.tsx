@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { ExecuteToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/execute.js";
 import { ExecuteCommand } from "../../../packages/ui/src/ToolCallBlocks/renderers/ExecuteCommand.js";
 import { ExecuteOutput } from "../../../packages/ui/src/ToolCallBlocks/renderers/ExecuteOutput.js";

@@ -2,11 +2,13 @@
   "schemaVersion": 1,
   "inputHashEncoding": "UTF-8 with CRLF normalized to LF; notice and source snapshot hashes remain byte-exact",
   "scope": "Production dependency union across the current Web workspace projects and copied source/assets; not a certification of all licensing obligations.",
-  "noticesSha256": "6be1ec67985aaba1c0fbd2562cf69ed728e5a476ef03cf4e5a76088f9db92354",
+  "noticesSha256": "fa41816f5ee8d413c8a9074778153a4461f847eddc9cc398ce70e1a129d9b857",
   "inputs": {
-    "package.json": "2f064c21949fcebcf1abdd1c508cb0b46b63173f13361394e44fe8522c922ca8",
-    "packages/client/package.json": "b5e97bfae3d8ca1a461e1f2c611b8901a624ef1adfc14ef7098b44e535781401",
-    "packages/rpc/package.json": "023aa2739464bc39f6b166c05ff75848904161248f44409a131e00ce9b8ef1c5",
+    "bun.lock": "5ab959cc43b8955df7bc22c949937d6b667c904b1a6184b5f987e37bc74c1cb0",
+    "bunfig.toml": "570aa05816cbebe80bfd6651d06013ad4fee0802acaf4f4bb12a878601d3a0c9",
+    "package.json": "9d72f0e32a0ef5343db2adda26a6c000e9453acc06764051a65648b1bae49ce5",
+    "packages/client/package.json": "d742815033e3aeaf91e8bdbdd9988ce779cb2f15ca1b6a7d67edc8f38733dc68",
+    "packages/rpc/package.json": "ea47d677cdfcb6514ff754a917c440d7e4a713a332e0849316b9e2c4f5e7419f",
     "packages/rpc/src/buffer.ts": "6bc6a44e6abd088f72d57616d9556d78ce078b6f3813bf75402dde386781492c",
     "packages/rpc/src/channelClient.ts": "201ada79faa8c63b8cf48ce7caa237c23e064ccfde71d9016a32ea9dc84eed3a",
     "packages/rpc/src/channels.shared.ts": "b258b76cf9bd792b117b0dc4c1ef7a4ee1e7245ab878c5c7ffe07b33a07c3bf6",
@@ -18,11 +20,11 @@
     "packages/rpc/src/protocol.ts": "1067d64ecbc991b8fc1433552b67d290dc62712dbadc8b5953f3681c1002a73e",
     "packages/rpc/src/proxy-channel.ts": "573e13174984d64044545eea5938c6caf07c07f25dc4c33d5fe5ee101fb5bd8f",
     "packages/rpc/src/serialization.ts": "e00d03ae1271122441ca95082027095b33392d0b8400c6d8eeb2bf1faaa25286",
-    "packages/server/package.json": "7ba24b7b007479630e4074c767258883dc66d8cad00fad77598fd4a907b1b494",
-    "packages/services/package.json": "99454ed028f20dbc232cc8c170a208b62d835e85d524082a971ee3f46157b513",
-    "packages/shared/package.json": "8d84500772514255fc3f6be02073d305dd87259d6c9ba342acbe31a68188c094",
+    "packages/server/package.json": "2de89ae2095b806ac4ac3d3467102d4135fe25c3910eb2bf612963f174c3c545",
+    "packages/services/package.json": "57f465291b32b334beb43a3ceb7d99a96555e7fdb4dbbbf86347cea3d6268d8e",
+    "packages/shared/package.json": "7ff05da1ae2d777c5a1c296cb1e7964dfb875cb050198d047e35c769a4f8dde9",
     "packages/shared/src/zcode-protocol-v4/wire-codec.ts": "ac2494a3acc795c809c94ee9393f50271a9c2a0fd33813459e5ab93842ceef75",
-    "packages/ui/package.json": "51d8c0b546b6cc73f4d6e97b268356967c3505c445b91f55bb9dfdbb5c0fcef3",
+    "packages/ui/package.json": "03fabf65eba67dff57093f6e4fe55ba3bc9f06a743303bb7315a9ef11d9ac4ce",
     "packages/ui/src/components/ai-elements/attachments.tsx": "d3cf462d036982e14f5375956c2921c3294d164156332276bcf5b13111a3c6dd",
     "packages/ui/src/components/ai-elements/canvas.tsx": "92ed61b951964ff3380d62b5547f112fa1507cf9f1d4b191613bd1c844014980",
     "packages/ui/src/components/ai-elements/chat-loading.tsx": "ad7cf0a13118ab2300f79a2423e3f92b23f92a023e700a7f51b192b5ef8c45d4",
@@ -80,13 +82,10 @@
     "packages/ui/src/components/ui/ZCodeAboutLogo.tsx": "1e5b7c2e8a9dc98a3c597cbe34122521319eaeb89825e4c41641e77715d1407a",
     "packages/ui/src/lib/builtinSkillI18n.ts": "e89e0f82434080e59ecbdd873ea249d0fdd5b31ce0987867f44dc96c2b3e3623",
     "packages/ui/src/styles.css": "46f00a9fe816af3ef20105b1a52ff0878446bf7583f24abb393f39deb30e2fb1",
-    "packages/web/package.json": "8506ab2c9b62911780e933437a5884d3995d0f4b986a6194b225dc0398a5b78c",
+    "packages/web/package.json": "b41fe9959c1fc5f494491053f8e5ddc7be277bf711fafc58ca6e24939cc33f45",
     "patches/@radix-ui__react-collapsible@1.1.12.patch": "4b7b3781f603e111bb33aef9c4b1694ac9bacd3dff47692606de9876d4631164",
     "patches/@radix-ui__react-menu@2.1.16.patch": "4b05eae73074149ac453ee047d9f48707df7d5c9ddedeab8d514f9b9fa097a6c",
     "patches/@uiw__react-markdown-preview@5.2.1.patch": "79d04ab069523aa06ca6a578a55abc0e21fb9799493aef2429500dcbf3c06466",
-    "patches/vite@8.0.8.patch": "b601470892c4a2dc66aca580e81c6a3a43b3d121d07ad6d808012459357bc5af",
-    "pnpm-lock.yaml": "71d150611000c1b4ff8e4e00145fa5ea3fa78c2104f35d6aefd0cd6afb596be2",
-    "pnpm-workspace.yaml": "0c90ae993f7c8dc4d683f979a12538fc128b2f086dd866b69deb03c78680f7cc",
     "scripts/license-texts/Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "third-party/copied-components.json": "5e0dd7f5a5efdff7bc1820d2e573d95a48e286b2028ba70718536f421abf2b73",
     "third-party/npm-overrides.json": "286fe7c7dac791c4a40c0a83b8ec3c0d03c1a3ec9af924dab159845f0ba7b7f2",
@@ -1643,6 +1642,30 @@
       ]
     },
     {
+      "name": "@tanstack/react-virtual",
+      "version": "3.13.23",
+      "license": "MIT",
+      "repository": "git+https://github.com/TanStack/virtual.git",
+      "notices": [
+        {
+          "member": "LICENSE",
+          "sha256": "a405ee70c632bb938acb7ac5f210e814409b3760ea9d2329d8ed8ffcfd11a0e7"
+        }
+      ]
+    },
+    {
+      "name": "@tanstack/virtual-core",
+      "version": "3.13.23",
+      "license": "MIT",
+      "repository": "git+https://github.com/TanStack/virtual.git",
+      "notices": [
+        {
+          "member": "LICENSE",
+          "sha256": "a405ee70c632bb938acb7ac5f210e814409b3760ea9d2329d8ed8ffcfd11a0e7"
+        }
+      ]
+    },
+    {
       "name": "@types/d3-array",
       "version": "3.2.2",
       "license": "MIT",
@@ -2125,18 +2148,6 @@
     {
       "name": "@types/prismjs",
       "version": "1.26.6",
-      "license": "MIT",
-      "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped.git",
-      "notices": [
-        {
-          "member": "LICENSE",
-          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
-        }
-      ]
-    },
-    {
-      "name": "@types/react-dom",
-      "version": "19.2.3",
       "license": "MIT",
       "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped.git",
       "notices": [
@@ -9359,11 +9370,6 @@
       "package": "@uiw/react-markdown-preview@5.2.1",
       "file": "patches/@uiw__react-markdown-preview@5.2.1.patch",
       "sha256": "79d04ab069523aa06ca6a578a55abc0e21fb9799493aef2429500dcbf3c06466"
-    },
-    {
-      "package": "vite@8.0.8",
-      "file": "patches/vite@8.0.8.patch",
-      "sha256": "b601470892c4a2dc66aca580e81c6a3a43b3d121d07ad6d808012459357bc5af"
     }
   ],
   "exceptions": [

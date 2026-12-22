@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import {
   Tooltip,
@@ -359,7 +359,7 @@ describe("ScrollFadeViewport", () => {
     expect(container.textContent).toContain("第一段");
     expect(container.textContent).toContain("第二段");
     await settle();
-    expect(node).toBe(container.querySelector("[data-scroll-mask]"));
+    expect(node).toBe<unknown>(container.querySelector("[data-scroll-mask]"));
   });
 });
 

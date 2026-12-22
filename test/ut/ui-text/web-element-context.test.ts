@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { parsePromptWebElementContexts } from "../../../packages/ui/src/lib/webElementContext.js";
 
 const scope = { workspacePath: "/project", workspaceIdentity: "project-42" };

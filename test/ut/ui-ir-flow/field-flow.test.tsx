@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import type {
   AIReqEditableRequirementField,
   AIReqRequirementEditReceipt,
@@ -70,7 +70,7 @@ it("关联责任人加入目录账号时原样保留云龙历史对象，单独�
   await waitFor(() => expect(container.querySelector("form")).not.toBeNull());
   const picker = buttonByLabel(container, field.label);
   click(picker);
-  await waitFor(() => expect(option("Li Si")).toBeTruthy(), 100);
+  await waitFor(() => expect(option("Li Si")).toBeTruthy());
   click(option("Li Si"));
   click(picker);
   click(buttonByText(container, "Save"));

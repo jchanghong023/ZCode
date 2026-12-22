@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { v4AttachmentBeginParamsSchema } from "@zcode/shared/zcode-protocol-v4";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import {
   ATTACHMENT_UPLOAD_CHUNK_BYTES,
   uploadAttachmentTransaction,
@@ -87,7 +87,7 @@ describe("frontend attachment upload transaction", () => {
     });
     const chunks = service.attachmentChunkV4.mock.calls.map(([chunk]) => chunk);
     expect(chunks.map((chunk) => chunk.chunkIndex)).toEqual([0, 1]);
-    // 原因：Vitest 的 toEqual 对大 Buffer 会逐元素递归比较并复制条目数组，
+    // 原因：Bun 的 toEqual 对大 Buffer 会逐元素递归比较并复制条目数组，
     // 384 KiB 数据会耗时数分钟；字节序一致性用原生 Buffer.compare 断言即可。
     expect(
       Buffer.compare(

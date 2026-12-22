@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   activatePaneTab,
   closePaneTab,
@@ -34,7 +34,7 @@ describe("AIReq side pane tab transitions", () => {
   it("reuses an existing target in place and refreshes its content", () => {
     const state = pane("history");
     const original = structuredClone(state);
-    expect(activatePaneTab(state, { id: "report", title: "更新后的报告" })).toEqual({
+    expect(activatePaneTab(state, { id: "report", title: "更新后的报告" })).toEqual<unknown>({
       tabs: [state.tabs[0], { id: "report", title: "更新后的报告" }, state.tabs[2]],
       activeTabId: "report",
     });

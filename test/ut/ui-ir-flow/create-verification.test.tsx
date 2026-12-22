@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import { AIReqCreateRequirementDialog } from "../../../packages/ui/src/aireq/proposals/AIReqCreateRequirementDialog.js";
 import type { AIReqWorkflowView } from "../../../packages/ui/src/aireq/contract.js";
 import {

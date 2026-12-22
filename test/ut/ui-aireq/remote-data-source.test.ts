@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import type { IServiceAccessor } from "../../../packages/services/src/index.js";
 import {
   AIREQ_CONTRACT_VERSION,
@@ -207,8 +207,8 @@ describe("AIReq frontend data source", () => {
     remote.call.mockResolvedValueOnce(receipt).mockResolvedValueOnce(later);
     const source = await createRemoteAIReqDataSource(remote.services, identity);
     try {
-      await expect(source.syncRequirementList()).resolves.toEqual(receipt);
-      await expect(source.readHandoffStatus()).resolves.toEqual(later);
+      await expect(source.syncRequirementList()).resolves.toEqual<typeof receipt>(receipt);
+      await expect(source.readHandoffStatus()).resolves.toEqual<typeof later>(later);
       expect(remote.call.mock.calls).toEqual([
         [identity, "proposals.syncToRedZone", []],
         [identity, "handoff.readStatus", []],
@@ -276,11 +276,11 @@ describe("AIReq frontend data source", () => {
     try {
       const firstView = await source.readWorkflow(first);
       expect(source.resolveWorkspace(firstView, first)).toEqual(workspace("project-a"));
-      expect(source.resolveWorkspace(firstView, second)).toEqual(unavailable);
+      expect(source.resolveWorkspace(firstView, second)).toEqual<typeof unavailable>(unavailable);
 
       const secondView = await source.readWorkflow(second);
       expect(source.resolveWorkspace(secondView, second)).toEqual(workspace("project-a"));
-      expect(source.resolveWorkspace(secondView, otherProject)).toEqual(unavailable);
+      expect(source.resolveWorkspace(secondView, otherProject)).toEqual<typeof unavailable>(unavailable);
 
       const otherView = await source.readWorkflow(otherProject);
       expect(source.resolveWorkspace(otherView, otherProject)).toEqual(workspace("project-b"));

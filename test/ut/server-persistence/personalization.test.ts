@@ -1,5 +1,5 @@
 import { USER_INSTRUCTIONS_MAX_BYTES } from "@zcode/shared";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import {
   readAgentPrompt,
   readAgentPrompts,

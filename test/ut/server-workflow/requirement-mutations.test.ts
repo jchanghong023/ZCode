@@ -3,7 +3,7 @@ import type {
   AIReqDeleteRequirementInput,
   AIReqRequirementFieldChange,
 } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "bun:test";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import {
   clearRequirementMutation,
@@ -228,8 +228,8 @@ it("同一需求删除并发时第二次被拒绝，待删除完成回执可重�
   expect(cloud.deleteCloudDragonRequirement).toHaveBeenCalledTimes(1);
 
   gate.resolve({ status: "confirmed" });
-  await expect(pending).resolves.toEqual({ status: "confirmed" });
-  await expect(service.call(DEV, "requirements.delete", [first])).resolves.toEqual({
+  await expect(pending).resolves.toEqual<unknown>({ status: "confirmed" });
+  await expect(service.call(DEV, "requirements.delete", [first])).resolves.toEqual<unknown>({
     status: "confirmed",
   });
   expect(cloud.deleteCloudDragonRequirement).toHaveBeenCalledTimes(1);

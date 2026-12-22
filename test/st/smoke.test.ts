@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { AIREQ_CONTRACT_VERSION, IAIReqService } from "@zcode/services/aireq";
+import { describe, expect, it } from "bun:test";
+import { AIREQ_CONTRACT_VERSION, IAIReqService, type AIReqWorkspace } from "@zcode/services/aireq";
 import { connectST, stFetch, unique, waitUntil, wsUrl } from "./client.js";
 import { config } from "./config.js";
 
@@ -23,7 +23,7 @@ describe("ST service readiness and connection boundary", () => {
         const remote = await c.read();
         expect(bootstrap).not.toHaveProperty("initialSelection");
         for (const projectId of Object.keys(bootstrap.projects.workspaces)) {
-          expect((await c.read({ projectId })).workspace).toEqual(
+          expect<AIReqWorkspace | undefined>((await c.read({ projectId })).workspace).toEqual(
             bootstrap.projects.workspaces[projectId],
           );
         }

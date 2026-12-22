@@ -1,5 +1,5 @@
 import { act } from "react";
-import { onTestFinished } from "vitest";
+import { onTestFinished } from "bun:test";
 import type { ConversationRow } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import {
   ConversationTimeline,

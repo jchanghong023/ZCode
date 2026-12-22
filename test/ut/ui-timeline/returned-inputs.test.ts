@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import type { ReturnedConversationInput } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { useReturnedConversationInputs } from "../../../packages/ui/src/v4/useReturnedConversationInputs.js";
 

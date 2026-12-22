@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { flushSync } from "react-dom";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { logger } from "../../../packages/ui/src/logger.js";
 import {
   bottomButton,

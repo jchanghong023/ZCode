@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { WebModelSelectionView } from "../../../packages/services/src/model-provider/providerFacadeServices.js";
 import { BUILTIN_MODEL_PROVIDER_IDS as providers } from "../../../packages/shared/src/model-provider-types.js";
 import { buildComposerPlanGroups } from "../../../packages/ui/src/lib/composerPlanGroups.js";

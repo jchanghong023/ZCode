@@ -13,7 +13,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import {
   openNativeReviewJournal,
   runNativeReview,
@@ -239,7 +239,7 @@ describe("openNativeReviewJournal", () => {
       expect(result?.manager.getHeader()).toEqual(header);
       expect(result?.revision).toBe(Math.trunc((await stat(child)).mtimeMs));
       const options = { throwIfMissing: true, readOnly: true, suppressBreadcrumb: true };
-      expect(read.mock.calls).toEqual([
+      expect(read.mock.calls).toEqual<unknown>([
         [parent.file, undefined, undefined, options],
         [child, undefined, undefined, options],
       ]);

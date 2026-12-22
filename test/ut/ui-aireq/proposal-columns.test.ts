@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import type { AIReqRequirementGroup } from "../../../packages/services/src/aireq/index.js";
 import {
   compareProposalValues,

@@ -1,6 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type {
   ConversationTopicWireCandidate,
 } from "@zcode/shared/zcode-protocol-v4";
@@ -17,7 +17,7 @@ async function fixture(
     catalogueUnavailable?: boolean;
   } = {},
 ) {
-  const { root, cwd, store, sdk, engine, journal } = await engineHarness();
+  const { root, cwd, store, trackStore, sdk, engine, journal } = await engineHarness();
   const workspace = workspaceRefOf({ workspacePath: cwd });
   // Local skill-discovery boundary only; real OMP configuration failure is exercised separately.
   if (!options.catalogueUnavailable) engine.skills = async () => [];
@@ -34,8 +34,7 @@ async function fixture(
     const data = join(root, "recovered");
     await mkdir(data);
     store.db.query("VACUUM INTO ?").run(join(data, "aireq.sqlite"));
-    const recovered = new ProductionStore("yellow", data, store.exchange);
-    onTestFinished(() => recovered.db.close());
+    const recovered = trackStore(new ProductionStore("yellow", data, store.exchange));
     return start(recovered, new OmpEngine(sdk, recovered));
   }
   function command(commandId: string, sessionId: string | null, payload: unknown): Envelope {

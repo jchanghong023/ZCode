@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { WorkflowCompletionCard } from "../../../packages/ui/src/components/workflow-timeline/WorkflowCompletionCard.js";
 import type { WorkflowCompletionArtifact } from "../../../packages/ui/src/components/workflow-timeline/WorkflowArtifactTile.js";
 import { render } from "../support/render.js";

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import {
   createEmployeeEntry,
   EMPLOYEE_ENTRY_STORAGE_KEY,

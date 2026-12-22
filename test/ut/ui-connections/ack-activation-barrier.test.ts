@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { createAckActivationBarrier } from "../../../packages/ui/src/v4/ackActivationBarrier.js";
 
 interface Frame {

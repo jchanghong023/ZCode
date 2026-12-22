@@ -390,7 +390,7 @@ export async function expectRetiredAgentRpc(
 export async function waitUntil<T>(
   label: string,
   read: () => Promise<T>,
-  accept: (value: T) => boolean,
+  accept: (value: NoInfer<T>) => boolean,
   timeoutMs = config.timeoutMs,
 ): Promise<T> {
   const end = Date.now() + timeoutMs;

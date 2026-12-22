@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { RecentChatDirectory, RecentChatSession } from "@zcode/client/aireq";
 import { ChatLocalResult } from "../../../packages/web/src/chat/ChatLocalResult.js";
 import { ChatRecentSessionGroups } from "../../../packages/web/src/chat/ChatRecentSessionGroups.js";

@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { OmpDocumentModeLease } from "../../../packages/server/src/production/omp-discussion-turn.js";
 import { projectTranscript } from "../../../packages/server/src/production/omp-transcript.js";
 import type { OmpTranscriptMessage } from "../../../packages/server/src/production/omp-transcript-tools.js";

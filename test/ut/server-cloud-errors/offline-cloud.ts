@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { vi } from "bun:test";
 import type { CloudDragonRequirement } from "../../../packages/server/src/aireq/clouddragon.js";
 import { IR, PROJECT } from "../server-workflow/harness.js";
 

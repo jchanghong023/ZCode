@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { setupCloudCatalogue } from "../engineering/clouddragon-fixture.js";
 
 const ir = "IR20990101000001";

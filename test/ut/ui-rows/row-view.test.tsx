@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "bun:test";
 import type { ConversationRow } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { ServiceProvider } from "../../../packages/ui/src/hooks/useServices.js";
 import type { IServiceAccessor } from "@zcode/services";

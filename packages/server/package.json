@@ -7,8 +7,8 @@
   },
   "scripts": {
     "build": "bun build --target=bun --outfile=dist/aireq.js ./src/production/entry-aireq.ts",
-    "lint": "bun --bun run oxlint",
-    "lint:fix": "bun --bun run oxlint --fix"
+    "lint": "bun lint --no-script",
+    "lint:fix": "bun lint --no-script --fix"
   },
   "dependencies": {
     "@zcode/rpc": "workspace:*",
@@ -22,8 +22,7 @@
     "zod": "4.6.5"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.4",
-    "@types/node": "^25.5.0",
-    "typescript": "^6.0.2"
+    "@types/bun": "1.5.0",
+    "@types/node": "^25.5.0"
   }
 }

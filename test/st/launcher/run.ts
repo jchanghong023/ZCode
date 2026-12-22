@@ -1,27 +1,35 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import { selectStLaunchMode } from "../launch-options.js";
 import { childExitCode, stopManagedChild, withManagedStBackends } from "./backend.js";
 
-const args = process.argv.slice(2);
+const args = process.argv
+  .slice(2)
+  .map((arg) => arg.replace(/^--testNamePattern(?==|$)/, "--test-name-pattern"));
 const flags = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
 
-async function runVitest(env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<number> {
+async function runSt(env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<number> {
+  await mkdir(".tmp", { recursive: true });
   signal?.throwIfAborted();
   const child = spawn(
     process.execPath,
     [
-      "--bun",
-      "./node_modules/vitest/vitest.mjs",
-      "run",
-      "--project",
-      "st",
-      "--bail=0",
-      "--reporter=default",
-      "--reporter=json",
-      "--outputFile.json=.tmp/st.json",
+      "test",
+      "--config=test/st/bunfig.toml",
+      "--tsconfig-override=test/st/tsconfig.json",
+      `--timeout=${Number(env.ST_TIMEOUT_MS) || 120_000}`,
+      "--reporter=junit",
+      "--reporter-outfile=.tmp/st.xml",
       ...args,
+      "--parallel=1",
+      "--max-concurrency=1",
     ],
-    { env, stdio: "inherit", detached: signal !== undefined && process.platform !== "win32" },
+    {
+      env: { ...env, ST_RUN_ID: randomUUID() },
+      stdio: "inherit",
+      detached: signal !== undefined && process.platform !== "win32",
+    },
   );
   const exited = childExitCode(child);
   let stopping: Promise<void> | undefined;
@@ -38,12 +46,15 @@ async function runVitest(env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<
 }
 
 async function main(): Promise<number> {
-  const mode = selectStLaunchMode(process.env);
-  if (
-    mode === "external" ||
-    flags.some((arg) => ["--help", "-h", "--version", "-v"].includes(arg))
-  ) {
-    return runVitest(process.env);
+  if (flags.some((arg) => arg === "--version" || arg === "-v")) {
+    console.log(Bun.version);
+    return 0;
+  }
+  if (flags.some((arg) => arg === "--help" || arg === "-h")) {
+    return childExitCode(spawn(process.execPath, ["test", "--help"], { stdio: "inherit" }));
+  }
+  if (selectStLaunchMode(process.env) === "external") {
+    return runSt(process.env);
   }
 
   const interrupted = new AbortController();
@@ -58,7 +69,7 @@ async function main(): Promise<number> {
   process.on("SIGINT", sigint);
   process.on("SIGTERM", sigterm);
   try {
-    const status = await withManagedStBackends(process.env, interrupted.signal, runVitest);
+    const status = await withManagedStBackends(process.env, interrupted.signal, runSt);
     return interruptStatus ?? status;
   } catch (error) {
     if (interruptStatus !== undefined) return interruptStatus;

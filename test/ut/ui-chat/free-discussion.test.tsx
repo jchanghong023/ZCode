@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { FreeDiscussion } from "../../../packages/web/src/chat/FreeDiscussion.js";
 import type { ChatPane } from "../../../packages/web/src/chat/ChatPane.js";
 import { render } from "../support/render.js";

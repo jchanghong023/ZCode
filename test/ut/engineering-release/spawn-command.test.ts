@@ -1,41 +1,6 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 
-import {
-  pinnedPnpmVersion,
-  pnpmArgs,
-  runCommand,
-  runCommandAndReadStdout,
-} from "../../../scripts/spawn-command.mjs";
-
-const rootPackageJson = JSON.parse(
-  readFileSync(fileURLToPath(new URL("../../../package.json", import.meta.url)), "utf8"),
-) as { packageManager?: string };
-
-describe("pinned pnpm invocation", () => {
-  it("pins exactly the version declared in the root packageManager field", () => {
-    expect(rootPackageJson.packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/);
-    expect(pinnedPnpmVersion).toBe(rootPackageJson.packageManager?.slice("pnpm@".length));
-    expect(pinnedPnpmVersion).toMatch(/^\d+\.\d+\.\d+$/);
-  });
-
-  it("builds a bun x invocation that never falls back to a system pnpm shim", () => {
-    const args = ["install", "--frozen-lockfile"];
-    expect(pnpmArgs(args)).toEqual([
-      "x",
-      "--bun",
-      "--package",
-      `pnpm@${pinnedPnpmVersion}`,
-      "pnpm",
-      "install",
-      "--frozen-lockfile",
-    ]);
-    // The caller's array is not mutated or aliased.
-    expect(args).toEqual(["install", "--frozen-lockfile"]);
-    expect(pnpmArgs([])).toEqual(["x", "--bun", "--package", `pnpm@${pinnedPnpmVersion}`, "pnpm"]);
-  });
-});
+import { runCommand, runCommandAndReadStdout } from "../../../scripts/spawn-command.mjs";
 
 describe("checked child processes", () => {
   it("runCommand returns normally for a zero exit and throws with command context on failure", () => {

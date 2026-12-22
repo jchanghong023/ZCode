@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import {
   applyTheme,
@@ -115,7 +115,7 @@ describe("resolveTheme / normalizeThemePreference / isTheme", () => {
     };
     for (const theme of APP_THEMES) {
       applyTheme(theme);
-      expect(rootClasses()).toEqual(expected[theme]);
+      expect(rootClasses()).toEqual<unknown>(expected[theme]);
     }
   });
 });

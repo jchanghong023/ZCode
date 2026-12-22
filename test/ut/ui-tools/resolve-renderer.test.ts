@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { resolveToolCallRenderer } from "../../../packages/ui/src/ToolCallBlocks/resolveRenderer.js";
 import { EditToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/edit.js";
 import {

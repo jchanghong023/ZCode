@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { CommandAck } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { rootElement } from "../ui-editor/harness.js";
 import { flushAsync, until } from "../ui-session/harness.js";
@@ -47,7 +47,7 @@ describe("SessionPane 队列", () => {
     expect(testId(container, "v4-queue-item-locked")).not.toBeNull();
     await view.frame({ ...unlocked, seq: 102, revision: 13, queue: base.queue });
     expect(testId(container, "v4-queue-item-locked")).toBeNull();
-    expect(payloads(transport.sentCommands)).toEqual([
+    expect(payloads(transport.sentCommands)).toEqual<unknown>([
       { type: "releaseQueueItemEdit", payload: { queueItemId: "locked" } },
       { type: "releaseQueueItemEdit", payload: { queueItemId: "locked" } },
       { type: "deleteQueueItem", baseRevision: 12, payload: { queueItemId: "locked" } },

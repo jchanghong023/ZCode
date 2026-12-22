@@ -32,8 +32,8 @@ function TabContents({ tab, active }: { tab: AIReqSidePaneTab; active: boolean }
     <AIReqDetailScope target={tab.selection} releaseId={tab.releaseId} active={active}>
       {(detail) => (
         <AIReqMaterialsPane
-          {...detail}
           key={tab.openSequence}
+          {...detail}
           initialPath={tab.initialPath}
           initialVersion={tab.initialVersion}
           selection={tab.selection}

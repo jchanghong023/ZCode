@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { FREE_DISCUSSION_PROTOCOL } from "@zcode/services/zcode-agent";
 import { v4ConversationRowsRangeResultSchema } from "@zcode/shared/zcode-protocol-v4";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { connectWebSocketChannel } from "@zcode/client";
 import {
   IFileService,
@@ -73,7 +73,7 @@ async function expectDownload(origin: string, file: PublishedFile, expected: Buf
   expect(disposition).toMatch(/^attachment;/u);
   const encoded = /filename\*=UTF-8''([^;]+)/iu.exec(disposition ?? "")?.[1];
   expect(decodeURIComponent(encoded ?? "")).toBe(file.name);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes: Buffer = Buffer.from(await response.arrayBuffer());
   expect(bytes).toEqual(expected);
   return bytes;
 }
@@ -88,7 +88,7 @@ function fetchPreview(origin: string, id: string) {
 async function expectPreview(origin: string, file: PublishedFile, expected: Buffer) {
   const response = await fetchPreview(origin, file.id);
   expect(response.status).toBe(200);
-  expect(response.headers.get("content-type")).toBe(file.mediaType);
+  expect<string | null | undefined>(response.headers.get("content-type")).toBe(file.mediaType);
   expect(response.headers.get("content-length")).toBe(String(expected.length));
   expect(response.headers.get("cache-control")).toContain("no-store");
   expect(response.headers.get("x-content-type-options")).toBe("nosniff");
@@ -96,7 +96,7 @@ async function expectPreview(origin: string, file: PublishedFile, expected: Buff
   expect(disposition).toMatch(/^inline;/u);
   const encoded = /filename\*=UTF-8''([^;]+)/iu.exec(disposition ?? "")?.[1];
   expect(decodeURIComponent(encoded ?? "")).toBe(file.name);
-  expect(Buffer.from(await response.arrayBuffer())).toEqual(expected);
+  expect<Buffer>(Buffer.from(await response.arrayBuffer())).toEqual(expected);
 }
 
 async function expectPreviewUnavailable(origin: string, id: string) {
@@ -606,8 +606,8 @@ describe("ST public HTTP contract", () => {
   });
 
   it.each([
-    { surface: "workbench", protocols: [] },
-    { surface: "free discussion", protocols: [FREE_DISCUSSION_PROTOCOL] },
+    { surface: "workbench", protocols: [] as string[] },
+    { surface: "free discussion", protocols: [FREE_DISCUSSION_PROTOCOL] as string[] },
   ])(
     "$surface accepts a different Host and Origin but still closes text frames with 1003",
     async ({ protocols }) => {

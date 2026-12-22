@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url":"https://workbench.example.test/"}
 import type { ReactNode } from "react";
 import type * as ReactDOMClient from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import type { WebSocketConnectionOptions } from "../../../packages/client/src/channelWebSocket.js";
 import { EMPLOYEE_ENTRY_STORAGE_KEY } from "../../../packages/web/src/auth/employeeEntryController.js";
 import type { ChatConnectionFactory } from "../../../packages/web/src/chat/useAgentConnection.js";
@@ -15,7 +15,7 @@ const fixture = vi.hoisted(() => ({
   connect: vi.fn<(url: string, options: WebSocketConnectionOptions) => Promise<Services>>(),
   discuss: vi.fn<(url: string, options: WebSocketConnectionOptions) => Promise<never>>(),
   discussion: undefined as ChatConnectionFactory | undefined,
-  fetch: vi.fn<typeof fetch>(),
+  fetch: vi.fn<(...args: Parameters<typeof fetch>) => Promise<Response>>(),
   diagnostic: vi.fn(),
   zoom: vi.fn(),
 }));
@@ -106,6 +106,7 @@ let entryListeners: { type: string; listener: EventListenerOrEventListenerObject
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("__AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE__", "");
   vi.useFakeTimers();
   document.body.innerHTML = '<div id="root"></div>';
   fixture.connect.mockReset();
@@ -117,7 +118,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fixture.fetch);
   entryListeners = [];
   const add = window.addEventListener.bind(window);
-  vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
+  vi.spyOn(window, "addEventListener").mockImplementation((...args: Parameters<typeof add>) => {
+    const [type, listener, options] = args;
     if (listenerTypes.includes(type)) entryListeners.push({ type, listener });
     add(type, listener, options);
   });

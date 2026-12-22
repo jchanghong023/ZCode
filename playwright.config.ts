@@ -7,7 +7,7 @@ function zoneServer(zone: E2EZone) {
   return {
     name: `bun run dev（${{ yellow: "黄区", red: "红区" }[zone]}）`,
     command: `bun --no-env-file run dev --config "${join(e2eRoot(), `${zone}.yaml`)}"`,
-    // Check the API through the same Vite origin used by the browser, not a static page.
+    // Check the API through the same Bun origin used by the browser, not a static page.
     url: `${e2eWebOrigin(zone)}/api/v1/client/configs`,
     reuseExistingServer: false,
     timeout: 120_000,

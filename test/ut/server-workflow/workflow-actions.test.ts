@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AIReqCommand, AIReqWorkflowResult } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import type { AIReqNativeReviewWork } from "../../../packages/server/src/aireq/document-review.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
 import {
@@ -356,7 +356,7 @@ it("需求评审按部署区接纳并在文件变化时标记过期，重复结�
   expect(reviewWorks).toHaveLength(1);
   const work = reviewWorks[0]!;
   expect(work).toMatchObject({ version: 1, title: "需求评审" });
-  expect(work.id).toBe(storedRequirement(harness.store, IR).documentReviews[0]?.id);
+  expect(work.id).toBe<unknown>(storedRequirement(harness.store, IR).documentReviews[0]?.id);
   expect(work.workspace.workspaceIdentity).toBe(`aireq-workspace:${PROJECT}`);
   expect(work.sessionId).toBe(`${PROJECT}-${IR}-ir-requirements`);
   let stored = storedRequirement(harness.store, IR).documentReviews;

@@ -1,4 +1,4 @@
-import { expect } from "vitest";
+import { expect } from "bun:test";
 import {
   aireqMaterialPath,
   readSrDependencies,
@@ -66,11 +66,11 @@ export async function expectBusinessRejection(
     (result) => ({ ok: true as const, result }),
     (error: unknown) => ({ ok: false as const, error }),
   );
-  if (!outcome.ok) {
+  if (outcome.ok === false) {
     // 仅凭“抛了错误”会把断线、超时或测试客户端封装错误当成业务拒绝；
     // 抛错路径必须匹配调用方已知的业务文案，回执路径必须是服务端 failed 状态。
     expect(outcome.error).toBeInstanceOf(Error);
-    expect(expectedMessage, "ST 抛错拒绝缺少可核对的业务文案").toBeTruthy();
+    if (!expectedMessage) throw new Error("ST 抛错拒绝缺少可核对的业务文案");
     expect((outcome.error as Error).message).toContain(expectedMessage);
     return;
   }

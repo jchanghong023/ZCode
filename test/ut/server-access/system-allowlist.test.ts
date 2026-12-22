@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import { AIREQ_ROLE_ADMINISTRATOR } from "../../../packages/services/src/aireq/index.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import {

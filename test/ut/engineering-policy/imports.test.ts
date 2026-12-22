@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import {
   importDeclarationsOf,
   importsOf,
@@ -483,8 +483,13 @@ describe("resolveSpecifier workspace packages and exports", () => {
 });
 
 describe("loadWorkspace", () => {
-  test("discovers packages through the default globs and parses JSONC manifests", async () => {
+  test("discovers packages through root workspace globs and parses JSONC manifests", async () => {
     await inTemp(async (cwd) => {
+      await put(
+        cwd,
+        "package.json",
+        JSON.stringify({ workspaces: ["packages/*", "apps/*", "apps/*/packages/*"] }),
+      );
       await put(
         cwd,
         "packages/alpha/package.json",
@@ -521,9 +526,9 @@ describe("loadWorkspace", () => {
     });
   });
 
-  test("pnpm-workspace.yaml packages override the default globs", async () => {
+  test("root workspaces override the default globs", async () => {
     await inTemp(async (cwd) => {
-      await put(cwd, "pnpm-workspace.yaml", "packages:\n  - libs/*\n");
+      await put(cwd, "package.json", JSON.stringify({ workspaces: ["libs/*"] }));
       await put(cwd, "libs/one/package.json", `{"name":"one"}`);
       await put(cwd, "packages/two/package.json", `{"name":"two"}`);
       const ws = await loadWorkspace(cwd);
@@ -531,21 +536,20 @@ describe("loadWorkspace", () => {
     });
   });
 
-  test("empty or invalid workspace files fall back to the default globs", async () => {
+  test("missing, empty, or invalid workspace configurations fall back to the default globs", async () => {
     await inTemp(async (cwd) => {
       await put(cwd, "packages/two/package.json", `{"name":"two"}`);
-      await put(cwd, "pnpm-workspace.yaml", "packages: []\n");
-      let ws = await loadWorkspace(cwd);
-      expect(ws.byName.has("two")).toBe(true);
-
-      await put(cwd, "pnpm-workspace.yaml", "packages: [unclosed\n");
-      ws = await loadWorkspace(cwd);
-      expect(ws.byName.has("two")).toBe(true);
+      expect((await loadWorkspace(cwd)).byName.has("two")).toBe(true);
+      for (const manifest of ['{"workspaces":[]}', '{"workspaces":[1]}', '{"workspaces":[']) {
+        await put(cwd, "package.json", manifest);
+        expect((await loadWorkspace(cwd)).byName.has("two")).toBe(true);
+      }
     });
   });
 
   test("a manifest without a string name is kept with a null name", async () => {
     await inTemp(async (cwd) => {
+      await put(cwd, "package.json", JSON.stringify({ workspaces: ["packages/*"] }));
       await put(cwd, "packages/anon/package.json", `{"name": 42, "main": 7}`);
       const ws = await loadWorkspace(cwd);
       const anon = ws.packages.find((p) => p.dir.endsWith("anon"));

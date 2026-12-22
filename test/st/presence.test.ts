@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { AIReqPresenceSnapshot } from "@zcode/services/aireq";
 import { stPresenceAccounts } from "../anonymous-allowlist.js";
 import { connectST, type STClient } from "./client.js";

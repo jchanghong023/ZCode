@@ -5,7 +5,7 @@ import {
   type AIReqDocumentSnapshot,
   type AIReqMaterialView,
 } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import {
   liveMaterialDigest,
   readConfirmedRequirementSnapshot,
@@ -161,7 +161,7 @@ it("目录不可读时不产生版本，也不把下级文件误报为缺失", a
     expect(snapshotResult.directoryIssues).toHaveLength(1);
     expect(snapshotResult.directoryIssues[0]?.path).toBe("docs/areq");
     const validation = validateDocumentVersion(group, snapshotResult);
-    expect(validation.issues).toEqual([
+    expect(validation.issues).toEqual<unknown>([
       {
         kind: "invalid",
         path: "docs/areq",

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { generateThirdPartyNotices } from "../../../scripts/generate-third-party-notices.mjs";
 
@@ -14,19 +14,20 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-/**
- * Seed every input generateThirdPartyNotices reads before it consults the
- * pnpm production graph, so each failure below happens before any package
- * manager, install or build step can run. Real generation over a workspace
- * is deliberately out of scope for unit tests.
- */
+const app = { name: "example", dependencies: { required: "1.0.0" } };
+const lock = JSON.stringify({
+  lockfileVersion: 2,
+  workspaces: { "": app },
+  packages: { required: ["required@1.0.0", "", {}, ""] },
+});
+
 async function seedPreGraphInputs(): Promise<void> {
   await mkdir(join(root, "third-party"), { recursive: true });
   await writeFile(join(root, "third-party/npm-overrides.json"), "[]\n");
   await writeFile(join(root, "third-party/copied-components.json"), "[]\n");
-  await writeFile(join(root, "package.json"), "{}\n");
-  await writeFile(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
-  await writeFile(join(root, "pnpm-workspace.yaml"), "packages: []\n");
+  await writeFile(join(root, "package.json"), JSON.stringify(app));
+  await writeFile(join(root, "bun.lock"), lock);
+  await writeFile(join(root, "bunfig.toml"), '[install]\nlinker = "hoisted"\n');
 }
 
 describe("generateThirdPartyNotices pre-graph input validation", () => {
@@ -61,33 +62,29 @@ describe("generateThirdPartyNotices pre-graph input validation", () => {
     await expect(generateThirdPartyNotices(root)).rejects.toThrow();
   });
 
-  it("fails when the installed snapshot is missing, before any package-manager command runs", async () => {
+  it("fails when a locked production dependency is not installed", async () => {
     await seedPreGraphInputs();
     await expect(generateThirdPartyNotices(root)).rejects.toThrowError(
-      "Installed dependency snapshot is missing. Run pnpm install --frozen-lockfile.",
+      "Missing installed dependency: required@1.0.0",
     );
     expect(existsSync(join(root, "THIRD-PARTY-NOTICES.md"))).toBe(false);
   });
 
-  it("fails when the installed snapshot diverged from the root lockfile", async () => {
+  it("fails when manifest dependencies diverge from the lockfile", async () => {
     await seedPreGraphInputs();
-    await mkdir(join(root, "node_modules/.pnpm"), { recursive: true });
-    await writeFile(
-      join(root, "node_modules/.pnpm/lock.yaml"),
-      "lockfileVersion: '9.0'\n# drifted\n",
-    );
+    await writeFile(join(root, "package.json"), JSON.stringify({ ...app, dependencies: {} }));
     await expect(generateThirdPartyNotices(root)).rejects.toThrowError(
-      "Installed dependency snapshot differs from pnpm-lock.yaml. Run pnpm install --frozen-lockfile.",
+      "Workspace dependencies differ from bun.lock: ./package.json",
     );
   });
 
-  it("fails when the lockfile or workspace file is absent (freshness inputs)", async () => {
+  it("fails when the Bun lockfile or install configuration is absent", async () => {
     await seedPreGraphInputs();
-    await rm(join(root, "pnpm-lock.yaml"));
-    await expect(generateThirdPartyNotices(root)).rejects.toThrowError(/pnpm-lock\.yaml/);
-    await writeFile(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
-    await rm(join(root, "pnpm-workspace.yaml"));
-    await expect(generateThirdPartyNotices(root)).rejects.toThrowError(/pnpm-workspace\.yaml/);
+    await rm(join(root, "bun.lock"));
+    await expect(generateThirdPartyNotices(root)).rejects.toThrowError(/bun\.lock/);
+    await writeFile(join(root, "bun.lock"), lock);
+    await rm(join(root, "bunfig.toml"));
+    await expect(generateThirdPartyNotices(root)).rejects.toThrowError(/bunfig\.toml/);
     expect(existsSync(join(root, "THIRD-PARTY-NOTICES.md"))).toBe(false);
   });
 });

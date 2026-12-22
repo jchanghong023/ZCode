@@ -1,5 +1,5 @@
 import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import type {
   OmpSessionManager,
   Session,

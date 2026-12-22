@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { ConversationRow } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import {
   createConversationTurnRenderUnitsSelector,

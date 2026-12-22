@@ -15,7 +15,6 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
 import { parseConfigFileTextToJson } from "typescript";
 
 export const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
@@ -62,11 +61,14 @@ async function expandGlob(cwd, pattern) {
 }
 
 async function workspaceGlobs(cwd) {
-  try {
-    const raw = parseYaml(await fs.readFile(path.join(cwd, "pnpm-workspace.yaml"), "utf8"));
-    if (Array.isArray(raw?.packages) && raw.packages.length > 0) return raw.packages;
-  } catch {
-    // 没有 workspace 文件时退回默认目录约定
+  const rootManifest = await readJsonLoose(path.join(cwd, "package.json"));
+  const globs = rootManifest?.workspaces;
+  if (
+    Array.isArray(globs) &&
+    globs.length > 0 &&
+    globs.every((glob) => typeof glob === "string" && glob.length > 0)
+  ) {
+    return globs;
   }
   return DEFAULT_WORKSPACE_GLOBS;
 }

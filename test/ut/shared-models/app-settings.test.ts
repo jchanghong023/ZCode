@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   appSettingsOccupationEnum,
   appSettingsPatchSchema,
@@ -357,10 +357,10 @@ describe("appSettingsPatchSchema", () => {
 
   it("shares the occupation enum (incl. null) between patch and full schemas", () => {
     for (const occupation of ["office", "developer", "design", "finance", "other"]) {
-      expect(appSettingsOccupationEnum.parse(occupation)).toBe(occupation);
+      expect(appSettingsOccupationEnum.parse(occupation)).toBe<typeof occupation>(occupation);
       expect(
         appSettingsPatchSchema.parse({ onboardingOccupation: occupation }).onboardingOccupation,
-      ).toBe(occupation);
+      ).toBe<typeof occupation>(occupation);
     }
     expect(appSettingsOccupationEnum.safeParse("pilot").success).toBe(false);
     expect(appSettingsPatchSchema.safeParse({ onboardingOccupation: "pilot" }).success).toBe(false);
@@ -372,7 +372,7 @@ describe("appSettingsPatchSchema", () => {
 
   it("validates locale enums and shortcut binding shapes", () => {
     for (const locale of ["zh-CN", "en-US", "ja-JP", "ru-RU", "ko-KR"]) {
-      expect(localeSchema.parse(locale)).toBe(locale);
+      expect(localeSchema.parse(locale)).toBe<typeof locale>(locale);
     }
     expect(localeSchema.safeParse("system").success).toBe(false);
     expect(localePreferenceSchema.parse("system")).toBe("system");

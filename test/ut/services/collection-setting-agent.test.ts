@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { Emitter } from "@zcode/rpc";
 import {
   ServiceCollection,
@@ -286,7 +286,7 @@ describe("aireq contract.example 消费约定", () => {
     expect(call).toHaveBeenCalledWith({ employeeId: "e1", clientId: "c1" }, "readWorkflow", [
       { projectId: "p-init" },
     ]);
-    expect(result).toEqual({ bootstrap, workflow });
+    expect(result).toEqual<unknown>({ bootstrap, workflow });
   });
 
   it("subscribeAIReqProjection 只让非 presence 事件触发失效，dispose 透传", () => {

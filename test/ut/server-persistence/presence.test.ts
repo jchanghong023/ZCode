@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { AIReqPresence, presenceIP } from "../../../packages/server/src/aireq/presence.js";
 import type { AIReqPresenceSnapshot } from "@zcode/services/aireq";
 
@@ -120,7 +120,7 @@ describe("AIReqPresence", () => {
     const before = changed.mock.calls.length;
     presence.refreshEmployeeNames();
     expect(changed).toHaveBeenCalledTimes(before + 1);
-    expect(presence.read().revision).toBe(changed.mock.lastCall?.[0].revision);
+    expect(presence.read().revision).toBe<unknown>(changed.mock.lastCall?.[0].revision);
     expect(changed.mock.lastCall?.[0].rows[1]).toMatchObject({
       employeeName: { zh: "测试乙", en: "测试乙" },
     });

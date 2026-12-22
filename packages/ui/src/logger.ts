@@ -10,15 +10,6 @@ type DesktopLogBridgeWindow = Window & {
   };
 };
 
-function isRendererProductionBuild(): boolean {
-  const viteProduction =
-    ((import.meta as ImportMeta & { env?: { readonly PROD?: boolean } }).env ?? {}).PROD === true;
-  // 非 Vite 入口沿用 NODE_ENV 生产策略；浏览器构建以 Vite 的 PROD 标记为准。
-  return (
-    viteProduction || (typeof process !== "undefined" && process.env.NODE_ENV === "production")
-  );
-}
-
 const consoleFns: Record<LogLevel, (...args: unknown[]) => void> = {
   debug: console.debug,
   info: console.log,
@@ -28,7 +19,7 @@ const consoleFns: Record<LogLevel, (...args: unknown[]) => void> = {
 
 export function isLoggerLevelEnabled(_level: LogLevel): boolean {
   // 生产构建下 renderer 所有日志级别都禁用；暴露 guard 让调用方在构造重 payload 前退出。
-  return !isRendererProductionBuild();
+  return process.env.NODE_ENV !== "production";
 }
 
 function log(level: LogLevel, ...args: unknown[]) {
@@ -41,7 +32,7 @@ function log(level: LogLevel, ...args: unknown[]) {
   // 而且 Electron bridge 只接收 info/warn/error；debug 原样透传会让类型和宿主协议都不一致。
   // 这里显式收窄 bridge 形状，并只把主进程真正支持的级别转发过去。
   if (level !== "debug" && typeof window !== "undefined") {
-    // tabStore 等纯前端状态模块现在也会在 Vitest 的 Node 环境里打 info 日志。
+    // tabStore 等纯前端状态模块现在也会在 Bun 的非浏览器测试环境里打 info 日志。
     // 如果这里无条件访问 window，测试一触发日志就会直接抛 ReferenceError，
     // 结果变成“为了排查问题而引入新的测试噪音”。先确认运行在浏览器环境，再走桌面端 bridge。
     (window as DesktopLogBridgeWindow).zcode?.log?.(level, args);
@@ -50,7 +41,7 @@ function log(level: LogLevel, ...args: unknown[]) {
 
 function lifecycleLog(level: DesktopLogLevel, ...args: unknown[]) {
   // 生产包默认只保留经过筛选的生命周期诊断，避免把消息流日志重新打开。
-  if (isRendererProductionBuild()) {
+  if (!isLoggerLevelEnabled(level)) {
     if (typeof window !== "undefined") {
       (window as DesktopLogBridgeWindow).zcode?.log?.(level, args);
     }

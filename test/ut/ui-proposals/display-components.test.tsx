@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { AIReqOperationHistory } from "../../../packages/ui/src/aireq/proposals/AIReqOperationHistory.js";
 import { AIReqRequirementFields } from "../../../packages/ui/src/aireq/proposals/AIReqRequirementFields.js";
 import { AIReqRequirementDetailsHeader } from "../../../packages/ui/src/aireq/proposals/AIReqRequirementDetailsHeader.js";

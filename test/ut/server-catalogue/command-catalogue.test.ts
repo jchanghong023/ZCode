@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { expect, it, type Mock } from "vitest";
+import { onTestFinished, expect, it, type Mock } from "bun:test";
 import type { SkillSummary } from "@zcode/shared";
 import type { AIReqNativeBridge } from "../../../packages/server/src/aireq/contract.js";
 import { SkillCatalogueUnavailable } from "../../../packages/server/src/production/omp-errors.js";
@@ -22,9 +22,7 @@ function skill(name: string, description: string, root: string, pluginName?: str
   };
 }
 
-it("restores draft skill commands when the free-discussion catalogue recovers", async ({
-  onTestFinished,
-}) => {
+it("restores draft skill commands when the free-discussion catalogue recovers", async () => {
   const harness = createHarness();
   onTestFinished(harness.cleanup);
   const readSkills = discovery(harness.engine);
@@ -63,9 +61,7 @@ it("restores draft skill commands when the free-discussion catalogue recovers", 
   );
 });
 
-it("keeps the skills from a free-discussion draft frozen across restart and filters unavailable commands", async ({
-  onTestFinished,
-}) => {
+it("keeps the skills from a free-discussion draft frozen across restart and filters unavailable commands", async () => {
   const harness = createHarness();
   onTestFinished(harness.cleanup);
   const readSkills = discovery(harness.engine);
@@ -102,9 +98,7 @@ it("keeps the skills from a free-discussion draft frozen across restart and filt
   await expect(names()).resolves.toEqual(["session", "rename", "skill:review"]);
 });
 
-it("prefers the discussion’s native command for a duplicate name and withholds results if access is revoked mid-read", async ({
-  onTestFinished,
-}) => {
+it("prefers the discussion’s native command for a duplicate name and withholds results if access is revoked mid-read", async () => {
   const harness = createHarness("aireq");
   onTestFinished(harness.cleanup);
   const { business } = harness.service as unknown as { business: AIReqNativeBridge };

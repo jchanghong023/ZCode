@@ -4,7 +4,7 @@
 
 ## 1. 产品运行拓扑
 
-AIReq 从 `packages/server/src/production/entry-aireq.ts` 启动。开发启动器使用 Vite 和后端两个端口；生产与离线成品在一个后端端口提供网页、HTTP API 和 WebSocket，两区工作台均从各自的 `/` 进入。
+AIReq 从 `packages/server/src/production/entry-aireq.ts` 启动。开发启动器使用网页开发服务和后端两个端口；生产与离线成品在一个后端端口提供网页、HTTP API 和 WebSocket，两区工作台均从各自的 `/` 进入。
 
 ```text
 AIReq 网页 (/) → @zcode/client → 同源 /ws 二进制 Channel RPC
@@ -20,7 +20,7 @@ AIReq 网页 (/) → @zcode/client → 同源 /ws 二进制 Channel RPC
 | 运行方式 | 黄区 | 红区 |
 | --- | --- | --- |
 | 正式／源码生产（单端口） | `9336` | 家庭红区 `9436`；独立红区 `9336`，并行时用不同端口 |
-| 源码开发（Vite 网页／后端 API） | `9332`／`9334` | `9432`／`9434` |
+| 源码开发（Bun 网页／后端 API） | `9332`／`9334` | `9432`／`9434` |
 | 本地模型替身 VidaiMock | `9337`（全机共用，保留） | `9337` |
 
 ## 2. 配置、环境变量与产品根
@@ -153,7 +153,7 @@ Linux 成品只提供 AIReq 公司红区命令行（无 GUI、无个人聊天、
 
 浏览器标签页图标由 `index.html` 内嵌 PNG 提供，静态发布目录不提供根路径的 `favicon.ico`。只读材料摘要和大小取自实际正文的 UTF-8 字节。遥测 202 仅表示本服务诊断接纳，不表示第三方上传或持久化，无公开读取和重试队列。文件媒体返回字节或浏览器可达 URL，不把服务器磁盘路径／`file://` 放入浏览器资源地址；跨源资源需 CORS，HTTPS 页面不能混用 HTTP 媒体。
 
-服务使用 `createHttpServer` 按监听地址绑定；HTTP 与 WebSocket 不校验请求的 `Host`、`Origin` 或部署令牌。每条 WebSocket 独占 socket、协议、ChannelServer、固定身份 facade 和连接作用域；关闭只释放连接资源和订阅，不销毁共享业务所有者。HTTP 层不复制业务或重放账本；server 返回可由调用者 `stop()` 的 Bun server。页面、HTTP/API 与 WebSocket 的网络可达性由部署路由与防火墙约束；浏览器端按同源连接，AIReq 继续执行工号白名单和业务权限检查。在线名单记录接入进程看到的实际 TCP 对端；根开发启动器为 Vite 与后端生成同实例的转发凭据，外部反代接入时显示代理地址，不读 `X-Forwarded-For`；内部凭据不参与用户登录或 TUI 历史范围判断。身份来源、重连与回执见[连接身份](../../openspec/specs/aireq-connection-identity/spec.md)。
+服务使用 `createHttpServer` 按监听地址绑定；HTTP 与 WebSocket 不校验请求的 `Host`、`Origin` 或部署令牌。每条 WebSocket 独占 socket、协议、ChannelServer、固定身份 facade 和连接作用域；关闭只释放连接资源和订阅，不销毁共享业务所有者。HTTP 层不复制业务或重放账本；server 返回可由调用者 `stop()` 的 Bun server。页面、HTTP/API 与 WebSocket 的网络可达性由部署路由与防火墙约束；浏览器端按同源连接，AIReq 继续执行工号白名单和业务权限检查。在线名单记录接入进程看到的实际 TCP 对端；根开发启动器为网页开发服务与后端生成同实例的转发凭据，外部反代接入时显示代理地址，不读 `X-Forwarded-For`；内部凭据不参与用户登录或 TUI 历史范围判断。身份来源、重连与回执见[连接身份](../../openspec/specs/aireq-connection-identity/spec.md)。
 
 ## 7. 开发、测试与源码依据
 

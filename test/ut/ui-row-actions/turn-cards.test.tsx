@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeAll, expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "bun:test";
 import type {
   ConversationRow,
   TurnHeaderRow,

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { ServiceProvider } from "../../../packages/ui/src/hooks/useServices.js";
 import { useSkills, type UseSkillsOptions } from "../../../packages/ui/src/hooks/useSkills.js";

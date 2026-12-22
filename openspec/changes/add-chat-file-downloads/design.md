@@ -54,7 +54,7 @@ browser -- GET /api/v1/chat/files/{id}/preview --> 同一副本校验与会话�
 
 ### 复用 HTTP 与平台入口
 
-在 `packages/server/src/http.ts` 增加下载路由，按流返回 `application/octet-stream`、附件文件名（含 UTF-8 `filename*`）、长度和 `nosniff`。错误返回可读说明而非附件。网页通过平台服务使用当前站点的 `/api`，沿用 `packages/web/vite.config.ts` 的代理和离线同源部署。用独立浏览上下文承接下载或错误，保留聊天草稿，不将整个文件读为 Blob。
+在 `packages/server/src/http.ts` 增加下载路由，按流返回 `application/octet-stream`、附件文件名（含 UTF-8 `filename*`）、长度和 `nosniff`。错误返回可读说明而非附件。网页通过平台服务使用当前站点的 `/api`，沿用 `packages/web/dev.ts` 的代理和离线同源部署。用独立浏览上下文承接下载或错误，保留聊天草稿，不将整个文件读为 Blob。
 
 同文件增加 `GET /api/v1/chat/files/{id}/preview`，与下载共用发布标识格式、分区隔离和副本完整性。预览仅对实际字节为受支持位图的副本返回 200，`Content-Type` 为该图片实际类型，`Content-Disposition` 为 `inline` 并保留编码文件名，长度、`nosniff`、`no-store` 与下载一致；非图片返回 415 文本说明，不返回图片类型或副本字节。浏览器页面通过 `<img>` 直接读取该同源地址，不在 WebSocket 或页面脚本中搬运图片字节，也不读取服务器路径。
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import type { CommandAck } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { useDraftSessionPrewarm } from "../../../packages/ui/src/v4/composer/useDraftSessionPrewarm.js";
 import { flush, renderHook } from "../ui-compose-hooks/harness.js";

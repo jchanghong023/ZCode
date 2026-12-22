@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { Providers, renderWithProviders } from "./helpers.js";
 
 describe("MessageResponse 流式浮现分词回退", () => {

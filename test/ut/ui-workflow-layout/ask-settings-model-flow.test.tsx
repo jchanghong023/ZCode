@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type { WebModelSelectionView } from "../../../packages/services/src/index.js";
 import {
   TID_CHAT_THOUGHT_LEVEL_SELECT_ITEM,

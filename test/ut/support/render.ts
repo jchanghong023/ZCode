@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { onTestFinished } from "vitest";
+import { onTestFinished } from "bun:test";
 
 /** 在同一棵树上更新 props，保留用户输入；测试结束时连同 portal 和 effect 一起卸载。 */
 export function render(node: ReactNode) {

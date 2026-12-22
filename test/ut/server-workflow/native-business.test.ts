@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { aireqMaterialPath } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import { setOmpDefaultModel } from "../../../packages/server/src/aireq/agent-models.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { AIReqMaterialView } from "../../../packages/services/src/aireq/index.js";
 import {
   readMaterialDependencies,

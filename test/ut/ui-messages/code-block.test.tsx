@@ -1,9 +1,20 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "bun:test";
 
-// jsdom 的 SVGSVGElement 未实现 width/height 动画长度；预览布局读取时需要确定值。
 beforeAll(() => {
+  // @pierre/diffs hydrates and highlights with a ResizeObserver; jsdom has no layout.
+  if (typeof ResizeObserver === "undefined") {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  }
+  // jsdom 的 SVGSVGElement 未实现 width/height 动画长度；预览布局读取时需要确定值。
   const length = { baseVal: { value: 100 } };
   Object.defineProperty(SVGSVGElement.prototype, "width", {
     configurable: true,
@@ -23,6 +34,8 @@ beforeAll(() => {
     };
   }
 });
+
+afterAll(() => vi.unstubAllGlobals());
 
 // Mermaid 真渲染依赖 canvas/SVG 布局，jsdom 无法可靠完成；此处按真实回调契约
 // 隔离外部渲染器：挂载/代码变化时上报预览 SVG，无效源码上报 null。

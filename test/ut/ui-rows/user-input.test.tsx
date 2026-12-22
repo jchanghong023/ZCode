@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "bun:test";
 import { ConversationUserInputBubble } from "../../../packages/ui/src/v4/ConversationUserInputBubble.js";
 import { ConversationUserInputBody } from "../../../packages/ui/src/v4/ConversationUserInputBody.js";
 import { ConversationUserInputContent } from "../../../packages/ui/src/v4/ConversationUserInputContent.js";

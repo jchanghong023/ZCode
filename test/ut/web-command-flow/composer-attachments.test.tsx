@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { ChatComposer } from "../../../packages/web/src/chat/ChatComposer.js";
 import type { ChatAttachment } from "../../../packages/web/src/chat/useChatInput.js";
 import { render } from "../support/render.js";
 
 vi.mock("@/prompt-editor/ChatPromptEditor.js", async (importOriginal) => {
-  // Vitest hoists this factory before static imports are initialized.
+  // Bun hoists this factory before static imports are initialized.
   const stubs = await import("../ui-chat/support.js");
   return stubs.withOverrides(await importOriginal(), {
     ChatPromptEditor: stubs.StubChatPromptEditor,

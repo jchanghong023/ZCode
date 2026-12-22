@@ -22,8 +22,8 @@
     "./gen-ui": "./src/gen-ui/index.ts"
   },
   "scripts": {
-    "lint": "bun --bun run oxlint",
-    "lint:fix": "bun --bun run oxlint --fix"
+    "lint": "bun lint --no-script",
+    "lint:fix": "bun lint --no-script --fix"
   },
   "dependencies": {
     "hast-util-to-html": "9.0.5",
@@ -36,8 +36,5 @@
     "remark-stringify": "11.0.0",
     "unified": "11.0.5",
     "zod": "4.6.5"
-  },
-  "devDependencies": {
-    "typescript": "^6.0.2"
   }
 }

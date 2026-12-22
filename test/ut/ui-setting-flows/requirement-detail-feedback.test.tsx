@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import {
   AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH,
   type AIReqRequirementComment,
@@ -147,7 +147,7 @@ it.each([
 ])(
   "shows readable details but no field editor for $label",
   async ({ memberships, canEditCloudRequirements }) => {
-    const source = makeSource(makeView({ projectRoleMembers: memberships }), {
+    const source = makeSource(makeView({ projectRoleMembers: [...memberships] }), {
       canEditCloudRequirements,
     });
     vi.mocked(source.readRequirementDetails).mockResolvedValue(

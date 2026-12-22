@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { appendFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import {
   reconcileGreeneTransfer,
   submitGreeneTransfer,
@@ -49,7 +49,7 @@ function stor(file = basename(options.file)) {
 }
 
 function startFixture(body: string, extra: Pick<typeof options, "signal" | "onCheckpoint"> = {}) {
-  vi.mocked(spawn).mockImplementation((executable, args, spawnOptions) => {
+  vi.mocked<(...args: Parameters<typeof spawn>) => ReturnType<typeof spawn>>(spawn).mockImplementation((executable, args, spawnOptions) => {
     if (executable !== options.executable) throw new Error("Unexpected executable; no real tool may run");
     const child = childProcess.spawn(process.execPath, ["--no-env-file", "-e", `
       import { basename } from "node:path";
@@ -62,7 +62,7 @@ function startFixture(body: string, extra: Pick<typeof options, "signal" | "onCh
       const target = ${JSON.stringify(sessionPrefix)} + "命令: STOR " + basename(file) + "\\r\\n";
       const receipt = ${JSON.stringify(receipt)};
       ${body}
-    `], spawnOptions);
+    `], spawnOptions ?? {});
     fixtureExit = once(child, "exit").then(fixtureEnded.resolve);
     return child;
   });

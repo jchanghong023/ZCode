@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { useConfirmDialogStore } from "../../../packages/ui/src/store/confirmDialogStore.js";
 
 it("leaving a confirmation target cancels that request without cancelling a later target", async () => {

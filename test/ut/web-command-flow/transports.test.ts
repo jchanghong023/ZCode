@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "bun:test";
 import type { WebSocketConnectionCloseEvent } from "@zcode/client";
 import {
   observeAgentConnection,
@@ -10,12 +10,13 @@ import {
 import { deferred, flush, renderHook } from "../web/harness.js";
 import { makeFakeConnection } from "../ui-chat/support.js";
 
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
-
 it("接入工厂已被替换时，迟到的关闭不会重新排队或上报取消连接", async () => {
+  let unmount: (() => void) | undefined;
+  onTestFinished(() => {
+    unmount?.();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   const fetch = vi.fn(async () => new Response(null, { status: 202 }));
@@ -33,7 +34,7 @@ it("接入工厂已被替换时，迟到的关闭不会重新排队或上报取�
     (factory: ChatConnectionFactory) => useAgentConnection(factory, next.clientId),
     observed,
   );
-  onTestFinished(view.unmount);
+  unmount = view.unmount;
   view.rerender(connect);
   await flush();
   act(() => closeOld?.({ code: 1006, reason: "cancelled", wasClean: false }));

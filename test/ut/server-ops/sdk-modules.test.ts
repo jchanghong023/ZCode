@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import { setServiceLogWriter } from "@zcode/services/logger";
 import {
   loadSdkModules,
@@ -171,8 +171,8 @@ it("完整假 SDK 下所有绑定齐备且同模块只加载一次", async () =>
   const sdk = await loadSdkModules(load, undefined);
   expect(Object.keys(sdk).sort()).toEqual(Object.keys(SDK_MODULE_SPECS).sort());
   const sdkNamespace = namespaces.get(sdkId)!;
-  expect(sdk.createAgentSession).toBe(sdkNamespace.createAgentSession);
-  expect(sdk.discoverContextFiles).toBe(sdkNamespace.discoverContextFiles);
+  expect(sdk.createAgentSession).toBe<unknown>(sdkNamespace.createAgentSession);
+  expect(sdk.discoverContextFiles).toBe<unknown>(sdkNamespace.discoverContextFiles);
   expect(load.mock.calls.filter(([id]) => id === dirsId)).toHaveLength(1);
   expect(load.mock.calls.filter(([id]) => id === sdkId)).toHaveLength(1);
   expect(load.mock.calls.filter(([id]) => id === settingsId)).toHaveLength(1);
@@ -291,13 +291,13 @@ it("ZCODE_OMP_COMPUTER 影响 isolatedSettings 与 loadSessionSettings 的覆盖
   const roles = { smol: "p/m" };
   const scoped = { overlay: vi.fn((value: unknown) => ({ value })) };
   settings.loadIsolated.mockResolvedValue(scoped);
-  await expect(sdk.loadSessionSettings("/work", roles)).resolves.toEqual({
+  await expect(sdk.loadSessionSettings("/work", roles)).resolves.toEqual<unknown>({
     value: { modelRoles: roles, "browser.enabled": true, "computer.enabled": true },
   });
   expect(scoped.overlay).toHaveBeenCalledWith(expect.anything(), { derived: true });
 
   // 无 roles 时不 overlay。
-  await expect(sdk.loadSessionSettings("/work")).resolves.toBe(scoped);
+  await expect(sdk.loadSessionSettings("/work")).resolves.toBe<typeof scoped>(scoped);
 });
 
 it("未设置 ZCODE_OMP_COMPUTER 时不注入 computer 开关；值为 0 时显式禁用", async () => {

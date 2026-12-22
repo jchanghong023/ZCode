@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "bun:test";
 import type { SessionLease } from "../../../packages/ui/src/v4/sessionDataLayer.js";
 import { SessionDataLayer } from "../../../packages/ui/src/v4/sessionDataLayer.js";
 import { useConversationProjection } from "../../../packages/ui/src/v4/useConversationProjection.js";

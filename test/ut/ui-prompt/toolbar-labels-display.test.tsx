@@ -2,7 +2,7 @@
 import { REQUEST_VERIFICATION_CONFIG_NETWORK, type ZCodeApiRetryStatus } from "@zcode/shared";
 import { act } from "react";
 import type { IntlInstance } from "../../../packages/ui/src/i18n/IntlProvider.js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { ChatApiRetryStatus } from "../../../packages/ui/src/chat-input-toolbar/display.js";
 import { ComposerEffortHeading } from "../../../packages/ui/src/chat-input-toolbar/ComposerEffortHeading.js";
 import { ComposerTriggerTransition } from "../../../packages/ui/src/chat-input-toolbar/ComposerTriggerTransition.js";

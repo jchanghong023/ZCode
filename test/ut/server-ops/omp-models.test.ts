@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { setServiceLogWriter } from "@zcode/services/logger";
 import {
   readOmpDefaultModel,

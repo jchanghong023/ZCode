@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   hasChatLoadingBlockingActiveWork,
   hasChatLoadingBlockingInteraction,
@@ -281,9 +281,9 @@ describe("expandTopicInputMessages", () => {
     expect(expanded).toHaveLength(2);
     expect(expanded.map((r) => r.text)).toEqual(["one", "two"]);
     expect(expanded.map((r) => r.entityId)).toEqual([undefined, undefined]);
-    expect(expanded[0]!.attachments).toEqual([{ ref: "a" }, { ref: "b" }]);
-    expect(expanded[1]!.attachments).toEqual([{ ref: "c" }]);
-    expect(expanded[1]!.conversationQuotes).toEqual([{ id: "q1" }]);
+    expect(expanded[0]!.attachments).toEqual<unknown>([{ ref: "a" }, { ref: "b" }]);
+    expect(expanded[1]!.attachments).toEqual<unknown>([{ ref: "c" }]);
+    expect(expanded[1]!.conversationQuotes).toEqual<unknown>([{ id: "q1" }]);
     expect(expanded[0]!.conversationQuotes).toEqual([]);
     expect(expanded[1]!.botGroupSource).toMatchObject({
       topicId: "topic-1",

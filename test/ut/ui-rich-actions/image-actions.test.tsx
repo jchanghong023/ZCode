@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type {
   IServiceAccessor,
   WebFileMediaPreview,
@@ -70,10 +70,10 @@ it("预览下载等待图片解码，宿主取消不报成功，失败后可重�
   );
 
   click(download);
-  await expectToast((text) => expect(text).toContain(UI_MESSAGES["markdownImage.downloadFailed"]));
+  await expectToast((text) => expect(text).toContain<unknown>(UI_MESSAGES["markdownImage.downloadFailed"]));
   expect(download.disabled).toBe(false);
   click(download);
-  await expectToast((text) => expect(text).toContain(UI_MESSAGES["markdownImage.downloadStarted"]));
+  await expectToast((text) => expect(text).toContain<unknown>(UI_MESSAGES["markdownImage.downloadStarted"]));
   expect(saveFile).toHaveBeenCalledTimes(3);
   click(close);
   await flushAsync();
@@ -163,10 +163,10 @@ it("同一会话更新制品读取权限时重新请求，旧请求的失败不�
       </MessageResponse>
     </Providers>,
   );
-  expect(previousReader.mock.calls).toEqual([
+  expect(previousReader.mock.calls).toEqual<unknown>([
     [{ sessionId: "active", ref: "zcode-artifact://images/overview" }],
   ]);
-  expect(currentReader.mock.calls).toEqual([
+  expect(currentReader.mock.calls).toEqual<unknown>([
     [{ sessionId: "active", ref: "zcode-artifact://images/overview" }],
   ]);
   await act(async () => {

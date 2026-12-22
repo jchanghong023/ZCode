@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { createServiceLogger } from "@zcode/services/logger";
 import { startServiceLogs } from "../../../packages/server/src/production/service-logs.js";
 import { StartupDiagnostics } from "../../../packages/server/src/production/startup-diagnostics.js";

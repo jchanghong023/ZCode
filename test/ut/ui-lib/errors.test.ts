@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { formatUserFacingError } from "../../../packages/ui/src/lib/errorMessage.js";
 import { normalizeZCodeUiError } from "../../../packages/ui/src/lib/zcodeUiError.js";
 import {

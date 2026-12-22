@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import {
   PPTX_ELEMENT_REFERENCE_ADD_TO_CHAT_EVENT,
   type PptxElementReference,

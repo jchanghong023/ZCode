@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { reduceWorkflowRunsState } from "../../../packages/shared/src/zcode-protocol-v4/workflow-runs-reducer.js";
 import {
   WORKFLOW_RUNS_LIMITS,

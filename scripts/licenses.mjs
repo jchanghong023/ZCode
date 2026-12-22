@@ -14,7 +14,7 @@
 import { generateThirdPartyNotices } from "./generate-third-party-notices.mjs";
 import { readVerifiedNotices } from "./third-party-notices.mjs";
 import {
-  assertInstalledProductionPackages,
+  readInstalledProductionPackages,
   readWorkspaceProductionGraph,
   scanInstalledPackages,
 } from "./third-party-npm.mjs";
@@ -52,8 +52,9 @@ if (command === "notices") {
   process.exit(0);
 }
 
-// 标识门禁与声明生成共用 workspace 图和递归扫描，不按包名猜测生产范围。
-const { required, projects } = await readWorkspaceProductionGraph(ROOT);
+// 标识门禁与声明生成共用生产图和实装核对，不按包名猜测生产范围。
+const { required, projects, slots } = await readWorkspaceProductionGraph(ROOT);
+const production = await readInstalledProductionPackages(slots);
 const ownNames = new Set(projects.map((project) => project.name));
 const installed = new Map();
 const MANUAL_LICENSE = {
@@ -71,9 +72,9 @@ function normLicense(value) {
   return value?.type?.trim() || "(missing)";
 }
 const scanned = await scanInstalledPackages(ROOT, projects);
-assertInstalledProductionPackages(required, scanned);
+for (const [key, entry] of production) scanned.set(key, entry);
 for (const [key, { pkg }] of scanned) {
-  if (ownNames.has(pkg.name)) continue;
+  if (!required.has(key) && ownNames.has(pkg.name)) continue;
   installed.set(key, {
     name: pkg.name,
     version: pkg.version,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { ToolCallListModelsDisplay } from "@zcode/shared/zcode-protocol-v4";
 import {
   buttonByLabel,

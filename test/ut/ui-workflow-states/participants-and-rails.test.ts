@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { workflowRunOverlay } from "../../../packages/ui/src/components/workflow-graph/run-status.js";
 import { buildWorkflowTimeline } from "../../../packages/ui/src/components/workflow-timeline/timeline-model.js";
 import {

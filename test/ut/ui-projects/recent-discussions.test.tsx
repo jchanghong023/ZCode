@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { AIReqRecentDiscussions } from "@/aireq/shell/AIReqRecentDiscussions.js";
 import type { AIReqRecentDiscussion } from "@/aireq/contract.js";
 import {

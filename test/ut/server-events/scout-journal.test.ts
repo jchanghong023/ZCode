@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { OmpSubagents } from "../../../packages/server/src/production/omp-subagents.js";
 import {
   scoutFile,

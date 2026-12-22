@@ -1,6 +1,6 @@
 import { access, rename, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { workspaceRefOf } from "../../../packages/server/src/native/runtime.js";
 import {
   OmpSubagentUnavailable,
@@ -203,7 +203,7 @@ it("returns a harmless unknown status for a persisted running scout without an a
     ...running,
     status: "unknown",
   });
-  expect(engine.scoutAssignment("discussion", "turn", "settled")).toEqual(completed);
+  expect(engine.scoutAssignment("discussion", "turn", "settled")).toEqual<typeof completed>(completed);
   expect(engine.scoutAssignment("someone-else", "turn", "active")).toBeUndefined();
   expect(engine.hasBackgroundWork("aireq", "discussion")).toBe(false);
 });

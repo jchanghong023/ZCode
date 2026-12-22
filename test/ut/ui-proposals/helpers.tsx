@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useEffect, useRef, type ReactNode } from "react";
-import { vi, type Mock } from "vitest";
+import { vi, type Mock } from "bun:test";
 import type { WebBroadcastService } from "../../../packages/services/src/index.js";
 import type {
   AIReqDataSource,
@@ -482,18 +482,18 @@ export async function flushAsync(rounds = 4): Promise<void> {
   }
 }
 
-export async function waitFor(assertion: () => void, rounds = 30): Promise<void> {
-  let lastError: unknown;
-  for (let i = 0; i < rounds; i++) {
+export async function waitFor(assertion: () => void): Promise<void> {
+  // Zero-delay Bun timers can finish every retry before a jsdom frame or a debounce fires.
+  const deadline = performance.now() + 500;
+  for (;;) {
     try {
       assertion();
       return;
     } catch (cause) {
-      lastError = cause;
-      await flushAsync(1);
+      if (performance.now() >= deadline) throw cause;
+      await settle(10);
     }
   }
-  throw lastError;
 }
 
 export function click(element: Element | null | undefined): void {

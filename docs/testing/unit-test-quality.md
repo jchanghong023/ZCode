@@ -8,9 +8,9 @@
 
 UT 按业务分组，递归发现 `test/ut/` 下的 `*.test.ts` 和 `*.test.tsx`。前端见 `ui-*` 和 `web`，后端见 `server-*`，共享逻辑见 `shared-*`、`services`、`protocol`、`transport`，跨层契约见 `contracts`，工程工具见 `engineering`。后端 ST 从 `test/st/*.test.ts` 独立发现。命令定义见[根工程配置](../../package.json)。
 
-默认命令在仓库根目录写入固定的 JSON 报告：UT 为 `.tmp/ut.json`，ST 为 `.tmp/st.json`，E2E 为 `.tmp/e2e.json`。报告保留通过和失败的用例结果；同类测试重新生成报告时覆盖原文件。普通用例失败后继续执行其余可运行用例，报告写完后命令以非零状态退出。启动或套件前置失败不适用续跑规则。
+UT 和 ST 使用 Bun 原生测试运行器，分别写入 JUnit 报告 `.tmp/ut.xml` 和 `.tmp/st.xml`。E2E 写入 `.tmp/e2e.json`。报告保留通过和失败的用例结果；同类测试重新生成报告时覆盖原文件。普通用例失败后继续执行其余可运行用例，报告写完后命令以非零状态退出。启动或套件前置失败不适用续跑规则。
 
-`bun run test:ut` 每轮输出覆盖率摘要，包含用例失败的运行。打开 `.tmp/ut-coverage/index.html` 可逐文件查看未覆盖的行、函数和条件分支，`.tmp/ut-coverage/coverage-summary.json` 供自动化读取。覆盖率与用例通过率分开判定：所有适用用例均须通过，全局行、语句和函数覆盖率**各自至少 90%**，不取平均值，不设单文件门槛。分支覆盖率继续统计和展示，不作为通过门槛。各平台须完整运行适用用例，不以人为跳过替代验收。
+`bun run test:ut` 每轮输出覆盖率摘要，包含用例失败的运行。`.tmp/ut-coverage/lcov.info` 记录明细，`.tmp/ut-coverage/coverage-summary.json` 供自动化读取。覆盖率与用例通过率分开判定：所有适用用例均须通过，全局行和函数覆盖率**各自至少 90%**，不取平均值，不设单文件门槛。语句和分支覆盖率不设门槛，分支覆盖率仅在工具原生支持时统计展示。各平台须完整运行适用用例，不以人为跳过替代验收。
 
 统计 `packages/*/src/` 和 `scripts/` 下的 JavaScript、TypeScript（含 JSX、TSX），不统计类型声明。未导入的可执行代码仍计入分母。按文件筛选如 `bun run test:ut -- test/ut/server-access` 也按全量源码计算；局部运行不代表全量验收。独立子进程执行的代码不自动计为本进程覆盖。
 
@@ -132,7 +132,7 @@ VidaiMock 场景配置随普通开发入口提供。E2E 选择共同场景中定
 
 ## React Hooks 检查
 
-`bun run lint` 使用 Oxlint 检查 Hook 调用顺序和闭包依赖。修改根配置忽略的 `components/ui`、`components/ai-elements` 时，用临时配置显式检查目标文件的 `react/rules-of-hooks` 和 `react/exhaustive-deps`。调整依赖后复核订阅的创建、清理及重读时机。规则见[根配置](../../.oxlintrc.json)。
+`bun run lint` 使用 Bun 内置检查器 检查 Hook 调用顺序和闭包依赖。修改根配置忽略的 `components/ui`、`components/ai-elements` 时，用临时配置显式检查目标文件的 `react/rules-of-hooks` 和 `react/exhaustive-deps`。调整依赖后复核订阅的创建、清理及重读时机。规则见[根配置](../../.oxlintrc.json)。
 
 ## HTTP／WebSocket ST
 
@@ -142,7 +142,7 @@ ST 走实际 HTTP、WebSocket 和二进制 Channel RPC，以业务规格及公�
 
 `bun run test:st:typecheck` 检查用例、ST 启动器及其后端启动支持代码，不启动服务。
 
-**自动启动**：未设置 `ST_BASE_URL` 时运行 `bun run test:st`；准备真实 OMP SDK 与本地 VidaiMock。启动器用动态回环端口和临时配置启动黄区、红区后端，不启动 Vite，不读取手工配置。`ST_WORK_DIRECTORY_ROOT` 指向本轮临时根；仅为本轮独占的交接目录和接收端启用 `ST_ISOLATED_RED_ZONE_SYNC=1`。结束时只清理本轮进程、配置和数据。完整两轮外部验收另准备业务夹具。
+**自动启动**：未设置 `ST_BASE_URL` 时运行 `bun run test:st`；准备真实 OMP SDK 与本地 VidaiMock。启动器用动态回环端口和临时配置启动黄区、红区后端，不启动网页开发服务，不读取手工配置。`ST_WORK_DIRECTORY_ROOT` 指向本轮临时根；仅为本轮独占的交接目录和接收端启用 `ST_ISOLATED_RED_ZONE_SYNC=1`。结束时只清理本轮进程、配置和数据。完整两轮外部验收另准备业务夹具。
 
 **连接已启动实例**：设置 `ST_BASE_URL` 为专用黄区后端地址，需红区时同时设置 `ST_RED_BASE_URL`。`bun run test:st` 只连接已配置的实例，不启停进程或清理实例目录。两区使用不同端口；只有交接目录与红区接收端均是本轮独占时，才显式设置 `ST_ISOLATED_RED_ZONE_SYNC=1`。共享文档目录须对服务端和测试进程均可读写。
 

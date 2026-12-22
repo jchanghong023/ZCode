@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
 import {
   ConversationDraftEmptyState,
@@ -30,8 +30,8 @@ describe("getChatEmptyGreetingMessageId", () => {
       [23, "chat.empty.greeting.evening", "chat.empty.greeting.lateNight"],
     ];
     for (const [hour, before, after] of boundaries) {
-      expect(getChatEmptyGreetingMessageId(at(hour - 1, 59, 59)), `before ${hour}`).toBe(before);
-      expect(getChatEmptyGreetingMessageId(at(hour, 0, 0)), `at ${hour}`).toBe(after);
+      expect(getChatEmptyGreetingMessageId(at(hour - 1, 59, 59)), `before ${hour}`).toBe<typeof before>(before);
+      expect(getChatEmptyGreetingMessageId(at(hour, 0, 0)), `at ${hour}`).toBe<typeof after>(after);
     }
     expect(getChatEmptyGreetingMessageId(at(0, 0, 0))).toBe("chat.empty.greeting.lateNight");
   });

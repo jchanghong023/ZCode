@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import { ensureVidaiMock } from "../../../scripts/vidaimock.js";
 
 // 仅替换进程、端口和 HTTP 边界；不接触开发机上的服务、可执行文件或已登录的配置。

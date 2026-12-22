@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "./env.js";
 import { act } from "react";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "bun:test";
 import {
   MentionPanel,
   type MentionPanelSection,

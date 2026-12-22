@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import {
-  assertInstalledProductionPackages,
+  collectNpmNotices,
   hashBytes,
   scanInstalledPackages,
 } from "../../../scripts/third-party-npm.mjs";
@@ -48,43 +48,43 @@ describe("hashBytes", () => {
   });
 });
 
-describe("assertInstalledProductionPackages", () => {
-  const entry = (name: string, version: string): InstalledEntry => ({
-    pkg: { name, version },
-    directory: join(root, "node_modules", name),
-  });
-
-  it("passes when every required exact version is installed, and for an empty requirement", () => {
-    const installed: ScanResult = new Map([
-      ["alpha@1.0.0", entry("alpha", "1.0.0")],
-      ["@scope/beta@2.0.0", entry("@scope/beta", "2.0.0")],
-    ]);
-    const required = new Map([
-      ["alpha@1.0.0", { name: "alpha", version: "1.0.0" }],
-      ["@scope/beta@2.0.0", { name: "@scope/beta", version: "2.0.0" }],
-    ]);
-    expect(() => assertInstalledProductionPackages(required, installed)).not.toThrow();
-    expect(() => assertInstalledProductionPackages(new Map(), installed)).not.toThrow();
-  });
-
-  it("reports the first missing package by its exact name@version", () => {
-    const installed: ScanResult = new Map([["alpha@1.0.0", entry("alpha", "1.0.0")]]);
-    const required = new Map([
-      ["alpha@1.0.0", { name: "alpha", version: "1.0.0" }],
-      ["gamma@3.1.4", { name: "gamma", version: "3.1.4" }],
-      ["delta@9.9.9", { name: "delta", version: "9.9.9" }],
-    ]);
-    expect(() => assertInstalledProductionPackages(required, installed)).toThrowError(
-      "Missing installed dependency: gamma@3.1.4",
+describe("installed production slots", () => {
+  it("rejects a missing nested version even when that exact version exists in an unrelated slot", async () => {
+    await writePackage(root, { name: "app", dependencies: { carrier: "1.0.0" } });
+    await writeFile(
+      join(root, "bun.lock"),
+      JSON.stringify({
+        lockfileVersion: 2,
+        workspaces: { "": { name: "app", dependencies: { carrier: "1.0.0" } } },
+        packages: {
+          carrier: ["carrier@1.0.0", "", { dependencies: { alias: "npm:alpha@2.0.0" } }, ""],
+          "carrier/alias": ["alpha@2.0.0", "", {}, ""],
+          alpha: ["alpha@1.0.0", "", {}, ""],
+          "unrelated/alpha": ["alpha@2.0.0", "", {}, ""],
+        },
+      }),
     );
-  });
+    await writePackage(join(root, "node_modules/carrier"), { name: "carrier", version: "1.0.0" });
+    await writePackage(join(root, "node_modules/unrelated/node_modules/alpha"), {
+      name: "alpha",
+      version: "2.0.0",
+      license: "GPL-3.0-only",
+    });
 
-  it("does not accept a different installed version as satisfying the requirement", () => {
-    const installed: ScanResult = new Map([["alpha@1.0.1", entry("alpha", "1.0.1")]]);
-    const required = new Map([["alpha@1.0.0", { name: "alpha", version: "1.0.0" }]]);
-    expect(() => assertInstalledProductionPackages(required, installed)).toThrowError(
-      "Missing installed dependency: alpha@1.0.0",
+    await expect(collectNpmNotices(root, [])).rejects.toThrow(
+      "Missing installed dependency: alpha@2.0.0",
     );
+
+    await writePackage(join(root, "node_modules/carrier/node_modules/alias"), {
+      name: "alpha",
+      version: "2.0.0",
+      license: "MIT",
+    });
+    const { packages } = await collectNpmNotices(root, []);
+    expect(packages.map(({ name, version, license }) => [name, version, license])).toEqual([
+      ["alpha", "2.0.0", "MIT"],
+      ["carrier", "1.0.0", "(not declared)"],
+    ]);
   });
 });
 
@@ -128,7 +128,7 @@ describe("scanInstalledPackages", () => {
 
   it("skips dot-directories and scan recurses past packages without name/version", async () => {
     await writePackage(join(root, "node_modules/.hidden"), { name: "hidden", version: "0.0.1" });
-    await writePackage(join(root, "node_modules/.pnpm/store-pkg"), {
+    await writePackage(join(root, "node_modules/.bun/store-pkg"), {
       name: "store-pkg",
       version: "0.0.2",
     });
@@ -169,12 +169,5 @@ describe("scanInstalledPackages", () => {
     const scanned = (await scanInstalledPackages(root, [])) as ScanResult;
     expect(scanned.has("alpha@1.0.0")).toBe(true);
     expect(scanned.has("alpha@2.0.0")).toBe(true);
-    // And the production assertion accepts exactly these keys.
-    expect(() =>
-      assertInstalledProductionPackages(
-        new Map([["alpha@2.0.0", { name: "alpha", version: "2.0.0" }]]),
-        scanned,
-      ),
-    ).not.toThrow();
   });
 });

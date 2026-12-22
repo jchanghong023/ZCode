@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { engineHarness, parentKey } from "./harness.js";
 
 it("renames only the stored Web journal without touching the workbench journal with the same session ID", async () => {

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { digestValue } from "../../../packages/server/src/aireq/content-digest.js";
 import { transferPackageFilename, type TransferPackage } from "../../../packages/server/src/aireq/file-exchange.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";

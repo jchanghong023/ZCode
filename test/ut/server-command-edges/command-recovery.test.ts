@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { SessionRuntime, workspaceRefOf } from "../../../packages/server/src/native/runtime.js";
 import { NativeZCodeAgentService } from "../../../packages/server/src/native/zcodeAgent.js";
 import { NativeStorage } from "../../../packages/server/src/production/native-storage.js";
@@ -433,11 +433,11 @@ it("rejects a rename while the foreground is stopping without mutating its nativ
     await interrupted.promise;
     await submitted;
     expect(decision).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
-    expect(await owner.receipt(rename)).toEqual(decision);
+    expect(await owner.receipt(rename)).toEqual<typeof decision>(decision);
     expect(await readFile(file, "utf8")).toBe(original);
     const reopened = f.reopen();
     expect(await reopened.snapshot(sessionId)).toMatchObject({ meta: initial.meta });
-    expect(await reopened.receipt(rename)).toEqual(decision);
+    expect(await reopened.receipt(rename)).toEqual<typeof decision>(decision);
   } finally {
     finishSettings.resolve();
     listener.dispose();

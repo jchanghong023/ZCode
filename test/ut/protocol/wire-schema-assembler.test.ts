@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { z } from "zod";
 import {
   createTopicWireFrameSchema,
@@ -57,8 +57,8 @@ const fragmentWire = {
 
 describe("createTopicWireFrameSchema", () => {
   it("accepts well-formed complete and fragment wires", () => {
-    expect(wireSchema.parse(completeWire)).toEqual(completeWire);
-    expect(wireSchema.parse(fragmentWire)).toEqual(fragmentWire);
+    expect(wireSchema.parse(completeWire)).toEqual<typeof completeWire>(completeWire);
+    expect(wireSchema.parse(fragmentWire)).toEqual<typeof fragmentWire>(fragmentWire);
   });
 
   it("rejects fragment index/count/logicalBytes inconsistencies", () => {

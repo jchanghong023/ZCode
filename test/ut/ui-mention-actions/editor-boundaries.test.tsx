@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../ui-editor/env.js";
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import {
   clipboardEvent,
   FILE_PREFILL,

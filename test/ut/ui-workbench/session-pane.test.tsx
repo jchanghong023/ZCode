@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { IZCodeAgentService } from "../../../packages/services/src/zcode-agent/zcodeAgent.js";
 import type { SessionPaneProps } from "../../../packages/ui/src/v4/SessionPane.js";
 import { AIReqSessionPane } from "../../../packages/ui/src/aireq/conversation/AIReqSessionPane.js";
@@ -177,7 +177,7 @@ describe("AIReqSessionPane", () => {
     rerender(tree("sess-1", true));
     await flush(3);
     view = props().conversationAgentView;
-    expect(view?.agent).toEqual({ getConversationCommandCatalog: sessionBox.catalog });
+    expect(view?.agent).toEqual<unknown>({ getConversationCommandCatalog: sessionBox.catalog });
 
     // Without the opt-in flag there is no agent view even for the business session.
     await setup({ showConversationAgents: false, rpcReady: true });

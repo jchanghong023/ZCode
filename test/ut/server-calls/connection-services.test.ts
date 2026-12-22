@@ -5,7 +5,7 @@ import {
   type AIReqProposalTablePreferences,
   type IAIReqService,
 } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "bun:test";
 import { currentIdentity, withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import type { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import {

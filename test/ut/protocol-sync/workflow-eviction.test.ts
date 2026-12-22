@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { workflowRunStepCounts } from "../../../packages/shared/src/zcode-protocol-v4/workflow-runs-caps.js";
 import { diffWorkflowRunsState } from "../../../packages/shared/src/zcode-protocol-v4/workflow-runs-delta.js";
 import { reduceWorkflowRunsState } from "../../../packages/shared/src/zcode-protocol-v4/workflow-runs-reducer.js";

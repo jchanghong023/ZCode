@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { QueuedSummaryContent } from "../../../packages/ui/src/ToolCallBlocks/QueuedSummaryContent.js";
 import { mount, setReducedMotion, textOf, wrap } from "./harness.js";
 

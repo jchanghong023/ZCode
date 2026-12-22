@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy } from "@dnd-kit/sortable";
-import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "bun:test";
 import { render } from "../support/render.js";
 import {
   SidePaneTabPresentationDragOverlay,

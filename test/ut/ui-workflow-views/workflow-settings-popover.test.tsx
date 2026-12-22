@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useRef } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { WorkflowAskSettings } from "../../../packages/ui/src/components/workflow-timeline/WorkflowAskSettingsLines.js";
 import {
   useWorkflowRunSettingsPopoverState,

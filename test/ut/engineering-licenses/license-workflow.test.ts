@@ -3,34 +3,14 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type * as NodeUrl from "node:url";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import {
   collectNpmNotices,
   readWorkspaceProductionGraph,
   scanInstalledPackages,
 } from "../../../scripts/third-party-npm.mjs";
 
-const boundary = vi.hoisted(() => ({
-  cliPath: "",
-  exec: vi.fn<
-    (
-      executable: string,
-      args: string[],
-      options: { cwd: string; env?: Record<string, string> },
-    ) => Promise<{ stdout: string }>
-  >(),
-}));
-
-vi.mock("node:child_process", () => ({
-  execFile: Object.assign(
-    () => {
-      throw new Error("Unexpected subprocess");
-    },
-    {
-      [Symbol.for("nodejs.util.promisify.custom")]: boundary.exec,
-    },
-  ),
-}));
+const boundary = vi.hoisted(() => ({ cliPath: "" }));
 
 vi.mock("node:url", async (load) => {
   const actual = await load<typeof NodeUrl>();
@@ -46,17 +26,14 @@ vi.mock("node:url", async (load) => {
   };
 });
 
-type Dependencies = Record<
-  string,
-  {
-    name?: string;
-    version: string;
-    dependencies?: Dependencies;
-    optionalDependencies?: Dependencies;
-  }
->;
-type Graph = { dependencies?: Dependencies; optionalDependencies?: Dependencies };
-const version = (version = "1.0.0") => ({ version });
+type Workspace = {
+  name: string;
+  dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+};
+type LockPackages = Record<string, unknown[]>;
+const npm = (name: string, version = "1.0.0", info = {}) => [`${name}@${version}`, "", info, ""];
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const noticeFile = "THIRD-PARTY-NOTICES.md";
 const inventoryFile = "third-party/inventory.json";
@@ -65,8 +42,6 @@ let root: string;
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "zcode-license-workspace-")));
   boundary.cliPath = join(root, "scripts", "licenses.mjs");
-  boundary.exec.mockReset();
-  boundary.exec.mockRejectedValue(new Error("Unconfigured pnpm response"));
 });
 
 afterEach(async () => {
@@ -89,36 +64,28 @@ function install(name: string, fields: Record<string, unknown> = {}, modules = "
   return manifest(`${modules}/${name}`, { version: "1.0.0", name, ...fields });
 }
 
-async function seedWorkspace(
-  graphs: Record<string, Graph>,
-  platforms = "",
-  lock = "lockfileVersion: '9.0'\n",
-) {
-  await put("pnpm-lock.yaml", lock.replaceAll("\n", "\r\n"));
-  await put("node_modules/.pnpm/lock.yaml", lock);
-  await put("pnpm-workspace.yaml", `packages: ['apps/*']\n${platforms}`);
-  const projects = Object.keys(graphs).map((name) => ({ name, path: join(root, "apps", name) }));
-  for (const project of projects) await manifest(`apps/${project.name}`, { name: project.name });
-  boundary.exec.mockImplementation(async (_executable, args, options) => {
-    if (options.cwd !== root) throw new Error(`Unexpected pnpm workspace: ${options.cwd}`);
-    if (args.includes("-r") && args.includes("-1")) return { stdout: JSON.stringify(projects) };
-    const filterIndex = args.indexOf("--filter");
-    const name = filterIndex < 0 ? undefined : args[filterIndex + 1];
-    const row = name === undefined ? undefined : graphs[name];
-    if (
-      !row ||
-      !args.includes("--prod") ||
-      !args.includes("Infinity") ||
-      options.env?.NPM_CONFIG_LOCKFILE_ONLY !== "true"
-    ) {
-      throw new Error(`Expected production graph from the lockfile, got ${args.join(" ")}`);
-    }
-    return { stdout: JSON.stringify([{ name, ...row }]) };
-  });
+async function seedLock(workspaces: Record<string, Workspace>, packages: LockPackages) {
+  for (const [directory, workspace] of Object.entries(workspaces)) {
+    await manifest(directory, workspace);
+  }
+  const lock = JSON.stringify({ lockfileVersion: 2, workspaces, packages }, null, 2);
+  await put("bun.lock", lock.replace(/\n}$/, ",\n}\n").replaceAll("\n", "\r\n"));
+}
+
+async function seedWorkspace(dependencies: Record<string, string> = {}) {
+  await seedLock(
+    { "": { name: "root" }, "apps/web": { name: "web", dependencies } },
+    {
+      web: ["web@workspace:apps/web"],
+      ...Object.fromEntries(
+        Object.entries(dependencies).map(([name, version]) => [name, npm(name, version)]),
+      ),
+    },
+  );
 }
 
 async function seedNoticeInputs() {
-  await put("package.json", "{}\n");
+  await put("bunfig.toml", '[install]\nlinker = "hoisted"\n');
   await put("third-party/npm-overrides.json", "[]\n");
   await put("third-party/copied-components.json", "[]\n");
   await put("scripts/license-texts/Apache-2.0.txt", "Apache 2.0 fixture text\n");
@@ -161,97 +128,84 @@ async function runCli(command?: string) {
   }
 }
 
-it("combines workspace production graphs, keeping aliases and platform-compatible subtrees by exact version", async () => {
-  await seedWorkspace(
+it("walks root and workspace production edges through Bun's hoisted and scoped nested slots", async () => {
+  const report = process.report.getReport() as { header: { glibcVersionRuntime?: string } };
+  const libc = report.header.glibcVersionRuntime ? "glibc" : "musl";
+  await seedLock(
     {
-      web: {
-        dependencies: {
-          alias: {
-            name: "resolved-name",
-            ...version(),
-            optionalDependencies: { transitive: version("2.0.0") },
-          },
-          backend: { version: "link:../backend", dependencies: { "linked-child": version() } },
-          "@zcode/internal": { ...version(), dependencies: { "internal-child": version() } },
-          "link-alias": { version: "link:../not-a-project" },
-        },
+      "": {
+        name: "root",
+        dependencies: { "root-prod": "*" },
+        devDependencies: { "dev-only": "*" },
+      },
+      "apps/web": {
+        name: "@app/web",
+        dependencies: { alpha: "npm:@resolved/foo@1.0.0", nested: "2.0.0" },
         optionalDependencies: {
-          "@native/compatible": version(),
-          "foreign-os": {
-            ...version("1.0.0(peer@2.0.0)"),
-            dependencies: { "not-shipped": version() },
-          },
-          "foreign-cpu": version(),
-          "native-libc": version(),
-          "other-libc": version(),
-          "denied-host": version(),
-          "allowed-host": version(),
+          "host-platform": "*",
+          "foreign-os": "*",
+          "foreign-cpu": "*",
+          "native-libc": "*",
+          "other-libc": "*",
+          "denied-host": "*",
+          "allowed-host": "*",
         },
       },
-      backend: {
-        dependencies: { "resolved-name": version("2.0.0"), transitive: version("2.0.0") },
-      },
+      "apps/backend": { name: "backend", dependencies: { nested: "1.0.0" } },
     },
-    "supportedArchitectures:\n  os: [current]\n  cpu: [current, arm64]\n  libc: [musl]\n",
-    [
-      "lockfileVersion: '9.0'",
-      "packages:",
-      "  '@native/compatible@1.0.0':",
-      `    os: ['${process.platform}']`,
-      "    cpu: [arm64]",
-      "  foreign-os@1.0.0:",
-      "    os: [unknown-os]",
-      "  foreign-cpu@1.0.0:",
-      "    cpu: [unknown-cpu]",
-      "  native-libc@1.0.0:",
-      "    libc: [musl]",
-      "  other-libc@1.0.0:",
-      "    libc: [glibc]",
-      "  denied-host@1.0.0:",
-      `    os: ['!${process.platform}', '${process.platform}']`,
-      "  allowed-host@1.0.0:",
-      "    os: ['!unknown-os']",
-      "snapshots:",
-      "  resolved-name@1.0.0:",
-      "    os: [ignored-outside-packages]",
-      "",
-    ].join("\n"),
+    {
+      "@app/web": ["@app/web@workspace:apps/web"],
+      backend: ["backend@workspace:apps/backend"],
+      "@app/web/nested": npm("nested", "2.0.0", { dependencies: { child: "*" } }),
+      "@app/web/child": npm("child", "3.0.0", { dependencies: { nested: "*" } }),
+      "root-prod": npm("root-prod"),
+      "dev-only": npm("dev-only"),
+      nested: npm("nested"),
+      alpha: npm("@resolved/foo", "1.0.0", {
+        peerDependencies: { "auto-peer": "*", "dev-only": "*" },
+        optionalPeers: ["dev-only"],
+      }),
+      "auto-peer": npm("auto-peer"),
+      "host-platform": npm("host-platform", "1.0.0", { os: process.platform, cpu: process.arch }),
+      "foreign-os": npm("foreign-os", "1.0.0", {
+        os: "none",
+        dependencies: { "not-shipped": "*" },
+      }),
+      "not-shipped": npm("not-shipped"),
+      "foreign-cpu": npm("foreign-cpu", "1.0.0", { cpu: "none" }),
+      "native-libc": npm("native-libc", "1.0.0", { libc }),
+      "other-libc": npm("other-libc", "1.0.0", { libc: libc === "musl" ? "glibc" : "musl" }),
+      "denied-host": npm("denied-host", "1.0.0", { os: [`!${process.platform}`] }),
+      "allowed-host": npm("allowed-host", "1.0.0", {
+        os: [`!${process.platform === "win32" ? "linux" : "win32"}`],
+      }),
+    },
   );
 
   const { required } = await readWorkspaceProductionGraph(root);
   expect([...required.keys()].sort()).toEqual([
-    "@native/compatible@1.0.0",
+    "@resolved/foo@1.0.0",
     "allowed-host@1.0.0",
-    "internal-child@1.0.0",
-    "linked-child@1.0.0",
+    "auto-peer@1.0.0",
+    "child@3.0.0",
+    "host-platform@1.0.0",
     "native-libc@1.0.0",
+    "nested@1.0.0",
+    "nested@2.0.0",
     ...(process.platform === "linux" ? [] : ["other-libc@1.0.0"]),
-    "resolved-name@1.0.0",
-    "resolved-name@2.0.0",
-    "transitive@2.0.0",
+    "root-prod@1.0.0",
   ]);
 });
 
-it.each([0, 2])(
-  "reports a filtered workspace returning %i lockfile rows instead of accepting a partial graph",
-  async (count) => {
-    await seedWorkspace({ web: {} });
-    boundary.exec.mockResolvedValueOnce({ stdout: JSON.stringify([{ name: "web" }]) });
-    boundary.exec.mockResolvedValueOnce({
-      stdout: JSON.stringify(Array.from({ length: count }, () => ({ name: "web" }))),
-    });
-    await expect(readWorkspaceProductionGraph(root)).rejects.toThrow(
-      `Unexpected pnpm production graph rows for web: ${count}`,
-    );
-  },
-);
-
-it("preserves a pnpm listing failure so a broken install cannot appear to have no dependencies", async () => {
-  await seedWorkspace({ web: {} });
-  boundary.exec.mockResolvedValueOnce({ stdout: JSON.stringify([{ name: "web" }]) });
-  boundary.exec.mockRejectedValueOnce(new Error("pnpm: failed to read lockfile graph for web"));
+it("rejects an incomplete lock rather than quietly dropping a required transitive dependency", async () => {
+  await seedLock(
+    { "": { name: "root", dependencies: { alpha: "*" } } },
+    {
+      alpha: npm("alpha", "1.0.0", { dependencies: { missing: "*" } }),
+    },
+  );
   await expect(readWorkspaceProductionGraph(root)).rejects.toThrow(
-    "pnpm: failed to read lockfile graph for web",
+    "Missing locked dependency: missing (from alpha)",
   );
 });
 
@@ -271,11 +225,7 @@ it("follows a linked scoped installation once even when its dependencies link ba
 });
 
 it("collects only production notice evidence, including README sections and checksum-pinned overrides", async () => {
-  await seedWorkspace({
-    web: {
-      dependencies: { alpha: version(), beta: version(), gamma: version(), omega: version() },
-    },
-  });
+  await seedWorkspace({ alpha: "1.0.0", beta: "1.0.0", gamma: "1.0.0", omega: "1.0.0" });
   await install("alpha", {
     license: "MIT",
     licenses: ["wrong"],
@@ -312,7 +262,7 @@ it("collects only production notice evidence, including README sections and chec
   };
 
   const result = await collectNpmNotices(root, [override]);
-  expect(result.workspaceManifests).toEqual(["apps/web/package.json"]);
+  expect(result.workspaceManifests).toEqual(["package.json", "apps/web/package.json"]);
   expect(result.packages).toEqual([
     {
       name: "alpha",
@@ -351,7 +301,7 @@ it("collects only production notice evidence, including README sections and chec
 });
 
 it("generates verifiable notices and an exact inventory, and refuses a stale workspace manifest on check", async () => {
-  await seedWorkspace({ web: { dependencies: { good: version(), shared: version() } } });
+  await seedWorkspace({ good: "1.0.0", shared: "1.0.0" });
   await seedNoticeInputs();
   await install("good", { license: ["MPL-2.0", { type: " MIT " }] });
   await install("shared", { license: "(MIT AND Apache-2.0)" });
@@ -393,7 +343,7 @@ it("generates verifiable notices and an exact inventory, and refuses a stale wor
   );
   await put(
     "package.json",
-    JSON.stringify({ pnpm: { patchedDependencies: { "good@1.0.0": "patches/good.patch" } } }),
+    JSON.stringify({ name: "root", patchedDependencies: { "good@1.0.0": "patches/good.patch" } }),
   );
   const patch = "fixture patch\n";
   await put("patches/good.patch", patch);
@@ -443,13 +393,25 @@ it("generates verifiable notices and an exact inventory, and refuses a stale wor
     stdout: expect.stringContaining("7 个实装包（构建依赖复核 1 项）"),
   });
 
-  await manifest("apps/web", { name: "web", version: "2.0.0" });
+  await manifest("apps/web", {
+    name: "web",
+    version: "2.0.0",
+    dependencies: { good: "1.0.0", shared: "1.0.0" },
+  });
   await expect(runCli("check")).rejects.toThrow("Third-party input changed: apps/web/package.json");
   await expect(readFile(join(root, noticeFile), "utf8")).resolves.toBe(notices);
 });
 
 it("reports blocked production and development licenses without applying a build exemption to production", async () => {
-  await seedWorkspace({ web: { dependencies: { lightningcss: version("2.0.0") } } });
+  await seedLock(
+    { "": { name: "root" }, "apps/web": { name: "web", dependencies: { carrier: "1.0.0" } } },
+    {
+      web: ["web@workspace:apps/web"],
+      carrier: npm("carrier", "1.0.0", { dependencies: { lightningcss: "2.0.0" } }),
+      "carrier/lightningcss": npm("lightningcss", "2.0.0"),
+      lightningcss: npm("lightningcss"),
+    },
+  );
   await install("lightningcss", { license: "MPL-2.0" });
   await install("carrier", { license: "MIT" });
   await install(
@@ -480,7 +442,7 @@ it("reports blocked production and development licenses without applying a build
 });
 
 it("returns usage for an unknown single command without altering a published notice", async () => {
-  await seedWorkspace({ web: {} });
+  await seedWorkspace();
   await put(noticeFile, "Existing notice\n");
   expect(await runCli("unknown")).toMatchObject({
     status: 2,
@@ -501,10 +463,10 @@ it.each([
   "rejects %s without replacing either previously published artifact",
   async (defect, diagnostic) => {
     if (defect === "wrong installed version") {
-      await seedWorkspace({ web: { dependencies: { exact: version("2.0.0") } } });
+      await seedWorkspace({ exact: "2.0.0" });
       await install("exact", { license: "MIT" });
     } else {
-      await seedWorkspace({ web: {} });
+      await seedWorkspace();
     }
     await seedNoticeInputs();
     await put(noticeFile, "Previous notices\n");

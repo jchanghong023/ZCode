@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { cp, lstat, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { CommandAck } from "@zcode/shared/zcode-protocol-v4";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { backupInstance, restoreInstance } from "../../packages/server/src/production/maintenance/index.js";
 import { connectDiscussionST, unique, waitUntil } from "./client.js";
 import { filePlainReply, finishedFileTurn, firstFileTurn, sdkFixture } from "./chat-file-fixture.js";

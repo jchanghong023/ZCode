@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   formatAgentMessage,
   getAgentActivityContent,
@@ -356,7 +356,7 @@ describe("createWorkflowDisplay helpers", () => {
       errorCount: 1,
       diagnostics: [{ line: 3, column: 2, code: 7, message: "bad" }],
     };
-    expect(readWorkflowDisplay({ display })).toEqual(display);
+    expect(readWorkflowDisplay({ display })).toEqual<typeof display>(display);
     expect(readWorkflowDisplay({ display: { ...display, extra: 1 } })).toBeNull();
     expect(readWorkflowDisplay({ display: { kind: "create_workflow", ok: true } })).toBeNull();
     expect(readWorkflowDisplay(null)).toBeNull();
@@ -368,7 +368,7 @@ describe("createWorkflowDisplay helpers", () => {
       diagnostics: [],
       fill: { siteId: "hole#1234abcd", name: "step", draftPath: "d.ts", line: 5 },
     };
-    expect(readWorkflowDisplay({ display: withFill })).toEqual(withFill);
+    expect(readWorkflowDisplay({ display: withFill })).toEqual<typeof withFill>(withFill);
   });
 
   it("readFallbackOutputText priority response>output>text>content, trimmed, null for blanks/non-strings", () => {

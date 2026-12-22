@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { WORKSPACE_FILE_SEARCH_DISPLAY_CAP } from "@zcode/shared/workspaceFileSearch";
 import { useSkillsMentionProvider } from "../../../packages/ui/src/mentions/providers/skillsMentionProvider.js";
 import { useSessionsMentionProvider } from "../../../packages/ui/src/mentions/providers/sessionsMentionProvider.js";

@@ -1,6 +1,6 @@
 import "../ui-editor/env.js";
 import { act } from "react";
-import { beforeAll } from "vitest";
+import { beforeAll } from "bun:test";
 import type {
   CommandAck,
   CommandEnvelope,

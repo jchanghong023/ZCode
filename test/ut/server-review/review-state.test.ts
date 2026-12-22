@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, open, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "bun:test";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { OmpReviews } from "../../../packages/server/src/production/omp-review-engine.js";
 import {

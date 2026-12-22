@@ -1,6 +1,6 @@
 // Web 应用运行在用户自己的浏览器里，版本不受我们控制。
 // ZCT-2118215639243444224：Chrome 109 没有 Array.prototype.toSorted，Hook 详情组件渲染时抛
-// TypeError，区域错误边界显示“这块界面出了点问题”。Vite 只降级语法、不补运行时 API，
+// TypeError，区域错误边界显示“这块界面出了点问题”。打包器不会补齐运行时 API，
 // 这里只补产物实际用到、且高于构建语法基线的 API；core-js 会先检测原生实现，不覆盖新版浏览器。
 // 必须放在最前面：ES module 按 import 顺序求值，其他模块执行前 API 需已就绪。
 import "core-js/stable/array/to-sorted";
@@ -187,7 +187,7 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
         platform={platform}
         clientId={webClientId}
         connected={connected}
-        employeeAvatarUrlTemplate={import.meta.env.VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE}
+        employeeAvatarUrlTemplate={__AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE__}
         operator={{
           employeeNumber,
           leave: () => employeeEntry.leave(),

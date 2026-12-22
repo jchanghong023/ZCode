@@ -8,12 +8,21 @@
     "jsx": "react-jsx",
     "paths": {
       "@/*": ["../../packages/ui/src/*"],
+      "@zcode/client": ["../../packages/client/src/index.ts"],
+      "@zcode/rpc": ["../../packages/rpc/src/index.ts"],
+      "@zcode/services": ["../../packages/services/src/index.ts"],
+      "@zcode/services/aireq": ["../../packages/services/src/aireq/index.ts"],
+      "@zcode/shared": ["../../packages/shared/src/index.ts"],
+      "@zcode/shared/zcode-protocol-v4": ["../../packages/shared/src/zcode-protocol-v4/index.ts"],
       "@zcode/ui": ["../../packages/ui/src/index.ts"]
     },
     "types": ["node", "bun"]
   },
   "include": ["**/*.ts", "**/*.tsx", "../../packages/web/src/env.d.ts"],
   "references": [
+    {
+      "path": "../../packages/client"
+    },
     {
       "path": "../../packages/ui"
     },

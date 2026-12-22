@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../ui-editor/env.js";
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import {
   conversationRowSchema,
   type CommandAck,

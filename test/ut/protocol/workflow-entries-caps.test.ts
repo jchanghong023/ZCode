@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   boundedActorName,
   boundedPhaseName,
@@ -109,7 +109,7 @@ describe("bounded readers (schema-shaped producer bounds)", () => {
     expect(readRunIdField("")).toBeUndefined();
     expect(readRunIdField(9)).toBeUndefined();
     for (const reason of ["user", "model", "provider", "interrupted", "superseded"]) {
-      expect(readWorkflowRunStopReason(reason)).toBe(reason);
+      expect(readWorkflowRunStopReason(reason)).toBe<typeof reason>(reason);
     }
     for (const bad of ["cancelled", "USER", "", 1, undefined, null]) {
       expect(readWorkflowRunStopReason(bad)).toBeUndefined();

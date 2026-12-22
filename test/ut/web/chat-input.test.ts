@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ZCodeAgentSessionTarget } from "@zcode/client/aireq";
 import type { AttachmentRef, CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import {

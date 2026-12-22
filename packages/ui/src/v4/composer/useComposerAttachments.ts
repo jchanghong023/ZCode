@@ -1,4 +1,4 @@
-/* oxlint-disable eslint(max-lines) -- 附件采集、分 scope 上传调度和生命周期必须在同一 hook 中原子收口。 */
+/* eslint-disable max-lines -- 附件采集、分 scope 上传调度和生命周期必须在同一 hook 中原子收口。 */
 import {
   openAttachmentPicker as pickAttachment,
   type AttachmentChoice,

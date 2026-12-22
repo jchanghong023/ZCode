@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ReactNode, useRef } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import {
   conversationRowSchema,
   type ConversationRow,

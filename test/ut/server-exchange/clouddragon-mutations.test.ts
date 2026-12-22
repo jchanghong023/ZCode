@@ -1,5 +1,5 @@
 import { setServiceLogWriter } from "@zcode/services/logger";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { z } from "zod";
 import {
   addCloudDragonComment,

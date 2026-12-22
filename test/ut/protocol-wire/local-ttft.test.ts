@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import {
   calibrateLocalTtftClock,
   createLocalTtftLogQueue,
@@ -62,7 +62,7 @@ it("retains local-only first-output facts in conversation frames while bounding 
   const ttftRelated = [
     { ...ttft, observationId: "5548f1a0-b871-479f-9caa-3b97e74462d9", commandId: "command-3" },
   ];
-  expect(conversationTopicFrameSchema.parse({ ...frame, ttft, ttftRelated })).toEqual({
+  expect(conversationTopicFrameSchema.parse({ ...frame, ttft, ttftRelated })).toEqual<unknown>({
     ...frame,
     ttft,
     ttftRelated,
@@ -75,7 +75,7 @@ it("retains local-only first-output facts in conversation frames while bounding 
   ] as const) {
     expect(
       conversationTopicFrameSchema.safeParse({ ...frame, ttft, ...update }).error?.issues[0]?.path,
-    ).toEqual(path);
+    ).toEqual<typeof path>(path);
   }
 });
 
@@ -92,7 +92,7 @@ it("rejects impossible intervals or oversized renderer batches before logging", 
     intervals: [interval],
   };
   const batch = { version: 1, rendererInstanceId: "renderer-4", sequence: 2, dropped: 1 };
-  expect(localTtftBatchSchema.parse({ ...batch, records: [record] })).toEqual({
+  expect(localTtftBatchSchema.parse({ ...batch, records: [record] })).toEqual<unknown>({
     ...batch,
     records: [record],
   });
@@ -101,7 +101,7 @@ it("rejects impossible intervals or oversized renderer batches before logging", 
     [[{ ...record, intervals: [{ ...interval, end: 24 }] }], ["records", 0, "intervals", 0]],
     [Array.from({ length: 33 }, () => record), ["records"]],
   ] as const) {
-    expect(localTtftBatchSchema.safeParse({ ...batch, records }).error?.issues[0]?.path).toEqual(
+    expect(localTtftBatchSchema.safeParse({ ...batch, records }).error?.issues[0]?.path).toEqual<typeof path>(
       path,
     );
   }

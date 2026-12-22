@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { aireqMaterialPath } from "@zcode/services/aireq";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import { fileTransfer } from "../../../packages/server/src/aireq/handoff-sender.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { sharedPublicationPrefix } from "../../../packages/server/src/aireq/project-files.js";

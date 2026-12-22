@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
-import { vi } from "vitest";
+import { vi } from "bun:test";
 import type { IPlatformService } from "@zcode/shared";
 import type {
   AIReqDataSource,
@@ -168,6 +168,9 @@ export function makePrompts(initial: PromptState = { saved: {}, revision: 1 }) {
 }
 
 export interface FakeSource extends AIReqDataSource {
+  prompts?: NonNullable<AIReqDataSource["prompts"]> & {
+    save(value: Record<string, string>, expectedRevision: number): Promise<void>;
+  };
   projects: Required<NonNullable<AIReqDataSource["projects"]>>;
   subscribeListeners: Set<() => void>;
   promptState: PromptState & { draft: Record<string, string> };

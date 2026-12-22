@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IZCodeAgentService } from "@zcode/services";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
-import { expect, it, vi } from "vitest";
+import { onTestFinished, expect, it, vi } from "bun:test";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { createDiscussionServices } from "../../../packages/server/src/aireq/discussion-service.js";
 import { bindWebChatConnection } from "../../../packages/server/src/native/standalone-connection.js";
@@ -80,9 +80,7 @@ async function fixture(onTestFinished: (cleanup: () => Promise<void>) => void) {
   };
 }
 
-it("records precise first-input and capability rejections without reserving the draft, even after restart", async ({
-  onTestFinished,
-}) => {
+it("records precise first-input and capability rejections without reserving the draft, even after restart", async () => {
   const f = await fixture(onTestFinished);
   const author = f.connect(client);
   const { workspace } = f;
@@ -186,9 +184,7 @@ it("records precise first-input and capability rejections without reserving the 
   expect(restarted.run).not.toHaveBeenCalled();
 });
 
-it("distinguishes a directory admission failure from a durable, sanitized skills preflight rejection", async ({
-  onTestFinished,
-}) => {
+it("distinguishes a directory admission failure from a durable, sanitized skills preflight rejection", async () => {
   const f = await fixture(onTestFinished);
   const conn = f.connect(client);
   const { workspace } = f;
@@ -232,9 +228,7 @@ it("distinguishes a directory admission failure from a durable, sanitized skills
   expect(restarted.run).not.toHaveBeenCalled();
 });
 
-it("keeps free-discussion drafts, subscriptions, and receipts within both the fixed directory and creating identity", async ({
-  onTestFinished,
-}) => {
+it("keeps free-discussion drafts, subscriptions, and receipts within both the fixed directory and creating identity", async () => {
   const f = await fixture(onTestFinished);
   const owner = f.connect(client, { employeeId, directory: f.primary });
   const alias = { workspacePath: "." };

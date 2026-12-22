@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { orderAgents, visibleAgentCount } from "../../../packages/ui/src/v4/agentStripLayout.js";
 import {
   actualChildModel,

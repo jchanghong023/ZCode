@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { connectWebSocketChannel } from "../../../packages/client/src/channelWebSocket.js";
 import { BufferReader, Event as RpcEvent } from "../../../packages/rpc/src/index.js";
 import { createMemoryRpc } from "./memory-rpc.js";

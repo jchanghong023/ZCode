@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { AIREQ_ROLE_ADMINISTRATOR } from "@zcode/services/aireq";
 import { deleteCloudDragonRequirement } from "../../packages/server/src/aireq/clouddragon.js";
 import { recordRequirementEdit, readRequirementEdits } from "../../packages/server/src/aireq/requirement-operations.js";

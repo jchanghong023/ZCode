@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   getZCodeToolFamilyForName,
   isZCodeFileContentWriteToolName,
@@ -272,28 +272,28 @@ describe("extractPlanStepsFromToolOutput", () => {
   it("parses a direct object, a JSON string, and nested content/output/result payloads", () => {
     const steps = [{ content: "a", status: "pending" }];
     const expected = [{ id: "a", title: "a", status: "pending" }];
-    expect(extractPlanStepsFromToolOutput({ ...todo, output: { todos: steps } })).toEqual(expected);
+    expect(extractPlanStepsFromToolOutput({ ...todo, output: { todos: steps } })).toEqual<typeof expected>(expected);
     expect(
       extractPlanStepsFromToolOutput({ ...todo, output: JSON.stringify({ todos: steps }) }),
-    ).toEqual(expected);
+    ).toEqual<typeof expected>(expected);
     expect(
       extractPlanStepsFromToolOutput({ ...todo, output: { content: { todos: steps } } }),
-    ).toEqual(expected);
+    ).toEqual<typeof expected>(expected);
     expect(
       extractPlanStepsFromToolOutput({
         ...todo,
         output: { content: JSON.stringify({ todos: steps }) },
       }),
-    ).toEqual(expected);
+    ).toEqual<typeof expected>(expected);
     expect(
       extractPlanStepsFromToolOutput({ ...todo, output: { output: { plan: steps } } }),
-    ).toEqual(expected);
+    ).toEqual<typeof expected>(expected);
     expect(
       extractPlanStepsFromToolOutput({
         ...todo,
         output: { result: JSON.stringify({ items: steps }) },
       }),
-    ).toEqual(expected);
+    ).toEqual<typeof expected>(expected);
   });
 
   it("falls through a candidate whose steps are invalid to the next candidate", () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactElement, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { AIReqDataSourceProvider } from "../../../packages/ui/src/aireq/data-source.js";
 import { useAIReqNavigationActions } from "../../../packages/ui/src/aireq/shell/useAIReqNavigationActions.js";
 import { useOnlinePresence } from "../../../packages/ui/src/aireq/shell/useOnlinePresence.js";

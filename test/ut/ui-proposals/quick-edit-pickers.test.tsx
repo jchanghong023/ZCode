@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "bun:test";
 import { AIReqIRQuickEdit } from "../../../packages/ui/src/aireq/proposals/AIReqIRFieldEditor.js";
 import { AIReqIRChoicePicker } from "../../../packages/ui/src/aireq/proposals/AIReqIRChoicePicker.js";
 import { AIReqIRDescriptionEditor } from "../../../packages/ui/src/aireq/proposals/AIReqIRDescriptionEditor.js";

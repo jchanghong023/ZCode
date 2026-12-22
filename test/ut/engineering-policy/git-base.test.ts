@@ -2,7 +2,7 @@ import * as childProcess from "node:child_process";
 import { once } from "node:events";
 import { rmSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "bun:test";
 import {
   changedFilesFromGit,
   git,
@@ -179,7 +179,10 @@ describe("changedFilesFromGit", () => {
       // 必须等本次调用启动的所有真实进程关闭，再交给 inTemp 清理。
       const children = vi.mocked(childProcess.spawn).mockClear();
       const changes = changedFilesFromGit(cwd, { base: "no-such-base" });
-      const closed = children.mock.results.map(({ value }) => once(value, "close"));
+      const closed = children.mock.results.map((result) => {
+        if (result.type !== "return") throw result.value;
+        return once(result.value, "close");
+      });
       try {
         await expect(changes).rejects.toThrow(
           /git diff --no-renames --name-only -z no-such-base failed/,

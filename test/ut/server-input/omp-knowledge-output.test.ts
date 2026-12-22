@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { ompKnowledgeOutput } from "../../../packages/server/src/production/omp-knowledge-output.js";
 
 function excerpt(over: Record<string, unknown> = {}) {

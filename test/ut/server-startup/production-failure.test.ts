@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { startAIReqProduction } from "../../../packages/server/src/production/aireq-host.js";
 import type { Deployment } from "../../../packages/server/src/production/options.js";
 import type { SdkModules } from "../../../packages/server/src/production/omp-sdk.js";

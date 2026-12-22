@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { buildWindowsManager } from "../../../scripts/windows/manager.js";
 
 describe.skipIf(process.platform !== "win32" || process.arch !== "x64")("Windows management executable", () => {

@@ -1,7 +1,7 @@
 import { mkdir, rename, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { aireqMaterialPath } from "@zcode/services/aireq";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { createTransferPackage, transferPackageFilename } from "../../../packages/server/src/aireq/file-exchange.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";

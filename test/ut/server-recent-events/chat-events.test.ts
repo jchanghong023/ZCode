@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "bun:test";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
 import type {
   RecentChatChange,
@@ -22,9 +22,7 @@ function workspaceFor(workspacePath: string) {
   return { workspacePath, workspaceIdentity: workspaceKeyOf({ workspacePath }) };
 }
 
-it("publishes the committed conversation rename before invalidating recent history, and stays silent on rollback and replay", async ({
-  onTestFinished,
-}) => {
+it("publishes the committed conversation rename before invalidating recent history, and stays silent on rollback and replay", async () => {
   const h = createHarness("chat");
   onTestFinished(h.cleanup);
   const { service, workspace } = h;
@@ -98,9 +96,7 @@ it("publishes the committed conversation rename before invalidating recent histo
   ]);
 });
 
-it("keeps free-discussion scopes and subscriptions separate", async ({
-  onTestFinished,
-}) => {
+it("keeps free-discussion scopes and subscriptions separate", async () => {
   const h = createFreeDiscussionHarness();
   onTestFinished(h.cleanup);
   const otherDirectory = join(h.root, "other-discussion");

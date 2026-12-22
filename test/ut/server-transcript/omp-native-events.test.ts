@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import {
   actualChildModel,
   getOwnedOmpChild,
@@ -390,7 +390,7 @@ describe("watchOmpChildStatus", () => {
     let runUnsub = 0;
     const ref = agentRef({
       status: "running",
-      sessionFile: "C:\\s\\parent\\child-1.jsonl",
+      sessionFile: join(tmpdir(), "parent", "child-1.jsonl"),
       session: {
         messages: [],
         subscribeRunState: (fn: (s: "running" | "idle") => void) => {
@@ -417,14 +417,12 @@ describe("watchOmpChildStatus", () => {
     const owner = {
       nativeId: "parent-1",
       session: {},
-      file: options?.scoutMatches === false ? "D:\\elsewhere\\other.jsonl" : "C:\\s\\parent.jsonl",
+      file: join(tmpdir(), options?.scoutMatches === false ? "other.jsonl" : "parent.jsonl"),
       children: new Set(["child-1"]),
       scouts: new Map([["child-1", scout]]),
       onScout: vi.fn(),
       closing: undefined,
     };
-    // sessionFile 需与 scoutFile(owner.file, id) 一致才被认作 scout：
-    // scoutFile("C:\s\parent.jsonl","child-1") = C:\s\parent\child-1.jsonl，与默认 ref 一致
     (owner.session as { instanceKey?: string }).instanceKey = "inst-1";
     const changed = vi.fn();
     const off = watchOmpChildStatus(registry, owner as never, changed, () => true);

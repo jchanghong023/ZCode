@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { selectStLaunchMode } from "../../st/launch-options.js";
 
 it.each([{}, { ST_BASE_URL: "", ST_RED_BASE_URL: "" }])(

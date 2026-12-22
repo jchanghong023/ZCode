@@ -1,5 +1,5 @@
 import type { ModelLevelsView, SessionModelService } from "@zcode/services";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { ZodError } from "zod";
 import { sessionModelService } from "../../../packages/server/src/production/model-selection.js";
 import type { OmpEngine } from "../../../packages/server/src/production/omp.js";

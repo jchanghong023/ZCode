@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
 import type {
   AIReqNativeBridge,

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import type {
   CommandAck,
   CommandType,
@@ -366,7 +366,7 @@ describe("useDraftSessionPrewarm", () => {
       create.resolve(createAccepted("draft-waited"));
     });
     await waiting;
-    expect(settledBinding).toBe("draft-waited");
+    expect(settledBinding).toBe<unknown>("draft-waited");
     expect(createCount).toBe(1);
   });
 

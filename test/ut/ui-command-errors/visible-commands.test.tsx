@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "bun:test";
 import { goalStateSchema } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import * as notifications from "../../../packages/ui/src/components/ui/toast.js";
 import {

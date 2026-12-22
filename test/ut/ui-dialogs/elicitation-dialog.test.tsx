@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ZCodeElicitationRequest } from "../../../packages/shared/src/zcode-task-types-core.js";
 import type { InteractionAutoResolution } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { shouldShowModelVisionBadge } from "../../../packages/ui/src/lib/modelVisionBadge.js";
 import { resolveModelThoughtOption } from "../../../packages/ui/src/lib/modelThoughtOption.js";
 import {

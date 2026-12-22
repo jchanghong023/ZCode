@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import type { QueueState } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import {
   TID_V4_QUEUE,

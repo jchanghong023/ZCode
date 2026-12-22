@@ -15,7 +15,7 @@ import {
   type ConversationSnapshot,
   type ConversationTopicFrame,
 } from "@zcode/shared/zcode-protocol-v4";
-import { expect } from "vitest";
+import { expect } from "bun:test";
 import type { AIReqRemoteWorkflow } from "@zcode/services/aireq";
 import type { IZCodeAgentService } from "@zcode/services";
 import type { WebAIReqAgent } from "@zcode/services/zcode-agent";

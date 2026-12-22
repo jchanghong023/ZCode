@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { AIReqTopNavigation } from "@/aireq/shell/AIReqTopNavigation.js";
 import type { AIReqWorkflowView } from "@/aireq/contract.js";
 import {

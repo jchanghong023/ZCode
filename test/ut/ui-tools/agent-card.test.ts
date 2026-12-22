@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { SubagentRow, ToolCallRow } from "@zcode/shared/zcode-protocol-v4";
 import {
   canExpandAgentBlock,

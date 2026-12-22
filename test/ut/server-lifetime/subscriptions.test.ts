@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "bun:test";
 import type { ConversationTopicWireCandidate } from "@zcode/shared/zcode-protocol-v4";
 import type { AIReqNativeBridge } from "../../../packages/server/src/aireq/contract.js";
-import { openProduction } from "../../../packages/server/src/aireq/production-store.js";
+import { openProduction, type ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import { SessionRuntime, workspaceKeyOf } from "../../../packages/server/src/native/runtime.js";
 import { NativeZCodeAgentService } from "../../../packages/server/src/native/zcodeAgent.js";
 import type { OmpEngine } from "../../../packages/server/src/production/omp.js";
@@ -33,17 +33,21 @@ function ports(h: Harness) {
   return h.service as unknown as { business: AIReqNativeBridge; production: { engine: OmpEngine } };
 }
 
-it("prewarms only a workflow-bound discussion, and a failed initial write does not leave resident history", async ({
-  onTestFinished,
-}) => {
+it("prewarms only a workflow-bound discussion, and a failed initial write does not leave resident history", async () => {
   const h = createHarness("aireq");
-  onTestFinished(h.cleanup);
-  const skillStore = openProduction(
+  let skillStore: ProductionStore | undefined;
+  onTestFinished(() => {
+    try {
+      skillStore?.db.close();
+    } finally {
+      h.cleanup();
+    }
+  });
+  skillStore = openProduction(
     "yellow",
     join(h.root, "skills-data"),
     join(h.root, "exchange"),
   );
-  onTestFinished(() => skillStore.db.close());
   const { business } = ports(h);
   const sessionId = "workflow-bound";
   const target = { ...h.workspace, sessionId };
@@ -95,9 +99,7 @@ it("prewarms only a workflow-bound discussion, and a failed initial write does n
   await expect(resident()).resolves.toMatchObject({ rows: [], atLogEpoch: ack.logEpoch });
 });
 
-it("blocks an unpublished draft from other actors and stops resync and online delivery after read permission is revoked", async ({
-  onTestFinished,
-}) => {
+it("blocks an unpublished draft from other actors and stops resync and online delivery after read permission is revoked", async () => {
   const h = createHarness("aireq");
   onTestFinished(h.cleanup);
   const { business } = ports(h);
@@ -161,9 +163,7 @@ it("blocks an unpublished draft from other actors and stops resync and online de
   expect(h.engine.releaseUnusedParent).toHaveBeenCalledExactlyOnceWith("aireq", session.sessionId);
 });
 
-it("keeps standalone discussion frames and subscription controls scoped to actor and canonical directory", async ({
-  onTestFinished,
-}) => {
+it("keeps standalone discussion frames and subscription controls scoped to actor and canonical directory", async () => {
   const h = createFreeDiscussionHarness();
   const other = h.openDiscussion(h.root);
   onTestFinished(h.cleanup);
@@ -293,9 +293,7 @@ it("discards a pending resync after its subscription is removed", async () => {
   ]);
 });
 
-it("clears only a quiescent published discussion on the confirmed revision and bumps the persisted epoch", async ({
-  onTestFinished,
-}) => {
+it("clears only a quiescent published discussion on the confirmed revision and bumps the persisted epoch", async () => {
   const h = createHarness("aireq");
   onTestFinished(h.cleanup);
   const {

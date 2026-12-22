@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { AIReqMaterialView } from "@zcode/services/aireq";
 import { prepareReviewContext } from "../../../packages/server/src/aireq/omp-materials.js";
 import type { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";

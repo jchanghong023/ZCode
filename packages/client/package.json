@@ -7,14 +7,11 @@
     "./aireq": "./src/aireq.ts"
   },
   "scripts": {
-    "lint": "bun --bun run oxlint",
-    "lint:fix": "bun --bun run oxlint --fix"
+    "lint": "bun lint --no-script",
+    "lint:fix": "bun lint --no-script --fix"
   },
   "dependencies": {
     "@zcode/rpc": "workspace:*",
     "@zcode/services": "workspace:*"
-  },
-  "devDependencies": {
-    "typescript": "^6.0.2"
   }
 }

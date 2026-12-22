@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { setServiceLogWriter } from "@zcode/services/logger";
 import {
   OmpSubagents,
@@ -103,13 +103,13 @@ function makeManager(state: FakeManagerState): FakeManager {
 
 function fakeBus() {
   const handlers = new Map<string, Set<(data: unknown) => void>>();
-  const offs: Mock[] = [];
+  const offs: ReturnType<typeof vi.fn>[] = [];
   const bus: OmpSubagentEventBus = {
     on(channel, listener) {
       let set = handlers.get(channel);
       if (!set) handlers.set(channel, (set = new Set()));
       set.add(listener);
-      const off: Mock = vi.fn(() => set!.delete(listener));
+      const off: ReturnType<typeof vi.fn> = vi.fn(() => set!.delete(listener));
       offs.push(off);
       return off;
     },
@@ -154,16 +154,16 @@ function makeRef(over: Partial<OmpAgentRef> & { id: string }): OmpAgentRef {
 interface FakeSessionState {
   session: Session;
   manager: FakeManager;
-  dispose: Mock;
-  promptSubagent: Mock;
+  dispose: ReturnType<typeof vi.fn>;
+  promptSubagent: ReturnType<typeof vi.fn>;
   wakeListeners: Array<() => void>;
   jobs: Map<string, unknown>;
-  setClientBridge: Mock;
+  setClientBridge: ReturnType<typeof vi.fn>;
 }
 function makeSession(manager: FakeManager, over: { prompt?: boolean } = {}): FakeSessionState {
-  const dispose: Mock = vi.fn(async () => {});
-  const promptSubagent: Mock = vi.fn(async (_id: string, _text: string) => true);
-  const setClientBridge: Mock = vi.fn();
+  const dispose: ReturnType<typeof vi.fn> = vi.fn(async () => {});
+  const promptSubagent: ReturnType<typeof vi.fn> = vi.fn(async (_id: string, _text: string) => true);
+  const setClientBridge: ReturnType<typeof vi.fn> = vi.fn();
   const wakeListeners: Array<() => void> = [];
   const jobs = new Map<string, unknown>();
   const session = {
@@ -436,7 +436,7 @@ describe("trackOwner lifecycle 路由", () => {
       turnId: "turn-1",
     });
     // 非字符串 id / 非字符串 parentToolCallId 被忽略
-    const calls = (turn.onChatWorkChanged as Mock).mock.calls.length;
+    const calls = (turn.onChatWorkChanged as ReturnType<typeof vi.fn>).mock.calls.length;
     h.busH.emit("task:subagent:lifecycle", {
       id: 42,
       parentToolCallId: "call-1",
@@ -444,7 +444,7 @@ describe("trackOwner lifecycle 路由", () => {
     });
     h.busH.emit("task:subagent:lifecycle", { id: "w2", parentToolCallId: 42, status: "completed" });
     h.busH.emit("task:subagent:lifecycle", null);
-    expect((turn.onChatWorkChanged as Mock).mock.calls.length).toBe(calls);
+    expect((turn.onChatWorkChanged as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls);
     expect(owner.children.has("w2")).toBe(false);
   });
 
@@ -488,7 +488,7 @@ describe("trackOwner lifecycle 路由", () => {
     expect(turn.onWorker).toHaveBeenCalledWith("w7", "eval", "running", "native-1");
     expect(owner.children.get("w7")).toEqual({ status: undefined });
     // sessionFile 不属于父日志目录 → 忽略
-    (turn.onWorker as Mock).mockClear();
+    (turn.onWorker as ReturnType<typeof vi.fn>).mockClear();
     h.busH.emit("task:subagent:lifecycle", {
       id: "w8",
       agent: "eval",
@@ -1043,10 +1043,10 @@ describe("observeScoutTool", () => {
       agent: "scout",
     });
     expect(s.h.storeMap.get(scoutKeyOf("sess-1", "turn-1", "call-1"))).toEqual(scout);
-    expect(s.owner.scoutJobs!.get("w1")).toBe(job);
+    expect(s.owner.scoutJobs!.get("w1")).toBe<typeof job>(job);
     expect(s.toolTurn.onScout).toHaveBeenCalledWith(scout);
     // 再次同事件：scouts.has → 跳过
-    (s.toolTurn.onScout as Mock).mockClear();
+    (s.toolTurn.onScout as ReturnType<typeof vi.fn>).mockClear();
     s.h.subs.observeScoutTool(s.owner, s.toolTurn, event as never);
     expect(s.toolTurn.onScout).not.toHaveBeenCalled();
   });
@@ -1207,7 +1207,7 @@ describe("observeScoutTool", () => {
     expect(s.owner.scouts!.get("w3")!.status).toBe("failed");
     expect(logs.some((l) => l.details.stage === "wait-terminal")).toBe(true);
     // 已终态再次 wait 不重复更新（onScout 不再以该 scout 调用）
-    (s.toolTurn.onScout as Mock).mockClear();
+    (s.toolTurn.onScout as ReturnType<typeof vi.fn>).mockClear();
     s.h.subs.observeScoutTool(
       s.owner,
       s.toolTurn,

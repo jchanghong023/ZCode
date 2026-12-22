@@ -7,7 +7,7 @@ import {
   Event as RpcEvent,
   type VSBuffer,
 } from "@zcode/rpc";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 
 function connectRpc(timeout = 1000) {
   const requests = new Emitter<VSBuffer>();

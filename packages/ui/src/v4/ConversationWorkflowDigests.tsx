@@ -144,9 +144,9 @@ export function ConversationWorkflowDigests({
             : undefined;
         const card = (
           <WorkflowRunDigest
+            key={digest.key}
             graph={digest.graph}
             {...(digest.holeLabels === undefined ? {} : { holeLabels: digest.holeLabels })}
-            key={digest.key}
             name={name}
             pendingQuestions={pendingQuestions}
             runId={runId}

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { setupCloudCatalogue } from "../engineering/clouddragon-fixture.js";
 
 const ir = "IR20990101000001";
@@ -125,10 +125,10 @@ test("项目列表可发现项目；需求域只来自选定项目，默认输�
     "list",
   );
   expect(projects.project).toBe(project);
-  expect(projects.items.filter(({ current }) => current)).toEqual([
+  expect(projects.items.filter(({ current }) => current)).toEqual<unknown>([
     { id: project, name: "协作平台开发", current: true },
   ]);
-  expect(projects.items).toContainEqual({ id: "gmocksailor", name: "Sailor开发", current: false });
+  expect(projects.items).toContainEqual<unknown>({ id: "gmocksailor", name: "Sailor开发", current: false });
   const other = await invoke("domain", "list", "--project", "gmockdev02", "--timeout", "0.5");
   const portalDomains = [
     { id: "900002", name: "工作台开发" },

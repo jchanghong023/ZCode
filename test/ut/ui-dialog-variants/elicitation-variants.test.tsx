@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import type { ZCodeElicitationRequest } from "../../../packages/shared/src/zcode-task-types-core.js";
 import { ElicitationDialog } from "../../../packages/ui/src/ElicitationDialog.js";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";

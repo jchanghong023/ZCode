@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type { BackgroundWorkSummary } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import {
   PPTX_ELEMENT_REFERENCE_ADD_TO_CHAT_EVENT,

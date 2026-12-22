@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { BUILTIN_MODEL_PROVIDER_IDS } from "@zcode/shared";
 import type { ToolCallListModelsDisplay } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { EscalateToolCallBlock } from "../../../packages/ui/src/ToolCallBlocks/renderers/escalate.js";

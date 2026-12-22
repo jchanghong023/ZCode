@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import { AIReqTeamModelSettings } from "../../../packages/ui/src/aireq/settings/AIReqTeamModelSettings.js";
 import type { AIReqTeamModels } from "@zcode/services/aireq";
 import { click, makeSource, renderWith, waitFor } from "../ui-proposals/helpers.js";

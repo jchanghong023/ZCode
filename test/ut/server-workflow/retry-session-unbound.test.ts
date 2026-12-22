@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { sessionRef } from "../../../packages/server/src/aireq/session-refs.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
 import { createHarness, IR, OUTSIDER, PROJECT } from "./harness.js";

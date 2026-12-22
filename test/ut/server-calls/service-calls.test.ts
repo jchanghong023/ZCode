@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { AIREQ_FULL_SYNC_INTERVAL_MINUTES, type AIReqCommand } from "@zcode/services/aireq";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "bun:test";
 import { setOmpDefaultModel } from "../../../packages/server/src/aireq/agent-models.js";
 import type * as CloudDragonModule from "../../../packages/server/src/aireq/clouddragon.js";
 import type { readCloudDragonImage } from "../../../packages/server/src/aireq/clouddragon-images.js";

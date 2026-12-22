@@ -26,7 +26,7 @@ Web entry 持有连接生命周期，首次连接读取持久 `getV4ClientId()` 
 服务端在升级前验证业务身份；`getConnectionServices` 冻结连接身份，后续 bootstrap/call 的 employee/client 精确匹配，原生命令 envelope.clientId 也匹配。项目树与目录解析通过同一身份读取。请求局部上下文使用 `AsyncLocalStorage`，不用全局可变工号。
 
 服务绑定地址由启动配置文件的 `host` 字段控制，根启动命令默认 `0.0.0.0`。工作台页面、HTTP/API 和 `/ws` 均不按请求的 `Host`、`Origin` 或连接对端 IP 准入，网络可达性由部署路由与防火墙约束。在未配置公开来源时，使用其他 Host 和非同源 Origin，配置接口仍返回正常 JSON；查询与业务身份有效时 `/ws` 可建立二进制连接。工作台按工号和项目角色执行准入、留痕和业务权限判断。
-根启动命令 `bun run dev` 与 `bun run prod` 默认监听本机所有接口，Vite 输出本机真实 IPv4 地址；真实 IP 与回环地址访问页面、HTTP/API 和 WebSocket 得到相同内容。
+根启动命令 `bun run dev` 与 `bun run prod` 默认监听本机所有接口，网页开发服务输出本机真实 IPv4 地址；真实 IP 与回环地址访问页面、HTTP/API 和 WebSocket 得到相同内容。
 
 工作流按项目、IR 和会话校验业务归属，记录执行时的工号，方案评审和文档确认按当前项目名单校验，普通讨论不受名单限制。Release 用于项目版本范围和归属校验，不是会话键。
 

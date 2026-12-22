@@ -1,4 +1,4 @@
-import wasmUrl from "shiki/onig.wasm?url";
+import wasmUrl from "shiki/onig.wasm" with { type: "file" };
 
 let compiledWasm: Promise<WebAssembly.Module> | undefined;
 

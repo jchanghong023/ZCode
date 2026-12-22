@@ -14,11 +14,10 @@ export async function generateThirdPartyNotices(root = repositoryRoot) {
   const overrides = await readJson("third-party/npm-overrides.json");
   const copied = await readJson("third-party/copied-components.json");
   const pkg = await readJson("package.json");
-  await readInput("pnpm-lock.yaml");
-  await readInput("pnpm-workspace.yaml");
+  await readInput("bun.lock");
+  await readInput("bunfig.toml");
   const { packages, workspaceManifests } = await collectNpmNotices(root, overrides);
-  // workspace 边界由 pnpm 解析，同一份项目集合用于依赖图和 manifest 新鲜度检查。
-  for (const file of workspaceManifests) await readInput(file);
+  for (const file of workspaceManifests) if (file !== "package.json") await readInput(file);
   const currentPackages = new Set(packages.map((item) => `${item.name}@${item.version}`));
   for (const item of overrides) {
     if (!currentPackages.has(item.package))
@@ -89,7 +88,7 @@ export async function generateThirdPartyNotices(root = repositoryRoot) {
     "Apache License, Version 2.0",
   );
   const patches = [];
-  for (const [name, file] of Object.entries(pkg.pnpm?.patchedDependencies ?? {})) {
+  for (const [name, file] of Object.entries(pkg.patchedDependencies ?? {})) {
     patches.push({ package: name, file, sha256: hashBytes(await readInput(file)) });
   }
   const sections = [

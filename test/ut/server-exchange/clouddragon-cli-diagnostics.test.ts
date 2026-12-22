@@ -1,5 +1,5 @@
 import { setServiceLogWriter } from "@zcode/services/logger";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { z } from "zod";
 import { runCloudDragon } from "../../../packages/server/src/aireq/clouddragon-cli.js";
 

@@ -292,7 +292,10 @@ export function proposalDate(value: unknown) {
       (_, year: string, month: string, day: string) =>
         [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-"),
     );
-  const local = /^\d{4}-\d{2}-\d{2}$/.test(text) ? text + "T00:00:00" : text;
+  // 云龙也返回单数字小时。未补零会绕过下方时区识别，落到宿主本地时区。
+  const local = /^\d{4}-\d{2}-\d{2}$/.test(text)
+    ? text + "T00:00:00"
+    : text.replace(/(?<=^\d{4}-\d{2}-\d{2}[ T])\d(?=:)/, "0$&");
   const source = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(local)
     ? local.replace(" ", "T") + "+08:00"
     : local;

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import {
   isAutomationCreateLimitError,
   parseAutomationRunId,
@@ -50,8 +50,8 @@ it("retains scoped Bot history and normalizes the automation delivery recipient"
     providerUserId: " recipient ",
   };
   const payload = send.parse({ text: "Reply", botGroupSource, botDeliveryTarget });
-  expect(payload.botGroupSource).toEqual(botGroupSource);
-  expect(payload.botDeliveryTarget).toEqual({
+  expect(payload.botGroupSource).toEqual<typeof botGroupSource>(botGroupSource);
+  expect(payload.botDeliveryTarget).toEqual<unknown>({
     ...botDeliveryTarget,
     botId: "bot-2",
     providerUserId: "recipient",
@@ -125,7 +125,7 @@ it("preserves JSON widget state in input from absolute executor paths", () => {
   ];
   const result = send.parse({ text: "Explain the selection", genUiContext: entries });
   state.selected.push(5);
-  expect(result.genUiContext).toEqual([
+  expect(result.genUiContext).toEqual<unknown>([
     { path: "/widgets/billing-chart.html", state: { selected: [1, null, false], caption: "账户" } },
     entries[1],
     entries[2],

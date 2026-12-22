@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { normalizeRemoteConnectionError } from "../../../packages/shared/src/source-server/connectionErrors.js";
 import {
   remoteConnectionFailureLogLevel,

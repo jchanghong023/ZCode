@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { buildFallbackRawToolCallFileSummary } from "../../../packages/ui/src/ToolCallBlocks/fileSummaryHeuristics.js";
 import { getPlainTextPatchPreview } from "../../../packages/ui/src/lib/patchDiffPreview.js";
 

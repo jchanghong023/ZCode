@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   ASSISTANT_PREVIEW_CARD_CANDIDATE_LIMIT,
   buildAssistantPreviewCardsFromReferences,
@@ -72,11 +72,11 @@ describe("assistant file targets", () => {
       url: "./docs/public.pdf",
       children: [{ type: "text", value: "public.pdf" }],
     };
-    expect(projectCitationParagraph(`${blocked} and ${valid}`)).toEqual([
+    expect(projectCitationParagraph(`${blocked} and ${valid}`)).toEqual<unknown>([
       { type: "text", value: `${blocked} and ` },
       link,
     ]);
-    expect(projectCitationParagraph(`${valid} and ${blocked}`)).toEqual([
+    expect(projectCitationParagraph(`${valid} and ${blocked}`)).toEqual<unknown>([
       link,
       { type: "text", value: ` and ${blocked}` },
     ]);

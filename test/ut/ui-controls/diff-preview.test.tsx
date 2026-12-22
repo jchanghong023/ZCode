@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import * as highlighting from "@/lib/shikiHighlighter.js";
 import { render } from "../support/render.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";

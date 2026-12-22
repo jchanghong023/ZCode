@@ -30,7 +30,7 @@ function connectFrom(sourceIP: string, webOrigin = origin, account = remoteEmplo
   endpoint.searchParams.set("employeeId", account);
   endpoint.searchParams.set("clientId", randomUUID());
   return new Promise<Duplex>((resolve, reject) => {
-    // 从不同本机地址发起真实 TCP 连接，并经生产使用的 Vite WebSocket 代理转发。
+    // 从不同本机地址发起真实 TCP 连接，并经生产使用的 Bun WebSocket 代理转发。
     const connection = request(endpoint, {
       localAddress: sourceIP,
       headers: {
@@ -54,7 +54,7 @@ function connectFrom(sourceIP: string, webOrigin = origin, account = remoteEmplo
   });
 }
 
-test("Vite 转发保留连接的对端 IP，同工号多来源分行但人数只计一次", async ({ page }) => {
+test("Bun 转发保留连接的对端 IP，同工号多来源分行但人数只计一次", async ({ page }) => {
   const sourceIP = e2ePorts("red").host;
   test.skip(sourceIP === e2ePorts("yellow").host, "系统没有第二个可用的回环地址");
   test.setTimeout(45_000);

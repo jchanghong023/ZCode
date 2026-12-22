@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import type { ToolCallRow } from "@zcode/shared/zcode-protocol-v4";
 import { readMcpToolPresentation } from "../../../packages/ui/src/ToolCallBlocks/renderers/mcp.js";
 import {

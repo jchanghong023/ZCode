@@ -5,14 +5,11 @@
   "imports": {
     "#src/*": "./src/*"
   },
-  "exports": {
-    "./vite-config": "./vite.config.ts"
-  },
   "scripts": {
-    "dev": "bun --bun run vite",
-    "build": "bun --bun run vite build",
-    "lint": "bun --bun run oxlint",
-    "lint:fix": "bun --bun run oxlint --fix"
+    "dev": "bun --no-env-file dev.ts",
+    "build": "bun --no-env-file build.ts",
+    "lint": "bun lint --no-script",
+    "lint:fix": "bun lint --no-script --fix"
   },
   "dependencies": {
     "@zcode/client": "workspace:*",
@@ -24,11 +21,9 @@
     "react-dom": "^19.2.4"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.2.2",
+    "@tailwindcss/node": "^4.2.2",
+    "@tailwindcss/oxide": "^4.2.2",
     "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^6.0.1",
-    "typescript": "^6.0.2",
-    "vite": "^8.0.2"
+    "@types/react-dom": "^19.2.3"
   }
 }

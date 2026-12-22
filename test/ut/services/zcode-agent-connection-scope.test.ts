@@ -3,7 +3,7 @@ import {
   conversationTopic,
   type ConversationTopicWireCandidate,
 } from "@zcode/shared/zcode-protocol-v4";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import {
   createZCodeAgentConnectionScope,
   readTrustedZCodeAgentV4UnsubscribeRoute,

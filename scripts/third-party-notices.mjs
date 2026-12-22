@@ -36,33 +36,10 @@ export async function readVerifiedNotices(root = repositoryRoot) {
   return bytes;
 }
 
-export function thirdPartyNoticesVitePlugin(root = repositoryRoot) {
-  let base = "/";
+export async function webNotices(root = repositoryRoot) {
   return {
-    name: "zcode-third-party-notices",
-    apply: "build",
-    configResolved(config) {
-      base = config.base;
-    },
-    async generateBundle() {
-      this.emitFile({
-        type: "asset",
-        fileName: noticesFileName,
-        source: await readThirdPartyNotices(root),
-      });
-    },
-    transformIndexHtml: {
-      order: "post",
-      handler: () => [
-        {
-          tag: "link",
-          attrs: {
-            rel: "license",
-            href: `${base}${noticesFileName}`,
-          },
-          injectTo: "head",
-        },
-      ],
-    },
+    fileName: noticesFileName,
+    bytes: await readThirdPartyNotices(root),
+    link: `<link rel="license" href="/${noticesFileName}">`,
   };
 }

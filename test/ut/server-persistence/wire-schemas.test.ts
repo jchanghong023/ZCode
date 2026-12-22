@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   AIREQ_ALLOWLIST_UPLOAD_LIMIT,
   AIREQ_PROPOSAL_COLUMNS,

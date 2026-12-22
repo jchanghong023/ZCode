@@ -1,6 +1,6 @@
 # AIReq
 
-AIReq 是芯片团队的需求工作台。黄区澄清和定版需求，红区根据交接的定版需求编写设计与测试方案。两区均在电脑浏览器从 `/` 进入；自由讨论使用独立的团队会话，正式需求、方案和评审使用业务文档。开发使用 Vite 网页与后端两个端口；生产和离线成品由一个后端端口提供网页、HTTP API 和 WebSocket。
+AIReq 是芯片团队的需求工作台。黄区澄清和定版需求，红区根据交接的定版需求编写设计与测试方案。两区均在电脑浏览器从 `/` 进入；自由讨论使用独立的团队会话，正式需求、方案和评审使用业务文档。开发使用 Bun 网页与后端两个端口；生产和离线成品由一个后端端口提供网页、HTTP API 和 WebSocket。
 
 正式发布 Windows x64 当前用户离线安装 EXE（公司黄区或家庭双区）和 Linux x64 公司红区离线 ZIP（CentOS 7 普通用户）。网页随成品交付，不单独分发；不提供额外的 Windows 便携版、容器版或桌面业务客户端。
 
@@ -11,7 +11,7 @@ AIReq 是芯片团队的需求工作台。黄区澄清和定版需求，红区�
 ### 环境与安装
 
 - Bun：Windows 与 Linux 均为 **1.5.0**，由 [mise.toml](mise.toml) 固定；须与本平台原生 OMP SDK 归档内清单声明的 Bun 版本一致，以实际归档清单为准。
-- pnpm **10.33.2**，由 [package.json](package.json) 的 `packageManager` 固定，用于 workspace 依赖管理；不要求安装 Node.js 或全局 pnpm。
+- 依赖安装、构建和测试均由 Bun 执行，不需要额外安装包管理器或 Node.js。
 - 源码开发、打包与测试还需要本机 OMP SDK 归档（默认 `.zcode-runtime/sdk/omp-sdk-win32-x64.zip` 或 `.zcode-runtime/sdk/omp-sdk-linux-x64.zip`，也可用 `OMP_SDK_ZIP`/`OMP_SDK_SHA256` 指定）。从 [OMP SDK 发行页](https://cnb.cool/jchanghong/bin/-/releases) 获取匹配本机平台、架构和固定 Bun 版本的 x64 归档并按发布方 SHA-256 校验后使用；Windows 可在停止使用该 SDK 的本地进程后运行 `bun run updateOmpSdk`，按发布方摘要校验后原位替换默认 Windows x64 归档并清理旧解包缓存，失败时保留原 ZIP。正式成品内嵌 SDK，目标机不要求预装 OMP TUI 或开发工具。
 - 浏览器验收使用真实 Chromium；开发联调与自动化测试需要的模型由本地 VidaiMock 提供，不读取真实模型凭据。
 
@@ -20,15 +20,15 @@ mise install
 bun run bootstrap
 ```
 
-不使用 mise 时，先安装对应平台的固定 Bun 版本，再执行 `bun run bootstrap`。`bootstrap` 校验工具链、处理已打补丁的依赖、安装 workspace 依赖，并构建服务端与网页。
+不使用 mise 时，先安装对应平台的固定 Bun 版本，再执行 `bun run bootstrap`。`bootstrap` 校验 Bun 版本，按锁文件安装工作区依赖并应用补丁，再构建服务端与网页。
 
 只安装或同步依赖：
 
 ```bash
-bun x --bun --package pnpm@10.33.2 pnpm install
+bun install --frozen-lockfile
 ```
 
-不要使用 `bun install` 或系统 pnpm／Corepack shim 代替上述入口。首次获取包管理器和依赖需要 registry 或可用的本地缓存。
+首次安装需要访问 registry 或有可用的本地缓存。主动变更依赖时用 `bun install` 更新 `bun.lock`，再运行 `bun scripts/licenses.mjs notices` 更新第三方声明。
 
 ### 开发启动
 
@@ -51,7 +51,7 @@ VidaiMock 首次由开发启动器准备或复用 `127.0.0.1:9337`；可用 `VID
 
 ### 源码生产启动
 
-源码生产启动不启动 Vite：后端读取产品根内配置，从 `packages/web/dist/aireq/` 提供静态网页，并以单个端口提供网页、HTTP API 和 WebSocket。先在仓库执行一次构建（`bun run bootstrap` 或 `bun run build`），否则缺少网页资源会拒绝启动。
+源码生产启动不启动网页开发服务：后端读取产品根内配置，从 `packages/web/dist/aireq/` 提供静态网页，并以单个端口提供网页、HTTP API 和 WebSocket。先在仓库执行一次构建（`bun run bootstrap` 或 `bun run build`），否则缺少网页资源会拒绝启动。
 
 ```bash
 bun run build
@@ -109,7 +109,7 @@ AIReq 读取产品根内的严格 UTF-8 YAML 配置 `aireq.yaml`，不叠加环�
 | `exchange` | AIReq | 交接目录。家庭默认 `<产品根>/exchange`，必须位于产品根内且独立于 `yellow/`、`red/`；公司默认写入各自区的 `outbox/` 或读取 `inbox/`。家庭根不接受链接 |
 | `transferTool`、`transferLog` | AIReq 公司黄区 | 正式单向传输工具（GreeneTrans）与日志路径；家庭模式不接受。公司黄区缺少配置时发送失败，不会改用家庭目录交接 |
 | `dataDir` | 内部 `--config` | 仅源码内部文件用法；正式产品根的数据位置由 `--root` 决定 |
-| `webPort`、`redWebPort` | 开发 | 仅开发 Vite 双端口，或内部 `--config` 联调；单端口成品拒绝 |
+| `webPort`、`redWebPort` | 开发 | 仅开发网页与 API 双端口，或内部 `--config` 联调；单端口成品拒绝 |
 
 配置校验失败（非法 YAML、重复键、锚点/别名、未知字段、端口冲突、禁用字段或路径重叠）时不会覆盖原配置，也不会以默认值启动。管理入口区分已保存的期望值与实际运行值；运行中的实例需要重启才生效。
 
@@ -269,14 +269,14 @@ bun run build:prod <omp-sdk.zip> <sha256> [输出路径]
 
 ## 测试
 
-- 前端、后端、共享逻辑与工程脚本的单元测试运行 `bun run test:ut`，每轮输出覆盖率并生成 `.tmp/ut-coverage/index.html`。有用例失败，或全局行、语句、函数覆盖率中任一项低于 90%，命令即失败；分支覆盖率仍报告，但不影响通过。测试环境与覆盖范围见[单元测试说明](docs/testing/unit-test-quality.md)。
+- 前端、后端、共享逻辑与工程脚本的单元测试运行 `bun run test:ut`，覆盖率摘要写入 `.tmp/ut-coverage/coverage-summary.json`。有用例失败，或全局行、函数覆盖率任一项低于 90%，命令即失败。语句和分支覆盖率不设门槛。测试环境与覆盖范围见[单元测试说明](docs/testing/unit-test-quality.md)。
 - 浏览器验收运行 `bun run test:e2e`，使用真实无头 Chromium。启动器在临时根下分别启动隔离的黄区和红区开发实例，动态分配应用端口；浏览器从各区的 `/` 进入，模型请求只走本地 VidaiMock。
-- 后端 ST 运行 `bun run test:st`：未设置外部地址时在动态回环端口启动两区后端，不启动 Vite，使用本地 VidaiMock，结束时只停止本轮启动的后端并清理临时目录。用 `ST_BASE_URL`（黄区）和可选的 `ST_RED_BASE_URL`（红区）连接已启动的测试实例；需要红区的用例须提供红区地址。业务夹具、完整两轮验收、跳过判定与失败产物见[测试说明](docs/testing/unit-test-quality.md)。
+- 后端 ST 运行 `bun run test:st`：未设置外部地址时在动态回环端口启动两区后端，不启动网页开发服务，使用本地 VidaiMock，结束时只停止本轮启动的后端并清理临时目录。用 `ST_BASE_URL`（黄区）和可选的 `ST_RED_BASE_URL`（红区）连接已启动的测试实例；需要红区的用例须提供红区地址。业务夹具、完整两轮验收、跳过判定与失败产物见[测试说明](docs/testing/unit-test-quality.md)。
 - 首次代码检查按变更范围执行 `bun run typecheck`、`bun run lint`、`bun run architecture:check --changed` 和 `bun run knip`；前端改动关注 React Hooks 规则，模型与浏览器规则见测试说明。
 
 ## 依赖与清理
 
-Bun 和 Vite 直接消费 workspace 源码。跨包导入使用包 manifest 的公开 `exports`，类型检查使用 `tsc -b`。升级补丁依赖时，同时核对根 manifest 的 `pnpm.patchedDependencies`、[补丁](patches)和[锁文件](pnpm-lock.yaml)。产品边界、公开入口和依赖方向由 [architecture-policy.yaml](architecture-policy.yaml) 与 `bun run architecture:check` 约束，说明见[模块所有权](docs/architecture/pure-web-module-ownership.md)。
+Bun 直接消费 workspace 源码。跨包导入使用包 manifest 的公开 `exports`，类型检查使用 `bun check -b`。升级补丁依赖时，同时核对根 manifest 的 `patchedDependencies`、[补丁](patches)和[锁文件](bun.lock)。产品边界、公开入口和依赖方向由 [architecture-policy.yaml](architecture-policy.yaml) 与 `bun run architecture:check` 约束，说明见[模块所有权](docs/architecture/pure-web-module-ownership.md)。
 
 `bun run knip` 扫描所有工作区的 JS／TS 和应用静态资源（CSS、HTML、PNG、SVG、MP3、SQL），默认包含测试，不含 Git 忽略的构建产物和依赖；`bun run knip --files` 只看整文件候选。Markdown 文档和其他不参与模块引用图的文件不由 Knip 判定；保留组件仍可出现在报告中，不得仅据此删除。删除前还须核对动态路径、构建扫描、测试和公开契约。
 

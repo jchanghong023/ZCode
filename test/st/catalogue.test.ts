@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { decodeHTMLStrict } from "entities";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   AIREQ_REQUIREMENT_COMMENT_MAX_LENGTH,
   AIREQ_ROLE_ADMINISTRATOR,
@@ -296,7 +296,7 @@ describe("ST public AIReq catalogue", () => {
               target.selection,
               part(1, index),
             ]);
-            expect(added.body).toBe(
+            expect<string | undefined>(added.body).toBe(
               documentCommentParts(target.irId, 1, content, batchId)[index - 1],
             );
             if (added.id) ids.push(added.id);

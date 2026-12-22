@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { AIREQ_ROLE_ADMINISTRATOR, type AIReqTeamModelsInput } from "@zcode/services/aireq";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { connectSTAt, unique, waitUntil } from "./client.js";
 import { withManagedStSessionHost } from "./launcher/backend.js";
 import { openNative, requireAccepted } from "./native.js";

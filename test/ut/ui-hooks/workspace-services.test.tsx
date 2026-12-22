@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { ServiceProvider } from "../../../packages/ui/src/hooks/useServices.js";
 import {
@@ -155,7 +155,7 @@ describe("useWorkspaceServicesResolution 路由", () => {
         <Probe />
       </ServiceProvider>,
     );
-    expect(seen).toBe(getDisconnectedRemoteServices());
+    expect(seen).toBe<unknown>(getDisconnectedRemoteServices());
   });
 });
 
@@ -226,7 +226,7 @@ describe("useSettings", () => {
     await flushMicrotasks();
     await act(async () => {});
     expect(get).toHaveBeenCalledTimes(1);
-    expect(holder.current?.settings).toEqual({ theme: "zai-dark" });
+    expect(holder.current?.settings).toEqual<unknown>({ theme: "zai-dark" });
   });
 
   it("同一 settingService 的多个消费者只发起一次读取并共享快照", async () => {
@@ -254,7 +254,7 @@ describe("useSettings", () => {
     const first = settingsProbe(services);
     await flushMicrotasks();
     await act(async () => {});
-    expect(first.holder.current?.settings).toEqual({ version: 1 });
+    expect(first.holder.current?.settings).toEqual<unknown>({ version: 1 });
     first.view.unmount();
 
     // 新服务对象模拟重连：旧快照不应泄漏到新服务。
@@ -262,13 +262,13 @@ describe("useSettings", () => {
     await flushMicrotasks();
     await act(async () => {});
     // 同一服务对象失败重试仍保留旧快照（不抹掉）。
-    expect(second.holder.current?.settings).toEqual({ version: 1 });
+    expect(second.holder.current?.settings).toEqual<unknown>({ version: 1 });
     second.view.unmount();
 
     const third = settingsProbe(services);
     await flushMicrotasks();
     await act(async () => {});
-    expect(third.holder.current?.settings).toEqual({ version: 3 });
+    expect(third.holder.current?.settings).toEqual<unknown>({ version: 3 });
     third.view.unmount();
   });
 
@@ -292,7 +292,7 @@ describe("useSettings", () => {
     );
     await flushMicrotasks();
     await act(async () => {});
-    expect(holder.current?.settings).toEqual({ owner: "old" });
+    expect(holder.current?.settings).toEqual<unknown>({ owner: "old" });
     const mark = seenOwners.length;
     view.rerender(
       <ServiceProvider services={newServices}>
@@ -303,7 +303,7 @@ describe("useSettings", () => {
     expect(seenOwners.slice(mark)).not.toContain("old");
     await flushMicrotasks();
     await act(async () => {});
-    expect(holder.current?.settings).toEqual({ owner: "new" });
+    expect(holder.current?.settings).toEqual<unknown>({ owner: "new" });
     expect(getOld).toHaveBeenCalledTimes(1);
     expect(getNew).toHaveBeenCalledTimes(1);
     view.unmount();
@@ -320,8 +320,8 @@ describe("useSettings", () => {
       deferred.resolve({ v: 9 } as unknown as WebAppSettings);
     });
     await flushMicrotasks();
-    expect(first.holder.current?.settings).toEqual({ v: 9 });
-    expect(second.holder.current?.settings).toEqual({ v: 9 });
+    expect(first.holder.current?.settings).toEqual<unknown>({ v: 9 });
+    expect(second.holder.current?.settings).toEqual<unknown>({ v: 9 });
     first.view.unmount();
     second.view.unmount();
   });

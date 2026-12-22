@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "bun:test";
 import { TID_CHAT_CONTEXT_USAGE_TRIGGER } from "@zcode/shared/test-ids";
 import {
   ZCodeIntlProvider,
@@ -174,6 +174,12 @@ describe("ChatContextUsage panel content", () => {
   });
 
   it("shows a below-threshold cache hit rate in dev builds", () => {
+    const previous = process.env.NODE_ENV;
+    onTestFinished(() => {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    });
+    process.env.NODE_ENV = "development";
     const dev = render(
       <ChatContextUsage
         taskUsage={{ used: 100, size: 1000, cache: { hitRate: 0.5 } }}

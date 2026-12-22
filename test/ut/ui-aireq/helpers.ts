@@ -1,6 +1,6 @@
 import { act, createElement, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { vi } from "vitest";
+import { vi } from "bun:test";
 import type {
   AIReqDataSource,
   AIReqRequirementGroup,

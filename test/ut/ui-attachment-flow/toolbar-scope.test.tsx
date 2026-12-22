@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import { BUILTIN_MODEL_PROVIDER_IDS } from "../../../packages/shared/src/index.js";
 import { TID_CHAT_MODEL_SELECT_TRIGGER } from "../../../packages/shared/src/test-ids.js";
 import type { WebModelSelectionView } from "../../../packages/services/src/index.js";

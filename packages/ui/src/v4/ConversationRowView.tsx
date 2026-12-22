@@ -3,7 +3,7 @@ import { ConversationUserInputBubble } from "@/v4/ConversationUserInputBubble.js
 import { PublishedFileResult } from "@/v4/PublishedFileResult.js";
 import { readPublishedFileResult } from "@/v4/conversationTurnFlowItems.js";
 import { expandTopicInputMessages } from "@/v4/topicInputMessages.js";
-/* oxlint-disable eslint(max-lines) -- v4 逐行 row 渲染分发集中收口（每种 row 一个 memo 叶子 + timelineMarker 分隔线），拆分会打散行类型对照。 */
+/* eslint-disable max-lines -- v4 逐行 row 渲染分发集中收口（每种 row 一个 memo 叶子 + timelineMarker 分隔线），拆分会打散行类型对照。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import { toast } from "@/components/ui/toast.js";
 import {

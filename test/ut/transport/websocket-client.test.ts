@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import {
   ChannelServer,
   Emitter,
@@ -170,7 +170,7 @@ describe("connectWebSocketChannel", () => {
         listen: () => RpcEvent.None,
       });
       fixture.ws.open();
-      expect(openedWith).toBe(fixture.ws);
+      expect(openedWith).toBe<unknown>(fixture.ws);
       expect(fixture.ws.binaryType).toBe("arraybuffer");
 
       let settled = false;
@@ -581,7 +581,7 @@ describe("connectFreeDiscussion", () => {
       expect((agent as unknown as AnyRecord)["onDynamicChatTurnState"]).toBeUndefined();
       expect((models as unknown as AnyRecord)["getProviderUsage"]).toBeUndefined();
       expect((models as unknown as AnyRecord)["setModelLevel"]).toBeUndefined();
-      await expect(agent.listRecentChatSessions()).resolves.toEqual(groups);
+      await expect(agent.listRecentChatSessions()).resolves.toEqual<typeof groups>(groups);
       await expect(models.getModelLevels()).resolves.toMatchObject({ revision: "models-1" });
       const request = { query: "notes", sessionId: "s1", rootPath: "/work" };
       await expect(mentions.searchWorkspaceFiles(request)).resolves.toEqual(files);

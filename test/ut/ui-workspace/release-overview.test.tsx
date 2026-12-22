@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { AIReqReleaseOverview } from "../../../packages/ui/src/aireq/projects/AIReqReleaseOverview.js";
 import { useAIReqSidePane } from "../../../packages/ui/src/aireq/side-pane/AIReqSidePaneContext.js";
 import type { AIReqSidePaneController } from "../../../packages/ui/src/aireq/side-pane/contract.js";

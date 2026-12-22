@@ -1,6 +1,6 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, test } from "bun:test";
 import type { RecentChatChange } from "@zcode/services/zcode-agent";
 import { filePlainReply, finishedFileTurn, firstFileTurn, sdkFixture } from "./chat-file-fixture.js";
 import { connectDiscussionST, unique, waitUntil } from "./client.js";
@@ -20,6 +20,7 @@ async function holdIsolatedModels(env: NodeJS.ProcessEnv) {
   return { agentDir, restore: () => rename(held, models) };
 }
 
+const it = test.extend({});
 it("opens the workbench and existing discussion without models and discovers restored configuration", async ({ signal }) => {
   await withManagedStSessionHost("yellow", sdkFixture, async ({ dataRoot, sdkEnv, restart }) => {
     const title = "Chat file plain text";

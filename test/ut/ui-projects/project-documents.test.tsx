@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { AIReqProjectDocumentsPage } from "@/aireq/projects/AIReqProjectDocumentsPage.js";
 import { useRecentReleaseOverview } from "@/aireq/projects/useRecentReleaseOverview.js";
 import { useAIReqSidePane } from "@/aireq/side-pane/AIReqSidePaneContext.js";

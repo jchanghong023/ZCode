@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { genUiReferenceSchema } from "../../../packages/shared/src/gen-ui/contract.js";
 import { hostResponseMessageSchema } from "../../../packages/shared/src/validation.js";
 import { conversationInputIntentSchema } from "../../../packages/shared/src/zcode-protocol-v4/input-intent.js";
@@ -9,7 +9,7 @@ it("retains a widget's display metadata but rejects directories and unrecognized
     title: "Weekly review",
     mode: "wide",
   };
-  expect(genUiReferenceSchema.parse(widget)).toEqual(widget);
+  expect(genUiReferenceSchema.parse(widget)).toEqual<typeof widget>(widget);
   expect(
     genUiReferenceSchema.safeParse({ ...widget, path: `${widget.path}/` }).error?.issues[0]?.path,
   ).toEqual(["path"]);
@@ -66,7 +66,7 @@ it("preserves grouped host resource samples and pinpoints a malformed process re
     sampledAt: 1_764_000_000_000,
     processes: [task, plugin],
   };
-  expect(hostResponseMessageSchema.parse(message)).toEqual(message);
+  expect(hostResponseMessageSchema.parse(message)).toEqual<typeof message>(message);
   const invalid = hostResponseMessageSchema.safeParse({
     ...message,
     processes: [task, { ...plugin, memoryBytes: -1 }],

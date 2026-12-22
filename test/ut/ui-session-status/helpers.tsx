@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
-import { onTestFinished } from "vitest";
+import { onTestFinished } from "bun:test";
 import type { IPlatformService } from "../../../packages/shared/src/index.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "../../../packages/ui/src/lib/codePreviewSettings.js";
 import type { ConversationRowRenderContext } from "../../../packages/ui/src/v4/conversationRowContext.js";

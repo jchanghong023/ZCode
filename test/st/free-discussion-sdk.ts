@@ -34,7 +34,7 @@ function journal({ sessionManager }: Session): DiscussionJournal {
 
 async function hostLeaseDaemon() {
   if (!process.env.OMP_DAEMON_DIR) throw new Error("ST 缺少独占 OMP 租约目录。");
-  // Vitest 只读取输出前缀，不加载依赖 Bun 原生能力的 SDK 归档。
+  // Bun 只读取输出前缀，不加载依赖 Bun 原生能力的 SDK 归档。
   const { prepareOmpSdkArchive } = await import("../../packages/server/src/production/sdk-archive.js");
   const directory = join(await prepareOmpSdkArchive(), "packages", "coding-agent", "src", "daemon");
   const [server, client] = await Promise.all(
@@ -85,7 +85,7 @@ if (import.meta.main && Bun.argv[2] === "daemon") {
   const staticRoot = join(dirname(configPath), "offline-web");
   await mkdir(staticRoot, { recursive: true });
   await writeFile(join(staticRoot, "index.html"), "<!doctype html><title>ST offline</title>");
-  // Vitest imports this fixture's journal shape but only the Bun child loads the offline entry.
+  // Bun imports this fixture's journal shape but only the Bun child loads the offline entry.
   const [{ startAIReqProduction }, { loadOmpSdk }] = await Promise.all([
     import("../../packages/server/src/production/aireq-host.js"),
     import("../../packages/server/src/production/load-sdk.js"),
@@ -96,7 +96,7 @@ if (import.meta.main && Bun.argv[2] === "daemon") {
   const configRoot = process.env.OMP_CONFIG_ROOT;
   if (mode !== "seed" || !cwd || !text || !configRoot)
     throw new Error("缺少 ST 外部 OMP 会话夹具参数。");
-  // Vitest 只导入夹具的输出前缀；原生 SDK 加载器只在隔离的 Bun 子进程中执行。
+  // Bun 只导入夹具的输出前缀；原生 SDK 加载器只在隔离的 Bun 子进程中执行。
   const { loadOmpSdk } = await import("../../packages/server/src/production/load-sdk.js");
   const sdk = await loadOmpSdk();
   const privateRoot = await realpath(configRoot);

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { applyBackgroundTaskResults } from "../../../packages/server/src/production/omp-worker-history.js";
 

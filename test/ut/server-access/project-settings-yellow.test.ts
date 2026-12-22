@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "bun:test";
 import type { AIReqRemoteRepositoryInput } from "../../../packages/services/src/aireq/index.js";
 import { sharedPublicationPrefix } from "../../../packages/server/src/aireq/project-files.js";
 import {

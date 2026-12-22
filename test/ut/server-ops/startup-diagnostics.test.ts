@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 
 // StartupDiagnostics 向 fd 2 同步写协议行；拦截 node:fs 的 writeSync 以便在进程内断言，
 // 其余 fs 函数保持原实现（临时目录、落盘文件仍是真实文件系统行为）。

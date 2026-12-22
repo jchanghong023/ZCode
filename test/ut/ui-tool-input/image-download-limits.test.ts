@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { IPlatformService } from "@zcode/shared";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import { copyPreviewImage } from "../../../packages/ui/src/lib/copyPreviewImage.js";
 import { downloadImagePreview } from "../../../packages/ui/src/lib/imagePreviewDownload.js";
 

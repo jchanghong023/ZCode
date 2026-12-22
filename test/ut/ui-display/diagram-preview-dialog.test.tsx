@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "bun:test";
 import { DiagramPreviewDialog } from "../../../packages/ui/src/components/ai-elements/diagram-preview-dialog.js";
 import { TooltipProvider } from "../../../packages/ui/src/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";

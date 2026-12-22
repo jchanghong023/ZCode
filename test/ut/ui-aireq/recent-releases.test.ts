@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { recentReleases } from "../../../packages/ui/src/aireq/projects/recentReleases.js";
 import {
   openReleaseStays,
@@ -48,7 +48,7 @@ it("orders by the latest IR created in each release and retains its complete cou
     "lander",
     now,
   );
-  expect(result).toEqual([
+  expect(result).toEqual<unknown>([
     { ...all[0], updatedAt: Date.parse("2026-07-03T10:50:56+08:00") },
     { ...all[1], updatedAt: Date.parse("2025-11-26T00:00:00+08:00") },
   ]);

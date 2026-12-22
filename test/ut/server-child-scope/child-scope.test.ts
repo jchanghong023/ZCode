@@ -1,6 +1,6 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import {
   PROTOCOL_V4_LIMITS,
   type ConversationTopicWireCandidate,

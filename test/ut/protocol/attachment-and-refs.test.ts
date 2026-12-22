@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   attachmentRefSchema,
   isMarkdownAttachment,
@@ -209,7 +209,7 @@ describe("cua permissions", () => {
       toolCallId: "t1",
       permissionStatus: status,
     };
-    expect(cuaPermissionObservationSchema.parse(obs)).toEqual(obs);
+    expect(cuaPermissionObservationSchema.parse(obs)).toEqual<typeof obs>(obs);
     expect(cuaPermissionObservationSchema.safeParse({ ...obs, eventSeq: -1 }).success).toBe(false);
     expect(cuaPermissionObservationSchema.safeParse({ ...obs, sessionId: "" }).success).toBe(false);
   });
@@ -218,7 +218,7 @@ describe("cua permissions", () => {
 describe("session config schemas", () => {
   it("submission modes are the five user-selectable values (auto excluded)", () => {
     for (const m of ["build", "edit", "plan", "yolo", "guarded"]) {
-      expect(submissionModeSchema.parse(m)).toBe(m);
+      expect(submissionModeSchema.parse(m)).toBe<typeof m>(m);
     }
     expect(submissionModeSchema.safeParse("auto").success).toBe(false);
   });
@@ -290,7 +290,7 @@ describe("MCP server + browser ambient schemas", () => {
 
   it("accepts stdio and http/sse servers, trims names", () => {
     expect(zcodeProtocolMcpServerSchema.parse(stdio)).toEqual(stdio);
-    expect(zcodeProtocolMcpServerSchema.parse(remote)).toEqual(remote);
+    expect(zcodeProtocolMcpServerSchema.parse(remote)).toEqual<typeof remote>(remote);
     expect(zcodeProtocolMcpServerSchema.parse({ ...stdio, name: " fs " })).toEqual({
       ...stdio,
       name: "fs",

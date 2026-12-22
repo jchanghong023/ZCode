@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "bun:test";
 import type { WebModelSelectionView } from "../../../packages/services/src/index.js";
 import { BUILTIN_MODEL_PROVIDER_IDS } from "@zcode/shared";
 import { TID_CHAT_MODEL_SELECT_TRIGGER, TID_V4_COMPOSER_INPUT } from "@zcode/shared/test-ids";

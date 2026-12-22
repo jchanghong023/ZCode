@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeAll, expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "bun:test";
 import { ConversationRowView } from "../../../packages/ui/src/v4/ConversationRowView.js";
 import type {
   ConversationAttachmentReadParams,

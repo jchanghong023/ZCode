@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { checkArchitecture, generateContext, inTemp, put, type Violation } from "./harness.js";
 
 const ruleList = (issues: Violation[]) => issues.map((i) => i.rule);
@@ -208,7 +208,7 @@ describe("checkArchitecture basics", () => {
 
   test("missing policy paths and bad package entrypoints are global violations", async () => {
     await inTemp(async (cwd) => {
-      await put(cwd, "pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+      await put(cwd, "package.json", JSON.stringify({ workspaces: ["packages/*"] }));
       await put(
         cwd,
         "packages/broken/package.json",

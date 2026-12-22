@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { vi, type Mock } from "vitest";
+import { vi, type Mock } from "bun:test";
 import { render } from "../support/render.js";
 import { ImagePreviewSurface } from "../../../packages/ui/src/image-preview-editor/ImagePreviewSurface.js";
 import { polyfillDom, pointer, wrapIntl } from "./harness.js";
@@ -129,7 +129,7 @@ export function drag(container: HTMLElement, from: [number, number], to: [number
 }
 
 /** 让标注导出链路在 jsdom 里真实走完（canvas 2d 与 SVG 图层解码以替身补齐）。 */
-export function stubCanvasExport(): { createObjectURL: Mock; anchorClick: Mock } {
+export function stubCanvasExport(): { createObjectURL: ReturnType<typeof vi.fn>; anchorClick: ReturnType<typeof vi.fn> } {
   const drawImage = vi.fn();
   HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
     drawImage,

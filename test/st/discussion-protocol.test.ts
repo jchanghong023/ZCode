@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import type { ModelLevelChoice } from "@zcode/client/aireq";
 import { IModelSelectionService, IZCodeAgentService } from "@zcode/services";
 import { IAIReqService } from "@zcode/services/aireq";
@@ -98,7 +98,8 @@ it("recovers discussion first-send and session receipts on reconnect without re-
     const workspacePath = ".";
     const draftCatalog = await readNativeCommandCatalog(service, { workspacePath });
     const skill = draftCatalog.find(({ source }) => source === "skill");
-    expect(skill?.name).toMatch(/^skill:/);
+    if (!skill) throw new Error("ST 返回的命令目录缺少技能");
+    expect(skill.name).toMatch(/^skill:/);
     expect(draftCatalog).not.toContainEqual(expect.objectContaining({ name: "team", source: "builtin" }));
 
     const recentBefore = await service.listRecentChatSessions();

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach } from "bun:test";
 import type { ModelLevelChoice, ModelLevelsView } from "../../../packages/services/src/index.js";
 import { LevelEditor } from "../../../packages/ui/src/v4/LevelEditor.js";
 import { render } from "../support/render.js";

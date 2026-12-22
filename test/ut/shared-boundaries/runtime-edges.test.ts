@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { createLocalTtftLogQueue } from "../../../packages/shared/src/local-ttft/contract.js";
 import { normalizeRemoteConnectionError } from "../../../packages/shared/src/source-server/connectionErrors.js";
 import { sanitizeRemoteConnectionLog } from "../../../packages/shared/src/source-server/connectionLog.js";

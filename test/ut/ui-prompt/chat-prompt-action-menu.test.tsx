@@ -3,7 +3,7 @@ import { act } from "react";
 import type * as ReactModule from "react";
 import { createEditor } from "lexical";
 import type { LexicalChatInputHandle } from "../../../packages/ui/src/LexicalChatInput.js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { TooltipProvider } from "../../../packages/ui/src/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "../../../packages/ui/src/i18n/IntlProvider.js";
 import { render } from "../support/render.js";
@@ -475,7 +475,12 @@ describe("ChatPromptActionMenu mention mode", () => {
       expect.objectContaining({ label: "notes.md" }),
       editorState,
     );
-    await flush();
+    // Radix dispatches close autofocus from a timer after the focus scope unmounts.
+    await act(async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 0);
+      await promise;
+    });
     expect(api.focus).toHaveBeenCalled();
   });
 

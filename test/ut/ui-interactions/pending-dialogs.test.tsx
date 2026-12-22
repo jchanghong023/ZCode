@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "bun:test";
 import {
   permissionRequestPayloadSchema,
   userInputRequestPayloadSchema,

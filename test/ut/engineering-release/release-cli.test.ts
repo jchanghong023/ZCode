@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readWebAssets } from "../../../scripts/build-production-entry.js";
 
 /**
@@ -29,12 +29,49 @@ it("licenses.mjs rejects extra arguments with usage and exit 2 before doing any 
   expect(result.stderr).toContain("bun scripts/licenses.mjs [notices|check]");
 });
 
-describe("bootstrap.mjs argument validation", () => {
+describe("bootstrap.mjs pre-install validation", () => {
   it("rejects any argument before installing or building", () => {
     const result = run("bootstrap.mjs", ["--whatever"]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("不支持的参数");
     expect(result.stderr).toContain("--whatever");
+  });
+
+  it("reports a Bun version mismatch with installation instructions", async () => {
+    const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-"));
+    try {
+      const scripts = join(root, "scripts");
+      await mkdir(scripts);
+      const pin = "0.0.0";
+      await Promise.all([
+        copyFile(join(scriptsDir, "bootstrap.mjs"), join(scripts, "bootstrap.mjs")),
+        copyFile(join(scriptsDir, "spawn-command.mjs"), join(scripts, "spawn-command.mjs")),
+        writeFile(
+          join(root, "mise.toml"),
+          `[tools]\nbun = [{ version = "${pin}", os = ["windows", "unix"] }]\n`,
+        ),
+      ]);
+
+      const result = spawnSync(
+        process.execPath,
+        ["--no-env-file", join(scripts, "bootstrap.mjs")],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter),
+          },
+          timeout: 5_000,
+        },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`需要 Bun ${pin}（mise.toml）`);
+      expect(result.stderr).toContain("请运行 mise install");
+      expect(result.stdout).not.toContain("bun install");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

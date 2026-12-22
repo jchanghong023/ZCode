@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { ToolLayout } from "../../../packages/ui/src/ToolCallBlocks/ToolLayout.js";
 import {
   ConsecutiveSummaryGroup,

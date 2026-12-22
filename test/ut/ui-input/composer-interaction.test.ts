@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
 import { buildConversationCommandSuggestions } from "../../../packages/ui/src/slashCommandHelpers.js";
 import { composerInteractionState } from "../../../packages/ui/src/v4/composer/followupModeSettings.js";

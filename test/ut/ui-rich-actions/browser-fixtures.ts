@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "bun:test";
 import { act } from "react";
 
 export function installJsdomResizeObserver() {

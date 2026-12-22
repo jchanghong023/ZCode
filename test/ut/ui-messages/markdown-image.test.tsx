@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "bun:test";
 import type { IServiceAccessor } from "../../../packages/services/src/index.js";
 import {
   MarkdownImage,

@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it } from "bun:test";
 import { hasDevelopmentAccess, hasProjectRole } from "@zcode/services/aireq";
 import {
   configureAIReqAdministrators,

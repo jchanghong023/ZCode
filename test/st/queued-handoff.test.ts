@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import {
   AIREQ_ROLE_ADMINISTRATOR,
   type AIReqRequirementListSyncReceipt,

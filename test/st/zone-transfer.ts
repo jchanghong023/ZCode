@@ -1,5 +1,5 @@
 import { AIREQ_ROLE_ADMINISTRATOR, type AIReqWorkflowView } from "@zcode/services/aireq";
-import { expect } from "vitest";
+import { expect } from "bun:test";
 import { connectST, waitUntil, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import {

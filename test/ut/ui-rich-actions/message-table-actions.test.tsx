@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import type { IServiceAccessor } from "../../../packages/services/src/index.js";
 import {
   MessageBranch,
@@ -188,7 +188,7 @@ it("表格复制收到非 Error 的系统拒绝时显示原始原因，再复制
     </Providers>,
   );
   click(buttonByLabel(view.container, copyLabel));
-  await expectToast((text) => expect(text).toContain(UI_MESSAGES["markdownTable.copySucceeded"]));
+  await expectToast((text) => expect(text).toContain<unknown>(UI_MESSAGES["markdownTable.copySucceeded"]));
   expect(platform.writeClipboardText.mock.calls).toEqual([[first], [revised]]);
 });
 

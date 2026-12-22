@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { WebSocketConnectionCloseEvent } from "@zcode/client";
 import { V4_WIRE_PROTOCOL_VERSION } from "@zcode/shared/zcode-protocol-v4";
 import {
@@ -78,7 +78,7 @@ describe("initializeChatConnection 握手", () => {
       clientId: "client-9",
     });
     expect(connection.clientId).toBe("client-9");
-    expect(connection.agent).toBe(agent);
+    expect(connection.agent).toBe<typeof agent>(agent);
     expect(connection.models).toBe(input.models);
     expect(connection.mentions).toBe(input.mentions);
   });

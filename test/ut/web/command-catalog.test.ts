@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
 import { useCommandCatalog } from "../../../packages/web/src/chat/useCommandCatalog.js";
 import type { AgentConnection } from "../../../packages/web/src/chat/useAgentConnection.js";

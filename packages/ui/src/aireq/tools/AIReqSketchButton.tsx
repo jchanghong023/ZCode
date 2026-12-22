@@ -4,7 +4,7 @@ import { PencilRuler } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog.js";
 import { useOptionalAIReqDataSource } from "../data-source.js";
-import sketchHtml from "./sketch.html?raw";
+import sketchHtml from "./sketch.html" with { type: "text" };
 import type { AIReqSketchButtonProps } from "./contract.js";
 function decodeBase64ToArrayBuffer(dataBase64: string): ArrayBuffer {
   const binary = atob(dataBase64);

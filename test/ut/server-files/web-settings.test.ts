@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { createDefaultWebAppSettings, type WebAppSettings } from "@zcode/services";
 import { WebSettings } from "../../../packages/server/src/web-settings.js";
 

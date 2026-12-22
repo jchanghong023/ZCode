@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "bun:test";
 import { createWebPlatform } from "../../../packages/web/src/platform/index.js";
 import type {
   AIReqApplicationProps,

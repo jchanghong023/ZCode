@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { cn } from "../../../packages/ui/src/components/lib/utils.js";
 import { AIREQ_PAGE_TITLE_CLASSNAME } from "../../../packages/ui/src/aireq/shell/pageLayout.js";
 

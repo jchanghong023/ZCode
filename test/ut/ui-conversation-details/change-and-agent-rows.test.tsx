@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import type { V4ConversationFileChangesResult } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import { ConversationAgentToolCallRow } from "../../../packages/ui/src/v4/ConversationAgentToolCallRow.js";
 import { buildAssistantWorkRenderItems } from "../../../packages/ui/src/v4/conversationAssistantWorkItems.js";
