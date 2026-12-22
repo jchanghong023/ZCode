@@ -437,7 +437,7 @@ describe("黄区交接包发布", () => {
       .resolves.toMatchObject({ status: "failed", sequence: 1 });
     await expect(failed.publish(snapshot(), { source: "automatic" }))
       .resolves.toMatchObject({ status: "failed", sequence: 2 });
-    expect(store.get("outgoing-confirmed-digest")).toBeUndefined();
+    expect(store.get("outgoing-status")).toMatchObject({ sequence: 2, status: "failed" });
 
     const transfer = fileTransfer(store);
     await expect(transfer.publish(snapshot(), { source: "automatic" }))
@@ -453,15 +453,27 @@ describe("黄区交接包发布", () => {
     const outbox = join(root, "data", "handoff-outgoing");
     const files = () => readdirSync(outbox).filter((name) => name.startsWith("aireq-transfer-")).sort();
 
-    const first = await transfer.publish(snapshot(), { source: "manual" });
-    store.set(`outgoing-unresolved:${first.sequence}`, { generation: 0 });
-    for (let index = 0; index < 6; index++)
-      await transfer.publish(snapshot(), { source: "manual" });
+    for (let index = 0; index < 5; index++) await transfer.publish(snapshot());
+    store.db.exec(`CREATE TRIGGER reject_six BEFORE INSERT ON records
+      WHEN NEW.name = 'outgoing-receipt:6' AND json_extract(NEW.value, '$.status') = 'confirmed'
+      BEGIN SELECT RAISE(ABORT, 'interrupted-receipt'); END`);
+    await expect(transfer.publish(snapshot())).rejects.toThrow("interrupted-receipt");
+    store.db.exec("DROP TRIGGER reject_six");
+    const sixth = join(store.exchange, files()[5]!);
+    renameSync(sixth, sixth + ".held");
+    const changed = { projects: [] };
+    await transfer.publish(changed);
+    expect(files().map((name) => Number(name.split("-")[2]))).toEqual([2, 3, 4, 5, 6, 7]);
+    expect(store.get("outgoing-receipt:6")).toMatchObject({ status: "unknown" });
 
-    expect(store.get("outgoing-sequence")).toBe(7);
-    expect(files().map((name) => Number(name.split("-")[2]))).toEqual([1, 3, 4, 5, 6, 7]);
+    renameSync(sixth + ".held", sixth);
+    await expect(transfer.publish(changed, { source: "automatic" }))
+      .resolves.toMatchObject({ sequence: 7, status: "confirmed" });
+    expect(files().map((name) => Number(name.split("-")[2]))).toEqual([3, 4, 5, 6, 7]);
     expect(store.get("outgoing-receipt:2")).toBeDefined();
-    expect(store.get("outgoing-receipt:7")).toBeDefined();
+    expect(store.get("outgoing-receipt:6")).toMatchObject({ status: "confirmed" });
+    await expect(transfer.publish(snapshot(), { source: "automatic" }))
+      .resolves.toMatchObject({ sequence: 8, status: "confirmed" });
   });
 
   it("公司配置缺失明确失败，不投递到家庭目录", async () => {

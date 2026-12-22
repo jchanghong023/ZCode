@@ -13,7 +13,7 @@ import { businessRule } from "./errors.js";
 import type { ProductionStore } from "./production-store.js";
 import type { RequirementListSnapshot, TransferSource } from "./requirement-list-transfer.js";
 
-const packetFilename = /^aireq-transfer-([1-9]\d*)-([\da-f]{64})\.json$/;
+export const packetFilename = /^aireq-transfer-([1-9]\d*)-([\da-f]{64})\.json$/;
 const acceptedTransferFilename = "aireq-transfer-accepted.json";
 const pendingTransferFilename = "aireq-transfer-pending.json";
 

@@ -31,7 +31,8 @@ type Session = {
   pending: boolean;
   abortReplyPending: boolean;
   targetPending: boolean;
-  targetSeen: boolean;
+  ambiguous: boolean;
+  baselineBusy?: boolean;
   // 多行响应（如 FEAT 的 211-...）的续行不属于任何文件回执，须整体跳过。
   multiline: string | undefined;
 };
@@ -40,15 +41,25 @@ class Transcript {
   readonly #sessions = new Map<string | undefined, Session>();
   result: TransferResult | undefined;
   historyContainsTarget = false;
-  ambiguous = false;
+  #unattributed = false;
+  #target?: Session;
 
   constructor(private readonly name: string) {}
 
-  get idle() {
-    for (const session of this.#sessions.values()) {
-      if (session.pending || session.abortReplyPending) return false;
+  // 共享日志中的带标识会话只影响自己的回执；无标识的冲突仍不能安全归属。
+  get ambiguity() {
+    if (this.#target?.baselineBusy) return "ambiguous-log-baseline";
+    if (this.#unattributed || this.#target?.ambiguous || this.#sessions.get(undefined)?.ambiguous)
+      return "ambiguous-log-receipt";
+    return undefined;
+  }
+
+  finishBaseline() {
+    for (const [key, state] of this.#sessions) {
+      state.baselineBusy = state.pending || state.abortReplyPending || state.ambiguous || !!state.multiline;
+      if (key === undefined && state.baselineBusy) this.#unattributed = true;
     }
-    return true;
+    return this.#unattributed;
   }
 
   read(text: string, historical: boolean) {
@@ -63,14 +74,14 @@ class Transcript {
             break;
           }
         }
-        if (busy || /命令:|响应:/.test(line)) this.ambiguous = true;
+        if (busy || /命令:|响应:/.test(line)) this.#unattributed = true;
         continue;
       }
       const [, , pid, session, kind, message = ""] = record;
       const state = this.#state(pid === undefined ? undefined : `${pid}:${session}`);
       // 状态、追踪、错误记录不携带 FTP 回执；只有状态行插入同一会话未完成的命令时才算交错。
       if (kind !== "命令" && kind !== "响应") {
-        if (kind === "状态" && state.pending) this.ambiguous = true;
+        if (kind === "状态" && state.pending) state.ambiguous = true;
         continue;
       }
       if (kind === "响应" && state.multiline !== undefined) {
@@ -80,15 +91,16 @@ class Transcript {
       if (kind === "命令") {
         const command = /^(\S+)(?: (.+))?$/.exec(message);
         if (!command) {
-          if (state.pending) this.ambiguous = true;
+          if (state.pending) state.ambiguous = true;
           continue;
         }
         const target = command[1] === "STOR" && command[2] === this.name;
         if (historical && target) this.historyContainsTarget = true;
-        if (state.pending || state.abortReplyPending || (target && state.targetSeen)) {
-          this.ambiguous = true;
+        if (state.pending || state.abortReplyPending || state.multiline !== undefined) state.ambiguous = true;
+        if (target) {
+          if (this.#target) this.#unattributed = true;
+          this.#target = state;
         }
-        if (target) state.targetSeen = true;
         state.targetPending = target;
         state.pending = true;
         continue;
@@ -102,7 +114,7 @@ class Transcript {
       }
       const response = /^([1-5]\d{2})(?: .*)?$/.exec(message);
       if (!response) {
-        if (state.pending) this.ambiguous = true;
+        if (state.pending) state.ambiguous = true;
         continue;
       }
       const code = Number(response[1]);
@@ -128,7 +140,7 @@ class Transcript {
   #state(key: string | undefined) {
     let state = this.#sessions.get(key);
     if (!state) {
-      state = { pending: false, abortReplyPending: false, targetPending: false, targetSeen: false, multiline: undefined };
+      state = { pending: false, abortReplyPending: false, targetPending: false, ambiguous: false, multiline: undefined };
       this.#sessions.set(key, state);
     }
     return state;
@@ -192,6 +204,9 @@ class LogWindow {
       || logBirthNs !== String(this.start.birthtimeNs) || this.start.size < BigInt(offset)) return false;
     const bytes = await readAt(this.handle, 0, offset);
     if (!bytes || createHash("sha256").update(bytes).digest("hex") !== prefixSha256) return false;
+    // 恢复时也要重建提交前的会话状态，不能把旧命令的响应认作新包回执。
+    this.transcript.read(utf8.decode(bytes), true);
+    if (this.transcript.finishBaseline() || this.transcript.historyContainsTarget) return false;
     this.#cursor = offset;
     this.#sampledEnd = offset;
     this.#witness = Buffer.from(bytes.subarray(-witnessSize));
@@ -266,7 +281,7 @@ export async function submitGreeneTransfer({ executable, logPath, file, signal, 
       window = new LogWindow(logPath, handle, start, transcript);
       evidenceLoss = await window.read(true, onCheckpoint !== undefined);
       if (transcript.historyContainsTarget) return { status: "unknown", reason: "filename-already-in-log" };
-      if (!evidenceLoss && (!transcript.idle || transcript.ambiguous)) evidenceLoss = "ambiguous-log-baseline";
+      if (!evidenceLoss && transcript.finishBaseline()) evidenceLoss = "ambiguous-log-baseline";
     } catch {
       evidenceLoss = "log-baseline-unavailable";
     }
@@ -324,7 +339,7 @@ export async function submitGreeneTransfer({ executable, logPath, file, signal, 
           evidenceLoss = "log-unreadable";
         }
         if (signal?.aborted) return { status: "unknown", reason: "cancelled-after-submit" };
-        if (transcript.ambiguous) evidenceLoss = "ambiguous-log-receipt";
+        evidenceLoss ??= transcript.ambiguity;
       }
       if (processState.started && evidenceLoss) return { status: "unknown", reason: evidenceLoss };
       if (processState.exit === 0 && transcript.result) return transcript.result;
@@ -361,7 +376,7 @@ export async function reconcileGreeneTransfer({ logPath, file, checkpoint, signa
     const evidenceLoss = await window.read(false);
     if (signal?.aborted) return { status: "unknown", reason: "reconciliation-cancelled" };
     if (evidenceLoss) return { status: "unknown", reason: evidenceLoss };
-    if (transcript.ambiguous) return { status: "unknown", reason: "ambiguous-log-receipt" };
+    if (transcript.ambiguity) return { status: "unknown", reason: transcript.ambiguity };
     return transcript.result ?? { status: "unknown", reason: "receipt-missing" };
   } catch {
     return { status: "unknown", reason: "log-unreadable" };

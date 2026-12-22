@@ -75,6 +75,12 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
   const earlierBody = "# 排队前正文\n";
   const currentBody = "# 排队期间保存的正文\n";
   const refreshedDescription = "排队期间刷新的云龙描述";
+  const updateDescription = (description: string) => promisify(execFile)(
+    process.execPath,
+    ["scripts/mock-clouddragon/cli.mjs", "--project", target.projectId,
+      "ir", "update", target.irId, "--domain", "900007", "--description", description],
+    { env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: cloudDragonDb } },
+  );
   const readEntry = (snapshot: RequirementListSnapshot, ref = target) =>
     snapshot.projects
       .find(({ projectId }) => projectId === ref.projectId)
@@ -203,22 +209,7 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
     await expect(service.call(identity, "command", [confirmation, {}, 0], queuedPage))
       .resolves.toEqual(confirmed);
     pending.push(service.call(identity, "proposals.syncToRedZone", [], earlierPage));
-    await promisify(execFile)(
-      process.execPath,
-      [
-        "scripts/mock-clouddragon/cli.mjs",
-        "--project",
-        target.projectId,
-        "ir",
-        "update",
-        target.irId,
-        "--domain",
-        "900007",
-        "--description",
-        refreshedDescription,
-      ],
-      { env: { ...process.env, ZCODE_CLOUDDRAGON_MOCK_DB: cloudDragonDb } },
-    );
+    await updateDescription(refreshedDescription);
     await writeFile(documentPath, currentBody);
     await service.call(identity, "projects.refreshSnapshot", [{ projectId: target.projectId }], earlierPage);
     const refreshed = await service.call(identity, "readRequirementDetails", [target], earlierPage);
@@ -413,7 +404,8 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
     });
     expect(published.map((snapshot) => readEntry(snapshot)?.irDocument?.version)).toEqual([1, 1, 2, 4]);
 
-    // 仅推进服务的五分钟时钟。失败完成后不发任何写请求，下一周期自行补发。
+    // 已确认且未变化时不会发送；先改变云龙目录，再验证发送失败后下一周期自行补发。
+    await updateDescription("定时检查前更新的云龙描述");
     const period = 5 * 60_000;
     await vi.advanceTimersByTimeAsync(period - 1);
     expect(published).toHaveLength(4);

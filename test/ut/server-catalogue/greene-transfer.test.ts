@@ -88,6 +88,13 @@ it("多行响应续行与追踪记录不污染日志基线", async () => {
     .resolves.toEqual({ status: "confirmed" });
 });
 
+it("其他会话在提交前未结束且提交后发生交错，不影响目标回执", async () => {
+  await writeFile(options.logPath, "2026-12-21 12:01:19 7904 3 命令: STOR other.json\r\n");
+  await expect(startFixture(`
+    appendFileSync(log, target + "2026-12-21 12:01:19 7904 3 状态: busy\\r\\n" + receipt);
+  `)).resolves.toEqual({ status: "confirmed" });
+});
+
 it("并发会话的无关记录不归因到本次传输", async () => {
   await expect(startFixture(`
     appendFileSync(log, "2026-12-21 12:01:19 7904 3 命令: STOR other.json\\r\\n");
