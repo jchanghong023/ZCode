@@ -16,7 +16,9 @@ vi.mock("node:child_process", async (original) => {
 });
 
 const childProcess = await vi.importActual<typeof import("node:child_process")>("node:child_process");
-const receipt = "响应: 226 Transfer complete.\r\n";
+// 现场日志每条记录前有“日期 时间 进程号 会话号”前缀。
+const sessionPrefix = "2026-12-21 12:01:19 7904 1 ";
+const receipt = `${sessionPrefix}响应: 226 Transfer complete.\r\n`;
 let root: string;
 let options: Parameters<typeof submitGreeneTransfer>[0];
 let fixtureExit: Promise<unknown> | undefined;
@@ -43,7 +45,7 @@ afterEach(async () => {
 });
 
 function stor(file = basename(options.file)) {
-  return `命令: STOR ${file}\r\n`;
+  return `${sessionPrefix}命令: STOR ${file}\r\n`;
 }
 
 function startFixture(body: string, extra: Pick<typeof options, "signal" | "onCheckpoint"> = {}) {
@@ -57,7 +59,7 @@ function startFixture(body: string, extra: Pick<typeof options, "signal" | "onCh
       if (mode !== "-r" || hide !== "-h" || rest.length || readFileSync(file, "utf8") !== "NON-BUSINESS FIXTURE") {
         process.exit(2);
       }
-      const target = "命令: STOR " + basename(file) + "\\r\\n";
+      const target = ${JSON.stringify(sessionPrefix)} + "命令: STOR " + basename(file) + "\\r\\n";
       const receipt = ${JSON.stringify(receipt)};
       ${body}
     `], spawnOptions);
@@ -70,8 +72,28 @@ function startFixture(body: string, extra: Pick<typeof options, "signal" | "onCh
 it("文件参数逐字交给独立进程，只确认提交后唯一匹配的完整序列", async () => {
   await writeFile(options.logPath, stor("older.json") + receipt);
   await expect(startFixture(`
-    appendFileSync(log, "命令: STOR another.json\\r\\n" + receipt + target);
-    appendFileSync(log, "响应: 150 Opening data connection.\\r\\n" + receipt);
+    appendFileSync(log, "2026-12-21 12:01:19 7904 1 命令: STOR another.json\\r\\n" + receipt + target);
+    appendFileSync(log, "2026-12-21 12:01:19 7904 1 响应: 150 Opening data connection.\\r\\n" + receipt);
+  `)).resolves.toEqual({ status: "confirmed" });
+});
+
+it("多行响应续行与追踪记录不污染日志基线", async () => {
+  const multiline = ["211-Extensions supported", " SIZE", " MDTM", "211 End"]
+    .map((message) => `${sessionPrefix}响应: ${message}\r\n`)
+    .join("");
+  await writeFile(options.logPath,
+    `${sessionPrefix}命令: FEAT\r\n${multiline}`
+    + `${sessionPrefix}追踪: upload VERSION_INFO IFA File: /x/VERSION_INFO.log. Result=false.\r\n`);
+  await expect(startFixture("appendFileSync(log, target + receipt);"))
+    .resolves.toEqual({ status: "confirmed" });
+});
+
+it("并发会话的无关记录不归因到本次传输", async () => {
+  await expect(startFixture(`
+    appendFileSync(log, "2026-12-21 12:01:19 7904 3 命令: STOR other.json\\r\\n");
+    appendFileSync(log, target);
+    appendFileSync(log, "2026-12-21 12:01:19 7904 3 响应: 226 Transfer complete.\\r\\n");
+    appendFileSync(log, receipt);
   `)).resolves.toEqual({ status: "confirmed" });
 });
 
@@ -90,11 +112,11 @@ it("提交前尚未配对的其他传输不能贡献本次的 226", async () => 
 });
 
 it.each([
-  ["目标在前", `target + "命令: STOR other.json\\r\\n" + receipt + receipt`],
-  ["目标在后", `"命令: STOR other.json\\r\\n" + target + receipt + receipt`],
-  ["其他传输中止后的 226", `"命令: STOR other.json\\r\\n响应: 426 Transfer aborted.\\r\\n" + target + receipt`],
+  ["目标在前", `target + "2026-12-21 12:01:19 7904 1 命令: STOR other.json\\r\\n" + receipt + receipt`],
+  ["目标在后", `"2026-12-21 12:01:19 7904 1 命令: STOR other.json\\r\\n" + target + receipt + receipt`],
+  ["其他传输中止后的 226", `"2026-12-21 12:01:19 7904 1 命令: STOR other.json\\r\\n响应: 426 Transfer aborted.\\r\\n" + target + receipt`],
   ["同名重复", "target + receipt + target + receipt"],
-])("%s时不能借用未标记会话的 226", async (_case, log) => {
+])("%s时不能借用同一会话未归属的 226", async (_case, log) => {
   await expect(startFixture(`appendFileSync(log, ${log});`))
     .resolves.toEqual({ status: "unknown", reason: "ambiguous-log-receipt" });
 });
@@ -131,7 +153,8 @@ it.each([
   ["无回执", "target"],
   ["半条 226", "target + receipt.trimEnd()"],
   ["只有 226", "receipt"],
-  ["另一个文件的 226", `"命令: STOR other.json\\r\\n" + receipt`],
+  ["另一个文件的 226", `"2026-12-21 12:01:19 7904 1 命令: STOR other.json\\r\\n" + receipt`],
+  ["另一会话的 226", `target + "2026-12-21 12:01:19 7904 3 响应: 226 Transfer complete.\\r\\n"`],
 ])("启动器退出 0 但%s只返回未知", async (_case, log) => {
   let exited = false;
   vi.spyOn(performance, "now").mockImplementation(() => exited ? 31_000 : 0);
@@ -149,7 +172,7 @@ it("日志不可用时不凭新建日志宣称成功", async () => {
 
 it("准确对应文件的明确传输失败返回失败，不被独立的 226 覆盖", async () => {
   await expect(startFixture(`
-    appendFileSync(log, target + "响应: 550 File refused.\\r\\n" + receipt);
+    appendFileSync(log, target + "2026-12-21 12:01:19 7904 1 响应: 550 File refused.\\r\\n" + receipt);
   `)).resolves.toEqual({ status: "failed", reason: "ftp-550" });
 });
 

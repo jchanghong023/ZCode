@@ -22,12 +22,22 @@ const pollMs = 100;
 const logLimit = 8 * 1024 * 1024;
 const witnessSize = 4096;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+// 现场日志每条记录前有“日期 时间 进程号 会话号”前缀，例如
+// “2026-12-21 12:01:19 7904 1 命令: STOR <文件名>”。前缀里的进程号与会话号用于归属同一连接内的命令与响应。
+const recordPattern = /^(?:(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (\d+) (\d+) )?(命令|响应|状态|追踪|错误): ?(.*)$/;
+
+// 每个连接的“进程号:会话号”各自记账：并发传输的命令与响应互不借用，也不互相判为交错。
+type Session = {
+  pending: boolean;
+  abortReplyPending: boolean;
+  targetPending: boolean;
+  targetSeen: boolean;
+  // 多行响应（如 FEAT 的 211-...）的续行不属于任何文件回执，须整体跳过。
+  multiline: string | undefined;
+};
 
 class Transcript {
-  #pending = false;
-  #abortReplyPending = false;
-  #targetPending = false;
-  #targetSeen = false;
+  readonly #sessions = new Map<string | undefined, Session>();
   result: TransferResult | undefined;
   historyContainsTarget = false;
   ambiguous = false;
@@ -35,47 +45,93 @@ class Transcript {
   constructor(private readonly name: string) {}
 
   get idle() {
-    return !this.#pending && !this.#abortReplyPending;
+    for (const session of this.#sessions.values()) {
+      if (session.pending || session.abortReplyPending) return false;
+    }
+    return true;
   }
 
   read(text: string, historical: boolean) {
     for (const line of text.split(/\r?\n/)) {
       if (!line) continue;
-      const command = /^命令: (\S+)(?: (.+))?$/.exec(line);
-      if (command) {
-        const target = command[1] === "STOR" && command[2] === this.name;
-        if (historical && target) this.historyContainsTarget = true;
-        if (this.#pending || this.#abortReplyPending || (target && this.#targetSeen)) {
-          this.ambiguous = true;
+      const record = recordPattern.exec(line);
+      if (!record) {
+        let busy = false;
+        for (const session of this.#sessions.values()) {
+          if (session.pending) {
+            busy = true;
+            break;
+          }
         }
-        if (target) this.#targetSeen = true;
-        this.#targetPending = target;
-        this.#pending = true;
+        if (busy || /命令:|响应:/.test(line)) this.ambiguous = true;
         continue;
       }
-      const response = /^响应: ([1-5]\d{2})(?: .*)?$/.exec(line);
+      const [, , pid, session, kind, message = ""] = record;
+      const state = this.#state(pid === undefined ? undefined : `${pid}:${session}`);
+      // 状态、追踪、错误记录不携带 FTP 回执；只有状态行插入同一会话未完成的命令时才算交错。
+      if (kind !== "命令" && kind !== "响应") {
+        if (kind === "状态" && state.pending) this.ambiguous = true;
+        continue;
+      }
+      if (kind === "响应" && state.multiline !== undefined) {
+        if (message.startsWith(`${state.multiline} `)) state.multiline = undefined;
+        continue;
+      }
+      if (kind === "命令") {
+        const command = /^(\S+)(?: (.+))?$/.exec(message);
+        if (!command) {
+          if (state.pending) this.ambiguous = true;
+          continue;
+        }
+        const target = command[1] === "STOR" && command[2] === this.name;
+        if (historical && target) this.historyContainsTarget = true;
+        if (state.pending || state.abortReplyPending || (target && state.targetSeen)) {
+          this.ambiguous = true;
+        }
+        if (target) state.targetSeen = true;
+        state.targetPending = target;
+        state.pending = true;
+        continue;
+      }
+      const multiline = /^([1-5]\d{2})-/.exec(message);
+      if (multiline) {
+        state.multiline = multiline[1];
+        state.pending = false;
+        state.targetPending = false;
+        continue;
+      }
+      const response = /^([1-5]\d{2})(?: .*)?$/.exec(message);
       if (!response) {
-        if (this.#pending || /命令:|响应:/.test(line)) this.ambiguous = true;
+        if (state.pending) this.ambiguous = true;
         continue;
       }
       const code = Number(response[1]);
       if (code < 200) continue;
-      if (!this.#pending) {
-        if (code === 226) this.#abortReplyPending = false;
+      if (!state.pending) {
+        if (code === 226) state.abortReplyPending = false;
         continue;
       }
       // FTP 426 后还可能跟一个完成中止操作的 226；它不属于新文件。
-      if (code === 426 && !this.#targetPending) this.#abortReplyPending = true;
-      if (!historical && this.#targetPending) {
-        this.result = line === "响应: 226 Transfer complete."
+      if (code === 426 && !state.targetPending) state.abortReplyPending = true;
+      if (!historical && state.targetPending) {
+        this.result = message === "226 Transfer complete."
           ? { status: "confirmed" }
           : code >= 400
             ? { status: "failed", reason: `ftp-${code}` }
             : { status: "unknown", reason: "unrecognized-receipt" };
       }
-      this.#pending = false;
-      this.#targetPending = false;
+      state.pending = false;
+      state.targetPending = false;
     }
+  }
+
+  #state(key: string | undefined) {
+    let state = this.#sessions.get(key);
+    if (!state) {
+      state = { pending: false, abortReplyPending: false, targetPending: false, targetSeen: false, multiline: undefined };
+      this.#sessions.set(key, state);
+    }
+    return state;
   }
 }
 

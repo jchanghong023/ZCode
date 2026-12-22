@@ -196,6 +196,14 @@ describe("新交接包的接收校验", () => {
     );
   });
 
+  it("中间编号的包文件被清理时，后续包照常接纳", () => {
+    const { store } = fixture("red");
+    const earlier = packet([], { sequence: 2 });
+    const later = packet([project("p1", [{ source: source() }])], { sequence: 5 });
+    writePacket(store, later);
+    expect(readNewTransfer(store, catalogueFromTransfer(earlier), "automatic")).toEqual(later);
+  });
+
   it("读取最新完整包：半包和损坏的更高序号不会掩盖可用包", () => {
     const { store } = fixture("red");
     const current = packet([], { sequence: 2 });
