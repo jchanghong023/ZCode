@@ -458,6 +458,68 @@ test("历史项目新建任务连续删除后，不刷新即可按当前模型�
     });
     await expect(page.getByRole("main").locator(":scope > header")).toContainText(outside);
   }
+  await activate(page.getByRole("button", { name: "删除会话", exact: true }), isMobile);
+  await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
+  await expect(page.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  await chat.open("Keep project history");
+  await activate(page.getByRole("button", { name: "删除会话", exact: true }), isMobile);
+  await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
+  await expect(page.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  // 来源会话被删除后仍保留选定项目，但不得再用已删除的记录授权根外目录。
+  if (isMobile) {
+    await openRecent(page, isMobile);
+    await expect(projectPicker(page, isMobile)).toHaveAccessibleName(`选择项目：${outside}`);
+    await closeRecent(page, isMobile);
+    await expect(page.getByRole("main").locator(":scope > header")).toContainText(
+      basename(outside),
+    );
+  } else {
+    await expect(projectPicker(page, isMobile)).toHaveAccessibleName(`选择项目：${outside}`);
+  }
+  const denied = "删除历史项目来源后不得复用其目录授权";
+  await chat.composer.fill(denied);
+  await activate(
+    page.getByRole("main").getByRole("button", { name: "发送消息", exact: true }),
+    isMobile,
+  );
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "工作目录不可用，请输入服务端工作目录根下已有的目录。",
+  );
+  await expect(chat.composer).toHaveText(denied);
+  await expect(chat.message(denied)).toHaveCount(0);
+});
+
+test("删除从最近会话直接打开的项目会话后，新草稿保留原工作目录", async ({ page, isMobile }) => {
+  test.setTimeout(60_000);
+  const { workspace, agentSessions } = e2ePaths("chat");
+  const directory = await realpath(await mkdtemp(join(workspace, "delete-keep-dir-")));
+  const chat = chatPage(page, isMobile, directory);
+  await page.goto("/");
+  await chooseWorkspace(page, isMobile, directory);
+  await chat.send(original);
+  await chat.expectTurn(original, 1);
+  // 刷新后草稿目录回到默认根，模拟安卓重新打开 App 后从最近会话进入项目会话。
+  await page.reload();
+  await chat.open(original);
+  await activate(page.getByRole("button", { name: "删除会话", exact: true }), isMobile);
+  await activate(page.getByRole("button", { name: "确认删除" }), isMobile);
+  await expect(page.getByRole("heading", { name: "新会话", exact: true })).toBeVisible();
+  if (isMobile) {
+    await openRecent(page, isMobile);
+    await expect(projectPicker(page, isMobile)).toHaveAccessibleName(`选择项目：${directory}`);
+    await closeRecent(page, isMobile);
+    await expect(page.getByRole("main").locator(":scope > header")).toContainText(
+      basename(directory),
+    );
+  } else {
+    await expect(projectPicker(page, isMobile)).toHaveAccessibleName(`选择项目：${directory}`);
+  }
+  const next = "继续在删除会话的原工作目录发送";
+  await chat.send(next);
+  await chat.expectTurn(next, 1);
+  expect(
+    (await readNativeJournals(agentSessions, [directory])).map(({ userTexts }) => userTexts),
+  ).toEqual([[next]]);
 });
 
 test("根外 TUI 历史项目可在原目录新建并首发，手动输入同一路径仍被拒绝", async ({

@@ -608,11 +608,17 @@ export function useChatInput(
       config?: ConversationSnapshot["config"],
     ) =>
       setState((current) => {
-        // 删除后返回原草稿，不走顶部「新建会话」的目录继承逻辑。否则「新建任务」
-        // 选中的根外项目只剩路径，模型读取和首发都会因缺少原历史标识被拒绝。
         if (draftKeyOf(current.target) !== draftKeyOf(deleted)) return current;
         const draft = current.drafts[""];
         const hasInput = draft?.text || draft?.files?.length || draft?.receipt;
+        // 安卓从最近会话直接打开项目会话时草稿目录仍是默认根，删除后要沿用被删会话的
+        // 工作目录，否则当前目录会跳回默认目录；已有待发内容保留原目录，避免悄悄换项目。
+        const directory = hasInput ? current.directory : deleted.workspacePath;
+        const directoryChanged = directory.trim() !== current.directory.trim();
+        // 被删的正是项目来源时不能再证明目录可用；换到其它目录后原来源也不再适用。
+        const clearHistorySource =
+          current.historyProjectSessionId === deleted.sessionId ||
+          (directoryChanged && current.historyProjectSessionId !== undefined);
         return {
           ...current,
           target: null,
@@ -624,11 +630,8 @@ export function useChatInput(
               draftModel: config.modelOverridden === false ? null : (config.modelSelection ?? null),
               draftRoleModels: config.roleModels,
             }),
-          // 若被删的正是项目来源，不能再用该记录证明目录可用，也不能让待发内容悄悄换目录。
-          ...(current.historyProjectSessionId === deleted.sessionId && {
-            directory: hasInput ? current.directory : ".",
-            historyProjectSessionId: undefined,
-          }),
+          directory,
+          ...(clearHistorySource && { historyProjectSessionId: undefined }),
         };
       }),
     select: (target: ZCodeAgentSessionTarget | null) =>

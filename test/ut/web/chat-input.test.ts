@@ -854,7 +854,7 @@ describe("useChatInput 本地命令与团队退出", () => {
 });
 
 describe("useChatInput 目录与删除返回", () => {
-  it("删除当前目标后回到新建草稿并按配置继承模型、清理历史项目目录来源", async () => {
+  it("删除当前目标后沿用被删会话的目录并按配置继承模型", async () => {
     const { view } = mount(
       fakeConnection(
         vi.fn(async () => {
@@ -862,8 +862,8 @@ describe("useChatInput 目录与删除返回", () => {
         }),
       ),
     );
-    await actCall(async () => view.latest().setDirectory("/from-history", "sess-a"));
     await select(view, targetA);
+    expect(view.latest().directory).toBe(".");
     const config = {
       modelOverridden: true,
       modelSelection: { providerId: "prov", modelId: "model-x" },
@@ -872,7 +872,32 @@ describe("useChatInput 目录与删除返回", () => {
     act(() => view.latest().returnAfterDelete(targetA, config));
     expect(view.latest().target).toBeNull();
     expect(view.latest().draftModel).toEqual({ providerId: "prov", modelId: "model-x" });
-    expect(view.latest().directory).toBe(".");
+    expect(view.latest().directory).toBe("/proj-a");
+    expect(view.latest().historyProjectSessionId).toBeUndefined();
+    view.unmount();
+  });
+
+  it("删除历史项目来源时保留选定目录并清除来源，删除其它会话保留仍可用的来源", async () => {
+    const { view } = mount(
+      fakeConnection(
+        vi.fn(async () => {
+          throw new Error("unused");
+        }),
+      ),
+    );
+    await actCall(async () => view.latest().setDirectory("/proj-a", "sess-a"));
+    await select(view, targetA);
+    act(() => view.latest().returnAfterDelete(targetA));
+    expect(view.latest().target).toBeNull();
+    expect(view.latest().directory).toBe("/proj-a");
+    expect(view.latest().historyProjectSessionId).toBeUndefined();
+
+    await actCall(async () => view.latest().setDirectory("/proj-a", "sess-source"));
+    await select(view, targetA);
+    act(() => view.latest().returnAfterDelete(targetA));
+    expect(view.latest().target).toBeNull();
+    expect(view.latest().directory).toBe("/proj-a");
+    expect(view.latest().historyProjectSessionId).toBe("sess-source");
     view.unmount();
   });
 
@@ -898,6 +923,7 @@ describe("useChatInput 目录与删除返回", () => {
     expect(view.latest().target).toBeNull();
     // 新建草稿已有输入说明目录属于待发内容，不重置。
     expect(view.latest().directory).toBe("/kept");
+    expect(view.latest().historyProjectSessionId).toBeUndefined();
     view.unmount();
   });
 
