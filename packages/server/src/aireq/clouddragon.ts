@@ -95,7 +95,6 @@ const commentDeleteResponse = z.object({ project: projectId.optional() });
 // ir create/delete 回执只认可定位的内部 ID；业务号允许暂时缺失，由目录回查补齐。
 const mutationResponse = z.object({
   project: projectId.optional(),
-  domain: domainId.optional(),
   id: z.string().min(1),
   business_no: businessNo.nullable(),
 });

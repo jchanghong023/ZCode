@@ -391,6 +391,24 @@ describe("创建与删除的待核对语义", () => {
     expect(calls.map(commandOf)).toEqual(["ir.create"]);
   });
 
+  it("创建回执的 domain 是对象时仍能确认", async () => {
+    cloud("x", {
+      create: {
+        domain: { id: target.domain, name: "支付域" },
+        id: "internal-4",
+        business_no: "IR1010",
+      },
+    });
+    await expect(
+      createCloudDragonRequirement({
+        projectId: target.projectId,
+        domainId: target.domain,
+        title: "新需求",
+      }),
+    ).resolves.toEqual({ status: "confirmed", irId: "IR1010", id: "internal-4" });
+    expect(calls.map(commandOf)).toEqual(["ir.create"]);
+  });
+
   it("删除仅离线模式可用，目录中消失才确认，仍在或回执不明均保留待核对", async () => {
     expect(cloudDragonDeleteSupported()).toBe(false);
     await expect(deleteCloudDragonRequirement(target)).rejects.toThrow("正式删除接口待正式确认");
