@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
-import { ChevronDown, LoaderCircle, RefreshCw, Send } from "lucide-react";
+import { Activity, ChevronDown, LoaderCircle, RefreshCw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -64,6 +65,11 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
         : undefined;
   const receipt = redSync?.status === "succeeded" ? redSync.receipt : undefined;
   const projectNames = ai.view?.projects;
+  const handoffNeedsAttention =
+    Boolean(handoff?.failure) ||
+    handoff?.value?.status === "failed" ||
+    handoff?.value?.status === "unknown";
+  const handoffLabelText = zh ? "本区交接进度" : "Local handoff status";
 
   return (
     <div className="flex min-w-0 flex-col items-end gap-1.5">
@@ -136,6 +142,71 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-lg"
+              className="relative"
+              aria-label={handoffLabelText}
+              title={handoffLabelText}
+            >
+              <Activity aria-hidden="true" />
+              {handoffNeedsAttention && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-destructive"
+                />
+              )}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            aria-label={handoffLabelText}
+            className="w-80 max-w-(--radix-popover-content-available-width) gap-2"
+          >
+            <p className="text-ui-base font-medium">{handoffLabelText}</p>
+            <div
+              role="status"
+              aria-label={handoffLabelText}
+              className={
+                handoff?.failure
+                  ? "text-ui-caption leading-relaxed text-destructive wrap-anywhere"
+                  : "text-ui-caption leading-relaxed text-foreground-subtle wrap-anywhere"
+              }
+            >
+              {handoff?.failure ? (
+                <>
+                  {formatUserFacingError(
+                    handoff.failure.cause,
+                    zh ? "无法读取交接进度。" : "Could not read handoff status.",
+                  )}
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    onClick={() => void refreshHandoff()}
+                  >
+                    {zh ? "重读交接进度" : "Reload handoff status"}
+                  </Button>
+                </>
+              ) : handoff?.value ? (
+                <HandoffSummary
+                  value={handoff.value}
+                  zh={zh}
+                  projectName={(id) =>
+                    projectNames?.find((project) => project.id === id)?.name ?? id
+                  }
+                />
+              ) : zh ? (
+                "正在读取交接进度…"
+              ) : (
+                "Reading handoff status…"
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
       </div>
       <AlertDialog open={confirmSync} onOpenChange={setConfirmSync}>
         <AlertDialogContent
@@ -195,33 +266,6 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
           </p>
         </div>
       )}
-      <div
-        role="status"
-        aria-label={zh ? "本区交接进度" : "Local handoff status"}
-        className="max-w-full text-right text-ui-caption text-foreground-subtle"
-      >
-        {handoff?.failure ? (
-          <>
-            {formatUserFacingError(
-              handoff.failure.cause,
-              zh ? "无法读取交接进度。" : "Could not read handoff status.",
-            )}
-            <Button type="button" variant="link" size="sm" onClick={() => void refreshHandoff()}>
-              {zh ? "重读交接进度" : "Reload handoff status"}
-            </Button>
-          </>
-        ) : handoff?.value ? (
-          <HandoffSummary
-            value={handoff.value}
-            zh={zh}
-            projectName={(id) => projectNames?.find((project) => project.id === id)?.name ?? id}
-          />
-        ) : zh ? (
-          "正在读取交接进度…"
-        ) : (
-          "Reading handoff status…"
-        )}
-      </div>
       {syncError && (
         <p role="alert" className="text-ui-caption text-destructive">
           {syncError}

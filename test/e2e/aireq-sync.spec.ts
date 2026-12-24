@@ -45,7 +45,16 @@ const releasePicker = (page: Page) => page.getByRole("combobox", exact("版本�
 const requirement = (page: Page, title: string) =>
   page.getByRole("button", exact(`${title} · 查看需求详情`));
 const documents = (page: Page) => page.getByRole("region", exact("需求文档"));
-const progress = (page: Page) => page.getByRole("status", exact("本区交接进度"));
+async function progress(page: Page) {
+  const trigger = page.getByRole("button", exact("本区交接进度"));
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
+  return page.getByRole("status", exact("本区交接进度"));
+}
+
+async function closeProgress(page: Page) {
+  const trigger = page.getByRole("button", exact("本区交接进度"));
+  if ((await trigger.getAttribute("aria-expanded")) === "true") await trigger.click();
+}
 const manualResult = (page: Page) => page.getByRole("status", exact("本次手动交接"));
 const markdown = (doc: typeof first) =>
   `# ${doc.title}\n\n## 目标与范围\n\n${doc.scope}\n\n## 业务验收标准\n\n${doc.acceptance}\n`;
@@ -199,9 +208,11 @@ test("手动交接权限与取消；发送后断线按本区结果核对，不�
     await rpc.disconnect();
     await expect(administrator.getByRole("alert").filter({ hasText: "手动交接结果未知" })).toBeVisible();
     await expect.poll(() => rpc.requests("handoff.readStatus")).toBeGreaterThan(readsBefore);
-    await expect(progress(administrator)).toContainText(`黄区发送 #${packet!.sequence} · 发送已确认`);
-    await expect(progress(administrator).locator("time")).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/);
-    await expect(progress(administrator)).not.toContainText("红区接收");
+    const sentProgress = await progress(administrator);
+    await expect(sentProgress).toContainText(`黄区发送 #${packet!.sequence} · 发送已确认`);
+    await expect(sentProgress.locator("time")).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/);
+    await expect(sentProgress).not.toContainText("红区接收");
+    await closeProgress(administrator);
     expect(rpc.requests()).toBe(1);
   } finally {
     await administratorContext.close();
@@ -244,7 +255,9 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   await expect(red.getByRole("button", exact(`讨论方案 · ${syncIr.title}`))).toBeHidden();
   await red.getByRole("button", exact(`查看文档 · ${syncIr.title}`)).click();
   await expect(documents(red)).toContainText("尚无正式需求正文，仅可查阅已有材料。");
-  await expect(progress(red)).toContainText(`红区接收 #${draftOnly.sequence} · 已接纳`);
+  const receivedProgress = await progress(red);
+  await expect(receivedProgress).toContainText(`红区接收 #${draftOnly.sequence} · 已接纳`);
+  await closeProgress(red);
   await expect(documents(red).getByRole("button", exact("检查定版条件"))).toBeHidden();
   await confirmRequirementVersion(page, 1);
   await yellowChat.back.click();
@@ -338,13 +351,16 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   const firstReceipt = await receipt.innerText();
 
   await chooseProject(red, collaborative);
-  await expect(progress(red)).toContainText(/红区接收 #\d+ · 已接纳，正文待落地/);
-  await expect(progress(red)).toContainText(lander);
-  await expect(progress(red)).toContainText("部分项目的正式需求尚未投递完成");
-  await expect(progress(red)).not.toContainText("发送已确认");
+  const redProgress = await progress(red);
+  await expect(redProgress).toContainText(/红区接收 #\d+ · 已接纳，正文待落地/);
+  await expect(redProgress).toContainText(lander);
+  await expect(redProgress).toContainText("部分项目的正式需求尚未投递完成");
+  await expect(redProgress).not.toContainText("发送已确认");
+  await closeProgress(red);
   await red.getByRole("button", exact("刷新项目")).click();
   await expect(red.getByRole("status").filter({ hasText: "已更新项目和需求。" })).toBeVisible();
-  await expect(progress(red)).toContainText(lander);
+  await expect(await progress(red)).toContainText(lander);
+  await closeProgress(red);
   await requirement(red, "明确需求延期的通知范围").click();
   const imported = red.getByRole("dialog", exact("明确需求延期的通知范围"));
   await expect(imported.getByText("梳理延期时需要通知的项目角色。", { exact: true })).toBeVisible();
@@ -353,7 +369,8 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   await expect(requirement(red, "展示最近访问的项目")).toBeVisible();
   await chooseProject(red, lander);
   await configureDiscussionWorkspace(red, "red", lander);
-  await expect(progress(red)).not.toContainText(lander);
+  await expect(await progress(red)).not.toContainText(lander);
+  await closeProgress(red);
   const redDirectory = join(discussionWorkDirectory("red", lander), irRoot, syncSrId);
   await mkdir(redDirectory, { recursive: true });
   for (const [, file, title, text] of redFiles)
@@ -422,7 +439,9 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   expect(duplicate.sequence).toBeGreaterThan(repeated.sequence);
   expect(transferredEntry(duplicate)?.irDocument?.version).toBe(2);
   await discussionControls(red, "方案").back.click();
-  await expect(progress(red)).toContainText(`红区接收 #${duplicate.sequence} · 已接纳`);
+  const duplicateProgress = await progress(red);
+  await expect(duplicateProgress).toContainText(`红区接收 #${duplicate.sequence} · 已接纳`);
+  await closeProgress(red);
   await openSyncDiscussion(red, "方案");
   await expect(basis).toContainText("核对人 00000000");
   await expect(reviewedAt).toHaveAttribute("datetime", reviewedStamp);

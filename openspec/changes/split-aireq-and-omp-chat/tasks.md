@@ -25,3 +25,4 @@
 - [x] 3.3 三项类型检查、Lint、许可、架构、受影响 Hooks 和源码构建通过。Windows 完整 UT 8,751 项通过，2 项 Linux 专属用例已有 [Linux 补跑结果](../../../.tmp/split-aireq-final/linux-ut.log)，均通过。全局行 93.78%、语句 92.46%、函数 93.70% 达标，分支 88.14% 仅统计。Windows 完整 ST 81 项通过；桌面 E2E 在 Windows 180 项通过，另 1 项 Linux 专属 Scan 场景在 Linux 补齐通过。模型使用隔离真实 OMP SDK 与本地 VidaiMock。
 - [ ] 3.4 **成品和现场未实测。** Windows EXE 当前用户图形及无人值守安装、管理、升级和卸载，成品家庭双区与独立数据，用户电脑公司黄区全新安装和重启登录恢复，均待验收。实际 Linux ZIP 在 CentOS 7 普通用户、NFS、断开终端、持久化及诊断也待验收。真实云龙与公司单向传输通道未实测。
 - [ ] 3.5 本次变更及 4 项相关变更的严格校验已通过；`unify-aireq-startup-config` 仍有归档 INFO，其 `aireq-free-discussion` 目标主规格尚不存在。未归档。归档前核对在途增量不会重新引入已删除能力或覆盖保留行为，待实际验收通过后才合入增量并严格校验受影响主规格。
+- [ ] 3.6 两区交接进展改为页头按需入口：默认不显示进展文字、不占版面，入口内保留时间、编号、数量和状态，读取失败在入口内提示并可重读，失败或结果未知时入口标出异常。覆盖 `aireq-red-handoff-status.spec.ts`、`aireq-sync.spec.ts` 与 `create-delete-actions.test.tsx`；待有权重跑隔离 E2E 后勾选。

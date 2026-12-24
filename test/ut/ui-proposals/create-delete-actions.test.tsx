@@ -8,6 +8,7 @@ import {
 } from "../../../packages/ui/src/aireq/proposals/AIReqProposalDeleteControl.js";
 import { AIReqProposalListActions } from "../../../packages/ui/src/aireq/proposals/AIReqProposalListActions.js";
 import {
+  buttonByLabel,
   buttonByText,
   click,
   flushAsync,
@@ -417,7 +418,7 @@ describe("AIReqProposalListActions", () => {
     });
   });
 
-  it("红区显示真正的接纳水位及待落地项目，不显示发送成功", async () => {
+  it("红区交接进展默认不占版面，打开入口后显示接纳水位及待落地项目", async () => {
     const { container, source } = setup({ canSend: false });
     vi.mocked(source.readHandoffStatus).mockResolvedValue({
       zone: "red", status: "accepted", sequence: 42, documentCount: 1,
@@ -427,10 +428,18 @@ describe("AIReqProposalListActions", () => {
     await flushAsync();
     click(buttonByText(container, "刷新项目"));
     await waitFor(() => {
-      expect(container.querySelector("[aria-label='本区交接进度']")?.textContent).toContain("#42");
+      expect(source.readHandoffStatus).toHaveBeenCalled();
     });
-    const status = container.querySelector("[aria-label='本区交接进度']");
-    expect(status?.textContent).toContain("红区接收 #42 · 已接纳，正文待落地");
+    expect(buttonByLabel(container, "本区交接进度")).toBeTruthy();
+    expect(container.textContent).not.toContain("红区接收");
+    expect(document.body.querySelector("[role='status'][aria-label='本区交接进度']")).toBeNull();
+
+    click(buttonByLabel(container, "本区交接进度"));
+    await waitFor(() => {
+      const opened = document.body.querySelector("[role='status'][aria-label='本区交接进度']");
+      expect(opened?.textContent).toContain("红区接收 #42 · 已接纳，正文待落地");
+    });
+    const status = document.body.querySelector("[role='status'][aria-label='本区交接进度']");
     expect(status?.textContent).toContain("待落地项目：项目A");
     expect(status?.textContent).toContain("项目目录未配置");
     expect(status?.querySelector("time")?.dateTime).toBe("2026-11-12T08:00:00.000Z");

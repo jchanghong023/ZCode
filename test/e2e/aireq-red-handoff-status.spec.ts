@@ -23,7 +23,9 @@ type Transfer = {
   }[];
 };
 
-function progress(page: Page) {
+async function progress(page: Page) {
+  const trigger = page.getByRole("button", { name: "本区交接进度", exact: true });
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
   return page.getByRole("status", { name: "本区交接进度", exact: true });
 }
 
@@ -64,7 +66,7 @@ test("红区交接进度显示接收时间、统计与坏包原因，并在新�
   const startedAt = Date.now();
   await prepareRedRequirementBasis(page, project, [ir]);
 
-  const status = progress(page);
+  let status = await progress(page);
   await expect(status).toContainText(/红区接收 #\d+ · 已接纳，正文已落地/u, {
     timeout: 20_000,
   });
@@ -108,6 +110,7 @@ test("红区交接进度显示接收时间、统计与坏包原因，并在新�
     await page.goto(e2eWebOrigin("red"));
     await signIn(page, redAdministrator);
     await prepareRedRequirementBasis(page, project, [ir]);
+    status = await progress(page);
     const recoveredPacket = await readRedZoneTransferPacket<Transfer>();
     expect(recoveredPacket?.sequence).toBeGreaterThan(firstSequence);
     await expect(status).toContainText(
