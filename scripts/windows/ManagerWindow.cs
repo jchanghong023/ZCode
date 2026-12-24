@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -17,6 +18,7 @@ internal sealed class ManagerTray : ApplicationContext
     private readonly Instance instance;
     private readonly SessionWindow dispatcher;
     private readonly NotifyIcon tray;
+    private readonly Icon productIcon;
     private readonly ContextMenuStrip menu;
     private readonly System.Windows.Forms.Timer timer;
     private readonly RegisteredWaitHandle showRegistration, exitRegistration;
@@ -56,13 +58,34 @@ internal sealed class ManagerTray : ApplicationContext
             menu.Items.Add(both);
         }
         menu.Opening += async (sender, args) => await Refresh();
-        tray = new NotifyIcon { Text = Manager.Name + " · 正在读取状态", Icon = SystemIcons.Application, ContextMenuStrip = menu, Visible = true };
+        productIcon = LoadProductIcon();
+        tray = new NotifyIcon { Text = Manager.Name + " · 正在读取状态", Icon = productIcon, ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (sender, args) => ShowWindow();
         showRegistration = ThreadPool.RegisterWaitForSingleObject(show, (state, timeout) => Post(ShowWindow), null, Timeout.Infinite, false);
         exitRegistration = ThreadPool.RegisterWaitForSingleObject(exit, (state, timeout) => Post(ExitThread), null, Timeout.Infinite, true);
         timer = new System.Windows.Forms.Timer { Interval = 30000, Enabled = true };
         timer.Tick += async (sender, args) => await Refresh();
         Post(async () => await Refresh());
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr handle);
+
+    // 托盘以前用 SystemIcons.Application，看起来像没有本产品图标；改用构建时嵌入的品牌标记。
+    private static Icon LoadProductIcon()
+    {
+        using (var stream = typeof(ManagerTray).Assembly.GetManifestResourceStream("AIReq.TrayIcon.png"))
+        {
+            // 兜底图标也要独占，托盘释放时才能无条件 Dispose，不影响 SystemIcons 的共享实例。
+            if (stream == null) return (Icon)SystemIcons.Application.Clone();
+            using (var source = new Bitmap(stream))
+            using (var scaled = new Bitmap(source, new Size(32, 32)))
+            {
+                IntPtr handle = scaled.GetHicon();
+                try { return (Icon)Icon.FromHandle(handle).Clone(); }
+                finally { DestroyIcon(handle); }
+            }
+        }
     }
 
     private void AddZoneMenu(ToolStripItemCollection items, int index)
@@ -437,6 +460,7 @@ internal sealed class ManagerTray : ApplicationContext
             timer.Dispose();
             tray.Visible = false;
             tray.Dispose();
+            productIcon.Dispose();
             menu.Dispose();
             if (window != null) window.Dispose();
             dispatcher.Dispose();

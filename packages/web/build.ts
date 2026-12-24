@@ -11,6 +11,9 @@ export async function buildWeb({ mode = "production", write = true } = {}) {
     minify: true,
     sourcemap: mode === "production" ? "none" : "linked",
     define: { "process.env.NODE_ENV": '"production"' },
+    // 修复原因：网页只从 `/` 进入，构建产物中的图片由脚本里的 URL 字符串按文档地址解析；
+    // 默认相对路径会把 `/assets/x.png` 解析成 `/x.png`，命中 SPA 回退的 index.html，图标因此不显示。
+    publicPath: "/",
     naming: { chunk: "assets/[name]-[hash].[ext]", asset: "assets/[name]-[hash].[ext]" },
     plugins: [webBundle(mode)],
   });

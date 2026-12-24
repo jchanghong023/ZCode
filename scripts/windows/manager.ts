@@ -10,6 +10,7 @@ export async function buildWindowsManager({ version, output }: {
     throw new Error("The Windows manager requires Windows and the .NET Framework C# compiler.");
   }
   const csc = join(process.env.SystemRoot, "Microsoft.NET/Framework64/v4.0.30319/csc.exe");
+  const trayIcon = join(import.meta.dir, "..", "..", "packages", "ui", "src", "assets", "aireq-mark.png");
   const scratch = await mkdtemp(join(tmpdir(), "aireq-manager-"));
   try {
     const build = join(scratch, "ManagerBuild.cs");
@@ -19,6 +20,7 @@ export async function buildWindowsManager({ version, output }: {
       csc, "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/codepage:65001",
       "/reference:System.Drawing.dll", "/reference:System.Management.dll",
       "/reference:System.Windows.Forms.dll", "/reference:System.Web.Extensions.dll",
+      `/resource:${trayIcon},AIReq.TrayIcon.png`,
       `/out:${resolve(output)}`,
       ...["Manager.cs", "ManagerWindow.cs", "ManagerMemory.cs"].map((source) => join(import.meta.dir, source)),
       build,
