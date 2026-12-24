@@ -36,8 +36,6 @@ export interface Deployment {
   workspace: string;
   discussionDirectory: string;
   exchange: string;
-  transferTool?: string;
-  transferLog?: string;
   developmentRoot?: string;
   profile?: string;
   computer: boolean;
@@ -138,8 +136,6 @@ function projectConfig(values: ConfigValues, launchMode: LaunchMode, base: strin
     configError(configPath, home ? "家庭模式不支持 useClouddragon: true" : "红区不支持 useClouddragon: true");
   if (!home && (values.redApiPort !== undefined || values.redWebPort !== undefined || values.redWorkspace !== undefined))
     configError(configPath, "redApiPort、redWebPort 和 redWorkspace 仅用于家庭模式");
-  if (home && (values.transferTool !== undefined || values.transferLog !== undefined))
-    configError(configPath, "家庭模式不使用 transferTool 或 transferLog");
   if (managed && values.dataDir !== undefined)
     configError(configPath, "产品数据目录由 --root 决定，不接受 dataDir");
   if (offline && !managed && !values.dataDir)
@@ -177,8 +173,6 @@ function projectConfig(values: ConfigValues, launchMode: LaunchMode, base: strin
     root, workspace, developmentRoot,
     discussionDirectory: join(root, "discussion"),
     exchange,
-    transferTool: values.transferTool ? fromFile(values.transferTool) : undefined,
-    transferLog: values.transferLog ? fromFile(values.transferLog) : undefined,
     profile: dev ? undefined : values.profile,
     computer: !dev && (values.computer ?? process.platform === "win32"),
     cloud: !local ? "disabled" : home ? "mock" : mode === "company" ? values.useClouddragon === false ? "disabled" : "real" : values.useClouddragon ? "real" : "mock",

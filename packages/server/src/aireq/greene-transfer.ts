@@ -2,10 +2,23 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { statSync, type BigIntStats } from "node:fs";
 import { open, stat, type FileHandle } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 type TransferResult = { status: "confirmed" | "unknown" | "failed"; reason?: string };
+
+const greeneTransferExecutable = "C:\\Program Files (x86)\\GreeneTransClient\\GreeneTransClientTool.exe";
+
+/**
+ * 公司黄区固定使用 GreeneTransClient 的 Windows 标准安装位置，不提供路径配置；
+ * 非 Windows 使用环境没有这条单向通道，返回 null 让发送明确失败。
+ */
+export function companyTransferClient(): { executable: string; logPath: string } | null {
+  if (process.platform !== "win32") return null;
+  const roaming = process.env["APPDATA"]?.trim() || join(homedir(), "AppData", "Roaming");
+  return { executable: greeneTransferExecutable, logPath: join(roaming, "GreeneTrans", "log.txt") };
+}
 
 export type GreeneTransferCheckpoint = {
   version: 1;

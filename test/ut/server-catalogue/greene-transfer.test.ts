@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import {
+  companyTransferClient,
   reconcileGreeneTransfer,
   submitGreeneTransfer,
   type GreeneTransferCheckpoint,
@@ -23,6 +24,16 @@ let root: string;
 let options: Parameters<typeof submitGreeneTransfer>[0];
 let fixtureExit: Promise<unknown> | undefined;
 let fixtureEnded: PromiseWithResolvers<unknown>;
+
+it("公司传输固定使用 GreeneTransClient 标准安装位置", () => {
+  const client = companyTransferClient();
+  if (process.platform !== "win32") {
+    expect(client).toBeNull();
+    return;
+  }
+  expect(client?.executable).toBe("C:\\Program Files (x86)\\GreeneTransClient\\GreeneTransClientTool.exe");
+  expect(client?.logPath.endsWith(join("GreeneTrans", "log.txt"))).toBe(true);
+});
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "aireq-transfer-"));

@@ -11,8 +11,6 @@ product: aireq
 # workspace: ./workspace # 默认 <分区数据目录>/workspace；自由讨论固定使用分区数据目录下的 discussion
 # redWorkspace: ./red-workspace # 仅 home 红区工作目录
 # exchange: ./exchange # 交接目录；home 须位于产品根内且独立于 yellow、red（默认 <产品根>/exchange），公司默认各分区 outbox/inbox
-# transferTool: ./bin/transfer # 仅 company 黄区的公司单向传输命令；home 不使用
-# transferLog: ./logs/transfer.log # 仅 company 单向传输日志
 # profile: glm # 生产默认沿用运行账号的 OMP 配置
 # computer: true # 同时控制浏览器和计算机工具；默认 Windows 开启、Linux 关闭，设为 false 后重启可关闭
 # useClouddragon: true # 黄区默认：company 使用正式云龙，home 使用离线云龙；红区和 home 不接受 true

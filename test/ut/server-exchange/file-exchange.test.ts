@@ -476,12 +476,12 @@ describe("黄区交接包发布", () => {
       .resolves.toMatchObject({ sequence: 8, status: "confirmed" });
   });
 
-  it("公司配置缺失明确失败，不投递到家庭目录", async () => {
+  it("公司传输不可用时明确失败，不投递到家庭目录", async () => {
     const { store } = fixture();
     await expect(fileTransfer(store, null).publish(snapshot())).resolves.toMatchObject({
       status: "failed",
       sequence: 1,
-      reason: "公司交接工具或日志路径未配置。",
+      reason: "公司单向传输工具仅在 Windows 环境可用。",
     });
     expect(readdirSync(store.exchange)).toEqual([]);
   });

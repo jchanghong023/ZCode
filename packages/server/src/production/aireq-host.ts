@@ -10,6 +10,7 @@ import { IAIReqService } from "@zcode/services/aireq";
 import { createAIReqHttpServer } from "../aireq/http.js";
 import {
   AIReqService,
+  companyTransferClient,
   configureAIReqAdministrators,
   fileTransfer,
   openProduction,
@@ -50,12 +51,9 @@ const aireqHost: HostDefinition = {
       await discovery;
     });
     startup.stage = "services";
-    // 公司传输缺配置时记录发送失败，不能误投家庭目录并报告成功。
-    const company = config.mode === "company"
-      ? config.transferTool && config.transferLog
-        ? { executable: config.transferTool, logPath: config.transferLog }
-        : null
-      : undefined;
+    // 公司单向传输固定使用 GreeneTransClient 的 Windows 标准安装位置；工具缺失或平台不支持时
+    // 记录发送失败，不能误投家庭目录并报告成功。
+    const company = config.mode === "company" ? companyTransferClient() : undefined;
     const transfer = fileTransfer(store, company);
     const teamModels = new AIReqTeamModelSettings(sdk, engine.models, config.workspace, store, isAIReqAdministrator, setOmpDefaultModel);
     const business = new AIReqService(transfer, teamModels);

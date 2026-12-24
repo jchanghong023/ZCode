@@ -27,8 +27,6 @@ const schema = z.strictObject({
   workspace: text.optional(),
   redWorkspace: text.optional(),
   exchange: text.optional(),
-  transferTool: text.optional(),
-  transferLog: text.optional(),
   // 与 SDK normalizeProfileName 一致，启动前拒绝非法名称。
   profile: text.refine((name) =>
     /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name) &&

@@ -216,20 +216,21 @@ it("保存拒绝家庭区端口冲突、外部交换目录及无效工作目录"
   await expect(readFile(join(selected, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("公司配置保持工具、日志和 OMP Profile 路径语义，不为云龙失败切换离线云龙", async () => {
+it("公司配置固定单向传输位置，拒绝工具与日志路径字段，不为云龙失败切换离线云龙", async () => {
   const productRoot = join(root, "company product");
   const args = ["--root", productRoot];
   const base = join(root, "program");
   // This case edits an existing company configuration, not the first-launch hard-link fixture.
   await mkdir(productRoot);
   await writeFile(join(productRoot, "aireq.yaml"), "product: aireq\nmode: company\nzone: yellow\n");
-  const candidate = "product: aireq\nmode: company\nzone: yellow\ntransferTool: ../tool/client\ntransferLog: transfer/report.log\n";
+  const candidate = "product: aireq\nmode: company\nzone: yellow\n";
   const saved = await saveDeploymentConfig(args, "prod", base, candidate);
-  expect(saved).toMatchObject({
-    cloud: "real",
-    transferTool: join(root, "tool", "client"),
-    transferLog: join(productRoot, "transfer", "report.log"),
-  });
+  expect(saved).toMatchObject({ cloud: "real" });
+  // 公司传输固定使用 GreeneTransClient 标准安装位置，路径配置项不再是公开契约。
+  await expect(saveDeploymentConfig(args, "prod", base, `${candidate}transferTool: ../tool/client\n`))
+    .rejects.toThrow("transferTool");
+  await expect(saveDeploymentConfig(args, "prod", base, `${candidate}transferLog: transfer/report.log\n`))
+    .rejects.toThrow("transferLog");
   await saveDeploymentConfig(args, "prod", base, `${candidate}useClouddragon: false\n`);
   expect((await resolveDeployment(args, "prod", base)).cloud).toBe("disabled");
 });

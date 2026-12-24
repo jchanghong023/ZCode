@@ -4,6 +4,7 @@ import { access, lstat, mkdir, open, rm } from "node:fs/promises";
 import { arch, platform, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { diagnosticError } from "@zcode/services/logger";
+import { companyTransferClient } from "../../aireq/greene-transfer.js";
 import { serviceLogDiagnosticMarker, serviceLogLevels, serviceLogPath } from "../service-logs.js";
 import { projectStartupFailure, startupLogPath, startupMarker, startupRootId } from "../startup-diagnostics.js";
 import { MaintenanceError, type MaintenanceTarget } from "./types.js";
@@ -211,8 +212,11 @@ export async function exportDiagnostics(target: MaintenanceTarget, options: Diag
     profileConfigured: typeof config.profile === "string" && config.profile.length !== 0,
     administratorCount: Array.isArray(config.appendAdmins) ? config.appendAdmins.length : undefined,
   };
+  // 公司单向传输固定使用 GreeneTransClient 标准安装位置，诊断不读取也不导出路径配置。
+  const transferClient = config.mode === "company" ? companyTransferClient() : null;
   const [workspace, exchange, transferTool, transferLog] = await Promise.all([
-    pathCheck(config.workspace), pathCheck(config.exchange), pathCheck(config.transferTool, true), pathCheck(config.transferLog),
+    pathCheck(config.workspace), pathCheck(config.exchange),
+    pathCheck(transferClient?.executable, true), pathCheck(transferClient?.logPath),
   ]);
   const latestStartup = startup.available ? startup.records.at(-1) : undefined;
   const foundStartup = latestStartup || !startup.available ? startup

@@ -32,7 +32,7 @@
 
 ## 适配器接口和取证限制
 
-`packages/server/src/aireq/greene-transfer.ts` 导出 `submitGreeneTransfer({ executable, logPath, file, signal? })`。调用方提供配置的工具和日志路径，以及已登记唯一文件名的不可变交接包绝对路径；适配器不改名、不复制，不分配交接编号。通过参数数组直接启动工具，不运行 shell。
+`packages/server/src/aireq/greene-transfer.ts` 导出 `companyTransferClient()`、`submitGreeneTransfer({ executable, logPath, file, signal? })` 和 `reconcileGreeneTransfer(...)`。公司黄区不提供工具或日志路径配置，`companyTransferClient()` 固定返回 Windows 标准安装位置：程序 `C:\Program Files (x86)\GreeneTransClient\GreeneTransClientTool.exe`，日志 `%APPDATA%\GreeneTrans\log.txt`；非 Windows 返回 `null`，发送明确失败。适配器不改名、不复制，不分配交接编号。通过参数数组直接启动工具，不运行 shell。
 
 - `confirmed`：稳定日志中存在可唯一关联的完整 `STOR`／`226 Transfer complete.`。首次提交时，还须观察到启动器正常退出；退出 0 本身不是证据。
 - `failed`：提交前已取消、持久检查点未能保存或其日志起点已失效、工具无法启动，或取得可唯一关联的 FTP 4xx／5xx 明确失败回执。

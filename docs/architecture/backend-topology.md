@@ -35,7 +35,7 @@ AIReq 网页 (/) → @zcode/client → 同源 /ws 二进制 Channel RPC
 - 产品根保存 AIReq 的配置、数据库、业务会话、交接状态、发布副本、日志、缓存和默认备份。分区数据在 `yellow/`、`red/`；家庭交换目录在根内独立的 `exchange/`。根不得与程序目录、`OMP_CONFIG_ROOT` 或 OMP 原生默认目录重叠；正式部署的根、区数据目录、自由讨论目录和家庭交换目录不得经目录链接使用。
 - 配置为根内的严格 UTF-8 YAML `aireq.yaml`，不叠加环境变量覆写、`.env` 或其他文件；相对路径按配置文件目录解析。字段与源码联调参数见 [README 配置字段](../../README.md#配置文件字段) 和 [aireq.example.yaml](../../aireq.example.yaml)。
 - 配置损坏、未知字段、重复键、YAML 标签／别名、非法端口或路径重叠时拒绝启动并定位字段，不覆盖原配置，不以默认值继续。空根首启生成最小配置，Linux 离线包固定公司红区；非空根缺少配置时拒绝初始化。
-- 公司黄区默认接正式云龙，`useClouddragon: false` 可禁用；红区不接云龙；家庭模式黄区固定内置离线云龙，红区不接云龙，且 `useClouddragon: true` 在红区和家庭模式会被拒绝。公司黄区配置 `transferTool`、`transferLog` 才调用正式 GreeneTrans 适配器；缺少配置时发送失败，不回退到本地目录交接。
+- 公司黄区默认接正式云龙，`useClouddragon: false` 可禁用；红区不接云龙；家庭模式黄区固定内置离线云龙，红区不接云龙，且 `useClouddragon: true` 在红区和家庭模式会被拒绝。公司黄区固定使用 GreeneTransClient 的 Windows 标准安装位置（程序 `C:\Program Files (x86)\GreeneTransClient\GreeneTransClientTool.exe`，日志 `%APPDATA%\GreeneTrans\log.txt`），不提供工具或日志路径配置；工具缺失或非 Windows 环境发送失败，不回退到本地目录交接。
 - `appendAdmins` 是启动追加管理员列表，去空格、转小写并去重，保留内置管理员 `g00000000`；不写业务数据库。名单保留在文件中时每次启动授权，移除后须重启撤销。
 
 成品业务程序的管理命令与通用参数：

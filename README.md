@@ -107,9 +107,10 @@ AIReq 读取产品根内的严格 UTF-8 YAML 配置 `aireq.yaml`，不叠加环�
 | `useClouddragon` | AIReq 公司黄区 | 公司黄区默认使用正式云龙；设为 `false` 可禁用。红区与家庭模式不接受 `true`；家庭黄区固定使用内置离线云龙 |
 | `appendAdmins` | AIReq | 本次启动追加管理员的公司账号字符串列表，去空格、转小写并去重；保留在文件中时每次启动都会重新授权，移除后须重启才撤销；不写数据库 |
 | `exchange` | AIReq | 交接目录。家庭默认 `<产品根>/exchange`，必须位于产品根内且独立于 `yellow/`、`red/`；公司默认写入各自区的 `outbox/` 或读取 `inbox/`。家庭根不接受链接 |
-| `transferTool`、`transferLog` | AIReq 公司黄区 | 正式单向传输工具（GreeneTrans）与日志路径；家庭模式不接受。公司黄区缺少配置时发送失败，不会改用家庭目录交接 |
 | `dataDir` | 内部 `--config` | 仅源码内部文件用法；正式产品根的数据位置由 `--root` 决定 |
 | `webPort`、`redWebPort` | 开发 | 仅开发网页与 API 双端口，或内部 `--config` 联调；单端口成品拒绝 |
+
+公司黄区的单向传输固定使用 GreeneTransClient 的标准安装位置（程序 `C:\Program Files (x86)\GreeneTransClient\GreeneTransClientTool.exe`，日志 `%APPDATA%\GreeneTrans\log.txt`），不提供工具或日志路径配置；工具缺失或非 Windows 环境发送失败，不会改用家庭目录交接。
 
 配置校验失败（非法 YAML、重复键、锚点/别名、未知字段、端口冲突、禁用字段或路径重叠）时不会覆盖原配置，也不会以默认值启动。管理入口区分已保存的期望值与实际运行值；运行中的实例需要重启才生效。
 

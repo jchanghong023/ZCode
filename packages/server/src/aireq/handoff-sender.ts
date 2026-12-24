@@ -271,7 +271,7 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
             },
           });
         } else if (company === null) {
-          result = { status: "failed", reason: "公司交接工具或日志路径未配置。" };
+          result = { status: "failed", reason: "公司单向传输工具仅在 Windows 环境可用。" };
         } else {
           stage = "publish-inbox";
           await atomicPublish(store.exchange, file, bytes, signal);

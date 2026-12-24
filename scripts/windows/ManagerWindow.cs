@@ -682,8 +682,6 @@ internal sealed class ManagerSettings : Form
         if (instance.Mode == "company" && zone == "yellow")
         {
             Choice("正式云龙", "useClouddragon", Manager.Text(runtime, "cloud") == "real" ? "启用" : Manager.Text(runtime, "cloud") == "disabled" ? "禁用" : "—");
-            Input("单向传输程序", "transferTool", "transferTool", false);
-            Input("单向传输日志", "transferLog", "transferLog", false);
         }
         Input("交接目录", "exchange", "exchange", false);
         Input("追加管理员", "appendAdmins", "appendAdmins", false, true);

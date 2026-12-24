@@ -34,7 +34,7 @@ export interface Host {
 export type StartHost = (deployment: Deployment) => Promise<Host | undefined>;
 
 export type RuntimeValues = Pick<Deployment, "host" | "port" | "root" | "workspace" | "discussionDirectory" |
-  "exchange" | "profile" | "computer" | "cloud" | "appendAdmins" | "transferTool" | "transferLog">;
+  "exchange" | "profile" | "computer" | "cloud" | "appendAdmins">;
 
 export interface Status {
   state: "stopped" | "starting" | "running" | "draining" | "recovering" | "failed";
@@ -61,9 +61,9 @@ export interface Status {
 
 export function runtimeValues(deployment: Deployment): RuntimeValues {
   const { host, port, root, workspace, discussionDirectory, exchange, profile, computer, cloud,
-    appendAdmins, transferTool, transferLog } = deployment;
+    appendAdmins } = deployment;
   return { host, port, root, workspace, discussionDirectory, exchange, profile, computer, cloud,
-    appendAdmins, transferTool, transferLog };
+    appendAdmins };
 }
 
 export interface StartupFailureReport {
