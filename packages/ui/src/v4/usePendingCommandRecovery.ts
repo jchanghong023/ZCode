@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { CommandAck, ConversationSnapshot } from "@zcode/shared/zcode-protocol-v4";
+import type { ConversationSnapshot } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
 import type { PendingCommandEntry, PendingCommandRegistry } from "@/v4/pendingCommandRegistry.js";
 import {
@@ -19,7 +19,6 @@ export interface UsePendingCommandRecoveryOptions {
   subscriptionId: string | null;
   workspacePath: string;
   workspaceIdentity?: string;
-  onRecoveredLocalCommand?: (ack: CommandAck) => void;
 }
 
 /**
@@ -37,7 +36,6 @@ export function usePendingCommandRecovery({
   subscriptionId,
   workspacePath,
   workspaceIdentity,
-  onRecoveredLocalCommand,
 }: UsePendingCommandRecoveryOptions) {
   const [version, setVersion] = useState(0);
 
@@ -48,7 +46,7 @@ export function usePendingCommandRecovery({
   }, [registry, snapshot]);
 
   const reconcile = useCallback(
-    (isCurrent?: () => boolean) => {
+    () => {
       if (!remoteAvailable || status !== "live" || subscriptionId === null) return;
       // 当前 session 与 createSession(null bucket) 可并行查询；registry 内部各自 single-flight。
       const targets: Array<string | null> = sessionId === null ? [null] : [sessionId, null];
@@ -56,17 +54,7 @@ export function usePendingCommandRecovery({
         targets.map((target) =>
           registry.reconcileSession(
             target,
-            async (params) => {
-              const result = await layer.queryCommands(params);
-              if ((!isCurrent || isCurrent()) && onRecoveredLocalCommand && target === sessionId) {
-                for (const item of result.results) {
-                  if (item.result !== "unknown" && item.result.result?.type === "localCommand") {
-                    onRecoveredLocalCommand(item.result);
-                  }
-                }
-              }
-              return result;
-            },
+            (params) => layer.queryCommands(params),
             workspaceIdentity?.trim() || workspacePath,
             clientNamespace,
           ),
@@ -79,7 +67,6 @@ export function usePendingCommandRecovery({
       clientNamespace,
       registry,
       layer,
-      onRecoveredLocalCommand,
       remoteAvailable,
       sessionId,
       status,
@@ -89,11 +76,7 @@ export function usePendingCommandRecovery({
     ],
   );
   useEffect(() => {
-    let current = true;
-    reconcile(() => current);
-    return () => {
-      current = false;
-    };
+    reconcile();
   }, [reconcile]);
 
   // version 是 registry 的窄订阅信号；不把整份账本复制进 React state。

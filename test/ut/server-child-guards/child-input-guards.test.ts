@@ -8,8 +8,6 @@ import { NativeStorage } from "../../../packages/server/src/production/native-st
 import { engineHarness } from "../server-engine/harness.js";
 import { makeSession } from "../server-native/helpers.js";
 
-const unavailable = "fault.conversation.subagentUnavailable";
-
 async function fixture() {
   const h = await engineHarness();
   const target = { workspacePath: h.cwd, sessionId: "parent-session" };
@@ -37,7 +35,8 @@ async function fixture() {
     revision: 8,
     seq: 8,
   });
-  new NativeStorage(h.store, "discussion").saveSession(parent);
+  const storage = new NativeStorage(h.store, "discussion");
+  storage.saveSession(parent);
   const options = { actorKey: () => "operator", discussionDirectory: () => h.cwd };
   const connect = () =>
     new NativeZCodeAgentService(new SessionRuntime(), undefined, options, {
@@ -49,7 +48,11 @@ async function fixture() {
   if (!assignment) throw new Error("Missing persisted child assignment");
   const agentId = assignment.id;
   const range = { ...target, agentId, limit: 1 };
-  const submission = { ...target, agentId, commandId: "insert-note", text: "请补充结论" };
+  const commandId = "retired-child-command";
+  storage.saveReceipt(
+    JSON.stringify(["operator", h.cwd, parent.workspaceKey, target.sessionId, commandId]),
+    { digest: "subagent:old", ack: { commandId, status: "accepted", revisionAtDecision: 8 } },
+  );
   async function writeJournals() {
     const journalName = "parent.jsonl";
     const directory = join(h.store.root, "omp-sessions", "discussion");
@@ -83,25 +86,12 @@ async function fixture() {
     });
     return () => Promise.all([readFile(file, "utf8"), readFile(child, "utf8")]);
   }
-  async function receipt(connection = service, commandId = submission.commandId) {
-    const { results } = await connection.queryConversationCommandsV4({
-      ...target,
-      commands: [{ sessionId: target.sessionId, commandId }],
-    });
-    return results[0]?.result;
-  }
-  return { ...h, target, service, connect, range, submission, receipt, writeJournals };
+  return { target, commandId, service, connect, range, writeJournals };
 }
 
-it("keeps an assignment with no journal read-only, then opens only its bound child without changing the old decision", async () => {
-  const { service, connect, range, submission, receipt, writeJournals } = await fixture();
+it("opens archived child history without reviving a retired child command receipt", async () => {
+  const { target, commandId, service, connect, range, writeJournals } = await fixture();
   await expect(service.conversationSubagentRowsRangeV4(range)).resolves.toBeNull();
-  const rejected = await service.sendConversationSubagentTextV4(submission);
-  expect(rejected).toMatchObject({
-    status: "rejected",
-    reasonCode: unavailable,
-    revisionAtDecision: 8,
-  });
 
   const readLogs = await writeJournals();
   const original = await readLogs();
@@ -109,82 +99,10 @@ it("keeps an assignment with no journal read-only, then opens only its bound chi
   await expect(reopened.conversationSubagentRowsRangeV4(range)).resolves.toMatchObject({
     rows: [{ kind: "assistantText", text: "已归档的子对话结论" }],
   });
-  await expect(receipt(reopened)).resolves.toEqual(rejected);
-  await expect(reopened.sendConversationSubagentTextV4(submission)).resolves.toEqual(rejected);
+  const key = { sessionId: target.sessionId, commandId };
   await expect(
-    reopened.sendConversationSubagentTextV4({ ...submission, text: "替换正文" }),
-  ).rejects.toThrow(/不能用于不同输入/);
+    reopened.queryConversationCommandsV4({ ...target, commands: [key] }),
+  ).resolves.toEqual({ results: [{ key, result: "unknown" }] });
   expect(await readLogs()).toEqual(original);
 });
 
-it("releases a pending child decision after the receipt store rejects its first write", async () => {
-  const { service, store, submission, connect, receipt, writeJournals } = await fixture();
-  const readLogs = await writeJournals();
-  const original = await readLogs();
-  store.db.exec(`CREATE TEMP TRIGGER unavailable_child_receipt BEFORE INSERT ON records
-    WHEN NEW.name LIKE 'native:discussion:receipt:%'
-    BEGIN SELECT RAISE(ABORT, 'child receipt store unavailable'); END;`);
-  try {
-    const [first, different, duplicate] = await Promise.allSettled([
-      service.sendConversationSubagentTextV4(submission),
-      service.sendConversationSubagentTextV4({ ...submission, text: "不同正文" }),
-      service.sendConversationSubagentTextV4(submission),
-    ]);
-    expect(first).toMatchObject({
-      status: "rejected",
-      reason: { message: "child receipt store unavailable" },
-    });
-    expect(different).toMatchObject({
-      status: "rejected",
-      reason: { message: expect.stringMatching(/不能用于不同输入/) },
-    });
-    expect(duplicate).toEqual(first);
-    await expect(receipt()).resolves.toBe("unknown");
-  } finally {
-    store.db.exec("DROP TRIGGER unavailable_child_receipt");
-  }
-
-  const rejected = await service.sendConversationSubagentTextV4(submission);
-  expect(rejected).toMatchObject({
-    status: "rejected",
-    reasonCode: unavailable,
-    revisionAtDecision: 8,
-  });
-  const reopened = connect();
-  await expect(receipt(reopened)).resolves.toEqual(rejected);
-  await expect(reopened.sendConversationSubagentTextV4(submission)).resolves.toEqual(rejected);
-  expect(await readLogs()).toEqual(original);
-});
-
-it("does not recycle a possibly admitted command if its final decision cannot be saved", async () => {
-  const { service, store, submission, connect, receipt, writeJournals } = await fixture();
-  const readLogs = await writeJournals();
-  const original = await readLogs();
-  store.db.exec(`CREATE TEMP TRIGGER unavailable_child_decision BEFORE UPDATE ON records
-    WHEN NEW.name LIKE 'native:discussion:receipt:%'
-    BEGIN SELECT RAISE(ABORT, 'final child receipt unavailable'); END;`);
-  try {
-    await expect(service.sendConversationSubagentTextV4(submission)).rejects.toThrow(
-      "final child receipt unavailable",
-    );
-    await expect(receipt()).resolves.toBe("unknown");
-  } finally {
-    store.db.exec("DROP TRIGGER unavailable_child_decision");
-  }
-
-  const reopened = connect();
-  await expect(reopened.sendConversationSubagentTextV4(submission)).resolves.toMatchObject({
-    status: "failed",
-    reasonCode: "fault.command.queryUnavailable",
-    revisionAtDecision: 8,
-  });
-  await expect(
-    reopened.sendConversationSubagentTextV4({ ...submission, text: "尝试覆盖原消息" }),
-  ).rejects.toThrow(/不能用于不同输入/);
-  await expect(receipt(reopened)).resolves.toBe("unknown");
-  const fresh = { ...submission, commandId: "different-command" };
-  const rejected = await reopened.sendConversationSubagentTextV4(fresh);
-  expect(rejected).toMatchObject({ status: "rejected", reasonCode: unavailable });
-  await expect(receipt(reopened, fresh.commandId)).resolves.toEqual(rejected);
-  expect(await readLogs()).toEqual(original);
-});

@@ -278,7 +278,7 @@ export class PendingCommandRegistry {
       this.clearRecovery(entry);
       this.clearReplayRetry(entry);
       this.notifyResolution(entry.commandId, ack.status);
-      if (entry.clientContext?.settleOnAdmission || ack.result?.type === "localCommand") {
+      if (entry.clientContext?.settleOnAdmission) {
         this.settle(entry.sessionId, entry.commandId);
       }
       return;
@@ -346,7 +346,7 @@ export class PendingCommandRegistry {
         this.clearRecovery(entry);
         this.clearReplayRetry(entry);
         this.notifyResolution(entry.commandId, item.result.status);
-        if (entry.clientContext?.settleOnAdmission || item.result.result?.type === "localCommand") {
+        if (entry.clientContext?.settleOnAdmission) {
           this.settle(entry.sessionId, entry.commandId);
         }
       } else if (isExplicitNonAdmission(item.result.status, item.result.reasonCode)) {

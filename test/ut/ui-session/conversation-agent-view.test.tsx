@@ -46,7 +46,7 @@ function makeReader(impl: {
 const targetFor = (sessionId: string) => ({ sessionId, workspacePath: "/ws" }) as never;
 
 function summary(id: string, over: Partial<AgentSummary> = {}): AgentSummary {
-  return { id, name: `Agent-${id}`, status: "success", canSend: true, ...over };
+  return { id, name: `Agent-${id}`, status: "success", ...over };
 }
 
 function rowsResult(rows: unknown[], over: Partial<NonNullable<RowsResult>> = {}): RowsResult {
@@ -100,12 +100,6 @@ function Probe({ agent, target, parentUpdates = 0, paneActive = true, beforeRead
       </button>
       <button type="button" data-older onClick={() => void view.loadOlder()}>
         更早
-      </button>
-      <button type="button" data-refresh-a1 onClick={() => view.refresh("a1")}>
-        刷新 a1
-      </button>
-      <button type="button" data-refresh-a2 onClick={() => view.refresh("a2")}>
-        刷新 a2
       </button>
     </div>
   );
@@ -354,31 +348,6 @@ describe("useConversationAgentView", () => {
     await flushAsync(4);
     expect(at(container, "[data-selected]")).toBe("none");
     expect(at(container, "[data-rows]")).toBe("");
-  });
-
-  it("refresh 只重读指定代理的行窗，不刷新名册；refresh 其他 id 为空操作", async () => {
-    let version = 0;
-    const { agent, listCalls, rowsCalls } = makeReader({
-      list: async () => [summary("a1"), summary("a2")],
-      rows: async () => {
-        version += 1;
-        return rowsResult([textRow({ rowId: 1, text: `版本${version}` })]);
-      },
-    });
-    const { container } = render(harness({ agent, target: targetFor("s1") }));
-    await flushAsync(3);
-    await click(container, "[data-select-a1]");
-    expect(at(container, "[data-rows]")).toBe("版本1");
-    const listCount = listCalls.length;
-    const rowsCount = rowsCalls.length;
-
-    await click(container, "[data-refresh-a2]");
-    expect(rowsCalls).toHaveLength(rowsCount);
-
-    await click(container, "[data-refresh-a1]");
-    expect(rowsCalls).toHaveLength(rowsCount + 1);
-    expect(listCalls).toHaveLength(listCount);
-    expect(at(container, "[data-rows]")).toBe("版本2");
   });
 
   it("切换 target 到另一父会话：名册按新作用域重读，旧选择与旧行清空", async () => {

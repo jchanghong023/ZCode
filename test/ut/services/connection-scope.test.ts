@@ -123,7 +123,6 @@ function makeBase() {
     conversationRowsRangeV4: vi.fn(async () => ({ rows: [] })),
     listConversationSubagentsV4: vi.fn(async () => [{ id: "ag1" }]),
     conversationSubagentRowsRangeV4: vi.fn(async () => null),
-    sendConversationSubagentTextV4: vi.fn(async () => ackObj),
     attachmentBeginV4: vi.fn(async () => ({ state: "committed", ref: "att-1" })),
     attachmentChunkV4: vi.fn(async () => ({ nextChunkIndex: 1 })),
     attachmentCommitV4: vi.fn(async () => ({ ref: "att-1" })),
@@ -706,7 +705,7 @@ describe("webProtocol 命令与查询约束", () => {
 });
 
 describe("子代理请求校验", () => {
-  it("合法请求透传并注入可信连接；多余实参/缺字段/空白正文被拒且不达基座", async () => {
+  it("合法读取请求注入可信连接；多余实参或字段与缺字段被拒且不达基座", async () => {
     const { base, raw } = makeBase();
     const scope = await terminalScope(base);
     await scope.service.listConversationSubagentsV4({ ...ws, sessionId: "s1" });
@@ -731,19 +730,10 @@ describe("子代理请求校验", () => {
       scope.service.listConversationSubagentsV4({ ...ws, sessionId: "s1", bogus: 1 } as never),
     ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     await expect(
-      scope.service.sendConversationSubagentTextV4({
-        ...ws,
-        sessionId: "s1",
-        agentId: "a1",
-        text: "   ",
-        commandId: "c1",
-      } as never),
-    ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-    await expect(
       scope.service.conversationSubagentRowsRangeV4({ ...ws, sessionId: "s1", limit: 5 } as never),
     ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     expect(raw.listConversationSubagentsV4).toHaveBeenCalledTimes(1);
-    expect(raw.sendConversationSubagentTextV4).not.toHaveBeenCalled();
+    expect(raw.conversationSubagentRowsRangeV4).not.toHaveBeenCalled();
   });
 
   it("terminal-client/web 下参数里出现可信载体字段直接拒绝；web 下 remoteSessionId 拒绝", async () => {
@@ -1265,8 +1255,8 @@ describe("工作区键归一", () => {
 });
 
 describe("其余转发路径", () => {
-  it("子代理行查询与文本发送合法时透传并注入可信连接", async () => {
-    const { base, raw, ackObj } = makeBase();
+  it("合法的子代理行查询注入可信连接并返回读取结果", async () => {
+    const { base, raw } = makeBase();
     const scope = await terminalScope(base);
     const rows = await scope.service.conversationSubagentRowsRangeV4({
       ...ws,
@@ -1279,18 +1269,6 @@ describe("其余转发路径", () => {
       readTrustedZCodeAgentV4Connection(lastArg(raw.conversationSubagentRowsRangeV4)),
     ).toMatchObject({
       connectionId: "conn-1",
-    });
-    const sent = await scope.service.sendConversationSubagentTextV4({
-      ...ws,
-      sessionId: "s1",
-      agentId: "a1",
-      text: "继续",
-      commandId: "cmd-9",
-    });
-    expect(sent).toBe<typeof ackObj>(ackObj);
-    expect(lastArg(raw.sendConversationSubagentTextV4)).toMatchObject({
-      text: "继续",
-      commandId: "cmd-9",
     });
   });
 

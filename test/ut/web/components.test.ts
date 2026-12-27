@@ -3,7 +3,6 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { RecentChatDirectory, RecentChatSession } from "@zcode/client/aireq";
-import { ChatLocalResult } from "../../../packages/web/src/chat/ChatLocalResult.js";
 import { ChatRecentSessionGroups } from "../../../packages/web/src/chat/ChatRecentSessionGroups.js";
 import {
   EmployeeEntry,
@@ -171,49 +170,6 @@ describe("ChatRecentSessionGroups", () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
     expect(view.container.querySelector("time")?.textContent).toBe("昨天");
-    view.unmount();
-  });
-});
-
-describe("ChatLocalResult", () => {
-  it("非 session 结果不渲染关闭按钮", () => {
-    const view = mount(
-      createElement(ChatLocalResult, {
-        result: { name: "rename", output: "已改名" },
-        focusSelectorOnDismiss: "#composer",
-        onDismiss: vi.fn(),
-      }),
-    );
-    expect(view.container.textContent).toContain("/rename");
-    expect(view.container.textContent).toContain("已改名");
-    expect(view.container.querySelector("button")).toBeNull();
-    view.unmount();
-  });
-
-  it("键盘关闭（detail=0）把焦点送回编辑区并回调，鼠标关闭不抢焦点", () => {
-    const onDismiss = vi.fn();
-    const view = mount(
-      createElement(
-        "section",
-        { className: "chat-main" },
-        createElement("button", { id: "composer", type: "button" }, "编辑区"),
-        createElement(ChatLocalResult, {
-          result: { name: "session", output: "查询结果" },
-          focusSelectorOnDismiss: "#composer",
-          onDismiss,
-        }),
-      ),
-    );
-    const dismiss = view.container.querySelector(".chat-local-command-dismiss");
-    expect(dismiss?.getAttribute("aria-label")).toBe("关闭会话查询结果");
-
-    act(() => dismiss?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(document.activeElement?.id).not.toBe("composer");
-
-    act(() => dismiss?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
-    expect(onDismiss).toHaveBeenCalledTimes(2);
-    expect(document.activeElement?.id).toBe("composer");
     view.unmount();
   });
 });

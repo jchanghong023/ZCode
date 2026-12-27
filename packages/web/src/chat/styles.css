@@ -341,10 +341,6 @@
   background: var(--panel);
   font-size: var(--text-ui-caption);
 }
-.local-command-output {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 :where(.chat-main) .request-error {
   display: flex;
   align-items: center;

@@ -86,26 +86,13 @@ export class OmpChatRates {
       )
         this.sampleTransition();
     };
-    // 独立追问不经过 Task 进度总线，直接订阅子会话才能在启停时加减其速率。
-    const children = new Map<
-      string,
-      { session: NonNullable<OmpAgentRef["session"]>; off: () => void }
-    >();
-    const offAgents = this.agents?.onChange(({ type, ref }) => {
-      const observed =
+    const offAgents = this.agents?.onChange(({ ref }) => {
+      if (
         ref.kind === "sub" &&
         (observers.getSession(ref.id)?.kind === "subagent" ||
-          (session.instanceKey && ref.parentSessionKey === session.instanceKey));
-      const watching = children.get(ref.id);
-      if (!observed && !watching) return;
-      const worker = observed && type !== "removed" && ref.status === "running" ? ref.session : null;
-      if (watching?.session !== worker) {
-        watching?.off();
-        const off = worker?.subscribe?.(onMessage);
-        if (worker && off) children.set(ref.id, { session: worker, off });
-        else if (watching) children.delete(ref.id);
-      }
-      this.sampleTransition();
+          (session.instanceKey && ref.parentSessionKey === session.instanceKey))
+      )
+        this.sampleTransition();
     });
     const offSession = session.subscribe(onMessage);
     const offRun = session.subscribeRunState?.(() => this.sampleTransition());
@@ -113,7 +100,6 @@ export class OmpChatRates {
       offRun?.();
       offSession();
       offAgents?.();
-      for (const child of children.values()) child.off();
       observers.dispose();
     };
   }

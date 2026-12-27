@@ -366,16 +366,6 @@ describe("attachment references in sendText", () => {
 describe("restart recovery", () => {
   it("restores sessions, receipts, partial uploads and queued inputs as returned drafts", async () => {
     const sessionId = await createDraftSession(harness, "sess-recover", "cmd-recover-create");
-    const renameAck = await harness.send(
-      harness.envelope({
-        type: "sendText",
-        sessionId,
-        commandId: "cmd-recover-rename",
-        payload: { text: "/rename 恢复后标题" },
-      }),
-    );
-    expect(renameAck.status).toBe("accepted");
-
     const params = await beginTwoChunk(sessionId, "upload-recover");
     await harness.service.attachmentChunkV4({
       ...target(sessionId),
@@ -402,7 +392,6 @@ describe("restart recovery", () => {
 
     const restored = harness.runtime.sessions.get(sessionId);
     if (!restored) throw new Error("session not restored");
-    expect(restored.meta).toEqual({ title: "恢复后标题", titleSource: "custom" });
     expect(restored.phase).toBe("completedInterrupted");
     expect(restored.queuedInputs).toEqual([]);
     expect(restored.returnedInputs?.get(harness.actor())?.map((input) => input.text)).toEqual([
@@ -413,9 +402,9 @@ describe("restart recovery", () => {
     const query = await harness.service.queryConversationCommandsV4({
       workspacePath: harness.workspace.workspacePath,
       workspaceIdentity: harness.workspace.workspaceIdentity,
-      commands: [{ sessionId, commandId: "cmd-recover-rename" }],
+      commands: [{ sessionId, commandId: "cmd-recover-queue" }],
     });
-    expect(query.results[0]?.result).toMatchObject({ status: "accepted" });
+    expect(query.results[0]?.result).toEqual(queued);
 
     // The partial upload resumes where it left off and can finish after restart.
     await expect(harness.service.attachmentBeginV4(params)).resolves.toEqual({

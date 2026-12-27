@@ -15,7 +15,6 @@ import {
   type ConversationTopicWireCandidate,
   type HelloMessage,
 } from "@zcode/shared/zcode-protocol-v4";
-import { zcodeAgentSendSubagentTextParamsSchema } from "./zcodeAgent.js";
 import type {
   IZCodeAgentService,
   WebAIReqAgent,
@@ -147,9 +146,6 @@ const conversationSubagentRowsRangeParamsSchema = conversationSubagentListParams
   agentId: z.string().min(1),
   beforeRowId: v4ConversationRowsRangeParamsSchema.shape.beforeRowId,
   limit: v4ConversationRowsRangeParamsSchema.shape.limit,
-});
-const sendConversationSubagentTextParamsSchema = zcodeAgentSendSubagentTextParamsSchema.extend({
-  [TRUSTED_CONNECTION_FIELD]: z.unknown().optional(),
 });
 
 function validateWebConversationParams(
@@ -304,7 +300,6 @@ type WebScopedMethods = Pick<
   | "queryConversationCommandsV4"
   | "resyncConversationV4"
   | "sendConversationCommandV4"
-  | "sendConversationSubagentTextV4"
   | "subscribeConversationV4"
   | "unsubscribeConversationV4"
 >;
@@ -807,13 +802,6 @@ export function createZCodeAgentConnectionScope(
       assertReady();
       validateSubagentRequest(conversationSubagentRowsRangeParamsSchema, params, extra);
       return base.conversationSubagentRowsRangeV4(
-        withTrustedConnection(params, forwardedConnection(params)),
-      );
-    },
-    async sendConversationSubagentTextV4(params, ...extra: unknown[]) {
-      assertReady();
-      validateSubagentRequest(sendConversationSubagentTextParamsSchema, params, extra);
-      return base.sendConversationSubagentTextV4(
         withTrustedConnection(params, forwardedConnection(params)),
       );
     },

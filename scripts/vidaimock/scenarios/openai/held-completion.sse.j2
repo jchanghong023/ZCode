@@ -4,8 +4,8 @@
 {%- set reasoning = response::reasoning(stage=stage) -%}
 {%- set id = "chatcmpl-" ~ uuid -%}
 {%- set delay = 8000 -%}
-{%- if stage in ["native-aireq-todo-init", "scout-inspected", "scout-inspected-finished-follow-up"] -%}{%- set delay = 5000 -%}
-{%- elif stage in ["child-followup", "delivery-code", "delivery-report-draft", "delivery-report-failed"] -%}{%- set delay = 0 -%}
+{%- if stage in ["native-aireq-todo-init", "scout-inspected"] -%}{%- set delay = 5000 -%}
+{%- elif stage in ["delivery-code", "delivery-report-draft", "delivery-report-failed"] -%}{%- set delay = 0 -%}
 {%- elif stage == "delivery-report-original" -%}{%- set delay = 3000 -%}
 {%- elif stage in ["child-detached-done", "delivery-hold-finish", "delivery-red-hold-finish"] -%}{%- set delay = 12000 -%}
 {%- elif stage == "delivery-report-confirmed" -%}{%- set delay = 8000 -%}

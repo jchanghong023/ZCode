@@ -107,25 +107,35 @@ it("recovers complete Red handoffs across real service restarts and enforces lan
         requireAccepted(await native.send("sendText", { text: "AIReq E2E native Scout inspection" }));
         const parent = { ...native.workspace, sessionId: native.sessionId };
         const agent = admin.services.zcodeAgentService;
-        const child = await waitUntil("completed writable native Scout", async () =>
-          (await agent.listConversationSubagentsV4(parent)).find(({ status, canSend }) => status === "success" && canSend),
-        Boolean, 15_000);
-        if (!child) throw new Error("OMP Scout 未生成可续写的子对话。");
-        const childTarget = { ...parent, agentId: child.id };
-        const childRows = await agent.conversationSubagentRowsRangeV4({ ...childTarget, limit: 50 });
-        expect(childRows?.rows).toContainEqual(expect.objectContaining({ kind: "assistantText", text: "AIReq Scout inspection verified." }));
-        // 父会话和子线程保持可读，但工作文件被外部写坏后两者都不得开始新回合。
+        const dispatch = await native.waitIdle();
+        expect(dispatch.rows.window.flatMap((row) =>
+          row.kind === "assistantText" && row.state === "complete" ? [row.text.trim()] : [],
+        )).toContain("AIReq Scout dispatch verified.");
+        const reports = await Promise.all(
+          (await agent.listConversationSubagentsV4(parent))
+            .filter(({ status }) => status === "success")
+            .map(async ({ id }) => {
+              const range = { ...parent, agentId: id, limit: 50 };
+              return { range, transcript: await agent.conversationSubagentRowsRangeV4(range) };
+            }),
+        );
+        const firstReport = reports.find(({ transcript }) =>
+          transcript?.rows.some(
+            (row) => row.kind === "assistantText" && row.text.trim() === "AIReq Scout inspection verified.",
+          ),
+        );
+        if (!firstReport) throw new Error("OMP Scout 未留下首个已完成的调研报告。");
+        // 工作文件被外部写坏后，主会话不能开始新回合，子线程的已完成历史仍可读取。
         await writeFile(requirements, "# 非交接的外部改写，不是正式依据\n");
         try {
-          await expect(agent.sendConversationSubagentTextV4({
-            ...childTarget, text: "AIReq E2E Scout finished follow-up", commandId: unique("red-subagent-write-blocked"),
-          })).rejects.toThrow("尚未落地");
-          const preserved = await agent.conversationSubagentRowsRangeV4({ ...childTarget, limit: 50 });
-          expect(preserved?.rows).toEqual(childRows?.rows);
+          await expect(
+            native.send("sendText", { text: "不得基于外部改写继续写入" }),
+          ).rejects.toThrow("尚未落地");
+          const preserved = await agent.conversationSubagentRowsRangeV4(firstReport.range);
+          expect(preserved?.rows).toEqual(firstReport.transcript?.rows);
         } finally {
           await writeFile(requirements, basisText);
         }
-        await native.waitIdle();
       } finally {
         await native.close();
       }

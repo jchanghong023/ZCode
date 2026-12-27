@@ -211,7 +211,7 @@ export async function reviewInvocation(
         (row) => row.kind === "userInput" && row.text.includes(reviewId),
       );
       if (input?.kind !== "userInput") continue;
-      expect(child).toMatchObject({ status: "success", canSend: false });
+      expect(child.status).toBe("success");
       expect(transcript?.status).toBe("success");
       const reply = transcript?.rows.find(
         (row) =>

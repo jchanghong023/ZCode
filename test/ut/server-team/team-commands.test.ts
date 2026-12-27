@@ -184,14 +184,14 @@ it("persists web slash guards without creating a session or treating control tex
   const cases = [
     [
       h.command("info-with-file", sessionId, { text: "/session info", attachments }),
-      "fault.command.capabilityUnsupported",
+      "fault.command.unsupportedSlashCommand",
     ],
     [
       h.command("info-before-create", null, {
         sessionId: "uncreated-info",
         firstInput: { text: "/session info" },
       }),
-      "guard.command.sessionRequired",
+      "fault.command.unsupportedSlashCommand",
     ],
     [
       h.command("unsupported-before-create", null, {

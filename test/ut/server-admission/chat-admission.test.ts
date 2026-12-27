@@ -251,8 +251,8 @@ it("keeps free-discussion drafts, subscriptions, and receipts within both the fi
   const help = input("discussion-info", sessionId, "/session info");
   const info = await owner.send(workspace, help);
   expect(info).toMatchObject({
-    status: "accepted",
-    result: { type: "localCommand", name: "session" },
+    status: "rejected",
+    reasonCode: "fault.command.unsupportedSlashCommand",
   });
 
   const inputs = [

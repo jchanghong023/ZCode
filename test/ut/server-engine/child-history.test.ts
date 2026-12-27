@@ -2,14 +2,11 @@ import { access, rename, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "bun:test";
 import { workspaceRefOf } from "../../../packages/server/src/native/runtime.js";
-import {
-  OmpSubagentUnavailable,
-  type OmpSubagentTarget,
-} from "../../../packages/server/src/production/omp.js";
+import type { OmpSubagentTarget } from "../../../packages/server/src/production/omp.js";
 import type { OmpReviewRequest } from "../../../packages/server/src/production/omp-review.js";
 import { engineHarness, parentKey } from "./harness.js";
 
-it("replays a verified offline free-discussion child without granting a live writer", async () => {
+it("replays verified offline free-discussion child history and its actual model", async () => {
   const { engine, cwd, journal, store } = await engineHarness();
   const directory = join(store.root, "omp-sessions", "discussion");
   const file = await journal(join(directory, "root.jsonl"), { id: "parent-native", cwd });
@@ -47,16 +44,8 @@ it("replays a verified offline free-discussion child without granting a live wri
     ]),
   });
   await expect(engine.subagentCapability(target)).resolves.toEqual({
-    canSend: false,
     actualModel: "local-fixture",
   });
-  const callbacks = { onAdmitted: vi.fn(), onUndelivered: vi.fn(), onChanged: vi.fn() };
-  await expect(engine.sendSubagentText(target, "新消息", callbacks)).rejects.toBeInstanceOf(
-    OmpSubagentUnavailable,
-  );
-  expect(callbacks.onAdmitted).not.toHaveBeenCalled();
-  expect(callbacks.onUndelivered).not.toHaveBeenCalled();
-  expect(callbacks.onChanged).not.toHaveBeenCalled();
   await expect(
     engine.readSubagentTranscript({ ...target, parentToolCallId: "call-4" }),
   ).resolves.toBeNull();
@@ -65,7 +54,7 @@ it("replays a verified offline free-discussion child without granting a live wri
   ).resolves.toBeNull();
   await expect(
     engine.subagentCapability({ ...target, parentToolCallId: "call-4" }),
-  ).resolves.toEqual({ canSend: false });
+  ).resolves.toEqual({});
   expect(engine.hasBackgroundWork("chat", "web-parent")).toBe(false);
   await expect(engine.readSubagentTranscript({ ...target, managedDiscussion: undefined })).resolves.toBeNull();
   await engine.releaseUnusedParent("chat", "web-parent");

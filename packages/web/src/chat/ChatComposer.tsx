@@ -12,7 +12,6 @@ import { Button } from "@zcode/ui/button";
 import type { ChatDraft, useChatInput } from "./useChatInput.js";
 
 const chatInputTestId = "web-chat-input";
-export const chatInputSelector = `[data-testid="${chatInputTestId}"]`;
 
 export function ChatComposer({
   workspacePath,

@@ -131,7 +131,6 @@ describe("AIReqSessionPane", () => {
     const p = props();
     expect(p.enableSlashAndAtPanels).toBe(false);
     expect(p.predictionAcceptOnTab).toBe(false);
-    expect(p.showSubagentRecipient).toBe(true);
     expect(p.showTurnWork).toBe(true);
     expect(p.showToolFileSummary).toBe(true);
     expect(p.showOmpSessionStatus).toBe(true);
@@ -149,7 +148,6 @@ describe("AIReqSessionPane", () => {
     await setup({ sessionId: "other-session", callerBeforeReconnect: caller });
     const p = props();
     expect(p.predictionAcceptOnTab).toBe(true);
-    expect(p.showSubagentRecipient).toBe(false);
     expect(p.showToolFileSummary).toBe(false);
     expect(p.showOmpSessionStatus).toBe(false);
     expect(p.composerSketch).toBeUndefined();
@@ -192,7 +190,7 @@ describe("AIReqSessionPane", () => {
 
     rerender(tree("sess-1", true));
     await flush(3);
-    const command = { name: "compact", description: "整理上下文", source: "builtin" } as const;
+    const command = { name: "skill:review", description: "评审改动", source: "skill" } as const;
     sessionBox.catalog.mockResolvedValueOnce({ commands: [command] });
     await expect(props().loadConversationCommands?.()).resolves.toEqual({ commands: [command] });
     expect(sessionBox.catalog).toHaveBeenCalledWith({

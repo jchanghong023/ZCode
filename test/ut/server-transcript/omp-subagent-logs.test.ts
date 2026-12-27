@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import {
-  appendedLocalCommandOutput,
   nativeLocalCommandOutput,
   publicChildCommandOutput,
 } from "../../../packages/server/src/production/omp-child-command.js";
@@ -74,19 +73,6 @@ describe("nativeLocalCommandOutput / publicChildCommandOutput", () => {
     expect(publicChildCommandOutput("")).toBe("");
     expect(publicChildCommandOutput("Session: a\nTitle: b\nCWD: c\nFast tier: 未知档位")).toBe("");
   });
-
-  it("appendedLocalCommandOutput 找 previousLeaf 之后第一条本地命令输出", () => {
-    const entries: unknown[] = [
-      entry({ id: "a", content: "第一条" }),
-      { id: "leaf-1" },
-      entry({ id: "b", content: "第二条" }),
-    ];
-    expect(appendedLocalCommandOutput(entries, "leaf-1")).toBe("第二条");
-    expect(appendedLocalCommandOutput(entries, null)).toBe("第一条");
-    expect(appendedLocalCommandOutput(entries, "不存在")).toBeUndefined();
-    expect(appendedLocalCommandOutput([{ id: "x" }], null)).toBeUndefined();
-    expect(appendedLocalCommandOutput([], null)).toBeUndefined();
-  });
 });
 
 // ---------- openSubagentTranscript ----------
@@ -94,7 +80,6 @@ describe("nativeLocalCommandOutput / publicChildCommandOutput", () => {
 interface FakeManager {
   header: Record<string, unknown> | null;
   entries: unknown[];
-  leaf?: string | null;
   closed: number;
 }
 function fakeSdk(managers: Map<string, FakeManager>) {
@@ -106,7 +91,6 @@ function fakeSdk(managers: Map<string, FakeManager>) {
         return {
           getHeader: () => m.header,
           getEntries: () => m.entries,
-          getLeafId: () => m.leaf ?? "leaf-1",
           close: async () => {
             m.closed++;
           },
@@ -173,11 +157,10 @@ describe("openSubagentTranscript", () => {
     );
     expect(opened?.identity).toEqual({
       agentId: "w1",
+      sessionId: "child-session-1",
       rootSessionId: "parent-1",
       rootSessionFile: await realpath(parentFile),
-      sessionId: "child-session-1",
       sessionFile: await realpath(childFile),
-      leaf: "leaf-1",
     } satisfies OmpSubagentIdentity);
     expect(parent.closed).toBe(1);
     expect(child.closed).toBe(0);
@@ -242,7 +225,7 @@ describe("openSubagentTranscript", () => {
       root,
       assignment({ journal: { file: parentFile, nativeId: "parent-1" } }) as never,
     );
-    expect(ok?.identity.sessionId).toBe("child-session-1");
+    expect(ok?.identity.sessionFile).toBe(await realpath(childFile));
 
     const stray = childMgr({ header: { id: "child-session-1", parentSession: "别的会话" } });
     const sdk3 = fakeSdk(

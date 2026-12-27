@@ -98,7 +98,7 @@ describe("standalone workspace isolation", () => {
     });
   });
 
-  it("rejects a foreign write before admission and keeps accepted receipts private", async () => {
+  it("rejects a foreign write before admission and keeps scoped receipts private", async () => {
     const harness = createHarness();
     onTestFinished(harness.cleanup);
     const sessionId = await createDraftSession(harness, "sess-iso-send", "cmd-iso-send-1");
@@ -107,7 +107,7 @@ describe("standalone workspace isolation", () => {
       type: "sendText",
       sessionId,
       commandId: "cmd-iso-send-foreign",
-      payload: { text: "/rename 不应生效" },
+      payload: { text: "不应提交" },
     });
     const envelope = {
       ...base,
@@ -122,8 +122,7 @@ describe("standalone workspace isolation", () => {
       harness.service.sendConversationCommandV4({ ...foreign, envelope }),
     ).rejects.toThrow(/会话不存在/);
     const session = harness.runtime.sessions.get(sessionId)!;
-    expect(session.meta.title).not.toBe("不应生效");
-    expect(harness.engine.rename).not.toHaveBeenCalled();
+    expect(session.rows).toEqual([]);
     expect(harness.engine.run).not.toHaveBeenCalled();
     expect(session.queuedInputs).toEqual([]);
 
@@ -131,23 +130,26 @@ describe("standalone workspace isolation", () => {
       harness.envelope({
         type: "sendText",
         sessionId,
-        commandId: "cmd-iso-query-rename",
-        payload: { text: "/rename 隔离回执" },
+        commandId: "cmd-iso-query-input",
+        payload: { text: "/session info" },
       }),
     );
-    expect(ack.status).toBe("accepted");
+    expect(ack).toMatchObject({
+      status: "rejected",
+      reasonCode: "fault.command.unsupportedSlashCommand",
+    });
 
     const own = await harness.service.queryConversationCommandsV4({
       workspacePath: harness.workspace.workspacePath,
       workspaceIdentity: harness.workspace.workspaceIdentity,
-      commands: [{ sessionId, commandId: "cmd-iso-query-rename" }],
+      commands: [{ sessionId, commandId: "cmd-iso-query-input" }],
     });
-    expect(own.results[0]?.result).toMatchObject({ status: "accepted" });
+    expect(own.results[0]?.result).toEqual(ack);
 
     await expect(harness.service.queryConversationCommandsV4({
       workspacePath: foreign.workspacePath,
       workspaceIdentity: foreign.workspaceIdentity,
-      commands: [{ sessionId, commandId: "cmd-iso-query-rename" }],
+      commands: [{ sessionId, commandId: "cmd-iso-query-input" }],
     })).rejects.toThrow(/会话不存在/);
   });
 });

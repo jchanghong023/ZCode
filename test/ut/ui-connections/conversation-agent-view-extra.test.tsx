@@ -45,7 +45,7 @@ function makeReader(impl: {
 const targetFor = (sessionId: string) => ({ sessionId, workspacePath: "/ws" }) as never;
 
 function summary(id: string, over: Partial<AgentSummary> = {}): AgentSummary {
-  return { id, name: `Agent-${id}`, status: "success", canSend: true, ...over };
+  return { id, name: `Agent-${id}`, status: "success", ...over };
 }
 
 function rowsResult(rows: unknown[], over: Partial<NonNullable<RowsResult>> = {}): RowsResult {
@@ -100,9 +100,6 @@ function Probe({
       </button>
       <button type="button" data-older onClick={() => void view.loadOlder()}>
         更早
-      </button>
-      <button type="button" data-refresh-a1 onClick={() => view.refresh("a1")}>
-        刷新 a1
       </button>
     </div>
   );
@@ -247,28 +244,6 @@ describe("useConversationAgentView · 补漏（与 ui-session 用例不重复）
     await click(container, "[data-retry]");
     expect(at(container, "[data-error]")).toBe("");
     expect(at(container, "[data-rows]")).toBe("恢复子行");
-  });
-
-  it("行读取失败后 refresh(当前代理) 直接重读恢复，不刷新名册", async () => {
-    let attempt = 0;
-    const { agent, listCalls } = makeReader({
-      list: async () => [summary("a1")],
-      rows: async () => {
-        attempt += 1;
-        if (attempt === 1) throw new Error("rows down");
-        return rowsResult([textRow({ rowId: 1, text: "刷新后行" })]);
-      },
-    });
-    const { container } = render(harness({ agent, target: targetFor("s1") }));
-    await flush();
-    await click(container, "[data-select-a1]");
-    expect(at(container, "[data-error]")).toBe("rows down");
-    const listCount = listCalls.length;
-
-    await click(container, "[data-refresh-a1]");
-    expect(at(container, "[data-error]")).toBe("");
-    expect(at(container, "[data-rows]")).toBe("刷新后行");
-    expect(listCalls).toHaveLength(listCount);
   });
 
   it("loadOlder 后尾行重读在新尾页与已分页窗口重叠时保留更早行（keepOlderRows 合并）", async () => {

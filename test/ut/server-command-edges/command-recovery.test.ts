@@ -12,7 +12,7 @@ import { logicalFrames, makeSession, userRow } from "../server-native/helpers.js
 
 type RevisionedCommand = Command & { baseRevision?: number };
 
-async function fixture() {
+async function fixture(scope: "chat" | "aireq" = "chat") {
   const h = await engineHarness();
   const workspace = workspaceRefOf({ workspacePath: h.cwd });
   const modelSkills = vi.fn(async () => []);
@@ -20,13 +20,27 @@ async function fixture() {
   const makeClient = (engine: OmpEngine, actor: string) => {
     // No Agent probe is needed to discover skills in these command tests.
     engine.skills = modelSkills;
+    const business = scope === "aireq"
+      ? {
+          actorKey: () => actor,
+          assertNativeWritable: () => {},
+          prepareNativeInput: () => {},
+          prepareOmpTurn: () => {
+            throw new Error("Renaming a discussion must not start a model turn");
+          },
+          registerNativeDraft: () => {},
+          getNativeBinding: () => undefined,
+          getDiscussionSkillDirectory: () => undefined,
+          getDiscussionWorkspace: () => undefined,
+          recentDiscussionTarget: () => undefined,
+          captureNativeReadPermission: () => () => true,
+          isPublishedNativeSession: () => true,
+        }
+      : undefined;
     const service = new NativeZCodeAgentService(
       new SessionRuntime(),
-      undefined,
-      {
-        actorKey: () => actor,
-        discussionDirectory: () => h.cwd,
-      },
+      business,
+      scope === "chat" ? { actorKey: () => actor, discussionDirectory: () => h.cwd } : undefined,
       { engine, store: h.store },
     );
     return {
@@ -76,7 +90,7 @@ async function fixture() {
       const sessionId = "discussion-history";
       const journalName = "rename-history.jsonl";
       const file = await h.journal(
-        join(h.store.root, "omp-sessions", "discussion", journalName),
+        join(h.store.root, "omp-sessions", scope === "chat" ? "discussion" : "aireq", journalName),
         { id: "native-history", cwd: h.cwd },
         [
           {
@@ -87,13 +101,15 @@ async function fixture() {
         ],
       );
       const session = makeSession(workspace, {
-        sessionId, chatDirectory: h.cwd, phase: "completedSuccess",
+        sessionId,
+        ...(scope === "chat" && { chatDirectory: h.cwd }),
+        phase: "completedSuccess",
         rows: [userRow(1, "保留原始消息")],
       });
       const runtime = (owner.service as unknown as { runtime: SessionRuntime }).runtime;
       runtime.sessions.set(sessionId, session);
-      new NativeStorage(h.store, "discussion").saveSession(session);
-      h.store.set("omp-file:" + parentKey("chat", sessionId), journalName);
+      new NativeStorage(h.store, scope === "chat" ? "discussion" : "team").saveSession(session);
+      h.store.set("omp-file:" + parentKey(scope, sessionId), scope === "chat" ? journalName : file);
       const initial = await owner.snapshot(sessionId);
       return { file, sessionId, initial };
     },
@@ -126,7 +142,7 @@ it("joins duplicate model writes, releases waiting input after a failed probe, a
     baseRevision: before.revision,
     payload: { provider: "missing-provider", model: "missing-model", thought: "default" },
   } satisfies RevisionedCommand;
-  const info = input("info-behind-model", sessionId, "/session info");
+  const info = input("short-input-behind-model", sessionId, "/session info");
   const saved = vi.spyOn(f.store, "set");
   const savedCommandIds = () =>
     saved.mock.calls.flatMap(([, record]) => {
@@ -150,8 +166,8 @@ it("joins duplicate model writes, releases waiting input after a failed probe, a
     expect(
       await owner.send(input("independent-info", "independent", "/session info")),
     ).toMatchObject({
-      status: "accepted",
-      result: { type: "localCommand", name: "session" },
+      status: "rejected",
+      reasonCode: "fault.command.unsupportedSlashCommand",
     });
     expect(settled).toEqual([]);
     expect(savedCommandIds()).toEqual([]);
@@ -168,8 +184,8 @@ it("joins duplicate model writes, releases waiting input after a failed probe, a
   expect(await duplicate).toEqual(rejected);
   const resumed = await waiting;
   expect(resumed).toMatchObject({
-    status: "accepted",
-    result: { type: "localCommand", name: "session" },
+    status: "rejected",
+    reasonCode: "fault.command.unsupportedSlashCommand",
   });
   // 输入依赖模型裁决先落盘，不依赖两个调用 Promise 的回调顺序。
   expect(savedCommandIds()).toEqual([change.commandId, info.commandId]);
@@ -239,7 +255,7 @@ it("rejects unsupported role defaults without reserving a draft and clears a sav
   expect(f.run).not.toHaveBeenCalled();
 });
 
-it("rejects an oversized UTF-8 submission before delivery and allows a smaller new command after restart", async () => {
+it("rejects an oversized UTF-8 submission and adjudicates a smaller command separately after restart", async () => {
   const f = await fixture();
   const { owner } = f;
   const sessionId = "byte-limit-draft";
@@ -247,7 +263,7 @@ it("rejects an oversized UTF-8 submission before delivery and allows a smaller n
     status: "accepted",
   });
   // The body is below the byte cap when counted as JS characters but above it in UTF-8.
-  const tooLarge = input("oversized-command", sessionId, `/session ${"界".repeat(1_400_000)}`);
+  const tooLarge = input("oversized-command", sessionId, "界".repeat(1_400_000));
   const rejected = await owner.send(tooLarge);
   expect(rejected).toMatchObject({
     status: "rejected",
@@ -257,8 +273,8 @@ it("rejects an oversized UTF-8 submission before delivery and allows a smaller n
   const reopened = f.reopen();
   expect(await reopened.receipt(tooLarge)).toEqual(rejected);
   expect(await reopened.send(input("shorter-command", sessionId, "/session info"))).toMatchObject({
-    status: "accepted",
-    result: { type: "localCommand", name: "session" },
+    status: "rejected",
+    reasonCode: "fault.command.unsupportedSlashCommand",
   });
   expect(await reopened.snapshot(sessionId)).toMatchObject({
     revision: 0,
@@ -268,7 +284,7 @@ it("rejects an oversized UTF-8 submission before delivery and allows a smaller n
 });
 
 it("does not let a conflicting retry overwrite an in-flight native rename or expose its receipt to another browser", async () => {
-  const f = await fixture();
+  const f = await fixture("aireq");
   const { owner } = f;
   const { file, sessionId, initial } = await f.seedJournal();
   const saved = await readFile(file, "utf8");
@@ -285,13 +301,18 @@ it("does not let a conflicting retry overwrite an in-flight native rename or exp
     };
     return manager;
   });
-  const rename = input("native-rename", sessionId, "/rename 新标题");
+  const rename = {
+    type: "renameSession",
+    commandId: "native-rename",
+    sessionId,
+    payload: { title: "新标题" },
+  } satisfies RevisionedCommand;
   const writing = owner.send(rename);
   await entered.promise;
   const duplicate = owner.send(rename);
   try {
     await expect(
-      owner.send(input(rename.commandId, sessionId, "/rename 冲突标题")),
+      owner.send({ ...rename, payload: { title: "冲突标题" } }),
     ).rejects.toMatchObject({
       code: "BUSINESS_RULE_VIOLATION",
       message: "原生消息编号不能用于不同输入。",
@@ -302,10 +323,7 @@ it("does not let a conflicting retry overwrite an in-flight native rename or exp
     finish.resolve();
   }
   const accepted = await writing;
-  expect(accepted).toMatchObject({
-    status: "accepted",
-    result: { type: "localCommand", name: "rename", output: "会话已重命名为「新标题」。" },
-  });
+  expect(accepted.status).toBe("accepted");
   expect(await duplicate).toEqual(accepted);
   const journal = await readFile(file, "utf8");
   expect(journal.slice(0, saved.length)).toBe(saved);
@@ -328,55 +346,7 @@ it("does not let a conflicting retry overwrite an in-flight native rename or exp
   expect(f.run).not.toHaveBeenCalled();
 });
 
-it("leaves the native title unchanged when the rename's foreground execution has ended", async () => {
-  const f = await fixture();
-  const { file, sessionId, initial } = await f.seedJournal();
-  const original = await readFile(file, "utf8");
-  const stale = {
-    ...input("rename-after-foreground-ended", sessionId, "/rename 不应落盘"),
-    payload: { text: "/rename 不应落盘", expectedForegroundExecutionId: "completed-execution" },
-  };
-  const rejected = await f.owner.send(stale);
-  expect(rejected).toMatchObject({ status: "rejected", reasonCode: "guard.chat.executionChanged" });
-  expect(await readFile(file, "utf8")).toBe(original);
-
-  const reopened = f.reopen();
-  expect(await reopened.snapshot(sessionId)).toMatchObject({
-    meta: initial.meta,
-    rows: initial.rows,
-  });
-  expect(await reopened.send(stale)).toEqual(rejected);
-  expect(await readFile(file, "utf8")).toBe(original);
-
-  const valid = input("rename-with-fresh-intent", sessionId, "/rename 确认的新标题");
-  expect(await reopened.send(valid)).toMatchObject({
-    status: "accepted",
-    result: { type: "localCommand", name: "rename" },
-  });
-  const updated = await readFile(file, "utf8");
-  expect(updated.slice(0, original.length)).toBe(original);
-  expect(
-    updated
-      .slice(original.length)
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line)),
-  ).toMatchObject([
-    {
-      type: "title_change",
-      title: "确认的新标题",
-      parentId: "original-message",
-      attribution: "user",
-    },
-  ]);
-  expect(await f.reopen().snapshot(sessionId)).toMatchObject({
-    meta: { title: "确认的新标题" },
-    rows: initial.rows,
-  });
-  expect(f.run).not.toHaveBeenCalled();
-});
-
-it("rejects a rename while the foreground is stopping without mutating its native journal", async () => {
+it("rejects an ordinary input while the foreground is stopping without mutating its native journal", async () => {
   const f = await fixture();
   const { owner } = f;
   const { file, sessionId, initial } = await f.seedJournal();
@@ -420,24 +390,16 @@ it("rejects a rename while the foreground is stopping without mutating its nativ
       }),
     ).toMatchObject({ status: "accepted" });
 
-    const rename = input("rename-while-stopping", sessionId, "/rename 停止中不应落盘");
-    const nativeWrite = Promise.withResolvers<"native-write">();
-    const applyRename = f.engine.rename.bind(f.engine);
-    vi.spyOn(f.engine, "rename").mockImplementationOnce((...args) => {
-      nativeWrite.resolve("native-write");
-      return applyRename(...args);
-    });
-    const submitted = owner.send(rename);
-    const decision = await Promise.race([submitted, nativeWrite.promise]);
+    const nextInput = input("input-while-stopping", sessionId, "停止中不应落盘");
+    const decision = await owner.send(nextInput);
     finishSettings.resolve();
     await interrupted.promise;
-    await submitted;
     expect(decision).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
-    expect(await owner.receipt(rename)).toEqual<typeof decision>(decision);
+    expect(await owner.receipt(nextInput)).toEqual(decision);
     expect(await readFile(file, "utf8")).toBe(original);
     const reopened = f.reopen();
     expect(await reopened.snapshot(sessionId)).toMatchObject({ meta: initial.meta });
-    expect(await reopened.receipt(rename)).toEqual<typeof decision>(decision);
+    expect(await reopened.receipt(nextInput)).toEqual(decision);
   } finally {
     finishSettings.resolve();
     listener.dispose();

@@ -217,7 +217,7 @@ it.each(["beforeinput", "keydown"])(
     await viaApi(() => ui.apiRef.current?.clear());
     await typeText(ui.container, "/");
     const option = panelOptions(ui.container)[0];
-    expect(option?.textContent).toContain("/compact");
+    expect(option?.textContent).toContain("/skill:review");
     expect(option?.parentElement?.parentElement?.style.height).toBe("50px");
   },
 );
@@ -243,11 +243,11 @@ it("Escape cancels the inline editor unless a suggestion or nested dialog consum
   );
   expect(cancel).not.toHaveBeenCalled();
   focusEditor(ui.container);
-  await typeText(ui.container, "/mo");
-  expect(ui.container.textContent).toContain("/model");
+  await typeText(ui.container, "/rev");
+  expect(ui.container.textContent).toContain("/skill:review");
   keyDown(ui.container, { key: "Escape" });
   expect(cancel).not.toHaveBeenCalled();
-  expect(ui.container.textContent).not.toContain("/model");
+  expect(ui.container.textContent).not.toContain("/skill:review");
   expect(keyDown(ui.container, { key: "Escape" }).defaultPrevented).toBe(true);
   expect(cancel).toHaveBeenCalledTimes(1);
   ui.update({ submitting: true, submitDisabled: true });
@@ -285,11 +285,11 @@ it("placing the mode picker in the supplied toolbar and using a custom send cont
   expect(modeChange).toHaveBeenCalledTimes(1);
   expect(submit).not.toHaveBeenCalled();
   focusEditor(ui.container);
-  await typeText(ui.container, "/mo");
-  expect(panelHost.textContent).toContain("/model");
-  expect(ui.container.textContent).not.toContain("/model");
+  await typeText(ui.container, "/rev");
+  expect(panelHost.textContent).toContain("/skill:review");
+  expect(ui.container.textContent).not.toContain("/skill:review");
   click(ui.container, "Queue note");
-  expect(submit).toHaveBeenCalledExactlyOnceWith("/mo");
+  expect(submit).toHaveBeenCalledExactlyOnceWith("/rev");
   expect(ui.container.querySelector('button[aria-label="Send note"]')).toBeNull();
 });
 

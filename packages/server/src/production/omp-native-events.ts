@@ -15,8 +15,6 @@ export interface OmpEvent {
     timestamp?: number;
     model?: string;
     customType?: string;
-    display?: boolean;
-    excludeFromContext?: boolean;
     responseId?: string;
     content?: unknown;
     details?: unknown;
@@ -94,7 +92,6 @@ export interface OmpAgentRef {
   session: {
     readonly isStreaming?: boolean;
     readonly runStartedAt?: number;
-    readonly sessionFile?: string;
     readonly messages: readonly OmpRateMessage[];
     readonly agent?: {
       readonly state: {
@@ -105,11 +102,10 @@ export interface OmpAgentRef {
     buildTranscriptSessionContext?(options: { keepInFlightToolCalls: boolean }): {
       messages: readonly OmpTranscriptMessage[];
     };
-    subscribe?(listener: (event: OmpEvent) => void): () => void;
     subscribeRunState?(listener: (state: "running" | "idle") => void): () => void;
   } | null;
   status: "running" | "idle" | "parked" | "aborted";
-  history?: { rootSessionId?: string; readOnly?: boolean };
+  history?: { rootSessionId?: string };
 }
 
 export interface OmpAgentRegistry {
@@ -180,12 +176,7 @@ export function hasOmpBackgroundWork(
     session.sessionManager.getHeader()?.id !== owner.nativeId
   )
     return false;
-  if (
-    session.runStartedAt !== undefined ||
-    ompHasPendingWork(session) ||
-    owner.pendingChildren.size
-  )
-    return true;
+  if (session.runStartedAt !== undefined || ompHasPendingWork(session)) return true;
   for (const [id, child] of owner.children) {
     const ref = getOwnedOmpChild(registry, owner, id);
     if (ref && projectOmpChildStatus(ref, child.status, false) === "running") return true;
@@ -253,9 +244,8 @@ export function projectOmpChildStatus(
   recorded: SubagentRow["status"] | undefined,
   scout: boolean | undefined,
 ): SubagentRow["status"] | undefined {
-  // Task 收尾会停止转发子事件，Scout 的直接续聊也不经过原 Vibe 监视器。
+  // 原生运行状态优先；没有实际运行时，已结束的会话可能仍登记为 running。
   if (hasOmpChildRun(ref)) return "running";
-  // 已结束的可恢复子会话可能仍被登记为 running；没有实际续聊时保留原分配结果。
   if (recorded === "success" || recorded === "failed" || recorded === "cancelled") return recorded;
   if (ref.status === "aborted") return "cancelled";
   if (ref.status === "running") return "running";

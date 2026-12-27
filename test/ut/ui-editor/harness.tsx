@@ -121,9 +121,6 @@ export function EditorProviders({
 }
 
 export const COMMANDS: ConversationCommandCatalogEntry[] = [
-  { name: "compact", description: "Compact the conversation", source: "builtin" },
-  { name: "model", description: "Switch model", source: "builtin" },
-  { name: "goal", description: "Set a goal", source: "builtin" },
   { name: "skill:review", description: "Review code skill", source: "skill" },
   { name: "skill:triage", description: "Triage issues skill", source: "skill" },
 ];

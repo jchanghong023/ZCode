@@ -512,7 +512,7 @@ test("自由讨论首发丢失回执和离线重连不重放，离开后仍完�
   expect(logs.map(({ userTexts }) => userTexts)).toEqual([[`${prefix}\n${secondLine}`, finitePrompt, finitePrompt]]);
 });
 
-test("自由讨论附件首发后可从历史打开，原生工具和子对话可继续操作", async ({ page }) => {
+test("自由讨论附件首发拒绝团队命令，保留附件和主草稿，子对话只读", async ({ page }) => {
   test.setTimeout(75_000);
   await page.setViewportSize(viewports[1]);
   const directory = freeDiscussionDirectory("yellow");
@@ -532,6 +532,10 @@ test("自由讨论附件首发后可从历史打开，原生工具和子对话�
     page.getByRole("button", exact("上传文件")).click(),
   ]);
   await chooser.setFiles({ name: "release-notes.md", mimeType: "text/markdown", buffer: Buffer.from(source) });
+  await chat.send("/team");
+  await expect(page.getByText(/斜杠命令仅支持/)).toBeVisible();
+  await expect(chat.fresh).toBeVisible();
+  await expect(chat.editor).toHaveText("/team");
   await expect(chat.row(title)).toHaveCount(0);
   await chat.send(title);
   await expect(chat.message(defaultReply)).toBeVisible({ timeout: 15_000 });
@@ -553,14 +557,14 @@ test("自由讨论附件首发后可从历史打开，原生工具和子对话�
   expect(await readFile(join(directory, "parent-agent-output.txt"), "utf8")).toBe("E2E_PARENT_AGENT_WROTE\n");
   expect(await readFile(join(directory, "child-agent-output.txt"), "utf8")).toBe("E2E_FIRST_CHILD_WROTE\n");
   const agents = chat.main.getByRole("group", exact("代理对话"));
+  await chat.editor.fill("仅属于主对话的草稿");
   await agents.getByRole("button", { name: /^task(?: 1)? · 已执行/ }).click();
   await expect(chat.message("VidaiMock E2E child finished.")).toBeVisible();
-  await chat.main.getByRole("textbox", exact("发给：task")).fill("E2E follow up with child.");
-  await chat.main.getByRole("button", exact("发送给task")).click();
-  await expect(chat.message("VidaiMock E2E child follow-up.")).toBeVisible({ timeout: 20_000 });
+  await expect(chat.main.getByRole("textbox")).toHaveCount(0);
+  await expect(chat.main.getByRole("button", { name: /^发送/ })).toHaveCount(0);
   await agents.getByRole("button", exact("主代理")).click();
   await expect(chat.message("VidaiMock E2E agent finished.")).toBeVisible();
-  await expect(chat.message("E2E follow up with child.")).toHaveCount(0);
+  await expect(chat.editor).toHaveText("仅属于主对话的草稿");
 });
 
 test("浏览器历史进入自由讨论仍经未保存门禁", async ({ page }) => {

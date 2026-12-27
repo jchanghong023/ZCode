@@ -12,6 +12,7 @@ import {
   committedPermissionGrantMode,
   conversationCommandCatalogEntrySchema,
   parseCommandEnvelope,
+  parseConversationSlashCommand,
   permissionGrantCommittedReasons,
   projectWebCommandAck,
   webCommandAckSchema,
@@ -441,17 +442,21 @@ describe("commands/query schemas", () => {
     ).toBe("unknown");
   });
 
-  it("catalog entry name rules differ for builtin vs skill", () => {
-    expect(
-      conversationCommandCatalogEntrySchema.parse({
-        name: "clear",
-        description: "d",
-        source: "builtin",
-      }).name,
-    ).toBe("clear");
+  it("parses a leading skill token without consuming or rewriting its arguments", () => {
+    expect(parseConversationSlashCommand("  /skill:ns/review\t查看 /team\n检查权限  ")).toEqual({
+      kind: "skill",
+      name: "ns/review",
+      args: "查看 /team\n检查权限",
+    });
+    expect(parseConversationSlashCommand("请检查 /session")).toEqual({ kind: "text" });
+    expect(parseConversationSlashCommand("$review")).toEqual({ kind: "text" });
+    expect(parseConversationSlashCommand(" /skill: 查看")).toEqual({ kind: "unsupported" });
+  });
+
+  it("catalog only accepts skill commands", () => {
     expect(
       conversationCommandCatalogEntrySchema.safeParse({
-        name: "a/b",
+        name: "skill:review",
         description: "d",
         source: "builtin",
       }).success,

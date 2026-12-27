@@ -48,25 +48,6 @@
   {%- endif -%}
 {%- endmacro %}
 
-{% macro child_callback(messages, notice) -%}
-  {%- if notice is starting_with("<system-notice>") and notice is containing("VidaiMock E2E child follow-up.") -%}
-    {%- for message in messages | reverse -%}
-      {%- if message.role == "tool" and message.tool_call_id == "e2e-agent-task" -%}
-        {%- set result = self::message_text(content=message.content | default(value="")) -%}
-        {%- set prefix = '<task-result id="' -%}
-        {%- if result is containing(prefix) and self::task_completed(result=result, reply="VidaiMock E2E child finished.") == "yes" -%}
-          {%- set child = result | split(pat=prefix) | slice(start=1) | first | split(pat='"') | first -%}
-          {%- if child is matching("^[A-Za-z0-9_-]+$") -%}
-            {%- set pattern = '^<system-notice>[[:space:]]+Background job ' ~ child ~ ' has completed[.][[:space:]]+Resume your work using the result below[.][[:space:]]+<task-result id="' ~ child ~ '" agent="task" status="completed" model="vidaimock-e2e/zcode-child(:[a-z]+)?" duration="[^"]+">[[:space:]]+<output>[[:space:]]+VidaiMock E2E child follow-up[.][[:space:]]+</output>[[:space:]]+</task-result>[[:space:]]+</system-notice>$' -%}
-            {%- if notice is matching(pattern) -%}yes{%- endif -%}
-          {%- endif -%}
-        {%- endif -%}
-        {%- break -%}
-      {%- endif -%}
-    {%- endfor -%}
-  {%- endif -%}
-{%- endmacro %}
-
 {% macro stage(req) -%}
   {%- set messages = req.messages | default(value=[]) -%}
   {%- if messages | length == 0 -%}unexpected
@@ -85,8 +66,6 @@
       {# The pinned OpenAI adapter serializes the SDK developer text-part notice as role=user. #}
       {%- if req.model == "zcode-chat" and last.role == "user" and result is starting_with("<system-notice>") and result is matching('Background job [A-Za-z0-9_-]+ has completed[.]') and self::task_completed(result=result, reply="VidaiMock E2E detached child finished.") == "yes" -%}
         agent-detached-ack
-      {%- elif last.role == "user" and self::child_callback(messages=messages, notice=user_prompt) == "yes" -%}
-        agent-background-ack
       {%- elif req.model == "zcode-chat" and last.role == "user" and user_prompt is matching('^E2E delegate to background child[.]( [a-f0-9]{8})?$') -%}
         {%- if wire::has_tool(tools=tools, name="task") == "yes" -%}agent-detached-task{%- else -%}task-unavailable{%- endif -%}
       {%- elif last.role == "tool" and id == "e2e-agent-detached-task" -%}
@@ -115,25 +94,7 @@
       {%- else -%}unexpected-parent
       {%- endif -%}
     {%- elif req.model == "zcode-child" -%}
-      {%- if last.role == "user" and content is containing("E2E follow up with child.") -%}
-        {%- set_global child_reply_seen = false -%}
-        {%- for message in messages -%}
-          {%- set previous = message.content | default(value="") | json_encode() -%}
-          {%- if message.role == "assistant" and previous is containing("VidaiMock E2E child finished.") -%}
-            {%- set_global child_reply_seen = true -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {%- if not child_reply_seen -%}child-history-missing
-        {%- elif wire::has_tool(tools=tools, name="read") == "yes" -%}child-followup-read
-        {%- else -%}read-unavailable{%- endif -%}
-      {%- elif last.role == "tool" and id == "e2e-child-followup-read" -%}
-        {%- if result is not containing("E2E_CHILD_TOOL_PROOF") -%}read-unconfirmed
-        {%- elif wire::has_tool(tools=tools, name="write") == "yes" -%}child-followup-write
-        {%- else -%}write-unavailable{%- endif -%}
-      {%- elif last.role == "tool" and id == "e2e-child-followup-write" -%}
-        {%- if self::write_succeeded(result=result, path="child-followup-agent-output.txt") == "yes" -%}child-followup
-        {%- else -%}write-unconfirmed{%- endif -%}
-      {%- elif last.role == "user" and content is containing("E2E detached background assignment.") -%}
+      {%- if last.role == "user" and content is containing("E2E detached background assignment.") -%}
         child-detached-done
       {%- elif last.role == "user" and content is containing("E2E child assignment.") -%}
         {%- if wire::has_tool(tools=tools, name="read") == "yes" -%}child-read{%- else -%}read-unavailable{%- endif -%}
@@ -181,9 +142,8 @@
   {%- elif stage == "agent-task" -%}{"agent":"task","task":"E2E child assignment.","solutionSpace":"Use native tools on the E2E child fixtures. Read child-tool.txt and write child-agent-output.txt."}
   {%- elif stage == "agent-detached-task" -%}{"agent":"task","task":"E2E detached background assignment.","solutionSpace":"Reply from the independent child without tools."}
   {%- elif stage == "agent-second-task" -%}{"agent":"task","task":"E2E second child assignment.","solutionSpace":"Use native tools on the E2E child fixtures. Read child-second-tool.txt and write child-second-agent-output.txt."}
-  {%- elif stage in ["child-read", "child-followup-read"] -%}{"path":"child-tool.txt"}
+  {%- elif stage == "child-read" -%}{"path":"child-tool.txt"}
   {%- elif stage == "child-write" -%}{"path":"child-agent-output.txt","content":"E2E_FIRST_CHILD_WROTE\n"}
-  {%- elif stage == "child-followup-write" -%}{"path":"child-followup-agent-output.txt","content":"E2E_CHILD_FOLLOWUP_WROTE\n"}
   {%- elif stage == "child-second-read" -%}{"path":"child-second-tool.txt"}
   {%- elif stage == "child-second-write" -%}{"path":"child-second-agent-output.txt","content":"E2E_SECOND_CHILD_WROTE\n"}
   {%- elif stage == "child-second-verify" -%}{"path":"child-second-agent-output.txt"}
@@ -193,13 +153,11 @@
 
 {% macro text(stage) -%}
   {%- if stage == "agent-done" -%}VidaiMock E2E agent finished.
-  {%- elif stage == "agent-background-ack" -%}VidaiMock E2E background result acknowledged.
   {%- elif stage == "agent-detached-done" -%}VidaiMock E2E background Task dispatched.
   {%- elif stage == "agent-detached-ack" -%}VidaiMock E2E background Task result received.
   {%- elif stage == "child-done" -%}VidaiMock E2E child finished.
   {%- elif stage == "child-detached-done" -%}VidaiMock E2E detached child finished.
   {%- elif stage == "child-second-done" -%}VidaiMock E2E second child finished.
-  {%- elif stage == "child-followup" -%}VidaiMock E2E child follow-up.
   {%- elif stage == "child-title" -%}<title>e2e-child</title>
   {%- elif stage == "child-detached-title" -%}<title>e2e-child-detached</title>
   {%- elif stage == "child-second-title" -%}<title>e2e-child-second</title>
@@ -210,7 +168,6 @@
   {%- elif stage == "read-unconfirmed" -%}VidaiMock E2E native read did not return the expected contents.
   {%- elif stage == "write-unavailable" -%}VidaiMock E2E request did not offer the native write tool.
   {%- elif stage == "write-unconfirmed" -%}VidaiMock E2E native write did not report success for the target file.
-  {%- elif stage == "child-history-missing" -%}VidaiMock E2E child follow-up did not include the initial child reply.
   {%- elif stage == "unexpected-parent" -%}Unexpected VidaiMock E2E parent request.
   {%- elif stage == "unexpected-child" -%}Unexpected VidaiMock E2E child request.
   {%- elif stage == "unexpected" -%}Unexpected VidaiMock E2E subagent request.
@@ -221,6 +178,5 @@
   {%- if stage == "agent-read" -%}I will read the parent fixture before writing and delegating.
   {%- elif stage == "child-read" -%}I will read the child fixture before replying.
   {%- elif stage == "child-second-read" -%}I will use the separate second child fixture.
-  {%- elif stage == "child-followup-read" -%}I will read the child fixture and record the follow-up result.
   {%- endif -%}
 {%- endmacro %}

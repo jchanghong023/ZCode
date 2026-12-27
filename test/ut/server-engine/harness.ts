@@ -98,8 +98,6 @@ export async function engineHarness() {
       getSessionName: title,
       getEntries: () => entries,
       getBranchView: () => entries,
-      getLeafId: () => leaf()?.id ?? null,
-      getLeafEntry: () => leaf(),
       getUsageStatistics: () => ({ input: 4, output: 2 }),
       buildSessionContext: () => ({
         messages: entries.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),

@@ -5,6 +5,7 @@ import { createUuid } from "@zcode/shared/uuid";
 import {
   COMMAND_QUERY_UNAVAILABLE_REASON,
   PROTOCOL_V4_LIMITS,
+  parseConversationSlashCommand,
   webCommandAckSchema,
   webCommandsQueryResultSchema,
   type AttachmentRef,
@@ -17,6 +18,7 @@ import {
 } from "@zcode/shared/zcode-protocol-v4";
 import {
   createChatAttachmentBatch,
+  formatUserFacingError,
   appendPromptHistoryEntry,
   persistPromptHistoryEntries,
   readPromptHistoryEntries,
@@ -30,15 +32,11 @@ type StreamingOptions = Pick<
 
 export type ChatAttachment = File | AttachmentRef;
 
-type LocalCommandResult = Extract<CommandAck["result"], { type: "localCommand" }>;
-const localNoticeDurationMs = 5_000;
-
 export interface ChatDraft {
   files?: ChatAttachment[];
   text: string;
   receipt?: "sending" | "checking" | "unknown";
   error?: string;
-  localResult?: LocalCommandResult;
 }
 
 const emptyDraft: ChatDraft = { text: "" };
@@ -152,25 +150,8 @@ export function useChatInput(
   const [pending] = useState(() => new Map<string, PendingSend>());
   const [pendingReleases] = useState(() => new Set<PendingSend>());
   const latestConnection = useRef<AgentConnection | null>(null);
-  const localNoticeTimers = useRef<Set<number> | null>(null);
-  useEffect(() => {
-    const timers = new Set<number>();
-    localNoticeTimers.current = timers;
-    return () => {
-      localNoticeTimers.current = null;
-      for (const timer of timers) window.clearTimeout(timer);
-    };
-  }, []);
   const key = draftKeyOf(state.target);
   const draft = state.drafts[key] ?? emptyDraft;
-  const dismissLocalResult = useCallback((resultKey: string, result: LocalCommandResult) => {
-    // 关闭或到期只清理这一条结果，不影响迟到的新回执和错误。
-    setState((current) =>
-      updateDraft(current, resultKey, (previous) =>
-        previous.localResult === result ? { ...previous, localResult: undefined } : previous,
-      ),
-    );
-  }, []);
   const [promptHistories, setPromptHistories] = useState<Record<string, readonly string[]>>({});
   const savedPromptHistory = useMemo(
     () => (key ? readPromptHistoryEntries(promptHistoryKeyOf(clientId, key)) : emptyPromptHistory),
@@ -272,8 +253,6 @@ export function useChatInput(
         updateReceipt(send, "unknown");
         return;
       }
-      const result = accepted && ack.result?.type === "localCommand" ? ack.result : undefined;
-      const localResult = result;
       pending.delete(send.key);
       if (!accepted) releaseRejectedUploads(send, receiptConnection ?? send.sentOn);
       // 首发前没有会话作用域；用接纳回执中的规范工作区和会话 ID 记入历史。
@@ -288,7 +267,6 @@ export function useChatInput(
           text: accepted && matchesText ? "" : draft.text,
           receipt: undefined,
           error: accepted ? undefined : (error ?? ack?.message ?? "消息未发送，请重试。"),
-          localResult: localResult ?? draft.localResult,
         }));
         // 附件首发可能已创建上传目标；消息被拒时仍应留在原草稿。
         if (
@@ -306,19 +284,9 @@ export function useChatInput(
           draftRoleModels: undefined,
         };
       });
-      const timers = localNoticeTimers.current;
-      if (localResult?.name === "rename" && timers) {
-        const resultKey = send.key;
-        const timer = window.setTimeout(() => {
-          timers.delete(timer);
-          dismissLocalResult(resultKey, localResult);
-        }, localNoticeDurationMs);
-        timers.add(timer);
-      }
       if (accepted) onActivity();
     },
     [
-      dismissLocalResult,
       onActivity,
       pending,
       recordAcceptedPrompt,
@@ -381,6 +349,15 @@ export function useChatInput(
   async function send(text: string, streamingOptions: StreamingOptions = {}) {
     const files = draft.files;
     if (!connection || pending.has(key) || (!text.trim() && !files?.length)) return;
+    if (parseConversationSlashCommand(text).kind === "unsupported") {
+      setState((current) =>
+        updateDraft(current, key, (previous) => ({
+          ...previous,
+          error: formatUserFacingError("fault.command.unsupportedSlashCommand", "消息未发送。"),
+        })),
+      );
+      return;
+    }
     const target = state.target;
     const workspace = target
       ? { workspacePath: target.workspacePath, workspaceIdentity: target.workspaceIdentity }
@@ -419,11 +396,6 @@ export function useChatInput(
           text,
           receipt: "sending",
           error: undefined,
-          // 查询结果属于上一次操作；新提交即收起，不等发送成功。
-          localResult:
-            previous.localResult?.name === "session"
-              ? undefined
-              : previous.localResult,
         }),
       ),
     );
@@ -485,9 +457,6 @@ export function useChatInput(
     target: state.target,
     draftKey: key,
     draft,
-    dismissLocalResult: () => {
-      if (draft.localResult) dismissLocalResult(key, draft.localResult);
-    },
     promptHistory: promptHistories[key] ?? savedPromptHistory,
     restoreReturnedInputs,
     draftModel: state.draftModel,

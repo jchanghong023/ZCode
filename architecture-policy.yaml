@@ -12,12 +12,6 @@ modules:
   - id: services
     roots: [packages/services/src]
     managed: false
-  - id: session
-    roots: [packages/services/src/session]
-    managed: false
-    requires: [shared]
-    publicEntrypoints: []
-    owner: conversation
   - id: client
     roots: [packages/client/src]
     managed: false
@@ -50,7 +44,6 @@ modules:
     requires:
       - shared
       - services
-      - session
       - task-groups
     publicEntrypoints: [packages/services/src/project-storage/repository-contract.ts]
     layers:

@@ -146,12 +146,8 @@ it("keeps provisional receipts and draft access with the creating employee and c
   const help = input("private-session-info", sessionId, "/session info");
   const info = await writer.send(help);
   expect(info).toMatchObject({
-    status: "accepted",
-    result: {
-      type: "localCommand",
-      name: "session",
-      output: expect.stringContaining("draft-model"),
-    },
+    status: "rejected",
+    reasonCode: "fault.command.unsupportedSlashCommand",
   });
 
   const restarted = f.open();

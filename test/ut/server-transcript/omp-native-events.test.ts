@@ -200,7 +200,6 @@ describe("hasOmpBackgroundWork", () => {
       scope: "chat",
       file: "C:\\s\\p.jsonl",
       nativeId: "parent-1",
-      pendingChildren: new Map(),
       children: new Map(),
       session: session(),
       ...over,
@@ -235,7 +234,7 @@ describe("hasOmpBackgroundWork", () => {
     ).toBe(false);
   });
 
-  it("自由讨论仍有运行、待唤醒、未结算作业或待登记子任务时保有后台工作", () => {
+  it("自由讨论仍有运行、待唤醒或未结算作业时保有后台工作", () => {
     expect(hasOmpBackgroundWork(chat(), undefined)).toBe(false);
     expect(hasOmpBackgroundWork(chat({ session: session({ runStartedAt: 1 }) }), undefined)).toBe(
       true,
@@ -248,9 +247,6 @@ describe("hasOmpBackgroundWork", () => {
         chat({ session: session({ hasUnsettledAsyncJobTree: () => true }) }),
         undefined,
       ),
-    ).toBe(true);
-    expect(
-      hasOmpBackgroundWork(chat({ pendingChildren: new Map([["c", () => {}]]) }), undefined),
     ).toBe(true);
   });
 

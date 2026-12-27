@@ -49,12 +49,6 @@ vi.mock("@/v4/ConversationTimeline.js", async (importOriginal) => {
     ConversationTimeline: stubs.StubConversationTimeline,
   });
 });
-vi.mock("@/v4/ConversationAgentComposer.js", async (importOriginal) => {
-  const stubs = await import("./support.js");
-  return stubs.withOverrides(await importOriginal(), {
-    ConversationAgentComposer: stubs.StubConversationAgentComposer,
-  });
-});
 vi.mock("@/v4/ConversationAgentStrip.js", async (importOriginal) => {
   const stubs = await import("./support.js");
   return stubs.withOverrides(await importOriginal(), {
@@ -137,7 +131,6 @@ function PaneHarness(props: PaneHarnessProps) {
       theme="zai-light"
       input={input}
       connection={connection}
-      draftNamespace="chat:client-1"
       recentScope="free-discussion:client-1"
     />
   );
@@ -551,30 +544,6 @@ describe("ChatPane notices and history failure", () => {
     expect(alerts.some((el) => el.textContent?.includes("模型调用超时"))).toBe(true);
   });
 
-  it("local command result for /session shows a dismiss button that clears it and refocuses the editor", async () => {
-    const fake = makeFakeConnection({
-      models: fakeModels(),
-      send: async (request) =>
-        ackFor(request, {
-          result: { type: "localCommand", name: "session", output: "当前会话 sess-1" },
-        }),
-    });
-    mountPane(fake);
-    await selectSession();
-    emitReady(fake, snapshotFor([headerRow(), textRow(2)]));
-    typeText("/session");
-    submit();
-    await flush();
-    expect(document.body.textContent).toContain("当前会话 sess-1");
-    expect(document.body.textContent).toContain("/session");
-
-    const dismiss = byLabel("关闭会话查询结果");
-    click(dismiss);
-    await flush();
-    expect(document.body.textContent).not.toContain("当前会话 sess-1");
-    expect(document.activeElement).toBe(textarea());
-  });
-
   it("failed subscription shows the history error with reload; reload resubscribes and the snapshot clears it", async () => {
     const fake = makeFakeConnection({ models: fakeModels() });
     fake.subscribe.mockRejectedValueOnce(new Error("subscribe down"));
@@ -871,7 +840,7 @@ describe("ChatPane feedback and child view", () => {
     expect(editorProps.current?.enableMentionPanel).toBe(false);
   });
 
-  it("viewing a child agent swaps in the child composer, child rows and failure notice; returning restores the parent composer", async () => {
+  it("shows read-only child rows and failure notice, and restores the parent draft on return", async () => {
     const fake = makeFakeConnection({ models: fakeModels() });
     const selectAgent = vi.fn((agentId: string | null) => {
       agentViewState.current.selectedAgentId = agentId;
@@ -884,10 +853,9 @@ describe("ChatPane feedback and child view", () => {
           label: "Reviewer",
           displayLabel: "代码审查员",
           status: "failed",
-          canSend: false,
         },
       ],
-      selectedAgentId: "agent-1",
+      selectedAgentId: null,
       selectAgent,
       rows: [textRow(9, "child reply")],
       totalCount: 1,
@@ -898,6 +866,10 @@ describe("ChatPane feedback and child view", () => {
     await selectSession();
     emitReady(fake, snapshotFor([headerRow(), textRow(2, "parent reply")]));
     await flush();
+    typeText("parent draft");
+    click(document.querySelector('[aria-label="查看子代理：代码审查员"]'));
+    view.rerender(<PaneHarness fake={fake} />);
+    await flush();
 
     expect(
       document.querySelector("[data-testid='timeline']")?.getAttribute("data-session-key"),
@@ -905,9 +877,7 @@ describe("ChatPane feedback and child view", () => {
     expect(document.querySelector("[data-testid='timeline']")?.textContent).toContain(
       "child reply",
     );
-    expect(document.querySelector("[data-child-composer]")?.textContent).toContain("代码审查员");
-    // Parent composer is replaced while viewing the child.
-    expect(document.querySelector("textarea[data-testid='web-chat-input']")).toBeNull();
+    expect(document.querySelector("textarea")).toBeNull();
     expect(document.body.textContent).toContain("子代理执行失败，未记录可确认的具体原因。");
     expect(document.body.textContent).toContain("此子代理的对话记录不可用。");
 
@@ -915,7 +885,7 @@ describe("ChatPane feedback and child view", () => {
     expect(selectAgent).toHaveBeenCalledWith(null);
     view.rerender(<PaneHarness fake={fake} />);
     await flush();
-    expect(document.querySelector("textarea[data-testid='web-chat-input']")).toBeTruthy();
+    expect(textarea().value).toBe("parent draft");
     expect(document.querySelector("[data-testid='timeline']")?.textContent).toContain(
       "parent reply",
     );
@@ -933,7 +903,6 @@ describe("ChatPane feedback and child view", () => {
           label: "Reviewer",
           displayLabel: "审查员",
           status: "running",
-          canSend: true,
         },
       ],
       rows: [],
@@ -960,7 +929,6 @@ describe("ChatPane feedback and child view", () => {
           label: "Reviewer",
           displayLabel: "审查员",
           status: "running",
-          canSend: true,
         },
       ],
       rows: [],

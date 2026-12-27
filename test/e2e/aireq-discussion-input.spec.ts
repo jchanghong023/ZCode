@@ -540,7 +540,7 @@ for (const [zone, agent, reader] of [
     await expect(userMessages.getByText("@mention-ref", { exact: true })).toHaveCount(0);
   });
 
-  test(`${zone} ${agent}讨论：不打开斜杠菜单，手输命令和 Skill 可执行，拒绝未知命令`, async ({
+  test(`${zone} ${agent}讨论：不打开斜杠菜单，仅执行有效技能，拒绝其他斜杠命令并保留草稿`, async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -564,7 +564,7 @@ for (const [zone, agent, reader] of [
     const skill = `/skill:${skillName}`;
     const bubble = (text: string) =>
       timeline.locator("[data-v4-user-input-bubble]").getByText(text, { exact: true });
-    const local = (command: string) => workspace.getByRole("status").filter({ hasText: command });
+    const unsupported = composerGroup.getByText(/斜杠命令仅支持 \/skill:/);
     const sendText = async (text: string) => {
       await composer.fill(text);
       await send.click();
@@ -577,29 +577,26 @@ for (const [zone, agent, reader] of [
     await composer.pressSequentially("ren");
     await expect(slashPanel).toHaveCount(0);
     await expect(composer).toHaveText("/ren");
-    await expect(local("/rename")).toHaveCount(0);
-
-    await sendText(`/rename ${title}`);
-    await expect(local("/rename")).toContainText(title);
-    await expect(composer).toBeEmpty();
+    for (const rejected of [
+      `/rename ${title}`,
+      "/session info",
+      "/team",
+      "/skill:e2e-unknown-skill",
+      unknown,
+    ]) {
+      await sendText(rejected);
+      await expect(unsupported).toBeVisible();
+      await expect(composer).toHaveText(rejected);
+      await expect(bubble(rejected)).toHaveCount(0);
+      await expect(stop).toBeHidden();
+      if (rejected !== unknown) {
+        await composerGroup.getByRole("button", { name: "关闭错误提示", exact: true }).click();
+        await expect(unsupported).toBeHidden();
+      }
+    }
     await expect(
       workspace.getByRole("heading", { name: commandIR.title, exact: true }),
     ).toBeVisible();
-    await expect(bubble(`/rename ${title}`)).toHaveCount(0);
-
-    await sendText("/session info");
-    await expect(local("/session")).toContainText(title);
-    await expect(local("/session")).toContainText(requirementsModelId);
-    await expect(composer).toBeEmpty();
-    await expect(bubble("/session info")).toHaveCount(0);
-
-    await sendText(unknown);
-    await expect(
-      composerGroup.getByText("当前会话不支持此命令或技能。", { exact: true }),
-    ).toBeVisible();
-    await expect(composer).toHaveText(unknown);
-    await expect(bubble(unknown)).toHaveCount(0);
-    await expect(stop).toBeHidden();
 
     const copyError = composerGroup
       .getByTestId("chat-error-banner")
@@ -615,7 +612,7 @@ for (const [zone, agent, reader] of [
     await expect(errorCopied).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toContain("当前会话不支持此命令或技能。");
+      .toContain("斜杠命令仅支持 /skill:");
 
     await composer.fill("");
     await composer.pressSequentially(skill);
@@ -625,9 +622,9 @@ for (const [zone, agent, reader] of [
     const invocation = `${skill} check-acceptance`;
     await sendText(invocation);
     await expect(bubble(invocation)).toHaveCount(1);
-    await expect(
-      timeline.getByText("AIReq Skill native proof verified.", { exact: true }),
-    ).toBeVisible({ timeout: 30_000 });
+    const reply = timeline.getByText("AIReq Skill native proof verified.", { exact: true });
+    await expect(reply).toHaveCount(1, { timeout: 30_000 });
+    await expect(bubble(invocation)).toHaveCount(1);
     await expect(timeline).not.toContainText(skillProof);
   });
 

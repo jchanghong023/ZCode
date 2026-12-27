@@ -697,34 +697,3 @@ describe("useChatInput 首发创建会话", () => {
     view.unmount();
   });
 });
-
-describe("useChatInput 本地命令", () => {
-  it("本地结果展示后到期自动收起，手动关闭只收起当前结果", async () => {
-    vi.useFakeTimers();
-    const send = vi.fn(async (request: SendRequest) =>
-      ackFor(request, {
-        result: { type: "localCommand", name: "rename", output: "已重命名" },
-      } as Partial<CommandAck>),
-    );
-    const { view } = mount(fakeConnection(send));
-    await select(view, targetA);
-    await actCall(async () => view.latest().setText("/rename 新名"));
-    await sendText(view, "/rename 新名");
-    expect(view.latest().draft.localResult?.output).toBe("已重命名");
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4_999);
-    });
-    expect(view.latest().draft.localResult?.output).toBe("已重命名");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(view.latest().draft.localResult).toBeUndefined();
-
-    await sendText(view, "/rename 二次");
-    expect(view.latest().draft.localResult?.output).toBe("已重命名");
-    act(() => view.latest().dismissLocalResult());
-    expect(view.latest().draft.localResult).toBeUndefined();
-    view.unmount();
-  });
-});

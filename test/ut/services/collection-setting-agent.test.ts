@@ -16,7 +16,6 @@ import {
   WEB_AIREQ_AGENT_EVENTS,
   WEB_AIREQ_AGENT_METHODS,
   WEB_CHAT_AGENT_METHODS,
-  zcodeAgentSendSubagentTextParamsSchema,
 } from "../../../packages/services/src/zcode-agent/zcodeAgent.js";
 import {
   readAIReqProject,
@@ -235,40 +234,6 @@ describe("Web Agent 方法/事件清单", () => {
       expect(WEB_CHAT_AGENT_METHODS).not.toContain(ev);
     }
     expect(FREE_DISCUSSION_PROTOCOL).toBe("aireq.free-discussion");
-  });
-});
-
-describe("zcodeAgentSendSubagentTextParamsSchema", () => {
-  const valid = {
-    workspacePath: "/w",
-    sessionId: "s1",
-    agentId: "a1",
-    text: "你好",
-    commandId: "cmd-1",
-  };
-
-  it("合法参数（含可选 workspaceIdentity/remoteSessionId）通过", () => {
-    expect(zcodeAgentSendSubagentTextParamsSchema.safeParse(valid).success).toBe(true);
-    expect(
-      zcodeAgentSendSubagentTextParamsSchema.safeParse({
-        ...valid,
-        workspaceIdentity: "wid",
-        remoteSessionId: "rs1",
-      }).success,
-    ).toBe(true);
-  });
-
-  it("空白正文、空 agentId、缺失字段、额外字段都被拒", () => {
-    for (const bad of [
-      { ...valid, text: "   " },
-      { ...valid, text: "" },
-      { ...valid, agentId: "" },
-      { ...valid, commandId: "" },
-      { ...valid, extra: 1 },
-      { workspacePath: "/w", sessionId: "s1", agentId: "a1", text: "x" },
-    ]) {
-      expect(zcodeAgentSendSubagentTextParamsSchema.safeParse(bad).success).toBe(false);
-    }
   });
 });
 

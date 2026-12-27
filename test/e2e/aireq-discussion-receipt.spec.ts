@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { WebAIReqAgent } from "@zcode/services/zcode-agent";
 import { BufferReader, deserialize, ProtocolMessageType, VSBuffer } from "@zcode/rpc";
 import {
+  conversationTopicWireFrameSchema,
   type WebCommandAck,
   type WebCommandsQueryResult,
   webCommandAckSchema,
@@ -23,8 +24,7 @@ import { e2eWebOrigin } from "./runtime.ts";
 const project = "协作平台开发";
 const original = { id: "IR20990101000005", title: "批量汇总时序违例" };
 const other = { id: "IR20990101000007", title: "记录 STA 运行参数" };
-const originalTitle = "讨论回执验证";
-const sent = `/rename ${originalTitle}`;
+const sent = "断线前提交的讨论内容只应执行一次。";
 type Send = Parameters<WebAIReqAgent["sendConversationCommandV4"]>[0];
 type Lookup = Parameters<WebAIReqAgent["queryConversationCommandsV4"]>[0];
 
@@ -61,9 +61,9 @@ function rpcFrame(message: string | Buffer) {
   return { tag, id, method, reader };
 }
 
-for (const [zone, agent] of [
-  ["yellow", "需求"],
-  ["red", "方案"],
+for (const [zone, agent, employee] of [
+  ["yellow", "需求", "a00000001"],
+  ["red", "方案", "g00000000"],
 ] as const) {
   test(`${zone} ${agent}讨论：断线后只核对原命令；迟到回执不重发、不清除更新草稿或污染其他 IR`, async ({
     page,
@@ -71,18 +71,19 @@ for (const [zone, agent] of [
     test.setTimeout(90_000);
     const sends: Send[] = [];
     const queries: Lookup[] = [];
-    let originalAck: WebCommandAck | undefined;
     let held: { result: WebCommandsQueryResult; deliver: () => void } | undefined;
     let heldGate = true;
     const reconnect = Promise.withResolvers<void>();
+    const submitted = Promise.withResolvers<void>();
+    const lifetime = new AbortController();
 
     await page.routeWebSocket(
       (url) => url.pathname === "/ws",
       async (client) => {
-        if (originalAck) await reconnect.promise;
+        if (sends.length) await reconnect.promise;
         const server = client.connectToServer();
-        let sendId: number | undefined;
         const lookups = new Set<number>();
+        const heldEvents: (string | Buffer)[] = [];
         client.onMessage((message) => {
           const frame = rpcFrame(message);
           if (frame?.tag === RequestType.Promise && frame.method === "sendConversationCommandV4") {
@@ -92,28 +93,38 @@ for (const [zone, agent] of [
               (request.envelope.payload as { text?: string }).text === sent
             ) {
               sends.push(request);
-              if (!originalAck) sendId = frame.id;
+              if (sends.length === 1) {
+                // 断开原链路，让当前订阅先以未投递的历史重连；原命令随后仅送达一次。
+                void client.close();
+                void server.close();
+                return;
+              }
             }
           } else if (
             frame?.tag === RequestType.Promise &&
             frame.method === "queryConversationCommandsV4"
           ) {
             const [request] = deserialize(frame.reader) as [Lookup];
-            if (request.commands.some(({ commandId }) => commandId === originalAck?.commandId)) {
+            if (
+              request.commands.some(({ commandId }) => commandId === sends[0]?.envelope.commandId)
+            ) {
               queries.push(request);
               lookups.add(frame.id);
+              void submitted.promise.then(() => {
+                if (!lifetime.signal.aborted) server.send(message);
+              });
+              return;
             }
           }
           server.send(message);
         });
         server.onMessage((message) => {
           const frame = rpcFrame(message);
-          if (frame?.tag === ResponseType.PromiseSuccess && frame.id === sendId) {
-            const ack = webCommandAckSchema.parse(deserialize(frame.reader));
-            if (ack.status === "accepted" && ack.result?.type === "localCommand") {
-              originalAck = ack;
-              void client.close();
-              void server.close();
+          if (frame?.tag === ResponseType.EventFire && heldGate && queries.length > 0) {
+            const wire = conversationTopicWireFrameSchema.safeParse(deserialize(frame.reader));
+            if (wire.success && wire.data.topic === `conversation/${sends[0]?.envelope.sessionId}`) {
+              // 只暂缓原会话的真实投影，让迟到的查询回执先收口；另一 IR 可正常加载。
+              heldEvents.push(message);
               return;
             }
           }
@@ -125,7 +136,12 @@ for (const [zone, agent] of [
           ) {
             held = {
               result: webCommandsQueryResultSchema.parse(deserialize(frame.reader)),
-              deliver: () => client.send(message),
+              deliver: () => {
+                heldGate = false;
+                client.send(message);
+                for (const event of heldEvents) client.send(event);
+                heldEvents.length = 0;
+              },
             };
             return;
           }
@@ -139,15 +155,12 @@ for (const [zone, agent] of [
     });
     const a = await openDiscussion(page, agent, original);
     const check = a.workspace.getByRole("button", { name: "核对发送结果", exact: true });
-    const receipt = a.workspace.getByRole("status").filter({ hasText: "/rename" });
+    const posted = a.timeline.locator("[data-v4-user-input-bubble]").getByText(sent, { exact: true });
     const draftA = "A：在核对旧回执时新写的草稿。";
     const draftB = "B：不应受到 A 迟到回执影响的草稿。";
     try {
       await a.composer.fill(sent);
       await a.send.click();
-      await expect
-        .poll(() => originalAck)
-        .toMatchObject({ status: "accepted", result: { type: "localCommand" } });
       await expect(a.composer).toHaveText(sent);
       await expect(check).toBeVisible();
       await expect(a.send).toBeDisabled();
@@ -158,6 +171,18 @@ for (const [zone, agent] of [
       reconnect.resolve();
       await expect(check).toBeEnabled({ timeout: 20_000 });
       await check.click();
+      await expect.poll(() => queries.length).toBeGreaterThan(0);
+      const delivery = await openReceiptClient(
+        zone,
+        employee,
+        sends[0]!.envelope.clientId,
+        lifetime.signal,
+      );
+      const originalAck = webCommandAckSchema.parse(
+        await delivery.sendConversationCommandV4(sends[0]!),
+      );
+      expect(originalAck.status).toBe("accepted");
+      submitted.resolve();
       await expect
         .poll(() => held?.result)
         .toMatchObject({ results: [{ key, result: originalAck }] });
@@ -166,11 +191,10 @@ for (const [zone, agent] of [
       await a.back.click();
       const b = await openDiscussion(page, agent, other);
       await b.composer.fill(draftB);
-      heldGate = false;
       held!.deliver();
       await expect(b.composer).toHaveText(draftB);
-      await expect(receipt).toHaveCount(0);
-      await expect(b.timeline.getByText(originalTitle, { exact: true })).toHaveCount(0);
+      await expect(check).toHaveCount(0);
+      await expect(b.timeline.getByText(sent, { exact: true })).toHaveCount(0);
       await b.back.click();
       await openDiscussion(page, agent, original);
       await expect(a.composer).toHaveText(draftA);
@@ -188,18 +212,12 @@ for (const [zone, agent] of [
         ),
       ).toBe(true);
 
-      await a.composer.fill("/session info");
-      await a.send.click();
-      await expect(a.workspace.getByRole("status").filter({ hasText: "/session" })).toContainText(
-        originalTitle,
-      );
-      await expect(
-        a.workspace.getByRole("heading", { name: original.title, exact: true }),
-      ).toBeVisible();
-      await expect(a.timeline.getByText(sent, { exact: true })).toHaveCount(0);
+      await expect(posted).toHaveCount(1);
     } finally {
       reconnect.resolve();
       if (heldGate) held?.deliver();
+      lifetime.abort();
+      submitted.resolve();
     }
   });
 }
@@ -321,11 +339,11 @@ for (const [zone, agent, employee] of [
 test("需求讨论：同一连接跨项目逐笔核对回执，不泄露其他会话或提交者的结果", async ({ page }) => {
   test.setTimeout(90_000);
   const targets = [
-    { project, ir: original, command: "/rename 第一个项目的回执" },
+    { project, ir: original, command: "核对第一个项目这条消息的发送结果。" },
     {
       project: "工作台开发",
       ir: { id: "IR20990101000009", title: "LVS 差异归类" },
-      command: "/rename 第二个项目的回执",
+      command: "核对第二个项目这条消息的发送结果。",
     },
   ];
   const sends = new Map<string, Send>();
@@ -356,9 +374,9 @@ test("需求讨论：同一连接跨项目逐笔核对回执，不泄露其他�
     const chat = await openDiscussion(page, "需求", target.ir);
     await chat.composer.fill(target.command);
     await chat.send.click();
-    await expect(chat.workspace.getByRole("status").filter({ hasText: "/rename" })).toContainText(
-      target.command.slice("/rename ".length),
-    );
+    const posted = chat.timeline.locator("[data-v4-user-input-bubble]");
+    await expect(posted.getByText(target.command, { exact: true })).toHaveCount(1);
+    await expect(chat.stop).toBeHidden();
   }
   const receiptTarget = (command: string) => {
     const { envelope, workspacePath, workspaceIdentity } = sends.get(command)!;
@@ -377,9 +395,7 @@ test("需求讨论：同一连接跨项目逐笔核对回执，不泄露其他�
     await expect(
       own.queryConversationCommandsV4({ ...first.workspace, commands: [first.key] }),
     ).resolves.toMatchObject({
-      results: [
-        { key: first.key, result: { status: "accepted", result: { type: "localCommand" } } },
-      ],
+      results: [{ key: first.key, result: { status: "accepted" } }],
     });
     const wrongSession = { ...second.key, sessionId: first.key.sessionId };
     await expect(
@@ -391,7 +407,7 @@ test("需求讨论：同一连接跨项目逐笔核对回执，不泄露其他�
       results: [
         { key: first.key, result: "unknown" },
         { key: wrongSession, result: "unknown" },
-        { key: second.key, result: { status: "accepted", result: { type: "localCommand" } } },
+        { key: second.key, result: { status: "accepted" } },
       ],
     });
     const peer = await openReceiptClient("yellow", "a00000002", first.clientId, lifetime.signal);

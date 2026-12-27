@@ -22,7 +22,6 @@ const assigned = (id: string): ZCodeAgentSubagentSummary => ({
   id,
   name: `Reviewer ${id}`,
   status: "success",
-  canSend: true,
 });
 const range = (
   rows: ZCodeAgentSubagentRowsRangeResult["rows"],
@@ -56,12 +55,6 @@ function Probe({ reader, target, revision = 0, beforeRead }: ProbeProps) {
         onClick={() => void view.loadOlder().then(() => setFinishedPages((n) => n + 1))}
       >
         Earlier
-      </button>
-      <button
-        data-refresh
-        onClick={() => view.selectedAgentId && view.refresh(view.selectedAgentId)}
-      >
-        Refresh
       </button>
       <span data-selected>{view.selectedAgentId ?? "none"}</span>
       <span data-error>{view.error?.message ?? ""}</span>
@@ -191,10 +184,12 @@ it("completes queued pagination without reusing an obsolete cursor when a tail r
       .mockResolvedValueOnce(range([text({ rowId: 5, text: "Original tail" })], true))
       .mockReturnValueOnce(refresh.promise),
   };
-  const { container } = render(view({ reader, target: parentA }));
+  const { container, rerender } = render(view({ reader, target: parentA }));
   await act(async () => {});
   await click(container, '[data-select="a"]');
-  await click(container, "[data-refresh]");
+  await act(async () => {
+    rerender(view({ reader, target: parentA, revision: 1 }));
+  });
   await click(container, "[data-older]");
   expect(contents(container, "[data-loading]")).toBe("true");
   expect(contents(container, "[data-finished-pages]")).toBe("0");

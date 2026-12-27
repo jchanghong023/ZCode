@@ -25,7 +25,7 @@ function describeConversationAgents(
   const totals = new Map<string, number>();
   const ordinals = new Map<string, number>();
   for (const { label } of agents) totals.set(label, (totals.get(label) ?? 0) + 1);
-  // 在状态排序前按原分配顺序编号，选择栏和输入框共用接收方名称。
+  // 在状态排序前按原分配顺序给同名代理编号。
   return agents.map((agent) => {
     if (totals.get(agent.label) === 1) return { ...agent, displayLabel: agent.label };
     const ordinal = (ordinals.get(agent.label) ?? 0) + 1;
@@ -72,8 +72,6 @@ export interface ConversationAgentView {
   /** Render localized, safe copy rather than displaying the raw RPC error. */
   error: Error | null;
   retry: () => void;
-  /** Re-read the selected assignment after confirmed acceptance, without refreshing its roster. */
-  refresh: (agentId: string) => void;
 }
 
 const EMPTY_ROWS: readonly ConversationRow[] = [];
@@ -188,27 +186,14 @@ export function useConversationAgentView<Agent extends ConversationAgentReader>(
         }
         const list = await scope.agent.listConversationSubagentsV4(scope.target);
         if (!active) return;
-        const agents = list.map(
-          ({
-            id,
-            name,
-            status,
-            canSend,
-            sendDisabledReason,
-            actualModel,
-            taskName,
-            failureReason,
-          }) => ({
-            failureReason,
-            actualModel,
-            taskName,
-            id,
-            label: name,
-            status,
-            canSend,
-            sendDisabledReason,
-          }),
-        );
+        const agents = list.map(({ id, name, status, actualModel, taskName, failureReason }) => ({
+          id,
+          label: name,
+          status,
+          actualModel,
+          taskName,
+          failureReason,
+        }));
         setRoster({ scope, agents: describeConversationAgents(agents), error: null });
         setSelection((previous) =>
           previous?.parent === scope.parent && !list.some(({ id }) => id === previous.id)
@@ -260,7 +245,6 @@ export function useConversationAgentView<Agent extends ConversationAgentReader>(
       retry: number,
       directoryRevision: number,
     ) => void;
-    refresh: () => void;
     loadOlder: () => Promise<void>;
   } | null>(null);
 
@@ -380,11 +364,6 @@ export function useConversationAgentView<Agent extends ConversationAgentReader>(
         observedDirectory = nextDirectory;
         pump();
       },
-      refresh() {
-        failed = false;
-        tailPending = true;
-        pump();
-      },
       loadOlder() {
         if (finishOlder || !previous?.hasMore || previous.rows[0] === undefined)
           return Promise.resolve();
@@ -417,14 +396,6 @@ export function useConversationAgentView<Agent extends ConversationAgentReader>(
     const active = reader.current;
     return active && active.child === child ? active.loadOlder() : Promise.resolve();
   }, [child]);
-  const refresh = useCallback(
-    (agentId: string) => {
-      const active = reader.current;
-      if (active && active.child.scope === scope && active.child.agentId === agentId)
-        active.refresh();
-    },
-    [scope],
-  );
 
   // 切换栏和运行计数使用同一名册，避免较早的历史响应覆盖状态通知。
   const agents = visibleRoster?.agents ?? EMPTY_AGENTS;
@@ -456,6 +427,5 @@ export function useConversationAgentView<Agent extends ConversationAgentReader>(
     unavailable: currentView?.result === null && currentView.error === null,
     error: currentView?.error ?? rosterError,
     retry,
-    refresh,
   };
 }

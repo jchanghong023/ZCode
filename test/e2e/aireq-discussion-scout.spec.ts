@@ -18,11 +18,7 @@ import {
   TID_TOOL_SUMMARY_TRIGGER,
   testId,
 } from "@zcode/shared/test-ids";
-import {
-  PROTOCOL_V4_LIMITS,
-  webCommandAckSchema,
-  type WebCommandAck,
-} from "@zcode/shared/zcode-protocol-v4";
+import { PROTOCOL_V4_LIMITS } from "@zcode/shared/zcode-protocol-v4";
 import { RequestType, ResponseType } from "../../packages/rpc/src/channels.shared.ts";
 import { HEADER_SIZE } from "../../packages/rpc/src/protocol.ts";
 import {
@@ -56,11 +52,6 @@ function scenario(zone: E2ETarget) {
     firstAssignment: /AIReq E2E first Scout assignment/,
     secondAssignment: /AIReq E2E second Scout assignment/,
     secondReport: "AIReq second Scout inspection verified.",
-    runningFollowup: "AIReq E2E Scout running follow-up",
-    runningReport: "AIReq running Scout follow-up verified.",
-    warmFollowup: "AIReq E2E Scout finished follow-up",
-    warmReport: "AIReq finished Scout follow-up verified.",
-    rejectedText: `这条跨会话的 ${Agent} 消息不能送达。`,
     proof: "AIREQ_SCOUT_INITIAL_PROOF\n",
     proofFile: "e2e-aireq-scout-proof.txt",
     secondProofFile: "e2e-aireq-scout-second-proof.txt",
@@ -73,10 +64,6 @@ function scenario(zone: E2ETarget) {
     volumeReportEnd: "Scout 长报告结束",
   };
 }
-
-const localCommand = "/session";
-const safeSessionReport = /Fast tier:/;
-const privateSessionFields = /(?:^|\s)(?:Session|Title|CWD):/;
 
 async function holdLinuxRead(path: string) {
   if (process.platform !== "linux") return;
@@ -114,30 +101,7 @@ with open(sys.argv[1], "r+b") as file:
 
 type ChildRead = Parameters<WebAIReqAgent["conversationSubagentRowsRangeV4"]>[0];
 type ChildPage = NonNullable<Awaited<ReturnType<WebAIReqAgent["conversationSubagentRowsRangeV4"]>>>;
-type ChildSend = Parameters<WebAIReqAgent["sendConversationSubagentTextV4"]>[0];
 type Subscribe = Parameters<WebAIReqAgent["subscribeConversationV4"]>[0];
-type Exchange = {
-  request: ChildSend;
-  response?: { kind: "ack"; ack: WebCommandAck } | { kind: "rpcError"; error: unknown };
-};
-type ObservedCall = { kind: "read"; request: ChildRead } | { kind: "send"; exchange: Exchange };
-
-async function expectDeniedSend(
-  agent: Pick<WebAIReqAgent, "sendConversationSubagentTextV4">,
-  target: Omit<ChildRead, "limit" | "beforeRowId">,
-  text: string,
-) {
-  await expect(
-    agent.sendConversationSubagentTextV4({
-      ...target,
-      commandId: randomUUID(),
-      text,
-    }),
-  ).resolves.toMatchObject({
-    status: "rejected",
-    reasonCode: "fault.conversation.subagentUnavailable",
-  });
-}
 
 function rpcFrame(message: string | Buffer) {
   if (
@@ -201,11 +165,6 @@ for (const [zone, agent] of [
     firstAssignment,
     secondAssignment,
     secondReport,
-    runningFollowup,
-    runningReport,
-    warmFollowup,
-    warmReport,
-    rejectedText,
     proof,
     proofFile,
     secondProofFile,
@@ -295,13 +254,12 @@ for (const [zone, agent] of [
     }
   });
 
-  test(`${zone} ${agent}讨论：原生 ${Agent} 运行中与结束后续聊、独立历史及边界恢复`, async ({
+  test(`${zone} ${agent}讨论：原生 ${Agent} 运行中与结束后只读、独立历史及边界恢复`, async ({
     page,
   }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1100, height: 700 });
-    const exchanges: Exchange[] = [];
-    const childPages = new Map<string, ChildPage>();
+    const childPages = new Map<string, { request: ChildRead; transcript: ChildPage }>();
     let connection: string | undefined;
     let watchOther = false;
     let otherTarget: Subscribe | undefined;
@@ -309,19 +267,14 @@ for (const [zone, agent] of [
       (url) => url.pathname === "/ws",
       (client) => {
         const server = client.connectToServer();
-        const pending = new Map<number, ObservedCall>();
+        const pending = new Map<number, ChildRead>();
         client.onMessage((message) => {
           const rpc = rpcFrame(message);
           if (rpc?.tag === RequestType.Promise) {
-            if (rpc.method === "sendConversationSubagentTextV4") {
-              const [request] = deserialize(rpc.reader) as [ChildSend];
-              const exchange = { request };
-              pending.set(rpc.id, { kind: "send", exchange });
-              exchanges.push(exchange);
-              connection ??= client.url();
-            } else if (rpc.method === "conversationSubagentRowsRangeV4") {
+            if (rpc.method === "conversationSubagentRowsRangeV4") {
               const [request] = deserialize(rpc.reader) as [ChildRead];
-              pending.set(rpc.id, { kind: "read", request });
+              pending.set(rpc.id, request);
+              connection ??= client.url();
             } else if (rpc.method === "subscribeConversationV4" && watchOther) {
               [otherTarget] = deserialize(rpc.reader) as [Subscribe];
             }
@@ -335,17 +288,11 @@ for (const [zone, agent] of [
             rpc?.tag === ResponseType.PromiseError ||
             rpc?.tag === ResponseType.PromiseErrorObj
           ) {
-            const call = pending.get(rpc.id);
+            const request = pending.get(rpc.id);
             pending.delete(rpc.id);
-            if (call?.kind === "send") {
-              const data: unknown = deserialize(rpc.reader);
-              call.exchange.response =
-                rpc.tag === ResponseType.PromiseSuccess
-                  ? { kind: "ack", ack: webCommandAckSchema.parse(data) }
-                  : { kind: "rpcError", error: data };
-            } else if (call?.kind === "read" && rpc.tag === ResponseType.PromiseSuccess) {
+            if (request && rpc.tag === ResponseType.PromiseSuccess) {
               const transcript = deserialize(rpc.reader) as ChildPage | null;
-              if (transcript) childPages.set(call.request.agentId, transcript);
+              if (transcript) childPages.set(request.agentId, { request, transcript });
             }
           }
           client.send(message);
@@ -353,13 +300,9 @@ for (const [zone, agent] of [
       },
     );
 
-    const cwd = join(discussionWorkDirectory(zone, project), "agent-composer");
+    const cwd = join(discussionWorkDirectory(zone, project), "agent-history");
     await mkdir(join(cwd, ".omp"), { recursive: true });
-    // 这条原生续聊用例在同一轮额外发一次读请求；只在隔离测试项目内提高 Scan 的低默认预算。
-    await writeFile(
-      join(cwd, ".omp", "config.yml"),
-      scoutRoleConfig + (zone === "yellow" ? "task:\n  agentSoftRequestBudget:\n    scan: 8\n" : ""),
-    );
+    await writeFile(join(cwd, ".omp", "config.yml"), scoutRoleConfig);
     await startDiscussionProject(page, zone, project, {
       workDirectory: cwd,
       requirements: zone === "red" ? [targetIR, otherIR] : undefined,
@@ -385,16 +328,9 @@ for (const [zone, agent] of [
     const chip = (name: string) =>
       strip.getByRole("button", { name: new RegExp("^" + name + "(?: ·|$)") });
     const main = chip("主代理");
-    const firstRunning = chip(`${subagent} 1 · 执行中`);
     const first = chip(`${subagent} 1 · 已执行`);
     const secondRunning = chip(`${subagent} 2 · 执行中`);
     const secondDone = chip(`${subagent} 2 · 已执行`);
-    const childComposer = chat.workspace.getByRole("textbox", {
-      name: new RegExp(`^发给：${subagent} [12]$`),
-    });
-    const childSend = chat.workspace.getByRole("button", {
-      name: new RegExp(`^发送给${subagent} [12]$`),
-    });
     const line = (text: string) => chat.timeline.getByText(text, { exact: true });
     const userLine = (text: string) =>
       chat.timeline.locator("[data-v4-user-input-bubble]").getByText(text, { exact: true });
@@ -404,49 +340,19 @@ for (const [zone, agent] of [
       for (const [index, name] of names.entries())
         await expect(chips.nth(index)).toHaveAccessibleName(new RegExp("^" + name + "(?: ·|$)"));
     };
-    const expectChildInput = async (ordinal: number) => {
-      await expect(childComposer).toBeEditable();
-      await expect(childComposer).toHaveAccessibleName(`发给：${subagent} ${ordinal}`);
-      await expect(childSend).toHaveAccessibleName(`发送给${subagent} ${ordinal}`);
+    const expectReadOnly = async () => {
+      await expect(chat.workspace.getByRole("textbox")).toHaveCount(0);
+      await expect(chat.workspace.getByRole("button", { name: /^发送(?:给|$)/ })).toHaveCount(0);
       await expect(
-        chat.workspace
-          .locator("[data-composer-toolbar]:visible")
-          .getByText(`发给：${subagent} ${ordinal}`, { exact: true }),
-      ).toBeVisible();
-      await expect(chat.workspace.getByRole("button", { name: "添加", exact: true })).toBeHidden();
+        chat.workspace.getByRole("button", { name: "核对发送结果", exact: true }),
+      ).toHaveCount(0);
+      await expect(chat.workspace.getByRole("button", { name: "添加", exact: true })).toHaveCount(0);
       await expect(models.trigger).toHaveCount(0);
       await expect(chat.stop).toBeHidden();
       await expect(sessionStatusTrigger(chat.workspace)).toBeHidden();
     };
-    const submitChild = async (text: string, index: number, reply?: string) => {
-      await childSend.click();
-      await expect
-        .poll(() => exchanges[index]?.request.text, {
-          message: `浏览器发送实际 ${Agent} v4 请求`,
-        })
-        .toBe(text);
-      const exchange = exchanges[index]!;
-      const expectReceipt = async () => {
-        // 忙时提交后，原生接纳回执要等到子对话实际消费输入，而不是点击发送就返回。
-        await expect.poll(() => exchange.response, { timeout: 30_000 }).toBeDefined();
-        const response = exchange.response;
-        if (response?.kind !== "ack") {
-          throw new Error(`${Agent} v4 请求未返回命令回执：${JSON.stringify(response)}`);
-        }
-        expect(response.ack).toMatchObject({
-          status: "accepted",
-          commandId: exchange.request.commandId,
-        });
-        return response.ack;
-      };
-      const receipt = expectReceipt();
-      const [ack] = reply
-        ? await Promise.all([receipt, expect(line(reply)).toBeVisible({ timeout: 30_000 })])
-        : [await receipt];
-      await expect(childComposer).toBeEmpty();
-      if (reply) await expect(userLine(text)).toHaveCount(1);
-      return { request: exchange.request, ack };
-    };
+    const findChild = (callId: string) =>
+      [...childPages.values()].find(({ transcript }) => hasRead(transcript, callId));
 
     await expect(strip).toHaveCount(0);
     const dock = chat.workspace.locator("[data-v4-composer-dock]");
@@ -480,18 +386,16 @@ for (const [zone, agent] of [
       .toBeLessThanOrEqual(1);
     await expectOrder(["主代理", `${subagent} 2 · 执行中`, `${subagent} 1 · 已执行`]);
     await expect(main).toHaveAttribute("aria-pressed", "true");
-    const composerShell = chat.workspace.locator("[data-composer-shell]:visible");
-    const parentHeight = (await composerShell.boundingBox())!.height;
+    const statusPanel = page.locator('[data-slot="hover-card-content"]').filter({
+      hasText: "上下文容量",
+    });
+    const runningScouts = statusPanel.getByText("运行中的子代理", { exact: true });
+    await sessionStatusTrigger(chat.composerGroup).hover();
+    await expect(statusPanel).toBeVisible();
+    await expect(runningScouts.locator("xpath=following-sibling::*[1]")).toHaveText("1");
+    await page.keyboard.press("Escape");
     await secondRunning.click();
-    await expectChildInput(2);
-    for (const prefix of ["/", "@"]) {
-      await childComposer.fill("");
-      await childComposer.pressSequentially(prefix);
-      await expect(chat.workspace.locator(`[data-trigger="${prefix}"]`)).toHaveCount(0);
-      await expect(childComposer).toHaveText(prefix);
-    }
-    await childComposer.fill("");
-    await expect.poll(async () => (await composerShell.boundingBox())?.height).toBe(parentHeight);
+    await expectReadOnly();
     await expect(chat.timeline.getByText(secondAssignment)).toBeVisible();
     if (pendingProof) {
       const read = chat.timeline.locator('[data-tool-call-id="e2e-scout-read-second"]');
@@ -519,33 +423,21 @@ for (const [zone, agent] of [
     ).toBeVisible();
     await expect(secondRunning).toHaveAttribute("aria-pressed", "true");
     await expect(chat.timeline.getByText("已停止", { exact: true })).toHaveCount(0);
-    await expect
-      .poll(() =>
-        [...childPages.values()].some((history) => hasRead(history, "e2e-scout-read-second")),
-      )
-      .toBe(true);
-    const initialSecond = [...childPages.entries()].find(([, history]) =>
-      hasRead(history, "e2e-scout-read-second"),
-    )!;
-    // 恢复父会话的 smol 后，已启动的子代理仍使用其原模型并继续同一个原生会话。
+    await expect.poll(() => findChild("e2e-scout-read-second")).toBeDefined();
+    const initialSecond = findChild("e2e-scout-read-second")!;
+    await expect(line(firstReport)).toHaveCount(0);
+    await expect(userLine(prompt)).toHaveCount(0);
+    await expect(line(secondReport)).toHaveCount(1, { timeout: 30_000 });
+    await expect(secondDone).toHaveAttribute("aria-pressed", "true");
+    await expectOrder(["主代理", `${subagent} 2 · 已执行`, `${subagent} 1 · 已执行`]);
+    await expectReadOnly();
+
     await main.click();
+    // 恢复父会话的 smol 不应改写已分配原生会话记录中的模型。
     await models.trigger.click();
     await models.restore("smol", inheritedSmol);
     await models.close();
-    await expect(secondRunning).toContainText("zcode-child");
-    await secondRunning.click();
-    await childComposer.fill(runningFollowup);
-    await expect(secondRunning).toHaveAttribute("aria-pressed", "true");
-    await expect(line(secondReport)).toHaveCount(0);
-    await expect(line(firstReport)).toHaveCount(0);
-    await expect(userLine(prompt)).toHaveCount(0);
-    const running = await submitChild(runningFollowup, 0, runningReport);
-    expect(running.request.agentId).toBe(initialSecond[0]);
-    await expect(secondDone).toHaveAttribute("aria-pressed", "true");
-    await expectOrder(["主代理", `${subagent} 2 · 已执行`, `${subagent} 1 · 已执行`]);
-    await expectChildInput(2);
-
-    await main.click();
+    await expect(secondDone).toContainText("zcode-child");
     await expect(line(dispatch)).toHaveCount(1, { timeout: 30_000 });
     await expect(chat.stop).toBeHidden();
     const history = chat.timeline.getByTestId(new RegExp(`^${TID_CHAT_ASSISTANT_HISTORY_TRIGGER}`));
@@ -561,8 +453,11 @@ for (const [zone, agent] of [
     if ((await waitSummary.getAttribute("aria-expanded")) === "false") await waitSummary.click();
     await expect(wait.getByText(firstReport, { exact: false })).toBeVisible();
     await expect(wait.getByText(/ · 已完成$/)).toBeVisible();
-    await expect(userLine(runningFollowup)).toHaveCount(0);
-    await expect(line(runningReport)).toHaveCount(0);
+    await expect(line(secondReport)).toHaveCount(0);
+    await sessionStatusTrigger(chat.composerGroup).hover();
+    await expect(statusPanel).toBeVisible();
+    await expect(runningScouts).toHaveCount(0);
+    await page.keyboard.press("Escape");
     const draft = "这份草稿只属于当前讨论主代理。";
     await chat.composer.fill(draft);
     await first.click();
@@ -581,27 +476,23 @@ for (const [zone, agent] of [
     if ((await readSummary.getAttribute("aria-expanded")) === "false") await readSummary.click();
     await expect(firstRead.getByText(proof.trim())).toBeVisible();
 
-    await expect(userLine(runningFollowup)).toHaveCount(0);
-    await expect(line(runningReport)).toHaveCount(0);
+    await expectReadOnly();
+    await expect(line(secondReport)).toHaveCount(0);
     await expect(line(dispatch)).toHaveCount(0);
     await expect(originalDocument).toHaveAttribute("aria-selected", "true");
-    const initialFirst = [...childPages.entries()].find(([, history]) =>
-      hasRead(history, "e2e-scout-read"),
-    );
-    if (!initialFirst) throw new Error(`未收到首个 ${Agent} 的原生读取记录。`);
+    await expect.poll(() => findChild("e2e-scout-read")).toBeDefined();
+    const initialFirst = findChild("e2e-scout-read")!;
     await main.click();
-    await expect(childComposer).toBeHidden();
     await expect(chat.composer).toBeEditable();
     await expect(chat.composer).toHaveText(draft);
     await expect(sessionStatusTrigger(chat.composerGroup)).toBeVisible();
 
     await first.click();
-    await expectChildInput(1);
-    await childComposer.fill(`这份草稿只留在当前页面的 ${Agent}。`);
+    await expectReadOnly();
     await main.click();
     await expect(chat.composer).toHaveText(draft);
 
-    // 刷新只重读原生对话及会话配置，不恢复上一个页面的主、子草稿。
+    // 刷新重读原生历史，不恢复上一个页面的主草稿。
     await page.reload();
     await expect(main).toHaveAttribute("aria-pressed", "true");
     await expect(line(dispatch)).toHaveCount(1);
@@ -613,67 +504,18 @@ for (const [zone, agent] of [
     await models.choose("smol", "zcode-child");
     await models.close();
     await first.click();
-    await expectChildInput(1);
+    await expectReadOnly();
     await expect(line(firstReport)).toHaveCount(1);
-    await expect(childComposer).toBeEmpty();
-    await childComposer.fill(warmFollowup);
-    const warm = await submitChild(warmFollowup, 1);
-    expect(warm.request.agentId).toBe(initialFirst[0]);
-    expect(warm.request.sessionId).toBe(running.request.sessionId);
-    expect(warm.request.commandId).not.toBe(running.request.commandId);
-    await expect(firstRunning).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
-    // 保持主代理选中，避免所选子对话的独立轮询掩盖名册未更新。
-    await main.click();
-    await expectOrder(["主代理", `${subagent} 1 · 执行中`, `${subagent} 2 · 已执行`]);
-    const statusPanel = page.locator('[data-slot="hover-card-content"]').filter({
-      hasText: "上下文容量",
-    });
-    const runningScouts = statusPanel.getByText("运行中的子代理", { exact: true });
-    // 指针停在真实状态入口，避免代理结算时重排让指针落到其他提示控件。
-    await sessionStatusTrigger(chat.composerGroup).hover();
-    await expect(statusPanel).toBeVisible();
-    await expect(runningScouts.locator("xpath=following-sibling::*[1]")).toHaveText("1");
-    await expect(first).toBeVisible({ timeout: 30_000 });
-    await expectOrder(["主代理", `${subagent} 1 · 已执行`, `${subagent} 2 · 已执行`]);
-    await expect(main).toHaveAttribute("aria-pressed", "true");
-    await expect(statusPanel).toBeVisible();
-    await expect(runningScouts).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await first.click();
-    await expectChildInput(1);
-    await expect(line(warmReport)).toBeVisible();
-    await expect(userLine(warmFollowup)).toHaveCount(1);
-    await expect(line(firstReport)).toHaveCount(1);
-    await expect(userLine(runningFollowup)).toHaveCount(0);
-    const beforeControl = childPages.get(warm.request.agentId)?.rows.at(-1);
-    if (!beforeControl) throw new Error(`无法定位 ${Agent} 会话信息命令前的原生历史。`);
-    await childComposer.fill(localCommand);
-    const control = await submitChild(localCommand, 2);
-    expect(control.request.agentId).toBe(warm.request.agentId);
-    const localResult = control.ack.result;
-    if (localResult?.type !== "localCommand") throw new Error(`未收到 ${Agent} 本地命令回执。`);
-    expect(localResult.name).toBe("session");
-    expect(localResult.output).toMatch(safeSessionReport);
-    expect(localResult.output).not.toMatch(privateSessionFields);
-    const report = chat.timeline.getByText(safeSessionReport);
-    await expect(report).toBeVisible();
-    await expect(report).not.toContainText(privateSessionFields);
-    await expect(userLine(localCommand)).toHaveCount(0);
+    await expect(line(secondReport)).toHaveCount(0);
     await secondDone.click();
+    await expectReadOnly();
     await expect(chat.timeline.getByText(secondAssignment)).toBeVisible();
-    await expect(userLine(runningFollowup)).toHaveCount(1);
-    await expect(line(runningReport)).toHaveCount(1);
-    await expect(userLine(warmFollowup)).toHaveCount(0);
-    await expect(line(warmReport)).toHaveCount(0);
-    await expect(report).toHaveCount(0);
+    await expect(line(secondReport)).toHaveCount(1);
+    await expect(line(firstReport)).toHaveCount(0);
     await main.click();
     await expect(chat.composer).toHaveText(draft);
     await expect(line(dispatch)).toHaveCount(1);
-    for (const text of [runningFollowup, runningReport, warmFollowup, warmReport]) {
-      await expect(line(text)).toHaveCount(0);
-    }
-    await expect(report).toHaveCount(0);
-    await expect(userLine(localCommand)).toHaveCount(0);
+    await expect(line(secondReport)).toHaveCount(0);
 
     await chat.back.click();
     await showAllProjectRequirements(page);
@@ -689,69 +531,41 @@ for (const [zone, agent] of [
     await models.back(otherSmol);
     await models.close();
     await expect(strip).toHaveCount(0);
-    await expect(other.timeline.getByText(runningReport, { exact: true })).toHaveCount(0);
+    await expect(other.timeline.getByText(secondReport, { exact: true })).toHaveCount(0);
     if (!otherTarget || !connection) throw new Error("未捕获原生连接或另一真实 IR 的订阅目标。");
-    const { agentId, sessionId, workspacePath, workspaceIdentity } = running.request;
+    const { agentId, sessionId, workspacePath, workspaceIdentity } = initialSecond.request;
     expect(otherTarget.sessionId).not.toBe(sessionId);
     const target = { sessionId, workspacePath, workspaceIdentity };
     const lifetime = new AbortController();
     try {
       const url = new URL(connection);
+      url.searchParams.set("clientId", randomUUID());
       const aiReq = await openBusinessConversation(url, lifetime.signal);
-      const sent = [running, warm, control];
-      const results = sent.map(({ request, ack }) => ({
-        key: { sessionId, commandId: request.commandId },
-        result: ack,
-      }));
-      await expect(
-        aiReq.queryConversationCommandsV4({
-          workspacePath,
-          workspaceIdentity,
-          commands: results.map(({ key }) => key),
-        }),
-      ).resolves.toEqual({ results });
-      for (const exchange of sent) {
-        // Repeating the exact command identity retrieves the original decision, never another child turn.
-        await expect(aiReq.sendConversationSubagentTextV4(exchange.request)).resolves.toEqual(
-          exchange.ack,
-        );
-      }
-      for (const [exchange, baseline, tool] of [
-        [running, initialSecond[1], "e2e-scout-read-running-follow-up"],
-        [warm, initialFirst[1], "e2e-scout-read-finished-follow-up"],
+      const firstId = initialFirst.request.agentId;
+      expect(firstId).not.toBe(agentId);
+      for (const [initial, report, tool] of [
+        [initialFirst, firstReport, "e2e-scout-read"],
+        [initialSecond, secondReport, "e2e-scout-read-second"],
       ] as const) {
         const transcript = await aiReq.conversationSubagentRowsRangeV4({
           ...target,
-          agentId: exchange.request.agentId,
+          agentId: initial.request.agentId,
           limit: 50,
         });
-        expect(transcript?.atLogEpoch).toBe(baseline.atLogEpoch);
-        const matching = transcript?.rows.filter(
-          (row) => row.kind === "userInput" && row.text === exchange.request.text,
-        );
-        expect(matching).toMatchObject([{ origin: "realUser" }]);
+        expect(transcript?.atLogEpoch).toBe(initial.transcript.atLogEpoch);
+        expect(transcript?.status).toBe("success");
         expect(hasRead(transcript ?? undefined, tool)).toBe(true);
+        // 进度和最终报告可在同一条已完成回复中。
+        expect(transcript?.rows).toContainEqual(
+          expect.objectContaining({
+            kind: "assistantText",
+            state: "complete",
+            text: expect.stringContaining(report),
+          }),
+        );
       }
-      const localHistory = await aiReq.conversationSubagentRowsRangeV4({
-        ...target,
-        agentId: control.request.agentId,
-        limit: 50,
-      });
-      expect(localHistory?.atLogEpoch).toBe(initialFirst[1].atLogEpoch);
-      const localRows = localHistory?.rows.filter(({ rowId }) => rowId > beforeControl.rowId) ?? [];
-      expect(
-        localRows.flatMap((row) => (row.kind === "turnHeader" ? [row.executionKind] : [])),
-      ).toEqual(["controlOnly"]);
-      expect(
-        localRows.filter(
-          (row) => row.kind === "userInput" || row.kind === "toolCall" || row.kind === "reasoning",
-        ),
-      ).toHaveLength(0);
-      const outputs = localRows.flatMap((row) => (row.kind === "assistantText" ? [row.text] : []));
-      expect(outputs).toEqual([expect.stringMatching(safeSessionReport)]);
-      expect(outputs[0]).not.toMatch(privateSessionFields);
       const roster = await aiReq.listConversationSubagentsV4(target);
-      expect(roster.map(({ id }) => id)).toEqual([warm.request.agentId, running.request.agentId]);
+      expect(new Set(roster.map(({ id }) => id))).toEqual(new Set([firstId, agentId]));
       const parent = await aiReq.conversationRowsRangeV4({ ...target, limit: 100 });
       const originalInput = parent.rows.find(
         (row) => row.kind === "userInput" && row.text === prompt,
@@ -800,8 +614,7 @@ for (const [zone, agent] of [
       await expect(
         aiReq.conversationSubagentRowsRangeV4({ ...wrongIR, limit: 20 }),
       ).rejects.toThrow(/会话不存在或当前无法访问/);
-      await expectDeniedSend(aiReq, wrongIR, rejectedText);
-      // 同一个工号也不能从自由讨论通道读取或续写业务讨论的子对话。
+      // 同一个工号也不能从自由讨论通道读取业务讨论的子对话。
       const discussionUrl = new URL(url);
       const discussionClientId = randomUUID();
       discussionUrl.searchParams.set("clientId", discussionClientId);
@@ -810,7 +623,6 @@ for (const [zone, agent] of [
       await expect(
         freeDiscussion.conversationSubagentRowsRangeV4({ ...target, agentId, limit: 20 }),
       ).rejects.toThrow(/会话不存在或当前无法访问/);
-      await expectDeniedSend(freeDiscussion, { ...target, agentId }, rejectedText);
     } finally {
       lifetime.abort();
     }
@@ -822,14 +634,11 @@ for (const [zone, agent] of [
     await expect(line(dispatch)).toHaveCount(1);
     await expect(chat.composer).toHaveText(draft);
     await first.click();
-    await expect(userLine(warmFollowup)).toHaveCount(1);
-    await expect(line(warmReport)).toHaveCount(1);
-    await expect(report).toHaveCount(1);
+    await expectReadOnly();
+    await expect(line(firstReport)).toHaveCount(1);
     await secondDone.click();
-    await expect(userLine(runningFollowup)).toHaveCount(1);
-    await expect(line(runningReport)).toHaveCount(1);
-    await expect(line(rejectedText)).toHaveCount(0);
-    expect(exchanges).toHaveLength(3);
+    await expectReadOnly();
+    await expect(line(secondReport)).toHaveCount(1);
 
     // 拖窄时主代理与当前子代理均不离开可视区。
     await page.getByRole("switch", { name: "动效主题", exact: true }).click();
@@ -838,7 +647,7 @@ for (const [zone, agent] of [
       [1280, 800],
     ] as const) {
       await page.setViewportSize({ width, height });
-      await expectChildInput(2);
+      await expectReadOnly();
       const status = secondDone.getByText(/zcode-/);
       // 动效主题切换时按钮颜色正在过渡，读取稳定后的可见对比度。
       const contrast = () =>
@@ -1073,14 +882,11 @@ test(`黄区需求讨论：同一个 ${volumeYellow.Agent} 完成多批工具调
   const ended = chat.timeline.getByText(volumeReportEnd, { exact: true });
   await expect(running.getByText("执行中", { exact: true })).toBeVisible({ timeout: 15_000 });
   const shell = chat.workspace.locator("[data-composer-shell]:visible");
-  const geometry = () =>
-    shell.evaluate((element) => {
-      const { y, height } = element.getBoundingClientRect();
-      return { y: Math.round(y), height: Math.round(height) };
-    });
-  const parentGeometry = await geometry();
+  const timelineHeight = async () => (await chat.timeline.boundingBox())?.height ?? 0;
+  const parentHeight = await timelineHeight();
   await running.click();
-  await expect.poll(geometry).toEqual(parentGeometry);
+  await expect(shell).toHaveCount(0);
+  await expect.poll(timelineHeight).toBeGreaterThan(parentHeight);
   await expect(started).toBeVisible();
   await expect(waiting).toBeVisible();
   await expect(ended).toBeHidden();
@@ -1098,9 +904,11 @@ test(`黄区需求讨论：同一个 ${volumeYellow.Agent} 完成多批工具调
   for (const width of [1100, 1280]) {
     await page.setViewportSize({ width, height: width === 1100 ? 700 : 800 });
     await main.click();
-    const parent = await geometry();
+    await expect(shell).toBeVisible();
+    const parent = await timelineHeight();
     await completed.click();
-    await expect.poll(geometry).toEqual(parent);
+    await expect(shell).toHaveCount(0);
+    await expect.poll(timelineHeight).toBeGreaterThan(parent);
   }
 
   if (!connection || !target) throw new Error("未观察到需求讨论的原生订阅。");
@@ -1183,7 +991,7 @@ test(`红区方案讨论：主代理回复后保持 ${volumeRed.Agent} 后台状
 });
 
 const lifecycle = scenario("yellow");
-test(`黄区需求讨论：查看、发送与停止子代理显示原生结果`, async ({ page }) => {
+test(`黄区需求讨论：主代理查看、发消息与停止子代理显示原生工具结果`, async ({ page }) => {
   const { proof, proofFile, lifecyclePrompt } = lifecycle;
   test.setTimeout(90_000);
   const zone = "yellow";

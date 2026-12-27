@@ -5,13 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { setServiceLogWriter } from "@zcode/services/logger";
 import {
   OmpSubagents,
-  OmpSubagentUnavailable,
   type OmpSubagentTarget,
 } from "../../../packages/server/src/production/omp-subagents.js";
 import { sameJournal } from "../../../packages/server/src/production/omp-child-journal.js";
 import type {
   OmpAgentRef,
-  OmpEvent,
   OmpSubagentEventBus,
 } from "../../../packages/server/src/production/omp-native-events.js";
 import type {
@@ -58,8 +56,6 @@ interface FakeManagerState {
   header: { id: string; cwd?: string; parentSession?: string } | null;
   entries: unknown[];
   branch: unknown[];
-  leafId: string | null;
-  leafEntry: { type: string; customType?: string; parentId: string | null } | undefined;
   closeImpl?: (() => Promise<void>) | undefined;
   buildMessages?: unknown[] | undefined;
   buildImpl?: (() => { messages: never[] }) | undefined;
@@ -78,8 +74,6 @@ function makeManager(state: FakeManagerState): FakeManager {
     getHeader: () => fm.header,
     getEntries: () => fm.entries,
     getBranchView: () => fm.branch,
-    getLeafId: () => fm.leafId,
-    getLeafEntry: () => fm.leafEntry,
     flush: async () => {
       fm.flushCalls++;
       await fm.flushImpl?.();
@@ -153,25 +147,18 @@ function makeRef(over: Partial<OmpAgentRef> & { id: string }): OmpAgentRef {
 
 interface FakeSessionState {
   session: Session;
-  manager: FakeManager;
   dispose: ReturnType<typeof vi.fn>;
-  promptSubagent: ReturnType<typeof vi.fn>;
   wakeListeners: Array<() => void>;
   jobs: Map<string, unknown>;
-  setClientBridge: ReturnType<typeof vi.fn>;
 }
-function makeSession(manager: FakeManager, over: { prompt?: boolean } = {}): FakeSessionState {
+function makeSession(manager: FakeManager): FakeSessionState {
   const dispose: ReturnType<typeof vi.fn> = vi.fn(async () => {});
-  const promptSubagent: ReturnType<typeof vi.fn> = vi.fn(async (_id: string, _text: string) => true);
-  const setClientBridge: ReturnType<typeof vi.fn> = vi.fn();
   const wakeListeners: Array<() => void> = [];
   const jobs = new Map<string, unknown>();
   const session = {
     instanceKey: "inst-1",
     isDisposed: false,
     sessionManager: manager.manager,
-    promptSubagent: over.prompt === false ? undefined : promptSubagent,
-    setClientBridge,
     dispose,
     hasPendingWake: false,
     hasUnsettledAsyncJobTree: () => false,
@@ -192,12 +179,9 @@ function makeSession(manager: FakeManager, over: { prompt?: boolean } = {}): Fak
   } as unknown as Session & Record<string, unknown>;
   return {
     session: session as Session,
-    manager,
     dispose,
-    promptSubagent,
     wakeListeners,
     jobs,
-    setClientBridge,
   };
 }
 
@@ -296,8 +280,6 @@ function trackHarness(over: { withRegistry?: boolean } = {}) {
       header: { id: "native-1", cwd: "/work" },
       entries: [],
       branch: [],
-      leafId: "leaf-1",
-      leafEntry: undefined,
     });
     const sess = makeSession(manager);
     const busH = fakeBus();
@@ -320,7 +302,7 @@ function trackHarness(over: { withRegistry?: boolean } = {}) {
 }
 
 describe("OmpSubagents.trackOwner 门禁与注册", () => {
-  it("缺少 bus/file/nativeId/transcriptParent 或聊天无 promptSubagent 时不注册", async () => {
+  it("缺少 bus/file/nativeId/transcriptParent 时不注册", async () => {
     const h = await trackHarness();
     const turn = makeTurn();
     expect(h.subs.trackOwner(turn, h.sess.session, undefined, h.file, "native-1")).toBeUndefined();
@@ -339,20 +321,15 @@ describe("OmpSubagents.trackOwner 门禁与注册", () => {
         "native-1",
       ),
     ).toBeUndefined();
-    const noPrompt = makeSession(h.manager, { prompt: false });
-    expect(
-      h.subs.trackOwner(turn, noPrompt.session, h.busH.bus as never, h.file, "native-1"),
-    ).toBeUndefined();
     expect(h.subs.getOwner("key-1")).toBeUndefined();
   });
 
-  it("aireq 文档模式（workMode 已定）免 promptSubagent 且建立 scouts 映射；detach 退订全部", async () => {
+  it("aireq 文档模式建立 scouts 映射；detach 退订全部", async () => {
     const h = await trackHarness();
-    const sessNoPrompt = makeSession(h.manager, { prompt: false });
     const turn = makeTurn({ scope: "aireq", workMode: "requirements" });
     const owner = h.subs.trackOwner(
       turn,
-      sessNoPrompt.session,
+      h.sess.session,
       h.busH.bus as never,
       h.file,
       "native-1",
@@ -363,7 +340,6 @@ describe("OmpSubagents.trackOwner 门禁与注册", () => {
     expect(owner!.active).toBe(true);
     expect(owner!.sessionId).toBe("sess-1");
     expect(owner!.turnId).toBe("turn-1");
-    expect(owner!.pendingChildren).toBeInstanceOf(Map);
     expect(h.subs.getOwner("key-1")).toBe(owner);
     const offCount = h.busH.offs.length;
     owner!.detach();
@@ -705,7 +681,7 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
     expect(h.subs.getOwner("key-1")).toBe(owner);
   });
 
-  it("unusedOnly 保留正在核对回执的子代理，会话确实空闲后并发释放只执行一次", async () => {
+  it("unusedOnly 保留活跃会话，会话空闲后并发释放只执行一次", async () => {
     const h = await trackHarness();
     const owner = h.subs.trackOwner(
       makeTurn(),
@@ -719,15 +695,7 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
     expect(owner.closing).toBeUndefined();
     expect(h.subs.getOwner("key-1")).toBe(owner);
 
-    const gone = vi.fn();
-    owner.pendingChildren.set("w1", gone);
     owner.active = false;
-    await h.subs.disposeOwner("key-1", owner, true);
-    expect(owner.closing).toBeUndefined();
-    expect(h.sess.dispose).not.toHaveBeenCalled();
-    expect(gone).not.toHaveBeenCalled();
-
-    owner.pendingChildren.delete("w1");
     const p1 = h.subs.disposeOwner("key-1", owner, true);
     const p2 = h.subs.disposeOwner("key-1", owner, true);
     await Promise.all([p1, p2]);
@@ -848,7 +816,7 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
     expect(h2.subs.getOwner("key-1")).toBe(owner2);
   });
 
-  it("finishTurn：文档模式 scout 子会话仍在时 keepWarm；回调按工作状态判定", async () => {
+  it("finishTurn：文档模式保留实际运行的 scout，停止后可释放", async () => {
     const h = await trackHarness();
     const owner = h.subs.trackOwner(
       makeTurn({ scope: "aireq", workMode: "requirements" }),
@@ -866,12 +834,13 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
       agent: "scout",
     };
     owner.scouts!.set("s1", scout);
+    const child = { messages: [], isStreaming: true };
     h.reg.refs.set(
       "s1",
       makeRef({
         id: "s1",
         sessionFile: join(h.file.slice(0, -".jsonl".length), "s1.jsonl"),
-        session: { messages: [], isStreaming: false } as never,
+        session: child,
       }),
     );
     const keepWarm = vi.fn((_release: () => Promise<void>, _hasWork: () => boolean) => {});
@@ -879,10 +848,12 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
     await h.subs.finishTurn("key-1", owner, true);
     expect(keepWarm).toHaveBeenCalled();
     expect(h.sess.dispose).not.toHaveBeenCalled();
-    const hasWork = keepWarm.mock.calls[0]![1] as () => boolean;
-    expect(hasWork()).toBe(false);
-    (h.sess.session as unknown as { hasPendingWake: boolean }).hasPendingWake = true;
+    const [release, hasWork] = keepWarm.mock.calls[0]!;
     expect(hasWork()).toBe(true);
+    child.isStreaming = false;
+    expect(hasWork()).toBe(false);
+    await release();
+    expect(h.sess.dispose).toHaveBeenCalledTimes(1);
   });
 
   it("停止自由讨论的前台回复不取消仍在运行的后台作业", async () => {
@@ -903,7 +874,7 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
     expect(h.sess.dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("finishTurn：chat 中父会话在用且子会话可恢复时保活；否则释放", async () => {
+  it("finishTurn：chat 不为闲置子会话保留父会话写者", async () => {
     const h = await trackHarness();
     const turn = makeTurn({ isParentInUse: () => true });
     const owner = h.subs.trackOwner(turn, h.sess.session, h.busH.bus as never, h.file, "native-1")!;
@@ -914,11 +885,7 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
       status: "parked",
     });
     h.reg.refs.set("w1", childSession);
-    await h.subs.finishTurn("key-1", owner, false);
-    expect(h.sess.dispose).not.toHaveBeenCalled();
-    // 子引用消失后再次 finish 则释放
-    h.reg.refs.delete("w1");
-    await h.subs.finishTurn("key-1", owner, false);
+    await h.subs.finishTurn("key-1", owner, true);
     expect(h.sess.dispose).toHaveBeenCalledTimes(1);
   });
 
@@ -931,8 +898,6 @@ describe("disposeOwner / finishTurn / releaseUnusedParent", () => {
       header: { id: "native-1" },
       entries: [],
       branch: [],
-      leafId: null,
-      leafEntry: undefined,
     });
     const sess = makeSession(manager);
     const busH = fakeBus();
@@ -1280,7 +1245,11 @@ describe("归属恢复", () => {
 
   it("自由讨论恢复原生登记的工作者，但不串用别的根日志或父实例", async () => {
     const fx = await journalFixture();
-    journalRef(fx);
+    const messages = [{ role: "assistant", model: "restored-model" }];
+    journalRef(fx, {
+      status: "running",
+      session: { messages },
+    });
     for (const ref of [
       makeRef({ id: "other-root", sessionFile: fx.childFile, history: { rootSessionId: "foreign" } }),
       makeRef({ id: "other-instance", sessionFile: fx.childFile, parentSessionKey: "foreign" }),
@@ -1296,11 +1265,11 @@ describe("归属恢复", () => {
           journal: { file: fx.parentFile, nativeId: "parent-1" },
         }),
       ),
-    ).resolves.toMatchObject({ canSend: true });
+    ).resolves.toEqual({ status: "running", actualModel: "restored-model" });
   });
 });
 
-// ---------- 子日志夹具（capability / transcript / send） ----------
+// ---------- 子日志夹具（capability / transcript） ----------
 
 async function journalFixture(scope: "discussion" | "aireq" = "discussion") {
   const root = await tempDir("sub-journal-");
@@ -1316,16 +1285,12 @@ async function journalFixture(scope: "discussion" | "aireq" = "discussion") {
     header: { id: "parent-1" },
     entries: [],
     branch: [],
-    leafId: "pleaf",
-    leafEntry: undefined,
   });
   const childMgr = makeManager({
     file: childFile,
     header: { id: "child-session-1", parentSession: "parent-1" },
     entries: [{ type: "session_init", parentToolCallId: "call-1" }],
     branch: [{ id: "leaf-1", type: "message", message: { role: "assistant", model: "cap-model" } }],
-    leafId: "leaf-1",
-    leafEntry: undefined,
     buildMessages: [
       { role: "user", content: "问题", timestamp: 1_700_000_000_000 },
       {
@@ -1351,8 +1316,6 @@ async function journalFixture(scope: "discussion" | "aireq" = "discussion") {
     header: { id: "parent-1", cwd: "/work" },
     entries: [],
     branch: [],
-    leafId: "pleaf",
-    leafEntry: undefined,
   });
   const sess = makeSession(sessManager);
   const busH = fakeBus();
@@ -1420,7 +1383,7 @@ function journalRef(
     id: "w1",
     sessionFile: fx.childFile,
     history: { rootSessionId: "parent-1" },
-    session: { messages: [], isStreaming: false, sessionFile: fx.childFile } as never,
+    session: { messages: [], isStreaming: false },
     status: "parked",
     ...over,
   });
@@ -1429,7 +1392,7 @@ function journalRef(
 }
 
 describe("subagentCapability", () => {
-  it("worker 分支（无 parentToolCallId）：可发送、状态与实际模型齐备", async () => {
+  it("worker 分支（无 parentToolCallId）返回状态和实际模型", async () => {
     const fx = await journalFixture();
     const { owner } = await trackedJournalOwner(fx);
     owner.children.set("w1", { status: "success" });
@@ -1445,7 +1408,6 @@ describe("subagentCapability", () => {
       journal: { file: fx.parentFile, nativeId: "parent-1" },
     });
     await expect(fx.subs.subagentCapability(target)).resolves.toEqual({
-      canSend: true,
       status: "success",
       actualModel: "worker-model",
     });
@@ -1466,7 +1428,6 @@ describe("subagentCapability", () => {
     const out = await fx.subs.subagentCapability(target);
     expect(out.actualModel).toBe("stream-model");
     expect(out.status).toBe("running");
-    expect(out.canSend).toBe(true);
   });
 
   it.each([
@@ -1483,7 +1444,7 @@ describe("subagentCapability", () => {
       journal: { file: fx.parentFile, nativeId: "parent-1" },
       ...(patch as Partial<OmpSubagentTarget>),
     });
-    await expect(fx.subs.subagentCapability(target)).resolves.toEqual({ canSend: false });
+    await expect(fx.subs.subagentCapability(target)).resolves.toEqual({});
   });
 
   it("worker 分支：journal 文件路径不一致或 ref 文件不属父目录时拒绝（不打开日志）", async () => {
@@ -1495,33 +1456,27 @@ describe("subagentCapability", () => {
       parentToolCallId: undefined,
       journal: { file: join(fx.root, "别的.jsonl") },
     });
-    await expect(fx.subs.subagentCapability(wrongFile)).resolves.toEqual({ canSend: false });
+    await expect(fx.subs.subagentCapability(wrongFile)).resolves.toEqual({});
     journalRef(fx, { sessionFile: join(fx.root, "elsewhere.jsonl") });
     const rightFile = targetOf({ parentToolCallId: undefined, journal: { file: fx.parentFile } });
-    await expect(fx.subs.subagentCapability(rightFile)).resolves.toEqual({ canSend: false });
+    await expect(fx.subs.subagentCapability(rightFile)).resolves.toEqual({});
     expect(fx.open).not.toHaveBeenCalled();
   });
 
-  it("worker 分支：父日志身份变更时拒绝；终止/只读子仍报告状态与模型但 canSend=false", async () => {
+  it("worker 分支：保留已结束任务的记录状态，父日志身份变更时拒绝", async () => {
     const fx = await journalFixture();
     const { owner } = await trackedJournalOwner(fx);
     owner.children.set("w1", { status: "success" });
     journalRef(fx, { status: "aborted" });
     const target = targetOf({ parentToolCallId: undefined, journal: { file: fx.parentFile } });
     const abortedOut = await fx.subs.subagentCapability(target);
-    expect(abortedOut.canSend).toBe(false);
     expect(abortedOut.status).toBe("success");
     // 父 header 变更
     fx.sessManager.header = { id: "别人" };
-    await expect(fx.subs.subagentCapability(target)).resolves.toEqual({ canSend: false });
-    fx.sessManager.header = { id: "parent-1" };
-    // 只读历史
-    journalRef(fx, { history: { rootSessionId: "parent-1", readOnly: true } });
-    const roOut = await fx.subs.subagentCapability(target);
-    expect(roOut.canSend).toBe(false);
+    await expect(fx.subs.subagentCapability(target)).resolves.toEqual({});
   });
 
-  it("日志分支（有 parentToolCallId）：核实身份后返回能力、状态、模型并关闭子日志", async () => {
+  it("日志分支（有 parentToolCallId）：核实身份后返回状态、模型并关闭子日志", async () => {
     const fx = await journalFixture();
     const { owner } = await trackedJournalOwner(fx);
     owner.children.set("w1", { parentToolCallId: "call-1", status: "success" });
@@ -1530,42 +1485,34 @@ describe("subagentCapability", () => {
     const target = targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } });
     await expect(fx.subs.subagentCapability(target)).resolves.toEqual({
       actualModel: "cap-model",
-      canSend: true,
       status: "success",
     });
     expect(fx.childMgr.closed).toBe(before + 1);
   });
 
-  it("日志分支：可恢复的闲置 task 不虚构运行状态，失去 live 实例时不再可发", async () => {
+  it("日志分支：闲置 task 不虚构运行状态", async () => {
     const fx = await journalFixture();
     const { owner } = await trackedJournalOwner(fx);
     owner.children.set("w1", { parentToolCallId: "call-1" });
     const target = targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } });
     journalRef(fx, { status: "idle" });
     expect(await fx.subs.subagentCapability(target)).toEqual({
-      canSend: true,
-      actualModel: "cap-model",
-    });
-    journalRef(fx, { status: "idle", session: null });
-    expect(await fx.subs.subagentCapability(target)).toEqual({
-      canSend: false,
       actualModel: "cap-model",
     });
   });
 
-  it("日志分支：无已分配 owner 时仅返回模型；子日志缺失时纯 canSend=false", async () => {
+  it("日志分支：无已分配 owner 时仅返回模型；子日志缺失时无状态或模型", async () => {
     const fx = await journalFixture();
     journalRef(fx);
     const target = targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } });
     await expect(fx.subs.subagentCapability(target)).resolves.toEqual({
-      canSend: false,
       actualModel: "cap-model",
     });
     const missing = targetOf({
       agentId: "missing1",
       journal: { file: fx.parentFile, nativeId: "parent-1" },
     });
-    await expect(fx.subs.subagentCapability(missing)).resolves.toEqual({ canSend: false });
+    await expect(fx.subs.subagentCapability(missing)).resolves.toEqual({});
   });
 
   it("日志分支：ref 文件与日志身份不符时视为未解析（仍带模型）", async () => {
@@ -1577,12 +1524,11 @@ describe("subagentCapability", () => {
     journalRef(fx, { sessionFile: otherFile });
     const target = targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } });
     await expect(fx.subs.subagentCapability(target)).resolves.toEqual({
-      canSend: false,
       actualModel: "cap-model",
     });
   });
 
-  it("日志分支 scout：父日志需 spawn 记录，运行中记录投影为 unknown 且只读不挡发送", async () => {
+  it("日志分支 scout：有 spawn 记录但没有实际运行时返回 unknown 和实际模型", async () => {
     const fx = await journalFixture("aireq");
     fx.parentMgr.entries = [spawnEntry("w1", { parentSessionId: "parent-1" })];
     const { owner } = await trackedJournalOwner(fx, { scope: "aireq", workMode: "requirements" });
@@ -1594,7 +1540,7 @@ describe("subagentCapability", () => {
       nativeId: "parent-1",
       agent: "scout",
     });
-    journalRef(fx, { history: { rootSessionId: "parent-1", readOnly: true } });
+    journalRef(fx);
     const target = targetOf({
       scope: "aireq",
       scout: true,
@@ -1602,7 +1548,6 @@ describe("subagentCapability", () => {
     });
     const out = await fx.subs.subagentCapability(target);
     expect(out.status).toBe("unknown");
-    expect(out.canSend).toBe(true);
     expect(out.actualModel).toBe("cap-model");
   });
 });
@@ -1653,7 +1598,6 @@ describe("readSubagentTranscript", () => {
       session: {
         messages: [],
         isStreaming: true,
-        sessionFile: fx.childFile,
         agent: { state: { streamMessage: null, pendingToolCalls: new Set() } },
         buildTranscriptSessionContext: () => ({
           messages: [
@@ -1674,372 +1618,5 @@ describe("readSubagentTranscript", () => {
     expect(out!.live).toBe(true);
     expect(fx.childMgr.buildCalls.length).toBe(callsBefore);
     expect(out!.rows.some((r) => (r as { text?: string }).text === "实时回答")).toBe(true);
-  });
-});
-
-describe("sendSubagentText", () => {
-  const inputFake = () => ({
-    onAdmitted: vi.fn(),
-    onUndelivered: vi.fn(),
-    onChanged: vi.fn(),
-    assertWritable: vi.fn(),
-  });
-  const submittedFrame = (id: string, text: string) => ({
-    id,
-    event: {
-      type: "message_end",
-      message: { role: "user", attribution: "user", timestamp: Date.now(), content: text },
-    },
-  });
-
-  it("assertWritable 首检抛错时原样传播且不打开日志", async () => {
-    const fx = await journalFixture();
-    const inp = inputFake();
-    inp.assertWritable.mockImplementationOnce(() => {
-      throw new Error("read only");
-    });
-    await expect(
-      fx.subs.sendSubagentText(targetOf({ journal: { file: fx.parentFile } }), "hi", inp as never),
-    ).rejects.toThrow("read only");
-    expect(fx.open).not.toHaveBeenCalled();
-  });
-
-  it("无已分配 owner / 无 bus / pending 中 / 已终止时均以不可用拒绝", async () => {
-    const fx = await journalFixture();
-    const target = targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } });
-    await expect(
-      fx.subs.sendSubagentText(target, "hi", inputFake() as never),
-    ).rejects.toBeInstanceOf(OmpSubagentUnavailable);
-
-    const { owner } = await trackedJournalOwner(fx);
-    owner.children.set("w1", { parentToolCallId: "call-1", status: "success" });
-    journalRef(fx);
-    owner.bus = undefined;
-    await expect(
-      fx.subs.sendSubagentText(target, "hi", inputFake() as never),
-    ).rejects.toBeInstanceOf(OmpSubagentUnavailable);
-    owner.bus = fx.busH.bus as never;
-    owner.pendingChildren.set("w1", () => {});
-    await expect(
-      fx.subs.sendSubagentText(target, "hi", inputFake() as never),
-    ).rejects.toBeInstanceOf(OmpSubagentUnavailable);
-    owner.pendingChildren.delete("w1");
-    journalRef(fx, { status: "aborted" });
-    await expect(
-      fx.subs.sendSubagentText(target, "hi", inputFake() as never),
-    ).rejects.toBeInstanceOf(OmpSubagentUnavailable);
-  });
-
-  it("二次 assertWritable 抛错时传播且不调用 promptSubagent", async () => {
-    const fx = await journalFixture();
-    const { owner } = await trackedJournalOwner(fx);
-    owner.children.set("w1", { parentToolCallId: "call-1" });
-    journalRef(fx);
-    const inp = inputFake();
-    inp.assertWritable
-      .mockImplementationOnce(() => {})
-      .mockImplementationOnce(() => {
-        throw new Error("became readonly");
-      });
-    await expect(
-      fx.subs.sendSubagentText(
-        targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } }),
-        "hi",
-        inp as never,
-      ),
-    ).rejects.toThrow("became readonly");
-    expect(fx.sess.promptSubagent).not.toHaveBeenCalled();
-  });
-
-  it("普通文本经事件通道确认接纳并调用 promptSubagent(agentId, text)", async () => {
-    const fx = await journalFixture();
-    const { owner } = await trackedJournalOwner(fx);
-    owner.children.set("w1", { parentToolCallId: "call-1" }); // status undefined → liveTask
-    journalRef(fx, { status: "running" });
-    const inp = inputFake();
-    fx.sess.promptSubagent.mockImplementationOnce(() => {
-      fx.busH.emit("task:subagent:event", submittedFrame("other", "继续"));
-      expect(inp.onAdmitted).not.toHaveBeenCalled();
-      fx.busH.emit("task:subagent:event", submittedFrame("w1", "继续"));
-      return Promise.resolve(true);
-    });
-    await expect(
-      fx.subs.sendSubagentText(
-        targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } }),
-        "继续",
-        inp,
-      ),
-    ).resolves.toBeUndefined();
-    expect(fx.sess.promptSubagent).toHaveBeenCalledWith("w1", "继续");
-    expect(inp.onAdmitted).toHaveBeenCalledTimes(1);
-    expect(inp.onAdmitted).toHaveBeenCalledWith(undefined);
-    expect(owner.pendingChildren.has("w1")).toBe(false);
-  });
-
-  it("liveTask 取消后以 journal admission 证明投递：不匹配帧忽略、匹配后接纳", async () => {
-    const fx = await journalFixture();
-    const { owner } = await trackedJournalOwner(fx);
-    owner.children.set("w1", { parentToolCallId: "call-1" });
-    journalRef(fx, { status: "running" });
-    const message = { role: "user", attribution: "user", timestamp: 0, content: "目标" };
-    fx.childMgr.branch = [
-      { id: "leaf-1", type: "message", message: { role: "assistant", content: "旧" } },
-      { id: "m2", type: "message", message },
-    ];
-    const inp = inputFake();
-    fx.sess.promptSubagent.mockImplementationOnce(() => {
-      message.timestamp = Date.now();
-      fx.busH.emit("task:subagent:lifecycle", {
-        id: "w1",
-        parentToolCallId: "错",
-        status: "completed",
-        sessionFile: fx.childFile,
-      });
-      fx.busH.emit("task:subagent:lifecycle", {
-        id: "w1",
-        parentToolCallId: "call-1",
-        status: "completed",
-        sessionFile: "/elsewhere.jsonl",
-      });
-      fx.busH.emit("task:subagent:lifecycle", {
-        id: "w1",
-        parentToolCallId: "call-1",
-        status: "aborted",
-        sessionFile: fx.childFile,
-      });
-      return Promise.resolve(true);
-    });
-    await expect(
-      fx.subs.sendSubagentText(
-        targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } }),
-        "目标",
-        inp,
-      ),
-    ).resolves.toBeUndefined();
-    expect(inp.onAdmitted).toHaveBeenCalledTimes(1);
-  });
-
-  it("liveTask 取消且 journal 无 admission 记录时以未确认拒绝", async () => {
-    const fx = await journalFixture();
-    const { owner } = await trackedJournalOwner(fx);
-    owner.children.set("w1", { parentToolCallId: "call-1" });
-    journalRef(fx, { status: "running" });
-    fx.childMgr.branch = [{ id: "leaf-1", type: "message", message: { role: "assistant" } }];
-    const inp = inputFake();
-    fx.sess.promptSubagent.mockImplementationOnce(() => {
-      fx.busH.emit("task:subagent:lifecycle", {
-        id: "w1",
-        parentToolCallId: "call-1",
-        status: "aborted",
-        sessionFile: fx.childFile,
-      });
-      return Promise.resolve(true);
-    });
-    await expect(
-      fx.subs.sendSubagentText(
-        targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } }),
-        "目标",
-        inp,
-      ),
-    ).rejects.toThrow("无法确认");
-    expect(inp.onAdmitted).not.toHaveBeenCalled();
-  });
-
-  it.each(["截断原分支", "替换子日志"])(
-    "取消期间%s，拒绝用其他分支中的同文消息冒充回执",
-    async (change) => {
-      const fx = await journalFixture();
-      const { owner } = await trackedJournalOwner(fx);
-      owner.children.set("w1", { parentToolCallId: "call-1" });
-      journalRef(fx, { status: "running" });
-      const input = inputFake();
-      fx.sess.promptSubagent.mockImplementationOnce(() => {
-        if (change === "替换子日志") fx.childMgr.header = { id: "foreign" };
-        const before = change === "截断原分支" ? [] : fx.childMgr.branch;
-        fx.childMgr.branch = [
-          ...before,
-          {
-            id: "receipt",
-            type: "message",
-            message: { role: "user", attribution: "user", timestamp: Date.now(), content: "目标" },
-          },
-        ];
-        fx.busH.emit("task:subagent:lifecycle", {
-          id: "w1",
-          parentToolCallId: "call-1",
-          status: "aborted",
-          sessionFile: fx.childFile,
-        });
-        return Promise.resolve(true);
-      });
-      await expect(
-        fx.subs.sendSubagentText(targetOf({ journal: { file: fx.parentFile } }), "目标", input),
-      ).rejects.toThrow("无法确认");
-      expect(input.onAdmitted).not.toHaveBeenCalled();
-      expect(owner.pendingChildren.has("w1")).toBe(false);
-    },
-  );
-
-  it("本地输出从归属正确的本地订阅返回，异步完成后解除订阅", async () => {
-    const fx = await journalFixture();
-    const { owner } = await trackedJournalOwner(fx);
-    owner.children.set("w1", { parentToolCallId: "call-1", status: "success" });
-    let receive: ((event: OmpEvent) => void) | undefined;
-    const unsubscribe = vi.fn();
-    journalRef(fx, {
-      session: {
-        messages: [],
-        sessionFile: fx.childFile,
-        subscribe(listener) {
-          receive = listener;
-          return unsubscribe;
-        },
-      },
-    });
-    fx.sess.promptSubagent.mockImplementationOnce(() => {
-      receive?.({
-        type: "message_end",
-        message: {
-          role: "custom",
-          customType: "slash-command-output",
-          display: true,
-          excludeFromContext: true,
-          timestamp: Date.now(),
-          content: "Session: /x\nTitle: t\nCWD: /w\nFast tier: off",
-        },
-      });
-      return Promise.resolve(false);
-    });
-    const input = inputFake();
-    await expect(
-      fx.subs.sendSubagentText(targetOf({ journal: { file: fx.parentFile } }), "/session", input),
-    ).resolves.toBeUndefined();
-    expect(input.onAdmitted).toHaveBeenCalledWith({
-      type: "localCommand",
-      name: "session",
-      output: "Fast tier: off",
-    });
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
-  });
-
-  it("投递前无法关闭只读日志时，不发送且记录诊断", async () => {
-    const fx = await journalFixture();
-    const { owner } = await trackedJournalOwner(fx);
-    owner.children.set("w1", { parentToolCallId: "call-1" });
-    journalRef(fx);
-    fx.childMgr.closeImpl = async () => {
-      throw Object.assign(new Error("file locked"), { code: "EBUSY" });
-    };
-    const input = inputFake();
-    await expect(
-      fx.subs.sendSubagentText(targetOf({ journal: { file: fx.parentFile } }), "目标", input),
-    ).rejects.toBeInstanceOf(OmpSubagentUnavailable);
-    expect(fx.sess.promptSubagent).not.toHaveBeenCalled();
-    expect(input.onAdmitted).not.toHaveBeenCalled();
-    expect(logs).toContainEqual(
-      expect.objectContaining({
-        details: expect.objectContaining({
-          stage: "close-delivery-journal",
-          error: expect.objectContaining({ code: "EBUSY" }),
-        }),
-      }),
-    );
-  });
-
-  it("本地命令经 journal 追加输出接纳（公开过滤），且仅在身份匹配时读盘", async () => {
-    const fx = await journalFixture();
-    const { owner } = await trackedJournalOwner(fx);
-    owner.children.set("w1", { parentToolCallId: "call-1", status: "success" });
-    journalRef(fx);
-    fx.sess.promptSubagent.mockResolvedValue(false);
-    fx.childMgr.branch = [
-      { id: "leaf-1", type: "message", message: { role: "assistant" } },
-      {
-        id: "m2",
-        type: "custom_message",
-        customType: "slash-command-output",
-        display: true,
-        excludeFromContext: true,
-        content: "Session: /x\nTitle: t\nCWD: /w\nFast tier: off\nComputer use: enabled",
-      },
-    ];
-    const inp = inputFake();
-    await expect(
-      fx.subs.sendSubagentText(
-        targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } }),
-        "/session",
-        inp as never,
-      ),
-    ).resolves.toBeUndefined();
-    expect(inp.onAdmitted).toHaveBeenCalledWith({
-      type: "localCommand",
-      name: "session",
-      output: "Fast tier: off\nComputer use: enabled",
-    });
-  });
-
-  it("本地命令身份漂移（ref 会话文件被替换）时不读输出并以未确认拒绝", async () => {
-    const fx = await journalFixture();
-    const { owner } = await trackedJournalOwner(fx);
-    owner.children.set("w1", { parentToolCallId: "call-1", status: "success" });
-    const ref = journalRef(fx);
-    (ref.session as unknown as { sessionFile?: string }).sessionFile = join(fx.root, "漂移.jsonl");
-    fx.sess.promptSubagent.mockResolvedValue(false);
-    const inp = inputFake();
-    await expect(
-      fx.subs.sendSubagentText(
-        targetOf({ journal: { file: fx.parentFile, nativeId: "parent-1" } }),
-        "/status",
-        inp as never,
-      ),
-    ).rejects.toThrow("无法确认");
-    expect(inp.onAdmitted).not.toHaveBeenCalled();
-  });
-
-  it("scout 发送：不活跃时 keepWarm，本地输出触发 onScout(scout, true)，只读 ref 亦可发", async () => {
-    const fx = await journalFixture("aireq");
-    fx.parentMgr.entries = [spawnEntry("w1", { parentSessionId: "parent-1" })];
-    const { owner } = await trackedJournalOwner(fx, { scope: "aireq", workMode: "requirements" });
-    const scout: ScoutAssignment = {
-      turnId: "turn-1",
-      parentToolCallId: "call-1",
-      status: "running",
-      agentId: "w1",
-      nativeId: "parent-1",
-      agent: "scout",
-    };
-    owner.scouts!.set("w1", scout);
-    owner.active = false;
-    const keepWarm = vi.fn();
-    owner.documentMode = { keepWarm, close: vi.fn(async () => {}) } as never;
-    journalRef(fx, { history: { rootSessionId: "parent-1", readOnly: true } });
-    fx.sess.promptSubagent.mockResolvedValue(false);
-    fx.childMgr.branch = [
-      { id: "leaf-1", type: "message", message: { role: "assistant" } },
-      {
-        id: "m2",
-        type: "custom_message",
-        customType: "slash-command-output",
-        display: true,
-        excludeFromContext: true,
-        content: "任意本地输出",
-      },
-    ];
-    const inp = inputFake();
-    await expect(
-      fx.subs.sendSubagentText(
-        targetOf({
-          scope: "aireq",
-          scout: true,
-          journal: { file: fx.parentFile, nativeId: "parent-1" },
-        }),
-        "/status",
-        inp as never,
-      ),
-    ).resolves.toBeUndefined();
-    expect(keepWarm).toHaveBeenCalledTimes(1);
-    expect(inp.onAdmitted).toHaveBeenCalledTimes(1);
-    // onLocalOutput 对 scout 发出 transcriptChanged
-    expect(owner.onScout).toHaveBeenCalledWith(scout, true);
   });
 });

@@ -94,7 +94,6 @@ export function FreeDiscussion({
           theme={theme}
           input={input}
           connection={connection}
-          draftNamespace={draftNamespace}
           recentScope={recentScope}
         />
       </div>

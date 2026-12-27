@@ -15,13 +15,7 @@ import {
   OmpParentStream,
   type OmpSubagentEventBus,
 } from "./omp-native-events.js";
-import {
-  OmpSubagents,
-  OmpSubagentUnavailable,
-  type OmpJournal,
-  type OmpSubagentInput,
-  type OmpSubagentTarget,
-} from "./omp-subagents.js";
+import { OmpSubagents, type OmpJournal, type OmpSubagentTarget } from "./omp-subagents.js";
 import { sameJournal } from "./omp-child-journal.js";
 import { ompPublishFileTool, PUBLISH_FILE_PROMPT } from "./omp-published-file.js";
 import { OmpReviews } from "./omp-review-engine.js";
@@ -54,11 +48,7 @@ import {
 import { OmpModels, type OmpModelConfig } from "./omp-models.js";
 import { discussionJournalDirectory, legacyDiscussionJournalPath, renameStoredJournal, sessionFileWithin, OmpJournalBusy } from "./omp-journal.js";
 
-export {
-  OmpSubagentUnavailable,
-  type OmpJournal,
-  type OmpSubagentTarget,
-} from "./omp-subagents.js";
+export type { OmpJournal, OmpSubagentTarget } from "./omp-subagents.js";
 
 function transcriptParentKey(scope: OmpTurn["scope"], sessionId: string, turnId: string): string {
   return "omp-turn-journal:" + JSON.stringify([scope, sessionId, turnId]);
@@ -103,8 +93,7 @@ export class OmpEngine {
     );
   }
   runReview(request: OmpReviewRequest) {
-    return this.activity.track(
-      "review",
+    return this.activity.trackReview(
       JSON.stringify(["aireq", request.sessionId, null]),
       this.reviews.run({ ...request, signal: this.activity.signalFor(request.signal) }),
     );
@@ -141,15 +130,6 @@ export class OmpEngine {
 
   subagentCapability(target: OmpSubagentTarget) {
     return this.subagents.subagentCapability(target);
-  }
-
-  sendSubagentText(target: OmpSubagentTarget, text: string, input: OmpSubagentInput) {
-    if (this.activity.stopped) return Promise.reject(new OmpSubagentUnavailable());
-    return this.activity.track(
-      "child",
-      JSON.stringify([target.scope, target.sessionId, null]),
-      this.subagents.sendSubagentText(target, text, input),
-    );
   }
 
   releaseUnusedParent(scope: OmpTurn["scope"], sessionId: string) {
@@ -258,11 +238,7 @@ export class OmpEngine {
       throw error;
     }
   }
-  async rename(
-    key: string,
-    title: string,
-    managedDiscussion = false,
-  ): Promise<void> {
+  async rename(key: string, title: string): Promise<void> {
     const active = this.live.get(key);
     if (active) {
       await active.session.setSessionName(title, "user");
@@ -270,9 +246,7 @@ export class OmpEngine {
     }
     const prior = this.activity.settleTurn(key);
     if (prior) await prior;
-    return renameStoredJournal(
-      this.sdk, this.store, this.subagents, key, title, managedDiscussion,
-    );
+    return renameStoredJournal(this.sdk, this.store, this.subagents, key, title);
   }
   run(turn: OmpTurn): Promise<string> {
     return this.activity.schedule(turn.key, () =>

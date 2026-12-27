@@ -1,11 +1,5 @@
 import { nativeRecord, operatorText } from "./omp-native-events.js";
 
-export type OmpLocalCommandResult = { type: "localCommand"; name: string; output: string };
-
-export function localCommandName(text: string) {
-  return /^\/([\w-]+)(?:\s|$)/u.exec(text)?.[1];
-}
-
 /** OMP marks its own local command output as display-only, outside model context. */
 export function nativeLocalCommandOutput(value: unknown) {
   const entry = nativeRecord(value);
@@ -36,20 +30,4 @@ export function publicChildCommandOutput(output: string) {
       ),
     )
     .join("\n");
-}
-
-export function appendedLocalCommandOutput(
-  entries: readonly unknown[],
-  previousLeaf: string | null,
-) {
-  let next = 0;
-  if (previousLeaf !== null) {
-    const at = entries.findIndex((entry) => nativeRecord(entry)?.id === previousLeaf);
-    if (at === -1) return;
-    next = at + 1;
-  }
-  for (; next < entries.length; next++) {
-    const text = nativeLocalCommandOutput(entries[next]);
-    if (text !== undefined) return text;
-  }
 }

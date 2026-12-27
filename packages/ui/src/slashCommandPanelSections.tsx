@@ -8,10 +8,7 @@ import {
 
 export function useSlashCommandMentionPanelSections(
   intl: IntlInstance,
-  commandsLength: number,
-  skillsLength: number,
-  filteredCommandSuggestions: PromptInputSuggestionItem[],
-  filteredSkillSuggestions: PromptInputSuggestionItem[],
+  suggestions: PromptInputSuggestionItem[],
 ): MentionPanelSection[] {
   return useMemo(() => {
     const toOption = (suggestion: PromptInputSuggestionItem): MentionPanelOption => ({
@@ -31,24 +28,11 @@ export function useSlashCommandMentionPanelSections(
     });
     return [
       {
-        id: "commands",
-        title: intl.formatMessage({ id: "chat.slash.commands.title" }),
-        options: filteredCommandSuggestions.map(toOption),
-        loading: false,
-        emptyText:
-          commandsLength === 0
-            ? intl.formatMessage({ id: "chat.slash.emptyUnavailable" })
-            : intl.formatMessage({ id: "chat.slash.emptyResults" }),
-      },
-      {
         id: "skills",
-        title: intl.formatMessage({ id: "chat.slash.skills.title" }),
-        options: filteredSkillSuggestions.map(toOption),
-        loading: false,
-        emptyText: intl.formatMessage({
-          id: skillsLength === 0 ? "chat.slash.skills.emptyUnavailable" : "chat.slash.skills.empty",
-        }),
+        title: "",
+        options: suggestions.map(toOption),
+        emptyText: intl.formatMessage({ id: "chat.slash.skills.empty" }),
       },
     ];
-  }, [commandsLength, skillsLength, filteredCommandSuggestions, filteredSkillSuggestions, intl]);
+  }, [suggestions, intl]);
 }

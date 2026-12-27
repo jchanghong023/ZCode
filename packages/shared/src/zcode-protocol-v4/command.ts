@@ -503,17 +503,23 @@ export function committedPermissionGrantMode(reasonCode: string | undefined) {
   return undefined;
 }
 
-export const conversationCommandCatalogEntrySchema = z
-  .strictObject({
-    name: z.string(),
-    description: z.string(),
-    source: z.enum(["builtin", "skill"]),
-  })
-  .refine(
-    ({ source, name }) =>
-      source === "skill" ? /^skill:[^/\s]+(?:\/[^/\s]+)?$/u.test(name) : /^[^/\s]+$/u.test(name),
-    { path: ["name"], message: "Invalid conversation command name" },
-  );
+/** 仅识别输入开头的斜杠语法；技能是否启用由当前会话决定。 */
+export function parseConversationSlashCommand(text: string):
+  | { kind: "text" }
+  | { kind: "unsupported" }
+  | { kind: "skill"; name: string; args: string } {
+  const input = text.trimStart();
+  if (!input.startsWith("/")) return { kind: "text" };
+  const skill = /^\/skill:(\S+)/u.exec(input);
+  if (!skill) return { kind: "unsupported" };
+  return { kind: "skill", name: skill[1]!, args: input.slice(skill[0].length).trim() };
+}
+
+export const conversationCommandCatalogEntrySchema = z.strictObject({
+  name: z.string().regex(/^skill:[^/\s]+(?:\/[^/\s]+)?$/u, "Invalid conversation command name"),
+  description: z.string(),
+  source: z.literal("skill"),
+});
 export type ConversationCommandCatalogEntry = z.infer<typeof conversationCommandCatalogEntrySchema>;
 
 export const commandResultSchema = z.discriminatedUnion("type", [
@@ -571,12 +577,6 @@ export const commandResultSchema = z.discriminatedUnion("type", [
     delivery: z.enum(["startNow", "queue", "guide"]),
     inputId: z.string(),
     messageId: z.string().optional(),
-  }),
-  z.strictObject({
-    type: z.literal("localCommand"),
-    name: z.string().min(1),
-    output: z.string(),
-    teamExitToken: z.string().min(1).optional(),
   }),
   z.object({
     // restart discarded 过去只返回一个无差别 fault，renderer 无法区分

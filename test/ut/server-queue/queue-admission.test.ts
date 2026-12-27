@@ -61,15 +61,18 @@ describe("sendText guards before queue admission", () => {
       reasonCode: "fault.command.emptyInput",
     });
 
-    const unknownSlash = await sendText(sessionId, "cmd-guard-slash", {
-      text: "/frobnicate 做点什么",
-      streamingBehavior: "followUp",
-    });
-    expect(unknownSlash).toMatchObject({
-      status: "rejected",
-      reasonCode: "fault.command.unsupportedSlashCommand",
-      message: "当前服务不支持此命令。",
-    });
+    const unsupported = ["/frobnicate 做点什么", "/session info", "/rename 新标题", "/team"];
+    for (const [index, text] of unsupported.entries()) {
+      const unknownSlash = await sendText(sessionId, `cmd-guard-slash-${index}`, {
+        text,
+        streamingBehavior: "followUp",
+      });
+      expect(unknownSlash).toMatchObject({
+        status: "rejected",
+        reasonCode: "fault.command.unsupportedSlashCommand",
+        message: "当前服务不支持此命令。",
+      });
+    }
 
     const unknownSkill = await sendText(sessionId, "cmd-guard-skill", {
       text: "/skill:missing 发布",
@@ -83,60 +86,6 @@ describe("sendText guards before queue admission", () => {
 
     expect(session.queuedInputs).toEqual([]);
     expect(session.nextAdmissionSeq).toBe(1);
-    expect(harness.engine.run).not.toHaveBeenCalled();
-  });
-
-  it("answers session info while busy, rejects busy renames without queueing, and validates builtin forms", async () => {
-    const sessionId = await createDraftSession(harness, "sess-builtin", "cmd-builtin-1");
-    const session = sessionOf(sessionId);
-    session.meta = { title: "忙碌会话", titleSource: "custom" };
-    session.activeTurn = makeActiveTurn("turn-builtin");
-
-    const info = await sendText(sessionId, "cmd-builtin-info", { text: "/session info" });
-    expect(info).toMatchObject({
-      status: "accepted",
-      result: { type: "localCommand", name: "session" },
-    });
-    expect(info.result?.type === "localCommand" ? info.result.output : "").toContain(
-      `会话 ID：${sessionId}`,
-    );
-
-    const renamed = await sendText(sessionId, "cmd-builtin-rename", {
-      text: "/rename 忙碌改名",
-    });
-    expect(renamed).toMatchObject({ status: "rejected", reasonCode: "guard.session.busy" });
-    expect(session.meta).toEqual({ title: "忙碌会话", titleSource: "custom" });
-    expect(harness.engine.rename).not.toHaveBeenCalled();
-
-    const badSession = await sendText(sessionId, "cmd-builtin-bad-session", {
-      text: "/session 其他",
-    });
-    expect(badSession).toMatchObject({
-      status: "rejected",
-      reasonCode: "fault.command.invalidArguments",
-    });
-
-    const bareRename = await sendText(sessionId, "cmd-builtin-bare-rename", { text: "/rename" });
-    expect(bareRename).toMatchObject({
-      status: "rejected",
-      reasonCode: "fault.command.invalidArguments",
-    });
-
-    const newlineRename = await sendText(sessionId, "cmd-builtin-newline-rename", {
-      text: "/rename 第一行\n第二行",
-    });
-    expect(newlineRename).toMatchObject({
-      status: "rejected",
-      reasonCode: "fault.command.invalidArguments",
-    });
-    expect(session.meta.title).toBe("忙碌会话");
-    expect(session.queuedInputs).toEqual([]);
-
-    session.activeTurn = null;
-    await expect(
-      sendText(sessionId, "cmd-builtin-idle-rename", { text: "/rename 空闲改名" }),
-    ).resolves.toMatchObject({ status: "accepted", result: { type: "localCommand", name: "rename" } });
-    expect(session.meta.title).toBe("空闲改名");
     expect(harness.engine.run).not.toHaveBeenCalled();
   });
 

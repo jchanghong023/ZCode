@@ -37,8 +37,8 @@ it("reports an obstructed discussion storage directory without clearing a neighb
     const release = engine.resetDiscussionJournal("shared-name");
     expect(release).toBeTypeOf("function");
     release?.();
-    await engine.rename(chatKey, "Free discussion history is intact", true);
-    expect(await readFile(chat, "utf8")).toContain("Free discussion history is intact");
+    expect(store.get("omp-file:" + chatKey)).toBe("same-session.jsonl");
+    expect(await readFile(chat, "utf8")).toContain("discussion-native");
     expect(await readFile(blocked, "utf8")).toBe("an ordinary file obstructing directory creation");
   } finally {
     logs.stop();

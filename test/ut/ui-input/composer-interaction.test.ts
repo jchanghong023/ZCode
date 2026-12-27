@@ -34,20 +34,15 @@ describe("composer interaction availability", () => {
 
 describe("conversation command catalog completion", () => {
   it("has no client suggestions when the catalog is empty", () => {
-    expect(buildConversationCommandSuggestions([], "builtin")).toEqual([]);
-    expect(buildConversationCommandSuggestions([], "skill")).toEqual([]);
+    expect(buildConversationCommandSuggestions([])).toEqual([]);
   });
 
-  it("keeps catalog commands and skills separate and uses the server command spelling", () => {
+  it("uses the server skill spelling for slash completions", () => {
     const catalog = [
-      { source: "builtin", name: "model", description: "Select model" },
       { source: "skill", name: "skill:review", description: "Review changes" },
     ] satisfies ConversationCommandCatalogEntry[];
 
-    expect(buildConversationCommandSuggestions(catalog, "builtin")).toMatchObject([
-      { label: "/model", value: "model" },
-    ]);
-    expect(buildConversationCommandSuggestions(catalog, "skill")).toMatchObject([
+    expect(buildConversationCommandSuggestions(catalog)).toMatchObject([
       { label: "/skill:review", value: "skill:review" },
     ]);
   });

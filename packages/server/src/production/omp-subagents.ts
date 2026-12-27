@@ -10,14 +10,6 @@ import type { InstanceStore } from "./instance-store.js";
 import { offerOmpComposerPrediction } from "./omp-composer-predictions.js";
 import { preloadOwnerAssignments } from "./omp-owner-assignments.js";
 import {
-  deliverChildInput,
-  OmpSubagentUnavailable,
-  readChildAdmission,
-  readChildLocalOutput,
-  watchChildTaskEnd,
-  type OmpSubagentInput,
-} from "./omp-child-input.js";
-import {
   actualChildModel,
   modelFromChildEvent,
   getOwnedOmpChild,
@@ -33,7 +25,6 @@ import {
   scoutJournalStatus,
   watchDiscussionWork,
   watchOmpChildStatus,
-  type OmpAgentRef,
   type OmpEvent,
   type OmpSubagentEventBus,
 } from "./omp-native-events.js";
@@ -51,8 +42,6 @@ import {
   projectOmpChildTranscript,
 } from "./omp-runtime-observations.js";
 import { isResearchAgent } from "./research-agent.js";
-
-export { OmpSubagentUnavailable, type OmpSubagentInput } from "./omp-child-input.js";
 
 export type OmpJournal = { file: string; nativeId?: string; recordedPath?: string };
 export type SubagentAssignment = {
@@ -91,7 +80,6 @@ export class OmpSubagents {
     for (const [key, owner] of this.owners) {
       if (
         owner.active ||
-        owner.pendingChildren.size ||
         hasOmpOwnerWork(owner, registry) ||
         hasOmpBackgroundWork(owner, registry)
       )
@@ -139,14 +127,7 @@ export class OmpSubagents {
     nativeId: string | undefined,
   ) {
     const documentMode = turn.scope === "aireq" && turn.workMode !== undefined;
-    if (
-      !bus ||
-      !file ||
-      !nativeId ||
-      !turn.transcriptParent ||
-      (!documentMode && !session.promptSubagent)
-    )
-      return;
+    if (!bus || !file || !nativeId || !turn.transcriptParent) return;
     const registry = this.sdk.AgentRegistry?.global();
     const children: OmpParentOwner["children"] = new Map();
     const scouts = documentMode ? new Map<string, ScoutAssignment>() : undefined;
@@ -266,7 +247,6 @@ export class OmpSubagents {
       onChildModel: turn.onChildModel,
       onSubagentLifecycle: turn.onSubagent,
       onBackgroundEvent: turn.onBackgroundEvent,
-      pendingChildren: new Map(),
       scouts,
       onScout: turn.onScout,
       scoutFrames,
@@ -496,7 +476,7 @@ export class OmpSubagents {
     owner.active = false;
     if (owner.prediction) return;
     const registry = this.sdk.AgentRegistry?.global();
-    // 父回合停止后，直接续聊的子代理或 scout 可能不在父作业树里，不随父回合释放。
+    // 原生子任务可能在父回合完成或停止后继续运行，此时继续观察实际工作。
     if (
       (completed || stopped) &&
       this.isOwnerJournal(owner) &&
@@ -504,42 +484,6 @@ export class OmpSubagents {
     ) {
       if (owner.documentMode) this.keepScoutWarm(owner);
       return;
-    }
-    if (
-      completed &&
-      owner.documentMode &&
-      owner.scouts &&
-      owner.session.promptSubagent &&
-      owner.session.setClientBridge &&
-      this.isOwnerJournal(owner)
-    ) {
-      for (const id of owner.scouts.keys()) {
-        const child = this.nativeChild(owner, id);
-        if (
-          child?.session ||
-          child?.status === "parked" ||
-          owner.scoutJobs?.get(id)?.status === "running"
-        ) {
-          this.keepScoutWarm(owner);
-          return;
-        }
-      }
-    }
-    if (
-      owner.scope === "chat" &&
-      owner.inUse() &&
-      owner.session.sessionManager.getSessionFile() === owner.file
-    ) {
-      for (const id of owner.children.keys()) {
-        const child = this.nativeChild(owner, id);
-        if (
-          child &&
-          !child.history?.readOnly &&
-          child.status !== "aborted" &&
-          (child.session || child.status === "parked")
-        )
-          return;
-      }
     }
     await this.disposeOwner(key, owner);
   }
@@ -600,12 +544,10 @@ export class OmpSubagents {
     return owner;
   }
 
-  private async targetOwner(target: OmpSubagentTarget, knownIdentity?: OmpSubagentIdentity) {
+  private async targetOwner(target: OmpSubagentTarget, identity: OmpSubagentIdentity) {
     const owner = this.assignedOwner(target);
     if (!owner) return;
-    const identity = knownIdentity ?? (await this.subagentIdentity(target));
     if (
-      !identity ||
       owner.closing ||
       owner.session.isDisposed ||
       owner.nativeId !== identity.rootSessionId ||
@@ -620,14 +562,14 @@ export class OmpSubagents {
       this.nativeChild(owner, identity.agentId) !== ref
     )
       return;
-    return { owner, identity, ref };
+    return { owner, ref };
   }
 
   async subagentCapability(
     target: OmpSubagentTarget,
-  ): Promise<{ canSend: boolean; status?: SubagentRow["status"]; actualModel?: string }> {
+  ): Promise<{ status?: SubagentRow["status"]; actualModel?: string }> {
     // 工作池每次启停都会刷新整份名册。名册读取只查原生登记，不能为每个工作者
-    // 重开一次父子日志；点开对话和发送仍由 openSubagentTranscript 核实文件归属。
+    // 重开一次父子日志；读取子对话时再核实文件归属。
     if (target.parentToolCallId === undefined) {
       const owner = this.assignedOwner(target);
       const ref = owner && this.nativeChild(owner, target.agentId);
@@ -639,45 +581,32 @@ export class OmpSubagents {
         relative(owner.file, target.journal.file) ||
         relative(ref.sessionFile, scoutFile(owner.file, target.agentId))
       )
-        return { canSend: false };
+        return {};
       const recorded = owner.children.get(target.agentId)?.status;
       const streaming = ref.session?.agent?.state.streamMessage;
       return {
-        canSend: this.canPromptChild(owner, ref, false),
         status: projectOmpChildStatus(ref, recorded, false),
         actualModel:
           (streaming && actualChildModel([streaming])) || actualChildModel(ref.session?.messages ?? []),
       };
     }
     const opened = await openSubagentTranscript(this.sdk, this.store.root, target);
-    if (!opened) return { canSend: false };
+    if (!opened) return {};
     try {
       const resolved = await this.targetOwner(target, opened.identity);
       const live = readOmpChildTranscriptState(resolved?.ref);
       const actualModel = projectOmpChildModel(live, opened.manager);
-      if (!resolved) return { canSend: false, actualModel };
+      if (!resolved) return { actualModel };
       const { owner, ref } = resolved;
       const recorded = (target.scout ? owner.scouts : owner.children)?.get(target.agentId)?.status;
       const status = projectOmpChildStatus(ref, recorded, target.scout);
       return {
         actualModel,
-        canSend: this.canPromptChild(owner, ref, Boolean(target.scout)),
         ...(status ? { status } : {}),
       };
     } finally {
       await closeOmpChildJournal(opened.manager, target, "close-capability-journal");
     }
-  }
-
-  /** 可发送与发送共用同一门禁，已终止的子代理不能被当成未知回执结算。 */
-  private canPromptChild(owner: OmpParentOwner, ref: OmpAgentRef, scout: boolean): boolean {
-    return Boolean(
-      owner.bus &&
-      owner.session.promptSubagent &&
-      (scout || !ref.history?.readOnly) &&
-      ref.status !== "aborted" &&
-      (ref.session || ref.status === "parked"),
-    );
   }
 
   async releaseUnusedParent(scope: OmpTurn["scope"], sessionId: string): Promise<void> {
@@ -717,95 +646,11 @@ export class OmpSubagents {
       } finally {
         this.owners.delete(key);
         owner.detach();
-        for (const gone of owner.pendingChildren.values()) gone();
         if (owner.scouts) for (const scout of owner.scouts.values()) owner.onScout?.(scout, true);
       }
     }).catch((error: unknown) => {
       logOmpParentCleanupFailure(owner, error);
       throw error;
     }));
-  }
-
-  async sendSubagentText(target: OmpSubagentTarget, text: string, input: OmpSubagentInput) {
-    input.assertWritable?.();
-    const resolved = await this.targetOwner(target);
-    if (!resolved) throw new OmpSubagentUnavailable();
-    const { owner, identity, ref } = resolved;
-    const { session, bus, pendingChildren } = owner;
-    if (
-      !bus ||
-      !this.canPromptChild(owner, ref, Boolean(target.scout)) ||
-      pendingChildren.has(identity.agentId)
-    )
-      throw new OmpSubagentUnavailable();
-    input.assertWritable?.();
-    if (target.scout && !owner.active) this.keepScoutWarm(owner);
-    const assignment = owner.children.get(identity.agentId);
-    const liveTask =
-      !target.scout &&
-      assignment !== undefined &&
-      assignment.parentToolCallId === target.parentToolCallId &&
-      assignment.status === undefined;
-
-    const matchesChild = () =>
-      this.isOwnerJournal(owner) &&
-      this.nativeChild(owner, identity.agentId) === ref &&
-      (!ref.session?.sessionFile || !relative(ref.session.sessionFile, identity.sessionFile));
-    return deliverChildInput(
-      identity.agentId,
-      {
-        sessionId: owner.sessionId,
-        parentToolCallId: target.parentToolCallId,
-        turnId: assignment?.turnId ?? owner.scouts?.get(identity.agentId)?.turnId,
-      },
-      pendingChildren,
-      {
-        prompt: (text) => session.promptSubagent!(identity.agentId, text),
-        subscribe: (listener) =>
-          bus.on("task:subagent:event", (value) => {
-            const frame = nativeRecord(value);
-            const event = nativeRecord(frame?.event) as unknown as OmpEvent | undefined;
-            if (event && frame?.id === identity.agentId && matchesChild()) listener(event);
-          }),
-        subscribeLocal: (listener) =>
-          ref.session?.subscribe?.((event) => {
-            if (matchesChild()) listener(event);
-          }),
-        ...(liveTask && {
-          task: {
-            subscribeEnd: (listener) => watchChildTaskEnd(
-              bus, identity, target.parentToolCallId, () => this.isOwnerJournal(owner), listener,
-            ),
-            readAdmission: (matches) => readChildAdmission(this.sdk, identity, matches),
-          },
-        }),
-        readLocalOutput: () => readChildLocalOutput(this.sdk, identity, matchesChild),
-        isStreaming: () =>
-          Boolean(matchesChild() && (ref.status === "running" || ref.session?.isStreaming)),
-        onLocalOutput: () => {
-          const scout = owner.scouts?.get(identity.agentId);
-          if (scout) owner.onScout?.(scout, true);
-        },
-      },
-      text,
-      input,
-    ).finally(() => {
-      // 回执可能晚于子运行结束；最后一份回执结清后再次检查，避免保活变成不释放。
-      if (owner.scope === "chat") void this.releaseUnusedParent("chat", owner.sessionId).catch(() => {});
-    });
-  }
-
-  private async subagentIdentity(
-    target: OmpSubagentTarget,
-  ): Promise<OmpSubagentIdentity | undefined> {
-    const opened = await openSubagentTranscript(this.sdk, this.store.root, target);
-    if (!opened) return;
-    try {
-      await opened.manager.close();
-      return opened.identity;
-    } catch (error) {
-      logOmpChildJournalFailure(target, "close-delivery-journal", error);
-      return;
-    }
   }
 }

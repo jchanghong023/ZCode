@@ -209,7 +209,7 @@ describe("skills mention provider", () => {
     expect(disabled!.items).toEqual([]);
   });
 
-  it("catalog commands mode only surfaces skill entries with $ markdown", () => {
+  it("uses session catalog skills for $ references instead of workspace skills", () => {
     hoisted.skillsResult = {
       skills: [skill({ name: "from-hook" })] as never[],
       loading: false,
@@ -227,10 +227,7 @@ describe("skills mention provider", () => {
         false,
         "none",
         "Skills",
-        [
-          { source: "builtin", name: "model", description: "Pick model" },
-          { source: "skill", name: "skill:review", description: "Review changes" },
-        ] as never,
+        [{ source: "skill", name: "skill:review", description: "Review changes" }],
       );
     });
     expect(latest!.items).toHaveLength(1);

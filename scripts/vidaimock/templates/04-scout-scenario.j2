@@ -63,7 +63,7 @@
         {%- endif -%}
         {%- set worker = self::worker_id(messages=req.messages, call=spawn) -%}
         {%- set completed = "## `" ~ worker ~ "` — completed" -%}
-        {%- if worker == "" or raw is not string or raw is not starting_with(completed) or (raw is not containing(reply) and (call != "e2e-scout-wait-second" or raw is not containing("AIReq running Scout follow-up verified."))) -%}scout-unconfirmed
+        {%- if worker == "" or raw is not string or raw is not starting_with(completed) or raw is not containing(reply) -%}scout-unconfirmed
         {%- elif call == "e2e-scout-wait-second" -%}scout-dispatched
         {%- elif wire::has_tool(tools=tools, name="vibe_spawn") == "yes" -%}scout-spawn-second
         {%- else -%}scout-unavailable
@@ -87,12 +87,6 @@
         {%- elif prompt is containing("AIReq E2E second Scout assignment") -%}scout-read-second
         {%- else -%}scout-read
         {%- endif -%}
-      {%- elif prompt in ["AIReq E2E Scout running follow-up", "AIReq E2E Scout finished follow-up"] -%}
-        {%- set followup = self::followup_stage(messages=req.messages, prompt=prompt) -%}
-        {%- if followup == "" -%}scout-unconfirmed
-        {%- elif wire::has_tool(tools=tools, name="read") == "yes" -%}{{- followup -}}
-        {%- else -%}scout-unavailable
-        {%- endif -%}
       {%- endif -%}
     {%- elif last.role == "tool" -%}
       {%- set call = self::call_key(id=last.tool_call_id | default(value="")) -%}
@@ -100,35 +94,14 @@
         {%- if self::read_succeeded(raw=raw) != "yes" -%}scout-unconfirmed
         {%- elif call is starting_with("e2e-scout-volume-read-a-") -%}scout-volume-read-b
         {%- else -%}scout-volume-report{%- endif -%}
-      {%- elif call in ["e2e-scout-read", "e2e-scout-read-second", "e2e-scout-read-running-follow-up", "e2e-scout-read-finished-follow-up"] -%}
+      {%- elif call in ["e2e-scout-read", "e2e-scout-read-second"] -%}
         {%- if self::read_succeeded(raw=raw) != "yes" -%}scout-unconfirmed
         {%- elif call == "e2e-scout-read-second" -%}scout-inspected-second
-        {%- elif call == "e2e-scout-read-running-follow-up" -%}scout-inspected-running-follow-up
-        {%- elif call == "e2e-scout-read-finished-follow-up" -%}scout-inspected-finished-follow-up
         {%- else -%}scout-inspected
         {%- endif -%}
       {%- endif -%}
     {%- endif -%}
   {%- endif -%}
-{%- endmacro %}
-
-{% macro followup_stage(messages, prompt) -%}
-  {%- set running = prompt == "AIReq E2E Scout running follow-up" -%}
-  {%- set initial_call = "e2e-scout-read" -%}
-  {%- if running -%}{%- set initial_call = "e2e-scout-read-second" -%}{%- endif -%}
-  {%- set_global original_finished = false -%}
-  {%- for message in messages | reverse -%}
-    {%- if not running and message.role == "assistant" and wire::user_text(content=message.content | default(value="")) == "AIReq Scout inspection verified." -%}
-      {%- set_global original_finished = true -%}
-    {%- elif message.role == "tool" and self::call_key(id=message.tool_call_id) == initial_call -%}
-      {%- if self::read_succeeded(raw=message.content | default(value="")) == "yes" -%}
-        {%- if running -%}scout-read-running-follow-up
-        {%- elif original_finished -%}scout-read-finished-follow-up
-        {%- endif -%}
-      {%- endif -%}
-      {%- break -%}
-    {%- endif -%}
-  {%- endfor -%}
 {%- endmacro %}
 
 {% macro read_succeeded(raw) -%}
@@ -201,7 +174,6 @@
   {%- if stage in ["scout-spawn", "scout-spawn-second"] -%}I will delegate the isolated read-only inspection to a native Scout.
   {%- elif stage in ["scout-read", "scout-read-second"] -%}I will read the isolated Scout inspection evidence.
   {%- elif stage == "scout-inspected-second" -%}I am checking the second Scout evidence before replying.
-  {%- elif stage is starting_with("scout-read") -%}I will reread the isolated evidence for the operator's follow-up.
   {%- endif -%}
 {%- endmacro %}
 
@@ -213,8 +185,6 @@
   {%- elif stage == "scout-dispatched" -%}AIReq Scout dispatch verified.
   {%- elif stage == "scout-inspected" -%}AIReq Scout inspection verified.
   {%- elif stage == "scout-inspected-second" -%}AIReq second Scout inspection verified.
-  {%- elif stage == "scout-inspected-running-follow-up" -%}AIReq running Scout follow-up verified.
-  {%- elif stage == "scout-inspected-finished-follow-up" -%}AIReq finished Scout follow-up verified.
   {%- elif stage == "scout-unavailable" -%}VidaiMock E2E request did not offer the required native Scout tool.
   {%- elif stage == "scout-unconfirmed" -%}VidaiMock E2E did not receive the expected native Scout result.
   {%- endif -%}

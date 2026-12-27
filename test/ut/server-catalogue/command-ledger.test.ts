@@ -1,10 +1,8 @@
 import { onTestFinished, expect, it } from "bun:test";
-import { businessRule } from "../../../packages/server/src/aireq/errors.js";
-import type { AIReqNativeBridge } from "../../../packages/server/src/aireq/contract.js";
-import { createDraftSession, createHarness, makeSession } from "../server-native/helpers.js";
+import { createDraftSession, createHarness } from "../server-native/helpers.js";
 
 it("does not report a pending rename as committed and publishes just one receipt to its actor", async () => {
-  const harness = createHarness();
+  const harness = createHarness("aireq");
   onTestFinished(harness.cleanup);
   const sessionId = await createDraftSession(harness);
   const entered = Promise.withResolvers<void>();
@@ -15,10 +13,10 @@ it("does not report a pending rename as committed and publishes just one receipt
   });
   const commandId = "rename-pending";
   const envelope = harness.envelope({
-    type: "sendText",
+    type: "renameSession",
     sessionId,
     commandId,
-    payload: { text: "/rename 新的可见标题" },
+    payload: { title: "新的可见标题" },
   });
   const key = { sessionId, commandId };
   const query = { ...harness.workspace, commands: [key] };
@@ -36,14 +34,7 @@ it("does not report a pending rename as committed and publishes just one receipt
 
   const ack = await first;
   await expect(retry).resolves.toEqual(ack);
-  expect(ack).toMatchObject({
-    status: "accepted",
-    result: {
-      type: "localCommand",
-      name: "rename",
-      output: "会话已重命名为「新的可见标题」。",
-    },
-  });
+  expect(ack.status).toBe("accepted");
   expect(harness.engine.rename).toHaveBeenCalledOnce();
   expect(harness.runtime.sessions.get(sessionId)?.meta.title).toBe("新的可见标题");
   await expect(harness.service.queryConversationCommandsV4(query)).resolves.toEqual({
@@ -76,7 +67,10 @@ it("admits draft receipts via the discussion alias without exposing session rece
       payload: { text: "/session info" },
     }),
   );
-  expect(info).toMatchObject({ status: "accepted", result: { name: "session" } });
+  expect(info).toMatchObject({
+    status: "rejected",
+    reasonCode: "fault.command.unsupportedSlashCommand",
+  });
 
   const commands = [sessionKey, draftKey];
   const canonical = { workspacePath: harness.root, commands };
@@ -112,93 +106,33 @@ it("admits draft receipts via the discussion alias without exposing session rece
   });
 });
 
-it("rechecks the parent and native binding before disclosing a recorded subagent command decision", async () => {
-  const harness = createHarness("aireq");
-  onTestFinished(harness.cleanup);
-  const session = makeSession(harness.workspace);
-  harness.runtime.sessions.set(session.sessionId, session);
-  const { business } = harness.service as unknown as { business: AIReqNativeBridge };
-  let readable = true;
-  business.captureNativeReadPermission = () => () => readable;
-  const key = { sessionId: session.sessionId, commandId: "subagent-team-command" };
-  const rejected = await harness.service.sendConversationSubagentTextV4({
-    ...harness.workspace,
-    ...key,
-    agentId: "child",
-    text: "/team",
-  });
-  expect(rejected).toMatchObject({
-    status: "rejected",
-    reasonCode: "fault.command.unsupportedSlashCommand",
-    message: "当前服务不支持此命令。",
-  });
-  const query = { ...harness.workspace, commands: [key] };
-  await expect(harness.service.queryConversationCommandsV4(query)).resolves.toEqual({
-    results: [{ key, result: rejected }],
-  });
-
-  readable = false;
-  await expect(harness.service.queryConversationCommandsV4(query)).resolves.toEqual({
-    results: [{ key, result: "unknown" }],
-  });
-
-  readable = true;
-  business.getNativeBinding = () => {
-    throw businessRule("工作流不再能访问此会话。");
-  };
-  await expect(harness.service.queryConversationCommandsV4(query)).resolves.toEqual({
-    results: [{ key, result: "unknown" }],
-  });
-
-  const failure = new Error("Workflow store unavailable");
-  business.getNativeBinding = () => {
-    throw failure;
-  };
-  await expect(harness.service.queryConversationCommandsV4(query)).rejects.toBe(failure);
-});
-
-it("returns actionable slash usage and session information locally without writing to the conversation", async () => {
-  const harness = createHarness();
-  onTestFinished(harness.cleanup);
-  const sessionId = await createDraftSession(harness);
-  const cases = [
-    ["bad-session-arguments", "/session details", "用法：/session 或 /session info。"],
-    ["multiline-rename", "/rename 第一行\n第二行", "用法：/rename <title>。"],
-  ] as const;
-  for (const [commandId, text, message] of cases) {
-    const ack = await harness.send(
-      harness.envelope({ type: "sendText", sessionId, commandId, payload: { text } }),
-    );
-    expect(ack).toMatchObject({
-      status: "rejected",
-      reasonCode: "fault.command.invalidArguments",
-      message,
-    });
+it("rejects non-skill slash commands without writing to either conversation type", async () => {
+  for (const mode of ["chat", "aireq"] as const) {
+    const harness = createHarness(mode);
+    onTestFinished(harness.cleanup);
+    const sessionId = await createDraftSession(harness);
+    for (const [commandId, text] of [
+      ["unsupported-team", " /team "],
+      ["unsupported-session", "  /session\tinfo  "],
+      ["unsupported-rename", "/rename 新标题"],
+    ] as const) {
+      const ack = await harness.send(
+        harness.envelope({ type: "sendText", sessionId, commandId, payload: { text } }),
+      );
+      expect(ack).toMatchObject({
+        status: "rejected",
+        reasonCode: "fault.command.unsupportedSlashCommand",
+      });
+    }
+    await expect(
+      harness.service.conversationRowsRangeV4({ ...harness.workspace, sessionId, limit: 10 }),
+    ).resolves.toMatchObject({ rows: [], atRevision: 0 });
+    expect(harness.engine.run).not.toHaveBeenCalled();
+    expect(harness.engine.rename).not.toHaveBeenCalled();
   }
-  const info = await harness.send(
-    harness.envelope({
-      type: "sendText",
-      sessionId,
-      commandId: "cmd-session-info-alias",
-      payload: { text: "  /session\tinfo  " },
-    }),
-  );
-  expect(info).toMatchObject({
-    status: "accepted",
-    result: {
-      type: "localCommand",
-      name: "session",
-      output: `会话：未命名会话\n会话 ID：${sessionId}\n模型：test-model\n状态：draft`,
-    },
-  });
-  await expect(
-    harness.service.conversationRowsRangeV4({ ...harness.workspace, sessionId, limit: 10 }),
-  ).resolves.toMatchObject({ rows: [], atRevision: 0 });
-  expect(harness.engine.run).not.toHaveBeenCalled();
-  expect(harness.engine.rename).not.toHaveBeenCalled();
 });
 
-it("requires an existing session for slash assistance rather than turning the command into a first chat message", async () => {
+it("rejects a non-skill slash command as first input without creating a session", async () => {
   const harness = createHarness();
   onTestFinished(harness.cleanup);
   const sessionId = "sess-not-created";
@@ -216,8 +150,7 @@ it("requires an existing session for slash assistance rather than turning the co
   );
   expect(ack).toMatchObject({
     status: "rejected",
-    reasonCode: "guard.command.sessionRequired",
-    message: "此命令需要已有会话。",
+    reasonCode: "fault.command.unsupportedSlashCommand",
   });
   const key = { sessionId: null, commandId };
   await expect(

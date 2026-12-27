@@ -191,48 +191,18 @@ describe("SessionPane 输入与提交", () => {
     expect(transport.sentCommands).toHaveLength(1);
   });
 
-  it("原生会话显示本地查询结果但不伪造新行；开始下一次发送即收起旧结果", async () => {
-    const initial = snapshot("native-local-result");
+  it("拒绝非技能斜杠命令，不投递且保留原稿", async () => {
+    const initial = snapshot("unsupported-slash");
     const view = await mount(initial, { loadConversationCommands: emptyCatalog });
     const { container, transport } = view;
-    const next = Promise.withResolvers<CommandAck>();
-    transport.sendCommandImpl = async (command) =>
-      transport.sentCommands.length === 1
-        ? ack(command, {
-            result: { type: "localCommand", name: "session", output: "会话诊断结果" },
-          })
-        : next.promise;
     await view.type("/session");
     await click(button(container, SEND));
     await until(
-      () => container.querySelector("pre")?.textContent === "会话诊断结果",
-      "本地查询结果",
+      () => testId(container, "chat-error-banner")?.textContent?.includes("/skill:<名称>") === true,
+      "提示仅支持技能命令",
     );
-    expect(rootElement(container).textContent).toBe("");
-    expect(testId(container, "v4-row-2")).toBeNull();
-    await view.type("后续问题", 2);
-    await click(button(container, SEND));
-    expect(container.querySelector("pre")).toBeNull();
-    expect(rootElement(container).textContent).toBe("后续问题");
-    expect(transport.sentCommands).toEqual([
-      expect.objectContaining({
-        type: "sendText",
-        sessionId: initial.sessionId,
-        payload: expect.objectContaining({ text: "/session" }),
-      }),
-      expect.objectContaining({
-        type: "sendText",
-        sessionId: initial.sessionId,
-        payload: expect.objectContaining({ text: "后续问题" }),
-      }),
-    ]);
-    const command = transport.sentCommands[1];
-    if (!command) throw new Error("缺少后续命令");
-    await act(async () => {
-      next.resolve(ack(command, { status: "rejected", reasonCode: "guard.chat.queueFull" }));
-    });
-    expect(rootElement(container).textContent).toBe("后续问题");
-    expect(testId(container, "chat-error-banner")?.textContent).toContain("待交付消息过多");
+    expect(rootElement(container).textContent).toBe("/session");
+    expect(transport.sentCommands).toEqual([]);
   });
 
   it("传输回执丢失时保留原文并阻止重复发送，权威用户行到达后结算同一次提交", async () => {

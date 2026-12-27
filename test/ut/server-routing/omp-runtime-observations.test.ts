@@ -60,7 +60,6 @@ function fakeOwner(over: Record<string, unknown> = {}): OmpParentOwner {
     cwd: "/work",
     session: {},
     children: new Map(),
-    pendingChildren: new Map(),
     detach: () => {},
     inUse: () => false,
     active: true,

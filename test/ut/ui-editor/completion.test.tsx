@@ -65,21 +65,18 @@ function dispatchMouse(target: Element, type: "mousedown" | "click") {
   return event;
 }
 
-it("navigates both slash groups, clamps the first row, and accepts a skill without sending", async () => {
+it("navigates available skills, clamps the first row, and accepts a skill without sending", async () => {
   const submit = vi.fn();
   const ui = mountEditor({ onSubmit: submit });
   focusEditor(ui.container);
   await typeText(ui.container, "/");
-  expect(panelOptions(ui.panel).map((option) => option.dataset.sectionId)).toEqual([
-    "commands",
-    "commands",
-    "commands",
-    "skills",
-    "skills",
+  expect(panelOptions(ui.panel).map((option) => option.dataset.optionId)).toEqual([
+    "conversation-command:skill:review",
+    "conversation-command:skill:triage",
   ]);
-  expect(selectedOptionId(ui.panel)).toBe("conversation-command:compact");
+  expect(selectedOptionId(ui.panel)).toBe("conversation-command:skill:review");
   keyDown(ui.container, { key: "ArrowUp" });
-  expect(selectedOptionId(ui.panel)).toBe("conversation-command:compact");
+  expect(selectedOptionId(ui.panel)).toBe("conversation-command:skill:review");
   for (let i = 0; i < 6; i++) keyDown(ui.container, { key: "ArrowDown" });
   expect(selectedOptionId(ui.panel)).toBe("conversation-command:skill:triage");
   keyDown(ui.container, { key: "Tab", shiftKey: true });
@@ -94,40 +91,41 @@ it("navigates both slash groups, clamps the first row, and accepts a skill witho
 it("dismisses slash on Escape, reopens on a changed query, and updates as the catalog changes", async () => {
   const ui = mountEditor();
   focusEditor(ui.container);
-  await typeText(ui.container, "/m");
-  expect(selectedOptionId(ui.panel)).toBe("conversation-command:model");
+  await typeText(ui.container, "/r");
+  expect(selectedOptionId(ui.panel)).toBe("conversation-command:skill:review");
   keyDown(ui.container, { key: "Escape" });
   expect(panelOptions(ui.panel)).toEqual([]);
-  await typeText(ui.container, "o");
-  expect(selectedOptionId(ui.panel)).toBe("conversation-command:model");
-  ui.rerender({ commands: COMMANDS.filter(({ name }) => name === "goal") });
+  await typeText(ui.container, "ev");
+  expect(selectedOptionId(ui.panel)).toBe("conversation-command:skill:review");
+  ui.rerender({ commands: COMMANDS.filter(({ name }) => name === "skill:triage") });
   expect(panelOptions(ui.panel)).toEqual([]);
   expect(
-    ui.panel.querySelector('[data-section-id="commands"][data-status="empty"]'),
+    ui.panel.querySelector('[data-section-id="skills"][data-status="empty"]'),
   ).not.toBeNull();
   expect(keyDown(ui.container, { key: "ArrowDown" }).defaultPrevented).toBe(false);
   expect(keyDown(ui.container, { key: "ArrowUp" }).defaultPrevented).toBe(false);
   expect(keyDown(ui.container, { key: "Tab" }).defaultPrevented).toBe(false);
-  expect(ui.apiRef.current?.getMarkdown()).toBe("/mo");
+  expect(ui.apiRef.current?.getMarkdown()).toBe("/rev");
   ui.rerender({ commands: COMMANDS });
-  const option = panelOptions(ui.panel).find((el) => el.textContent?.includes("/model"));
-  if (!option) throw new Error("model suggestion missing");
+  const option = panelOptions(ui.panel).find((el) => el.textContent?.includes("/skill:review"));
+  if (!option) throw new Error("review skill suggestion missing");
   expect(dispatchMouse(option, "mousedown").defaultPrevented).toBe(true);
   dispatchMouse(option, "click");
   await flushAsync(3);
-  expect(ui.apiRef.current?.getMarkdown()).toBe("/model ");
+  expect(ui.apiRef.current?.getMarkdown()).toBe("/skill:review ");
 });
 
 it("moving into an existing slash token keeps its tail available for replacement", async () => {
   const ui = mountEditor();
   const root = focusEditor(ui.container);
-  await typeText(ui.container, "/model");
-  const text = findTextNode(root, "/model");
-  await selectDomRange(text, 3, text, 3);
-  expect(selectedOptionId(ui.panel)).toBe("conversation-command:model");
+  await typeText(ui.container, "/skill:review");
+  const text = findTextNode(root, "/skill:review");
+  const cursor = "/skill:rev".length;
+  await selectDomRange(text, cursor, text, cursor);
+  expect(selectedOptionId(ui.panel)).toBe("conversation-command:skill:review");
   keyDown(ui.container, { key: "Enter" });
   await flushAsync(3);
-  expect(ui.apiRef.current?.getMarkdown()).toBe("/model ");
+  expect(ui.apiRef.current?.getMarkdown()).toBe("/skill:review ");
 });
 
 it("does not reopen suggestions while browsing historical slash and mention prompts", async () => {
@@ -147,12 +145,12 @@ it("blurring an open slash panel releases its keyboard interception", async () =
   const submit = vi.fn(() => false);
   const ui = mountEditor({ onSubmit: submit });
   const root = focusEditor(ui.container);
-  await typeText(ui.container, "/mo");
-  expect(selectedOptionId(ui.panel)).toBe("conversation-command:model");
+  await typeText(ui.container, "/rev");
+  expect(selectedOptionId(ui.panel)).toBe("conversation-command:skill:review");
   act(() => root.blur());
   expect(ui.panel.textContent).toBe("");
   keyDown(ui.container, { key: "Enter" });
-  expect(submit).toHaveBeenCalledWith("/mo");
+  expect(submit).toHaveBeenCalledWith("/rev");
 });
 
 it("queries files as the user types, presents workspace context, and replaces only the active reference", async () => {

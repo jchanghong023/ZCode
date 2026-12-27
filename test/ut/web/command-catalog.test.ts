@@ -63,23 +63,21 @@ describe("useCommandCatalog", () => {
 
   it("只保留合契约的条目并保持顺序，非法条目、额外字段与坏命令名被滤除", async () => {
     const valid: ConversationCommandCatalogEntry[] = [
-      { name: "help", description: "帮助", source: "builtin" },
       { name: "skill:review", description: "评审", source: "skill" },
       { name: "skill:review/deep", description: "深评审", source: "skill" },
     ];
     const connection = fakeConnection(async () => ({
       commands: [
         valid[0],
-        { name: "bad/name", description: "坏名字", source: "builtin" },
+        { name: "rename", description: "重命名", source: "builtin" },
         { name: "skill:bad name", description: "坏技能名", source: "skill" },
         { name: "plain", description: "技能名缺前缀", source: "skill" },
-        { name: "extra", description: "多字段", source: "builtin", bonus: 1 },
-        { name: "nodesc", source: "builtin" },
-        { name: "bad-source", description: "x", source: "plugin" },
+        { name: "skill:extra", description: "多字段", source: "skill", bonus: 1 },
+        { name: "skill:nodesc", source: "skill" },
+        { name: "skill:bad-source", description: "x", source: "plugin" },
         "not-an-object",
         null,
         valid[1],
-        valid[2],
       ],
     }));
     const view = mount({ ...base, connection });
@@ -105,13 +103,13 @@ describe("useCommandCatalog", () => {
     view.rerender({ ...base, connection, workspacePath: "/other" });
     expect(view.result).toEqual([]);
 
-    first.resolve({ commands: [{ name: "stale", description: "旧", source: "builtin" }] });
+    first.resolve({ commands: [{ name: "skill:stale", description: "旧", source: "skill" }] });
     await flush();
     expect(view.result).toEqual([]);
 
-    second.resolve({ commands: [{ name: "fresh", description: "新", source: "builtin" }] });
+    second.resolve({ commands: [{ name: "skill:fresh", description: "新", source: "skill" }] });
     await flush();
-    expect(view.result).toEqual([{ name: "fresh", description: "新", source: "builtin" }]);
+    expect(view.result).toEqual([{ name: "skill:fresh", description: "新", source: "skill" }]);
     view.unmount();
   });
 
@@ -120,17 +118,17 @@ describe("useCommandCatalog", () => {
     const firstConnection = fakeConnection(() => first.promise);
     const view = mount({ ...base, connection: firstConnection });
     const secondConnection = fakeConnection(async () => ({
-      commands: [{ name: "second", description: "二号连接", source: "builtin" }],
+      commands: [{ name: "skill:second", description: "二号连接", source: "skill" }],
     }));
 
     view.rerender({ ...base, connection: secondConnection });
     expect(view.result).toEqual([]);
     await flush();
-    expect(view.result).toEqual([{ name: "second", description: "二号连接", source: "builtin" }]);
+    expect(view.result).toEqual([{ name: "skill:second", description: "二号连接", source: "skill" }]);
 
-    first.resolve({ commands: [{ name: "stale", description: "旧", source: "builtin" }] });
+    first.resolve({ commands: [{ name: "skill:stale", description: "旧", source: "skill" }] });
     await flush();
-    expect(view.result).toEqual([{ name: "second", description: "二号连接", source: "builtin" }]);
+    expect(view.result).toEqual([{ name: "skill:second", description: "二号连接", source: "skill" }]);
     view.unmount();
   });
 
@@ -138,7 +136,7 @@ describe("useCommandCatalog", () => {
     let failing = false;
     const connection = fakeConnection(async () => {
       if (failing) throw new Error("catalog unavailable");
-      return { commands: [{ name: "ok", description: "好", source: "builtin" }] };
+      return { commands: [{ name: "skill:ok", description: "好", source: "skill" }] };
     });
     const view = mount({ ...base, connection });
     await flush();
@@ -156,7 +154,7 @@ describe("useCommandCatalog", () => {
     const connection = fakeConnection(() => pending.promise);
     const view = mount({ ...base, connection });
     view.unmount();
-    pending.resolve({ commands: [{ name: "late", description: "迟到", source: "builtin" }] });
+    pending.resolve({ commands: [{ name: "skill:late", description: "迟到", source: "skill" }] });
     await flush();
     expect(connection.agent.getConversationCommandCatalog).toHaveBeenCalledTimes(1);
   });

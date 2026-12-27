@@ -263,7 +263,6 @@ export function setupChannelServer(
 }
 
 const newSessionWork = {
-  sendConversationSubagentTextV4: true,
   attachmentBeginV4: true,
   attachmentChunkV4: true,
   attachmentCommitV4: true,

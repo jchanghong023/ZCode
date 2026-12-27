@@ -33,14 +33,9 @@ function framesForSubscription(
   return logicalFrames(frames.filter((frame) => frame.subscriptionId === subscriptionId));
 }
 
-function renameViaSlash(sessionId: string, commandId: string, title: string) {
+function rename(sessionId: string, commandId: string, title: string) {
   return harness.send(
-    harness.envelope({
-      type: "sendText",
-      sessionId,
-      commandId,
-      payload: { text: `/rename ${title}` },
-    }),
+    harness.envelope({ type: "renameSession", sessionId, commandId, payload: { title } }),
   );
 }
 
@@ -221,6 +216,8 @@ describe("subscription lifecycle", () => {
   });
 
   it("two subscriptions both receive online deltas; unsubscribe releases the parent only after the last", async () => {
+    harness.cleanup();
+    harness = createHarness("aireq");
     const sessionId = await createDraftSession(harness, "sess-two", "cmd-two-1");
     const first = collectFrames();
     const second = collectFrames();
@@ -230,7 +227,7 @@ describe("subscription lifecycle", () => {
     first.frames.length = 0;
     second.frames.length = 0;
 
-    const renamed = await renameViaSlash(sessionId, "cmd-rename-1", "在线改名");
+    const renamed = await rename(sessionId, "cmd-rename-1", "在线改名");
     expect(renamed.status).toBe("accepted");
     expect(sessionOf(sessionId).meta).toEqual({ title: "在线改名", titleSource: "custom" });
     for (const [bucket, sub] of [
@@ -257,7 +254,7 @@ describe("subscription lifecycle", () => {
 
     first.frames.length = 0;
     second.frames.length = 0;
-    await renameViaSlash(sessionId, "cmd-rename-2", "再次改名");
+    await rename(sessionId, "cmd-rename-2", "再次改名");
     expect(framesForSubscription(first.frames, subA.ack.subscriptionId)).toHaveLength(0);
     expect(framesForSubscription(second.frames, subB.ack.subscriptionId).length).toBeGreaterThan(0);
 
@@ -266,7 +263,7 @@ describe("subscription lifecycle", () => {
       workspaceIdentity: harness.workspace.workspaceIdentity,
       subscriptionId: subB.ack.subscriptionId,
     });
-    expect(harness.engine.releaseUnusedParent).toHaveBeenCalledWith("chat", sessionId);
+    expect(harness.engine.releaseUnusedParent).toHaveBeenCalledWith("aireq", sessionId);
 
     // Re-unsubscribing an unknown subscription is a no-op and does not release again.
     harness.engine.releaseUnusedParent.mockClear();
@@ -388,51 +385,9 @@ describe("subscription lifecycle", () => {
   });
 });
 
-describe("builtin and session commands", () => {
-  it("/session reports the session; malformed builtin invocations are rejected with usage", async () => {
-    const sessionId = await createDraftSession(harness, "sess-builtin", "cmd-builtin-1");
-    const info = await harness.send(
-      harness.envelope({
-        type: "sendText",
-        sessionId,
-        commandId: "cmd-session-info",
-        payload: { text: "/session" },
-      }),
-    );
-    expect(info).toMatchObject({
-      status: "accepted",
-      result: { type: "localCommand", name: "session" },
-    });
-    const output = info.result?.type === "localCommand" ? info.result.output : "";
-    expect(output).toContain(sessionId);
-    expect(output).toContain("test-model");
-
-    const badSession = await harness.send(
-      harness.envelope({
-        type: "sendText",
-        sessionId,
-        commandId: "cmd-session-bad",
-        payload: { text: "/session bogus" },
-      }),
-    );
-    expect(badSession).toMatchObject({
-      status: "rejected",
-      reasonCode: "fault.command.invalidArguments",
-    });
-
-    const badRename = await harness.send(
-      harness.envelope({
-        type: "sendText",
-        sessionId,
-        commandId: "cmd-rename-bad",
-        payload: { text: "/rename" },
-      }),
-    );
-    expect(badRename).toMatchObject({
-      status: "rejected",
-      reasonCode: "fault.command.invalidArguments",
-    });
-
+describe("session commands", () => {
+  it("rejects unsupported slash commands, missing skills and empty input", async () => {
+    const sessionId = await createDraftSession(harness, "sess-input-guards", "cmd-guard-1");
     const unknown = await harness.send(
       harness.envelope({
         type: "sendText",
@@ -470,24 +425,6 @@ describe("builtin and session commands", () => {
     );
     expect(empty).toMatchObject({ status: "rejected", reasonCode: "fault.command.emptyInput" });
     expect(harness.engine.run).not.toHaveBeenCalled();
-  });
-
-  it("/rename through sendText renames via the engine rename port and updates meta", async () => {
-    const sessionId = await createDraftSession(harness, "sess-rename-slash", "cmd-rs-1");
-    const ack = await harness.send(
-      harness.envelope({
-        type: "sendText",
-        sessionId,
-        commandId: "cmd-rs-2",
-        payload: { text: "/rename 斜杠改名" },
-      }),
-    );
-    expect(ack).toMatchObject({
-      status: "accepted",
-      result: { type: "localCommand", name: "rename", output: "会话已重命名为「斜杠改名」。" },
-    });
-    expect(harness.engine.rename).toHaveBeenCalledTimes(1);
-    expect(sessionOf(sessionId).meta).toEqual({ title: "斜杠改名", titleSource: "custom" });
   });
 
   it("stop is a noop when idle, rejects stale executions, and aborts only the matching turn", async () => {
@@ -681,12 +618,14 @@ describe("queue admission while a turn is active", () => {
 
 describe("command receipts", () => {
   it("replays the identical envelope, rejects commandId reuse with different input, and answers queries", async () => {
+    harness.cleanup();
+    harness = createHarness("aireq");
     const sessionId = await createDraftSession(harness, "sess-receipt", "cmd-rc-1");
     const envelope = harness.envelope({
-      type: "sendText",
+      type: "renameSession",
       sessionId,
       commandId: "cmd-rc-rename",
-      payload: { text: "/rename 回执标题" },
+      payload: { title: "回执标题" },
     });
     const first = await harness.send(envelope);
     expect(first.status).toBe("accepted");
@@ -701,10 +640,10 @@ describe("command receipts", () => {
     await expect(
       harness.send(
         harness.envelope({
-          type: "sendText",
+          type: "renameSession",
           sessionId,
           commandId: "cmd-rc-rename",
-          payload: { text: "/rename 不同标题" },
+          payload: { title: "不同标题" },
         }),
       ),
     ).rejects.toThrow(/不能用于不同输入/);
@@ -898,7 +837,7 @@ describe("recent sessions and snapshot tail", () => {
 });
 
 describe("command catalog", () => {
-  it("lists builtins for an existing discussion but no slash actions for a fresh draft", async () => {
+  it("lists no slash commands in a workspace or discussion without skills", async () => {
     const sessionId = await createDraftSession(harness, "sess-catalog", "cmd-cat-1");
     const skillCalls = harness.engine.skills.mock.calls.length;
     const sessionCatalog = await harness.service.getConversationCommandCatalog({
@@ -906,10 +845,7 @@ describe("command catalog", () => {
       workspaceIdentity: harness.workspace.workspaceIdentity,
       sessionId,
     });
-    expect(sessionCatalog.commands.map((command) => command.name)).toEqual([
-      "session",
-      "rename",
-    ]);
+    expect(sessionCatalog.commands).toEqual([]);
     expect(harness.engine.skills.mock.calls.length).toBe(skillCalls);
 
     const workspaceCatalog = await harness.service.getConversationCommandCatalog({
@@ -929,7 +865,7 @@ describe("command catalog", () => {
 });
 
 describe("aireq-mode command set", () => {
-  it("renameSession is a first-class aireq command (free discussion only accepts it via /rename)", async () => {
+  it("renameSession remains a first-class aireq command without enabling deleteSession", async () => {
     const aireq = createHarness("aireq");
     try {
       const session = makeSession(aireq.workspace, { sessionId: "sess-aireq-rename" });

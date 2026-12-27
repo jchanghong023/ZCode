@@ -1,4 +1,3 @@
-import type { ZCodeAgentSubagentSummary } from "@zcode/services/zcode-agent";
 import type { ConversationRow, SubagentRow } from "@zcode/shared/zcode-protocol-v4";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -22,9 +21,6 @@ export interface ConversationAgentItem {
   failureReason?: SubagentRow["failureReason"];
   taskName?: string;
   status: SubagentRow["status"];
-  /** Server-reported capability; connection and interaction still gate sending. */
-  canSend: boolean;
-  sendDisabledReason?: ZCodeAgentSubagentSummary["sendDisabledReason"];
 }
 
 export interface ConversationAgentDisplayItem extends ConversationAgentItem {

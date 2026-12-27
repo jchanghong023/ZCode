@@ -36,7 +36,6 @@ export async function renameStoredJournal(
   subagents: OmpSubagents,
   key: string,
   title: string,
-  managedDiscussion: boolean,
 ): Promise<void> {
   const owner = subagents.getOwner(key);
   if (owner?.closing) await owner.closing;
@@ -50,9 +49,7 @@ export async function renameStoredJournal(
   }
   const binding = store.get<string>("omp-file:" + key);
   if (!binding) return;
-  const root = managedDiscussion ? discussionJournalDirectory(store) : undefined;
-  const file = root ? await sessionFileWithin(root, join(root, binding)) : binding;
-  const manager = await sdk.SessionManager.open(file, undefined, undefined, { throwIfMissing: true });
+  const manager = await sdk.SessionManager.open(binding, undefined, undefined, { throwIfMissing: true });
   try {
     await manager.setSessionName(title, "user");
   } finally {

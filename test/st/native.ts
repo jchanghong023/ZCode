@@ -252,41 +252,18 @@ export async function readNativeCommandCatalog(
   return conversationCommandCatalogEntrySchema.array().parse(catalog.commands);
 }
 
-export async function expectNativeLocalCommands(
-  native: NativeSession,
-  commands: ConversationCommandCatalogEntry[],
-) {
-  const session = commands.find(({ name, source }) => name === "session" && source === "builtin");
-  const rename = commands.find(({ name, source }) => name === "rename" && source === "builtin");
-  expect(session).toBeDefined();
-  expect(rename).toBeDefined();
+export async function expectNativeSlashRejections(native: NativeSession) {
   const before = await native.snapshot();
-  const info = await native.send("sendText", { text: `/${session!.name} info` });
-  requireAccepted(info);
-  expect(info.result).toMatchObject({
-    type: "localCommand",
-    name: session!.name,
-    output: expect.stringContaining(native.sessionId),
-  });
-  const shortInfo = await native.send("sendText", { text: `/${session!.name}` });
-  requireAccepted(shortInfo);
-  expect(shortInfo.result).toEqual(info.result);
-
   const title = `新会话标题 ${unique("native-rename")}`;
-  const renamed = await native.send("sendText", { text: `/${rename!.name} ${title}` });
-  requireAccepted(renamed);
-  expect(renamed.result).toMatchObject({
-    type: "localCommand",
-    name: rename!.name,
-    output: expect.stringContaining(title),
-  });
-  requireRejected(await native.send("sendText", { text: `/${rename!.name}` }));
-  requireRejected(await native.send("sendText", { text: "/quit" }));
-  const after = await native.snapshot();
-  expect(after.meta).toEqual({ title, titleSource: "custom" });
-  expect(after.rows).toEqual(before.rows);
-  expect(after.control).toEqual(before.control);
-  return title;
+  for (const text of ["/team", "/session info", `/rename ${title}`, "/quit"]) {
+    requireRejected(await native.send("sendText", { text }));
+  }
+  const rejected = await native.snapshot();
+  expect(rejected.meta).toEqual(before.meta);
+  expect(rejected.rows).toEqual(before.rows);
+  expect(rejected.control).toEqual(before.control);
+
+  return before;
 }
 
 export async function expectNativeSkillInput(

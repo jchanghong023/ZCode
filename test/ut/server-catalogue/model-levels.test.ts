@@ -286,10 +286,11 @@ it("does not apply a delayed inherited refresh over a newer session revision", a
       await expect(
         harness.send(
           harness.envelope({
-            type: "sendText",
+            type: "switchRoleModels",
             sessionId: session.sessionId,
-            commandId: "rename-during-refresh",
-            payload: { text: "/rename 最新标题" },
+            commandId: "roles-during-refresh",
+            baseRevision: session.revision,
+            payload: { roleModels: { slow: "test-provider/reviewer" } },
           }),
         ),
       ).resolves.toMatchObject({ status: "accepted" });
@@ -300,7 +301,7 @@ it("does not apply a delayed inherited refresh over a newer session revision", a
     expect(logicalFrames(frames).map(({ payload }) => payload)).toMatchObject([
       {
         kind: "snapshot",
-        snapshot: { meta: { title: "最新标题" }, config: { model: "test-model" } },
+        snapshot: { config: { model: "test-model", roleModels: { slow: "test-provider/reviewer" } } },
       },
     ]);
   } finally {

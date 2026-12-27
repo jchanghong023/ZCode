@@ -79,19 +79,16 @@ export function useSkillsMentionProvider(
   const allItems = useMemo(() => {
     // 服务端已按工作区或会话确定可用技能；旧版客户端目录规则会误删已发布的技能。
     if (!commands) return mapSkillsToMentionItems(skills, locale);
-    return commands.flatMap(({ source, name, description }): MentionItem[] => {
-      if (source !== "skill") return [];
+    return commands.map(({ name, description }): MentionItem => {
       const label = name.slice("skill:".length);
-      return [
-        {
-          id: name,
-          category: "skills",
-          label,
-          description,
-          value: label,
-          markdown: buildSkillMentionMarkdown(label),
-        },
-      ];
+      return {
+        id: name,
+        category: "skills",
+        label,
+        description,
+        value: label,
+        markdown: buildSkillMentionMarkdown(label),
+      };
     });
   }, [commands, locale, skills]);
 

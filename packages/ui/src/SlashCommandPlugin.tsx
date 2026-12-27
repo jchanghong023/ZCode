@@ -1,8 +1,8 @@
 /**
  * SlashCommandPlugin — Lexical trigger 面板插件
  *
- * 处理 `/` 面板里的会话命令：
- * 1. `/` 只展示服务端会话目录中的命令及技能
+ * 处理 `/` 面板中的技能命令：
+ * 1. `/` 只展示服务端会话目录中的技能
  * 2. 面板通过 portal 渲染到输入区上方的独立挂载层，展开时直接覆盖消息区
  * 3. 支持 Esc 关闭、上下键切换、Enter / Tab 选中，以及跟随输入做模糊搜索
  */
@@ -144,31 +144,19 @@ export function SlashCommandPlugin({
   const dismissedSignatureRef = useRef<string | null>(null);
   const activeSignatureRef = useRef<string | null>(null);
   const activeTokenRef = useRef<ActivePromptInputTokenSnapshot | null>(null);
-  const commandSuggestions = useMemo(
-    () => buildConversationCommandSuggestions(conversationCommands, "builtin"),
-    [conversationCommands],
-  );
   const skillSuggestions = useMemo(
-    () => buildConversationCommandSuggestions(conversationCommands, "skill"),
+    () => buildConversationCommandSuggestions(conversationCommands),
     [conversationCommands],
-  );
-  const filteredCommandSuggestions = useMemo(
-    () => filterPromptInputSuggestions(commandSuggestions, activeTrigger?.query ?? null),
-    [commandSuggestions, activeTrigger?.query],
-  );
-  const filteredSkillSuggestions = useMemo(
-    () => filterPromptInputSuggestions(skillSuggestions, activeTrigger?.query ?? null),
-    [skillSuggestions, activeTrigger?.query],
   );
   const filteredSuggestions = useMemo(
-    () => [...filteredCommandSuggestions, ...filteredSkillSuggestions],
-    [filteredCommandSuggestions, filteredSkillSuggestions],
+    () => filterPromptInputSuggestions(skillSuggestions, activeTrigger?.query ?? null),
+    [skillSuggestions, activeTrigger?.query],
   );
   const activeSignature = useMemo(
     () => getPromptInputTriggerSignature(activeTrigger),
     [activeTrigger],
   );
-  // 目录尚未返回或子对话没有命令时，不显示面板也不拦截按键。
+  // 没有可用技能时不显示面板，也不拦截按键。
   const isOpen = !disabled && conversationCommands.length > 0 && activeTrigger !== null;
 
   useEffect(() => {
@@ -176,7 +164,7 @@ export function SlashCommandPlugin({
   }, [activeSignature]);
 
   useEffect(() => {
-    // 按统一的模糊评分选择全局最佳项，不改变命令和技能的分组顺序。
+    // 按统一的模糊评分选择最佳项。
     setSelectedIndex(
       getBestPromptInputSuggestionIndex(filteredSuggestions, activeTrigger?.query ?? null),
     );
@@ -320,9 +308,14 @@ export function SlashCommandPlugin({
       event?.stopPropagation();
       return true;
     };
+    // 非技能命令即使模糊匹配到技能，也不能让回车把原文换成另一个命令。
     const unregisterEnter = editor.registerCommand(
       KEY_ENTER_COMMAND,
-      acceptSelection,
+      (event) => {
+        const query = activeTokenRef.current?.query;
+        if (query && !query.startsWith("skill:")) return false;
+        return acceptSelection(event);
+      },
       COMMAND_PRIORITY_CRITICAL,
     );
     const unregisterTab = editor.registerCommand(
@@ -375,14 +368,7 @@ export function SlashCommandPlugin({
     ? ""
     : intl.formatMessage({ id: "chat.slash.searchHint" });
 
-  // 只看过滤结果会把目录未提供的类别误报为搜索无匹配。
-  const panelSections = useSlashCommandMentionPanelSections(
-    intl,
-    commandSuggestions.length,
-    skillSuggestions.length,
-    filteredCommandSuggestions,
-    filteredSkillSuggestions,
-  );
+  const panelSections = useSlashCommandMentionPanelSections(intl, filteredSuggestions);
 
   if (!isOpen || !container) {
     return null;

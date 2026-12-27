@@ -10,8 +10,8 @@ import { takeRequirement } from "./business.js";
 import { getProposal } from "./proposal-flow.js";
 import {
   expectCapabilityRejected,
-  expectNativeLocalCommands,
   expectNativeSkillInput,
+  expectNativeSlashRejections,
   expectNativeTurnWork,
   expectRetiredConversationCommands,
   initializeNative,
@@ -63,9 +63,15 @@ it("native send completes with canonical rows, query receipt and real owned fram
     );
     expect(publishedCommands.map(({ name }) => name).sort()).toEqual([...publishedNames].sort());
     const proposalBefore = getProposal(requirement.remote, requirement);
-    await expectNativeLocalCommands(native, commands);
-    const afterLocalCommands = await c.read(requirement.selection);
-    expect(getProposal(afterLocalCommands, requirement)).toEqual(proposalBefore);
+    const beforeRename = await expectNativeSlashRejections(native);
+    const title = unique("discussion-title");
+    requireAccepted(await native.send("renameSession", { title }));
+    const renamed = await native.snapshot();
+    expect(renamed.meta).toEqual({ title, titleSource: "custom" });
+    expect(renamed.rows).toEqual(beforeRename.rows);
+    expect(renamed.control).toEqual(beforeRename.control);
+    const afterCommands = await c.read(requirement.selection);
+    expect(getProposal(afterCommands, requirement)).toEqual(proposalBefore);
     const id = unique("discussion");
     const text = "请澄清需求边界、使用者及验收标准，生成本阶段业务需求材料。";
     const service = c.services.zcodeAgentService;

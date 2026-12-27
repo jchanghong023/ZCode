@@ -68,7 +68,7 @@ scenarios:
         second-child-running
       {%- elif stage in ["scout-volume-read-a", "scout-volume-read-b", "scout-volume-report"] -%}
         scout-volume
-      {%- elif stage in ["native-aireq-todo-init", "native-aireq-todo-done", "child-followup", "child-detached-done", "delivery-code", "delivery-hold-finish", "delivery-red-hold-finish", "scout-inspected", "scout-inspected-second", "scout-inspected-finished-follow-up"] or stage is starting_with("delivery-report-") -%}
+      {%- elif stage in ["native-aireq-todo-init", "native-aireq-todo-done", "child-detached-done", "delivery-code", "delivery-hold-finish", "delivery-red-hold-finish", "scout-inspected", "scout-inspected-second"] or stage is starting_with("delivery-report-") -%}
         held-completion
       {%- elif stage == "delivery-review-rule" and json.model == "zcode-tools" -%}
         held-completion

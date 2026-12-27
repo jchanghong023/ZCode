@@ -401,9 +401,9 @@ describe("LexicalChatInput disabled and IME publication", () => {
     await flushAsync(3);
     expect(rootElement(m.container).getAttribute("contenteditable")).toBe("true");
     focusEditor(m.container);
-    await typeText(m.container, "/mo");
+    await typeText(m.container, "/rev");
     await flushAsync(3);
-    expect(m.panel.textContent).toContain("/model");
+    expect(m.panel.textContent).toContain("/skill:review");
   });
 
   it("composition freezes change publishing until compositionend frame", async () => {
@@ -858,7 +858,7 @@ describe("LexicalChatInput Chinese slash alias", () => {
     await typeText(m.container, "、");
     await flushAsync(4);
     expect(m.apiRef.current?.getMarkdown()).toBe("/");
-    expect(m.panel.textContent).toContain("/compact");
+    expect(m.panel.textContent).toContain("/skill:review");
   });
 
   it.each([
@@ -918,7 +918,7 @@ describe("LexicalChatInput Chinese slash alias", () => {
     await typeText(m.container, "a、");
     await flushAsync(3);
     expect(m.apiRef.current?.getMarkdown()).toBe("a、");
-    expect(m.panel.textContent).not.toContain("/compact");
+    expect(m.panel.textContent).toBe("");
   });
 
   it("without a portal host leading punctuation stays literal and is submitted without an imperative ref", async () => {

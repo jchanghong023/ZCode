@@ -88,7 +88,6 @@ export interface OmpParentOwner {
   scoutJobs?: Map<string, OmpAsyncJob>;
   onScout?: OmpTurn["onScout"];
   documentMode?: OmpDocumentModeLease;
-  pendingChildren: Map<string, () => void>;
   detach(): void;
   inUse(): boolean;
   active: boolean;

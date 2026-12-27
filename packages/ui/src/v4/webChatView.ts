@@ -57,9 +57,6 @@ export { resolveModelThoughtOption } from "../lib/modelThoughtOption.js";
 export { getThoughtLevelLabel } from "../chat-input-toolbar/thoughtLevelOptions.js";
 export { DEFAULT_CODE_PREVIEW_SETTINGS } from "../lib/codePreviewSettings.js";
 export { useReturnedConversationInputs } from "./useReturnedConversationInputs.js";
-export {
-  ConversationAgentComposer,
-  type ConversationAgentComposerProps,
-} from "./ConversationAgentComposer.js";
 export { openAttachmentPicker } from "../prompt-editor/ChatPromptActionMenu.js";
 export { createChatAttachmentBatch } from "./attachmentUploadTransaction.js";
+export { formatUserFacingError } from "../lib/errorMessage.js";

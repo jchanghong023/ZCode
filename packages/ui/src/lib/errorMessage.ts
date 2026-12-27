@@ -7,7 +7,8 @@ const PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   "proto.sessionNotResident": "会话暂不可用，请重新连接。",
   "fault.subscription.unknownSubscription": "会话连接已失效，请重新连接。",
   "fault.command.capabilityUnsupported": "当前服务暂不支持此操作。",
-  "fault.command.unsupportedSlashCommand": "当前会话不支持此命令或技能。",
+  "fault.command.unsupportedSlashCommand":
+    "此命令或技能不可用。斜杠命令仅支持 /skill:<名称> [参数]。",
   "fault.command.invalidArguments": "命令参数无效，请检查后重试。",
   "guard.command.streamingBehaviorRequired": "请先选择引导当前任务或加入队列。",
   "guard.chat.queueFull": "待交付消息过多，请等当前任务处理完成。",

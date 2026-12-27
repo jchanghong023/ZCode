@@ -11,7 +11,7 @@ export function resetDiscussionJournal(
   onCleanupError: (error: unknown) => void,
 ): (() => void) | undefined {
   const owner = subagents.getOwner(key);
-  if (owner && (owner.active || owner.pendingChildren.size || ompHasPendingWork(owner.session))) {
+  if (owner && (owner.active || ompHasPendingWork(owner.session))) {
     return;
   }
   // 与 Web 投影同事务提交。旧日志留在原生存储，下一轮从新日志开始。

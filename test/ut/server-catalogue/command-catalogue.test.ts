@@ -72,7 +72,7 @@ it("keeps the skills from a free-discussion draft frozen across restart and filt
   const target = { ...harness.workspace, sessionId };
   const names = async () =>
     (await harness.service.getConversationCommandCatalog(target)).commands.map(({ name }) => name);
-  await expect(names()).resolves.toEqual(["session", "rename", "skill:format", "skill:review"]);
+  await expect(names()).resolves.toEqual(["skill:format", "skill:review"]);
 
   harness.reopen();
   readSkills.mockResolvedValue([
@@ -80,7 +80,7 @@ it("keeps the skills from a free-discussion draft frozen across restart and filt
     skill("new", "新技能不应进入旧会话", harness.root),
   ]);
   const catalog = await harness.service.getConversationCommandCatalog(target);
-  expect(catalog.commands.filter(({ source }) => source === "skill")).toEqual([
+  expect(catalog.commands).toEqual([
     { name: "skill:format", description: "冻结的格式说明", source: "skill" },
   ]);
   const refs = await harness.service.getSkillReferenceCatalog(target);
@@ -93,9 +93,9 @@ it("keeps the skills from a free-discussion draft frozen across restart and filt
   readSkills.mockRejectedValue(
     new SkillCatalogueUnavailable(new Error("transient discovery failure")),
   );
-  await expect(names()).resolves.toEqual(["session", "rename"]);
+  await expect(names()).resolves.toEqual([]);
   readSkills.mockResolvedValue([review]);
-  await expect(names()).resolves.toEqual(["session", "rename", "skill:review"]);
+  await expect(names()).resolves.toEqual(["skill:review"]);
 });
 
 it("prefers the discussion’s native command for a duplicate name and withholds results if access is revoked mid-read", async () => {
@@ -118,13 +118,7 @@ it("prefers the discussion’s native command for a duplicate name and withholds
   const target = { ...harness.workspace, sessionId: session.sessionId };
 
   const catalog = await harness.service.getConversationCommandCatalog(target);
-  expect(catalog.commands.map(({ name }) => name)).toEqual([
-    "session",
-    "rename",
-    "skill:review",
-    "skill:format",
-  ]);
-  expect(catalog.commands.filter(({ source }) => source === "skill")).toEqual([
+  expect(catalog.commands).toEqual([
     { name: "skill:review", description: "原生目录的评审技能", source: "skill" },
     { name: "skill:format", description: "发布的格式技能", source: "skill" },
   ]);

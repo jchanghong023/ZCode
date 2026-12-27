@@ -13,7 +13,7 @@ import type { OmpSessionManager, SdkModules } from "../../../packages/server/src
 import type { OmpSubagents } from "../../../packages/server/src/production/omp-subagents.js";
 import type { OmpParentOwner } from "../../../packages/server/src/production/omp-turn.js";
 
-const key = JSON.stringify(["chat", "discussion-1", null]);
+const key = JSON.stringify(["aireq", "discussion-1", null]);
 
 async function journalFixture() {
   const temp = await mkdtemp(join(tmpdir(), "aireq-discussion-journal-"));
@@ -45,8 +45,8 @@ async function journalFixture() {
     setOwner: (next: OmpParentOwner) => {
       owner = next;
     },
-    bind: (binding = name) => bindings.set("omp-file:" + key, binding),
-    rename: (title: string) => renameStoredJournal(sdk, store, subagents, key, title, true),
+    bind: () => bindings.set("omp-file:" + key, file),
+    rename: (title: string) => renameStoredJournal(sdk, store, subagents, key, title),
   };
 }
 
@@ -55,9 +55,9 @@ it("resolves a stored discussion journal inside its managed root, but excludes t
   await expect(sessionFileWithin(f.directory, f.file)).resolves.toBe(await realpath(f.file));
   await expect(sessionFileWithin(f.directory, f.directory)).rejects.toThrow("不在当前会话目录内");
   f.bind();
-  await f.rename("修订后的自由讨论");
+  await f.rename("修订后的需求讨论");
   expect(f.open).toHaveBeenCalledWith(f.file, undefined, undefined, { throwIfMissing: true });
-  expect(f.manager.setSessionName).toHaveBeenCalledWith("修订后的自由讨论", "user");
+  expect(f.manager.setSessionName).toHaveBeenCalledWith("修订后的需求讨论", "user");
   expect(f.manager.close).toHaveBeenCalledTimes(1);
 });
 
@@ -71,10 +71,8 @@ it("rejects bindings escaping the discussion journal root via parent path or dir
     join("..", "..", "external", "outside.jsonl"),
     join("linked", "outside.jsonl"),
   ]) {
-    f.bind(binding);
-    await expect(f.rename("不得修改根外文件")).rejects.toThrow("不在当前会话目录内");
+    await expect(sessionFileWithin(f.directory, join(f.directory, binding))).rejects.toThrow("不在当前会话目录内");
   }
-  expect(f.open).not.toHaveBeenCalled();
 });
 
 it("renames and flushes through the current native owner and refuses a writer owned elsewhere", async () => {
@@ -84,8 +82,8 @@ it("renames and flushes through the current native owner and refuses a writer ow
     session: { isDisposed: false, sessionManager: f.manager, setSessionName },
   } as unknown as OmpParentOwner);
 
-  await f.rename("运行中的自由讨论");
-  expect(setSessionName).toHaveBeenCalledWith("运行中的自由讨论", "user");
+  await f.rename("运行中的需求讨论");
+  expect(setSessionName).toHaveBeenCalledWith("运行中的需求讨论", "user");
   expect(f.manager.flush).toHaveBeenCalledTimes(1);
   expect(f.open).not.toHaveBeenCalled();
   expect(f.manager.close).not.toHaveBeenCalled();
@@ -97,15 +95,11 @@ it("renames and flushes through the current native owner and refuses a writer ow
   expect(f.open).not.toHaveBeenCalled();
 });
 
-it("propagates a missing stored journal and releases the SDK manager even if rename fails", async () => {
+it("releases the SDK manager even if rename fails", async () => {
   const f = await journalFixture();
-  f.bind("missing.jsonl");
-  await expect(f.rename("不存在的自由讨论")).rejects.toMatchObject({ code: "ENOENT" });
-  expect(f.open).not.toHaveBeenCalled();
-
   f.bind();
   const error = new Error("标题写入失败");
   f.manager.setSessionName.mockRejectedValueOnce(error);
-  await expect(f.rename("写入失败的自由讨论")).rejects.toBe(error);
+  await expect(f.rename("写入失败的需求讨论")).rejects.toBe(error);
   expect(f.manager.close).toHaveBeenCalledTimes(1);
 });

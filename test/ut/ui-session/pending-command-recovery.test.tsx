@@ -119,42 +119,14 @@ function baseProps(
 }
 
 describe("usePendingCommandRecovery", () => {
-  it("live 且有 subscriptionId 时按 commandId 对账，accepted localCommand 回调上层并清账", async () => {
-    const registry = makeRegistry();
-    const entry = recordSend(registry);
-    const renameAck = ack({
-      commandId: entry.commandId,
-      result: { type: "localCommand", name: "rename", output: "已改名" },
-    });
-    const plan = new Map<string, unknown>([[entry.commandId, renameAck]]);
-    const { layer, calls } = makeLayer(plan);
-    const onRecovered = vi.fn();
-
-    const { container } = render(
-      <Probe {...baseProps(registry, { layer, onRecoveredLocalCommand: onRecovered })} />,
-    );
-    await flushAsync(3);
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.commands).toEqual([{ sessionId: "s1", commandId: entry.commandId }]);
-    expect(onRecovered).toHaveBeenCalledTimes(1);
-    expect(onRecovered).toHaveBeenCalledWith(renameAck);
-    expect(pendingOf(container)).toBe("false");
-    expect(recoverableOf(container)).toBe("");
-  });
-
-  it("对账结果 unknown 时账本保留，pendingSend 继续为真且不回调", async () => {
+  it("对账结果 unknown 时账本保留，pendingSend 继续为真", async () => {
     const registry = makeRegistry();
     const entry = recordSend(registry);
     const { layer, calls } = makeLayer(new Map());
-    const onRecovered = vi.fn();
 
-    const { container } = render(
-      <Probe {...baseProps(registry, { layer, onRecoveredLocalCommand: onRecovered })} />,
-    );
+    const { container } = render(<Probe {...baseProps(registry, { layer })} />);
     await flushAsync(3);
     expect(calls).toHaveLength(1);
-    expect(onRecovered).not.toHaveBeenCalled();
     expect(pendingOf(container)).toBe("true");
     expect(registry.list("s1").map((e) => e.commandId)).toEqual([entry.commandId]);
   });
@@ -164,13 +136,9 @@ describe("usePendingCommandRecovery", () => {
     const entry = recordSend(registry);
     const rejected = ack({ commandId: entry.commandId, status: "rejected" });
     const { layer } = makeLayer(new Map([[entry.commandId, rejected]]));
-    const onRecovered = vi.fn();
 
-    const { container } = render(
-      <Probe {...baseProps(registry, { layer, onRecoveredLocalCommand: onRecovered })} />,
-    );
+    const { container } = render(<Probe {...baseProps(registry, { layer })} />);
     await flushAsync(3);
-    expect(onRecovered).not.toHaveBeenCalled();
     expect(pendingOf(container)).toBe("false");
     expect(recoverableOf(container)).toBe("");
     expect(registry.list("s1")).toEqual([]);
@@ -216,28 +184,18 @@ describe("usePendingCommandRecovery", () => {
     const entry = recordSend(registry);
     const plan = new Map<string, unknown>();
     const { layer, queryCommands } = makeLayer(plan);
-    const onRecovered = vi.fn();
 
-    const { container } = render(
-      <Probe {...baseProps(registry, { layer, onRecoveredLocalCommand: onRecovered })} />,
-    );
+    const { container } = render(<Probe {...baseProps(registry, { layer })} />);
     await flushAsync(3);
     expect(pendingOf(container)).toBe("true");
     expect(queryCommands).toHaveBeenCalledTimes(1);
 
-    plan.set(
-      entry.commandId,
-      ack({
-        commandId: entry.commandId,
-        result: { type: "localCommand", name: "rename", output: "已改名" },
-      }),
-    );
+    plan.set(entry.commandId, ack({ commandId: entry.commandId }));
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-check]")?.click();
     });
     await flushAsync(3);
     expect(queryCommands.mock.calls.length).toBeGreaterThanOrEqual(2);
-    expect(onRecovered).toHaveBeenCalledTimes(1);
     expect(pendingOf(container)).toBe("false");
   });
 
@@ -345,12 +303,8 @@ describe("usePendingCommandRecovery", () => {
         throw new Error("query transport down");
       }),
     } as never;
-    const onRecovered = vi.fn();
-    const { container } = render(
-      <Probe {...baseProps(registry, { layer, onRecoveredLocalCommand: onRecovered })} />,
-    );
+    const { container } = render(<Probe {...baseProps(registry, { layer })} />);
     await flushAsync(3);
-    expect(onRecovered).not.toHaveBeenCalled();
     expect(pendingOf(container)).toBe("true");
   });
 });

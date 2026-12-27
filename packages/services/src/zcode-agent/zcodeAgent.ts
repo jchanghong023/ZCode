@@ -1,9 +1,7 @@
 /* eslint-disable max-lines -- ZCode agent service 接口集中声明 protocol/session/workspace 方法，拆分会增加 service descriptor 迁移成本。 */
 import type { Event } from "@zcode/rpc";
-import { z } from "zod";
 import { ServiceChannels } from "@zcode/shared/channels";
 import type { ZCodeSkillsReferenceCatalogResult, ZCodeTaskClientMode } from "@zcode/shared";
-import { commandKeySchema } from "@zcode/shared/zcode-protocol-v4";
 import type {
   ClientHello,
   CommandAck,
@@ -100,10 +98,6 @@ export interface ZCodeAgentSubagentSummary {
   actualModel?: string;
   failureReason?: SubagentRow["failureReason"];
   status: SubagentRow["status"];
-  /** 当前连接身份、父会话写权限及原生交付条件的服务端判定。 */
-  canSend: boolean;
-  /** 不可发送时的公开分类，不携带原生诊断。 */
-  sendDisabledReason?: "parentReadOnly" | "nativeUnavailable";
 }
 
 export interface ZCodeAgentSubagentRowsRangeParams extends ZCodeAgentSessionTarget {
@@ -116,23 +110,6 @@ export interface ZCodeAgentSubagentRowsRangeResult extends ZCodeAgentConversatio
   /** 子对话自身的执行状态，不改写父 Task 的历史状态。 */
   status: SubagentRow["status"];
 }
-
-export interface ZCodeAgentSendSubagentTextParams extends ZCodeAgentSessionTarget {
-  agentId: string;
-  text: string;
-  /** 同一请求查询回执时沿用，不作为重新派发的信号。 */
-  commandId: string;
-}
-
-export const zcodeAgentSendSubagentTextParamsSchema = z.strictObject({
-  workspacePath: z.string(),
-  workspaceIdentity: z.string().optional(),
-  remoteSessionId: z.string().optional(),
-  sessionId: z.string(),
-  agentId: z.string().min(1),
-  text: z.string().refine((text) => text.trim().length > 0),
-  commandId: commandKeySchema.shape.commandId,
-});
 
 /**
  * Host 进程内的受管 worktree 服务发送命令时设置的标记。只有带此标记的命令可以携带
@@ -216,7 +193,7 @@ export interface IZCodeAgentService {
   getSkillReferenceCatalog(
     params: ZCodeAgentSkillReferenceCatalogParams,
   ): Promise<ZCodeSkillsReferenceCatalogResult>;
-  /** 当前会话可用的斜杠命令；省略 sessionId 时只列首发支持的命令。 */
+  /** 当前会话可用的技能命令；省略 sessionId 时使用当前工作区目录。 */
   getConversationCommandCatalog?(
     params: ConversationCommandCatalogParams,
   ): Promise<{ commands: ConversationCommandCatalogEntry[] }>;
@@ -244,7 +221,6 @@ export interface IZCodeAgentService {
   conversationSubagentRowsRangeV4(
     params: ZCodeAgentSubagentRowsRangeParams,
   ): Promise<ZCodeAgentSubagentRowsRangeResult | null>;
-  sendConversationSubagentTextV4(params: ZCodeAgentSendSubagentTextParams): Promise<WebCommandAck>;
   sendConversationCommandV4(params: ZCodeAgentConversationCommandParams): Promise<CommandAck>;
   queryConversationCommandsV4(params: ZCodeAgentCommandsQueryParams): Promise<CommandsQueryResult>;
   attachmentBeginV4(
@@ -274,7 +250,6 @@ const WEB_CONVERSATION_METHODS = [
   "conversationRowsRangeV4",
   "listConversationSubagentsV4",
   "conversationSubagentRowsRangeV4",
-  "sendConversationSubagentTextV4",
   "sendConversationCommandV4",
   "queryConversationCommandsV4",
   "getConversationCommandCatalog",
@@ -322,7 +297,6 @@ type WebAgentService = Omit<
   | "conversationRowsRangeV4"
   | "listConversationSubagentsV4"
   | "conversationSubagentRowsRangeV4"
-  | "sendConversationSubagentTextV4"
   | "sendConversationCommandV4"
   | "queryConversationCommandsV4"
   | "attachmentBeginV4"
@@ -357,9 +331,6 @@ type WebAgentService = Omit<
   conversationSubagentRowsRangeV4(
     params: Omit<ZCodeAgentSubagentRowsRangeParams, "remoteSessionId">,
   ): Promise<ZCodeAgentSubagentRowsRangeResult | null>;
-  sendConversationSubagentTextV4(
-    params: Omit<ZCodeAgentSendSubagentTextParams, "remoteSessionId">,
-  ): Promise<WebCommandAck>;
   sendConversationCommandV4(
     params: Omit<
       ZCodeAgentConversationCommandParams,

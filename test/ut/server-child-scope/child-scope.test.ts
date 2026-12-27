@@ -2,7 +2,6 @@ import { appendFile, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { expect, it } from "bun:test";
 import {
-  PROTOCOL_V4_LIMITS,
   type ConversationTopicWireCandidate,
   type SubagentRow,
   type ToolCallRow,
@@ -26,7 +25,6 @@ import { logicalFrames, makeActiveTurn, makeSession, userRow } from "../server-n
 type Scope = "chat" | "aireq";
 type Business = NonNullable<ConstructorParameters<typeof NativeZCodeAgentService>[1]>;
 type NativeJournal = OmpJournal & { nativeId: string };
-const unavailable = "fault.conversation.subagentUnavailable";
 
 function child(rowId: number, props: Partial<SubagentRow> = {}): SubagentRow {
   return {
@@ -246,15 +244,12 @@ it("reads the selected child's archived rows from an active free discussion's re
       status: "running",
       taskName: "worker-1",
       actualModel: "child-current",
-      canSend: false,
     },
-    { name: "其他调用", status: "failed", failureReason: "nameConflict", canSend: false },
+    { name: "其他调用", status: "failed", failureReason: "nameConflict" },
     {
       name: "工作池",
       status: "success",
       actualModel: "pool-model",
-      canSend: false,
-      sendDisabledReason: "nativeUnavailable",
     },
   ]);
   const [selected, conflicting, pool] = roster;
@@ -496,20 +491,14 @@ it("publishes only AIReq scout and review assignments proven by the selected tur
     name: "scout",
     actualModel: "scout-archive",
     status: "success",
-    canSend: false,
-    sendDisabledReason: "nativeUnavailable",
   });
   expect(unproven).toMatchObject({
     status: "unknown",
-    canSend: false,
-    sendDisabledReason: "nativeUnavailable",
   });
   expect(unproven.actualModel).toBeUndefined();
   expect(review).toMatchObject({
     actualModel: "review-archive",
     status: "success",
-    canSend: false,
-    sendDisabledReason: "nativeUnavailable",
   });
   expect(review).not.toHaveProperty("taskName");
   expect(roster.find(({ taskName }) => taskName === "cached")).toMatchObject({
@@ -527,18 +516,6 @@ it("publishes only AIReq scout and review assignments proven by the selected tur
   await expect(
     f.service.conversationSubagentRowsRangeV4({ ...target, agentId: unproven.id, limit: 2 }),
   ).resolves.toBeNull();
-  await expect(
-    f.service.sendConversationSubagentTextV4({
-      ...target,
-      agentId: review.id,
-      commandId: "review-archived",
-      text: "继续评审",
-    }),
-  ).resolves.toMatchObject({
-    status: "rejected",
-    reasonCode: unavailable,
-    revisionAtDecision: snap.revision,
-  });
   // Scout lifecycle proof establishes a worker in the native root, not a tool call.
   // If another successful call claims the same worker, neither can expose the journal.
   scout("no-assignment", "scan-1");
@@ -555,21 +532,13 @@ it("publishes only AIReq scout and review assignments proven by the selected tur
   await expect(
     f.service.conversationSubagentRowsRangeV4({ ...target, agentId: review.id, limit: 2 }),
   ).rejects.toThrow(/会话不存在/);
-  await expect(
-    f.service.sendConversationSubagentTextV4({
-      ...target,
-      agentId: review.id,
-      commandId: "review-foreign",
-      text: "继续评审",
-    }),
-  ).resolves.toMatchObject({ status: "rejected", reasonCode: unavailable, revisionAtDecision: 0 });
 });
 
-it("keeps rejected subagent input out of both journals and replayable only in the owning parent and actor scope", async () => {
+it("does not read a child from another parent or workspace, or by an unscoped agent ID", async () => {
   const f = await fixture();
   const root = await f.parentJournal();
-  const file = await f.childJournal(root, "archived", { call: "closed" });
-  const { target, session } = f.parent({
+  await f.childJournal(root, "archived", { call: "closed" });
+  const { target } = f.parent({
     rows: [child(1, { agentId: "archived", parentToolCallId: "closed" })],
   });
   f.bindTurn(target.sessionId, "turn-work", root);
@@ -585,82 +554,10 @@ it("keeps rejected subagent input out of both journals and replayable only in th
     await expect(
       f.service.conversationSubagentRowsRangeV4({ ...other, agentId, limit: 2 }),
     ).rejects.toThrow(/会话不存在/);
-    await expect(
-      f.service.sendConversationSubagentTextV4({
-        ...other,
-        agentId,
-        text: "不应投送",
-        commandId: "foreign-input",
-      }),
-    ).resolves.toMatchObject({
-      status: "rejected",
-      reasonCode: unavailable,
-      revisionAtDecision: 0,
-    });
   }
   await expect(
     f.service.conversationSubagentRowsRangeV4({ ...target, agentId: "archived", limit: 2 }),
   ).rejects.toThrow(/会话不存在/);
-  const logs = await Promise.all([readFile(root.file, "utf8"), readFile(file, "utf8")]);
-  const input = { ...target, agentId, text: "不应写进历史", commandId: "archived-input" };
-  const [first, replay] = await Promise.all([
-    f.service.sendConversationSubagentTextV4(input),
-    f.service.sendConversationSubagentTextV4(input),
-  ]);
-  expect(first).toMatchObject({
-    status: "rejected",
-    reasonCode: unavailable,
-    revisionAtDecision: 12,
-    message: "当前无法向此子对话发送消息。",
-  });
-  expect(replay).toEqual(first);
-  await expect(
-    f.service.sendConversationSubagentTextV4({ ...input, text: "不能替换已经决定的正文" }),
-  ).rejects.toThrow(/不能用于不同输入/);
-  const team = { ...input, commandId: "team-input", text: " /team status " };
-  const teamAck = await f.service.sendConversationSubagentTextV4(team);
-  expect(teamAck).toMatchObject({
-    status: "rejected",
-    reasonCode: "fault.command.unsupportedSlashCommand",
-  });
-  await expect(
-    f.service.sendConversationSubagentTextV4({
-      ...input,
-      commandId: "oversized-input",
-      text: "界".repeat(Math.ceil(PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes / 12)),
-    }),
-  ).resolves.toMatchObject({ status: "rejected", reasonCode: "fault.chat.inputTooLarge" });
-  await expect(
-    f.service.sendConversationSubagentTextV4({ ...input, commandId: "blank-input", text: "  \n" }),
-  ).rejects.toThrow();
-  const query = {
-    ...target,
-    commands: ["archived-input", "team-input", "oversized-input", "blank-input"].map(
-      (commandId) => ({ sessionId: target.sessionId, commandId }),
-    ),
-  };
-  new NativeStorage(f.store, "discussion").saveSession(session);
-  const reopened = f.connect();
-  await expect(reopened.service.sendConversationSubagentTextV4(team)).resolves.toEqual(teamAck);
-  const { results } = await reopened.service.queryConversationCommandsV4(query);
-  expect(results.map(({ result }) => result)).toEqual([
-    first,
-    teamAck,
-    expect.objectContaining({ status: "rejected", reasonCode: "fault.chat.inputTooLarge" }),
-    "unknown",
-  ]);
-  f.setActor("different-operator");
-  await expect(reopened.service.listConversationSubagentsV4(target)).resolves.toMatchObject([
-    { id: agentId, name: "资料检查", canSend: false },
-  ]);
-  const foreign = await reopened.service.queryConversationCommandsV4(query);
-  expect(foreign.results.map(({ result }) => result)).toEqual([
-    "unknown",
-    "unknown",
-    "unknown",
-    "unknown",
-  ]);
-  expect(await Promise.all([readFile(root.file, "utf8"), readFile(file, "utf8")])).toEqual(logs);
 });
 
 // Pause a real read at its I/O boundary so the runtime can change while the
@@ -773,9 +670,7 @@ it("allows the free discussion command catalog only in the configured discussion
     commands: [],
   });
   const { target } = f.parent();
-  const { commands } = await f.service.getConversationCommandCatalog(target);
-  expect(commands.map(({ name }) => name)).toContain("rename");
-  expect(commands.map(({ name }) => name)).not.toContain("team");
+  await expect(f.service.getConversationCommandCatalog(target)).resolves.toEqual({ commands: [] });
   await expect(f.service.getConversationCommandCatalog({ workspacePath: f.root })).rejects.toThrow(
     /会话不存在/,
   );

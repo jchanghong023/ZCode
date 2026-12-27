@@ -14,7 +14,6 @@ import {
   type SkillSummary,
 } from "@zcode/shared";
 import {
-  COMMAND_QUERY_UNAVAILABLE_REASON,
   COMMANDS_REQUIRING_BASE_REVISION,
   PROTOCOL_V4_LIMITS,
   commandEnvelopeSchema,
@@ -27,6 +26,7 @@ import {
   encodeTopicWireFrames,
   isMarkdownAttachment,
   measureTopicNotificationEnvelopeBytes,
+  parseConversationSlashCommand,
   projectWebCommandAck,
   queueItemSchema,
   subscribeParamsSchema,
@@ -46,7 +46,6 @@ import {
   type ReturnedConversationInput,
   type StatePatch,
   type SubagentRow,
-  type WebCommandAck,
   type WebCommandsQueryResult,
   type WebCreateSessionPayload,
   type WireConversationRow,
@@ -61,18 +60,11 @@ import type {
   ZCodeAgentSessionTarget,
   ZCodeAgentSubagentRowsRangeParams,
   ZCodeAgentSubagentRowsRangeResult,
-  ZCodeAgentSendSubagentTextParams,
   ZCodeAgentSubagentSummary,
 } from "@zcode/services/zcode-agent";
-import { zcodeAgentSendSubagentTextParamsSchema } from "@zcode/services/zcode-agent";
 import type { AIReqNativeBridge, AIReqNativeReviewWork } from "../aireq/contract.js";
 import type { InstanceStore } from "../production/instance-store.js";
-import {
-  OmpSubagentUnavailable,
-  type OmpEngine,
-  type OmpJournal,
-  type OmpSubagentTarget,
-} from "../production/omp.js";
+import type { OmpEngine, OmpJournal, OmpSubagentTarget } from "../production/omp.js";
 import type { OmpTurn } from "../production/omp-turn.js";
 import type { OmpModelConfig } from "../production/omp-models.js";
 import { SkillCatalogueUnavailable } from "../production/omp-errors.js";
@@ -133,19 +125,7 @@ export interface FreeDiscussionSource {
   discussionDirectory(): string;
 }
 
-const BUILTIN_COMMANDS = [
-  {
-    name: "session",
-    description: "查看当前会话（/session 或 /session info）。",
-    source: "builtin",
-  },
-  { name: "rename", description: "修改当前会话标题（/rename <title>）。", source: "builtin" },
-] as const satisfies readonly ConversationCommandCatalogEntry[];
-
-type ParsedInput =
-  | { kind: "text"; context?: InputContext }
-  | { kind: "builtin"; name: (typeof BUILTIN_COMMANDS)[number]["name"]; args: string }
-  | { kind: "rejected"; message: string };
+type ParsedInput = { kind: "text"; context?: InputContext } | { kind: "rejected"; message: string };
 
 // 单次请求可超过物理帧上限，但队列全量投影仍须给逻辑帧的其他字段留空间。
 const CHAT_COMMAND_MAX_BYTES = PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes / 4;
@@ -236,9 +216,6 @@ const subagentRangeInputSchema = subagentTargetInputSchema.extend({
   beforeRowId: v4ConversationRowsRangeParamsSchema.shape.beforeRowId,
   limit: v4ConversationRowsRangeParamsSchema.shape.limit,
 });
-const subagentSendInputSchema = zcodeAgentSendSubagentTextParamsSchema
-  .omit({ remoteSessionId: true })
-  .extend(workspaceTargetShape);
 type AssignedSubagent = {
   summary: Pick<
     ZCodeAgentSubagentSummary,
@@ -250,9 +227,6 @@ type AssignedSubagent = {
   journal?: OmpJournal;
   scout?: boolean;
 };
-const SUBAGENT_RECEIPT_PREFIX = "subagent:";
-const SUBAGENT_UNAVAILABLE = "fault.conversation.subagentUnavailable";
-const SUBAGENT_UNDELIVERED = "fault.conversation.subagentInputUndelivered";
 
 function isBusinessRule(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "BUSINESS_RULE_VIOLATION";
@@ -315,10 +289,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     | undefined;
 
   private readonly commandResults = new Map<string, { digest: string; ack: CommandAck }>();
-  private readonly subagentDecisions = new Map<
-    string,
-    { digest: string; result: Promise<CommandAck> }
-  >();
   private readonly uploads = new Map<
     string,
     {
@@ -1899,49 +1869,21 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     skills: readonly SkillSummary[],
     discussionSkills: readonly SkillSummary[] = [],
   ): ParsedInput {
-    const trimmed = text.trim();
-    if (!trimmed.startsWith("/")) return { kind: "text" };
-    const token = /^\S+/u.exec(trimmed)![0];
-    const name = token.slice(1);
-    const args = trimmed.slice(token.length).trim();
-    const builtin = BUILTIN_COMMANDS.find((command) => command.name === name);
-    if (builtin) return { kind: "builtin", name: builtin.name, args };
-    if (name.startsWith("skill:")) {
-      const skillName = name.slice("skill:".length);
-      if (discussionSkills.some((entry) => entry.name === skillName))
-        return { kind: "text", context: { nativeSkillName: skillName, args } };
-      const skill = skills.find((entry) => entry.name === skillName);
-      if (skill) return { kind: "text", context: { skill, args } };
-      return { kind: "rejected", message: "此会话未启用该技能。" };
-    }
-    return { kind: "rejected", message: "当前服务不支持此命令。" };
-  }
-
-  private handleBuiltinCommand(
-    session: SessionRecord,
-    envelope: CommandEnvelope,
-    command: Extract<ParsedInput, { kind: "builtin" }>,
-  ): CommandAck {
+    const command = parseConversationSlashCommand(text);
+    if (command.kind === "text") return command;
+    if (command.kind === "unsupported")
+      return { kind: "rejected", message: "当前服务不支持此命令。" };
     const { name, args } = command;
-    if (name === "session" && (args === "" || args === "info")) {
-      return this.ackAccepted(envelope, {
-        type: "localCommand",
-        name,
-        output: `会话：${session.meta.title || "未命名会话"}\n会话 ID：${session.sessionId}\n模型：${session.config.model}\n状态：${session.phase}`,
-      });
-    }
-    return this.reject(
-      envelope,
-      session,
-      "fault.command.invalidArguments",
-      name === "rename" ? "用法：/rename <title>。" : "用法：/session 或 /session info。",
-    );
+    if (discussionSkills.some((entry) => entry.name === name))
+      return { kind: "text", context: { nativeSkillName: name, args } };
+    const skill = skills.find((entry) => entry.name === name);
+    if (skill) return { kind: "text", context: { skill, args } };
+    return { kind: "rejected", message: "此会话未启用该技能。" };
   }
 
   private renameSession(session: SessionRecord, title: string): void {
     session.meta = { title, titleSource: "custom" };
     this.patchState(session, { meta: session.meta });
-    if (hasRealUserInput(session)) this.invalidateRecentChatSessions(session);
   }
 
   private initialConfig(): SessionRecord["config"] {
@@ -2018,8 +1960,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const parsed = firstInput ? this.parseConversationInput(firstInput.text, skills) : undefined;
     if (parsed?.kind === "rejected")
       return this.reject(envelope, null, "fault.command.unsupportedSlashCommand", parsed.message);
-    if (parsed?.kind === "builtin")
-      return this.reject(envelope, null, "guard.command.sessionRequired", "此命令需要已有会话。");
     if (firstInput && !firstInput.attachments?.length && !firstInput.text.trim())
       return this.reject(envelope, null, "fault.command.emptyInput", "请输入要发送的消息。");
     const now = Date.now();
@@ -2200,10 +2140,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         "fault.command.unsupportedSlashCommand",
         parsed.message,
       );
-    if (parsed.kind === "builtin") {
-      if (payload.attachments?.length) return this.rejectUnsupported(envelope, session);
-      return this.handleBuiltinCommand(session, envelope, parsed);
-    }
     if (!payload.text.trim() && !payload.attachments?.length)
       return this.reject(envelope, session, "fault.command.emptyInput", "请输入要发送的消息。");
     // 自由讨论与 Chat 的运行中回合不是外部写者占用；按空闲快照提交的后到输入走跟进队列。
@@ -2946,9 +2882,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           ...assignment.summary,
           actualModel: capability?.actualModel ?? assignment.summary.actualModel,
           status: capability?.status ?? assignment.summary.status,
-          canSend: capability?.canSend ?? false,
-          ...((assignment.scout || !assignment.parentToolCallId) &&
-            !capability?.canSend && { sendDisabledReason: "nativeUnavailable" as const }),
         };
       }),
     );
@@ -3017,157 +2950,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     });
     if (current !== session || current.logEpoch !== logEpoch) throw this.sessionUnavailable();
     this.business?.getNativeBinding(session.sessionId);
-  }
-
-  async sendConversationSubagentTextV4(
-    params: ZCodeAgentSendSubagentTextParams,
-  ): Promise<WebCommandAck> {
-    subagentSendInputSchema.parse(params);
-    const decision = (reasonCode: string, message: string, revisionAtDecision = 0): CommandAck => ({
-      commandId: params.commandId,
-      status: "rejected",
-      reasonCode,
-      message,
-      revisionAtDecision,
-    });
-    const unavailable = () => decision(SUBAGENT_UNAVAILABLE, "子对话不存在或当前无法访问。");
-    const actor = this.actorKey();
-    let session: SessionRecord;
-    try {
-      session = await this.readSubagentParent(params);
-    } catch (error) {
-      if (isBusinessRule(error)) return unavailable();
-      throw error;
-    }
-    const serialized = JSON.stringify([
-      this.storage.discussionWorkspace?.namespace.workspacePath ?? params.workspacePath,
-      params.workspaceIdentity,
-      params.sessionId,
-      params.agentId,
-      params.commandId,
-      params.text,
-    ]);
-    const digest = SUBAGENT_RECEIPT_PREFIX + createHash("sha256").update(serialized).digest("hex");
-    const key = this.receiptKey(actor, params, params);
-    const prior = this.commandResults.get(key);
-    const pending = this.subagentDecisions.get(key);
-    if (
-      this.renames.has(key) ||
-      (prior && prior.digest !== digest) ||
-      (pending && pending.digest !== digest)
-    )
-      throw businessRule("原生消息编号不能用于不同输入。");
-    if (pending) return pending.result;
-    if (prior) return projectWebCommandAck(prior.ack);
-    if (/^\/team(?:\s+[\s\S]*)?$/u.test(params.text.trim()))
-      return this.rememberReceipt(
-        key,
-        digest,
-        decision("fault.command.unsupportedSlashCommand", "当前服务不支持此命令。"),
-      );
-    if (Buffer.byteLength(serialized) > CHAT_COMMAND_MAX_BYTES)
-      return this.rememberReceipt(
-        key,
-        digest,
-        decision("fault.chat.inputTooLarge", "消息过长，请分段发送。"),
-      );
-
-    const logEpoch = session.logEpoch;
-    const result = this.assignedSubagents(session).then((assignments) => {
-      // 子代理也会继续正式材料，SDK 实际交付前须复核 canonical 父会话的当前依据。
-      const assertCurrent = () => {
-        try {
-          this.assertSubagentParentCurrent(session, params, logEpoch);
-          this.business?.prepareNativeInput(session.sessionId);
-        } catch (error) {
-          if (isBusinessRule(error)) throw new OmpSubagentUnavailable();
-          throw error;
-        }
-      };
-      const nativeUnavailable = () =>
-        decision(SUBAGENT_UNAVAILABLE, "当前无法向此子对话发送消息。", session.revision);
-      this.assertSubagentParentCurrent(session, params, logEpoch);
-      const assignment = assignments.get(params.agentId);
-      if (!assignment) return unavailable();
-      const engine = this.production.engine;
-      const target = this.nativeSubagentTarget(engine, session, assignment, assignments);
-      if (!target) return this.rememberReceipt(key, digest, nativeUnavailable());
-      this.business?.prepareNativeInput(session.sessionId);
-
-      // 先保存待定回执，避免进程在派发和 SDK 确认之间退出后，同一编号再次进入 SDK。
-      const unknown: CommandAck = {
-        commandId: params.commandId,
-        status: "failed",
-        reasonCode: COMMAND_QUERY_UNAVAILABLE_REASON,
-        message: "暂时无法确认子对话消息是否送达。",
-        revisionAtDecision: session.revision,
-      };
-      this.rememberReceipt(key, digest, unknown);
-      return new Promise<CommandAck>((resolve, reject) => {
-        let settled = false;
-        const finish = (ack: CommandAck) => {
-          if (settled) return;
-          settled = true;
-          try {
-            resolve(ack === unknown ? unknown : this.rememberReceipt(key, digest, ack));
-          } catch (error) {
-            reject(error);
-          }
-        };
-        const admitted = (result?: Extract<CommandAck["result"], { type: "localCommand" }>) =>
-          finish({
-            commandId: params.commandId,
-            status: "accepted",
-            revisionAtDecision: session.revision,
-            ...(result && { result }),
-          });
-        const undelivered = () =>
-          finish(decision(SUBAGENT_UNDELIVERED, "消息未进入子对话。", session.revision));
-        const changed = () => {
-          this.refreshDiscussionCompletion(session);
-          if (
-            this.runtime.sessions.get(session.sessionId) === session &&
-            session.logEpoch === logEpoch
-          )
-            this.patchState(session, {});
-        };
-        void engine
-          .sendSubagentText(target, params.text, {
-            commandId: params.commandId,
-            assertWritable: assertCurrent,
-            onAdmitted: admitted,
-            onUndelivered: undelivered,
-            onChanged: changed,
-          })
-          .then(
-            () => finish(unknown),
-            (error: unknown) => {
-              if (settled) return;
-              if (error instanceof OmpSubagentUnavailable) finish(nativeUnavailable());
-              else {
-                const detail = diagnosticError(error);
-                if (detail.reason !== "cancelled")
-                  ompLog.warn(undefined, "Could not confirm OMP subagent input delivery", {
-                    operation: "send-subagent-text",
-                    stage: "confirm-delivery",
-                    sessionId: diagnosticOperationId(session.sessionId),
-                    commandId: diagnosticOperationId(params.commandId),
-                    turnId: diagnosticOperationId(assignment.turnId),
-                    agentId: diagnosticOperationId(assignment.summary.id),
-                    error: detail,
-                  });
-                finish(unknown);
-              }
-            },
-          );
-      });
-    });
-    this.subagentDecisions.set(key, { digest, result });
-    try {
-      return projectWebCommandAck(await result);
-    } finally {
-      this.subagentDecisions.delete(key);
-    }
   }
 
   async resolveChatMentionDirectory(workspace: WorkspaceRef, sessionId?: string): Promise<string> {
@@ -3386,7 +3168,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const digest = createHash("sha256").update(serialized).digest("hex");
     const replay = () => {
       const prior = this.commandResults.get(key);
-      if (this.subagentDecisions.has(key)) throw businessRule("原生消息编号不能用于不同输入。");
       if (prior && prior.digest !== digest) throw new Error("原生消息编号不能用于不同输入。");
       return prior?.ack;
     };
@@ -3410,6 +3191,16 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       const directory = envelope.type === "createSession" ? discussion : undefined;
       let directorySkills: SkillSummary[] | undefined;
       if (directory) {
+        const { firstInput } = envelope.payload as WebCreateSessionPayload;
+        if (firstInput && parseConversationSlashCommand(firstInput.text).kind === "unsupported")
+          return remember(
+            this.reject(
+              envelope,
+              null,
+              "fault.command.unsupportedSlashCommand",
+              "当前服务不支持此命令。",
+            ),
+          );
         try {
           directorySkills = await this.production.engine.skills(directory);
           const { config } = envelope.payload as WebCreateSessionPayload;
@@ -3432,7 +3223,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         envelope.sessionId &&
         envelope.type === "sendText" &&
         this.runtime.sessions.has(envelope.sessionId) &&
-        (envelope.payload as TextSubmission).text.trimStart().startsWith("/skill:")
+        parseConversationSlashCommand((envelope.payload as TextSubmission).text).kind === "skill"
       ) {
         const session = this.ensureSession({
           sessionId: envelope.sessionId,
@@ -3441,16 +3232,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         });
         discussionSkills = await this.readDiscussionCommandSkills(session.sessionId);
       }
-      if (envelope.sessionId && !directory) {
-        const title =
-          envelope.type === "renameSession"
-            ? (envelope.payload as CommandPayloadMap["renameSession"]).title
-            : envelope.type === "sendText" &&
-                !(envelope.payload as TextSubmission).attachments?.length
-              ? /^\/rename\s+([^\r\n]+)$/
-                  .exec((envelope.payload as TextSubmission).text.trim())?.[1]
-                  ?.trim()
-              : undefined;
+      if (envelope.type === "renameSession" && envelope.sessionId) {
+        const { title } = envelope.payload as CommandPayloadMap["renameSession"];
         if (title) {
           const session = this.ensureSession({
             sessionId: envelope.sessionId,
@@ -3459,26 +3242,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           const pending = this.renames.get(key);
           if (pending && pending.digest !== digest)
             throw businessRule("原生消息编号不能用于不同输入。");
-          // /rename 也属于本轮输入。必须先核对停止状态和执行标识，再写原生日志；
-          // 同一命令的并发重试复用第一次的裁决，不能写完标题后再按下一轮状态拒绝。
-          if (!pending) {
-            if (discussion && session.activeTurn)
-              return remember(
-                this.reject(envelope, session, "guard.session.busy", "会话正在运行，草稿已保留。"),
-              );
-            if (envelope.type === "sendText") {
-              const rejection = this.textExecutionRejection(session, envelope);
-              if (rejection) return remember(rejection);
-            }
-            this.business?.assertNativeWritable(session.sessionId);
-          }
+          if (!pending) this.business?.assertNativeWritable(session.sessionId);
           const rename = pending ?? {
             digest,
             sessionId: session.sessionId,
             result: this.production.engine.rename(
-              JSON.stringify([this.standalone ? "chat" : "aireq", session.sessionId, null]),
+              JSON.stringify(["aireq", session.sessionId, null]),
               title,
-              discussion !== undefined,
             ),
           };
           this.renames.set(key, rename);
@@ -3491,15 +3261,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
             return this.storage.transaction(() => {
               this.storage.checkpoint(session);
               this.renameSession(session, title);
-              return remember(
-                envelope.type === "sendText"
-                  ? this.ackAccepted(envelope, {
-                      type: "localCommand",
-                      name: "rename",
-                      output: `会话已重命名为「${title}」。`,
-                    })
-                  : this.ackAccepted(envelope),
-              );
+              return remember(this.ackAccepted(envelope));
             });
           } catch (error) {
             if (error instanceof OmpJournalBusy)
@@ -3551,7 +3313,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         const outboundText = submission?.text.trimStart();
         if (
           this.business && refreshDefault && submission &&
-          (outboundText ? (!outboundText.startsWith("/") || outboundText.startsWith("/skill:"))
+          (outboundText
+            ? parseConversationSlashCommand(outboundText).kind !== "unsupported"
             : submission.attachments?.length)
         ) {
           const bindingId =
@@ -3628,19 +3391,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           }
         }
         const prior = this.commandResults.get(this.receiptKey(actor, workspace, key));
-        if (!prior || prior.ack.reasonCode === COMMAND_QUERY_UNAVAILABLE_REASON)
-          return { key, result: "unknown" };
-        if (prior.digest.startsWith(SUBAGENT_RECEIPT_PREFIX)) {
-          if (!key.sessionId) return { key, result: "unknown" };
-          try {
-            this.ensureSession({ sessionId: key.sessionId, workspace, allowSeed: false });
-            this.business?.getNativeBinding(key.sessionId);
-          } catch (error) {
-            if (isBusinessRule(error)) return { key, result: "unknown" };
-            throw error;
-          }
-        }
-        return { key, result: projectWebCommandAck(prior.ack) };
+        return { key, result: prior ? projectWebCommandAck(prior.ack) : "unknown" };
       }),
     };
   }
@@ -4018,8 +3769,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         // 保留已发布技能的冻结快照；同名候选优先匹配实际 OMP 会话。
         skills = [...nativeSkills, ...skills];
       }
-      const commands: ConversationCommandCatalogEntry[] = [...BUILTIN_COMMANDS];
-      return { commands: commands.concat(this.skillCommands(skills)) };
+      return { commands: this.skillCommands(skills) };
     }
     try {
       const skills = await this.workspaceSkills(params);
@@ -4042,7 +3792,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       return await this.production.engine.skills(directory);
     } catch (error) {
       if (!(error instanceof SkillCatalogueUnavailable)) throw error;
-      // 技能探测失败不应阻止打开原生日志或使用无需 OMP 回合的内置命令。
+      // 技能探测失败不应阻止打开原生日志。
       ompLog.warn(undefined, "OMP skill discovery unavailable", {
         operation: "discover-command-skills",
         stage: "read-skill-catalogue",

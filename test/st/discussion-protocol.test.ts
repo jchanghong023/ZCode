@@ -24,8 +24,9 @@ import {
 } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import {
-  expectNativeLocalCommands,
   expectNativeSkillInput,
+  expectCapabilityRejected,
+  expectNativeSlashRejections,
   expectNativeTurnWork,
   expectRetiredConversationCommands,
   initializeNative,
@@ -100,18 +101,22 @@ it("recovers discussion first-send and session receipts on reconnect without re-
     const skill = draftCatalog.find(({ source }) => source === "skill");
     if (!skill) throw new Error("ST 返回的命令目录缺少技能");
     expect(skill.name).toMatch(/^skill:/);
-    expect(draftCatalog).not.toContainEqual(expect.objectContaining({ name: "team", source: "builtin" }));
 
     const recentBefore = await service.listRecentChatSessions();
-    requireRejected(
-      webCommandAckSchema
-        .strict()
-        .parse(
-          await service.sendConversationCommandV4(
-            chatCreateRequest(client, workspacePath, `/skill:${unique("unknown-first")}`),
+    for (const text of [
+      "/team",
+      "/session",
+      "/rename 不应命名",
+      `/skill:${unique("unknown-first")}`,
+    ]) {
+      requireRejected(
+        webCommandAckSchema
+          .strict()
+          .parse(
+            await service.sendConversationCommandV4(chatCreateRequest(client, workspacePath, text)),
           ),
-        ),
-    );
+      );
+    }
     expect(await service.listRecentChatSessions()).toEqual(recentBefore);
 
     const firstText = `/${skill!.name} 核对浏览器使用说明`;
@@ -197,9 +202,9 @@ it("recovers discussion first-send and session receipts on reconnect without re-
     const catalog = await readNativeCommandCatalog(resumed, target);
     expect(catalog).toContainEqual(skill);
     native = await openNativeSession(resumed, reconnected.clientId, sessionId, target);
-    const title = await expectNativeLocalCommands(native, catalog);
-    expect((await resumed.listRecentChatSessions()).flatMap(({ sessions }) => sessions))
-      .toContainEqual(expect.objectContaining({ sessionId, title }));
+    const before = await expectNativeSlashRejections(native);
+    expectCapabilityRejected(await native.send("renameSession", { title: "不应改名" }));
+    expect((await native.snapshot()).meta).toEqual(before.meta);
     await expectNativeSkillInput(native, client.clientId, catalog);
 
     other = await connectDiscussionST(undefined, config.otherEmployeeId);

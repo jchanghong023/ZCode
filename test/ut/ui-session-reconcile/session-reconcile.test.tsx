@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "bun:test";
+import { expect, it } from "bun:test";
 import {
   TID_V4_COMPOSER_INPUT,
   TID_V4_COMPOSER_SEND,
@@ -24,7 +24,6 @@ installDomStubs();
 const CHECK = "核对发送结果";
 const RESEND = "重新发送";
 const DISCARD = "放弃";
-const DISMISS_QUERY = "关闭会话查询结果";
 const selection = { providerId: "provider-1", modelId: "model-1" };
 const loadCommands = async () => ({ commands: [] });
 const discarded = (commandId: string): CommandAck => ({
@@ -89,7 +88,6 @@ function mount(sessionId: string, initial: ConversationSnapshot = snapshot(sessi
     click,
     testId,
     text: () => testId(TID_V4_COMPOSER_INPUT)?.textContent,
-    result: () => view.container.querySelector('div[role="status"] > pre')?.textContent,
     waitFor: (name: string) => until(() => Boolean(button(name)), name),
     update: (id = sessionId, interactionEnabled = true, available = true) =>
       view.rerender(node(id, interactionEnabled, available)),
@@ -201,139 +199,6 @@ it("dismisses an explicitly discarded input without sending it or removing the r
   expect(view.transport.sentCommands.map(({ type, payload }) => ({ type, payload }))).toEqual([
     { type: "sendText", payload: expect.objectContaining({ text: "不再重发，稍后改写" }) },
   ]);
-});
-
-it("recovers a lost /session result from its original receipt without creating a message or queue item", async () => {
-  const sessionId = "receipt-local-command";
-  const view = mount(sessionId);
-  const { transport } = view;
-  transport.sendCommandImpl = async () => {
-    throw new Error("socket closed before reply");
-  };
-  await view.insert("/session");
-  await view.submit();
-  await view.waitFor(CHECK);
-  expect(view.text()).toBe("/session");
-  const request = transport.sentCommands[0];
-  if (!request) throw new Error("Missing /session request");
-  expect(request).toMatchObject({ sessionId, type: "sendText", payload: { text: "/session" } });
-  const key = { sessionId, commandId: request.commandId };
-  transport.queryResults = {
-    results: [
-      {
-        key,
-        result: {
-          commandId: request.commandId,
-          status: "duplicate",
-          revisionAtDecision: 1,
-          result: {
-            type: "localCommand",
-            name: "session",
-            output: "模型：model-1\n当前目录：/project",
-          },
-        },
-      },
-    ],
-  };
-  await view.click(CHECK);
-  expect(transport.queryCalls).toEqual([{ commands: [key] }]);
-  expect(transport.sentCommands).toHaveLength(1);
-  expect(view.text()).toBe("");
-  expect(view.result()).toBe("模型：model-1\n当前目录：/project");
-  expect(view.testId(TID_V4_TIMELINE)?.querySelector("[data-row-id]")).toBeNull();
-  expect(view.testId(TID_V4_QUEUE)).toBeNull();
-  expect(view.button(CHECK)).toBeUndefined();
-  await view.click(DISMISS_QUERY);
-  expect(view.container.textContent).not.toContain("当前目录：/project");
-});
-
-it("expires the /rename notice after five seconds but does not expire a newer /session result", async () => {
-  const sessionId = "timed-local-command";
-  const view = mount(sessionId);
-  await view.insert("/rename New title");
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  try {
-    view.transport.sendCommandImpl = async (request) => {
-      const isQuery = commandPayloadSchemas.sendText.parse(request.payload).text === "/session";
-      return {
-        commandId: request.commandId,
-        status: "accepted",
-        revisionAtDecision: 1,
-        result: {
-          type: "localCommand",
-          name: isQuery ? "session" : "rename",
-          output: isQuery ? "标题：Next title" : "已重命名",
-        },
-      };
-    };
-    await view.submit();
-    expect(view.result()).toBe("已重命名");
-    expect(view.text()).toBe("");
-    expect(view.button(DISMISS_QUERY)).toBeUndefined();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4_999);
-    });
-    expect(view.result()).toBe("已重命名");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(view.result()).toBeUndefined();
-
-    await view.insert("/rename Next title");
-    await view.submit();
-    expect(view.result()).toBe("已重命名");
-    await view.insert("/session");
-    await view.submit();
-    expect(view.result()).toBe("标题：Next title");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
-    expect(view.result()).toBe("标题：Next title");
-    expect(view.transport.sentCommands.map(({ payload }) => payload)).toEqual([
-      expect.objectContaining({ text: "/rename New title" }),
-      expect.objectContaining({ text: "/rename Next title" }),
-      expect.objectContaining({ text: "/session" }),
-    ]);
-    expect(view.testId(TID_V4_QUEUE)).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-it("does not display or retain a slash result that arrived after switching conversations", async () => {
-  const view = mount("old-local-result");
-  const { transport } = view;
-  const nextSession = "new-local-result";
-  transport.setSnapshot(nextSession, snapshot(nextSession));
-  const delayed = Promise.withResolvers<CommandAck>();
-  transport.sendCommandImpl = () => delayed.promise;
-  await view.insert("/session");
-  await view.submit();
-  const request = transport.sentCommands[0];
-  if (!request) throw new Error("Missing /session request");
-  expect(request).toMatchObject({ sessionId: "old-local-result", payload: { text: "/session" } });
-  expect(view.button(CHECK)).toBeUndefined();
-  view.update(nextSession);
-  await until(() => transport.activated.length === 2, "next session projection ready");
-  await act(async () =>
-    delayed.resolve({
-      commandId: request.commandId,
-      status: "accepted",
-      revisionAtDecision: 1,
-      result: { type: "localCommand", name: "session", output: "旧会话的查询结果" },
-    }),
-  );
-  await view.insert("新会话的草稿");
-  expect(view.result()).toBeUndefined();
-  expect(view.text()).toBe("新会话的草稿");
-
-  view.update();
-  await until(
-    () => view.button("Insert fixture text")?.disabled === false,
-    "original conversation ready again",
-  );
-  expect(view.result()).toBeUndefined();
-  expect(transport.sentCommands).toHaveLength(1);
 });
 
 it("retries only the confirmation after reconnect, without duplicating returned content in the edited draft", async () => {

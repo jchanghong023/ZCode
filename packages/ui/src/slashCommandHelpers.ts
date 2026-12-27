@@ -6,17 +6,14 @@ import type { PromptInputSuggestionItem } from "./lib/promptInputTriggers.js";
 
 export function buildConversationCommandSuggestions(
   commands: readonly ConversationCommandCatalogEntry[],
-  source: ConversationCommandCatalogEntry["source"],
 ): PromptInputSuggestionItem[] {
-  return commands
-    .filter((command) => command.source === source)
-    .map((command) => ({
-      id: `conversation-command:${command.name}`,
-      trigger: "/",
-      value: command.name,
-      label: `/${command.name}`,
-      description: command.description,
-    }));
+  return commands.map((command) => ({
+    id: `conversation-command:${command.name}`,
+    trigger: "/",
+    value: command.name,
+    label: `/${command.name}`,
+    description: command.description,
+  }));
 }
 
 

@@ -16,7 +16,6 @@ function agentOf(
     label: `标签-${over.id}`,
     displayLabel: `显示名-${over.id}`,
     status: "success",
-    canSend: true,
     ...over,
   };
 }

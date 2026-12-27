@@ -86,6 +86,31 @@ it("首发接纳但没有会话身份时保留草稿；核对到服务端的规�
   expect(activity).toHaveBeenCalledOnce();
 });
 
+it.each(["/team", "/session", "/rename 新标题", "/skill: 参数"])(
+  "首次讨论附带文件时，拒绝 %s 不建会话、不上传且保留草稿",
+  async (text) => {
+    const begin = vi.fn<AgentConnection["agent"]["attachmentBeginV4"]>();
+    const fake = makeFakeConnection({ attachments: { attachmentBeginV4: begin } });
+    const { view, activity } = mount(fake.connection);
+    const file = new File(["notes"], "release.txt", { type: "text/plain" });
+    act(() => {
+      view.result.setText(text);
+      view.result.setFiles(() => [file]);
+    });
+    await actCall(() => view.result.send(text));
+
+    expect(fake.send).not.toHaveBeenCalled();
+    expect(begin).not.toHaveBeenCalled();
+    expect(activity).not.toHaveBeenCalled();
+    expect(view.result.target).toBeNull();
+    expect(view.result.draft).toMatchObject({
+      text,
+      files: [file],
+      error: "此命令或技能不可用。斜杠命令仅支持 /skill:<名称> [参数]。",
+    });
+  },
+);
+
 it("浏览器拒绝持久化历史时，已接纳的消息仍清稿并能从当前页面历史召回", async () => {
   const fake = makeFakeConnection();
   const { view } = mount(fake.connection);
@@ -163,29 +188,6 @@ it.each(["accepted", "disconnected"] as const)(
     expect(secondRetry.send).not.toHaveBeenCalled();
   },
 );
-
-it("较早本地通知到期不会清除替换后的重命名通知", async () => {
-  vi.useFakeTimers();
-  const fake = makeFakeConnection({
-    send: async (request) =>
-      ackFor(request, {
-        result: {
-          type: "localCommand",
-          name: "rename",
-          output: `新标题：${String(request.envelope.payload.text).slice(8)}`,
-        },
-      }),
-  });
-  const { view } = mount(fake.connection);
-  act(() => view.result.select(target));
-  await actCall(() => view.result.send("/rename 初稿"));
-  await actCall(() => vi.advanceTimersByTimeAsync(1_000));
-  await actCall(() => view.result.send("/rename 定稿"));
-  await actCall(() => vi.advanceTimersByTimeAsync(4_000));
-  expect(view.result.draft.localResult?.output).toBe("新标题：定稿");
-  await actCall(() => vi.advanceTimersByTimeAsync(1_000));
-  expect(view.result.draft.localResult).toBeUndefined();
-});
 
 it.each(["before", "after"] as const)(
   "上传失败后保留草稿；释放失败时按同一客户端重接（%s），再发送才重新上传",

@@ -20,14 +20,13 @@ export function sameJournal(file: string, expected: string): Promise<boolean> | 
 
 export interface OmpSubagentIdentity {
   agentId: string;
+  sessionId: string;
   rootSessionId: string;
   rootSessionFile: string;
-  sessionId: string;
   sessionFile: string;
-  leaf: string | null;
 }
 
-export function readJournal(sdk: SdkModules, file: string) {
+function readJournal(sdk: SdkModules, file: string) {
   return sdk.SessionManager.open(file, undefined, undefined, {
     readOnly: true,
     throwIfMissing: true,
@@ -141,10 +140,9 @@ export async function openSubagentTranscript(
       if (!hasCallLink && assignment.ambiguous) return null;
       const identity: OmpSubagentIdentity = {
         agentId: assignment.agentId,
+        sessionId: header.id,
         rootSessionId: parentId,
         rootSessionFile: parent,
-        sessionId: header.id,
-        leaf: manager.getLeafId(),
         sessionFile: child,
       };
       handedOff = true;

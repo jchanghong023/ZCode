@@ -3,7 +3,7 @@ import { scoutJournalStatus } from "./omp-native-events.js";
 import type { SdkModules } from "./omp-sdk.js";
 import type { OmpParentOwner, ScoutAssignment } from "./omp-turn.js";
 
-/** 从持久化记录和原生登记恢复归属，避免重建 owner 后丢失可续聊的子代理。 */
+/** 从持久化记录和原生登记恢复归属，避免重建 owner 后丢失子代理名册。 */
 export function preloadOwnerAssignments(
   store: InstanceStore,
   sdk: SdkModules,

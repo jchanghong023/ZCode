@@ -5,7 +5,7 @@
  */
 export const projectStorageModule = {
   id: "project-storage",
-  requires: ["shared", "services", "session", "task-groups"],
+  requires: ["shared", "services", "task-groups"],
   provides: ["project-storage"],
   publicEntrypoints: ["repository-contract.ts"],
 } as const;

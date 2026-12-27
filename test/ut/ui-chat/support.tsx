@@ -131,7 +131,6 @@ export interface AgentViewStub {
   unavailable: boolean;
   error: Error | null;
   retry: () => void;
-  refresh: (agentId?: string) => void;
 }
 
 function defaultAgentView(): AgentViewStub {
@@ -148,7 +147,6 @@ function defaultAgentView(): AgentViewStub {
     unavailable: false,
     error: null,
     retry: vi.fn(),
-    refresh: vi.fn(),
   };
 }
 
@@ -305,21 +303,6 @@ export function StubConversationTimeline(props: TimelineStubProps) {
         </button>
       ) : null}
       {props.bottomDock}
-    </div>
-  );
-}
-
-interface ChildComposerStubProps {
-  selectedAgent?: ConversationAgentDisplayItem | null;
-}
-
-export function StubConversationAgentComposer(props: ChildComposerStubProps) {
-  const selected = props.selectedAgent;
-  return (
-    <div data-child-composer="">
-      <span>
-        {selected ? `子代理输入：${selected.displayLabel ?? selected.label}` : "无子代理"}
-      </span>
     </div>
   );
 }

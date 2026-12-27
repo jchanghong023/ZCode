@@ -22,78 +22,59 @@ function workspaceFor(workspacePath: string) {
   return { workspacePath, workspaceIdentity: workspaceKeyOf({ workspacePath }) };
 }
 
-it("publishes the committed conversation rename before invalidating recent history, and stays silent on rollback and replay", async () => {
+it("publishes a committed message before invalidating recent history, and stays silent on rollback and replay", async () => {
   const h = createHarness("chat");
   onTestFinished(h.cleanup);
   const { service, workspace } = h;
-  const session = makeSession(workspace, {
-    sessionId: "visible-chat",
-    chatDirectory: h.root,
-    rows: [userRow(1, "Original question")],
-    meta: { title: "Original title", titleSource: "generated" },
-  });
-  h.runtime.sessions.set(session.sessionId, session);
-  const target = { ...workspace, sessionId: session.sessionId };
+  const sessionId = await createDraftSession(h, "empty-draft", "create-empty-draft");
+  const target = { ...workspace, sessionId };
   const delivery: string[] = [];
-  const frames: ConversationTopicWireCandidate[] = [];
-  const sub = service.onDynamicConversationFrame(workspace)((frame) => {
-    frames.push(frame);
-    delivery.push("conversation");
-  });
-  onTestFinished(() => sub.dispose());
-  const { ack } = await service.subscribeConversationV4(target);
-  frames.length = 0;
-  delivery.length = 0;
-
   const recentAtNotification: Promise<RecentChatDirectory[]>[] = [];
-  const recent = service.onDynamicFreeDiscussionChanged()((change) => {
-    delivery.push(change ? `completed:${change.completedSessionId}` : "recent");
+  const sub = service.onDynamicConversationFrame(workspace)((frame) => {
+    for (const { payload } of logicalFrames([frame])) {
+      if (payload.kind !== "deltas") continue;
+      for (const delta of payload.deltas) {
+        if (delta.op === "row.appended" && delta.row.kind === "userInput")
+          delivery.push(delta.row.text);
+      }
+    }
+  });
+  const recent = service.onDynamicFreeDiscussionChanged()(() => {
+    delivery.push("recent");
     recentAtNotification.push(service.listRecentChatSessions());
   });
-  onTestFinished(() => recent.dispose());
-  expect(delivery).toEqual([]);
-
-  const draftId = await createDraftSession(h, "empty-draft", "create-empty-draft");
-  const rename = (sessionId: string, title: string, commandId: string) =>
-    h.envelope({
-      type: "sendText",
-      sessionId,
-      commandId,
-      payload: { text: `/rename ${title}` },
-    });
-  await expect(h.send(rename(draftId, "Draft title", "rename-draft"))).resolves.toMatchObject({
-    status: "accepted",
+  await service.subscribeConversationV4(target);
+  const text = "第一条已保存的消息";
+  const command = h.envelope({
+    type: "sendText",
+    sessionId,
+    commandId: "publish-discussion",
+    payload: { text },
   });
-  expect(delivery).toEqual([]);
+  const pending = Promise.withResolvers<string>();
+  void pending.promise.catch(() => {});
+  h.engine.run.mockReturnValue(pending.promise);
+  try {
+    h.store.db.exec(`CREATE TEMP TRIGGER reject_chat_receipt BEFORE INSERT ON records
+      WHEN NEW.name LIKE 'native:discussion:receipt:%' BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END;`);
+    await expect(h.send(command)).rejects.toThrow("receipt unavailable");
+    expect(delivery).toEqual([]);
+    await expect(service.listRecentChatSessions()).resolves.toEqual([]);
+    h.store.db.exec("DROP TRIGGER reject_chat_receipt");
 
-  const command = rename(session.sessionId, "Saved title", "rename-visible");
-  h.store.db.exec(`CREATE TEMP TRIGGER reject_chat_receipt BEFORE INSERT ON records
-    WHEN NEW.name LIKE 'native:discussion:receipt:%' BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END;`);
-  await expect(h.send(command)).rejects.toThrow("receipt unavailable");
-  expect(delivery).toEqual([]);
-  await expect(service.listRecentChatSessions()).resolves.toMatchObject([
-    { sessions: [{ sessionId: session.sessionId, title: "Original title" }] },
-  ]);
-  h.store.db.exec("DROP TRIGGER reject_chat_receipt");
-
-  const accepted = await h.send(command);
-  expect(accepted).toMatchObject({ status: "accepted" });
-  await expect(h.send(command)).resolves.toEqual(accepted);
-  expect(delivery).toEqual(["conversation", "recent"]);
-  expect(logicalFrames(frames)).toMatchObject([
-    {
-      subscriptionId: ack.subscriptionId,
-      fromSeq: 0,
-      toSeq: 1,
-      payload: {
-        kind: "deltas",
-        deltas: [{ op: "state.updated", patch: { meta: { title: "Saved title" } } }],
-      },
-    },
-  ]);
-  expect(await Promise.all(recentAtNotification)).toMatchObject([
-    [{ sessions: [{ sessionId: session.sessionId, title: "Saved title", running: false }] }],
-  ]);
+    const accepted = await h.send(command);
+    expect(accepted.status).toBe("accepted");
+    await expect(h.send(command)).resolves.toEqual(accepted);
+    expect(delivery).toEqual([text, "recent"]);
+    expect(await Promise.all(recentAtNotification)).toMatchObject([
+      [{ sessions: [{ sessionId, title: text, running: true }] }],
+    ]);
+  } finally {
+    recent.dispose();
+    sub.dispose();
+    pending.reject(modelUnavailable());
+    await service.stop();
+  }
 });
 
 it("keeps free-discussion scopes and subscriptions separate", async () => {
@@ -144,26 +125,35 @@ it("keeps free-discussion scopes and subscriptions separate", async () => {
   expect(left).not.toHaveBeenCalled();
   expect(right).not.toHaveBeenCalled();
 
-  const rename = (
+  const send = (
     service: typeof a.service,
     { sessionId, ...workspace }: typeof leftTarget,
     commandId: string,
   ) => service.sendConversationCommandV4({
     ...workspace,
     envelope: {
-      ...h.envelope({ type: "sendText", sessionId, commandId, payload: { text: `/rename ${commandId}` } }),
+      ...h.envelope({ type: "sendText", sessionId, commandId, payload: { text: commandId } }),
       workspace: { ...workspace, workspaceKey: workspace.workspaceIdentity },
     },
   });
-  await expect(rename(a.service, leftTarget, "rename-local")).resolves.toMatchObject({ status: "accepted" });
-  expect(left.mock.calls).toEqual([[undefined]]);
-  expect(right).not.toHaveBeenCalled();
+  const pending = Promise.withResolvers<string>();
+  void pending.promise.catch(() => {});
+  h.engine.run.mockReturnValue(pending.promise);
+  try {
+    await expect(send(a.service, leftTarget, "本区追加消息")).resolves.toMatchObject({ status: "accepted" });
+    expect(left.mock.calls).toEqual([[undefined]]);
+    expect(right).not.toHaveBeenCalled();
 
-  onlyA.dispose();
-  await expect(rename(a.service, leftTarget, "rename-local-again")).resolves.toMatchObject({ status: "accepted" });
-  await expect(rename(b.service, rightTarget, "rename-other")).resolves.toMatchObject({ status: "accepted" });
-  expect(left.mock.calls).toEqual([[undefined]]);
-  expect(right.mock.calls).toEqual([[undefined]]);
+    onlyA.dispose();
+    await expect(send(b.service, rightTarget, "另一区追加消息")).resolves.toMatchObject({ status: "accepted" });
+    expect(left.mock.calls).toEqual([[undefined]]);
+    expect(right.mock.calls).toEqual([[undefined]]);
+  } finally {
+    onlyA.dispose();
+    onlyB.dispose();
+    pending.reject(modelUnavailable());
+    await Promise.all([a.service.stop(), b.service.stop()]);
+  }
 });
 
 it("invalidates a published discussion first turn on model failure", async () => {

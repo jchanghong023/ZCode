@@ -59,10 +59,6 @@ export interface OmpSessionManager extends DocumentSessionManager {
   setCwdWithoutRelocation(cwd: string): void;
   getEntries(): readonly { type: string; parentToolCallId?: string }[];
   getBranchView(): readonly BranchEntry[];
-  getLeafId(): string | null;
-  getLeafEntry():
-    | { type: string; customType?: string; purpose?: string; parentId: string | null }
-    | undefined;
   getSessionFile(): string | undefined;
   getSessionName(): string | undefined;
   buildSessionContext(options: { transcript: true }): {
@@ -104,11 +100,6 @@ export interface Session extends DocumentModeSession, OmpInputSession {
     thinkingLevel?: string;
     explicitThinkingLevel: boolean;
   };
-  promptSubagent?(agentId: string, text: string): Promise<boolean>;
-  setClientBridge?(bridge: {
-    capabilities: Record<string, never>;
-    readonly deferAgentInitiatedTurns: boolean;
-  }): void;
   subscribe(fn: (event: OmpEvent) => void): () => void;
   waitForIdle?(): Promise<void>;
   clearQueue?(options: { forInterrupt: boolean }): unknown;

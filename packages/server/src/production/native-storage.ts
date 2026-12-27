@@ -9,6 +9,11 @@ import type { InstanceStore } from "./instance-store.js";
 import { workspaceKeyOf, type SessionRecord, type QueuedInput, type WorkspaceRef } from "../native/runtime.js";
 
 type Receipt = { digest: string; ack: CommandAck };
+type StoredLocalCommandReceipt = {
+  digest: string;
+  ack: Omit<CommandAck, "result"> & { result: { type: "localCommand" } };
+};
+type StoredReceipt = Receipt | StoredLocalCommandReceipt;
 export type NativeAttachment = {
   actor: string;
   sessionId: string;
@@ -74,6 +79,10 @@ function assertDiscussionSessionOwner(
     session.workspaceKey !== namespace.workspaceIdentity
   )
     throw discussionOwnershipError();
+}
+
+function isStoredLocalCommandReceipt(receipt: StoredReceipt): receipt is StoredLocalCommandReceipt {
+  return receipt.ack.result?.type === "localCommand";
 }
 
 function atDiscussionPath(ack: CommandAck, path: string): CommandAck {
@@ -312,10 +321,18 @@ export class NativeStorage {
     ))
       uploads.set(id, { ...meta, chunks: this.bytes("upload:" + id) });
     const workspace = this.discussionWorkspace;
-    for (const [id, value] of this.store.entries<Receipt>(this.prefix + "receipt:"))
-      receipts.set(id, workspace
-        ? { ...value, ack: atDiscussionPath(value.ack, workspace.directory) }
-        : value);
+    for (const [id, value] of this.store.entries<StoredReceipt>(this.prefix + "receipt:")) {
+      // 子对话不再发送输入；其旧回执不参与主对话的幂等匹配。
+      if (value.digest.startsWith("subagent:")) continue;
+      if (isStoredLocalCommandReceipt(value)) {
+        // 主对话旧命令仍可查询原决定，但不能把已删除的结果类型返回给网页。
+        const { result: _obsoleteResult, ...ack } = value.ack;
+        receipts.set(id, { digest: value.digest, ack });
+        continue;
+      }
+      const ack = workspace ? atDiscussionPath(value.ack, workspace.directory) : value.ack;
+      receipts.set(id, ack === value.ack ? value : { digest: value.digest, ack });
+    }
     for (const [id, meta] of this.store.entries<StoredSession>(this.prefix + "session:")) {
       if (workspace) assertDiscussionSessionOwner(meta, workspace.namespace);
       const { interrupted, returnedInputs, queuedInputs, ...snapshot } = meta;

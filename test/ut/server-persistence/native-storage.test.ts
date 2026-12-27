@@ -90,6 +90,42 @@ it("defers nested transaction notifications until the outer write commits", asyn
   expect(events).toEqual(["outside", "notify"]);
 });
 
+it("recovers parent receipt decisions without retired slash results or child input receipts", () => {
+  const chat = new NativeStorage(store, "discussion");
+  const current = {
+    digest: "current-parent",
+    ack: {
+      commandId: "current",
+      status: "accepted",
+      revisionAtDecision: 9,
+      result: { type: "inputAccepted", delivery: "startNow", inputId: "input-1" },
+    },
+  } satisfies { digest: string; ack: CommandAck };
+  chat.saveReceipt("current", current);
+
+  const legacy = {
+    digest: "legacy-parent",
+    ack: { commandId: "legacy", status: "accepted", revisionAtDecision: 6 },
+  } satisfies { digest: string; ack: CommandAck };
+  store.set("native:discussion:receipt:legacy", {
+    ...legacy,
+    ack: {
+      ...legacy.ack,
+      result: { type: "localCommand", name: "session", output: "Old command output" },
+    },
+  });
+  store.set("native:discussion:receipt:child", {
+    ...legacy,
+    digest: "subagent:legacy-child",
+    ack: { ...legacy.ack, commandId: "child" },
+  });
+
+  const { receipts } = restoreAll(chat);
+  expect(receipts.get("current")).toEqual(current);
+  expect(receipts.get("legacy")).toEqual(legacy);
+  expect(receipts.has("child")).toBe(false);
+});
+
 it("rollback restores admitted in-memory state and disk state, aborts abandoned work, and rejects waiting callers", async () => {
   const initial = userRow(1, "Already accepted");
   const turn = makeActiveTurn();

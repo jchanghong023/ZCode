@@ -25,7 +25,6 @@ function workerRef(
     session: {
       isStreaming: true,
       messages: rate === null ? [] : [{ role: "assistant", usage: { output: rate } }],
-      subscribe: vi.fn(() => () => {}),
     },
     ...overrides,
   };
@@ -77,7 +76,6 @@ it("ompVibeWorkerRate 只汇总同一 instanceKey 且正在流式的子代理", 
         session: {
           isStreaming: false,
           messages: [{ role: "assistant", usage: { output: 7 } }],
-          subscribe: vi.fn(() => () => {}),
         },
       }),
     ],
@@ -291,40 +289,23 @@ it("progress 事件在 100ms 内合并为一次 onChange，生命周期事件走
   rates.dispose();
 });
 
-it("独立追问子会话随注册表上线订阅、下线退订，runState 变化立即通知", async () => {
+it("任务注册表和父回合的运行状态变化立即通知速率观察者", async () => {
   const { rates, holder, agentListeners } = makeChatRates();
   const onChange = vi.fn();
   rates.onChange = onChange;
-  const childOff = vi.fn();
-  type ChildSubscribe = NonNullable<NonNullable<OmpAgentRef["session"]>["subscribe"]>;
-  const childSubscribe = vi.fn<ChildSubscribe>().mockReturnValue(childOff);
-  const child = workerRef("child", 3, {
-    session: { isStreaming: true, messages: [], subscribe: childSubscribe },
-  });
+  const child = workerRef("child", 3);
 
   agentListeners[0]!({ type: "added", ref: child });
-  expect(childSubscribe).toHaveBeenCalledTimes(1);
   await Promise.resolve();
   expect(onChange).toHaveBeenCalledTimes(1);
 
-  // 子会话自身的 message_update 也触发合并采样。
-  const childListener = childSubscribe.mock.calls[0]![0];
-  vi.useFakeTimers();
-  childListener({ type: "message_update" });
-  vi.advanceTimersByTime(100);
-  expect(onChange).toHaveBeenCalledTimes(2);
-  vi.useRealTimers();
-
   agentListeners[0]!({ type: "removed", ref: { ...child, status: "idle" } });
-  expect(childOff).toHaveBeenCalledTimes(1);
   await Promise.resolve();
-  await Promise.resolve();
-  expect(onChange).toHaveBeenCalledTimes(3);
+  expect(onChange).toHaveBeenCalledTimes(2);
 
   holder.runListeners[0]!("idle");
   await Promise.resolve();
-  await Promise.resolve();
-  expect(onChange).toHaveBeenCalledTimes(4);
+  expect(onChange).toHaveBeenCalledTimes(3);
   rates.dispose();
 });
 

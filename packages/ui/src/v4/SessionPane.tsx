@@ -23,7 +23,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Hand, X } from "lucide-react";
+import { Hand } from "lucide-react";
 import { isRemoteWorkspaceIdentity } from "@zcode/shared";
 import {
   TID_CHAT_EMPTY,
@@ -47,6 +47,7 @@ import type {
   SessionErrorInfo,
   SessionModelTransition,
 } from "@zcode/shared/zcode-protocol-v4";
+import { parseConversationSlashCommand } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
 import { toast } from "@/components/ui/toast.js";
 import { Button } from "@/components/ui/button.js";
@@ -101,10 +102,6 @@ import { projectPendingGuideQueue } from "@/v4/pendingGuideProjection.js";
 import { PendingCommandRecoveryBanner } from "@/v4/PendingCommandRecoveryBanner.js";
 import { ConversationStatusPanel } from "@/v4/ConversationStatusPanel.js";
 import { SessionSubscriptionErrorPanel } from "@/v4/SessionSubscriptionErrorPanel.js";
-import {
-  ConversationAgentComposer,
-  type ConversationAgentComposerProps,
-} from "@/v4/ConversationAgentComposer.js";
 import { ConversationAgentStrip } from "@/v4/ConversationAgentStrip.js";
 import { ConversationTimeline } from "@/v4/ConversationTimeline.js";
 import { ConversationBottomDockTransition } from "@/v4/ConversationBottomDockTransition.js";
@@ -198,7 +195,6 @@ export interface SessionPaneProps {
   composerPlaceholder?: ConversationComposerProps["composerPlaceholder"];
   composerAriaLabel?: string;
   predictionAcceptOnTab?: boolean;
-  showSubagentRecipient?: boolean;
   enableSlashAndAtPanels?: boolean;
   conversationEmptyState?: ReactNode;
   renderBeforeOmpSessionStatus?: (state: {
@@ -247,8 +243,7 @@ export interface SessionPaneProps {
   conversationAgentView?: {
     agent:
       | (NonNullable<Parameters<typeof useConversationAgentView>[0]> &
-          Parameters<typeof ensureAgentV4ConnectionHandshake>[0] &
-          NonNullable<ConversationAgentComposerProps["agent"]>)
+          Parameters<typeof ensureAgentV4ConnectionHandshake>[0])
       | null;
     target: NonNullable<Parameters<typeof useConversationAgentView>[1]>;
   };
@@ -485,7 +480,6 @@ export function SessionPane({
   composerPlaceholder,
   composerAriaLabel,
   predictionAcceptOnTab,
-  showSubagentRecipient,
   enableSlashAndAtPanels = true,
   conversationEmptyState,
   renderBeforeOmpSessionStatus,
@@ -577,66 +571,6 @@ export function SessionPane({
   const state = useConversationProjection(lease);
   const snapshot = state.snapshot;
   const historyEpoch = snapshot?.historyReset ? snapshot.logEpoch : undefined;
-  const [localCommandResult, setLocalCommandResult] = useState<{
-    scope: string;
-    name: string;
-    output: string;
-  } | null>(null);
-  const localCommandScope = useMemo(
-    () =>
-      JSON.stringify([
-        composerClientNamespace,
-        workspaceIdentity ?? workspacePath,
-        sessionId,
-        historyEpoch,
-      ]),
-    [composerClientNamespace, workspaceIdentity, workspacePath, sessionId, historyEpoch],
-  );
-  const localCommandScopeRef = useRef(localCommandScope);
-  useLayoutEffect(() => {
-    localCommandScopeRef.current = localCommandScope;
-  }, [localCommandScope]);
-  // /rename 的成功提示 5 秒后自动收起；只收起该条，迟到的新回执或失败反馈不受影响。
-  const localCommandTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const dismissLocalCommandResult = useCallback(() => {
-    if (localCommandTimerRef.current !== undefined) {
-      clearTimeout(localCommandTimerRef.current);
-      localCommandTimerRef.current = undefined;
-    }
-    setLocalCommandResult(null);
-  }, []);
-  useEffect(
-    () => () => {
-      if (localCommandTimerRef.current !== undefined) clearTimeout(localCommandTimerRef.current);
-    },
-    [],
-  );
-  const showLocalCommandResult = useCallback(
-    (ack: CommandAck) => {
-      if (
-        sessionBoundInput &&
-        localCommandScopeRef.current === localCommandScope &&
-        (ack.status === "accepted" || ack.status === "duplicate") &&
-        ack.result?.type === "localCommand"
-      ) {
-        const { name, output } = ack.result;
-        const result = { scope: localCommandScope, name, output };
-        if (localCommandTimerRef.current !== undefined) {
-          clearTimeout(localCommandTimerRef.current);
-          localCommandTimerRef.current = undefined;
-        }
-        setLocalCommandResult(result);
-        if (name === "rename") {
-          localCommandTimerRef.current = setTimeout(() => {
-            localCommandTimerRef.current = undefined;
-            // 期间若有新的查询结果，身份比较让到期只清掉自己这一条。
-            setLocalCommandResult((previous) => (previous === result ? null : previous));
-          }, 5_000);
-        }
-      }
-    },
-    [localCommandScope, sessionBoundInput],
-  );
   const readOnlyReason = workspaceReadOnlyReason;
   // 草稿项目归属由 Composer owner 的 localStorage 草稿持有，不再从 session store 读第二份。
   const newTaskComposerScope = useMemo(
@@ -1201,13 +1135,11 @@ export function SessionPane({
           throw error;
         }
         commandRegistry.applyAck(envelope, ack);
-        const localCommand = ack.result?.type === "localCommand";
         if (ack.status === "accepted") {
           acceptSelection?.();
         }
         if (
           commandLease &&
-          !localCommand &&
           requiresAcceptedInputProjection(type) &&
           (ack.status === "accepted" || ack.status === "duplicate")
         ) {
@@ -1223,13 +1155,11 @@ export function SessionPane({
         // 这类命令没有可等待的权威投影，不收口会永久显示忙碌。
         if (
           commandLease &&
-          (localCommand ||
-            (ack.status !== "accepted" && ack.status !== "duplicate") ||
+          ((ack.status !== "accepted" && ack.status !== "duplicate") ||
             !requiresAcceptedInputProjection(type))
         ) {
           commandLease.store.settleCommand(envelope.commandId);
         }
-        showLocalCommandResult(ack);
         return ack;
       } finally {
         commandLease?.release();
@@ -1246,7 +1176,6 @@ export function SessionPane({
       sendCommand,
       sessionBoundInput,
       sessionId,
-      showLocalCommandResult,
       workspaceIdentity,
       workspacePath,
     ],
@@ -1746,7 +1675,6 @@ export function SessionPane({
     subscriptionId: state.subscriptionId,
     workspacePath,
     workspaceIdentity,
-    onRecoveredLocalCommand: sessionBoundInput ? showLocalCommandResult : undefined,
   });
 
   useEffect(() => {
@@ -2168,9 +2096,15 @@ export function SessionPane({
       text: string,
       options?: ConversationComposerSendOptions,
     ): Promise<ConversationComposerSendResult> => {
-      // 旧的 /session 查询结果在新的显式发送开始时就收起（不等 ACK，失败或待确认也不留旧结果）；
-      // /rename 提示按规格 5 秒自收，这里不动它。
-      setLocalCommandResult((previous) => (previous?.name === "session" ? null : previous));
+      if (sessionBoundInput && parseConversationSlashCommand(text).kind === "unsupported") {
+        const code = "fault.command.unsupportedSlashCommand";
+        setSendSubmissionError({
+          code,
+          message: formatUserFacingError(code, intl.formatMessage({ id: "chat.error.sendFailed" })),
+          ...(sessionId ? { taskId: sessionId } : {}),
+        });
+        return "blocked";
+      }
       if (sessionId === null && conversationExtension) {
         const target = paneBindingRef.current;
         let settleFirstSend: typeof firstSendAcceptedRef.current = null;
@@ -3370,27 +3304,6 @@ export function SessionPane({
       </div>
     ) : null;
   const showComposer = !readOnly || retainReadOnlyComposer;
-  const hasConversationAgentView = conversationAgentView !== undefined;
-  const parentComposerHostRef = useRef<HTMLDivElement | null>(null);
-  const [parentComposerShellHeight, setParentComposerShellHeight] = useState<number>();
-  useLayoutEffect(() => {
-    // Switching to a child hides or removes parent-only controls, changing the hidden shell's height.
-    if (viewingSubagent) return;
-    const shell =
-      parentComposerHostRef.current?.querySelector<HTMLElement>("[data-composer-shell]");
-    if (!shell) return;
-    const updateHeight = () => {
-      const height = Math.ceil(shell.getBoundingClientRect().height);
-      if (height > 0) {
-        setParentComposerShellHeight((current) => (current === height ? current : height));
-      }
-    };
-    updateHeight();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateHeight);
-    observer.observe(shell);
-    return () => observer.disconnect();
-  }, [sessionId, showComposer, hasConversationAgentView, viewingSubagent]);
   const acknowledgeReturnedInputs = useCallback(
     (commandIds: string[]) =>
       sendCommand(
@@ -3601,28 +3514,6 @@ export function SessionPane({
           </Button>
         </div>
       ) : null}
-      {!viewingSubagent && sessionBoundInput && localCommandResult?.scope === localCommandScope ? (
-        <div className="flex min-w-0 items-start justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-ui-caption">
-          <div className="min-w-0" role="status">
-            <p className="mb-1 font-mono font-medium">/{localCommandResult.name}</p>
-            <pre className="max-h-32 overflow-auto font-mono whitespace-pre-wrap wrap-anywhere">
-              {localCommandResult.output}
-            </pre>
-          </div>
-          {localCommandResult.name === "session" ? (
-            <Button
-              aria-label="关闭会话查询结果"
-              className="shrink-0 text-foreground-subtle hover:text-foreground"
-              onClick={dismissLocalCommandResult}
-              size="icon-md"
-              type="button"
-              variant="ghost"
-            >
-              <X aria-hidden className="size-3.5" />
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
       {!viewingSubagent &&
       !sessionBoundInput &&
       !readOnly &&
@@ -3672,32 +3563,9 @@ export function SessionPane({
         </div>
       ) : null}
       {conversationAgentView ? (
-        <div className="relative min-w-0">
-          <div
-            ref={parentComposerHostRef}
-            className={cn(
-              viewingSubagent && "absolute inset-x-0 bottom-0 invisible pointer-events-none",
-            )}
-            aria-hidden={viewingSubagent || undefined}
-            inert={viewingSubagent}
-          >
-            {composerNode}
-          </div>
-          {viewingSubagent ? (
-            <ConversationAgentComposer
-              agent={transcriptAgent}
-              target={conversationAgentView.target}
-              selectedAgent={agentView.agents.find(({ id }) => id === selectedAgentId) ?? null}
-              showRecipient={showSubagentRecipient}
-              draftNamespace={composerClientNamespace}
-              parentWritable={runtimeReady && interactionEnabled && !readOnly}
-              afterAccepted={agentView.refresh}
-              enableSlashCommandPanel={enableSlashAndAtPanels}
-              enterSubmits={!isMobileTextInputViewport}
-              persistDraft={!pageOnlyInput}
-              shellMinHeight={parentComposerShellHeight}
-            />
-          ) : null}
+        // 保持父输入挂载以保留页面草稿；子视图不给输入器预留空间。
+        <div hidden={viewingSubagent} inert={viewingSubagent}>
+          {composerNode}
         </div>
       ) : (
         composerNode

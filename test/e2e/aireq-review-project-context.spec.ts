@@ -165,8 +165,8 @@ for (const [zone, agent, action, filename] of [
         .getByRole("button", { name: /^aireq-document-review · 已执行 · zcode-tools$/ })
         .click();
       await expect(report).toHaveCount(1);
-      await expect(chat.workspace.getByRole("textbox", { name: /^发给：/ })).not.toBeEditable();
-      await expect(chat.workspace.getByRole("button", { name: /^发送给/ })).toBeDisabled();
+      await expect(chat.workspace.getByRole("textbox", { name: /^发给：/ })).toHaveCount(0);
+      await expect(chat.workspace.getByRole("button", { name: /^发送给/ })).toHaveCount(0);
       await expect(
         chat.workspace.getByRole("button", { name: "模型", exact: true }),
       ).toHaveCount(0);

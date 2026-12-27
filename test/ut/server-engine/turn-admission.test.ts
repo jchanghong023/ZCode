@@ -5,9 +5,9 @@ import { engineHarness, parentKey } from "./harness.js";
 
 it("keeps queued turns reserved until their journals close before renaming a discussion", async () => {
   const { cwd, engine, journal, makeTurn, sdk, store, settingsFailure } = await engineHarness();
-  const file = await journal(join(store.root, "omp-sessions", "discussion", "queued.jsonl"), { id: "queued-native", cwd });
-  const key = parentKey("chat", "queued");
-  store.set("omp-file:" + key, "queued.jsonl");
+  const file = await journal(join(store.root, "omp-sessions", "aireq", "queued.jsonl"), { id: "queued-native", cwd });
+  const key = parentKey("aireq", "queued");
+  store.set("omp-file:" + key, file);
   const first = Promise.withResolvers<void>();
   const second = Promise.withResolvers<void>();
   const firstEntered = Promise.withResolvers<void>();
@@ -23,11 +23,11 @@ it("keeps queued turns reserved until their journals close before renaming a dis
       await second.promise;
       throw settingsFailure;
     });
-  const turn = () => makeTurn("chat", "queued", { managedDiscussion: true });
+  const turn = () => makeTurn("aireq", "queued");
   const firstResult = expect(engine.run(turn())).rejects.toMatchObject({ cause: settingsFailure });
   await firstEntered.promise;
   const secondResult = expect(engine.run(turn())).rejects.toMatchObject({ cause: settingsFailure });
-  const rename = engine.rename(key, "结算后才能改名", true);
+  const rename = engine.rename(key, "结算后才能改名");
   try {
     expect(engine.getActiveTaskCount([key, key])).toBe(1);
     first.resolve();

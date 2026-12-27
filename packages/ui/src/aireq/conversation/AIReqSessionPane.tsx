@@ -81,7 +81,6 @@ export function AIReqSessionPane({
       {...props}
       enableSlashAndAtPanels={false}
       predictionAcceptOnTab={!businessSession}
-      showSubagentRecipient={Boolean(businessSession)}
       showTurnWork
       showToolFileSummary={businessSession}
       showOmpSessionStatus={businessSession && workspaceActive}

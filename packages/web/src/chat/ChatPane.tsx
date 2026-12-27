@@ -1,8 +1,7 @@
 import { CircleAlert, Square } from "lucide-react";
-import { memo, useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { Button } from "@zcode/ui/button";
 import {
-  ConversationAgentComposer,
   ConversationAgentStrip,
   ConversationTimeline,
   ConversationStatusPanel,
@@ -15,8 +14,7 @@ import {
   type ConversationRowRenderContext,
 } from "@zcode/ui/web-chat-view";
 import { ChatLevelControl } from "./ChatLevelControl.js";
-import { ChatComposer, chatInputSelector } from "./ChatComposer.js";
-import { ChatLocalResult } from "./ChatLocalResult.js";
+import { ChatComposer } from "./ChatComposer.js";
 import type { AgentConnection } from "./useAgentConnection.js";
 import {
   conversationCommand,
@@ -26,19 +24,15 @@ import {
 import { useCommandCatalog } from "./useCommandCatalog.js";
 import { useConversation } from "./useConversation.js";
 
-const ChildComposer = memo(ConversationAgentComposer);
-
 export function ChatPane({
   theme,
   input,
   connection,
-  draftNamespace,
   recentScope,
 }: {
   theme: ConversationRowRenderContext["theme"];
   input: ReturnType<typeof useChatInput>;
   connection: AgentConnection | null;
-  draftNamespace: string;
   recentScope: string;
 }) {
   const { target, draft } = input;
@@ -269,7 +263,6 @@ export function ChatPane({
   const composerNotices =
     !viewingChild &&
     (stopPending ||
-      draft.localResult ||
       draft.receipt ||
       conversation.control?.lastError ||
       draft.error ||
@@ -280,13 +273,6 @@ export function ChatPane({
           <div className="chat-dock-notice" role="status">
             正在停止当前任务…
           </div>
-        )}
-        {draft.localResult && (
-          <ChatLocalResult
-            result={draft.localResult}
-            focusSelectorOnDismiss={chatInputSelector}
-            onDismiss={input.dismissLocalResult}
-          />
         )}
         {draft.receipt && (
           <div className="chat-dock-notice" role="status">
@@ -412,21 +398,7 @@ export function ChatPane({
                   />
                 </div>
               )}
-              {viewingChild ? (
-                <ChildComposer
-                  agent={connection?.agent ?? null}
-                  target={target}
-                  selectedAgent={
-                    agentView.agents.find(({ id }) => id === agentView.selectedAgentId) ?? null
-                  }
-                  draftNamespace={draftNamespace}
-                  parentWritable={conversation.ready}
-                  afterAccepted={agentView.refresh}
-                  className="chat-composer-frame composer"
-                />
-              ) : (
-                composer
-              )}
+              {!viewingChild && composer}
             </>
           }
         />
