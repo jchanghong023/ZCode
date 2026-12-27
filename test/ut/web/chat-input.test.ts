@@ -367,22 +367,37 @@ describe("useChatInput 发送主路径", () => {
     view.unmount();
   });
 
-  it("待回执时再次发送被拦截，不产生第二条命令", async () => {
-    const gate = deferred<CommandAck>();
-    const send = vi.fn((_request: SendRequest) => gate.promise);
+  it("同一轮交互重复提交时，即使界面还未显示待回执也只发送一次", async () => {
+    const gate = deferred<void>();
+    const send = vi.fn(async (request: SendRequest) => {
+      await gate.promise;
+      return ackFor(request);
+    });
     const { view } = mount(fakeConnection(send));
-    await select(view, targetA);
-    await actCall(async () => view.latest().setText("first"));
+    try {
+      await select(view, targetA);
+      await actCall(() => view.latest().setText("发布前先备份"));
+      let attempts!: Promise<void>[];
+      act(() => {
+        const submit = view.latest().send;
+        attempts = [submit("发布前先备份"), submit("发布前先备份")];
+      });
+      // 界面已显示待回执时，也继续阻止再次发送。
+      const attemptedWhileWaiting = view.latest().draft.receipt;
+      act(() => {
+        attempts.push(view.latest().send("发布前先备份"));
+      });
+      await actCall(async () => {
+        gate.resolve();
+        await Promise.all(attempts);
+      });
 
-    const pendingSend = startSend(view, "first");
-    await flush();
-    await sendText(view, "second");
-    expect(send).toHaveBeenCalledTimes(1);
-
-    const request = send.mock.calls[0]![0];
-    await actCall(async () => gate.resolve(ackFor(request)));
-    await pendingSend;
-    view.unmount();
+      expect(attemptedWhileWaiting).toBe("sending");
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(view.latest().draft.text).toBe("");
+    } finally {
+      view.unmount();
+    }
   });
 
   it("空文本且无附件不发送；无连接不发送；只有附件时仍可发送", async () => {

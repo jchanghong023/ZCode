@@ -86,6 +86,43 @@ it("首发接纳但没有会话身份时保留草稿；核对到服务端的规�
   expect(activity).toHaveBeenCalledOnce();
 });
 
+it("首发回执迟到时只结算原草稿，不抢回已切换的讨论", async () => {
+  const receipt = deferred<CommandAck>();
+  const requestSent = makeFakeConnection({ send: () => receipt.promise });
+  const { view } = mount(requestSent.connection);
+  act(() => view.result.setText("为新讨论保留已发送的首条消息"));
+  const done = start(view, view.result.draft.text);
+  const request = onlyRequest(requestSent);
+  expect(request.envelope).toMatchObject({
+    type: "createSession",
+    sessionId: null,
+    payload: { firstInput: { text: "为新讨论保留已发送的首条消息" } },
+  });
+
+  act(() => view.result.select(target));
+  const file = new File(["new notes"], "release.txt", { type: "text/plain" });
+  act(() => {
+    view.result.setText("另一讨论未发送的内容");
+    view.result.setFiles(() => [file]);
+  });
+  const created = { ...target, sessionId: "sess-created" };
+  await actCall(async () => {
+    receipt.resolve(
+      ackFor(request, {
+        result: { type: "createSession", sessionId: created.sessionId, workspace: target },
+      }),
+    );
+    await done;
+  });
+
+  expect(view.result.target).toEqual(target);
+  expect(view.result.draft).toMatchObject({ text: "另一讨论未发送的内容", files: [file] });
+  expect(view.result.promptHistory).toEqual([]);
+  act(() => view.result.select(created));
+  expect(view.result.promptHistory).toEqual(["为新讨论保留已发送的首条消息"]);
+  expect(requestSent.send).toHaveBeenCalledTimes(1);
+});
+
 it.each(["/team", "/session", "/rename 新标题", "/skill: 参数"])(
   "首次讨论附带文件时，拒绝 %s 不建会话、不上传且保留草稿",
   async (text) => {
@@ -189,6 +226,78 @@ it.each(["accepted", "disconnected"] as const)(
   },
 );
 
+it("带附件的发送断线时不释放文件，核对为拒收后才释放原上传并保留本地草稿", async () => {
+  type Agent = AgentConnection["agent"];
+  const begin = vi.fn<Agent["attachmentBeginV4"]>(async () => ({
+    state: "staging",
+    nextChunkIndex: 0,
+  }));
+  const abort = vi.fn<Agent["attachmentAbortV4"]>(async () => {});
+  const receipt = deferred<unknown>();
+  const fake = makeFakeConnection({
+    attachments: {
+      attachmentBeginV4: begin,
+      attachmentChunkV4: async ({ chunkIndex }) => ({ nextChunkIndex: chunkIndex + 1 }),
+      attachmentCommitV4: async () => ({ ref: "committed-release-notes" }),
+      attachmentAbortV4: abort,
+    },
+    send: async () => {
+      throw new Error("socket closed");
+    },
+    query: () => receipt.promise,
+  });
+  const { view } = mount(fake.connection);
+  const file = uploadableNotes();
+  act(() => view.result.select(target));
+  act(() => view.result.setFiles(() => [file]));
+  await actCall(() => view.result.send("请检查发布附件"));
+  const request = onlyRequest(fake);
+  expect(request.envelope.payload).toMatchObject({
+    attachments: [{ ref: "committed-release-notes", fileName: "release.txt" }],
+  });
+  expect(view.result.draft).toMatchObject({
+    text: "请检查发布附件",
+    files: [file],
+    receipt: "unknown",
+  });
+  expect(abort).not.toHaveBeenCalled();
+
+  act(() => view.result.checkReceipt());
+  await actCall(async () => receipt.resolve(queryResult(request, { status: "rejected" })));
+
+  expect(abort).toHaveBeenCalledExactlyOnceWith({
+    ...target,
+    uploadId: begin.mock.lastCall?.[0].uploadId,
+  });
+  expect(view.result.draft).toMatchObject({
+    text: "请检查发布附件",
+    files: [file],
+    error: "消息未发送，请重试。",
+  });
+  expect(view.result.draft.receipt).toBeUndefined();
+  expect(fake.send).toHaveBeenCalledTimes(1);
+});
+
+function uploadableNotes(): File {
+  const file = new File(["notes"], "release.txt", { type: "text/plain" });
+  if (!file.arrayBuffer) {
+    Object.defineProperty(file, "arrayBuffer", {
+      value: () => {
+        const { promise, resolve, reject } = deferred<ArrayBuffer>();
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (reader.result instanceof ArrayBuffer) resolve(reader.result);
+          else reject(new Error("FileReader did not return bytes"));
+        };
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(file);
+        return promise;
+      },
+    });
+  }
+  return file;
+}
+
 it.each(["before", "after"] as const)(
   "上传失败后保留草稿；释放失败时按同一客户端重接（%s），再发送才重新上传",
   async (reconnect) => {
@@ -221,22 +330,7 @@ it.each(["before", "after"] as const)(
       },
     });
     const { view, activity } = mount(first.connection);
-    const file = new File(["notes"], "release.txt", { type: "text/plain" });
-    if (!file.arrayBuffer) {
-      Object.defineProperty(file, "arrayBuffer", {
-        value: () => {
-          const { promise, resolve, reject } = deferred<ArrayBuffer>();
-          const reader = new FileReader();
-          reader.onload = () => {
-            if (reader.result instanceof ArrayBuffer) resolve(reader.result);
-            else reject(new Error("FileReader did not return bytes"));
-          };
-          reader.onerror = () => reject(reader.error);
-          reader.readAsArrayBuffer(file);
-          return promise;
-        },
-      });
-    }
+    const file = uploadableNotes();
     act(() => view.result.select(target));
     act(() => view.result.setFiles(() => [file]));
     await actCall(() => view.result.send("请检查发布附件"));

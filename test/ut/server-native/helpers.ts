@@ -32,7 +32,7 @@ export function logicalFrames(frames: ConversationTopicWireCandidate[]): Convers
 
 export interface EngineSpies {
   run: Mock<() => Promise<string>>;
-  skills: Mock<() => Promise<never[]>>;
+  skills: Mock<OmpEngine["skills"]>;
   releaseUnusedParent: Mock<() => Promise<void>>;
   rename: Mock<() => Promise<undefined>>;
 }
@@ -153,7 +153,7 @@ export function createHarness(mode: "chat" | "aireq" = "chat", existingRoot?: st
     run: vi.fn(async (): Promise<string> => {
       throw new Error("engine.run must not be called in server-native tests");
     }),
-    skills: vi.fn(async () => []),
+    skills: vi.fn<OmpEngine["skills"]>(async () => []),
     releaseUnusedParent: vi.fn(async () => {}),
     rename: vi.fn(async () => undefined),
   };

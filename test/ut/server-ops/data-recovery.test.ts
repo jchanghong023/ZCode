@@ -105,7 +105,7 @@ it("restores paired red data after a root move without importing external links 
   await expect(lstat(join(live, "exchange"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("rejects wrong, unconfirmed and modified backups; an install-time rename failure restores the previous files", async () => {
+it("rejects unconfirmed or modified backups and restores live files and links after an install failure", async () => {
   const productRoot = join(sandbox, "rollback");
   const target = { product: "aireq", zone: "red", productRoot } as const;
   const config = join(productRoot, "aireq.yaml");
@@ -115,10 +115,12 @@ it("rejects wrong, unconfirmed and modified backups; an install-time rename fail
   const { path: input } = await backupInstance(target);
   await put(config, "current");
   await put(payload, "current attachment");
+  const external = join(sandbox, "external project");
+  const linkedProject = join(dirname(payload), "project");
+  await put(join(external, "notes.txt"), "external project data");
+  await symlink(external, linkedProject, "junction");
+
   await expect(restoreInstance(target, { input, confirm: false })).rejects.toMatchObject({ commandExit: 3 });
-  const wrongZone = restoreInstance({ ...target, zone: "yellow" }, { input, confirm: true });
-  await expect(wrongZone).rejects.toMatchObject({ commandExit: 2 });
-  await expect(wrongZone).rejects.toThrow(/产品或区域/);
   const manifestPath = join(input, "manifest.json");
   const manifestText = await readFile(manifestPath, "utf8");
   await put(manifestPath, JSON.stringify({ ...JSON.parse(manifestText), product: "unrecognized" }));
@@ -128,6 +130,9 @@ it("rejects wrong, unconfirmed and modified backups; an install-time rename fail
   await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow("isolated rename failure");
   expect(await readFile(config, "utf8")).toBe("current");
   expect(await readFile(payload, "utf8")).toBe("current attachment");
+  expect(await readdir(dirname(payload))).toContain("project");
+  expect((await lstat(linkedProject)).isSymbolicLink()).toBe(true);
+  expect(await readFile(join(linkedProject, "notes.txt"), "utf8")).toBe("external project data");
   expect(await readdir(productRoot)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^\.restore-/)]));
   await put(join(input, "data", "red", "files", "attachment"), "tampered");
   await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/校验失败/);

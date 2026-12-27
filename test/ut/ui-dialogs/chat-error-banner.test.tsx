@@ -341,18 +341,26 @@ describe("ChatErrorBanner 组件", () => {
     expect(writeClipboardText).toHaveBeenCalledTimes(2);
   });
 
-  it("详情只展示可公开的详情，内部堆栈不出现详情入口", () => {
-    const secret = mountBanner(
+  it("内部堆栈既不提供详情入口，也不会进入用户复制的报错", async () => {
+    const writeClipboardText = vi.fn(async (_text: string) => {});
+    const { view } = mountBanner(
       errorOf({
         code: "UNKNOWN",
         message: "plain failure",
         detail: "    at secretFn (/private/internal.ts:10:3)\n Caused by: token=abc",
       }),
+      { writeClipboardText },
     );
-    expect(secret.view.container.textContent).toContain("操作未完成");
-    expect(secret.view.container.textContent).not.toContain("secretFn");
-    expect(secret.view.container.textContent).not.toContain("token=abc");
-    expect(secret.view.container.textContent).not.toContain("展开详情");
+    expect(view.container.textContent).toContain("操作未完成");
+    expect(view.container.textContent).not.toContain("secretFn");
+    expect(view.container.textContent).not.toContain("token=abc");
+    expect(view.container.textContent).not.toContain("展开详情");
+
+    click(buttonByLabel(view.container, "复制"));
+    await flush();
+    expect(writeClipboardText.mock.lastCall?.[0]).toContain("操作未完成，请稍后重试。");
+    expect(writeClipboardText.mock.lastCall?.[0]).not.toContain("/private/internal.ts");
+    expect(writeClipboardText.mock.lastCall?.[0]).not.toContain("token=abc");
   });
 
   it("有可公开详情时展开详情在独立对话框中展示全文", async () => {

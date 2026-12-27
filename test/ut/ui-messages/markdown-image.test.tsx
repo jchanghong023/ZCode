@@ -344,43 +344,73 @@ describe("MarkdownImage 异步竞态", () => {
     );
   });
 
-  it("卸载后本地预览才返回不抛错也不回写已卸载树", async () => {
-    const deferred = Promise.withResolvers<{ mediaType: string; dataBase64: string }>();
-    const services = servicesWithPreview(() => deferred.promise);
-    const rendered = renderWithProviders(
-      <MarkdownImage src="assets/slow.png" alt="本地图" workspacePath="F:/work" />,
+  it.each(["成功", "失败"] as const)("更换本地文件后，旧请求迟到%s不影响当前图片", async (result) => {
+    type Preview = { mediaType: string; dataBase64: string };
+    const oldPreview = Promise.withResolvers<Preview>();
+    const currentPreview = Promise.withResolvers<Preview>();
+    const services = servicesWithPreview((path) => {
+      switch (path.replaceAll("\\", "/")) {
+        case "F:/work/assets/old.png":
+          return oldPreview.promise;
+        case "F:/work/assets/current.png":
+          return currentPreview.promise;
+        default:
+          throw new Error(`Unexpected preview path: ${path}`);
+      }
+    });
+    const { container, rerender, platform } = renderWithProviders(
+      <MarkdownImage src="assets/old.png" alt="旧图" workspacePath="F:/work" />,
       { services },
     );
-    rendered.unmount();
-    deferred.resolve({ mediaType: "image/png", dataBase64: "QUJD" });
-    await flushAsync();
-    expect(rendered.container.querySelector("img")).toBeNull();
+    rerender(
+      <Providers platform={platform} services={services}>
+        <MarkdownImage src="assets/current.png" alt="当前图片" workspacePath="F:/work" />
+      </Providers>,
+    );
+    if (result === "失败") {
+      await act(async () => oldPreview.reject(new Error("old file gone")));
+      expect(container.querySelector('[role="img"]')?.getAttribute("aria-label")).toBeUndefined();
+      expect(container.querySelector('[role="status"]')?.textContent).toContain("加载中");
+    }
+    await act(async () => currentPreview.resolve({ mediaType: "image/png", dataBase64: "REVG" }));
+    expect(container.querySelector('img[alt="当前图片"]')?.getAttribute("src")).toBe(
+      "data:image/png;base64,REVG",
+    );
+    if (result === "成功") {
+      await act(async () => oldPreview.resolve({ mediaType: "image/png", dataBase64: "QUJD" }));
+      expect(container.querySelector('img[alt="当前图片"]')?.getAttribute("src")).toBe(
+        "data:image/png;base64,REVG",
+      );
+    }
   });
 
-  it("制品图片卸载后迟到返回不创建对象 URL", async () => {
-    const deferred = Promise.withResolvers<{ url: string; mediaType: string }>();
+  it("制品图片卸载后才收到字节时不分配无法再回收的对象 URL", async () => {
+    const deferred = Promise.withResolvers<{ bytes: Uint8Array; mediaType: string }>();
     const readAttachment = vi.fn(() => deferred.promise);
-    const created: string[] = [];
-    const createObjectURL = vi.fn(() => {
-      created.push("called");
-      return "blob:late";
+    const previousCreate = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+    const createObjectURL = vi.fn(() => "blob:late");
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: createObjectURL,
     });
-    const revokeObjectURL = vi.fn();
-    Object.assign(URL, { createObjectURL, revokeObjectURL });
     try {
       const rendered = renderWithProviders(
         <MessageResponse sessionId="sess-late" readAttachment={readAttachment}>
           {"![图](zcode-artifact://images/late)"}
         </MessageResponse>,
       );
+      expect(readAttachment).toHaveBeenCalledWith({
+        sessionId: "sess-late",
+        ref: "zcode-artifact://images/late",
+      });
       rendered.unmount();
-      deferred.resolve({ url: "https://cdn.example/late.png", mediaType: "image/png" });
-      await flushAsync();
-      expect(created).toEqual([]);
+      await act(async () => {
+        deferred.resolve({ bytes: Uint8Array.of(137, 80, 78, 71), mediaType: "image/png" });
+      });
+      expect(createObjectURL).not.toHaveBeenCalled();
     } finally {
-      const urlRecord: Record<string, unknown> = URL as unknown as Record<string, unknown>;
-      delete urlRecord.createObjectURL;
-      delete urlRecord.revokeObjectURL;
+      if (previousCreate) Object.defineProperty(URL, "createObjectURL", previousCreate);
+      else Reflect.deleteProperty(URL, "createObjectURL");
     }
   });
 
@@ -445,13 +475,19 @@ describe("MessageResponse 图片画廊集成", () => {
     expect(container.textContent).toContain("后续文字");
   });
 
-  it("链接包裹的图片点击只打开预览不触发外层链接", async () => {
-    const openExternal = vi.fn();
+  it("打开链接包裹的图片只进入预览，不执行链接的默认导航", async () => {
     const markdown = "[![图](https://example.com/in.png)](https://example.com/out)";
     const { container } = renderWithProviders(<MessageResponse>{markdown}</MessageResponse>);
-    click(buttonByLabel(container, "打开图片预览"));
+    const trigger = buttonByLabel(container, "打开图片预览");
+    expect(trigger.closest("a")?.getAttribute("href")).toBe("https://example.com/out");
+    const activation = new MouseEvent("click", { bubbles: true, cancelable: true });
+    act(() => {
+      trigger.dispatchEvent(activation);
+    });
+    expect(activation.defaultPrevented).toBe(true);
     await flushAsync();
-    expect(document.body.querySelector("[role='dialog']")).not.toBeNull();
-    expect(openExternal).not.toHaveBeenCalled();
+    expect(document.body.querySelector("[role='dialog'] img")?.getAttribute("src")).toBe(
+      "https://example.com/in.png",
+    );
   });
 });

@@ -133,8 +133,6 @@ it("allows model and role switches during an active free-discussion turn", async
       expect.objectContaining({ provider: "prov-live", model: "model-live" }),
       false,
     );
-    expect(session.config).toMatchObject({ provider: "prov-live", model: "model-live" });
-
     const roleAck = await h.send({
       ...h.command("switch-live-roles", sessionId, {
         roleModels: { task: "prov-live/model-live" },
@@ -145,6 +143,11 @@ it("allows model and role switches during an active free-discussion turn", async
     expect(roleAck.status).toBe("accepted");
     expect(liveRoles).toHaveBeenCalledWith("chat", sessionId, {
       task: "prov-live/model-live",
+    });
+    expect((await h.snapshot(sessionId)).config).toMatchObject({
+      provider: "prov-live",
+      model: "model-live",
+      roleModels: { task: "prov-live/model-live" },
     });
   } finally {
     active.controller.abort();

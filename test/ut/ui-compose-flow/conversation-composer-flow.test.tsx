@@ -769,6 +769,47 @@ describe("composer submission and asynchronous settlement", () => {
     expect(reconnect.button().disabled).toBe(true);
   });
 
+  it("keeps text added after restoring an unconfirmed draft when its original send is confirmed", async () => {
+    const originalText = "possibly admitted";
+    const view = mount({}, originalText);
+    const pending = Promise.withResolvers<"sent">();
+    let command: CommandEnvelope | undefined;
+    view.onSend.mockImplementationOnce((text, options) => {
+      command = register(view.registry, text, options);
+      return pending.promise;
+    });
+    await frame();
+    click(view.button());
+    await flush();
+    await act(async () => pending.reject(new Error("transport lost")));
+    view.unmount();
+
+    const reconnect = mount({ commandRegistry: view.registry }, "", view.workspacePath);
+    await frame();
+    expect(reconnect.editor().textContent).toBe(originalText);
+    await act(async () => reconnect.tool("Insert text").click());
+    const editedText = reconnect.editor().textContent;
+    expect(editedText).toContain(originalText);
+    expect(editedText).toContain("next draft");
+
+    const envelope = command;
+    if (!envelope) throw new Error("Command was not created");
+    await act(async () =>
+      view.registry.reconcileSnapshot(
+        snapshot({
+          queue: {
+            autoDrain: true,
+            items: [{ ...queueItem("admitted"), sourceCommandId: envelope.commandId }],
+          },
+        }),
+      ),
+    );
+    expect(reconnect.editor().textContent).toBe(editedText);
+    expect(reconnect.button().disabled).toBe(false);
+    expect(reconnect.history()).toEqual([originalText]);
+    expect(reconnect.onSend).not.toHaveBeenCalled();
+  });
+
   it("keeps a rejected command's draft available for retry without adding it to history", async () => {
     const view = mount({}, "save this on rejection");
     const pending = Promise.withResolvers<"sent">();

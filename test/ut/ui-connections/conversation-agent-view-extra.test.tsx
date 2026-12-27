@@ -170,32 +170,43 @@ describe("useConversationAgentView · 补漏（与 ui-session 用例不重复）
     expect(at(container, "[data-failure]")).toBe("");
   });
 
-  it("agent 变为 null 时断开读取但保留选择；agent 恢复后无需重选即续读子行", async () => {
-    const { agent, listCalls, rowsCalls } = makeReader({
+  it("同一会话重连后不必重选子代理，旧连接迟到的读取失败不清空已恢复的记录", async () => {
+    const obsolete = Promise.withResolvers<RowsResult>();
+    const { agent: previousAgent, rowsCalls: previousReads } = makeReader({
       list: async () => [summary("a1")],
-      rows: async () => rowsResult([textRow({ rowId: 1, text: "子行" })]),
+      rows: async (_params, index) =>
+        index === 0 ? rowsResult([textRow({ rowId: 1, text: "重连前的记录" })]) : obsolete.promise,
     });
-    const { container, rerender } = render(harness({ agent, target: targetFor("s1") }));
+    const { agent: currentAgent } = makeReader({
+      list: async () => [summary("a1")],
+      rows: async () => rowsResult([textRow({ rowId: 2, text: "重连后的记录" })]),
+    });
+    const target = targetFor("s1");
+    const { container, rerender } = render(harness({ agent: previousAgent, target }));
     await flush();
     await click(container, "[data-select-a1]");
-    expect(at(container, "[data-rows]")).toBe("子行");
+    expect(at(container, "[data-rows]")).toBe("重连前的记录");
 
-    rerender(harness({ agent: null as never, target: targetFor("s1") }));
+    rerender(harness({ agent: previousAgent, target, parentUpdates: 1 }));
+    await flush();
+    expect(previousReads).toHaveLength(2);
+    expect(at(container, "[data-rows]")).toBe("重连前的记录");
+
+    rerender(harness({ agent: null as never, target }));
     await flush();
     expect(at(container, "[data-selected]")).toBe("a1");
-    // 旧子行不再展示，但名册（切换栏）在传输丢失时仍保留可用。
     expect(at(container, "[data-rows]")).toBe("");
     expect(at(container, "[data-agents]")).toContain("a1");
     expect(at(container, "[data-loading]")).toBe("false");
-    const listAfterNull = listCalls.length;
-    const rowsAfterNull = rowsCalls.length;
 
-    rerender(harness({ agent, target: targetFor("s1") }));
+    rerender(harness({ agent: currentAgent, target }));
     await flush();
-    expect(listCalls.length).toBeGreaterThan(listAfterNull);
-    expect(rowsCalls.length).toBeGreaterThan(rowsAfterNull);
     expect(at(container, "[data-selected]")).toBe("a1");
-    expect(at(container, "[data-rows]")).toBe("子行");
+    expect(at(container, "[data-rows]")).toBe("重连后的记录");
+
+    await act(async () => obsolete.reject(new Error("旧连接的子代理读取失败")));
+    expect(at(container, "[data-rows]")).toBe("重连后的记录");
+    expect(at(container, "[data-error]")).toBe("");
   });
 
   it("historyEpoch 变化视为新父作用域：选择清空且名册按新作用域重读", async () => {

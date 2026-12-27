@@ -263,6 +263,33 @@ it("discards an in-flight history page and old resync error after the connection
   expect(h.subscribe).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the current transcript readable when page-back fails and loads earlier rows on the next request", async () => {
+  const h = setup();
+  await h.store.connect();
+  const latest = text({ rowId: 2, text: "Current answer" });
+  const earlier = text({ rowId: 1, text: "Earlier answer" });
+  h.snapshot({ rows: { window: [latest], totalCount: 2, firstRowId: 1 } });
+  h.rowsRange.mockRejectedValueOnce(new Error("history temporarily unavailable"));
+  h.rowsRange.mockResolvedValueOnce({
+    rows: [earlier],
+    atRevision: 1,
+    atLogEpoch: "epoch-1",
+    hasMore: false,
+  });
+
+  await h.store.loadOlder();
+  expect(h.store.getState()).toMatchObject({
+    status: "live",
+    projectionReady: true,
+    lastError: null,
+    loadingOlder: false,
+  });
+  expect(h.store.getState().snapshot?.rows.window).toEqual([latest]);
+
+  await h.store.loadOlder();
+  expect(h.store.getState().snapshot?.rows.window).toEqual([earlier, latest]);
+});
+
 it("reattaches on loss of subscription ownership without discarding the committed projection", async () => {
   const h = setup();
   await h.store.connect();

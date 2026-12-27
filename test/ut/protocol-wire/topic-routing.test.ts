@@ -118,26 +118,33 @@ it.each([
   },
 );
 
-it("drops an expired online route's fault when its recovery starts, but keeps other routes' timeouts", () => {
+it("recovery suppresses only its own expired fragment, not another subscription on the same topic", () => {
   const assembler = new TopicWireFrameAssembler(routedTopicFrameSchema, { timeoutMs: 10 });
   const [old] = makeFragments(sidebar, 2);
-  const [other] = makeFragments(config, 4);
+  const [sameTopic] = makeFragments({ ...sidebar, subscriptionId: "sub-3" }, 2);
+  const [otherTopic] = makeFragments(config, 4);
   const [recoveryStart, recoveryEnd] = makeFragments(sidebar, 3, "recovery");
   expect(assembler.accept(candidate(old), 100)).toEqual([]);
-  expect(assembler.accept(candidate(other), 100)).toEqual([]);
-  expect(assembler.accept(candidate(recoveryStart), 110)).toEqual([
-    {
-      kind: "fault",
-      fault: {
-        topic: config.topic,
-        subscriptionId: config.subscriptionId,
-        logicalFrameId: "frame-4",
-        logicalFrameOrdinal: 4,
-        deliveryKind: "online",
-        reasonCode: "proto.frameAssemblyTimedOut",
-      },
-    },
-  ]);
+  expect(assembler.accept(candidate(sameTopic), 100)).toEqual([]);
+  expect(assembler.accept(candidate(otherTopic), 100)).toEqual([]);
+
+  const faults = assembler.accept(candidate(recoveryStart), 110);
+  expect(faults).toHaveLength(2);
+  expect(faults).toEqual(
+    expect.arrayContaining(
+      [sameTopic, otherTopic].map((wire) => ({
+        kind: "fault",
+        fault: {
+          topic: wire.topic,
+          subscriptionId: wire.subscriptionId,
+          logicalFrameId: wire.logicalFrameId,
+          logicalFrameOrdinal: wire.logicalFrameOrdinal,
+          deliveryKind: "online",
+          reasonCode: "proto.frameAssemblyTimedOut",
+        },
+      })),
+    ),
+  );
   expect(assembler.accept(candidate({ ...old, dataBase64: "!" }), 111)).toEqual([]);
   expect(assembler.accept(candidate(recoveryEnd), 112)).toEqual([
     { kind: "complete", frame: sidebar, deliveryKind: "recovery" },

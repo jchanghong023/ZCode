@@ -666,6 +666,52 @@ describe("command receipts", () => {
     expect(query.results[1]).toMatchObject({ result: "unknown" });
     expect(query.results[2]?.result).not.toBe("unknown");
   });
+
+  it("recovers separate receipts for the same command ID in two discussions", async () => {
+    harness.cleanup();
+    harness = createHarness("aireq");
+    const first = "discussion-a";
+    const second = "discussion-b";
+    for (const sessionId of [first, second]) {
+      harness.runtime.sessions.set(sessionId, makeSession(harness.workspace, {
+        sessionId, phase: "completedSuccess", rows: [userRow(1, "已发布的讨论")],
+      }));
+    }
+    expect((await rename(second, "rename-b-earlier", "初始标题")).status).toBe("accepted");
+    const commandId = "rename-from-each-discussion";
+    const renameA = await rename(first, commandId, "讨论甲");
+    expect(renameA.status).toBe("accepted");
+    const commands = [{ sessionId: first, commandId }, { sessionId: second, commandId }];
+    const receipts = async () => {
+      const { results } = await harness.service.queryConversationCommandsV4({
+        ...harness.workspace, commands,
+      });
+      return results.map(({ result }) => result);
+    };
+    expect(await receipts()).toEqual([renameA, "unknown"]);
+
+    const renameB = await rename(second, commandId, "讨论乙");
+    expect(renameB.status).toBe("accepted");
+    expect(renameB.revisionAtDecision).not.toBe(renameA.revisionAtDecision);
+    harness.reopen();
+    expect(await receipts()).toEqual([renameA, renameB]);
+    expect(await rename(first, commandId, "讨论甲")).toEqual(renameA);
+    expect(await rename(second, commandId, "讨论乙")).toEqual(renameB);
+
+    const { frames, disposable } = collectFrames();
+    try {
+      const a = await subscribe(first);
+      const b = await subscribe(second);
+      expect(framesForSubscription(frames, a.ack.subscriptionId)[0]?.payload).toMatchObject({
+        kind: "snapshot", snapshot: { sessionId: first, meta: { title: "讨论甲" } },
+      });
+      expect(framesForSubscription(frames, b.ack.subscriptionId)[0]?.payload).toMatchObject({
+        kind: "snapshot", snapshot: { sessionId: second, meta: { title: "讨论乙" } },
+      });
+    } finally {
+      disposable.dispose();
+    }
+  });
 });
 
 describe("model switching", () => {

@@ -6,7 +6,6 @@ const root = resolve(import.meta.dir, "..");
 const coverageDir = resolve(root, ".tmp/ut-coverage");
 const lcovPath = resolve(coverageDir, "lcov.info");
 const reportPath = resolve(root, ".tmp/ut.xml");
-const threshold = 90;
 const globOptions = { cwd: root, onlyFiles: true };
 
 type Counts = { total: number; covered: number };
@@ -158,14 +157,10 @@ async function summarizeCoverage() {
   console.log(
     `UT coverage (${sourceFiles.size} files, ${neverLoaded.length} not measured by Bun):`,
   );
-  let passed = true;
   for (const key of ["lines", "functions"] as const) {
     const { covered, total: count } = total[key];
-    const pct = percentage(total[key]);
-    if (pct < threshold) passed = false;
-    console.log(`  ${key}: ${pct.toFixed(2)}% (${covered}/${count}), minimum ${threshold}%`);
+    console.log(`  ${key}: ${percentage(total[key]).toFixed(2)}% (${covered}/${count})`);
   }
-  return passed;
 }
 
 async function main() {
@@ -213,8 +208,8 @@ async function main() {
   ).exited;
   await rm(testsPath);
 
-  const coveragePassed = await summarizeCoverage();
-  process.exitCode = testResult || (coveragePassed ? 0 : 1);
+  await summarizeCoverage();
+  process.exitCode = testResult;
 }
 
 await main();

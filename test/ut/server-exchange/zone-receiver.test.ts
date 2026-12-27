@@ -13,7 +13,6 @@ import {
   type TransferPackage,
 } from "../../../packages/server/src/aireq/file-exchange.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
-import { acceptRequirementBasis } from "../../../packages/server/src/aireq/requirement-basis.js";
 import { createRedZoneReceiver } from "../../../packages/server/src/aireq/zone-receiver.js";
 import type {
   RequirementGroup,
@@ -42,7 +41,7 @@ const source: CloudDragonRequirement = {
   createDate: "2026-01-01",
   domain: "900001",
 };
-function existingRequirement(irDocument?: RequirementGroup["irDocument"]): RequirementGroup {
+function existingRequirement(): RequirementGroup {
   return {
     id: "IR1001",
     projectId: "p1",
@@ -59,7 +58,6 @@ function existingRequirement(irDocument?: RequirementGroup["irDocument"]): Requi
     sessions: [],
     documentHistory: [],
     documentReviews: [],
-    ...(irDocument === undefined ? {} : { irDocument }),
   } as RequirementGroup;
 }
 function packet(
@@ -93,7 +91,7 @@ function packet(
 }
 const v1 = { version: 1, lastConfirmedVersion: 1, updatedAt: "2026-01-01T00:00:00Z" };
 
-function fixture(zone: "red" | "yellow", initial?: RequirementGroup) {
+function fixture(zone: "red" | "yellow") {
   const root = mkdtempSync(join(tmpdir(), "aireq-receiver-"));
   roots.push(root);
   const store = new ProductionStore(zone, join(root, "data"), join(root, "exchange"));
@@ -102,7 +100,7 @@ function fixture(zone: "red" | "yellow", initial?: RequirementGroup) {
     revision: 1,
     projects: [],
     projectRoleMembers: [],
-    requirements: initial === undefined ? [existingRequirement()] : [initial],
+    requirements: [existingRequirement()],
   };
   const installed: WorkflowState[] = [];
   const queued: { irId: string; sequence: number }[] = [];
@@ -205,24 +203,31 @@ describe("红区接纳的状态推进", () => {
     expect(legacy.state().requirements[0]?.irDocument).toBeUndefined();
   });
 
-  it("比当前定版更旧的正文不覆盖状态，也不排队投递", async () => {
-    const current = {
-      version: 5,
-      lastConfirmedVersion: 5,
-      updatedAt: "2026-02-01T00:00:00Z",
-    };
-    const known = existingRequirement(current);
-    known.redBasis = acceptRequirementBasis(known, 5, "# 已接纳");
-    const env = fixture("red", known);
-    env.writeIncoming(
-      packet({
-        markdown: "# 旧版本正文",
-        irDocument: { version: 3, lastConfirmedVersion: 3, updatedAt: "2026-01-03T00:00:00Z" },
-      }),
-    );
+  it("拒绝回退定版正文，冲突包不阻塞后续有效交接", async () => {
+    const env = fixture("red");
+    const current = { version: 5, lastConfirmedVersion: 5, updatedAt: "2026-02-01T00:00:00Z" };
+    env.writeIncoming(packet({ markdown: "# 已接纳", irDocument: current }));
+    await env.receiver.read(env.store, true);
+
+    env.writeIncoming(packet({
+      sequence: 2,
+      markdown: "# 旧版本正文",
+      irDocument: { version: 3, lastConfirmedVersion: 3, updatedAt: "2026-01-03T00:00:00Z" },
+    }));
     await expect(env.receiver.read(env.store, true)).rejects.toThrow("已接纳的版本冲突");
-    expect(env.queued).toEqual([]);
-    expect(env.state().requirements[0]).toMatchObject({ revision: 7, irDocument: current });
+    expect(env.receiver.importedSequence()).toBe(1);
+    expect(env.receiver.readImportedRequirement("p1", "IR1001")).toBe("# 已接纳");
+    expect(env.state().requirements[0]?.irDocument).toEqual(current);
+    expect(env.queued).toEqual([{ irId: "IR1001", sequence: 1 }]);
+
+    const next = { version: 6, lastConfirmedVersion: 6, updatedAt: "2026-03-01T00:00:00Z" };
+    env.writeIncoming(packet({ sequence: 3, markdown: "# 新定版", irDocument: next }));
+    await expect(env.receiver.read(env.store, true)).resolves.toMatchObject({
+      requirements: [{ id: "IR1001", irDocument: next }],
+    });
+    expect(env.receiver.importedSequence()).toBe(3);
+    expect(env.receiver.readImportedRequirement("p1", "IR1001")).toBe("# 新定版");
+    expect(env.queued).toEqual([{ irId: "IR1001", sequence: 1 }, { irId: "IR1001", sequence: 3 }]);
   });
 });
 

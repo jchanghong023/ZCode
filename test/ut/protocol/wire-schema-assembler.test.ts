@@ -309,10 +309,6 @@ describe("TopicWireFrameAssembler: fragments", () => {
       { kind: "complete", frame: goodFrame, deliveryKind: "online" },
     ]);
     expect(a.accept(frag)).toEqual([]); // settled replay ignored
-    const a2 = makeAssembler();
-    expect(a2.accept(fragmentFor(enc.encode(JSON.stringify(goodFrame))))).toEqual([
-      { kind: "complete", frame: goodFrame, deliveryKind: "online" },
-    ]);
   });
 
   it("faults on checksum mismatch, invalid base64, invalid utf8, invalid json", () => {

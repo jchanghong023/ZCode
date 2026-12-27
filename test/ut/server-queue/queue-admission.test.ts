@@ -275,39 +275,66 @@ describe("pending-input budget accounting", () => {
   });
 });
 
-describe("acknowledgeReturnedInputs edges", () => {
-  it("noops with no returned map or an empty own bucket, and only ever removes the caller's ids", async () => {
-    const sessionId = await createDraftSession(harness, "sess-ack-edge", "cmd-ack-edge-1");
-    const session = sessionOf(sessionId);
+it("preserves a returned draft when acknowledging it cannot commit, then accepts the same acknowledgement on retry", async () => {
+  const sessionId = await createDraftSession(harness);
+  sessionOf(sessionId).activeTurn = makeActiveTurn();
+  const draft = { sourceCommandId: "draft-to-keep", text: "掉线前排队的正文", attachments: [] };
+  await expect(
+    sendText(sessionId, draft.sourceCommandId, { text: draft.text, streamingBehavior: "followUp" }),
+  ).resolves.toMatchObject({ status: "accepted", result: { delivery: "queue" } });
+  harness.reopen();
 
-    const noMap = await harness.send(
-      harness.envelope({
-        type: "acknowledgeReturnedInputs",
-        sessionId,
-        commandId: "cmd-ack-none",
-        payload: { commandIds: ["cmd-ret-1"] },
-      }),
-    );
-    expect(noMap).toMatchObject({ status: "noop", revisionAtDecision: session.revision });
-    expect(session.returnedInputs).toBeUndefined();
+  async function snapshot() {
+    const feed = collectFrames();
+    try {
+      const { ack } = await subscribe(sessionId);
+      const frame = logicalFrames(feed.frames).find(({ subscriptionId }) => subscriptionId === ack.subscriptionId);
+      await harness.service.unsubscribeConversationV4({
+        ...harness.workspace,
+        subscriptionId: ack.subscriptionId,
+      });
+      if (frame?.payload.kind !== "snapshot") throw new Error("missing snapshot");
+      return frame.payload.snapshot;
+    } finally {
+      feed.disposable.dispose();
+    }
+  }
 
-    const actor = harness.actor();
-    session.returnedInputs = new Map<
-      string,
-      { sourceCommandId: string; text: string; attachments: [] }[]
-    >([[actor, []]]);
-    const emptyBucket = await harness.send(
-      harness.envelope({
-        type: "acknowledgeReturnedInputs",
-        sessionId,
-        commandId: "cmd-ack-empty",
-        payload: { commandIds: ["cmd-ret-1"] },
-      }),
-    );
-    expect(emptyBucket.status).toBe("noop");
-    // 空桶不被清掉：后续仍按“无退回”noop，与键不存在等价但状态可观察。
-    expect(session.returnedInputs?.get(actor)).toEqual([]);
+  const confirmation = harness.envelope({
+    type: "acknowledgeReturnedInputs",
+    sessionId,
+    commandId: "confirm-returned",
+    payload: { commandIds: [draft.sourceCommandId] },
   });
+  const query = () => harness.service.queryConversationCommandsV4({
+    ...harness.workspace,
+    commands: [{ sessionId, commandId: confirmation.commandId }],
+  });
+  expect((await snapshot()).queue.returnedInputs).toEqual([draft]);
+  const feed = collectFrames();
+  const { ack: subscription } = await subscribe(sessionId);
+  feed.frames.length = 0;
+  const write = harness.store.set.bind(harness.store);
+  const failing = vi.spyOn(harness.store, "set").mockImplementation((key, value) => {
+    if (key.startsWith("native:discussion:receipt:")) throw new Error("receipt write failed");
+    return write(key, value);
+  });
+  try {
+    await expect(harness.send(confirmation)).rejects.toThrow("receipt write failed");
+    expect(feed.frames).toEqual([]);
+  } finally {
+    failing.mockRestore();
+    feed.disposable.dispose();
+    await harness.service.unsubscribeConversationV4({ ...harness.workspace, subscriptionId: subscription.subscriptionId });
+  }
+
+  expect((await snapshot()).queue.returnedInputs).toEqual([draft]);
+  expect((await query()).results[0]?.result).toBe("unknown");
+  const accepted = await harness.send(confirmation);
+  expect(accepted.status).toBe("accepted");
+  harness.reopen();
+  expect((await snapshot()).queue.returnedInputs ?? []).toEqual([]);
+  expect((await query()).results[0]?.result).toEqual(accepted);
 });
 
 describe("per-actor returned drafts in frames", () => {

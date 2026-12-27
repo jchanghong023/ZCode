@@ -4,13 +4,10 @@ import { expect, it } from "bun:test";
 import {
   TID_V4_COMPOSER_INPUT,
   TID_V4_COMPOSER_SEND,
-  TID_V4_QUEUE,
-  TID_V4_TIMELINE,
 } from "../../../packages/shared/src/test-ids.js";
-import {
-  commandPayloadSchemas,
-  type CommandAck,
-  type ConversationSnapshot,
+import type {
+  CommandAck,
+  ConversationSnapshot,
 } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import "../../../packages/ui/src/v4/ConversationTurnGroup.js";
 import { RemoteConversationAvailability } from "../../../packages/ui/src/v4/RemoteConversationAvailability.js";

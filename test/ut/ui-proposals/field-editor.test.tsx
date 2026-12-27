@@ -174,34 +174,61 @@ describe("AIReqIRFieldEditor 保存流程", () => {
     expect(container.querySelector("form")).toBeNull();
   });
 
-  it("冲突后保留草稿并展示对照，重试保存可成功", async () => {
+  it("冲突时保留标题草稿，回读并比对后只在用户重试时按云龙新值核对", async () => {
     const source = makeSource();
+    const reread = Promise.withResolvers<AIReqEditableRequirementField[]>();
+    const current = "同事刚保存的标题";
+    const draft = "我编辑的标题";
+    vi.mocked(source.readRequirementEditFields)
+      .mockResolvedValueOnce(makeEditableFields())
+      .mockReturnValueOnce(reread.promise);
     vi.mocked(source.editRequirementField)
       .mockResolvedValueOnce({
         status: "conflict",
         target: TARGET,
-        detail: makeDetails(),
+        detail: makeDetails({ fields: [{ name: "name", value: current }] }),
       })
-      .mockResolvedValue({
+      .mockResolvedValueOnce({
         status: "confirmed",
         target: TARGET,
-        detail: makeDetails(),
+        detail: makeDetails({ fields: [{ name: "name", value: draft }] }),
       });
     const { container } = await renderEditor({}, source);
     await openNameForm(container);
-    setInputValue(labeledInput(container, "标题"), "冲突标题");
+    setInputValue(labeledInput(container, "标题"), draft);
     click(buttonByText(container, "保存"));
-    await flushAsync();
     await waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("云龙中的值已变化");
     });
-    expect(container.querySelector('dl[aria-label="比较云龙值与草稿"]')).toBeTruthy();
-    expect(container.textContent).toContain("冲突标题");
-    await waitFor(() => {
-      expect(buttonByText(container, "重试保存")).toBeTruthy();
+    const comparison = container.querySelector('dl[aria-label="比较云龙值与草稿"]');
+    expect(comparison?.querySelector("dd")?.textContent).toBe("待回读");
+    expect(source.editRequirementField).toHaveBeenCalledExactlyOnceWith(TARGET, {
+      field: "name",
+      value: draft,
+      format: "text",
+      expected: "导出完整记录",
     });
+
+    await act(async () => {
+      reread.resolve(
+        makeEditableFields().map((field) =>
+          field.field === "name" ? { ...field, value: current } : field,
+        ),
+      );
+    });
+    expect(Array.from(comparison?.querySelectorAll("dd") ?? [], (item) => item.textContent)).toEqual([
+      current,
+      draft,
+    ]);
+    expect(labeledInput(container, "标题").value).toBe(draft);
+    expect(source.editRequirementField).toHaveBeenCalledTimes(1);
     click(buttonByText(container, "重试保存"));
-    await flushAsync();
+    expect(source.editRequirementField).toHaveBeenNthCalledWith(2, TARGET, {
+      field: "name",
+      value: draft,
+      format: "text",
+      expected: current,
+    });
     await waitFor(() => {
       expect(container.querySelector('[role="status"]')?.textContent).toContain(
         "标题已保存到云龙。",

@@ -125,6 +125,34 @@ it("管理员重新获授权时必须等待新名单，不能看到旧名单或�
   expect(buttonByText(container, "导入 XLSX").disabled).toBe(false);
 });
 
+it("权限恢复后的新名单不被上一次授权的迟到导入回执覆盖", async () => {
+  const { container, source, nextSnapshot, changeAdmin } =
+    await openAllowlistWithRestoredPermissionPending();
+  const oldImport = deferred<AIReqAllowlist>();
+  vi.mocked(source.importSystemAllowlist).mockReturnValue(oldImport.promise);
+  click(buttonByText(container, "导入 XLSX"));
+  const dialog = visibleDialog("导入 XLSX");
+  setFiles(
+    dialog.querySelector<HTMLInputElement>("input[type='file']")!,
+    new File(["xlsx"], "members.xlsx"),
+  );
+  click(buttonByText(dialog, "合并导入"));
+  await flush();
+  expect(source.importSystemAllowlist).toHaveBeenCalledWith(expect.any(Uint8Array), false, 10);
+
+  await changeAdmin(false);
+  await changeAdmin(true);
+  nextSnapshot.resolve(snapshot(12, "重新授权后成员"));
+  await flush();
+  expect(container.textContent).toContain("重新授权后成员");
+
+  oldImport.resolve(snapshot(11, "上轮导入成员"));
+  await flush();
+  expect(container.textContent).toContain("重新授权后成员");
+  expect(container.textContent).not.toContain("上轮导入成员");
+  expect(container.textContent).not.toContain("名单已导入。");
+});
+
 it("撤销管理权限会丢弃未提交的名单替换草稿，重新授权后不会自动打开", async () => {
   const { container, source, nextSnapshot, changeAdmin } =
     await openAllowlistWithRestoredPermissionPending();

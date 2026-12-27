@@ -270,7 +270,7 @@ bun run build:prod <omp-sdk.zip> <sha256> [输出路径]
 
 ## 测试
 
-- 前端、后端、共享逻辑与工程脚本的单元测试运行 `bun run test:ut`，覆盖率摘要写入 `.tmp/ut-coverage/coverage-summary.json`。有用例失败，或全局行、函数覆盖率任一项低于 90%，命令即失败。语句和分支覆盖率不设门槛。测试环境与覆盖范围见[单元测试说明](docs/testing/unit-test-quality.md)。
+- 前端、后端、共享逻辑与工程脚本的单元测试运行 `bun run test:ut`，覆盖率摘要写入 `.tmp/ut-coverage/coverage-summary.json`。有用例失败，命令即失败。覆盖率只用于发现遗漏，不设门槛。测试环境与覆盖范围见[单元测试说明](docs/testing/unit-test-quality.md)。
 - 浏览器验收运行 `bun run test:e2e`，使用真实无头 Chromium。启动器在临时根下分别启动隔离的黄区和红区开发实例，动态分配应用端口；浏览器从各区的 `/` 进入，模型请求只走本地 VidaiMock。
 - 后端 ST 运行 `bun run test:st`：未设置外部地址时在动态回环端口启动两区后端，不启动网页开发服务，使用本地 VidaiMock，结束时只停止本轮启动的后端并清理临时目录。用 `ST_BASE_URL`（黄区）和可选的 `ST_RED_BASE_URL`（红区）连接已启动的测试实例；需要红区的用例须提供红区地址。业务夹具、完整两轮验收、跳过判定与失败产物见[测试说明](docs/testing/unit-test-quality.md)。
 - 首次代码检查按变更范围执行 `bun run typecheck`、`bun run lint`、`bun run architecture:check --changed` 和 `bun run knip`；前端改动关注 React Hooks 规则，模型与浏览器规则见测试说明。

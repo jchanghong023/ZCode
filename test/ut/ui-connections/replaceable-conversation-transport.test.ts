@@ -202,24 +202,39 @@ describe("ReplaceableConversationTransport", () => {
     expect(first.unsubscribeCalls).toEqual([result.ack.subscriptionId, result.ack.subscriptionId]);
   });
 
-  it("换代前发起的 subscribe 迟到 ACK 被拒绝并退订旧 owner，不写入 ownership", async () => {
+  it("新连接已订阅时拒绝旧连接的迟到 ACK，不等待断线连接退订", async () => {
     const first = new FakeUnderlyingTransport("a");
     const gate = Promise.withResolvers<never>();
+    const cleanup = Promise.withResolvers<void>();
     first.subscribeImpl = () => gate.promise;
+    first.unsubscribeImpl = () => cleanup.promise;
     const transport = new ReplaceableConversationTransport(first);
 
-    const pending = transport.subscribe({ topic: TOPIC } as never);
+    const obsolete = transport.subscribe({ topic: TOPIC } as never).then(
+      () => "accepted obsolete subscription",
+      (error: Error) => error.message,
+    );
     const second = new FakeUnderlyingTransport("b");
     transport.replace(second);
+    const current = await transport.subscribe({ topic: TOPIC } as never);
     gate.resolve(ackFor("a-sub-late") as never);
 
-    await expect(pending).rejects.toThrowError("fault.subscription.transportReplaced");
-    expect(first.unsubscribeCalls).toEqual(["a-sub-late"]);
-
-    // 迟到 ACK 未登记：activate 回落到新 transport 而非旧 owner。
-    transport.activate("a-sub-late");
-    expect(second.activated).toEqual(["a-sub-late"]);
-    expect(first.activated).toEqual([]);
+    const cleanupBlocked = Promise.withResolvers<string>();
+    // Leave the RPC unresolved through the current turn's promise continuations.
+    setImmediate(() => cleanupBlocked.resolve("waiting for obsolete unsubscribe"));
+    try {
+      expect(await Promise.race([obsolete, cleanupBlocked.promise])).toBe(
+        "fault.subscription.transportReplaced",
+      );
+      expect(first.unsubscribeCalls).toEqual(["a-sub-late"]);
+      transport.activate(current.ack.subscriptionId);
+      transport.activate("a-sub-late");
+      expect(second.activated).toEqual([current.ack.subscriptionId, "a-sub-late"]);
+      expect(first.activated).toEqual([]);
+    } finally {
+      cleanup.resolve();
+      await cleanupBlocked.promise;
+    }
   });
 
   it("subscribe 失败向上传播且不登记 owner，后续 activate 回落当前 transport", async () => {

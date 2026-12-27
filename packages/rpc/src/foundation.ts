@@ -238,17 +238,17 @@ export class CancellationTokenSource implements IDisposable {
   private _isCancelled = false;
 
   get token(): CancellationToken {
-    if (!this._token) {
-      const source = this;
-      this._token = {
-        // 已交给调用方的同一个令牌也要反映后续取消。
-        get isCancellationRequested() {
-          return source._isCancelled;
-        },
-        onCancellationRequested: this.emitter.event,
-      };
-    }
-    return this._token;
+    return (this._token ??= CancellationTokenSource.createToken(this));
+  }
+
+  private static createToken(source: CancellationTokenSource): CancellationToken {
+    return {
+      // 已交给调用方的同一个令牌也要反映后续取消。
+      get isCancellationRequested() {
+        return source._isCancelled;
+      },
+      onCancellationRequested: source.emitter.event,
+    };
   }
 
   cancel(): void {

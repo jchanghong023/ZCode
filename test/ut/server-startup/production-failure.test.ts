@@ -108,6 +108,27 @@ it("reports unreadable explicit offline configuration at config before calling t
   expect(line).not.toContain(yaml);
 });
 
+it("refuses to start after an interrupted restore, leaving the original data and marker intact", async () => {
+  const productRoot = join(root, "product");
+  const config = { ...deployment(), productRoot };
+  const original = join(productRoot, ".restore-fixture", "original");
+  const marker = join(productRoot, ".restore-incomplete");
+  await mkdir(original, { recursive: true });
+  await writeFile(join(original, "aireq.yaml"), "preserved configuration");
+  await writeFile(marker, ".restore-fixture/original\n");
+  const sdk = vi.fn(async () => {
+    throw new Error("interrupted restore should not load the SDK");
+  });
+
+  await expect(startAIReqProduction({ deployment: config, singlePort: true, sdk }))
+    .rejects.toMatchObject({ reason: "restore-incomplete", commandExit: 3 });
+  expect(sdk).not.toHaveBeenCalled();
+  await expect(stat(config.root)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(marker, "utf8")).toBe(".restore-fixture/original\n");
+  expect(await readFile(join(original, "aireq.yaml"), "utf8")).toBe("preserved configuration");
+  expect(await readFile(diagnosticPath(), "utf8")).toContain("\treason=restore-incomplete\t");
+});
+
 it("stops at the unavailable discussion directory before touching the workspace or log files", async () => {
   const config = deployment();
   await mkdir(config.root);

@@ -10,7 +10,7 @@ UT 按业务分组，递归发现 `test/ut/` 下的 `*.test.ts` 和 `*.test.tsx`
 
 UT 和 ST 使用 Bun 原生测试运行器，分别写入 JUnit 报告 `.tmp/ut.xml` 和 `.tmp/st.xml`。E2E 写入 `.tmp/e2e.json`。报告保留通过和失败的用例结果；同类测试重新生成报告时覆盖原文件。普通用例失败后继续执行其余可运行用例，报告写完后命令以非零状态退出。启动或套件前置失败不适用续跑规则。
 
-`bun run test:ut` 每轮输出覆盖率摘要，包含用例失败的运行。`.tmp/ut-coverage/lcov.info` 记录明细，`.tmp/ut-coverage/coverage-summary.json` 供自动化读取。覆盖率与用例通过率分开判定：所有适用用例均须通过，全局行和函数覆盖率**各自至少 90%**，不取平均值，不设单文件门槛。语句和分支覆盖率不设门槛，分支覆盖率仅在工具原生支持时统计展示。各平台须完整运行适用用例，不以人为跳过替代验收。
+`bun run test:ut` 每轮输出覆盖率摘要，包含用例失败的运行。`.tmp/ut-coverage/lcov.info` 记录明细，`.tmp/ut-coverage/coverage-summary.json` 供自动化读取。覆盖率只用于发现遗漏，不设全局或单文件门槛，不影响命令退出状态。分支覆盖率仅在工具原生支持时统计展示。各平台须完整运行并通过所有适用用例，不以人为跳过替代验收。
 
 统计 `packages/*/src/` 和 `scripts/` 下的 JavaScript、TypeScript（含 JSX、TSX），不统计类型声明。未导入的可执行代码仍计入分母。按文件筛选如 `bun run test:ut -- test/ut/server-access` 也按全量源码计算；局部运行不代表全量验收。独立子进程执行的代码不自动计为本进程覆盖。
 

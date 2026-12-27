@@ -1,3 +1,4 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AIREQ_FULL_SYNC_INTERVAL_MINUTES, type AIReqCommand } from "@zcode/services/aireq";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "bun:test";
@@ -24,6 +25,7 @@ import {
   REQUIREMENTS_PATH,
   requirementGroup,
   sha256,
+  storedRequirement,
   storedWorkflow,
   type Harness,
 } from "../server-workflow/harness.js";
@@ -426,6 +428,58 @@ it("proposals.syncToRedZone 快照准备失败不发布，目录恢复后可重�
   await service.call(DEV, "projects.refreshSnapshot", [{ projectId: PROJECT }], page);
   await expect(service.call(DEV, "proposals.syncToRedZone", [], page)).resolves.toEqual(completed);
   expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it("较新目录已交接后，旧页面不能交接已移除的 IR，即使条数没变", async () => {
+  const oldPage = await loadPage();
+  const replacement = "IR900101";
+  cloud.readCloudDragonRequirements.mockResolvedValue({
+    ...completeRequirements,
+    items: [{ ...cloudIr, businessNo: replacement }],
+  });
+  const currentPage = {};
+  await service.call(DEV, "projects.refreshSnapshot", [{ projectId: PROJECT }], currentPage);
+  await service.call(DEV, "proposals.syncToRedZone", [], currentPage);
+
+  await expect(service.call(DEV, "proposals.syncToRedZone", [], oldPage)).rejects.toThrow(
+    "较新的完整目录已交接，请刷新项目后重试全量同步。",
+  );
+  expect(publish.mock.calls.map(([snapshot]) =>
+    snapshot.projects.flatMap((project) => project.requirements.map(({ source }) => source.businessNo)),
+  )).toEqual([[replacement]]);
+});
+
+it("定版回执写入失败时，已确认的历史与待确认的正文均保留", async () => {
+  const page = await loadPage();
+  const file = join(harness.workspace, REQUIREMENTS_PATH);
+  const draft = "# 需求\n\n待定版的第二版正文。\n";
+  await writeFile(file, draft);
+  try {
+    const before = await service.call(DEV, "validateDocumentVersion", [target], page);
+    expect(before).toMatchObject({ version: 2, issues: [] });
+    const action: AIReqCommand = {
+      ...target,
+      type: "confirmDocumentVersion",
+      operationId: "confirm-interrupted",
+      snapshot: before.snapshot,
+    };
+    harness.store.db.exec(`CREATE TEMP TRIGGER fail_confirmation_receipt BEFORE INSERT ON records
+      WHEN NEW.name LIKE 'command-receipt:%' BEGIN SELECT RAISE(ABORT, 'confirmation receipt unavailable'); END`);
+    try {
+      await expect(service.call(DEV, "command", [action, target, readWorkflowRevision()], page))
+        .rejects.toThrow("confirmation receipt unavailable");
+    } finally {
+      harness.store.db.exec("DROP TRIGGER fail_confirmation_receipt");
+    }
+
+    expect(storedRequirement(harness.store, IR).documentHistory.map(({ number, materials }) =>
+      [number, materials[0]?.content],
+    )).toEqual([[1, CONTENT]]);
+    await expect(service.call(DEV, "validateDocumentVersion", [target], page)).resolves.toEqual(before);
+    expect(await readFile(file, "utf8")).toBe(draft);
+  } finally {
+    await writeFile(file, CONTENT);
+  }
 });
 
 it("readWorkflow 返回会话与版本，目录部分失败时刷新被拒且失败项目不投影", async () => {

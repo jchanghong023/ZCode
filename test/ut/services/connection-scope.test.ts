@@ -87,16 +87,25 @@ function frameFor(
   sessionId: string,
   subscriptionId: string,
   seq = 1,
-  payload: unknown = { kind: "snapshot", snapshot: {} },
-) {
+): ConversationTopicWireCandidate {
+  const topic = conversationTopic(sessionId);
   return {
-    topic: conversationTopic(sessionId),
+    wireVersion: V4_WIRE_PROTOCOL_VERSION,
+    kind: "complete",
+    deliveryKind: "online",
+    logicalFrameId: `frame-${seq}`,
+    logicalFrameOrdinal: seq,
+    topic,
     subscriptionId,
-    fromSeq: seq - 1,
-    toSeq: seq,
-    sentAt: "2026-01-01T00:00:00.000Z",
-    payload,
-  } as unknown as ConversationTopicWireCandidate;
+    frame: {
+      topic,
+      subscriptionId,
+      fromSeq: seq - 1,
+      toSeq: seq,
+      sentAt: 0,
+      payload: { kind: "deltas", deltas: [{ op: "row.removed", fromRowId: 1 }] },
+    },
+  };
 }
 
 function makeBase() {
@@ -794,7 +803,7 @@ describe("订阅归属、帧路由与恢复", () => {
     const { base, upstream, raw } = makeBase();
     const scope = await terminalScope(base, { role: "trusted-host-relay", connectionId: "rc" });
     const got: number[] = [];
-    scope.service.onDynamicConversationFrame(subscribeParams)((f) => got.push(Number(f.toSeq)));
+    scope.service.onDynamicConversationFrame(subscribeParams)((f) => got.push(f.logicalFrameOrdinal));
     const gate = deferred<SubscribeResult>();
     raw.subscribeConversationV4.mockImplementationOnce(() => gate.promise);
     const pending = scope.service.subscribeConversationV4(subscribeParams);
@@ -828,18 +837,33 @@ describe("订阅归属、帧路由与恢复", () => {
     expect(got).toEqual(["sub-a", "sub-b"]);
   });
 
-  it("pending 帧数超 1024 时整批溢出发错并反向退订该订阅", async () => {
+  it("重订阅首帧暂存溢出时丢弃新订阅，原订阅仍可收帧", async () => {
     const { base, upstream, raw } = makeBase();
     const scope = await terminalScope(base, { role: "trusted-host-relay", connectionId: "rc" });
-    scope.service.onDynamicConversationFrame(subscribeParams)(() => {});
-    const gate = deferred<SubscribeResult>();
-    raw.subscribeConversationV4.mockImplementationOnce(() => gate.promise);
-    const pending = scope.service.subscribeConversationV4(subscribeParams);
-    for (let i = 1; i <= 1030; i++) upstream.fire(frameFor("session-1", "sub-big", i));
-    gate.resolve(ack("sub-big"));
-    await expect(pending).rejects.toThrow("fault.subscription.initialFrameStagingOverflow");
-    expect(raw.unsubscribeConversationV4).toHaveBeenCalledTimes(1);
-    expect(lastArg(raw.unsubscribeConversationV4)).toMatchObject({ subscriptionId: "sub-big" });
+    const received: Array<[string, number]> = [];
+    scope.service.onDynamicConversationFrame(subscribeParams)((frame) => {
+      received.push([frame.subscriptionId, frame.logicalFrameOrdinal]);
+    });
+    try {
+      await scope.service.subscribeConversationV4(subscribeParams);
+      const gate = deferred<SubscribeResult>();
+      raw.subscribeConversationV4.mockImplementationOnce(() => gate.promise);
+      const pending = scope.service.subscribeConversationV4(subscribeParams);
+      for (let seq = 1; seq <= 1025; seq++) upstream.fire(frameFor("session-1", "sub-big", seq));
+      upstream.fire(frameFor("session-1", "sub-1", 10));
+      expect(received).toEqual([["sub-1", 10]]);
+
+      gate.resolve(ack("sub-big"));
+      await expect(pending).rejects.toThrow(/^fault\.subscription\.initialFrameStagingOverflow$/);
+      expect(raw.unsubscribeConversationV4).toHaveBeenCalledTimes(1);
+      expect(lastArg(raw.unsubscribeConversationV4)).toMatchObject({ subscriptionId: "sub-big" });
+      upstream.fire(frameFor("session-1", "sub-big", 1026));
+      upstream.fire(frameFor("session-1", "sub-1", 11));
+      expect(received).toEqual([["sub-1", 10], ["sub-1", 11]]);
+    } finally {
+      await scope.dispose();
+      upstream.dispose();
+    }
   });
 
   it("基座订阅失败时错误上抛、pending 被丢弃，后续帧不投递且可重新订阅成功", async () => {
@@ -883,6 +907,41 @@ describe("订阅归属、帧路由与恢复", () => {
       connectionId: "conn-1",
     });
     expect(raw.resyncConversationV4).toHaveBeenCalledTimes(1);
+  });
+
+  it("同一会话的两个连接不能恢复或退订对方订阅，也不串收帧", async () => {
+    const { base, upstream, raw } = makeBase();
+    const owner = await terminalScope(base);
+    const peer = await terminalScope(base, { connectionId: "conn-2" });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    owner.service.onDynamicConversationFrame(subscribeParams)((frame) =>
+      ownerFrames.push(frame.subscriptionId),
+    );
+    peer.service.onDynamicConversationFrame(subscribeParams)((frame) =>
+      peerFrames.push(frame.subscriptionId),
+    );
+    try {
+      await owner.service.subscribeConversationV4(subscribeParams);
+      raw.subscribeConversationV4.mockResolvedValueOnce(ack("sub-2"));
+      await peer.service.subscribeConversationV4(subscribeParams);
+
+      const foreign = { ...ws, subscriptionId: "sub-1" };
+      await expect(
+        peer.service.resyncConversationV4({ ...foreign, base: { logEpoch: "epoch-1", seq: 0 } }),
+      ).rejects.toThrow(/^fault\.subscription\.notOwned$/);
+      await peer.service.unsubscribeConversationV4(foreign);
+      expect(raw.resyncConversationV4).not.toHaveBeenCalled();
+      expect(raw.unsubscribeConversationV4).not.toHaveBeenCalled();
+
+      upstream.fire(frameFor("session-1", "sub-1"));
+      upstream.fire(frameFor("session-1", "sub-2"));
+      expect(ownerFrames).toEqual(["sub-1"]);
+      expect(peerFrames).toEqual(["sub-2"]);
+    } finally {
+      await Promise.all([owner.dispose(), peer.dispose()]);
+      upstream.dispose();
+    }
   });
 
   it("web resync 投影只留 subscriptionId/mode；web 校验错误优先于归属检查", async () => {

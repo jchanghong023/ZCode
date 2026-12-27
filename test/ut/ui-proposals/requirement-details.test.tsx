@@ -193,6 +193,43 @@ describe("需求详情评论", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it("切换同编号的需求到另一项目后，旧发布回执不清空新项目草稿或重读新项目评论", async () => {
+    const nextTarget = { projectId: "project-b", irId: target.irId };
+    const source = makeSource();
+    const posting = Promise.withResolvers<AIReqRequirementComment>();
+    const posted = { id: "posted-a", body: "仅提交到项目 A 的评论" };
+    const existing = { id: "existing-b", body: "仅属于项目 B 的历史评论" };
+    vi.mocked(source.readRequirementComments).mockImplementation(async ({ projectId }) =>
+      projectId === nextTarget.projectId ? [existing] : [],
+    );
+    vi.mocked(source.addRequirementComment).mockReturnValueOnce(posting.promise);
+    const { container, rerender } = renderWith(source, <Details />, { withStore: true });
+    await waitFor(() => expect(container.textContent).toContain("暂无评论"));
+    setInputValue(composer(container), posted.body);
+    click(buttonByText(container, "发表评论"));
+    expect(source.addRequirementComment).toHaveBeenCalledExactlyOnceWith(target, posted.body);
+
+    rerender(<Details item={makeRequirement({ projectId: nextTarget.projectId, id: nextTarget.irId })} />);
+    await waitFor(() => expect(container.textContent).toContain(existing.body));
+    const input = composer(container);
+    const draft = "项目 B 尚未提交的评论";
+    expect(input.readOnly).toBe(false);
+    setInputValue(input, draft);
+
+    await act(async () => posting.resolve(posted));
+    expect(composer(container).value).toBe(draft);
+    expect(container.textContent).toContain(existing.body);
+    expect(container.textContent).not.toContain(posted.body);
+    expect(container.textContent).not.toContain("评论已发布。");
+    expect(buttonByText(container, "发表评论").disabled).toBe(false);
+    expect(
+      vi.mocked(source.readRequirementComments).mock.calls.filter(
+        ([request]) => request.projectId === nextTarget.projectId,
+      ),
+    ).toEqual([[nextTarget]]);
+    expect(source.addRequirementComment).toHaveBeenCalledTimes(1);
+  });
+
   it("发布未确认时保留原评论草稿且阻止重发，成功回读后才恢复发布", async () => {
     const source = makeSource();
     vi.mocked(source.addRequirementComment).mockRejectedValueOnce(new Error("lost receipt"));

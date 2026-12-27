@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setServiceLogWriter } from "@zcode/services/logger";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import {
@@ -26,7 +27,6 @@ class FakeDb {
   readonly rows = new Map<string, PublishedRow>();
   insertError: Error | undefined;
   selectHook: (() => void) | undefined;
-  selectCalls = 0;
 
   query(sql: string, ..._params: unknown[]) {
     if (sql.startsWith("INSERT INTO published_files")) {
@@ -40,7 +40,6 @@ class FakeDb {
     if (sql.startsWith("SELECT name, size, session FROM published_files")) {
       return {
         get: (id: string) => {
-          this.selectCalls++;
           this.selectHook?.();
           const row = this.rows.get(id);
           return row ? { ...row } : null;
@@ -244,19 +243,31 @@ describe("publishedFileResponse", () => {
     ).toBeUndefined();
   });
 
-  it("returns undefined when the copy is missing or its size no longer matches", async () => {
+  it("rejects incomplete registered downloads and logs what is wrong with the copy", async () => {
     await source("a.txt", "12345");
     const published = await publishFile(store, "s", join(root, "cwd"), "a.txt");
     const contentPath = join(storeRoot, "published-files", published.id, "content");
+    const warnings: unknown[] = [];
+    setServiceLogWriter((level, _prefix, args) => {
+      if (level === "warn") warnings.push(args[1]);
+    });
+    try {
+      await writeFile(contentPath, "123456");
+      expect(await publishedFileResponse(store, published.id)).toBeUndefined();
 
-    await writeFile(contentPath, "123456");
-    expect(await publishedFileResponse(store, published.id)).toBeUndefined();
+      await writeFile(contentPath, "12345");
+      const intact = await publishedFileResponse(store, published.id);
+      expect(await intact?.text()).toBe("12345");
 
-    await writeFile(contentPath, "12345");
-    expect(await publishedFileResponse(store, published.id)).toBeDefined();
-
-    await rm(contentPath);
-    expect(await publishedFileResponse(store, published.id)).toBeUndefined();
+      await rm(contentPath);
+      expect(await publishedFileResponse(store, published.id)).toBeUndefined();
+      expect(warnings).toMatchObject([
+        { fileId: published.id, operation: "download", reason: "copy-size-mismatch" },
+        { fileId: published.id, operation: "download", reason: "copy-missing" },
+      ]);
+    } finally {
+      setServiceLogWriter(undefined);
+    }
   });
 
   it("treats a record deleted during verification as unavailable, not an error", async () => {

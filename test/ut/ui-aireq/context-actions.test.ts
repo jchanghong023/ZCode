@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "bun:test";
 import { AIReqProvider, useAIReq } from "../../../packages/ui/src/aireq/AIReqContext.js";
 import { AIReqDataSourceProvider } from "../../../packages/ui/src/aireq/data-source.js";
 import { setEmployeeId } from "../../../packages/ui/src/aireq/identity.js";
@@ -101,6 +101,49 @@ describe("navigation guard", () => {
     expect(captured.box.current!.proposalQuery.query).toBe("导出");
     captured.unmount();
   });
+});
+
+it("切换项目清空列表筛选，浏览器前进或后退只恢复对应项目页的筛选", async () => {
+  const projectA = makeView().projects[0]!;
+  const projectB = { ...projectA, id: "project-b", name: "项目 B" };
+  const source = makeSource(makeView({ projects: [projectA, projectB] }));
+  const captured = setup(source);
+  onTestFinished(captured.unmount);
+  const ai = await ready(captured);
+  const queryA = { query: "导出审批记录", filters: { process: ["开发"] } };
+  const queryB = { query: "更新用户目录", filters: { process: ["测试"] } };
+  act(() => ai.setMainView("proposals"));
+  await flush();
+  act(() => ai.updateProposalQuery(() => queryA));
+  expect(captured.box.current!.proposalQuery).toEqual(queryA);
+
+  act(() => ai.switchProject(projectB.id));
+  await flush();
+  expect(captured.box.current!.mainView).toBe("proposals");
+  expect(captured.box.current!.selection.projectId).toBe(projectB.id);
+  expect(captured.box.current!.proposalQuery).toEqual({ query: "", filters: {} });
+  act(() => ai.updateProposalQuery(() => queryB));
+
+  const historyListener = new window.AbortController();
+  onTestFinished(() => historyListener.abort());
+  const transitions = [
+    [-1, projectA.id, queryA],
+    [1, projectB.id, queryB],
+  ] as const;
+  for (const [delta, projectId, query] of transitions) {
+    await act(async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      window.addEventListener("popstate", () => resolve(), {
+        once: true,
+        signal: historyListener.signal,
+      });
+      window.history.go(delta);
+      await promise;
+    });
+    await flush();
+    expect(captured.box.current!.selection.projectId).toBe(projectId);
+    expect(captured.box.current!.proposalQuery).toEqual(query);
+  }
 });
 
 describe("openProject through the context", () => {

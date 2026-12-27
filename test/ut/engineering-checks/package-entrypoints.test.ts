@@ -105,6 +105,26 @@ test("a root shorthand diagnostic names the package root", async () => {
   });
 });
 
+test("inherited declaration-only builds cannot back a missing runtime entrypoint", async () => {
+  await inTemp(async (cwd) => {
+    await manifest(cwd, "builder", {
+      exports: { ".": { types: "./dist/main.d.ts", import: "./dist/main.js" } },
+    });
+    await put(cwd, "tsconfig.types.json", JSON.stringify({
+      compilerOptions: { declaration: true, emitDeclarationOnly: true },
+    }));
+    await put(cwd, "packages/builder/tsconfig.json", JSON.stringify({
+      extends: "../../tsconfig.types.json",
+      compilerOptions: { rootDir: "src", outDir: "dist" },
+      include: ["src"],
+    }));
+    await put(cwd, "packages/builder/src/main.ts", "export const value = 1;");
+    expect(await failures(cwd)).toEqual([
+      'exports . > import -> "./dist/main.js": target is not a file or supported TypeScript output',
+    ]);
+  });
+});
+
 test("only sources within the package and configured root can back missing emitted entrypoints", async () => {
   await inTemp(async (cwd) => {
     await Promise.all([

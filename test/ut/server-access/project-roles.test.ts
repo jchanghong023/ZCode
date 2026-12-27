@@ -2,8 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "bun:test";
-import type { AIReqCommand } from "../../../packages/services/src/aireq/index.js";
-import { AIREQ_ROLE_ADMINISTRATOR } from "../../../packages/services/src/aireq/index.js";
+import { IZCodeAgentService, ServiceCollection } from "@zcode/services";
+import { AIREQ_ROLE_ADMINISTRATOR, IAIReqService, type AIReqCommand } from "@zcode/services/aireq";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import { applyProposalMutation } from "../../../packages/server/src/aireq/proposal-mutations.js";
 import {
@@ -12,7 +12,7 @@ import {
   type ProductionStore,
 } from "../../../packages/server/src/aireq/production-store.js";
 import { syncProjectNames } from "../../../packages/server/src/aireq/project-settings.js";
-import { AIReqService } from "../../../packages/server/src/aireq/service.js";
+import { AIReqService, getConnectionServices } from "../../../packages/server/src/aireq/service.js";
 import {
   configureAIReqAdministrators,
   importSystemAllowlist,
@@ -533,6 +533,49 @@ describe("通过服务调用的权限闸门与命令回执", () => {
     expect(found.map((p) => p.account)).toEqual([dev1]);
     const snapshot = await service.call(adminId, "allowlist.read", []);
     expect(snapshot.members.map((m) => m.account)).toContain(dev1);
+  });
+
+  it("账号换绑工号后，旧连接不能覆盖新工号的列表偏好", async () => {
+    const identity = { employeeId: "a00000005", clientId: "reassigned-account" };
+    const original = memberRow({ account: identity.employeeId, employeeNumber: "00000005" });
+    const reassigned = memberRow({ account: identity.employeeId, employeeNumber: "00000006" });
+    const otherMembers = [devRow, testerRow, plainRow, appendedAdminRow];
+    const services = new ServiceCollection()
+      .register(IAIReqService, service.remote)
+      .register(IZCodeAgentService, {} as IZCodeAgentService);
+    const connect = (clientId: string) => {
+      const caller = { ...identity, clientId };
+      const connection = getConnectionServices(services, caller).get(
+        IAIReqService.channelName,
+      ) as IAIReqService;
+      return {
+        read: () => connection.call(caller, "proposalTable.readPreferences", []),
+        save: (column: "id" | "title" | "owner") =>
+          connection.call(caller, "proposalTable.savePreferences", [
+            { columns: [column], sort: { column, direction: "ascending" } },
+            false,
+          ]),
+      };
+    };
+
+    await replaceAllowlist([...otherMembers, original]);
+    try {
+      const oldConnection = connect(identity.clientId);
+      await oldConnection.save("id");
+      expect(await oldConnection.read()).toMatchObject({ columns: ["id"] });
+
+      await replaceAllowlist([...otherMembers, reassigned]);
+      const newConnection = connect("reassigned-account-reconnected");
+      expect(await newConnection.read()).toBeNull();
+      await newConnection.save("title");
+
+      const staleWrite = Promise.resolve().then(() => oldConnection.save("owner"));
+      await staleWrite.catch(() => undefined);
+      expect(await newConnection.read()).toMatchObject({ columns: ["title"] });
+      await expectBusinessReject(staleWrite, "连接身份已变化，请重新进入工作区。");
+    } finally {
+      await replaceAllowlist(otherMembers);
+    }
   });
 
   it("服务引导对白名单外与无效身份在读取目录前拒绝", async () => {

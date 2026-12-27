@@ -127,10 +127,12 @@ it("does not stop before the receipt commits; a retry stops once and returns dra
     });
     const { ref } = await harness.service.attachmentCommitV4(upload);
     const attachment = { ...meta, ref, bytes: bytes.length };
+    const conversationQuotes = [{ text: "引用正文" }];
     await expect(
       send("sendText", "followup", {
         text: "随后处理附件",
         attachments: [attachment],
+        conversationQuotes,
         streamingBehavior: "followUp",
       }),
     ).resolves.toMatchObject({ status: "accepted", result: { delivery: "queue" } });
@@ -186,7 +188,7 @@ it("does not stop before the receipt commits; a retry stops once and returns dra
       { sourceCommandId: "guide", text: "引导草稿", attachments: [] },
     ]);
     expect(returnedTo(followupSubscription.ack.subscriptionId)).toEqual([
-      { sourceCommandId: "followup", text: "随后处理附件", attachments: [attachment] },
+      { sourceCommandId: "followup", text: "随后处理附件", attachments: [attachment], conversationQuotes },
     ]);
     expect(session.rows.filter((row) => row.kind === "userInput").map((row) => row.text)).toEqual([
       "准备中的任务",

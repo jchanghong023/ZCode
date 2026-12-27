@@ -216,6 +216,22 @@ it("保存拒绝家庭区端口冲突、外部交换目录及无效工作目录"
   await expect(readFile(join(selected, "aireq.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("保存拒绝通过目录链接指向外部的家庭交换目录，并保留原配置", async () => {
+  const selected = join(root, "family");
+  const external = join(root, "external");
+  const original = "product: aireq\nmode: home\napiPort: 9340\n";
+  const config = join(selected, "aireq.yaml");
+  await mkdir(selected);
+  await mkdir(external);
+  await writeFile(config, original);
+  await symlink(external, join(selected, "exchange-link"), "junction");
+
+  await expect(saveDeploymentConfig(
+    ["--root", selected], "prod", join(root, "program"), `${original}exchange: exchange-link\n`,
+  )).rejects.toThrow("家庭 exchange 不能使用链接");
+  expect(await readFile(config, "utf8")).toBe(original);
+});
+
 it("公司配置固定单向传输位置，拒绝工具与日志路径字段，不为云龙失败切换离线云龙", async () => {
   const productRoot = join(root, "company product");
   const args = ["--root", productRoot];

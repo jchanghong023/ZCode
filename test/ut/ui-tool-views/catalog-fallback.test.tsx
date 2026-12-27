@@ -172,6 +172,29 @@ describe("knowledge and native fallback cards", () => {
     expect(container.querySelector("[data-fallback-details]")?.textContent).toContain(message);
   });
 
+  it("replaces previously displayed knowledge hits with a copyable failure reason", async () => {
+    const reason = "知识库连接超时，请稍后重试";
+    const platform = makePlatform();
+    const node = makeNode({
+      toolName: "mcp__docs_knowledge_search",
+      input: { query: "发布流程" },
+      raw: {
+        display: { kind: "knowledge_search", status: "ok", matches: [excerpt], hasNext: true },
+      },
+    });
+    const { container, update } = renderToolNode(node, { platform: platform.service });
+    await expand(container);
+    expect(textOf(container)).toContain(excerpt.text);
+
+    update({ ...node, toolCall: { ...node.toolCall, status: "failed", error: reason } });
+    expect(textOf(container)).not.toContain(excerpt.text);
+    expect(textOf(container)).not.toContain("未找到匹配");
+    await click(buttonByLabel(container, "查看失败原因"));
+    expect(textOf(container)).toContain(reason);
+    await click(buttonByLabel(container, "复制"));
+    expect(platform.clipboard).toEqual([reason]);
+  });
+
   it("knowledge fetch shows actual line span and both continuation directions", async () => {
     const { container } = renderToolNode(
       makeNode({
