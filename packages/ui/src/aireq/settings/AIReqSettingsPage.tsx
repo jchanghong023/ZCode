@@ -156,6 +156,11 @@ export function AIReqSettingsPage({
   const [saveBlockedReason, setSaveBlockedReason] = useState<string>();
   const [error, setError] = useState("");
   const [searchTarget, setSearchTarget] = useState<{ id: SettingsSearchId } | null>(null);
+  useLayoutEffect(() => {
+    if (active) return;
+    // 离开设置后旧搜索定位已消费；重进设置不能重放滚动、聚焦或高亮。
+    setSearchTarget(null);
+  }, [active]);
   const updateActions = useCallback((next: AIReqSettingsDraftActions | null) => {
     action.current = next;
     setCanSave(next?.canSave !== false);
@@ -185,6 +190,8 @@ export function AIReqSettingsPage({
     const next = pending.current;
     pending.current = null;
     action.current = null;
+    // 已接纳的导航由目标页面或 Shell 恢复最终焦点，不能再被原入口抢回。
+    returnFocus.current = null;
     setConfirm(false);
     next?.();
   }, []);
@@ -277,6 +284,7 @@ export function AIReqSettingsPage({
         search={
           <SettingsSearch
             sections={searchSections}
+            active={active}
             onSelect={({ section: targetSection, setting }) => {
               // 搜索结果沿用同一分区标识和离开门禁，接纳后才更换分区及定位目标。
               guard(() => {
@@ -368,7 +376,10 @@ export function AIReqSettingsPage({
                 ) : (
                   <>
                     <h2 className="sr-only">{zh ? "Agent 指令" : "Agent instructions"}</h2>
-                    <AIReqPersonalizationSettings onDraftActionsChange={updateActions} />
+                    <AIReqPersonalizationSettings
+                      active={active}
+                      onDraftActionsChange={updateActions}
+                    />
                   </>
                 )}
               </div>
@@ -380,6 +391,7 @@ export function AIReqSettingsPage({
                   <AIReqSettingsTarget id="aireq.projects" className="space-y-8">
                     <AIReqProjectSettings
                       guard={guard}
+                      active={active}
                       onDraftActionsChange={updateActions}
                       onInvalidField={focusInvalidProjectField}
                     />

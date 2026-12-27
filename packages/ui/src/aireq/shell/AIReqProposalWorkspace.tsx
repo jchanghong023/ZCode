@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ConversationSnapshot } from "@zcode/shared/zcode-protocol-v4";
 import { ClipboardCheck, PanelRightOpen } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@/components/ui/button.js";
@@ -130,8 +131,7 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
         tab.kind === kind &&
         tab.selection.projectId === group.projectId &&
         tab.selection.irId === group.id &&
-        tab.releaseId === group.releaseId &&
-        tab.selection.srId === srId,
+        tab.releaseId === group.releaseId,
     );
     if (existing) {
       activate(existing.id);
@@ -183,6 +183,41 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
   const workspace = source.resolveWorkspace(ai.view, ai.selection);
   const scope = { workspacePath: workspace.path ?? "", workspaceIdentity: workspace.identity };
   const review = group?.documentReviews.filter((item) => item.agent === agent).at(-1);
+  const [reviewSnapshotSources, setReviewSnapshotSources] = useState({
+    active: "",
+    queued: "",
+  });
+  const handleConversationSnapshot = useCallback((snapshot: ConversationSnapshot | null) => {
+    if (snapshot === null) {
+      setReviewSnapshotSources((previous) =>
+        previous.active === "" && previous.queued === ""
+          ? previous
+          : { active: "", queued: "" },
+      );
+      return;
+    }
+    const key = (ids: readonly (string | undefined)[]) =>
+      ids
+        .filter((id): id is string => Boolean(id))
+        .sort()
+        .map((id) => `\n${id}\n`)
+        .join("");
+    // 原生快照可能先于工作流评审记录到达；保留最新来源 ID，再按当前 review.id 派生排队状态。
+    const active = key(snapshot.control.activeWorks.map((work) => work.sourceCommandId));
+    const queued = key(snapshot.queue.items.map((item) => item.sourceCommandId));
+    setReviewSnapshotSources((previous) =>
+      previous.active === active && previous.queued === queued
+        ? previous
+        : { active, queued },
+    );
+  }, []);
+  const reviewIdKey = review ? `\n${review.id}\n` : undefined;
+  const reviewQueued = Boolean(
+    review?.status === "running" &&
+      reviewIdKey &&
+      reviewSnapshotSources.queued.includes(reviewIdKey) &&
+      !reviewSnapshotSources.active.includes(reviewIdKey),
+  );
   const reviewing = requestingReview || review?.status === "running";
   useEffect(() => {
     const target = awaitingReview.current;
@@ -209,12 +244,22 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
       : zh
         ? `${reviewAction} · 最新 V${latestVersion}`
         : `${reviewAction} (latest V${latestVersion})`;
-  const reviewingLabel = zh ? "评审中…" : "Reviewing…";
+  const reviewingLabel = reviewQueued
+    ? zh
+      ? "排队中…"
+      : "Queued…"
+    : zh
+      ? "评审中…"
+      : "Reviewing…";
   const reviewStatus = review
     ? review.status === "running"
-      ? zh
-        ? `正在评审 V${review.version}…`
-        : `Reviewing V${review.version}…`
+      ? reviewQueued
+        ? zh
+          ? `已排队，等待评审 V${review.version}…`
+          : `Queued to review V${review.version}…`
+        : zh
+          ? `正在评审 V${review.version}…`
+          : `Reviewing V${review.version}…`
       : review.status === "failed"
         ? zh
           ? `V${review.version} 的评审失败，可重新发起。`
@@ -331,6 +376,7 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
               showConversationAgents
               pageOnlyInput
               separateBottomDock
+              onConversationSnapshot={handleConversationSnapshot}
               contentWidthClassName={AIREQ_CONTENT_WIDTH_CLASSNAME}
               // 收起文档跨过宽屏断点时，进度摘要不能为右侧让位而把消息和输入器向左推。
               summaryPanelPlacement="above-content"

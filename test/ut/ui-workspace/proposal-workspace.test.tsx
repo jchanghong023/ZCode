@@ -7,6 +7,7 @@ import { AIReqSidePaneTabs } from "../../../packages/ui/src/aireq/side-pane/AIRe
 import { useAIReq, type AIReqContextValue } from "../../../packages/ui/src/aireq/AIReqContext.js";
 import { useAIReqSidePane } from "../../../packages/ui/src/aireq/side-pane/AIReqSidePaneContext.js";
 import type { AIReqSidePaneController } from "../../../packages/ui/src/aireq/side-pane/contract.js";
+import type { ConversationSnapshot } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
 import type {
   AIReqNativeSessionRef,
   AIReqRequirementGroup,
@@ -34,15 +35,22 @@ vi.mock("../../../packages/ui/src/aireq/conversation/AIReqSessionPane.js", () =>
   AIReqSessionPane: ({
     composerTools,
     conversationEmptyState,
+    onConversationSnapshot,
   }: {
     composerTools?: (port: { disabled: boolean }) => ReactNode;
     conversationEmptyState: ReactNode;
-  }) => (
-    <>
-      {conversationEmptyState}
-      {composerTools?.({ disabled: false })}
-    </>
-  ),
+    onConversationSnapshot?: (snapshot: ConversationSnapshot | null) => void;
+  }) => {
+    (
+      globalThis as { __aireqTestReviewSnapshot?: typeof onConversationSnapshot }
+    ).__aireqTestReviewSnapshot = onConversationSnapshot;
+    return (
+      <>
+        {conversationEmptyState}
+        {composerTools?.({ disabled: false })}
+      </>
+    );
+  },
 }));
 
 polyfillDom();
@@ -321,6 +329,52 @@ describe("AIReqProposalWorkspace", () => {
     expect(buttonByLabel(container, "评审需求 · 最新 V5").getAttribute("aria-disabled")).toBe(
       "false",
     );
+  });
+
+  it("keeps a queued review waiting when the native snapshot arrives before the workflow record", async () => {
+    const { container, publish, requirement } = await setup({
+      group: { documentVersion: { number: 4 } },
+    });
+    const report = (
+      globalThis as { __aireqTestReviewSnapshot?: (snapshot: ConversationSnapshot | null) => void }
+    ).__aireqTestReviewSnapshot;
+    expect(typeof report).toBe("function");
+    const snapshot = (queued: string[], active: string[]) =>
+      ({
+        sessionId: "req-1",
+        control: {
+          activeWorks: active.map((sourceCommandId) => ({
+            kind: "foregroundSubagent",
+            sourceCommandId,
+            foregroundExecutionId: `turn-${sourceCommandId}`,
+            startedAt: 1,
+          })),
+        },
+        queue: {
+          items: queued.map((sourceCommandId) => ({ sourceCommandId })),
+        },
+      }) as unknown as ConversationSnapshot;
+    act(() => report?.(snapshot(["review-4"], [])));
+    const review = {
+      id: "review-4",
+      agent: "requirements",
+      version: 4,
+      requestedBy: "s12345678",
+      requestedAt: "2026-12-01T05:00:00Z",
+      status: "running",
+      stale: false,
+    } as const;
+    await publish({
+      requirements: [
+        { ...requirement, documentVersion: { number: 4 }, documentReviews: [review] },
+      ],
+    });
+    expect(container.textContent).toContain("已排队，等待评审 V4…");
+    expect(buttonByLabel(container, "排队中…").getAttribute("aria-disabled")).toBe("true");
+    act(() => report?.(snapshot([], ["review-4"])));
+    expect(container.textContent).toContain("正在评审 V4…");
+    expect(buttonByLabel(container, "评审中…").getAttribute("aria-disabled")).toBe("true");
+    act(() => report?.(null));
   });
 
   it("unlocks a failed request for retry without claiming a review is running", async () => {

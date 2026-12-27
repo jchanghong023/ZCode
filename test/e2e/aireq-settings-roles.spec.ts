@@ -6,6 +6,8 @@ import {
   signIn as signInShared,
 } from "./aireq-discussion-browser.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -15,7 +17,7 @@ import {
   prepareRedRequirementBasis,
   projectRequirementsEntry,
 } from "./aireq-discussion-browser.ts";
-import { e2eRoot, e2eWebOrigin } from "./runtime.ts";
+import { e2ePaths, e2eRoot, e2eWebOrigin } from "./runtime.ts";
 import { USER_INSTRUCTIONS_MAX_BYTES } from "@zcode/shared";
 
 import { holdAIReqReply } from "./aireq-navigation-transport.ts";
@@ -43,6 +45,76 @@ async function openSettings(page: Page, section: string) {
   const settings = page.getByTestId("aireq-settings");
   await page.getByRole("button", exact("设置")).click();
   await settings.getByRole("button", exact(section)).click();
+}
+
+type Catalogue = {
+  projects: { id: string; name: string; domains: { id: string; name: string }[] }[];
+  issues: {
+    projectId: string;
+    comments: unknown[];
+    record: {
+      id: string;
+      businessNo: string;
+      domain: string;
+      name: string;
+      description: string;
+      pi: string | null;
+      piName: string | null;
+      process: string;
+      creator: string;
+      submitter: string;
+      createDate: string;
+    };
+  }[];
+  nextSequence: number;
+};
+
+function updateCatalogue(update: (state: Catalogue) => void) {
+  const db = new Database(e2ePaths("yellow").cloudDragonDb, { create: false });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.transaction(() => {
+      const row = db.query<{ data: string }, []>("SELECT data FROM catalogue WHERE id = 1").get();
+      if (!row) throw new Error("离线云龙目录应由工作台启动初始化。");
+      const state = JSON.parse(row.data) as Catalogue;
+      update(state);
+      db.query("UPDATE catalogue SET data = ? WHERE id = 1").run(JSON.stringify(state));
+    }).immediate();
+  } finally {
+    db.close();
+  }
+}
+
+function addSourceProject(name: string, title: string) {
+  const suffix = randomUUID().slice(0, 8);
+  const domain = { id: "990001", name };
+  const project = { id: `e2e${suffix}`, name: `${name}开发 ${suffix}`, domains: [domain] };
+  const record = {
+    id: `${Math.floor(10_000_000 + Math.random() * 89_999_999)}`,
+    businessNo: `IR20990101${Math.floor(100_000 + Math.random() * 900_000)}`,
+    domain: domain.id,
+    name: title,
+    description: "设置刷新验收用原始需求。",
+    pi: null,
+    piName: null,
+    process: "分析",
+    creator: "a00000001",
+    submitter: "a00000001",
+    createDate: "2026-10-01 09:00:00",
+  };
+  updateCatalogue((state) => {
+    state.projects.push(project);
+    state.issues.push({ projectId: project.id, record, comments: [] });
+  });
+  return {
+    project,
+    remove() {
+      updateCatalogue((state) => {
+        state.projects = state.projects.filter(({ id }) => id !== project.id);
+        state.issues = state.issues.filter(({ projectId }) => projectId !== project.id);
+      });
+    },
+  };
 }
 
 async function withCleanup<T>(action: () => Promise<T>, cleanup: () => Promise<void>): Promise<T> {
@@ -946,6 +1018,8 @@ test("实际代码块跨色系显示且保持对比度，链接键盘可达且�
       .filter({ hasText: "slack" })
       .last();
     await expect(rendered).toHaveText("slack = -0.02", { timeout: 30_000 });
+    const code = rendered.locator("xpath=ancestor::pre").first();
+    await expect(code).not.toHaveAttribute("data-disable-line-numbers", /.*/);
     const link = chat.timeline.getByRole("link", exact("时序裕量参考")).last();
     const copyCode = chat.timeline.getByRole("button", exact("复制代码")).last();
     const copyLink = async () => {
@@ -1085,4 +1159,115 @@ test("实际代码块跨色系显示且保持对比度，链接键盘可达且�
     if (!originalNumbers) await lineNumbers.click();
     await back.click();
   }
+});
+
+test("设置里的刷新项目重新读取云龙目录", async ({ page }) => {
+  test.setTimeout(45_000);
+  await signIn(page);
+  await expect(page.getByTestId("aireq-project-progress")).toBeVisible();
+  const fixture = addSourceProject("设置刷新", "设置刷新新增需求");
+  try {
+    await openSettings(page, "项目配置");
+    const settings = page.getByTestId("aireq-settings");
+    await settings.getByRole("textbox", exact("搜索项目")).fill(fixture.project.name);
+    await expect(settings.getByRole("heading", exact(fixture.project.name))).toHaveCount(0);
+    await expect
+      .poll(
+        async () => {
+          const refresh = settings.getByRole("button", exact("刷新项目"));
+          await refresh.click();
+          await expect(refresh).toBeEnabled();
+          return settings
+            .getByRole("heading", exact(fixture.project.name))
+            .isVisible()
+            .catch(() => false);
+        },
+        { intervals: [3_000], timeout: 15_000 },
+      )
+      .toBe(true);
+  } finally {
+    fixture.remove();
+  }
+});
+
+test("浏览器后退离开设置时关闭设置所属弹层", async ({ page }) => {
+  await signIn(page);
+  await openSettings(page, "项目配置");
+  const settings = page.getByTestId("aireq-settings");
+  const card = page.getByRole("article").filter({ has: page.getByRole("heading", exact(project)) });
+  const form = page.getByRole("dialog", exact("编辑项目配置"));
+  await card.getByRole("button", exact("编辑配置")).click();
+  await expect(form).toBeVisible();
+  await page.goBack();
+  await expect(form).toHaveCount(0);
+  await expect(settings).toBeHidden();
+
+  await openSettings(page, "项目配置");
+  await settings.getByTestId("settings-search-open").click();
+  const search = page.getByTestId("settings-search-dialog");
+  await expect(search).toBeVisible();
+  await search.getByTestId("settings-search-input").fill("工作目录");
+  await page.goBack();
+  await expect(search).toHaveCount(0);
+  await expect(settings).toBeHidden();
+
+  await openSettings(page, "项目配置");
+  await settings.getByRole("button", exact("帮助")).click();
+  const help = page.getByRole("dialog", exact("业务流程帮助"));
+  await expect(help).toBeVisible();
+  await page.goBack();
+  await expect(help).toHaveCount(0);
+  await expect(settings).toBeHidden();
+
+  await openSettings(page, "AI 配置");
+  await settings.getByRole("textbox", exact("追加指令")).fill("退出设置时放弃的草稿");
+  await settings.getByRole("button", exact("放弃全部草稿")).click();
+  const discard = page.getByRole("alertdialog", exact("放弃全部草稿？"));
+  await expect(discard).toBeVisible();
+  await page.goBack();
+  const leave = page.getByRole("dialog", exact("保存更改？"));
+  await leave.getByRole("button", exact("丢弃")).click();
+  await expect(discard).toHaveCount(0);
+  await expect(settings).toBeHidden();
+});
+
+test("设置搜索跳转遇草稿取消后焦点回到搜索入口", async ({ page }) => {
+  await signIn(page);
+  await openSettings(page, "AI 配置");
+  const settings = page.getByTestId("aireq-settings");
+  const editor = settings.getByRole("textbox", exact("追加指令"));
+  const original = await editor.inputValue();
+  await editor.fill("搜索取消保留的草稿");
+  const trigger = settings.getByTestId("settings-search-open");
+  await trigger.click();
+  const search = page.getByTestId("settings-search-dialog");
+  await search.getByTestId("settings-search-input").fill("界面主题");
+  await search.getByRole("option").filter({ hasText: "界面主题" }).click();
+  const gate = page.getByRole("dialog", exact("保存更改？"));
+  await expect(gate).toBeVisible();
+  await gate.getByRole("button", exact("取消")).click();
+  await expect(gate).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(editor).toHaveValue("搜索取消保留的草稿");
+  await editor.fill(original);
+});
+
+test("重新进入团队模型设置不重放旧搜索定位与焦点", async ({ page }) => {
+  await signIn(page);
+  await openSettings(page, "AI 配置");
+  const settings = page.getByTestId("aireq-settings");
+  await settings.getByTestId("settings-search-open").click();
+  const search = page.getByTestId("settings-search-dialog");
+  await search.getByTestId("settings-search-input").fill("团队模型");
+  await search
+    .getByRole("option")
+    .filter({ hasText: "团队模型" })
+    .click();
+  const target = settings.locator("[data-settings-search-id='aireq.team-models']");
+  await expect(target).toBeFocused();
+  await settings.getByRole("button", exact("返回工作区")).click();
+  await expect(settings).toBeHidden();
+  await page.getByRole("button", exact("设置")).click();
+  await expect(settings.getByRole("button", exact("返回工作区"))).toBeFocused();
+  await expect(target).not.toBeFocused();
 });

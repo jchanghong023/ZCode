@@ -1,5 +1,5 @@
 import { Search, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command.js";
@@ -23,16 +23,25 @@ export function SettingsSearch({
   sections,
   onSelect,
   compact = false,
+  active = true,
 }: {
   sections: readonly SettingsSearchSection[];
   onSelect: (result: SettingsSearchResult) => void;
   compact?: boolean;
+  active?: boolean;
 }) {
   const { intl } = useZCodeIntl();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const selectedRef = useRef<SettingsSearchResult | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (active || !open) return;
+    // 设置页被隐藏或退出时，搜索弹层不能继续浮在工作台上。
+    selectedRef.current = null;
+    setOpen(false);
+  }, [active, open]);
   const title = intl.formatMessage({ id: "settings.search.title" });
   const entries = useMemo(
     () =>
@@ -94,6 +103,7 @@ export function SettingsSearch({
   const trigger = (
     <DialogTrigger asChild>
       <Button
+        ref={triggerRef}
         type="button"
         variant="outline"
         aria-label={title}
@@ -135,12 +145,15 @@ export function SettingsSearch({
         className="top-[15%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl"
         onCloseAutoFocus={(event) => {
           const selected = selectedRef.current;
-          if (selected) {
-            // 先结束 Dialog 的焦点锁，再导航，让目标设置行拥有最后一次聚焦权。
-            if (selected.setting) event.preventDefault();
-            selectedRef.current = null;
-            onSelect(selected);
+          if (!selected) {
+            if (!active) event.preventDefault();
+            return;
           }
+          // 焦点先回到搜索入口，门禁取消时保留原入口；接纳后由目标设置行接管焦点。
+          event.preventDefault();
+          triggerRef.current?.focus({ preventScroll: true });
+          selectedRef.current = null;
+          onSelect(selected);
         }}
         onEscapeKeyDown={(event) => {
           if (event.isComposing || event.keyCode === 229) {

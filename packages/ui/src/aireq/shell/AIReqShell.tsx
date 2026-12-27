@@ -143,8 +143,12 @@ function AIReqShellContent({ onLogout, freeDiscussion }: AIReqShellProps) {
   const [settingsSection, setSettingsSection] = useState<Section>(
     readLastSettingsSectionPreference,
   );
-  const [help, setHelp] = useState(false);
+  const [help, setHelp] = useState<"settings" | "workbench" | null>(null);
   const helpReturnFocus = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    // 浏览器后退隐藏设置时，挂在 body 下的设置帮助也必须退出。
+    if (!settingsOpen && help === "settings") setHelp(null);
+  }, [help, settingsOpen]);
   useEffect(() => {
     if (ai.mainView === "proposals") setProposalsMounted(true);
   }, [ai.mainView]);
@@ -174,7 +178,7 @@ function AIReqShellContent({ onLogout, freeDiscussion }: AIReqShellProps) {
   const openHelp = (returnFocusTo?: HTMLButtonElement | null) => {
     // 帮助只覆盖当前页面，不应触发离开设置时的草稿确认。
     helpReturnFocus.current = returnFocusTo ?? null;
-    setHelp(true);
+    setHelp(settingsOpen ? "settings" : "workbench");
   };
   const project = ai.view?.projects.find((item) => item.id === ai.selection.projectId);
   // 切项目后的旧投影不包含目标列表，不能先展示零条和空态。
@@ -403,7 +407,13 @@ function AIReqShellContent({ onLogout, freeDiscussion }: AIReqShellProps) {
           />
         </div>
       )}
-      <AIReqWorkflowHelp open={help} onOpenChange={setHelp} returnFocusRef={helpReturnFocus} />
+      <AIReqWorkflowHelp
+        open={help === "workbench" || (help === "settings" && settingsOpen)}
+        onOpenChange={(open) => {
+          if (!open) setHelp(null);
+        }}
+        returnFocusRef={helpReturnFocus}
+      />
     </div>
   );
 }

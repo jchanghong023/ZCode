@@ -57,6 +57,7 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
   const { zone: instance } = deployment;
   startup.setContext({ zone: instance, productRoot: deployment.productRoot });
   const dev = mode === "dev";
+  const webMode = process.env.AIREQ_WEB_MODE;
   startup.stage = "dirs";
   await prepareDirectories(deployment);
 
@@ -177,7 +178,7 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
     if (dev && !stopping) {
       spawnChild(
         "web",
-        ["dev.ts"],
+        ["dev.ts", ...(webMode ? ["--mode", webMode] : [])],
         join(root, "packages", "web"),
         { ...parentEnv, ...webEnv },
         "ignore",

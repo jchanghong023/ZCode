@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { access, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { isolatedManagement, windows, zone } from "./managed-process.js";
@@ -12,13 +12,51 @@ afterEach(async () => { await testHost.cleanup(flags); });
 it("status is read-only even before setup or after configuration corruption", async () => {
   const first = await testHost.run("status");
   expect(first).toMatchObject({ exit: 0, stderr: "", result: { state: "stopped", running: false, zone } });
+  expect(first.result).not.toHaveProperty("runtime");
+  expect(first.result).not.toHaveProperty("configuredCloud");
+  expect(first.result).not.toHaveProperty("handoff");
   expect(await testHost.run("config", "show")).toMatchObject({ exit: 0, result: { configured: {}, running: false } });
   await expect(access(testHost.root)).rejects.toMatchObject({ code: "ENOENT" });
   await mkdir(testHost.root);
   await writeFile(first.result.configPath, "mode: [invalid");
-  expect(await testHost.run("status")).toMatchObject({ exit: 0, result: { running: false } });
+  const corrupted = await testHost.run("status");
+  expect(corrupted).toMatchObject({ exit: 0, result: { running: false } });
+  expect(corrupted.result).not.toHaveProperty("configuredCloud");
   expect(await testHost.run("config", "show")).toMatchObject({ exit: 2, result: { ok: false, configPath: first.result.configPath } });
   expect(await testHost.run("start")).toMatchObject({ result: { ok: false, running: false, state: "failed" } });
+});
+
+it("reports saved cloud mode and persisted handoff while stopped without writing the database", async () => {
+  await mkdir(testHost.root);
+  await writeFile(join(testHost.root, "aireq.yaml"), "product: aireq\nuseClouddragon: false\n");
+  await mkdir(testHost.zoneRoot);
+  const yellow = zone === "yellow"
+    ? { zone: "yellow", status: "confirmed", sequence: 4, updatedAt: 1700000000000, projectCount: 2, count: 3, documentCount: 1 }
+    : undefined;
+  const database = new Database(join(testHost.zoneRoot, "aireq.sqlite"));
+  try {
+    database.exec("CREATE TABLE records (name TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    if (yellow) database.query("INSERT INTO records VALUES (?,?)").run("outgoing-status", JSON.stringify(yellow));
+    else database.query("INSERT INTO records VALUES (?,?)").run("received-catalogue", JSON.stringify({
+      sequence: 4, digest: "0".repeat(64), acceptedAt: 1700000000000,
+      projects: [{ id: "p1", name: "项目一", requirements: [] }, { id: "p2", name: "项目二", requirements: [] }],
+      count: 3, documentCount: 1,
+    }));
+  } finally { database.close(); }
+  const before = await readFile(join(testHost.zoneRoot, "aireq.sqlite"));
+  const stopped = await testHost.run("status");
+  expect(stopped).toMatchObject({
+    exit: 0, stderr: "", result: {
+      state: "stopped", running: false, configuredCloud: "disabled",
+      handoff: yellow ?? {
+        zone: "red", status: "landed", sequence: 4, updatedAt: 1700000000000,
+        projectCount: 2, count: 3, documentCount: 1, pendingProjects: [],
+      },
+    },
+  });
+  expect(stopped.result).not.toHaveProperty("runtime");
+  expect(await readFile(join(testHost.zoneRoot, "aireq.sqlite"))).toEqual(before);
+  expect(await readdir(testHost.zoneRoot)).toEqual(["aireq.sqlite"]);
 });
 
 it("rejects missing operands and conflicting flags without an interactive prompt", async () => {

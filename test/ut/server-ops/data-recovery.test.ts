@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { tmpdir } from "node:os";
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import type * as FsPromises from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { createServiceLogger } from "@zcode/services/logger";
 import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { assertStartupSafe, backupInstance, exportDiagnostics, restoreInstance } from "../../../packages/server/src/production/maintenance/index.js";
@@ -103,6 +103,121 @@ it("restores paired red data after a root move without importing external links 
   expect(await readFile(join(live, "red", "logs", "error_aireq.log"), "utf8")).toBe("current logs stay");
   expect(await readFile(join(live, "red", "workspace", "project", "private.txt"), "utf8")).toBe("external");
   await expect(lstat(join(live, "exchange"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it.each([
+  {
+    name: "default workspace",
+    config: "product: aireq\nmode: company\n",
+    directory: join("red", "workspace"),
+    ignored: [] as string[],
+  },
+  {
+    name: "relative workspace",
+    config: "product: aireq\nmode: company\nworkspace: ./custom/red-work\n",
+    directory: join("custom", "red-work"),
+    ignored: [join("red", "workspace")],
+  },
+  {
+    name: "home redWorkspace",
+    config: "product: aireq\nmode: home\nworkspace: ./ignored-workspace\nredWorkspace: ./red-work\n",
+    directory: "red-work",
+    ignored: [join("ignored-workspace"), join("red", "workspace")],
+  },
+])("backs up and restores $name inside the product root", async ({ config, directory, ignored }) => {
+  const source = join(sandbox, "source");
+  const destination = join(sandbox, "destination");
+  const target = { product: "aireq", zone: "red", productRoot: source } as const;
+  await put(join(source, "aireq.yaml"), config);
+  await put(join(source, directory, "project", "note.txt"), "workspace payload");
+  for (const path of ignored) await put(join(source, path, "decoy.txt"), "not the configured workspace");
+  await put(join(source, "red", "logs", "info_aireq.log"), "not backed up");
+  await put(join(source, "red", "cache", "local"), "not backed up");
+  await put(join(source, "backups", "older", "file"), "not nested");
+  await put(join(source, "exchange", "packet.json"), "not backed up");
+
+  const snapshot = await backupInstance(target);
+  const manifest = JSON.parse(await readFile(join(snapshot.path, "manifest.json"), "utf8")) as {
+    files: { path: string }[];
+  };
+  const archived = manifest.files.map(({ path }) => path);
+  const relativeDirectory = directory.split(sep).join("/");
+  expect(archived).toContain(`${relativeDirectory}/project/note.txt`);
+  expect(await readFile(join(snapshot.path, "data", directory, "project", "note.txt"), "utf8"))
+    .toBe("workspace payload");
+  expect(archived).not.toContainEqual(expect.stringMatching(/^(?:backups|exchange|red\/(?:logs|cache))\//));
+  for (const path of ignored)
+    expect(archived).not.toContain(`${path.split(sep).join("/")}/decoy.txt`);
+
+  await restoreInstance({ ...target, productRoot: destination }, { input: snapshot.path, confirm: false });
+  expect(await readFile(join(destination, "aireq.yaml"), "utf8")).toBe(config);
+  expect(await readFile(join(destination, directory, "project", "note.txt"), "utf8")).toBe("workspace payload");
+  for (const path of ignored)
+    await expect(lstat(join(destination, path))).rejects.toMatchObject({ code: "ENOENT" });
+  for (const path of [join("red", "logs"), join("red", "cache"), "backups", "exchange"])
+    await expect(lstat(join(destination, path))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("excludes an out-of-root workspace from backup and restore", async () => {
+  const source = join(sandbox, "source");
+  const external = join(sandbox, "external-workspace");
+  const destination = join(sandbox, "destination");
+  const target = { product: "aireq", zone: "red", productRoot: source } as const;
+  await put(join(source, "aireq.yaml"), `product: aireq\nmode: company\nworkspace: ${JSON.stringify(external)}\n`);
+  await put(join(external, "private.txt"), "external workspace");
+  await put(join(source, "red", "workspace", "stale.txt"), "default path is not configured");
+
+  const snapshot = await backupInstance(target);
+  const manifest = JSON.parse(await readFile(join(snapshot.path, "manifest.json"), "utf8")) as {
+    files: { path: string }[];
+  };
+  const archived = manifest.files.map(({ path }) => path);
+  expect(archived).toEqual(["aireq.yaml"]);
+  await restoreInstance({ ...target, productRoot: destination }, { input: snapshot.path, confirm: false });
+  expect(await readFile(join(destination, "aireq.yaml"), "utf8")).toContain("external-workspace");
+  expect(await readFile(join(external, "private.txt"), "utf8")).toBe("external workspace");
+  await expect(lstat(join(destination, "red", "workspace"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it.each([
+  { name: "existing backups", config: "product: aireq\nmode: company\nworkspace: ./backups\n", reason: /已有备份目录/ },
+  { name: "another zone", config: "product: aireq\nmode: company\nworkspace: ./yellow\n", reason: /另一区数据目录/ },
+  { name: "logs", config: "product: aireq\nmode: company\nworkspace: ./red/logs\n", reason: /日志目录/ },
+  { name: "cache", config: "product: aireq\nmode: company\nworkspace: ./red/cache\n", reason: /缓存目录/ },
+  { name: "home exchange", config: "product: aireq\nmode: home\nredWorkspace: ./exchange\n", reason: /交接交换目录/ },
+  {
+    name: "configured exchange",
+    config: "product: aireq\nmode: company\nexchange: ./custom-exchange\nworkspace: ./custom-exchange\n",
+    reason: /交接交换目录/,
+  },
+])("rejects a workspace overlapping $name before backup", async ({ config, reason }) => {
+  const target = { product: "aireq", zone: "red", productRoot: join(sandbox, "source") } as const;
+  await put(join(target.productRoot, "aireq.yaml"), config);
+  await expect(backupInstance(target)).rejects.toThrow(reason);
+});
+
+it("rejects a backup whose workspace overlaps protected directories without changing live data", async () => {
+  const source = join(sandbox, "source");
+  const live = join(sandbox, "live");
+  const target = { product: "aireq", zone: "red", productRoot: source } as const;
+  const liveConfig = "product: aireq\nmode: company\n";
+  await put(join(source, "aireq.yaml"), liveConfig);
+  const snapshot = await backupInstance(target);
+  await put(join(live, "aireq.yaml"), liveConfig);
+  await put(join(live, "yellow", "keep.txt"), "other zone stays");
+  await put(join(live, "red", "logs", "keep.log"), "logs stay");
+  for (const [config, reason] of [
+    ["product: aireq\nmode: company\nworkspace: ./yellow\n", /另一区数据目录/],
+    ["product: aireq\nmode: company\nworkspace: ./backups\n", /已有备份目录/],
+    ["product: aireq\nmode: company\nexchange: ./custom-exchange\nworkspace: ./custom-exchange\n", /交接交换目录/],
+  ] as const) {
+    await put(join(snapshot.path, "data", "aireq.yaml"), config);
+    await expect(restoreInstance({ ...target, productRoot: live }, { input: snapshot.path, confirm: true }))
+      .rejects.toThrow(reason);
+    expect(await readFile(join(live, "yellow", "keep.txt"), "utf8")).toBe("other zone stays");
+    expect(await readFile(join(live, "red", "logs", "keep.log"), "utf8")).toBe("logs stay");
+    expect(await readFile(join(live, "aireq.yaml"), "utf8")).toBe(liveConfig);
+  }
 });
 
 it("rejects unconfirmed or modified backups and restores live files and links after an install failure", async () => {

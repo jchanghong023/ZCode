@@ -65,6 +65,7 @@ test("最近讨论跨项目显示本人和他人的讨论，按运行与参与�
     for (const { width, height, key } of [
       { width: 1280, height: 800, key: "Enter" },
       { width: 1100, height: 700, key: "ArrowDown" },
+      { width: 1100, height: 700, key: "ArrowUp" },
     ]) {
       await test.step(`最近讨论在 ${width}×${height} 区分键盘和鼠标打开`, async () => {
         await page.setViewportSize({ width, height });

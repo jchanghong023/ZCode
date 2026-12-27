@@ -41,7 +41,8 @@ export interface RedRequirementBasis {
   sha256: string;
   active: boolean;
   landed?: { basisId: string; directory: string };
-  acknowledgement?: { basisId: string; employeeId: string; at: number };
+  /** employeeId 是提交时账号；employeeNumber 是确认时按白名单解析的实际工号，旧记录没有该字段。 */
+  acknowledgement?: { basisId: string; employeeId: string; employeeNumber?: string; at: number };
   requiresAcknowledgement: boolean;
 }
 

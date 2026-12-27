@@ -166,6 +166,8 @@ try {
       {
         env: {
           ...env,
+          // 所有测试服务（包括临时重启的实例）都用无开发覆盖层的页面。
+          AIREQ_WEB_MODE: "production",
           BUN_INSTALL_CACHE_DIR:
             process.env.BUN_INSTALL_CACHE_DIR || join(homedir(), ".bun", "install", "cache"),
           ZCODE_E2E_ROOT: canonicalRoot,

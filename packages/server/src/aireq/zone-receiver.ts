@@ -27,6 +27,31 @@ const receiveFailureKey = "red-handoff-failure";
 
 type Received = ReceivedCatalogue & { acceptedAt?: number; documentCount?: number; count?: number };
 type ReceiveFailure = { reason: string; updatedAt: number; sequence?: number };
+type RedHandoffSource = Pick<ProductionStore, "get" | "entries">;
+
+function redHandoffStatus(store: RedHandoffSource, catalogue: Received | undefined): AIReqHandoffStatus {
+  const failure = store.get<ReceiveFailure>(receiveFailureKey);
+  const pendingProjects = [...new Set(store.entries<{ projectId: string }>(sharedPublicationPrefix)
+    .map(([, { projectId }]) => projectId))].sort();
+  return {
+    zone: "red",
+    status: failure ? "failed" : catalogue ? pendingProjects.length ? "accepted" : "landed" : "idle",
+    sequence: failure ? failure.sequence : catalogue?.sequence,
+    updatedAt: failure?.updatedAt ?? catalogue?.acceptedAt,
+    ...(!failure && catalogue ? {
+      projectCount: catalogue.projects.length,
+      count: catalogue.count,
+      documentCount: catalogue.documentCount,
+    } : {}),
+    reason: failure?.reason ?? (pendingProjects.length ? "部分项目的正式需求尚未投递完成，请检查工作目录和投递诊断。" : undefined),
+    pendingProjects,
+  };
+}
+
+/** 只读查询本区最近接收记录，不加载目录、不写库，供停机状态显示。 */
+export function readPersistedRedHandoffStatus(store: RedHandoffSource): AIReqHandoffStatus {
+  return redHandoffStatus(store, store.get<Received>("received-catalogue"));
+}
 
 interface WorkflowOwner {
   current(): WorkflowState;
@@ -188,23 +213,7 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
       return received?.sequence;
     },
     status(store: ProductionStore): AIReqHandoffStatus {
-      const catalogue = received ?? store.get<Received>("received-catalogue");
-      const failure = store.get<ReceiveFailure>(receiveFailureKey);
-      const pendingProjects = [...new Set(store.entries<{ projectId: string }>(sharedPublicationPrefix)
-        .map(([, { projectId }]) => projectId))].sort();
-      return {
-        zone: "red",
-        status: failure ? "failed" : catalogue ? pendingProjects.length ? "accepted" : "landed" : "idle",
-        sequence: failure ? failure.sequence : catalogue?.sequence,
-        updatedAt: failure?.updatedAt ?? catalogue?.acceptedAt,
-        ...(!failure && catalogue ? {
-          projectCount: catalogue.projects.length,
-          count: catalogue.count,
-          documentCount: catalogue.documentCount,
-        } : {}),
-        reason: failure?.reason ?? (pendingProjects.length ? "部分项目的正式需求尚未投递完成，请检查工作目录和投递诊断。" : undefined),
-        pendingProjects,
-      };
+      return redHandoffStatus(store, received ?? store.get<Received>("received-catalogue"));
     },
     start(store: ProductionStore): () => void {
       if (store.zone !== "red") throw new Error("只有红区可接收交接包。");

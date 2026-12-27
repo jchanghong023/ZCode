@@ -117,8 +117,9 @@ export function AIReqSidePaneHost({ children }: { children: ReactNode }) {
       event.preventDefault();
       toggleFullView();
     };
-    window.addEventListener("keydown", exit);
-    return () => window.removeEventListener("keydown", exit);
+    // 先判断实际打开的交互层：Radix 在捕获阶段会消费提示或正在退场的浮层的 Esc。
+    window.addEventListener("keydown", exit, true);
+    return () => window.removeEventListener("keydown", exit, true);
   }, [fullView, ai.settingsOpen, toggleFullView]);
   const panel = useRef<PanelImperativeHandle>(null);
   const layout = mainView === "chat" ? "chat" : "list";

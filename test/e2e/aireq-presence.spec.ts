@@ -224,7 +224,9 @@ test("真实长在线名单可键盘滚动、固定表头，在线变化不重�
     await connect(newcomer);
     await expect(roster(observer)).toHaveAccessibleName(new RegExp(`${employees.length} 人`));
     await expect(row(observer, newcomer)).toHaveCount(1);
-    await expect.poll(scroll).toBe(originalPosition);
+    // End 动画接近末尾时仍可能走完最后一个 CSS 像素；原有尾行不得被挤出视口。
+    await expect.poll(async () => Math.abs((await scroll()) - originalPosition)).toBeLessThanOrEqual(1);
+    await expect(row(observer, employees.at(-2)!)).toBeInViewport();
     await expect(list).toBeFocused();
     await observer.keyboard.press("End");
     await expect(row(observer, newcomer)).toBeInViewport();

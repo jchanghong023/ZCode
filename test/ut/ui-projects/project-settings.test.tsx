@@ -201,10 +201,28 @@ describe("AIReqProjectSettings 列表与权限", () => {
     gate.resolve(settingsView());
     await flush();
     await flush();
-    const before = vi.mocked(source.readWorkflow).mock.calls.length;
+    const before = vi.mocked(source.refreshProjects).mock.calls.length;
     click(buttonByText(container, "刷新项目"));
     await flush();
-    expect(vi.mocked(source.readWorkflow).mock.calls.length).toBeGreaterThan(before);
+    expect(vi.mocked(source.refreshProjects).mock.calls.length).toBeGreaterThan(before);
+
+    const refreshed = settingsView({
+      projects: [
+        projectA,
+        projectB,
+        { id: "project-c", name: "项目C开发", revision: 1, defaultBranch: "main" },
+      ],
+    });
+    vi.mocked(source.refreshProjects).mockResolvedValueOnce(refreshed);
+    click(buttonByText(container, "刷新项目"));
+    await flush();
+    await flush();
+    expect(container.textContent).toContain("项目C开发");
+    vi.mocked(source.refreshProjects).mockRejectedValueOnce(new Error("down"));
+    click(buttonByText(container, "刷新项目"));
+    await flush();
+    await flush();
+    expect(container.querySelector("[role='alert']")?.textContent).toContain("刷新项目失败");
 
     const failing = makeSource(settingsView());
     withRepository(failing);

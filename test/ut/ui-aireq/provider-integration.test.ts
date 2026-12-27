@@ -70,6 +70,35 @@ describe("AIReqProvider initial load", () => {
     captured.unmount();
   });
 
+  it("returns to the first visible project overview when the selected project leaves the directory", async () => {
+    const source = makeSource();
+    const captured = renderCapture(
+      () => useAIReq()!,
+      (children) => stack(source, children),
+    );
+    await flush();
+    captured.box.current!.setMainView("proposals");
+    await flush();
+    expect(captured.box.current!.mainView).toBe("proposals");
+    const refreshed = makeView({
+      projects: [{ id: "project-b", name: "项目B", revision: 0, defaultBranch: "main" }],
+      releases: [],
+      requirements: [],
+      srs: [],
+      materials: [],
+    });
+    vi.mocked(source.refreshProjects).mockResolvedValue(refreshed);
+    vi.mocked(source.readWorkflow).mockResolvedValue(refreshed);
+    await act(async () => {
+      await captured.box.current!.refreshProjects();
+    });
+    await flush();
+    expect(captured.box.current!.mainView).toBe("projectProgress");
+    expect(captured.box.current!.selection.projectId).toBe("project-b");
+    expect(captured.box.current!.selectionReady).toBe(true);
+    captured.unmount();
+  });
+
   it("freeDiscussion increments the draft key without dropping the project", async () => {
     const source = makeSource();
     const captured = renderCapture(
@@ -243,6 +272,35 @@ describe("AIReqSidePaneProvider tab lifecycle", () => {
     expect(captured.box.current!.fullView).toBe(false);
     captured.box.current!.expand();
     expect(captured.box.current!.isOpen).toBe(true);
+    captured.unmount();
+  });
+
+  it("reuses one tab for the same IR when SR is only a reading locator", async () => {
+    const captured = setup();
+    await flush();
+    captured.box.current!.open({
+      ...request("IR001"),
+      selection: {
+        projectId: "project-a",
+        irId: "IR001",
+        srId: "SR-001",
+        discussionPhase: "solution",
+      },
+    });
+    const tabId = captured.box.current!.tabs[0]!.id;
+    // 从列表不带 SR 打开同一 IR：复用原标签并保留 SR 定位。
+    captured.box.current!.open(request("IR001"));
+    expect(captured.box.current!.tabs).toHaveLength(1);
+    expect(captured.box.current!.tabs[0]!.id).toBe(tabId);
+    expect(captured.box.current!.tabs[0]!.selection.srId).toBe("SR-001");
+    expect(captured.box.current!.tabs[0]!.selection.discussionPhase).toBe("solution");
+    // 显式定位到另一 SR 也只更新原标签内的定位。
+    captured.box.current!.open({
+      ...request("IR001"),
+      selection: { projectId: "project-a", irId: "IR001", srId: "SR-002" },
+    });
+    expect(captured.box.current!.tabs).toHaveLength(1);
+    expect(captured.box.current!.tabs[0]!.selection.srId).toBe("SR-002");
     captured.unmount();
   });
 

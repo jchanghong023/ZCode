@@ -408,6 +408,18 @@ describe("可编辑字段目录", () => {
     ]);
   });
 
+  it("未声明的布尔字段按字段定义补齐类型，显式类型保持不变", async () => {
+    replies["ir.fields"] = fieldsReply([
+      fieldRow({ field: "isRelatedDoc", label: "是否需要关联文档", type: "", current: null }),
+      fieldRow({ field: "isRelatedArc", label: "是否需要关联架构元素", type: "boolean", current: true }),
+      fieldRow({ field: "name", label: "名称", type: "", current: "示例需求" }),
+    ]);
+    const fields = await readCloudDragonEditableFields(target);
+    expect(fields.find(({ field }) => field === "isRelatedDoc")?.type).toBe("boolean");
+    expect(fields.find(({ field }) => field === "isRelatedArc")?.type).toBe("boolean");
+    expect(fields.find(({ field }) => field === "name")?.type).toBeNull();
+  });
+
   it("字段回执指向别的业务号或需求域时拒绝，不进入后续编辑", async () => {
     replies["ir.fields"] = { ...fieldsReply([fieldRow({})]), business_no: "IR9999" };
     await expect(readCloudDragonEditableFields(target)).rejects.toThrow("字段与当前需求不匹配");

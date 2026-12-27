@@ -50,9 +50,13 @@ async function writeDocument(page: Page, prompt: string, heading: string, stop: 
   if (stop) {
     // 真实写入后模型仍在生成时才停止，留下可核对的写入基线。
     const turn = chat.timeline.locator('[data-v4-running-live-tail="true"]').filter({ hasText: prompt });
-    await expect(turn.getByText(waitingForCompletion, { exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
+    const arrivedText = turn.getByText(waitingForCompletion, { exact: true });
+    await expect(arrivedText).toBeVisible({ timeout: 30_000 });
+    const columnWidth = await arrivedText.evaluate((element) =>
+      element.closest<HTMLElement>('[class~="@container/conversation"]')?.clientWidth,
+    );
+    expect(columnWidth).toBeLessThanOrEqual(767);
+    await expect(arrivedText.locator("[data-zcode-reveal]")).toHaveCount(0);
     await expect(chat.stop).toBeEnabled();
     await chat.stop.click();
     await expect(chat.stop).toBeHidden();
@@ -119,6 +123,7 @@ test("黄区人工核对：取消不写入、选择历史版本恢复后重读�
   await expect(restore.getByTestId("restore-historical")).toContainText(secondHeading);
   await restore.getByTestId("restore-cancel").click();
   await expect(restore).toBeHidden();
+  await expect(trigger).toBeFocused();
   await expect(docs.getByRole("heading", { name: stoppedHeading, exact: true })).toBeVisible();
 
   // 聊天工具卡只读：时间线不出现恢复／撤销入口。
@@ -130,6 +135,7 @@ test("黄区人工核对：取消不写入、选择历史版本恢复后重读�
   await chooseVersion(page, firstVersion);
   await expect(restore.getByTestId("restore-historical")).toContainText(firstHeading);
   await restore.getByTestId("restore-cancel").click();
+  await expect(trigger).toBeFocused();
 
   // 换目标后旧核对与旧确认都不保留。
   await trigger.click();

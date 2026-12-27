@@ -226,6 +226,32 @@ function canonicalEditField(field: string) {
   return field;
 }
 
+// 门户字段元数据不声明布尔类型；按已知字段定义识别，避免未设置时退回文本或按字符串核对。
+const booleanRequirementFields: Record<string, true> = {
+  needBreak: true,
+  needDevelop: true,
+  isRelatedMicroService: true,
+  isRelatedDoc: true,
+  isRelatedArc: true,
+};
+
+function booleanFieldValue(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value;
+  if (typeof value !== "string") return undefined;
+  switch (value.trim().toLowerCase()) {
+    case "true":
+    case "1":
+    case "是":
+      return true;
+    case "false":
+    case "0":
+    case "否":
+      return false;
+    default:
+      return undefined;
+  }
+}
+
 async function readCloudDragonFieldMetadata(
   { projectId, irId, domain }: CloudIrTarget,
   preflight = false,
@@ -269,7 +295,7 @@ async function readCloudDragonFieldMetadata(
     fields.set(field, {
       field,
       label: row.label.trim() || field,
-      type: row.type.trim() || null,
+      type: row.type.trim() || (Object.hasOwn(booleanRequirementFields, field) ? "boolean" : null),
       required: row.required,
       options: [...options].map(([value, label]) => ({ value, label })),
       value: row.current,
@@ -353,6 +379,12 @@ function matchesRequestedField(
       (observed === null && Array.isArray(requested) && !requested.length) ||
       (requested === null && Array.isArray(observed) && !observed.length)
     );
+  }
+  if (Object.hasOwn(booleanRequirementFields, field)) {
+    const observedBoolean = booleanFieldValue(observed);
+    const requestedBoolean = booleanFieldValue(requested);
+    if (observedBoolean !== undefined && requestedBoolean !== undefined)
+      return observedBoolean === requestedBoolean;
   }
   if (typeof requested !== "string") return false;
   const text = requested.trim();

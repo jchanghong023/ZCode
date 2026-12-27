@@ -124,11 +124,28 @@ function RequirementDetails({
   const [read, setRead] = useState<ReadResult>();
   const [editorOpen, setEditingFields] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const permitted = hasDevelopmentOrTestingRole(useAIReq()?.view, projectId, getEmployeeId());
+  // 换需求域要重新读取评论，但仍是同一条 IR，未发正文不随评论列表重置。
+  const [commentDraft, setCommentDraft] = useState("");
+  const view = useAIReq()?.view;
+  const permitted = hasDevelopmentOrTestingRole(view, projectId, getEmployeeId());
   const canEdit = source.capabilities.canEditCloudRequirements && permitted;
   const editingFields = editorOpen && canEdit;
   const result = read?.source === source && read.attempt === attempt ? read : undefined;
   const detail = result?.detail;
+  const viewRevision = view?.revision;
+  const observedRevision = useRef(viewRevision);
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  useEffect(() => {
+    if (viewRevision === undefined) return;
+    // 首次随上下文补全视图不代表刷新；之后成功刷新推进版本时才重读当前详情和原文。
+    if (observedRevision.current === undefined) {
+      observedRevision.current = viewRevision;
+      return;
+    }
+    if (observedRevision.current === viewRevision) return;
+    observedRevision.current = viewRevision;
+    setRefreshRevision((revision) => revision + 1);
+  }, [viewRevision]);
   useLayoutEffect(() => {
     const section = pendingDetailSection.current;
     if (showHistory || !section) return;
@@ -150,7 +167,7 @@ function RequirementDetails({
     return () => {
       live = false;
     };
-  }, [source, projectId, irId, attempt, active]);
+  }, [source, projectId, irId, attempt, active, refreshRevision]);
 
   function jumpTo(element: HTMLElement | null) {
     if (showHistory) {
@@ -275,7 +292,14 @@ function RequirementDetails({
                   aria-label={zh ? "评论" : "Comments"}
                   className="space-y-3 border-t border-border pt-5"
                 >
-                  <RequirementComments projectId={projectId} irId={irId} zh={zh} />
+                  <RequirementComments
+                    key={detail.fields.find(({ name }) => name === "domain")?.value ?? ""}
+                    projectId={projectId}
+                    irId={irId}
+                    zh={zh}
+                    body={commentDraft}
+                    setBody={setCommentDraft}
+                  />
                 </section>
               )}
             </div>
@@ -329,10 +353,14 @@ function RequirementComments({
   projectId,
   irId,
   zh,
+  body,
+  setBody,
 }: {
   projectId: string;
   irId: string;
   zh: boolean;
+  body: string;
+  setBody(body: string): void;
 }) {
   const source = useAIReqDataSource();
   const [attempt, setAttempt] = useState(0);
@@ -342,7 +370,6 @@ function RequirementComments({
     pending: boolean;
   }>({ pending: true });
   const canSendDocument = hasDevelopmentAccess(useAIReq()?.view, getEmployeeId(), projectId);
-  const [body, setBody] = useState("");
   const [writing, setWriting] = useState<CommentWrite>();
   const [feedback, setFeedback] = useState<CommentFeedback>();
   const [deleting, setDeleting] = useState<{ id: string; index: number }>();
@@ -409,6 +436,7 @@ function RequirementComments({
     setFeedback(undefined);
     try {
       const added = await source.addRequirementComment({ projectId, irId }, body);
+      if (!composer.current) return;
       setRead((current) => ({
         ...current,
         items: [

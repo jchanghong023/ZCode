@@ -382,7 +382,7 @@ export function AIReqIRFieldEditor({
       className={`flex min-h-0 min-w-0 flex-col gap-3 ${focusedDescription ? "flex-1" : ""}`}
       data-aireq-description-editing={focusedDescription ? "" : undefined}
     >
-      {(!singleField || feedback) && (
+      {(!singleField || feedback || hasDrafts) && (
         <div className="shrink-0 space-y-2">
           {focusedDescription ? (
             <Button

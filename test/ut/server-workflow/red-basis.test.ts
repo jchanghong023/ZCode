@@ -105,7 +105,13 @@ it("blocks native and confirmation writes against residual or pending text, then
     await expect(service.call(TESTER, "proposals.acknowledgeBasis", [ack])).rejects.toThrow("只有开发成员");
     await expect(service.call(DEV, "proposals.acknowledgeBasis", [{ ...ack, basisId: basisV1!.id }])).rejects.toThrow("依据已变化");
     const accepted = await service.call(DEV, "proposals.acknowledgeBasis", [ack]);
-    expect(accepted).toMatchObject({ acknowledgedBy: DEV.employeeId, acknowledgedAt: expect.any(Number) });
+    expect(accepted).toMatchObject({ acknowledgedBy: DEV_NUMBER, acknowledgedAt: expect.any(Number) });
+    expect(storedRequirement(harness.store, IR).redBasis?.acknowledgement).toEqual({
+      basisId: basisV2.id,
+      employeeId: DEV.employeeId,
+      employeeNumber: DEV_NUMBER,
+      at: accepted.acknowledgedAt,
+    });
     expect(await service.call(DEV, "proposals.acknowledgeBasis", [ack])).toEqual(accepted);
     expect((await arrive(6, 2)).view.requirements[0]?.basis).toEqual(accepted);
     await expect(confirm(unacknowledged.snapshot, "confirm-pre-ack-check")).rejects.toThrow("文档已变化");

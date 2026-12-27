@@ -47,16 +47,17 @@ export function requireOutgoingRecoveryCleared(store: ProductionStore): void {
   if (store.get(recoveryGate) !== undefined) throw businessRule(recoveryReason);
 }
 
-export function readYellowHandoffStatus(store: ProductionStore): AIReqHandoffStatus {
+export function readYellowHandoffStatus(store: Pick<ProductionStore, "get">): AIReqHandoffStatus {
   if (store.get(recoveryGate) !== undefined)
     return { zone: "yellow", status: "failed", reason: recoveryReason };
   const recent = store.get<AIReqHandoffStatus>(outgoingStatus);
   const floor = store.get<number>(recoveryFloor);
+  // 新交接已触发或旧确认包低于恢复水位、尚未生成新回执时，不借用旧包的编号、时间和数量。
   if (floor !== undefined && (recent?.sequence ?? 0) <= floor && recent?.status === "confirmed")
-    return { ...recent, zone: "yellow", status: "pending" };
+    return { zone: "yellow", status: "pending" };
   if (recent && recent.status !== "confirmed") return recent;
   if ((store.get<number>(outgoingIntent) ?? 0) > (store.get<number>(outgoingCovered) ?? 0))
-    return { ...recent, zone: "yellow", status: "pending" };
+    return { zone: "yellow", status: "pending" };
   return recent ?? { zone: "yellow", status: "idle" };
 }
 

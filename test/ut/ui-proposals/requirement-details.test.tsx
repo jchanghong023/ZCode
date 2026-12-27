@@ -6,6 +6,7 @@ import type {
   AIReqRequirementDetails,
   AIReqRequirementGroup,
 } from "../../../packages/services/src/aireq/index.js";
+import { useAIReq } from "../../../packages/ui/src/aireq/AIReqContext.js";
 import { AIReqRequirementDetailsContent } from "../../../packages/ui/src/aireq/proposals/AIReqRequirementDetailsContent.js";
 import { Dialog } from "../../../packages/ui/src/components/ui/dialog.js";
 import {
@@ -18,6 +19,7 @@ import {
   makeRequirement,
   makeSource,
   makeView,
+  pickItem,
   renderWith,
   setInputValue,
   waitFor,
@@ -157,6 +159,38 @@ describe("需求详情与历史", () => {
       "发布二",
     );
   });
+
+  it("刷新成功推进工作流版本后，已打开的原文重读为新正文", async () => {
+    const source = makeSource();
+    vi.mocked(source.readWorkflow).mockResolvedValue(makeView({ revision: 1 }));
+    vi.mocked(source.refreshProjects).mockResolvedValue(makeView({ revision: 2 }));
+    vi.mocked(source.readRequirementDetails)
+      .mockResolvedValueOnce(makeDetails({ description: "刷新前的原文" }))
+      .mockResolvedValue(makeDetails({ description: "刷新后的原文" }));
+    function OriginalWithRefresh() {
+      const ai = useAIReq()!;
+      return (
+        <>
+          <button type="button" onClick={() => void ai.refreshProjects()}>
+            refresh-project
+          </button>
+          <AIReqRequirementDetailsContent
+            originalOnly
+            projectId={target.projectId}
+            irId={target.irId}
+            zh
+          />
+        </>
+      );
+    }
+    const { container } = renderWith(source, <OriginalWithRefresh />, { withStore: true });
+    await waitFor(() => expect(container.textContent).toContain("刷新前的原文"));
+    expect(source.readRequirementDetails).toHaveBeenCalledTimes(1);
+    click(buttonByText(container, "refresh-project"));
+    await waitFor(() => expect(container.textContent).toContain("刷新后的原文"));
+    expect(container.textContent).not.toContain("刷新前的原文");
+    expect(source.readRequirementDetails).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("需求详情评论", () => {
@@ -247,6 +281,60 @@ describe("需求详情评论", () => {
     click(buttonByText(container, "重新加载评论"));
     await waitFor(() => expect(buttonByText(container, "发表评论").disabled).toBe(false));
     expect(input.value).toBe("待核对的内容");
+  });
+
+  it("保存换域回执后按新域重读评论，旧域条目不再保留", async () => {
+    const source = makeSource();
+    const oldComment = { id: "old-domain", body: "旧域专属评论" };
+    const newComment = { id: "new-domain", body: "新域专属评论" };
+    const baseFields = makeDetails().fields.filter(({ name }) => name !== "domain");
+    vi.mocked(source.readRequirementDetails).mockResolvedValue(
+      makeDetails({ fields: [...baseFields, { name: "domain", value: "domain-1" }] }),
+    );
+    vi.mocked(source.editRequirementField).mockResolvedValue({
+      status: "confirmed",
+      target,
+      detail: makeDetails({ fields: [...baseFields, { name: "domain", value: "domain-2" }] }),
+    });
+    vi.mocked(source.readRequirementComments)
+      .mockResolvedValueOnce([oldComment])
+      .mockResolvedValue([newComment]);
+    const { container } = renderWith(source, <Details />, { withStore: true });
+    await waitFor(() => expect(container.textContent).toContain(oldComment.body));
+    setInputValue(composer(container), "仍属于这条需求的评论草稿");
+    click(buttonByText(container, "编辑字段"));
+    await waitFor(() =>
+      expect(container.querySelector('aside[aria-label="编辑字段"]')?.textContent).toContain(
+        "标题与描述",
+      ),
+    );
+    click(buttonByLabel(container, "编辑需求空间"));
+    await waitFor(() =>
+      expect(container.querySelector('aside[aria-label="编辑字段"] form')).not.toBeNull(),
+    );
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'aside[aria-label="编辑字段"] form button[role="combobox"]',
+    );
+    if (!trigger) throw new Error("需求空间下拉尚未渲染");
+    click(trigger);
+    await flushAsync();
+    const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((el) =>
+      el.textContent?.includes("领域二"),
+    );
+    if (!option) throw new Error("需求空间选项尚未渲染");
+    pickItem(option);
+    await flushAsync();
+    click(buttonByText(container, "保存"));
+    await waitFor(() => expect(container.textContent).toContain(newComment.body));
+    expect(container.textContent).not.toContain(oldComment.body);
+    expect(composer(container).value).toBe("仍属于这条需求的评论草稿");
+    expect(source.editRequirementField).toHaveBeenCalledWith(target, {
+      field: "domain",
+      value: "domain-2",
+      format: "text",
+      expected: "domain-1",
+    });
+    expect(source.readRequirementComments).toHaveBeenCalledTimes(2);
   });
 
   it("评论可全屏阅读；仅有业务 ID 的评论可删除，取消不写入，成功后聚焦评论输入", async () => {

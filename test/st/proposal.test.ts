@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "bun:test";
 import { aireqMaterialPath } from "@zcode/services/aireq";
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.js";
 import { connectRedST, connectST, unique, waitUntil, type STClient } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import { requireTestProject, takeRequirement } from "./business.js";
@@ -338,7 +339,7 @@ describe("co-creation document versions through the public API", () => {
           expect(acknowledged).toMatchObject({
             id: basisV2.id,
             requiresAcknowledgement: false,
-            acknowledgedBy: developer.identity.employeeId,
+            acknowledgedBy: fixtureEmployeeNumber(developer.identity.employeeId),
             acknowledgedAt: expect.any(Number),
           });
           expect(await developer.call("proposals.acknowledgeBasis", [ack])).toEqual(acknowledged);

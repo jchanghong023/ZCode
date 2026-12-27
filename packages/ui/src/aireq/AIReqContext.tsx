@@ -248,11 +248,13 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         let fallback = pendingObjectLink.current
           ? undefined
           : requirementScopeFallback(target, next);
-        // 首页按项目读取 IR。默认项目写回当前历史槽，避免后退时重复经过无项目的首页。
+        // 首页与项目下线后的总览回退共用默认项目，并写回当前历史槽，避免留下无项目的空总览。
+        const nextMainView = fallback?.mainView ?? navigationRef.current.mainView;
+        const nextProjectId = fallback ? fallback.selection.projectId : target.projectId;
         if (
           !pendingObjectLink.current &&
-          navigationRef.current.mainView === "projectProgress" &&
-          (!target.projectId || fallback?.mainView === "projectProgress") &&
+          nextMainView === "projectProgress" &&
+          !nextProjectId &&
           next.projects[0]
         ) {
           const selection = { projectId: next.projects[0].id };

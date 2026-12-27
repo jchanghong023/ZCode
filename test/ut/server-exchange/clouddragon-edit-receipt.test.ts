@@ -120,6 +120,22 @@ it("CLI 回执中的新值与回读不一致时，不确认写入", async () => 
   });
 });
 
+it("未声明类型的布尔字段按字段定义核对门户布尔回读", async () => {
+  const field = "isRelatedDoc";
+  cloudReplies(field, null, {
+    update: { ir: { ...ir, [field]: true }, before: { [field]: null }, changed: { [field]: true } },
+  });
+
+  await expect(
+    editCloudDragonRequirement(target, {
+      field,
+      value: "true",
+      format: "text",
+      expected: null,
+    }),
+  ).resolves.toMatchObject({ status: "confirmed", ir: { [field]: true } });
+});
+
 it("门户按 ISO UTC 零点保存相同日期时，仍能确认编辑", async () => {
   const field = "expectedImplementationDate";
   cloudReplies(field, "2099-01-01T00:00:00.000Z", {

@@ -1,6 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CodeBlock } from "@/components/ai-elements/code-block.js";
-import { MessageResponse, type MessageFileLinkTarget } from "@/components/ai-elements/message.js";
+import {
+  MessageResponse,
+  resolveMessageCodeTheme,
+  type MessageFileLinkTarget,
+} from "@/components/ai-elements/message.js";
 import { ToolInput, ToolOutput } from "@/components/ai-elements/tool.js";
 import { useToolPresentationCapabilities } from "@/ToolCallBlocks/presentationCapabilities.js";
 import { logger } from "@/logger.js";
@@ -10,7 +14,10 @@ import type {
   ImageCodeViewerSource,
   TextCodeViewerSource,
 } from "@/lib/codeViewer.js";
-import type { CodePreviewSettings } from "@/lib/codePreviewSettings.js";
+import {
+  DEFAULT_CODE_PREVIEW_SETTINGS,
+  type CodePreviewSettings,
+} from "@/lib/codePreviewSettings.js";
 import type { TaskChatToolCallTreeNode } from "@/lib/toolCallTree.js";
 import type { ToolDisplayModel, ToolInlinePreview } from "@/lib/toolDisplay.js";
 import type { Theme } from "@/useTheme.js";
@@ -111,7 +118,7 @@ function InlineCodeContent({
           className="min-w-0 break-words"
           workspacePath={workspacePath}
           theme={theme}
-          codePreviewSettings={codePreviewSettings}
+          codePreviewSettings={codePreviewSettings ?? DEFAULT_CODE_PREVIEW_SETTINGS}
           onOpenCodeViewer={onOpenCodeViewer}
           // 工具输出里的 markdown 文件链接之前只拿到 onOpenCodeViewer，
           // 点击会退化成 code viewer fallback；有 diff source 上下文时容易打开变更视图。
@@ -125,9 +132,20 @@ function InlineCodeContent({
     );
   }
 
+  // 内联代码预览与消息、文档共用同一份代码阅读偏好；缺省时仍按默认设置渲染。
+  const settings = codePreviewSettings ?? DEFAULT_CODE_PREVIEW_SETTINGS;
+  const appTheme = theme ?? "system";
   return (
     <div className="max-h-60 overflow-auto rounded-xl bg-muted/15">
-      <CodeBlock code={preview.content} language={preview.language} appTheme={theme} />
+      <CodeBlock
+        code={preview.content}
+        language={preview.language}
+        theme={resolveMessageCodeTheme(appTheme, settings)}
+        appTheme={appTheme}
+        showLineNumbers={settings.showLineNumbers}
+        wrapLongLines={settings.wrapLongLines}
+        fontSizePx={settings.fontSizePx}
+      />
     </div>
   );
 }
@@ -223,7 +241,7 @@ function InlinePlanResult({
         className="size-full min-w-0 break-words whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
         workspacePath={workspacePath}
         theme={theme}
-        codePreviewSettings={codePreviewSettings}
+        codePreviewSettings={codePreviewSettings ?? DEFAULT_CODE_PREVIEW_SETTINGS}
         onOpenCodeViewer={onOpenCodeViewer}
         onOpenFileLink={onOpenFileLink}
         onOpenExternalUrl={onOpenBrowserUrl}

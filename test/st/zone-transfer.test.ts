@@ -5,6 +5,7 @@ import { AIREQ_ROLE_ADMINISTRATOR, aireqMaterialPath } from "@zcode/services/air
 import { expect, it } from "bun:test";
 import { createTransferPackage, transferPackageFilename } from "../../packages/server/src/aireq/file-exchange.js";
 import type { RequirementListSnapshot } from "../../packages/server/src/aireq/requirement-list-transfer.js";
+import { fixtureEmployeeNumber } from "../anonymous-allowlist.js";
 import { sdkFixture } from "./chat-file-fixture.js";
 import { connectSTAt, unique, waitUntil, type STClient } from "./client.js";
 import { config } from "./config.js";
@@ -209,7 +210,12 @@ it("recovers complete Red handoffs across real service restarts and enforces lan
       const acknowledgement = { ...selection, basisId: basisV2.id, operationId: unique("acknowledgement") };
       await expect(testing.call("proposals.acknowledgeBasis", [acknowledgement])).rejects.toThrow("只有开发成员");
       const acknowledged = await developer.call("proposals.acknowledgeBasis", [acknowledgement]);
-      expect(acknowledged).toMatchObject({ id: basisV2.id, acknowledgedBy: actor, acknowledgedAt: expect.any(Number), requiresAcknowledgement: false });
+      expect(acknowledged).toMatchObject({
+        id: basisV2.id,
+        acknowledgedBy: fixtureEmployeeNumber(actor),
+        acknowledgedAt: expect.any(Number),
+        requiresAcknowledgement: false,
+      });
       expect(await developer.call("proposals.acknowledgeBasis", [acknowledgement])).toEqual(acknowledged);
       const checkV2 = await testing.call("validateDocumentVersion", [selection]);
       expect(checkV2).toMatchObject({ version: 2, issues: [], files: checkV1.files });

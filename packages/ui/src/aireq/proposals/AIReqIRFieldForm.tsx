@@ -19,7 +19,13 @@ import { AIReqIRDescriptionEditor } from "./AIReqIRDescriptionEditor.js";
 const people = new Set(["owner", "seId", "de", "te", "delivererOwner"]);
 const numbers = new Set(["estimatedWorkloadManday", "pmsWorkloadKloc"]);
 const structured = new Set(["labels", "relatedOwner", "board"]);
-const booleanFields = new Set(["needBreak", "needDevelop"]);
+const booleanFields: Record<string, true> = {
+  needBreak: true,
+  needDevelop: true,
+  isRelatedMicroService: true,
+  isRelatedDoc: true,
+  isRelatedArc: true,
+};
 const dateFields = new Set(["developEndTime", "testingEndTime", "expectedImplementationDate"]);
 const searchableChoices = new Set(["domain", "pi", "iterateId", "serviceName"]);
 const closedChoices = new Set([
@@ -77,7 +83,9 @@ function isNumeric(field: AIReqEditableRequirementField) {
 }
 function isBoolean(field: AIReqEditableRequirementField) {
   return (
-    booleanFields.has(field.field) || field.type === "boolean" || typeof field.value === "boolean"
+    Object.hasOwn(booleanFields, field.field) ||
+    field.type === "boolean" ||
+    typeof field.value === "boolean"
   );
 }
 

@@ -133,7 +133,26 @@ for (const [zone, agent, action, filename] of [
         name: new RegExp(`^${action} · 最新 V\\d+$`, "u"),
       });
       await expect(review).toBeEnabled();
+      const version = /V(\d+)/.exec((await review.textContent()) ?? "")?.[1] ?? "1";
+      const reviewTitle = zone === "yellow" ? "需求评审" : "方案审查";
+      const queue = chat.workspace.locator('[data-testid="v4-queue"]');
+      // 讨论运行中发起评审：先显示排队，不把正在运行的前台回合误报成正评审。
+      await chat.composer.fill("AIReq E2E 停止前的进行中回合");
+      await chat.send.click();
+      await expect(
+        chat.timeline.getByText("正在核对需求边界。", { exact: true }),
+      ).toBeVisible({ timeout: 30_000 });
       await review.click();
+      await expect(queue).toContainText(`已发起${reviewTitle} · V${version}`);
+      await expect(
+        chat.workspace.getByText(`已排队，等待评审 V${version}…`, { exact: true }),
+      ).toBeVisible();
+      const queuedReview = chat.workspace.getByRole("button", { name: "排队中…", exact: true });
+      await expect(queuedReview).toHaveAttribute("aria-disabled", "true");
+      await expect(
+        chat.workspace.getByText(`正在评审 V${version}…`, { exact: true }),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(queue).toHaveCount(0);
       const strip = chat.workspace.getByRole("group", { name: "代理对话", exact: true });
       const initialRunningReview = strip.getByRole("button", {
         name: /^aireq-document-review · 执行中 ·/,
@@ -155,8 +174,23 @@ for (const [zone, agent, action, filename] of [
       await models.close();
       // 第一次独立评审保留启动时的模型；下一次读取刚提交的 slow（包括红区最新继承值）。
       await expect(chat.stop).toBeVisible();
+      // 评审期间的普通聊天按随后运行的排队项提交，评审结束后自动处理。
+      const queuedChat = "AIReq E2E 再确认一次范围";
+      await chat.composer.fill(queuedChat);
+      await chat.send.click();
+      await expect(queue).toContainText(queuedChat);
+      await expect(
+        chat.timeline.locator("[data-v4-user-input-bubble]").getByText(queuedChat, { exact: true }),
+      ).toHaveCount(0);
       const report = chat.timeline.getByText(reviewReport, { exact: true });
       await expect(report).toHaveCount(1, { timeout: 30_000 });
+      await expect(
+        chat.timeline.locator("[data-v4-user-input-bubble]").getByText(queuedChat, { exact: true }),
+      ).toHaveCount(1, { timeout: 30_000 });
+      await expect(
+        chat.timeline.getByText("请继续核对需求范围。", { exact: true }),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(chat.stop).toBeHidden();
       await expect
         .poll(async () => (await reviewJournals(zone, cwd)).map(({ model }) => model))
         .toEqual(["zcode-tools"]);

@@ -75,6 +75,29 @@ describe("AIReqRecentDiscussions 历史讨论", () => {
     expect(document.activeElement?.textContent).toContain("键盘聚焦条目");
   });
 
+  it("按上方向键打开时，首批结果到达后聚焦第一条讨论", async () => {
+    const gate = deferred<AIReqRecentDiscussion[]>();
+    const source = makeSource();
+    vi.mocked(source.listRecentDiscussions).mockImplementation(() => gate.promise);
+    const { container } = mountDiscussions(source);
+    await flush();
+    const trigger = buttonByText(container, "最近讨论");
+    act(() => trigger.focus());
+    act(() => {
+      trigger.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
+      );
+    });
+    await flush();
+    expect(source.listRecentDiscussions).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("正在读取最近讨论…");
+    gate.resolve([entry({ title: "上方向键首条" })]);
+    await flush();
+    await flush();
+    expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+    expect(document.activeElement?.textContent).toContain("上方向键首条");
+  });
+
   it("无讨论记录时菜单给出引导文案", async () => {
     const source = makeSource();
     vi.mocked(source.listRecentDiscussions).mockResolvedValue([]);

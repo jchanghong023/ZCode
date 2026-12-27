@@ -352,6 +352,9 @@ async function refreshToInclude(page: Page, project: string) {
 test("源项目刷新后失效版本回到全部需求，项目移除后回到总览", async ({ page }) => {
   test.setTimeout(60_000);
   await enterWorkbench(page);
+  await projectPicker(page).click();
+  const firstProject = await page.getByRole("option").first().innerText();
+  await page.keyboard.press("Escape");
   const rows = [
     {
       title: "已撤回版本中的接入需求",
@@ -397,6 +400,7 @@ test("源项目刷新后失效版本回到全部需求，项目移除后回到�
       await expect(page.getByTestId("aireq-project-progress")).toBeVisible({ timeout: 1_000 });
     }).toPass(catalogueRefresh);
     await expect(page.getByRole("region", { name: "需求列表", exact: true })).toHaveCount(0);
+    await expect(projectPicker(page)).toHaveText(firstProject);
     await openProjectRequirements(page, lander);
     await expect(total(page, "共 316 条需求")).toBeVisible();
     await expect(requirement(page, "迁到未分配范围的接入需求")).toHaveCount(0);
@@ -493,12 +497,19 @@ test.describe("1100 × 700 文档键盘阅读", () => {
       await expect(page.getByRole("option", { name: "云龙原文", exact: true })).toBeFocused();
       await page.keyboard.press("Enter");
       const originalTab = pane.getByRole("tab", { name: `${title} · 云龙原文`, exact: true });
+      const originalPanel = pane.getByRole("tabpanel", { name: `${title} · 云龙原文`, exact: true });
       await expect(originalTab).toHaveAttribute("aria-selected", "true");
-      await expect(
-        pane
-          .getByRole("tabpanel", { name: `${title} · 云龙原文`, exact: true })
-          .getByText(original, { exact: true }),
-      ).toBeVisible();
+      await expect(originalPanel.getByText(original, { exact: true })).toBeVisible();
+      const updated = "云龙上已经修改的正文。";
+      updateCatalogue(({ issues }) => {
+        issues.find(({ record }) => record.id === records[0].id)!.record.description = updated;
+      });
+      await expect(async () => {
+        await refreshProjects(page);
+        await expect(originalPanel.getByText(updated, { exact: true })).toBeVisible({ timeout: 1_000 });
+      }).toPass(catalogueRefresh);
+      await expect(originalTab).toHaveAttribute("aria-selected", "true");
+      await expect(originalPanel.getByText(original, { exact: true })).toHaveCount(0);
       await originalTab.press("ArrowLeft");
       await expect(tab).toBeFocused();
       await page.keyboard.press("Enter");
@@ -2071,13 +2082,6 @@ test("已关闭文档的迟到响应不接管活跃 IR；云龙原文读取失�
       await expect(originalTabPanel.getByText(`${titles[0]}原文`, { exact: true })).toHaveCount(0);
       const retry = originalTabPanel.getByRole("button", { name: "重试", exact: true });
       await expect(retry).toBeVisible();
-      updateCatalogue(({ issues }) =>
-        issues.push({ projectId: project.id, record: records[0], comments: [] }),
-      );
-      await expect(async () => {
-        await refreshProjects(page);
-        await expect(total(page, "共 2 条需求")).toBeVisible({ timeout: 1_000 });
-      }).toPass(catalogueRefresh);
       const retryRead = hold("readRequirementDetails");
       await retry.press("Enter");
       const retriedDetails = await retryRead;
@@ -2088,6 +2092,14 @@ test("已关闭文档的迟到响应不接管活跃 IR；云龙原文读取失�
       } finally {
         retriedDetails.release();
       }
+      await expect(originalTabPanel.getByRole("alert")).toHaveText("当前项目不存在该需求。");
+      updateCatalogue(({ issues }) =>
+        issues.push({ projectId: project.id, record: records[0], comments: [] }),
+      );
+      await expect(async () => {
+        await refreshProjects(page);
+        await expect(total(page, "共 2 条需求")).toBeVisible({ timeout: 1_000 });
+      }).toPass(catalogueRefresh);
       await expect(originalTabPanel.getByRole("alert")).toHaveCount(0);
       await expect(originalTabPanel.getByText(`${titles[0]}原文`, { exact: true })).toBeVisible();
       await expect(originalTab).toHaveAttribute("aria-selected", "true");

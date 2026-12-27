@@ -2,6 +2,7 @@
 import { act, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { AIReqSettingsPage } from "../../../packages/ui/src/aireq/settings/AIReqSettingsPage.js";
+import type { AIReqWorkflowView } from "../../../packages/ui/src/aireq/contract.js";
 import type { SettingsSectionId } from "../../../packages/ui/src/lib/settingsNavigation.js";
 import { render } from "../support/render.js";
 import { settle } from "../ui-preferences/harness.js";
@@ -12,6 +13,7 @@ import {
   flush,
   initEmployee,
   makeSource,
+  makeView,
   polyfillDom,
   setControlValue,
   withAIReq,
@@ -23,8 +25,12 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-function setup(initial: SettingsSectionId = "personalization", canConfigureRepository = true) {
-  const source = makeSource(undefined, {
+function setup(
+  initial: SettingsSectionId = "personalization",
+  canConfigureRepository = true,
+  viewOverrides: Partial<AIReqWorkflowView> = {},
+) {
+  const source = makeSource(makeView(viewOverrides), {
     canConfigureRepository,
     promptState: { saved: { requirements: "已有指令" }, revision: 3 },
   });
@@ -32,11 +38,14 @@ function setup(initial: SettingsSectionId = "personalization", canConfigureRepos
   const navigate = vi.fn<(section: SettingsSectionId) => void>();
   const onNavigationGuardChange = vi.fn<(guard: ((proceed: () => void) => void) | null) => void>();
   const onHelp = vi.fn();
+  const activeRef: { set?: (value: boolean) => void } = {};
   function Settings() {
     const [section, setSection] = useState(initial);
+    const [active, setActive] = useState(true);
+    activeRef.set = setActive;
     return (
       <AIReqSettingsPage
-        active
+        active={active}
         section={section}
         onClose={onClose}
         onHelp={onHelp}
@@ -54,6 +63,7 @@ function setup(initial: SettingsSectionId = "personalization", canConfigureRepos
     onClose,
     navigate,
     onNavigationGuardChange,
+    setActive: (value: boolean) => act(() => activeRef.set?.(value)),
   };
 }
 
@@ -100,6 +110,7 @@ describe("AIReqSettingsPage interactions", () => {
     expect(navigate).not.toHaveBeenCalled();
     await click(buttonByLabel(leaveDialog(), "取消"));
     await settle();
+    expect(document.activeElement).toBe(buttonByLabel(container, "搜索设置"));
     expect(editor.value).toBe("未保存草稿");
     expect(container.querySelector("h1")?.textContent).toBe("AI 配置");
 
@@ -145,6 +156,51 @@ describe("AIReqSettingsPage interactions", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(competing).not.toHaveBeenCalled();
     expect(document.querySelector("[role='dialog']")).toBeNull();
+  });
+
+  it("closes search and project dialogs when settings becomes inactive", async () => {
+    const searchView = setup("appearance");
+    await flush();
+    await click(buttonByLabel(searchView.container, "搜索设置"));
+    await settle();
+    expect(document.body.querySelector("[data-testid='settings-search-dialog']")).not.toBeNull();
+    searchView.setActive(false);
+    await settle();
+    expect(document.body.querySelector("[data-testid='settings-search-dialog']")).toBeNull();
+
+    const projectView = setup("projects");
+    await flush();
+    const article = [...projectView.container.querySelectorAll("article")].find((item) =>
+      item.textContent?.includes("项目A"),
+    );
+    if (!article) throw new Error("Missing project article");
+    const edit = [...article.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("编辑配置"),
+    );
+    if (!edit) throw new Error("Missing edit button");
+    await click(edit);
+    await settle();
+    expect(document.body.querySelector("[role='dialog']")).not.toBeNull();
+    projectView.setActive(false);
+    await settle();
+    expect(document.body.querySelector("[role='dialog']")).toBeNull();
+  });
+
+  it("does not replay a consumed team-model search target when settings reopens", async () => {
+    const { container, setActive } = setup("personalization", true, { roleAdministrator: true });
+    await flush();
+    const dialog = await search(container, "团队模型");
+    await click(element(dialog, "[data-settings-search-result='aireq.team-models']"));
+    await settle();
+    const target = container.querySelector<HTMLElement>(
+      "[data-settings-search-id='aireq.team-models']",
+    )!;
+    expect(document.activeElement).toBe(target);
+    setActive(false);
+    await flush();
+    setActive(true);
+    await flush();
+    expect(document.activeElement).toBe(buttonByLabel(container, "返回工作区"));
   });
 
   it("only offers working directory terms where repository configuration is unavailable", async () => {

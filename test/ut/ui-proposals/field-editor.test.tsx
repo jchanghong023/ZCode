@@ -5,7 +5,10 @@ import {
   AIReqIRFieldEditor,
   AIReqIRCellEdit,
 } from "../../../packages/ui/src/aireq/proposals/AIReqIRFieldEditor.js";
-import { AIReqIRFieldForm } from "../../../packages/ui/src/aireq/proposals/AIReqIRFieldForm.js";
+import {
+  AIReqIRFieldForm,
+  initialIRDraft,
+} from "../../../packages/ui/src/aireq/proposals/AIReqIRFieldForm.js";
 import type {
   AIReqEditableRequirementField,
   AIReqRequirementDetails,
@@ -136,6 +139,18 @@ describe("AIReqIRFieldEditor 列表与搜索", () => {
     });
     expect(present.container.querySelector("input[placeholder]")).toBeNull();
     expect(present.container.textContent).not.toContain("搜索字段");
+  });
+
+  it("单字段编辑出现未保存输入时提示刷新影响，放弃草稿后撤下", async () => {
+    const { container } = await renderEditor({ singleField: "name" });
+    await waitFor(() => expect(container.querySelector("form")).toBeTruthy());
+    expect(container.textContent).not.toContain("草稿保留在当前页面，刷新会清除。");
+    setInputValue(labeledInput(container, "标题"), "待保存标题");
+    await flushAsync();
+    expect(container.textContent).toContain("草稿保留在当前页面，刷新会清除。");
+    click(buttonByText(container, "放弃草稿"));
+    await flushAsync();
+    expect(container.textContent).not.toContain("草稿保留在当前页面，刷新会清除。");
   });
 });
 
@@ -459,6 +474,25 @@ describe("AIReqIRFieldForm 校验与控件", () => {
     await selectOption(trigger, "否");
     const last = vi.mocked(props.onChange).mock.calls.at(-1)![0];
     expect(last.value).toBe("false");
+  });
+
+  it("未设置的关联属性按字段定义呈现是/否控件并提交布尔草稿", async () => {
+    const field = baseField({
+      field: "isRelatedDoc",
+      label: "是否需要关联文档",
+      type: null,
+      value: null,
+      required: true,
+    });
+    const { container, props } = renderForm(field, initialIRDraft(field));
+    expect(container.querySelector('button[role="combobox"]')).toBeTruthy();
+    expect(container.querySelector("form input")).toBeNull();
+    await selectOption(container.querySelector('button[role="combobox"]')!, "是");
+    expect(vi.mocked(props.onChange).mock.calls.at(-1)![0]).toMatchObject({
+      json: true,
+      value: "true",
+      expected: null,
+    });
   });
 
   it("封闭选项无候选时展示当前值与无选项提示且保存禁用", async () => {

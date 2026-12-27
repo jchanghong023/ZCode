@@ -428,6 +428,33 @@ describe("composer submission and asynchronous settlement", () => {
     expect(view.onStop).not.toHaveBeenCalled();
   });
 
+  it("queues ordinary bound chat as a follow-up while a review subagent occupies the turn", async () => {
+    const view = mount({
+      snapshot: snapshot({
+        inputRouting: { mode: "streamingChoice" },
+        control: {
+          ...RUNNING,
+          activeWorks: [
+            {
+              kind: "foregroundSubagent",
+              startedAt: 1,
+              foregroundExecutionId: "turn-review",
+              sourceCommandId: "review-1",
+            },
+          ],
+        },
+      }),
+    });
+    await frame();
+    click(view.tool("Insert text"));
+    await flush();
+    click(view.button());
+    await flush();
+    const options = view.onSend.mock.calls[0]?.[1];
+    expect(options).toMatchObject({ streamingBehavior: "followUp" });
+    expect(options).not.toHaveProperty("expectedForegroundExecutionId");
+  });
+
   it("offers an explicit follow-up rather than ordinary submit in the unbound busy composer", async () => {
     const view = mount({
       conversationCommands: undefined,

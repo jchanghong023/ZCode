@@ -4,6 +4,7 @@ import type { BusinessOmpTurn } from "./workflow-state.js";
 import {
   readNativeSessionContext,
   readAIReqProjectWorkspace,
+  readAIReqProjectWorkspaces,
   ensureProductionDiscussionBinding,
   prepareDocumentWorkspace,
   workflowChanges,
@@ -15,6 +16,7 @@ import {
 import { currentIdentity, withAIReqIdentity } from "./identity.js";
 import { productionStore } from "./production-store.js";
 import { configuredStorageDirectory, readProjectSetting } from "./project-settings.js";
+import { AIREQ_WORKSPACE_IDENTITY } from "./session-refs.js";
 import { prepareReviewContext } from "./omp-materials.js";
 import type { BusinessOmpReview, DocumentReviewRun } from "./document-review.js";
 
@@ -56,6 +58,25 @@ export class AIReqNativeBusiness {
     return {
       ...readAIReqProjectWorkspace(ref.projectId),
       directory: configuredStorageDirectory(ref.projectId),
+    };
+  }
+  getSkillWorkspace(workspace: { workspacePath: string; workspaceIdentity?: string }) {
+    const prefix = `${AIREQ_WORKSPACE_IDENTITY}:`;
+    const identity = workspace.workspaceIdentity;
+    if (!identity?.startsWith(prefix)) return;
+    const projectId = identity.slice(prefix.length);
+    if (!projectId || projectId === "personal") return;
+    const canonical = readAIReqProjectWorkspaces()[projectId];
+    if (
+      !canonical ||
+      canonical.kind !== "proposal" ||
+      canonical.identity !== identity ||
+      canonical.path !== workspace.workspacePath
+    )
+      return;
+    return {
+      workspacePath: workspace.workspacePath,
+      directory: configuredStorageDirectory(projectId),
     };
   }
   recentDiscussionTarget(sessionId: string) {

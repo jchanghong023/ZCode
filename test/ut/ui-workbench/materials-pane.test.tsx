@@ -295,6 +295,84 @@ describe("AIReqMaterialsPane", () => {
     expect(document.body.textContent).toContain("V3");
   });
 
+  it("returns focus to the restore entry after closing the comparison panel", async () => {
+    const view = viewWith(
+      {},
+      {
+        documentVersion: { number: 4 },
+        documentHistory: [
+          {
+            number: 3,
+            confirmation: { employeeId: "s87654321", confirmedAt: "2026-11-10T08:00:00Z" },
+            materials: [makeMaterial({ sha256: "sha-v3", content: "旧版正文" })],
+            srs: [],
+          },
+        ],
+        documentRestore: {
+          sessionId: "sess-1",
+          capturedAt: "2026-11-12T08:00:00Z",
+          files: [{ path: DOC_PATH, sha256: "sha-current", size: 12 }],
+        },
+      },
+    );
+    setup({ view });
+    await flush(4);
+    const trigger = document.querySelector<HTMLButtonElement>(
+      "[data-testid='document-restore-open']",
+    )!;
+    trigger.focus();
+    await click(trigger);
+    await flush(3);
+    const cancel = document.querySelector<HTMLButtonElement>("[data-testid='restore-cancel']")!;
+    expect(document.activeElement).toBe(cancel);
+    await click(cancel);
+    expect(document.querySelector("[data-testid='document-restore']")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("does not steal focus moved away when a restore finishes", async () => {
+    const pending = deferred<void>();
+    const view = viewWith(
+      {},
+      {
+        documentVersion: { number: 4 },
+        documentHistory: [
+          {
+            number: 3,
+            confirmation: { employeeId: "s87654321", confirmedAt: "2026-11-10T08:00:00Z" },
+            materials: [makeMaterial({ sha256: "sha-v3", content: "旧版正文" })],
+            srs: [],
+          },
+        ],
+        documentRestore: {
+          sessionId: "sess-1",
+          capturedAt: "2026-11-12T08:00:00Z",
+          files: [{ path: DOC_PATH, sha256: "sha-current", size: 12 }],
+        },
+      },
+    );
+    const { props } = setup({ view });
+    await flush(4);
+    vi.mocked(props.restoreDocument).mockImplementation(() => pending.promise);
+    await click(
+      document.querySelector("[data-testid='document-restore-open']") as HTMLButtonElement,
+    );
+    await flush(3);
+    await click(document.querySelector("[data-testid='restore-submit']") as HTMLButtonElement);
+    await flush(2);
+    await click(buttonByLabel(document.body, "确认恢复"));
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    try {
+      act(() => elsewhere.focus());
+      pending.resolve();
+      await flush(4);
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
   it("inactive pane hides version switching and confirmation but keeps the body readable", async () => {
     const view = viewWith(
       {},

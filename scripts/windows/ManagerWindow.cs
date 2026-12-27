@@ -602,7 +602,9 @@ internal sealed class ManagerWindow : Form
         if (string.IsNullOrEmpty(error) && failure is Dictionary<string, object>) error = Describe((Dictionary<string, object>)failure, "message", "reason", "code");
         if (string.IsNullOrEmpty(error) && failure is string) error = (string)failure;
         details.Text = "版本 " + version + "    运行时长 " + elapsed + "    应用内存 " + used + (string.IsNullOrEmpty(error) ? "" : "\n" + error);
+        // 停机时没有实时运行值，云龙模式回退到只读读取的已保存配置；交接沿用持久保存的最近本区结果。
         string cloud = Manager.Text(runtime, "cloud");
+        if (string.IsNullOrEmpty(cloud)) cloud = Manager.Text(value, "configuredCloud");
         string transfer = HandoffDescription(Manager.Map(value, "handoff"));
         handoff.Text = "云龙 " + (cloud == "real" ? "正式" : cloud == "mock" ? "离线" : cloud == "disabled" ? "禁用" : "—") +
             "    最近交接 " + (string.IsNullOrEmpty(transfer) ? "暂无已报告状态" : transfer);

@@ -55,7 +55,13 @@ export function AIReqRecentDiscussions() {
         <Button
           type="button"
           onKeyDown={(event) => {
-            if (!open && ["Enter", " ", "ArrowDown"].includes(event.key)) {
+            if (open) return;
+            if (event.key === "ArrowUp") {
+              // Radix 的菜单触发器只处理 Enter／空格／ArrowDown，上方向键需要自行打开并接续首条聚焦。
+              event.preventDefault();
+              focusFirstOnLoad.current = true;
+              onOpenChange(true);
+            } else if (["Enter", " ", "ArrowDown"].includes(event.key)) {
               focusFirstOnLoad.current = true;
             }
           }}

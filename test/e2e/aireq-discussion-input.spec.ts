@@ -151,15 +151,19 @@ for (const [zone, agent, reader] of [
   ["yellow", "需求", "a00000002"],
   ["red", "方案", redAdministrator],
 ] as const) {
-  test(`${zone} ${agent}讨论：$ 可选择已发布的项目和共享技能，只插入草稿`, async ({ page }) => {
+  test(`${zone} ${agent}讨论：$ 按当前目录列出项目和共享技能，只插入草稿`, async ({ page }) => {
     const { data } = e2ePaths(zone);
+    const workSkills = join(discussionWorkDirectory(zone, project), ".omp", "skills");
     const skills = [
       [join(data, "skills", "shared"), "shared-reference"],
       [join(data, "projects", projectId, ".omp", "skills"), "project-reference"],
+      [workSkills, "native-reference"],
     ] as const;
+    const created: string[] = [];
     try {
       for (const [root, name] of skills) {
         const dir = join(root, name);
+        created.push(dir);
         await mkdir(dir, { recursive: true });
         await writeFile(
           join(dir, "SKILL.md"),
@@ -172,12 +176,14 @@ for (const [zone, agent, reader] of [
       const { composer, timeline } = await openDiscussion(page, agent, commandIR);
       const messages = timeline.locator("[data-v4-user-input-bubble]");
       const before = await messages.count();
+      const panel = page.locator('[data-trigger="$"]');
+      await composer.pressSequentially("$");
+      await expect(panel).toBeVisible();
+      await expect(panel).toContainText("输入内容以搜索技能");
+      await composer.fill("");
       for (const [, name] of skills) {
-        await composer.pressSequentially("$");
-        const option = page
-          .locator('[data-trigger="$"]')
-          .getByRole("option")
-          .filter({ hasText: name });
+        await composer.pressSequentially(`$${name}`);
+        const option = panel.getByRole("option").filter({ hasText: name });
         await expect(option).toBeVisible();
         await expect(option).not.toContainText(skillProof);
         await option.click();
@@ -185,9 +191,20 @@ for (const [zone, agent, reader] of [
         await expect(messages).toHaveCount(before);
         await composer.fill("");
       }
+      const late = join(data, "skills", "shared", "shared-added-later");
+      created.push(late);
+      await mkdir(late, { recursive: true });
+      await writeFile(
+        join(late, "SKILL.md"),
+        `---\nname: shared-added-later\ndescription: Reference shared-added-later\n---\n${skillProof}\n`,
+      );
+      await composer.pressSequentially("$shared-added-later");
+      const lateOption = panel.getByRole("option").filter({ hasText: "shared-added-later" });
+      await expect(lateOption).toBeVisible();
+      await expect(lateOption).not.toContainText(skillProof);
+      await composer.fill("");
     } finally {
-      for (const [root, name] of skills)
-        await rm(join(root, name), { recursive: true, force: true });
+      for (const dir of created) await rm(dir, { recursive: true, force: true });
     }
   });
 

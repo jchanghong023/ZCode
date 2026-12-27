@@ -1,5 +1,5 @@
 import { displayEmployeeNumber } from "../identity.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FileCode2, ListTree } from "lucide-react";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { Button } from "@/components/ui/button.js";
@@ -76,6 +76,9 @@ export function AIReqMaterialsPane({
   const [selectedVersion, setSelectedVersion] = useState(initialVersion);
   const versionToolbar = useRef<HTMLDivElement>(null);
   const reader = useRef<HTMLDivElement>(null);
+  const restoreTrigger = useRef<HTMLButtonElement>(null);
+  const restorePanel = useRef<HTMLDivElement>(null);
+  const restoreReturnFocus = useRef(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [restoreStatus, setRestoreStatus] = useState<string>();
   // 换目标、版本或文件后，旧核对结果和确认基线都不能再用。
@@ -84,6 +87,14 @@ export function AIReqMaterialsPane({
     setRestoreOpen(false);
     setRestoreStatus(undefined);
   }, [restoreScope]);
+  useLayoutEffect(() => {
+    if (restoreOpen || !restoreReturnFocus.current) return;
+    restoreReturnFocus.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement) {
+      restoreTrigger.current?.focus({ preventScroll: true });
+    }
+  }, [restoreOpen]);
   const group = view.requirements.find(
     (item) =>
       item.id === selection.irId &&
@@ -183,6 +194,16 @@ export function AIReqMaterialsPane({
           sha256: material.sha256,
         }
       : undefined;
+  const closeRestore = () => {
+    const active = document.activeElement;
+    // 面板卸载会带走「取消」或恢复按钮的焦点；只有焦点原本在面板内或已丢失时才归还入口，不抢走使用者移到别处的焦点。
+    restoreReturnFocus.current =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      Boolean(restorePanel.current?.contains(active));
+    setRestoreOpen(false);
+  };
   const openRepairAgent = (agent: AIReqDiscussionAgent) => {
     if (
       !active ||
@@ -257,6 +278,7 @@ export function AIReqMaterialsPane({
               )}
               {restoreAvailable && (
                 <Button
+                  ref={restoreTrigger}
                   type="button"
                   variant="outline"
                   className="h-8 text-ui-caption"
@@ -466,7 +488,7 @@ export function AIReqMaterialsPane({
         />
       )}
       {restoreOpen && restoreAvailable && baseline && baselineFile && material && (
-        <div className={`mx-auto min-w-0 ${AIREQ_CONTENT_WIDTH_CLASSNAME}`}>
+        <div ref={restorePanel} className={`mx-auto min-w-0 ${AIREQ_CONTENT_WIDTH_CLASSNAME}`}>
           <AIReqDocumentRestore
             group={group}
             path={material.path}
@@ -476,7 +498,7 @@ export function AIReqMaterialsPane({
             canRestore={canRestore}
             restoreDocument={restoreDocument}
             reload={reload}
-            onClose={() => setRestoreOpen(false)}
+            onClose={closeRestore}
             onRestored={(restored) =>
               setRestoreStatus(
                 zh

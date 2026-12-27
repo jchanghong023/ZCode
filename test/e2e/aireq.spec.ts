@@ -189,6 +189,10 @@ testWithFreshHistory("IR 字段可从表格和详情编辑并回读，外部变�
     return element.scrollTop;
   });
   expect(initialScroll).toBeGreaterThan(0);
+  // 只比较入场动效结束后，切换描述和历史时的实际布局。
+  await readonlyDetails.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map(({ finished }) => finished));
+  });
   const dialogBounds = await readonlyDetails.boundingBox();
   const header = readonlyDetails.locator('[data-slot="dialog-header"]');
   const headerBounds = await header.boundingBox();
@@ -459,6 +463,8 @@ testWithFreshHistory("IR 字段可从表格和详情编辑并回读，外部变�
     await detailEditor.getByRole("button", { name: "保存", exact: true }).click();
     await expect(detailEditor.getByText("优先级已保存到云龙。", { exact: true })).toBeVisible();
 
+    const commentDraft = detail.getByRole("textbox", { name: "评论内容", exact: true });
+    await commentDraft.fill("换需求空间时保留的未发评论");
     await detailEditor.getByRole("button", { name: "编辑需求空间", exact: true }).click();
     await detailEditor.getByRole("combobox", { name: "需求空间", exact: true }).click();
     await page.getByRole("option", { name: "时序分析", exact: true }).click();
@@ -466,6 +472,7 @@ testWithFreshHistory("IR 字段可从表格和详情编辑并回读，外部变�
     await expect(
       detailEditor.getByRole("button", { name: "编辑需求空间", exact: true }),
     ).toHaveText("时序分析");
+    await expect(commentDraft).toHaveValue("换需求空间时保留的未发评论");
     await page.reload();
     await openProjectRequirements(page, { signIn: false });
     await expect(status).toHaveText("测试");

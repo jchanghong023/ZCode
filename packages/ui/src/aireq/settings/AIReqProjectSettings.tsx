@@ -1,6 +1,6 @@
 import { formatUserFacingError } from "@/lib/errorMessage.js";
 import { createUuid } from "@zcode/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RefreshCw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
@@ -20,7 +20,7 @@ import {
   type AIReqSettingsDraftActions,
 } from "../contract.js";
 import { useAIReqDataSource } from "../data-source.js";
-import { useAIReq } from "../AIReqContext.js";
+import { useAIReq, useAIReqProposalPageActions } from "../AIReqContext.js";
 import { getEmployeeId } from "../identity.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { AIReqProjectField } from "./AIReqProjectField.js";
@@ -31,15 +31,18 @@ type ProjectDraft = RepositoryFields & { id: string; name: string; revision: num
 
 export function AIReqProjectSettings({
   guard,
+  active = true,
   onDraftActionsChange,
   onInvalidField,
 }: {
   guard: (navigate: () => void) => void;
+  active?: boolean;
   onDraftActionsChange: (actions: AIReqSettingsDraftActions | null) => void;
   onInvalidField: (field: HTMLInputElement) => void;
 }) {
   const source = useAIReqDataSource();
   const ai = useAIReq();
+  const pageActions = useAIReqProposalPageActions();
   const showRepository = source.capabilities.canConfigureProjectRepository;
   const employeeId = getEmployeeId();
   // 两区共享配置只允许本项目开发成员或内置管理员修改；其余准入成员只读。
@@ -173,6 +176,13 @@ export function AIReqProjectSettings({
     );
   }, [dirty, saving, canSave, onDraftActionsChange]);
   useEffect(() => () => onDraftActionsChange(null), [onDraftActionsChange]);
+  useLayoutEffect(() => {
+    if (active) return;
+    // 离开设置时收起编辑弹层，避免隐藏的设置页把未修改的弹窗留在工作台上。
+    setDraft(undefined);
+    setProjectErrors({});
+    setProjectError("");
+  }, [active]);
 
   const openProject = (project: AIReqProject, trigger: HTMLButtonElement) => {
     dialogTrigger.current = trigger;
@@ -199,6 +209,15 @@ export function AIReqProjectSettings({
   }, []);
   if (!ai) return null;
   const notConfigured = zh ? "尚未配置" : "Not configured";
+  const refreshing = ai.pending || pageActions?.projectRefresh?.status === "pending";
+  const refreshError =
+    pageActions?.projectRefresh?.status === "failed"
+      ? formatUserFacingError(
+          pageActions.projectRefresh.cause,
+          zh ? "刷新项目失败，请重试。" : "Could not refresh projects. Try again.",
+        )
+      : undefined;
+  const errorMessage = refreshError ?? ai.error;
   return (
     <section className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -224,7 +243,12 @@ export function AIReqProjectSettings({
             }
           />
         </div>
-        <Button variant="outline" disabled={ai.pending} onClick={() => void ai.refresh()}>
+        <Button
+          variant="outline"
+          disabled={refreshing}
+          aria-busy={refreshing}
+          onClick={() => void ai.refreshProjects()}
+        >
           <RefreshCw className="size-4" />
           {zh ? "刷新项目" : "Refresh projects"}
         </Button>
@@ -232,9 +256,9 @@ export function AIReqProjectSettings({
       {ai.pending && !projects && (
         <p role="status">{zh ? "正在读取云龙项目…" : "Loading CloudDragon projects…"}</p>
       )}
-      {ai.error && (
+      {errorMessage && (
         <p role="alert" className="text-destructive">
-          {ai.error}
+          {errorMessage}
         </p>
       )}
       {message && <p role="status">{message}</p>}

@@ -133,6 +133,25 @@ it("原生草稿归属当前连接身份，已发布会话不再受草稿登记�
   expect(service.getDiscussionSkillDirectory(requirementsSession.sessionId)).toBe(
     harness.workspace,
   );
+  const skillWorkspace = service.getDiscussionWorkspace(requirementsSession.sessionId)!;
+  expect(
+    service.getSkillWorkspace({
+      workspacePath: skillWorkspace.path!,
+      workspaceIdentity: skillWorkspace.identity!,
+    }),
+  ).toEqual({ workspacePath: skillWorkspace.path, directory: harness.workspace });
+  expect(
+    service.getSkillWorkspace({
+      workspacePath: "/tmp/not-registered",
+      workspaceIdentity: skillWorkspace.identity!,
+    }),
+  ).toBeUndefined();
+  expect(
+    service.getSkillWorkspace({
+      workspacePath: skillWorkspace.path!,
+      workspaceIdentity: "wrong-identity",
+    }),
+  ).toBeUndefined();
   expect(service.recentDiscussionTarget(requirementsSession.sessionId)).toMatchObject({
     projectId: PROJECT,
     irId: IR,

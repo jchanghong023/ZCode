@@ -50,6 +50,8 @@ export interface Status {
   activeTasks?: number;
   memoryBytes?: number | null;
   runtime?: RuntimeValues;
+  /** 保存配置中的云龙模式；与运行中实时值分开，停机时仍可核对。 */
+  configuredCloud?: RuntimeValues["cloud"];
   lastFailure?: string;
   failureCode?: string;
   failureExit?: 1 | 2 | 3;

@@ -8,6 +8,7 @@ import {
   type ConversationSnapshot,
   type ConversationTopicFrame,
 } from "../../../packages/shared/src/zcode-protocol-v4/index.js";
+import { StoreContext } from "../../../packages/ui/src/store/StoreProvider.js";
 import { ChatPane } from "../../../packages/web/src/chat/ChatPane.js";
 import { useChatInput } from "../../../packages/web/src/chat/useChatInput.js";
 import type { AgentConnection } from "../../../packages/web/src/chat/useAgentConnection.js";
@@ -238,6 +239,33 @@ describe("ChatPane draft flow", () => {
     expect(fake.send).not.toHaveBeenCalled();
   });
 
+});
+
+describe("ChatPane code reading preferences", () => {
+  it("uses the workbench store code preview settings for conversation rows", async () => {
+    const settings = {
+      lightTheme: "github-dark" as const,
+      darkTheme: "github-light" as const,
+      showLineNumbers: false,
+      wrapLongLines: true,
+      fontSizePx: 18,
+    };
+    const store = {
+      subscribe: vi.fn(() => () => undefined),
+      getState: () => ({ codePreviewSettings: settings }),
+    } as never;
+    const fake = makeFakeConnection({ models: fakeModels() });
+    render(
+      <StoreContext.Provider value={store}>
+        <PaneHarness fake={fake} />
+      </StoreContext.Provider>,
+    );
+    await flush();
+    const rowContext = timelineProps.current?.rowContext as
+      | { codePreviewSettings?: typeof settings }
+      | undefined;
+    expect(rowContext?.codePreviewSettings).toBe(settings);
+  });
 });
 
 describe("ChatPane existing session", () => {

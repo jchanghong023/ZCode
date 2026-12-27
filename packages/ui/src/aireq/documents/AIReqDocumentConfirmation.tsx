@@ -47,6 +47,9 @@ export function AIReqDocumentConfirmation({
   const cancel = useRef<HTMLButtonElement>(null);
   const footer = useRef<HTMLElement>(null);
   const manifest = useRef<HTMLDetailsElement>(null);
+  const checkFocus = useRef<Element | null>(null);
+  const panelOpen = useRef(false);
+  const wasPassed = useRef(false);
   // 核对中的版本可能已被他人定版，甚至已成为历史版本；以该版本的确认记录为准。
   const checked =
     checkedVersion === undefined
@@ -89,8 +92,33 @@ export function AIReqDocumentConfirmation({
     else fileGroups.set(sr, [path]);
   }
   useLayoutEffect(() => {
-    if (open) cancel.current?.focus({ preventScroll: true });
-  }, [open]);
+    const opened = open && !panelOpen.current;
+    const passedNow = Boolean(passed) && !wasPassed.current;
+    panelOpen.current = open;
+    wasPassed.current = Boolean(passed);
+    if (!open) {
+      checkFocus.current = null;
+      return;
+    }
+    if (!opened && !passedNow) return;
+    const active = footer.current?.ownerDocument.activeElement ?? null;
+    const stillOnAction = active === checkFocus.current || active === cancel.current;
+    checkFocus.current = null;
+    if (!opened) {
+      // 重新检查通过时操作按钮会切换为「确认」；只有焦点仍停在原操作按钮、已在「取消」，或随按钮禁用／卸载落回页面根部时才移到「取消」，不抢回使用者已移走的焦点。
+      if (
+        active &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        !stillOnAction
+      ) {
+        return;
+      }
+    }
+    if (cancel.current && active !== cancel.current) {
+      cancel.current.focus({ preventScroll: true });
+    }
+  }, [open, passed]);
 
   async function run(snapshot?: string) {
     if (flight.current || !group.documentVersion || !eligible || !basisReady || confirmation) return;
@@ -100,6 +128,7 @@ export function AIReqDocumentConfirmation({
     setError(undefined);
     try {
       if (snapshot === undefined) {
+        checkFocus.current = footer.current?.ownerDocument.activeElement ?? null;
         setCheckedVersion(group.documentVersion.number);
         setCheckedBasisId(basis?.id);
         const result = await validateVersion();

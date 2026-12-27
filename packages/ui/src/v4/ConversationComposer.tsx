@@ -1265,12 +1265,19 @@ function ConversationComposerImpl({
       const execution = snapshotRef.current;
       const activeWebInput =
         sessionBoundInput && execution?.inputRouting.mode === "streamingChoice";
+      // 评审占用独立子代理槽，不消费本轮引导；普通聊天按随后运行的排队项提交，显式 steer 仍保持原样。
+      const reviewActive = Boolean(
+        activeWebInput &&
+          execution?.control.activeWorks.some((work) => work.kind === "foregroundSubagent"),
+      );
       const effectiveStreamingBehavior =
-        streamingBehavior ?? (activeWebInput ? "steer" : undefined);
-      const expectedForegroundExecutionId = activeWebInput
-        ? execution.control.activeWorks.find((work) => work.foregroundExecutionId)
-            ?.foregroundExecutionId
-        : undefined;
+        streamingBehavior ??
+        (activeWebInput ? (reviewActive ? "followUp" : "steer") : undefined);
+      const expectedForegroundExecutionId =
+        activeWebInput && effectiveStreamingBehavior === "steer"
+          ? execution.control.activeWorks.find((work) => work.foregroundExecutionId)
+              ?.foregroundExecutionId
+          : undefined;
       // IME 候选期间 textRef 尚未接收最终 onChange；提交必须与 claim/恢复共用 Lexical 快照。
       const submittedDraft = snapshotDraftOfEditor();
       const trimmed = submittedDraft.text.trim();

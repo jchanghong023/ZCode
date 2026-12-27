@@ -249,6 +249,40 @@ describe("pending-input budget accounting", () => {
     }
   });
 
+  it("queues ordinary aireq chat during a review turn, keeping explicit steer as a guide", async () => {
+    const aireq = createHarness("aireq");
+    try {
+      const session = makeSession(aireq.workspace, { sessionId: "sess-review-queue" });
+      aireq.runtime.sessions.set(session.sessionId, session);
+      session.activeTurn = { ...makeActiveTurn("turn-review"), documentReview: true };
+      const send = (commandId: string, payload: unknown) =>
+        aireq.send(
+          aireq.envelope({
+            type: "sendText",
+            sessionId: session.sessionId,
+            commandId,
+            payload,
+          }),
+        );
+      await expect(send("cmd-review-plain", { text: "评审期间普通聊天" })).resolves.toMatchObject({
+        status: "accepted",
+        result: { type: "inputAccepted", delivery: "queue" },
+      });
+      await expect(
+        send("cmd-review-steer", { text: "显式引导", streamingBehavior: "steer" }),
+      ).resolves.toMatchObject({
+        status: "accepted",
+        result: { type: "inputAccepted", delivery: "guide" },
+      });
+      expect(session.queuedInputs.map(({ item }) => item.delivery.admitted)).toEqual([
+        "queue",
+        "guide",
+      ]);
+    } finally {
+      aireq.cleanup();
+    }
+  });
+
   it("enqueueDocumentReview over budget throws and queues nothing", async () => {
     const sessionId = await createDraftSession(harness, "sess-review-budget", "cmd-rvb-1");
     const session = sessionOf(sessionId);

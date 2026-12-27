@@ -104,15 +104,31 @@ it("prefers the discussion’s native command for a duplicate name and withholds
   const { business } = harness.service as unknown as { business: AIReqNativeBridge };
   const directory = join(harness.root, "discussion");
   const session = makeSession(harness.workspace, {
-    skills: [
-      skill("review", "发布时冻结", harness.root),
-      skill("format", "发布的格式技能", harness.root),
-    ],
+    skills: [skill("review", "创建时冻结", harness.root)],
   });
   harness.runtime.sessions.set(session.sessionId, session);
   let readable = true;
   business.getDiscussionSkillDirectory = () => directory;
+  business.getSkillWorkspace = (workspace) => ({
+    workspacePath: workspace.workspacePath,
+    directory,
+  });
   business.captureNativeReadPermission = () => () => readable;
+  let publishedSkills = [
+    skill("review", "发布时冻结", harness.root),
+    skill("format", "发布的格式技能", harness.root),
+  ];
+  (harness.service as unknown as {
+    production: {
+      team?: {
+        runAsActor(actor: string, operation: () => void): void;
+        readSkills(workspacePath: string): SkillSummary[];
+      };
+    };
+  }).production.team = {
+    runAsActor: (_actor, operation) => operation(),
+    readSkills: () => publishedSkills,
+  };
   const readSkills = discovery(harness.engine);
   readSkills.mockResolvedValue([skill("review", "原生目录的评审技能", directory)]);
   const target = { ...harness.workspace, sessionId: session.sessionId };
@@ -122,7 +138,43 @@ it("prefers the discussion’s native command for a duplicate name and withholds
     { name: "skill:review", description: "原生目录的评审技能", source: "skill" },
     { name: "skill:format", description: "发布的格式技能", source: "skill" },
   ]);
+  const references = await harness.service.getSkillReferenceCatalog(target);
+  expect(references).toEqual({
+    authority: "session",
+    skills: [
+      expect.objectContaining({ name: "review", description: "原生目录的评审技能" }),
+      expect.objectContaining({ name: "format", description: "发布的格式技能" }),
+    ],
+  });
+  expect(await harness.service.getSkillReferenceCatalog(harness.workspace)).toEqual({
+    authority: "workspace",
+    skills: references.skills,
+  });
+  publishedSkills = [skill("format", "当前格式技能", harness.root)];
+  const refreshedReferences = await harness.service.getSkillReferenceCatalog(target);
+  expect(
+    refreshedReferences.skills.map(({ name, description }) => [name, description]),
+  ).toEqual([
+    ["review", "原生目录的评审技能"],
+    ["format", "当前格式技能"],
+  ]);
+  expect(await harness.service.getSkillReferenceCatalog(harness.workspace)).toEqual({
+    authority: "workspace",
+    skills: refreshedReferences.skills,
+  });
+  expect((await harness.service.getConversationCommandCatalog(target)).commands).toEqual([
+    { name: "skill:review", description: "原生目录的评审技能", source: "skill" },
+    { name: "skill:format", description: "当前格式技能", source: "skill" },
+  ]);
   expect(readSkills).toHaveBeenCalledWith(directory);
+  business.getSkillWorkspace = () => undefined;
+  await expect(harness.service.getSkillReferenceCatalog(harness.workspace)).rejects.toThrow(
+    /会话不存在或当前无法访问/,
+  );
+  business.getSkillWorkspace = (workspace) => ({
+    workspacePath: workspace.workspacePath,
+    directory,
+  });
 
   const pending = Promise.withResolvers<SkillSummary[]>();
   const entered = Promise.withResolvers<void>();

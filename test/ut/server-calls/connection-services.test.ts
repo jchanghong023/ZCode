@@ -6,13 +6,23 @@ import {
   type IAIReqService,
 } from "@zcode/services/aireq";
 import { afterAll, beforeAll, expect, it, vi } from "bun:test";
-import { currentIdentity, withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
+import {
+  createAIReqConnectionEmployeeBinding,
+  currentIdentity,
+  withAIReqIdentity,
+} from "../../../packages/server/src/aireq/identity.js";
 import type { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import {
   getConnectionServices,
   registerAIReqConnection,
   AIReqService,
 } from "../../../packages/server/src/aireq/service.js";
+import {
+  configureAIReqAdministrators,
+  importSystemAllowlist,
+  readSystemAllowlist,
+} from "../../../packages/server/src/aireq/system-allowlist.js";
+import { allowlistBytes, memberRow } from "../server-access/helpers.js";
 import { sessionRef } from "../../../packages/server/src/aireq/session-refs.js";
 import {
   ADMIN,
@@ -23,6 +33,7 @@ import {
   OUTSIDER,
   PROJECT,
   PROJECT_NAME,
+  TESTER_NUMBER,
   type Harness,
 } from "../server-workflow/harness.js";
 
@@ -246,4 +257,71 @@ it("旧账号偏好仅在归属永久固定时保留，已保存的新工号偏�
 it("无效连接身份在构造门面前被拒", () => {
   const invalid: AIReqIdentity = { employeeId: "bad", clientId: "x" };
   expect(() => getConnectionServices(services, invalid)).toThrow("请输入有效工号。");
+});
+
+it("追加管理员首次补录本人白名单工号后沿用连接，移除或改绑后仍被拒绝", async () => {
+  const account = "g76543210";
+  const original = withAIReqIdentity(ADMIN, () => readSystemAllowlist());
+  const originalRows = original.members.map((member) => [
+    member.account,
+    member.employeeNumber,
+    member.nameZh,
+    member.nameEn,
+    member.nickname,
+    member.department,
+  ]);
+  configureAIReqAdministrators([account]);
+  const identity: AIReqIdentity = { employeeId: account, clientId: "appended-admin-binding" };
+  try {
+    const connection = getConnectionServices(services, identity).get(
+      AIReqDescriptor.channelName,
+    ) as IAIReqService;
+    await expect(connection.call(identity, "readPresence", [])).resolves.toMatchObject({ rows: [] });
+
+    // 首次导入含本人白名单只是补录资料，不按换人断开当前连接。
+    const added = await allowlistBytes([
+      ...originalRows,
+      memberRow({ account, employeeNumber: "76543210", nameZh: "追加管理员" }),
+    ]);
+    await withAIReqIdentity(ADMIN, () => importSystemAllowlist(added, true, original.revision));
+    await expect(connection.call(identity, "readPresence", [])).resolves.toMatchObject({ rows: [] });
+
+    // 已绑定工号后从目录移除（即使仍是追加管理员）或改绑另一工号，旧连接都必须拒绝。
+    const removed = await allowlistBytes(originalRows);
+    await withAIReqIdentity(ADMIN, () =>
+      importSystemAllowlist(removed, true, original.revision + 1),
+    );
+    await expect(
+      Promise.resolve().then(() => connection.call(identity, "readPresence", [])),
+    ).rejects.toThrow("连接身份已变化，请重新进入工作区。");
+
+    const reassigned = await allowlistBytes([
+      ...originalRows,
+      memberRow({ account, employeeNumber: "76543211", nameZh: "追加管理员" }),
+    ]);
+    await withAIReqIdentity(ADMIN, () =>
+      importSystemAllowlist(reassigned, true, original.revision + 2),
+    );
+    await expect(
+      Promise.resolve().then(() => connection.call(identity, "readPresence", [])),
+    ).rejects.toThrow("连接身份已变化，请重新进入工作区。");
+
+    const binding = createAIReqConnectionEmployeeBinding(undefined);
+    expect(binding.sync("76543210")).toBe(true);
+    expect(binding.employeeNumber).toBe("76543210");
+    expect(binding.sync("76543210")).toBe(true);
+    expect(binding.sync(undefined)).toBe(false);
+    expect(binding.sync("76543211")).toBe(false);
+    const member = createAIReqConnectionEmployeeBinding(DEV_NUMBER);
+    expect(member.sync(DEV_NUMBER)).toBe(true);
+    expect(member.sync(TESTER_NUMBER)).toBe(false);
+  } finally {
+    try {
+      const latest = withAIReqIdentity(ADMIN, () => readSystemAllowlist());
+      const restored = await allowlistBytes(originalRows);
+      await withAIReqIdentity(ADMIN, () => importSystemAllowlist(restored, true, latest.revision));
+    } finally {
+      configureAIReqAdministrators([]);
+    }
+  }
 });

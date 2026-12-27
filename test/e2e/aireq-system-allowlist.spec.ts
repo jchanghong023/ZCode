@@ -195,7 +195,7 @@ test("项目角色按白名单 XLSX 批量导入，分名单去重，并拒绝�
 
 test("白名单内的启动管理员不能单独或批量写入项目角色名单", async ({ page }) => {
   await page.goto("/");
-  // 由内置管理员导入，不能在校验期间改变操作者自己的工号绑定。
+  // 用内置管理员准备含启动管理员工号的白名单，再核对其项目角色限制。
   await signIn(page, redAdministrator);
   await openAllowlist(page);
   const baseline = await download(page);

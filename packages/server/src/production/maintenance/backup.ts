@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
+import { readConfig, type ConfigValues } from "../product-config.js";
 import { StartupError } from "../startup-diagnostics.js";
 import { MaintenanceError, type MaintenanceTarget } from "./types.js";
 
@@ -38,15 +39,65 @@ interface RestoreOptions {
   prepareYellow?: (staging: string, liveRoot: string) => Promise<HandoffRecovery>;
 }
 
-function layout({ zone }: MaintenanceTarget): Layout {
+function layout(target: MaintenanceTarget, workspace: string | undefined, exchange: string): Layout {
+  const { zone, productRoot } = target;
   const files = ["aireq.sqlite", "aireq.sqlite-journal", "clouddragon.sqlite", "clouddragon.sqlite-journal",
-    "aireq-transfer-accepted.json", "aireq-transfer-pending.json"];
-  const directories = ["files", "published-files", "workspace", "discussion", "omp-sessions", "projects", "skills", "handoff-outgoing"];
-  return new Map<string, "file" | "directory">([
+    "aireq-transfer-accepted.json", "aireq-transfer-pending.json"].map((path) => `${zone}/${path}`);
+  const directories = ["files", "published-files", "discussion", "omp-sessions", "projects", "skills", "handoff-outgoing"]
+    .map((path) => `${zone}/${path}`);
+  const entries: Layout = new Map([
     ["aireq.yaml", "file"],
-    ...files.map((path) => [`${zone}/${path}`, "file"] as const),
-    ...directories.map((path) => [`${zone}/${path}`, "directory"] as const),
+    ...files.map((path) => [path, "file"] as const),
+    ...directories.map((path) => [path, "directory"] as const),
   ]);
+  if (workspace) {
+    const path = join(productRoot, workspace);
+    // 根内工作目录不能落入已排除或另一区目录，否则备份会归档排除数据，恢复会替换错误目录。
+    const protectedDirectories: readonly [string, string][] = [
+      [join(productRoot, zone === "yellow" ? "red" : "yellow"), "另一区数据目录"],
+      [join(productRoot, "backups"), "已有备份目录"],
+      [join(productRoot, zone, "logs"), "日志目录"],
+      [join(productRoot, zone, "cache"), "缓存目录"],
+      [exchange, "交接交换目录"],
+    ];
+    for (const [protectedPath, label] of protectedDirectories) {
+      if (overlaps(protectedPath, path))
+        throw new MaintenanceError(`工作目录与${label}重叠：${protectedPath}`, 2);
+    }
+    for (const [entry, type] of entries) {
+      if (!overlaps(join(productRoot, entry), path)) continue;
+      if (entry === workspace && type === "directory") return entries;
+      throw new MaintenanceError(`工作目录与其他产品数据路径重叠：${workspace}`, 2);
+    }
+    entries.set(workspace, "directory");
+  }
+  return entries;
+}
+
+async function layoutFor(target: MaintenanceTarget, configPath: string) {
+  const { productRoot: root, zone } = target;
+  let values: ConfigValues | undefined;
+  try {
+    values = await readConfig(configPath, true);
+  } catch (error) {
+    if (!(error instanceof StartupError)) throw error;
+  }
+  let workspace: string | undefined = `${zone}/workspace`;
+  if (values) {
+    // 与 options.ts 一致：家庭红区使用 redWorkspace，其余使用 workspace。
+    const configured = values.mode === "home" && zone === "red" ? values.redWorkspace : values.workspace;
+    if (configured) {
+      const path = resolve(root, configured);
+      workspace = path === root || !beneath(root, path)
+        ? undefined
+        : relative(root, path).split(sep).join("/");
+    }
+  }
+  const home = values?.mode === "home";
+  const exchange = values?.exchange
+    ? resolve(root, values.exchange)
+    : home ? join(root, "exchange") : join(root, zone, zone === "yellow" ? "outbox" : "inbox");
+  return layout(target, workspace, exchange);
 }
 
 async function statIfPresent(path: string) {
@@ -70,6 +121,15 @@ async function assertOrdinaryDirectory(path: string, missingOkay = false) {
     throw new MaintenanceError(`需要普通目录（不接受链接）：${path}`, 2);
 }
 
+async function assertOrdinaryParents(root: string, entries: Layout) {
+  const parents = new Set<string>();
+  for (const path of entries.keys()) {
+    for (let parent = dirname(path); parent !== "." && parent !== ""; parent = dirname(parent))
+      parents.add(parent);
+  }
+  for (const parent of parents) await assertOrdinaryDirectory(join(root, parent), true);
+}
+
 /** Refuse to start over a partially switched restore (including a process crash). */
 export async function assertStartupSafe(target: Pick<MaintenanceTarget, "productRoot">) {
   if (await statIfPresent(join(target.productRoot, restoreMarkerName)))
@@ -89,6 +149,23 @@ function validRelative(path: string) {
   return path.split("/").every((part) => part && part !== "." && part !== ".." &&
     !/[\\:\p{Cc}]/u.test(part) && (process.platform !== "win32" ||
       !/[<>"|?*]|[ .]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)));
+}
+
+async function assertBackupScope(source: string, entries: Layout) {
+  const paths = [...entries.keys()];
+  async function walk(directory: string, prefix: string) {
+    for (const name of await readdir(directory)) {
+      const path = prefix ? `${prefix}/${name}` : name;
+      const stat = await statIfPresent(join(directory, name));
+      if (!stat || entries.has(path)) continue;
+      if (!paths.some((entry) => entry.startsWith(`${path}/`)))
+        throw new MaintenanceError(`备份含有范围外的数据：${path}`, 2);
+      if (!stat.isDirectory())
+        throw new MaintenanceError(`需要普通目录（不接受链接）：${path}`, 2);
+      await walk(join(directory, name), path);
+    }
+  }
+  await walk(source, "");
 }
 
 async function eachFile(
@@ -150,9 +227,10 @@ async function outputPath(target: MaintenanceTarget, requested?: string) {
 
 /** Caller holds the stopped instance's exclusive management lock (and the peer zone's for AIReq). */
 export async function backupInstance(target: MaintenanceTarget, options: { output?: string } = {}) {
-  const entries = layout(target);
   await assertDataRoots(target);
   await assertStartupSafe(target);
+  const entries = await layoutFor(target, join(target.productRoot, "aireq.yaml"));
+  await assertOrdinaryParents(target.productRoot, entries);
   const output = await outputPath(target, options.output);
   if (await statIfPresent(output)) throw new MaintenanceError("备份输出已存在；请选择一个新目录。", 3);
   const staging = await mkdtemp(join(dirname(output), ".backup-"));
@@ -199,14 +277,13 @@ async function readManifest(input: string, target: MaintenanceTarget) {
 
 /** Validate all copies in the target filesystem before moving any live data. */
 export async function restoreInstance(target: MaintenanceTarget, options: RestoreOptions) {
-  const entries = layout(target);
   await assertDataRoots(target);
   await assertStartupSafe(target);
   const requested = resolve(options.input);
   await assertOrdinaryDirectory(requested);
   const input = await realpath(requested);
   const root = target.productRoot;
-  if (beneath(input, root) || [...entries.keys()].some((path) => overlaps(join(root, path), input)))
+  if (beneath(input, root))
     throw new MaintenanceError("备份输入与要恢复的产品数据目录重叠。", 2);
   const manifest = await readManifest(input, target);
   if (target.zone === "yellow" && !options.prepareYellow)
@@ -215,18 +292,11 @@ export async function restoreInstance(target: MaintenanceTarget, options: Restor
   if (expected.size !== manifest.files.length) throw new MaintenanceError("备份清单有重复文件。", 2);
   const source = join(input, dataDirectory);
   await assertOrdinaryDirectory(source);
-  for (const name of await readdir(source)) {
-    if (name === target.zone) {
-      const zone = join(source, name);
-      await assertOrdinaryDirectory(zone);
-      for (const child of await readdir(zone)) {
-        if (!entries.has(`${name}/${child}`))
-          throw new MaintenanceError(`备份含有范围外的数据：${name}/${child}`, 2);
-      }
-    } else if (!entries.has(name)) {
-      throw new MaintenanceError(`备份含有范围外的数据：${name}`, 2);
-    }
-  }
+  const entries = await layoutFor(target, join(source, "aireq.yaml"));
+  if ([...entries.keys()].some((path) => overlaps(join(root, path), input)))
+    throw new MaintenanceError("备份输入与要恢复的产品数据目录重叠。", 2);
+  await assertOrdinaryParents(root, entries);
+  await assertBackupScope(source, entries);
   let exists = false;
   for (const path of entries.keys()) {
     const stat = await statIfPresent(join(root, path));
@@ -284,6 +354,7 @@ export async function restoreInstance(target: MaintenanceTarget, options: Restor
       const live = join(root, path);
       const prepared = join(staging, path);
       if (await statIfPresent(live)) {
+        await mkdir(dirname(join(original, path)), { recursive: true, mode: 0o700 });
         await rename(live, join(original, path));
         replaced.push(path);
       }
@@ -292,6 +363,7 @@ export async function restoreInstance(target: MaintenanceTarget, options: Restor
         preservedLinks.push(link);
       }
       if (await statIfPresent(prepared)) {
+        await mkdir(dirname(live), { recursive: true, mode: 0o700 });
         await rename(prepared, live);
         installed.push(path);
       }

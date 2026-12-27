@@ -63,6 +63,53 @@ let application: ReactNode = null;
 let connectionNotice: ReactNode = null;
 let entryConnection: EmployeeEntryConnection | null = null;
 
+/** 工作台对象定位参数，与 UI 的 readObjectLink/requirementObjectLink 共用同一组键。 */
+const WORKBENCH_LOCATION_KEYS = [
+  "aireqProject",
+  "aireqRelease",
+  "aireqIr",
+  "aireqSr",
+  "aireqAgent",
+] as const;
+
+/** 读取工作台历史槽 aiReqBackendId 记录的原账号；非工作台槽或无法解析时返回 null。 */
+function workbenchSlotAccount(state: unknown): string | null {
+  if (
+    typeof state !== "object" ||
+    state === null ||
+    !("aiReqBackendId" in state) ||
+    typeof state.aiReqBackendId !== "string"
+  )
+    return null;
+  try {
+    const scope: unknown = JSON.parse(state.aiReqBackendId);
+    return Array.isArray(scope) && typeof scope[2] === "string" ? scope[2] : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 修复原因：工作台在需求详情或讨论页把对象定位写进地址栏，并记录 aiReqBackendId。
+ * 同源其他标签换号、退出后浏览器后退到旧历史槽、或入口登录其他账号时，旧地址会被
+ * 当成主动打开的分享链接。按历史槽内账号与当前账号核对，异账号的旧槽清除对象参数；
+ * 同账号刷新及未登录主动打开的分享链接（无工作台历史槽）保持原样。
+ */
+function clearStaleWorkbenchLocation(employeeNumber: string | null): void {
+  const state: unknown = window.history.state;
+  const slotAccount = workbenchSlotAccount(state);
+  if (slotAccount === null) return;
+  if (employeeNumber !== null && slotAccount === employeeNumber) return;
+  const url = new URL(window.location.href);
+  let changed = false;
+  for (const key of WORKBENCH_LOCATION_KEYS) {
+    if (!url.searchParams.has(key)) continue;
+    url.searchParams.delete(key);
+    changed = true;
+  }
+  if (changed) window.history.replaceState(state, "", url);
+}
+
 function renderEntry(): void {
   root.render(
     <div className="flex h-dvh flex-col">
@@ -368,13 +415,15 @@ async function bootstrapWebApp(generation: number, employeeNumber: string) {
 }
 
 function handleEntryChange() {
+  const employeeNumber = employeeEntry.employeeNumber;
   entryGeneration += 1;
   stopConnection?.();
   stopConnection = null;
   application = null;
   connectionNotice = null;
   entryConnection = null;
-  const employeeNumber = employeeEntry.employeeNumber;
+  // 旧身份结束、切换或从旧历史槽登录时，不把其他账号的对象定位当成分享链接。
+  clearStaleWorkbenchLocation(employeeNumber);
   if (employeeNumber) {
     void bootstrapWebApp(entryGeneration, employeeNumber);
   } else {

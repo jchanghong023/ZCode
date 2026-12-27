@@ -714,6 +714,62 @@ describe("MessageResponse 流式浮现深入", () => {
     expect(off.container.textContent).toContain("逐词浮现全文呈现");
   });
 
+  it("会话容器窄于视口阈值时直接显示已到达正文，宽度恢复后按新宽度判断", async () => {
+    let width = 600;
+    const observerCallbacks = new Map<Element, ResizeObserverCallback>();
+    const originalResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        observerCallbacks.set(target, this.callback);
+      }
+      unobserve() {}
+      disconnect() {}
+    } as typeof ResizeObserver;
+    const widthSpy = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("@container/conversation") ? width : 0;
+      });
+    try {
+      const view = renderWithProviders(
+        <div className="@container/conversation">
+          <MessageResponse streaming>{"窄分栏直接显示已到达正文"}</MessageResponse>
+        </div>,
+      );
+      const conversation = view.container.firstElementChild as HTMLElement;
+      expect(view.container.textContent).toContain("直接显示已到达正文");
+      expect(view.container.querySelector("[data-zcode-reveal]")).toBeNull();
+
+      const notify = async (nextWidth: number) => {
+        width = nextWidth;
+        const callback = observerCallbacks.get(conversation);
+        expect(callback).toBeDefined();
+        await act(async () => {
+          callback?.(
+            [{ target: conversation, contentRect: { width: nextWidth } } as ResizeObserverEntry],
+            {} as ResizeObserver,
+          );
+          const frame = Promise.withResolvers<void>();
+          requestAnimationFrame(() => frame.resolve());
+          await frame.promise;
+        });
+      };
+      await notify(900);
+      expect(view.container.querySelector("[data-zcode-reveal]")).not.toBeNull();
+      await notify(700);
+      expect(view.container.querySelector("[data-zcode-reveal]")).toBeNull();
+      expect(view.container.textContent).toContain("直接显示已到达正文");
+    } finally {
+      widthSpy.mockRestore();
+      if (originalResizeObserver === undefined) {
+        Reflect.deleteProperty(globalThis, "ResizeObserver");
+      } else {
+        globalThis.ResizeObserver = originalResizeObserver;
+      }
+    }
+  });
+
   it("超长流式消息不启用逐词浮现包装，但全文完整", () => {
     const long = `开头 ${"填充内容。".repeat(200)}`;
     const { container } = renderWithProviders(<MessageResponse streaming>{long}</MessageResponse>);

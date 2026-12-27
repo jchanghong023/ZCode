@@ -23,3 +23,31 @@ export function getEmployeeId(): string {
 export function currentIdentity(): AIReqIdentity | undefined {
   return requests.getStore();
 }
+
+/**
+ * 连接绑定的目录工号。未入册的启动管理员首次补录进白名单只算资料更新，
+ * 沿用原连接并记住该工号；已绑定工号后目录必须与绑定一致，移除或改绑都让旧连接失效。
+ */
+export interface AIReqConnectionEmployeeBinding {
+  readonly employeeNumber: string | undefined;
+  sync(directoryEmployeeNumber: string | undefined): boolean;
+}
+
+export function createAIReqConnectionEmployeeBinding(
+  employeeNumber: string | undefined,
+): AIReqConnectionEmployeeBinding {
+  let bound = employeeNumber;
+  return {
+    get employeeNumber() {
+      return bound;
+    },
+    sync(directoryEmployeeNumber) {
+      if (bound === undefined) {
+        bound = directoryEmployeeNumber;
+        return true;
+      }
+      // 已绑定工号后与目录不一致（含记录被移除）都恢复原拒绝行为。
+      return directoryEmployeeNumber === bound;
+    },
+  };
+}

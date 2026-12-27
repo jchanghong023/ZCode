@@ -40,7 +40,8 @@ export function projectRequirementBasis(
     landed: basis.landed?.basisId === basis.id && basis.landed.directory === directory && actualSha256 === basis.sha256,
     requiresAcknowledgement: basis.requiresAcknowledgement && acknowledgement === undefined,
     ...(acknowledgement ? {
-      acknowledgedBy: acknowledgement.employeeId,
+      // 新记录保存确认时的实际工号；旧记录只有账号时回退，界面继续兼容旧账号格式。
+      acknowledgedBy: acknowledgement.employeeNumber ?? acknowledgement.employeeId,
       acknowledgedAt: acknowledgement.at,
     } : {}),
   };

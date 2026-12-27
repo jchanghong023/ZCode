@@ -56,6 +56,7 @@ export { decodeCustomModelValue, encodeCustomModelValue } from "../lib/zcodeCust
 export { resolveModelThoughtOption } from "../lib/modelThoughtOption.js";
 export { getThoughtLevelLabel } from "../chat-input-toolbar/thoughtLevelOptions.js";
 export { DEFAULT_CODE_PREVIEW_SETTINGS } from "../lib/codePreviewSettings.js";
+export { useZCodeStoreWithDefault } from "../store/StoreProvider.js";
 export { useReturnedConversationInputs } from "./useReturnedConversationInputs.js";
 export { openAttachmentPicker } from "../prompt-editor/ChatPromptActionMenu.js";
 export { createChatAttachmentBatch } from "./attachmentUploadTransaction.js";

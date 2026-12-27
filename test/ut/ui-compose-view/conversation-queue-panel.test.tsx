@@ -164,6 +164,7 @@ describe("ConversationQueuePanel rows", () => {
       container.querySelector(`[data-testid="${testId(TID_V4_QUEUE_ITEM_DELETE, "q1")}"]`),
     ).toBeNull();
     expect(container.textContent).toContain("消息 q1");
+    expect(container.querySelector('[data-v4-queue-drag-handle="true"]')).toBeNull();
   });
 
   it("shows /compact for compact items instead of their raw text", () => {

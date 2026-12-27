@@ -67,6 +67,7 @@ export function AIReqRequirementBasisStatus({
         ) : (
           <span>{zh ? "正式需求正文只读" : "Confirmed requirements are read-only"}</span>
         )}
+        {/* 新记录已是确认时的实际工号，displayEmployeeNumber 对工号原样返回，仅兼容旧账号记录。 */}
         {basis?.acknowledgedBy && (
           <span>{zh ? "核对人" : "Reviewed by"} {displayEmployeeNumber(basis.acknowledgedBy)}</span>
         )}

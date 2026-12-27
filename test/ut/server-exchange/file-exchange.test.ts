@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "bun:test";
+import type { AIReqHandoffStatus } from "@zcode/services/aireq";
 import { digestValue } from "../../../packages/server/src/aireq/content-digest.js";
 import type { CloudDragonRequirement } from "../../../packages/server/src/aireq/clouddragon.js";
 import {
@@ -16,7 +17,7 @@ import {
   type TransferPackage,
 } from "../../../packages/server/src/aireq/file-exchange.js";
 import * as greene from "../../../packages/server/src/aireq/greene-transfer.js";
-import { fileTransfer } from "../../../packages/server/src/aireq/handoff-sender.js";
+import { fileTransfer, readYellowHandoffStatus } from "../../../packages/server/src/aireq/handoff-sender.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import type { RequirementListSnapshot } from "../../../packages/server/src/aireq/requirement-list-transfer.js";
 
@@ -445,6 +446,39 @@ describe("黄区交接包发布", () => {
     await expect(transfer.publish(snapshot(), { source: "automatic" }))
       .resolves.toMatchObject({ status: "confirmed", sequence: 3 });
     expect(store.get("outgoing-sequence")).toBe(3);
+  });
+
+  it("新交接尚未生成回执时，等待状态不借用上次已确认包的编号、时间和数量", async () => {
+    const { store } = fixture("yellow");
+    const transfer = fileTransfer(store);
+    await expect(transfer.publish(snapshot(), { generation: 1 })).resolves.toMatchObject({
+      status: "confirmed", sequence: 1,
+    });
+    expect(readYellowHandoffStatus(store)).toMatchObject({
+      zone: "yellow", status: "confirmed", sequence: 1, projectCount: 2, count: 2, documentCount: 1,
+    });
+    store.set("outgoing-intent", 2);
+    expect(readYellowHandoffStatus(store)).toEqual({ zone: "yellow", status: "pending" });
+
+    const observed: AIReqHandoffStatus[] = [];
+    await expect(transfer.publish({ projects: [] }, {
+      generation: 2,
+      changed: (status) => {
+        if (status === "pending") observed.push(readYellowHandoffStatus(store));
+      },
+    })).resolves.toMatchObject({ status: "confirmed", sequence: 2, projectCount: 0, count: 0, documentCount: 0 });
+    expect(observed).toEqual([{
+      zone: "yellow", status: "pending", sequence: 2, projectCount: 0, count: 0, documentCount: 0,
+      updatedAt: expect.any(Number),
+    }]);
+  });
+
+  it("恢复水位让旧确认包过时等待时，不显示旧包的编号、时间和数量", async () => {
+    const { store } = fixture("yellow");
+    const transfer = fileTransfer(store);
+    await transfer.publish(snapshot(), { generation: 1 });
+    store.set("outgoing-recovery-floor", 9);
+    expect(readYellowHandoffStatus(store)).toEqual({ zone: "yellow", status: "pending" });
   });
 
   it("已结束交接包只保留最近五份文件，回执和未决包不清理", async () => {

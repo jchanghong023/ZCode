@@ -16,6 +16,7 @@ import {
 } from "@/lib/workspaceSidePane.js";
 import { useAIReq } from "../AIReqContext.js";
 import { requirementReleaseScope, requirementScopeKey } from "../navigationState.js";
+import type { AIReqSelection } from "../contract.js";
 import type {
   AIReqSidePaneController,
   AIReqSidePaneRequest,
@@ -44,7 +45,20 @@ export function useAIReqSidePane(): AIReqSidePaneController {
 }
 function sidePaneTargetKey(target: AIReqSidePaneRequest): string {
   const s = target.selection;
-  return JSON.stringify([s.projectId, target.releaseId, s.irId, s.srId, target.kind]);
+  // SR 只是标签内的阅读定位；同一项目、Release、IR 与文档类型应复用原标签。
+  return JSON.stringify([s.projectId, target.releaseId, s.irId, target.kind]);
+}
+function mergeTabSelection(existing: AIReqSelection, incoming: AIReqSelection): AIReqSelection {
+  return {
+    ...existing,
+    ...(incoming.projectId !== undefined ? { projectId: incoming.projectId } : {}),
+    ...(incoming.irId !== undefined ? { irId: incoming.irId } : {}),
+    ...(incoming.releaseId !== undefined ? { releaseId: incoming.releaseId } : {}),
+    ...(incoming.srId !== undefined ? { srId: incoming.srId } : {}),
+    ...(incoming.discussionPhase !== undefined
+      ? { discussionPhase: incoming.discussionPhase }
+      : {}),
+  };
 }
 export function AIReqSidePaneProvider({ children }: { children: ReactNode }) {
   const { selection, proposalQuery, getCurrentRequirementScopeKey } = useAIReq()!;
@@ -77,6 +91,7 @@ export function AIReqSidePaneProvider({ children }: { children: ReactNode }) {
           ? {
               ...existing,
               ...request,
+              selection: mergeTabSelection(existing.selection, request.selection),
               initialPath: request.initialPath,
               initialVersion: request.initialVersion,
               openSequence: existing.openSequence + 1,

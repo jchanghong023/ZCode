@@ -232,8 +232,10 @@ test("SR 对象链接定位对应文档，筛选、展开和详情仍指向原 I
   await expect(detail).toContainText(ir.id);
   await page.keyboard.press("Escape");
 
-  // 展开原 IR 的文档仍落在该 IR，而不是 SR 链接对象。
+  // 从列表打开同一 IR 复用 SR 分享链接的文档标签，并保留 SR 阅读定位。
   await page.getByRole("button", exact(`查看文档 · ${ir.title}`)).click();
+  await expect(sidePane.getByRole("tab")).toHaveCount(1);
+  await expect(material).toHaveAttribute("data-material-path", designPath);
   await expect(material.last()).toHaveAttribute(
     "data-material-path",
     new RegExp(`^docs/areq/${ir.id}/`),

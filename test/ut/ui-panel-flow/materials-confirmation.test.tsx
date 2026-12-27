@@ -121,6 +121,7 @@ function setup(
   const view = render(tree(initial));
   return {
     ...view,
+    source,
     confirmVersion,
     validateVersion,
     retryMaterial,
@@ -397,6 +398,40 @@ it("replaces the approve action with server-reported issues when files fail fina
   expect(container.textContent).toContain("需求正文缺少验收标准");
   expect(container.textContent).not.toContain("确认需求 V4 定版");
   expect(buttonByLabel(container, "重新检查").disabled).toBe(false);
+});
+
+it("shows the actual employee number returned by basis acknowledgement instead of trimming it as an account", async () => {
+  const pendingBasis = { id: "basis-v2", version: 2, landed: true, requiresAcknowledgement: true };
+  const acknowledgedBasis = {
+    ...pendingBasis,
+    requiresAcknowledgement: false,
+    acknowledgedBy: "wx1234567",
+    acknowledgedAt: Date.UTC(2026, 10, 12, 8, 0),
+  };
+  const base = makeView({
+    requirements: [{ ...group, basis: pendingBasis }],
+    materials: [body],
+  });
+  const { container, source, update } = setup(base, {
+    selection: { ...target, discussionPhase: "solution" },
+    initialPath: body.path,
+  });
+  await flush();
+  expect(container.querySelector("[aria-label='当前需求依据']")?.textContent).toContain(
+    "确认已核对需求 V2",
+  );
+  vi.mocked(source.acknowledgeBasis).mockResolvedValueOnce(acknowledgedBasis);
+  await click(buttonByLabel(container, "确认已核对需求 V2"));
+  await flush();
+  expect(source.acknowledgeBasis).toHaveBeenCalledWith({
+    ...target,
+    basisId: pendingBasis.id,
+    operationId: expect.any(String),
+  });
+  update({ ...base, requirements: [{ ...group, basis: acknowledgedBasis }] });
+  const basis = container.querySelector<HTMLElement>("[aria-label='当前需求依据']");
+  expect(basis?.textContent).toContain("核对人 wx1234567");
+  expect(basis?.textContent).not.toContain("核对人 x1234567");
 });
 
 it("shows confirmation for the checked version after it becomes historical, not the new draft", async () => {

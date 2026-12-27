@@ -128,6 +128,7 @@ beforeEach(() => {
 afterEach(async () => {
   await interact(() => fixture.roots.splice(0).forEach((root) => root.unmount()));
   for (const { type, listener } of entryListeners) window.removeEventListener(type, listener);
+  window.history.replaceState(null, "", "/");
   document.body.replaceChildren();
   document.title = "";
   localStorage.clear();
@@ -214,6 +215,92 @@ it("讨论连接使用同一标签页身份和当前账号，但保留讨论客�
   expect(url.searchParams.get("employeeId")).toBe(firstEmployee);
   expect(url.searchParams.get("clientId")).toBe("discussion-client");
   expect(options).toEqual({ signal: controller.signal, onClose });
+});
+
+it("旧身份结束时清除工作台写入的对象定位，其他参数不变", async () => {
+  fixture.connect.mockResolvedValue({ workspace: "目录" });
+  await mount(firstEmployee);
+  await interact(() => {
+    window.history.replaceState(
+      { aiReqBackendId: JSON.stringify(["aireq", "workbench-client", firstEmployee]) },
+      "",
+      "/?aireqProject=p1&aireqRelease=r1&aireqIr=IR1&aireqSr=SR1&aireqAgent=requirements&keep=1#part",
+    );
+    localStorage.setItem(EMPLOYEE_ENTRY_STORAGE_KEY, nextEmployee);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: EMPLOYEE_ENTRY_STORAGE_KEY,
+        oldValue: firstEmployee,
+        newValue: nextEmployee,
+        storageArea: localStorage,
+      }),
+    );
+  });
+  // 换号后旧地址不再被新账号当成分享链接，其他地址参数保持不变。
+  expect(window.location.pathname).toBe("/");
+  expect(window.location.search).toBe("?keep=1");
+  expect(window.location.hash).toBe("#part");
+  expect(content()).toContain(`目录：${nextEmployee}`);
+
+  await interact(() => {
+    window.history.replaceState(
+      { aiReqBackendId: JSON.stringify(["aireq", "workbench-client", nextEmployee]) },
+      "",
+      "/?aireqProject=p1&aireqIr=IR1&keep=1",
+    );
+    localStorage.removeItem(EMPLOYEE_ENTRY_STORAGE_KEY);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: EMPLOYEE_ENTRY_STORAGE_KEY,
+        oldValue: nextEmployee,
+        newValue: null,
+        storageArea: localStorage,
+      }),
+    );
+  });
+  expect(window.location.search).toBe("?keep=1");
+  expect(document.title).toBe("AIReq · 工号入口");
+});
+
+it("未登录的显式分享链接在进入账号后仍保留对象目标", async () => {
+  fixture.connect.mockResolvedValue({ workspace: "目录" });
+  window.history.replaceState(null, "", "/?aireqProject=p1&aireqIr=IR1&keep=1");
+  await mount();
+  expect(document.title).toBe("AIReq · 工号入口");
+  await fill(account(), firstEmployee);
+  await click("进入工作台");
+  expect(content()).toContain(`目录：${firstEmployee}`);
+  expect(window.location.search).toBe("?aireqProject=p1&aireqIr=IR1&keep=1");
+});
+
+it("同账号刷新保留历史槽对象定位，从旧账号历史槽登录其他账号时不继承", async () => {
+  fixture.connect.mockResolvedValue({ workspace: "目录" });
+  const slot = (employeeNumber: string) => ({
+    aiReqBackendId: JSON.stringify(["aireq", "workbench-client", employeeNumber]),
+  });
+  window.history.replaceState(slot(firstEmployee), "", "/?aireqProject=p1&aireqIr=IR1&keep=1");
+  await mount(firstEmployee);
+  expect(content()).toContain(`目录：${firstEmployee}`);
+  expect(window.location.search).toBe("?aireqProject=p1&aireqIr=IR1&keep=1");
+
+  await interact(() => {
+    localStorage.removeItem(EMPLOYEE_ENTRY_STORAGE_KEY);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: EMPLOYEE_ENTRY_STORAGE_KEY,
+        oldValue: firstEmployee,
+        newValue: null,
+        storageArea: localStorage,
+      }),
+    );
+  });
+  expect(document.title).toBe("AIReq · 工号入口");
+  // 模拟退出后浏览器后退到旧账号写入的历史槽，再在入口登录另一账号。
+  window.history.replaceState(slot(firstEmployee), "", "/?aireqProject=p1&aireqIr=IR1&keep=1");
+  await fill(account(), nextEmployee);
+  await click("进入工作台");
+  expect(content()).toContain(`目录：${nextEmployee}`);
+  expect(window.location.search).toBe("?keep=1");
 });
 
 it("跨标签换账号会撤销握手；旧 socket 和迟到服务不能覆盖新工号工作台", async () => {

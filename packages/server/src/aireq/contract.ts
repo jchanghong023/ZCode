@@ -16,6 +16,11 @@ export interface AIReqNativeBridge {
   getDiscussionWorkspace(sessionId: string):
     | { path?: string; identity?: string; directory?: string }
     | undefined;
+  /** Resolve a configured project workspace and its OMP directory for skill lookup. */
+  getSkillWorkspace(workspace: {
+    workspacePath: string;
+    workspaceIdentity?: string;
+  }): { workspacePath: string; directory?: string } | undefined;
   /** Verify the published discussion or native draft target is still readable. */
   captureNativeReadPermission(sessionId: string): () => boolean;
   recentDiscussionTarget(

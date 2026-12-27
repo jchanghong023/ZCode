@@ -206,6 +206,73 @@ describe("ToolCallBody 内容分流", () => {
   });
 });
 
+describe("ToolCallBody 代码阅读偏好", () => {
+  it("内联代码预览应用主题、字号、行号和换行，并在设置变化后更新", async () => {
+    const previewModel = displayModel({
+      inlinePreview: {
+        type: "text",
+        source: {
+          type: "text",
+          title: "a.ts",
+          content: "const a = 1;\nconst b = 2;",
+          language: "typescript",
+        },
+      },
+    });
+    const settings = {
+      lightTheme: "github-light" as const,
+      darkTheme: "github-dark" as const,
+      showLineNumbers: true,
+      wrapLongLines: true,
+      fontSizePx: 17,
+    };
+    const view = mount(
+      bodyNode(previewModel, {}, { theme: "dark", codePreviewSettings: settings }),
+    );
+    const viewer = () =>
+      [...view.container.querySelectorAll<HTMLElement>("[style]")].find((node) =>
+        node.getAttribute("style")?.includes("--diffs-font-size"),
+      );
+    const filePre = () =>
+      view.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector("pre[data-file]") ?? null;
+    await vi.waitFor(async () => {
+      await flush();
+      expect(viewer()?.getAttribute("style")).toContain("--diffs-font-size: 17px");
+      expect(viewer()?.getAttribute("style")).toContain("color-scheme: dark");
+      expect(filePre()?.hasAttribute("data-disable-line-numbers")).toBe(false);
+      expect(filePre()?.getAttribute("data-overflow")).toBe("wrap");
+    });
+
+    view.rerender(
+      wrap(
+        bodyNode(
+          previewModel,
+          {},
+          {
+            theme: "dark",
+            codePreviewSettings: {
+              ...settings,
+              darkTheme: "github-light",
+              showLineNumbers: false,
+              wrapLongLines: false,
+              fontSizePx: 13,
+            },
+          },
+        ),
+      ),
+    );
+    await vi.waitFor(async () => {
+      await flush();
+      expect(viewer()?.getAttribute("style")).toContain("--diffs-font-size: 13px");
+      expect(viewer()?.getAttribute("style")).toContain("color-scheme: light");
+      expect(filePre()?.hasAttribute("data-disable-line-numbers")).toBe(true);
+      expect(filePre()?.getAttribute("data-overflow")).toBe("scroll");
+    });
+  });
+});
+
 describe("ToolCallBody 内嵌图片预览", () => {
   const imagePreview = {
     type: "image" as const,

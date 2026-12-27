@@ -39,6 +39,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -890,6 +891,58 @@ const REVEAL_MIN_GAP_MS = 10;
 const REVEAL_FIRST_WINDOW_MS = 30;
 // 只限制单帧增量仍会让长回复累积数千个 span；按整条消息限制分词和包装成本。
 const REVEAL_MAX_CHARS = 600;
+/** 会话分栏窄于该宽度时直接显示已到达正文，与视口窄屏的既有口径一致。 */
+const REVEAL_NARROW_CONTAINER_MAX_WIDTH_PX = 767;
+const CONVERSATION_CONTAINER_CLASS = "@container/conversation";
+
+function findConversationContainer(element: HTMLElement | null): HTMLElement | null {
+  for (let current = element?.parentElement ?? null; current; current = current.parentElement) {
+    if (current.classList.contains(CONVERSATION_CONTAINER_CLASS)) return current;
+  }
+  return null;
+}
+
+/**
+ * 拖动文档分栏时窗口本身仍可能很宽；逐字浮现要跟随实际会话栏宽度。
+ * 找不到会话容器或尚未完成布局（jsdom / 隐藏面板宽度为 0）时保留原视口判据。
+ */
+function useNarrowConversationContainer(
+  anchorRef: { current: HTMLElement | null },
+  enabled: boolean,
+): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const container = findConversationContainer(anchorRef.current);
+    if (!container) return;
+    let measuredNarrow = false;
+    let frame: number | undefined;
+    const readWidth = (width: number) => {
+      measuredNarrow = width > 0 && width <= REVEAL_NARROW_CONTAINER_MAX_WIDTH_PX;
+      setNarrow(measuredNarrow);
+    };
+    readWidth(container.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.borderBoxSize?.[0]?.inlineSize ??
+        entry?.contentRect.width ?? container.clientWidth;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      // 逐词包装会改变消息测高；不要在 ResizeObserver 投递期间改动时间线布局。
+      if ((width > 0 && width <= REVEAL_NARROW_CONTAINER_MAX_WIDTH_PX) !== measuredNarrow) {
+        frame = requestAnimationFrame(() => {
+          frame = undefined;
+          readWidth(width);
+        });
+      }
+    });
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [anchorRef, enabled]);
+  return enabled && narrow;
+}
 
 function useStreamingReveal(enabled: boolean) {
   const store = useContext(StoreContext);
@@ -1404,7 +1457,7 @@ const messageDefaultRemarkPlugins: PluggableList = Object.entries(defaultRemarkP
   },
 );
 
-function resolveMessageCodeTheme(
+export function resolveMessageCodeTheme(
   theme: Theme,
   codePreviewSettings: { lightTheme: BundledTheme; darkTheme: BundledTheme },
 ): BundledTheme {
@@ -1425,6 +1478,7 @@ function buildMessageStreamdownRenderKey(params: {
   fontSizePx: number;
   renderZCodeFileCitations?: boolean;
   sessionId?: string;
+  showLineNumbers: boolean;
   workspacePath?: string;
   workspaceIdentity?: string;
   workspaceRemoteSessionId?: string;
@@ -1437,6 +1491,7 @@ function buildMessageStreamdownRenderKey(params: {
     params.attachmentReaderEpoch ?? 0,
     params.codeBlockTheme,
     params.fontSizePx,
+    params.showLineNumbers ? "numbers" : "plain",
     params.wrapLongLines ? "wrap" : "scroll",
     params.renderZCodeFileCitations ? "citations" : "plain",
     params.workspacePath ?? "",
@@ -1814,6 +1869,7 @@ export const MessageResponse = memo(
     codePreviewSettings = DEFAULT_CODE_PREVIEW_SETTINGS,
     children,
   }: MessageResponseProps) => {
+    const revealAnchorRef = useRef<HTMLDivElement>(null);
     const wrapLongLines = forceCodeWrap || codePreviewSettings.wrapLongLines;
     const rawMarkdown = useMemo(() => extractCodeText(children), [children]);
     const renderStreaming = streaming;
@@ -1834,7 +1890,10 @@ export const MessageResponse = memo(
       [projectedCitationMarkdown],
     );
     const streamdownMode = resolveMessageStreamdownMode(renderStreaming);
-    const reveal = useStreamingReveal(renderStreaming && targetMarkdown.length <= REVEAL_MAX_CHARS);
+    const revealActive = renderStreaming && targetMarkdown.length <= REVEAL_MAX_CHARS;
+    const revealAllowed = useStreamingReveal(revealActive);
+    const narrowConversation = useNarrowConversationContainer(revealAnchorRef, revealActive);
+    const reveal = revealAllowed && !narrowConversation;
     // 逐词浮现：插件实例按消息挂一次，引用必须稳定——Streamdown 的 Block 比较器
     // 按引用比 rehypePlugins 数组，换引用会让所有块失效重解析。
     const revealState = useMemo(() => (reveal ? createStreamingRevealState() : null), [reveal]);
@@ -1906,6 +1965,7 @@ export const MessageResponse = memo(
           fontSizePx: codePreviewSettings.fontSizePx,
           renderZCodeFileCitations,
           sessionId,
+          showLineNumbers: codePreviewSettings.showLineNumbers,
           workspacePath,
           workspaceIdentity,
           workspaceRemoteSessionId,
@@ -1917,6 +1977,7 @@ export const MessageResponse = memo(
     }, [
       codeBlockTheme,
       codePreviewSettings.fontSizePx,
+      codePreviewSettings.showLineNumbers,
       wrapLongLines,
       forceCodeWrap,
       showExportActions,
@@ -2071,6 +2132,7 @@ export const MessageResponse = memo(
               fontSizePx={codePreviewSettings.fontSizePx}
               language={language}
               renderMermaid={!renderStreaming}
+              showLineNumbers={codePreviewSettings.showLineNumbers}
               theme={codeBlockTheme}
               appTheme={theme}
               wrapLongLines={wrapLongLines}
@@ -2099,6 +2161,7 @@ export const MessageResponse = memo(
       [
         codeBlockTheme,
         codePreviewSettings.fontSizePx,
+        codePreviewSettings.showLineNumbers,
         wrapLongLines,
         forceCodeWrap,
         showExportActions,
@@ -2116,50 +2179,52 @@ export const MessageResponse = memo(
     );
 
     return (
-      <MessageResponseMarkdownBoundary
-        className={fallbackClassName}
-        // 纯文本不需要图片内部地址和公式转义，但仍遵守流式文件引用的可见范围。
-        fallbackText={projectedCitationMarkdown}
-        resetKey={boundaryResetKey}
-        scope={boundaryScope}
-      >
-        <Streamdown
-          key={streamdownRenderKey}
-          className={responseClassName}
-          // Streamdown 自身是 memo，比较函数不看 components。app light/dark 切换时
-          // codeBlockTheme 只存在于自定义 code renderer 闭包里，若不改 key，当前 task 已挂载的
-          // markdown 代码块不会重新执行 renderer；切换 task 触发重建后才会恢复正确主题。
-          // Artifact reader/session 同样只存在于 img renderer 闭包里。权限上下文变化时必须重挂载
-          // markdown 子树，释放旧 blob URL，并确保后续读取只使用当前会话的 reader。
-          // 已结束消息之前也一直走 streaming mode，会触发 remend 对正文做“未闭合 markdown 补全”。
-          // 遇到 `./src/**/*` 这类代码片段时，remend 会误判成未闭合粗体并在末尾补出 `**`。
-          // 性能优化曾让长历史消息也启用 block streaming 模式复用分块缓存；虚拟滚动/懒渲染会
-          // 频繁重挂载历史消息，生产上遇到部分 markdown 会在 Streamdown 内部触发 React #185。
-          // 这里重新收敛为：只有真实流式输出走 streaming 解析，完成态一律 static。
-          mode={streamdownMode}
-          components={messageComponents}
-          parseIncompleteMarkdown={streaming}
-          // Streamdown 内置 code renderer 的 highlighted-body 会在代码高亮结果和 raw fallback
-          // 之间反复 setState，部分历史消息恢复时会触发 React #185。这里保留 markdown 解析能力，
-          // 但代码块改走本项目自己的稳定 CodeBlock 渲染器。
-          // 说明：这里继续关掉 Streamdown 默认链接行为，统一改由上面的自定义 a 渲染器接管。
-          // 这样工作区文件链接和 http/https 外链都能走我们自己的安全分流，其它协议仍保持不可点击。
-          linkSafety={messageLinkSafety}
-          plugins={reveal ? revealStreamdownPlugins : streamdownPlugins}
-          controls={showExportActions ? STREAMDOWN_CONTROLS : false}
-          // Streamdown 的 harden 插件会在自定义 a renderer 之前把 file:// 标成 [blocked]。
-          // 这里先把 file URI 规整成本地路径 href，让后续 resolveMarkdownFileLink 统一走预览/文件树打开逻辑。
-          rehypePlugins={messageRehypePluginsWithReveal}
-          remarkPlugins={messageRemarkPlugins}
-          // markdown 正文流式淡入会在重渲染时让历史文本整段重新闪烁。
-          // 这里保留 streaming 解析模式，但关闭 Streamdown 内置动画（它的样式表从未引入，且无封顶、
-          // 不能自适应调速）。正文逐词浮现由上面的 messageRehypePluginsWithReveal 负责。
-          animated={false}
-          isAnimating={false}
+      <div ref={revealAnchorRef} className="contents">
+        <MessageResponseMarkdownBoundary
+          className={fallbackClassName}
+          // 纯文本不需要图片内部地址和公式转义，但仍遵守流式文件引用的可见范围。
+          fallbackText={projectedCitationMarkdown}
+          resetKey={boundaryResetKey}
+          scope={boundaryScope}
         >
-          {targetMarkdown}
-        </Streamdown>
-      </MessageResponseMarkdownBoundary>
+          <Streamdown
+            key={streamdownRenderKey}
+            className={responseClassName}
+            // Streamdown 自身是 memo，比较函数不看 components。app light/dark 切换时
+            // codeBlockTheme 只存在于自定义 code renderer 闭包里，若不改 key，当前 task 已挂载的
+            // markdown 代码块不会重新执行 renderer；切换 task 触发重建后才会恢复正确主题。
+            // Artifact reader/session 同样只存在于 img renderer 闭包里。权限上下文变化时必须重挂载
+            // markdown 子树，释放旧 blob URL，并确保后续读取只使用当前会话的 reader。
+            // 已结束消息之前也一直走 streaming mode，会触发 remend 对正文做“未闭合 markdown 补全”。
+            // 遇到 `./src/**/*` 这类代码片段时，remend 会误判成未闭合粗体并在末尾补出 `**`。
+            // 性能优化曾让长历史消息也启用 block streaming 模式复用分块缓存；虚拟滚动/懒渲染会
+            // 频繁重挂载历史消息，生产上遇到部分 markdown 会在 Streamdown 内部触发 React #185。
+            // 这里重新收敛为：只有真实流式输出走 streaming 解析，完成态一律 static。
+            mode={streamdownMode}
+            components={messageComponents}
+            parseIncompleteMarkdown={streaming}
+            // Streamdown 内置 code renderer 的 highlighted-body 会在代码高亮结果和 raw fallback
+            // 之间反复 setState，部分历史消息恢复时会触发 React #185。这里保留 markdown 解析能力，
+            // 但代码块改走本项目自己的稳定 CodeBlock 渲染器。
+            // 说明：这里继续关掉 Streamdown 默认链接行为，统一改由上面的自定义 a 渲染器接管。
+            // 这样工作区文件链接和 http/https 外链都能走我们自己的安全分流，其它协议仍保持不可点击。
+            linkSafety={messageLinkSafety}
+            plugins={reveal ? revealStreamdownPlugins : streamdownPlugins}
+            controls={showExportActions ? STREAMDOWN_CONTROLS : false}
+            // Streamdown 的 harden 插件会在自定义 a renderer 之前把 file:// 标成 [blocked]。
+            // 这里先把 file URI 规整成本地路径 href，让后续 resolveMarkdownFileLink 统一走预览/文件树打开逻辑。
+            rehypePlugins={messageRehypePluginsWithReveal}
+            remarkPlugins={messageRemarkPlugins}
+            // markdown 正文流式淡入会在重渲染时让历史文本整段重新闪烁。
+            // 这里保留 streaming 解析模式，但关闭 Streamdown 内置动画（它的样式表从未引入，且无封顶、
+            // 不能自适应调速）。正文逐词浮现由上面的 messageRehypePluginsWithReveal 负责。
+            animated={false}
+            isAnimating={false}
+          >
+            {targetMarkdown}
+          </Streamdown>
+        </MessageResponseMarkdownBoundary>
+      </div>
     );
   },
   messageResponsePropsAreEqual,

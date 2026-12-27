@@ -243,10 +243,10 @@ describe("AIReqProjectSettings", () => {
   it("refresh button reloads projects through the AIReq context", async () => {
     const { source } = setup();
     await flush(4);
-    const readsBefore = vi.mocked(source.readWorkflow).mock.calls.length;
+    const readsBefore = vi.mocked(source.refreshProjects).mock.calls.length;
     await click(buttonByLabel(document.body, "刷新项目"));
     await flush(3);
-    expect(vi.mocked(source.readWorkflow).mock.calls.length).toBeGreaterThan(readsBefore);
+    expect(vi.mocked(source.refreshProjects).mock.calls.length).toBeGreaterThan(readsBefore);
   });
 
   it("without repository capability the editor only asks for the work directory", async () => {

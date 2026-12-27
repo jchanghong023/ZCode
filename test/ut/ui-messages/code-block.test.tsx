@@ -532,6 +532,43 @@ describe("MessageResponse 代码围栏集成", () => {
     }
   });
 
+  it("预览设置控制消息代码块行号，并在设置变化后更新当前正文", async () => {
+    const settings = {
+      lightTheme: "github-light" as const,
+      darkTheme: "github-dark" as const,
+      showLineNumbers: true,
+      wrapLongLines: false,
+      fontSizePx: 12,
+    };
+    const markdown = "```ts\nconst n = 1;\n```";
+    const { container, rerender, platform } = renderWithProviders(
+      <MessageResponse codePreviewSettings={settings}>
+        {markdown}
+      </MessageResponse>,
+    );
+    const filePre = async () => {
+      await flushAsync(8);
+      return (
+        container.querySelector("diffs-container")?.shadowRoot?.querySelector("pre[data-file]") ??
+        null
+      );
+    };
+    const numbered = await filePre();
+    expect(numbered).not.toBeNull();
+    expect(numbered?.hasAttribute("data-disable-line-numbers")).toBe(false);
+
+    rerender(
+      <Providers platform={platform}>
+        <MessageResponse codePreviewSettings={{ ...settings, showLineNumbers: false }}>
+          {markdown}
+        </MessageResponse>
+      </Providers>,
+    );
+    const unnumbered = await filePre();
+    expect(unnumbered).not.toBeNull();
+    expect(unnumbered?.hasAttribute("data-disable-line-numbers")).toBe(true);
+  });
+
   it("预览设置 wrapLongLines 开启时围栏换行按钮呈按下态", () => {
     const settings = {
       lightTheme: "github-light" as const,

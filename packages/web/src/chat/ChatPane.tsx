@@ -11,6 +11,7 @@ import {
   readConversationAttachment,
   useConversationAgentView,
   useReturnedConversationInputs,
+  useZCodeStoreWithDefault,
   type ConversationRowRenderContext,
 } from "@zcode/ui/web-chat-view";
 import { ChatLevelControl } from "./ChatLevelControl.js";
@@ -71,6 +72,11 @@ export function ChatPane({
     sessionId,
   );
   const { logEpoch } = conversation;
+  // 自由讨论嵌入工作台时读取同一份代码阅读偏好；独立渲染按默认设置兜底。
+  const codePreviewSettings = useZCodeStoreWithDefault(
+    (state) => state.codePreviewSettings,
+    DEFAULT_CODE_PREVIEW_SETTINGS,
+  );
   const rowContext = useMemo<ConversationRowRenderContext>(
     () => ({
       workspacePath,
@@ -79,7 +85,7 @@ export function ChatPane({
       sessionId: viewingChild ? undefined : sessionId,
       logEpoch: viewingChild ? undefined : logEpoch,
       theme,
-      codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
+      codePreviewSettings,
       messageStreamShowTodos: true,
       messageStreamShowReasoning: true,
       showPublishedFiles: true,
@@ -94,7 +100,16 @@ export function ChatPane({
               )
           : undefined,
     }),
-    [connection, workspacePath, workspaceIdentity, viewingChild, sessionId, logEpoch, theme],
+    [
+      connection,
+      workspacePath,
+      workspaceIdentity,
+      viewingChild,
+      sessionId,
+      logEpoch,
+      theme,
+      codePreviewSettings,
+    ],
   );
   const [error, setError] = useState("");
   const [switchingModel, setSwitchingModel] = useState(false);

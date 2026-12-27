@@ -1,9 +1,13 @@
+import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { dlopen, FFIType } from "bun:ffi";
-import { CommandError, commandFailure, errorCode, type CommandFailure, type Instance, type Status, type StopPolicy } from "./shared.js";
+import { readYellowHandoffStatus } from "../../aireq/handoff-sender.js";
+import { readPersistedRedHandoffStatus } from "../../aireq/zone-receiver.js";
+import { readDeploymentConfig } from "../options.js";
+import { CommandError, commandFailure, errorCode, type CommandFailure, type Instance, type RuntimeValues, type Status, type StopPolicy } from "./shared.js";
 
 const windows = process.platform === "win32";
 const limit = 256 * 1024;
@@ -209,14 +213,69 @@ async function request(target: Instance, operation: "status" | "stop", expected?
   } finally { socket.destroy(); }
 }
 
+async function readConfiguredCloud(target: Instance): Promise<RuntimeValues["cloud"] | undefined> {
+  try {
+    const deployment = await readDeploymentConfig(
+      ["--root", target.productRoot, ...(target.zone ? ["--zone", target.zone] : [])],
+      "offline", dirname(process.execPath),
+    );
+    return deployment.cloud;
+  } catch {
+    // 状态查询不初始化配置：缺失或损坏时省略已保存配置值，不猜测云龙模式。
+    return undefined;
+  }
+}
+
+async function readPersistedHandoff(target: Instance): Promise<unknown> {
+  if (!target.zone) return undefined;
+  const file = join(target.productRoot, target.zone, "aireq.sqlite");
+  try {
+    if (!(await lstat(file)).isFile()) return undefined;
+  } catch {
+    return undefined;
+  }
+  try {
+    const database = new Database(file, { readonly: true, strict: true });
+    try {
+      const records = {
+        get<T>(name: string): T | undefined {
+          const row = database.query<{ value: string }, [string]>(
+            "SELECT value FROM records WHERE name=?",
+          ).get(name);
+          return row ? JSON.parse(row.value) as T : undefined;
+        },
+        entries<T>(prefix: string): [string, T][] {
+          return database.query<{ name: string; value: string }, [string]>(
+            "SELECT name,value FROM records WHERE instr(name,?)=1",
+          ).all(prefix).map((row) => [row.name.slice(prefix.length), JSON.parse(row.value) as T]);
+        },
+      };
+      return target.zone === "yellow"
+        ? readYellowHandoffStatus(records)
+        : readPersistedRedHandoffStatus(records);
+    } finally {
+      database.close();
+    }
+  } catch {
+    // 只读打开现有数据库，不初始化或修复；缺失、损坏或被占用时省略旧交接记录。
+    return undefined;
+  }
+}
+
 export async function readStatus(target: Instance): Promise<Status> {
   const live = await request(target, "status");
   if (live) return live;
+  let status: Status = { state: "stopped", running: false };
   if (await privateDirectory(target, false)) {
     const failure = await load(target, "failure") as Status | undefined;
-    if (failure) return failure;
+    if (failure) status = failure;
   }
-  return { state: "stopped", running: false };
+  const [cloud, handoff] = await Promise.all([readConfiguredCloud(target), readPersistedHandoff(target)]);
+  return {
+    ...status,
+    ...(cloud === undefined ? {} : { configuredCloud: cloud }),
+    ...(handoff === undefined ? {} : { handoff }),
+  };
 }
 
 export function recordFailure(target: Instance, status: Status) {

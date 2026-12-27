@@ -19,7 +19,10 @@ import {
 import { setupChatChannelServer } from "../native/http-channel.js";
 import { getConnectionServices, registerAIReqConnection } from "./service.js";
 import { presenceIP } from "./presence.js";
-import { validateAIReqIdentity, withAIReqIdentity } from "./identity.js";
+import {
+  createAIReqConnectionEmployeeBinding, validateAIReqIdentity, withAIReqIdentity,
+  type AIReqConnectionEmployeeBinding,
+} from "./identity.js";
 import {
   assertAIReqEmployeeAllowed, isAIReqEmployeeAllowed, onSystemAllowlistChanged, readDirectoryEmployeeNumber,
 } from "./system-allowlist.js";
@@ -85,12 +88,12 @@ function setupAIReqChannelServer(
   socket: ISocket,
   services: ServiceCollection,
   identity: AIReqIdentity,
-  employeeNumber: string | undefined,
+  employee: AIReqConnectionEmployeeBinding,
   diagnostics: ConnectionDiagnostics,
   draining?: () => boolean,
 ) {
   const overrides = getConnectionServices(
-    services, identity, diagnostics.pageId, socket.onClose, employeeNumber,
+    services, identity, diagnostics.pageId, socket.onClose, employee,
   );
   // 项目读取复用 AIReq 的可信连接身份，防止 mention 投影越权读取他人的私有会话。
   const project = services.get(IProjectService);
@@ -260,9 +263,11 @@ export function createAIReqHttpServer(services: ServiceCollection, options: AIRe
     },
     open(ws, socket) {
       const { diagnostics, identity, ip, employeeNumber } = ws.data;
+      // 首次补录本人白名单工号只是资料更新；已绑定工号后改绑另一工号才断开旧连接。
+      const employee = createAIReqConnectionEmployeeBinding(employeeNumber);
       const checkAdmission = () => {
         if (isAIReqEmployeeAllowed(identity.employeeId) &&
-            readDirectoryEmployeeNumber(identity.employeeId) === employeeNumber) return true;
+            employee.sync(readDirectoryEmployeeNumber(identity.employeeId))) return true;
         logger.warn(undefined, "WebSocket failure", {
           ...diagnostics, stage: "admission", reason: "admission_revoked", closeCode: 4003,
         });
@@ -286,8 +291,8 @@ export function createAIReqHttpServer(services: ServiceCollection, options: AIRe
         listener.dispose();
         leavePresence?.();
       });
-      leavePresence = registerAIReqConnection(services, identity, ip, employeeNumber);
-      setupAIReqChannelServer(socket, services, identity, employeeNumber, diagnostics, options.isDraining);
+      leavePresence = registerAIReqConnection(services, identity, ip, employee.employeeNumber);
+      setupAIReqChannelServer(socket, services, identity, employee, diagnostics, options.isDraining);
     },
   });
 }

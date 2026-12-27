@@ -20,14 +20,15 @@ const port = Number(flag("--port", process.env.ZCODE_INTERNAL_WEB_PORT ?? "9332"
 const backendPort = Number(process.env.ZCODE_INTERNAL_WEB_API_PORT ?? 9334);
 const proxyToken = process.env.ZCODE_INTERNAL_WEB_PROXY_TOKEN;
 const backendHost = bindAddress === "0.0.0.0" ? "127.0.0.1" : bindAddress === "::" ? "::1" : bindAddress;
-process.env.AIREQ_WEB_MODE = flag("--mode", "development");
+const mode = flag("--mode", process.env.AIREQ_WEB_MODE ?? "development");
+process.env.AIREQ_WEB_MODE = mode;
 // The dev server only watches files inside its project directory, including workspace dependencies.
 process.chdir(repoRoot);
 
 const frontend = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  development: { hmr: true, allowedHosts: true },
+  development: mode === "production" ? false : { hmr: true, allowedHosts: true },
   routes: { "/": homepage, "/index.html": homepage },
   fetch: () => new Response("Not Found", { status: 404 }),
 });

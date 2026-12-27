@@ -62,9 +62,10 @@ export function AIReqWorkflowHelp({
       <DialogContent
         onCloseAutoFocus={(event) => {
           // 顶栏和设置页共用帮助弹窗，关闭时焦点回到本次打开它的按钮。
-          if (returnFocusRef?.current?.isConnected) {
+          const target = returnFocusRef?.current;
+          if (target?.isConnected) {
             event.preventDefault();
-            returnFocusRef.current.focus();
+            if (!target.closest("[hidden], [inert]")) target.focus();
           }
         }}
         className="max-h-[85dvh] max-w-2xl grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0"

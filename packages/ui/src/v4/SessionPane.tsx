@@ -201,6 +201,8 @@ export interface SessionPaneProps {
     snapshot: ConversationSnapshot;
     disabled: boolean;
   }) => ReactNode;
+  /** 向宿主投影当前会话快照，用于如独立评审排队/执行等已有状态展示。 */
+  onConversationSnapshot?: (snapshot: ConversationSnapshot | null) => void;
   composerInputPreview?: ConversationComposerProps["composerInputPreview"];
   onInputPreview?: ConversationComposerProps["onInputPreview"];
   composerTools?: ConversationComposerProps["composerTools"];
@@ -483,6 +485,7 @@ export function SessionPane({
   enableSlashAndAtPanels = true,
   conversationEmptyState,
   renderBeforeOmpSessionStatus,
+  onConversationSnapshot,
   composerInputPreview,
   onInputPreview,
   composerTools,
@@ -570,6 +573,14 @@ export function SessionPane({
   const [lease, setLease] = useSessionPaneLease(sessionId, layer);
   const state = useConversationProjection(lease);
   const snapshot = state.snapshot;
+  const onConversationSnapshotRef = useRef(onConversationSnapshot);
+  onConversationSnapshotRef.current = onConversationSnapshot;
+  useEffect(() => {
+    onConversationSnapshotRef.current?.(
+      snapshot && snapshot.sessionId === sessionId ? snapshot : null,
+    );
+  }, [sessionId, snapshot]);
+  useEffect(() => () => onConversationSnapshotRef.current?.(null), []);
   const historyEpoch = snapshot?.historyReset ? snapshot.logEpoch : undefined;
   const readOnlyReason = workspaceReadOnlyReason;
   // 草稿项目归属由 Composer owner 的 localStorage 草稿持有，不再从 session store 读第二份。
@@ -3515,7 +3526,6 @@ export function SessionPane({
         </div>
       ) : null}
       {!viewingSubagent &&
-      !sessionBoundInput &&
       !readOnly &&
       runtimeReady &&
       sessionId &&
@@ -3523,11 +3533,15 @@ export function SessionPane({
         <ConversationQueuePanel
           key="conversation-queue"
           queue={pendingGuideProjection?.visibleQueue ?? snapshot.queue}
-          onDeleteItem={handleDeleteQueueItem}
-          onReleaseEditLock={handleReleaseQueueItemEditLock}
-          onSendNow={handleSendQueuedNow}
-          onMoveItem={handleReorderQueueItem}
-          onResume={handleResumeQueue}
+          {...(sessionBoundInput
+            ? {}
+            : {
+                onDeleteItem: handleDeleteQueueItem,
+                onReleaseEditLock: handleReleaseQueueItemEditLock,
+                onSendNow: handleSendQueuedNow,
+                onMoveItem: handleReorderQueueItem,
+                onResume: handleResumeQueue,
+              })}
         />
       ) : null}
       {/* Bugfix: v4 权限/问答等待态只是 runtime 的阻塞交互，必须和 composer

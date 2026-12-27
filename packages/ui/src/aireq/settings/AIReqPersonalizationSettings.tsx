@@ -26,8 +26,10 @@ import {
 const agents = AIREQ_AGENT_ROLES.map((id) => ({ id, ...AIREQ_AGENT_DETAILS[id] }));
 
 export function AIReqPersonalizationSettings({
+  active = true,
   onDraftActionsChange,
 }: {
+  active?: boolean;
   onDraftActionsChange?: (actions: AIReqSettingsDraftActions | null) => void;
 }) {
   const source = useAIReqDataSource();
@@ -37,12 +39,14 @@ export function AIReqPersonalizationSettings({
         Agent 指令服务不可用，请检查连接后重新进入设置。
       </p>
     );
-  return <PersonalizationContent onDraftActionsChange={onDraftActionsChange} />;
+  return <PersonalizationContent active={active} onDraftActionsChange={onDraftActionsChange} />;
 }
 
 function PersonalizationContent({
+  active,
   onDraftActionsChange,
 }: {
+  active: boolean;
   onDraftActionsChange?: (actions: AIReqSettingsDraftActions | null) => void;
 }) {
   const source = useAIReqDataSource();
@@ -347,17 +351,19 @@ function PersonalizationContent({
           >
             {saving ? (zh ? "保存中…" : "Saving…") : zh ? "保存" : "Save"}
           </Button>
-          <AIReqDiscardDraftButton
-            size="lg"
-            disabled={!dirtyCount || saving || rereadPending}
-            description={
-              (zh ? "将还原以下 Agent 的未保存指令：" : "Revert unsaved instructions for: ") +
-              dirtyAgents.map((agent) => (zh ? agent.name : agent.nameEn)).join(zh ? "、" : ", ") +
-              (zh ? "，其余指令不变。" : ". Other instructions are unchanged.")
-            }
-            onDiscard={() => draftActions.current?.discard()}
-            focusAfterDiscard={agentSelectRef}
-          />
+          {active && (
+            <AIReqDiscardDraftButton
+              size="lg"
+              disabled={!dirtyCount || saving || rereadPending}
+              description={
+                (zh ? "将还原以下 Agent 的未保存指令：" : "Revert unsaved instructions for: ") +
+                dirtyAgents.map((agent) => (zh ? agent.name : agent.nameEn)).join(zh ? "、" : ", ") +
+                (zh ? "，其余指令不变。" : ". Other instructions are unchanged.")
+              }
+              onDiscard={() => draftActions.current?.discard()}
+              focusAfterDiscard={agentSelectRef}
+            />
+          )}
         </SettingsFormActions>
         {message && (
           <p

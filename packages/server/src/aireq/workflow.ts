@@ -421,6 +421,8 @@ export function acknowledgeBasis(input: AIReqAcknowledgeBasisInput): AIReqRequir
   const issue = requirementBasisIssue(basis, false);
   if (issue) throw businessRule(issue);
   const actor = getEmployeeId();
+  // 白名单账号和工号独立，不能由账号删首字符得到工号；确认时按当前白名单保存实际工号，无记录时沿用账号回退。
+  const employeeNumber = readDirectoryEmployeeNumber(actor);
   const key = `acknowledge-basis:${JSON.stringify([actor, operationId])}`;
   const fingerprint = digestValue([projectId, irId, basisId]);
   const prior = store.get<{ fingerprint: string; result: AIReqRequirementBasis }>(key);
@@ -433,11 +435,24 @@ export function acknowledgeBasis(input: AIReqAcknowledgeBasisInput): AIReqRequir
     return basis;
   }
   const at = Date.now();
-  const result = { ...basis, requiresAcknowledgement: false, acknowledgedBy: actor, acknowledgedAt: at };
+  const result = {
+    ...basis,
+    requiresAcknowledgement: false,
+    acknowledgedBy: employeeNumber ?? actor,
+    acknowledgedAt: at,
+  };
   const requirements = state.requirements.slice();
   requirements[index] = {
     ...row,
-    redBasis: { ...row.redBasis!, acknowledgement: { basisId, employeeId: actor, at } },
+    redBasis: {
+      ...row.redBasis!,
+      acknowledgement: {
+        basisId,
+        employeeId: actor,
+        ...(employeeNumber ? { employeeNumber } : {}),
+        at,
+      },
+    },
     revision: row.revision + 1,
   };
   commitWorkflowState({ ...state, requirements, revision: state.revision + 1 }, () =>

@@ -32,6 +32,74 @@ async function drawStroke(page: Page, canvas: Locator, y = 80) {
   await page.mouse.up();
 }
 
+async function drawCanvasStroke(
+  page: Page,
+  canvas: Locator,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+) {
+  const box = (await canvas.boundingBox())!;
+  const size = await canvas.evaluate((element: HTMLCanvasElement) => ({
+    width: element.width,
+    height: element.height,
+  }));
+  const toPagePoint = (point: { x: number; y: number }) => ({
+    x: box.x + (point.x * box.width) / size.width,
+    y: box.y + (point.y * box.height) / size.height,
+  });
+  const start = toPagePoint(from);
+  const end = toPagePoint(to);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y);
+  await page.mouse.up();
+}
+
+async function pasteSolidImage(
+  canvas: Locator,
+  width: number,
+  height: number,
+  color: string,
+) {
+  await canvas.evaluate(
+    async (element: HTMLCanvasElement, options) => {
+      const doc = element.ownerDocument;
+      const win = doc.defaultView!;
+      const source = doc.createElement("canvas");
+      source.width = options.width;
+      source.height = options.height;
+      const sourceContext = source.getContext("2d")!;
+      sourceContext.fillStyle = options.color;
+      sourceContext.fillRect(0, 0, options.width, options.height);
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        source.toBlob(
+          (value) => (value ? resolve(value) : reject(new Error("无法生成背景图片"))),
+          "image/png",
+        );
+      });
+      const clipboard = new win.DataTransfer();
+      clipboard.items.add(new win.File([blob], "background.png", { type: "image/png" }));
+      doc.dispatchEvent(
+        new win.ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: clipboard,
+        }),
+      );
+    },
+    { width, height, color },
+  );
+}
+
+const pixelAt = (canvas: Locator, x: number, y: number) =>
+  canvas.evaluate(
+    (element: HTMLCanvasElement, point) =>
+      Array.from(
+        element.getContext("2d")!.getImageData(point.x, point.y, 1, 1).data,
+      ),
+    { x, y },
+  );
+
 for (const [width, height] of [
   [1100, 700],
   [1440, 900],
@@ -154,6 +222,65 @@ for (const [width, height] of [
     await expect(reopened.dialog).toBeHidden();
   });
 }
+
+test("Sketch 粘贴图片后擦除仅移除标注，撤销恢复标注，导出保留底图", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const { workspace } = await openComposer(page);
+  const { dialog, board, canvas } = await openBoard(page, workspace);
+  const background = [20, 140, 90, 255];
+  const red = [239, 68, 68, 255];
+  await pasteSolidImage(canvas, 600, 360, "rgb(20, 140, 90)");
+  await expect
+    .poll(() => canvas.evaluate((element: HTMLCanvasElement) => [element.width, element.height]))
+    .toEqual([600, 360]);
+  expect(await pixelAt(canvas, 140, 150)).toEqual(background);
+
+  await board.getByRole("button", exact("红色")).click();
+  await board.getByRole("button", exact("粗画笔")).click();
+  await drawCanvasStroke(page, canvas, { x: 100, y: 150 }, { x: 260, y: 150 });
+  expect(await pixelAt(canvas, 140, 150)).toEqual(red);
+  expect(await pixelAt(canvas, 240, 150)).toEqual(red);
+
+  const eraser = board.getByRole("button", exact("白色橡皮擦"));
+  await eraser.click();
+  await expect(eraser).toHaveAttribute("aria-pressed", "true");
+  await drawCanvasStroke(page, canvas, { x: 100, y: 150 }, { x: 180, y: 150 });
+  expect(await pixelAt(canvas, 140, 150)).toEqual(background);
+  expect(await pixelAt(canvas, 240, 150)).toEqual(red);
+
+  await board.getByRole("button", exact("撤销")).click();
+  await expect.poll(() => pixelAt(canvas, 140, 150)).toEqual(red);
+  expect(await pixelAt(canvas, 240, 150)).toEqual(red);
+
+  await drawCanvasStroke(page, canvas, { x: 100, y: 150 }, { x: 180, y: 150 });
+  expect(await pixelAt(canvas, 140, 150)).toEqual(background);
+  expect(await pixelAt(canvas, 240, 150)).toEqual(red);
+
+  await board.getByRole("button", exact("添加附件")).click();
+  await expect(dialog).toBeHidden();
+  const attachment = workspace.getByAltText(/^sketch-\d+\.png$/);
+  await expect(attachment).toHaveCount(1);
+  const exported = await attachment.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const copy = document.createElement("canvas");
+    copy.width = image.naturalWidth;
+    copy.height = image.naturalHeight;
+    const copyContext = copy.getContext("2d")!;
+    copyContext.drawImage(image, 0, 0);
+    return {
+      width: copy.width,
+      height: copy.height,
+      erased: Array.from(copyContext.getImageData(140, 150, 1, 1).data),
+      annotation: Array.from(copyContext.getImageData(240, 150, 1, 1).data),
+    };
+  });
+  expect(exported).toEqual({
+    width: 600,
+    height: 360,
+    erased: background,
+    annotation: red,
+  });
+});
 
 test("Sketch 附件槽已满时真实添加被拒，原笔迹可继续编辑", async ({ page }) => {
   const { workspace, composer } = await openComposer(page);

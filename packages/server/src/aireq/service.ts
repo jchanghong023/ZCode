@@ -33,7 +33,10 @@ import {
   type AIReqRestoreDocumentInput,
 } from "@zcode/services/aireq";
 import { AIReqNativeBusiness } from "./native-business.js";
-import { withAIReqIdentity, validateAIReqIdentity, currentIdentity } from "./identity.js";
+import {
+  withAIReqIdentity, validateAIReqIdentity, currentIdentity,
+  createAIReqConnectionEmployeeBinding, type AIReqConnectionEmployeeBinding,
+} from "./identity.js";
 import { AIREQ_BACKEND } from "./backend.js";
 import {
   readWorkflowState,
@@ -685,16 +688,22 @@ export function getConnectionServices(
   identity: AIReqIdentity,
   pageId?: string,
   onClose?: (listener: () => void) => unknown,
-  employeeNumber = readDirectoryEmployeeNumber(identity.employeeId),
+  employeeOrNumber?: string | AIReqConnectionEmployeeBinding,
 ): Map<string, unknown> {
   const fixed = Object.freeze(validateAIReqIdentity(identity));
+  const employee =
+    typeof employeeOrNumber === "object"
+      ? employeeOrNumber
+      : createAIReqConnectionEmployeeBinding(
+          employeeOrNumber ?? readDirectoryEmployeeNumber(identity.employeeId),
+        );
   const native = services.get(IZCodeAgentService);
   const business = remoteOwners.get(services.get(AIReqDescriptor));
   if (!business) throw new Error("AIReq共享业务owner尚未装配。");
-  const page = business.bindCataloguePage(fixed, pageId, onClose, employeeNumber);
+  const page = business.bindCataloguePage(fixed, pageId, onClose, employee.employeeNumber);
   const assertCurrentEmployee = () => {
     // 关闭通知送达前，不允许旧门面按同账号的新工号访问业务数据。
-    if (readDirectoryEmployeeNumber(fixed.employeeId) !== employeeNumber)
+    if (!employee.sync(readDirectoryEmployeeNumber(fixed.employeeId)))
       throw businessRule("连接身份已变化，请重新进入工作区。");
   };
   const facade = new Proxy(native, {

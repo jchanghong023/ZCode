@@ -278,6 +278,7 @@ SOFTWARE.
         <button
           class="color-btn"
           data-color="#ffffff"
+          data-eraser="true"
           style="background: #fff"
           title="白色（橡皮擦）"
           aria-label="白色橡皮擦"
@@ -362,6 +363,11 @@ SOFTWARE.
         "use strict";
         var canvas = document.getElementById("canvas");
         var ctx = canvas.getContext("2d");
+        // 修复原因：底色与标注分层保存和合成，擦除只移除标注，露出下方粘贴的图片。
+        var baseCanvas = document.createElement("canvas");
+        var baseCtx = baseCanvas.getContext("2d");
+        var inkCanvas = document.createElement("canvas");
+        var inkCtx = inkCanvas.getContext("2d");
         var status = document.getElementById("status");
         var sendButton = document.getElementById("sendButton");
         var cancelButton = document.getElementById("cancelButton");
@@ -389,6 +395,7 @@ SOFTWARE.
         let panY = 0;
         var brushSize = 4;
         var brushColor = "#000000";
+        var erasing = false;
         var drawing = false;
         var resizing = false;
         var restoring = false;
@@ -498,14 +505,35 @@ SOFTWARE.
           updateView();
         });
 
-        function whiteBackground() {
-          ctx.fillStyle = "#fff";
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        function fillBaseWhite() {
+          baseCtx.fillStyle = "#fff";
+          baseCtx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);
+        }
+
+        function renderCanvas() {
+          if (canvas.width !== baseCanvas.width || canvas.height !== baseCanvas.height) {
+            canvas.width = baseCanvas.width;
+            canvas.height = baseCanvas.height;
+          }
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(baseCanvas, 0, 0);
+          ctx.drawImage(inkCanvas, 0, 0);
+        }
+
+        function sameDrawingState(a, b) {
+          return (
+            a.width === b.width &&
+            a.height === b.height &&
+            a.base === b.base &&
+            a.ink === b.ink
+          );
         }
 
         function saveState() {
+          renderCanvas();
           states.push({
-            data: canvas.toDataURL("image/png"),
+            base: baseCanvas.toDataURL("image/png"),
+            ink: inkCanvas.toDataURL("image/png"),
             width: canvas.width,
             height: canvas.height,
           });
@@ -522,9 +550,11 @@ SOFTWARE.
           if (busy() || resizing) return;
           pasteGeneration++;
           drawing = false;
-          canvas.width = initialWidth;
-          canvas.height = initialHeight;
-          whiteBackground();
+          baseCanvas.width = initialWidth;
+          baseCanvas.height = initialHeight;
+          inkCanvas.width = initialWidth;
+          inkCanvas.height = initialHeight;
+          fillBaseWhite();
           saveState();
           fitCanvas();
         }
@@ -534,20 +564,37 @@ SOFTWARE.
           drawing = false;
           restoring = true;
           var previous = states[states.length - 2];
-          var image = new Image();
-          image.onload = function () {
-            canvas.width = previous.width;
-            canvas.height = previous.height;
-            ctx.drawImage(image, 0, 0);
+          var baseImage = new Image();
+          var inkImage = new Image();
+          var loaded = 0;
+          var settled = false;
+          function restore() {
+            if (settled) return;
+            if (++loaded < 2) return;
+            settled = true;
+            baseCanvas.width = previous.width;
+            baseCanvas.height = previous.height;
+            baseCtx.drawImage(baseImage, 0, 0);
+            inkCanvas.width = previous.width;
+            inkCanvas.height = previous.height;
+            inkCtx.drawImage(inkImage, 0, 0);
+            renderCanvas();
             states.pop();
             restoring = false;
             fitCanvas();
-          };
-          image.onerror = function () {
+          }
+          function fail() {
+            if (settled) return;
+            settled = true;
             restoring = false;
             setStatus("error", "撤销时无法恢复图像。当前绘图保持不变。");
-          };
-          image.src = previous.data;
+          }
+          baseImage.onload = restore;
+          inkImage.onload = restore;
+          baseImage.onerror = fail;
+          inkImage.onerror = fail;
+          baseImage.src = previous.base;
+          inkImage.src = previous.ink;
         }
 
         function getPos(event) {
@@ -583,10 +630,14 @@ SOFTWARE.
             var pos = getPos(event);
             lastX = pos.x;
             lastY = pos.y;
-            ctx.beginPath();
-            ctx.arc(pos.x, pos.y, brushSize / 2, 0, Math.PI * 2);
-            ctx.fillStyle = brushColor;
-            ctx.fill();
+            inkCtx.save();
+            inkCtx.globalCompositeOperation = erasing ? "destination-out" : "source-over";
+            inkCtx.beginPath();
+            inkCtx.arc(pos.x, pos.y, brushSize / 2, 0, Math.PI * 2);
+            inkCtx.fillStyle = erasing ? "#000" : brushColor;
+            inkCtx.fill();
+            inkCtx.restore();
+            renderCanvas();
           }
         });
         viewport.addEventListener("pointermove", function (event) {
@@ -601,14 +652,18 @@ SOFTWARE.
           }
           if (!drawing) return;
           var pos = getPos(event);
-          ctx.beginPath();
-          ctx.moveTo(lastX, lastY);
-          ctx.lineTo(pos.x, pos.y);
-          ctx.strokeStyle = brushColor;
-          ctx.lineWidth = brushSize;
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
-          ctx.stroke();
+          inkCtx.save();
+          inkCtx.globalCompositeOperation = erasing ? "destination-out" : "source-over";
+          inkCtx.beginPath();
+          inkCtx.moveTo(lastX, lastY);
+          inkCtx.lineTo(pos.x, pos.y);
+          inkCtx.strokeStyle = erasing ? "#000" : brushColor;
+          inkCtx.lineWidth = brushSize;
+          inkCtx.lineCap = "round";
+          inkCtx.lineJoin = "round";
+          inkCtx.stroke();
+          inkCtx.restore();
+          renderCanvas();
           lastX = pos.x;
           lastY = pos.y;
         });
@@ -654,6 +709,7 @@ SOFTWARE.
           brushSize = parseInt(button.getAttribute("data-size"), 10);
         });
         bindChoices(".color-btn", function (button) {
+          erasing = button.hasAttribute("data-eraser");
           brushColor = button.getAttribute("data-color");
         });
 
@@ -703,7 +759,7 @@ SOFTWARE.
           finishStroke();
           pasteGeneration++;
           // iframe 持有实际画布和撤销历史，父层不能用焦点位置推断是否能直接退出。
-          if (states.at(-1).data === initialDrawing) {
+          if (sameDrawingState(states.at(-1), initialDrawing)) {
             transport("cancel", "");
             return;
           }
@@ -794,10 +850,14 @@ SOFTWARE.
             if (generation !== pasteGeneration || busy() || resizing) return;
             finishStroke();
             var scale = Math.min(DEFAULT_WIDTH / image.width, DEFAULT_HEIGHT / image.height, 1);
-            canvas.width = Math.max(1, Math.round(image.width * scale));
-            canvas.height = Math.max(1, Math.round(image.height * scale));
-            whiteBackground();
-            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+            var width = Math.max(1, Math.round(image.width * scale));
+            var height = Math.max(1, Math.round(image.height * scale));
+            baseCanvas.width = width;
+            baseCanvas.height = height;
+            inkCanvas.width = width;
+            inkCanvas.height = height;
+            fillBaseWhite();
+            baseCtx.drawImage(image, 0, 0, width, height);
             saveState();
             fitCanvas();
           };
@@ -839,12 +899,24 @@ SOFTWARE.
         resizeHandle.addEventListener("focus", function () {
           if (resizeHandle.matches(":focus-visible")) revealResizeHandle();
         });
+        function captureLayers() {
+          return {
+            base: baseCtx.getImageData(0, 0, baseCanvas.width, baseCanvas.height),
+            ink: inkCtx.getImageData(0, 0, inkCanvas.width, inkCanvas.height),
+          };
+        }
         // 修复原因：二维手柄原来仅支持拖动；键盘与鼠标共用尺寸边界、像素保留及撤销路径。
-        function resizeCanvas(width, height, imageData) {
-          canvas.width = Math.max(200, Math.round(width));
-          canvas.height = Math.max(150, Math.round(height));
-          whiteBackground();
-          ctx.putImageData(imageData, 0, 0);
+        function resizeCanvas(width, height, layers) {
+          var nextWidth = Math.max(200, Math.round(width));
+          var nextHeight = Math.max(150, Math.round(height));
+          baseCanvas.width = nextWidth;
+          baseCanvas.height = nextHeight;
+          fillBaseWhite();
+          baseCtx.putImageData(layers.base, 0, 0);
+          inkCanvas.width = nextWidth;
+          inkCanvas.height = nextHeight;
+          inkCtx.putImageData(layers.ink, 0, 0);
+          renderCanvas();
           updateView();
         }
         resizeHandle.addEventListener("keydown", function (event) {
@@ -874,7 +946,7 @@ SOFTWARE.
             (event.key === "ArrowDown" ? step : event.key === "ArrowUp" ? -step : 0);
           if (Math.max(200, width) === canvas.width && Math.max(150, height) === canvas.height)
             return;
-          resizeCanvas(width, height, ctx.getImageData(0, 0, canvas.width, canvas.height));
+          resizeCanvas(width, height, captureLayers());
           revealResizeHandle();
           saveState();
         });
@@ -892,13 +964,13 @@ SOFTWARE.
           const startY = event.clientY;
           const startWidth = canvas.width;
           const startHeight = canvas.height;
-          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const layers = captureLayers();
           function move(moveEvent) {
             if (moveEvent.pointerId !== resizeId) return;
             resizeCanvas(
               startWidth + (moveEvent.clientX - startX) / zoom,
               startHeight + (moveEvent.clientY - startY) / zoom,
-              imageData,
+              layers,
             );
           }
           function finishResize(finishEvent) {
@@ -918,12 +990,21 @@ SOFTWARE.
           resizeHandle.addEventListener("lostpointercapture", finishResize);
         });
 
+        baseCanvas.width = initialWidth;
+        baseCanvas.height = initialHeight;
+        inkCanvas.width = initialWidth;
+        inkCanvas.height = initialHeight;
+        fillBaseWhite();
         canvas.width = initialWidth;
         canvas.height = initialHeight;
         updateView();
-        whiteBackground();
         saveState();
-        initialDrawing = states[0].data;
+        initialDrawing = {
+          width: states[0].width,
+          height: states[0].height,
+          base: states[0].base,
+          ink: states[0].ink,
+        };
       })();
     </script>
   </body>

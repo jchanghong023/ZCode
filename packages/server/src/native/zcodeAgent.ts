@@ -315,6 +315,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           getNativeBinding: AIReqNativeBridge["getNativeBinding"];
           getDiscussionSkillDirectory: AIReqNativeBridge["getDiscussionSkillDirectory"];
           getDiscussionWorkspace: AIReqNativeBridge["getDiscussionWorkspace"];
+          getSkillWorkspace: AIReqNativeBridge["getSkillWorkspace"];
           captureNativeReadPermission: AIReqNativeBridge["captureNativeReadPermission"];
           recentDiscussionTarget: AIReqNativeBridge["recentDiscussionTarget"];
           isPublishedNativeSession(sessionId: string): boolean;
@@ -2128,11 +2129,16 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     session: SessionRecord,
     envelope: CommandEnvelope,
     discussionSkills?: readonly SkillSummary[],
+    publishedSkills?: readonly SkillSummary[],
   ): CommandAck {
     const rejection = this.textExecutionRejection(session, envelope);
     if (rejection) return rejection;
     const payload = envelope.payload as TextSubmission;
-    const parsed = this.parseConversationInput(payload.text, session.skills, discussionSkills);
+    const parsed = this.parseConversationInput(
+      payload.text,
+      publishedSkills ?? session.skills,
+      discussionSkills,
+    );
     if (parsed.kind === "rejected")
       return this.reject(
         envelope,
@@ -2142,8 +2148,13 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       );
     if (!payload.text.trim() && !payload.attachments?.length)
       return this.reject(envelope, session, "fault.command.emptyInput", "请输入要发送的消息。");
-    // 自由讨论与 Chat 的运行中回合不是外部写者占用；按空闲快照提交的后到输入走跟进队列。
-    if (session.activeTurn && !payload.streamingBehavior && !this.standalone)
+    // 评审回合不消费引导；普通聊天即使未显式选择投递，也按随后运行的排队项接纳。
+    if (
+      session.activeTurn &&
+      !payload.streamingBehavior &&
+      !this.standalone &&
+      !session.activeTurn.documentReview
+    )
       return this.reject(
         envelope,
         session,
@@ -2236,6 +2247,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     directory?: string,
     directorySkills?: SkillSummary[],
     discussionSkills?: readonly SkillSummary[],
+    publishedSkills?: readonly SkillSummary[],
   ): CommandAck {
     if (envelope.type === "createSession") {
       return this.createSessionInternal(envelope, directory, directorySkills);
@@ -2251,7 +2263,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       this.business?.assertNativeWritable(session.sessionId);
     switch (envelope.type) {
       case "sendText":
-        return this.sendTextInternal(session, envelope, discussionSkills);
+        return this.sendTextInternal(session, envelope, discussionSkills, publishedSkills);
       case "acknowledgeReturnedInputs": {
         const actor = this.actorKey();
         const returned = session.returnedInputs?.get(actor);
@@ -3218,6 +3230,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       if (envelope.type === "switchModelConfig" || envelope.type === "switchRoleModels")
         return this.applyModelCommand(envelope, requestWorkspace, replay, remember);
       let discussionSkills: readonly SkillSummary[] | undefined;
+      let publishedSkills: readonly SkillSummary[] | undefined;
       if (
         this.business &&
         envelope.sessionId &&
@@ -3230,6 +3243,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           workspace: requestWorkspace,
           allowSeed: false,
         });
+        publishedSkills = this.currentPublishedSkills(session);
         discussionSkills = await this.readDiscussionCommandSkills(session.sessionId);
       }
       if (envelope.type === "renameSession" && envelope.sessionId) {
@@ -3338,6 +3352,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
               directory,
               directorySkills,
               discussionSkills,
+              publishedSkills,
             ),
           );
         };
@@ -3702,6 +3717,22 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       .filter((skill) => skill.enabled && skill.body.trim().length > 0);
   }
 
+  // 业务讨论的引用目录、命令目录与 /skill: 执行都读取当前目录，而不是创建会话时的快照。
+  private currentPublishedSkills(session: SessionRecord): SkillSummary[] {
+    const workspacePath =
+      this.business?.getDiscussionWorkspace(session.sessionId)?.path ??
+      session.workspaceRef.workspacePath;
+    return this.readEnabledSkills(workspacePath);
+  }
+
+  private mergeBusinessSkills(
+    nativeSkills: readonly SkillSummary[],
+    publishedSkills: readonly SkillSummary[],
+  ): SkillSummary[] {
+    const names = new Set(nativeSkills.map(({ name }) => name));
+    return [...nativeSkills, ...publishedSkills.filter(({ name }) => !names.has(name))];
+  }
+
   private skillReferences(
     skills: readonly SkillSummary[],
   ): AR<IZCodeAgentService["getSkillReferenceCatalog"]>["skills"] {
@@ -3732,6 +3763,17 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     });
     // 会话归属仍由业务 owner 校验，不能只核对 workspace。
     this.business?.getNativeBinding(session.sessionId);
+    if (this.business) {
+      const nativeSkills = await this.readDiscussionCommandSkills(session.sessionId);
+      if (!this.business.captureNativeReadPermission(session.sessionId)())
+        throw this.sessionUnavailable();
+      return {
+        authority: "session",
+        skills: this.skillReferences(
+          this.mergeBusinessSkills(nativeSkills, this.currentPublishedSkills(session)),
+        ),
+      };
+    }
     return { authority: "session", skills: this.skillReferences(session.skills) };
   }
 
@@ -3766,8 +3808,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         const nativeSkills = await this.readDiscussionCommandSkills(session.sessionId);
         if (!this.business.captureNativeReadPermission(session.sessionId)())
           throw this.sessionUnavailable();
-        // 保留已发布技能的冻结快照；同名候选优先匹配实际 OMP 会话。
-        skills = [...nativeSkills, ...skills];
+        // 与 /skill: 执行和 $ 引用目录一致：读取当前项目 OMP 目录与当前已发布技能。
+        skills = this.mergeBusinessSkills(nativeSkills, this.currentPublishedSkills(session));
       }
       return { commands: this.skillCommands(skills) };
     }
@@ -3808,7 +3850,15 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     if (this.standalone) {
       return this.production.engine.skills(await this.resolveChatMentionDirectory(workspace));
     }
-    return this.readEnabledSkills(workspace.workspacePath);
+    const scope = this.business?.getSkillWorkspace?.({
+      workspacePath: workspace.workspacePath,
+      ...(workspace.workspaceIdentity ? { workspaceIdentity: workspace.workspaceIdentity } : {}),
+    });
+    if (!scope) throw this.sessionUnavailable();
+    const nativeSkills = scope.directory
+      ? ((await this.discoverCommandSkills(scope.directory)) ?? [])
+      : [];
+    return this.mergeBusinessSkills(nativeSkills, this.readEnabledSkills(scope.workspacePath));
   }
 
   private skillCommands(skills: readonly SkillSummary[]): ConversationCommandCatalogEntry[] {

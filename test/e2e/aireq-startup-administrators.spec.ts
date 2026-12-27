@@ -36,6 +36,8 @@ test("启动追加管理员可管理白名单和项目角色，未配置的另�
   const sheet = book.addWorksheet("追加管理员验收人员");
   sheet.addRow(["账号", "工号", "中文名", "英文名", "昵称", "部门"]);
   sheet.addRow(["g76543211", "76543211", "追加授权验收成员", "Startup Member", "", "验收"]);
+  // 首次导入包含操作者本人：补录工号只算资料更新，不能断开当前管理员连接。
+  sheet.addRow([appendedAdministrator, "76543210", "追加管理员验收", "Startup Admin", "", "验收"]);
   await page.getByRole("button", exact("导入 XLSX")).click();
   const importing = page.getByRole("dialog", exact("导入 XLSX"));
   await importing.getByLabel("成员表文件").setInputFiles({
@@ -45,6 +47,10 @@ test("启动追加管理员可管理白名单和项目角色，未配置的另�
   });
   await importing.getByRole("button", exact("合并导入")).click();
   await expect(importing).toBeHidden();
+  await expect(page.getByText("名单已导入。", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "工号与界面菜单，追加管理员验收 76543210", exact: true }),
+  ).toBeVisible();
   await page.getByRole("textbox", exact("搜索白名单")).fill("76543211");
   await expect(page.getByRole("row").filter({ hasText: "追加授权验收成员" })).toBeVisible();
 

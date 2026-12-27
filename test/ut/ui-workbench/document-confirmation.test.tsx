@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { render } from "../support/render.js";
 import { AIReqDocumentConfirmation } from "../../../packages/ui/src/aireq/documents/AIReqDocumentConfirmation.js";
@@ -286,6 +287,54 @@ describe("AIReqDocumentConfirmation", () => {
     await flush(3);
     expect(s.focusVersion).toHaveBeenCalled();
     expect(buttonByLabel(document.body, "检查定版条件")).toBeTruthy();
+  });
+
+  it("focuses cancel when a recheck passes instead of leaving focus on the confirm action", async () => {
+    const pending = deferred<AIReqDocumentValidation>();
+    const validateVersion = vi.fn()
+      .mockResolvedValueOnce(
+        passingValidation({
+          issues: [{ kind: "missing", path: SPEC_PATH, reason: "文件不存在" }],
+        }),
+      )
+      .mockReturnValueOnce(pending.promise);
+    setup({ validateVersion });
+    await click(buttonByLabel(document.body, "检查定版条件"));
+    await flush(3);
+    const recheck = buttonByLabel(document.body, "重新检查");
+    act(() => recheck.focus());
+    await click(recheck);
+    pending.resolve(passingValidation());
+    await flush(3);
+    expect(buttonByLabel(document.body, "确认需求 V4 定版（1 个文件）")).toBeTruthy();
+    expect(document.activeElement).toBe(buttonByLabel(document.body, "取消"));
+  });
+
+  it("does not steal focus moved away while a recheck is in flight", async () => {
+    const pending = deferred<AIReqDocumentValidation>();
+    const validateVersion = vi.fn()
+      .mockResolvedValueOnce(
+        passingValidation({
+          issues: [{ kind: "missing", path: SPEC_PATH, reason: "文件不存在" }],
+        }),
+      )
+      .mockReturnValueOnce(pending.promise);
+    setup({ validateVersion });
+    await click(buttonByLabel(document.body, "检查定版条件"));
+    await flush(3);
+    const recheck = buttonByLabel(document.body, "重新检查");
+    act(() => recheck.focus());
+    await click(recheck);
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    try {
+      act(() => elsewhere.focus());
+      pending.resolve(passingValidation());
+      await flush(3);
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
   });
 
   it("ignores a second dismiss-triggered check while a confirm is in flight", async () => {

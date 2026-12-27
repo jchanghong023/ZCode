@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signIn } from "./aireq-discussion-browser.ts";
+import { openProject, signIn } from "./aireq-discussion-browser.ts";
+import { e2eWebOrigin } from "./runtime.ts";
 
 const entry = "aireq-entry";
 const accountField = (page: Page) =>
@@ -59,6 +60,61 @@ test("同源跨标签记住账号，换号与退出同步结束旧身份且新�
   await fourth.goto("/");
   await expect(fourth.getByTestId(entry)).toBeVisible();
   await expect(accountField(fourth)).toHaveValue("");
+});
+
+test("跨标签换号或退出清理旧需求定位，未登录的显式分享链接仍可进入", async ({
+  page,
+  context,
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const title = "按需求域筛选需求列表";
+  const irId = "IR20990101000001";
+  await page.goto("/");
+  await signIn(page, "a00000001");
+  await openProject(page, "协作平台开发");
+  await page.getByRole("button", { name: `讨论需求 · ${title}`, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`[?&]aireqIr=${irId}(?:&|$)`));
+  await expect(page.getByTestId("aireq-agent-workspace")).toBeVisible();
+  const shared = new URL(page.url());
+
+  // 标签 B 换号：A 跟随新身份，但旧需求地址不能被新账号当成分享链接打开。
+  const second = await context.newPage();
+  await second.goto("/");
+  await expect(projectPicker(second)).toBeVisible();
+  await operatorMenu(second).click();
+  await second.getByRole("menuitem", { name: "切换账号", exact: true }).click();
+  await signIn(second, "a00000002");
+  await expect(operatorMenu(second)).toContainText("00000002");
+  await expect(operatorMenu(page)).toContainText("00000002");
+  await expect(page).not.toHaveURL(/aireqIr=/);
+  await expect(page.getByTestId("aireq-project-progress")).toBeVisible();
+
+  // 再次进入需求讨论后由 B 退出：A 回到入口，地址同样不保留旧对象定位。
+  await openProject(page, "协作平台开发");
+  await page.getByRole("button", { name: `讨论需求 · ${title}`, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`[?&]aireqIr=${irId}(?:&|$)`));
+  await operatorMenu(second).click();
+  await second.getByRole("menuitem", { name: "切换账号", exact: true }).click();
+  await expect(page.getByTestId(entry)).toBeVisible();
+  await expect(page).not.toHaveURL(/aireqIr=/);
+
+  // 未登录时主动打开的显式分享链接仍按目标需求进入工作台。
+  const anonymousContext = await browser.newContext({
+    baseURL: e2eWebOrigin("yellow"),
+    locale: "zh-CN",
+  });
+  try {
+    const share = await anonymousContext.newPage();
+    await share.goto(shared.href);
+    await expect(share.getByTestId(entry)).toBeVisible();
+    await expect(share).toHaveURL(new RegExp(`[?&]aireqIr=${irId}(?:&|$)`));
+    await signIn(share, "a00000001");
+    await expect(share.getByRole("button", { name: "返回需求共创", exact: true })).toBeVisible();
+    await expect(share).toHaveURL(new RegExp(`[?&]aireqIr=${irId}(?:&|$)`));
+  } finally {
+    await anonymousContext.close();
+  }
 });
 
 test("同源带入的账号每次进入都重新核对名单，被拒账号可原地换成准入账号", async ({
