@@ -2,7 +2,7 @@
 
 ## REMOVED Requirements
 
-所有条款仅描述被删除的个人产品。AIReq 仍消费的聊天与工具能力归 `aireq-conversation`，不继承个人入口、移动端或 TUI 互通。归档时移除不再拥有任何需求的 `web-agent-chat` 能力及其主规格，不让旧 Purpose 继续承诺个人产品。
+以下需求均随个人产品移除。归档时删除 `web-agent-chat` 能力及其主规格（含 Purpose）。AIReq 保留的聊天与工具能力归 `aireq-conversation`，不含个人入口、移动端或 TUI 互通。
 
 ### Requirement: 个人聊天与 TUI 历史的原生工具记录
 

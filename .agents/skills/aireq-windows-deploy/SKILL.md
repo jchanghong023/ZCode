@@ -12,7 +12,7 @@ description: 从当前本地源码构建并安装部署或升级 Windows x64 的
 - **卸载**：直接使用本机登记的维护程序，不构建、不安装，默认保留数据。
 - 安装或升级后核对管理程序 `status --json`、原应运行区域的网页入口和自启状态，报告实际结果。若只是询问状态，不执行变更。
 
-- 产品决策以 [DECISIONS.md](../../../DECISIONS.md) 为准；构建与发布命令见 [README 构建与发布](../../../README.md#构建与发布)，安装、管理、备份与诊断契约见 [README Windows 安装与管理](../../../README.md#windows-安装与管理) 和[后端拓扑](../../../docs/architecture/backend-topology.md#windows-安装程序与管理程序)。本文是部署与验证步骤，不表示成品已经实测通过。
+- 产品决策以 [DECISIONS.md](../../../DECISIONS.md) 为准；参见[构建与发布](../../../README.md#构建与发布)、[Windows 安装与管理](../../../docs/deployment.md#windows-安装与管理)、[备份与诊断](../../../docs/operations.md)和[后端拓扑](../../../docs/architecture/backend-topology.md#windows-安装程序与管理程序)。本文是部署与验证步骤，不表示成品已经实测通过。
 - AIReq Windows 首次安装可选公司环境（仅黄区）或家庭测试（黄红双区）。两区均从各自的 `/` 进入。不要使用旧 `/chat`、Windows ZIP、旧桌面启动器、手工 `shell:startup` 快捷方式或旧 staging 脚本。
 
 ## 区分本机安装与仓库安装包

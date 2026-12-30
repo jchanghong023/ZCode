@@ -1,53 +1,40 @@
 # 当前系统文档
 
-已确认的产品决策以 [DECISIONS.md](../DECISIONS.md) 为准；详细需求和验收场景见 [OpenSpec 主规格](../openspec/specs/)。
+[已确认的产品决策](../DECISIONS.md) · [详细需求与验收场景](../openspec/specs/) · [业务背景与使用说明](briefings/business-context-and-usage.md)
+
+产品范围以决策为准。[单产品变更](../openspec/changes/split-aireq-and-omp-chat/proposal.md)尚未归档，部分主规格仍描述个人聊天、安卓和子对话发送，不是当前使用入口。
 
 ## 产品与支持范围
 
-AIReq 是芯片团队的电脑浏览器工作台，两区均从 `/` 进入。Windows x64 当前用户离线安装 EXE 支持公司黄区和家庭双区；Linux x64 离线 ZIP 面向公司红区，可在 CentOS 7 以普通用户部署。网页随服务交付，生产由单个后端端口提供网页、HTTP API 和 WebSocket。
+AIReq 是芯片团队的电脑浏览器工作台，两区均从 `/` 进入。生产环境由同一端口提供网页、HTTP API 和 WebSocket。
 
-源码入口为 `bun run dev`、`bun run prod`。用 `--root` 指定产品根，用 `--zone yellow|red`、`--mode company|home` 选择部署区与环境。端口、隔离路径及完整参数见[快速开始](../README.md#快速开始)，发布命令见[构建与发布](../README.md#构建与发布)。
-
-持久数据存入按 `--root`、`AIREQ_CONFIG_ROOT`、`~/.aireq` 顺序选择的产品根，配置文件是根内的 `aireq.yaml`。手动备份包含 AIReq 的配置、数据库、团队会话、发布副本和交接状态，不包含外部项目、共享文档或 OMP 原生环境；卸载默认保留数据，显式清除也不得删除外部资料和 TUI 历史。
+- [安装与部署](deployment.md)：Windows x64 当前用户离线 EXE 支持公司黄区和家庭双区；Linux x64 离线 ZIP 用于公司红区，支持 CentOS 7 普通用户部署。
+- [快速开始](../README.md#快速开始)：`bun run dev`、`bun run prod`、端口与隔离路径。[配置](configuration.md)：`--root`、`--zone yellow|red`、`--mode company|home` 与 `aireq.yaml`。
+- [运维](operations.md)：数据迁移、手动备份、恢复与诊断。外部项目、共享文档和 OMP 原生环境须另行备份；卸载默认保留数据。
 
 ## AIReq 团队工作台
 
-AIReq 沿用受信环境中的自报公司账号与系统白名单。内置管理员为 `g00000000`，启动配置 `appendAdmins` 可为当前实例追加管理员，名单不写入业务库，从配置移除并重启后撤销权限。管理员管理白名单、项目角色和团队默认模型；项目开发或测试成员可定版并发起方案评审，管理员拥有全部项目权限；所有获准进入本区的成员都可查阅文档和参与本区讨论，黄区准入成员可对已保存的需求正文发起评审，讨论入口不以项目角色为条件，操作按实际工号归因。
-
-团队默认模型沿用部署账号的 OMP 配置。管理员在「设置 → AI 配置 → 团队模型」保存角色默认模型，每次提交一项并按读取版本防止覆盖；普通成员只在当前会话主输入器临时切换模型或思考档位，不改其他会话或全局默认，也不提供个人额度或全局模型写入口。提供商目录、启停、凭据和连接参数仍在 OMP 中管理，工作台不提供提供商启停入口，不通过页面传输这些设置，它们也不属于 AIReq 产品备份。
-
-**自由讨论**是独立的团队会话，不绑定项目、需求或任务。所有获准进入本区的成员均可查看、续写和停止任务，记录实际操作者；关闭网页或断开连接不取消已接纳的后台执行。工作目录固定为本区数据目录下的 `discussion/`，会话不跨区；即使部署账号在同一目录已有 TUI 记录，AIReq 也不列出、引用、恢复或写入它们。
-
-**文件交付**在自由讨论中提供。请 AI 交付文件后点击文件名旁的「下载」；多个文件请先打成 ZIP。单张 PNG、JPEG、GIF、WebP、BMP 或 AVIF 显示预览，也可下载原文件。下载使用发布时保存的副本，源文件改变或重开历史不改变交付内容；能访问该实例的人取得链接即可下载，请谨慎转发。正式需求、方案和评审使用业务文档，不提供此发布入口。
+- [准入、权限与模型](briefings/business-context-and-usage.md#准入权限与模型)：管理白名单和项目角色，设置团队默认模型或临时切换会话模型，处理云龙目录故障。
+- [自由讨论](briefings/business-context-and-usage.md#自由讨论) · [文件交付](briefings/business-context-and-usage.md#文件交付)：共享团队会话，下载历史消息中的文件副本。
 
 ### 需求定版与单向交接
 
-**公司与家庭环境的云龙依赖**：Windows 安装包内含离线云龙，但公司黄区使用正式云龙和公司单向传输工具，不启用离线云龙。缺少公司 CloudDragon CLI、云龙鉴权失败或网络不可用时，服务仍可启动并打开工作台、查阅已保存的本地内容，但项目目录读取失败会显示明确提示（例如「云龙目录暂不可用。可继续查阅上次读取的项目、文档和讨论；刷新成功后才能交接或修改云龙数据。」或「尚未读到云龙项目目录。云龙恢复后，请刷新项目。」），不会自动切换到离线模拟；补齐 CLI、恢复鉴权或网络后刷新项目即可继续。家庭测试模式才使用内置离线云龙。
-
-两区的需求、交接和定版规则统一见[产品决策](../DECISIONS.md#需求定版与跨区交接)与[业务背景与使用说明](briefings/business-context-and-usage.md#单向交接与红区依据核对)。
-
-- **交接内容与触发**：黄区向红区单向交接全部项目及 IR 目录，包括编号、标题、原始描述和业务字段；正文只取黄区最近一次已定版快照，不传草稿。需求定版成功后立即发起交接；服务端每五分钟检查一次完整目录，只有内容变化或上次发送未确认时才自动全量交接，开发成员也可手动「项目交接 → 同步全部项目到红区」。定版成功不因传输失败回滚，系统自动重试；恢复后可直接发送最新有效版本，不要求中间每一版都送达。黄区保留最近 5 份已结束的交接包文件，未结束或待恢复的包不清理。
-- **两区进度**：页头「本区交接进度」入口默认不显示、不占版面，打开后显示本区最近交接时间、编号、文档数量和「等待发送／已提交发送／发送已确认／发送失败／发送结果未知」，未生成统计时明确未知；发送失败或结果未知时保留原编号与原因。黄区发送成功不代表红区已接收，不要将「发送已确认」理解为红区已落地。红区工作台独立显示最近接收时间、编号、「已接纳，正文待落地／已接纳，正文已落地／已接纳，仅目录／接收失败」、待落地项目及原因；重复收到同一包不产生重复结果，同编号不同内容拒绝，较晚到达的旧包不回退当前数据。故障核对记下交接编号，在对应区重读本区交接进度，并收集两区相同时段的 `info_aireq.log`／`warn_aireq.log`／`error_aireq.log`，按编号串联生成、提交、发送、接纳和落地；进度读取只查本区事实，不会重新发包。恢复旧备份后若黄区序号可能与红区已收水位不一致，服务拒绝发送并提示「交接已暂停：请先核对恢复前的黄区与红区序号并设置下一编号。」，须先人工核对再恢复发送。
-- **红区依据**：未收到正式正文或新版正文尚未实际落地时，可查看目录、原文和已有材料，不能开始正式方案编写或定版；磁盘上残留的旧正文不能代替当前依据。首次正式正文落地后可开始编写；之后收到更新的定版需求时，只读需求依据更新并提示变化，保留已有设计、测试方案、讨论和定版历史，不自动改写、删除或重新生成方案。依据变化后，检查定版前项目开发成员或管理员须点击「确认已核对需求 Vn」，记录核对人工号和时间；仅阅读、切页或测试角色操作不构成核对，旧核对或旧预检不能直接用于更新后的依据。方案定版保存当时实际采用的需求依据，历史版本继续显示当时的依据版本与只读正文。红区需求正文不可恢复或改写本区文件；只有本区可编辑材料可在停止或失败后按定版历史核对恢复，不自动定版。
+- [交接规则](../DECISIONS.md#需求定版与跨区交接)：哪些内容会发送，何时触发，失败后如何恢复。
+- [进度、故障与红区依据核对](briefings/business-context-and-usage.md#单向交接与红区依据核对)：按编号区分黄区发送、红区接纳、正文落地和开发核对。
 
 ## 验证与发布边界
 
-按 Windows 安装 EXE 与 Linux 红区 ZIP 分别验收。方案、开发联调及自动化结果不代替发布物验收；现场公司云龙、实际 GreeneTrans 红区落点、CentOS 7/NFS/SSH 等不能用家庭目录或 WSL 结果代替。详见[状态与未验证范围](../README.md#状态与未验证范围)和[测试说明](testing/unit-test-quality.md)。
+[构建与发布](../README.md#构建与发布) · [状态与未验证范围](../README.md#状态与未验证范围) · [前端 UT、浏览器 E2E 与后端 ST](testing/unit-test-quality.md)
+
+Windows EXE 与 Linux ZIP 分别验收。开发联调和自动化不能代替成品验收，家庭环境或 WSL 不能代替现场云龙、GreeneTrans 红区落点及 CentOS 7、NFS、SSH 验证。
 
 ## 产品与交互
 
-需求、方案讨论的输入框下方各有一个模型按钮。打开后按 `default`、`smol`、`slow`、`task` 四行查看实际模型、提供商和思考强度。蓝点表示当前会话的临时选择；逐行恢复时按所属项目最新的 OMP 配置重新解析。回复和评审中也可以修改，已经发出的请求和已启动的子代理、评审继续执行。
-
-- [业务背景与使用说明](briefings/business-context-and-usage.md)。
-- [项目／版本／导航](../openspec/specs/aireq-section-navigation/spec.md)。
-- [原生会话](../openspec/specs/aireq-conversation/spec.md)。
-- [AI 配置与 Agent 角色](../openspec/specs/aireq-tools-settings/spec.md#requirement-agent-角色)、[右侧工作区与材料](../openspec/specs/aireq-unified-side-pane/spec.md)、[主题与动效](../DESIGN.md#主题与动效)。
+- [项目／版本／导航](../openspec/specs/aireq-section-navigation/spec.md) · [右侧工作区与材料](../openspec/specs/aireq-unified-side-pane/spec.md) · [主题与动效](../DESIGN.md#主题与动效)
+- [自由讨论](../openspec/specs/aireq-free-discussion/spec.md) · [原生会话与文件交付](../openspec/specs/aireq-conversation/spec.md) · [AI 配置与 Agent 角色](../openspec/specs/aireq-tools-settings/spec.md#requirement-agent-角色) · [方案与评审](../openspec/specs/aireq-proposals/spec.md)
 
 ## 架构与工程维护
 
-- [后端服务与部署拓扑](architecture/backend-topology.md#后端服务与部署拓扑)。
-- [云龙 CLI 实现参考](architecture/clouddragon-cli.md)包含命令用法、返回示例、字段类型和门户字段目录。
-- [黄区向红区传送文件（GreeneTransClient）](architecture/greenetrans-client.md)。
-- [公开接口](../openspec/specs/aireq-contract-design/spec.md)、[连接身份与二进制协议](../openspec/specs/aireq-connection-identity/spec.md)。
-- [模块所有权](architecture/pure-web-module-ownership.md)、[构建与依赖](../README.md#依赖与清理)。
-- [前端 UT、浏览器 E2E 与后端 ST](testing/unit-test-quality.md)。
+- [后端服务与部署拓扑](architecture/backend-topology.md#后端服务与部署拓扑) · [模块所有权](architecture/pure-web-module-ownership.md) · [依赖与清理](../README.md#依赖与清理)
+- [公开接口](../openspec/specs/aireq-contract-design/spec.md) · [连接身份与二进制协议](../openspec/specs/aireq-connection-identity/spec.md)
+- [云龙 CLI 命令与字段](architecture/clouddragon-cli.md) · [黄区向红区传送文件（GreeneTransClient）](architecture/greenetrans-client.md)

@@ -20,8 +20,8 @@
 
 ## 4. 集成验收
 
-- [ ] 4.1 运行 `bun run typecheck`、`bun run lint`、`bun run architecture:check --changed`，复核 React Hooks 检查，确认相关 ST、UT 和桌面浏览器 E2E 通过。
-- [ ] 4.2 归档前与 AIReq 单产品变更核对自由讨论文件交付与接口条款，保留实际响应和文件历史规则，不重复归档。
+- [x] 4.1 `bun run typecheck`、`bun run lint`（含 Hooks）、`bun run architecture:check --changed` 和变更严格校验通过。相关 UT、隔离 ST、跨工号交付与需求／方案入口边界桌面 E2E 通过。
+- [x] 4.2 合并单产品变更中的文件交付、实例隔离及历史副本要求，保留下载与预览的 HTTP 响应和错误边界，不重复归档。
 
 ## 5. 已发布图片网页预览
 
