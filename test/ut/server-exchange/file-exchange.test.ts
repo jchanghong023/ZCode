@@ -500,6 +500,12 @@ describe("黄区交接包发布", () => {
     expect(files().map((name) => Number(name.split("-")[2]))).toEqual([2, 3, 4, 5, 6, 7]);
     expect(store.get("outgoing-receipt:6")).toMatchObject({ status: "unknown" });
 
+    // 即使解析后是同一个包，也必须逐字节匹配原件才可确认。
+    writeFileSync(sixth, readFileSync(sixth + ".held", "utf8") + "\n");
+    await expect(transfer.publish(changed, { source: "automatic" }))
+      .resolves.toMatchObject({ sequence: 7, status: "confirmed" });
+    expect(store.get("outgoing-receipt:6")).toMatchObject({ status: "unknown" });
+    rmSync(sixth);
     renameSync(sixth + ".held", sixth);
     await expect(transfer.publish(changed, { source: "automatic" }))
       .resolves.toMatchObject({ sequence: 7, status: "confirmed" });
@@ -518,6 +524,26 @@ describe("黄区交接包发布", () => {
       reason: "公司单向传输工具仅在 Windows 环境可用。",
     });
     expect(readdirSync(store.exchange)).toEqual([]);
+  });
+
+  it("公司提交缺少日志检查点时，即使收件目录有原包也保留未决原因", async () => {
+    const { root, store } = fixture();
+    const company = { executable: join(root, "isolated-tool"), logPath: join(root, "isolated-log") };
+    const submit = vi.spyOn(greene, "submitGreeneTransfer");
+    try {
+      submit.mockImplementation(async ({ file }) => {
+        writeFileSync(join(store.exchange, file.split(/[\\/]/).at(-1)!), readFileSync(file));
+        return { status: "unknown", reason: "receipt-timeout" };
+      });
+      const transfer = fileTransfer(store, company);
+      await transfer.publish(snapshot(), { generation: 1 });
+      await transfer.publish(snapshot(), { source: "automatic" });
+      expect(submit).toHaveBeenCalledTimes(2);
+      expect(store.get("outgoing-receipt:1")).toMatchObject({ status: "unknown", reason: "receipt-timeout" });
+      expect(store.get("outgoing-covered")).toBeUndefined();
+    } finally {
+      submit.mockRestore();
+    }
   });
 
   it("工具结果未知时先核对原编号，迟到证据不应用于下一个编号", async () => {

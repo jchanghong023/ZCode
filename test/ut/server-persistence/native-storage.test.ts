@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "bun:test";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import type { CommandAck, QueueItem, WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import type { QueuedInput, SessionRecord } from "../../../packages/server/src/native/runtime.js";
@@ -326,6 +326,34 @@ it("reopens interrupted rows as terminal and returns only durable inputs to thei
   const second = restoreAll();
   expect(second.sessions.get(session.sessionId)).toEqual(recovered);
   expect(second.attachments.get(att.ref)).toEqual(first.attachments.get(att.ref));
+});
+
+it("rolls back earlier attachment returns and keeps the queue recoverable if a later write fails", () => {
+  const session = makeSession({ workspacePath: root });
+  const file = attachment(session.sessionId);
+  const refs = ["first", "second"].map((ref) => ({
+    ref, fileName: file.fileName, mime: file.mime, bytes: file.bytes.length,
+  }));
+  for (const { ref } of refs) storage.saveAttachment(ref, file);
+  session.queuedInputs.push(queued("actor-a", "pending", refs));
+  storage.saveSession(session);
+
+  const write = store.set.bind(store);
+  const fault = vi.spyOn(store, "set").mockImplementation((key, value) => {
+    if (key === "native:team:attachment:second") throw new Error("attachment write failed");
+    return write(key, value);
+  });
+  try {
+    expect(() => restoreAll()).toThrow("attachment write failed");
+  } finally {
+    fault.mockRestore();
+  }
+  expect(store.get("native:team:attachment:first")).not.toHaveProperty("returnedToDraft");
+  const recovered = restoreAll();
+  expect(recovered.sessions.get(session.sessionId)?.returnedInputs?.get("actor-a")).toEqual([
+    { sourceCommandId: "cmd-pending", text: "pending", attachments: refs },
+  ]);
+  for (const { ref } of refs) expect(recovered.attachments.get(ref)?.returnedToDraft).toBe(true);
 });
 
 it("returns queued-only drafts without rewriting completed rows or recreating absent attachments", () => {

@@ -534,11 +534,9 @@ describe("ompAssistantFailure", () => {
 describe("OmpParentStream", () => {
   function stream(rate: number | null = 12) {
     const calc = vi.fn(() => rate);
-    const delivered = new WeakMap<object, (m: never) => void>();
     return {
       calc,
-      delivered,
-      parent: new OmpParentStream({ calculateTokensPerSecond: calc }, delivered as never),
+      parent: new OmpParentStream({ calculateTokensPerSecond: calc }),
     };
   }
 
@@ -593,21 +591,6 @@ describe("OmpParentStream", () => {
     expect(parent.failure?.stopReason).toBe("error");
     parent.resetRate();
     expect(parent.rate).toBeUndefined();
-  });
-
-  it("user 与 skill 消息开始时按对象身份投递一次并移除，重复开始不再投递", () => {
-    const { parent, delivered } = stream();
-    const onDelivered = vi.fn();
-    const userMsg = { role: "user" } as never;
-    delivered.set(userMsg, onDelivered as never);
-    parent.observe({ type: "message_start", message: userMsg });
-    parent.observe({ type: "message_start", message: userMsg });
-    expect(onDelivered).toHaveBeenCalledTimes(1);
-    expect(onDelivered).toHaveBeenCalledWith(userMsg);
-    const skillMsg = { role: "custom", customType: "skill-prompt", attribution: "user" } as never;
-    delivered.set(skillMsg, onDelivered as never);
-    parent.observe({ type: "message_start", message: skillMsg });
-    expect(onDelivered).toHaveBeenCalledTimes(2);
   });
 });
 

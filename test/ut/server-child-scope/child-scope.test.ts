@@ -81,6 +81,7 @@ async function fixture(scope: Scope = "chat") {
     getNativeBinding: () => undefined,
     getDiscussionSkillDirectory: () => undefined,
     getDiscussionWorkspace: () => undefined,
+    getSkillWorkspace: () => undefined,
     recentDiscussionTarget: () => undefined,
     captureNativeReadPermission: (sessionId) => {
       const reader = actor;

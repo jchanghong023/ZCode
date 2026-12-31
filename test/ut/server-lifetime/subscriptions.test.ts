@@ -474,6 +474,7 @@ it("never delivers the first snapshot from the old epoch if the discussion is cl
       identity: workspace.workspaceIdentity,
       directory: cwd,
     }),
+    getSkillWorkspace: () => undefined,
     recentDiscussionTarget: () => undefined,
     captureNativeReadPermission: () => () => true,
     isPublishedNativeSession: (id) => id === session.sessionId,

@@ -3,10 +3,12 @@ import { join } from "node:path";
 import type { AIReqCommand, AIReqWorkflowResult } from "@zcode/services/aireq";
 import { afterAll, beforeAll, expect, it } from "bun:test";
 import type { AIReqNativeReviewWork } from "../../../packages/server/src/aireq/document-review.js";
+import { readProjectSettings } from "../../../packages/server/src/aireq/project-settings.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
 import {
   canAccessSolution,
   readWorkflowRevision,
+  readWorkflowState,
 } from "../../../packages/server/src/aireq/workflow.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import {
@@ -388,8 +390,26 @@ it("需求评审按部署区接纳并在文件变化时标记过期，重复结�
   });
   const staleWork = reviewWorks[1]!;
   await writeFile(join(harness.workspace, REQUIREMENTS_PATH), "# 需求\n\n评审后改稿。\n");
+  // 黄区的目录由云龙提供。此处固定测试项目的可见范围，工作台仍从实际文件重读评审状态。
+  const catalogue = {
+    ...readProjectSettings(),
+    requirements: [storedRequirement(harness.store, IR)],
+    details: new Map(),
+    failures: [],
+  };
+  const reviews = () => withAIReqIdentity(DEV, () =>
+    readWorkflowState({ projectId: PROJECT, irId: IR }, catalogue, false).view.requirements[0]!.documentReviews,
+  );
+  expect(reviews()).toContainEqual(expect.objectContaining({
+    id: work.id, version: 1, report: "评审通过。", stale: true,
+  }));
+  expect(storedRequirement(harness.store, IR).documentReviews[0]?.stale).toBe(false);
   expect(staleWork.settle("completed", "需要修改。")).toBe("需要修改。\n\n对应修改前的文件内容。");
   stored = storedRequirement(harness.store, IR).documentReviews;
   expect(stored[1]).toMatchObject({ status: "completed", stale: true });
   await writeFile(join(harness.workspace, REQUIREMENTS_PATH), CONTENT_V1);
+  expect(reviews()).toContainEqual(expect.objectContaining({
+    id: staleWork.id, version: 1, report: "需要修改。", stale: false,
+  }));
+  expect(storedRequirement(harness.store, IR).documentReviews[1]?.stale).toBe(true);
 });

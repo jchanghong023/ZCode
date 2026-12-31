@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { SessionUsageState } from "@zcode/shared/zcode-protocol-v4";
 import { setServiceLogWriter } from "@zcode/services/logger";
+import { bindOmpStoredInputs } from "../../../packages/server/src/production/omp-input.js";
 import {
-  bindOmpStoredInputs,
   cleanupOmpTurn,
   closeOmpChildJournal,
   logOmpChildJournalFailure,

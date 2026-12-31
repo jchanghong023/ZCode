@@ -13,7 +13,6 @@ import {
 } from "./omp-native-events.js";
 import { ompVibeWorkerRate, type OmpChatRates } from "./omp-rates.js";
 import type { OmpSessionManager, SdkModules, Session } from "./omp-sdk.js";
-import { journalInputIdentity } from "./omp-skill-command.js";
 import type { OmpSubagentTarget } from "./omp-subagents.js";
 import type { OmpParentOwner, OmpTurn, ScoutAssignment } from "./omp-turn.js";
 import { liveOmpMode, projectOmpUsage } from "./omp-usage.js";
@@ -148,29 +147,6 @@ export function observeOmpTurnUsage(
   };
   if (chatRates) chatRates.onChange = () => publish(true);
   return publish;
-}
-
-export async function bindOmpStoredInputs(
-  turn: OmpTurn,
-  operation: string,
-  manager: OmpSessionManager,
-  nativeId: string,
-  inputs: Map<object | string, NonNullable<OmpTurn["onUserMessageStored"]>>,
-): Promise<void> {
-  try {
-    await manager.flush();
-    for (const entry of manager.getBranchView()) {
-      const identity = journalInputIdentity(entry);
-      const bind = identity && inputs.get(identity);
-      if (!identity || !bind) continue;
-      bind(nativeId, entry.id);
-      inputs.delete(identity);
-      if (!inputs.size) break;
-    }
-  } catch (error) {
-    // 无法确认条目时不恢复原始 Web 输入，也不阻塞原会话结束。
-    turnFailure(turn, operation, "bind-persisted-input", error);
-  }
 }
 
 export function observeOmpChildFailures() {

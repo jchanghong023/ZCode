@@ -109,6 +109,30 @@ export interface SessionRecord {
   };
 }
 
+/** 仅接收已判定应退回的用户输入；附件写入失败由调用方按在线或恢复事务语义处理。 */
+export function returnInputToDraft(
+  session: SessionRecord,
+  actor: string,
+  { sourceCommandId, text, attachments, conversationQuotes }: ReturnedConversationInput,
+  available: ReadonlyMap<string, { returnedToDraft?: true }>,
+  persistAttachment: (ref: string) => void,
+): void {
+  // 先登记正文与引用：附件状态写入故障不得吞掉已接纳输入的退回内容。
+  const returned = (session.returnedInputs ??= new Map<string, ReturnedConversationInput[]>());
+  let inputs = returned.get(actor);
+  if (!inputs) {
+    inputs = [];
+    returned.set(actor, inputs);
+  }
+  inputs.push({ sourceCommandId, text, attachments, conversationQuotes });
+  for (const { ref } of attachments) {
+    const attachment = available.get(ref);
+    if (!attachment) continue;
+    attachment.returnedToDraft = true;
+    persistAttachment(ref);
+  }
+}
+
 export class SessionRuntime {
   readonly sessions = new Map<string, SessionRecord>();
 

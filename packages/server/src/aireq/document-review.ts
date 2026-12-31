@@ -1,8 +1,13 @@
-import { type AIReqDiscussionAgent, type AIReqMaterialView } from "@zcode/services/aireq";
+import {
+  fileVersions,
+  type AIReqDiscussionAgent,
+  type AIReqDocumentReview,
+  type AIReqMaterialView,
+} from "@zcode/services/aireq";
 import { readAgentPrompt } from "./personalization.js";
-import { liveMaterialDigest, type LiveDocumentSnapshot } from "./document-versions.js";
+import { currentVersion, type LiveDocumentSnapshot } from "./document-versions.js";
 import { businessRule } from "./errors.js";
-import type { RequirementGroup, WorkflowState } from "./workflow-state.js";
+import type { DocumentReview, RequirementGroup, WorkflowState } from "./workflow-state.js";
 
 const prompts: Record<AIReqDiscussionAgent, string> = {
   requirements:
@@ -69,7 +74,8 @@ export function acceptDocumentReview(
     requestedAt: at,
     status: "running",
     stale: false,
-    materialDigest: liveMaterialDigest(materials),
+    materialDigest: fileVersions(materials),
+    ...(snapshot.basis ? { basisId: snapshot.basis.id } : {}),
   });
   return {
     id,
@@ -83,4 +89,36 @@ export function acceptDocumentReview(
     promptSnapshot,
     materials,
   };
+}
+
+export interface LiveReviewFacts {
+  documentVersion?: LiveDocumentSnapshot["version"];
+  materialDigest?: string;
+  basis?: LiveDocumentSnapshot["basis"];
+}
+
+function isReviewStale(review: DocumentReview, live: LiveReviewFacts): boolean {
+  return review.version !== live.documentVersion?.number ||
+    review.materialDigest !== live.materialDigest ||
+    review.basisId !== live.basis?.id;
+}
+
+export function refreshReviewStaleness(
+  requirement: RequirementGroup,
+  snapshot: LiveDocumentSnapshot,
+): void {
+  if (!requirement.documentReviews.length) return;
+  const live = {
+    documentVersion: currentVersion(requirement, snapshot, snapshot.basis?.id),
+    materialDigest: fileVersions(snapshot.materials),
+    basis: snapshot.basis,
+  };
+  for (const review of requirement.documentReviews) review.stale = isReviewStale(review, live);
+}
+
+/** 实时提示只作用于本次投影；没有文件视图时保留历史标记。 */
+export function projectDocumentReview(review: DocumentReview, live?: LiveReviewFacts): AIReqDocumentReview {
+  const { materialDigest: _materialDigest, basisId: _basisId, ...projected } = review;
+  if (live) projected.stale = isReviewStale(review, live);
+  return projected;
 }

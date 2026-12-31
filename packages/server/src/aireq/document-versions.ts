@@ -2,7 +2,6 @@ import {
   fileVersions,
   type AIReqDocumentVersion,
   type AIReqIRDocumentActivity,
-  type AIReqMaterialView,
   type AIReqRequirementBasis,
 } from "@zcode/services/aireq";
 import { businessRule } from "./errors.js";
@@ -25,7 +24,7 @@ export interface LiveDocumentSnapshot extends ProjectDocumentRead {
 }
 
 /** 版本号只由已确认历史和当前真实文件决定：相同文件沿用旧快照，变化则递增。 */
-function currentVersion(
+export function currentVersion(
   requirement: RequirementGroup,
   snapshot: Pick<LiveDocumentSnapshot, "materials" | "directoryIssues">,
   basisId: string | undefined,
@@ -125,19 +124,4 @@ export function readConfirmedRequirementSnapshot(
       updatedAt: confirmed.confirmation.confirmedAt,
     },
   };
-}
-
-export function liveMaterialDigest(materials: readonly AIReqMaterialView[]): string {
-  return fileVersions(materials);
-}
-
-/** 评审是否仍对应当前文件：版本或正文清单任一变化即过期。 */
-export function refreshReviewStaleness(
-  requirement: RequirementGroup,
-  snapshot: LiveDocumentSnapshot,
-): void {
-  const digest = liveMaterialDigest(snapshot.materials);
-  const version = currentVersion(requirement, snapshot, snapshot.basis?.id)?.number;
-  for (const review of requirement.documentReviews)
-    review.stale = review.version !== version || review.materialDigest !== digest || review.basisId !== snapshot.basis?.id;
 }

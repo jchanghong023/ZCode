@@ -1,5 +1,4 @@
 import type { SkillSummary } from "@zcode/shared";
-import type { OmpEvent } from "./omp-native-events.js";
 
 type ImageInput = { type: "image"; mimeType: string; data: string };
 
@@ -31,7 +30,7 @@ type SkillPromptMessage = {
   attribution: "user";
 };
 type OmpQueuedMessage = { role: string; customType?: string; attribution?: string };
-type OnPromptQueued = (messages: readonly OmpQueuedMessage[]) => void;
+export type OnPromptQueued = (messages: readonly OmpQueuedMessage[]) => void;
 
 export interface OmpInputSession {
   readonly skills: readonly OmpSkill[];
@@ -95,7 +94,7 @@ export function ompSkillSummaries(session: OmpInputSession): SkillSummary[] {
   }));
 }
 
-async function submitOmpSkillCommand(
+export async function submitOmpSkillCommand(
   sdk: OmpSkillSdk,
   session: OmpInputSession,
   name: string,
@@ -138,124 +137,12 @@ async function submitOmpSkillCommand(
   }
 }
 
-export class OmpInputDispatch {
-  readonly delivered = new WeakMap<object, (message: NonNullable<OmpEvent["message"]>) => void>();
-  #foregroundSkill?: {
-    delivered: boolean;
-    onDelivered?: (message: NonNullable<OmpEvent["message"]>) => void;
-  };
-
-  constructor(
-    private readonly sdk: OmpSkillSdk,
-    private readonly session: OmpInputSession,
-    private readonly signal: AbortSignal,
-  ) {}
-
-  async prompt(
-    input: OmpInput,
-    onSkillDelivered?: (message: NonNullable<OmpEvent["message"]>) => void,
-  ): Promise<void> {
-    if (input.skillName === undefined) {
-      await this.session.prompt(input.prompt, {
-        throwOnDrop: true,
-        ...(input.images?.length ? { images: input.images } : {}),
-      });
-      return;
-    }
-    const foreground = { delivered: false, onDelivered: onSkillDelivered };
-    this.#foregroundSkill = foreground;
-    try {
-      await submitOmpSkillCommand(
-        this.sdk,
-        this.session,
-        input.skillName,
-        input,
-        () => this.signal.throwIfAborted(),
-        () => !this.signal.aborted,
-      );
-      if (!foreground.delivered) throw new Error("OMP 未交付技能命令。");
-    } finally {
-      this.#foregroundSkill = undefined;
-    }
-  }
-
-  async steer(
-    input: OmpInput,
-    isCurrent: () => boolean,
-    onDelivered: (message: NonNullable<OmpEvent["message"]>) => void,
-  ): Promise<void> {
-    const onPromptQueued: OnPromptQueued = (messages) => {
-      for (let index = messages.length - 1; index >= 0; index--) {
-        const message = messages[index]!;
-        if (message.role !== "user" && !isOmpUserSkillMessage(message)) continue;
-        this.delivered.set(message, onDelivered);
-        break;
-      }
-    };
-    if (input.skillName === undefined) {
-      // SDK 准备附件时可能跨过停止或回合切换；在 SDK 实际入队前再次校验，不能在清队后落入旧回合。
-      const admitted = await this.session.steer(input.prompt, input.images, {
-        onPromptQueued,
-        isStillCurrent: () => !this.signal.aborted && isCurrent() && this.session.isStreaming === true,
-        reportAdmission: true,
-      });
-      if (!admitted) throw new Error("OMP input was dropped before steering admission.");
-      return;
-    }
-    await submitOmpSkillCommand(
-      this.sdk,
-      this.session,
-      input.skillName,
-      input,
-      () => {
-        this.signal.throwIfAborted();
-        if (!isCurrent() || !this.session.isStreaming)
-          throw new Error("OMP 会话已结束可引导状态。");
-      },
-      () => !this.signal.aborted && isCurrent() && this.session.isStreaming === true,
-      onPromptQueued,
-    );
-  }
-
-  observeSkillDelivery({ type, message }: OmpEvent): boolean {
-    if (type !== "message_start" || !message || !isOmpUserSkillMessage(message)) return false;
-    const foreground = this.#foregroundSkill;
-    if (foreground && !foreground.delivered && !this.delivered.has(message)) {
-      foreground.delivered = true;
-      foreground.onDelivered?.(message);
-    }
-    return true;
-  }
-}
-
 export function isOmpUserSkillMessage(message: OmpQueuedMessage): boolean {
   return (
     message.role === "custom" &&
     message.customType === "skill-prompt" &&
     message.attribution === "user"
   );
-}
-
-// 普通用户消息保留对象身份；Skill 由 SDK 重建，实时绑定和历史回读必须使用同一标识。
-export function journalInputIdentity<T extends { role?: string }>(entry: {
-  type: string;
-  message?: T;
-  customType?: string;
-  attribution?: string;
-  details?: unknown;
-}): T | string | undefined {
-  if (entry.type === "message" && entry.message?.role === "user") return entry.message;
-  if (
-    entry.type === "custom_message" &&
-    entry.customType === "skill-prompt" &&
-    entry.attribution === "user"
-  )
-    return webSkillInputId(entry.details);
-}
-
-export function webSkillInputId(details: unknown): string | undefined {
-  if (typeof details !== "object" || details === null || !("webSkillInputId" in details)) return;
-  return typeof details.webSkillInputId === "string" ? details.webSkillInputId : undefined;
 }
 
 export function ompSkillDraft(

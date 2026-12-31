@@ -1,26 +1,35 @@
-// Bug 根因（R3A-B-07）：ACK 丢失时远端 ChannelClient dispose 会先 reject 在途 sendText，
-// ConversationComposer 把提交正文恢复回草稿；同一时刻 tab 失去 remoteSessionId，
-// V4PaneConversationProvider 返回 null，整棵 SessionPane 连同 composer 一起卸载。
-// 原实现里"命令被权威接管后清空 composer"的订阅只活在组件闭包里，卸载即丢失；
-// 重连后新 composer 从草稿回填原文，权威 projection 到达时已无人监听，正文残留，
-// 用户再点发送就产生第二次归属。
-//
-// 修复：把"已恢复到草稿、但命令尚未结算"的提交交给这个模块级账本持有，对 registry 的
-// 订阅不随组件实例消亡；任意一次挂载的 composer 回填草稿后向本模块认领结算。
-// 账本只存在 renderer 内存中，不进入草稿持久化或协议，
-// 也不重放命令；它只负责把 registry 已给出的权威结论送达到当前持有该正文的 composer。
+import { logger } from "@/logger.js";
+import { appendPromptHistoryEntry } from "@/lib/promptHistory.js";
+import { persistPromptHistoryEntries, readPromptHistoryEntries } from "@/lib/promptHistoryStorage.js";
+import type { ConversationSelectionReference } from "@/lib/conversationSelectionReference.js";
 import type { PendingCommandRegistry, PendingCommandResolution } from "@/v4/pendingCommandRegistry.js";
+import type {
+  ComposerSubmissionDraftTransaction,
+  ComposerSubmissionDraftTransactionResult,
+} from "@/v4/composer/useDraftConfigControl.js";
 
-export interface UnsettledComposerSubmission {
-  commandId: string;
-  /** 提交时冻结的完整正文；消费方据此确认回填的草稿仍是这次提交，而非用户新输入。 */
-  text: string | undefined;
+export interface SubmittedComposerContent {
   attachmentIds: readonly string[];
+  conversationSelections?: readonly ConversationSelectionReference[];
+  pptxElements?: readonly { id: string }[];
+}
+
+interface EditorRevision {
+  scopeToken: symbol;
+  revision: number;
+}
+
+export interface UnsettledComposerSubmission extends SubmittedComposerContent {
+  commandId: string;
+  /** 未恢复原文时仍需核对附件和输入历史，但无权清除任何正文。 */
+  text: string | undefined;
+  restoredAt?: EditorRevision;
 }
 
 type SettledListener = (submission: UnsettledComposerSubmission) => void;
 
-interface TrackedSubmission extends UnsettledComposerSubmission {
+interface TrackedSubmission {
+  submission: UnsettledComposerSubmission;
   settled: boolean;
   unsubscribe: () => void;
   /** 首发晋升会换 scope key；条目随晋升迁移，投递只认这个字段。 */
@@ -40,12 +49,16 @@ function deliver(tracked: TrackedSubmission): void {
   if (!listeners || listeners.size === 0) return;
   // 一次结算只消费一次：投递给当前挂载的 composer 后即从账本移除。
   trackedByScope.delete(scopeKey);
-  const submission = {
-    commandId: tracked.commandId,
-    text: tracked.text,
-    attachmentIds: tracked.attachmentIds,
-  };
-  for (const listener of listeners) listener(submission);
+  for (const listener of listeners) applyAcceptance(() => listener(tracked.submission));
+}
+
+function applyAcceptance(apply: () => void) {
+  try {
+    apply();
+  } catch (error) {
+    // 本地清理失败不应中断原命令回执的提交，或触发再次发送。
+    logger.warn("[v4-composer] 已接纳输入的草稿清理失败", error);
+  }
 }
 
 /**
@@ -60,7 +73,7 @@ export function trackUnsettledComposerSubmission(
 ): void {
   trackedByScope.get(scopeKey)?.unsubscribe();
   const tracked: TrackedSubmission = {
-    ...submission,
+    submission,
     settled: false,
     unsubscribe: () => undefined,
     scopeKey,
@@ -116,4 +129,98 @@ export function remapUnsettledComposerSubmission(fromScopeKey: string, toScopeKe
   tracked.scopeKey = toScopeKey;
   trackedByScope.set(toScopeKey, tracked);
   if (tracked.settled) deliver(tracked);
+}
+
+function recordPrompt(scopeKey: string, prompt: string) {
+  if (!prompt) return;
+  const history = readPromptHistoryEntries(scopeKey);
+  if (history.at(-1) === prompt) return;
+  const entries = appendPromptHistoryEntry(history, prompt);
+  persistPromptHistoryEntries(scopeKey, entries);
+  return entries;
+}
+
+/**
+ * 回执和发送 Promise 谁先给出结论都只结算一次。传输中断不是拒绝：
+ * 先归还草稿，再把原命令交给页内账本，不让旧编辑器和恢复后的编辑器同时消费回执。
+ */
+export function beginComposerSubmission({
+  registry,
+  scopeKey,
+  historyKey,
+  text,
+  content,
+  transaction,
+  onRestore,
+  onAccept,
+}: {
+  registry: PendingCommandRegistry;
+  scopeKey: string;
+  historyKey: string;
+  text: string;
+  content: SubmittedComposerContent;
+  transaction: ComposerSubmissionDraftTransaction;
+  onRestore: (result: ComposerSubmissionDraftTransactionResult) => EditorRevision;
+  onAccept: (
+    result: ComposerSubmissionDraftTransactionResult,
+    commandId: string | null,
+    history: readonly string[] | undefined,
+  ) => void;
+}) {
+  let commandId: string | null = null;
+  let unsubscribe: (() => void) | undefined;
+  const prompt = text.trim();
+
+  let closed = false;
+  const finish = (outcome: "accepted" | "declined" | "interrupted") => {
+    if (closed) return;
+    closed = true;
+    unsubscribe?.();
+    if (outcome === "accepted") {
+      applyAcceptance(() => {
+        const result = transaction.finalize();
+        if (result) onAccept(result, commandId, recordPrompt(historyKey, prompt));
+      });
+      return;
+    }
+    const result = transaction.restore();
+    transaction.release();
+    const restoredAt = onRestore(result);
+    if (outcome === "interrupted" && commandId) {
+      trackUnsettledComposerSubmission(
+        registry,
+        scopeKey,
+        { ...content, commandId, text: result.applied ? text : undefined, restoredAt },
+        () => recordPrompt(historyKey, prompt),
+      );
+    }
+  };
+
+  return {
+    onCommandCreated(id: string) {
+      commandId = id;
+      unsubscribe = registry.subscribeResolution(id, (resolution) => {
+        finish(isAuthoritativeResolution(resolution) ? "accepted" : "declined");
+      });
+    },
+    finish,
+  };
+}
+
+/** 原编辑器有精确的版本；重挂后只能匹配当时回填的原文，不能拿其他草稿的版本作比较。 */
+export function matchesRestoredSubmission(
+  submission: UnsettledComposerSubmission,
+  editor: EditorRevision,
+  restoredText: string,
+  restoredRevision: number,
+  currentText: string,
+): boolean {
+  if (submission.text === undefined) return false;
+  if (submission.restoredAt?.scopeToken === editor.scopeToken) {
+    return submission.restoredAt.revision === editor.revision;
+  }
+  return (
+    submission.text === restoredText &&
+    (editor.revision === restoredRevision || currentText === submission.text)
+  );
 }

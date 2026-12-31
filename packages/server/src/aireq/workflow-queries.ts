@@ -1,25 +1,21 @@
 // 无缓存的即时只读投影；可变事实只由 workflow owner 持有并在调用时传入。
-import type {
-  AIReqDocumentVersion,
-  AIReqIRDocumentActivity,
-  AIReqMaterialView,
-  AIReqNativeSessionRef,
-  AIReqProject,
-  AIReqReleaseSummary,
-  AIReqRequirementCounts,
-  AIReqRequirementBasis,
-  AIReqRequirementGroup,
-  AIReqSystemRequirement,
-  AIReqWorkspace,
+import {
+  fileVersions,
+  type AIReqIRDocumentActivity,
+  type AIReqMaterialView,
+  type AIReqNativeSessionRef,
+  type AIReqProject,
+  type AIReqReleaseSummary,
+  type AIReqRequirementCounts,
+  type AIReqRequirementGroup,
+  type AIReqSystemRequirement,
+  type AIReqWorkspace,
 } from "@zcode/services/aireq";
 import { productionStore } from "./production-store.js";
 import { AIREQ_WORKSPACE_IDENTITY } from "./session-refs.js";
 import { mapProjectSettings, readProjectSetting } from "./project-settings.js";
-import {
-  liveMaterialDigest,
-  readDocumentSnapshot,
-  readProjectDocumentSource,
-} from "./document-versions.js";
+import { projectDocumentReview, type LiveReviewFacts } from "./document-review.js";
+import { readDocumentSnapshot, readProjectDocumentSource } from "./document-versions.js";
 import type {
   NativeSessionRef,
   Project,
@@ -72,10 +68,7 @@ export function irDocumentActivity(
 }
 
 /** 当前版本、来源活动与 SR 清单由文件读取提供，不回写工作流状态。 */
-interface LiveRequirementFacts {
-  basis?: AIReqRequirementBasis;
-  documentVersion?: AIReqDocumentVersion;
-  materialDigest?: string;
+interface LiveRequirementFacts extends LiveReviewFacts {
   irDocument?: AIReqIRDocumentActivity;
   srIds?: string[];
 }
@@ -119,17 +112,7 @@ export function projectRequirement(
     },
     documentReviews: documentReviews
       .filter((review) => review.agent !== "solution" || canAccessSolution)
-      .map(({ materialDigest, basisId, ...review }) =>
-        live
-          ? {
-              ...review,
-              stale:
-                review.version !== documentVersion?.number ||
-                materialDigest !== live.materialDigest ||
-                basisId !== live.basis?.id,
-            }
-          : review,
-      ),
+      .map((review) => projectDocumentReview(review, live)),
   };
 }
 
@@ -153,7 +136,7 @@ export function projectLiveDocuments(requirements: readonly RequirementGroup[]) 
       basis: snapshot.basis,
       documentVersion: snapshot.version,
       materialDigest: requirement.documentReviews.length
-        ? liveMaterialDigest(snapshot.materials)
+        ? fileVersions(snapshot.materials)
         : undefined,
       irDocument: snapshot.irDocument,
       srIds: snapshot.srs.map(({ id }) => id),

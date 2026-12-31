@@ -71,7 +71,9 @@ function setup(
     })),
     confirmVersion: vi.fn(async () => undefined),
     retryMaterial: options.retryMaterial ?? vi.fn(async () => true),
-    restoreDocument: vi.fn(async () => undefined),
+    restoreDocument: vi.fn<Parameters<typeof AIReqMaterialsPane>[0]["restoreDocument"]>(
+      async () => undefined,
+    ),
     reload: vi.fn(async () => undefined),
   };
   const pane = (v: AIReqWorkflowView = view, active = options.active ?? true) => (
@@ -353,7 +355,7 @@ describe("AIReqMaterialsPane", () => {
     );
     const { props } = setup({ view });
     await flush(4);
-    vi.mocked(props.restoreDocument).mockImplementation(() => pending.promise);
+    props.restoreDocument.mockReturnValue(pending.promise);
     await click(
       document.querySelector("[data-testid='document-restore-open']") as HTMLButtonElement,
     );

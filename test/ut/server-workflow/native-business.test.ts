@@ -127,30 +127,22 @@ it("原生草稿归属当前连接身份，已发布会话不再受草稿登记�
   ).toBeUndefined();
   expect(service.isPublishedNativeSession(requirementsSession.sessionId)).toBe(true);
   expect(service.isPublishedNativeSession("missing-session")).toBe(false);
-  expect(service.getDiscussionWorkspace(requirementsSession.sessionId)).toMatchObject({
-    directory: harness.workspace,
-  });
+  const workspace = service.getDiscussionWorkspace(requirementsSession.sessionId);
+  if (!workspace?.path || !workspace.identity) throw new Error("已发布会话缺少工作区路径或身份");
+  const { path: workspacePath, identity: workspaceIdentity } = workspace;
+  expect(workspace.directory).toBe(harness.workspace);
   expect(service.getDiscussionSkillDirectory(requirementsSession.sessionId)).toBe(
     harness.workspace,
   );
-  const skillWorkspace = service.getDiscussionWorkspace(requirementsSession.sessionId)!;
+  expect(service.getSkillWorkspace({ workspacePath, workspaceIdentity })).toEqual({
+    workspacePath,
+    directory: harness.workspace,
+  });
   expect(
-    service.getSkillWorkspace({
-      workspacePath: skillWorkspace.path!,
-      workspaceIdentity: skillWorkspace.identity!,
-    }),
-  ).toEqual({ workspacePath: skillWorkspace.path, directory: harness.workspace });
-  expect(
-    service.getSkillWorkspace({
-      workspacePath: "/tmp/not-registered",
-      workspaceIdentity: skillWorkspace.identity!,
-    }),
+    service.getSkillWorkspace({ workspacePath: "/tmp/not-registered", workspaceIdentity }),
   ).toBeUndefined();
   expect(
-    service.getSkillWorkspace({
-      workspacePath: skillWorkspace.path!,
-      workspaceIdentity: "wrong-identity",
-    }),
+    service.getSkillWorkspace({ workspacePath, workspaceIdentity: "wrong-identity" }),
   ).toBeUndefined();
   expect(service.recentDiscussionTarget(requirementsSession.sessionId)).toMatchObject({
     projectId: PROJECT,

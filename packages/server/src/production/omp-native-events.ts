@@ -4,7 +4,6 @@ import { diagnosticError, type DiagnosticError } from "@zcode/services/logger";
 import type { SubagentRow } from "@zcode/shared/zcode-protocol-v4";
 import type { OmpParentOwner } from "./omp-turn.js";
 import type { OmpTranscriptMessage } from "./omp-transcript-tools.js";
-import { isOmpUserSkillMessage } from "./omp-skill-command.js";
 import { isResearchAgent } from "./research-agent.js";
 
 export interface OmpEvent {
@@ -337,7 +336,7 @@ export function ompAssistantFailure(message: unknown): OmpAssistantFailure | und
   };
 }
 
-/** Accumulates the parent reply and delivery facts without owning the SDK subscription or session. */
+/** Accumulates the parent reply without owning the SDK subscription or session. */
 export class OmpParentStream {
   #reply = "";
   #failure?: OmpAssistantFailure;
@@ -350,10 +349,6 @@ export class OmpParentStream {
         isStreaming: boolean,
       ): number | null;
     },
-    private readonly delivered: WeakMap<
-      object,
-      (message: NonNullable<OmpEvent["message"]>) => void
-    >,
   ) {}
 
   get reply() {
@@ -378,12 +373,6 @@ export class OmpParentStream {
       if (message?.role === "assistant") {
         this.#reply = "";
         this.resetRate();
-      } else if (message && (message.role === "user" || isOmpUserSkillMessage(message))) {
-        const delivered = this.delivered.get(message);
-        if (delivered) {
-          this.delivered.delete(message);
-          delivered(message);
-        }
       }
     } else if (
       event.type === "message_update" &&

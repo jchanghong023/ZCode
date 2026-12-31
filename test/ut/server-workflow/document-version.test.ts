@@ -2,17 +2,17 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   aireqMaterialPath,
+  fileVersions,
   type AIReqDocumentSnapshot,
   type AIReqMaterialView,
 } from "@zcode/services/aireq";
 import { afterAll, beforeAll, expect, it } from "bun:test";
 import {
-  liveMaterialDigest,
   readConfirmedRequirementSnapshot,
   readDocumentSnapshot,
   recordConfirmedVersion,
-  refreshReviewStaleness,
 } from "../../../packages/server/src/aireq/document-versions.js";
+import { refreshReviewStaleness } from "../../../packages/server/src/aireq/document-review.js";
 import { validateDocumentVersion } from "../../../packages/server/src/aireq/document-validation.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import {
@@ -129,18 +129,18 @@ it("文档版本只由已确认历史与当前真实文件决定，同版内容�
       requestedAt: "2099-01-01T01:00:00Z",
       status: "running",
       stale: false,
-      materialDigest: liveMaterialDigest(confirmed.materials),
+      materialDigest: fileVersions(confirmed.materials),
     },
   ];
   await writeFile(file, "# 需求\n\n第二版草稿。\n");
   const edited = readDocumentSnapshot(group, { path: documentsPath });
   expect(edited.version).toEqual({ number: 2 });
   expect(validateDocumentVersion(group, edited).snapshot).not.toBe(digest);
-  group.documentReviews[0]!.materialDigest = liveMaterialDigest(edited.materials);
+  group.documentReviews[0]!.materialDigest = fileVersions(edited.materials);
   group.documentReviews[0]!.version = 2;
   refreshReviewStaleness(group, edited);
   expect(group.documentReviews[0]?.stale).toBe(false);
-  group.documentReviews[0]!.materialDigest = liveMaterialDigest(confirmed.materials);
+  group.documentReviews[0]!.materialDigest = fileVersions(confirmed.materials);
   refreshReviewStaleness(group, edited);
   expect(group.documentReviews[0]?.stale).toBe(true);
 

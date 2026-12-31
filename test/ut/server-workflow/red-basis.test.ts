@@ -2,6 +2,7 @@ import { mkdir, rename, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { aireqMaterialPath } from "@zcode/services/aireq";
 import { expect, it } from "bun:test";
+import type { AIReqNativeReviewWork } from "../../../packages/server/src/aireq/document-review.js";
 import { createTransferPackage, transferPackageFilename } from "../../../packages/server/src/aireq/file-exchange.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
@@ -105,7 +106,8 @@ it("blocks native and confirmation writes against residual or pending text, then
     await expect(service.call(TESTER, "proposals.acknowledgeBasis", [ack])).rejects.toThrow("只有开发成员");
     await expect(service.call(DEV, "proposals.acknowledgeBasis", [{ ...ack, basisId: basisV1!.id }])).rejects.toThrow("依据已变化");
     const accepted = await service.call(DEV, "proposals.acknowledgeBasis", [ack]);
-    expect(accepted).toMatchObject({ acknowledgedBy: DEV_NUMBER, acknowledgedAt: expect.any(Number) });
+    expect(accepted.acknowledgedBy).toBe(DEV_NUMBER);
+    if (typeof accepted.acknowledgedAt !== "number") throw new Error("需求依据核对成功后缺少确认时间");
     expect(storedRequirement(harness.store, IR).redBasis?.acknowledgement).toEqual({
       basisId: basisV2.id,
       employeeId: DEV.employeeId,
@@ -119,6 +121,25 @@ it("blocks native and confirmation writes against residual or pending text, then
     expect(v2).toMatchObject({ version: 2, issues: [], files: v1.files });
     expect((await confirm(v2.snapshot, "confirm-v2")).receipt.status).toBe("completed");
     await arrive(7, 3);
+
+    // 未再次定版时方案仍是同一草稿版本，只有正式需求依据改变。
+    const reviews: AIReqNativeReviewWork[] = [];
+    service.bindReviewRuntime((work) => { reviews.push(work); });
+    await service.call(DEV, "command", [
+      { ...target, type: "reviewDocuments", agent: "solution", operationId: "review-v3" }, target, 1,
+    ]);
+    const work = reviews[0]!;
+    const initial = await service.call(DEV, "readWorkflow", [target]);
+    expect(initial.view.requirements[0]?.documentReviews[0]).toMatchObject({ version: 3, stale: false });
+    await arrive(8, 4);
+    const changed = (await service.call(DEV, "readWorkflow", [target])).view.requirements[0]!;
+    expect(changed.documentVersion?.number).toBe(3);
+    expect(changed.documentReviews[0]).toMatchObject({ status: "running", stale: true });
+    expect(storedRequirement(harness.store, IR).documentReviews[0]?.stale).toBe(false);
+    expect(work.settle("completed", "方案可实施。")).toBe("方案可实施。\n\n对应修改前的文件内容。");
+    expect(storedRequirement(harness.store, IR).documentReviews[0]).toMatchObject({
+      status: "completed", report: "方案可实施。", stale: true,
+    });
     await expect(service.call(DEV, "proposals.acknowledgeBasis", [ack])).rejects.toThrow("依据已变化");
     expect(storedRequirement(harness.store, IR).documentHistory).toMatchObject([
       { number: 1, basis: basisV1, materials: expect.arrayContaining([expect.objectContaining({ content: markdown })]) },

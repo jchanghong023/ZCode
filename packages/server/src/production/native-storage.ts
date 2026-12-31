@@ -6,7 +6,13 @@ import type {
   WireConversationRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { InstanceStore } from "./instance-store.js";
-import { workspaceKeyOf, type SessionRecord, type QueuedInput, type WorkspaceRef } from "../native/runtime.js";
+import {
+  returnInputToDraft,
+  workspaceKeyOf,
+  type SessionRecord,
+  type QueuedInput,
+  type WorkspaceRef,
+} from "../native/runtime.js";
 
 type Receipt = { digest: string; ack: CommandAck };
 type StoredLocalCommandReceipt = {
@@ -369,19 +375,8 @@ export class NativeStorage {
             if (!markInterrupted(row, now)) continue;
             this.saveRow(id, row);
           }
-          for (const { actor, item } of queuedInputs) {
-            const returned = session.returnedInputs!.get(actor) ?? [];
-            const { sourceCommandId, text, attachments: refs, conversationQuotes } = item;
-            returned.push({ sourceCommandId, text, attachments: refs, conversationQuotes });
-            session.returnedInputs!.set(actor, returned);
-            for (const { ref } of refs) {
-              const attachment = attachments.get(ref);
-              if (attachment) {
-                attachment.returnedToDraft = true;
-                this.returnAttachment(ref);
-              }
-            }
-          }
+          for (const { actor, item } of queuedInputs)
+            returnInputToDraft(session, actor, item, attachments, (ref) => this.returnAttachment(ref));
           if (interruptedForeground) session.phase = "completedInterrupted";
           session.revision++;
           session.seq++;

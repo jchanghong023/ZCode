@@ -6,9 +6,9 @@ import type {
 } from "@zcode/services/aireq";
 import { diagnosticError, type ServiceLogger } from "@zcode/services/logger";
 import { diagnosticOperationId } from "../diagnostic-operation.js";
-import { acceptDocumentReview, type DocumentReviewRun } from "./document-review.js";
+import { acceptDocumentReview, refreshReviewStaleness, type DocumentReviewRun } from "./document-review.js";
 import { validateDocumentVersion } from "./document-validation.js";
-import { readDocumentSnapshot, recordConfirmedVersion, refreshReviewStaleness } from "./document-versions.js";
+import { readDocumentSnapshot, recordConfirmedVersion } from "./document-versions.js";
 import { businessRule } from "./errors.js";
 import { getEmployeeId } from "./identity.js";
 import { productionStore } from "./production-store.js";
@@ -109,7 +109,6 @@ export function createDocumentWorkflowActions(owner: WorkflowOwner) {
         const current = next.requirements.find((item) => item.projectId === projectId && item.id === target.id)!;
         if (action.type === "reviewDocuments") {
           review = acceptDocumentReview(next, current, action.agent, getEmployeeId(), receipt.startedAt, snapshot);
-          if (snapshot.basis) current.documentReviews.at(-1)!.basisId = snapshot.basis.id;
         } else if (recordConfirmedVersion(current, snapshot, getEmployeeId(), receipt.startedAt)) {
           delete current.documentRestore;
           refreshReviewStaleness(current, snapshot);

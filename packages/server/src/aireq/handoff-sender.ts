@@ -85,9 +85,78 @@ async function atomicPublish(directory: string, file: string, bytes: string, sig
   }
 }
 
+interface TransferRoute {
+  stage: "submit" | "publish-inbox";
+  uncertainOnError: boolean;
+  submit(
+    file: string,
+    bytes: string,
+    signal: AbortSignal | undefined,
+    onCheckpoint: (checkpoint: GreeneTransferCheckpoint) => void,
+  ): Promise<AttemptResult>;
+  reconcile(
+    file: string,
+    checkpoint: GreeneTransferCheckpoint | undefined,
+    reason: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<AttemptResult>;
+}
+
+const unknownSubmission = "交接工具提交结果无法核实。";
+
+function transferRoute(outbox: string, exchange: string, company?: CompanyTransfer | null): TransferRoute {
+  if (company === undefined) {
+    return {
+      stage: "publish-inbox",
+      uncertainOnError: false,
+      async submit(file, bytes, signal) {
+        await atomicPublish(exchange, file, bytes, signal);
+        return { status: "confirmed" };
+      },
+      async reconcile(file) {
+        try {
+          const bytes = await readFile(join(exchange, file));
+          const sent = await readFile(join(outbox, file));
+          if (bytes.equals(sent)) return { status: "confirmed" };
+        } catch {
+          // 文件已清理或暂时不可读时，也不能认定原包已送达或失败。
+        }
+        return { status: "unknown", reason: "无法核实收件目录中的原交接包。" };
+      },
+    };
+  }
+
+  // 公司工具不可用仍属公司通道，收件目录里的文件不能作为提交证据。
+  if (company === null) {
+    return {
+      stage: "submit",
+      uncertainOnError: false,
+      async submit() {
+        return { status: "failed", reason: "公司单向传输工具仅在 Windows 环境可用。" };
+      },
+      async reconcile(_file, _checkpoint, reason) {
+        return { status: "unknown", reason: reason ?? unknownSubmission };
+      },
+    };
+  }
+
+  return {
+    stage: "submit",
+    uncertainOnError: true,
+    submit(file, _bytes, signal, onCheckpoint) {
+      return submitGreeneTransfer({ ...company, file: join(outbox, file), signal, onCheckpoint });
+    },
+    async reconcile(file, checkpoint, reason, signal) {
+      if (!checkpoint) return { status: "unknown", reason: reason ?? unknownSubmission };
+      return reconcileGreeneTransfer({ logPath: company.logPath, file: join(outbox, file), checkpoint, signal });
+    },
+  };
+}
+
 /** Owns immutable numbered packages and their independent evidence. The caller serializes full sends. */
 export function fileTransfer(store: ProductionStore, company?: CompanyTransfer | null): RequirementListTransfer {
   const outbox = join(store.root, "handoff-outgoing");
+  const route = transferRoute(outbox, store.exchange, company);
 
   function saveReceipt(receipt: Attempt, file: string, digest?: string): void {
     // 摘要归属本编号的回执，迟到的旧包确认不能改变最新包的去重依据。
@@ -177,29 +246,9 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
         continue;
       }
       const { file, ...receipt } = store.get<StoredAttempt>(receiptPrefix + key)!;
-      let result: AttemptResult;
-      if (receipt.status === "pending") {
-        result = { status: "failed", reason: "服务在提交交接前中断。" };
-      } else if (company && unresolved.checkpoint) {
-        result = await reconcileGreeneTransfer({
-          logPath: company.logPath,
-          file: join(outbox, file),
-          checkpoint: unresolved.checkpoint,
-          signal,
-        });
-      } else if (company === undefined) {
-        try {
-          const bytes = await readFile(join(store.exchange, file));
-          const sent = await readFile(join(outbox, file));
-          result = bytes.equals(sent)
-            ? { status: "confirmed" }
-            : { status: "unknown", reason: "无法核实收件目录中的原交接包。" };
-        } catch {
-          result = { status: "unknown", reason: "无法核实收件目录中的原交接包。" };
-        }
-      } else {
-        result = { status: "unknown", reason: receipt.reason ?? "交接工具提交结果无法核实。" };
-      }
+      const result: AttemptResult = receipt.status === "pending"
+        ? { status: "failed", reason: "服务在提交交接前中断。" }
+        : await route.reconcile(file, unresolved.checkpoint, receipt.reason, signal);
       signal?.throwIfAborted();
       if (result.status === receipt.status && result.reason === receipt.reason) continue;
       const settled = settle(receipt, file, unresolved.generation, result, unresolved.digest);
@@ -261,29 +310,17 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
         store.db.transaction(() => saveReceipt({ ...pending, status: "submitted", updatedAt: Date.now() }, file))();
         submitted = true;
         changed?.("submitted");
-        if (company) {
-          result = await submitGreeneTransfer({
-            ...company,
-            file: join(outbox, file),
-            signal,
-            onCheckpoint(checkpoint) {
-              requireOutgoingRecoveryCleared(store);
-              store.set(unresolvedPrefix + sequence, { ...unresolved, checkpoint });
-            },
-          });
-        } else if (company === null) {
-          result = { status: "failed", reason: "公司单向传输工具仅在 Windows 环境可用。" };
-        } else {
-          stage = "publish-inbox";
-          await atomicPublish(store.exchange, file, bytes, signal);
-          result = { status: "confirmed" };
-        }
+        stage = route.stage;
+        result = await route.submit(file, bytes, signal, (checkpoint) => {
+          requireOutgoingRecoveryCleared(store);
+          store.set(unresolvedPrefix + sequence, { ...unresolved, checkpoint });
+        });
       } catch (error) {
         logger.warn(undefined, "Transfer package send failed", {
           operation: "send", source, sequence, stage, error: diagnosticError(error),
         });
-        result = submitted && company
-          ? { status: "unknown", reason: "交接工具提交结果无法核实。" }
+        result = submitted && route.uncertainOnError
+          ? { status: "unknown", reason: unknownSubmission }
           : { status: "failed", reason: signal?.aborted ? "交接已中断。" : "无法写入交接包。" };
       }
       const receipt = settle(pending, file, generation, result, digest);

@@ -6,7 +6,8 @@ import type { OmpModelConfig } from "./omp-models.js";
 import type { OmpEvent, OmpSubagentEventBus, OmpAsyncJob, OmpWakeState } from "./omp-native-events.js";
 import type { OmpChatRates } from "./omp-rates.js";
 import type { Session } from "./omp-sdk.js";
-import type { OmpInput, OmpInputDispatch } from "./omp-skill-command.js";
+import type { OmpInputDispatch } from "./omp-input.js";
+import type { OmpInput } from "./omp-skill-command.js";
 import type { ResearchAgentName } from "./research-agent.js";
 
 export interface ActiveSession {
@@ -14,7 +15,6 @@ export interface ActiveSession {
   session: Session;
   input: OmpInputDispatch;
   turn: Pick<OmpTurn, "scope" | "transcriptParent" | "signal">;
-  userMessages?: Map<object | string, NonNullable<OmpTurn["onUserMessageStored"]>>;
 }
 
 export interface OmpTurn extends OmpInput {

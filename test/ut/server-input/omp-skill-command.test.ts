@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from "bun:test";
 import {
-  isOmpUserSkillMessage,
   journalInputIdentity,
-  ompSkillDraft,
-  ompSkillSummaries,
   OmpInputDispatch,
   webSkillInputId,
+} from "../../../packages/server/src/production/omp-input.js";
+import type { OmpSessionManager } from "../../../packages/server/src/production/omp-sdk.js";
+import type { OmpTurn } from "../../../packages/server/src/production/omp-turn.js";
+import {
+  isOmpUserSkillMessage,
+  ompSkillDraft,
+  ompSkillSummaries,
   type OmpInput,
   type OmpInputSession,
   type OmpSkillSdk,
@@ -306,8 +310,8 @@ describe("OmpInputDispatch.prompt（技能消息）", () => {
           type: "message_start",
           message: { ...m, role: "custom" } as never,
         };
-        expect(dispatch.observeSkillDelivery(event)).toBe(true);
-        expect(dispatch.observeSkillDelivery(event)).toBe(true);
+        dispatch.observe(event);
+        dispatch.observe(event);
       },
     });
     const { sdk, calls } = fakeSdk(async () => builtMessage({ name: "review", args: "A" }));
@@ -355,7 +359,7 @@ describe("OmpInputDispatch.prompt（技能消息）", () => {
     let dispatch!: OmpInputDispatch;
     const { session, customCalls } = fakeSession([skill("review")], true, {
       onCustom: (m) =>
-        void dispatch.observeSkillDelivery({
+        dispatch.observe({
           type: "message_start",
           message: { ...m, role: "custom" } as never,
         }),
@@ -426,25 +430,27 @@ describe("OmpInputDispatch.prompt（技能消息）", () => {
     await expect(
       dispatch.prompt({ prompt: "x", skillName: "review" }, (m) => delivered.push(m)),
     ).rejects.toThrow("OMP 未交付技能命令。");
-    // 前台状态已在 finally 清掉：迟到的技能消息仍返回 true（被识别）但不回调
-    expect(
-      dispatch.observeSkillDelivery({ type: "message_start", message: skillMsg as never }),
-    ).toBe(true);
+    dispatch.observe({ type: "message_start", message: skillMsg });
     expect(delivered).toEqual([]);
   });
 
-  it("observeSkillDelivery 对非 message_start / 非技能消息返回 false", async () => {
-    const { session } = fakeSession([], true);
-    const { sdk } = fakeSdk();
-    const dispatch = new OmpInputDispatch(sdk, session, new AbortController().signal);
-    expect(dispatch.observeSkillDelivery({ type: "message_end", message: skillMsg as never })).toBe(
-      false,
-    );
-    expect(dispatch.observeSkillDelivery({ type: "message_start" })).toBe(false);
-    expect(
-      dispatch.observeSkillDelivery({ type: "message_start", message: { role: "user" } as never }),
-    ).toBe(false);
-    expect(dispatch.observeSkillDelivery({ type: "agent_start" })).toBe(false);
+  it("非开始事件、普通消息和其他技能不能提前确认前台技能", async () => {
+    const delivered = vi.fn();
+    const { session } = fakeSession([skill("review")], true, {
+      onCustom: (m) => {
+        const message = { ...m, role: "custom" };
+        dispatch.observe({ type: "message_end", message });
+        dispatch.observe({ type: "message_start" });
+        dispatch.observe({ type: "message_start", message: { role: "user" } });
+        dispatch.observe({ type: "agent_start" });
+        dispatch.observe({ type: "message_start", message: skillMsg });
+        expect(delivered).not.toHaveBeenCalled();
+        dispatch.observe({ type: "message_start", message });
+      },
+    });
+    const dispatch = new OmpInputDispatch(fakeSdk().sdk, session, new AbortController().signal);
+    await dispatch.prompt({ prompt: "x", skillName: "review", webSkillInputId: "w" }, delivered);
+    expect(delivered).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -484,7 +490,7 @@ describe("OmpInputDispatch.steer", () => {
     );
     expect(nativeQueue).toEqual([]);
     expect(decision).toMatchObject({ message: "OMP input was dropped before steering admission." });
-    expect(dispatch.delivered.has(queuedMessage)).toBe(false);
+    dispatch.observe({ type: "message_start", message: queuedMessage });
     expect(delivered).not.toHaveBeenCalled();
   });
 
@@ -492,23 +498,31 @@ describe("OmpInputDispatch.steer", () => {
     const { session, steerCalls } = fakeSession([], true);
     const { sdk } = fakeSdk();
     const dispatch = new OmpInputDispatch(sdk, session, new AbortController().signal);
-    const onDelivered = () => {};
+    const onDelivered = vi.fn();
     await dispatch.steer({ prompt: "插话" }, () => true, onDelivered);
     expect(steerCalls[0]!.text).toBe("插话");
     const opts = steerCalls[0]!.options as { onPromptQueued: (m: unknown[]) => void };
     const userMsg = { role: "user" };
     const skillM = { ...skillMsg };
     opts.onPromptQueued([{ role: "assistant" }, userMsg, skillM]);
-    expect(dispatch.delivered.get(skillM)).toBe(onDelivered);
-    expect(dispatch.delivered.get(userMsg)).toBeUndefined();
-    // 逆序找：尾部是助手消息时仍能找到更前的用户消息
+    dispatch.observe({ type: "message_start", message: userMsg });
+    dispatch.observe({ type: "message_start", message: { ...skillM } });
+    expect(onDelivered).not.toHaveBeenCalled();
+    dispatch.observe({ type: "message_start", message: skillM });
+    dispatch.observe({ type: "message_start", message: skillM });
+    expect(onDelivered).toHaveBeenCalledTimes(1);
+    expect(onDelivered).toHaveBeenCalledWith(skillM);
+    // 逆序找：尾部是助手消息时仍能找到更前的用户消息。
     opts.onPromptQueued([userMsg, { role: "assistant" }]);
-    expect(dispatch.delivered.get(userMsg)).toBe(onDelivered);
-    // 无匹配消息时不绑定任何对象
+    dispatch.observe({ type: "message_start", message: { ...userMsg } });
     const other = { role: "assistant" };
     opts.onPromptQueued([other]);
-    expect(dispatch.delivered.get(other)).toBeUndefined();
-    expect(dispatch.delivered.get({ role: "user" })).toBeUndefined();
+    dispatch.observe({ type: "message_start", message: other });
+    expect(onDelivered).toHaveBeenCalledTimes(1);
+    dispatch.observe({ type: "message_start", message: userMsg });
+    dispatch.observe({ type: "message_start", message: userMsg });
+    expect(onDelivered).toHaveBeenCalledTimes(2);
+    expect(onDelivered).toHaveBeenLastCalledWith(userMsg);
   });
 
   it("技能 steer：queueOnly 投递、技能未启用同样拒绝、接收失败报公共错误", async () => {
@@ -591,7 +605,7 @@ describe("OmpInputDispatch.steer", () => {
   });
 
   it("技能 steer 的 onPromptQueued 同样绑定到交付回调（经 promptCustomMessage 选项触发）", async () => {
-    const sink: unknown[] = [];
+    const sink: { role: string }[] = [];
     const { session, customCalls } = fakeSession([skill("review")], true, {
       isStreaming: true,
       onCustom: () => {
@@ -604,9 +618,91 @@ describe("OmpInputDispatch.steer", () => {
       },
     });
     const d = new OmpInputDispatch(fakeSdk().sdk, session, new AbortController().signal);
-    const onDelivered = () => {};
+    const onDelivered = vi.fn();
     await d.steer({ prompt: "x", skillName: "review" }, () => true, onDelivered);
     expect(sink).toHaveLength(1);
-    expect(d.delivered.get(sink[0] as object)).toBe(onDelivered);
+    d.observe({ type: "message_start", message: sink[0] });
+    expect(onDelivered).toHaveBeenCalledWith(sink[0]);
+  });
+
+  it("前台和引导正文相同时，重复引导事件不能拿走前台的日志绑定", async () => {
+    const { session } = fakeSession([], true, { isStreaming: true });
+    const dispatch = new OmpInputDispatch(fakeSdk().sdk, session, new AbortController().signal);
+    const foreground = { role: "user", content: "相同" };
+    const queued = { ...foreground };
+    const guided = vi.fn();
+    const stored = vi.fn();
+    session.steer = async (_text, _images, options) => {
+      options.onPromptQueued([queued]);
+      return true;
+    };
+    session.prompt = async () => {
+      await dispatch.steer({ prompt: "相同" }, () => true, guided);
+      for (const message of [queued, queued, foreground])
+        dispatch.observe({ type: "message_start", message });
+      return true;
+    };
+    await dispatch.prompt({ prompt: "相同" }, undefined, stored);
+    const manager = {
+      getSessionFile: () => "file",
+      getHeader: () => ({ id: "native" }),
+      flush: async () => {},
+      getBranchView: () => [
+        { id: "steer", type: "message", message: queued },
+        { id: "prompt", type: "message", message: foreground },
+      ],
+    } as unknown as OmpSessionManager;
+    await dispatch.bindStored({ scope: "chat" } as OmpTurn, "op", manager, "file", "native");
+    expect(guided).toHaveBeenCalledTimes(1);
+    expect(stored).toHaveBeenCalledTimes(1);
+    expect(stored).toHaveBeenCalledWith("native", "prompt");
+  });
+
+  it("停止后重建的同文技能只交付一次，并只绑定同一会话日志里的对应条目", async () => {
+    const controller = new AbortController();
+    const { session } = fakeSession([skill("review")], true, { isStreaming: true });
+    session.promptCustomMessage = async (message, options) => {
+      options.onPromptQueued?.([{ ...message, role: "custom" }]);
+      return true;
+    };
+    const dispatch = new OmpInputDispatch(fakeSdk().sdk, session, controller.signal);
+    const calls: string[] = [];
+    for (const id of ["one", "two"]) {
+      await dispatch.steer(
+        { prompt: "x", skillName: "review", webSkillInputId: id },
+        () => true,
+        () => calls.push(id),
+        (native, entry) => calls.push(`${id}:${native}:${entry}`),
+      );
+    }
+    controller.abort();
+    for (const webSkillInputId of ["two", "two"]) {
+      dispatch.observe({
+        type: "message_start",
+        message: { ...skillMsg, details: { webSkillInputId } },
+      });
+    }
+    expect(calls).toEqual(["two"]);
+    const manager = {
+      getSessionFile: () => "file",
+      getHeader: () => ({ id: "native" }),
+      flush: vi.fn(async () => {}),
+      getBranchView: () => ["one", "two", "two"].map((webSkillInputId, index) => ({
+        ...skillMsg, id: String(index), type: "custom_message", details: { webSkillInputId },
+      })),
+    };
+    const bind = (file: string, id: string) =>
+      dispatch.bindStored(
+        { scope: "chat" } as OmpTurn,
+        "op",
+        manager as unknown as OmpSessionManager,
+        file,
+        id,
+      );
+    await bind("other", "native");
+    await bind("file", "other");
+    expect(manager.flush).not.toHaveBeenCalled();
+    await bind("file", "native");
+    expect(calls).toEqual(["two", "two:native:1"]);
   });
 });

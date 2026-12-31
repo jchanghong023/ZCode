@@ -83,6 +83,7 @@ import {
   projectSessionConfig,
   projectSessionExecution,
   projectSessionQueue,
+  returnInputToDraft,
   workspaceKeyOf,
   workspaceRefOf,
   type ActiveTurn,
@@ -1579,31 +1580,22 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
   private returnDraftInput(
     session: SessionRecord,
     actor: string,
-    { sourceCommandId, text, attachments, conversationQuotes }: ReturnedConversationInput,
+    input: ReturnedConversationInput,
   ): void {
-    // 先登记正文与引用：附件状态写入故障不得吞掉已接纳输入的退回内容。
-    const returned = (session.returnedInputs ??= new Map());
-    const inputs = returned.get(actor) ?? [];
-    inputs.push({ sourceCommandId, text, attachments, conversationQuotes });
-    returned.set(actor, inputs);
-    for (const { ref } of attachments) {
-      const attachment = this.attachments.get(ref);
-      if (attachment) {
-        attachment.returnedToDraft = true;
-        try {
-          this.storage.returnAttachment(ref);
-        } catch (error) {
-          ompLog.warn(undefined, "OMP attachment return failed", {
-            operation: "return-attachment",
-            stage: "persist-draft-state",
-            sessionId: diagnosticOperationId(session.sessionId),
-            commandId: diagnosticOperationId(sourceCommandId),
-            attachmentRef: diagnosticOperationId(ref),
-            error: diagnosticError(error),
-          });
-        }
+    returnInputToDraft(session, actor, input, this.attachments, (ref) => {
+      try {
+        this.storage.returnAttachment(ref);
+      } catch (error) {
+        ompLog.warn(undefined, "OMP attachment return failed", {
+          operation: "return-attachment",
+          stage: "persist-draft-state",
+          sessionId: diagnosticOperationId(session.sessionId),
+          commandId: diagnosticOperationId(input.sourceCommandId),
+          attachmentRef: diagnosticOperationId(ref),
+          error: diagnosticError(error),
+        });
       }
-    }
+    });
   }
 
   private patchExecution(session: SessionRecord): void {

@@ -24,7 +24,6 @@ import { prepareDocumentMode } from "./omp-document-mode.js";
 import { OmpChatRates } from "./omp-rates.js";
 import { createOmpSessionWithCredentials } from "./omp-session-credentials.js";
 import {
-  bindOmpStoredInputs,
   cleanupOmpTurn,
   disposeOmpSession,
   logOmpOperation,
@@ -39,12 +38,8 @@ import type {
   SdkModules,
   Session,
 } from "./omp-sdk.js";
-import {
-  OmpInputDispatch,
-  ompSkillSummaries,
-  webSkillInputId,
-  type OmpInput,
-} from "./omp-skill-command.js";
+import { OmpInputDispatch } from "./omp-input.js";
+import { ompSkillSummaries, type OmpInput } from "./omp-skill-command.js";
 import { OmpModels, type OmpModelConfig } from "./omp-models.js";
 import { discussionJournalDirectory, legacyDiscussionJournalPath, renameStoredJournal, sessionFileWithin, OmpJournalBusy } from "./omp-journal.js";
 
@@ -225,12 +220,8 @@ export class OmpEngine {
       await active.input.steer(
         input,
         () => this.live.get(key) === active,
-        (message) => {
-          onDelivered();
-          const identity = message.role === "user" ? message : webSkillInputId(message.details);
-          if (onUserMessageStored && identity)
-            (active.userMessages ??= new Map()).set(identity, onUserMessageStored);
-        },
+        onDelivered,
+        onUserMessageStored,
       );
     } catch (error) {
       if (!active.turn.signal.aborted && this.live.get(key) === active)
@@ -436,7 +427,7 @@ export class OmpEngine {
         .abort(turn.scope === "chat" ? { reason: "Interrupted by user" } : undefined)
         .catch((error: unknown) => turnFailure(turn, "stop-turn", "abort", error));
     };
-    const stream = new OmpParentStream(this.sdk, active.input.delivered);
+    const stream = new OmpParentStream(this.sdk);
     let initialConfig: OmpModelConfig | undefined;
     const publishUsage = observeOmpTurnUsage(
       turn, this.sdk, session, manager, stream, owner, chatRates, allocatedFile, nativeId,
@@ -445,24 +436,12 @@ export class OmpEngine {
     const unsubscribeSubagents =
       turn.onSubagent && !owner ? bus?.on("task:subagent:lifecycle", turn.onSubagent) : undefined;
     let foregroundPrompt = false;
-    let pendingUserMessage = turn.onUserMessageStored;
     const unsubscribe = session.subscribe((event) => {
       // 自由讨论的自动唤醒由父会话 owner 投影，不得并入尚未开始或已经结束的前台回复。
       if (turn.onBackgroundEvent && owner && !foregroundPrompt) return;
-      const skillMessage = active.input.observeSkillDelivery(event);
-      if (foregroundPrompt && event.type === "message_start" && event.message?.role === "user") {
-        // SDK 将同一个用户消息对象写成原生条目；这里只记录本次交付，不用正文猜归属。
-        if (pendingUserMessage) {
-          (active.userMessages ??= new Map()).set(event.message, pendingUserMessage);
-          pendingUserMessage = undefined;
-        }
-      }
-      if (turn.signal.aborted) {
-        // 停止后仍要接收 SDK 的真实交付事件，否则同一输入会同时进入历史和退回草稿。
-        if (skillMessage || (event.type === "message_start" && event.message?.role === "user"))
-          stream.observe(event);
-        return;
-      }
+      // 停止后仍要接收 SDK 的真实交付事件，否则同一输入会同时进入历史和退回草稿。
+      active.input.observe(event);
+      if (turn.signal.aborted) return;
       if (event.type === "agent_start" && initialConfig && !this.live.has(turn.key)) {
         this.live.set(turn.key, active);
         turn.onReady?.(initialConfig);
@@ -560,14 +539,7 @@ export class OmpEngine {
       if (owner) owner.foregroundPrompt = true;
       state.stage = turn.skillName === undefined ? "prompt" : "dispatch-skill";
       try {
-        await active.input.prompt(turn, (message) => {
-          turn.onSkillDelivered?.();
-          const identity = webSkillInputId(message.details);
-          if (identity && pendingUserMessage) {
-            (active.userMessages ??= new Map()).set(identity, pendingUserMessage);
-            pendingUserMessage = undefined;
-          }
-        });
+        await active.input.prompt(turn, turn.onSkillDelivered, turn.onUserMessageStored);
       } finally {
         foregroundPrompt = false;
         if (owner) owner.foregroundPrompt = false;
@@ -600,15 +572,8 @@ export class OmpEngine {
         if (active.switching) await active.switching.catch(() => undefined);
         unsubscribe();
         try {
-          const { userMessages: inputs } = active;
-          if (
-            inputs?.size &&
-            allocatedFile &&
-            nativeId &&
-            manager.getSessionFile() === allocatedFile &&
-            manager.getHeader()?.id === nativeId
-          )
-            await bindOmpStoredInputs(turn, operation, manager, nativeId, inputs);
+          const binding = active.input.bindStored(turn, operation, manager, allocatedFile, nativeId);
+          if (binding) await binding;
           if (owner) {
             if (completed && stream.reply.trim())
               this.subagents.predictAfterTurn(owner, turn.onComposerPredictions);

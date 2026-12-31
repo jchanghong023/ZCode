@@ -796,9 +796,20 @@ describe("composer submission and asynchronous settlement", () => {
     expect(reconnect.button().disabled).toBe(true);
   });
 
-  it("keeps text added after restoring an unconfirmed draft when its original send is confirmed", async () => {
+  it("settles a lost ACK after remount without removing new text, edited quotes or new quotes", async () => {
     const originalText = "possibly admitted";
     const view = mount({}, originalText);
+    const sent = {
+      id: "sent",
+      contentType: "markdown",
+      sourceKey: "notes",
+      sourceTitle: "Notes",
+      text: "sent selection",
+    } as const;
+    const annotated = { ...sent, id: "annotated", text: "annotated selection" };
+    await act(async () =>
+      setConversationSelectionReferenceScope(SESSION, view.workspacePath, [sent, annotated]),
+    );
     const pending = Promise.withResolvers<"sent">();
     let command: CommandEnvelope | undefined;
     view.onSend.mockImplementationOnce((text, options) => {
@@ -814,6 +825,15 @@ describe("composer submission and asynchronous settlement", () => {
     const reconnect = mount({ commandRegistry: view.registry }, "", view.workspacePath);
     await frame();
     expect(reconnect.editor().textContent).toBe(originalText);
+    expect(view.onSend.mock.calls[0]?.[1]?.conversationQuotes).toMatchObject([
+      { text: sent.text },
+      { text: annotated.text },
+    ]);
+    const amended = { ...annotated, comment: "new annotation" };
+    const added = { ...sent, id: "added", text: "new selection" };
+    await act(async () =>
+      setConversationSelectionReferenceScope(SESSION, view.workspacePath, [sent, amended, added]),
+    );
     await act(async () => reconnect.tool("Insert text").click());
     const editedText = reconnect.editor().textContent;
     expect(editedText).toContain(originalText);
@@ -834,7 +854,50 @@ describe("composer submission and asynchronous settlement", () => {
     expect(reconnect.editor().textContent).toBe(editedText);
     expect(reconnect.button().disabled).toBe(false);
     expect(reconnect.history()).toEqual([originalText]);
+    expect(getConversationSelectionReferenceScope(SESSION, view.workspacePath)).toEqual([
+      amended,
+      added,
+    ]);
     expect(reconnect.onSend).not.toHaveBeenCalled();
+  });
+
+  it("settles the typed draft once when confirmation arrives in the same editor after disconnect", async () => {
+    const view = mount();
+    await frame();
+    await act(async () => view.tool("Insert text").click());
+    const prompt = view.editor().textContent;
+    expect(prompt).toContain("next draft");
+    let command: CommandEnvelope | undefined;
+    view.onSend.mockImplementationOnce(async (text, options) => {
+      command = register(view.registry, text, options);
+      throw new Error("transport lost");
+    });
+    click(view.button());
+    await flush();
+    expect(view.editor().textContent).toBe(prompt);
+    expect(view.history()).toEqual([]);
+    const envelope = command;
+    if (!envelope) throw new Error("Command was not created");
+    await act(async () => {
+      view.registry.applyAck(envelope, {
+        commandId: envelope.commandId,
+        status: "accepted",
+        revisionAtDecision: 2,
+      });
+      view.registry.reconcileSnapshot(
+        snapshot({
+          queue: {
+            autoDrain: true,
+            items: [{ ...queueItem("confirmed"), sourceCommandId: envelope.commandId }],
+          },
+        }),
+      );
+    });
+    expect(view.editor().textContent).toBe("");
+    expect(view.button().disabled).toBe(true);
+    expect(view.history()).toEqual([prompt]);
+    expect(view.onSettled.mock.calls).toEqual([[envelope.commandId]]);
+    expect(view.onSend).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a rejected command's draft available for retry without adding it to history", async () => {

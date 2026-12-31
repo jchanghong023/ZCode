@@ -32,6 +32,7 @@ async function fixture(scope: "chat" | "aireq" = "chat") {
           getNativeBinding: () => undefined,
           getDiscussionSkillDirectory: () => undefined,
           getDiscussionWorkspace: () => undefined,
+          getSkillWorkspace: () => undefined,
           recentDiscussionTarget: () => undefined,
           captureNativeReadPermission: () => () => true,
           isPublishedNativeSession: () => true,

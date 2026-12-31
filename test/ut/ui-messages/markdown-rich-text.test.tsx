@@ -716,16 +716,16 @@ describe("MessageResponse 流式浮现深入", () => {
 
   it("会话容器窄于视口阈值时直接显示已到达正文，宽度恢复后按新宽度判断", async () => {
     let width = 600;
-    const observerCallbacks = new Map<Element, ResizeObserverCallback>();
+    const observerCallbacks = new Map<Element, (entry: ResizeObserverEntry) => void>();
     const originalResizeObserver = globalThis.ResizeObserver;
     globalThis.ResizeObserver = class {
       constructor(private readonly callback: ResizeObserverCallback) {}
       observe(target: Element) {
-        observerCallbacks.set(target, this.callback);
+        observerCallbacks.set(target, (entry) => this.callback([entry], this));
       }
       unobserve() {}
       disconnect() {}
-    } as typeof ResizeObserver;
+    };
     const widthSpy = vi
       .spyOn(HTMLElement.prototype, "clientWidth", "get")
       .mockImplementation(function (this: HTMLElement) {
@@ -744,12 +744,16 @@ describe("MessageResponse 流式浮现深入", () => {
       const notify = async (nextWidth: number) => {
         width = nextWidth;
         const callback = observerCallbacks.get(conversation);
-        expect(callback).toBeDefined();
+        if (!callback) throw new Error("会话容器未订阅尺寸变化");
         await act(async () => {
-          callback?.(
-            [{ target: conversation, contentRect: { width: nextWidth } } as ResizeObserverEntry],
-            {} as ResizeObserver,
-          );
+          // 保留仅通过 contentRect 报告宽度的场景，不让 borderBoxSize 抢先命中。
+          callback({
+            target: conversation,
+            contentRect: new DOMRect(0, 0, nextWidth, 0),
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+          });
           const frame = Promise.withResolvers<void>();
           requestAnimationFrame(() => frame.resolve());
           await frame.promise;
