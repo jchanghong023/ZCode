@@ -51,6 +51,8 @@ export type QueuedInput = {
 
 export type ActiveTurn = {
   controller: AbortController;
+  /** 接纳后到 SDK message_start 之前属于前台，不能当作已交付行或再次调度。 */
+  pendingInput?: { actor: string; item: ReturnedConversationInput };
   work: ActiveWorkSummary & { foregroundExecutionId: string };
   documentReview?: boolean;
 };

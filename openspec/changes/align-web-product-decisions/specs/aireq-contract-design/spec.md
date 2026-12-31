@@ -208,7 +208,7 @@ readonly onDidChange: Event<AIReqRemoteEvent>;
 | requirementComments.addDocumentPart | `[{projectId,irId},{version,batchId,part}]` | `AIReqRequirementComment` |
 | requirements.create | `[{projectId,domainId,title,operationId}]` | 已确认的云龙编号或待核对状态 |
 | requirements.delete | `[{projectId,irId,operationId}]` | `confirmed` 确认删除、`absent` 仅核实目录无目标，或 `pending` 待核对 |
-| documents.restore | `[{projectId,irId,version,path,expected,operationId}]` | 成功返回 `null`，失败拒绝 |
+| documents.restore | `[{projectId,irId,version,path,baselineId,expected,operationId}]` | 成功返回 `null`，失败拒绝 |
 | requirementComments.delete | `[{projectId,irId},commentId]` | `null` |
 | validateDocumentVersion | `[{projectId,irId}]` | `AIReqDocumentValidation` |
 | command | `[action,{projectId?,irId?},expectedRevision]` | `AIReqWorkflowResult` |

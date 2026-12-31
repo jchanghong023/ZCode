@@ -81,6 +81,10 @@ describe("material reader", () => {
       readMaterialSelection(group, list, [sr], { ...options, path: documentPath }).material,
     ).toBe(firstIr);
     expect(readMaterialSelection(group, list, [sr], options).material).toBe(design);
+    const tasks = { ...file(`${irRoot}/${sr.id}/tasks.md`, "# 开发任务", "tasks"), srId: sr.id };
+    const partial = [otherDesign, firstIr, tasks];
+    expect(readMaterialSelection(group, partial, [sr], options).material).toBe(tasks);
+    expect(readMaterialSelection(group, partial, [sr], { srId: sr.id }).material).toBe(tasks);
     expect(
       readMaterialSelection(group, [firstIr, srFile], [sr], { preferDesign: true }).material,
     ).toBe(srFile);

@@ -131,6 +131,58 @@ it.each(["before commit", "after commit"])(
   },
 );
 
+it("同版异文与正常更新一起接纳，提交前中断后仍以原摘要判重，重启补投只取保留正文", async () => {
+  const { root, redRoot, exchange, storage } = await setup();
+  let boot = await bootRed(redRoot, exchange);
+  const body = "# 已核对的本地依据";
+  const path = join(storage, "docs", "areq", "IR900001", "requirements.md");
+  const other = join(storage, "docs", "areq", "IR900002", "requirements.md");
+  const packet = (sequence: number, markdown: string) => transfer(sequence, [{
+    id: "project-ready", name: "项目",
+    requirements: [requirement("IR900001", markdown, 2), requirement("IR900002", `# V${sequence}`, sequence)],
+  }]);
+  const send = (value: TransferPackage) => writeFile(inboxFile(exchange, value), JSON.stringify(value));
+  const conflict = packet(2, "# 同号异文");
+  try {
+    await send(packet(1, body));
+    await boot.readCatalogue(true);
+    await rm(path);
+    await mkdir(path);
+    boot.store.db.exec(`CREATE TRIGGER reject_workflow BEFORE INSERT ON records
+      WHEN NEW.name = 'workflow' BEGIN SELECT RAISE(ABORT, '交接事务失败'); END`);
+    await send(conflict);
+    await expect(boot.readCatalogue(true)).rejects.toThrow();
+    boot.store.db.exec("DROP TRIGGER reject_workflow");
+    await rm(inboxFile(exchange, conflict));
+    boot.store.db.close();
+    boot = await bootRed(redRoot, exchange);
+    await boot.readCatalogue(true);
+    expect(readFileSync(other, "utf8")).toBe("# V2");
+    expect(boot.readRedHandoffStatus()).toMatchObject({
+      acceptedSequence: 2, pendingProjects: ["project-ready"],
+      basisConflicts: [{ projectId: "project-ready", irId: "IR900001", acceptedVersion: 2, incomingVersion: 2 }],
+    });
+    expect(JSON.stringify(boot.store.db.query("SELECT value FROM records").all())).not.toContain(body);
+    boot.store.db.close();
+    await rmdir(path);
+    await send(conflict);
+    boot = await bootRed(redRoot, exchange);
+    await boot.readCatalogue(true);
+    expect(readFileSync(path, "utf8")).toBe(body);
+    expect(boot.readRedHandoffStatus()).toMatchObject({ status: "landed", acceptedSequence: 2 });
+    await send(packet(2, body));
+    await expect(boot.readCatalogue(true)).rejects.toThrow("同一交接序号的内容冲突");
+    await writeFile(path, "# 意外改写");
+    await send(packet(3, body));
+    await boot.readCatalogue(true);
+    expect(readFileSync(path, "utf8")).toBe(body);
+    expect(boot.readRedHandoffStatus()).toMatchObject({ status: "landed", acceptedSequence: 3, basisConflicts: [] });
+  } finally {
+    boot.store.db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("rejects bad and divergent packages, skips older arrivals, and keeps local work when the whole directory removes an IR", async () => {
   const { root, redRoot, exchange, storage } = await setup();
   const boot = await bootRed(redRoot, exchange);

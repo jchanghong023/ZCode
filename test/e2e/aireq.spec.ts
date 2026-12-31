@@ -572,6 +572,7 @@ test("工号入口在失焦或粘贴后提示格式，修正后可回车进入�
       "账号格式不正确。账号为 1 个英文字母加工号，或 9 位纯数字。工号为 8 位数字或 wx 加 7 位数字。",
   });
 
+  await expect(page.getByText("AIReq", { exact: true })).toBeVisible();
   await expect(field).toBeFocused();
   await expect(field).toHaveAccessibleDescription(
     "账号为 1 个英文字母加工号，或 9 位纯数字。工号为 8 位数字或 wx 加 7 位数字。",
@@ -582,6 +583,7 @@ test("工号入口在失焦或粘贴后提示格式，修正后可回车进入�
   await expect(formatError).toHaveCount(0);
   await field.press("Tab");
   await expect(formatError).toBeVisible();
+  await expect(field).toHaveAccessibleDescription(await formatError.innerText());
   await expect(field).toHaveAttribute("aria-invalid", "true");
 
   await field.clear();

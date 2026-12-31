@@ -252,6 +252,7 @@ test("删除云龙需求先核对归属，取消无变化，确认后本页移�
     await expect(confirm).toContainText(fixture.project.name);
     await expect(confirm).toContainText(irId);
     await expect(confirm).toContainText(title);
+    await expect(confirm).toContainText("从云龙中删除");
     await expect(confirm).toContainText("仍保留");
     await confirm.getByRole("button", { name: "取消", exact: true }).click();
     await expect(confirm).toHaveCount(0);

@@ -19,14 +19,18 @@ async function journalFixture() {
   const temp = await mkdtemp(join(tmpdir(), "aireq-discussion-journal-"));
   onTestFinished(async () => rm(temp, { recursive: true, force: true }));
   const root = await realpath(temp);
-  const bindings = new Map<string, string>();
+  const bindings = new Map<string, unknown>();
   const store = { root, get: (name: string) => bindings.get(name) } as unknown as InstanceStore;
   const directory = discussionJournalDirectory(store);
   const name = "discussion.jsonl";
   const file = join(directory, name);
   await mkdir(directory, { recursive: true });
   await writeFile(file, '{"type":"session"}\n');
+  const businessFile = join(root, "omp-sessions", "aireq", name);
+  await mkdir(join(root, "omp-sessions", "aireq"), { recursive: true });
+  await writeFile(businessFile, '{"type":"session","id":"native"}\n');
   const manager = {
+    getHeader: () => ({ id: "native" }),
     setSessionName: vi.fn<OmpSessionManager["setSessionName"]>(async () => {}),
     close: vi.fn<OmpSessionManager["close"]>(async () => {}),
     flush: vi.fn(async () => {}),
@@ -45,7 +49,8 @@ async function journalFixture() {
     setOwner: (next: OmpParentOwner) => {
       owner = next;
     },
-    bind: () => bindings.set("omp-file:" + key, file),
+    businessFile,
+    bind: () => bindings.set("omp-file:" + key, { file: name, nativeId: "native" }),
     rename: (title: string) => renameStoredJournal(sdk, store, subagents, key, title),
   };
 }
@@ -56,7 +61,7 @@ it("resolves a stored discussion journal inside its managed root, but excludes t
   await expect(sessionFileWithin(f.directory, f.directory)).rejects.toThrow("不在当前会话目录内");
   f.bind();
   await f.rename("修订后的需求讨论");
-  expect(f.open).toHaveBeenCalledWith(f.file, undefined, undefined, { throwIfMissing: true });
+  expect(f.open).toHaveBeenCalledWith(f.businessFile, undefined, undefined, { throwIfMissing: true });
   expect(f.manager.setSessionName).toHaveBeenCalledWith("修订后的需求讨论", "user");
   expect(f.manager.close).toHaveBeenCalledTimes(1);
 });

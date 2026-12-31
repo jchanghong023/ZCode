@@ -459,7 +459,7 @@ const messageMarkdownHeadingClassNames = {
 const languageClassNamePattern = /(?:^|\s)language-([^\s]+)/;
 const fileUrlProtocolPattern = /^file:\/\//i;
 const windowsDriveAbsolutePathPattern = /^[a-zA-Z]:[\\/]/;
-const markdownFencePattern = /^(?: {0,3})(`{3,}|~{3,})/;
+const markdownFencePattern = /^ {0,3}(`{3,}|~{3,})(.*)\r?$/;
 const likelyMathSyntaxPattern = /[\\{}^_=+\-*/<>|()[\]∇∂∫∑√∞≈≠≤≥±×÷πΠα-ωΑ-Ω]/u;
 const texCommandPattern = /\\[A-Za-z]+/;
 const simpleMathIdentifierPattern = /^(?:[A-Za-z]|[a-z][A-Za-z0-9]{1,2}|\d+(?:\.\d+)?)$/;
@@ -519,20 +519,6 @@ function normalizeMarkdownRenderError(error: unknown): Error {
   return error instanceof Error
     ? error
     : new Error(typeof error === "string" ? error : "Unknown markdown render error");
-}
-
-function getMarkdownFence(line: string): { marker: string; length: number } | null {
-  const match = markdownFencePattern.exec(line);
-
-  if (!match) {
-    return null;
-  }
-
-  const sequence = match[1] ?? "";
-  return {
-    marker: sequence[0] ?? "",
-    length: sequence.length,
-  };
 }
 
 function isEscapedMarkdownCharacter(text: string, index: number): boolean {
@@ -676,27 +662,35 @@ function normalizeMessageSingleDollarMath(markdown: string): string {
 
   let output = "";
   let cursor = 0;
-  let activeFence: { marker: string; length: number } | null = null;
+  let activeFence: { marker: string; depth: number } | null = null;
 
   while (cursor < markdown.length) {
     const newlineIndex = markdown.indexOf("\n", cursor);
     const lineEnd = newlineIndex === -1 ? markdown.length : newlineIndex;
     const line = markdown.slice(cursor, lineEnd);
     const newline = newlineIndex === -1 ? "" : "\n";
-    const fence = getMarkdownFence(line);
-
+    // 引用前缀不属于代码；按所在引用层匹配围栏，退出引用时未闭合的围栏也随之结束。
+    let body = line;
+    let depth = 0;
+    while (!activeFence || depth < activeFence.depth) {
+      const quote = /^ {0,3}>[ \t]?/.exec(body);
+      if (!quote) break;
+      body = body.slice(quote[0].length);
+      depth++;
+    }
+    if (activeFence && depth < activeFence.depth) activeFence = null;
+    const fence = markdownFencePattern.exec(body);
+    const marker = fence?.[1];
     if (activeFence) {
       output += line + newline;
-
-      if (fence && fence.marker === activeFence.marker && fence.length >= activeFence.length) {
-        activeFence = null;
-      }
+      if (marker?.startsWith(activeFence.marker) && !fence?.[2]?.trim()) activeFence = null;
+    } else if (marker && (marker[0] !== "`" || !fence?.[2]?.includes("`"))) {
+      activeFence = { marker, depth };
+      output += line + newline;
     } else {
-      output += normalizeSingleDollarMathOutsideInlineCode(line) + newline;
-
-      if (fence) {
-        activeFence = fence;
-      }
+      // 缩进代码中的反斜杠会原样显示并进入剪贴板，不能转义美元符号。
+      const indented = /^(?: {4}| {0,3}\t)/.test(body);
+      output += (indented ? line : normalizeSingleDollarMathOutsideInlineCode(line)) + newline;
     }
 
     cursor = lineEnd + newline.length;

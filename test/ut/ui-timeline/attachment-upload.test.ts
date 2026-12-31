@@ -42,6 +42,19 @@ function agent() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("releases a committed draft by its original session and upload id", async () => {
+  const service = agent();
+  const releases: Array<() => Promise<void>> = [];
+  await uploadAttachmentTransaction(service, workspace, input(), {
+    onCommitted: (release) => releases.push(release),
+  });
+  expect(service.attachmentAbortV4).not.toHaveBeenCalled();
+  await releases[0]!();
+  expect(service.attachmentAbortV4).toHaveBeenCalledWith(
+    service.attachmentCommitV4.mock.calls[0]![0],
+  );
+});
+
 it("accepts 4096 small attachment chunks but rejects an additional chunk at begin", () => {
   const bytes = new Uint8Array(8192);
   const params = {

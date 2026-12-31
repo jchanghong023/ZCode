@@ -16,6 +16,7 @@ import { AIREQ_WORKSPACE_IDENTITY } from "./session-refs.js";
 import { mapProjectSettings, readProjectSetting } from "./project-settings.js";
 import { projectDocumentReview, type LiveReviewFacts } from "./document-review.js";
 import { readDocumentSnapshot, readProjectDocumentSource } from "./document-versions.js";
+import { matchesMaterialWorkspace } from "./document-restore.js";
 import type {
   NativeSessionRef,
   Project,
@@ -83,6 +84,7 @@ export function projectRequirement(
     releaseName: _releaseName,
     documentVersion: _documentVersion,
     redBasis: _redBasis,
+    documentRestore,
     documentHistory,
     documentReviews,
     sessions,
@@ -93,8 +95,15 @@ export function projectRequirement(
   const documentVersion = live ? live.documentVersion : group.documentVersion;
   const latestSnapshot = documentHistory.at(-1);
   const red = productionStore().zone === "red";
+  // 路径绑定只供服务端裁决；未绑定的旧基线和换目录后的基线均不再提供恢复入口。
+  const baseline = documentRestore?.baselineId && matchesMaterialWorkspace(group.projectId, documentRestore)
+    ? documentRestore : undefined;
   return {
     ...facts,
+    ...(baseline && { documentRestore: {
+      baselineId: baseline.baselineId, sessionId: baseline.sessionId,
+      capturedAt: baseline.capturedAt, files: baseline.files,
+    } }),
     documentHistory:
       documentVersion && latestSnapshot && latestSnapshot.number >= documentVersion.number
         ? documentHistory.filter(({ number }) => number < documentVersion.number)

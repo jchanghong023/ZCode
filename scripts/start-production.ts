@@ -11,6 +11,7 @@ import {
   prepareDirectories,
   productionHelp,
   resolveDeployment,
+  resolveProductRoot,
 } from "../packages/server/src/production/options.js";
 import {
   StartupDiagnostics,
@@ -44,35 +45,33 @@ export async function launch(mode: "dev" | "prod", args = process.argv.slice(2))
 
 async function launchChildren(mode: "dev" | "prod", args: string[], startup: StartupDiagnostics) {
   startup.stage = "config";
-  const { help, zone } = parseDeploymentArgs(args);
+  const { help, zone, config, root: selectedRoot } = parseDeploymentArgs(args);
   // 查看用法不需要配置文件，也不启动任何依赖。
   if (help) {
     process.stdout.write((mode === "dev" ? developmentHelp : productionHelp) + "\n");
     return;
   }
   startup.setContext({ product: "aireq", zone });
-  const deployment = await resolveDeployment(args, mode, root, (context) =>
+  // 正式根只在 API 进程持维护锁后读取和初始化；启动器不能提前写入分区工作目录。
+  const productRoot = mode === "prod" && !config ? await resolveProductRoot(selectedRoot, root) : undefined;
+  const deployment = productRoot ? undefined : await resolveDeployment(args, mode, root, (context) =>
     startup.setContext(context),
   );
-  const { zone: instance } = deployment;
-  startup.setContext({ zone: instance, productRoot: deployment.productRoot });
-  const dev = mode === "dev";
-  const webMode = process.env.AIREQ_WEB_MODE;
-  startup.stage = "dirs";
-  await prepareDirectories(deployment);
+  if (deployment) {
+    startup.setContext({ zone: deployment.zone, productRoot: deployment.productRoot });
+    startup.stage = "dirs";
+    await prepareDirectories(deployment);
+  } else startup.setContext({ productRoot });
 
+  const dev = mode === "dev" && deployment;
+  const webMode = process.env.AIREQ_WEB_MODE;
   startup.stage = "dev-setup";
-  const homeEnv = dev ? await prepareDevelopment(deployment) : {};
+  const homeEnv = dev ? await prepareDevelopment(dev) : {};
   const launcherToken = randomBytes(32).toString("hex");
   const serverEnv = { ...homeEnv, ZCODE_INTERNAL_WEB_PROXY_TOKEN: launcherToken };
-  const webEnv = {
-    ...serverEnv,
-    ZCODE_INTERNAL_WEB_HOST: deployment.host,
-    ZCODE_INTERNAL_WEB_PORT: String(deployment.webPort),
-    ZCODE_INTERNAL_WEB_API_PORT: String(deployment.port),
-  };
   const launchConfig = {
     deployment,
+    args: productRoot && selectedRoot ? args.with(args.indexOf("--root") + 1, productRoot) : productRoot ? args : undefined,
     // 源码生产启动与成品一样由后端直接提供本产品网页，不依赖网页开发服务或额外监听端口。
     ...(dev ? {} : { staticRoot: join(root, "packages", "web", "dist", "aireq") }),
   };
@@ -169,7 +168,7 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
     );
     if (!api) return;
     try {
-      // 通过管道传递完整配置一次，后端不再读取可能已修改的文件。
+      // 只传一次启动输入，开发两进程共用同一份已解析配置。
       api.stdin.write(JSON.stringify(launchConfig));
       await api.stdin.end();
     } catch (error) {
@@ -180,7 +179,13 @@ async function launchChildren(mode: "dev" | "prod", args: string[], startup: Sta
         "web",
         ["dev.ts", ...(webMode ? ["--mode", webMode] : [])],
         join(root, "packages", "web"),
-        { ...parentEnv, ...webEnv },
+        {
+          ...parentEnv,
+          ...serverEnv,
+          ZCODE_INTERNAL_WEB_HOST: dev.host,
+          ZCODE_INTERNAL_WEB_PORT: String(dev.webPort),
+          ZCODE_INTERNAL_WEB_API_PORT: String(dev.port),
+        },
         "ignore",
       );
     }

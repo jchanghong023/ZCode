@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { basename } from "node:path";
-import type { Deployment } from "../options.js";
+import { basename, dirname, join } from "node:path";
+import { productConfigPath, validatePaths, type Deployment } from "../options.js";
 import { projectStartupFailure, StartupDiagnostics, StartupError } from "../startup-diagnostics.js";
 import { pollMs, readStatus, recordFailure, serveManager } from "./runtime.js";
-import { CommandError, commandFailure, errorCode, runtimeValues, type CommandFailure, type Instance, type Mode, type StartupFailureReport, type Status, type StopPolicy, type Target } from "./shared.js";
+import { CommandError, commandFailure, errorCode, runtimeValues, type CommandFailure, type Instance, type Mode, type RuntimeValues, type StartupFailureReport, type Status, type StopPolicy, type Target } from "./shared.js";
 import { bindWindowsWorker } from "./windows.js";
 import type { WorkerMessage, WorkerRequest } from "./worker.js";
 
@@ -12,27 +12,33 @@ export function executableArgs(args: string[]) {
   return /^bun(?:\.exe)?$/i.test(basename(process.execPath)) ? [process.argv[1]!, ...args] : args;
 }
 
-export async function startBackground(target: Instance, args: string[], mode?: Mode) {
-  const ready = (status: Status) => {
+export async function startBackground(target: Instance, args: string[], mode?: Mode, resume?: RuntimeValues) {
+  const ready = (status: Status, launchedPid?: number) => {
     if (mode && status.mode && status.mode !== mode) {
       throw new CommandError(3, "mode-conflict", `目标当前以 ${status.mode} 运行，请先停止后再切换模式。`);
     }
-    return status;
+    // 并发启动可能由另一条命令取得管理权；回滚只能停止本次实际启动的实例。
+    return { status, started: launchedPid !== undefined && status.supervisorPid === launchedPid };
   };
   const initial = await readStatus(target);
   if (initial.state === "running") return ready(initial);
   const launched = Date.now();
   const child = initial.supervisorPid ? undefined : spawn(process.execPath, executableArgs(["__supervise", ...args]), {
-    detached: true, stdio: "ignore", windowsHide: true,
+    detached: true, stdio: resume ? ["ignore", "ignore", "ignore", "ipc"] : "ignore", windowsHide: true,
   });
   let launchError: Error | undefined;
+  if (child && resume) {
+    child.once("message", () => {
+      child.send({ runtime: resume, mode }, (error) => { if (error) launchError = error; });
+    });
+  }
   let competingUntil: number | undefined;
   child?.once("error", (error) => { launchError = error; });
   child?.unref();
   const deadline = launched + 45_000;
   while (Date.now() < deadline) {
     const status = await readStatus(target);
-    if (status.state === "running") return ready(status);
+    if (status.state === "running") return ready(status, child?.pid);
     if (launchError) throw launchError;
     if (status.state === "failed" && (status.failedAt ?? 0) >= launched) {
       throw new CommandError(status.failureExit ?? 1, status.failureCode ?? "start-failed",
@@ -74,7 +80,7 @@ function launchWorker(
       startedAt = message.startedAt;
       onReady();
     } else if (message.event === "stopping") {
-      stopping = true;
+      stopping ||= message.managed;
       if (message.interrupted) onInterrupted();
     } else failure = message.failure;
   });
@@ -134,7 +140,7 @@ interface Worker {
   generation: string;
   readonly startedAt?: string;
   readonly stopping: boolean;
-  query(operation: "status" | "stop", policy?: StopPolicy): Promise<Pick<Status, "activeTasks" | "handoff" | "addresses" | "memoryBytes"> | undefined>;
+  query(operation: "status" | "stop", policy?: StopPolicy): Promise<Pick<Status, "activeTasks" | "handoff" | "addresses" | "memoryBytes" | "modelProbe"> | undefined>;
 }
 
 export async function supervise(target: Instance, version: string, load: () => Promise<Deployment>, foreground: boolean, onReady?: (status: Status) => void) {
@@ -156,7 +162,7 @@ export async function supervise(target: Instance, version: string, load: () => P
     if (requested && (policy !== "force" || requested === "force")) return;
     const current = worker;
     const accepted = await current?.query("stop", policy);
-    if (current && !accepted && current.child.connected && policy !== "force") {
+    if (current && !accepted && !current.stopping && policy !== "force") {
       throw new CommandError(3, "worker-unresponsive", "工作进程未确认停止请求；请重新查询，或明确使用 --force。");
     }
     requested = policy;
@@ -198,7 +204,25 @@ export async function supervise(target: Instance, version: string, load: () => P
   process.once("SIGTERM", stop);
   try {
     startup.stage = "config";
-    deployment = await load();
+    if (!foreground && process.connected && process.send) {
+      // 保存配置可能尚未生效，甚至与原运行模式不兼容。只从父进程私有通道恢复原值。
+      const snapshot = Promise.withResolvers<{ runtime: RuntimeValues; mode: Mode }>();
+      process.once("message", (message) => snapshot.resolve(message as { runtime: RuntimeValues; mode: Mode }));
+      process.once("disconnect", () => snapshot.reject(new Error("恢复运行参数前管理命令已断开。")));
+      process.send("resume");
+      const { runtime, mode } = await snapshot.promise;
+      process.disconnect?.();
+      const { product, productRoot, zone } = target;
+      if (!mode || !zone || runtime.root !== join(productRoot, zone) || runtime.discussionDirectory !== join(runtime.root, "discussion")) {
+        throw new CommandError(3, "resume-mismatch", "原运行参数与恢复目标不匹配。");
+      }
+      deployment = {
+        ...runtime, product, productRoot, zone, mode, configPath: productConfigPath(productRoot), webPort: runtime.port,
+      };
+      await validatePaths(deployment, "offline", dirname(process.execPath));
+    } else {
+      deployment = await load();
+    }
     const failures: number[] = [];
     while (!requested) {
       startup.stage = "listen";
@@ -211,8 +235,10 @@ export async function supervise(target: Instance, version: string, load: () => P
       }, logInterruption);
       const failure = await worker.done;
       const hadStarted = Boolean(worker.startedAt);
+      // 请求超时只结束本次等待；同一工作进程稍后仍可能受理停止，不能当作崩溃重启。
+      const stopped = requested || worker.stopping;
       worker = undefined;
-      if (requested) {
+      if (stopped) {
         startup.stage = "shutdown";
         if (failure && !killedForStop) throw new CommandError(failure.exit, failure.code, failure.message);
         break;

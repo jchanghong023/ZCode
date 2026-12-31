@@ -34,9 +34,6 @@ const INLINE_VIDEO_ATTACHMENT_MAX_BYTES = Math.min(
   VIDEO_INPUT_MAX_BYTES,
   PROTOCOL_V4_LIMITS.attachmentMaxBytes,
 );
-const INLINE_TEXT_ATTACHMENT_MAX_CHARS = 64 * 1024;
-// UTF-8 一个码位最多 4 字节；有界读取按字符上限的 4 倍取字节，保证截断后仍能取满字符上限。
-const INLINE_TEXT_ATTACHMENT_MAX_BYTES = INLINE_TEXT_ATTACHMENT_MAX_CHARS * 4;
 
 export type ChatComposerAttachmentSourceKind = "clipboard-text" | "topic-history";
 
@@ -246,20 +243,32 @@ export async function serializeChatComposerAttachment(
     };
   }
 
-  const textContent =
-    attachment.file && isTextLikeAttachment(attachment)
-      ? await readAttachmentText(attachment.file)
-      : undefined;
+  // 文本解码会吞掉 BOM，按字符截断还会使引用长度和上传字节不符。限额内只读原始字节。
+  const textFile = isTextLikeAttachment(attachment) ? attachment.file : undefined;
+  if (textFile && textFile.size > PROTOCOL_V4_LIMITS.attachmentMaxBytes) {
+    throw new Error("proto.payloadTooLarge");
+  }
   return {
     kind: "file",
     filename: attachment.filename,
     mimeType,
     sizeBytes: attachment.sizeBytes,
-    ...(textContent !== undefined ? { textContent } : {}),
+    ...(textFile
+      ? { dataBase64: encodeAttachmentBytes(new Uint8Array(await textFile.arrayBuffer())) }
+      : {}),
     ...(attachment.sourceKind
       ? { sourceKind: attachment.sourceKind, messageCount: attachment.messageCount }
       : {}),
   };
+}
+
+export function encodeAttachmentBytes(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+  }
+  return btoa(binary);
 }
 
 async function readAttachmentBase64(attachment: ChatComposerAttachment): Promise<string> {
@@ -289,13 +298,4 @@ export function isPdfChatComposerAttachment(attachment: ChatComposerAttachment):
 /** 图片与视频同属媒体组：输入框与消息流统一按媒体卡片渲染。 */
 export function isMediaChatComposerAttachment(attachment: ChatComposerAttachment): boolean {
   return isImageChatComposerAttachment(attachment) || isVideoChatComposerAttachment(attachment);
-}
-
-async function readAttachmentText(file: File): Promise<string> {
-  // Bugfix: 过去直接 file.text() 读完整个文件再截断，附加 GB 级 .log/.txt 会先把全部内容
-  // 读进标签页内存；改为按上限字节切片后再按字符截断，保留原有截断后缀语义。
-  const bounded = file.size > INLINE_TEXT_ATTACHMENT_MAX_BYTES;
-  const text = await (bounded ? file.slice(0, INLINE_TEXT_ATTACHMENT_MAX_BYTES) : file).text();
-  if (!bounded && text.length <= INLINE_TEXT_ATTACHMENT_MAX_CHARS) return text;
-  return `${text.slice(0, INLINE_TEXT_ATTACHMENT_MAX_CHARS)}\n\n[内容过长，已截断]`;
 }

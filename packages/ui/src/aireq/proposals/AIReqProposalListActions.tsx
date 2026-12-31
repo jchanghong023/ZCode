@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
-import { Activity, ChevronDown, LoaderCircle, RefreshCw, Send } from "lucide-react";
+import { ChevronDown, LoaderCircle, RefreshCw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
+import { AIReqHandoffProgress, handoffLabel } from "../AIReqHandoffProgress.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,14 +26,13 @@ import { useAIReqDataSource } from "../data-source.js";
 import {
   AIREQ_FULL_SYNC_INTERVAL_MINUTES,
   hasDevelopmentAccess,
-  type AIReqHandoffStatus,
 } from "../contract.js";
 import { AIReqCreateRequirementDialog } from "./AIReqCreateRequirementDialog.js";
 
 export function AIReqProposalListActions({ zh }: { zh: boolean }) {
   const ai = useAIReq()!;
   const { capabilities } = useAIReqDataSource();
-  const { projectRefresh, redSync, syncRequirementList, handoff, refreshHandoff } =
+  const { projectRefresh, redSync, syncRequirementList } =
     useAIReqProposalPageActions()!;
   const refreshing = projectRefresh?.status === "pending";
   const syncing = redSync?.status === "pending";
@@ -64,12 +63,6 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
           : "Manual handoff result unknown. Check the latest local status before trying again."
         : undefined;
   const receipt = redSync?.status === "succeeded" ? redSync.receipt : undefined;
-  const projectNames = ai.view?.projects;
-  const handoffNeedsAttention =
-    Boolean(handoff?.failure) ||
-    handoff?.value?.status === "failed" ||
-    handoff?.value?.status === "unknown";
-  const handoffLabelText = zh ? "本区交接进度" : "Local handoff status";
 
   return (
     <div className="flex min-w-0 flex-col items-end gap-1.5">
@@ -142,71 +135,7 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-lg"
-              className="relative"
-              aria-label={handoffLabelText}
-              title={handoffLabelText}
-            >
-              <Activity aria-hidden="true" />
-              {handoffNeedsAttention && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-destructive"
-                />
-              )}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            aria-label={handoffLabelText}
-            className="w-80 max-w-(--radix-popover-content-available-width) gap-2"
-          >
-            <p className="text-ui-base font-medium">{handoffLabelText}</p>
-            <div
-              role="status"
-              aria-label={handoffLabelText}
-              className={
-                handoff?.failure
-                  ? "text-ui-caption leading-relaxed text-destructive wrap-anywhere"
-                  : "text-ui-caption leading-relaxed text-foreground-subtle wrap-anywhere"
-              }
-            >
-              {handoff?.failure ? (
-                <>
-                  {formatUserFacingError(
-                    handoff.failure.cause,
-                    zh ? "无法读取交接进度。" : "Could not read handoff status.",
-                  )}
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    onClick={() => void refreshHandoff()}
-                  >
-                    {zh ? "重读交接进度" : "Reload handoff status"}
-                  </Button>
-                </>
-              ) : handoff?.value ? (
-                <HandoffSummary
-                  value={handoff.value}
-                  zh={zh}
-                  projectName={(id) =>
-                    projectNames?.find((project) => project.id === id)?.name ?? id
-                  }
-                />
-              ) : zh ? (
-                "正在读取交接进度…"
-              ) : (
-                "Reading handoff status…"
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
+        <AIReqHandoffProgress zh={zh} />
       </div>
       <AlertDialog open={confirmSync} onOpenChange={setConfirmSync}>
         <AlertDialogContent
@@ -272,68 +201,5 @@ export function AIReqProposalListActions({ zh }: { zh: boolean }) {
         </p>
       )}
     </div>
-  );
-}
-
-function handoffLabel(zone: AIReqHandoffStatus["zone"], status: AIReqHandoffStatus["status"], zh: boolean) {
-  switch (status) {
-    case "idle": return zone === "red"
-      ? zh ? "尚未收到交接" : "No handoff received"
-      : zh ? "尚无发送记录" : "No outgoing handoff";
-    case "pending": return zh ? "等待发送" : "Waiting to send";
-    case "submitted": return zh ? "已提交发送" : "Submitted for sending";
-    case "confirmed": return zh ? "发送已确认" : "Sending confirmed";
-    case "failed": return zone === "red"
-      ? zh ? "接收失败" : "Receive failed"
-      : zh ? "发送失败" : "Sending failed";
-    case "unknown": return zh ? "发送结果未知" : "Sending result unknown";
-    case "accepted": return zh ? "已接纳，正文待落地" : "Accepted; documents pending";
-    case "landed": return zh ? "已接纳，正文已落地" : "Accepted; documents delivered";
-  }
-}
-
-function HandoffSummary({
-  value,
-  zh,
-  projectName,
-}: {
-  value: AIReqHandoffStatus;
-  zh: boolean;
-  projectName(id: string): string;
-}) {
-  const { zone, status, sequence, updatedAt, projectCount, count, documentCount, reason, pendingProjects } = value;
-  const locale = zh ? "zh-CN" : "en-US";
-  const label = zone === "red"
-    ? (zh ? "红区接收" : "Red zone receive")
-    : (zh ? "黄区发送" : "Yellow zone send");
-  const outcome = zone === "red" && status === "landed" && documentCount === 0
-    ? (zh ? "已接纳，仅目录" : "Catalogue accepted; no documents")
-    : handoffLabel(zone, status, zh);
-  return (
-    <>
-      {label}{sequence === undefined ? "" : ` #${sequence}`} · {outcome}
-      {updatedAt !== undefined && (
-        <>
-          {" · "}
-          <time dateTime={new Date(updatedAt).toISOString()} title={zh ? "北京时间" : "Beijing time"}>
-            {new Date(updatedAt).toLocaleString(locale, { timeZone: "Asia/Shanghai" })}
-          </time>
-        </>
-      )}
-      {status !== "idle" && (
-        <span>
-          {projectCount === undefined ? "" : zh ? ` · ${projectCount} 个项目` : ` · ${projectCount} projects`}
-          {count === undefined ? "" : zh ? ` · ${count} 条需求` : ` · ${count} requirements`}
-          {zh ? ` · ${documentCount === undefined ? "文档数未知" : `${documentCount} 份文档`}` :
-            ` · ${documentCount === undefined ? "document count unknown" : `${documentCount} documents`}`}
-        </span>
-      )}
-      {zone === "red" && !!pendingProjects?.length && (
-        <div className="wrap-anywhere">
-          {zh ? "待落地项目：" : "Projects awaiting delivery: "}{pendingProjects.map(projectName).join(zh ? "、" : ", ")}
-        </div>
-      )}
-      {reason && <div className="wrap-anywhere">{reason}</div>}
-    </>
   );
 }

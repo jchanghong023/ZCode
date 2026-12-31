@@ -32,7 +32,7 @@ function modelConfig() {
 
 function makeEngineParts() {
   const spies: EngineSpies = {
-    run: vi.fn(async (): Promise<string> => {
+    run: vi.fn<OmpEngine["run"]>(async () => {
       throw new Error("engine.run must not be called in server-history tests");
     }),
     skills: vi.fn(async () => []),

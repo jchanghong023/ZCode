@@ -25,6 +25,21 @@ function edit(rowId: number, filePath: string, additions: number, deletions = 0)
   });
 }
 
+it("只将实际成功的写入计入修改文件数和可展开列表", () => {
+  const items = buildAssistantWorkRenderItems(
+    [
+      edit(1, "saved.ts", 1),
+      { ...edit(2, "failed.ts", 2), status: "error" },
+      { ...edit(3, "cancelled.ts", 3), status: "cancelled", toolName: "write" },
+    ],
+    visibility,
+  );
+  expect(formatAssistantSummaryStatistics(items, intl)).toBe("修改 1 文件");
+  expect(getAssistantSummaryChangeFiles(items)?.files.map((file) => file.path)).toEqual([
+    "saved.ts",
+  ]);
+});
+
 it("counts UNC aliases only once without allowing a path to climb above its share root", () => {
   const rows = [
     edit(1, String.raw`\\build-host\share\src\a.ts`, 2),

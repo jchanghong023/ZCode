@@ -25,7 +25,7 @@ import {
   getMaterials,
   getProposal,
 } from "./proposal-flow.js";
-import { syncRequirementToRed } from "./zone-transfer.js";
+import { requireIsolatedRedZoneSync, syncRequirementToRed } from "./zone-transfer.js";
 
 // 红区仓库由管理员连接配置；页内目录须先加载，saveRepository 才能找到项目。
 async function configureRedRepository(
@@ -50,6 +50,7 @@ async function configureRedRepository(
 it(
   "publishes Yellow requirements and Red solution files through each project's directory link",
   async () => {
+    requireIsolatedRedZoneSync();
     const [client, red] = await Promise.all([
       connectST(AIREQ_ROLE_ADMINISTRATOR),
       connectRedST(AIREQ_ROLE_ADMINISTRATOR),
@@ -232,6 +233,7 @@ async function withBlockedDirectory(path: string, read: () => Promise<void>) {
 it(
   "retries matching material faults and isolates them from other IRs, totals and settings",
   async () => {
+    requireIsolatedRedZoneSync();
     const client = await connectST(AIREQ_ROLE_ADMINISTRATOR);
     try {
       const healthy = await takeRequirement(client, {

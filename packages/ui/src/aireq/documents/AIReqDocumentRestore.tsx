@@ -145,6 +145,7 @@ export function AIReqDocumentRestore({
         irId: group.id,
         version: selected.number,
         path,
+        baselineId: baseline.baselineId,
         expected: baselineFile.sha256,
         operationId,
       };

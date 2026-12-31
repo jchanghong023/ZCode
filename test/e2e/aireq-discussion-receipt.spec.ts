@@ -65,6 +65,78 @@ for (const [zone, agent, employee] of [
   ["yellow", "需求", "a00000001"],
   ["red", "方案", "g00000000"],
 ] as const) {
+  test(`${zone} ${agent}讨论：返回原 IR 后才收到拒绝，恢复原文但不覆盖后来编辑`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const prompt = "/skill:e2e-not-installed 请核对";
+    let gate: PromiseWithResolvers<void> | undefined;
+    let rejection: WebCommandAck | undefined;
+    let sends = 0;
+    await page.routeWebSocket(
+      (url) => url.pathname === "/ws",
+      (client) => {
+        const server = client.connectToServer();
+        const delayed = new Map<number, boolean>();
+        client.onMessage((message) => {
+          const frame = rpcFrame(message);
+          if (frame?.tag === RequestType.Promise && frame.method === "sendConversationCommandV4") {
+            const [request] = deserialize(frame.reader) as [Send];
+            const payload = request.envelope.payload;
+            if (payload && typeof payload === "object" && "text" in payload && payload.text === prompt) {
+              sends++;
+              delayed.set(frame.id, true);
+            }
+          } else if (frame?.tag === RequestType.Promise && frame.method === "queryConversationCommandsV4") {
+            delayed.set(frame.id, false);
+          }
+          server.send(message);
+        });
+        server.onMessage((message) => {
+          const frame = rpcFrame(message);
+          if (gate && frame?.tag === ResponseType.PromiseSuccess && delayed.has(frame.id)) {
+            // 只推迟真实拒绝及重订阅时的查询结果，不伪造命令或回执。
+            if (delayed.get(frame.id)) rejection = webCommandAckSchema.parse(deserialize(frame.reader));
+            delayed.delete(frame.id);
+            void gate.promise.then(() => client.send(message));
+            return;
+          }
+          client.send(message);
+        });
+      },
+    );
+    await startDiscussionProject(page, zone, project, {
+      requirements: zone === "red" ? [original, other] : undefined,
+    });
+    const a = await openDiscussion(page, agent, original);
+    for (const replacement of ["", "重新进入讨论后写的新稿"]) {
+      rejection = undefined;
+      gate = Promise.withResolvers<void>();
+      try {
+        await a.composer.fill(prompt);
+        await a.send.click();
+        await expect.poll(() => rejection?.status).toBe("rejected");
+        await a.back.click();
+        const b = await openDiscussion(page, agent, other);
+        await b.composer.fill("另一个讨论的草稿");
+        await b.back.click();
+        await openDiscussion(page, agent, original);
+        await expect(a.composer).toBeEmpty();
+        if (replacement) await a.composer.fill(replacement);
+      } finally {
+        gate.resolve();
+        gate = undefined;
+      }
+      await expect(a.send).toBeEnabled();
+      await expect(a.composer).toHaveText(replacement || prompt);
+      await a.back.click();
+      const b = await openDiscussion(page, agent, other);
+      await expect(b.composer).toHaveText("另一个讨论的草稿");
+      await b.back.click();
+      await openDiscussion(page, agent, original);
+      await expect(a.composer).toHaveText(replacement || prompt);
+    }
+    expect(sends).toBe(2);
+  });
+
   test(`${zone} ${agent}讨论：断线后只核对原命令；迟到回执不重发、不清除更新草稿或污染其他 IR`, async ({
     page,
   }) => {

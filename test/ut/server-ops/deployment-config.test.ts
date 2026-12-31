@@ -251,6 +251,86 @@ it("公司配置固定单向传输位置，拒绝工具与日志路径字段，�
   expect((await resolveDeployment(args, "prod", base)).cloud).toBe("disabled");
 });
 
+it.each([
+  "workspace: yellow/files",
+  "workspace: yellow/discussion/work",
+  "workspace: yellow/logs",
+  "exchange: backups/packages",
+  "redWorkspace: red/cache/work",
+  "redWorkspace: yellow/work",
+  "redWorkspace: exchange/work",
+  "workspace: ../team\nredWorkspace: ../team/sub",
+  "exchange: .zcode-runtime/dev/exchange",
+])("启动、校验及保存均拒绝家庭目录重叠：%s", async (settings) => {
+  const base = join(root, "program");
+  const args = ["--root", join(root, "family"), "--zone", "yellow"];
+  const { configPath } = await resolveDeployment(args, "prod", base);
+  const previous = await readFile(configPath, "utf8");
+  const source = `product: aireq\nmode: home\n${settings}\n`;
+  await expect(validateDeploymentConfig(args, "prod", base, source)).rejects.toThrow("重叠");
+  await expect(saveDeploymentConfig(args, "prod", base, source)).rejects.toThrow("重叠");
+  expect(await readFile(configPath, "utf8")).toBe(previous);
+  await writeFile(configPath, source);
+  await expect(resolveDeployment(args, "prod", base)).rejects.toThrow("重叠");
+});
+
+it("外部工作目录经链接落入日志目录时不允许保存", async () => {
+  const base = join(root, "program");
+  const args = ["--root", join(root, "company"), "--zone", "yellow"];
+  const yellow = await resolveDeployment(args, "prod", base);
+  const logs = join(yellow.root, "logs");
+  await mkdir(logs, { recursive: true });
+  await symlink(logs, join(root, "alias"), "junction");
+  await expect(saveDeploymentConfig(args, "prod", base, "zone: yellow\nworkspace: ../alias/team\n"))
+    .rejects.toThrow("日志目录");
+});
+
+it("显式开发根不读取或覆盖顶层旧配置，不复用家庭工作目录或交换目录", async () => {
+  const base = join(root, "program");
+  const args = ["--root", join(root, "family")];
+  const family = await resolveDeployment([...args, "--mode", "home"], "prod", base);
+  const original = "mode: home\napiPort: 9712\n";
+  await writeFile(family.configPath, original);
+  const dev = await resolveDeployment(args, "dev", base);
+  const other = await resolveDeployment([...args, "--zone", "red"], "dev", base);
+  expect(dev.configPath).not.toBe(family.configPath);
+  expect(dev.port).not.toBe(9712);
+  expect(dev.exchange).not.toBe(family.exchange);
+  expect(dev.workspace).not.toBe(family.workspace);
+  expect(dev.exchange).toBe(other.exchange);
+  expect(dev.workspace).not.toBe(other.workspace);
+  await saveDeploymentConfig(args, "dev", base, "mode: home\napiPort: 9713\n");
+  expect((await resolveDeployment(args, "dev", base)).port).toBe(9713);
+  expect(await readFile(family.configPath, "utf8")).toBe(original);
+});
+
+it.runIf(process.platform === "win32" || process.platform === "linux")(
+  "离线启动参数不能掩盖文件中不适用的平台配置",
+  async () => {
+    const base = join(root, "program");
+    const windows = process.platform === "win32";
+    const args = ["--root", join(root, "managed"), "--mode", "company", "--zone", windows ? "yellow" : "red"];
+    const { configPath } = await resolveDeployment(args, "offline", base);
+    const original = await readFile(configPath, "utf8");
+    const error = windows ? "Windows" : "Linux";
+    for (const source of windows ? ["zone: red\n"] : ["zone: yellow\n", "mode: home\nzone: red\n"]) {
+      await expect(validateDeploymentConfig(args, "offline", base, source)).rejects.toThrow(error);
+      await expect(saveDeploymentConfig(args, "offline", base, source)).rejects.toThrow(error);
+      expect(await readFile(configPath, "utf8")).toBe(original);
+      await writeFile(configPath, source);
+      await expect(resolveDeployment(args, "offline", base)).rejects.toThrow(error);
+      await writeFile(configPath, original);
+    }
+    if (windows) {
+      const home = "mode: home\nzone: yellow\nredApiPort: 9674\n";
+      const selected = args.slice(0, 2);
+      await saveDeploymentConfig(selected, "offline", base, home);
+      expect(await resolveDeployment([...selected, "--zone", "red"], "offline", base))
+        .toMatchObject({ zone: "red", mode: "home", port: 9674 });
+    }
+  },
+);
+
 it.runIf(process.platform === "linux")("Linux 离线只创建公司红区配置，默认不启用桌面工具", async () => {
   const base = join(root, "program");
   const args = ["--root", join(root, "Linux product")];

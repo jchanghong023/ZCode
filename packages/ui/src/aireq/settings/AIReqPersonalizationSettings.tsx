@@ -156,8 +156,11 @@ function PersonalizationContent({
     setMessage(null);
     try {
       await source.prompts!.save(draft, savedRevision);
-      setSaved({ ...source.prompts!.read().saved });
-      setSavedRevision(source.prompts!.read().revision);
+      // 保存期间编辑器只读；回读可能已包含他人后续修改，旧草稿不能被当作下一次编辑。
+      const fresh = source.prompts!.read();
+      setSaved(fresh.saved);
+      setDraft(fresh.saved);
+      setSavedRevision(fresh.revision);
       setRereadRequired(false);
       setMessage({
         kind: "success",

@@ -24,7 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { Hand } from "lucide-react";
-import { isRemoteWorkspaceIdentity } from "@zcode/shared";
+import { isRemoteWorkspaceIdentity, normalizeUnknownError } from "@zcode/shared";
 import {
   TID_CHAT_EMPTY,
   TID_CHAT_MODEL_SELECT_TRIGGER,
@@ -325,6 +325,10 @@ function createSessionErrorKey(
 }
 
 const EMPTY_CONVERSATION_COMMANDS: readonly ConversationCommandCatalogEntry[] = [];
+
+function rejectedBeforeAdmission(error: unknown): boolean {
+  return isProviderNotReadyError(error) || normalizeUnknownError(error).code === "INSTANCE_DRAINING";
+}
 
 function isSessionBoundConversationCommand(type: CommandType): boolean {
   return (
@@ -1001,6 +1005,10 @@ export function SessionPane({
     ],
   );
 
+  // 依据未落地只禁止新输入，保留主讨论现有执行的中断能力，不放开子对话或其他只读面板。
+  const allowReadOnlyStop =
+    readOnly && sessionBoundInput && retainReadOnlyComposer && !viewingSubagent;
+  const stopOnly = remoteAvailable && interactionEnabled && runtimeReady && allowReadOnlyStop;
   const commandBinding = useMemo(
     () => ({
       zcodeAgentService,
@@ -1009,6 +1017,7 @@ export function SessionPane({
       workspaceIdentity,
       composerClientNamespace,
       writable: remoteAvailable && interactionEnabled && !readOnly,
+      stopOnly,
       active: false,
     }),
     [
@@ -1020,6 +1029,7 @@ export function SessionPane({
       remoteAvailable,
       interactionEnabled,
       readOnly,
+      stopOnly,
     ],
   );
   useLayoutEffect(() => {
@@ -1043,7 +1053,12 @@ export function SessionPane({
       replayTransferFrom?: PendingCommandReplayReservation,
     ): Promise<CommandAck> => {
       // 离线点击/快捷键不得进入 accepted 命令恢复账本，更不能在重连后自动发送。
-      if (!commandBinding.active || !commandBinding.writable)
+      const stoppingCurrent =
+        commandBinding.stopOnly &&
+        type === "stop" &&
+        targetSessionId === commandBinding.sessionId &&
+        Boolean(payload.expectedForegroundExecutionId);
+      if (!commandBinding.active || (!commandBinding.writable && !stoppingCurrent))
         throw createRemoteWorkspaceDisconnectedError();
       if (sessionBoundInput && !isSessionBoundConversationCommand(type))
         throw new Error("fault.command.capabilityUnsupported");
@@ -1138,9 +1153,14 @@ export function SessionPane({
           if (commandLease) {
             commandLease.store.settleCommand(envelope.commandId);
           }
-          if (isProviderNotReadyError(error)) {
-            // provider_not_ready 在 Host getClient 前确定性拒绝，CLI 不可能已经
-            // admission。unknown 查询只保留待确认状态，因此必须在此明确清除被拒绝的记录。
+          if (rejectedBeforeAdmission(error)) {
+            // 两个门禁都在原生命令接纳前拒绝，查询只会返回 unknown；其余传输错误仍须保留待查。
+            logger.warn("[v4-pane] 命令在接纳前被拒绝", {
+              commandId: envelope.commandId,
+              sessionId: envelope.sessionId,
+              type,
+              code: normalizeUnknownError(error).code,
+            });
             commandRegistry.rejectCommand(envelope.sessionId, envelope.commandId);
           }
           throw error;
@@ -2208,7 +2228,7 @@ export function SessionPane({
           if (firstSendAcceptedRef.current === settleFirstSend) {
             if (submittedCommandId === null) {
               firstSendAcceptedRef.current = previousFirstSend;
-            } else if (isProviderNotReadyError(error)) {
+            } else if (rejectedBeforeAdmission(error)) {
               firstSendAcceptedRef.current = null;
             }
           }
@@ -2757,7 +2777,7 @@ export function SessionPane({
   const handleStop = useCallback(
     (source: "button" | "escape") => {
       const current = snapshotRef.current;
-      if (!sessionId || !current?.control.canStop) {
+      if (!sessionId || current?.sessionId !== sessionId || !current.control.canStop) {
         logger.lifecycle.info("[v4-pane] stop 命令被跳过（无可停执行）", {
           source,
           sessionId: sessionId ?? "",
@@ -2832,7 +2852,8 @@ export function SessionPane({
   // 面板打开时按 DOM 归属隔离；关闭时由 Shell 授权主区接收对话外 Esc，避免焦点离开输入框后无法停止。
   // 保留窗口冒泡阶段，让 mention/slash 的 preventDefault 和 dialog 优先处理。
   useEffect(() => {
-    if (!focused || readOnly || !runtimeReady || !interactionEnabled || !remoteAvailable) return;
+    if (!focused || (readOnly && !allowReadOnlyStop)) return;
+    if (!runtimeReady || !interactionEnabled || !remoteAvailable) return;
     if (!sessionId || !snapshot?.control.canStop) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -2846,6 +2867,7 @@ export function SessionPane({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     allowEscapeStopOutsidePane,
+    allowReadOnlyStop,
     focused,
     handleStop,
     interactionEnabled,
@@ -3332,6 +3354,7 @@ export function SessionPane({
       readOnly={readOnly}
       readOnlyReason={readOnlyReason}
       showInteractionStatus={retainReadOnlyComposer}
+      allowReadOnlyStop={allowReadOnlyStop}
       composerPlaceholder={composerPlaceholder}
       composerAriaLabel={composerAriaLabel}
       predictionAcceptOnTab={predictionAcceptOnTab}

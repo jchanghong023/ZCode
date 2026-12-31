@@ -4,7 +4,8 @@ import { loadOmpSdk } from "./load-sdk.js";
 import { StartupDiagnostics } from "./startup-diagnostics.js";
 
 interface LauncherPayload {
-  deployment: Deployment;
+  deployment?: Deployment;
+  args?: string[];
   staticRoot?: string;
 }
 
@@ -19,10 +20,9 @@ export async function runSourceEntry(
       args.length === 1 && args[0] === "--from-launcher" &&
       process.env["ZCODE_INTERNAL_WEB_PROXY_TOKEN"]
     ) {
-      // 启动器已完成校验，不能在两个子进程启动之间重新读取可能被修改的文件。
       startup.stage = "config";
-      const { deployment, staticRoot } = JSON.parse(await Bun.stdin.text()) as LauncherPayload;
-      options = { sdk: loadOmpSdk, deployment, staticRoot, startup };
+      const payload = JSON.parse(await Bun.stdin.text()) as LauncherPayload;
+      options = { sdk: loadOmpSdk, deployment: payload.deployment, args: payload.args, staticRoot: payload.staticRoot, startup };
     }
     const runtime = await start(options);
     if (!runtime) return;

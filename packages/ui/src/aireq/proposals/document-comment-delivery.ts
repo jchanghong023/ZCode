@@ -65,6 +65,12 @@ export class DocumentCommentDelivery {
     });
   }
 
+  private async readConfirmed(source: DeliverySource) {
+    // 带 IR 读取会绑定讨论模型和追加指令；评论核对只需从项目投影中选取目标 IR。
+    const view = await source.readWorkflow({ projectId: this.target.projectId });
+    return confirmedDocumentContent(view, this.target);
+  }
+
   /** 打开确认框时读取当前最新定版版本；确认时再核对一次，不静默改发其他版本。 */
   async prepare(source: DeliverySource): Promise<void> {
     const { phase } = this.progress;
@@ -80,8 +86,7 @@ export class DocumentCommentDelivery {
       failure: undefined,
     });
     try {
-      const view = await source.readWorkflow(this.target);
-      const confirmed = confirmedDocumentContent(view, this.target);
+      const confirmed = await this.readConfirmed(source);
       if (!confirmed) {
         this.update({ phase: "unavailable" });
         return;
@@ -124,8 +129,7 @@ export class DocumentCommentDelivery {
     if (phase === "ready") {
       this.update({ phase: "loading", failure: undefined });
       try {
-        const view = await source.readWorkflow(this.target);
-        const confirmed = confirmedDocumentContent(view, this.target);
+        const confirmed = await this.readConfirmed(source);
         if (!confirmed) {
           this.update({ phase: "unavailable" });
           return;

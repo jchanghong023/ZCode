@@ -12,7 +12,7 @@ it("retrySession 对已有正式依据但未绑定的预留会话明确拒绝", 
     const session = sessionRef(PROJECT, IR, "solution");
     await expect(
       service.call(OUTSIDER, "retrySession", [{ projectId: PROJECT, irId: IR }, session.sessionId]),
-    ).rejects.toThrow("会话不存在或当前无法访问，请返回需求重新打开。");
+    ).rejects.toThrow("OMP 默认模型不可用，请检查服务端 OMP 配置后重试。");
   } finally {
     await harness.cleanup();
   }

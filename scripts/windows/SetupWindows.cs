@@ -165,25 +165,54 @@ internal static class SetupFiles
         using (Process.Start(process)) { }
     }
 
-    internal static void PurgeKnownData(string root)
+    private static readonly string[] PurgeDirectories = { "handoff-outgoing", "omp-sessions", "files", "published-files", "discussion", "logs" };
+
+    private static IEnumerable<string> DatabaseFiles(string name)
     {
-        // 只清产品已知的持久数据，保留工作目录、交换目录、其他路径和所有重解析点。
-        DeleteFile(root, SetupBuild.Product + ".yaml");
+        foreach (var suffix in new[] { "", "-journal", "-wal", "-shm" }) yield return name + ".sqlite" + suffix;
+    }
+
+    private static IEnumerable<string> PurgeFiles()
+    {
+        foreach (var name in new[] { "aireq", "clouddragon" })
+            foreach (var file in DatabaseFiles(name)) yield return file;
+        yield return "aireq-transfer-accepted.json";
+        yield return "aireq-transfer-pending.json";
+    }
+
+    internal static void CheckProtectedPaths(string root, SetupProcesses.Paths paths)
+    {
+        // 独占根只说明初装前为空，不能证明如今的清理目标中没有用户配置的工作资料。
+        if (paths == null || String.IsNullOrWhiteSpace(paths.workspace) || String.IsNullOrWhiteSpace(paths.exchange))
+            throw new SetupError(3, "unowned-data-root", "无法核实工作目录和交换目录，不能自动清理。");
+        foreach (var value in new[] { paths.workspace, paths.exchange })
+        {
+            var path = Absolute(value);
+            RequireNoLinks(path);
+            foreach (var zone in new[] { "yellow", "red" })
+            {
+                var region = Path.Combine(root, zone);
+                if (Contains(path, region) || PurgeDirectories.Concat(PurgeFiles()).Any(name => Overlaps(path, Path.Combine(region, name))))
+                    throw new SetupError(3, "unowned-data-root", "工作目录或交换目录与待清理数据重叠。请保留数据卸载。");
+            }
+        }
+    }
+
+    internal static void PurgeKnownData(string root, FileStream configGuard)
+    {
         foreach (var zone in new[] { "yellow", "red" })
         {
             var region = Path.Combine(root, zone);
             if (!IsOrdinaryDirectory(region)) continue;
-            foreach (var name in new[] { "aireq", "clouddragon" }) DeleteDatabase(region, name);
-            foreach (var name in new[] { "aireq-transfer-accepted.json", "aireq-transfer-pending.json" }) DeleteFile(region, name);
-            DeleteDirectories(region, "handoff-outgoing", "omp-sessions", "files", "published-files", "discussion", "logs");
+            foreach (var name in PurgeFiles()) DeleteFile(region, name);
+            DeleteDirectories(region, PurgeDirectories);
             if (!Directory.EnumerateFileSystemEntries(region).Any()) Directory.Delete(region);
         }
+        // 家庭两区在产品根共用目录声明索引；只删除索引本身，不访问索引记录中的项目路径。
+        foreach (var file in DatabaseFiles("project-directories")) DeleteFile(root, file);
+        configGuard.Dispose();
+        DeleteFile(root, SetupBuild.Product + ".yaml");
         if (Directory.Exists(root) && !Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
-    }
-
-    private static void DeleteDatabase(string root, string name)
-    {
-        foreach (var suffix in new[] { "", "-journal", "-wal", "-shm" }) DeleteFile(root, name + ".sqlite" + suffix);
     }
 
     private static bool IsOrdinaryDirectory(string path)
@@ -216,7 +245,32 @@ internal static class SetupProcesses
     {
         internal int ExitCode;
         internal string Output, Error;
-        internal bool Running;
+    }
+
+    internal sealed class Paths
+    {
+        public string workspace { get; set; }
+        public string exchange { get; set; }
+    }
+
+    internal sealed class CommandReply
+    {
+        public bool ok { get; set; }
+        public bool? running { get; set; }
+        public int? supervisorPid { get; set; }
+        internal bool Active { get { return running == true || supervisorPid.HasValue; } }
+        public string zone { get; set; }
+        public string mode { get; set; }
+        public string configuredMode { get; set; }
+        public Dictionary<string, object> configured { get; set; }
+        public bool? pendingRestart { get; set; }
+        public bool started { get; set; }
+        public string generation { get; set; }
+        public Paths runtime { get; set; }
+        public Paths effective { get; set; }
+        public bool valid { get; set; }
+        public CommandReply[] instances { get; set; }
+        internal IEnumerable<CommandReply> Zones { get { return instances ?? new[] { this }; } }
     }
 
     internal static string Quote(string value)
@@ -275,41 +329,69 @@ internal static class SetupProcesses
     {
         var args = new List<string>();
         if (verb != null) args.Add(verb);
-        args.AddRange(new[] { "--root", record.root, "--mode", record.mode });
+        // 初装模式仅用于创建配置。快捷方式、自启和维护都必须跟随之后保存的配置。
+        args.AddRange(new[] { "--root", record.root });
         return args;
     }
 
-    internal static ProcessReply Manager(string directory, SetupRecord record, string command, string zone = null, string option = null)
+    internal static string SavedMode(string directory, SetupRecord record, CommandReply current)
     {
+        if (current.configuredMode == "home" || current.configuredMode == "company") return current.configuredMode;
+        // 旧版 status 的 mode 可能只是运行值；以旧版 config show 解析后的原配置为准。
+        var config = Manager(directory, record, "config", "yellow");
+        if (config.configuredMode == "home" || config.configuredMode == "company") return config.configuredMode;
+        object mode;
+        if (config.configured != null)
+        {
+            if (!config.configured.TryGetValue("mode", out mode)) return "company";
+            if (Object.Equals(mode, "home") || Object.Equals(mode, "company")) return (string)mode;
+        }
+        throw new SetupError(3, "unknown-mode", "无法从部署配置确认已保存的环境，未执行维护。");
+    }
+
+    internal static CommandReply Manager(string directory, SetupRecord record, string command, string zone = null, string option = null,
+        string initialMode = null, List<CommandReply> launched = null, string generation = null)
+    {
+        var business = command == "config" || generation != null;
         var args = ManagerArguments(record, command);
+        if (command == "config") args.Insert(1, "show");
+        if (initialMode != null) args.AddRange(new[] { "--mode", initialMode });
         if (zone != null) args.AddRange(new[] { "--zone", zone });
+        if (generation != null) args.AddRange(new[] { "--if-generation", generation });
         if (option != null) args.Add(option);
         args.Add("--json");
         ProcessReply reply;
-        try { reply = Run(Path.Combine(directory, SetupBuild.Product + "-manager.exe"), args, directory, false); }
+        try { reply = Run(Path.Combine(directory, SetupBuild.Product + (business ? ".exe" : "-manager.exe")), args, directory, false); }
         catch (Win32Exception error)
         {
             throw new SetupError(1, "manager-not-started", "无法运行管理命令 " + command + "：" + error.Message, cause: error);
         }
-        Dictionary<string, object> result = null;
-        try { result = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reply.Output); }
+        var serializer = new JavaScriptSerializer();
+        CommandReply result = null;
+        try { result = serializer.Deserialize<CommandReply>(reply.Output); }
         catch (ArgumentException) { }
         catch (InvalidOperationException) { }
+        // 双区启动或托盘失败时，仍须从原始回执取出本次实际新启的代次。
+        if (launched != null && result != null)
+            launched.AddRange(result.Zones.Where(item => item != null && item.started &&
+                (item.zone == "yellow" || item.zone == "red") && !String.IsNullOrWhiteSpace(item.generation)));
         if (reply.ExitCode != 0)
         {
+            var details = result == null ? null : serializer.Deserialize<Dictionary<string, object>>(reply.Output);
             object error, text;
-            var structured = result != null && result.TryGetValue("error", out error) ? error as Dictionary<string, object> : null;
+            var structured = details != null && details.TryGetValue("error", out error) ? error as Dictionary<string, object> : null;
             var message = structured != null && structured.TryGetValue("message", out text) ? Convert.ToString(text) : reply.Error.Trim();
             throw new SetupError(reply.ExitCode == 3 ? 3 : 1, command + (reply.ExitCode == 3 ? "-conflict" : "-failed"),
-                "管理命令 " + command + " 未完成。" + message, new { exitCode = reply.ExitCode, result = result });
+                "管理命令 " + command + " 未完成。" + message, new { exitCode = reply.ExitCode, result = details });
         }
-        object ok, running;
-        if (result == null || !result.TryGetValue("ok", out ok) || !Object.Equals(ok, true) ||
-            !result.TryGetValue("running", out running) || !(running is bool) ||
-            (command != "status" && (bool)running != (command == "start")))
+        if (result == null || !result.ok || !result.running.HasValue ||
+            (command == "config" && !result.valid) ||
+            (command != "status" && command != "config" && result.running != (command == "start")) ||
+            (command != "exit" && (!result.Zones.Any() || result.Zones.Any(item => item == null || !item.ok ||
+                !item.running.HasValue || (item.zone != "yellow" && item.zone != "red") ||
+                (command == "start" && item.running != true) || (command == "stop" && item.Active)))))
             throw new SetupError(1, "manager-protocol", "管理程序没有确认操作后的运行状态：" + command);
-        reply.Running = (bool)running;
-        return reply;
+        return result;
     }
 }
 
@@ -361,7 +443,8 @@ internal sealed class SetupRegistration : ISetupRegistration
         var start = SetupProcesses.ManagerArguments(record, "start");
         start.Add("--json");
         var run = SetupProcesses.Quote(manager) + " " + String.Join(" ", start.Select(SetupProcesses.Quote));
-        if (firstInstall && run.Length > 260)
+        var writeRun = firstInstall || ReadValue(Run, Name) != null;
+        if (writeRun && run.Length > 260)
             throw SetupRequest.Input("数据目录太长，无法登记 Windows 登录启动。请改用较短的路径。");
         SetupFiles.RequireNoLinks(shortcut);
         Directory.CreateDirectory(Path.GetDirectoryName(shortcut));
@@ -386,11 +469,10 @@ internal sealed class SetupRegistration : ISetupRegistration
             key.SetValue("NoModify", 1, RegistryValueKind.DWord);
             key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         }
-        if (firstInstall)
-        {
-            RestoreValue(Approved, Name, null);
+        // 旧安装的 Run 可能固化了模式；更新命令但不重置系统禁用位，也不重建已删除的启动项。
+        if (firstInstall) RestoreValue(Approved, Name, null);
+        if (writeRun)
             using (var key = Registry.CurrentUser.CreateSubKey(Run)) key.SetValue(Name, run);
-        }
     }
 
     public void Remove()

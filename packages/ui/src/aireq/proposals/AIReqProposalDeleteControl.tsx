@@ -183,8 +183,8 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
               </span>
               <span className="block">
                 {zh
-                  ? "删除后该需求从本页列表移出；已有的需求正文、版本、讨论和评审仍保留，取消不会写入云龙。"
-                  : "The IR leaves this list on success. Its saved document, versions, discussion and reviews remain; cancel writes nothing."}
+                  ? "这条需求将从云龙中删除，并从本页列表移出。AIReq 中已有的需求正文、版本、讨论和评审仍保留。取消不会写入云龙。"
+                  : "Deleting removes this IR from CloudDragon and this list. AIReq keeps its saved document, versions, discussion and reviews. Cancel writes nothing to CloudDragon."}
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -247,6 +247,8 @@ export const AIReqProposalDeleteControl = forwardRef<AIReqProposalDeleteControlH
                 )}
                 <AlertDialogAction
                   type="button"
+                  // 有回执后同一按钮只刷新目录，危险色仅用于仍会提交删除的操作。
+                  variant={receipt ? "default" : "destructive"}
                   disabled={deletingBusy}
                   onClick={(event) => {
                     // 列表刷新并已核实目录后才关闭；未知时保留核对入口。

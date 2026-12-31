@@ -196,10 +196,49 @@ test("自由讨论跨工号下载和预览，重启后仍保留同名文件各�
     await preview.getByRole("button", exact("关闭")).click();
     await expect(preview).toBeHidden();
 
-    await deliver(`Chat file zip: ${JSON.stringify({
-      command: "bun --no-env-file make-bundle.ts",
-      description: "打包两份交付文件",
-    })}`, 4);
+    const reviewer = await browser.newContext({ locale: "zh-CN" });
+    try {
+      const reader = await reviewer.newPage();
+      const discussion = await openDiscussion(reader, fixture.origin, "a00000022", title!);
+      await discussion.composer.fill(draft);
+      const openImage = discussion.timeline.getByRole("button", exact(`打开图片预览: ${imageName}`));
+      await openImage.click();
+      const dialog = reader.getByRole("dialog", exact(imageName));
+      const originalImage = dialog.getByRole("img", exact(imageName));
+      await expect(originalImage).toBeVisible();
+      await dialog.getByRole("button", exact("圈画")).click();
+      await dialog.getByRole("button", exact("矩形")).click();
+      const box = (await originalImage.boundingBox())!;
+      await reader.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+      await reader.mouse.down();
+      await reader.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.8);
+      await reader.mouse.up();
+
+      // 另一成员发起下一轮，原图由常驻尾轮进入虚拟历史。等本页看到新交付再操作。
+      await deliver(`Chat file zip: ${JSON.stringify({
+        command: "bun --no-env-file make-bundle.ts",
+        description: "打包两份交付文件",
+      })}`, 4);
+      await expect(discussion.timeline.getByText(zipName, { exact: true })).toBeVisible();
+      await dialog.getByRole("button", exact("关闭")).click();
+      const guard = reader.getByRole("alertdialog", exact("标注尚未保存"));
+      await guard.getByRole("button", exact("继续编辑")).click();
+      await expect(dialog.getByRole("button", exact("撤销"))).toBeEnabled();
+      await dialog.getByRole("button", exact("添加到聊天")).click();
+      await expect(dialog).toBeHidden();
+      await expect(discussion.composer).toHaveText(draft);
+      const remove = discussion.main.getByRole("button", exact("移除附件：界面 预览-edited.png"));
+      await expect(remove).toBeVisible();
+      await expect(first.timeline.getByText(draft, { exact: true })).toHaveCount(0);
+      await openImage.click();
+      await dialog.getByRole("button", exact("关闭")).click();
+      await expect(dialog).toBeHidden();
+      await discussion.main.getByRole("button", exact("新建会话")).click();
+      await expect(discussion.main.getByRole("heading", exact("新会话"))).toBeVisible();
+      await expect(remove).toHaveCount(0);
+    } finally {
+      await reviewer.close();
+    }
     const zipBytes = await readFile(join(workspace, zipName));
     await expect(first.timeline.getByRole("img", { name: filename })).toHaveCount(0);
     await expect(first.timeline.getByRole("img", { name: zipName })).toHaveCount(0);

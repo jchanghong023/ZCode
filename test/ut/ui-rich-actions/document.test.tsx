@@ -134,6 +134,7 @@ it("静态阅读器保留图文混排、两图画廊和工作区图片，只有�
     "![One](https://img.example/one.png)",
     "![Two](http://img.example/two.png)",
     "<pre>unformatted fixture</pre>",
+    "<pre>before <code>inline</code>  after</pre>",
     "    retained output",
     "A total of $x^2$ records.",
   ].join("\n\n");
@@ -160,7 +161,9 @@ it("静态阅读器保留图文混排、两图画廊和工作区图片，只有�
       img.getAttribute("alt"),
     ),
   ).toEqual(["One", "Two"]);
-  expect(container.textContent).not.toContain("unformatted fixture");
+  expect(Array.from(container.querySelectorAll("pre"), (pre) => pre.textContent)).toEqual(
+    expect.arrayContaining(["unformatted fixture", "before inline  after"]),
+  );
   await vi.waitFor(() => {
     const code = container
       .querySelector('[data-language="text"] diffs-container')

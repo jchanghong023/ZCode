@@ -1,18 +1,18 @@
 import { createHash } from "node:crypto";
 import type { AIReqMaterialView, AIReqRequirementBasis } from "@zcode/services/aireq";
 import { digestValue } from "./content-digest.js";
-import { businessRule } from "./errors.js";
 import type { RedRequirementBasis, RequirementGroup } from "./workflow-state.js";
 
 export function acceptRequirementBasis(
   row: RequirementGroup,
   version: number,
   markdown: string,
-): RedRequirementBasis {
+): RedRequirementBasis | undefined {
   const sha256 = createHash("sha256").update(markdown).digest("hex");
   const existing = row.redBasis;
   if (existing && (version < existing.version || (version === existing.version && sha256 !== existing.sha256)))
-    throw businessRule("交接中的正式需求版本与红区已接纳的版本冲突。");
+    // 恢复旧备份可能只影响个别 IR；由接收方保留原依据并报告该条冲突。
+    return;
   if (existing?.version === version) return existing.active ? existing : { ...existing, active: true };
   return {
     id: digestValue([row.projectId, row.id, version, sha256]),

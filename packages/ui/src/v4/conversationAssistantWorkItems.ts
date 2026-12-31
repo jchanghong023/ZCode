@@ -181,7 +181,8 @@ export function getAssistantSummaryToolCategory(
   const family = resolveToolCallIdentity(tool).family;
   if (["file-read", "search", "web-fetch", "explore"].includes(family)) return "explore";
   if (family === "shell" || family === "node-repl") return "run";
-  if (family === "file-write") return "change";
+  // 写入目标只是意图；失败和取消保留独立工具行，不能进入已修改文件统计或列表。
+  if (family === "file-write" && row.status === "success") return "change";
   return null;
 }
 

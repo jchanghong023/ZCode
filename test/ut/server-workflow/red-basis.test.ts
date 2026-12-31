@@ -1,4 +1,4 @@
-import { mkdir, rename, rmdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { aireqMaterialPath } from "@zcode/services/aireq";
 import { expect, it } from "bun:test";
@@ -35,7 +35,7 @@ it("blocks native and confirmation writes against residual or pending text, then
   const requirementFile = join(harness.workspace, REQUIREMENTS_PATH);
   const { sessionId } = sessionRef(PROJECT, IR, "solution");
   try {
-    const arrive = async (sequence: number, version?: number) => {
+    const arrive = async (sequence: number, version?: number, body = markdown) => {
       const packet = createTransferPackage({
         projects: [{
           projectId: PROJECT,
@@ -44,7 +44,7 @@ it("blocks native and confirmation writes against residual or pending text, then
             source: { businessNo: IR, name: "需求标题", description: "", domain: "1",
               creator: "", submitter: "", createDate: "", pi: "release-1" },
             ...(version === undefined ? {} : {
-              requirementsMarkdown: markdown,
+              requirementsMarkdown: body,
               irDocument: { version, lastConfirmedVersion: version, updatedAt: "2099-01-01T00:00:00Z" },
             }),
           }],
@@ -145,6 +145,29 @@ it("blocks native and confirmation writes against residual or pending text, then
       { number: 1, basis: basisV1, materials: expect.arrayContaining([expect.objectContaining({ content: markdown })]) },
       { number: 2, basis: accepted, materials: expect.arrayContaining([expect.objectContaining({ content: markdown })]) },
     ]);
+
+    // 恢复后传输编号继续增长，但个别正式版本可能落后；不能撤销已核对的依据。
+    const current = await service.call(DEV, "proposals.acknowledgeBasis", [{
+      ...target, basisId: changed.basis!.id, operationId: "ack-v4",
+    }]);
+    for (const [sequence, incomingVersion] of [[9, 1], [10, 4]] as const) {
+      const conflict = await arrive(sequence, incomingVersion, "# 旧备份中的不同正文\n");
+      expect(conflict.view.requirements[0]?.basis).toEqual(current);
+      expect(await readFile(requirementFile, "utf8")).toBe(markdown);
+      expect(await service.call(DEV, "handoff.readStatus", [])).toMatchObject({
+        acceptedSequence: sequence,
+        basisConflicts: [{ ...target, acceptedVersion: 4, incomingVersion }],
+      });
+    }
+    await writeFile(requirementFile, "# 外部目录恢复后的旧文件\n");
+    expect(startNative).toThrow("尚未落地");
+    const repaired = await arrive(11, 4);
+    expect(repaired.view.requirements[0]?.basis).toEqual(current);
+    expect(await readFile(requirementFile, "utf8")).toBe(markdown);
+    const status = await service.call(DEV, "handoff.readStatus", []);
+    expect(status.basisConflicts ?? []).toEqual([]);
+    expect(status.pendingProjects).toEqual([]);
+    expect((await inspect()).issues).toEqual([]);
   } finally {
     await harness.cleanup();
   }

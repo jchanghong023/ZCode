@@ -1,11 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { readConfig, type ConfigValues } from "../product-config.js";
+import { readOfflineProjectDirectories } from "../../aireq/contract.js";
+import { overlaps, zoneDirectories, zoneFiles } from "../managed-paths.js";
+import { type Deployment, validateManagedConfig } from "../options.js";
+import { type ConfigValues, errorCode, isWithin as beneath, physicalPath, readConfig } from "../product-config.js";
 import { StartupError } from "../startup-diagnostics.js";
 import { MaintenanceError, type MaintenanceTarget } from "./types.js";
 
@@ -34,85 +38,85 @@ export interface HandoffRecovery {
   restoredSent: number;
 }
 interface RestoreOptions {
+  offline?: boolean;
   input: string;
   confirm: boolean;
   prepareYellow?: (staging: string, liveRoot: string) => Promise<HandoffRecovery>;
 }
 
-function layout(target: MaintenanceTarget, workspace: string | undefined, exchange: string): Layout {
-  const { zone, productRoot } = target;
-  const files = ["aireq.sqlite", "aireq.sqlite-journal", "clouddragon.sqlite", "clouddragon.sqlite-journal",
-    "aireq-transfer-accepted.json", "aireq-transfer-pending.json"].map((path) => `${zone}/${path}`);
-  const directories = ["files", "published-files", "discussion", "omp-sessions", "projects", "skills", "handoff-outgoing"]
-    .map((path) => `${zone}/${path}`);
-  const entries: Layout = new Map([
-    ["aireq.yaml", "file"],
-    ...files.map((path) => [path, "file"] as const),
-    ...directories.map((path) => [path, "directory"] as const),
-  ]);
-  if (workspace) {
-    const path = join(productRoot, workspace);
-    // 根内工作目录不能落入已排除或另一区目录，否则备份会归档排除数据，恢复会替换错误目录。
-    const protectedDirectories: readonly [string, string][] = [
-      [join(productRoot, zone === "yellow" ? "red" : "yellow"), "另一区数据目录"],
-      [join(productRoot, "backups"), "已有备份目录"],
-      [join(productRoot, zone, "logs"), "日志目录"],
-      [join(productRoot, zone, "cache"), "缓存目录"],
-      [exchange, "交接交换目录"],
-    ];
-    for (const [protectedPath, label] of protectedDirectories) {
-      if (overlaps(protectedPath, path))
-        throw new MaintenanceError(`工作目录与${label}重叠：${protectedPath}`, 2);
-    }
-    for (const [entry, type] of entries) {
-      if (!overlaps(join(productRoot, entry), path)) continue;
-      if (entry === workspace && type === "directory") return entries;
-      throw new MaintenanceError(`工作目录与其他产品数据路径重叠：${workspace}`, 2);
-    }
-    entries.set(workspace, "directory");
-  }
-  return entries;
+interface RecoveryLayout {
+  entries: Layout;
+  values: ConfigValues;
+  deployment: Deployment;
+  peer?: Deployment;
 }
 
-async function layoutFor(target: MaintenanceTarget, configPath: string) {
-  const { productRoot: root, zone } = target;
-  let values: ConfigValues | undefined;
+async function layoutFor(target: MaintenanceTarget, configPath: string, offline: boolean | undefined): Promise<RecoveryLayout> {
+  const { productRoot, zone } = target;
+  // 备份配置中的相对路径按最终产品根解析，不能按备份目录解析，也不能在读取失败时猜默认目录。
+  const values = await readConfig(configPath, true);
+  if (values.mode !== "home" && values.zone && values.zone !== zone)
+    throw new MaintenanceError(`配置中的公司区域与维护目标不匹配：${configPath}`, 2);
+  const { deployment, peer } = await validateManagedConfig(values, productRoot, zone, offline ? "offline" : "prod");
+  const entries: Layout = new Map([["aireq.yaml", "file"]]);
+  for (const file of zoneFiles) entries.set(`${zone}/${file}`, "file");
+  for (const directory of zoneDirectories) entries.set(`${zone}/${directory}`, "directory");
+  if (beneath(productRoot, deployment.workspace))
+    entries.set(relative(productRoot, deployment.workspace).split(sep).join("/"), "directory");
+  return { entries, values, deployment, peer };
+}
+
+async function assertPeerProjectsSafe({ productRoot, zone }: MaintenanceTarget, entries: Layout) {
+  // 项目设置可独立于部署工作目录。停机时以另一区业务库为准，不能用可能过期的在线索引。
+  const peer = join(productRoot, zone === "yellow" ? "red" : "yellow");
+  await assertOrdinaryDirectory(peer, true);
+  const database = join(peer, "aireq.sqlite");
+  const file = await statIfPresent(database);
+  if (!file) return;
+  if (!file.isFile()) throw new MaintenanceError(`另一区数据库不是普通文件：${database}`, 2);
+  let directories: string[] | undefined;
   try {
-    values = await readConfig(configPath, true);
+    directories = readOfflineProjectDirectories(database);
   } catch (error) {
-    if (!(error instanceof StartupError)) throw error;
+    throw new MaintenanceError(`无法核实另一区项目工作目录：${database}（${errorCode(error) ?? "项目记录无效"}）。`, 2);
   }
-  let workspace: string | undefined = `${zone}/workspace`;
-  if (values) {
-    // 与 options.ts 一致：家庭红区使用 redWorkspace，其余使用 workspace。
-    const configured = values.mode === "home" && zone === "red" ? values.redWorkspace : values.workspace;
-    if (configured) {
-      const path = resolve(root, configured);
-      workspace = path === root || !beneath(root, path)
-        ? undefined
-        : relative(root, path).split(sep).join("/");
-    }
+  if (!directories) throw new MaintenanceError("另一区数据库正在使用，无法核实项目工作目录。", 3);
+  if (!directories.length) return;
+  const destinations = [...entries.keys()].map((path) => join(productRoot, path));
+  for (const directory of directories) {
+    const actual = await physicalPath(directory);
+    if (destinations.some((path) => overlaps(path, directory) || overlaps(path, actual)))
+      throw new MaintenanceError(`恢复范围与另一区项目工作目录重叠：${directory}`, 2);
   }
-  const home = values?.mode === "home";
-  const exchange = values?.exchange
-    ? resolve(root, values.exchange)
-    : home ? join(root, "exchange") : join(root, zone, zone === "yellow" ? "outbox" : "inbox");
-  return layout(target, workspace, exchange);
+}
+
+async function assertRestoreOwnership(
+  target: MaintenanceTarget, candidate: RecoveryLayout, offline: boolean | undefined,
+) {
+  const root = target.productRoot;
+  const path = join(root, "aireq.yaml");
+  if (!(await statIfPresent(path))) {
+    // 新根允许只放待恢复的备份；非空旧根丢失配置，无法证明自定义目录仍归本区。
+    if (await statIfPresent(root) && (await readdir(root)).some((name) => name !== "backups"))
+      throw new MaintenanceError("现有产品根缺少 aireq.yaml，无法确定目录归属，请先恢复配置。", 2);
+    return;
+  }
+  const current = await layoutFor(target, path, offline);
+  // 单区恢复也会换入共享配置。即使备份自身两区互斥，历史目录也可能已划给另一区。
+  if (!isDeepStrictEqual(current.peer, candidate.peer) ||
+      (current.peer && (current.values.zone ?? "yellow") !== (candidate.values.zone ?? "yellow")))
+    throw new MaintenanceError("恢复会改变另一区的配置或工作目录，请核对两区配置。", 2);
+  const exchange = await physicalPath(current.deployment.exchange);
+  const workspace = await physicalPath(current.deployment.workspace);
+  if (overlaps(exchange, await physicalPath(candidate.deployment.workspace)) ||
+      overlaps(workspace, await physicalPath(candidate.deployment.exchange)))
+    throw new MaintenanceError("恢复配置中的工作目录与现有交接交换目录归属冲突。", 2);
 }
 
 async function statIfPresent(path: string) {
   return lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
-}
-
-function beneath(parent: string, child: string) {
-  const difference = relative(parent, child);
-  return !isAbsolute(difference) && difference !== ".." && !difference.startsWith(`..${sep}`);
-}
-
-function overlaps(a: string, b: string) {
-  return beneath(a, b) || beneath(b, a);
 }
 
 async function assertOrdinaryDirectory(path: string, missingOkay = false) {
@@ -226,10 +230,10 @@ async function outputPath(target: MaintenanceTarget, requested?: string) {
 }
 
 /** Caller holds the stopped instance's exclusive management lock (and the peer zone's for AIReq). */
-export async function backupInstance(target: MaintenanceTarget, options: { output?: string } = {}) {
+export async function backupInstance(target: MaintenanceTarget, options: { output?: string; offline?: boolean } = {}) {
   await assertDataRoots(target);
   await assertStartupSafe(target);
-  const entries = await layoutFor(target, join(target.productRoot, "aireq.yaml"));
+  const { entries, values } = await layoutFor(target, join(target.productRoot, "aireq.yaml"), options.offline);
   await assertOrdinaryParents(target.productRoot, entries);
   const output = await outputPath(target, options.output);
   if (await statIfPresent(output)) throw new MaintenanceError("备份输出已存在；请选择一个新目录。", 3);
@@ -246,6 +250,8 @@ export async function backupInstance(target: MaintenanceTarget, options: { outpu
     if (!manifest.files.length) throw new MaintenanceError("指定实例没有可备份的数据。", 2);
     if (manifest.skippedLinks.includes(`${target.zone}/aireq.sqlite`) || manifest.skippedLinks.includes("aireq.yaml"))
       throw new MaintenanceError("配置和数据库不能通过链接保存。", 2);
+    if (!isDeepStrictEqual(await readConfig(join(staging, dataDirectory, "aireq.yaml"), true), values))
+      throw new MaintenanceError("备份期间配置已变化，请核对配置后重试。", 2);
     manifest.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
     await writeFile(join(staging, manifestName), JSON.stringify(manifest, null, 2) + "\n", {
       flag: "wx", mode: 0o600, flush: true,
@@ -292,10 +298,13 @@ export async function restoreInstance(target: MaintenanceTarget, options: Restor
   if (expected.size !== manifest.files.length) throw new MaintenanceError("备份清单有重复文件。", 2);
   const source = join(input, dataDirectory);
   await assertOrdinaryDirectory(source);
-  const entries = await layoutFor(target, join(source, "aireq.yaml"));
+  const candidate = await layoutFor(target, join(source, "aireq.yaml"), options.offline);
+  await assertRestoreOwnership(target, candidate, options.offline);
+  const { entries } = candidate;
   if ([...entries.keys()].some((path) => overlaps(join(root, path), input)))
     throw new MaintenanceError("备份输入与要恢复的产品数据目录重叠。", 2);
   await assertOrdinaryParents(root, entries);
+  await assertPeerProjectsSafe(target, entries);
   await assertBackupScope(source, entries);
   let exists = false;
   for (const path of entries.keys()) {
@@ -325,6 +334,8 @@ export async function restoreInstance(target: MaintenanceTarget, options: Restor
       expected.delete(path);
     });
     if (invalid.length || expected.size) throw new MaintenanceError("备份文件缺失或包含链接。", 2);
+    if (!isDeepStrictEqual(await readConfig(join(staging, "aireq.yaml"), true), candidate.values))
+      throw new MaintenanceError("恢复期间备份配置已变化，请核对备份。", 2);
     const handoffRecovery = target.zone === "yellow" ? await options.prepareYellow!(staging, root) : undefined;
     await mkdir(join(root, target.zone), { recursive: true, mode: 0o700 });
     await mkdir(join(original, target.zone), { recursive: true, mode: 0o700 });

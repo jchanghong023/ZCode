@@ -12,6 +12,7 @@ import {
   AIReqService,
   companyTransferClient,
   configureAIReqAdministrators,
+  drainRedZoneImport,
   fileTransfer,
   openProduction,
   setOmpDefaultModel,
@@ -41,7 +42,10 @@ const aireqHost: HostDefinition = {
   async assemble({ config, sdk, startup, http, webProxyToken, defer }) {
     startup.stage = "db";
     configureAIReqAdministrators(config.appendAdmins);
-    const store = openProduction(config.zone, config.root, config.exchange);
+    // 内部开发双区可只指定区域，仍共用同一开发根，必须与家庭部署一样保护项目目录。
+    const directoryScope = config.developmentRoot ??
+      (config.mode === "home" ? config.productRoot ?? config.exchange : undefined);
+    const store = openProduction(config.zone, config.root, config.exchange, directoryScope);
     defer(() => store.db.close());
     const engine = new OmpEngine(sdk, store);
     // 模型供应商故障只影响发送和选择模型，不应阻塞工作台、历史或交接读取。
@@ -113,12 +117,14 @@ const aireqHost: HostDefinition = {
       port: server.port!,
       drain() {
         stopImporter();
+        if (config.zone === "red") drainRedZoneImport();
         business.pauseHandoff();
       },
       activeTasks: () => engine.getActiveTaskCount((function* () {
         for (const agent of agents) yield* agent.activeTaskKeys();
       })()) + business.activeHandoffCount() + business.activeBusinessCallCount(),
       handoff: () => business.readHandoffStatus(),
+      modelProbe: () => engine.models.defaultModelProbe,
     };
   },
 };

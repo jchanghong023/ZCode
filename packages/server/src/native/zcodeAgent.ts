@@ -75,7 +75,7 @@ import {
   projectTaskChild,
 } from "../production/native-rows.js";
 import { nativeRecord, type OmpEvent } from "../production/omp-native-events.js";
-import { NativeStorage, type NativeAttachment } from "../production/native-storage.js";
+import { NativeStorage, type NativeAttachment, type NativeUpload } from "../production/native-storage.js";
 import { OmpJournalBusy } from "../production/omp-journal.js";
 import { sameOmpUsage } from "../production/omp-usage.js";
 import {
@@ -261,7 +261,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     ActiveTurn,
     ReturnType<typeof Promise.withResolvers<void>>
   >();
-  private readonly modelWrites = new WeakMap<SessionRecord, Promise<void>>();
+  private readonly modelWrites = new Map<SessionRecord, Promise<void>>();
   private readonly guideDispatch = new WeakMap<SessionRecord, () => void>();
   private readonly renames = new Map<
     string,
@@ -290,21 +290,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     | undefined;
 
   private readonly commandResults = new Map<string, { digest: string; ack: CommandAck }>();
-  private readonly uploads = new Map<
-    string,
-    {
-      sessionId: string;
-      actor: string;
-      workspaceKey: string;
-      fileName: string;
-      mime: string;
-      totalBytes: number;
-      totalChunks: number;
-      checksum: string;
-      chunks: Buffer[];
-      ref?: string;
-    }
-  >();
+  private readonly uploads = new Map<string, NativeUpload>();
   private readonly attachments = new Map<string, NativeAttachment>();
   constructor(
     private readonly runtime: SessionRuntime,
@@ -450,14 +436,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
 
   private invalidateRecentChatSessions(
     session: SessionRecord,
-    change?: RecentChatChange | "removed",
+    change?: RecentChatChange,
   ): void {
     const emitter = this.recentChatSessionsChanged;
     const directory = session.chatDirectory;
     if (!emitter || !directory) return;
-    // 首发曾对外发布但随后退回私有草稿：仍要使旧列表失效，不发送完成 ID 或草稿内容。
-    if (change === "removed") this.storage.afterCommit(() => emitter.fire({ directory }));
-    else if (!session.draftCreatorActor && hasRealUserInput(session))
+    if (!session.draftCreatorActor && hasRealUserInput(session))
       this.storage.afterCommit(() => emitter.fire({ directory, change }));
   }
 
@@ -779,6 +763,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         executionKind: "agent",
         state: "running",
       } as const;
+      // 后台回合复用父日志，但工具和子对话按新回合编号查询。
+      this.production.engine.bindBackgroundJournal(session.sessionId, header.turnId);
       this.appendRow(session, header);
       turn = {
         header,
@@ -874,7 +860,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const setStage = (next: string) => {
       stage = next;
     };
-    let initCompleted = false;
     let recentStartPending = this.standalone !== undefined;
     const publishRecentStart = () => {
       if (!recentStartPending) return;
@@ -884,38 +869,49 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const enter = (submitted: NativeInput, fromPendingGuide = false) => {
       const entityId = `entity_${createUuid()}`;
       if (this.standalone) delete session.draftCreatorActor;
-      this.appendRow(
-        session,
-        {
-          kind: "userInput",
-          rowId: this.nextRowId(session),
-          turnId,
-          entityId,
-          createdAt: Date.now(),
-          createdAtSeq: session.seq,
-          text: submitted.text,
-          origin: "realUser",
-          sourceCommandId: submitted.commandId,
-          clientId: submitted.clientId,
-          attachments: submitted.attachments,
-          conversationQuotes: submitted.conversationQuotes,
-          modelSelection,
-        },
-        fromPendingGuide ? { queue: projectSessionQueue(session) } : undefined,
-      );
+      const row = {
+        kind: "userInput",
+        rowId: this.nextRowId(session),
+        turnId,
+        entityId,
+        createdAt: Date.now(),
+        createdAtSeq: session.seq,
+        text: submitted.text,
+        origin: "realUser",
+        sourceCommandId: submitted.commandId,
+        clientId: submitted.clientId,
+        attachments: submitted.attachments,
+        conversationQuotes: submitted.conversationQuotes,
+        modelSelection,
+      } as const;
+      try {
+        this.appendRow(session, row, fromPendingGuide ? { queue: projectSessionQueue(session) } : undefined);
+      } catch (error) {
+        if (documentReview) throw error;
+        // SDK 可能吞掉监听异常。appendRow 已追加内存行，保留交付事实和附件绑定，
+        // 后续首次成功提交须连同行一起保存，不能仅清空待发记录或再次交付。
+        this.storage.requireRowSnapshot(session);
+        ompLog.warn(undefined, "OMP delivered input projection failed", {
+          operation: fromPendingGuide ? "steer" : operation,
+          stage: "persist-delivered-input",
+          ...turnDiagnostic(session, owner),
+          commandId: diagnosticOperationId(submitted.commandId),
+          rowId: row.rowId,
+          error: diagnosticError(error),
+        });
+        return entityId;
+      }
       publishRecentStart();
       return entityId;
     };
 
-    const waitForDelivery = Boolean(this.standalone && input.context);
-    let undelivered = waitForDelivery;
     let entityId: string | undefined;
-    const onDelivered = waitForDelivery
-      ? () => {
-          undelivered = false;
-          entityId = enter(input);
-        }
-      : undefined;
+    const onDelivered = () => {
+      // 停止与 SDK 交付可以交错；以原回合身份和真实交付事件为准，不按 abort 推断。
+      if (session.activeTurn !== owner || !owner.pendingInput) return;
+      delete owner.pendingInput;
+      entityId = enter(input);
+    };
     const onUserMessageStored = this.standalone && input.attachments?.length
       ? (nativeId: string, entryId: string) => {
           if (entityId) this.bindDiscussionAttachments(input, nativeId, entryId);
@@ -928,10 +924,9 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       this.appendRow(session, turnHeader);
       this.patchExecution(session);
       this.refreshDiscussionCompletion(session);
-      if (!undelivered) entityId = enter(input);
-      // 首发技能等待 OMP 确认交付后才进入最近会话。
-      if (undelivered && hasRealUserInput(session)) publishRecentStart();
-      initCompleted = true;
+      // 评审是业务已发起的系统动作；用户输入则等 SDK 交付后才公开。
+      if (documentReview) enter(input);
+      else if (hasRealUserInput(session)) publishRecentStart();
       await this.runOmpTurn(
         session,
         input,
@@ -970,47 +965,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         error instanceof Error && "publicMessage" in error && error.publicMessage === true
           ? error.message
           : "本轮执行未完成。请查看工作过程中的失败详情后重试。";
-      // SDK 恢复模型失败发生在提示词交付前。可见的预接纳行应退回草稿，不冒充原生日志中的已发送内容。
-      const unstartedModel =
-        this.standalone &&
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "fault.omp.modelUnavailable";
-      let removedFromRecent = false;
-      const last = session.rows.at(-1);
-      if (unstartedModel && !undelivered && last?.kind === "userInput" && last.entityId === entityId) {
-        undelivered = true;
+      if (owner.pendingInput) {
         try {
-          session.rows.pop();
-          if (!hasRealUserInput(session)) {
-            removedFromRecent = !recentStartPending;
-            if (this.discussionDirectory()) session.draftCreatorActor = input.actor;
-          }
-          this.emitConversationFrame(
-            session,
-            { kind: "deltas", deltas: [{ op: "row.removed", fromRowId: last.rowId }] },
-            "online",
-          );
-        } catch (projectionError) {
-          ompLog.warn(undefined, "OMP undelivered row removal failed", {
-            operation,
-            stage: "remove-undelivered-input",
-            ...turnDiagnostic(session, owner),
-            error: diagnosticError(projectionError),
-          });
-        }
-      }
-      // documentReview 的系统正文沿既有失败结算，不写入聊天草稿。
-      if (!documentReview && (undelivered || !initCompleted)) {
-        // 初始化失败时用户输入尚未落为 userInput 行：沿用原发送者退回路径，
-        // 避免后续队列摘牌后既无正文又无草稿而丢失。
-        try {
-          this.returnDraftInput(session, input.actor, {
-            sourceCommandId: input.commandId,
-            text: input.text,
-            attachments: input.attachments ?? [],
-            conversationQuotes: input.conversationQuotes,
-          });
+          this.returnDraftInput(session, owner.pendingInput.actor, owner.pendingInput.item);
+          delete owner.pendingInput;
         } catch (draftError) {
           ompLog.warn(undefined, "OMP draft return failed", {
             operation,
@@ -1021,7 +979,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         }
       }
       if (aborted) {
-        // 停止未交付 Skill 保持原有语义：全部待发输入退回草稿，不继续调度。
         if (documentReview) {
           try {
             documentReview.settle("failed", `${documentReview.title}已停止。`);
@@ -1066,11 +1023,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       }
       try {
         // interruptTurn 先按 owner 清空 activeTurn，再做投影写入；二次故障不会留下悬挂回合。
-        this.interruptTurn(session, turnHeader, owner, {
-          error: message,
-          includeFollowUps: !undelivered,
-          removedFromRecent,
-        });
+        this.interruptTurn(session, turnHeader, owner, message);
       } catch (settlementError) {
         ompLog.warn(undefined, "OMP turn settlement projection failed", {
           operation,
@@ -1100,7 +1053,6 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           error: diagnosticError(hintError),
         });
       }
-      if (undelivered) this.maybeStartFollowUp(session);
     }
   }
 
@@ -1140,7 +1092,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           images,
           skillName,
           skillContext: content || undefined,
-          webSkillInputId: this.standalone ? createUuid() : undefined,
+          webSkillInputId: createUuid(),
         }
       : { prompt: content, images };
   }
@@ -1225,12 +1177,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     owner: ActiveTurn,
     enter: (submitted: NativeInput, fromPendingGuide: boolean) => string,
     setStage: (stage: string) => void,
-    onUserMessageStored?: OmpTurn["onUserMessageStored"],
-    onDelivered?: OmpTurn["onSkillDelivered"],
+    onUserMessageStored: OmpTurn["onUserMessageStored"],
+    onDelivered: NonNullable<OmpTurn["onInputDelivered"]>,
   ): Promise<void> {
     // 评审启动时冻结 slow；后续主会话切换只影响下一次评审。
     const slowOverride = input.documentReview ? session.config.roleModels?.slow : undefined;
-    // 输入行与回执一并落库之后才能交给 SDK，防止事务回滚后仍产生外部工具副作用。
+    // 待交付输入与回执一并落库之后才能交给 SDK，防止事务回滚后仍产生外部工具副作用。
     setStage("wait-for-input-commit");
     await this.storage.waitForCommit();
     const { engine } = this.production;
@@ -1352,7 +1304,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           options: context?.options,
           workMode: context?.workMode,
           managedDiscussion: this.standalone ? true : undefined,
-          onSkillDelivered: onDelivered,
+          onInputDelivered: onDelivered,
           onUserMessageStored,
           transcriptParent: {
             sessionId: session.sessionId,
@@ -1508,6 +1460,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           },
         });
         signal.throwIfAborted();
+        if (owner.pendingInput) throw new Error("OMP 未确认用户输入交付。");
         setStage("commit-turn-context");
         context?.commit?.();
         setStage("project-turn-result");
@@ -1533,11 +1486,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     session: SessionRecord,
     turnHeader: Extract<WireConversationRow, { kind: "turnHeader" }>,
     owner: ActiveTurn,
-    { error, includeFollowUps = true, removedFromRecent = false }: {
-      error?: string;
-      includeFollowUps?: boolean;
-      removedFromRecent?: boolean;
-    } = {},
+    error?: string,
   ): void {
     owner.controller.signal.onabort = null;
     if (session.activeTurn !== owner) return;
@@ -1553,7 +1502,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         at: endedAt,
         source: "runtime",
       };
-    this.returnPendingInputs(session, includeFollowUps);
+    this.returnPendingInputs(session, true);
     this.upsertRow(session, {
       ...turnHeader,
       state: error ? "failed" : "completedInterrupted",
@@ -1562,7 +1511,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     });
     this.patchExecution(session);
     this.refreshDiscussionCompletion(session);
-    this.invalidateRecentChatSessions(session, removedFromRecent ? "removed" : undefined);
+    this.invalidateRecentChatSessions(session);
   }
 
   private returnPendingInputs(session: SessionRecord, includeFollowUps: boolean): void {
@@ -1642,7 +1591,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       !session &&
       params.allowSeed !== false &&
       params.workspace &&
-      this.business?.getNativeBinding(params.sessionId)
+      this.business
     )
       session = this.ensureOrSeedDraftSession(
         { ...params.workspace, sessionId: params.sessionId },
@@ -1804,6 +1753,11 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
 
   *activeTaskKeys(): Iterable<string> {
     for (const { key } of this.activeNativeTurns.values()) yield key;
+    // 模型写入会推迟空闲会话的评审启动；排空不能漏掉已接纳、尚未创建 owner 的工作。
+    for (const session of this.modelWrites.keys()) {
+      if (!session.activeTurn && session.queuedInputs.length)
+        yield JSON.stringify([this.standalone ? "chat" : "aireq", session.sessionId, null]);
+    }
   }
 
   async stop(): Promise<void> {
@@ -1824,6 +1778,17 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         startedAt: Date.now(),
       },
     };
+    if (!input.documentReview) {
+      owner.pendingInput = {
+        actor: input.actor,
+        item: {
+          sourceCommandId: input.commandId,
+          text: input.text,
+          attachments: input.attachments ?? [],
+          conversationQuotes: input.conversationQuotes,
+        },
+      };
+    }
     session.activeTurn = owner;
     if (!input.documentReview) this.turnReady.set(owner, Promise.withResolvers<void>());
     const completed = this.runTurn(session, input, owner)
@@ -2006,8 +1971,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       ? this.makeInput(envelope, firstInput, parsed?.kind === "text" ? parsed.context : undefined)
       : undefined;
     if (input) {
-      this.business?.prepareNativeInput(sessionId);
-      this.applyNativeBinding(session);
+      const rejection = this.prepareAdmission(session, envelope);
+      if (rejection) return rejection;
     }
     const business = this.business;
     if (business && !input) {
@@ -2138,7 +2103,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         "fault.command.unsupportedSlashCommand",
         parsed.message,
       );
-    if (!payload.text.trim() && !payload.attachments?.length)
+    if (!payload.text.trim() && !payload.attachments?.length && !payload.conversationQuotes?.length)
       return this.reject(envelope, session, "fault.command.emptyInput", "请输入要发送的消息。");
     // 评审回合不消费引导；普通聊天即使未显式选择投递，也按随后运行的排队项接纳。
     if (
@@ -2159,6 +2124,24 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     return this.admitText(session, envelope, payload, parsed.context);
   }
 
+  private prepareAdmission(session: SessionRecord, envelope: CommandEnvelope): CommandAck | undefined {
+    // 仅接纳前的明确领域拒绝可记为终态；存储、提交和未知异常仍交给原回执核对流程。
+    try {
+      this.business?.prepareNativeInput(session.sessionId);
+    } catch (error) {
+      ompLog.warn(undefined, "OMP input admission failed", {
+        operation: "admit-input",
+        stage: "prepare-native-input",
+        sessionId: diagnosticOperationId(session.sessionId),
+        commandId: diagnosticOperationId(envelope.commandId),
+        error: diagnosticError(error),
+      });
+      if (!(error instanceof Error) || !isBusinessRule(error)) throw error;
+      return this.reject(envelope, session, "guard.command.businessRule", error.message);
+    }
+    this.applyNativeBinding(session);
+  }
+
   private admitText(
     session: SessionRecord,
     envelope: CommandEnvelope,
@@ -2176,8 +2159,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         "guard.chat.queueFull",
         "待发送的消息过多，请等当前回合处理完成。",
       );
-    this.business?.prepareNativeInput(session.sessionId);
-    this.applyNativeBinding(session);
+    const rejection = this.prepareAdmission(session, envelope);
+    if (rejection) return rejection;
     if (queued) {
       session.nextAdmissionSeq += 1;
       session.queuedInputs.push({
@@ -2498,10 +2481,12 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       const workspace = this.business.getDiscussionWorkspace(params.sessionId);
       if (
         workspace?.path !== params.workspacePath ||
-        workspace?.identity !== params.workspaceIdentity ||
-        !this.business.getNativeBinding(params.sessionId)
+        workspace?.identity !== params.workspaceIdentity
       )
         throw this.sessionUnavailable();
+      // 业务目录已确认归属，缺少初始模型不能误报会话不存在。
+      if (!this.business.getNativeBinding(params.sessionId))
+        throw businessRule("OMP 默认模型不可用，请检查服务端 OMP 配置后重试。");
     }
     const now = Date.now();
     const session: SessionRecord = {
@@ -3309,7 +3294,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
         }
         const concurrent = replay();
         if (concurrent) return concurrent;
-        const submission =
+        const submission: TextSubmission | undefined =
           envelope.type === "sendText"
             ? (envelope.payload as TextSubmission)
             : envelope.type === "createSession"
@@ -3321,7 +3306,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
           this.business && refreshDefault && submission &&
           (outboundText
             ? parseConversationSlashCommand(outboundText).kind !== "unsupported"
-            : submission.attachments?.length)
+            : submission.attachments?.length || submission.conversationQuotes?.length)
         ) {
           const bindingId =
             envelope.sessionId ?? (envelope.payload as WebCreateSessionPayload).sessionId;
@@ -3514,13 +3499,21 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       params.chunkIndex >= upload.totalChunks
     )
       throw new Error("附件块无效或过大。");
+    if (upload.ref) {
+      const ends = upload.chunkEnds!;
+      const end = ends[params.chunkIndex];
+      const start = params.chunkIndex === 0 ? 0 : ends[params.chunkIndex - 1];
+      const bytes = this.attachments.get(upload.ref)?.bytes;
+      if (start === undefined || end === undefined || !bytes?.subarray(start, end).equals(chunk))
+        attachmentInconsistent("chunk", params, "chunk-replay-mismatch", "已接纳块不能改写。");
+      return { nextChunkIndex: upload.totalChunks };
+    }
     if (params.chunkIndex < upload.chunks.length) {
       if (!upload.chunks[params.chunkIndex]!.equals(chunk))
         attachmentInconsistent("chunk", params, "chunk-replay-mismatch", "已接纳块不能改写。");
     } else {
       if (
         params.chunkIndex !== upload.chunks.length ||
-        upload.ref ||
         upload.chunks.reduce((total, item) => total + item.length, 0) + chunk.length >
           upload.totalBytes
       )
@@ -3569,13 +3562,15 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
       mime: upload.mime,
       fileName: upload.fileName,
     };
+    let end = 0;
+    const chunkEnds = upload.chunks.map((chunk) => (end += chunk.length));
     let stage = "begin-commit-transaction";
     try {
       this.storage.transaction(() => {
         stage = "persist-attachment";
         this.storage.saveAttachment(ref, value);
         stage = "persist-upload-receipt";
-        this.storage.saveUpload(`${upload.actor}:${params.uploadId}`, { ...upload, ref });
+        this.storage.saveUpload(`${upload.actor}:${params.uploadId}`, { ...upload, ref, chunkEnds });
         stage = "commit-upload";
       });
     } catch (error) {
@@ -3584,6 +3579,8 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     }
     this.attachments.set(ref, value);
     upload.ref = ref;
+    upload.chunkEnds = chunkEnds;
+    upload.chunks.length = 0;
     return { ref };
   }
   async attachmentAbortV4(params: P<WebAIReqAgent["attachmentAbortV4"]>): Promise<void> {
@@ -3604,6 +3601,7 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     const unusedRef =
       ref &&
       !this.attachments.get(ref)?.returnedToDraft &&
+      !session.activeTurn?.pendingInput?.item.attachments.some((attachment) => attachment.ref === ref) &&
       !session.queuedInputs.some(({ item }) =>
         item.attachments.some((attachment) => attachment.ref === ref),
       ) &&
@@ -3668,9 +3666,10 @@ export class NativeZCodeAgentService implements IZCodeAgentService {
     // 已接纳但尚未生成行的输入同样拥有附件；不能依赖已释放的上传暂存。
     const queued =
       !params.target &&
-      session.queuedInputs.some(({ item }) =>
-        item.attachments.some((attachment) => attachment.ref === params.ref),
-      );
+      (session.activeTurn?.pendingInput?.item.attachments.some((attachment) => attachment.ref === params.ref) ||
+        session.queuedInputs.some(({ item }) =>
+          item.attachments.some((attachment) => attachment.ref === params.ref),
+        ));
     const draft =
       !params.target &&
       [...this.uploads.values()].some(

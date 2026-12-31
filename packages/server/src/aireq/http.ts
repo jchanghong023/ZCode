@@ -71,7 +71,7 @@ const readOperations = {
   "directory.searchPeople": true,
   readPresence: true,
   readWorkflow: true,
-  "projects.refreshSnapshot": true,
+  // 显式刷新会触发红区收件和正文投递，不属于排空期间允许的只读请求。
   readRequirementDetails: true,
   "requirements.editableFields": true,
   readRequirementImage: true,

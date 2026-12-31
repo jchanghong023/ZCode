@@ -54,6 +54,7 @@ function setup(
   });
   const baselineFile = { path: PATH, sha256: options.baselineSha ?? "sha-cur", size: 5 };
   const baseline = {
+    baselineId: "capture-a",
     sessionId: "sess-1",
     capturedAt: "2026-11-12T08:00:00Z",
     files: [baselineFile],
@@ -132,6 +133,7 @@ describe("AIReqDocumentRestore", () => {
       irId: "IR001",
       version: 3,
       path: PATH,
+      baselineId: "capture-a",
       expected: "sha-cur",
     });
     expect(input?.operationId).toMatch(/^[a-f\d-]{36}$/i);

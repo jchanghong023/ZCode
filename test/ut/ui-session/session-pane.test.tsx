@@ -254,6 +254,21 @@ describe("SessionPane 会话切换与加载", () => {
 });
 
 describe("SessionPane 订阅异常与重连", () => {
+  it("初次订阅明确缺少默认模型时给出配置提示，不展示夹带诊断的相似消息", async () => {
+    const transport = new FakeTransport();
+    const message = "OMP 默认模型不可用，请检查服务端 OMP 配置后重试。";
+    transport.subscribeError = Object.assign(new Error(message), { code: "BUSINESS_RULE_VIOLATION" });
+    const { container } = renderPane(transport, { sessionId: "s1" });
+    await until(() => hasText(container, message), "订阅错误说明如何恢复模型");
+    transport.subscribeError = new Error(`${message} internal detail`);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="v4-retry-subscribe"]')?.click();
+    });
+    await until(() => hasText(container, "会话暂不可用，请重新连接。"), "未知错误仍用通用提示");
+    expect(container.textContent).not.toContain(message);
+    expect(container.textContent).not.toContain("internal detail");
+  });
+
   it("订阅失败展示错误面板；点击重连在故障清除后恢复行", async () => {
     const transport = new FakeTransport();
     seed(transport, "s1", "recover");

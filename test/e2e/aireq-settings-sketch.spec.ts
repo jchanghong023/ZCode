@@ -280,6 +280,19 @@ test("Sketch 粘贴图片后擦除仅移除标注，撤销恢复标注，导出�
     erased: background,
     annotation: red,
   });
+
+  // 点击图片正中应打开预览，不能命中移除按钮而丢失未发送的手绘图。
+  await attachment.click();
+  const preview = page.getByRole("dialog", { name: /^sketch-\d+\.png$/ });
+  await expect(preview).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await expect(attachment).toBeVisible();
+  const remove = workspace.getByRole("button", exact("移除附件"));
+  await remove.hover();
+  await expect(page.getByRole("tooltip")).toContainText((await attachment.getAttribute("alt"))!);
+  await remove.click();
+  await expect(attachment).toHaveCount(0);
 });
 
 test("Sketch 附件槽已满时真实添加被拒，原笔迹可继续编辑", async ({ page }) => {

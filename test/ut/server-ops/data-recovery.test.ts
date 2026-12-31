@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import type * as FsPromises from "node:fs/promises";
@@ -92,6 +93,7 @@ it("restores paired red data after a root move without importing external links 
   const movedSnapshot = join(live, "backups", "snapshot");
   await mkdir(dirname(movedSnapshot), { recursive: true });
   await rename(snapshot.path, movedSnapshot);
+  await put(join(live, "aireq.yaml"), "product: aireq\nmode: home\n");
   await put(join(live, "red", "workspace", "current.txt"), "obsolete managed workspace data");
   await put(join(live, "red", "logs", "error_aireq.log"), "current logs stay");
   await symlink(external, join(live, "red", "workspace", "project"), "junction");
@@ -220,15 +222,141 @@ it("rejects a backup whose workspace overlaps protected directories without chan
   }
 });
 
+it.each([
+  "workspace: ./new-yellow\nredWorkspace: ./previous",
+  "workspace: ./new-yellow\nredWorkspace: ./previous/nested",
+  "workspace: ./new-yellow\nredApiPort: 24432",
+  "workspace: ./new-yellow\nprofile: another",
+])("refuses to change the live red zone through a historical yellow backup: %s", async (settings) => {
+  const productRoot = join(sandbox, "home");
+  const target = { product: "aireq", zone: "yellow", productRoot } as const;
+  const config = join(productRoot, "aireq.yaml");
+  const file = join(productRoot, "previous", "nested", "document");
+  await put(config, "mode: home\nworkspace: ./previous\n");
+  await put(file, "yellow snapshot");
+  const { path: input } = await backupInstance(target);
+  const live = `mode: home\n${settings}\n`;
+  await put(config, live);
+  await put(file, "current red data");
+  await expect(restoreInstance(target, { input, confirm: true, prepareYellow: markRestoredYellow }))
+    .rejects.toThrow(/另一区/);
+  expect(await readFile(file, "utf8")).toBe("current red data");
+  expect(await readFile(config, "utf8")).toBe(live);
+  await expect(lstat(join(productRoot, "yellow"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it.each(["previous", "previous/nested", "red/files", "alias", "corrupt", "invalid record"])(
+  "protects a yellow project independent of deployment settings during red recovery: %s", async (claim) => {
+    const productRoot = join(sandbox, "projects");
+    const target = { product: "aireq", zone: "red", productRoot } as const;
+    const config = join(productRoot, "aireq.yaml");
+    const draft = join(productRoot, "previous", "nested", "draft");
+    const attachment = join(productRoot, "red", "files", "text");
+    await put(config, "mode: home\nredWorkspace: ./previous\n");
+    await put(draft, "snapshot");
+    await put(attachment, "snapshot");
+    const { path: input } = await backupInstance(target);
+    const live = "mode: home\nredWorkspace: ./new-red\n";
+    await put(config, live);
+    await put(draft, "current draft");
+    await put(attachment, "current attachment");
+    const database = join(productRoot, "yellow", "aireq.sqlite");
+    await mkdir(dirname(database));
+    if (claim === "alias") await symlink(dirname(draft), join(productRoot, claim), "junction");
+    if (claim === "corrupt") await put(database, "broken database");
+    else records(database, {
+      repositories: [["project", { storageDirectory: claim === "invalid record" ? 42 : join(productRoot, claim) }]],
+    });
+    await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/另一区项目工作目录/);
+    expect(await readFile(config, "utf8")).toBe(live);
+    expect(await readFile(draft, "utf8")).toBe("current draft");
+    expect(await readFile(attachment, "utf8")).toBe("current attachment");
+    if (claim === "previous") {
+      records(database, { repositories: [["project", { storageDirectory: join(productRoot, "independent") }]] });
+      await restoreInstance(target, { input, confirm: true });
+      expect(await readFile(draft, "utf8")).toBe("snapshot");
+      expect(records(database).repositories).toEqual([["project", { storageDirectory: join(productRoot, "independent") }]]);
+    }
+  },
+);
+
+it("detects an exchange alias pointing inside a historical workspace before restoring", async () => {
+  const productRoot = join(sandbox, "company");
+  const target = { product: "aireq", zone: "red", productRoot } as const;
+  const config = join(productRoot, "aireq.yaml");
+  const file = join(productRoot, "previous", "nested", "packet");
+  await put(config, "workspace: ./previous\n");
+  await put(file, "old");
+  const { path: input } = await backupInstance(target);
+  await symlink(dirname(file), join(sandbox, "alias"), "junction");
+  await put(config, "exchange: ../alias\n");
+  await put(file, "pending");
+  await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/交换目录|exchange/);
+  expect(await readFile(file, "utf8")).toBe("pending");
+});
+
+it.each([undefined, "mode: [", "mode: home\napiPort: 9444\nredApiPort: 9444\n", "dataDir: ./old\n"])(
+  "requires a usable configuration for both backup and restore: %s", async (invalid) => {
+    const productRoot = join(sandbox, "bad-config");
+    const target = { product: "aireq", zone: "red", productRoot } as const;
+    const config = join(productRoot, "aireq.yaml");
+    const file = join(productRoot, "red", "workspace", "note");
+    const valid = "mode: company\nzone: red\n";
+    await put(config, valid);
+    await put(file, "old");
+    const { path: input } = await backupInstance(target);
+    await put(file, "current");
+    if (invalid === undefined) await rm(config);
+    else await put(config, invalid);
+    const output = join(sandbox, "invalid-backup");
+    await expect(backupInstance(target, { output })).rejects.toThrow(/aireq\.yaml/);
+    await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/aireq\.yaml/);
+    await put(config, valid);
+    const manifestPath = join(input, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    const archived = join(input, "data", "aireq.yaml");
+    if (invalid === undefined) {
+      await rm(archived);
+      manifest.files = manifest.files.filter((entry: { path: string }) => entry.path !== "aireq.yaml");
+    } else {
+      await put(archived, invalid);
+      Object.assign(manifest.files.find((entry: { path: string }) => entry.path === "aireq.yaml"), {
+        bytes: Buffer.byteLength(invalid), sha256: createHash("sha256").update(invalid).digest("hex"),
+      });
+    }
+    await put(manifestPath, JSON.stringify(manifest));
+    await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/aireq\.yaml/);
+    expect(await readFile(config, "utf8")).toBe(valid);
+    expect(await readFile(file, "utf8")).toBe("current");
+  },
+);
+
+it("recovers a damaged live yellow database without skipping handoff verification", async () => {
+  const productRoot = join(sandbox, "damaged-db");
+  const target = { product: "aireq", zone: "yellow", productRoot } as const;
+  await put(join(productRoot, "aireq.yaml"), "mode: home\n");
+  const database = join(productRoot, "yellow", "aireq.sqlite");
+  await mkdir(dirname(database));
+  records(database, { "outgoing-sequence": 5 });
+  const { path: input } = await backupInstance(target);
+  await put(database, "corrupt database");
+  await restoreInstance(target, { input, confirm: true, prepareYellow: markRestoredYellow });
+  expect(records(database)).toMatchObject({ "outgoing-sequence": 5, "outgoing-recovery": { minimumSent: 5 } });
+});
+
+const previousConfig = "mode: company\nprofile: previous\n";
+const currentConfig = "mode: company\nprofile: current\n";
+
 it("rejects unconfirmed or modified backups and restores live files and links after an install failure", async () => {
   const productRoot = join(sandbox, "rollback");
   const target = { product: "aireq", zone: "red", productRoot } as const;
   const config = join(productRoot, "aireq.yaml");
   const payload = join(productRoot, "red", "files", "attachment");
-  await put(config, "previous");
+  await put(config, previousConfig);
   await put(payload, "backup attachment");
   const { path: input } = await backupInstance(target);
-  await put(config, "current");
+  await put(config, currentConfig);
   await put(payload, "current attachment");
   const external = join(sandbox, "external project");
   const linkedProject = join(dirname(payload), "project");
@@ -243,7 +371,7 @@ it("rejects unconfirmed or modified backups and restores live files and links af
   await put(manifestPath, manifestText);
   renameFaults.push({ from: join("staged", "red", "files"), to: dirname(payload) });
   await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow("isolated rename failure");
-  expect(await readFile(config, "utf8")).toBe("current");
+  expect(await readFile(config, "utf8")).toBe(currentConfig);
   expect(await readFile(payload, "utf8")).toBe("current attachment");
   expect(await readdir(dirname(payload))).toContain("project");
   expect((await lstat(linkedProject)).isSymbolicLink()).toBe(true);
@@ -258,25 +386,25 @@ it("rejects control characters and traversal in backup paths before changing liv
   const productRoot = join(sandbox, "path-validation");
   const target = { product: "aireq", zone: "red", productRoot } as const;
   const config = join(productRoot, "aireq.yaml");
-  await put(config, "backup");
+  await put(config, previousConfig);
   const { path: input } = await backupInstance(target);
-  await put(config, "current");
+  await put(config, currentConfig);
   const inventory = join(input, "manifest.json");
   const manifest = JSON.parse(await readFile(inventory, "utf8"));
   for (const path of ["red/files/control\u0001name", "red/files/../../../outside.txt"]) {
     await put(inventory, JSON.stringify({ ...manifest, files: [{ ...manifest.files[0], path }] }));
     await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/备份清单/);
   }
-  expect(await readFile(config, "utf8")).toBe("current");
+  expect(await readFile(config, "utf8")).toBe(currentConfig);
 });
 
 it("retains the original and refuses startup if restoration and rollback both fail", async () => {
   const productRoot = join(sandbox, "interrupted");
   const target = { product: "aireq", zone: "red", productRoot } as const;
   const config = join(productRoot, "aireq.yaml");
-  await put(config, "snapshot");
+  await put(config, previousConfig);
   const { path: input } = await backupInstance(target);
-  await put(config, "current");
+  await put(config, currentConfig);
   renameFaults.push(
     { from: join("staged", "aireq.yaml"), to: config },
     { from: join("original", "aireq.yaml"), to: config },
@@ -284,13 +412,14 @@ it("retains the original and refuses startup if restoration and rollback both fa
   await expect(restoreInstance(target, { input, confirm: true })).rejects.toThrow(/恢复和撤回均失败/);
   await expect(assertStartupSafe(target)).rejects.toMatchObject({ reason: "restore-incomplete" });
   const original = (await readFile(join(productRoot, ".restore-incomplete"), "utf8")).trim();
-  expect(await readFile(join(productRoot, original, "aireq.yaml"), "utf8")).toBe("current");
+  expect(await readFile(join(productRoot, original, "aireq.yaml"), "utf8")).toBe(currentConfig);
 });
 
 it("a yellow rollback keeps the highest local send watermark and requires explicit red-side verification", async () => {
   const productRoot = join(sandbox, "team");
   const target = { product: "aireq", zone: "yellow", productRoot } as const;
   const path = join(productRoot, "yellow", "aireq.sqlite");
+  await put(join(productRoot, "aireq.yaml"), "mode: home\n");
   await mkdir(dirname(path), { recursive: true });
   records(path, {
     "outgoing-sequence": 4,
@@ -365,7 +494,8 @@ it("the source entry records actual YAML and SDK startup failures without a runn
     "packages/server/src/production/entry-aireq.ts", "--root", productRoot, "--zone", "red",
   ], { env, stdout: "ignore", stderr: "ignore" });
   expect(await invalidConfig.exited).toBe(1);
-  await put(config, "product: aireq\nhost: 127.0.0.1\n");
+  const mode = process.platform === "win32" ? "home" : "company";
+  await put(config, `product: aireq\nmode: ${mode}\nhost: 127.0.0.1\n`);
   const missingSdk = Bun.spawn([process.execPath, "--no-env-file", "-e", `
     import { startAIReqProduction } from "./packages/server/src/production/aireq-host.ts";
     import { loadOmpSdk } from "./packages/server/src/production/load-sdk.ts";
@@ -382,7 +512,7 @@ it("the source entry records actual YAML and SDK startup failures without a runn
   const { path } = await exportDiagnostics(target, { output: join(sandbox, "startup-report.json") });
   const report = await readFile(path, "utf8");
   expect(JSON.parse(report)).toMatchObject({
-    dependencies: { sdk: { stage: "locate-archive", reason: "not-found" } },
+    dependencies: { sdk: { source: "not-probed", lastEvidence: { stage: "locate-archive", reason: "not-found" } } },
     logs: { startup: { records: [
       { stage: "config", reason: "invalid-yaml", origin: "source-api" },
       { stage: "sdk", origin: "offline" },
@@ -437,7 +567,7 @@ it("exports stopped diagnostics with matching startup and transfer evidence, not
   expect(JSON.parse(text)).toMatchObject({
     product: "aireq", zone: "red", version: "aireq/1.2.3 omp-sdk/4.5.6", status: { running: false },
     config: { available: false, error: { reason: "invalid-yaml" } },
-    dependencies: { sdk: { scope: "sdk-archive", stage: "locate-archive", reason: "not-found" } },
+    dependencies: { sdk: { source: "not-probed", lastEvidence: { scope: "sdk-archive", stage: "locate-archive", reason: "not-found" } } },
     logs: {
       startup: { records: [{ stage: "listen", reason: "address-in-use" }] },
       warn: { records: [

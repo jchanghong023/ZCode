@@ -129,9 +129,20 @@ it("recovers complete Red handoffs across real service restarts and enforces lan
         // 工作文件被外部写坏后，主会话不能开始新回合，子线程的已完成历史仍可读取。
         await writeFile(requirements, "# 非交接的外部改写，不是正式依据\n");
         try {
-          await expect(
-            native.send("sendText", { text: "不得基于外部改写继续写入" }),
-          ).rejects.toThrow("尚未落地");
+          const refusal = await native.send("sendText", { text: "不得基于外部改写继续写入" });
+          expect(refusal).toMatchObject({
+            status: "rejected", reasonCode: "guard.command.businessRule", message: expect.stringContaining("尚未落地"),
+          });
+          const key = { sessionId: native.sessionId, commandId: refusal.commandId };
+          expect(await agent.queryConversationCommandsV4({ ...native.workspace, commands: [key] }))
+            .toEqual({ results: [{ key, result: refusal }] });
+          const warnings = await waitUntil(
+            "原生输入拒绝日志定位到正式正文未落地",
+            () => readFile(join(dataRoot, "logs", "warn_aireq.log"), "utf8"),
+            (lines) => lines.includes('"causeReason":"requirement-basis-not-landed"'),
+          );
+          expect(warnings).toContain('"operation":"admit-input","stage":"prepare-native-input"');
+          expect(warnings).not.toContain("不得基于外部改写继续写入");
           const preserved = await agent.conversationSubagentRowsRangeV4(firstReport.range);
           expect(preserved?.rows).toEqual(firstReport.transcript?.rows);
         } finally {
@@ -184,7 +195,9 @@ it("recovers complete Red handoffs across real service restarts and enforces lan
       const existing = await openNative(admin, pending);
       try {
         expect((await existing.snapshot()).rows.window.some(({ kind }) => kind === "userInput")).toBe(true);
-        await expect(existing.send("sendText", { text: "不得基于旧文件继续写入" })).rejects.toThrow("尚未落地");
+        expect(await existing.send("sendText", { text: "不得基于旧文件继续写入" })).toMatchObject({
+          status: "rejected", reasonCode: "guard.command.businessRule", message: expect.stringContaining("尚未落地"),
+        });
       } finally {
         await existing.close();
       }

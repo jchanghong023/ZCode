@@ -1,4 +1,5 @@
-import { lstat, realpath, stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
+import { managedJournalFile } from "./omp-managed-journal.js";
 import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import { diagnosticOperationId } from "../diagnostic-operation.js";
@@ -41,21 +42,6 @@ function matchesRecordedPath(reference: string, expected: string): boolean {
     !path.relative(expected, normalized);
 }
 
-async function managedJournalFile(rootDir: string, file: string) {
-  const suffix = relative(join(rootDir, "omp-sessions", "discussion"), file);
-  if (!suffix || suffix === ".." || suffix.startsWith(".." + sep) || isAbsolute(suffix)) return;
-  const components = ["omp-sessions", "discussion", ...suffix.split(sep)];
-  let path = rootDir;
-  for (const part of components.slice(0, -1)) {
-    path = join(path, part);
-    // 逐层拒绝目录链接，不跟随复制后的链接返回旧根。
-    if (!(await lstat(path)).isDirectory()) return;
-  }
-  const actual = join(path, components.at(-1)!);
-  const info = await lstat(actual);
-  if (info.isFile() && actual.endsWith(".jsonl")) return { actual, info };
-}
-
 async function canonicalJournal(
   rootDir: string,
   scope: OmpSubagentTarget["scope"],
@@ -86,16 +72,16 @@ export async function openSubagentTranscript(
   if (!/^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/.test(assignment.agentId)) return null;
   let stage = "resolve-parent";
   try {
-    const managed = assignment.managedDiscussion;
+    const managed = scope === "aireq" ? "aireq" : assignment.managedDiscussion ? "discussion" : undefined;
     const parent = managed
-      ? (await managedJournalFile(rootDir, journal.file))?.actual
+      ? (await managedJournalFile(rootDir, managed, journal.file))?.actual
       : await canonicalJournal(rootDir, scope, journal.file);
     if (!parent) return null;
     stage = "resolve-child";
     const direct = join(parent.slice(0, -".jsonl".length), `${assignment.agentId}.jsonl`);
     const child = managed ? direct : await realpath(direct);
     if (relative(direct, child)) return null;
-    const childInfo = managed ? (await managedJournalFile(rootDir, child))?.info : await stat(child);
+    const childInfo = managed ? (await managedJournalFile(rootDir, managed, child))?.info : await stat(child);
     if (!childInfo?.isFile()) return null;
     stage = "read-parent";
     const parentManager = await readJournal(sdk, parent);

@@ -100,7 +100,7 @@ export const argumentSchemas = {
   ]),
   "requirements.delete": z.tuple([target.extend({ operationId })]),
   "documents.restore": z.tuple([
-    target.extend({ version: positiveIndex, path: id, expected: id, operationId }),
+    target.extend({ version: positiveIndex, path: id, baselineId: opaqueId, expected: id, operationId }),
   ]),
   "requirements.editableFields": z.tuple([target]),
   "requirements.editField": z.tuple([

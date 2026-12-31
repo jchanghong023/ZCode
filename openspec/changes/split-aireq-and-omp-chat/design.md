@@ -29,6 +29,28 @@ flowchart LR
 
 Windows 安装和管理只面向 AIReq，保留当前用户离线安装、登录自启、托盘、GUI/CLI、公司黄区与家庭双区管理。Linux 保留 CentOS 7 x64 无 root、NFS、前台和脱离终端的后台运行。GUI 和 CLI 共用实际状态及配置，不把待生效设置当运行事实。仅构建 AIReq EXE 与 ZIP，保留 SDK、许可和网页资源。根目录、手动备份恢复、日志以及故障诊断维持原边界；不清理外部项目、OMP 数据或历史。
 
+### 交付、接纳与恢复
+
+```mermaid
+sequenceDiagram
+  participant C as 主输入器
+  participant N as 原生会话
+  participant O as OMP
+  C->>N: 按命令提交，保存原稿身份
+  N->>N: 提交回执和待交付输入
+  N-->>C: 接纳，仅结算原提交
+  N->>O: 按原会话执行
+  alt 已实际交付
+    O-->>N: 本条输入的交付事件
+    N->>N: 记录正式行，移出待交付
+  else 停止、失败或重启时未交付
+    N-->>C: 按接纳顺序退回原发送端
+    C->>N: 合并草稿后按原命令签收
+  end
+```
+
+红区工作流先验证外部完整包，保存来源编号和原始摘要。与已有正式依据冲突的 IR 保留本地已接纳的正文、核对及投递状态，其他条目正常合并。恢复使用同一份有效本地来源，不能以冲突正文或磁盘残留替换依据。目录、水位、冲突和待投递项一起提交；进度只读上述事实，不触发导入或发包。黄区未知结果与能否继续核对分别记录。
+
 ### 增量合并规则
 
 以此变更的单产品边界为准。`web-agent-chat` 主规格的个人要求全部移除，AIReq 共用行为归工作台会话与契约，归档时同步更新团队会话主规格的 Purpose，不再提及个人产品。`add-aireq-free-discussion`、`add-chat-file-downloads`、`align-web-product-decisions`、`unify-aireq-startup-config` 和 `upgrade-bun-windows-aot` 尚未归档的工作台独立规则仍可保留，但不得把个人历史、双产品、移动端或旧公开面重新归档。它们不阻断本次实施；归档前按最新主规格逐要求合并重叠的 AIReq 条款，防止重建已退休能力。已归档的追加管理员和默认部署诊断不重复定义。

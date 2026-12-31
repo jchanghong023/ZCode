@@ -125,6 +125,10 @@ describe("IR 文档评论同步", () => {
     await delivery.prepare(source);
     await delivery.send(source);
     const done = delivery.snapshot();
+    expect(readWorkflow.mock.calls).toEqual([
+      [{ projectId: target.projectId }],
+      [{ projectId: target.projectId }],
+    ]);
     const expected = documentCommentParts(target.irId, 1, body, done.batchId!);
     expect(done).toMatchObject({
       phase: "done",
@@ -201,6 +205,38 @@ describe("IR 文档评论同步", () => {
       expect(comments.at(-1)?.body).not.toContain("V2 已定版");
     },
   );
+
+  it("首条前置拒绝后可手动补发，但补发回执未知时不能沿用上次未写入凭证", async () => {
+    const readWorkflow = vi.fn().mockResolvedValue(viewFor("原文", confirmationOf(1)));
+    const addRequirementDocumentComment = vi
+      .fn()
+      .mockRejectedValueOnce(
+        Object.assign(Error("该需求正在处理"), {
+          code: "BUSINESS_RULE_VIOLATION",
+          retryable: true,
+        }),
+      )
+      .mockRejectedValueOnce(Object.assign(Error("连接中断"), { retryable: true }));
+    const source = { readWorkflow, addRequirementDocumentComment };
+    const delivery = new DocumentCommentDelivery(target);
+    await delivery.prepare(source);
+    await delivery.send(source);
+    const first = delivery.snapshot();
+    delivery.observeComments([], first.commentsRevision);
+    expect(delivery.snapshot()).toMatchObject({ phase: "remaining", sent: 0 });
+    expect(addRequirementDocumentComment).toHaveBeenCalledTimes(1);
+
+    await delivery.send(source);
+    const retry = delivery.snapshot();
+    delivery.observeComments([], retry.commentsRevision);
+    expect(delivery.snapshot()).toMatchObject({ phase: "unknown", sent: 0 });
+    await delivery.send(source);
+    const part = { version: 1, batchId: first.batchId, part: 1 };
+    expect(addRequirementDocumentComment.mock.calls).toEqual([
+      [target, part],
+      [target, part],
+    ]);
+  });
 
   it("服务端拒绝尚未写入的新批次首条后，只能重新准备并确认新批次", async () => {
     const readWorkflow = vi.fn().mockResolvedValue(viewFor(body, confirmationOf(1)));

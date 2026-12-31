@@ -1,5 +1,7 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { readProjectSetting, saveProjectRepository } from "../../../packages/server/src/aireq/project-settings.js";
+import { restoreMaterial } from "../../../packages/server/src/aireq/document-restore.js";
 import { aireqMaterialPath } from "@zcode/services/aireq";
 import { afterAll, beforeAll, expect, it } from "bun:test";
 import { setOmpDefaultModel } from "../../../packages/server/src/aireq/agent-models.js";
@@ -174,6 +176,61 @@ it("原生写入与输入准备只认当前部署区已发布会话", () => {
   expect(() =>
     withAIReqIdentity(DEV, () => service.assertNativeWritable(requirementsSession.sessionId)),
   ).not.toThrow();
+});
+
+it("换目录和切回原目录都拒绝迟到回合及同摘要的跨目录恢复", async () => {
+  const change = (workDirectory: string) => saveProjectRepository({
+    projectId: PROJECT, operationId: "change", workDirectory, repositoryUrl: "", defaultBranch: "",
+    expectedRevision: readProjectSetting(PROJECT)!.revision,
+  }, () => [], undefined, () => {});
+  const begin = () => withAIReqIdentity(DEV, () =>
+    service.prepareOmpTurn(requirementsSession.sessionId, "请修改需求"));
+  const next = join(harness.root, "other");
+  const file = join(next, REQUIREMENTS_PATH);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, CONTENT_DRAFT);
+  const original = join(harness.workspace, REQUIREMENTS_PATH);
+  await writeFile(original, CONTENT_V1);
+  const late = await begin();
+  await change(next);
+  await late.dispose();
+  expect(storedRequirement(harness.store, IR).documentRestore).toBeUndefined();
+  await change(harness.workspace);
+  const returned = await begin();
+  await writeFile(original, CONTENT_DRAFT);
+  await change(next);
+  await change(harness.workspace);
+  await returned.dispose();
+  expect(storedRequirement(harness.store, IR).documentRestore).toBeUndefined();
+  await writeFile(original, CONTENT_V1);
+  const stopped = await begin();
+  await writeFile(original, CONTENT_DRAFT);
+  await stopped.dispose();
+  const group = storedRequirement(harness.store, IR);
+  expect(group.documentRestore?.files[0]?.sha256).toBe(sha256(CONTENT_DRAFT));
+  await change(next);
+  const restore = (current = group) => restoreMaterial(current, {
+    baselineId: group.documentRestore!.baselineId,
+    projectId: PROJECT, irId: IR, path: REQUIREMENTS_PATH, version: 1, expected: sha256(CONTENT_DRAFT),
+    operationId: "late-restore",
+  });
+  expect(restore).toThrow("没有本轮写入基线");
+  expect(await readFile(file, "utf8")).toBe(CONTENT_DRAFT);
+  await writeFile(file, CONTENT_V1);
+  const replacement = await begin();
+  await writeFile(file, CONTENT_DRAFT);
+  await replacement.dispose();
+  const newer = storedRequirement(harness.store, IR);
+  expect(newer.documentRestore?.files).toEqual(group.documentRestore!.files);
+  expect(() => restore(newer)).toThrow("恢复基线已变化");
+  expect(await readFile(file, "utf8")).toBe(CONTENT_DRAFT);
+  await change(harness.workspace);
+  expect(restore).toThrow("没有本轮写入基线");
+  expect(await readFile(original, "utf8")).toBe(CONTENT_DRAFT);
+  await writeFile(original, CONTENT_V1);
+  const clean = await begin();
+  clean.commit?.();
+  await clean.dispose();
 });
 
 it("OMP 回合未提交的改稿留下恢复基线，已提交回合不留基线", async () => {

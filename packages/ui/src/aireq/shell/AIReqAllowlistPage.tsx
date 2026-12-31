@@ -50,7 +50,8 @@ function AllowlistView({ admin }: { admin: boolean }) {
   const [error, setError] = useState("");
   const [importError, setImportError] = useState("");
   const [reloading, setReloading] = useState(false);
-  const [open, setOpen] = useState(false);
+  // 重连可以刷新表格，但不能替正在确认替换的管理员接纳新版名单。
+  const [importRevision, setImportRevision] = useState<number>();
   const [file, setFile] = useState<File>();
   const [replace, setReplace] = useState(false);
   const [query, setQuery] = useState("");
@@ -80,7 +81,7 @@ function AllowlistView({ admin }: { admin: boolean }) {
 
   function changeOpen(next: boolean) {
     if (inFlight.current) return;
-    setOpen(next);
+    setImportRevision(next ? snapshot?.revision : undefined);
     if (next) {
       setFile(undefined);
       setReplace(false);
@@ -94,7 +95,9 @@ function AllowlistView({ admin }: { admin: boolean }) {
     setReloading(true);
     try {
       // 保留选择的表格和替换意图，只更新版本基线，不能自动重放导入。
-      setSnapshot(await source.readSystemAllowlist());
+      const fresh = await source.readSystemAllowlist();
+      setSnapshot(fresh);
+      setImportRevision(fresh.revision);
       setImportError("");
       setPage(0);
     } catch (cause) {
@@ -109,7 +112,7 @@ function AllowlistView({ admin }: { admin: boolean }) {
 
   async function importFile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!file || !snapshot || inFlight.current) return;
+    if (!file || importRevision === undefined || inFlight.current) return;
     if (!/\.xlsx$/i.test(file.name) || file.size < 1 || file.size > AIREQ_ALLOWLIST_UPLOAD_LIMIT) {
       setImportError(zh ? "请选择不超过 4 MiB 的 XLSX 文件。" : "Choose an XLSX file up to 4 MiB.");
       return;
@@ -123,11 +126,11 @@ function AllowlistView({ admin }: { admin: boolean }) {
         await source.importSystemAllowlist(
           new Uint8Array(await file.arrayBuffer()),
           replace,
-          snapshot.revision,
+          importRevision,
         ),
       );
       setPage(0);
-      setOpen(false);
+      setImportRevision(undefined);
       setNotice(zh ? "名单已导入。" : "Allowlist imported.");
     } catch (cause) {
       setImportError(
@@ -200,7 +203,7 @@ function AllowlistView({ admin }: { admin: boolean }) {
                 <Download aria-hidden="true" />
                 {zh ? "导出 XLSX" : "Export XLSX"}
               </Button>
-              <Dialog open={open} onOpenChange={changeOpen}>
+              <Dialog open={importRevision !== undefined} onOpenChange={changeOpen}>
                 <DialogTrigger asChild>
                   <Button type="button" disabled={busy || !snapshot}>
                     <Upload aria-hidden="true" />

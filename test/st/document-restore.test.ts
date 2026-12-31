@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import {
   AIREQ_ROLE_ADMINISTRATOR,
   aireqMaterialPath,
@@ -22,7 +22,7 @@ import {
   proposalSelection,
   type ProposalTarget,
 } from "./proposal-flow.js";
-import { submitSTHandoff, syncRequirementToRed } from "./zone-transfer.js";
+import { requireIsolatedRedZoneSync, submitSTHandoff, syncRequirementToRed } from "./zone-transfer.js";
 
 // VidaiMock 的 03-delivery-scenario.j2 只对这两个完整提示词挂载对应场景。
 const stopPrompt = "AIReq E2E stage material then wait: cancel";
@@ -139,6 +139,7 @@ function restoreInput(
   path: string,
   version: number,
   expected: string,
+  baselineId: string,
   overrides: Partial<AIReqRestoreDocumentInput> = {},
 ): [AIReqRestoreDocumentInput] {
   return [
@@ -147,6 +148,7 @@ function restoreInput(
       version,
       path,
       expected,
+      baselineId,
       operationId: unique("restore-document"),
       ...overrides,
     },
@@ -185,7 +187,7 @@ async function expectRoleRestore(
         stopped.expected,
       );
       expect(
-        await actor.call("documents.restore", restoreInput(selection, path, 1, stopped.expected)),
+        await actor.call("documents.restore", restoreInput(selection, path, 1, stopped.expected, before.documentRestore!.baselineId)),
       ).toBeNull();
       const after = getProposal(await actor.read(selection), target);
       expect(
@@ -201,6 +203,8 @@ async function expectRoleRestore(
 }
 
 describe("ST human document restore after a stopped team turn", () => {
+  beforeEach(requireIsolatedRedZoneSync);
+
   it(
     "成功回合不留基线；停止后测试角色恢复所选文件，拒绝过期、越权和非本区目标",
     async () => {
@@ -238,17 +242,19 @@ describe("ST human document restore after a stopped team turn", () => {
             const expected = group.documentRestore!.files.find((file) => file.path === path)!.sha256;
             expect(group.documentRestore?.sessionId).toEqual(expect.any(String));
             expect(group.documentRestore?.capturedAt).toEqual(expect.any(String));
+            const { baselineId } = group.documentRestore!;
+            await expectRejection(tester.call("documents.restore", restoreInput(selection, path, 1, expected, unique("old-baseline"))));
 
             // 越权、过期基线、错误版本和非本区材料都在写盘前拒绝。
-            await expectRejection(business.call("documents.restore", restoreInput(selection, path, 1, expected)));
+            await expectRejection(business.call("documents.restore", restoreInput(selection, path, 1, expected, baselineId)));
             await expectRejection(
-              tester.call("documents.restore", restoreInput(selection, path, 1, "0".repeat(64))),
+              tester.call("documents.restore", restoreInput(selection, path, 1, "0".repeat(64), baselineId)),
             );
-            await expectRejection(tester.call("documents.restore", restoreInput(selection, path, 999, expected)));
+            await expectRejection(tester.call("documents.restore", restoreInput(selection, path, 999, expected, baselineId)));
             await expectRejection(
               tester.call(
                 "documents.restore",
-                restoreInput(selection, aireqMaterialPath(target.irId, "sr-dependencies.json"), 1, expected),
+                restoreInput(selection, aireqMaterialPath(target.irId, "sr-dependencies.json"), 1, expected, baselineId),
               ),
             );
             expect((await tester.read(selection)).view.revision).toBe(written.view.revision);
@@ -257,15 +263,17 @@ describe("ST human document restore after a stopped team turn", () => {
             expect(
               await tester.call(
                 "documents.restore",
-                restoreInput(selection, path, 1, expected, { operationId }),
+                restoreInput(selection, path, 1, expected, baselineId, { operationId }),
               ),
             ).toBeNull();
             expect(
               await tester.call(
                 "documents.restore",
-                restoreInput(selection, path, 1, expected, { operationId }),
+                restoreInput(selection, path, 1, expected, baselineId, { operationId }),
               ),
             ).toBeNull();
+            await expectRejection(tester.call("documents.restore",
+              restoreInput(selection, path, 1, expected, unique("other-baseline"), { operationId })));
             const restored = await tester.read(selection);
             const restoredGroup = getProposal(restored, target);
             expect(getMaterials(restored, target).find((file) => file.path === path)?.content).toBe(
@@ -275,7 +283,7 @@ describe("ST human document restore after a stopped team turn", () => {
             expect(restoredGroup.documentHistory).toEqual(locked.documentHistory);
             expect(restoredGroup.documentRestore).toBeUndefined();
             expect(restored.view.revision).toBeGreaterThan(written.view.revision);
-            await expectRejection(tester.call("documents.restore", restoreInput(selection, path, 1, expected)));
+            await expectRejection(tester.call("documents.restore", restoreInput(selection, path, 1, expected, baselineId)));
           } finally {
             await revoke();
           }
@@ -366,6 +374,7 @@ describe("ST human document restore after a stopped team turn", () => {
                   version: 1,
                   path,
                   expected: material!.sha256,
+                  baselineId: unique("no-red-basis"),
                   operationId: unique("restore-red-ir"),
                 },
               ]),

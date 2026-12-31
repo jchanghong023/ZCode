@@ -49,6 +49,18 @@ function redactToolText(text: string): string {
   );
 }
 
+// 编辑快照不能用普通摘录的 4096 字符前缀计算差异。按整对快照预算脱敏，
+// 超预算或差异被脱敏完全抹去时只保留路径，不向消费方提供伪完整快照。
+export function ompEditPreview(oldText: string, newText: string, remaining: number) {
+  const size = Buffer.byteLength(oldText) + Buffer.byteLength(newText);
+  if (size > remaining) return;
+  const before = redactToolText(oldText);
+  const after = redactToolText(newText);
+  if (before === after && oldText !== newText) return;
+  const bytes = Math.max(size, Buffer.byteLength(before) + Buffer.byteLength(after));
+  if (bytes <= remaining) return { bytes, change: { oldText: before, newText: after } };
+}
+
 function withoutBrokenEnd(text: string): string {
   return /[\uD800-\uDBFF]$/u.test(text) ? text.slice(0, -1) : text;
 }

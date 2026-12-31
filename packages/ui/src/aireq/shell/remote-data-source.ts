@@ -10,6 +10,7 @@ import {
   type AIReqRemotePath,
   type AIReqRemoteArgs,
   type AIReqRemoteResult,
+  type AIReqSelection,
   type AIReqWorkflowTarget,
   type AIReqWorkflowView,
 } from "../contract.js";
@@ -20,12 +21,17 @@ const snapshots = new WeakMap<
   { key: string; resolvedKey?: string; value: AIReqRemoteWorkflow }
 >();
 
+// PI 只是列表范围；同一 IR 转版后仍使用刚读回的会话，不能因范围修正而丢失工作区。
+function snapshotKey({ projectId, irId, srId, discussionPhase }: AIReqSelection) {
+  return JSON.stringify([projectId, irId, srId, discussionPhase]);
+}
+
 function rememberSnapshot(target: AIReqWorkflowTarget, value: AIReqRemoteWorkflow) {
   const phase = target.discussionPhase ? undefined : value.session?.phase;
   snapshots.set(value.view, {
-    key: JSON.stringify(target),
+    key: snapshotKey(target),
     // 服务端选定阶段后规范化同一个链接，不必再读一次；其他阶段仍不能复用旧快照。
-    ...(phase ? { resolvedKey: JSON.stringify({ ...target, discussionPhase: phase }) } : {}),
+    ...(phase ? { resolvedKey: snapshotKey({ ...target, discussionPhase: phase }) } : {}),
     value,
   });
   return value.view;
@@ -54,7 +60,7 @@ export async function createRemoteAIReqDataSource(
   ): AIReqRemoteWorkflow | undefined => {
     const snapshot = view ? snapshots.get(view) : undefined;
     if (!snapshot) return undefined;
-    const key = JSON.stringify(target);
+    const key = snapshotKey(target);
     return snapshot.key === key || snapshot.resolvedKey === key ? snapshot.value : undefined;
   };
   let disposed = false;
@@ -228,6 +234,8 @@ export async function createRemoteAIReqDataSource(
       const result = await refresh;
       // 提交后配置回读若失败，不安装混用新目录和旧配置的视图；普通重试只回读。
       await refreshMetadata();
+      // 目录按页面提交，不一定产生服务端广播；激活文档也必须重新核对 IR 和版本。
+      if (!disposed) emit(workflowListeners);
       return rememberSnapshot(target, result);
     },
     listRecentDiscussions: () => services.zcodeAgentService.listRecentAIReqDiscussions(),

@@ -384,7 +384,7 @@ describe("AIReqProvider page actions", () => {
 });
 
 describe("AIReqProvider navigation scopes", () => {
-  it("selection from the overview keeps its release; selection inside a project reuses the current scope", async () => {
+  it("selection from the overview follows the IR's current release; all requirements stays unfiltered", async () => {
     const { box } = setup();
     await flush();
     act(() => {
@@ -406,7 +406,8 @@ describe("AIReqProvider navigation scopes", () => {
       ctx(box).select({ projectId: "project-a", irId: "IR001", releaseId: "release-2" });
     });
     await flush();
-    expect(ctx(box).selection.releaseId).toBe("release-2");
+    // 旧入口记录的是 release-2，当前目录的 IR001 实际属于 release-1。
+    expect(ctx(box).selection.releaseId).toBe("release-1");
     expect(ctx(box).discussionFromOverview).toBe(true);
   });
 

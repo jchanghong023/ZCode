@@ -9,7 +9,6 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -54,31 +53,30 @@ internal static class Manager
         {
             options = Options.Parse(args, verb);
             if (options.Help) return Write(options.Json, Result.Good("help", Help));
+            if (verb == "tray" || verb == null || verb == "exit") options.Mode = null;
             var instance = new Instance(options);
             if (verb == "memory") return Write(options.Json, Result.Good("memoryBytes", ManagerMemory.Read(options.Pids, instance.TrayPid())));
             if (verb == "tray" || verb == null)
             {
-                instance.ResolveMode();
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 return instance.Tray(verb == null);
             }
             if (verb == "autostart")
             {
-                if (options.Action == "enable") instance.ResolveMode();
                 if (options.Action != "status") instance.SetAutostart(options.Action == "enable");
                 return Write(options.Json, Result.Good("enabled", instance.AutostartEnabled()));
             }
-            instance.ResolveMode();
             if (verb == "exit")
             {
-                var status = instance.Invoke("status", instance.Zones, null);
+                var status = instance.Invoke("status", null, null);
                 if (status.Code != 0) return Write(options.Json, status);
-                if (status.Running) return Write(options.Json, Result.Fail(3, "busy", "请先停止所有实例，再退出托盘。", true));
+                if (status.Running || Field(status.Value, "supervisorPid") != null)
+                    return Write(options.Json, Result.Fail(3, "busy", "请先停止所有实例，再退出托盘。", true));
                 instance.ExitTray();
                 return Write(options.Json, status);
             }
-            var result = instance.Invoke(verb, options.Zone == null ? instance.Zones : new[] { options.Zone }, options.Policy);
+            var result = instance.Invoke(verb, options.Zone, options.Policy);
             if (verb == "start")
             {
                 try { instance.EnsureTray(); }
@@ -258,6 +256,12 @@ internal static class Manager
         internal readonly int Code;
         internal Result(int code, Dictionary<string, object> value) { Code = code; Value = value; }
         internal bool Running { get { return True(Value, "running"); } }
+        internal Result[] Instances()
+        {
+            var rows = Field(Value, "instances") as System.Collections.IEnumerable;
+            if (rows == null) return new[] { this };
+            return rows.Cast<Dictionary<string, object>>().Select(item => new Result(True(item, "ok") ? 0 : Code, item)).ToArray();
+        }
         internal string Error { get { return Text(Map(Value, "error"), "message"); } }
         internal static Result Good(string key, object value)
         {
@@ -278,7 +282,7 @@ internal static class Manager
         private readonly string executable = Application.ExecutablePath;
         private readonly string identity;
         internal readonly string Root;
-        internal string Mode { get; private set; }
+        private readonly string explicitMode;
         internal Instance(Options options)
         {
             string root = options.Root ?? Environment.GetEnvironmentVariable("AIREQ_CONFIG_ROOT");
@@ -287,37 +291,25 @@ internal static class Manager
                 (root[1] != ':' || (root[2] != '\\' && root[2] != '/')))) throw new ArgumentException("数据根必须是绝对路径。");
             Root = CanonicalRoot(root);
             if (!string.Equals(Root, Path.GetPathRoot(Root), StringComparison.OrdinalIgnoreCase)) Root = Root.TrimEnd('\\', '/');
-            Mode = options.Mode;
+            explicitMode = options.Mode;
             string user;
             using (var current = WindowsIdentity.GetCurrent()) user = current.User.Value;
             using (var hash = SHA256.Create())
                 identity = Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(user + "/" + ManagerBuild.Product + "/" + Root.ToUpperInvariant()))).Replace('/', '_');
         }
-        internal void ResolveMode()
-        {
-            if (Mode != null) return;
-            var config = Call("yellow", "config", "show");
-            var configured = Text(Map(config.Value, "configured"), "mode");
-            if (config.Code == 0 && (configured == "company" || configured == "home")) Mode = configured;
-            else
-            {
-                // A damaged configuration must not prevent the window or diagnostics from opening.
-                string effective = Text(config.Value, "mode");
-                Mode = effective == "company" || effective == "home" ? effective : "company";
-            }
-        }
-        internal string[] Zones { get { return Mode == "home" ? new[] { "yellow", "red" } : new[] { "yellow" }; } }
-        private IEnumerable<string> Target(string zone)
+        private IEnumerable<string> Target(string zone, bool persistent)
         {
             yield return "--root"; yield return Root;
-            if (Mode != null) { yield return "--mode"; yield return Mode; }
+            // 安装时指定的模式只用于本次命令，托盘和自启必须重新读取根目录的有效配置。
+            if (!persistent && explicitMode != null) { yield return "--mode"; yield return explicitMode; }
             // 托盘和登录自启面向整个部署；家庭模式不指定区才会启动两区。
             if (zone != null) { yield return "--zone"; yield return zone; }
         }
 
-        private string CommandArguments(IEnumerable<string> command, string zone = null)
+        private string CommandArguments(string[] command, string zone = null)
         {
-            return string.Join(" ", command.Concat(Target(zone)).Select(Quote));
+            bool persistent = command[0] == "tray" || string.Equals(command[0], executable, StringComparison.OrdinalIgnoreCase);
+            return string.Join(" ", command.Concat(Target(zone, persistent)).Select(Quote));
         }
 
         internal Result Call(string zone, params string[] command)
@@ -356,60 +348,36 @@ internal static class Manager
             }
         }
 
-        internal Result Invoke(string verb, string[] zones, string policy)
+        internal Result Invoke(string verb, string zone, string policy)
         {
-            if (zones.Length > 1 && verb == "restart")
-            {
-                // Release both old listeners before starting either new configuration (ports may have changed).
-                var stopped = Invoke("stop", zones, policy);
-                return stopped.Code == 0 ? Invoke("start", zones, null) : stopped;
-            }
-            if (zones.Length > 1 && verb == "stop" && policy == null)
-            {
-                var current = ReadZones(zones, zone => Call(zone, "status"));
-                var blocked = current.Select(state => state.Code != 0 ||
-                    (Field(state.Value, "activeTasks") is int && (int)Field(state.Value, "activeTasks") > 0)).ToArray();
-                if (blocked.Any(value => value))
-                {
-                    return Combine(zones, current.Select((state, index) => {
-                        if (state.Code != 0) return state;
-                        return Result.Fail(3, blocked[index] ? "tasks-active" : "peer-instance-busy",
-                            blocked[index] ? "仍有任务运行，请使用 --wait 或 --force。" : "另一分区未通过停止检查；本区未更改。", state.Running);
-                    }).ToArray(), blocked);
-                }
-            }
-            var results = ReadZones(zones, zone => policy == null ? Call(zone, verb) : Call(zone, verb, policy));
-            for (int i = 0; i < results.Length; i++)
-                if (results[i].Code == 0 && (!(Field(results[i].Value, "running") is bool) ||
-                    ((verb == "start" || verb == "restart") && !results[i].Running) || (verb == "stop" && results[i].Running)))
-                    results[i] = Result.Fail(1, "backend-protocol", "业务程序未确认目标运行状态。", results[i].Running);
-            return results.Length == 1 ? results[0] : Combine(zones, results);
+            // 未选区时由业务端一次解析配置和仍存活的旧区，不能按管理窗口打开时的模式拆命令。
+            var result = policy == null ? Call(zone, verb) : Call(zone, verb, policy);
+            return LifecycleResult(verb, result);
         }
 
-        private Result Combine(string[] zones, Result[] results, bool[] blocked = null)
+        private static Result LifecycleResult(string verb, Result result)
         {
-            var failed = results.FirstOrDefault(result => result.Code != 0 && result.Code != 3) ??
-                results.Where((result, index) => blocked == null || blocked[index]).FirstOrDefault(result => result.Code == 3);
-            var value = new Dictionary<string, object> {
-                { "ok", failed == null }, { "running", results.Any(result => result.Running) },
-                { "product", ManagerBuild.Product }, { "root", Root }, { "mode", Mode },
-                { "instances", zones.Select((zone, i) => {
-                    var item = new Dictionary<string, object>(results[i].Value);
-                    item["zone"] = zone;
-                    item["exitCode"] = results[i].Code;
-                    return item;
-                }).ToArray() }
-            };
-            if (failed != null) value["error"] = Field(failed.Value, "error");
-            return new Result(failed == null ? 0 : failed.Code, value);
-        }
-
-        internal static Result[] ReadZones(string[] zones, Func<string, Result> operation)
-        {
-            if (zones.Length == 1) return new[] { operation(zones[0]) };
-            var tasks = zones.Select(zone => Task.Run(() => operation(zone))).ToArray();
-            Task.WaitAll(tasks);
-            return tasks.Select(task => task.Result).ToArray();
+            var instances = result.Instances();
+            bool running = instances.Any(item => item.Running || Field(item.Value, "supervisorPid") != null);
+            if (Field(result.Value, "instances") != null)
+            {
+                // 管理程序的 running 表示仍有实例，不能因其中一区停止就允许退出托盘。
+                result.Value["running"] = running;
+                var failed = instances.FirstOrDefault(item => {
+                    string code = Text(Map(item.Value, "error"), "code");
+                    return code == "tasks-active" || code == "worker-unresponsive";
+                }) ?? instances.FirstOrDefault(item => item.Code != 0);
+                if (failed != null && Field(result.Value, "error") == null) result.Value["error"] = Field(failed.Value, "error");
+            }
+            if (result.Code == 0)
+            {
+                // 双区切回公司时，整组重启的目标是黄区运行、旧红区停止。
+                bool retiringRed = verb == "restart" && instances.Length == 2 && Text(result.Value, "mode") == "company";
+                if (instances.Length == 0 || instances.Any(item => !(Field(item.Value, "running") is bool) ||
+                    (verb != "status" && item.Running != (verb != "stop" && !(retiringRed && Text(item.Value, "zone") == "red")))))
+                    return Result.Fail(1, "backend-protocol", "业务程序未确认目标运行状态。", running);
+            }
+            return result;
         }
 
         private string Key(string name) { return @"Local\" + ManagerBuild.Product + "-manager-" + identity + "-" + name; }

@@ -28,6 +28,7 @@ import {
   ompFailureExcerpt,
   ompGeneralInput,
   ompGeneralOutput,
+  ompEditPreview,
   ompToolText,
   ompToolTextExcerpt,
 } from "./omp-tool-excerpts.js";
@@ -130,12 +131,10 @@ function ompFileToolInput(
         typeof oldText === "string" &&
         typeof newText === "string"
       ) {
-        const size = Buffer.byteLength(oldText) + Buffer.byteLength(newText);
-        if (size <= remaining) {
-          remaining -= size;
-          return [
-            [path, { oldText: ompToolText(oldText), newText: ompToolText(newText) }] as const,
-          ];
+        const preview = ompEditPreview(oldText, newText, remaining);
+        if (preview) {
+          remaining -= preview.bytes;
+          return [[path, preview.change] as const];
         }
       }
       return [[path, {}] as const];

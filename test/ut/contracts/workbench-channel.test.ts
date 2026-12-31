@@ -228,6 +228,9 @@ it("维护排空后已连接的标签页仍可读取，但不能修改设置或�
     await expect(workflow.call("call", [ADMIN, "proposals.syncToRedZone", []])).rejects.toMatchObject({
       code: "INSTANCE_DRAINING",
     });
+    await expect(workflow.call("call", [ADMIN, "projects.refreshSnapshot", [{}]])).rejects.toMatchObject({
+      code: "INSTANCE_DRAINING",
+    });
     await expect(workflow.call("call", [ADMIN, "readPresence", []])).resolves.toMatchObject({
       rows: [expect.objectContaining({ employeeId: ADMIN.employeeId })],
     });

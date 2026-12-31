@@ -71,10 +71,12 @@ it.each([
     await writeFile(join(source, "aireq.yaml"), JSON.stringify({
       zone: "red",
       host: "127.0.0.1",
-      apiPort: port,
+      // Windows 离线红区属于家庭部署，不能使用仅 Linux 支持的公司红区配置。
+      ...(process.platform === "win32"
+        ? { mode: "home", redApiPort: port, redWorkspace: workspace }
+        : { mode: "company", apiPort: port, workspace }),
       profile: "glm",
       computer: false,
-      workspace,
     }));
     const payload = Buffer.from("维护验收附件：中文与真实字节。", "utf8");
     const fileName = "recovery.md";

@@ -245,6 +245,8 @@ export class PendingCommandRegistry {
   }
 
   rejectCommand(sessionId: string | null, commandId: string): void {
+    // 上行前的明确拒绝没有 ACK；仅清账会让提交事务继续按断线处理。
+    this.notifyResolution(commandId, "failed");
     this.settle(sessionId, commandId);
   }
 

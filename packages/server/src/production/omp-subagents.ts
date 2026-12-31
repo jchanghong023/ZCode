@@ -286,7 +286,7 @@ export class OmpSubagents {
     return owner;
   }
 
-  private isOwnerJournal(owner: OmpParentOwner) {
+  isOwnerJournal(owner: OmpParentOwner) {
     const manager = owner.session.sessionManager;
     return (
       !owner.session.isDisposed &&

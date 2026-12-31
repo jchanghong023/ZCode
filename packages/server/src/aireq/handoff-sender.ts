@@ -166,12 +166,17 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
       store.set(outgoingStatus, { zone: "yellow", ...receipt });
   }
 
+  function cover(generation: number): boolean {
+    if (generation <= (store.get<number>(outgoingCovered) ?? 0)) return false;
+    store.set(outgoingCovered, generation);
+    return true;
+  }
+
   function settle(
     receipt: Attempt,
     file: string,
-    generation: number,
+    { generation, digest, checkpoint }: Unresolved,
     result: AttemptResult,
-    digest?: string,
   ) {
     const settled: AIReqRequirementListSyncReceipt = {
       ...receipt,
@@ -181,11 +186,11 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
     };
     store.db.transaction(() => {
       saveReceipt(settled, file, result.status === "confirmed" ? digest : undefined);
-      if (result.status !== "unknown" && result.status !== "submitted")
+      // 公司日志永久缺少取证起点时只保留未知回执；家庭目录仍可按原件逐字节恢复。
+      if (result.status !== "submitted" &&
+          (result.status !== "unknown" || (company !== undefined && !checkpoint)))
         store.db.query("DELETE FROM records WHERE name=?").run(unresolvedPrefix + receipt.sequence);
-      if (result.status === "confirmed") {
-        if (generation > (store.get<number>(outgoingCovered) ?? 0)) store.set(outgoingCovered, generation);
-      }
+      if (result.status === "confirmed") cover(generation);
     })();
     return settled;
   }
@@ -250,9 +255,16 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
         ? { status: "failed", reason: "服务在提交交接前中断。" }
         : await route.reconcile(file, unresolved.checkpoint, receipt.reason, signal);
       signal?.throwIfAborted();
-      if (result.status === receipt.status && result.reason === receipt.reason) continue;
-      const settled = settle(receipt, file, unresolved.generation, result, unresolved.digest);
-      if (settled.status === "confirmed" || settled.status === "failed") released = true;
+      if (result.status === receipt.status && result.reason === receipt.reason) {
+        // 升级前遗留的同类未知包也应解除保留，回执时间和原因不变。
+        if (result.status === "unknown" && company !== undefined && !unresolved.checkpoint) {
+          store.db.query("DELETE FROM records WHERE name=?").run(unresolvedPrefix + key);
+          released = true;
+        }
+        continue;
+      }
+      const settled = settle(receipt, file, unresolved, result);
+      released = true;
       logger.info(undefined, "Transfer evidence recovered", {
         operation: "send", stage: settled.status, sequence, reason: settled.reason,
       });
@@ -269,11 +281,14 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
       signal?.throwIfAborted();
       requireOutgoingRecoveryCleared(store);
       const digest = transferContentDigest(snapshot);
-      // 定时任务先读取并比较完整内容；上次已确认且没有未决发送时不生成新包、不消耗编号。
-      if (source === "automatic" && !hasOutgoingWork(store)) {
+      // 手动探测期间定版的正文可能已经随手动包发出。以完整内容和最新有效回执判重，
+      // 仅结清本次自动读取前的意图，不能把传输期间的更新也算进来。
+      if (source === "automatic") {
         const last = store.get<number>(sequenceKey) ?? 0;
-        const receipt = last ? store.get<StoredAttempt>(receiptPrefix + last) : undefined;
+        const receipt = last > (store.get<number>(recoveryFloor) ?? 0)
+          ? store.get<StoredAttempt>(receiptPrefix + last) : undefined;
         if (receipt?.status === "confirmed" && receipt.digest === digest) {
+          if (cover(generation)) changed?.("confirmed");
           logger.debug(undefined, "Transfer content unchanged; automatic send skipped", {
             operation: "send", stage: "unchanged", sequence: last,
           });
@@ -314,6 +329,7 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
         result = await route.submit(file, bytes, signal, (checkpoint) => {
           requireOutgoingRecoveryCleared(store);
           store.set(unresolvedPrefix + sequence, { ...unresolved, checkpoint });
+          unresolved.checkpoint = checkpoint;
         });
       } catch (error) {
         logger.warn(undefined, "Transfer package send failed", {
@@ -323,7 +339,7 @@ export function fileTransfer(store: ProductionStore, company?: CompanyTransfer |
           ? { status: "unknown", reason: unknownSubmission }
           : { status: "failed", reason: signal?.aborted ? "交接已中断。" : "无法写入交接包。" };
       }
-      const receipt = settle(pending, file, generation, result, digest);
+      const receipt = settle(pending, file, unresolved, result);
       await pruneSettled();
       const fields = { operation: "send", source, sequence, stage: receipt.status, reason: receipt.reason };
       if (receipt.status === "confirmed") logger.info(undefined, "Transfer package sent", fields);

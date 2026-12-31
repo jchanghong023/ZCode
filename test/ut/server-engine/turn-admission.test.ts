@@ -44,10 +44,10 @@ it("keeps queued turns reserved until their journals close before renaming a dis
 });
 
 it("blocks discussion reset only while that AIReq session has a turn reserved", async () => {
-  const { cwd, engine, journal, makeTurn, sdk, sessions, store, settingsFailure } = await engineHarness();
+  const { cwd, engine, journal, makeTurn, sdk, store, settingsFailure } = await engineHarness();
   const record = "omp-file:" + parentKey("aireq", "one");
   const other = "omp-file:" + parentKey("aireq", "two");
-  const file = await journal(join(sessions, "first-history.jsonl"), { id: "first", cwd });
+  const file = await journal(join(store.root, "omp-sessions", "aireq", "first-history.jsonl"), { id: "first", cwd });
   store.set(record, file);
   store.set(other, "second-history.jsonl");
   const hold = Promise.withResolvers<void>();

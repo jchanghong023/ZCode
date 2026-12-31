@@ -185,6 +185,8 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
     ).rejects.toThrow(permissionError);
     expect(published).toHaveLength(0);
     await addRole("development");
+    // 两页先对齐已编辑的标题；后续只刷新页面而未交接时，排队请求仍使用受理时的描述。
+    await service.call(identity, "projects.refreshSnapshot", [{ projectId: target.projectId }], earlierPage);
 
     await mkdir(dirname(documentPath), { recursive: true });
     await writeFile(documentPath, earlierBody);
@@ -437,6 +439,11 @@ it("项目交接真实排队：固定受理目录，在前一轮传输完成后�
     } finally {
       disconnectAgain();
     }
+
+    // IR 集合未变，旧页也不能回退已经交接的描述。
+    await expect(service.call(identity, "proposals.syncToRedZone", [], earlierPage))
+      .rejects.toThrow("较新的完整目录已交接，请刷新项目后重试全量同步。");
+    expect(published).toHaveLength(6);
 
     // 在旧页面仍有 IR 时，从更新的完整目录交接删除，再禁止旧页面把 IR 送回。
     await promisify(execFile)(

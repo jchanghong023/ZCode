@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import type { InstanceStore } from "./instance-store.js";
+import { businessBinding, verifyBusinessParent, type ParentJournal } from "./omp-managed-journal.js";
 import { storedDiscussionNamespace } from "./native-storage.js";
 import type { SdkModules } from "./omp-sdk.js";
 import type { OmpSubagents } from "./omp-subagents.js";
@@ -47,10 +48,12 @@ export async function renameStoredJournal(
     await live.session.sessionManager.flush();
     return;
   }
-  const binding = store.get<string>("omp-file:" + key);
+  const binding = store.get<string | ParentJournal>("omp-file:" + key);
   if (!binding) return;
-  const manager = await sdk.SessionManager.open(binding, undefined, undefined, { throwIfMissing: true });
+  const journal = await businessBinding(store, key, binding);
+  const manager = await sdk.SessionManager.open(journal.file, undefined, undefined, { throwIfMissing: true });
   try {
+    verifyBusinessParent(journal, manager.getHeader()?.id);
     await manager.setSessionName(title, "user");
   } finally {
     await manager.close();

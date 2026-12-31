@@ -14,6 +14,7 @@ import type {
   ZCodeAgentAttachmentChunkResult,
   ZCodeAgentAttachmentTerminalParams,
 } from "@zcode/services/zcode-agent";
+import { encodeAttachmentBytes } from "@/lib/chatAttachments.js";
 import { logger } from "@/logger.js";
 
 /** 384KiB 可被 3 整除，除末片外 base64 不含 padding；同时为两层 envelope 留足空间。 */
@@ -44,6 +45,7 @@ export interface AttachmentUploadProgress {
 export interface AttachmentUploadOptions {
   signal?: AbortSignal;
   onProgress?: (progress: AttachmentUploadProgress) => void;
+  onCommitted?: (release: () => Promise<void>) => void;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -72,15 +74,6 @@ function decodedBase64ByteLength(dataBase64: string): number {
     throw new Error("proto.invalidBase64");
   }
   return (dataBase64.length / 4) * 3 - padding;
-}
-
-function encodeBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const callStackSafeChunk = 0x8000;
-  for (let index = 0; index < bytes.length; index += callStackSafeChunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + callStackSafeChunk));
-  }
-  return btoa(binary);
 }
 
 async function checksum(bytes: Uint8Array): Promise<string> {
@@ -124,7 +117,7 @@ export function createChatAttachmentBatch(agent: AttachmentUploadAgent) {
         sessionId,
         fileName,
         mime,
-        dataBase64: encodeBase64(new Uint8Array(await file.arrayBuffer())),
+        dataBase64: encodeAttachmentBytes(new Uint8Array(await file.arrayBuffer())),
       };
       const { ref } = await transferAttachment(agent, workspace, input, {}, (params) => {
         // begin 或 commit 回执丢失时仍持有上传编号；确认消息未被采用后再按编号释放。
@@ -181,6 +174,17 @@ async function transferAttachment(
   };
   assertAttachmentChannelRequest("attachmentBeginV4", beginParams);
 
+  // commit 后仍属草稿；保留原上传编号，移除时不能用文件名或消息引用猜测上传事务。
+  const committed = (result: V4AttachmentPutResult) => {
+    options.onCommitted?.(async () => {
+      try {
+        await agent.attachmentAbortV4(common);
+      } catch (error) {
+        logger.warn(`[v4-attachment] 释放草稿附件失败 uploadId=${uploadId}`, error);
+      }
+    });
+    return result;
+  };
   let began = false;
   try {
     throwIfAborted(options.signal);
@@ -193,7 +197,7 @@ async function transferAttachment(
         uploadedBytes: bytes.byteLength,
         totalBytes: bytes.byteLength,
       });
-      return { ref: begin.ref };
+      return committed({ ref: begin.ref });
     }
     if (begin.nextChunkIndex > totalChunks) {
       throw new Error("fault.attachment.invalidServerProgress");
@@ -212,7 +216,7 @@ async function transferAttachment(
       const chunkParams: ZCodeAgentAttachmentChunkParams = {
         ...common,
         chunkIndex,
-        dataBase64: encodeBase64(
+        dataBase64: encodeAttachmentBytes(
           bytes.subarray(start, Math.min(start + ATTACHMENT_UPLOAD_CHUNK_BYTES, bytes.length)),
         ),
       };
@@ -235,7 +239,7 @@ async function transferAttachment(
     });
     const terminal = common satisfies ZCodeAgentAttachmentTerminalParams;
     assertAttachmentChannelRequest("attachmentCommitV4", terminal);
-    return await agent.attachmentCommitV4(terminal);
+    return committed(await agent.attachmentCommitV4(terminal));
   } catch (error) {
     if (began && !track) {
       try {

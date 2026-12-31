@@ -83,6 +83,35 @@ it("冲突后重新读取失败仍保留文件和替换意图，恢复后不自�
   expect(dialog.isConnected).toBe(false);
 });
 
+it("弹窗打开后后台读到新名单不能改变已选文件的替换基线", async () => {
+  const source = adminSource();
+  const refresh = deferred<AIReqAllowlist>();
+  vi.mocked(source.readSystemAllowlist)
+    .mockResolvedValueOnce(snapshot(3, "原名单成员"))
+    .mockReturnValueOnce(refresh.promise);
+  vi.mocked(source.importSystemAllowlist).mockImplementation(async (_bytes, _replace, revision) => {
+    if (revision !== 4) throw new Error("conflict");
+    return snapshot(5, "替换后的成员");
+  });
+  const { container } = mount(source, <AIReqAllowlistPage />, {
+    platform: { saveFile: async () => ({ success: false, canceled: false }) },
+  });
+  await flush();
+  click(buttonByText(container, "导出 XLSX"));
+  await flush();
+  click(buttonByText(container, "重新读取"));
+  const dialog = openImport(container);
+  click(dialog.querySelector("[role='checkbox']"));
+  refresh.resolve(snapshot(4, "其他管理员新增的成员"));
+  await flush();
+  expect(container.textContent).toContain("其他管理员新增的成员");
+  click(buttonByText(dialog, "确认替换"));
+  await flush();
+  expect(dialog.querySelector("[role='alert']")?.textContent).toBe("名单导入失败。");
+  expect(container.textContent).toContain("其他管理员新增的成员");
+  expect(dialog.querySelector("[role='checkbox']")?.getAttribute("aria-checked")).toBe("true");
+});
+
 it("浏览器拒绝下载时保留名单，随后较旧的后台重读不能覆盖已成功导入的名单", async () => {
   const source = adminSource();
   const stale = deferred<AIReqAllowlist>();

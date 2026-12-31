@@ -48,7 +48,20 @@ type PublishModelDefault = (
   model: { providerId: string; modelId: string; reasoning: "default" } | undefined,
 ) => void;
 
+export interface DefaultModelProbe {
+  checkedAt: string;
+  available: boolean;
+  reason?: string;
+  code?: string;
+}
+
 export class OmpModels {
+  private lastDefaultProbe?: DefaultModelProbe;
+  private probeGeneration = 0;
+
+  get defaultModelProbe(): DefaultModelProbe | undefined {
+    return this.lastDefaultProbe;
+  }
   private readonly catalogues = new Map<string, OmpModelCatalogue>();
   private defaultDirectory?: string;
   private publishModelDefault?: PublishModelDefault;
@@ -75,6 +88,15 @@ export class OmpModels {
     // 探测使用 SDK 的内存会话。仅发送时才建立可恢复的 OMP 会话文件。
     // 同路径的新注册表会复用 SDK 的文件缓存，但初始时间戳取自当前磁盘。
     // 必须在构造会话前使旧缓存失效，否则终端新增的模型会被误报为不可用。
+    // 仅观察默认工作区的 SDK 内存探测；实际业务会话可能显式切换过模型，不能用来判断默认值。
+    const observeDefault = (operation === "discover-models" || operation === "refresh-models" ||
+      operation === "team-model-settings") && resolve(cwd) === this.defaultDirectory;
+    const generation = observeDefault ? ++this.probeGeneration : undefined;
+    const failed = (error: unknown) => {
+      if (generation !== this.probeGeneration) return;
+      const { reason, code } = diagnosticError(error);
+      this.lastDefaultProbe = { checkedAt: new Date().toISOString(), available: false, reason, code };
+    };
     let stage = "read-model-config";
     let session: Session;
     let authStorage: { close(): void } | undefined;
@@ -108,11 +130,23 @@ export class OmpModels {
       }));
     } catch (error) {
       logProbeFailure(operation, stage, error);
+      failed(error);
       authStorage?.close();
       throw error;
     }
     try {
-      return await read(session);
+      // 团队设置读写失败不等于模型不可用；只观察业务回调执行前 SDK 选中的默认模型。
+      const available = observeDefault && !!session.model;
+      const result = await read(session);
+      if (generation === this.probeGeneration) {
+        this.lastDefaultProbe = {
+          checkedAt: new Date().toISOString(), available, reason: available ? undefined : "not-configured",
+        };
+      }
+      return result;
+    } catch (error) {
+      if (operation !== "team-model-settings") failed(error);
+      throw error;
     } finally {
       await disposeProbe(session, authStorage, operation);
     }
@@ -133,7 +167,9 @@ export class OmpModels {
     }
   }
   discover(cwd: string, setDefault?: PublishModelDefault): Promise<void> {
-    this.defaultDirectory = resolve(cwd);
+    const directory = resolve(cwd);
+    if (directory !== this.defaultDirectory) this.lastDefaultProbe = undefined;
+    this.defaultDirectory = directory;
     if (setDefault) this.publishModelDefault = setDefault;
     return this.discoverDefault(this.defaultDirectory);
   }

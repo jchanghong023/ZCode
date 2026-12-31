@@ -255,6 +255,9 @@ describe("AIReq frontend data source", () => {
       const resolved: AIReqSelection = { ...target, discussionPhase: "solution" };
       expect(source.resolveSession(view, resolved)).toEqual(session);
       expect(source.resolveWorkspace(view, resolved)).toEqual(workspace(ir.projectId));
+      const moved: AIReqSelection = { ...resolved, releaseId: "new-pi" };
+      expect(source.resolveSession(view, moved)).toEqual(session);
+      expect(source.resolveWorkspace(view, moved)).toEqual(workspace(ir.projectId));
       expect(
         source.resolveSession(view, { ...target, discussionPhase: "requirements" }),
       ).toBeUndefined();
@@ -285,6 +288,24 @@ describe("AIReq frontend data source", () => {
       const otherView = await source.readWorkflow(otherProject);
       expect(source.resolveWorkspace(otherView, otherProject)).toEqual(workspace("project-b"));
     } finally {
+      await source.dispose();
+    }
+  });
+
+  it("notifies local document readers after refresh without waiting for a server broadcast", async () => {
+    const remote = serviceDouble();
+    const target = { projectId: "project-a" };
+    const source = await createRemoteAIReqDataSource(remote.services, identity);
+    let document: Promise<AIReqRemoteWorkflow["view"]> | undefined;
+    const stop = source.subscribeWorkflow(() => {
+      document = source.readWorkflow(target);
+    });
+    try {
+      remote.call.mockResolvedValue(workflow(target.projectId, 2));
+      await source.refreshProjects(target);
+      expect((await document)?.revision).toBe(2);
+    } finally {
+      stop();
       await source.dispose();
     }
   });

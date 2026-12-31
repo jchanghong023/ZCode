@@ -8,6 +8,7 @@ import {
   type OmpSubagentEventBus,
 } from "./omp-native-events.js";
 import type { OmpJournal } from "./omp-subagents.js";
+import { managedJournalFile, type ParentJournal } from "./omp-managed-journal.js";
 import type { OmpSessionManager, SdkModules } from "./omp-sdk.js";
 
 export type OmpReviewChild = {
@@ -42,8 +43,7 @@ export type ReviewSdk = {
   discoverContextFiles(cwd: string): Promise<Array<{ path: string; content: string }>>;
 };
 
-type ReviewJournal = { file: string; nativeId: string };
-type ReviewParent = ReviewJournal & {
+type ReviewParent = ParentJournal & {
   instanceKey?: string;
   agentId?: string;
   eventBus: OmpSubagentEventBus;
@@ -178,13 +178,17 @@ export async function runNativeReview(
 
 export async function openNativeReviewJournal(
   open: SdkModules["SessionManager"]["open"],
-  parent: ReviewJournal,
+  parent: ParentJournal,
   agentId: string,
+  rootDir?: string,
 ): Promise<{ manager: OmpSessionManager; revision: number } | null> {
   if (!/^review-[a-f0-9]{64}$/.test(agentId)) return null;
   const options = { throwIfMissing: true, readOnly: true, suppressBreadcrumb: true } as const;
   try {
-    const parentFile = await realpath(parent.file);
+    const parentFile = rootDir
+      ? (await managedJournalFile(rootDir, "aireq", parent.file))?.actual
+      : await realpath(parent.file);
+    if (!parentFile) return null;
     const root = await open(parentFile, undefined, undefined, options);
     try {
       if (root.getHeader()?.id !== parent.nativeId) return null;
@@ -202,7 +206,8 @@ export async function openNativeReviewJournal(
       const header = manager.getHeader();
       if (!header || header.id === parent.nativeId) return null;
       // OMP records the parent path passed to runSubprocess. Never resolve a path from the child journal.
-      linked = header.parentSession === parent.file;
+      linked = header.parentSession === parent.file ||
+        (parent.recordedPath !== undefined && header.parentSession === parent.recordedPath);
       return linked ? { manager, revision: Math.max(0, Math.trunc(info.mtimeMs)) } : null;
     } finally {
       if (!linked) await manager.close();

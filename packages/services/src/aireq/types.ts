@@ -121,6 +121,11 @@ export interface AIReqHandoffStatus {
   documentCount?: number;
   reason?: string;
   pendingProjects?: string[];
+  /** 最近一次接纳的事实独立于后续失败尝试。 */
+  acceptedSequence?: number;
+  acceptedAt?: number;
+  pendingProjectReasons?: Record<string, string>;
+  basisConflicts?: { projectId: string; irId: string; acceptedVersion: number; incomingVersion: number }[];
 }
 
 /** 手动请求取得已编号交接的当前发送回执，不等待红区回传。 */
@@ -247,6 +252,7 @@ export interface AIReqDocumentCommentPart {
 }
 export interface AIReqRestoreDocumentInput extends AIReqObjectRef {
   version: number;
+  baselineId: string;
   path: string;
   expected: string;
   operationId: string;
@@ -371,6 +377,8 @@ export interface AIReqIRDocumentActivity {
 }
 /** 团队回合结束时记录的本区材料写入基线；停止或失败后用于核对恢复，不含正文。 */
 export interface AIReqDocumentRestoreBaseline {
+  /** 同路径和相同字节也可能来自另一轮写入，确认只对实际核对过的这一轮有效。 */
+  baselineId: string;
   sessionId: string;
   capturedAt: string;
   files: AIReqFileVersion[];

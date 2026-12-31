@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { startAIReqProduction } from "../../../packages/server/src/production/aireq-host.js";
+import { withUnavailableInstance } from "../../../packages/server/src/production/managed-service/runtime.js";
+import { instance } from "../../../packages/server/src/production/managed-service/shared.js";
 import type { Deployment } from "../../../packages/server/src/production/options.js";
 import type { SdkModules } from "../../../packages/server/src/production/omp-sdk.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
@@ -144,6 +146,27 @@ it("stops at the unavailable discussion directory before touching the workspace 
   await expect(stat(config.workspace)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(stat(join(config.root, "logs"))).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readFile(diagnosticPath(), "utf8")).toContain("\toperation=start\tstage=dirs\t");
+});
+
+it("源码生产实例先启动时，维护不能换入数据，启动失败后才可重新取得写权", async () => {
+  const productRoot = join(root, "source");
+  const target = instance({ product: "aireq", productRoot, zone: "yellow" });
+  const failure = new Error("SDK preparation failed");
+  const replacement = vi.fn(async () => "restored");
+  const launch = startAIReqProduction({
+    args: ["--root", productRoot, "--zone", "yellow", "--mode", "home"],
+    singlePort: false,
+    staticRoot: new Map(),
+    sdk: async () => {
+      await expect(withUnavailableInstance(target, replacement)).rejects.toMatchObject({
+        code: "instance-busy",
+      });
+      throw failure;
+    },
+  });
+  await expect(launch).rejects.toBe(failure);
+  expect(replacement).not.toHaveBeenCalled();
+  await expect(withUnavailableInstance(target, replacement)).resolves.toBe("restored");
 });
 
 it("makes offline settings and directories available to SDK setup, then propagates a preparation failure", async () => {

@@ -318,6 +318,48 @@ describe("object links on first load", () => {
     captured.unmount();
   });
 
+  it("keeps an unresolved address until the page recovers its catalogue", async () => {
+    const query = "?aireqProject=project-a&aireqIr=IR001&aireqAgent=requirements";
+    window.history.replaceState(null, "", `/${query}`);
+    const source = makeSource();
+    vi.mocked(source.readWorkflow).mockResolvedValueOnce(
+      makeView({ projects: [], requirements: [], releases: [], cloudCatalogue: "unavailable" }),
+    );
+    const captured = setup(source);
+    await flush();
+    expect(window.location.search).toBe(query);
+    expect(captured.box.current!.linkError).toBeUndefined();
+    await act(async () => captured.box.current!.refreshProjects());
+    await flush();
+    expect(captured.box.current!.mainView).toBe("chat");
+    expect(captured.box.current!.selection.irId).toBe("IR001");
+    expect(window.location.search).toContain("aireqRelease=release-1");
+    captured.unmount();
+  });
+
+  it("updates a specific discussion range on PI migration without narrowing all requirements", async () => {
+    const source = makeSource();
+    const captured = setup(source);
+    await flush();
+    const target = { projectId: "project-a", irId: "IR001" };
+    for (const releaseId of ["release-1", undefined]) {
+      act(() => captured.box.current!.openProject(target.projectId, releaseId));
+      await flush();
+      act(() => captured.box.current!.select(target));
+      await flush();
+      vi.mocked(source.readWorkflow).mockResolvedValueOnce(
+        makeView({ requirements: [makeRequirement({ releaseId: "release-2" })] }),
+      );
+      await act(async () => captured.box.current!.refresh());
+      expect(captured.box.current!.mainView).toBe("chat");
+      expect(captured.box.current!.selection.releaseId).toBe(releaseId && "release-2");
+      expect(new URL(window.location.href).searchParams.get("aireqRelease")).toBe(
+        releaseId ? "release-2" : null,
+      );
+    }
+    captured.unmount();
+  });
+
   it("valid link opens the IR chat with its actual release", async () => {
     window.history.replaceState(
       null,

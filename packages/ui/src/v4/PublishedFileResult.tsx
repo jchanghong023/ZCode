@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { DownloadIcon, FileIcon, ImageOffIcon } from "lucide-react";
 import type { PublishedImageMediaType } from "@zcode/shared/zcode-protocol-v4";
-import { ImagePreviewDialog } from "@/components/ai-elements/image-preview-dialog.js";
+import { TimelineImagePreviewDialog } from "@/components/ai-elements/timeline-image-preview.js";
 import { Button } from "@/components/ui/button.js";
 import { toast } from "@/components/ui/toast.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
@@ -83,7 +83,7 @@ export function PublishedFileResult({
         <div className="flex min-w-0 items-center gap-2 px-2 py-1">{details}</div>
       </div>
       {previewFailed ? null : (
-        <ImagePreviewDialog
+        <TimelineImagePreviewDialog
           initialIndex={0}
           items={[{ alt: file.name, filename: file.name, mediaType: file.mediaType, src: previewSrc }]}
           onOpenChange={setPreviewOpen}

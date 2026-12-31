@@ -2,8 +2,42 @@ import type { AIReqDiscussionAgent, AIReqFileVersion, AIReqRestoreDocumentInput 
 import { businessRule } from "./errors.js";
 import { readDocumentSnapshot, readProjectDocumentSource } from "./document-versions.js";
 import { productionStore } from "./production-store.js";
+import { readProjectSetting } from "./project-settings.js";
 import { restoreManagedMaterial } from "./project-files.js";
 import type { RequirementGroup } from "./workflow-state.js";
+
+export interface MaterialTurn {
+  directory: string;
+  directoryRevision: number;
+  files: readonly AIReqFileVersion[];
+}
+
+export function captureMaterialTurn(group: RequirementGroup, phase: AIReqDiscussionAgent): MaterialTurn | undefined {
+  const project = readProjectSetting(group.projectId);
+  if (!project?.storageDirectory) return;
+  const files = readManagedMaterialDigests(group, phase);
+  if (files) return {
+    directory: project.storageDirectory,
+    directoryRevision: project.directoryRevision ?? project.revision,
+    files,
+  };
+}
+
+export function completedMaterialChanges(
+  group: RequirementGroup,
+  phase: AIReqDiscussionAgent,
+  sessionId: string,
+  before: MaterialTurn,
+): RequirementGroup["documentRestore"] {
+  if (group.sessions.find((ref) => ref.phase === phase)?.sessionId !== sessionId) return;
+  if (!matchesMaterialWorkspace(group.projectId, before)) return;
+  const files = changedMaterials(group, phase, before.files);
+  if (!files?.length) return;
+  return {
+    baselineId: crypto.randomUUID(), sessionId, capturedAt: new Date().toISOString(), files,
+    directory: before.directory, directoryRevision: before.directoryRevision,
+  };
+}
 
 /** 本区受管材料在回合首尾的摘要；只读实际文件，不把正文写进工作流。 */
 export function readManagedMaterialDigests(
@@ -32,8 +66,18 @@ export function changedMaterials(group: RequirementGroup, phase: AIReqDiscussion
   );
 }
 
+// 工作目录切走再切回，即使路径和文件摘要相同也不再是原回合的写入现场。
+export function matchesMaterialWorkspace(
+  projectId: string,
+  binding: { directory?: string; directoryRevision?: number },
+): boolean {
+  const project = readProjectSetting(projectId);
+  return !!project?.storageDirectory && project.storageDirectory === binding.directory &&
+    (project.directoryRevision ?? project.revision) === binding.directoryRevision;
+}
+
 /** 停止或失败后凭本轮基线把所选文件恢复到已定版版本；不改写定版记录或个人文件。 */
-export function restoreMaterial(requirement: RequirementGroup, { projectId, irId, version, path, expected }: AIReqRestoreDocumentInput): void {
+export function restoreMaterial(requirement: RequirementGroup, { projectId, irId, version, path, expected, baselineId }: AIReqRestoreDocumentInput): void {
   const zone = productionStore().zone;
   const phase = zone === "red" ? "solution" : "requirements";
   const documents = readProjectDocumentSource(projectId);
@@ -56,10 +100,13 @@ export function restoreMaterial(requirement: RequirementGroup, { projectId, irId
   const historicalContent = source.content;
   const baseline = requirement.documentRestore;
   if (
-    !baseline ||
+    !baseline?.baselineId ||
+    !matchesMaterialWorkspace(projectId, baseline) ||
     baseline.sessionId !== requirement.sessions.find((ref) => ref.phase === phase)?.sessionId
   )
     throw businessRule("没有本轮写入基线，请先重新查看材料。");
+  // 旧页面即使核对过相同字节，也不能代表用户确认了后续回合产生的新基线。
+  if (baseline.baselineId !== baselineId) throw businessRule("恢复基线已变化，请重新核对。");
   const baselineFile = baseline.files.find((file) => file.path === path);
   if (!baselineFile || baselineFile.sha256 !== expected)
     throw businessRule("恢复基线已变化，请重新核对。");

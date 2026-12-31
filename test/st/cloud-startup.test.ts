@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { cp, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AIREQ_ROLE_ADMINISTRATOR, aireqMaterialPath } from "@zcode/services/aireq";
 import { expect, it } from "bun:test";
@@ -6,11 +6,11 @@ import { interruptOfflineYunlong } from "../offline-yunlong.js";
 import { sdkFixture } from "./chat-file-fixture.js";
 import { connectSTAt, unique, waitUntil } from "./client.js";
 import { withManagedStSessionHost } from "./launcher/backend.js";
-import { openNative } from "./native.js";
+import { expectNativeTurnWork, openNative, requireAccepted } from "./native.js";
 import { completeBusinessMaterial, getMaterials } from "./proposal-flow.js";
 
 it("restores AIReq documents and team discussions after a cold start without Yunlong", async () => {
-  await withManagedStSessionHost("yellow", sdkFixture, async ({ dataRoot, workspace, stop, restart }) => {
+  await withManagedStSessionHost("yellow", sdkFixture, async ({ root, dataRoot, workspace, stop, restart }) => {
     const first = await restart({});
     const writer = await connectSTAt(first.origin, AIREQ_ROLE_ADMINISTRATOR);
     const prepared = await (async () => {
@@ -97,11 +97,44 @@ it("restores AIReq documents and team discussions after a cold start without Yun
         });
         const sent = await reader.call("proposals.syncToRedZone", []);
         expect(sent).toMatchObject({ status: "confirmed", sequence: 1, documentCount: 1 });
+        await expect(reader.call("handoff.readStatus", [])).resolves.toMatchObject({
+          status: "confirmed", sequence: 1, documentCount: 1,
+        });
       } finally {
         await reader.close();
       }
     } finally {
       if (!recovered) recover();
+    }
+
+    // 保留旧目录是风险更高的迁移：续聊看起来成功也必须只追加新根内的原生日志。
+    await stop();
+    const moved = join(root, "moved-yellow");
+    await cp(dataRoot, moved, { recursive: true });
+    const dir = join("omp-sessions", "aireq");
+    const journals = [...new Bun.Glob("*.jsonl").scanSync({ cwd: join(dataRoot, dir) })];
+    expect(journals).toHaveLength(1);
+    const relative = join(dir, journals[0]!);
+    const original = await readFile(join(dataRoot, relative), "utf8");
+    const movedHost = await restart({ dataDir: moved });
+    const client = await connectSTAt(movedHost.origin, AIREQ_ROLE_ADMINISTRATOR);
+    try {
+      const { projectId, irId } = prepared.target;
+      const reopened = await client.read({ projectId, irId });
+      expect(reopened.session?.sessionId).toBe(prepared.session?.sessionId);
+      const native = await openNative(client, reopened);
+      try {
+        const text = "迁移后继续核对之前的需求。";
+        const command = await native.send("sendText", { text });
+        requireAccepted(command);
+        expectNativeTurnWork(native, await native.waitIdle(), command.commandId);
+        expect(await readFile(join(moved, relative), "utf8")).toContain(text);
+        expect(await readFile(join(dataRoot, relative), "utf8")).toBe(original);
+      } finally {
+        await native.close();
+      }
+    } finally {
+      await client.close();
     }
   });
 });

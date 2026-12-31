@@ -116,6 +116,7 @@ import {
 } from "@/v4/composer/composerAutoFocus.js";
 import type {
   ComposerDraftContent,
+  DraftConfigControl,
   ComposerSubmissionDraftTransaction,
 } from "@/v4/composer/useDraftConfigControl.js";
 import {
@@ -371,7 +372,7 @@ export interface ConversationComposerProps {
   /** 输入热路径只暂存当前 scope 正文，不触发父级 render 或同步写盘。 */
   stageComposerContent: (content: ComposerDraftContent) => void;
   /** effect setup 捕获一次性生命周期收口；切换后仍只写回对应旧 scope。 */
-  captureComposerContentLifecycleCommit: () => (content: ComposerDraftContent) => void;
+  captureComposerContentLifecycleCommit: DraftConfigControl["captureComposerContentLifecycleCommit"];
   captureComposerSubmissionDraftTransaction: (
     content: ComposerDraftContent,
   ) => ComposerSubmissionDraftTransaction;
@@ -395,6 +396,7 @@ export interface ConversationComposerProps {
   blockingRequestId?: string | null;
   disabled?: boolean;
   readOnly?: boolean;
+  allowReadOnlyStop?: boolean;
   readOnlyReason?: string;
   showInteractionStatus?: boolean;
   modelSelectionPending?: boolean;
@@ -507,6 +509,7 @@ function ConversationComposerImpl({
   blockingRequestId = null,
   disabled: disabledProp = false,
   readOnly = false,
+  allowReadOnlyStop = false,
   readOnlyReason,
   showInteractionStatus = false,
   modelSelectionPending = false,
@@ -555,8 +558,9 @@ function ConversationComposerImpl({
   }, []);
   // 回填在编辑器就绪后执行；不能让本作用域的输入先于回填而被旧草稿覆盖。
   const draftRestoring = sessionBoundInput && loadedDraftToken !== composerDraftScopeToken;
-  const disabled =
-    readOnly || disabledProp || !remoteAvailable || targetSelectionPending || draftRestoring;
+  const interactionDisabled =
+    disabledProp || !remoteAvailable || targetSelectionPending || draftRestoring;
+  const disabled = readOnly || interactionDisabled;
   const [previewText, setPreviewText] = useState("");
   const [previewExpanded, setPreviewExpanded] = useState(false);
   const previewMatches = Boolean(
@@ -989,8 +993,8 @@ function ConversationComposerImpl({
       scopeToken: composerDraftScopeToken,
     };
 
-    const draft = incomingComposerDraftRef.current;
     const restoreDraftInto = (api: LexicalChatInputHandle) => {
+      const draft = incomingComposerDraftRef.current;
       // Composer 跨会话复用时，恢复正文也曾推入同一 undo 栈，留下旧会话内容。
       // 在新 scope 回填前断开旧历史；首发晋升沿用 token，不结束编辑周期。
       if (editorDraftScopeTokenRef.current !== composerDraftScopeToken) {
@@ -1023,7 +1027,7 @@ function ConversationComposerImpl({
       }
       if (!api) return;
       // 掉线时编辑器可能先卸载，页内账本保留原命令，直到同一草稿完成回填。
-      const restoredText = draft?.text ?? "";
+      const restoredText = incomingComposerDraftRef.current?.text ?? "";
       const restoredRevision = contentRevisionRef.current;
       unsubscribeSettled = subscribeComposerSubmissionSettled(
         configPickerScopeKey,
@@ -1217,14 +1221,24 @@ function ConversationComposerImpl({
   // 刷新/关窗前落盘当前草稿。
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const commitLifecycleContent = captureComposerContentLifecycleCommit();
+    const commitLifecycleContent = captureComposerContentLifecycleCommit((content) => {
+      // 切回原会话期间断线，之后的权威接纳也必须比对这个新编辑器的恢复版本。
+      draftCommandsRef.current.updateComposerContent(content);
+      const editor = inputApiRef.current;
+      if (content.editorStateJson) editor?.setEditorStateJson(content.editorStateJson);
+      else editor?.setText(content.text);
+      draftCommandsRef.current.updateText(content.text);
+      return { scopeToken: composerDraftScopeToken, revision: contentRevisionRef.current };
+    });
     const flush = () => persistDraftNow(draftScopeRef.current);
     window.addEventListener("pagehide", flush);
     window.addEventListener("blur", flush);
     return () => {
-      if (!activeSubmissionDraftTransactionRef.current?.matchesTarget(composerDraftScopeToken)) {
-        commitLifecycleContent(snapshotDraftOfEditor());
-      }
+      commitLifecycleContent(
+        activeSubmissionDraftTransactionRef.current?.matchesTarget(composerDraftScopeToken)
+          ? undefined
+          : snapshotDraftOfEditor(),
+      );
       window.removeEventListener("pagehide", flush);
       window.removeEventListener("blur", flush);
       if (draftPersistTimerRef.current !== null) {
@@ -1244,10 +1258,10 @@ function ConversationComposerImpl({
   const modifiedEnterSubmits =
     !sessionBoundInput && shouldEnableModifiedEnterSubmit({ inputRoutingMode: mode });
   const canStop =
-    !readOnly &&
+    (!readOnly || allowReadOnlyStop) &&
     Boolean(snapshot?.control.canStop) &&
     (!sessionBoundInput ||
-      (!disabled &&
+      (!interactionDisabled &&
         !runtimeBlocked &&
         Boolean(snapshot?.control.activeWorks.some((work) => work.foregroundExecutionId))));
   const modifiedEnterReversesDelivery = modifiedEnterSubmits && canStop;
@@ -1357,7 +1371,9 @@ function ConversationComposerImpl({
           ? submissionDraftTransaction
           : null;
       };
+      const settleAttachments = attachmentsApi.reserveAttachments();
       const receipt = beginComposerSubmission({
+        settleAttachments,
         registry: commandRegistry,
         scopeKey: configPickerScopeKey,
         historyKey: promptHistoryScopeKey,
@@ -1379,7 +1395,10 @@ function ConversationComposerImpl({
               updateText(submittedDraft.text);
             }
           }
-          return { scopeToken: composerDraftScopeToken, revision: contentRevisionRef.current };
+          return result.restoredAt ?? {
+            scopeToken: composerDraftScopeToken,
+            revision: contentRevisionRef.current,
+          };
         },
         onAccept(result, commandId, history) {
           activeSubmissionDraftTransactionRef.current = null;
@@ -1396,6 +1415,7 @@ function ConversationComposerImpl({
         // 二次门禁：只消费预传完成的 ref，不在点击发送时回落上传。
         const readyAttachmentRefs = await attachmentsApi.prepareForSend();
         if (readyAttachmentRefs === null) {
+          settleAttachments(false);
           return;
         }
         // 正文中的上下文尾块按历史解析顺序的反向序列化；网页元素仅从旧消息读取。
@@ -1762,6 +1782,25 @@ function ConversationComposerImpl({
               const showUploadStatus =
                 !attachment.localZeroCopy &&
                 (attachment.uploadStatus !== "ready" || attachment.showComplete);
+              const removeLabel = intl.formatMessage({ id: "chat.attachments.remove" });
+              const removeButton = (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-composer-attachment-remove={attachment.id}
+                  aria-label={removeLabel}
+                  aria-description={attachment.filename}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    attachmentsApi.removeAttachment(attachment.id);
+                  }}
+                >
+                  <XIcon aria-hidden="true" />
+                </Button>
+              );
               return (
                 <Attachment
                   key={attachment.id}
@@ -1777,9 +1816,10 @@ function ConversationComposerImpl({
                   }
                   data-testid={testId(TID_V4_ATTACHMENT, attachment.id)}
                   data-upload-status={attachment.uploadStatus}
+                  // 右上角的移除按钮曾覆盖缩略图中心，点预览会误删手绘图。让操作与预览并排，不缩小点击区。
                   className={
                     isMediaAttachment
-                      ? "relative size-12 overflow-hidden rounded-lg bg-surface after:pointer-events-none after:absolute after:inset-0 after:rounded-lg after:border after:border-border after:content-['']"
+                      ? "flex h-12 w-fit items-center gap-1 overflow-hidden rounded-lg bg-surface pr-1 after:pointer-events-none after:absolute after:inset-0 after:rounded-lg after:border after:border-border after:content-['']"
                       : "h-12 w-fit max-w-full min-w-0 gap-2 rounded-lg border border-border bg-surface p-1.5 [--attachment-bg:var(--color-surface)] hover:bg-surface-hover"
                   }
                   data={{
@@ -1830,7 +1870,7 @@ function ConversationComposerImpl({
                   <div
                     className={cn(
                       "relative shrink-0",
-                      isMediaAttachment ? "size-full" : "size-9 rounded-md bg-background",
+                      isMediaAttachment ? "size-12" : "size-9 rounded-md bg-background",
                     )}
                   >
                     <AttachmentPreview
@@ -1949,30 +1989,14 @@ function ConversationComposerImpl({
                       <RotateCcwIcon className="size-3" />
                     </button>
                   ) : null}
-                  <span
-                    // 动效主题按下时会让按钮相对定位。由外层定位可避免按钮在按下与松开之间移出点击点。
-                    className={
-                      isMediaAttachment
-                        ? "absolute top-0.5 right-0.5 z-20 inline-flex"
-                        : "inline-flex shrink-0"
-                    }
-                  >
-                    <Button
-                      type="button"
-                      variant={isMediaAttachment ? "default" : "ghost"}
-                      size="icon-sm"
-                      data-composer-attachment-remove={attachment.id}
-                      aria-label={intl.formatMessage({ id: "chat.attachments.remove" })}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        attachmentsApi.removeAttachment(attachment.id);
-                      }}
-                    >
-                      <XIcon aria-hidden="true" />
-                    </Button>
-                  </span>
+                  {/* 图片没有文件名列，移除相似缩略图之前可悬停或聚焦核对目标。 */}
+                  {isMediaAttachment ? (
+                    <ControlHintTooltip title={`${removeLabel} · ${attachment.filename}`}>
+                      {removeButton}
+                    </ControlHintTooltip>
+                  ) : (
+                    removeButton
+                  )}
                 </Attachment>
               );
             })}

@@ -133,6 +133,41 @@ it("keeps the catalog atomic across pages, then combines retry results with the 
   expect(h.rowsRange.mock.calls.map(([p]) => p.beforeRowId)).toEqual([4, 3, 4, 3]);
 });
 
+it("keeps a buffered turn's completion while streaming into the live tail without rereading pages", async () => {
+  const h = await openProjection();
+  const running = header({ rowId: 3, turnId: "second", state: "running" });
+  const completed = header({ rowId: 3, turnId: "second" });
+  const question = user({ rowId: 4, turnId: "second" });
+  const answer = text({ rowId: 5, turnId: "second", state: "streaming", text: "A" });
+  h.snapshot(10, [answer]);
+  const last = Promise.withResolvers<V4ConversationRowsRangeResult>();
+  h.rowsRange
+    .mockResolvedValueOnce(page([running, question], true))
+    .mockReturnValueOnce(last.promise);
+  const loading = h.store.loadAllOlder();
+  await Promise.resolve();
+  expect(h.rowsRange.mock.calls.map(([p]) => p.beforeRowId)).toEqual([5, 3]);
+  h.deltas(10, [{ op: "row.delta", rowId: 5, path: "text", append: "B" }]);
+  h.deltas(11, [{ op: "row.upserted", row: completed }]);
+  expect(h.rows()).toEqual([{ ...answer, text: "AB" }]);
+  last.resolve(page([header(), user()]));
+  expect(await loading).toMatchObject({ status: "hydrated" });
+  expect(h.rows()).toEqual([header(), user(), completed, question, { ...answer, text: "AB" }]);
+  expect(h.rowsRange).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a completion delivered before a single history page returns", async () => {
+  const h = await openProjection();
+  h.snapshot(10, [user(), text()]);
+  const response = Promise.withResolvers<V4ConversationRowsRangeResult>();
+  h.rowsRange.mockReturnValueOnce(response.promise);
+  const loading = h.store.loadOlder();
+  h.deltas(10, [{ op: "row.upserted", row: header() }]);
+  response.resolve(page([header({ state: "running" })]));
+  await loading;
+  expect(h.rows()).toEqual([header(), user(), text()]);
+});
+
 it("rejects a non-advancing catalog page rather than exposing a truncated question list", async () => {
   const h = await openProjection();
   const latest = user({ rowId: 5 });

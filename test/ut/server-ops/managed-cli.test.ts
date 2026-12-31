@@ -171,10 +171,14 @@ it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
 
 it("keeps a child busy after its parent responds, refuses default stop, then waits for the child", async () => {
   const first = await testHost.run("start");
-  expect(first).toMatchObject({ exit: 0, result: { running: true, state: "running" } });
+  expect(first).toMatchObject({ exit: 0, result: { running: true, state: "running", started: true } });
   expect(await (await fetch(first.result.addresses[0]!)).text()).toBe(zone);
   const repeated = await testHost.run("start");
   expect(repeated.result.generation).toBe(first.result.generation);
+  expect(repeated.result).toMatchObject({ started: false });
+  expect(await testHost.run("stop", "--zone", zone, "--if-generation", "stale")).toMatchObject({
+    exit: 3, result: { running: true, generation: first.result.generation, error: { code: "generation-changed" } },
+  });
   const gate = join(testHost.zoneRoot, "in-flight");
   const childUrl = new URL("/child", first.result.addresses[0]!);
   await writeFile(gate, "");
@@ -246,6 +250,113 @@ it.skipIf(!windows)("refuses a default stop during real handoff and waits for th
   }
 }, 10_000);
 
+it("prevents stale edits from replacing the file or restarting the running generation", async () => {
+  const first = (await testHost.run("start")).result;
+  const shown = await testHost.run("config", "show");
+  const revision = shown.result.configRevision!;
+  const candidate = join(testHost.directory, "settings.yaml");
+  const edited = "profile: saved-only\n";
+  await writeFile(candidate, edited);
+  expect(await testHost.run("config", "save", "--file", candidate, "--expected-revision", revision)).toMatchObject({
+    exit: 0, result: { pendingRestart: true },
+  });
+  await writeFile(candidate, "profile: stale-editor\n");
+  expect(await testHost.run("config", "save", "--file", candidate, "--expected-revision", revision, "--restart")).toMatchObject({
+    exit: 3, result: { ok: false, running: true, generation: first.generation, error: { code: "config-changed" } },
+  });
+  expect(await readFile(first.configPath, "utf8")).toBe(edited);
+  expect(await readFile(testHost.startupLog, "utf8")).toContain("reason=config-changed\tcode=CONFIG_CHANGED");
+  expect(await testHost.run("stop", "--if-generation", first.generation)).toMatchObject({ exit: 0, result: { running: false } });
+}, 8000);
+
+it.skipIf(windows)("rejects a saved Linux yellow or home source even when overrides select company red", async () => {
+  await mkdir(testHost.root);
+  for (const source of ["zone: yellow\n", "mode: home\nzone: red\n"]) {
+    await writeFile(join(testHost.root, "aireq.yaml"), source);
+    for (const command of [["config", "validate"], ["start"]]) {
+      expect(await testHost.run(...command, "--mode", "company", "--zone", "red")).toMatchObject({
+        exit: 2, result: { running: false, error: { code: "invalid-configuration" } },
+      });
+    }
+  }
+}, 8000);
+
+it.skipIf(!windows)("validates home independently and keeps a pending retired red instance manageable", async () => {
+  await mkdir(testHost.root);
+  await writeFile(join(testHost.root, "aireq.yaml"), "mode: company\n");
+  const candidate = join(testHost.directory, "settings.yaml");
+  const yellow = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const red = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const redPort = red.port!;
+  const common = `host: 127.0.0.1\napiPort: ${yellow.port}\n`;
+  await Promise.all([yellow.stop(true), red.stop(true)]);
+  await writeFile(candidate, `${common}mode: home\nredApiPort: ${redPort}\n`);
+  expect(await testHost.run("config", "validate", "--file", candidate)).toMatchObject({
+    exit: 0, result: { valid: true, configuredMode: "home", effective: { cloud: "mock" } },
+  });
+  expect(await testHost.run("config", "save", "--file", candidate)).toMatchObject({ exit: 0 });
+  expect(await testHost.run("start")).toMatchObject({ exit: 0, result: { running: true } });
+  for (const extra of [[], ["--file", candidate]]) {
+    expect(await testHost.run("config", "validate", "--zone", "red", ...extra)).toMatchObject({
+      exit: 0, result: { valid: true, pendingRestart: false, configuredMode: "home", effective: { port: redPort, cloud: "disabled" } },
+    });
+  }
+  await writeFile(candidate, `${common}mode: company\n`);
+  expect(await testHost.run("config", "save", "--file", candidate)).toMatchObject({ exit: 0, result: { pendingRestart: true } });
+  const status = await testHost.run("status");
+  expect(status).toMatchObject({ exit: 0, result: { configuredMode: "company", instances: [
+    { zone: "yellow", mode: "home", running: true }, { zone: "red", mode: "home", running: true, runtime: { port: redPort } },
+  ] } });
+  const gate = join(testHost.zoneRoot, "in-flight");
+  await writeFile(gate, "");
+  try {
+    const url = new URL("/child", status.result.instances[0]!.addresses[0]!);
+    expect((await fetch(url, { method: "POST" })).ok).toBe(true);
+    expect(await testHost.run("restart")).toMatchObject({ exit: 3, result: { instances: [
+      { running: true }, { running: true, generation: status.result.instances[1]!.generation },
+    ] } });
+  } finally { await rm(gate, { force: true }); }
+  expect(await testHost.run("stop", "--wait")).toMatchObject({ exit: 0, result: { instances: [
+    { zone: "yellow", running: false }, { zone: "red", running: false },
+  ] } });
+  expect(await testHost.run("status", "--zone", "red")).toMatchObject({ exit: 0, result: { running: false } });
+}, 12000);
+
+it.skipIf(!windows)("keeps work accepted by the new yellow generation if red fails during configuration restart", async () => {
+  const first = (await testHost.run("start")).result;
+  const original = await readFile(first.configPath, "utf8");
+  const gate = join(testHost.root, "red-start-gate");
+  const child = join(testHost.zoneRoot, "in-flight");
+  const candidate = join(testHost.directory, "settings.yaml");
+  const redPort = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  await writeFile(candidate, `mode: home\nredApiPort: ${redPort.port}\n`);
+  await redPort.stop(true);
+  await writeFile(gate, "");
+  await writeFile(child, "");
+  await writeFile(join(testHost.root, "red-unavailable"), "");
+  const saving = testHost.run("config", "save", "--file", candidate, "--restart");
+  try {
+    const status = async () => (await testHost.run("status", "--zone", "yellow")).result;
+    await expect.poll(status, { timeout: 4500 }).toMatchObject({ running: true, mode: "home" });
+    const yellow = await status();
+    const url = new URL("/child", yellow.addresses[0]!);
+    expect((await fetch(url, { method: "POST" })).ok).toBe(true);
+    await rm(gate);
+    expect(await saving).toMatchObject({
+      exit: 1, result: { ok: false, error: { code: "config-rollback-failed" }, running: true, activeTasks: 1, generation: yellow.generation },
+    });
+    expect(await readFile(first.configPath, "utf8")).toBe(original);
+    expect(await readFile(testHost.startupLog, "utf8")).toContain("code=CONFIG_ROLLBACK_FAILED\tcauseReason=tasks-active");
+    await rm(child);
+    await expect.poll(status).toMatchObject({ activeTasks: 0, generation: yellow.generation });
+    await expect(readFile(join(testHost.zoneRoot, "child-complete"), "utf8")).resolves.toBe("");
+  } finally {
+    await rm(gate, { force: true });
+    await rm(child, { force: true });
+    await saving;
+  }
+}, 12000);
+
 it("rejects a configuration with a live port conflict without changing saved settings", async () => {
   const first = (await testHost.run("start")).result;
   const original = await readFile(first.configPath, "utf8");
@@ -260,9 +371,12 @@ it("rejects a configuration with a live port conflict without changing saved set
   } finally { await blocker.stop(true); }
 }, 8000);
 
-it("restores saved configuration and the running instance when save and restart cannot bring up the candidate", async () => {
+it("restores saved B and running A independently after C fails during restart", async () => {
   const first = (await testHost.run("start")).result;
-  const original = await readFile(first.configPath, "utf8");
+  const original = "profile: pending-only\n";
+  const pending = join(testHost.directory, "pending.yaml");
+  await writeFile(pending, original);
+  expect(await testHost.run("config", "save", "--file", pending)).toMatchObject({ exit: 0, result: { pendingRestart: true } });
   const portSource = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = portSource.port!;
   await portSource.stop(true);
@@ -275,6 +389,9 @@ it("restores saved configuration and the running instance when save and restart 
   expect(await readFile(first.configPath, "utf8")).toBe(original);
   const restored = (await testHost.run("status")).result;
   expect(restored.generation).not.toBe(first.generation);
+  const shown = await testHost.run("config", "show");
+  expect(shown).toMatchObject({ exit: 0, result: { pendingRestart: true, effective: { profile: "pending-only" } } });
+  expect(shown.result).not.toHaveProperty("runtime.profile");
   expect(await (await fetch(restored.addresses[0]!)).text()).toBe(zone);
 }, 8000);
 

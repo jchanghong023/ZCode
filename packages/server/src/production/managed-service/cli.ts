@@ -6,21 +6,23 @@ import { parse as parseYaml } from "yaml";
 import { backupInstance, exportDiagnostics, restoreInstance } from "../maintenance/index.js";
 import { productConfigPath, readDeploymentConfig, resolveDeployment, resolveProductRoot, validateDeploymentConfig } from "../options.js";
 import { StartupDiagnostics, StartupError } from "../startup-diagnostics.js";
-import { saveSettings } from "./configuration.js";
+import { readConfig, readConfigSource } from "../product-config.js";
+import { configRevision, saveSettings } from "./configuration.js";
 import { readStatus, stopInstance, withConfiguration, withUnavailableInstance } from "./runtime.js";
 import { CommandError, commandFailure, errorCode, instance, runtimeValues, type Instance, type Mode, type StartHost, type Status, type StopPolicy, type Target, type Zone } from "./shared.js";
 import { startBackground, supervise } from "./supervisor.js";
 import { runWorker } from "./worker.js";
 
 const help = `run | start | status | stop | restart | version | logs
-config show | config validate [--file <YAML>] | config save --file <YAML> [--restart [--wait|--force]]
+config show | config validate [--file <YAML>] | config save --file <YAML> [--expected-revision <版本>] [--restart [--wait|--force]]
+stop [--if-generation <代次>]
 backup [--output <目录>] | restore --input <目录> --confirm | doctor [--output <文件>]
 restore --sent-watermark <N> --received-watermark <N> --next-sequence <N>
 通用选择: [--root <数据根>] [--zone yellow|red] [--mode company|home] [--json]
 AIReq Windows 家庭模式不选区时管理双区；Linux 固定公司红区。
 stop/restart/backup/restore 支持 --wait（等待在途任务）或 --force（明确中断）。
 退出码: 0 已完成，1 执行失败，2 输入错误，3 忙或冲突。`;
-const valueFlags = ["root", "zone", "mode", "file", "output", "input", "sent-watermark", "received-watermark", "next-sequence"];
+const valueFlags = ["root", "zone", "mode", "file", "output", "input", "sent-watermark", "received-watermark", "next-sequence", "expected-revision", "if-generation"];
 const boolFlags = ["json", "wait", "force", "confirm", "help", "restart"];
 const operations = ["run", "start", "status", "stop", "restart", "version", "logs", "config", "backup", "restore", "doctor", "__supervise"];
 const windows = process.platform === "win32";
@@ -75,8 +77,10 @@ function parse(args: string[]): Command {
   if (verb === "config" && action !== "show") applicable.add("file");
   if (verb === "config" && action === "save") {
     applicable.add("restart");
+    applicable.add("expected-revision");
     if (flags.has("restart")) { applicable.add("wait"); applicable.add("force"); }
   }
+  if (verb === "stop") applicable.add("if-generation");
   if (["backup", "doctor"].includes(verb)) applicable.add("output");
   if (verb === "restore") for (const key of ["input", "confirm", "sent-watermark", "received-watermark", "next-sequence"]) applicable.add(key);
   for (const key of flags.keys()) if (!applicable.has(key)) invalid(`${verb} 不接受 --${key}。`);
@@ -86,7 +90,7 @@ function parse(args: string[]): Command {
   const mode = flags.get("mode");
   if (zone !== undefined && zone !== "yellow" && zone !== "red") invalid("--zone 必须是 yellow 或 red。");
   if (mode !== undefined && mode !== "company" && mode !== "home") invalid("--mode 必须是 company 或 home。");
-  if (windows ? zone === "red" && mode === "company" : zone === "yellow" || mode === "home") {
+  if (windows ? zone === "red" && mode === "company" && !["status", "stop", "config"].includes(verb) : zone === "yellow" || mode === "home") {
     invalid(windows ? "Windows 公司环境仅支持黄区。" : "Linux 部署固定为公司红区。");
   }
   return { verb, action, flags, zone, mode, root: flags.get("root"), policy: flags.has("wait") ? "wait" : flags.has("force") ? "force" : "idle" };
@@ -125,24 +129,22 @@ async function execute(command: Command, target: ZonedInstance, mode: Mode, vers
   const args = options(target, mode);
   const { product } = target;
   switch (verb) {
-    case "start": return { status: await startBackground(target, args, mode) };
-    case "stop": return { status: await stopInstance(target, policy) };
-    case "restart":
-      await stopInstance(target, policy);
-      return { status: await startBackground(target, args, mode) };
+    case "stop": return { status: await stopInstance(target, policy, flags.get("if-generation")) };
+    case "start":
+    case "restart": {
+      if (verb === "restart") await stopInstance(target, policy);
+      const { status, started } = await startBackground(target, args, mode);
+      return { status: { ...status, started } };
+    }
     case "config": {
       const configPath = productConfigPath(target.productRoot);
       const file = flags.get("file");
-      let source = file ? await readFile(file, "utf8") : undefined;
-      let configured;
-      if (action === "save") {
-        configured = await saveSettings({ target, base, source: source!, restart: flags.has("restart"), policy });
-      } else if (source !== undefined) {
-        configured = await validateDeploymentConfig(args, "offline", base, source);
-      } else {
+      let source: string | undefined;
+      if (file) source = await readFile(file, "utf8");
+      else {
         try {
-          configured = await readDeploymentConfig(args, "offline", base);
-          source = await readFile(configPath, "utf8");
+          // 版本、原文和有效值必须来自同一次读取，否则陈旧表单可能拿到新版写入凭据。
+          source = await readConfigSource(configPath, true);
         } catch (error) {
           if (!(error instanceof StartupError && error.reason === "config-unreadable" && errorCode(error.cause) === "ENOENT")) throw error;
           const entries = await readdir(target.productRoot).catch((cause: unknown) => {
@@ -150,15 +152,25 @@ async function execute(command: Command, target: ZonedInstance, mode: Mode, vers
             throw cause;
           });
           if (entries.length) throw error;
-          source = "{}";
-          configured = await validateDeploymentConfig(args, "offline", base, source);
         }
+      }
+      const text = source ?? "{}";
+      // 先按完整文件自身校验；只有家庭配置可按目标区投影，避免拿黄区参数与运行中的红区比较。
+      const projection = source === undefined ? args : ["--root", target.productRoot];
+      let configured = action === "save"
+        ? await saveSettings({ target, base, source: text, restart: flags.has("restart"), policy, expectedRevision: flags.get("expected-revision") })
+        : await validateDeploymentConfig(projection, "offline", base, text);
+      if (action !== "save" && configured.mode === "home" && configured.zone !== target.zone) {
+        configured = await validateDeploymentConfig([...projection, "--zone", target.zone], "offline", base, text);
       }
       const status = await readStatus(target);
       const effective = runtimeValues(configured);
-      const pendingRestart = !flags.has("restart") && Boolean(status.runtime)
+      const pendingRestart = Boolean(status.runtime)
         && (configured.mode !== status.mode || JSON.stringify(effective) !== JSON.stringify(status.runtime));
-      return { status, data: { configured: parseYaml(source!), effective, valid: true, pendingRestart } };
+      return { status, data: {
+        configured: parseYaml(text), effective, valid: true, pendingRestart, configuredMode: configured.mode,
+        mode: status.mode ?? configured.mode, ...(action === "show" ? { configRevision: configRevision(source) } : {}),
+      } };
     }
     case "backup":
     case "restore": {
@@ -177,9 +189,9 @@ async function execute(command: Command, target: ZonedInstance, mode: Mode, vers
       const maintain = async () => {
         if (policy !== "idle") await stopInstance(target, policy);
         return withUnavailableInstance(target, async () => {
-          if (verb === "backup") return backupInstance(target, { output: flags.get("output") });
+          if (verb === "backup") return backupInstance(target, { output: flags.get("output"), offline: true });
           return watermarks ? yellow!.confirmHandoff(target, watermarks)
-            : restoreInstance(target, { input: input!, confirm: true, prepareYellow: yellow?.prepareYellow });
+            : restoreInstance(target, { input: input!, confirm: true, prepareYellow: yellow?.prepareYellow, offline: true });
         });
       };
       const maintenance = await withConfiguration(instance({ product, productRoot: target.productRoot }),
@@ -197,6 +209,15 @@ async function execute(command: Command, target: ZonedInstance, mode: Mode, vers
     }
     default: return { status: await readStatus(target) };
   }
+}
+
+async function stopGroup(targets: ZonedInstance[], policy: StopPolicy) {
+  const states = await Promise.all(targets.map(readStatus));
+  const busy = policy === "idle" && states.some((status) => (status.activeTasks ?? 0) > 0);
+  return Promise.allSettled(targets.map(async (target, index) => {
+    if (busy) throw new CommandError(3, "tasks-active", "仍有任务运行，请使用 --wait 或 --force。");
+    return stopInstance(target, policy, states[index]!.generation);
+  }));
 }
 
 function print(data: Record<string, unknown>, json: boolean) {
@@ -235,14 +256,21 @@ export async function runProductCli({ args, version, start, yellowMaintenance }:
       throw error;
     }
     const configPath = productConfigPath(productRoot);
-    const raw = windows && !command.mode
-      ? await readFile(configPath, "utf8").then((text) => parseYaml(text) as { mode?: Mode }).catch(() => undefined)
-      : undefined;
-    const mode = command.mode ?? (raw?.mode === "home" ? "home" : "company");
+    const raw = windows ? await readConfig(configPath, true).catch(() => undefined) : undefined;
+    const configuredMode = raw?.mode ?? "company";
+    const mode = command.mode ?? configuredMode;
     const zones: Zone[] = command.zone ? [command.zone] : mode === "home" ? ["yellow", "red"] : [windows ? "yellow" : "red"];
+    // 仅保存公司配置不会停止家庭红区，管理范围不能只从待生效配置推断。
+    if (windows && !command.zone && mode === "company" && ["status", "stop", "restart"].includes(verb)) {
+      const red = instance({ product, productRoot, zone: "red" });
+      if (configuredMode === "home" || (await readStatus(red)).supervisorPid) zones.push("red");
+    }
     const targets = (verb === "config" && !command.zone ? zones.slice(0, 1) : zones)
       .map((zone) => instance({ product, productRoot, zone }));
-    if (windows && mode === "company" && zones.includes("red")) invalid("Windows 公司环境仅支持黄区；请选择 --mode home。");
+    if (windows && mode === "company" && command.zone === "red" && !["status", "stop", "config"].includes(verb)) {
+      invalid("Windows 公司环境仅支持黄区；请选择 --mode home。");
+    }
+    if (targets.length > 1 && command.flags.has("if-generation")) invalid("--if-generation 需要通过 --zone 选择单个实例。");
     if (verb === "run" || verb === "__supervise") {
       if (targets.length !== 1) invalid("前台运行需要使用 --zone 选择一个家庭区域。");
       const first = targets[0]!;
@@ -254,10 +282,20 @@ export async function runProductCli({ args, version, start, yellowMaintenance }:
       }, json) : undefined);
       return;
     }
-    const result = await Promise.all(targets.map(async (target) => {
-      const baseResult = { command: verb, product, root: productRoot, zone: target.zone, mode, version, configPath, logs: logs(target) };
+    // 整组操作先检查两区，全部停妥后才能重新启动；退役红区只停不启。
+    const group = targets.length > 1 && (verb === "stop" || verb === "restart");
+    const stopped = group ? await stopGroup(targets, command.policy) : undefined;
+    const result = await Promise.all(targets.map(async (target, index) => {
+      const baseResult = { command: verb, product, root: productRoot, zone: target.zone, mode, configuredMode, version, configPath, logs: logs(target) };
       try {
-        const { status, data } = await execute(command, target, mode, version, base, targets.length > 1, yellowMaintenance);
+        const outcome = stopped?.[index];
+        if (outcome?.status === "rejected") throw outcome.reason;
+        const restart = stopped && verb === "restart" && (mode === "home" || target.zone !== "red");
+        if (restart && stopped.some((one) => one.status === "rejected")) {
+          throw new CommandError(3, "group-stop-failed", "尚未全部停止，未重新启动。");
+        }
+        const { status, data } = outcome && !restart ? { status: outcome.value, data: undefined }
+          : await execute(restart ? { ...command, verb: "start" } : command, target, mode, version, base, targets.length > 1, yellowMaintenance);
         return { exit: 0, value: { ...baseResult, ...await windowsMemory(target, status, base), ...data, ok: true } };
       } catch (error) {
         const failure = commandFailure(inputFailure(error));
@@ -276,7 +314,8 @@ export async function runProductCli({ args, version, start, yellowMaintenance }:
     const exit = result.find((one) => one.exit === 1)?.exit ?? result.find((one) => one.exit !== 0)?.exit ?? 0;
     process.exitCode = exit;
     const values = result.map(({ value }) => value);
-    print(values.length === 1 ? values[0]! : { command: verb, ok: exit === 0, running: values.every((value) => value.running), product, root: productRoot, mode, version, instances: values }, json);
+    const running = values.every((value) => value.running || (verb === "restart" && mode === "company" && windows && value.zone === "red"));
+    print(values.length === 1 ? values[0]! : { command: verb, ok: exit === 0, running, product, root: productRoot, mode, configuredMode, version, instances: values }, json);
   } catch (error) {
     const failure = commandFailure(inputFailure(error));
     process.exitCode = failure.exit;

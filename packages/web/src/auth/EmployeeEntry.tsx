@@ -89,6 +89,8 @@ function EmployeeLoginScreen({
   const retry =
     failure && (!canEdit || normalizedAccount === employeeNumber) ? failure.retry : undefined;
   const connectionError = retry ? failure?.message : undefined;
+  // 名单拒绝时重连同一账号不能解决准入问题；改填账号后仍突出正常提交。
+  const suggestSwitch = Boolean(retry && failure?.admissionDenied);
 
   useEffect(() => {
     // 白名单拒绝后仍停留在同一入口，账号必须能直接改写并重新提交。
@@ -167,8 +169,7 @@ function EmployeeLoginScreen({
                   aria-describedby={
                     canEdit
                       ? [
-                          "employee-id-help",
-                          formatError && "employee-id-error",
+                          formatError ? "employee-id-error" : "employee-id-help",
                           connectionError && "employee-id-connection-error",
                         ]
                           .filter(Boolean)
@@ -190,14 +191,21 @@ function EmployeeLoginScreen({
                     setError("");
                   }}
                 />
-                {canEdit && (
+                {/* 格式错误就地替换帮助，避免重复朗读同一规则和校验时整张表单跳动。 */}
+                {formatError ? (
+                  <p
+                    id="employee-id-error"
+                    role="alert"
+                    className="text-ui-caption text-destructive-surface-foreground"
+                  >
+                    <strong>账号格式不正确。</strong>
+                    {ACCOUNT_FORMAT}
+                  </p>
+                ) : canEdit ? (
                   <p id="employee-id-help" className="text-ui-caption text-foreground-subtle">
                     {ACCOUNT_FORMAT}
                   </p>
-                )}
-                {formatError && (
-                  <EntryError id="employee-id-error">账号格式不正确。{ACCOUNT_FORMAT}</EntryError>
-                )}
+                ) : null}
               </div>
               {error && <EntryError>{error}</EntryError>}
               {connectionError && (
@@ -211,6 +219,7 @@ function EmployeeLoginScreen({
                 <Button
                   ref={submitRef}
                   type="submit"
+                  variant={suggestSwitch ? "outline" : "default"}
                   size="lg"
                   className="h-10 w-full px-6 text-ui-base font-medium aria-disabled:pointer-events-none aria-disabled:opacity-50"
                   disabled={canEdit && (!validEmployeeId || submitting)}
@@ -221,7 +230,7 @@ function EmployeeLoginScreen({
                 {connection && (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant={suggestSwitch ? "default" : "outline"}
                     size="lg"
                     className="w-full"
                     onClick={() => {
@@ -239,7 +248,7 @@ function EmployeeLoginScreen({
           </section>
         </div>
         <footer className="flex shrink-0 flex-col items-center gap-2 text-center text-ui-xs text-foreground-subtle">
-          <p>ZCode</p>
+          <p>AIReq</p>
         </footer>
       </div>
     </main>

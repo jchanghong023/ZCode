@@ -6,7 +6,7 @@ import { ImageIcon, ImageOffIcon } from "lucide-react";
 import { Children, isValidElement } from "react";
 import type { ComponentProps, MouseEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ImagePreviewDialog } from "@/components/ai-elements/image-preview-dialog.js";
+import { TimelineImagePreviewDialog, useRevokePreviewUrl } from "./timeline-image-preview.js";
 import {
   sanitizeImageSourceForLog,
   type ImagePreviewDialogItem,
@@ -160,6 +160,7 @@ export function MarkdownImage({
   const [localImageFailed, setLocalImageFailed] = useState(false);
   const [artifactImageUrl, setArtifactImageUrl] = useState<string | null>(null);
   const [artifactImageFailed, setArtifactImageFailed] = useState(false);
+  const revokePreviewUrl = useRevokePreviewUrl();
   const [previewItems, setPreviewItems] = useState<ImagePreviewDialogItem[]>([]);
   const [previewIndex, setPreviewIndex] = useState(0);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -238,9 +239,9 @@ export function MarkdownImage({
       });
     return () => {
       disposed = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (objectUrl) revokePreviewUrl(objectUrl);
     };
-  }, [artifactRef, readAttachment, sessionId]);
+  }, [artifactRef, readAttachment, revokePreviewUrl, sessionId]);
 
   const displaySrc = artifactRef
     ? artifactImageUrl
@@ -378,7 +379,7 @@ export function MarkdownImage({
           {...props}
         />
       </button>
-      <ImagePreviewDialog
+      <TimelineImagePreviewDialog
         initialIndex={previewIndex}
         items={previewItems}
         onOpenChange={handlePreviewOpenChange}

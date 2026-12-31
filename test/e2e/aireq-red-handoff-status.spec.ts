@@ -1,4 +1,4 @@
-import { rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
@@ -45,8 +45,7 @@ function packetStats(packet: Transfer) {
   return { projectCount: packet.projects.length, count: items.length, documentCount };
 }
 
-async function timestampAfter(scope: Locator, notBefore: number) {
-  const time = scope.locator("time");
+async function timestampAfter(time: Locator, notBefore: number) {
   await expect(time).toHaveCount(1);
   await expect(time).toHaveText(/\d{4}/u);
   const iso = await time.getAttribute("datetime");
@@ -63,6 +62,28 @@ test("红区交接进度显示接收时间、统计与坏包原因，并在新�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(e2eWebOrigin("red"));
   await signIn(page, redAdministrator);
+  // 独立运行时红区尚无目录；与其他交接用例共用沙箱时可能已有接纳记录。
+  const overview = page.getByTestId("aireq-project-progress");
+  await expect(overview.getByRole("button", { name: "本区交接进度" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "本区交接进度" })).toBeHidden();
+  const initial = await progress(page);
+  await expect(initial).toContainText("红区接收");
+  const empty = (await initial.innerText()).includes("尚未收到交接");
+  const exchange = e2ePaths("yellow").exchange;
+  await mkdir(exchange, { recursive: true });
+  const malformed = join(exchange, `aireq-transfer-90000000-${"0".repeat(64)}.json`);
+  await writeFile(malformed, "{", { flag: "wx" });
+  try {
+    await expect(initial).toContainText("红区接收 #90000000 · 接收失败", { timeout: 20_000 });
+    await expect(initial).toContainText("交接包数据格式无效。");
+    if (empty) {
+      await expect(initial).toContainText("尚未接纳交接包");
+      await expect(initial).not.toContainText("最近成功接纳");
+    }
+  } finally {
+    await rm(malformed, { force: true });
+  }
+  await page.keyboard.press("Escape");
   const startedAt = Date.now();
   await prepareRedRequirementBasis(page, project, [ir]);
 
@@ -81,7 +102,7 @@ test("红区交接进度显示接收时间、统计与坏包原因，并在新�
   );
   await expect(status).not.toContainText("发送已确认");
   await expect(status).not.toContainText("待落地项目");
-  const normalTime = await timestampAfter(status, startedAt - 2_000);
+  const normalTime = await timestampAfter(status.locator("time"), startedAt - 2_000);
   const requirementRow = page.getByRole("button", {
     name: `${ir.title} · 查看需求详情`,
     exact: true,
@@ -102,7 +123,11 @@ test("红区交接进度显示接收时间、统计与坏包原因，并在新�
     await expect(status).toContainText("文档数未知");
     await expect(status).not.toContainText("个项目");
     await expect(status).not.toContainText("条需求");
-    const failureTime = await timestampAfter(status, normalTime);
+    const accepted = status.getByText(`最近成功接纳 #${firstSequence}`);
+    await expect(accepted).toBeVisible();
+    await expect(accepted.locator("time")).toHaveAttribute("datetime", new Date(normalTime).toISOString());
+    await expect(status.locator("time")).toHaveCount(2);
+    const failureTime = await timestampAfter(status.locator("time").first(), normalTime);
     // 坏包只报告失败原因，不能移除已接纳的目录和需求。
     await expect(requirementRow).toBeVisible();
 
@@ -121,7 +146,7 @@ test("红区交接进度显示接收时间、统计与坏包原因，并在新�
     await expect(status).toContainText(
       `· ${recoveredStats.projectCount} 个项目 · ${recoveredStats.count} 条需求 · ${recoveredStats.documentCount} 份文档`,
     );
-    await timestampAfter(status, failureTime);
+    await timestampAfter(status.locator("time"), failureTime);
     await expect(status).not.toContainText("接收失败");
     await expect(status).not.toContainText("交接包数据格式无效。");
     await expect(status).not.toContainText("文档数未知");

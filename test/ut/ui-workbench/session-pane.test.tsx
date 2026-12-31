@@ -226,6 +226,33 @@ describe("AIReqSessionPane", () => {
     expect(source.retrySession).not.toHaveBeenCalled();
   });
 
+  it("模型恢复后先绑定预留的讨论；重读期间切换会话不恢复旧订阅", async () => {
+    const { source, box } = await setup();
+    const view = box.ai!.view!;
+    let bound = false;
+    vi.mocked(source.readWorkflow).mockImplementationOnce(async (target) => {
+      bound = target.irId === "IR001";
+      return view;
+    });
+    vi.mocked(source.retrySession).mockImplementation(async () => {
+      if (!bound) throw new Error("会话不存在或当前无法访问，请返回需求重新打开。");
+    });
+    await act(async () => {
+      await props().onBeforeReconnect!(() => true);
+    });
+    expect(source.retrySession).toHaveBeenCalledTimes(1);
+
+    let current = true;
+    vi.mocked(source.readWorkflow).mockImplementationOnce(async () => {
+      current = false;
+      return view;
+    });
+    await act(async () => {
+      await expect(props().onBeforeReconnect!(() => current)).rejects.toThrow("会话已切换");
+    });
+    expect(source.retrySession).toHaveBeenCalledTimes(1);
+  });
+
   it("a failing caller reconnect hook prevents the business retry", async () => {
     const caller = vi.fn(async () => {
       throw new Error("lease failed");

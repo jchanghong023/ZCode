@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import {
   readRoleMemberDirectory,
   requireTestProject,
@@ -30,9 +30,11 @@ import {
   reviewInvocation,
 } from "./proposal-flow.js";
 
-import { submitSTHandoff, syncRequirementToRed } from "./zone-transfer.js";
+import { requireIsolatedRedZoneSync, submitSTHandoff, syncRequirementToRed } from "./zone-transfer.js";
 
 describe("co-creation agents through the public API", () => {
+  beforeEach(requireIsolatedRedZoneSync);
+
   it(
     "isolates native discussion history by zone and IR without requiring Red project membership",
     async () => {
@@ -180,17 +182,15 @@ describe("co-creation agents through the public API", () => {
         expect(srSession.sessionId).not.toBe(irSession.sessionId);
         const otherProject = await tester.read({ ...solution, projectId: other.id });
         expect(otherProject.session).toBeUndefined();
-        if (config.isolatedRedZoneSync) {
-          for (const [client, remote] of [[business, initial], [redBusiness, beforeRole]] as const) {
-            const native = await openNative(client, remote);
-            try {
-              await sendFileTurn(native, fileScopeProbe, fileScopeAbsent);
-              const rows = await sendFileTurn(native, publishPrompt("普通路径.bin"), filePlainReply);
-              expect(rows.some((row) => row.kind === "toolCall" && row.toolName === "publish_file")).toBe(false);
-              expect(publishedFiles(rows)).toEqual([]);
-            } finally {
-              await native.close();
-            }
+        for (const [client, remote] of [[business, initial], [redBusiness, beforeRole]] as const) {
+          const native = await openNative(client, remote);
+          try {
+            await sendFileTurn(native, fileScopeProbe, fileScopeAbsent);
+            const rows = await sendFileTurn(native, publishPrompt("普通路径.bin"), filePlainReply);
+            expect(rows.some((row) => row.kind === "toolCall" && row.toolName === "publish_file")).toBe(false);
+            expect(publishedFiles(rows)).toEqual([]);
+          } finally {
+            await native.close();
           }
         }
         const shared = await openNative(redBusiness, beforeRole);

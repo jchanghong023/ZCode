@@ -17,7 +17,7 @@ import { setFreshTestProjectRepository, takeRequirement } from "./business.js";
 import { connectRedST, connectST, unique } from "./client.js";
 import { config, requireConfig } from "./config.js";
 import { completeBusinessMaterial } from "./proposal-flow.js";
-import { confirmedRequirementBodies } from "./zone-transfer.js";
+import { confirmedRequirementBodies, requireIsolatedRedZoneSync } from "./zone-transfer.js";
 
 const invalidArguments = "操作参数无效，请检查输入并重试。";
 
@@ -237,29 +237,19 @@ describe("ST public AIReq catalogue", () => {
   it(
     "adds finalized document parts from the confirmed snapshot and rejects forged versions",
     async () => {
+      requireIsolatedRedZoneSync();
       const c = await connectST(AIREQ_ROLE_ADMINISTRATOR);
       try {
         const target = await takeRequirement(c, { configuredProject: true });
-        // 写项目配置前必须在本连接重读目录：takeRequirement 可能刚配置好专用项目目录，
-        // 服务端只接受当前页面已加载的项目，CAS 基线也必须取重读后的 revision。
-        const project = requireConfig(
-          (await c.read({ projectId: target.projectId })).view.projects.find(
-            ({ id }) => id === target.projectId,
-          ),
-          "可配置隔离工作目录的专用云龙项目",
+        // 非空旧目录不能切回；只在 takeRequirement 已独占的干净 IR 下新建正文。
+        const workDirectory = requireConfig(
+          target.remote.view.projects.find(({ id }) => id === target.projectId)?.workDirectory,
+          "分条评论验收要求专用项目有共享工作目录",
         );
-        const workDirectory = join(config.workDirectoryRoot, unique("st-document-comment"));
-        await setFreshTestProjectRepository(c, target.projectId, {
-          repositoryUrl: config.repositoryUrl,
-          defaultBranch: config.branch,
-          workDirectory,
-          expectedRevision: project.revision,
-          operationId: unique("st-document-comment-repository"),
-        });
         const content = `# 定版分条验收\n\n${"甲".repeat(6_000)}\n\n${"乙".repeat(6_000)}\n`;
         const file = join(workDirectory, aireqMaterialPath(target.irId, "requirements.md"));
         await mkdir(dirname(file), { recursive: true });
-        await writeFile(file, content, "utf8");
+        await writeFile(file, content, { encoding: "utf8", flag: "wx" });
 
         const list = () => c.call("requirementComments.list", [target.selection]);
         const before = await list();
@@ -307,6 +297,10 @@ describe("ST public AIReq catalogue", () => {
           for (const id of ids) await c.call("requirementComments.delete", [target.selection, id]);
         }
         expect(await list()).toEqual(before);
+        const { view } = await c.read({ projectId: target.projectId });
+        expect(view.projects.find(({ id }) => id === target.projectId)?.workDirectory).toBe(
+          workDirectory,
+        );
       } finally {
         await c.close();
       }
@@ -385,10 +379,7 @@ describe("ST public AIReq catalogue", () => {
     "hands off all projects, unassigned IRs and confirmed requirements snapshots after a same-page reconnect",
     async () => {
       // 操作不能限定项目；连拒绝探测也只允许在整套云龙目录和红区接收端均隔离时发送。
-      requireConfig(
-        config.isolatedRedZoneSync ? true : undefined,
-        "ST_ISOLATED_RED_ZONE_SYNC=1（整个云龙目录和红区接收端均为隔离测试环境）",
-      );
+      requireIsolatedRedZoneSync();
       const clientId = unique("red-zone");
       const pageId = crypto.randomUUID();
       const page = await connectST(AIREQ_ROLE_ADMINISTRATOR, clientId, pageId);

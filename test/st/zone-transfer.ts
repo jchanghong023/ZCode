@@ -9,7 +9,16 @@ import {
   type ProposalTarget,
 } from "./proposal-flow.js";
 
+// 黄区定版成功就会自动交接全目录；用例须在占用夹具、配置项目或写草稿之前检查隔离。
+export function requireIsolatedRedZoneSync() {
+  requireConfig(
+    config.isolatedRedZoneSync ? true : undefined,
+    "ST_ISOLATED_RED_ZONE_SYNC=1（整个云龙目录和红区接收端均为隔离测试环境）",
+  );
+}
+
 export async function submitSTHandoff() {
+  requireIsolatedRedZoneSync();
   const administrator = await connectST(AIREQ_ROLE_ADMINISTRATOR);
   try {
     await administrator.bootstrap();
@@ -81,10 +90,7 @@ export async function syncRequirementToRed(
   red: STClient,
   target: ProposalTarget,
 ) {
-  requireConfig(
-    config.isolatedRedZoneSync ? true : undefined,
-    "ST_ISOLATED_RED_ZONE_SYNC=1（整个云龙目录和红区接收端均为隔离测试环境）",
-  );
+  requireIsolatedRedZoneSync();
   const selection = proposalSelection(target);
   const source = await yellow.read(selection);
   const requirement = getProposal(source, target);

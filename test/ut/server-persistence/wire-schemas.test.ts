@@ -227,6 +227,7 @@ describe("requirement creation / mutation args", () => {
       ...target,
       version: 1,
       path: "docs/areq/x.md",
+      baselineId: "capture-a",
       expected: "abc",
       operationId: "op-1",
     };
@@ -238,6 +239,8 @@ describe("requirement creation / mutation args", () => {
     ok("documents.restore", [{ ...restore, version: Number.MAX_SAFE_INTEGER }]);
     bad("documents.restore", [{ ...restore, operationId: " " }]);
     bad("documents.restore", [{ ...restore, expected: "" }]);
+    bad("documents.restore", [{ ...restore, baselineId: undefined }]);
+    bad("documents.restore", [{ ...restore, baselineId: " " }]);
   });
 
   it("editField enforces field grammar, NUL/length limits on value, format enum and json", () => {

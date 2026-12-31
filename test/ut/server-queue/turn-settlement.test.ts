@@ -190,8 +190,9 @@ it("does not stop before the receipt commits; a retry stops once and returns dra
     expect(returnedTo(followupSubscription.ack.subscriptionId)).toEqual([
       { sourceCommandId: "followup", text: "随后处理附件", attachments: [attachment], conversationQuotes },
     ]);
-    expect(session.rows.filter((row) => row.kind === "userInput").map((row) => row.text)).toEqual([
-      "准备中的任务",
+    expect(session.rows.some((row) => row.kind === "userInput")).toBe(false);
+    expect(session.returnedInputs?.get("actor-1")).toEqual([
+      { sourceCommandId: "main", text: "准备中的任务", attachments: [] },
     ]);
     expect(harness.engine.run).not.toHaveBeenCalled();
   } finally {
@@ -259,6 +260,7 @@ it("projects preflight failure, returns pending inputs, and rejects the old stop
     sourceCommandId: "first",
   });
   expect(session.returnedInputs?.get(harness.actor())?.map((input) => input.text)).toEqual([
+    "第一次尝试",
     "排队补充",
   ]);
 
@@ -280,6 +282,89 @@ it("projects preflight failure, returns pending inputs, and rejects the old stop
   retry.gate.reject(current.controller.signal.reason);
   await vi.waitFor(() => expect(session.activeTurn).toBeNull());
   expect(harness.engine.run).not.toHaveBeenCalled();
+});
+
+it("records only a confirmed pre-admission refusal, not a failed dependency", async () => {
+  const { business } = harness.service as unknown as { business: AIReqNativeBridge };
+  business.prepareNativeInput = () => {
+    throw Object.assign(new Error("当前方案没有定版依据。"), {
+      code: "BUSINESS_RULE_VIOLATION", publicMessage: true,
+    });
+  };
+  const refused = await send("sendText", "basis", { text: "生成方案" });
+  expect(refused).toMatchObject({ status: "rejected", message: "当前方案没有定版依据。" });
+  business.prepareNativeInput = () => { throw new Error("storage unavailable"); };
+  await expect(send("sendText", "basis", { text: "生成方案" })).resolves.toEqual(refused);
+  await expect(send("sendText", "uncertain", { text: "生成方案" })).rejects.toThrow("storage unavailable");
+  const query = await harness.service.queryConversationCommandsV4({
+    ...harness.workspace,
+    commands: ["basis", "uncertain"].map((commandId) => ({ sessionId, commandId })),
+  });
+  expect(query.results.map(({ result }) => result)).toEqual([refused, "unknown"]);
+  expect(session.rows).toEqual([]);
+});
+
+it("accepts a quote alone and returns it if stopped before delivery", async () => {
+  const preparation = holdTurnPreparation();
+  const conversationQuotes = [{ text: "引用正文" }];
+  await expect(send("sendText", "quote", { text: "", conversationQuotes })).resolves.toMatchObject({
+    status: "accepted",
+  });
+  await preparation.entered;
+  const owner = activeTurn();
+  await send("stop", "stop-quote", { expectedForegroundExecutionId: owner.work.foregroundExecutionId });
+  preparation.gate.reject(owner.controller.signal.reason);
+  await vi.waitFor(() => expect(session.activeTurn).toBeNull());
+  expect(session.returnedInputs?.get(harness.actor())).toEqual([
+    { sourceCommandId: "quote", text: "", attachments: [], conversationQuotes },
+  ]);
+});
+
+it("distinguishes an unconfigured model from an inaccessible workspace", async () => {
+  const { business } = harness.service as unknown as { business: AIReqNativeBridge };
+  business.getDiscussionWorkspace = () => ({
+    path: harness.workspace.workspacePath,
+    identity: harness.workspace.workspaceIdentity,
+    directory: harness.root,
+  });
+  const target = { ...harness.workspace, sessionId: "unbound" };
+  await expect(harness.service.subscribeConversationV4(target)).rejects.toThrow(/默认模型不可用.*重试/);
+  await expect(harness.service.subscribeConversationV4({ ...target, workspaceIdentity: "other" }))
+    .rejects.toThrow(/会话不存在/);
+});
+
+it("counts an admitted review while a model write blocks its start", async () => {
+  const { business, production } = harness.service as unknown as {
+    business: AIReqNativeBridge;
+    production: { engine: { models: { refreshSessionModelCatalogue(): Promise<boolean> } } };
+  };
+  business.getDiscussionWorkspace = () => ({
+    path: harness.workspace.workspacePath,
+    identity: harness.workspace.workspaceIdentity,
+    directory: harness.root,
+  });
+  const gate = Promise.withResolvers<boolean>();
+  const entered = Promise.withResolvers<void>();
+  production.engine.models.refreshSessionModelCatalogue = () => {
+    entered.resolve();
+    return gate.promise;
+  };
+  const switching = harness.send(harness.envelope({
+    type: "switchModelConfig", sessionId, commandId: "change-model",
+    payload: { provider: "new-provider", model: "new-model", thought: "high" },
+    baseRevision: session.revision,
+  }));
+  await entered.promise;
+  const pending = review("blocked-review", "评审");
+  harness.service.enqueueDocumentReview(pending.work);
+  expect([...harness.service.activeTaskKeys()]).toHaveLength(1);
+  expect(pending.prepareOmp).not.toHaveBeenCalled();
+  gate.resolve(false);
+  await switching;
+  await pending.entered;
+  pending.gate.reject(new Error("review unavailable"));
+  await vi.waitFor(() => expect([...harness.service.activeTaskKeys()]).toEqual([]));
+  expect(pending.settle).toHaveBeenCalledWith("failed", expect.any(String));
 });
 
 it("settles a review preflight error and projects the report returned by the workflow", async () => {

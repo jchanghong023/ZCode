@@ -282,8 +282,11 @@ export function recordFailure(target: Instance, status: Status) {
   return save(target, "failure", { ...status, failedAt: Date.now() });
 }
 
-export async function stopInstance(target: Instance, policy: StopPolicy) {
+export async function stopInstance(target: Instance, policy: StopPolicy, expectedGeneration?: string) {
   const status = await readStatus(target);
+  if (expectedGeneration && status.supervisorPid && status.generation !== expectedGeneration) {
+    throw new CommandError(3, "generation-changed", "运行代次已变更，请重新查询。");
+  }
   if (!status.supervisorPid || !status.generation) {
     // A lost supervisor must not make an extant writer appear safe to replace.
     await withUnavailableInstance(target, async () => {});

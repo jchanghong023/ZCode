@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { AIReqPresence } from "./presence.js";
+import { readOmpDefaultModel } from "./agent-models.js";
 import { digestValue } from "./content-digest.js";
 import { businessRule } from "./errors.js";
 import { readCloudDragonImage } from "./clouddragon-images.js";
@@ -29,7 +30,6 @@ import {
   type AIReqRequirementFieldEdit,
   type AIReqCreateRequirementInput,
   type AIReqDeleteRequirementInput,
-  type AIReqDocumentCommentPart,
   type AIReqRestoreDocumentInput,
 } from "@zcode/services/aireq";
 import { AIReqNativeBusiness } from "./native-business.js";
@@ -46,7 +46,6 @@ import {
   projectIRRequirementDetails,
   requireCatalogueRequirement,
   requireCloudDragonDomain,
-  requireWorkflowRequirement,
   readCatalogue,
   readWorkbenchCatalogue,
   assertCloudCatalogueCurrent,
@@ -68,16 +67,13 @@ import {
   readRedHandoffStatus,
 } from "./workflow.js";
 import * as prompts from "./personalization.js";
-import { addDocumentCommentPart } from "./document-comment-parts.js";
+import { createRequirementComments } from "./requirement-comments.js";
 import { saveProjectRepository } from "./project-settings.js";
 import {
-  addCloudDragonComment,
   cloudDragonDeleteSupported,
   createCloudDragonRequirement,
   deleteCloudDragonRequirement,
-  deleteCloudDragonComment,
   editCloudDragonRequirement,
-  readCloudDragonComments,
   readCloudDragonEditableFields,
   withCloudDragonDiagnostic,
 } from "./clouddragon.js";
@@ -228,7 +224,7 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
           throw error;
         });
         saveRequirementMutation(actor, operationId, input, result);
-        await invalidateCloudCatalogueAfterEdit();
+        await invalidateCloudCatalogueAfterEdit(result.status === "pending" ? undefined : deletion);
         return result;
       } finally {
         if (key) editingRequirements.delete(key);
@@ -318,35 +314,11 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       const { description } = requireCatalogueRequirement(target, await this.catalogueForPage());
       return readCloudDragonImage(description, source);
     });
-    const commentTarget = async (target: AIReqObjectRef) => {
-      if (this.store.zone === "red") throw businessRule("红区不连接云龙评论。");
-      const catalogue = await this.catalogueForPage();
-      assertCloudCatalogueCurrent(catalogue, target.projectId);
-      const { domain } = requireCatalogueRequirement(target, catalogue);
-      return { ...target, domain };
-    };
-    add("requirementComments.list", async (target: AIReqObjectRef) =>
-      readCloudDragonComments(await commentTarget(target)),
-    );
-    add("requirementComments.add", async (target: AIReqObjectRef, body: string) =>
-      addCloudDragonComment(await commentTarget(target), body),
-    );
-    add(
-      "requirementComments.addDocumentPart",
-      async (target: AIReqObjectRef, part: AIReqDocumentCommentPart) => {
-        const scope = await commentTarget(target);
-        requireDevelopmentAccess(scope.projectId);
-        return addDocumentCommentPart(
-          requireWorkflowRequirement(target),
-          scope,
-          part,
-          addCloudDragonComment,
-        );
-      },
-    );
-    add("requirementComments.delete", async (target: AIReqObjectRef, commentId: string) =>
-      deleteCloudDragonComment(await commentTarget(target), commentId),
-    );
+    const comments = createRequirementComments(() => this.catalogueForPage());
+    add("requirementComments.list", comments.list);
+    add("requirementComments.add", comments.add);
+    add("requirementComments.addDocumentPart", comments.addDocumentPart);
+    add("requirementComments.delete", comments.remove);
     add("handoff.readStatus", () => this.readHandoffStatus());
     add("proposals.acknowledgeBasis", acknowledgeBasis);
     add("teamModels.read", () => {
@@ -368,13 +340,8 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
         const catalogue = page.catalogue;
         if (!catalogue) throw businessRule("当前页面尚未加载云龙目录，请刷新项目后重试全量同步。");
         assertCloudCatalogueCurrent(catalogue);
-        const handoff = this.handoff;
-        // 校验当前云龙可读，但交接仍固定本页已经接纳的范围，不用探测结果偷偷替换它。
-        const sync = readCatalogue(true).then((available) => {
-          if (available.failures.length)
-            throw businessRule("部分云龙项目读取失败，请刷新项目后重试全量同步。");
-          return handoff.manual(catalogue);
-        }).finally(() => {
+        // 从目录探测起即归队列计数，避免排空遗漏已接纳的手动交接。
+        const sync = this.handoff.manual(catalogue).finally(() => {
           syncing.delete(page);
         });
         syncing.set(page, sync);
@@ -397,13 +364,16 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     add("projects.refreshSnapshot", async (target: AIReqWorkflowTarget) =>
       this.workflow(target, await this.catalogueForPage(true)),
     );
-    add("validateDocumentVersion", validateCurrentDocumentVersion);
+    add("validateDocumentVersion", (target: AIReqObjectRef) => {
+      this.assertDocumentTarget(target);
+      return validateCurrentDocumentVersion(target);
+    });
     add("documents.restore", async (input: AIReqRestoreDocumentInput) => {
       requireCatalogueRequirement(input, await this.catalogueForPage());
       requireSolutionAccess(input.projectId);
       const { employeeId, clientId } = currentIdentity()!;
       const key = "document-restore-receipt:" + JSON.stringify([employeeId, clientId, input.operationId]);
-      const digest = digestValue([input.projectId, input.irId, input.version, input.path, input.expected]);
+      const digest = digestValue([input.projectId, input.irId, input.version, input.path, input.baselineId, input.expected]);
       const committed = this.store.get<string>(key);
       if (committed !== undefined) {
         if (committed !== digest) throw businessRule("操作编号不能复用于不同输入，请重新操作。");
@@ -416,11 +386,14 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
     );
     add("retryMaterial", retryWorkflowMaterial);
     add("retrySession", async (selection: AIReqWorkflowTarget, sessionId: string) => {
-      const { session } = this.workflow(selection, await this.catalogueForPage());
+      const { session, view } = this.workflow(selection, await this.catalogueForPage());
       if (session?.sessionId !== sessionId) throw businessRule("会话已切换或不存在。");
-      // 根因：绑定缺失时 getNativeBinding 返回 undefined，丢弃它会把不可重试会话误报成功。
-      if (!this.getNativeBinding(sessionId))
+      if (!this.getNativeBinding(sessionId)) {
+        // 目录可预留会话 ID；缺默认模型时只说明原因，首次绑定仍须通过 readWorkflow。
+        if (!view.cloudCatalogue && this.isPublishedNativeSession(sessionId) && !readOmpDefaultModel())
+          throw businessRule("OMP 默认模型不可用，请检查服务端 OMP 配置后重试。");
         throw businessRule("会话不存在或当前无法访问，请返回需求重新打开。");
+      }
     });
     add(
       "clearDiscussionHistory",
@@ -584,6 +557,11 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
       workspace: readAIReqProjectWorkspace(selection.projectId, catalogue),
     };
   }
+  private assertDocumentTarget(target: AIReqObjectRef): void {
+    const catalogue = (this.currentPage.getStore() ?? this.defaultPage).catalogue;
+    if (this.store.zone === "yellow" && catalogue) assertCloudCatalogueCurrent(catalogue, target);
+  }
+
   private command(action: AIReqCommand, selection: AIReqCommandTarget, revision: number) {
     const identity = currentIdentity()!;
     let key: string;
@@ -607,6 +585,8 @@ export class AIReqService extends AIReqNativeBusiness implements IAIReqService {
         if (prior.digest !== digest) throw businessRule("操作编号已被其他请求使用，请重新操作。");
         return prior.result;
       }
+      if (action.type === "confirmDocumentVersion" || action.type === "reviewDocuments")
+        this.assertDocumentTarget(action);
       if (usesWorkflowRevision && revision !== readWorkflowRevision())
         throw businessRule("需求版本已变化，请重新读取当前版本。");
     } catch (error) {
@@ -743,9 +723,15 @@ export function getConnectionServices(
               if (args.length !== 0) throw businessRule("最近讨论查询不接收参数。");
               if (!page.catalogue) await business.bootstrap(fixed, page);
               const entries = await target.listRecentAIReqDiscussions!();
-              return entries.filter((entry) =>
-                page.catalogue?.details.get(entry.projectId)?.has(entry.irId),
-              );
+              // 原生摘要只决定会话和活动；标题、项目及跳转 PI 必须与本页当前快照一致。
+              const catalogue = page.catalogue!;
+              const names = new Map(catalogue.projects.map(({ id, name }) => [id, name]));
+              return entries.flatMap((entry) => {
+                const ir = catalogue.details.get(entry.projectId)?.get(entry.irId);
+                const projectName = names.get(entry.projectId);
+                if (!ir || projectName === undefined) return [];
+                return { ...entry, projectName, title: ir.name?.trim() ?? "", releaseId: ir.pi?.trim() ?? "" };
+              });
             })();
           }
           return Reflect.apply(value, target, args);

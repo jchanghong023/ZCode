@@ -13,6 +13,7 @@ import { StartupDiagnostics } from "../../../packages/server/src/production/star
 await runProductCli({ args: Bun.argv.slice(2), version: "test-management", start: async (deployment) => {
   const { root, zone } = deployment;
   if (zone === "red" && existsSync(join(deployment.productRoot!, "red-unavailable"))) {
+    while (existsSync(join(deployment.productRoot!, "red-start-gate"))) await Bun.sleep(20);
     throw new Error("red listener unavailable");
   }
   const refusal = join(deployment.productRoot!, "reject-port");
@@ -76,8 +77,12 @@ await runProductCli({ args: Bun.argv.slice(2), version: "test-management", start
     beginDrain: () => {
       draining = true;
       handoff?.pause();
+      // 仅此测试实例暂停停机确认，管理进程超时后由测试释放。
+      const gate = join(root, "drain-gate");
+      while (existsSync(gate)) Bun.sleepSync(10);
     },
     handoff: () => ({ draining, transfer: handoff && readYellowHandoffStatus(store) }),
+    modelProbe: () => ({ checkedAt: "2026-02-01T12:00:00.000Z", available: false, reason: "not-configured" }),
     addresses: [listener.url.href],
   };
 } });

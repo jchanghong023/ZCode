@@ -27,6 +27,7 @@ import type {
   QueueItem,
   SessionPhase,
 } from "@zcode/shared/zcode-protocol-v4";
+import { TimelineImagePreviewHost } from "@/components/ai-elements/timeline-image-preview.js";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -1853,6 +1854,12 @@ function ConversationTimelineImpl({
                   {headerSlot}
                 </div>
               ) : null}
+              <TimelineImagePreviewHost
+                key={JSON.stringify([
+                  rowContext.workspaceIdentity?.trim() || rowContext.workspacePath,
+                  sessionKey,
+                ])}
+              >
               <div
                 ref={virtualHistoryRef}
                 data-v4-timeline-virtual-history="true"
@@ -1928,6 +1935,7 @@ function ConversationTimelineImpl({
                   </TimelineContent>
                 </div>
               ) : null}
+              </TimelineImagePreviewHost>
               {pendingGuides.length > 0 ? (
                 <div
                   data-v4-timeline-content-column="true"

@@ -162,11 +162,18 @@ export function MarkdownDocument({
         );
       },
       pre: ({ children: codeChildren }) => {
-        const codeElement = Children.toArray(codeChildren).find(
-          (child) => isValidElement(child) && child.type === "code",
-        );
-        if (!isValidElement<ComponentProps<"code">>(codeElement)) return null;
-        const code = String(codeElement.props.children ?? "").replace(/\n$/, "");
+        // 只有单一纯文本 code 才是可直接高亮的代码块；普通 HTML pre 保留清洗后的全部内容。
+        const nodes = Children.toArray(codeChildren);
+        const codeElement = nodes[0];
+        if (
+          nodes.length !== 1 ||
+          !isValidElement<ComponentProps<"code">>(codeElement) ||
+          codeElement.type !== "code" ||
+          typeof codeElement.props.children !== "string"
+        ) {
+          return <pre>{codeChildren}</pre>;
+        }
+        const code = codeElement.props.children.replace(/\n$/, "");
         const language =
           /(?:^|\s)language-([^\s]+)/.exec(codeElement.props.className ?? "")?.[1] ?? "text";
         return (

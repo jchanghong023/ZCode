@@ -188,6 +188,19 @@ it("无可定版文档时记录确认版本明确失败", () => {
   expect(empty.materials).toHaveLength(1);
 });
 
+it("黄区含 NUL 的非空正文预检和定版复核均按路径拒绝，历史取件同样拒绝", () => {
+  const group = requirementGroup();
+  const files = [material({ content: "# 需求\n正文\0尾部" })];
+  const draft = { version: { number: 1 }, materials: files, srs: [], directoryIssues: [] };
+  const check = validateDocumentVersion(group, draft);
+  expect(check.issues).toEqual([
+    { kind: "invalid", path: REQUIREMENTS_PATH, reason: expect.stringContaining("NUL") },
+  ]);
+  expect(validateDocumentVersion(group, draft, check.snapshot).issues).toEqual(check.issues);
+  group.documentHistory.push(snapshot(1, files));
+  expect(() => readConfirmedRequirementSnapshot(group)).toThrow("需求正文不可读");
+});
+
 it("取最新定版快照，缺失或不可读的最新正文不回退到旧版", () => {
   const group = requirementGroup({
     documentHistory: [

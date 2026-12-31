@@ -3,6 +3,7 @@ import { accessSync, constants, statfsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Deployment } from "../options.js";
+import type { DefaultModelProbe } from "../omp-models.js";
 import {
   projectStartupFailure,
   reportedStartupFailure,
@@ -30,6 +31,7 @@ export interface Host {
   beginDrain?(): void;
   addresses?: string[];
   handoff?(): unknown;
+  modelProbe?(): DefaultModelProbe | undefined;
 }
 export type StartHost = (deployment: Deployment) => Promise<Host | undefined>;
 
@@ -50,6 +52,7 @@ export interface Status {
   activeTasks?: number;
   memoryBytes?: number | null;
   runtime?: RuntimeValues;
+  modelProbe?: DefaultModelProbe;
   /** 保存配置中的云龙模式；与运行中实时值分开，停机时仍可核对。 */
   configuredCloud?: RuntimeValues["cloud"];
   lastFailure?: string;

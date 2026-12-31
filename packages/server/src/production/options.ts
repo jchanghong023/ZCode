@@ -1,5 +1,6 @@
 import { access, constants, mkdir, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { checkOwnership, overlaps } from "./managed-paths.js";
 import {
   configError,
   type ConfigValues,
@@ -132,6 +133,8 @@ function projectConfig(values: ConfigValues, launchMode: LaunchMode, base: strin
   const local = zone === "yellow";
   if (managed && offline && process.platform === "linux" && (local || home))
     configError(configPath, "Linux 离线版只支持 AIReq 公司红区");
+  if (managed && offline && process.platform === "win32" && !home && !local)
+    configError(configPath, "Windows 公司环境仅支持黄区");
   if (values.useClouddragon && (!local || home))
     configError(configPath, home ? "家庭模式不支持 useClouddragon: true" : "红区不支持 useClouddragon: true");
   if (!home && (values.redApiPort !== undefined || values.redWebPort !== undefined || values.redWorkspace !== undefined))
@@ -195,21 +198,66 @@ async function checkDirectory(path: string, configPath: string, field: string): 
   }
 }
 
-async function validatePaths(deployment: Deployment, launchMode: LaunchMode, base: string) {
+export async function validatePaths(deployment: Deployment, launchMode: LaunchMode, base: string) {
   const { root, productRoot, configPath, exchange, mode, workspace, discussionDirectory } = deployment;
   if (productRoot === undefined) {
     if (launchMode === "offline" && isWithin(await physicalPath(base), await physicalPath(root)))
       configError(configPath, "dataDir 必须位于程序目录之外");
-    return;
+    return workspace;
   }
   const actual = await checkDirectory(root, configPath, "数据目录");
   if (actual !== root) configError(configPath, "分区数据目录不能使用链接");
-  await checkDirectory(workspace, configPath, "workspace");
+  const work = await checkDirectory(workspace, configPath, "workspace");
   if (await checkDirectory(discussionDirectory, configPath, "自由讨论工作目录") !== discussionDirectory)
     configError(configPath, "自由讨论工作目录不能使用链接");
   const physical = await checkDirectory(exchange, configPath, "exchange");
-  if (mode === "home" && launchMode !== "dev" && physical !== exchange)
-    configError(configPath, "家庭 exchange 不能使用链接");
+  if (launchMode === "dev") {
+    const { home, configRoot } = developmentPaths(deployment.developmentRoot!, deployment.zone);
+    if (work !== workspace || physical !== exchange ||
+      await checkDirectory(home, configPath, "开发用户目录") !== home ||
+      await checkDirectory(configRoot, configPath, "开发 OMP 目录") !== configRoot)
+      configError(configPath, "开发沙箱不能使用链接");
+  } else {
+    if (mode === "home" && physical !== exchange) configError(configPath, "家庭 exchange 不能使用链接");
+    checkOwnership(productRoot, deployment.zone, configPath, workspace, exchange);
+    // 维护按根内相对路径替换目录，不能让链接改变其实际归属。
+    if (work !== workspace || physical !== exchange) {
+      checkOwnership(productRoot, deployment.zone, configPath, work, physical);
+      if (work !== workspace && (isWithin(productRoot, work) || isWithin(productRoot, workspace)))
+        configError(configPath, "产品根内 workspace 不能使用链接");
+    }
+  }
+  return work;
+}
+
+async function validateSelection(values: ConfigValues, mode: LaunchMode, base: string, target: ConfigTarget) {
+  const deployment = projectConfig(values, mode, base, target);
+  const work = await validatePaths(deployment, mode, base);
+  if (deployment.mode !== "home") return { deployment, peer: undefined };
+  const zone = deployment.zone === "yellow" ? "red" : "yellow";
+  const peer = projectConfig(values, mode, base, { ...target, zone });
+  const other = await validatePaths(peer, mode, base);
+  if (overlaps(work, other) || overlaps(deployment.workspace, peer.workspace))
+    configError(target.configPath, "家庭 workspace 与 redWorkspace 工作目录重叠");
+  return { deployment, peer };
+}
+
+async function evaluateManaged(values: ConfigValues, mode: LaunchMode, base: string, target: ConfigTarget) {
+  // 必须先校验文件本身，不能让启动参数掩盖平台不支持的区域或另一分区的非法路径。
+  const saved = await validateSelection(values, mode, base, {
+    ...target, mode: undefined, zone: mode === "offline" ? undefined : values.zone ?? target.zone,
+  });
+  if (!target.mode || target.mode === saved.deployment.mode) {
+    if (!target.zone || target.zone === saved.deployment.zone) return saved;
+    if (saved.peer) return { deployment: saved.peer, peer: saved.deployment };
+  }
+  return validateSelection(values, mode, base, target);
+}
+
+export function validateManagedConfig(
+  values: ConfigValues, productRoot: string, zone: Zone, mode: "prod" | "offline" = "prod",
+) {
+  return evaluateManaged(values, mode, productRoot, { productRoot, zone, configPath: productConfigPath(productRoot) });
 }
 
 function warnIgnoredConfig(values: ConfigValues, mode: LaunchMode, configPath: string) {
@@ -233,12 +281,14 @@ export async function loadDeployment(configPath: string, mode: LaunchMode, base:
 
 async function managedTarget(parsed: DeploymentArgs, mode: LaunchMode, base: string): Promise<ConfigTarget> {
   const dev = mode === "dev";
-  const developmentRoot = dev ? resolve(base, ".zcode-runtime/dev") : undefined;
-  // 开发实例从不继承用户的正式产品根，未指定时只使用项目自己的沙箱。
-  const productRoot = await resolveProductRoot(parsed.root ?? (dev ? resolve(base, ".zcode-runtime/dev-config/aireq") : undefined), dev ? undefined : base);
+  // 显式开发根和默认根使用同一隔离布局。旧根顶层可能是正式配置及交接包，不读取、不迁移。
+  const sandbox = dev ? join(await resolveProductRoot(parsed.root ?? base), ".zcode-runtime") : undefined;
+  const configRoot = sandbox ? join(sandbox, "dev-config", "aireq") : parsed.root;
+  const productRoot = await resolveProductRoot(configRoot, dev ? undefined : base);
+  if (dev && productRoot !== configRoot) configError(productRoot, "开发配置目录不能使用链接");
   return {
     productRoot, configPath: productConfigPath(productRoot),
-    developmentRoot: dev && parsed.root ? productRoot : developmentRoot,
+    developmentRoot: sandbox ? join(sandbox, "dev") : undefined,
     zone: parsed.zone, mode: parsed.mode,
   };
 }
@@ -260,15 +310,13 @@ async function readResolved(
     values = await readConfig(target.configPath, true);
   } catch (error) {
     if (!initialize || !(error instanceof StartupError) || error.reason !== "config-unreadable" || errorCode(error.cause) !== "ENOENT") throw error;
-    const deployment = projectConfig(parseConfig("product: aireq\n", target.configPath), mode, base, target);
+    const { deployment } = await validateSelection(parseConfig("product: aireq\n", target.configPath), mode, base, target);
     // 首启选中的公司区域和家庭模式落盘；家庭两区共用一份配置且默认入口为黄区。
     const settings = deployment.mode ? `mode: ${deployment.mode}\nzone: ${deployment.mode === "home" ? "yellow" : deployment.zone}\n` : "";
-    await validatePaths(deployment, mode, base);
     await initializeConfig(target.configPath, `product: aireq\n${settings}`);
     values = await readConfig(target.configPath, true);
   }
-  const deployment = projectConfig(values, mode, base, target);
-  await validatePaths(deployment, mode, base);
+  const { deployment } = await evaluateManaged(values, mode, base, target);
   warnIgnoredConfig(values, mode, target.configPath);
   return deployment;
 }
@@ -289,15 +337,7 @@ async function evaluateCandidate(args: string[], mode: LaunchMode, base: string,
   if (parsed.config) invalidArgs("配置管理只接受产品根，不接受 --config。");
   const target = await managedTarget(parsed, mode, base);
   const values = parseConfig(source, target.configPath);
-  const saved = projectConfig(values, mode, base, { ...target, zone: undefined, mode: undefined });
-  await validatePaths(saved, mode, base);
-  if (saved.mode === "home") {
-    const other = projectConfig(values, mode, base, { ...target, mode: "home", zone: saved.zone === "yellow" ? "red" : "yellow" });
-    await validatePaths(other, mode, base);
-  }
-  const deployment = projectConfig(values, mode, base, target);
-  await validatePaths(deployment, mode, base);
-  return deployment;
+  return (await evaluateManaged(values, mode, base, target)).deployment;
 }
 
 export function validateDeploymentConfig(args: string[], mode: LaunchMode, base: string, source: string): Promise<Deployment> {

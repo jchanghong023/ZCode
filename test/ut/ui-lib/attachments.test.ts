@@ -323,30 +323,27 @@ describe("serializeChatComposerAttachment", () => {
       ),
     ).rejects.toThrow("附件缺少可读取内容");
   });
-  it("inlines text files with bounded truncation notice for huge text", async () => {
-    const small = att({
-      filename: "n.txt",
-      mimeType: "text/plain",
-      sizeBytes: 5,
-      file: new File(["hello"], "n.txt", { type: "text/plain" }),
-    });
-    await expect(serializeChatComposerAttachment(small)).resolves.toMatchObject({
-      kind: "file",
-      textContent: "hello",
-    });
-    const hugeText = "x".repeat(70 * 1024);
-    const huge = att({
-      filename: "big.log",
-      mimeType: "text/plain",
-      sizeBytes: hugeText.length,
-      file: new File([hugeText], "big.log", { type: "text/plain" }),
-    });
-    const out = await serializeChatComposerAttachment(huge);
-    if (out.kind === "file" && "textContent" in out) {
-      expect(out.textContent?.length).toBe(64 * 1024 + "\n\n[内容过长，已截断]".length);
-      expect(out.textContent?.endsWith("[内容过长，已截断]")).toBe(true);
+  it("preserves original text bytes including BOM, invalid UTF-8, empty files and long paste", async () => {
+    const body = "\uFEFF" + "x".repeat(100 * 1024) + "末尾";
+    const raw = Buffer.concat([Buffer.from(body), Buffer.from([0xff])]);
+    for (const [item, bytes] of [
+      [createChatComposerAttachment(new File([raw], "file.log", { type: "text/plain" })), raw],
+      [createClipboardTextComposerAttachment(body), Buffer.from(body)],
+      [createChatComposerAttachment(new File([], "empty.txt")), Buffer.alloc(0)],
+    ] as const) {
+      await expect(serializeChatComposerAttachment(item)).resolves.toMatchObject({
+        kind: "file",
+        sizeBytes: bytes.length,
+        dataBase64: bytes.toString("base64"),
+      });
     }
-    // binary without readable text stays reference-only
+  });
+  it("rejects oversized text before reading and keeps binary metadata-only", async () => {
+    const file = new File(["test"], "huge.txt", { type: "text/plain" });
+    Object.defineProperty(file, "size", { value: LIMIT + 1 });
+    await expect(serializeChatComposerAttachment(createChatComposerAttachment(file))).rejects.toThrow(
+      "proto.payloadTooLarge",
+    );
     const bin = att({
       filename: "a.bin",
       mimeType: "application/octet-stream",
@@ -355,6 +352,7 @@ describe("serializeChatComposerAttachment", () => {
     });
     const binOut = await serializeChatComposerAttachment(bin);
     expect(binOut.kind).toBe("file");
+    expect(binOut).not.toHaveProperty("dataBase64");
     expect("textContent" in binOut ? binOut.textContent : undefined).toBeUndefined();
   });
 });

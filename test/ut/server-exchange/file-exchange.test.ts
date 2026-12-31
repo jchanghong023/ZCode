@@ -17,6 +17,7 @@ import {
   type TransferPackage,
 } from "../../../packages/server/src/aireq/file-exchange.js";
 import * as greene from "../../../packages/server/src/aireq/greene-transfer.js";
+import { HandoffQueue } from "../../../packages/server/src/aireq/handoff-queue.js";
 import { fileTransfer, readYellowHandoffStatus } from "../../../packages/server/src/aireq/handoff-sender.js";
 import { ProductionStore } from "../../../packages/server/src/aireq/production-store.js";
 import type { RequirementListSnapshot } from "../../../packages/server/src/aireq/requirement-list-transfer.js";
@@ -405,6 +406,106 @@ describe("黄区交接包发布", () => {
     expect(readFileSync(firstFile)).toEqual(firstBytes);
   });
 
+  it("排队时较新交接已更新 PI 则拒绝旧页，只有评论不同仍允许手动交接", async () => {
+    const { store } = fixture();
+    const catalogue = (pi: string, detail: string) => ({
+      projects: [{ id: "p1", name: "项目", root: "r", revision: 0, defaultBranch: "main" }],
+      requirements: [],
+      details: new Map([["p1", new Map([["IR1001", source({ pi, comments: [{ id: "c1", detail }] })]])]]),
+      failures: [],
+    });
+    const old = catalogue("PI1", "原评论");
+    const same = catalogue("PI2", "原评论");
+    const latest = catalogue("PI2", "新评论");
+    const queue = new HandoffQueue(store, fileTransfer(store), async () => latest, (page) => ({
+      projects: [{
+        projectId: "p1", projectName: "项目",
+        requirements: [{ source: page.details.get("p1")!.get("IR1001")! }],
+      }],
+    }), () => {});
+    try {
+      queue.observe(old);
+      queue.observe(same);
+      queue.observe(latest);
+      const sent = queue.manual(latest);
+      await expect(queue.manual(old)).rejects.toThrow("较新的完整目录已交接");
+      expect(await sent).toMatchObject({ status: "confirmed", sequence: 1 });
+      await expect(queue.manual(same)).resolves.toMatchObject({ status: "confirmed", sequence: 2 });
+      expect(readNewTransfer(store, undefined, "manual")?.data.projects[0]?.requirements[0]?.source.pi).toBe("PI2");
+
+      const edited = catalogue("PI3", "新评论");
+      queue.observe(edited, latest);
+      await expect(queue.manual(edited)).resolves.toMatchObject({ sequence: 3, status: "confirmed" });
+      await expect(queue.manual(latest)).rejects.toThrow("较新的完整目录已交接");
+      const fork = catalogue("PI2", "旧页编辑");
+      fork.details.get("p1")!.get("IR1001")!.name = "另一页更新标题";
+      queue.observe(fork, latest);
+      await expect(queue.manual(fork)).rejects.toThrow("较新的完整目录已交接");
+      const next = catalogue("PI4", "新评论");
+      queue.observe(next, edited);
+      await expect(queue.manual(next)).resolves.toMatchObject({ sequence: 4, status: "confirmed" });
+    } finally {
+      await queue.stop(false);
+    }
+  });
+
+  it("自动目录检查失败不覆盖确认，恢复后内容相同不重复发包", async () => {
+    const { store } = fixture();
+    const transfer = fileTransfer(store);
+    const empty = { projects: [], requirements: [], details: new Map(), failures: [] };
+    await transfer.publish({ projects: [] });
+    const before = readYellowHandoffStatus(store);
+    const check = async (load: () => Promise<typeof empty>) => {
+      const queue = new HandoffQueue(store, transfer, load, () => ({ projects: [] }), () => {});
+      queue.wake();
+      await queue.stop(false);
+    };
+    await check(async () => { throw new Error("catalogue unavailable"); });
+    expect(readYellowHandoffStatus(store)).toEqual(before);
+    await check(async () => empty);
+    expect(readYellowHandoffStatus(store)).toEqual(before);
+    expect(readdirSync(store.exchange)).toHaveLength(1);
+  });
+
+  it("手动探测至发送只计一次在途，停止时排空原请求，不结清后来定版", async () => {
+    const { store } = fixture();
+    const empty = { projects: [], requirements: [], details: new Map(), failures: [] };
+    const probe = Promise.withResolvers<typeof empty>();
+    const started = Promise.withResolvers<void>();
+    const queue = new HandoffQueue(store, fileTransfer(store), () => {
+      started.resolve();
+      return probe.promise;
+    }, () => ({ projects: [] }), () => {});
+    queue.recordIntent();
+    const send = queue.manual(empty);
+    await started.promise;
+    const drained = queue.stop(false);
+    const active = queue.active;
+    queue.recordIntent();
+    probe.resolve(empty);
+    await drained;
+    expect(active).toBe(1);
+    expect(queue.active).toBe(0);
+    expect(await send).toMatchObject({ status: "confirmed", sequence: 1 });
+    expect(readYellowHandoffStatus(store)).toEqual({ zone: "yellow", status: "pending" });
+  });
+
+  it("手动包已含探测期间的新定版，自动检查结清相同内容且不覆盖更晚的意图", async () => {
+    const { store } = fixture();
+    const transfer = fileTransfer(store);
+    store.set("outgoing-intent", 2);
+    await transfer.publish(snapshot(), { source: "manual", generation: 1 });
+    expect(readYellowHandoffStatus(store)).toMatchObject({ status: "pending" });
+    const automatic = transfer.publish(snapshot(), { source: "automatic", generation: 2 });
+    store.set("outgoing-intent", 3);
+    await expect(automatic).resolves.toMatchObject({ sequence: 1, status: "confirmed" });
+    expect(readYellowHandoffStatus(store)).toMatchObject({ status: "pending" });
+    await expect(transfer.publish(snapshot(), { source: "automatic", generation: 3 }))
+      .resolves.toMatchObject({ sequence: 1, status: "confirmed" });
+    expect(readYellowHandoffStatus(store)).toMatchObject({ sequence: 1, status: "confirmed" });
+    expect(readdirSync(store.exchange)).toHaveLength(1);
+  });
+
   it("自动检查内容未变化时跳过，手动发送不跳过", async () => {
     const { root, store } = fixture("yellow");
     const transfer = fileTransfer(store);
@@ -477,8 +578,10 @@ describe("黄区交接包发布", () => {
     const { store } = fixture("yellow");
     const transfer = fileTransfer(store);
     await transfer.publish(snapshot(), { generation: 1 });
-    store.set("outgoing-recovery-floor", 9);
+    store.set("outgoing-recovery-floor", 1);
     expect(readYellowHandoffStatus(store)).toEqual({ zone: "yellow", status: "pending" });
+    await expect(transfer.publish(snapshot(), { source: "automatic", generation: 1 }))
+      .resolves.toMatchObject({ sequence: 2, status: "confirmed" });
   });
 
   it("已结束交接包只保留最近五份文件，回执和未决包不清理", async () => {
@@ -526,7 +629,7 @@ describe("黄区交接包发布", () => {
     expect(readdirSync(store.exchange)).toEqual([]);
   });
 
-  it("公司提交缺少日志检查点时，即使收件目录有原包也保留未决原因", async () => {
+  it("公司提交缺少日志检查点时保留未知回执，文件仅留最近五份，不按收件目录确认", async () => {
     const { root, store } = fixture();
     const company = { executable: join(root, "isolated-tool"), logPath: join(root, "isolated-log") };
     const submit = vi.spyOn(greene, "submitGreeneTransfer");
@@ -537,8 +640,10 @@ describe("黄区交接包发布", () => {
       });
       const transfer = fileTransfer(store, company);
       await transfer.publish(snapshot(), { generation: 1 });
-      await transfer.publish(snapshot(), { source: "automatic" });
-      expect(submit).toHaveBeenCalledTimes(2);
+      const outbox = join(store.root, "handoff-outgoing");
+      for (let index = 0; index < 5; index++) await transfer.publish(snapshot(), { source: "automatic" });
+      expect(submit).toHaveBeenCalledTimes(6);
+      expect(readdirSync(outbox).map((name) => Number(name.split("-")[2])).sort()).toEqual([2, 3, 4, 5, 6]);
       expect(store.get("outgoing-receipt:1")).toMatchObject({ status: "unknown", reason: "receipt-timeout" });
       expect(store.get("outgoing-covered")).toBeUndefined();
     } finally {

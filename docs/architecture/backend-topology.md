@@ -42,7 +42,8 @@ AIReq 网页 (/) → @zcode/client → 同源 /ws 二进制 Channel RPC
 
 ```text
 run | start | status | stop | restart | version | logs
-config show | validate [--file <YAML>] | save --file <YAML> [--restart [--wait|--force]]
+config show | config validate [--file <YAML>] | config save --file <YAML> [--expected-revision <版本>] [--restart [--wait|--force]]
+stop [--if-generation <代次>] [--wait|--force]
 backup [--output <目录>] | restore --input <目录> --confirm | doctor [--output <文件>]
 restore --sent-watermark <N> --received-watermark <N> --next-sequence <N>
 通用选择: [--root <产品根>] [--zone yellow|red] [--mode company|home] [--json]
@@ -67,7 +68,8 @@ restore --sent-watermark <N> --received-watermark <N> --next-sequence <N>
 - `config show`：读取保存的配置并投影当前有效值，附带运行状态与是否 `pendingRestart`（运行中且有效值与实际运行值不同）；不把未重启的修改当成已生效。`config validate [--file <YAML>]`：校验当前或候选完整 YAML，不写入；`config save --file <YAML>`：保存前对将使用的监听地址做实际端口预检，通过后校验并原子替换根内配置（权限与路径约束同启动），不覆盖非法候选，也不自动重启；已运行实例沿用原 host/port 时跳过该区预检。`config save --file <YAML> --restart [--wait|--force]`：在端口预检与保存后按原运行集停止、替换并重启（变更 `mode` 时按新模式的适用区启动；仅在没有任何带监督进程的运行实例时只保存）；候选启动失败会报告真实失败，恢复原配置并尝试恢复原运行实例，回滚失败返回执行失败并报告原因。端口被占用返回冲突（退出码 3）且不覆盖原配置，非法监听地址返回输入错误（2）；预检只代表当时可绑定，不保证保存与重启之间端口仍无人占用。`--wait`／`--force` 仅在带 `--restart` 时可用于处理在途任务，二者互斥；不带 `--restart` 时只保存，需要时另行重启使配置生效。
 - `backup [--output <目录>]`：手动备份，不带 `--output` 时写入 `<产品根>/backups/<product>[-<zone>]-<时间>-<标识>`；自定义输出只能位于产品根外或产品根 `backups/` 下，输出已存在返回冲突。备份内容是停止写入后的同一代产品持久数据：配置、数据库与配对回滚日志、团队会话、附件、发布副本、位于根内的工作目录、AIReq 的离线云龙库、交接待投递／接纳状态与恢复状态；清单记录 `format`、`product`、`zone`、创建时间、文件大小与 SHA-256、排除项和跳过的链接。**排除**日志、缓存、既有备份、家庭 `exchange` 文件、外部传输工具与日志、根外工作目录／项目／共享文档、OMP 原生配置与个人历史。家庭模式备份必须指定 `--zone`，且维护锁要求另一区也先停止。
 - `restore --input <目录> --confirm`：要求备份清单与目标产品或区域一致、所有文件摘要和大小校验通过，先在目标文件系统暂存再原子换入；目标已有数据必须显式 `--confirm`；失败回退原数据。错误产品／区域／格式、损坏或缺失文件、链接或未登记文件均拒绝；不会自动重放业务写命令。`restore --sent-watermark <N> --received-watermark <N> --next-sequence <N>`（不带 `--input`）仅用于 AIReq 黄区：恢复后的黄区带发送暂停标记，必须先人工核对红区显示的已接收水位，再确认 `--sent-watermark`（不得低于本地高水位）、`--received-watermark` 和更高的 `--next-sequence`；确认后清除暂停并设置新的下一发送序号，不建立红区回传链路，也不复用旧编号。黄区恢复命令只在嵌入对应能力的 Windows AIReq 构建可用；Linux 成品固定红区，不适用黄区恢复核对。
-- `doctor [--output <文件>]`：导出一份 JSON 诊断包，默认写入 `<产品根>/diagnostics/diagnostics-<时间>-<标识>.json`；家庭模式指定 `--output` 时须同时指定 `--zone`。内容含产品、版本、导出时间、系统与 Bun 版本、状态摘要、配置摘要、依赖检查（工作区、交换目录、交接工具／日志、云龙、SDK、模型）以及近期启动诊断和服务日志的受控字段；不导出凭据、业务正文或原始日志正文。配置损坏或后台已停止时仍导出可得字段并标明缺失原因。诊断包不替代业务回执或现场重新验证。
+- `doctor [--output <文件>]`：导出 JSON 诊断包。路径、当前依赖检查与历史日志的区别见[运维说明](../operations.md#日志启动诊断与诊断包)。`modelProbe` 由运行中的 SDK 宿主给出最近探测结果及时间；诊断不发起模型请求，不用旧日志认定当前状态。
+- `config show` 的 `configRevision` 可用于附条件保存。在一组管理操作中，`started` 区分本次新启动和复用已有实例，按 `generation` 限定停止目标，避免回退时中断其他代次。Windows 批量查询和停止包含正在运行但不再属于保存配置的区域。
 
 ### Windows 安装程序与管理程序
 

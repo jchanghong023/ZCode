@@ -158,6 +158,7 @@ describe("AIReqMaterialsPane", () => {
           },
         ],
         documentRestore: {
+          baselineId: "capture-a",
           sessionId: "sess-1",
           capturedAt: "2026-11-12T08:00:00Z",
           files: [{ path: DOC_PATH, sha256: "sha-current", size: 12 }],
@@ -274,6 +275,7 @@ describe("AIReqMaterialsPane", () => {
           },
         ],
         documentRestore: {
+          baselineId: "capture-a",
           sessionId: "sess-1",
           capturedAt: "2026-11-12T08:00:00Z",
           files: [{ path: DOC_PATH, sha256: "sha-current", size: 12 }],
@@ -297,6 +299,33 @@ describe("AIReqMaterialsPane", () => {
     expect(document.body.textContent).toContain("V3");
   });
 
+  it("同一路径和摘要换成另一轮基线时关闭旧确认，不代替用户接受新目标", async () => {
+    const snapshot = (baselineId: string) => viewWith({}, {
+      documentVersion: { number: 4 },
+      documentHistory: [{
+        number: 3,
+        confirmation: { employeeId: "s87654321", confirmedAt: "2026-11-10T08:00:00Z" },
+        materials: [makeMaterial({ sha256: "sha-v3", content: "旧版正文" })],
+        srs: [],
+      }],
+      documentRestore: {
+        baselineId, sessionId: "sess-1", capturedAt: "2026-11-12T08:00:00Z",
+        files: [{ path: DOC_PATH, sha256: "sha-current", size: 12 }],
+      },
+    });
+    const { props, rerender, source, pane } = setup({ view: snapshot("first") });
+    await flush(4);
+    await click(buttonByLabel(document.body, "对照旧版并恢复"));
+    await click(document.querySelector("[data-testid='restore-submit']") as HTMLButtonElement);
+    expect(document.querySelector("[role='alertdialog']")).not.toBeNull();
+    rerender(withAIReq(source, pane(snapshot("next"))));
+    await flush(3);
+    expect(document.querySelector("[role='alertdialog']")).toBeNull();
+    expect(document.querySelector("[data-testid='document-restore']")).toBeNull();
+    expect(props.restoreDocument).not.toHaveBeenCalled();
+    expect(buttonByLabel(document.body, "对照旧版并恢复")).toBeTruthy();
+  });
+
   it("returns focus to the restore entry after closing the comparison panel", async () => {
     const view = viewWith(
       {},
@@ -311,6 +340,7 @@ describe("AIReqMaterialsPane", () => {
           },
         ],
         documentRestore: {
+          baselineId: "capture-a",
           sessionId: "sess-1",
           capturedAt: "2026-11-12T08:00:00Z",
           files: [{ path: DOC_PATH, sha256: "sha-current", size: 12 }],
@@ -347,6 +377,7 @@ describe("AIReqMaterialsPane", () => {
           },
         ],
         documentRestore: {
+          baselineId: "capture-a",
           sessionId: "sess-1",
           capturedAt: "2026-11-12T08:00:00Z",
           files: [{ path: DOC_PATH, sha256: "sha-current", size: 12 }],

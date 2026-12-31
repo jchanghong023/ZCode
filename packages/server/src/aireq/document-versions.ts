@@ -103,6 +103,12 @@ export function recordConfirmedVersion(
   return true;
 }
 
+// NUL 是合法 UTF-8，但交接不接受；黄区签字前和取定版快照时必须执行同一检查。
+export function requirementBodyIssue(content: string): string | undefined {
+  if (!content.trim()) return "文件无效或正文为空。";
+  if (content.includes("\0")) return "需求正文含 NUL 字符，请移除后重新检查。";
+}
+
 /** 交接只读取最近一次确有正式正文的定版快照，不从当前文件取草稿。 */
 export function readConfirmedRequirementSnapshot(
   requirement: RequirementGroup,
@@ -114,7 +120,7 @@ export function readConfirmedRequirementSnapshot(
   );
   if (!document || document.content === undefined || document.error || !document.valid)
     throw businessRule(document?.error ?? `无法读取定版材料 ${requirement.documentPath}。`);
-  if (!document.content.trim() || document.content.includes("\0"))
+  if (requirementBodyIssue(document.content))
     throw businessRule("该定版版本的需求正文不可读，请刷新后核对。");
   return {
     markdown: document.content,

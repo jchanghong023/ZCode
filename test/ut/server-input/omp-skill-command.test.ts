@@ -642,7 +642,10 @@ describe("OmpInputDispatch.steer", () => {
         dispatch.observe({ type: "message_start", message });
       return true;
     };
-    await dispatch.prompt({ prompt: "相同" }, undefined, stored);
+    const delivered = vi.fn();
+    await dispatch.prompt({ prompt: "相同" }, delivered, stored);
+    expect(delivered).toHaveBeenCalledTimes(1);
+    expect(delivered.mock.calls[0]?.[0]).toBe(foreground);
     const manager = {
       getSessionFile: () => "file",
       getHeader: () => ({ id: "native" }),

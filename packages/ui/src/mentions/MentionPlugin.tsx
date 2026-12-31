@@ -16,6 +16,7 @@ import {
   KEY_ESCAPE_COMMAND,
   KEY_TAB_COMMAND,
 } from "lexical";
+import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useZCodeIntl } from "../i18n/IntlProvider.js";
 import { HISTORY_NAVIGATION_UPDATE_TAG } from "../lib/editorUpdateTags.js";
 import {
@@ -288,9 +289,12 @@ export function MentionPlugin({
                   {item.label}
                 </span>
                 {/* subtlest 仅 40% 混合，不满足菜单浮层上次级文字 ≥4.5:1；描述升到 subtle 层级。 */}
-                <span className="min-w-0 truncate text-ui-xs text-foreground-subtle">
-                  {item.description}
-                </span>
+                {/* 保留单行候选密度，长说明无需先插入技能就能核对。 */}
+                <ControlHintTooltip title={item.description} triggerClassName="shrink">
+                  <span className="min-w-0 truncate text-ui-xs text-foreground-subtle">
+                    {item.description}
+                  </span>
+                </ControlHintTooltip>
               </span>
             ) : item.category === "sessions" ? (
               <ContextMentionOptionContent item={item} workspacePath={workspacePath} />
@@ -434,14 +438,18 @@ export function MentionPlugin({
         const tokenStart =
           snapshotRange?.start ??
           selectionState.cursorOffset - activeMentionTrigger.query.length - 1;
+        // 快照边界用于判断光标是否仍在查询内，连续中文正文也可能落在这个范围。
+        // 从原查询末端只替换能与所选候选对上的后缀，移回词中选取也不重复插入。
+        const queryEnd = tokenStart + activeMentionTrigger.query.length + 1;
         const tokenEnd =
-          snapshotRange?.end ??
-          selectionState.cursorOffset +
-            getActivePromptInputTokenTailLength(
-              activeMentionTrigger,
-              selectionState.textAfterCursor,
-              [item.label, item.value, item.markdown],
-            );
+          queryEnd +
+          getActivePromptInputTokenTailLength(
+            activeMentionTrigger,
+            queryEnd === selectionState.cursorOffset
+              ? selectionState.textAfterCursor
+              : selectionState.text.slice(queryEnd),
+            [item.label, item.value, item.markdown],
+          );
         selectionState.selection.setTextNodeRange(
           selectionState.node,
           tokenStart,

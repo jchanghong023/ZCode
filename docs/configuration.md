@@ -12,7 +12,7 @@
 | OMP 原生环境 | `OMP_CONFIG_ROOT` | 按 OMP 原生规则 | 外部原生配置与个人历史，不接入团队会话，不是产品根；备份时另行安排 |
 
 - 产品根不能与程序目录、`OMP_CONFIG_ROOT` 或 OMP 原生默认目录重叠；用于正式部署的根不能通过目录链接指向别处，区数据目录、自由讨论目录和家庭交换目录同样不能是链接。
-- 开发启动不继承 `AIREQ_CONFIG_ROOT`，默认使用仓库内开发沙箱；传 `--root` 时把该目录作为开发配置和沙箱位置。
+- 开发启动不继承 `AIREQ_CONFIG_ROOT`，默认使用仓库内开发沙箱；传 `--root` 时仅用该目录下的 `.zcode-runtime/dev-config/aireq/` 和 `.zcode-runtime/dev/`，不共用顶层正式配置、项目工作区或交换目录。
 - `OMP_SDK_ZIP`、`OMP_SDK_SHA256` 和 `VIDAIMOCK_BIN` 只影响源码开发／构建时的 SDK 与模型替身选择；发布成品内嵌 SDK。`OMP_CONFIG_ROOT` 与 `OMP_PROFILE` 沿用 OMP 原生规则，模型与凭据由 OMP 管理，不写进产品配置或本文环境变量表。
 - 网页头像构建变量 `VITE_AIREQ_EMPLOYEE_AVATAR_URL_TEMPLATE` 可在构建前通过 `.env.local` 配置，未配置时显示通用头像。
 
@@ -43,6 +43,8 @@ AIReq 读取产品根内的严格 UTF-8 YAML 配置 `aireq.yaml`，不叠加环�
 配置校验失败（非法 YAML、重复键、锚点/别名、未知字段、端口冲突、禁用字段或路径重叠）时不会覆盖原配置，也不会以默认值启动。管理入口区分已保存的期望值与实际运行值；运行中的实例需要重启才生效。
 
 修改配置使用 `aireq config validate --file <候选 YAML>` 与 `config save --file <候选 YAML> [--restart [--wait|--force]]`：保存前对将使用的监听地址做实际端口预检（端口被占用返回冲突 `3`，不覆盖原配置；已运行实例沿用原地址时跳过该区检查；预检通过不保证稍后仍空闲）。普通保存只原子替换根内配置，不自动重启；带 `--restart` 时按原运行集停止、替换并重启（切换 `mode` 时按新模式的适用区启动），有在途任务时须选 `--wait` 或 `--force`。候选启动失败会报告真实失败，恢复原配置并尝试恢复原运行实例。GUI 的「保存并重启」调用同一规则。
+
+同时使用多个管理入口时，可从 `config show --json` 取得 `configRevision`，用 `config save --file <候选 YAML> --expected-revision <读取时版本>` 提交。若配置已被改动，命令返回冲突，不覆盖他人设置。保存并重启失败时，原文件与原先实际运行的参数分别恢复，尚未生效的设置不会因此提前启用。
 
 ## 家庭双区
 

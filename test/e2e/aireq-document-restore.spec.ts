@@ -1,5 +1,6 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { e2eWebOrigin } from "./runtime.ts";
 import { expect, test, type Page } from "@playwright/test";
 import {
   configureDiscussionWorkspace,
@@ -7,6 +8,7 @@ import {
   discussionWorkDirectory,
   openDiscussion,
   openProject,
+  prepareRedRequirementBasis,
   redAdministrator,
   showAllProjectRequirements,
   signIn,
@@ -190,4 +192,46 @@ test("停止后到确认期间文件另有修改：提示重新核对且不允�
   await expect(restore.getByTestId("restore-current")).toContainText("期间另有修改");
   await expect(restore.getByText("文件已有后续修改，请重新核对。", { exact: true })).toBeVisible();
   await expect(restore.getByTestId("restore-submit")).toBeDisabled();
+
+  // 新目录的文件即使是同一 IR 的草稿，也不能使用上一目录的恢复凭据。
+  const next = discussionWorkDirectory("yellow", `${project}-restore-switch`);
+  const nextFile = join(next, "docs", "areq", otherIr.id, "requirements.md");
+  await mkdir(dirname(nextFile), { recursive: true });
+  await writeFile(nextFile, "# 新目录的草稿\n");
+  await discussionControls(page, "需求").back.click();
+  try {
+    await configureDiscussionWorkspace(page, "yellow", project, next);
+    await page.goto("/");
+    await openProject(page, project);
+    await openDiscussion(page, "需求", otherIr);
+    await expect(documentPane(page).getByRole("heading", { name: "新目录的草稿" })).toBeVisible();
+    await expect(restoreTrigger(page)).toHaveCount(0);
+  } finally {
+    await page.goto("/");
+    await configureDiscussionWorkspace(page, "yellow", project);
+  }
+});
+
+test("家庭红区保存黄区工作目录会被拒绝，黄区草稿保持原样", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWorkbench(page);
+  const work = discussionWorkDirectory("yellow", project);
+  const file = join(work, requirementPath);
+  await mkdir(dirname(file), { recursive: true });
+  const draft = "# 黄区独立草稿\n";
+  await writeFile(file, draft);
+  await page.goto(e2eWebOrigin("red"));
+  await signIn(page, redAdministrator);
+  await prepareRedRequirementBasis(page, project, []);
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const settings = page.getByTestId("aireq-settings");
+  await settings.getByRole("button", { name: "项目配置", exact: true }).click();
+  await settings.getByRole("textbox", { name: "搜索项目", exact: true }).fill(project);
+  const card = settings.getByRole("article").filter({ has: page.getByRole("heading", { name: project, exact: true }) });
+  await card.getByRole("button", { name: "编辑配置", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "编辑项目配置", exact: true });
+  await form.getByRole("textbox", { name: "工作目录", exact: true }).fill(work);
+  await form.getByRole("button", { name: "保存配置", exact: true }).click();
+  await expect(form.getByRole("alert")).toContainText("另一区");
+  expect(await readFile(file, "utf8")).toBe(draft);
 });

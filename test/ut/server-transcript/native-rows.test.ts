@@ -168,6 +168,22 @@ describe("ompToolInput 文件工具", () => {
     expect(out.truncated).toBe(true);
   });
 
+  it("edit 保留 4096 字符后的差异，脱敏掩盖差异或超预算时只投影路径", () => {
+    const prefix = "line\n".repeat(900);
+    const perFileResults = [
+      { path: "a.txt", oldText: `${prefix}old`, newText: `${prefix}new` },
+      { path: "b.txt", oldText: "token=one", newText: "token=two" },
+      { path: "c.txt", oldText: "旧".repeat(9000), newText: "新" },
+    ];
+    expect(ompToolInput("edit", {}, { personal: true }, { perFileResults }, true)).toEqual({
+      changes: {
+        "a.txt": { oldText: `${prefix}old`, newText: `${prefix}new` },
+        "b.txt": {},
+        "c.txt": {},
+      },
+    });
+  });
+
   it("read 目录结果标记 entryType，非个人模式下行外 resolvedPath 不投影", () => {
     expect(
       ompToolInput(

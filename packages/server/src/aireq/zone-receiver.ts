@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AIReqHandoffStatus } from "@zcode/services/aireq";
 import { createServiceLogger, diagnosticError } from "@zcode/services/logger";
 import { digestValue } from "./content-digest.js";
@@ -14,7 +15,6 @@ import {
   type PendingTransfer,
   type AcceptedTransfer,
   type ReceivedCatalogue,
-  type TransferPackage,
 } from "./file-exchange.js";
 import type { TransferSource } from "./requirement-list-transfer.js";
 import { syncProjectNames } from "./project-settings.js";
@@ -25,14 +25,24 @@ import type { RequirementGroup, WorkflowState } from "./workflow-state.js";
 const logger = createServiceLogger("aireq.exchange");
 const receiveFailureKey = "red-handoff-failure";
 
-type Received = ReceivedCatalogue & { acceptedAt?: number; documentCount?: number; count?: number };
+type Received = ReceivedCatalogue & {
+  acceptedAt?: number;
+  documentCount?: number;
+  count?: number;
+  basisConflicts?: AIReqHandoffStatus["basisConflicts"];
+};
 type ReceiveFailure = { reason: string; updatedAt: number; sequence?: number };
 type RedHandoffSource = Pick<ProductionStore, "get" | "entries">;
 
 function redHandoffStatus(store: RedHandoffSource, catalogue: Received | undefined): AIReqHandoffStatus {
   const failure = store.get<ReceiveFailure>(receiveFailureKey);
-  const pendingProjects = [...new Set(store.entries<{ projectId: string }>(sharedPublicationPrefix)
-    .map(([, { projectId }]) => projectId))].sort();
+  const reasons = new Map<string, Set<string>>();
+  for (const [, { projectId, reason }] of store.entries<{ projectId: string; reason?: string }>(sharedPublicationPrefix)) {
+    const project = reasons.get(projectId) ?? new Set<string>();
+    if (reason) project.add(reason);
+    reasons.set(projectId, project);
+  }
+  const pendingProjects = [...reasons.keys()].sort();
   return {
     zone: "red",
     status: failure ? "failed" : catalogue ? pendingProjects.length ? "accepted" : "landed" : "idle",
@@ -45,6 +55,11 @@ function redHandoffStatus(store: RedHandoffSource, catalogue: Received | undefin
     } : {}),
     reason: failure?.reason ?? (pendingProjects.length ? "部分项目的正式需求尚未投递完成，请检查工作目录和投递诊断。" : undefined),
     pendingProjects,
+    pendingProjectReasons: Object.fromEntries(pendingProjects.map((id) =>
+      [id, [...reasons.get(id)!].join("；") || "等待投递正式需求正文。"])),
+    acceptedSequence: catalogue?.sequence,
+    acceptedAt: catalogue?.acceptedAt,
+    basisConflicts: catalogue?.basisConflicts ?? [],
   };
 }
 
@@ -56,6 +71,7 @@ export function readPersistedRedHandoffStatus(store: RedHandoffSource): AIReqHan
 interface WorkflowOwner {
   current(): WorkflowState;
   install(next: WorkflowState): void;
+  isLanded(row: RequirementGroup): boolean;
   queueShared(store: ProductionStore, row: RequirementGroup, sequence: number): void;
   restore(store: ProductionStore, source: TransferSource): void;
   notify(): void;
@@ -82,16 +98,37 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
   let pending: PendingTransfer | undefined;
   let imported = new Map<string, string>();
   let projection: AIReqCatalogue | undefined;
+  let draining = false;
 
-  function updateImported(packet: TransferPackage | undefined): void {
+  function updateImported(packet: AcceptedTransfer, state: WorkflowState): void {
     imported = new Map();
-    if (!packet) return;
     for (const project of packet.data.projects) {
       for (const item of project.requirements) {
         const body = confirmedRequirementBody(item, packet.data.format);
         if (body?.markdown.trim())
           imported.set(`${project.id}\u0000${item.source.businessNo}`, body.markdown);
       }
+    }
+    restoreConflicts(packet, state);
+  }
+
+  function restoreConflicts(packet: AcceptedTransfer, state: WorkflowState): void {
+    if (!received?.basisConflicts?.length) return;
+    // 原包中的冲突正文不得作为重投来源，也不能从可能已被编辑的项目文件反推。
+    const retained = new Map(packet.retained?.map(({ projectId, irId, markdown }) =>
+      [`${projectId}\u0000${irId}`, markdown]));
+    for (const { projectId, irId } of received.basisConflicts)
+      imported.delete(`${projectId}\u0000${irId}`);
+    for (const row of state.requirements) {
+      const key = `${row.projectId}\u0000${row.id}`;
+      const markdown = retained.get(key);
+      if (!row.redBasis?.active || markdown === undefined || imported.has(key)) continue;
+      if (createHash("sha256").update(markdown).digest("hex") === row.redBasis.sha256)
+        imported.set(key, markdown);
+      else
+        logger.warn(undefined, "Retained requirement digest mismatch", {
+          operation: "receive", stage: "restore-conflict", sequence: packet.data.sequence,
+        });
     }
   }
 
@@ -102,13 +139,20 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
     merged: RedSnapshotMerge,
   ): void {
     const { sequence } = packet.data;
-    const { next, changedDocuments, withdrawnDocuments, basisChanged } = merged;
+    const { next, changedDocuments, withdrawnDocuments, basisChanged, basisConflicts } = merged;
+    // 新编号是一次补投机会。即使目录和依据均未变，也必须核实实际文件，不能只看落地回执。
+    const deliveries = new Set(changedDocuments);
+    for (const row of next.requirements) {
+      if (row.redBasis?.active && !deliveries.has(row) && !owner.isLanded(row))
+        deliveries.add(row);
+    }
     const catalogue = catalogueFromTransfer(packet);
     const unchanged = received && !basisChanged &&
       digestValue(catalogue.projects) === digestValue(received.projects);
     const accepted: Received = {
       ...catalogue,
       acceptedAt: Date.now(),
+      basisConflicts,
       count: catalogue.projects.reduce((total, project) => total + project.requirements.length, 0),
       documentCount: next.requirements.filter((row) => row.redBasis?.active).length,
     };
@@ -116,15 +160,18 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
       store.db.transaction(() => {
         store.set("received-catalogue", accepted);
         store.db.run("DELETE FROM records WHERE name=?", [receiveFailureKey]);
-        if (unchanged) return;
-        store.set("workflow", next);
-        for (const row of changedDocuments) owner.queueShared(store, row, sequence);
+        if (!unchanged) store.set("workflow", next);
+        for (const row of deliveries) owner.queueShared(store, row, sequence);
         for (const row of withdrawnDocuments)
           store.db.run("DELETE FROM records WHERE name=?", [sharedPublicationPrefix + JSON.stringify([row.projectId, row.id])]);
       })();
     });
     received = accepted;
-    updateImported(packet);
+    updateImported(packet, next);
+    if (basisConflicts.length)
+      logger.warn(undefined, "Transfer retained conflicting requirement bases", {
+        operation: "receive", source, sequence, stage: "merge", basisConflicts,
+      });
     logger.info(undefined, "Transfer package accepted", {
       operation: "receive", source, sequence, stage: "accepted", documentCount: accepted.documentCount,
     });
@@ -163,7 +210,7 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
           : readAcceptedTransfer(store, source);
         if (sourceAtWatermark?.data.sequence === received?.sequence && sourceAtWatermark && received &&
             (sourceAtWatermark.sourceDigest ?? sourceAtWatermark.digest) === received.digest)
-          updateImported(sourceAtWatermark);
+          updateImported(sourceAtWatermark, owner.current());
         projection = projectionForRed(received, owner.current());
         syncProjectNames(projection.projects);
         // 若只留下完整接纳文件且没有已提交事务，恢复同样的包而非重新读收件目录。
@@ -180,9 +227,12 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
       });
       if (packet) {
         sequence = packet.data.sequence;
-        // 业务冲突在暂存前拦截，不能让一个无法接纳的包阻塞重启后的恢复。
         const merged = receiveStep(source, "merge", packet.data.sequence, () => mergeRedSnapshot(owner.current(), packet));
-        pending = stageTransfer(store, packet, source);
+        const retained = merged.basisConflicts.flatMap(({ projectId, irId }) => {
+          const markdown = imported.get(`${projectId}\u0000${irId}`);
+          return markdown === undefined ? [] : [{ projectId, irId, markdown }];
+        });
+        pending = stageTransfer(store, packet, source, retained);
         commit(store, pending, source, merged);
         finishPending(store, source);
       }
@@ -215,9 +265,14 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
     status(store: ProductionStore): AIReqHandoffStatus {
       return redHandoffStatus(store, received ?? store.get<Received>("received-catalogue"));
     },
+    drain(): void {
+      // 停轮询不等于排空。排空后即使启动时未能建立投影，普通读取也不能重试接收、写库或补投。
+      draining = true;
+    },
     start(store: ProductionStore): () => void {
       if (store.zone !== "red") throw new Error("只有红区可接收交接包。");
       const receive = () => {
+        if (draining) return;
         try {
           synchronize(store, "automatic");
         } catch {
@@ -232,6 +287,7 @@ export function createRedZoneReceiver(owner: WorkflowOwner) {
     },
     async read(store: ProductionStore, explicitRefresh: boolean): Promise<AIReqCatalogue> {
       if (!explicitRefresh && projection) return projection;
+      if (draining) throw businessRule("服务正在停止，无法刷新红区交接目录。");
       try {
         return synchronize(store, explicitRefresh ? "manual" : "automatic");
       } catch (error) {

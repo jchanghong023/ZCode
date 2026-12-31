@@ -2,6 +2,7 @@
 import { act } from "react";
 import { beforeAll, expect, it, vi } from "bun:test";
 import { ConversationRowView } from "../../../packages/ui/src/v4/ConversationRowView.js";
+import { TimelineImagePreviewHost } from "../../../packages/ui/src/components/ai-elements/timeline-image-preview.js";
 import type {
   ConversationAttachmentReadParams,
   ConversationTransport,
@@ -117,6 +118,53 @@ it("abandons stale thumbnail reads on reader replacement and revokes the display
     unmount();
     expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:new-thumbnail");
   } finally {
+    create.mockRestore();
+    revoke.mockRestore();
+  }
+});
+
+it("keeps the original image through reader replacement and row eviction until the dialog closes", async () => {
+  const row = user({
+    attachments: [{ ref: "photo", fileName: "photo.png", mime: "image/png", bytes: 1 }],
+  });
+  const create = vi.spyOn(URL, "createObjectURL")
+    .mockReturnValueOnce("blob:original")
+    .mockReturnValueOnce("blob:reconnected");
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const tree = (visible: boolean) => (
+    <TimelineImagePreviewHost>
+      {visible && (
+        <ConversationRowView
+          row={row}
+          context={makeContext({
+            readAttachment: async () => ({ bytes: Uint8Array.of(1), mediaType: "image/png" }),
+          })}
+        />
+      )}
+    </TimelineImagePreviewHost>
+  );
+  const { container, rerender, unmount } = renderWith(tree(true));
+  try {
+    await until(() =>
+      expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:original"),
+    );
+    await click(container.querySelector('[aria-label="打开图片预览"]')!);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const image = dialog.querySelector("img")!;
+    expect(image.getAttribute("src")).toBe("blob:original");
+    rerender(wrap(tree(true)));
+    await until(() =>
+      expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:reconnected"),
+    );
+    rerender(wrap(tree(false)));
+    expect(image.isConnected).toBe(true);
+    expect(image.getAttribute("src")).toBe("blob:original");
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:reconnected");
+    await click(buttonByLabel(dialog, "关闭"));
+    expect(image.isConnected).toBe(false);
+    expect(revoke).toHaveBeenLastCalledWith("blob:original");
+  } finally {
+    unmount();
     create.mockRestore();
     revoke.mockRestore();
   }

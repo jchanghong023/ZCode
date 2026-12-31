@@ -32,7 +32,7 @@ async function compile(directory: string, output: string, args: string[]) {
 
 async function sdkFixture(directory: string) {
   const output = join(directory, "payload fixture.exe");
-  await compile(directory, output, [fixtureSource]);
+  await compile(directory, output, ["/reference:System.Web.Extensions.dll", fixtureSource]);
   return output;
 }
 
@@ -121,6 +121,12 @@ it.skipIf(!windows)("protects active tasks and restores old programs, config and
     await expect(readFile(join(app, "sdk-check-output.txt"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(state("red"), "utf8")).toBe("1.0.0");
     expect(await first(install, "install", "--root", root, "--mode", "home")).toMatchObject({ exit: 3, stdout: { code: "already-installed" } });
+    const pending = `${userConfig}profile: pending\n`;
+    await writeFile(config, pending);
+    expect(await upgraded(newer, "upgrade", "--force")).toMatchObject({ exit: 3, stdout: { code: "pending-restart" } });
+    expect(await readFile(config, "utf8")).toBe(pending);
+    expect(await readFile(state("yellow"), "utf8")).toBe("1.0.0");
+    expect(await readFile(state("red"), "utf8")).toBe("1.0.0");
     await writeFile(config, userConfig);
     await writeFile(join(root, "busy"), "active tasks");
     expect(await upgraded(newer, "upgrade")).toMatchObject({ exit: 3, stdout: { code: "stop-conflict" } });
@@ -132,13 +138,18 @@ it.skipIf(!windows)("protects active tasks and restores old programs, config and
     expect(await readFile(state("red"), "utf8")).toBe("1.0.0");
     await rm(join(root, "busy-red"));
     await rm(state("red"));
-    expect(await failure(bad, "upgrade")).toMatchObject({
-      exit: 1, stdout: { code: "start-failed", stage: "start-installed-product", target: app, details: { result: { instances: [{ zone: "red", exitCode: 1 }] } } },
+    await writeFile(join(root, "concurrent-save"), "");
+    expect(await failure(bad, "upgrade", "--wait")).toMatchObject({
+      exit: 1, stdout: { code: "start-failed", stage: "start-installed-product", target: app, details: { result: { instances: [
+        { zone: "yellow", started: true }, { zone: "red", exitCode: 1 },
+      ] } } },
     });
     expect(await readFile(state("yellow"), "utf8")).toBe("1.0.0");
     await expect(readFile(state("red"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(config, "utf8")).toBe(userConfig);
     expect(await readFile(join(app, "behavior.txt"), "utf8")).toBe("1.0.0");
+    expect(await readFile(join(root, "blocked-saves"), "utf8")).toBe("wait\nstart-partial-failure\nwait\nstart-1.0.0\n");
+    await rm(join(root, "concurrent-save"));
     expect(await upgraded(newer, "upgrade", "--wait")).toMatchObject({ exit: 0, stdout: { installedVersion: "1.2.0", code: "upgraded" } });
     await rm(join(app, "aireq-manager.exe"));
     expect(await upgraded(newer, "repair")).toMatchObject({ exit: 0, stdout: { installedVersion: "1.2.0", code: "repaired" } });
@@ -151,6 +162,97 @@ it.skipIf(!windows)("protects active tasks and restores old programs, config and
     expect(await readFile(config, "utf8")).toBe(userConfig);
   } finally { await rm(sandbox, { recursive: true, force: true }); }
 }, 20_000);
+
+it.skipIf(!windows)("leaves accepted work and unrelated generations intact after a partial startup failure", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "aireq candidate rollback "));
+  try {
+    const fixture = await sdkFixture(sandbox);
+    const installer = await bundle(sandbox, fixture, "2.1.0", "partial-failure");
+    const recovery = join(sandbox, "recovery");
+    await mkdir(recovery);
+    const repaired = await bundle(recovery, fixture, "2.1.0");
+    const { output } = await transactionHarness(sandbox, "2.1.0");
+    for (const scenario of ["busy", "replaced", "foreign"]) {
+      const directory = join(sandbox, scenario);
+      const root = join(directory, "data");
+      await mkdir(root, { recursive: true });
+      await writeFile(join(root, "aireq.yaml"), "mode: home\n");
+      await writeFile(join(root, "scenario"), scenario);
+      const result = await invoke(directory, output, directory, installer, "install", "--root", root);
+      expect(result).toMatchObject({ exit: 1, stdout: { code: "rollback-failed", details: {
+        rollbackStage: scenario === "foreign" ? "exit-failed-candidate" : "stop-failed-candidate",
+      } } });
+      expect(await readFile(join(root, "state-yellow"), "utf8")).toBe(scenario === "busy" ? "partial-failure" : "another-generation");
+      expect(await readFile(join(directory, "setup.log"), "utf8")).toContain(
+        scenario === "busy" ? "active tasks" : scenario === "foreign" ? "still running" : "generation changed",
+      );
+      await expect(readFile(join(directory, "registered-setup-version"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await invoke(directory, output, directory, repaired, "status")).toMatchObject({
+        exit: 3, stdout: { code: "incomplete-installation" },
+      });
+      if (scenario === "busy") {
+        expect(await invoke(directory, output, directory, repaired, "repair")).toMatchObject({
+          exit: 3, stdout: { code: "stop-conflict" },
+        });
+        await rm(join(root, "busy"));
+        expect(await invoke(directory, output, directory, repaired, "repair")).toMatchObject({
+          exit: 0, stdout: { installed: true, mode: "home", details: { ready: true } },
+        });
+        expect(await readFile(join(root, "state-red"), "utf8")).toBe("2.1.0");
+        expect(await readFile(join(directory, "registered-setup-version"), "utf8")).toBe("2.1.0");
+      }
+    }
+  } finally { await rm(sandbox, { recursive: true, force: true }); }
+}, 15_000);
+
+it.skipIf(!windows)("follows saved mode after repair and protects a still-running red region pending a company switch", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "aireq mode switch "));
+  try {
+    const installer = await bundle(sandbox, await sdkFixture(sandbox), "2.2.0");
+    const { run } = await transactionHarness(sandbox, "2.2.0");
+    const root = join(sandbox, "data");
+    const config = join(root, "aireq.yaml");
+    expect(await run(installer, "install", "--root", root)).toMatchObject({ exit: 0 });
+    await writeFile(config, "mode: home\n");
+    await writeFile(join(root, "legacy"), "no configuredMode");
+    expect(await run(installer, "status")).toMatchObject({ exit: 0, stdout: { mode: "home" } });
+    expect(await run(installer, "repair")).toMatchObject({ exit: 3, stdout: { code: "pending-restart" } });
+    expect(await readFile(join(root, "running-mode"), "utf8")).toBe("company");
+    await rm(join(root, "state-yellow"));
+    expect(await run(installer, "repair")).toMatchObject({ exit: 0, stdout: { mode: "home" } });
+    await rm(join(root, "legacy"));
+    expect(await readFile(join(root, "state-red"), "utf8")).toBe("2.2.0");
+    await writeFile(config, "mode: company\n");
+    expect(await run(installer, "repair")).toMatchObject({ exit: 3, stdout: { code: "pending-restart" } });
+    expect(await readFile(join(root, "state-red"), "utf8")).toBe("2.2.0");
+    expect(await run(installer, "uninstall", "--force")).toMatchObject({ exit: 3, stdout: { code: "pending-restart" } });
+    expect(await readFile(join(root, "running-mode"), "utf8")).toBe("home");
+    expect(await readFile(join(root, "state-yellow"), "utf8")).toBe("2.2.0");
+    expect(await readFile(join(root, "state-red"), "utf8")).toBe("2.2.0");
+    expect(await readFile(config, "utf8")).toBe("mode: company\n");
+    await writeFile(config, "mode: home\nprofile: pending\n");
+    expect(await run(installer, "uninstall")).toMatchObject({ exit: 3, stdout: { code: "pending-restart" } });
+    await writeFile(config, "mode: home\n");
+    await writeFile(join(root, "busy-red"), "active");
+    expect(await run(installer, "uninstall")).toMatchObject({ exit: 3, stdout: { code: "stop-conflict" } });
+    expect(await readFile(join(root, "state-red"), "utf8")).toBe("2.2.0");
+    await rm(join(root, "busy-red"));
+    await writeFile(join(root, "concurrent-save"), "");
+    await writeFile(join(sandbox, "block-uninstall"), "");
+    expect(await run(installer, "uninstall", "--wait")).toMatchObject({ exit: 1, stdout: { stage: "remove-registration" } });
+    expect(await readFile(join(root, "blocked-saves"), "utf8")).toBe("wait\nstart-2.2.0\nstart-2.2.0\n");
+    expect(await readFile(config, "utf8")).toBe("mode: home\n");
+    expect(await readFile(join(root, "state-yellow"), "utf8")).toBe("2.2.0");
+    expect(await readFile(join(root, "state-red"), "utf8")).toBe("2.2.0");
+    await rm(join(sandbox, "block-uninstall"));
+    await rm(join(root, "concurrent-save"));
+    await rm(join(root, "state-red"));
+    await rm(join(root, "state-yellow"));
+    await writeFile(config, "invalid");
+    expect(await run(installer, "uninstall")).toMatchObject({ exit: 0 });
+    expect(await readFile(config, "utf8")).toBe("invalid");
+  } finally { await rm(sandbox, { recursive: true, force: true }); }
+}, 15_000);
 
 it.skipIf(!windows)("cleans known owned data without traversing a directory junction or deleting a workspace", async () => {
   const sandbox = await mkdtemp(join(tmpdir(), "aireq setup purge "));
@@ -181,7 +283,28 @@ it.skipIf(!windows)("cleans known owned data without traversing a directory junc
     await rm(config);
     expect(await run(installer, "uninstall", "--purge-data")).toMatchObject({ exit: 3, stdout: { code: "unowned-data-root" } });
     expect(await readFile(join(logs, "retired.log"), "utf8")).toBe("product log");
+    const protectedFolder = join(logs, "project");
+    const project = join(protectedFolder, "notes.txt");
+    await mkdir(protectedFolder);
+    await writeFile(project, "user notes");
+    for (const unsafe of ["invalid", "mode: company\nworkspace: yellow/logs/project", "mode: home\nredWorkspace: yellow/logs/project"]) {
+      await writeFile(config, unsafe);
+      expect(await run(installer, "uninstall", "--purge-data")).toMatchObject({
+        exit: 3, stdout: { code: "unowned-data-root", stage: "check-purge-ownership" },
+      });
+      expect(await readFile(project, "utf8")).toBe("user notes");
+      expect(await readFile(join(root, "state-yellow"), "utf8")).toBe("2.0.0");
+    }
     await writeFile(config, configBytes);
+    await writeFile(join(root, "runtime-yellow"), protectedFolder);
+    expect(await run(installer, "uninstall", "--purge-data")).toMatchObject({ exit: 3, stdout: { code: "unowned-data-root" } });
+    expect(await readFile(project, "utf8")).toBe("user notes");
+    await rm(join(root, "runtime-yellow"));
+    await rm(protectedFolder, { recursive: true });
+    const index = ["", "-journal", "-wal", "-shm"].map((suffix) => join(root, `project-directories.sqlite${suffix}`));
+    for (const path of index) await writeFile(path, "product index");
+    const separate = join(root, "project-directories.sqlite.archive");
+    await writeFile(separate, "external archive");
     const programs = join(sandbox, "Programs");
     const maintenanceHost = join(programs, "aireq", "app", ".setup-maintenance.exe");
     await copyFile(output, maintenanceHost);
@@ -189,7 +312,8 @@ it.skipIf(!windows)("cleans known owned data without traversing a directory junc
       exit: 0, stdout: { installed: false, details: { dataPurged: true } },
     });
     await expect.poll(() => readdir(programs), { timeout: 3000 }).toEqual([]);
-    for (const removed of [config, join(root, "yellow", "aireq.sqlite"), join(logs, "retired.log")])
+    expect(await readFile(separate, "utf8")).toBe("external archive");
+    for (const removed of [config, ...index, join(root, "yellow", "aireq.sqlite"), join(logs, "retired.log")])
       await expect(readFile(removed)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(readdir(discussion)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(join(workspace, "user project.txt"), "utf8")).toBe("mine");

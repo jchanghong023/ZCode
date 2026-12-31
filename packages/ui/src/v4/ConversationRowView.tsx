@@ -53,7 +53,10 @@ import type {
 import { isMarkdownAttachment } from "@zcode/shared/zcode-protocol-v4";
 import { AssistantPreviewCards } from "@/AssistantPreviewCards.js";
 import { Attachment, AttachmentPreview } from "@/components/ai-elements/attachments.js";
-import { ImagePreviewDialog } from "@/components/ai-elements/image-preview-dialog.js";
+import {
+  TimelineImagePreviewDialog,
+  useRevokePreviewUrl,
+} from "@/components/ai-elements/timeline-image-preview.js";
 import {
   ChatMediaAttachmentPreviewDialog,
   type ChatMediaAttachmentPreviewTarget,
@@ -300,6 +303,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   readMarkdownAttachment?: ConversationRowRenderContext["readMarkdownAttachment"];
 }) {
   const { intl } = useZCodeIntl();
+  const revokePreviewUrl = useRevokePreviewUrl();
   const [previewIndex, setPreviewIndex] = useState(0);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [failedRefs, setFailedRefs] = useState<ReadonlySet<string>>(() => new Set());
@@ -379,11 +383,11 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   const releaseThumbnailResources = useCallback(() => {
     for (const controller of thumbnailControllersRef.current.values()) controller.abort();
     thumbnailControllersRef.current.clear();
-    for (const url of thumbnailObjectUrlsRef.current.values()) URL.revokeObjectURL(url);
+    for (const url of thumbnailObjectUrlsRef.current.values()) revokePreviewUrl(url);
     thumbnailObjectUrlsRef.current.clear();
     thumbnailUrlsRef.current.clear();
     setThumbnailUrls(new Map());
-  }, []);
+  }, [revokePreviewUrl]);
 
   useEffect(() => () => releaseThumbnailResources(), [releaseThumbnailResources]);
   const previewOpenLabel = intl.formatMessage({
@@ -409,7 +413,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
         const isLocalUrl = "url" in result;
         const previousUrl = thumbnailObjectUrlsRef.current.get(ref);
         if (!isLocalUrl && previousUrl) {
-          URL.revokeObjectURL(previousUrl);
+          revokePreviewUrl(previousUrl);
           thumbnailObjectUrlsRef.current.delete(ref);
         }
         const url = isLocalUrl
@@ -434,7 +438,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
         }
       }
     },
-    [readAttachment, sessionId, setFailedRef],
+    [readAttachment, revokePreviewUrl, sessionId, setFailedRef],
   );
 
   useEffect(() => {
@@ -483,7 +487,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
           } else {
             const previousUrl = currentObjectUrls.get(ref);
             if (previousUrl) {
-              URL.revokeObjectURL(previousUrl);
+              revokePreviewUrl(previousUrl);
               currentObjectUrls.delete(ref);
             }
             url = URL.createObjectURL(
@@ -518,6 +522,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     entityId,
     readAttachment,
     releaseThumbnailResources,
+    revokePreviewUrl,
     rowId,
     sessionId,
     setFailedRef,
@@ -526,9 +531,9 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   // ── sent video 预览读取：staging 语义原样保留 ──
   const releaseVideoPreviewUrl = useCallback(() => {
     if (!videoPreviewUrlRef.current) return;
-    URL.revokeObjectURL(videoPreviewUrlRef.current);
+    revokePreviewUrl(videoPreviewUrlRef.current);
     videoPreviewUrlRef.current = null;
-  }, []);
+  }, [revokePreviewUrl]);
 
   const cancelVideoPreviewRead = useCallback(() => {
     videoPreviewRequestRef.current += 1;
@@ -796,7 +801,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
         loading={textLoading}
         error={textError}
       />
-      <ImagePreviewDialog
+      <TimelineImagePreviewDialog
         initialIndex={previewIndex}
         items={previewItems}
         onActiveIndexChange={selectPreviewItem}

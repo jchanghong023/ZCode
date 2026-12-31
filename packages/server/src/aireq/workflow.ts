@@ -8,7 +8,6 @@ import {
   type AIReqCommand,
   type AIReqCommandTarget,
   type AIReqDiscussionAgent,
-  type AIReqFileVersion,
   type AIReqObjectRef,
   type AIReqOperationReceipt,
   type AIReqProjectRole,
@@ -83,7 +82,7 @@ import {
 import { validateDocumentVersion } from "./document-validation.js";
 import type { DocumentReviewRun } from "./document-review.js";
 import { createDocumentWorkflowActions, type WorkflowActionDiagnostic } from "./workflow-document-actions.js";
-import { changedMaterials, readManagedMaterialDigests, restoreMaterial } from "./document-restore.js";
+import { captureMaterialTurn, completedMaterialChanges, restoreMaterial, type MaterialTurn } from "./document-restore.js";
 
 let state: WorkflowState = {
   revision: 0,
@@ -188,10 +187,12 @@ const redZone = createRedZoneReceiver({
     state = next;
   },
   queueShared: queueSharedPublication,
+  isLanded: (row) => readCurrentRequirementBasis(row)?.landed === true,
   restore: publishQueuedRedInputs,
   notify: () => workflowChanges.fire(),
 });
 export const startRedZoneImport = redZone.start;
+export const drainRedZoneImport = redZone.drain;
 
 export function readRedHandoffStatus(): AIReqHandoffStatus {
   return redZone.status(productionStore());
@@ -268,7 +269,7 @@ export function readImportedProjectRequirementIds(projectId: string): string[] {
   for (const item of state.requirements) {
     if (
       item.projectId === projectId &&
-      redZone.readImportedRequirement(projectId, item.id) !== undefined
+      item.redBasis?.active
     )
       ids.push(item.id);
   }
@@ -283,7 +284,7 @@ let priorLandingFailures: Set<string> | undefined;
 
 function publishQueuedRedInputs(store: ProductionStore, source: TransferSource = "automatic") {
   if (store.zone !== "red") return;
-  type QueuedDocument = AIReqObjectRef & { sequence?: number };
+  type QueuedDocument = AIReqObjectRef & { sequence?: number; reason?: string };
   let entries: [string, QueuedDocument][];
   try {
     entries = store.entries<QueuedDocument>(sharedPublicationPrefix);
@@ -299,6 +300,7 @@ function publishQueuedRedInputs(store: ProductionStore, source: TransferSource =
   }
   const landed = new Map<number | undefined, number>();
   const settled: string[] = [];
+  const pending = new Map<string, QueuedDocument>();
   let requirements: RequirementGroup[] | undefined;
   let failures: Set<string> | undefined;
   // 校验队列仍指向当前依据，目录无配置或来源暂不可读时保留待办。
@@ -308,15 +310,27 @@ function publishQueuedRedInputs(store: ProductionStore, source: TransferSource =
     const index = rows.get(key);
     const row = index === undefined ? undefined : state.requirements[index];
     const basis = row?.redBasis;
+    const defer = (reason: string) => {
+      if (target.reason !== reason) pending.set(key, { ...target, reason });
+    };
     let stage = "resolve-directory";
     let directoryError: unknown;
     try {
-      if (!basis?.active || !redZone.includesRequirement(target.projectId, target.irId)) continue;
+      if (!basis?.active || !row || index === undefined || !redZone.includesRequirement(target.projectId, target.irId)) {
+        defer("暂无已接纳的正式需求依据。");
+        continue;
+      }
       const project = readProjectSetting(target.projectId);
       const directory = project?.storageDirectory;
-      if (!directory || index === undefined || !row) continue;
+      if (!directory) {
+        defer(project?.workDirectory ? "项目工作目录与另一区重叠，请重新配置。" : "尚未配置项目工作目录。");
+        continue;
+      }
       const content = redZone.readImportedRequirement(target.projectId, target.irId);
-      if (content === undefined) continue;
+      if (content === undefined) {
+        defer("已接纳的需求正文暂不可用。");
+        continue;
+      }
       const documents = projectDocumentDirectory(directory, project?.workDirectory, (error) => {
         directoryError = error;
       });
@@ -334,6 +348,9 @@ function publishQueuedRedInputs(store: ProductionStore, source: TransferSource =
       landed.set(sequence, (landed.get(sequence) ?? 0) + 1);
     } catch (error) {
       const failure = { sequence, stage, error: projectFileDiagnostic(directoryError ?? error) };
+      defer(stage === "verify-document" ? "落地正文核验失败，请检查正式需求文件。"
+        : stage === "write-document" ? "需求正文写入失败，请检查目标文件及写入权限。"
+        : "项目工作目录不可访问或已变化，请核对配置。");
       const signature = JSON.stringify(failure);
       if (failures?.has(signature)) continue;
       (failures ??= new Set()).add(signature);
@@ -345,12 +362,18 @@ function publishQueuedRedInputs(store: ProductionStore, source: TransferSource =
     }
   }
   priorLandingFailures = failures;
-  if (!requirements) return;
-  // 成功校验的落地依据与出队一次提交，进程中断后仍可幂等重投同一正文。
-  commitWorkflowState({ ...state, revision: state.revision + 1, requirements }, () => {
+  if (!requirements && !pending.size) return;
+  // 成功校验的落地依据与出队一次提交；失败只在原因变化时更新队列并通知。
+  const saveQueue = () => {
+    for (const [key, target] of pending) store.set(sharedPublicationPrefix + key, target);
     for (const key of settled)
       store.db.run("DELETE FROM records WHERE name=?", [sharedPublicationPrefix + key]);
-  });
+  };
+  if (requirements) commitWorkflowState({ ...state, revision: state.revision + 1, requirements }, saveQueue);
+  else {
+    store.db.transaction(saveQueue)();
+    workflowChanges.fire();
+  }
   for (const [sequence, documentCount] of landed) {
     exchangeLog.info(undefined, "Transfer documents landed", {
       operation: "land", source, sequence, stage: "landed", documentCount,
@@ -404,8 +427,9 @@ function readCurrentRequirementBasis(row: RequirementGroup): AIReqRequirementBas
 
 export function requireLandedSolutionBasis(target: AIReqObjectRef): void {
   if (productionStore().zone !== "red") return;
-  const issue = requirementBasisIssue(readCurrentRequirementBasis(requireWorkflowRequirement(target)), false);
-  if (issue) throw businessRule(issue);
+  const basis = readCurrentRequirementBasis(requireWorkflowRequirement(target));
+  const issue = requirementBasisIssue(basis, false);
+  if (issue) throw businessRule(issue, basis ? "AIREQ_BASIS_NOT_LANDED" : "AIREQ_BASIS_MISSING");
 }
 
 export function acknowledgeBasis(input: AIReqAcknowledgeBasisInput): AIReqRequirementBasis {
@@ -461,11 +485,11 @@ export function acknowledgeBasis(input: AIReqAcknowledgeBasisInput): AIReqRequir
   return result;
 }
 
-export function beginManagedMaterialTurn(target: AIReqObjectRef, phase: AIReqDiscussionAgent) {
+export function beginManagedMaterialTurn(target: AIReqObjectRef, phase: AIReqDiscussionAgent): MaterialTurn | undefined {
   const group = requireWorkflowRequirement(target);
   // 新回合开始即作废上轮基线，不能在助手改稿期间恢复。
   if (group.documentRestore) updateRestoreTarget(target, (row) => { delete row.documentRestore; });
-  return readManagedMaterialDigests(group, phase);
+  return captureMaterialTurn(group, phase);
 }
 
 function updateRestoreTarget(
@@ -485,15 +509,11 @@ export function recordDocumentRestoreBaseline(
   target: AIReqObjectRef,
   phase: AIReqDiscussionAgent,
   sessionId: string,
-  before: readonly AIReqFileVersion[],
+  before: MaterialTurn,
 ): boolean {
-  const group = requireWorkflowRequirement(target);
-  if (group.sessions.find((ref) => ref.phase === phase)?.sessionId !== sessionId) return false;
-  const files = changedMaterials(group, phase, before);
-  if (!files?.length) return false;
-  updateRestoreTarget(target, (row) => {
-    row.documentRestore = { sessionId, capturedAt: new Date().toISOString(), files };
-  });
+  const baseline = completedMaterialChanges(requireWorkflowRequirement(target), phase, sessionId, before);
+  if (!baseline) return false;
+  updateRestoreTarget(target, (row) => { row.documentRestore = baseline; });
   return true;
 }
 
@@ -684,9 +704,7 @@ export function readWorkflowState(
     ...projectRequirementSummaries(source),
     ...(catalogue?.failures.length ? { releaseReadFailures: catalogue.failures } : {}),
     ...(catalogue.cloudCatalogue && { cloudCatalogue: catalogue.cloudCatalogue }),
-    requirements: requirements.map((item) =>
-      projectRequirement(item, solution, liveFacts.get(item)),
-    ),
+    requirements: requirements.map((item) => projectRequirement(item, solution, liveFacts.get(item))),
     srs,
     materials,
   };

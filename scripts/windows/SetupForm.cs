@@ -72,7 +72,6 @@ internal sealed class SetupForm : Form
         operations.SelectedIndexChanged += delegate { UpdateControls(); };
         stopLabel = LabelFor("有任务正在运行时", stopOptions);
         AddCombo(stopOptions, "不执行维护，保留正在运行的任务", "等待在途任务完成后继续", "强制停止并中断在途任务");
-        purge.Text = "同时清理本产品拥有的数据（保留工作目录、外部资料和 OMP 历史）";
         purge.AutoSize = true;
         purge.Margin = new Padding(0, 9, 0, 0);
         AddRow(purge);
@@ -143,7 +142,8 @@ internal sealed class SetupForm : Form
         if (installed != null)
         {
             heading.Text = "维护 " + SetupEngine.DisplayName;
-            summary.Text = "已安装 " + installed.version + (hasPayload ? "，本离线包 " + SetupBuild.Version + "。" : "。");
+            summary.Text = (installed.Pending ? "上次安装未完成，请修复或卸载。版本 " : "已安装 ") +
+                installed.version + (hasPayload ? "，本离线包 " + SetupBuild.Version + "。" : "。");
             dataRoot.Text = installed.root;
             if (ClientSize.Height < 410) ClientSize = new Size(ClientSize.Width, 410);
             if (hasPayload) operations.Items.Add(installed.version == SetupBuild.Version ? "修复当前安装" : "升级到 " + SetupBuild.Version);
@@ -168,7 +168,7 @@ internal sealed class SetupForm : Form
         stopLabel.Visible = stopOptions.Visible = maintenance;
         purge.Visible = uninstall;
         purge.Enabled = !working && uninstall && installed.dedicatedRoot;
-        if (uninstall) purge.Text = installed.dedicatedRoot ? "同时清理本产品的数据（保留工作目录及外部资料）" : "安装前已有数据，不能自动清理";
+        if (uninstall) purge.Text = installed.dedicatedRoot ? "同时删除产品数据和自由讨论文件，保留工作目录及外部资料" : "安装前已有数据，不能自动清理";
         dataRoot.ReadOnly = maintenance || working || !hasPayload;
         browse.Visible = !maintenance && hasPayload;
         browse.Enabled = !working;
@@ -189,7 +189,7 @@ internal sealed class SetupForm : Form
         var force = installed != null && stopOptions.SelectedIndex == 2;
         var purgeData = uninstall && purge.Enabled && purge.Checked;
         if ((uninstall || force) && MessageBox.Show(this,
-            (uninstall ? (purgeData ? "卸载程序，并清理此产品拥有的数据？此操作不可恢复。\n" + installed.root : "卸载程序？数据将保留。") : "继续维护？") +
+            (uninstall ? (purgeData ? "卸载程序，并删除产品数据和自由讨论文件？此操作不可恢复。\n工作目录及外部资料将保留。无法确认目录归属时将取消卸载。\n" + installed.root : "卸载程序？数据将保留。") : "继续维护？") +
             (force ? "\n正在运行的任务会被中断。" : ""), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         var request = new SetupRequest {

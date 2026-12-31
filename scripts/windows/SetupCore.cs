@@ -102,6 +102,8 @@ internal sealed class SetupRecord
     public string root { get; set; }
     public string mode { get; set; }
     public bool dedicatedRoot { get; set; }
+    public bool firstInstall { get; set; }
+    internal bool Pending;
     public int? dataFormatVersion { get; set; }
 }
 
@@ -123,6 +125,7 @@ internal sealed class SetupEngine
 {
     internal const string MaintenanceHost = ".setup-maintenance.exe";
     private const string InstallRecord = ".setup-install.json";
+    private const string PendingRecord = ".setup-pending.json";
     internal const string DisplayName = "AIReq";
     internal static readonly Encoding Utf8 = new UTF8Encoding(false);
     private readonly string package, program, app, home;
@@ -157,6 +160,8 @@ internal sealed class SetupEngine
         SetupFiles.RequireNoLinks(app);
         if (!Directory.Exists(app)) return null;
         var marker = Path.Combine(app, InstallRecord);
+        var pending = !File.Exists(marker);
+        if (pending) marker = Path.Combine(app, PendingRecord);
         if (!File.Exists(marker))
             throw new SetupError(3, "unregistered-program", "程序目录已有未登记的内容，未做覆盖：" + app);
         SetupFiles.RequireNoLinks(marker);
@@ -164,6 +169,7 @@ internal sealed class SetupEngine
         if (record == null || record.product != SetupBuild.Product || String.IsNullOrWhiteSpace(record.version) ||
             String.IsNullOrWhiteSpace(record.root) || (record.mode != "company" && record.mode != "home"))
             throw new SetupError(3, "invalid-installation", "程序目录中的安装登记不匹配，未做覆盖：" + app);
+        record.Pending = pending;
         return record;
     }
 
@@ -184,6 +190,11 @@ internal sealed class SetupEngine
             case "status":
                 var record = ReadInstallation();
                 MatchRoot(request, record);
+                if (record != null)
+                {
+                    if (record.Pending) throw IncompleteInstallation(record);
+                    record.mode = SetupProcesses.SavedMode(app, record, SetupProcesses.Manager(app, record, "status"));
+                }
                 return Result(request, record, record == null ? "not-installed" : "installed", null);
         }
         RequireUserProfile();
@@ -195,6 +206,7 @@ internal sealed class SetupEngine
         using (SetupFiles.Acquire(lockPath))
         {
             var old = ReadInstallation();
+            if (request.Command == "install" && old != null && old.Pending) throw IncompleteInstallation(old);
             if (request.Command == "install" && old != null)
                 throw new SetupError(3, "already-installed", "已安装，请改用升级、修复或卸载。", old);
             if (request.Command != "install" && old == null)
@@ -205,6 +217,11 @@ internal sealed class SetupEngine
                 throw new SetupError(3, "version-conflict", request.Command == "repair" ? "请使用已安装版本的离线包修复。" : "此版本已经安装；如需重装同一版本，请使用修复。", old);
             return Deploy(request, old, parent);
         }
+    }
+
+    private static SetupError IncompleteInstallation(SetupRecord record)
+    {
+        return new SetupError(3, "incomplete-installation", "上次安装未完成，程序和数据已保留。请在任务结束后使用同版安装包修复或卸载。", record);
     }
 
     internal SetupOutcome Failure(string command, Exception exception)
@@ -352,15 +369,17 @@ internal sealed class SetupEngine
             throw new SetupError(3, "unowned-data-root", "非空数据目录未找到 AIReq 配置。请选择空目录或已有的 AIReq 数据目录。");
         var record = new SetupRecord { product = SetupBuild.Product, version = SetupBuild.Version, root = root,
             mode = old == null ? request.Mode ?? "company" : old.mode,
+            firstInstall = old == null || (old.Pending && old.firstInstall),
             dedicatedRoot = old == null ? empty : old.dedicatedRoot };
         var transaction = At("create-staging", parent, () => SetupFiles.CreateTemp(parent, SetupBuild.Product));
         var previous = Path.Combine(transaction, "previous");
-        var wasRunning = new List<string>();
-        byte[] oldConfig = null;
+        var wasRunning = new List<SetupProcesses.CommandReply>();
+        FileStream configGuard = null;
         Action restoreRegistration = null;
         var oldMoved = false;
         var newMoved = false;
         var startAttempted = false;
+        var launched = new List<SetupProcesses.CommandReply>();
         var programCreated = false;
         try
         {
@@ -372,34 +391,52 @@ internal sealed class SetupEngine
             if (old != null && old.dataFormatVersion != record.dataFormatVersion)
                 throw new SetupError(3, "data-format-conflict", "数据格式不兼容。为避免不可逆修改，未停止现有安装。", old);
             SetupFiles.RequireNoLinks(configPath);
+            // 保存配置采用原子替换。保持原文件只读且不共享删除权，直到登记提交或回退重启结束。
+            if (File.Exists(configPath)) configGuard = At("protect-config", configPath, () => ProtectConfig(configPath));
             if (old != null)
             {
-                var maintenance = request.Command == "repair" ? stage.Tools : app;
-                At("stop-current-installation", maintenance, () => StopForMaintenance(old, request.StopOption, wasRunning, maintenance));
+                // 升级前的旧管理程序可能按初装模式选区，统一由已自检的新工具发现实际运行区。
+                At("stop-current-installation", stage.Tools, () => StopForMaintenance(record, request.StopOption, wasRunning, stage.Tools, ref configGuard, replacing: true));
             }
-            else if (At("probe-data-root", record.root, () => SetupProcesses.Manager(stage.Tools, record, "status")).Running)
-                throw new SetupError(3, "root-in-use", "此数据目录已有运行中的实例，未替换。");
-            oldConfig = At("snapshot-config", configPath, () => File.Exists(configPath) ? File.ReadAllBytes(configPath) : null);
+            else
+            {
+                var current = At("probe-data-root", root, () => SetupProcesses.Manager(stage.Tools, record, "status"));
+                if (current.Zones.Any(item => item.Active))
+                    throw new SetupError(3, "root-in-use", "此数据目录已有运行中的实例，未替换。");
+                if (!empty) record.mode = SetupProcesses.SavedMode(stage.Tools, record, current);
+            }
             var priorRegistration = At<Action>("snapshot-registration", app, registration.Snapshot);
             if (!Directory.Exists(program))
             {
                 At("create-program-directory", program, () => Directory.CreateDirectory(program));
                 programCreated = true;
             }
-            var marker = Path.Combine(candidate, InstallRecord);
-            At("write-install-record", marker, () => File.WriteAllText(marker, new JavaScriptSerializer().Serialize(record), Utf8));
+            // 回退可能因新任务或代次变化而中止。候选随附独立的恢复记录，允许下次修复或卸载，但不算已安装。
+            var pending = Path.Combine(candidate, PendingRecord);
+            At("write-recovery-record", pending, () => File.WriteAllText(pending, new JavaScriptSerializer().Serialize(record), Utf8));
             if (old != null) { At("retire-current-installation", app, () => Directory.Move(app, previous)); oldMoved = true; }
             At("publish-candidate", candidate, () => Directory.Move(candidate, app));
             newMoved = true;
-            restoreRegistration = priorRegistration;
-            At("register-current-user", app, () => registration.Set(record, old == null));
             startAttempted = true;
-            try { At("start-installed-product", app, () => SetupProcesses.Manager(app, record, "start")); }
+            try
+            {
+                At("start-installed-product", app, delegate {
+                    var ready = SetupProcesses.Manager(app, record, "start", initialMode: empty ? record.mode : null, launched: launched);
+                    if ((record.mode != "company" && record.mode != "home") || !ready.Zones.Any(item => item.zone == "yellow") ||
+                        (record.mode == "home" && !ready.Zones.Any(item => item.zone == "red")))
+                        throw new SetupError(1, "start-incomplete", "管理程序未确认所选环境的全部实例就绪。");
+                });
+            }
             catch (SetupError error)
             {
                 if (error.Code == "manager-not-started") startAttempted = false;
                 throw;
             }
+            // 安装登记是就绪后的发布步骤，不能让自启、快捷方式或状态查询先看到半成品。
+            restoreRegistration = priorRegistration;
+            At("register-current-user", app, () => registration.Set(record, record.firstInstall));
+            var marker = Path.Combine(app, InstallRecord);
+            At("write-install-record", marker, () => File.Move(Path.Combine(app, PendingRecord), marker));
         }
         catch (Exception error)
         {
@@ -407,14 +444,17 @@ internal sealed class SetupEngine
             {
                 if (startAttempted)
                 {
-                    At("stop-failed-candidate", app, () => SetupProcesses.Manager(app, record, "stop", option: "--force"));
+                    // 启动期间可能已有其他入口启动实例，且新代次可能已接纳任务。
+                    // 仅由业务程序原子核对本次新启代次；旧版维护的强停授权不能沿用于新任务。
+                    foreach (var item in launched)
+                        At("stop-failed-candidate", app, () => SetupProcesses.Manager(app, record, "stop", item.zone,
+                            option: request.StopOption == "--wait" ? "--wait" : null, generation: item.generation));
                     At("exit-failed-candidate", app, () => SetupProcesses.Manager(app, record, "exit"));
                     // 已存在的用户根不重命名，也不自动删除。
-                    if (old != null || oldConfig != null)
+                    if (old != null && configGuard == null)
                     {
                         SetupFiles.RequireNoLinks(configPath);
-                        if (oldConfig != null) File.WriteAllBytes(configPath, oldConfig);
-                        else if (File.Exists(configPath)) File.Delete(configPath);
+                        File.Delete(configPath);
                     }
                 }
                 if (newMoved) At("remove-failed-candidate", app, () => SetupFiles.DeleteTree(app));
@@ -441,9 +481,20 @@ internal sealed class SetupEngine
             catch (Exception cleanup) { throw RollbackFailure(error, cleanup, transaction); }
             throw;
         }
+        finally { if (configGuard != null) configGuard.Dispose(); }
         At("clean-staging", transaction, () => SetupFiles.CleanupRetired(transaction, package));
         return Result(request, record, request.Command == "install" ? "installed" : request.Command == "upgrade" ? "upgraded" : "repaired",
             "程序已安装并就绪。", new { ready = true });
+    }
+
+    private static FileStream ProtectConfig(string path)
+    {
+        SetupFiles.RequireNoLinks(path);
+        try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); }
+        catch (IOException error)
+        {
+            throw new SetupError(3, "config-conflict", "无法锁定部署配置，未停止实例：" + error.Message, cause: error);
+        }
     }
 
     private SetupOutcome Uninstall(SetupRequest request, SetupRecord old, string parent)
@@ -460,16 +511,25 @@ internal sealed class SetupEngine
                 SetupFiles.RequireNoLinks(configPath);
                 if (!File.Exists(configPath))
                     throw new SetupError(3, "unowned-data-root", "该数据目录已找不到 AIReq 配置，不能自动清理。可取消清理并保留数据。", old);
+                // 检查和停止之间不可被配置保存换掉目录归属；清理完成前保持配置只读。
+                using (var guard = ProtectConfig(configPath))
+                    return RemoveInstallation(request, old, parent, guard);
             }
         }
+        return RemoveInstallation(request, old, parent, null);
+    }
+
+    private SetupOutcome RemoveInstallation(SetupRequest request, SetupRecord old, string parent, FileStream purgeGuard)
+    {
         var transaction = At("create-staging", parent, () => SetupFiles.CreateTemp(parent, SetupBuild.Product));
         var retired = Path.Combine(transaction, "retired");
-        var wasRunning = new List<string>();
+        var wasRunning = new List<SetupProcesses.CommandReply>();
         Action restoreRegistration = null;
         var moved = false;
+        FileStream configGuard = purgeGuard;
         try
         {
-            At("stop-current-installation", app, () => StopForMaintenance(old, request.StopOption, wasRunning, app));
+            At("stop-current-installation", app, () => StopForMaintenance(old, request.StopOption, wasRunning, app, ref configGuard, purgeGuard != null));
             restoreRegistration = At<Action>("snapshot-registration", app, registration.Snapshot);
             At("remove-registration", app, registration.Remove);
             At("retire-current-installation", app, () => Directory.Move(app, retired));
@@ -488,10 +548,18 @@ internal sealed class SetupEngine
             catch (Exception rollback) { throw RollbackFailure(error, rollback, transaction); }
             throw;
         }
+        finally
+        {
+            // 清理卸载由外层继续持有锁直至删除配置；普通卸载也须覆盖 --wait 及失败恢复。
+            if (purgeGuard == null && configGuard != null) configGuard.Dispose();
+        }
         SetupFiles.CleanupRetired(transaction, package);
         if (request.Purge)
         {
-            try { SetupFiles.PurgeKnownData(old.root); }
+            try
+            {
+                if (purgeGuard != null) SetupFiles.PurgeKnownData(old.root, purgeGuard);
+            }
             catch (IOException error) { throw DataCleanupFailure(old.root, error); }
             catch (UnauthorizedAccessException error) { throw DataCleanupFailure(old.root, error); }
         }
@@ -505,25 +573,79 @@ internal sealed class SetupEngine
             new { installed = false, dataRoot = root });
     }
 
-    private static void StopForMaintenance(SetupRecord record, string option, List<string> wasRunning, string tools)
+    private static void StopForMaintenance(SetupRecord record, string option, List<SetupProcesses.CommandReply> wasRunning,
+        string tools, ref FileStream configGuard, bool purge = false, bool replacing = false)
     {
-        var zones = record.mode == "home" ? new[] { "yellow", "red" } : new[] { "yellow" };
-        foreach (var zone in zones)
-            if (SetupProcesses.Manager(tools, record, "status", zone).Running) wasRunning.Add(zone);
-        SetupProcesses.Manager(tools, record, "stop", option: option);
-        SetupProcesses.Manager(tools, record, "exit");
+        var current = SetupProcesses.Manager(tools, record, "status");
+        var reported = current;
+        // 旧管理程序按保存模式筛选实例，切回公司后仍可能有未停止的家庭红区。
+        // 仅在旧协议下扩大查询和停止范围；启动时绝不借此强制转为家庭模式。
+        var probeMode = current.configuredMode == null ? "home" : null;
+        if (probeMode != null) current = SetupProcesses.Manager(tools, record, "status", initialMode: probeMode);
+        var active = current.Zones.Where(item => item.Active).ToArray();
+        if (active.Length != 0 && configGuard == null)
+        {
+            var configPath = Path.Combine(record.root, SetupBuild.Product + ".yaml");
+            configGuard = At("protect-config", configPath, () => ProtectConfig(configPath));
+            // 首次探测只用于确定是否需锁配置；锁定后重读，避免使用加锁前被替换的保存值。
+            reported = SetupProcesses.Manager(tools, record, "status");
+            current = probeMode == null ? reported : SetupProcesses.Manager(tools, record, "status", initialMode: probeMode);
+            active = current.Zones.Where(item => item.Active).ToArray();
+        }
+        // 停机后保留数据卸载不依赖配置可读；其他情况须区分保存模式和旧版探测时强选的模式。
+        if (replacing || purge || active.Length != 0) record.mode = SetupProcesses.SavedMode(tools, record, reported);
+        var checkedZones = new Dictionary<string, SetupProcesses.CommandReply>();
+        if (purge)
+            At("check-purge-ownership", record.root, delegate {
+                try
+                {
+                    if (record.mode != "company" && record.mode != "home")
+                        throw new SetupError(3, "unknown-mode", "无法确定部署环境。");
+                    foreach (var item in active)
+                        SetupFiles.CheckProtectedPaths(record.root, item.runtime);
+                    foreach (var zone in record.mode == "home" ? new[] { "yellow", "red" } : new[] { "yellow" })
+                    {
+                        var config = SetupProcesses.Manager(tools, record, "config", zone);
+                        SetupFiles.CheckProtectedPaths(record.root, config.effective);
+                        checkedZones.Add(zone, config);
+                    }
+                }
+                catch (SetupError error)
+                {
+                    throw new SetupError(3, "unowned-data-root", "不能确认清理范围，请保留数据卸载。" + error.Message, cause: error);
+                }
+            });
+        // 卸载也可能因程序占用而回退。旧版无法重建未写入配置的运行值，
+        // 所有维护都必须在停任何一区前逐区核实，以免回退时提前启用待生效参数。
+        foreach (var item in active)
+        {
+            SetupProcesses.CommandReply config;
+            if (item.mode != record.mode || !item.running.GetValueOrDefault()) throw PendingRestart(item.zone);
+            if (!checkedZones.TryGetValue(item.zone, out config))
+                config = SetupProcesses.Manager(tools, record, "config", item.zone);
+            if (config.runtime == null || config.pendingRestart != false) throw PendingRestart(item.zone);
+        }
+        wasRunning.AddRange(active);
+        SetupProcesses.Manager(tools, record, "stop", option: option, initialMode: probeMode);
+        SetupProcesses.Manager(tools, record, "exit", initialMode: probeMode);
     }
 
-    private void RestartPrior(SetupRecord record, List<string> zones)
+    private static SetupError PendingRestart(string zone)
     {
-        foreach (var zone in zones)
-            if (!SetupProcesses.Manager(app, record, "status", zone).Running)
-                SetupProcesses.Manager(app, record, "start", zone);
+        return new SetupError(3, "pending-restart", "当前运行值与保存配置不一致或无法核实。请先重启使配置生效，或停止实例后再维护。", new { zone });
+    }
+
+    private void RestartPrior(SetupRecord record, List<SetupProcesses.CommandReply> zones)
+    {
+        foreach (var prior in zones)
+            if (!SetupProcesses.Manager(app, record, "status", prior.zone, initialMode: prior.mode).Active)
+                SetupProcesses.Manager(app, record, "start", prior.zone, initialMode: prior.mode);
     }
 
     private static SetupError RollbackFailure(Exception original, Exception rollback, string retained)
     {
-        var error = new SetupError(1, "rollback-failed", "操作失败且未能完成回退。暂存目录：" + retained + "。" + original.Message + "；回退：" + rollback.Message,
+        var error = new SetupError(1, "rollback-failed", "操作失败且未能完成回退。暂存目录：" + retained + "。" + original.Message +
+            "；回退阶段 " + rollback.Data["setup-stage"] + "：" + rollback.Message,
             new { transaction = retained, rollbackStage = rollback.Data["setup-stage"], rollbackTarget = rollback.Data["setup-target"],
                 rollbackHresult = HResult(rollback) }, original);
         Annotate(error, original.Data["setup-stage"] as string ?? "rollback", original.Data["setup-target"] as string ?? retained);

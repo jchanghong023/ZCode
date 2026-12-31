@@ -1,5 +1,5 @@
 import { CircleAlert, Square } from "lucide-react";
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@zcode/ui/button";
 import {
   ConversationAgentStrip,
@@ -9,6 +9,7 @@ import {
   DEFAULT_CODE_PREVIEW_SETTINGS,
   OmpSessionStatus,
   readConversationAttachment,
+  shouldIgnoreEscapeForStopGeneration,
   useConversationAgentView,
   useReturnedConversationInputs,
   useZCodeStoreWithDefault,
@@ -30,7 +31,9 @@ export function ChatPane({
   input,
   connection,
   recentScope,
+  recoveryActions,
 }: {
+  recoveryActions?: ReactNode;
   theme: ConversationRowRenderContext["theme"];
   input: ReturnType<typeof useChatInput>;
   connection: AgentConnection | null;
@@ -321,6 +324,17 @@ export function ChatPane({
   return (
     <section
       className="chat-main"
+      onKeyDown={(event) => {
+        // 让面板和输入补全先消费 Esc；Portal 弹窗的 React 冒泡不属于会话内按键。
+        if (
+          event.key !== "Escape" || event.repeat || event.nativeEvent.isComposing || composing ||
+          !stopTarget || stopPending || viewingChild ||
+          !event.nativeEvent.composedPath().includes(event.currentTarget) ||
+          shouldIgnoreEscapeForStopGeneration(event.nativeEvent)
+        ) return;
+        event.preventDefault();
+        void stop();
+      }}
       onCompositionStart={viewingChild ? undefined : () => setComposing(true)}
       onCompositionEnd={viewingChild ? undefined : () => setComposing(false)}
     >
@@ -328,6 +342,7 @@ export function ChatPane({
         <h1 className="conversation-title" title={conversation.title}>
           {target ? conversation.title || "会话" : "新会话"}
         </h1>
+        {recoveryActions}
       </header>
       <div className="chat-conversation relative flex min-h-0 flex-1 flex-col @container/conversation">
         {!viewingChild && target && conversation.plan && (

@@ -180,6 +180,13 @@ for (const [zone, agent, reader] of [
       await composer.pressSequentially("$");
       await expect(panel).toBeVisible();
       await expect(panel).toContainText("输入内容以搜索技能");
+      await composer.fill("请审核这段正文");
+      await composer.press("Home");
+      await composer.pressSequentially("$sh");
+      await panel.getByRole("option").filter({ hasText: "shared-reference" }).click();
+      await expect(composer.locator('[data-mention-category="skills"]')).toHaveCount(1);
+      await expect(composer).toContainText("请审核这段正文");
+      await expect(messages).toHaveCount(before);
       await composer.fill("");
       for (const [, name] of skills) {
         await composer.pressSequentially(`$${name}`);
@@ -650,6 +657,36 @@ for (const [zone, agent, reader] of [
     browser,
   }) => {
     test.setTimeout(90_000);
+    const textName = "discussion-record.txt";
+    const textBody = `${"x".repeat(100 * 1024)}原文末尾`;
+    const textBytes = Buffer.from(`\uFEFF${textBody}`);
+    const textChunks: Buffer[] = [];
+    const uploaded = new Map<string, string>();
+    const released: string[] = [];
+    page.on("websocket", (socket) => {
+      socket.on("framesent", ({ payload }) => {
+        const frame = readRegularRpcFrame(payload);
+        if (!frame) return;
+        const [type, , , method] = deserialize(frame) as [number, number, string?, string?];
+        if (type !== RequestType.Promise) return;
+        if (method === "attachmentBeginV4") {
+          const [params] = deserialize(frame) as [{ fileName: string; uploadId: string }];
+          uploaded.set(params.fileName, params.uploadId);
+        } else if (method === "attachmentChunkV4") {
+          const [chunk] = deserialize(frame) as [{
+            uploadId: string;
+            chunkIndex: number;
+            dataBase64: string;
+          }];
+          if (chunk.uploadId === uploaded.get(textName)) {
+            textChunks[chunk.chunkIndex] = Buffer.from(chunk.dataBase64, "base64");
+          }
+        } else if (method === "attachmentAbortV4") {
+          const [params] = deserialize(frame) as [{ uploadId: string }];
+          released.push(params.uploadId);
+        }
+      });
+    });
     await startDiscussionProject(page, zone, project, {
       requirements: zone === "red" ? [imageFor(zone)] : undefined,
     });
@@ -671,6 +708,7 @@ for (const [zone, agent, reader] of [
     await chooser.setFiles([
       { name: fileName, mimeType: "image/png", buffer: png },
       { name: pdfName, mimeType: "application/pdf", buffer: pdf },
+      { name: textName, mimeType: "text/plain", buffer: textBytes },
     ]);
     await expect(chat.composerGroup.getByText(pdfName, { exact: true })).toBeVisible();
     await expect(chat.composerGroup.getByRole("button").filter({ hasText: pdfName })).toHaveCount(
@@ -709,6 +747,16 @@ for (const [zone, agent, reader] of [
     await expect(localImage).toBeVisible();
     await expect(sketchImage).toBeVisible();
 
+    // 普通 .txt 只显示文件名，只有长粘贴文本提供正文预览。分开验证上传原字节和对端全文。
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: e2eWebOrigin(zone),
+    });
+    await page.bringToFront();
+    await page.evaluate((text) => navigator.clipboard.writeText(text), textBody);
+    await chat.composer.press("ControlOrMeta+v");
+    await expect(chat.composerGroup.getByText("粘贴文本 · 1 行", { exact: true })).toBeVisible();
+    await expect(chat.composer).toHaveText(draft);
+
     const peer = await browser.newContext({ locale: "zh-CN" });
     try {
       const otherPage = await peer.newPage();
@@ -736,6 +784,21 @@ for (const [zone, agent, reader] of [
       await chat.send.click();
       await expect(submitted).toHaveCount(1);
       await expect(submitted.getByText(pdfName, { exact: true })).toBeVisible();
+      await expect(submitted.getByText(textName, { exact: true })).toBeVisible();
+      expect(Buffer.concat(textChunks)).toEqual(textBytes);
+      const pasted = submitted.getByRole("button", { name: "打开文本附件", exact: true });
+      await expect(pasted).toHaveText(/^pasted-text-\d{8}-\d{6}\.txt$/);
+      const pastedName = await pasted.innerText();
+      for (const name of [fileName, pdfName, textName, sketchName, pastedName]) {
+        await expect.poll(() => released.includes(uploaded.get(name)!)).toBe(true);
+      }
+      await pasted.click();
+      const textPreview = otherPage.getByRole("dialog", { name: pastedName, exact: true });
+      const previewBody = textPreview.locator("[data-text-attachment-preview]");
+      await expect(previewBody).toBeVisible();
+      expect(await previewBody.textContent()).toBe(textBody);
+      await otherPage.keyboard.press("Escape");
+      await expect(textPreview).toBeHidden();
       await expect(submitted.getByRole("button").filter({ hasText: pdfName })).toHaveCount(0);
       await expect(
         other.timeline.getByText("AIReq PNG attachment received.", { exact: true }),
@@ -781,12 +844,28 @@ for (const [zone, agent, reader] of [
       expect(editedBytes.slice(0, 8)).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
       expect(editedBytes).not.toEqual(sketchBytes);
       await expect(other.timeline.getByAltText(editedName, { exact: true })).toHaveCount(0);
-      await chat.composerGroup
+      const editedChip = chat.composerGroup
         .locator("[data-composer-attachment-kind]")
-        .filter({ has: page.getByAltText(editedName, { exact: true }) })
-        .getByRole("button", { name: "移除附件", exact: true })
-        .click();
+        .filter({ has: page.getByAltText(editedName, { exact: true }) });
+      await expect(editedChip).toHaveAttribute("data-upload-status", "ready");
+      await editedChip.getByRole("button", { name: "移除附件", exact: true }).click();
       await expect(editedImage).toHaveCount(0);
+      await expect.poll(() => released.includes(uploaded.get(editedName)!)).toBe(true);
+
+      // 让另一成员在旧轮原图上圈画，再经历换轮、真实断线与 reader 更换。
+      await submitted
+        .getByRole("button", { name: "打开图片预览", exact: true })
+        .filter({ has: otherPage.getByAltText(sketchName, { exact: true }) })
+        .click();
+      const drawing = otherPage.getByRole("dialog", { name: sketchName, exact: true });
+      const source = drawing.getByRole("img", { name: sketchName, exact: true });
+      await drawing.getByRole("button", { name: "圈画", exact: true }).click();
+      await drawing.getByRole("button", { name: "矩形", exact: true }).click();
+      const bounds = (await source.boundingBox())!;
+      await otherPage.mouse.move(bounds.x + bounds.width * 0.2, bounds.y + bounds.height * 0.2);
+      await otherPage.mouse.down();
+      await otherPage.mouse.move(bounds.x + bounds.width * 0.8, bounds.y + bounds.height * 0.8);
+      await otherPage.mouse.up();
 
       // 单附件真实断链：只让目标 ref 的读取失败，正常重连后必须显式点击同一引用才重试。
       arm();
@@ -809,6 +888,12 @@ for (const [zone, agent, reader] of [
       await reconnected;
       // 新 socket 还不等于应用会话恢复；等同一会话的真实 resubscribe ACK。
       await resubscribed;
+      expect(await imageBytes(source)).toEqual(sketchBytes);
+      await drawing.getByRole("button", { name: "关闭", exact: true }).click();
+      const leave = otherPage.getByRole("alertdialog", { name: "标注尚未保存" });
+      await leave.getByRole("button", { name: "放弃修改", exact: true }).click();
+      await expect(drawing).toBeHidden();
+      await expect(other.composerGroup.getByAltText(editedName, { exact: true })).toHaveCount(0);
       const fault = faultedRequest();
       expect(fault?.ref).toBeTruthy();
       expect(fault?.sessionId).toBe(oldSessionId());

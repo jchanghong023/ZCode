@@ -33,7 +33,7 @@ export interface OmpTurn extends OmpInput {
   onChatWorkChanged?: () => void;
   isParentInUse?: () => boolean;
   onReady?: (config: OmpModelConfig) => void;
-  onSkillDelivered?: () => void;
+  onInputDelivered?: () => void;
   onUserMessageStored?: (nativeId: string, entryId: string) => void;
   onEvent?: (event: OmpEvent) => void;
   /** 脱离前台请求的父会话事件；未收到 agent_end 即释放 owner 时传 undefined。 */

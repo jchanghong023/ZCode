@@ -11,8 +11,8 @@ export type WorkerRequest =
 export type WorkerMessage =
   | { event: "ready"; startedAt: string }
   | { event: "failure"; failure: CommandFailure }
-  | { event: "stopping"; interrupted: boolean }
-  | { id: number; status?: Pick<Status, "activeTasks" | "handoff" | "addresses" | "memoryBytes">; failure?: CommandFailure };
+  | { event: "stopping"; managed: boolean; interrupted: boolean }
+  | { id: number; status?: Pick<Status, "activeTasks" | "handoff" | "addresses" | "memoryBytes" | "modelProbe">; failure?: CommandFailure };
 
 function send(message: WorkerMessage) {
   if (process.connected) process.send?.(message);
@@ -33,7 +33,8 @@ export async function runWorker(start: StartHost) {
   const shutdown = Promise.withResolvers<StopPolicy>();
   let policy: StopPolicy | undefined;
   let server: Host | undefined;
-  const stop = (requested: StopPolicy) => {
+  // 管理请求的应答可能超时；仅实际接纳的管理停机阻止监督进程重启，外部信号不作回执。
+  const stop = (requested: StopPolicy, managed = true) => {
     if (policy && requested !== "force") return;
     const active = server?.activeTasks?.() ?? 0;
     if (requested === "idle" && active) {
@@ -41,12 +42,12 @@ export async function runWorker(start: StartHost) {
     }
     if (!policy) server?.beginDrain?.();
     policy = requested;
-    send({ event: "stopping", interrupted: requested === "force" && active > 0 });
+    send({ event: "stopping", managed, interrupted: requested === "force" && active > 0 });
     shutdown.resolve(requested);
   };
   const terminate = () => {
     boot.resolve(undefined);
-    stop("force");
+    stop("force", false);
   };
   let orphaned = false;
   const disconnect = () => {
@@ -67,6 +68,7 @@ export async function runWorker(start: StartHost) {
       send({ id: message.id, status: {
         activeTasks: server?.activeTasks?.() ?? 0,
         handoff: server?.handoff?.(),
+        modelProbe: server?.modelProbe?.(),
         addresses: server?.addresses,
         memoryBytes: process.platform === "win32" ? undefined : process.memoryUsage().rss,
       } });

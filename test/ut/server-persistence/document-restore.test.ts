@@ -22,6 +22,7 @@ const deps = aireqMaterialPath(IR, "sr-dependencies.json");
 const spec = aireqMaterialPath(IR, "spec.md", "SR1");
 const newDesign = aireqMaterialPath(IR, "design.md", "SR2");
 const irRoot = dirname(REQUIREMENTS_PATH);
+const baselineId = crypto.randomUUID();
 let harness: Harness;
 
 beforeAll(async () => {
@@ -106,6 +107,7 @@ it("does not capture a partial baseline when a managed file or the IR directory 
   expect(readManagedMaterialDigests(group, "solution")).toBeUndefined();
   expect(() =>
     restoreMaterial(group, {
+      baselineId,
       projectId: PROJECT,
       irId: IR,
       version: 1,
@@ -125,12 +127,14 @@ it("rejects unmanaged or foreign-zone targets and missing or unreadable historic
   const historical = version([]);
   const group = requirementGroup({ documentHistory: [historical] });
   const baseline = {
+    baselineId,
     sessionId: group.sessions.find((ref) => ref.phase === "solution")!.sessionId,
     capturedAt: "2099-01-02T00:00:00Z",
     files: [digest(deps, current)],
   };
   group.documentRestore = structuredClone(baseline);
   const input = {
+    baselineId,
     projectId: PROJECT,
     irId: IR,
     version: 1,
@@ -171,11 +175,15 @@ it("restores one baseline file at a time, without consuming another file or chan
   const sessionId = group.sessions.find((ref) => ref.phase === "solution")!.sessionId;
   const files = [digest(deps, current), digest(spec, currentSpec)];
   group.documentRestore = {
+    baselineId,
     sessionId: "different-session",
+    directory: harness.workspace,
+    directoryRevision: 1,
     capturedAt: "2099-01-02T00:00:00Z",
     files,
   };
   const input = {
+    baselineId,
     projectId: PROJECT,
     irId: IR,
     version: 1,

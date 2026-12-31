@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -353,7 +354,9 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   await chooseProject(red, collaborative);
   const redProgress = await progress(red);
   await expect(redProgress).toContainText(/红区接收 #\d+ · 已接纳，正文待落地/);
-  await expect(redProgress).toContainText(lander);
+  await expect(redProgress.getByRole("listitem").filter({ hasText: lander })).toContainText(
+    "尚未配置项目工作目录。",
+  );
   await expect(redProgress).toContainText("部分项目的正式需求尚未投递完成");
   await expect(redProgress).not.toContainText("发送已确认");
   await closeProgress(red);
@@ -426,14 +429,59 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   await expect(basis).toContainText("当前需求依据 V2");
   await expect(basis).toContainText("需求已变化，须由开发核对后才可定版。");
   await expect(basis).not.toContainText("核对人");
+  const notice = discussionControls(red, "方案").workspace.getByRole("status").filter({
+    hasText: "需求依据已变更为 V2，须由开发核对后才可定版。",
+  });
+  await red.getByRole("button", exact("收起文档")).click();
+  await expect(basis).toBeHidden();
+  await expect(notice).toBeVisible();
+  await red.getByRole("button", exact("查看文档")).click();
   await basis.getByRole("button", exact("确认已核对需求 V2")).click();
+  await expect(notice).toBeHidden();
   await expect(basis).toContainText("核对人 00000000");
   const reviewedAt = basis.locator("time");
   await expect(reviewedAt).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/);
   const reviewedStamp = (await reviewedAt.getAttribute("datetime"))!;
   await expectRedFiles(red);
 
-  // A new full handoff carrying the same basis must not revoke the recorded review.
+  // 用真实发送失败留下的空号投递旧备份，避免测试包推进水位超过黄区发送序号。
+  await discussionControls(red, "方案").back.click();
+  const restoreExchange = await blockRedZoneTransfer();
+  let restoredSequence: number;
+  try {
+    await submitHandoff(page);
+    await expect(failure).toContainText(/#\d+ · 发送失败/);
+    restoredSequence = Number(/#(\d+)/.exec(await failure.innerText())?.[1]);
+    expect(restoredSequence).toBeGreaterThan(repeated.sequence);
+  } finally {
+    await restoreExchange();
+  }
+  const restoredData = { ...draftPacket, sequence: restoredSequence };
+  const canonical = JSON.stringify(restoredData, (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value,
+  );
+  const digest = createHash("sha256").update(canonical).digest("hex");
+  const restoredPath = join(e2ePaths("yellow").exchange, `aireq-transfer-${restoredSequence}-${digest}.json`);
+  await writeFile(restoredPath, JSON.stringify({ data: restoredData, digest }), { flag: "wx" });
+  try {
+    const conflict = await progress(red);
+    await expect(conflict).toContainText(`红区接收 #${restoredSequence} · 已接纳`, { timeout: 20_000 });
+    await expect(conflict).toContainText("需求依据冲突");
+    await expect(conflict.getByRole("listitem").filter({ hasText: syncIr.id })).toContainText(
+      "红区保留 V2，收到 V1",
+    );
+    await closeProgress(red);
+    await openSyncDiscussion(red, "方案");
+    await expectRequirementDocument(red, updated, 1 + redFiles.length);
+    await expect(reviewedAt).toHaveAttribute("datetime", reviewedStamp);
+  } finally {
+    await rm(restoredPath, { force: true });
+  }
+
+  // 同版新包应修复受损的工作文件，且不能撤销已核对的正式依据。
+  await writeFile(join(discussionWorkDirectory("red", lander), irRoot, "requirements.md"), "# 红区文件受损\n");
   await submitHandoff(page);
   const duplicate = await manualPacket(page);
   expect(duplicate.sequence).toBeGreaterThan(repeated.sequence);
@@ -441,8 +489,10 @@ test("从指定 Release 交接全项目及未分配 IR；切换范围保持待�
   await discussionControls(red, "方案").back.click();
   const duplicateProgress = await progress(red);
   await expect(duplicateProgress).toContainText(`红区接收 #${duplicate.sequence} · 已接纳`);
+  await expect(duplicateProgress).not.toContainText("需求依据冲突");
   await closeProgress(red);
   await openSyncDiscussion(red, "方案");
+  await expectRequirementDocument(red, updated, 1 + redFiles.length);
   await expect(basis).toContainText("核对人 00000000");
   await expect(reviewedAt).toHaveAttribute("datetime", reviewedStamp);
   await expect(basis.getByRole("button")).toBeHidden();

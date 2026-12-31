@@ -8,9 +8,13 @@ import {
   prepareDirectories,
   productionHelp,
   resolveDeployment,
+  resolveProductRoot,
   type Deployment,
 } from "./options.js";
 import { assertStartupSafe } from "./maintenance/index.js";
+import { acquireWriter, withConfiguration } from "./managed-service/runtime.js";
+import { CommandError, instance } from "./managed-service/shared.js";
+import type { DefaultModelProbe } from "./omp-models.js";
 import type { SdkModules } from "./omp-sdk.js";
 import { startServiceLogs } from "./service-logs.js";
 import { StartupDiagnostics, StartupError } from "./startup-diagnostics.js";
@@ -31,6 +35,7 @@ export interface ProductRuntime {
   activeTasks(): number;
   addresses: string[];
   handoff?(): unknown;
+  modelProbe?(): DefaultModelProbe | undefined;
 }
 
 type Cleanup = () => void | Promise<void>;
@@ -39,6 +44,7 @@ interface HostAssembly {
   drain?(): void;
   activeTasks(): number;
   handoff?(): unknown;
+  modelProbe?(): DefaultModelProbe | undefined;
 }
 
 interface HostContext {
@@ -101,9 +107,36 @@ export async function runProduction(
       process.stdout.write(serviceHelp ? `${serviceHelp}\n${usage}\n` : `${usage}\n`);
       return;
     }
-    const config = options.deployment ?? await resolveDeployment(
-      args, singlePort ? "offline" : "prod", base, (context) => startup.setContext(context),
-    );
+    const sourceRoot = singlePort || parsed?.config || options.deployment?.developmentRoot
+      ? undefined
+      : options.deployment ? options.deployment.productRoot : await resolveProductRoot(parsed?.root, base);
+    let config: Deployment;
+    if (sourceRoot) {
+      // 成品由 worker 持锁；源码由实际写库的 API 进程持锁，避免启动器退出后活库被维护命令换入。
+      const target = { product: "aireq" as const, productRoot: sourceRoot };
+      startup.setContext(target);
+      startup.stage = "conflict";
+      try {
+        config = await withConfiguration(instance(target), async () => {
+          // 与恢复保持相同锁序，保护首次写配置到分区写权接管之间的窗口。
+          startup.stage = "config";
+          const deployment = options.deployment ?? await resolveDeployment(args, "prod", base);
+          startup.setContext({ zone: deployment.zone });
+          startup.stage = "conflict";
+          cleanup.push(await acquireWriter(instance({ ...target, zone: deployment.zone })));
+          return deployment;
+        });
+      } catch (error) {
+        if (error instanceof CommandError && error.code === "instance-busy")
+          throw new StartupError("service-conflict", error.message, { commandExit: error.commandExit });
+        throw error;
+      }
+      startup.stage = "config";
+    } else {
+      config = options.deployment ?? await resolveDeployment(
+        args, singlePort ? "offline" : "prod", base, (context) => startup.setContext(context),
+      );
+    }
     const diagnosticContext = { zone: config.zone, productRoot: config.productRoot };
     startup.setContext(diagnosticContext);
     if (config.productRoot) await assertStartupSafe({ productRoot: config.productRoot });
@@ -164,6 +197,7 @@ export async function runProduction(
       addresses,
       activeTasks: host.activeTasks,
       handoff: host.handoff,
+      modelProbe: host.modelProbe,
       beginDrain,
       stop() {
         beginDrain();

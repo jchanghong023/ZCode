@@ -138,6 +138,25 @@ it("locates each oversized Agent draft, blocks leaving with Save, and reverts al
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
+it("保存回读包含他人的新方案时不保留旧方案为本地修改", async () => {
+  const { container, source } = setup();
+  const editor = query<HTMLTextAreaElement>(container, "textarea");
+  const picker = query<HTMLButtonElement>(container, "[role='combobox']");
+  vi.mocked(source.prompts!.save).mockImplementationOnce(async () => {
+    source.promptState.saved = { requirements: "新需求", solution: "同事的新方案" };
+    source.promptState.revision = 6;
+  });
+  setControlValue(editor, "新需求");
+  await click(buttonByLabel(container, "保存"));
+  expect(unloadIsBlocked()).toBe(false);
+  await chooseAgent(picker, "方案 Agent");
+  expect(editor.value).toBe("同事的新方案");
+  await chooseAgent(picker, "需求 Agent");
+  setControlValue(editor, "更新需求");
+  await click(buttonByLabel(container, "保存"));
+  expect(source.promptState.saved.solution).toBe("同事的新方案");
+});
+
 it("keeps the exit pending after a save conflict and resubmits only after rereading the new revision", async () => {
   const { container, source, onClose } = setup();
   const refresh = deferred<void>();

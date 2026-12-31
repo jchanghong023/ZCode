@@ -7,10 +7,14 @@ it("returns admitted follow-ups to their senders if turn setup cannot write, and
   const h = createHarness();
   const foreground = Promise.withResolvers<string>();
   const began = Promise.withResolvers<void>();
-  h.engine.run.mockImplementationOnce(() => {
+  h.engine.run.mockImplementationOnce((turn) => {
+    turn.onInputDelivered?.();
     began.resolve();
     return foreground.promise;
-  }).mockResolvedValue("恢复正常回复");
+  }).mockImplementation(async (turn) => {
+    turn.onInputDelivered?.();
+    return "恢复正常回复";
+  });
   h.engine.skills.mockResolvedValue([{
     id: "recovery-skill",
     name: "recovery-skill",

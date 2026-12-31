@@ -1,7 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { productConfigPath, saveDeploymentConfig, validateDeploymentConfig, type Deployment } from "../options.js";
+import { readConfigSource } from "../product-config.js";
+import { StartupError } from "../startup-diagnostics.js";
 import { readStatus, stopInstance, withConfiguration } from "./runtime.js";
 import { CommandError, commandFailure, errorCode, instance, type Instance, type Status, type StopPolicy, type Zone } from "./shared.js";
 import { startBackground } from "./supervisor.js";
@@ -27,24 +30,41 @@ async function checkPort({ host, port }: Deployment) {
   await closed.promise;
 }
 
+export function configRevision(source: string | undefined) {
+  return source === undefined ? "absent" : createHash("sha256").update(source).digest("hex");
+}
+
+async function checkRevision(path: string, expected: string) {
+  const source = await readConfigSource(path, true).catch((error: unknown) => {
+    if (error instanceof StartupError && error.reason === "config-unreadable" && errorCode(error.cause) === "ENOENT") return undefined;
+    throw error;
+  });
+  if (configRevision(source) !== expected) {
+    throw new CommandError(3, "config-changed", "配置已被修改，请重新读取后再保存。", {
+      startup: { stage: "config", reported: false, detail: { kind: "CommandError", code: "CONFIG_CHANGED", reason: "config-changed", commandExit: 3 } },
+    });
+  }
+}
+
 interface SaveSettings {
   target: Instance;
   base: string;
   source: string;
   restart: boolean;
   policy: StopPolicy;
+  expectedRevision?: string;
 }
 
-export async function saveSettings({ target, base, source, restart, policy }: SaveSettings) {
+export async function saveSettings({ target, base, source, restart, policy, expectedRevision }: SaveSettings) {
   const { product, productRoot } = target;
   const rootArgs = ["--root", productRoot];
   const resolveCandidate = (candidateArgs: string[]) => validateDeploymentConfig(candidateArgs, "offline", base, source);
   return withConfiguration(instance({ product, productRoot }), async () => {
+    // 读时版本必须在共享配置锁内比对，防止两个窗口先后覆盖彼此的修改。
+    const path = productConfigPath(productRoot);
+    if (expectedRevision !== undefined) await checkRevision(path, expectedRevision);
     const saved = await resolveCandidate(rootArgs);
     const nextZones: Zone[] = saved.mode === "home" ? ["yellow", "red"] : [saved.zone];
-    if (process.platform === "win32" && saved.mode === "company" && saved.zone !== "yellow") {
-      throw new CommandError(2, "invalid-zone", "Windows 公司环境仅支持黄区。");
-    }
     const zones: Zone[] = process.platform === "win32" ? ["yellow", "red"] : ["red"];
     const observations = await Promise.all(zones.map(async (zone) => {
       const current = instance({ product, productRoot, zone });
@@ -65,13 +85,13 @@ export async function saveSettings({ target, base, source, restart, policy }: Sa
     };
     const active = observations.filter(({ status }) => status.supervisorPid);
     if (!restart || !active.length) return commit();
-    if (active.some(({ status }) => !status.running)) {
+    if (active.some(({ status }) => !status.running || !status.runtime || !status.generation)) {
       throw new CommandError(3, "instance-transition", "实例正在启动、恢复或排空，请稍后重试保存并重启。");
     }
     if (policy === "idle" && active.some(({ status }) => (status.activeTasks ?? 0) > 0)) {
       throw new CommandError(3, "tasks-active", "仍有任务运行，请使用 --wait 或 --force 保存并重启。");
     }
-    const original = await readFile(productConfigPath(productRoot), "utf8");
+    const original = await readConfigSource(path, true);
     await validateDeploymentConfig(rootArgs, "offline", base, original);
     const rollbackDirectory = await mkdtemp(join(productRoot, ".config-rollback-"));
     const rollbackPath = join(rollbackDirectory, `${product}.yaml`);
@@ -82,23 +102,31 @@ export async function saveSettings({ target, base, source, restart, policy }: Sa
     try {
       await writeFile(rollbackPath, original, { flag: "wx", mode: 0o600, flush: true });
       for (const one of active) {
+        await stopInstance(one.current, policy, one.status.generation);
         stopped.push(one);
-        await stopInstance(one.current, policy);
       }
       const result = await commit();
       committed = true;
       const switchedMode = active.some(({ status }) => status.mode !== saved.mode);
       for (const one of next) {
         if (!switchedMode && !active.some(({ current }) => current.key === one.target.key)) continue;
-        resumed.push({ target: one.target, status: await startBackground(one.target, one.args, one.effective.mode) });
+        const { status, started } = await startBackground(one.target, one.args, one.effective.mode);
+        if (!started) throw new CommandError(3, "generation-changed", "其他实例已启动，无法确认新配置生效。");
+        resumed.push({ target: one.target, status });
       }
       return result;
     } catch (error) {
       const rollback: string[] = [];
+      let blockedByTasks = false;
       for (const one of resumed) {
         try {
-          if ((await readStatus(one.target)).generation === one.status.generation) await stopInstance(one.target, "force");
-        } catch (cause) { rollback.push(commandFailure(cause).message); }
+          // 新实例可能已经接纳任务；回退不能继承对旧实例的强停授权。
+          await stopInstance(one.target, policy === "wait" ? "wait" : "idle", one.status.generation);
+        } catch (cause) {
+          const failure = commandFailure(cause);
+          blockedByTasks ||= failure.code === "tasks-active";
+          rollback.push(failure.message);
+        }
       }
       if (committed) {
         try { await saveDeploymentConfig(rootArgs, "offline", base, original); }
@@ -111,11 +139,22 @@ export async function saveSettings({ target, base, source, restart, policy }: Sa
         for (const { current, status } of stopped) {
           const originalArgs = [...rootArgs, "--zone", current.zone,
             ...(status.mode ? ["--mode", status.mode] : [])];
-          try { await startBackground(current, originalArgs, status.mode); }
+          try {
+            // 保存文件可能含尚未生效的改动。只用实际运行快照重建旧进程，不把待生效值提前应用。
+            const restored = await startBackground(current, originalArgs, status.mode, status.runtime);
+            if (!restored.started) throw new CommandError(3, "generation-changed", "其他实例已启动，无法恢复原运行状态。");
+          }
           catch (cause) { rollback.push(commandFailure(cause).message); }
         }
       }
-      if (rollback.length) throw new CommandError(1, "config-rollback-failed", `${commandFailure(error).message} 恢复原运行状态失败：${rollback.join("；")}`);
+      if (rollback.length) {
+        const reason = blockedByTasks ? "tasks-active" : retainOriginal ? "config-restore-failed" : "instance-restore-failed";
+        throw new CommandError(1, "config-rollback-failed", `${commandFailure(error).message} 恢复原运行状态失败：${rollback.join("；")}`, {
+          startup: { stage: "config", reported: false, detail: {
+            kind: "CommandError", code: "CONFIG_ROLLBACK_FAILED", reason: "config-rollback-failed", cause: { reason }, commandExit: 1,
+          } },
+        });
+      }
       throw error;
     } finally {
       if (!retainOriginal) await rm(rollbackDirectory, { recursive: true, force: true });

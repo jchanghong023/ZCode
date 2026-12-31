@@ -803,8 +803,9 @@ describe("background completion", () => {
     });
     harness.runtime.sessions.set(sessionId, session);
     let captured: OmpTurn | undefined;
-    harness.engine.run.mockImplementationOnce(async (...args: unknown[]) => {
-      captured = args[0] as OmpTurn;
+    harness.engine.run.mockImplementationOnce(async (turn) => {
+      captured = turn;
+      turn.onInputDelivered?.();
       return "回复完成";
     });
     const background = (

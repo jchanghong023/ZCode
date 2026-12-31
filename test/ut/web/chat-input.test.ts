@@ -312,6 +312,46 @@ describe("useChatInput 草稿隔离", () => {
 });
 
 describe("useChatInput 发送主路径", () => {
+  it("排空明确拒绝后保留草稿并允许手动重发", async () => {
+    const send = vi.fn(async (request: SendRequest) => ackFor(request));
+    send.mockRejectedValueOnce(Object.assign(new Error("排空中"), { code: "INSTANCE_DRAINING" }));
+    const { view } = mount(fakeConnection(send));
+    await select(view, targetA);
+    await sendText(view, "保留正文");
+    expect(view.latest().draft).toMatchObject({ text: "保留正文", error: "排空中" });
+    expect(view.latest().draft.receipt).toBeUndefined();
+    await sendText(view, "保留正文");
+    expect(view.latest().draft.text).toBe("");
+    expect(send).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
+  it("接纳后释放本批次全部上传句柄，不按相同引用去重", async () => {
+    const send = vi.fn(async (request: SendRequest) => ackFor(request));
+    const connection = fakeConnection(send);
+    const released: string[] = [];
+    const uploaded: string[] = [];
+    Object.assign(connection.agent, {
+      attachmentBeginV4: async ({ uploadId }: { uploadId: string }) => {
+        uploaded.push(uploadId);
+        return { state: "committed", ref: "ref-shared" };
+      },
+      attachmentAbortV4: async ({ uploadId }: { uploadId: string }) => {
+        released.push(uploadId);
+      },
+    });
+    const { view } = mount(connection);
+    await select(view, targetA);
+    await actCall(() => view.latest().setFiles(() => [
+      new File(["abc"], "a.txt"), new File(["abc"], "b.txt"),
+    ]));
+    await sendText(view, "双附件");
+    expect(view.latest().draft.text).toBe("");
+    expect(new Set(uploaded).size).toBe(2);
+    expect(released).toEqual(uploaded);
+    view.unmount();
+  });
+
   it("既有会话发送成功后清空已提交文本与附件、记录活动并留下提示历史", async () => {
     const send = vi.fn(async (request: SendRequest) => ackFor(request));
     const { view, onActivity } = mount(fakeConnection(send));
@@ -469,6 +509,27 @@ describe("useChatInput 发送主路径", () => {
 });
 
 describe("useChatInput 回执核对与退回输入", () => {
+  it("退回八个附件与本地两个合并，逐个移除到限额后才可再次发送", async () => {
+    const send = vi.fn(async (request: SendRequest) => ackFor(request));
+    const { view } = mount(fakeConnection(send));
+    await select(view, targetA);
+    const refs = Array.from({ length: 10 }, (_, i) => attachmentRef(String(i)));
+    await actCall(() => view.latest().setFiles(() => refs.slice(8)));
+    await actCall(() => {
+      view.latest().restoreReturnedInputs([
+        { sourceCommandId: "cmd", text: "退回", attachments: refs.slice(0, 8) },
+      ]);
+    });
+    await actCall(() => view.latest().setFiles((files) => files.slice(1)));
+    expect(view.latest().draft.files).toEqual(refs.slice(1));
+    await sendText(view, "退回");
+    expect(send).not.toHaveBeenCalled();
+    await actCall(() => view.latest().setFiles((files) => files.slice(1)));
+    await sendText(view, "退回");
+    expect(send.mock.calls[0]![0].envelope.payload.attachments).toEqual(refs.slice(2));
+    view.unmount();
+  });
+
   it("换上同客户端新连接后只查询原命令而不重发，查询确认后完成草稿", async () => {
     const gate = deferred<CommandAck>();
     const send = vi.fn((_request: SendRequest) => gate.promise);
@@ -627,6 +688,59 @@ describe("useChatInput 回执核对与退回输入", () => {
 });
 
 describe("useChatInput 首发创建会话", () => {
+  it("首发拒绝不抢正在编辑的新草稿，两份输入都能重新打开", async () => {
+    const gate = deferred<CommandAck>();
+    const send = vi.fn((_request: SendRequest) => gate.promise);
+    const { view } = mount(fakeConnection(send));
+    const firstKey = view.latest().draftKey;
+    const attempt = startSend(view, "原稿");
+    await select(view, null);
+    const nextKey = view.latest().draftKey;
+    expect(view.latest().draft.text).toBe("");
+    await actCall(() => view.latest().setText("另一个讨论"));
+    await actCall(async () => {
+      gate.resolve(ackFor(send.mock.calls[0]![0], { status: "rejected", message: "拒绝首发" }));
+      await attempt;
+    });
+    expect(view.latest().draft.text).toBe("另一个讨论");
+    await actCall(() => view.latest().reopen(firstKey));
+    expect(view.latest().draft).toMatchObject({ text: "原稿", error: "拒绝首发" });
+    await actCall(() => view.latest().reopen(nextKey));
+    expect(view.latest().draft.text).toBe("另一个讨论");
+    view.unmount();
+  });
+
+  it("迟到首发回执保留正式会话入口，打开后可恢复未交付正文", async () => {
+    const gate = deferred<CommandAck>();
+    const send = vi.fn((_request: SendRequest) => gate.promise);
+    const { view } = mount(fakeConnection(send));
+    const attempt = startSend(view, "未交付");
+    await select(view, targetB);
+    await actCall(() => view.latest().setText("继续编辑"));
+    const request = send.mock.calls[0]![0];
+    await actCall(async () => {
+      gate.resolve(ackFor(request, {
+        result: {
+          type: "createSession", sessionId: targetA.sessionId,
+          workspace: { workspacePath: targetA.workspacePath, workspaceIdentity: targetA.workspaceIdentity },
+        },
+      } as Partial<CommandAck>));
+      await attempt;
+    });
+    expect(view.latest().target).toEqual(targetB);
+    expect(view.latest().draft.text).toBe("继续编辑");
+    const [key] = Object.keys(view.latest().recoveries);
+    await actCall(() => view.latest().reopen(key!));
+    expect(view.latest().target).toEqual(targetA);
+    await actCall(() => {
+      expect(view.latest().restoreReturnedInputs([
+        { sourceCommandId: request.envelope.commandId, text: "未交付", attachments: [] },
+      ])).toBe(true);
+    });
+    expect(view.latest().draft.text).toBe("未交付");
+    view.unmount();
+  });
+
   it("无附件时 createSession 携带首发文本，成功后切目标并迁移草稿状态", async () => {
     const send = vi.fn(async (request: SendRequest) =>
       request.envelope.type === "createSession"

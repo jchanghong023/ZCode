@@ -10,7 +10,6 @@ import {
   returnInputToDraft,
   workspaceKeyOf,
   type SessionRecord,
-  type QueuedInput,
   type WorkspaceRef,
 } from "../native/runtime.js";
 
@@ -38,6 +37,8 @@ export type NativeUpload = Omit<
   totalChunks: number;
   checksum: string;
   chunks: Buffer[];
+  /** 提交后仅保留分块边界，用正式附件核对重传，不再保留第二份字节。 */
+  chunkEnds?: number[];
   ref?: string;
 };
 
@@ -47,7 +48,7 @@ type StoredSession = Omit<
 > & {
   interrupted: boolean;
   returnedInputs: [string, ReturnedConversationInput[]][];
-  queuedInputs: Pick<QueuedInput, "actor" | "item">[];
+  queuedInputs: { actor: string; item: ReturnedConversationInput }[];
 };
 
 type DiscussionWorkspace = { directory: string; namespace: Required<WorkspaceRef> };
@@ -102,6 +103,7 @@ function atDiscussionPath(ack: CommandAck, path: string): CommandAck {
 export class NativeStorage {
   readonly discussionWorkspace?: DiscussionWorkspace;
   private readonly prefix: string;
+  private readonly incompleteRows = new WeakSet<SessionRecord>();
   private pending?: { committed: Array<() => void>; rolledBack: Array<(error: unknown) => void> };
   constructor(
     private readonly store: InstanceStore,
@@ -217,6 +219,10 @@ export class NativeStorage {
       abandoned?.controller.abort();
     });
   }
+  requireRowSnapshot(session: SessionRecord): void {
+    this.incompleteRows.add(session);
+  }
+
   saveSession(session: SessionRecord, deltas?: ConversationDelta[]) {
     const {
       rows,
@@ -227,21 +233,27 @@ export class NativeStorage {
       ...meta
     } = session;
     const workspace = this.discussionWorkspace;
+    // 前台从队列摘出并不等于已交付；其原始提交与后续队列同批恢复，不重放 SDK。
+    const pending: StoredSession["queuedInputs"] = [];
+    if (activeTurn?.pendingInput) pending.push(activeTurn.pendingInput);
+    for (const { actor, item, documentReview } of queuedInputs)
+      if (!documentReview) pending.push({ actor, item });
     this.transaction(() => {
       this.store.set(this.prefix + "session:" + session.sessionId, {
         ...meta,
         ...(workspace && { chatDirectory: workspace.namespace.workspacePath, workspaceRef: workspace.namespace }),
         interrupted: !!activeTurn,
         returnedInputs: [...(returnedInputs ?? [])],
-        queuedInputs: queuedInputs
-          .filter((q) => !q.documentReview)
-          .map(({ actor, item }) => ({ actor, item })),
+        queuedInputs: pending,
       } satisfies StoredSession);
-      if (!deltas) {
+      // 交付无法回滚。首次行写入失败后，下一次水位与待交付列表必须和完整历史一起提交。
+      const repair = this.incompleteRows.has(session);
+      if (!deltas || repair) {
         this.store.db
           .query("DELETE FROM native_rows WHERE scope=? AND session=? AND id>?")
           .run(this.scope, session.sessionId, rows.at(-1)?.rowId ?? -1);
         for (const row of rows) this.saveRow(session.sessionId, row);
+        if (repair) this.afterCommit(() => this.incompleteRows.delete(session));
         return;
       }
       for (const delta of deltas) {
@@ -269,6 +281,10 @@ export class NativeStorage {
   saveUpload(key: string, upload: NativeUpload) {
     const { chunks: _chunks, ...meta } = upload;
     this.store.set(this.prefix + "upload:" + key, meta);
+    if (meta.ref)
+      this.store.db
+        .query("DELETE FROM native_bytes WHERE scope=? AND owner=?")
+        .run(this.scope, "upload:" + key);
   }
   saveChunk(key: string, index: number, bytes: Buffer) {
     this.store.db
@@ -324,8 +340,20 @@ export class NativeStorage {
     }
     for (const [id, meta] of this.store.entries<Omit<NativeUpload, "chunks">>(
       this.prefix + "upload:",
-    ))
-      uploads.set(id, { ...meta, chunks: this.bytes("upload:" + id) });
+    )) {
+      if (meta.ref && !meta.chunkEnds) {
+        // 旧回执尚未记录边界。只读 BLOB 长度，在同一事务中替换回执并释放重复块。
+        const lengths = this.store.db
+          .query<{ size: number }, [string, string]>(
+            "SELECT length(bytes) AS size FROM native_bytes WHERE scope=? AND owner=? ORDER BY part",
+          )
+          .all(this.scope, "upload:" + id);
+        let end = 0;
+        meta.chunkEnds = lengths.map(({ size }) => (end += size));
+        this.transaction(() => this.saveUpload(id, { ...meta, chunks: [] }));
+      }
+      uploads.set(id, { ...meta, chunks: meta.ref ? [] : this.bytes("upload:" + id) });
+    }
     const workspace = this.discussionWorkspace;
     for (const [id, value] of this.store.entries<StoredReceipt>(this.prefix + "receipt:")) {
       // 子对话不再发送输入；其旧回执不参与主对话的幂等匹配。
@@ -360,21 +388,15 @@ export class NativeStorage {
         activeTurn: null,
       };
       const interruptedForeground = interrupted || queuedInputs.length > 0;
-      let backgroundTurns: Set<string> | undefined;
-      if (!interruptedForeground && this.scope === "discussion") {
-        for (const row of rows)
-          if (row.kind === "turnHeader" && row.origin === "backgroundResult" && row.state === "running")
-            (backgroundTurns ??= new Set()).add(row.turnId);
+      // 前台终态不能证明其后台工具或子代理也已结束。重启后没有 SDK owner 的运行行统一收口。
+      const now = Date.now();
+      let changed = false;
+      for (const row of rows) {
+        if (markInterrupted(row, now)) changed = true;
       }
-      if (interruptedForeground || backgroundTurns) {
+      if (interruptedForeground || changed) {
         // 服务重启丢失了 SDK 的活跃执行，只收口未完成投影和提交者各自的输入，不重放工具或消息。
         this.transaction(() => {
-          const now = Date.now();
-          for (const row of rows) {
-            if (!interruptedForeground && !backgroundTurns?.has(row.turnId)) continue;
-            if (!markInterrupted(row, now)) continue;
-            this.saveRow(id, row);
-          }
           for (const { actor, item } of queuedInputs)
             returnInputToDraft(session, actor, item, attachments, (ref) => this.returnAttachment(ref));
           if (interruptedForeground) session.phase = "completedInterrupted";
@@ -407,6 +429,7 @@ function markInterrupted(row: WireConversationRow, now: number): boolean {
   }
   if (row.kind === "subagent" && row.status === "running") {
     row.status = "unknown";
+    row.endedAt = now;
     return true;
   }
   return false;

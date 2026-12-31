@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ZCodeAgentSessionTarget } from "@zcode/client/aireq";
+import type { RecentChatDirectory, ZCodeAgentSessionTarget } from "@zcode/client/aireq";
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import { createUuid } from "@zcode/shared/uuid";
 import {
@@ -31,8 +31,12 @@ type StreamingOptions = Pick<
 >;
 
 export type ChatAttachment = File | AttachmentRef;
+export const maxChatFiles = 8;
+const attachmentLimitError = `最多添加 ${maxChatFiles} 个附件。`;
 
 export interface ChatDraft {
+  model?: ModelSelection | null;
+  roleModels?: RoleModels;
   files?: ChatAttachment[];
   text: string;
   receipt?: "sending" | "checking" | "unknown";
@@ -52,8 +56,8 @@ interface InputState {
   target: ZCodeAgentSessionTarget | null;
   viewVersion: number;
   drafts: Record<string, ChatDraft>;
-  draftModel: ModelSelection | null;
-  draftRoleModels?: RoleModels;
+  newKey: string;
+  recoveries: Record<string, { target: ZCodeAgentSessionTarget | null; label: string }>;
 }
 
 type WorkspaceTarget = Pick<ZCodeAgentSessionTarget, "workspacePath" | "workspaceIdentity">;
@@ -139,23 +143,39 @@ export function useChatInput(
   clientId: string,
   connection: AgentConnection | null,
   onActivity: () => void,
+  recent?: readonly RecentChatDirectory[],
 ) {
   const [state, setState] = useState<InputState>({
     target: null,
     viewVersion: 0,
     drafts: {},
-    draftModel: null,
+    newKey: "new:0",
+    recoveries: {},
   });
   // This map owns the original RPC identity and prevents a second dispatch before React renders.
   const [pending] = useState(() => new Map<string, PendingSend>());
   const [pendingReleases] = useState(() => new Set<PendingSend>());
   const latestConnection = useRef<AgentConnection | null>(null);
-  const key = draftKeyOf(state.target);
+  const key = draftKeyOf(state.target) || state.newKey;
   const draft = state.drafts[key] ?? emptyDraft;
+  // 仅未交付的首发需要临时入口。已结算且列入团队历史后移除，避免挤出最近 20 条时重新出现。
+  const recoveries = useMemo(() => {
+    let next = state.recoveries;
+    for (const group of recent ?? []) {
+      for (const session of group.sessions) {
+        const sessionKey = draftKeyOf(session);
+        if (session.running || !next[sessionKey]) continue;
+        if (next === state.recoveries) next = { ...next };
+        delete next[sessionKey];
+      }
+    }
+    return next;
+  }, [recent, state.recoveries]);
+  if (recoveries !== state.recoveries) setState({ ...state, recoveries });
   const [promptHistories, setPromptHistories] = useState<Record<string, readonly string[]>>({});
   const savedPromptHistory = useMemo(
-    () => (key ? readPromptHistoryEntries(promptHistoryKeyOf(clientId, key)) : emptyPromptHistory),
-    [clientId, key],
+    () => (state.target ? readPromptHistoryEntries(promptHistoryKeyOf(clientId, key)) : emptyPromptHistory),
+    [clientId, key, state.target],
   );
   const recordAcceptedPrompt = useCallback(
     (sessionKey: string, text: string) => {
@@ -177,6 +197,21 @@ export function useChatInput(
     },
     [clientId],
   );
+  const releaseUploads = useCallback(
+    function release(send: PendingSend, candidate: AgentConnection) {
+      const batch = send.batch;
+      if (!batch || candidate.clientId !== send.sentOn.clientId) return;
+      pendingReleases.delete(send);
+      // 退回也能证明接纳。结算后释放临时上传句柄；实际引用由服务端保护，未决时不能释放。
+      void batch.release(candidate.agent).catch(() => {
+        const next = latestConnection.current;
+        if (next && next !== candidate && next.clientId === candidate.clientId) release(send, next);
+        else pendingReleases.add(send);
+      });
+    },
+    [pendingReleases],
+  );
+
   const restoreReturnedInputs = useCallback(
     (inputs: readonly ReturnedConversationInput[]) => {
       const send = pending.get(key);
@@ -185,6 +220,7 @@ export function useChatInput(
       if (!send && draft.receipt) return false;
       if (send) {
         pending.delete(key);
+        releaseUploads(send, connection ?? send.sentOn);
         recordAcceptedPrompt(send.key, send.text);
       }
       setState((current) =>
@@ -202,7 +238,7 @@ export function useChatInput(
       );
       return true;
     },
-    [draft.receipt, key, pending, recordAcceptedPrompt],
+    [connection, draft.receipt, key, pending, recordAcceptedPrompt, releaseUploads],
   );
 
   const updateReceipt = useCallback(
@@ -211,21 +247,6 @@ export function useChatInput(
       setState((current) => updateDraft(current, send.key, (draft) => ({ ...draft, receipt })));
     },
     [pending],
-  );
-
-  const releaseRejectedUploads = useCallback(
-    function release(send: PendingSend, candidate: AgentConnection) {
-      const batch = send.batch;
-      if (!batch || candidate.clientId !== send.sentOn.clientId) return;
-      pendingReleases.delete(send);
-      // 只对明确未接纳的批次释放；断线失败时留给下一条同身份连接。
-      void batch.release(candidate.agent).catch(() => {
-        const next = latestConnection.current;
-        if (next && next !== candidate && next.clientId === candidate.clientId) release(send, next);
-        else pendingReleases.add(send);
-      });
-    },
-    [pendingReleases],
   );
 
   const finish = useCallback(
@@ -254,7 +275,7 @@ export function useChatInput(
         return;
       }
       pending.delete(send.key);
-      if (!accepted) releaseRejectedUploads(send, receiptConnection ?? send.sentOn);
+      releaseUploads(send, receiptConnection ?? send.sentOn);
       // 首发前没有会话作用域；用接纳回执中的规范工作区和会话 ID 记入历史。
       if (accepted) recordAcceptedPrompt(created ? draftKeyOf(created) : send.key, send.text);
       setState((current) => {
@@ -268,21 +289,16 @@ export function useChatInput(
           receipt: undefined,
           error: accepted ? undefined : (error ?? ack?.message ?? "消息未发送，请重试。"),
         }));
-        // 附件首发可能已创建上传目标；消息被拒时仍应留在原草稿。
-        if (
-          !accepted ||
-          !created ||
-          current.viewVersion !== send.viewVersion ||
-          !matchesDraft
-        )
-          return next;
-        return {
-          ...next,
-          target: created,
-          viewVersion: current.viewVersion + 1,
-          draftModel: null,
-          draftRoleModels: undefined,
-        };
+        if (!accepted || !created) return next;
+        // 无正文历史的模型失败只向原客户端退回。保留正式目标供重开订阅、签收，
+        // 但迟到回执不能导航离开当前编辑，也不能覆盖首发期间追加的内容。
+        const recoveries = { ...next.recoveries };
+        const sessionKey = draftKeyOf(created);
+        recoveries[sessionKey] = { target: created, label: send.text.slice(0, 48) || "附件会话" };
+        if (matchesDraft) delete recoveries[send.key];
+        if (current.viewVersion !== send.viewVersion || !matchesDraft)
+          return { ...next, recoveries };
+        return { ...next, recoveries, target: created, viewVersion: current.viewVersion + 1 };
       });
       if (accepted) onActivity();
     },
@@ -290,7 +306,7 @@ export function useChatInput(
       onActivity,
       pending,
       recordAcceptedPrompt,
-      releaseRejectedUploads,
+      releaseUploads,
       updateReceipt,
     ],
   );
@@ -343,12 +359,13 @@ export function useChatInput(
     for (const send of pending.values()) {
       if (!send.uploading && send.sentOn !== connection) void checkReceipt(connection, send);
     }
-    for (const send of pendingReleases) releaseRejectedUploads(send, connection);
-  }, [checkReceipt, connection, pending, pendingReleases, releaseRejectedUploads]);
+    for (const send of pendingReleases) releaseUploads(send, connection);
+  }, [checkReceipt, connection, pending, pendingReleases, releaseUploads]);
 
   async function send(text: string, streamingOptions: StreamingOptions = {}) {
     const files = draft.files;
     if (!connection || pending.has(key) || (!text.trim() && !files?.length)) return;
+    if (files && files.length > maxChatFiles) return;
     if (parseConversationSlashCommand(text).kind === "unsupported") {
       setState((current) =>
         updateDraft(current, key, (previous) => ({
@@ -363,9 +380,9 @@ export function useChatInput(
       ? { workspacePath: target.workspacePath, workspaceIdentity: target.workspaceIdentity }
       : { workspacePath: "." };
     const config = {
-      modelOverridden: state.draftModel !== null,
-      modelSelection: state.draftModel ?? undefined,
-      roleModels: state.draftRoleModels,
+      modelOverridden: Boolean(draft.model),
+      modelSelection: draft.model ?? undefined,
+      roleModels: draft.roleModels,
     };
     let request = target
       ? conversationCommand(connection, workspace, target.sessionId, "sendText", {
@@ -389,7 +406,13 @@ export function useChatInput(
     pending.set(key, attempt);
     setState((current) =>
       updateDraft(
-        current,
+        target ? current : {
+          ...current,
+          recoveries: {
+            ...current.recoveries,
+            [key]: { target: null, label: text.slice(0, 48) || "附件草稿" },
+          },
+        },
         key,
         (previous) => ({
           ...previous,
@@ -444,7 +467,8 @@ export function useChatInput(
       } else if (
         cause instanceof Error &&
         "code" in cause &&
-        cause.code === "fault.chat.invalidDirectory"
+        // 排空在调用会话服务前就拒绝了写入，查询命令日志也不会产生回执。
+        (cause.code === "fault.chat.invalidDirectory" || cause.code === "INSTANCE_DRAINING")
       ) {
         finish(attempt, undefined, cause.message);
       } else if (!attempt.checkingOn) {
@@ -459,38 +483,47 @@ export function useChatInput(
     draft,
     promptHistory: promptHistories[key] ?? savedPromptHistory,
     restoreReturnedInputs,
-    draftModel: state.draftModel,
-    draftRoleModels: state.draftRoleModels,
-    setDraftRoleModels: (draftRoleModels: RoleModels) =>
-      setState((current) => ({ ...current, draftRoleModels })),
-    select: (target: ZCodeAgentSessionTarget | null) =>
+    draftModel: draft.model ?? null,
+    draftRoleModels: draft.roleModels,
+    setDraftRoleModels: (roleModels: RoleModels) =>
+      setState((current) => updateDraft(current, key, (previous) => ({ ...previous, roleModels }))),
+    recoveries: state.recoveries,
+    reopen: (recoveryKey: string) =>
       setState((current) => {
-        const firstDraft = current.drafts[""];
-        if (!target) {
-          return {
-            ...current,
-            target: null,
-            viewVersion: current.viewVersion + 1,
-            // 新讨论不继承上次输入或临时配置；未确认的回执仍须在原草稿上核对。
-            ...(!firstDraft?.receipt && {
-              drafts: { ...current.drafts, "": emptyDraft },
-              draftModel: null,
-              draftRoleModels: undefined,
-            }),
-          };
-        }
-        if (draftKeyOf(current.target) === draftKeyOf(target)) return current;
+        const recovery = current.recoveries[recoveryKey];
+        if (!recovery) return current;
+        const active = current.drafts[current.newKey];
+        // 手动恢复另一份首发时，也为正在编辑的新草稿留出返回入口。
+        const keepActive = !current.target && !current.recoveries[current.newKey] && active &&
+          (active.text || active.files?.length);
         return {
           ...current,
-          target,
+          target: recovery.target,
+          recoveries: keepActive ? {
+            ...current.recoveries,
+            [current.newKey]: { target: null, label: active.text.slice(0, 48) || "附件草稿" },
+          } : current.recoveries,
+          newKey: recovery.target ? current.newKey : recoveryKey,
           viewVersion: current.viewVersion + 1,
         };
+      }),
+    select: (target: ZCodeAgentSessionTarget | null) =>
+      setState((current) => {
+        if (target && draftKeyOf(current.target) === draftKeyOf(target)) return current;
+        const viewVersion = current.viewVersion + 1;
+        if (target) return { ...current, target, viewVersion };
+        // 新建始终空白；在途、被拒的首发草稿仍以各自的键接收回执。
+        const drafts = { ...current.drafts };
+        if (!current.recoveries[current.newKey]) delete drafts[current.newKey];
+        return { ...current, target, viewVersion, drafts, newKey: `new:${viewVersion}` };
       }),
     setFiles: (update: (files: ChatAttachment[]) => ChatAttachment[]) =>
       setState((current) =>
         updateDraft(current, key, (draft) => {
           const files = update(draft.files ?? []);
-          if (files.length > 8) return { ...draft, error: "最多添加 8 个附件。" };
+          // 退回批次合入本地草稿可能超限；逐个移除时仍须提交较短的列表。
+          if (files.length > maxChatFiles && files.length >= (draft.files?.length ?? 0))
+            return { ...draft, error: attachmentLimitError };
           if (
             files.some(
               (file) => file instanceof File && file.size > PROTOCOL_V4_LIMITS.attachmentMaxBytes,
@@ -500,8 +533,8 @@ export function useChatInput(
           return { ...draft, files, error: undefined };
         }),
       ),
-    setDraftModel: (draftModel: ModelSelection | null) =>
-      setState((current) => ({ ...current, draftModel })),
+    setDraftModel: (model: ModelSelection | null) =>
+      setState((current) => updateDraft(current, key, (previous) => ({ ...previous, model }))),
     setText: (text: string) =>
       setState((current) =>
         updateDraft(current, key, (draft) => (draft.text === text ? draft : { ...draft, text })),

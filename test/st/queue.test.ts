@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { connectST, unique, type STClient } from "./client.js";
+import { connectST, unique, waitUntil, type STClient } from "./client.js";
 import { takeRequirement } from "./business.js";
 import {
   expectCapabilityRejected,
@@ -216,6 +216,10 @@ it("stops only the expected execution and returns undispatched inputs to their a
         { text: secondText, streamingBehavior: "followUp" },
         { commandId: secondId },
       ),
+    );
+    // 此例验证已交付主输入不退回，必须等到实际交付，而非刚接纳即停止。
+    await waitUntil("主输入已进入原生历史", native.snapshot, ({ rows }) =>
+      rows.window.some((row) => row.kind === "userInput" && row.sourceCommandId === startId),
     );
     requireAccepted(await native.send("stop", { expectedForegroundExecutionId }));
     const stopped = await native.waitIdle();

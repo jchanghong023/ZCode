@@ -79,22 +79,23 @@ export function AIReqMaterialsPane({
   const restoreTrigger = useRef<HTMLButtonElement>(null);
   const restorePanel = useRef<HTMLDivElement>(null);
   const restoreReturnFocus = useRef(false);
-  const [restoreOpen, setRestoreOpen] = useState(false);
+  // 同文件同内容也可能已有另一轮基线；不能把旧确认弹窗转交给新回合。
+  const [restoreBaselineId, setRestoreBaselineId] = useState<string>();
   const [restoreStatus, setRestoreStatus] = useState<string>();
   // 换目标、版本或文件后，旧核对结果和确认基线都不能再用。
   const restoreScope = `${selection.projectId}:${selection.irId}:${String(selectedVersion ?? "latest")}:${selection.discussionPhase ?? ""}:${path ?? ""}`;
   useEffect(() => {
-    setRestoreOpen(false);
+    setRestoreBaselineId(undefined);
     setRestoreStatus(undefined);
   }, [restoreScope]);
   useLayoutEffect(() => {
-    if (restoreOpen || !restoreReturnFocus.current) return;
+    if (restoreBaselineId || !restoreReturnFocus.current) return;
     restoreReturnFocus.current = false;
     const active = document.activeElement;
     if (!active || active === document.body || active === document.documentElement) {
       restoreTrigger.current?.focus({ preventScroll: true });
     }
-  }, [restoreOpen]);
+  }, [restoreBaselineId]);
   const group = view.requirements.find(
     (item) =>
       item.id === selection.irId &&
@@ -202,7 +203,7 @@ export function AIReqMaterialsPane({
       active === document.body ||
       active === document.documentElement ||
       Boolean(restorePanel.current?.contains(active));
-    setRestoreOpen(false);
+    setRestoreBaselineId(undefined);
   };
   const openRepairAgent = (agent: AIReqDiscussionAgent) => {
     if (
@@ -286,7 +287,7 @@ export function AIReqMaterialsPane({
                   data-testid="document-restore-open"
                   onClick={() => {
                     setRestoreStatus(undefined);
-                    setRestoreOpen(true);
+                    setRestoreBaselineId(baseline?.baselineId);
                   }}
                 >
                   {zh ? "对照旧版" : "Compare versions"}
@@ -474,6 +475,7 @@ export function AIReqMaterialsPane({
           materials={materials}
           srName={srName}
           validateVersion={validateVersion}
+          reload={reload}
           confirmVersion={confirmVersion}
           readFile={(target) => {
             setPath(target);
@@ -487,7 +489,7 @@ export function AIReqMaterialsPane({
           }
         />
       )}
-      {restoreOpen && restoreAvailable && baseline && baselineFile && material && (
+      {restoreAvailable && baseline && restoreBaselineId === baseline.baselineId && baselineFile && material && (
         <div ref={restorePanel} className={`mx-auto min-w-0 ${AIREQ_CONTENT_WIDTH_CLASSNAME}`}>
           <AIReqDocumentRestore
             group={group}

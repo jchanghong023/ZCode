@@ -1,4 +1,5 @@
 import { Plus } from "lucide-react";
+import { Button } from "@zcode/ui/button";
 import { Activity, useEffect, useState } from "react";
 import type { ConversationRowRenderContext } from "@zcode/ui/web-chat-view";
 import { ChatPane } from "./ChatPane.js";
@@ -34,13 +35,20 @@ export function FreeDiscussion({
   const { connection, status, reconnect } = useAgentConnection(connect, clientId);
   const connectionBlocked = status === "offline" || status === "incompatible";
   const recent = useRecentSessions(connection);
-  const input = useChatInput(draftNamespace, connection, recent.invalidate);
+  const input = useChatInput(draftNamespace, connection, recent.invalidate, recent.list);
   const [lastNewSessionKey, setLastNewSessionKey] = useState(newSessionKey);
   if (lastNewSessionKey !== newSessionKey) {
     setLastNewSessionKey(newSessionKey);
     input.select(null);
   }
   const selectedId = input.target?.sessionId;
+  // 首发未进入团队历史时，入口只在本客户端出现，不混入最近 20 条。
+  const recoveries = Object.entries(input.recoveries).filter(([key, { target }]) =>
+    key !== input.draftKey &&
+    (!target || !recent.list.some((group) =>
+      group.sessions.some((session) => session.sessionId === target.sessionId),
+    )),
+  );
   const unread = useUnreadSessions(connection, active ? selectedId : undefined, recent.invalidate);
   const invalidate = recent.invalidate;
   useEffect(() => {
@@ -91,6 +99,15 @@ export function FreeDiscussion({
         </aside>
         <ChatPane
           key={input.draftKey}
+          recoveryActions={recoveries.length > 0 && (
+            <div className="flex max-w-[70%] gap-2 overflow-x-auto">
+              {recoveries.map(([key, { target, label }]) => (
+                <Button key={key} size="sm" variant="outline" onClick={() => input.reopen(key)}>
+                  {target ? "打开会话" : "恢复草稿"}：<span className="max-w-40 truncate">{label}</span>
+                </Button>
+              ))}
+            </div>
+          )}
           theme={theme}
           input={input}
           connection={connection}

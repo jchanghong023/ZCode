@@ -194,8 +194,9 @@ describe("OmpReviews.run", () => {
     const file = join(sessionDir, "created.jsonl");
     expect(create).toHaveBeenCalledExactlyOnceWith(root, sessionDir);
     expect(await readFile(file, "utf8")).toBe(`${JSON.stringify({ id: nativeId })}\n`);
-    expect(store.get(recordKey)).toBe(file);
-    expect(store.get(bindingKey)).toEqual({ file, nativeId });
+    const binding = { file: "created.jsonl", nativeId, recordedPath: file };
+    expect(store.get(recordKey)).toEqual(binding);
+    expect(store.get(bindingKey)).toEqual(binding);
     expect(close).toHaveBeenCalledExactlyOnceWith(file);
     expect(reviews.child(sessionId, turnId)).toBeUndefined();
     expect(input.onChild).not.toHaveBeenCalled();
@@ -267,6 +268,18 @@ describe("OmpReviews.run", () => {
       expect(runSubprocess.mock.calls[0]?.[0]?.["subagentEventBus"]).not.toBe(owner.bus);
     },
   );
+
+  it("从旧绝对绑定恢复评审时只向当前根的同一原生父日志派发", async () => {
+    const { file } = await registerParent();
+    const old = join(root, "removed", "omp-sessions", "aireq", "registered.jsonl");
+    store.set(recordKey, old);
+    store.set(bindingKey, { file: old, nativeId });
+    const { reviews, denied, runSubprocess } = engine();
+    await expect(reviews.run(request())).rejects.toBe(denied);
+    expect(runSubprocess).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      sessionFile: file, rootSessionId: nativeId,
+    }));
+  });
 
   it("登记的父日志消失时保留 ENOENT 为原因，不运行也不重建", async () => {
     const binding = { file: join(sessionDir, "missing.jsonl"), nativeId };

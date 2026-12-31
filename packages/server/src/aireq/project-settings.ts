@@ -1,4 +1,6 @@
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { checkDirectoryBeforePreparation, commitDirectoryClaims, overlapsDirectory } from "./project-directory-claims.js";
 import type { AIReqRemoteRepositoryInput } from "@zcode/services/aireq";
 import { createServiceLogger } from "@zcode/services/logger";
 import { diagnosticOperationId } from "../diagnostic-operation.js";
@@ -17,14 +19,28 @@ const logger = createServiceLogger("aireq.project-settings");
 
 type RepositorySettings = Pick<
   Project,
-  "revision" | "repositoryUrl" | "defaultBranch" | "workDirectory" | "storageDirectory"
+  "revision" | "repositoryUrl" | "defaultBranch" | "workDirectory" | "storageDirectory" | "directoryRevision"
 >;
 
 // 云龙目录与本地代码配置各自持有自己的字段，通过稳定的项目组 ID 关联。
 let projectNames = new Map<string, string>();
 let repositories = new Map<string, RepositorySettings>();
+const quarantined = new Set<string>();
 onProductionOpen((store) => {
   repositories = new Map(store.get<[string, RepositorySettings][]>("repositories"));
+  // 旧配置可能早已重叠。保留可编辑的显示路径，但在改到独立目录前不得把它交给 OMP 或补投递。
+  if (store.directoryClaims) {
+    const { other } = store.directoryClaims;
+    for (const [id, entry] of repositories) {
+      const directory = entry.storageDirectory;
+      if (directory && other.some((root) => overlapsDirectory(root, directory))) {
+        quarantined.add(id);
+        logger.warn(undefined, "Project directory quarantined", {
+          operation: "open", stage: "validate-directory", reason: "cross-zone-overlap", zone: store.zone,
+        });
+      }
+    }
+  }
 });
 
 export function syncProjectNames(projects: readonly CloudDragonProject[]): void {
@@ -36,7 +52,7 @@ export function readProjectSettings(): { projects: Project[] } {
 }
 
 export function configuredStorageDirectory(projectId: string): string | undefined {
-  return repositories.get(projectId)?.storageDirectory;
+  return quarantined.has(projectId) ? undefined : repositories.get(projectId)?.storageDirectory;
 }
 
 export function readProjectSetting(projectId?: string): Project | undefined {
@@ -54,6 +70,7 @@ export function projectSettingsForSource({ id: projectId, name }: CloudDragonPro
     revision: 0,
     defaultBranch: "main",
     ...repositories.get(projectId),
+    ...(quarantined.has(projectId) && { storageDirectory: undefined }),
   };
 }
 
@@ -63,11 +80,6 @@ export function mapProjectSettings<T>(map: (project: Readonly<Project>) => T): T
 
 // 保存串行校验 revision 与目录归属。异步文件操作期间，读取仍使用上一次已提交配置。
 let projectSaves = Promise.resolve();
-
-function containsDirectory(root: string, candidate: string): boolean {
-  const path = relative(root, candidate);
-  return !isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep);
-}
 
 export function saveProjectRepository(
   input: AIReqRemoteRepositoryInput,
@@ -161,34 +173,33 @@ async function prepareAndSaveRepository(
   }
   const nextRepositoryUrl = directoryOnly ? existing.repositoryUrl : repositoryUrl;
   const nextDefaultBranch = directoryOnly ? existing.defaultBranch : defaultBranch;
+  setStage("resolve-directory");
+  const storageDirectory = await resolveProjectDirectory(workDirectory);
   if (
     existing.repositoryUrl === nextRepositoryUrl &&
     existing.defaultBranch === nextDefaultBranch &&
-    existing.workDirectory === workDirectory
+    existing.workDirectory === workDirectory &&
+    existing.storageDirectory === storageDirectory
   ) {
     setStage("commit-receipt");
     commitReceipt?.();
     return false;
   }
-  setStage("resolve-directory");
-  const storageDirectory = await resolveProjectDirectory(workDirectory);
   setStage("validate-directory");
   if (dirname(storageDirectory) === storageDirectory)
     throw businessRule("请输入可用于项目的独立工作目录。");
   if (
     Array.from(repositories.entries()).some(([projectId, item]) => {
       if (projectId === id || !item.storageDirectory) return false;
-      const other = item.storageDirectory;
-      return (
-        containsDirectory(other, storageDirectory) || containsDirectory(storageDirectory, other)
-      );
+      return overlapsDirectory(item.storageDirectory, storageDirectory);
     })
   )
     throw businessRule("该工作目录已由其他项目使用，请选择独立目录。");
-  const needsRedPublication =
-    store.zone === "red" &&
-    (existing.storageDirectory === undefined ||
-      relative(existing.storageDirectory, storageDirectory) !== "");
+  setStage("validate-zone-directory");
+  checkDirectoryBeforePreparation(store.directoryClaims, storageDirectory);
+  const directoryChanged = existing.storageDirectory === undefined ||
+    relative(existing.storageDirectory, storageDirectory) !== "";
+  const needsRedPublication = store.zone === "red" && directoryChanged;
   setStage("prepare-directory");
   await prepareProjectDocuments(workDirectory, storageDirectory);
   // 异步准备目录期间名单可能变化，提交前按本次工号再次核实权限。
@@ -201,17 +212,23 @@ async function prepareAndSaveRepository(
     defaultBranch: nextDefaultBranch,
     workDirectory,
     storageDirectory,
+    // 远程地址、分支变化不改变工作目录代次，不能因此丢掉尚未核对的中断改稿。
+    ...(!directoryChanged && { directoryRevision: existing.directoryRevision ?? existing.revision }),
     revision: existing.revision + 1,
   };
   setStage("commit");
-  store.db.transaction(() => {
-    store.set("repositories", [...new Map(repositories).set(id, entry)]);
+  const next = [...new Map(repositories).set(id, entry)];
+  commitDirectoryClaims(store, next, storageDirectory, () => {
+    if (relative(realpathSync(workDirectory), storageDirectory))
+      throw businessRule("工作目录已变化，请核对路径后重试。");
+    store.set("repositories", next);
     if (needsRedPublication) {
       // 黄区通过交接包发送需求正文；只有红区为新目录登记补投递，避免提交前写盘遗留无主材料。
       for (const irId of importedRequirementIds(id)) queueSharedDocument(store, id, irId);
     }
     commitReceipt?.();
-  })();
+  });
+  quarantined.delete(id);
   repositories.set(id, entry);
   return true;
 }

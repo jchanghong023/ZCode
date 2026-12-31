@@ -1,4 +1,4 @@
-import { aireqMaterialPath } from "@zcode/services/aireq";
+import { aireqMaterialPath, type AIReqHandoffStatus } from "@zcode/services/aireq";
 import { businessRule } from "./errors.js";
 import { readConfirmedRequirementSnapshot } from "./document-versions.js";
 import type { RequirementListSnapshot } from "./requirement-list-transfer.js";
@@ -257,6 +257,7 @@ export interface RedSnapshotMerge {
   changedDocuments: RequirementGroup[];
   withdrawnDocuments: RequirementGroup[];
   basisChanged: boolean;
+  basisConflicts: NonNullable<AIReqHandoffStatus["basisConflicts"]>;
 }
 
 export function mergeRedSnapshot(state: WorkflowState, accepted: TransferPackage): RedSnapshotMerge {
@@ -264,6 +265,7 @@ export function mergeRedSnapshot(state: WorkflowState, accepted: TransferPackage
   const changedDocuments: RequirementGroup[] = [];
   const withdrawnDocuments: RequirementGroup[] = [];
   const active = new Set<RequirementGroup>();
+  const basisConflicts: RedSnapshotMerge["basisConflicts"] = [];
   const byProject = new Map<string, Map<string, RequirementGroup>>();
   for (const known of next.requirements) {
     const rows = byProject.get(known.projectId) ?? new Map<string, RequirementGroup>();
@@ -279,7 +281,12 @@ export function mergeRedSnapshot(state: WorkflowState, accepted: TransferPackage
       const body = confirmedRequirementBody(item, accepted.data.format);
       if (body?.markdown.trim()) {
         const basis = acceptRequirementBasis(record, body.version, body.markdown);
-        if (basis !== record.redBasis) {
+        if (!basis) {
+          basisConflicts.push({
+            projectId: project.id, irId: record.id,
+            acceptedVersion: record.redBasis!.version, incomingVersion: body.version,
+          });
+        } else if (basis !== record.redBasis) {
           record = { ...record, redBasis: basis, irDocument: body.irDocument, revision: record.revision + 1 };
           changedDocuments.push(record);
         }
@@ -301,5 +308,5 @@ export function mergeRedSnapshot(state: WorkflowState, accepted: TransferPackage
       next.requirements.push(withdrawn);
     }
   }
-  return { next, changedDocuments, withdrawnDocuments, basisChanged: !!(changedDocuments.length || withdrawnDocuments.length) };
+  return { next, changedDocuments, withdrawnDocuments, basisConflicts, basisChanged: !!(changedDocuments.length || withdrawnDocuments.length) };
 }

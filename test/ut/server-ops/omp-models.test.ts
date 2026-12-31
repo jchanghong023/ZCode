@@ -222,6 +222,25 @@ it("discover 失败：吞掉错误、目录缓存为空、默认模型清空", a
   expect(models.config()).toBeNull();
 });
 
+it("默认模型诊断只反映工作区实际探测，恢复后替换失败，不以可选目录代替默认值", async () => {
+  const { sdk, state } = makeHarness();
+  const models = new OmpModels(sdk);
+  state.createError = Object.assign(new Error("PRIVATE"), { code: "EACCES" });
+  await models.discover("/work");
+  expect(models.defaultModelProbe).toMatchObject({
+    available: false, code: "EACCES", reason: "permission-denied", checkedAt: expect.any(String),
+  });
+  delete state.createError;
+  await models.refreshSessionModelCatalogue("/other");
+  expect(models.defaultModelProbe?.available).toBe(false);
+  await models.refreshSessionModelCatalogue("/work");
+  expect(models.defaultModelProbe).toMatchObject({ available: true });
+  expect(models.defaultModelProbe?.code).toBeUndefined();
+  state.model = undefined;
+  await models.discover("/work");
+  expect(models.defaultModelProbe).toMatchObject({ available: false, reason: "not-configured" });
+});
+
 it("refreshSessionModelCatalogue 成功 true、失败 false；prepare 对未知目录返回 Promise", async () => {
   const { sdk, state } = makeHarness();
   const models = new OmpModels(sdk);
@@ -328,6 +347,7 @@ it("discover 迟到失败不删除期间已刷新的目录缓存", async () => {
   expect(models.chatDefaultConfig("/work")).toMatchObject({ provider: "p", model: "m1" });
   pending.reject(new Error("late probe failure"));
   await expect(discover).resolves.toBeUndefined();
+  expect(models.defaultModelProbe?.available).toBe(true);
   expect(models.chatDefaultConfig("/work")).toMatchObject({ provider: "p", model: "m1" });
 });
 

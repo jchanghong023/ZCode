@@ -1,3 +1,4 @@
+import type { AIReqObjectRef } from "@zcode/services/aireq";
 import { createServiceLogger, diagnosticError, type DiagnosticError } from "@zcode/services/logger";
 import { businessRule } from "./errors.js";
 import { mergeSourceRequirement, type AIReqCatalogue } from "./catalogue-source.js";
@@ -103,16 +104,41 @@ export function createCloudCatalogue(owner: WorkflowStateOwner) {
     });
   }
 
-  function assertCloudCatalogueCurrent(catalogue: AIReqCatalogue, projectId?: string): void {
+  function assertCloudCatalogueCurrent(catalogue: AIReqCatalogue, target?: string | AIReqObjectRef): void {
+    if (typeof target === "object") {
+      // 项目读取失败时保留上次成功的明细，包括已清空的目录；故障不能让旧标签复活已删除的 IR。
+      // 从未读到明细时，仅在已知项目列表也不含该项目时才能认定移除。
+      const removed = (source: AIReqCatalogue) => {
+        const rows = source.details.get(target.projectId);
+        if (rows) return !rows.has(target.irId);
+        return source.cloudCatalogue !== "unavailable" &&
+          !source.projects.some(({ id }) => id === target.projectId);
+      };
+      if (removed(catalogue) || (previousCatalogue && previousCatalogue !== catalogue && removed(previousCatalogue)))
+        throw businessRule("当前项目不存在该需求。");
+      return;
+    }
+    const projectId = target;
     if (catalogue.cloudCatalogue || failedProjectList ||
         (projectId && catalogue.failures.includes(projectId)))
       throw businessRule("云龙项目目录不可用，请先刷新项目。");
   }
 
-  async function invalidateCloudCatalogueAfterEdit() {
+  async function invalidateCloudCatalogueAfterEdit(removed?: AIReqObjectRef) {
     // 已在途的项目列表读取可能早于云龙提交，不能供下一次刷新或新页面复用。
     await catalogueRead?.catch(() => undefined);
     catalogueRead = undefined;
+    // 删除端口已用完整目录核实移除，不等发起删除的页面再次刷新才禁止旧标签提交。
+    // 不原地修改页面已经接纳的只读目录，也不删除历史材料。
+    if (removed && previousCatalogue) {
+      const rows = new Map(previousCatalogue.details.get(removed.projectId));
+      if (rows.delete(removed.irId)) {
+        previousCatalogue = {
+          ...previousCatalogue,
+          details: new Map(previousCatalogue.details).set(removed.projectId, rows),
+        };
+      }
+    }
   }
 
   function readCloudCatalogue(store: ProductionStore, explicitRefresh: boolean): Promise<CatalogueRead> {

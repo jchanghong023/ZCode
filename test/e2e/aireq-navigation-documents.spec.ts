@@ -349,6 +349,91 @@ async function refreshToInclude(page: Page, project: string) {
     .toBe(true);
 }
 
+test("刷新移除当前阅读的 IR 后，文档原位退出可操作状态", async ({ page }) => {
+  await enterWorkbench(page);
+  const title = "刷新前打开的文档";
+  await withSourceProject("活跃文档", [{ title, original: title }], async (project) => {
+    await refreshToInclude(page, project.name);
+    await openProjectRequirements(page, project.name);
+    await openDocument(page, title).click();
+    const pane = sideWorkspace(page);
+    await expect(pane.getByText("暂无文档", { exact: true })).toBeVisible();
+    updateCatalogue((state) => {
+      state.issues = state.issues.filter((issue) => issue.projectId !== project.id);
+    });
+    await refreshProjects(page);
+    await expect(documentTab(page, title)).toHaveAttribute("aria-selected", "true");
+    await expect(pane.getByRole("alert")).toContainText("这条需求已不可用。");
+    await expect(pane.getByText("暂无文档", { exact: true })).toHaveCount(0);
+  });
+});
+
+test("讨论进入期间 IR 迁移到另一 PI，返回列表跟随新归属", async ({ page }) => {
+  const hold = await holdAIReqReply(page);
+  await enterWorkbench(page);
+  const release = { id: "99001", name: "原归属" };
+  const title = "转版中的需求";
+  await withSourceProject(
+    "讨论转版",
+    [{ title, original: title, release }, { title: "原版仍在", original: "保留", release }],
+    async (project, records) => {
+      await refreshToInclude(page, project.name);
+      await openProjectRequirements(page, project.name);
+      await chooseRelease(page, release.name);
+      updateCatalogue(({ issues }) => {
+        const row = issues.find(({ record }) => record.businessNo === records[0].businessNo)!;
+        row.record.pi = "99002";
+        row.record.piName = "新归属";
+      });
+      const reply = hold("projects.refreshSnapshot");
+      await page.getByRole("button", { name: "刷新项目", exact: true }).click();
+      const held = await reply;
+      try {
+        await page.getByRole("button", { name: `讨论需求 · ${title}`, exact: true }).click();
+        await expect(page).toHaveURL((url) => url.searchParams.get("aireqRelease") === release.id);
+      } finally {
+        held.release();
+      }
+      await expect(page).toHaveURL((url) => url.searchParams.get("aireqRelease") === "99002");
+      await page.getByRole("button", { name: "返回需求共创", exact: true }).click();
+      await expect(releasePicker(page)).toHaveText("新归属");
+      await expect(requirement(page, title)).toBeVisible();
+    },
+  );
+});
+
+test("刷新回执迟到且原项目下线时保留自由讨论草稿", async ({ page }) => {
+  const hold = await holdAIReqReply(page);
+  await enterWorkbench(page);
+  const title = "下线前的目录记录";
+  await withSourceProject("离开前的项目", [{ title, original: "待下线" }], async (project) => {
+    await refreshToInclude(page, project.name);
+    await openProjectRequirements(page, project.name);
+    const row = page.getByRole("button", {
+      name: `${title} · 查看需求详情`,
+      exact: true,
+      includeHidden: true,
+    });
+    await expect(row).toBeVisible();
+    removeSourceProject(project);
+    const reply = hold("projects.refreshSnapshot");
+    await page.getByRole("button", { name: "刷新项目", exact: true }).click();
+    const held = await reply;
+    const editor = page.getByRole("textbox", { name: "消息内容", exact: true });
+    try {
+      await page.getByRole("button", { name: "自由讨论", exact: true }).click();
+      await editor.fill("不绑定已下线项目");
+      await expect(row).toHaveCount(1);
+    } finally {
+      held.release();
+    }
+    // 后台列表收到新目录后再断言，避免只检查回执尚在传输时的草稿。
+    await expect(row).toHaveCount(0);
+    await expect(editor).toBeVisible();
+    await expect(editor).toContainText("不绑定已下线项目");
+  });
+});
+
 test("源项目刷新后失效版本回到全部需求，项目移除后回到总览", async ({ page }) => {
   test.setTimeout(60_000);
   await enterWorkbench(page);
@@ -1094,6 +1179,54 @@ test("首载默认项目读取失败时仍能切换到其他项目并打开需�
   }).toPass(catalogueRefresh);
 });
 
+test("共创首读项目失败后重试刷新目录并显示恢复的需求", async ({ page }) => {
+  await enterWorkbench(page);
+  const title = "恢复后首次读到";
+  await withSourceProject("共创重试", [{ title, original: title }], async (project) => {
+    const restore = invalidateYunlongProjectRequirements(project.id);
+    try {
+      await expect(async () => {
+        await page.reload();
+        await openProjectRequirements(page, lander);
+        await projectPicker(page).click();
+        await expect(page.getByRole("option", { name: project.name, exact: true })).toBeVisible({
+          timeout: 1_000,
+        });
+      }).toPass(catalogueRefresh);
+      await page.getByRole("option", { name: project.name, exact: true }).click();
+      await expect(page.getByText("需求尚未读取，请重试。", { exact: true })).toBeVisible();
+    } finally {
+      restore();
+    }
+    await page.getByRole("status").filter({ hasText: "需求尚未读取" }).getByRole("button").click();
+    await expect(requirement(page, title)).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "暂未读取" })).toHaveCount(0);
+  });
+});
+
+test("保存目录尚无分享目标时保留链接，恢复后打开目标讨论", async ({ page }) => {
+  await enterWorkbench(page);
+  await withSourceProject("待恢复链接", [{ title: "待恢复需求", original: "原文" }], async (project, records) => {
+    const url = new URL(e2eWebOrigin("yellow"));
+    url.searchParams.set("aireqProject", project.id);
+    url.searchParams.set("aireqIr", records[0].businessNo);
+    const restore = interruptOfflineYunlong(e2ePaths("yellow").cloudDragonDb);
+    try {
+      await refreshProjects(page);
+      await expect(page.getByRole("alert").filter({ hasText: "云龙读取失败" })).toBeVisible();
+      await page.goto(url.href);
+      await expect(page.getByRole("button", { name: "重新读取云龙目录" })).toBeVisible();
+      await expect(page).toHaveURL(url.href);
+      await expect(page.getByText(/需求链接无效/)).toHaveCount(0);
+    } finally {
+      restore();
+    }
+    await page.getByRole("button", { name: "重新读取云龙目录" }).click();
+    await expect(page.getByTestId("aireq-agent-workspace")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "待恢复需求", exact: true })).toBeVisible();
+  });
+});
+
 test("云龙刷新失败保留版本、筛选和旧数据；真实恢复后更新当前列表", async ({ page }) => {
   test.setTimeout(60_000);
   await enterWorkbench(page);
@@ -1470,7 +1603,8 @@ test.describe("1100 × 700 分层阅读和文档状态", () => {
     const title = "跨阶段说明和讨论";
     const query = "命中位于原文末部";
     const descriptionEnd = "描述结束：原文未被列表摘要截断。";
-    const original = `${paragraphs("描述")}\n\n这是${query}附近的完整上下文。\n\n![描述图](${imageUrl})\n\n${descriptionEnd}`;
+    const steps = "执行检查\n  保留原始输出";
+    const original = `${paragraphs("描述")}\n\n这是${query}附近的完整上下文。\n\n<pre>${steps}</pre>\n\n![描述图](${imageUrl})\n\n${descriptionEnd}`;
     const makeComment = (text: string) => ({
       id: randomUUID(),
       type: "comment",
@@ -1519,6 +1653,7 @@ test.describe("1100 × 700 分层阅读和文档状态", () => {
         const description = body.getByRole("region", { name: "描述", exact: true });
         const comments = body.getByRole("region", { name: "评论", exact: true });
         await expect(description.getByText(descriptionEnd, { exact: true })).toHaveCount(1);
+        await expect(description.locator("pre")).toHaveText(steps, { useInnerText: false });
         await expect(comments.getByText("2 条", { exact: true })).toBeVisible();
         await expect(fields.getByText("验收、跨阶段", { exact: true })).toBeVisible();
         await fields.getByText("更多业务字段", { exact: true }).click();

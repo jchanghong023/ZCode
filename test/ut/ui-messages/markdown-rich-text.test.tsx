@@ -330,6 +330,25 @@ describe("MessageResponse 公式与货币文本", () => {
     expect(platform.writeClipboardText).toHaveBeenCalledWith("$not_math$");
   });
 
+  for (const source of [
+    "> ```sh\n> echo $HOME $PATH\n> ```",
+    "> > ~~~sh\n> > echo $HOME $PATH\n> > ~~~",
+    "    echo $HOME $PATH",
+  ]) {
+    it(`代码中的环境变量保持原样，后续正文仍渲染公式：${source}`, async () => {
+      const platform = createPlatformMock();
+      const { container } = renderWithProviders(
+        <MessageResponse>{`${source}\n\n正文 $x^2$`}</MessageResponse>,
+        { platform },
+      );
+      await act(async () => {
+        buttonByLabel(container, "复制代码").click();
+      });
+      expect(platform.writeClipboardText).toHaveBeenCalledWith("echo $HOME $PATH");
+      expect(container.querySelector(".katex")).not.toBeNull();
+    });
+  }
+
   it("简单标识单美元按公式处理，纯文本美元对不处理", () => {
     const { container } = renderWithProviders(
       <MessageResponse>{"变量 $x$ 的值；花费 $5 后还剩 $3 天。"}</MessageResponse>,

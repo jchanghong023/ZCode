@@ -34,6 +34,10 @@ Windows 安装程序 MUST 支持普通用户通过 GUI 或无交互命令离线�
 - **WHEN** 再次运行安装程序
 - **THEN** 识别原安装，提供升级、修复和卸载，不重复安装或登记自启；替换失败报告实况，不将半成品标为就绪。
 
+#### Scenario: 维护期间保留任务与原配置
+- **WHEN** 首次安装未能全部就绪且候选实例已有任务，或升级、修复和卸载前发现运行参数与保存值不一致
+- **THEN** 不强制中断候选实例的新任务。未完成的安装报告 `incomplete-installation`，允许同版修复或卸载；不能安全恢复原运行参数时在停机前报告 `pending-restart`，不阻止已停机且保留数据的卸载。
+
 ### Requirement: AIReq 公司与家庭部署
 
 Windows 首装 MUST 提供公司黄区和家庭双区，两者业务及交接规则一致。
@@ -89,6 +93,10 @@ CLI SHALL 让 AI 独立完成全部适用管理操作，提供帮助、显式目
 #### Scenario: 状态输出区分运行与保存记录
 - **WHEN** 查询运行、停止或失败的实例
 - **THEN** 仅在运行时返回 `runtime` 运行值；停机或失败仍从配置读取 `configuredCloud`，以 `handoff` 返回本区最近持久交接记录，不当作实时状态。查询不启动实例、初始化目录或写库。
+
+#### Scenario: 配置并发与停止目标变化
+- **WHEN** 读取配置后另一入口已更新文件，或本次启动的实例已被新代次取代
+- **THEN** `config show` 给出 `configRevision`，`config save --expected-revision` 比对失败不覆盖。启动结果以 `started` 和 `generation` 区分新启动和已有实例；`stop --if-generation` 不停止另一代次。批量状态及停止不漏掉仍在运行的旧区。
 
 #### Scenario: 在途任务遇到维护
 - **WHEN** 主回合、后台子任务或交接期间请求停止、重启或升级

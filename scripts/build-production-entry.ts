@@ -57,7 +57,7 @@ export function renderSdkHost(options: {
   );
   const assetEntries = assets.map(({ key }, i) => `[${quote(key)}, asset${i}]`);
   return `
-import { declareWorkerHostEntry, isWorkerHostSelector } from "@oh-my-pi/pi-utils/worker-host";
+import { declareWorkerHostEntry, isWorkerHostSelector, SHELL_PROCESS_SELECTOR } from "@oh-my-pi/pi-utils/worker-host";
 import notices from "./notices.bin" with { type: "file" };
 import buildInfo from "./release.json" with { type: "file" };
 ${assetImports.join("\n")}
@@ -73,9 +73,10 @@ ${sdkCases.join("\n")}
     }
   }, profile);
 }
-// SDK worker threads re-enter the compiled host. Register synchronously so the lease worker receives its first message.
 declareWorkerHostEntry();
-if (!Bun.isMainThread && isWorkerHostSelector(args[0])) {
+// daemon 等独立进程也从宿主主线程重入。仅 shell 进程自带命令参数，其他进程不接收普通 CLI 选项。
+// SDK 编译器定义 PI_COMPILED，加载 cli.js 即自动执行 runCli；同步加载避免租约线程丢失首条消息。
+if (isWorkerHostSelector(args[0]) && (!Bun.isMainThread || args.length === 1 || args[0] === SHELL_PROCESS_SELECTOR)) {
   require("@oh-my-pi/pi-coding-agent/cli.js");
 } else if (args.length === 1 && args[0] === ${quote(CHECK_EMBEDDED_SDK)}) {
   await loadEmbeddedSdk(undefined);

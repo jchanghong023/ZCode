@@ -42,6 +42,14 @@ import { OmpInputDispatch } from "./omp-input.js";
 import { ompSkillSummaries, type OmpInput } from "./omp-skill-command.js";
 import { OmpModels, type OmpModelConfig } from "./omp-models.js";
 import { discussionJournalDirectory, legacyDiscussionJournalPath, renameStoredJournal, sessionFileWithin, OmpJournalBusy } from "./omp-journal.js";
+import {
+  businessBinding,
+  currentBusinessJournal,
+  prepareBusinessDirectory,
+  storedBusinessJournal,
+  verifyBusinessParent,
+  type ParentJournal,
+} from "./omp-managed-journal.js";
 
 export type { OmpJournal, OmpSubagentTarget } from "./omp-subagents.js";
 
@@ -73,6 +81,7 @@ export class OmpEngine {
     managedDiscussion = false,
   ) {
     const journal = this.store.get<OmpJournal>(transcriptParentKey(scope, sessionId, turnId));
+    if (journal && scope === "aireq") return currentBusinessJournal(this.store, journal);
     return journal && managedDiscussion
       ? {
           ...journal,
@@ -80,6 +89,20 @@ export class OmpEngine {
           recordedPath: journal.recordedPath ?? legacyDiscussionJournalPath(this.store, journal.file),
         }
       : journal;
+  }
+  bindBackgroundJournal(sessionId: string, turnId: string): void {
+    // 后台唤醒没有新的 prompt；只能用仍持有该日志的真实父会话登记新回合。
+    const key = JSON.stringify(["chat", sessionId, null]);
+    const owner = this.subagents.getOwner(key);
+    if (!owner || owner.closing || owner.sessionId !== sessionId || !this.subagents.isOwnerJournal(owner)) return;
+    const file = relative(discussionJournalDirectory(this.store), owner.file);
+    if (file !== this.store.get<string>("omp-file:" + key)) return;
+    this.store.set(transcriptParentKey("chat", sessionId, turnId), {
+      file,
+      nativeId: owner.nativeId,
+      recordedPath: owner.file,
+    });
+    owner.turnId = turnId;
   }
   async reviewSelection(cwd: string, slowOverride?: string): Promise<ModelSelection> {
     // 排队期间 SDK 项目或 profile 的模型及默认值可能已变化，不能复用此前的探测结果。
@@ -267,11 +290,13 @@ export class OmpEngine {
     }
     const recordKey = "omp-file:" + turn.key;
     const discussionRoot = turn.managedDiscussion ? discussionJournalDirectory(this.store) : undefined;
-    const binding = this.store.get<string>(recordKey);
-    const file =
-      binding && discussionRoot
-        ? await sessionFileWithin(discussionRoot, join(discussionRoot, binding))
-        : binding;
+    const binding = this.store.get<string | ParentJournal>(recordKey);
+    const business = binding && turn.scope === "aireq"
+      ? await businessBinding(this.store, turn.key, binding)
+      : undefined;
+    const file = business?.file ?? (typeof binding === "string" && discussionRoot
+      ? await sessionFileWithin(discussionRoot, join(discussionRoot, binding))
+      : typeof binding === "string" ? binding : undefined);
     let owner = this.subagents.getOwner(turn.key);
     if (owner?.closing) {
       await owner.closing;
@@ -307,6 +332,7 @@ export class OmpEngine {
     if (owner) {
       manager = owner.session.sessionManager;
       try {
+        if (business) verifyBusinessParent(business, manager.getHeader()?.id);
         if (manager.isOwnedElsewhere() || manager.getSessionFile() !== owner.file)
           throw new OmpJournalBusy("OMP 会话当前不可写，请稍后重试。");
       } catch (error) {
@@ -319,7 +345,8 @@ export class OmpEngine {
       });
     } else {
       const sessionDir = discussionRoot ?? join(this.store.root, "omp-sessions", turn.scope);
-      await mkdir(sessionDir, { recursive: true });
+      if (turn.scope === "aireq") await prepareBusinessDirectory(this.store);
+      else await mkdir(sessionDir, { recursive: true });
       manager = this.sdk.SessionManager.create(turn.cwd, sessionDir);
     }
     let session: Session;
@@ -330,12 +357,14 @@ export class OmpEngine {
       (turn.roleModels ||
         turn.useChatDefaultModel ||
         (turn.selection && (turn.selection.options?.reasoningLevel ?? "default") === "default"));
-    state.stage = "load-role-settings";
     if (owner) {
+      state.stage = "load-role-settings";
       ({ session, bus } = owner);
       if (turn.roleModels) this.sdk.replaceSessionRoles(session.settings, turn.roleModels);
     } else {
       try {
+        if (business) verifyBusinessParent(business, manager.getHeader()?.id);
+        state.stage = "load-role-settings";
         // 已验证归属的受管讨论可随数据根迁移；文档模式也沿用日志，但工具始终使用当前目录。
         if ((discussionRoot || turn.workMode) && relative(manager.getCwd(), turn.cwd))
           manager.setCwdWithoutRelocation(turn.cwd);
@@ -502,22 +531,23 @@ export class OmpEngine {
         },
       };
       state.stage = "persist-journal";
-      if (allocatedFile && allocatedFile !== file) {
-        await session.sessionManager.flush();
-        this.store.set(
-          recordKey,
-          discussionRoot ? relative(discussionRoot, allocatedFile) : allocatedFile,
-        );
-      }
-      if (allocatedFile && turn.transcriptParent) {
-        const { sessionId, turnId } = turn.transcriptParent;
-        const nativeId = manager.getHeader()?.id;
-        if (nativeId)
-          this.store.set(transcriptParentKey(turn.scope, sessionId, turnId), {
-            file: discussionRoot ? relative(discussionRoot, allocatedFile) : allocatedFile,
-            nativeId,
-            ...(discussionRoot && { recordedPath: allocatedFile }),
-          });
+      if (allocatedFile) {
+        if (allocatedFile !== file) await session.sessionManager.flush();
+        const journal = turn.scope === "aireq"
+          ? storedBusinessJournal(this.store, allocatedFile, nativeId ?? "")
+          : {
+              file: discussionRoot ? relative(discussionRoot, allocatedFile) : allocatedFile,
+              nativeId,
+              ...(discussionRoot && { recordedPath: allocatedFile }),
+            };
+        this.store.db.transaction(() => {
+          if (allocatedFile !== file || (business && typeof binding === "string"))
+            this.store.set(recordKey, turn.scope === "aireq" ? journal : journal.file);
+          if (turn.transcriptParent && nativeId) {
+            const { sessionId, turnId } = turn.transcriptParent;
+            this.store.set(transcriptParentKey(turn.scope, sessionId, turnId), journal);
+          }
+        })();
       }
       if (turn.workMode) {
         state.stage = "enter-document-mode";
@@ -539,7 +569,7 @@ export class OmpEngine {
       if (owner) owner.foregroundPrompt = true;
       state.stage = turn.skillName === undefined ? "prompt" : "dispatch-skill";
       try {
-        await active.input.prompt(turn, turn.onSkillDelivered, turn.onUserMessageStored);
+        await active.input.prompt(turn, turn.onInputDelivered, turn.onUserMessageStored);
       } finally {
         foregroundPrompt = false;
         if (owner) owner.foregroundPrompt = false;

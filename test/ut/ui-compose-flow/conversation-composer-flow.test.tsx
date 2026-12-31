@@ -900,6 +900,76 @@ describe("composer submission and asynchronous settlement", () => {
     expect(view.onSend).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])("settles a rejected command in the remounted editor (edited: %s)", async (edited) => {
+    const original = "submitted in the original pane";
+    const first = mount({}, original);
+    const pending = Promise.withResolvers<"sent">();
+    first.onSend.mockImplementationOnce((text, options) => {
+      register(first.registry, text, options);
+      return pending.promise;
+    });
+    await frame();
+    click(first.button());
+    await flush();
+    first.unmount();
+    const reopen = () => mount({ commandRegistry: first.registry }, "", first.workspacePath);
+    const second = reopen();
+    await frame();
+    expect(second.editor().textContent).toBe("");
+    if (edited) {
+      click(second.tool("Insert text"));
+      await flush();
+      expect(second.editor().textContent).toBe("next draft");
+    }
+    second.unmount();
+    const current = reopen();
+    await frame();
+    await act(async () => {
+      first.registry.rejectCommand(SESSION, "command-1");
+      pending.reject(new Error("admission refused"));
+    });
+    const expected = edited ? "next draft" : original;
+    expect(current.editor().textContent).toBe(expected);
+    expect(current.draft()?.text).toBe(expected);
+    expect(current.history()).toEqual([]);
+    click(current.button());
+    await flush();
+    expect(current.onSend).toHaveBeenCalledWith(expected, expect.anything());
+    expect(current.history()).toEqual([expected]);
+  });
+
+  it("clears a draft restored after remount only when the original command is admitted", async () => {
+    const original = "awaiting confirmation";
+    const first = mount({}, original);
+    const pending = Promise.withResolvers<"sent">();
+    first.onSend.mockImplementationOnce((text, options) => {
+      register(first.registry, text, options);
+      return pending.promise;
+    });
+    await frame();
+    click(first.button());
+    await flush();
+    first.unmount();
+    const current = mount({ commandRegistry: first.registry }, "", first.workspacePath);
+    await frame();
+    await act(async () => pending.reject(new Error("transport lost")));
+    expect(current.editor().textContent).toBe(original);
+    expect(current.history()).toEqual([]);
+    await act(async () => {
+      first.registry.reconcileSnapshot(
+        snapshot({
+          queue: {
+            autoDrain: true,
+            items: [{ ...queueItem("admitted"), sourceCommandId: "command-1" }],
+          },
+        }),
+      );
+    });
+    expect(current.editor().textContent).toBe("");
+    expect(current.history()).toEqual([original]);
+    expect(current.onSend).not.toHaveBeenCalled();
+  });
+
   it("keeps a rejected command's draft available for retry without adding it to history", async () => {
     const view = mount({}, "save this on rejection");
     const pending = Promise.withResolvers<"sent">();

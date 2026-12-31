@@ -35,9 +35,10 @@ export type { AIReqNativeReviewWork, BusinessOmpReview } from "./document-review
 export type AIReqOwner = IAIReqService & AIReqNativeBridge;
 export { presenceIP } from "./presence.js";
 export { openProduction, ProductionStore, type DeploymentZone } from "./production-store.js";
+export { readOfflineProjectDirectories } from "./project-directory-claims.js";
 export { fileTransfer } from "./handoff-sender.js";
 export { companyTransferClient } from "./greene-transfer.js";
-export { startRedZoneImport } from "./workflow.js";
+export { drainRedZoneImport, startRedZoneImport } from "./workflow.js";
 export { setOmpDefaultModel } from "./agent-models.js";
 export { AIReqService, getConnectionServices, registerAIReqConnection } from "./service.js";
 export { withAIReqIdentity, validateAIReqIdentity } from "./identity.js";

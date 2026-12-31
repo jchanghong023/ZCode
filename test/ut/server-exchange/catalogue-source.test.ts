@@ -336,13 +336,19 @@ describe("红区快照合并的定版门槛", () => {
     expect(second.next.requirements[0]?.redBasis?.id).not.toBe(firstBasis.id);
   });
 
-  it("拒绝高编号包里回退的正式正文，合法的空全量包只移出列表", () => {
+  it("高编号包里回退的正式正文不覆盖已有依据和核对，合法的空全量包只移出列表", () => {
     const first = mergeRedSnapshot(stateWith(), transferPacket({ markdown: "# 二版", irDocument: v2 }));
-    expect(() => mergeRedSnapshot(
+    const basis = first.next.requirements[0]!.redBasis!;
+    basis.acknowledgement = { basisId: basis.id, employeeId: "dev", at: 100 };
+    const retained = mergeRedSnapshot(
       first.next,
       transferPacket({ markdown: "# 一版回退", irDocument: v1 }, 2, 2),
-    )).toThrow("已接纳的版本冲突");
-    expect(first.next.requirements[0]?.irDocument).toEqual(v2);
+    );
+    expect(retained.basisConflicts).toMatchObject([{ irId: "IR1001", acceptedVersion: 2, incomingVersion: 1 }]);
+    expect(retained.next.requirements[0]?.irDocument).toEqual(v2);
+    expect(retained.next.requirements[0]?.redBasis?.acknowledgement).toEqual({
+      basisId: basis.id, employeeId: "dev", at: 100,
+    });
 
     const emptyNext: TransferPackage = {
       data: { format: 2, sequence: 3, projects: [] },

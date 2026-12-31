@@ -87,6 +87,7 @@ describe("AIReqDetailScope", () => {
       irId: "IR001",
       path: "docs/areq/IR001/requirements.md",
       version: 3,
+      baselineId: "capture-a",
       expected: "sha-current",
       operationId: "restore-draft",
     };

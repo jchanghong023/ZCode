@@ -153,8 +153,47 @@ describe("attachment chunking and commit", () => {
       state: "committed",
       ref: committed.ref,
     });
+    expect(harness.store.db.query("SELECT count(*) AS n FROM native_bytes WHERE owner LIKE 'upload:%'").get())
+      .toEqual({ n: 0 });
+    harness.reopen();
+    await expect(commit()).resolves.toEqual(committed);
+    await expect(chunk(0, chunkA)).resolves.toEqual({ nextChunkIndex: 2 });
+    await expect(chunk(1, chunkB)).resolves.toEqual({ nextChunkIndex: 2 });
     // Committed uploads accept no further chunks that would change content.
     await expect(chunk(0, tampered)).rejects.toThrow(/不能改写/);
+  });
+
+  it("keeps adopted bytes when the upload is released before foreground delivery", async () => {
+    const sessionId = await createDraftSession(harness);
+    const params = await beginTwoChunk(sessionId);
+    const upload = { ...target(sessionId), uploadId: params.uploadId };
+    for (const [chunkIndex, bytes] of [chunkA, chunkB].entries())
+      await harness.service.attachmentChunkV4({ ...upload, chunkIndex, dataBase64: bytes.toString("base64") });
+    const { ref } = await harness.service.attachmentCommitV4(upload);
+    const attachment = { ref, fileName: params.fileName, mime: params.mime, bytes: params.totalBytes };
+    const ready = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<string>();
+    harness.engine.run.mockImplementation(({ signal }) => {
+      signal.addEventListener("abort", () => pending.reject(signal.reason), { once: true });
+      ready.resolve();
+      return pending.promise;
+    });
+    const send = (commandId: string) => harness.send(harness.envelope({
+      type: "sendText", sessionId, commandId, payload: { text: "附文", attachments: [attachment] },
+    }));
+    expect(await send("primary")).toMatchObject({ status: "accepted" });
+    await ready.promise;
+    await harness.service.attachmentAbortV4(upload);
+    await harness.service.stop();
+    harness.reopen();
+    expect(harness.runtime.sessions.get(sessionId)?.returnedInputs?.get(harness.actor()))
+      .toEqual([{ sourceCommandId: "primary", text: "附文", attachments: [attachment] }]);
+    harness.engine.run.mockImplementationOnce(async (turn) => {
+      turn.onInputDelivered?.();
+      return "已处理";
+    });
+    expect(await send("retry")).toMatchObject({ status: "accepted" });
+    await harness.service.stop();
   });
 
   it("rejects oversized chunks and detects size or checksum mismatches at commit", async () => {

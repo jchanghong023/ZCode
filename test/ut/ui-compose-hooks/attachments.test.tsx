@@ -275,6 +275,88 @@ describe("isTransientAttachmentUploadError", () => {
 });
 
 describe("useComposerAttachments — intake and upload lifecycle", () => {
+  it("releases discarded uploads after settlement without releasing returned refs twice", async () => {
+    const released: string[] = [];
+    const hooked = setup({}, async ({ fileName }, options) => {
+      options?.onCommitted?.(async () => {
+        released.push(fileName);
+      });
+      return { ref: fileName };
+    });
+    const api = hooked.currentApi;
+    for (const outcome of ["discard", "accepted", "declined"] as const) {
+      const file = textFile(`${outcome}.txt`, "\uFEFF" + "a".repeat(100 * 1024));
+      act(() => {
+        api().addAttachmentFiles([file]);
+      });
+      await settle();
+      const item = api().attachments[0]!;
+      expect(item.attachmentRef?.bytes).toBe(file.size);
+      expect(hooked.putCalls.at(-1)?.dataBase64).toBe(
+        Buffer.from(await file.arrayBuffer()).toString("base64"),
+      );
+      const settleSend = outcome === "discard" ? undefined : api().reserveAttachments();
+      act(() => api().removeAttachment(item.id));
+      if (settleSend) {
+        expect(released).not.toContain(file.name);
+        settleSend(outcome === "accepted");
+      }
+      if (outcome === "accepted") {
+        act(() => {
+          api().restoreSessionOwnedAttachments([item.attachmentRef!]);
+        });
+        act(() => api().removeAttachment(api().attachments[0]!.id));
+      }
+    }
+    expect(released).toEqual(["discard.txt", "accepted.txt", "declined.txt"]);
+  });
+
+  it("keeps a declined draft ready to resend and releases its handle once on acceptance", async () => {
+    const release = vi.fn(async () => {});
+    const hooked = setup({}, async (_, options) => {
+      options?.onCommitted?.(release);
+      return { ref: "original" };
+    });
+    const api = hooked.currentApi;
+    act(() => {
+      api().addAttachmentFiles([textFile("retry.txt")]);
+    });
+    await settle();
+    const declined = api().reserveAttachments();
+    declined(false);
+    expect(release).not.toHaveBeenCalled();
+    await expect(api().prepareForSend()).resolves.toEqual([
+      expect.objectContaining({ ref: "original" }),
+    ]);
+    const accepted = api().reserveAttachments();
+    expect(release).not.toHaveBeenCalled();
+    accepted(true);
+    expect(release).toHaveBeenCalledOnce();
+    act(() => api().clearAttachments());
+    expect(release).toHaveBeenCalledOnce();
+    expect(hooked.putCalls).toHaveLength(1);
+  });
+
+  it("releases a late commit after removal without restoring the chip", async () => {
+    const commit = Promise.withResolvers<void>();
+    const release = vi.fn(async () => {});
+    const hooked = setup({}, async (_, options) => {
+      await commit.promise;
+      options?.onCommitted?.(release);
+      return { ref: "late" };
+    });
+    act(() => {
+      hooked.currentApi().addAttachmentFiles([textFile("late.txt")]);
+    });
+    await settle();
+    expect(hooked.putCalls).toHaveLength(1);
+    act(() => hooked.currentApi().removeAttachment(hooked.currentApi().attachments[0]!.id));
+    commit.resolve();
+    await settle();
+    expect(release).toHaveBeenCalledOnce();
+    expect(hooked.currentApi().attachments).toHaveLength(0);
+  });
+
   it("waits for a session, then uploads automatically when the session arrives", async () => {
     const hooked = setup({ attachmentSessionId: null });
     let ids: string[] = [];

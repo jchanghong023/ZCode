@@ -51,13 +51,13 @@ export class OmpInputDispatch {
 
   async prompt(
     input: OmpInput,
-    onSkillDelivered?: (message: Message) => void,
+    onDelivered?: (message: Message) => void,
     onStored?: Stored,
   ): Promise<void> {
     this.#foreground = {
       skill: input.skillName !== undefined,
       skillId: input.webSkillInputId,
-      onDelivered: input.skillName === undefined ? undefined : onSkillDelivered,
+      onDelivered,
       onStored,
     };
     try {
@@ -66,6 +66,8 @@ export class OmpInputDispatch {
           throwOnDrop: true,
           ...(input.images?.length ? { images: input.images } : {}),
         });
+        // SDK 准备阶段可能被停止，prompt 返回不代表用户消息已经进入模型回合。
+        if (this.#foreground && onDelivered) throw new Error("OMP 未交付用户消息。");
         return;
       }
       await submitOmpSkillCommand(

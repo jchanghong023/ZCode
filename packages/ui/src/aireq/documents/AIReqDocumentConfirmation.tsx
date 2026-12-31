@@ -18,6 +18,7 @@ interface Props {
   materials: AIReqMaterialView[];
   srName(id: string): string | undefined;
   validateVersion(): Promise<AIReqDocumentValidation>;
+  reload(): Promise<void>;
   confirmVersion(snapshot: string): Promise<AIReqDocumentValidation | undefined>;
   focusVersion(): void;
   readFile(path: string): void;
@@ -30,6 +31,7 @@ export function AIReqDocumentConfirmation({
   materials,
   srName,
   validateVersion,
+  reload,
   confirmVersion,
   focusVersion,
   readFile,
@@ -65,23 +67,18 @@ export function AIReqDocumentConfirmation({
   const eligible = !!group.documentVersion && !group.documentVersion.confirmation;
   const requirementOnly = validation?.scope === "requirements";
   const scopeName = requirementOnly ? (zh ? "需求" : "requirements") : zh ? "方案" : "solution";
-  const scoped = requirementOnly
-    ? materials.filter((m) => m.path === group.documentPath)
-    : materials;
-  // 检查时页面投影可能还没追上服务端读到的文件；记录那一刻的清单，
-  // 只有投影在这之后又变化、且仍与服务端结果不一致时才提示“已变化”。
-  const materialsAtCheck = useRef<string | null>(null);
-  const currentFingerprint = fileVersions(scoped);
+  function matchesDisplay(result: AIReqDocumentValidation) {
+    const scoped =
+      result.scope === "requirements"
+        ? materials.filter((file) => file.path === group.documentPath)
+        : materials;
+    return (
+      group.documentVersion?.number === result.version &&
+      fileVersions(scoped) === fileVersions(result.files)
+    );
+  }
   const basisChanged = requiresBasis && checkedBasisId !== basis?.id;
-  const changed =
-    validation &&
-    (basisChanged ||
-      !basisReady ||
-      group.documentVersion?.number !== validation.version ||
-      !eligible ||
-      (materialsAtCheck.current !== null &&
-        currentFingerprint !== materialsAtCheck.current &&
-        currentFingerprint !== fileVersions(validation.files)));
+  const changed = validation && (basisChanged || !basisReady || !matchesDisplay(validation));
   const passed = validation && !validation.issues.length && !changed && !error && eligible;
   const owners = new Map(materials.map((file) => [file.path, file.srId]));
   const fileGroups = new Map<string | undefined, string[]>();
@@ -132,12 +129,15 @@ export function AIReqDocumentConfirmation({
         setCheckedVersion(group.documentVersion.number);
         setCheckedBasisId(basis?.id);
         const result = await validateVersion();
-        setCheckedVersion(result.version ?? group.documentVersion.number);
-        materialsAtCheck.current = fileVersions(
-          result?.scope === "requirements"
-            ? materials.filter((file) => file.path === group.documentPath)
-            : materials,
-        );
+        // 同版编辑不会改变版本号。回读供定位问题和核对新正文，不能替用户认可未见过的快照。
+        if (!matchesDisplay(result)) {
+          await reload();
+          if (!result.issues.length) {
+            setError(
+              zh ? "文档已变化，请重新检查。" : "Documents changed. Check the current version again.",
+            );
+          }
+        }
         setValidation(result);
       } else {
         const result = await confirmVersion(snapshot);

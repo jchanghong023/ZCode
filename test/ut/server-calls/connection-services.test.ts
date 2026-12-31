@@ -78,6 +78,7 @@ function seedReceivedCatalogue(store: ProductionStore): void {
             source: {
               businessNo: IR,
               name: "交接需求",
+              pi: "release-1",
               description: "",
               creator: "",
               submitter: "",
@@ -119,7 +120,7 @@ beforeAll(async () => {
     }),
     getSkillReferenceCatalog: async () => ({ skills: [{ id: "skill-1" }], total: 99 }),
     listRecentAIReqDiscussions: async () => [
-      recentDiscussion(IR),
+      { ...recentDiscussion(IR), title: "另一页标题", projectName: "另一页项目", releaseId: "release-2" },
       recentDiscussion("IR404404"),
       { ...recentDiscussion(IR), projectId: "project-other" },
     ],

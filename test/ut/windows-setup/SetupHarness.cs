@@ -33,7 +33,18 @@ internal static class SetupHarness
             var old = File.Exists(path) ? File.ReadAllText(path) : null;
             return delegate { if (old == null) File.Delete(path); else File.WriteAllText(path, old); };
         }
-        public void Set(SetupRecord record, bool firstInstall) { File.WriteAllText(path, record.version); }
-        public void Remove() { File.Delete(path); }
+        public void Set(SetupRecord record, bool firstInstall)
+        {
+            var ready = File.Exists(Path.Combine(record.root, "state-yellow")) &&
+                (record.mode != "home" || File.Exists(Path.Combine(record.root, "state-red")));
+            if (!ready) throw new InvalidOperationException("Registration attempted before readiness");
+            File.WriteAllText(path, record.version);
+        }
+        public void Remove()
+        {
+            if (File.Exists(Path.Combine(Path.GetDirectoryName(path), "block-uninstall")))
+                throw new IOException("Registration in use");
+            File.Delete(path);
+        }
     }
 }

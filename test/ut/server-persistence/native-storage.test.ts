@@ -199,7 +199,11 @@ it("persists incremental stream updates and removes abandoned branch rows includ
     { op: "row.delta", rowId: 99, path: "text", append: "no such row" },
     { op: "state.updated", patch: {} },
   ]);
-  expect(restoreAll().sessions.get(session.sessionId)?.rows).toEqual(session.rows);
+  expect(restoreAll().sessions.get(session.sessionId)?.rows).toEqual([
+    edited,
+    { ...streaming, text: "Start continued", state: "interrupted" },
+    appended,
+  ]);
 
   session.rows = [edited];
   storage.saveSession(session, [{ op: "row.removed", fromRowId: 2 }]);
@@ -335,7 +339,12 @@ it("rolls back earlier attachment returns and keeps the queue recoverable if a l
     ref, fileName: file.fileName, mime: file.mime, bytes: file.bytes.length,
   }));
   for (const { ref } of refs) storage.saveAttachment(ref, file);
-  session.queuedInputs.push(queued("actor-a", "pending", refs));
+  const primary = {
+    sourceCommandId: "primary", text: "/skill:review", attachments: refs.slice(0, 1),
+    conversationQuotes: [{ text: "原始引用" }],
+  };
+  session.activeTurn = { ...makeActiveTurn(), pendingInput: { actor: "actor-a", item: primary } };
+  session.queuedInputs.push(queued("actor-a", "pending", refs.slice(1)));
   storage.saveSession(session);
 
   const write = store.set.bind(store);
@@ -351,9 +360,28 @@ it("rolls back earlier attachment returns and keeps the queue recoverable if a l
   expect(store.get("native:team:attachment:first")).not.toHaveProperty("returnedToDraft");
   const recovered = restoreAll();
   expect(recovered.sessions.get(session.sessionId)?.returnedInputs?.get("actor-a")).toEqual([
-    { sourceCommandId: "cmd-pending", text: "pending", attachments: refs },
+    primary,
+    { sourceCommandId: "cmd-pending", text: "pending", attachments: refs.slice(1) },
   ]);
   for (const { ref } of refs) expect(recovered.attachments.get(ref)?.returnedToDraft).toBe(true);
+});
+
+it("closes orphaned work without turning a completed parent into a failure or guessing child success", () => {
+  const session = makeSession({ workspacePath: root }, {
+    phase: "completedSuccess",
+    rows: [
+      { ...rowBase, rowId: 1, kind: "turnHeader", origin: "userInput", startedAt: timestamp, state: "completedSuccess" },
+      { ...rowBase, rowId: 2, kind: "subagent", subagentType: "explore", status: "running", summaryText: "" },
+      { ...rowBase, rowId: 3, kind: "toolCall", toolCallId: "tool", toolName: "task", status: "running", inputText: "" },
+    ],
+  });
+  storage.saveSession(session);
+  const recovered = restoreAll().sessions.get(session.sessionId);
+  expect(recovered).toMatchObject({
+    phase: "completedSuccess",
+    rows: [{ state: "completedSuccess" }, { status: "unknown" }, { status: "cancelled" }],
+  });
+  expect(restoreAll().sessions.get(session.sessionId)).toEqual(recovered);
 });
 
 it("returns queued-only drafts without rewriting completed rows or recreating absent attachments", () => {
@@ -423,6 +451,22 @@ it("isolates team and free-discussion rows and binary uploads, even when IDs are
     returnedToDraft: true,
   });
   expect(discussion.attachments.has("missing")).toBe(false);
+});
+
+it("recovers legacy committed uploads without loading a second copy of the attachment", () => {
+  const { bytes, ...meta } = attachment("session");
+  storage.saveAttachment("att", { ...meta, bytes });
+  store.set("native:team:upload:up", {
+    ...meta, totalBytes: bytes.length, totalChunks: 2, checksum: "fixture", ref: "att",
+  });
+  storage.saveChunk("up", 0, bytes.subarray(0, 2));
+  storage.saveChunk("up", 1, bytes.subarray(2));
+  const restored = restoreAll();
+  expect(restored.attachments.get("att")?.bytes).toEqual(bytes);
+  expect(restored.uploads.get("up")).toMatchObject({ ref: "att", chunkEnds: [2, 3], chunks: [] });
+  expect(store.db.query("SELECT count(*) AS n FROM native_bytes WHERE owner = 'upload:up'").get())
+    .toEqual({ n: 0 });
+  expect(restoreAll().uploads).toEqual(restored.uploads);
 });
 
 it("fails recovery if a committed attachment has no bytes", () => {

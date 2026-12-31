@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button.js";
 import { Progress } from "@/components/ui/progress.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useAIReq } from "../AIReqContext.js";
+import { AIReqHandoffProgress } from "../AIReqHandoffProgress.js";
 import { ScopedPageTitle } from "../shell/ScopedPageTitle.js";
 import { AIReqReleaseOverview } from "./AIReqReleaseOverview.js";
 import type { useRecentReleaseOverview } from "./useRecentReleaseOverview.js";
@@ -46,15 +47,18 @@ export function AIReqProjectDocumentsPage({
       <div className="space-y-5 pb-3">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <ScopedPageTitle />
-          <Button
-            size="lg"
-            variant="outline"
-            disabled={ai.pending}
-            onClick={() => void ai.refreshProjects()}
-          >
-            <RefreshCw aria-hidden="true" />
-            {ai.pending ? (zh ? "刷新中…" : "Refreshing…") : zh ? "刷新项目" : "Refresh projects"}
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            <Button
+              size="lg"
+              variant="outline"
+              disabled={ai.pending}
+              onClick={() => void ai.refreshProjects()}
+            >
+              <RefreshCw aria-hidden="true" />
+              {ai.pending ? (zh ? "刷新中…" : "Refreshing…") : zh ? "刷新项目" : "Refresh projects"}
+            </Button>
+            <AIReqHandoffProgress zh={zh} />
+          </div>
         </header>
         {project && (
           <div className="grid items-start gap-5 @min-[900px]/home:grid-cols-12">

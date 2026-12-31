@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
+import { PROTOCOL_V4_LIMITS } from "@zcode/shared/zcode-protocol-v4";
 import type { ConversationCommandCatalogEntry } from "@zcode/shared/zcode-protocol-v4";
 import type { ChatMentionSources } from "@zcode/client/aireq";
 import {
   ChatPromptEditor,
   openAttachmentPicker,
+  registerImageComposerTarget,
   type LexicalChatInputHandle,
 } from "@zcode/ui/web-chat-view";
 
 import { X } from "lucide-react";
 import { Button } from "@zcode/ui/button";
-import type { ChatDraft, useChatInput } from "./useChatInput.js";
+import { maxChatFiles, type ChatDraft, type useChatInput } from "./useChatInput.js";
 
 const chatInputTestId = "web-chat-input";
 
@@ -55,7 +57,18 @@ export function ChatComposer({
   const picker = useRef<HTMLInputElement>(null);
   const files = draft.files ?? [];
   const hasDraft = Boolean(draft.text.trim() || files.length);
-  const canSubmit = !disabled && !draft.receipt;
+  const overLimit = files.length > maxChatFiles;
+  const canSubmit = !disabled && !draft.receipt && !overLimit;
+  const appendPreview = useEffectEvent((file: File) => {
+    if (files.length >= maxChatFiles || file.size > PROTOCOL_V4_LIMITS.attachmentMaxBytes) return false;
+    setFiles((previous) => [...previous, file]);
+    return true;
+  });
+  useLayoutEffect(() => {
+    // 仅挂载的主输入器接收；按草稿键卸载时立即注销，异步圈画导出不能跨会话追加。
+    if (disabled) return;
+    return registerImageComposerTarget({ append: (file) => appendPreview(file) });
+  }, [disabled]);
   const canSend = canSubmit && hasDraft && canSubmitText(draft.text);
   // 回执未知时草稿不能发送，保留停止和核对两项操作。
   const showStop = Boolean(stopButton) && (!hasDraft || draft.receipt === "unknown");
@@ -136,6 +149,11 @@ export function ChatComposer({
           if (selected.length) setFiles((previous) => [...previous, ...selected]);
         }}
       />
+      {overLimit && (
+        <p role="alert" className="px-3 pt-2 text-ui-sm text-destructive">
+          最多添加 {maxChatFiles} 个附件，请移除 {files.length - maxChatFiles} 个后再发送。
+        </p>
+      )}
       {files.length > 0 && (
         <div className="flex flex-wrap gap-2 px-3 pt-2">
           {files.map((file, index) => {
@@ -147,7 +165,7 @@ export function ChatComposer({
                 size="sm"
                 className="max-w-full"
                 aria-label={`移除附件：${name}`}
-                onClick={() => setFiles((previous) => previous.filter((item) => item !== file))}
+                onClick={() => setFiles((previous) => previous.filter((_, i) => i !== index))}
               >
                 <span className="truncate">{name}</span>
                 <X aria-hidden="true" />

@@ -1,6 +1,14 @@
 import type { ModelSelection } from "@zcode/shared/model-selection";
-import { mkdir, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { realpath } from "node:fs/promises";
+import { relative } from "node:path";
+import {
+  businessDirectory,
+  currentBusinessJournal,
+  managedJournalFile,
+  prepareBusinessDirectory,
+  storedBusinessJournal,
+  type ParentJournal,
+} from "./omp-managed-journal.js";
 import type { InstanceStore } from "./instance-store.js";
 import type { OmpModelCatalogue } from "./omp.js";
 import type { OmpRoleSettings, OmpSessionManager, SdkModules } from "./omp-sdk.js";
@@ -11,7 +19,7 @@ import { sameJournal } from "./omp-child-journal.js";
 import { actualChildModel } from "./omp-native-events.js";
 import { projectTranscript } from "./omp-transcript.js";
 
-type ReviewAssignment = { agentId: string; journal: { file: string; nativeId: string } };
+type ReviewAssignment = { agentId: string; journal: ParentJournal };
 
 function assignmentKey(sessionId: string, turnId: string) {
   return "omp-review-journal:" + JSON.stringify([sessionId, turnId]);
@@ -29,11 +37,6 @@ async function restoreJournal<T>(read: Promise<T>): Promise<T> {
 
 function parentBindingKey(parentKey: string) {
   return "omp-review-parent:" + parentKey;
-}
-
-function isManagedJournal(root: string, file: string): boolean {
-  const path = relative(root, file);
-  return Boolean(path) && path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path);
 }
 
 export class OmpReviews {
@@ -65,7 +68,10 @@ export class OmpReviews {
   }
 
   child(sessionId: string, turnId: string) {
-    return this.store.get<ReviewAssignment>(assignmentKey(sessionId, turnId));
+    const assignment = this.store.get<ReviewAssignment>(assignmentKey(sessionId, turnId));
+    if (!assignment) return;
+    const journal = currentBusinessJournal(this.store, assignment.journal);
+    if (journal?.nativeId) return { ...assignment, journal };
   }
 
   unlinkParent(parentKey: string): void {
@@ -79,21 +85,22 @@ export class OmpReviews {
     const parentKey = JSON.stringify(["aireq", sessionId, null]);
     const recordKey = "omp-file:" + parentKey;
     const bindingKey = parentBindingKey(parentKey);
-    const sessionDir = join(this.store.root, "omp-sessions", "aireq");
     signal.throwIfAborted();
-    const stored = this.store.get<string>(recordKey);
-    const binding = parentJournal ?? this.store.get<ReviewAssignment["journal"]>(bindingKey);
-    const storedFile = stored ? await restoreJournal(realpath(stored)) : undefined;
-    if (!storedFile) await mkdir(sessionDir, { recursive: true });
-    const root = await realpath(sessionDir);
+    const stored = this.store.get<string | ParentJournal>(recordKey);
+    const binding = parentJournal ?? this.store.get<ParentJournal>(bindingKey);
     let manager: OmpSessionManager;
-    if (storedFile) {
-      // 项目可移动，父日志仍须匹配已登记的原生身份与受管文件。
-      if (!binding?.nativeId || !isManagedJournal(root, storedFile)) throw reviewNotRecoverable();
-      if (
-        relative(storedFile, binding.file) &&
-        relative(storedFile, await restoreJournal(realpath(binding.file)))
-      )
+    let storedFile: string | undefined;
+    if (stored) {
+      // 父日志和回合绑定分别迁到当前根，不能因为旧根仍存在就打开原件。
+      const record = currentBusinessJournal(this.store, typeof stored === "string" ? { file: stored } : stored);
+      if (!record || !binding?.nativeId || (typeof stored !== "string" && stored.nativeId !== binding.nativeId))
+        throw reviewNotRecoverable();
+      storedFile = (await restoreJournal(managedJournalFile(this.store.root, "aireq", record.file)))?.actual;
+      if (!storedFile) throw reviewNotRecoverable();
+      const bound = currentBusinessJournal(this.store, binding);
+      // 旧版允许同一文件的目录别名；仅在未迁根且实际指向当前文件时接受。
+      if (bound ? relative(storedFile, bound.file) :
+        stored !== storedFile || relative(storedFile, await restoreJournal(realpath(binding.file))))
         throw reviewNotRecoverable();
       manager = await restoreJournal(
         SessionManager.open(storedFile, undefined, undefined, {
@@ -104,7 +111,8 @@ export class OmpReviews {
       );
     } else {
       if (binding) throw reviewNotRecoverable();
-      manager = SessionManager.create(cwd, root);
+      await prepareBusinessDirectory(this.store);
+      manager = SessionManager.create(cwd, businessDirectory(this.store));
     }
     let journal: ReviewAssignment["journal"];
     try {
@@ -116,12 +124,13 @@ export class OmpReviews {
         journal = { file: storedFile, nativeId: header.id };
       } else {
         await manager.ensureOnDisk();
-        const createdFile = await realpath(file);
-        if (!isManagedJournal(root, createdFile)) throw reviewNotRecoverable();
-        journal = { file: createdFile, nativeId: header.id };
+        const created = await managedJournalFile(this.store.root, "aireq", file);
+        if (!created) throw reviewNotRecoverable();
+        journal = { file: created.actual, nativeId: header.id };
+        const saved = storedBusinessJournal(this.store, journal.file, header.id);
         this.store.db.transaction(() => {
-          this.store.set(recordKey, createdFile);
-          this.store.set(bindingKey, journal);
+          this.store.set(recordKey, saved);
+          this.store.set(bindingKey, saved);
         })();
       }
     } finally {
@@ -143,7 +152,10 @@ export class OmpReviews {
         ...request,
         onChild: (child) => {
           if (child.status === "running")
-            this.store.set(assignmentKey(sessionId, turnId), { agentId: child.id, journal });
+            this.store.set(assignmentKey(sessionId, turnId), {
+              agentId: child.id,
+              journal: storedBusinessJournal(this.store, journal.file, journal.nativeId),
+            });
           request.onChild(child);
         },
       },
@@ -163,6 +175,7 @@ export class OmpReviews {
       this.sdk.SessionManager.open,
       assignment.journal,
       agentId,
+      this.store.root,
     );
     if (!opened) return null;
     try {

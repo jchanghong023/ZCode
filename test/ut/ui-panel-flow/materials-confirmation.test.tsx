@@ -268,9 +268,9 @@ it("leaves document full view to repair only the failing solution files", async 
     validation: {
       scope: "solution",
       version: 4,
-      files: [body],
+      files: [body, design],
       snapshot: "solution-4",
-      fileCount: 1,
+      fileCount: 2,
       issues: [{ kind: "missing", path: plan.path, reason: "未编写测试方案" }],
     },
   });
@@ -297,6 +297,7 @@ it("keeps the requirement body read-only inside the solution phase even with a m
         ...group,
         basis: landedBasis,
         documentRestore: {
+          baselineId: "capture-a",
           sessionId: "session-requirements",
           capturedAt: "2026-11-12T08:00:00Z",
           files: [body, design],
@@ -331,6 +332,7 @@ it("keeps the selected solution readable when its basis is pending, without rest
         ...group,
         basis: { id: "basis-v2", version: 2, landed: false, requiresAcknowledgement: true },
         documentRestore: {
+          baselineId: "capture-a",
           sessionId: "session-solution",
           capturedAt: "2026-11-12T08:00:00Z",
           files: [design],
@@ -389,9 +391,9 @@ it("replaces the approve action with server-reported issues when files fail fina
     pending.resolve({
       scope: "requirements",
       version: 4,
-      files: [],
-      snapshot: "updated-4",
-      fileCount: 0,
+      files: [body],
+      snapshot: "check-4",
+      fileCount: 1,
       issues: [{ kind: "invalid", path: body.path, reason: "需求正文缺少验收标准" }],
     });
   });

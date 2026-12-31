@@ -47,7 +47,7 @@ bun run dev --zone red  # 家庭红区，可另开终端与黄区同时运行
 
 - 首启生成 `.zcode-runtime/dev-config/aireq/aireq.yaml`，忽略其中的 `profile`、`computer`、`dataDir`、`workspace`、`redWorkspace`、`exchange`。
 - 两区数据分别在 `.zcode-runtime/dev/{yellow,red}/`，共享 `.zcode-runtime/dev/exchange`。
-- 开发和源码生产均支持 `[--root <目录>] [--zone yellow|red] [--mode company|home]`；`--config <YAML>` 仅供内部联调。开发时 `--root` 指定开发配置和沙箱位置。
+- 开发和源码生产均支持 `[--root <目录>] [--zone yellow|red] [--mode company|home]`；`--config <YAML>` 仅供内部联调。开发时 `--root` 指定上述 `.zcode-runtime/` 的父目录，不读取或迁移该目录顶层的正式配置和数据。
 
 ### 源码生产启动
 
@@ -92,7 +92,7 @@ bun run build:prod <omp-sdk.zip> <sha256> [输出路径]
 输出须保留对应平台的 `.exe` 或 `.zip` 后缀，不能指向输入 SDK 归档（含硬链接或仅大小写不同的同一文件）。`release.json` 记录产品、版本、目标、提交、Bun 与 SDK 版本及摘要、网页摘要、会话协议、数据格式和业务契约版本。安装器、管理程序、CLI、日志与网页共用发布标识。
 
 - 成品 `--version`（输出 `product/version omp-sdk/<版本>`）、`--licenses`、`--build-info` 无需启动配置。
-- 构建自检与隔离验收用 `--check-embedded-sdk` 加载真实内嵌 SDK，申请并释放临时会话写权。须隔离 `OMP_CONFIG_ROOT`、`OMP_DAEMON_DIR` 和临时工作目录。
+- 构建时用 `--check-embedded-sdk` 加载内嵌 SDK，申请并释放临时会话写权；另启动独立工作进程核对命令输出及退出状态。验收时须隔离 `OMP_CONFIG_ROOT`、`OMP_DAEMON_DIR` 和临时工作目录。
 - 仅 Windows 成品编入[离线云龙命令](docs/architecture/clouddragon-cli.md#家庭开发机)：`aireq.exe clouddragon [--root <家庭产品根>] [--zone yellow] <资源> <动作>`。仅操作所选家庭黄区离线库，公司环境或红区拒绝执行。
 
 ## 测试

@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, mkdir, open, rm } from "node:fs/promises";
+import { access, lstat, mkdir, open, rm, stat } from "node:fs/promises";
 import { arch, platform, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { diagnosticError } from "@zcode/services/logger";
 import { companyTransferClient } from "../../aireq/greene-transfer.js";
+import { productConfigPath } from "../product-config.js";
 import { serviceLogDiagnosticMarker, serviceLogLevels, serviceLogPath } from "../service-logs.js";
 import { projectStartupFailure, startupLogPath, startupMarker, startupRootId } from "../startup-diagnostics.js";
 import { MaintenanceError, type MaintenanceTarget } from "./types.js";
@@ -25,12 +26,25 @@ const stages = [
   "read-manifest", "check-manifest-compatibility", "check-native-modules", "list-archive",
   "validate-archive-entries", "extract-archive", "install-dependencies", "build-stats",
   "build-export-viewer", "remove-archive-snapshot",
+  "write-cache-record", "commit-cache", "close-cache-lock", "import-module", "normalize-profile", "bind-export",
+  "bind-session-preset", "read-registry", "read-settings", "reload-settings", "apply-model", "apply-roles",
+  "open-journal", "load-role-settings", "close-session", "close-journal", "initialize-session", "wait-idle",
+  "select-model", "persist-journal", "enter-document-mode", "prompt", "dispatch-skill", "model-response",
+  "invoke", "decode", "schema", "domain-validation", "readback", "project-list", "project-requirements",
+  "recovery-gate", "delete", "unchanged",
+  "admission", "restore-conflict", "promote", "read-queue", "resolve-directory", "write-document",
+  "verify-document", "persist-delivered-input", "prepare-native-input", "validate-directory",
+  "validate-zone-directory", "prepare-directory", "authorize-commit", "commit-receipt",
 ] as const;
 const operations = [
   "start", "install", "status", "stop", "uninstall", "write-log", "load-sdk", "send", "receive", "land",
   "catalogue", "transfer", "desktop-tool", "restart", "serve", "check", "prepare", "recover",
   "model-catalogue", "default-model", "active-model",
-  "prepare-sdk-archive",
+  "prepare-sdk-archive", "discover-models", "refresh-models", "model-levels", "session-model-levels",
+  "validate-session-roles", "review-model-selection", "read-role-settings", "switch-model", "switch-roles",
+  "execute-turn", "team-model-settings", "read", "update", "retention", "readCatalogue", "project.list", "ir.list", "ir.fields",
+  "ir.show", "ir.update", "ir.create", "ir.delete", "comment.list", "comment.add", "comment.delete",
+  "run-turn", "run-review", "steer", "admit-input", "projects.saveRepository", "open", "prepareDocumentWorkspace",
 ] as const;
 const reasons = [
   "invalid-cli-arguments", "invalid-yaml", "duplicate-yaml-key", "invalid-configuration", "config-unreadable",
@@ -58,10 +72,25 @@ const reasons = [
   "reconciliation-cancelled", "invalid-checkpoint",
   "not-a-zip-file", "checksum-mismatch", "incompatible-manifest", "native-module-missing",
   "unsupported-entry-type", "invalid-entry-path",
+  "incompatible-sdk-export", "not-a-database", "incomplete-response", "spawn-failed", "invoke-failed",
+  "termination-failed", "output-limit-exceeded", "process-signalled", "process-exited", "invalid-output-encoding",
+  "unexpected-response-shape", "project-mismatch", "duplicate-domain", "domain-count-mismatch",
+  "requirement-domain-mismatch", "duplicate-business-number", "field-metadata-target-mismatch",
+  "requirement-target-mismatch", "update-receipt-target-mismatch", "prior-value-changed",
+  "requested-value-not-observed", "readback-failed", "comment-id-unavailable",
+  "directory-changed", "directory-occupied", "directory-creation-unresolved", "document-path-occupied",
+  "invalid-requirement-path", "requirement-basis-missing", "requirement-basis-not-landed", "cross-zone-overlap",
+] as const;
+const startupCodes = [
+  "INVALID_ARGUMENTS", "INVALID_YAML", "DUPLICATE_YAML_KEY", "INVALID_CONFIG", "CONFIG_UNREADABLE",
+  "CONFIG_PERMISSIONS_INVALID", "SERVICE_ZONE_MISMATCH", "SERVICE_CONFLICT", "SERVICE_NOT_INSTALLED",
+  "SERVICE_ALREADY_INSTALLED", "SERVICE_NOT_READY", "SERVICE_MANAGER_REQUIRED", "SERVICE_PROCESS_MISMATCH",
+  "SERVICE_OWNERSHIP_MISMATCH", "SERVICE_MANAGER_COMMAND_FAILED", "UNEXPECTED_CHILD_EXIT",
+  "FORCED_TASK_INTERRUPTION", "RESTORE_INCOMPLETE", "LOG_FILE_TRUNCATED",
 ] as const;
 const origins = ["source-launcher", "source-api", "offline", "managed-cli", "managed-worker"] as const;
 const stateNames = ["stopped", "starting", "running", "draining", "recovering", "failed"] as const;
-const knownScope = /^(?:production|http|rpc|aireq(?:\.(?:exchange|workflow|project-settings))?|clouddragon|omp-(?:sdk|session|task-results|model-levels|child-input|child-journal|composer-predictions|models|review)|sdk-archive|published-files)$/;
+const knownScope = /^(?:production|http|rpc|aireq(?:\.(?:exchange|workflow|project-settings|team-models))?|clouddragon|omp(?:-(?:sdk|session|task-results|model-levels|child-input|child-journal|composer-predictions|models|review|subagents))?|sdk-archive|published-files)$/;
 const timestampPattern = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\.\d{3}Z?$/;
 const assetTail = 48 * 1024;
 
@@ -128,6 +157,10 @@ async function readTail<T>(path: string, project: (line: string) => T | undefine
   }
 }
 
+function errorCode(code: unknown) {
+  return code === undefined ? undefined : diagnosticError({ code }).code;
+}
+
 function startupRecord(line: string, target: MaintenanceTarget, rootId: string) {
   const [marker, time = "", ...parts] = line.split("\t");
   if (marker !== startupMarker || !timestampPattern.test(time)) return;
@@ -143,6 +176,8 @@ function startupRecord(line: string, target: MaintenanceTarget, rootId: string) 
     time, stage, version: safeVersion(fields.get("version")),
     origin: oneOf(origins, fields.get("origin")), operation: oneOf(operations, fields.get("operation")),
     reason: oneOf(reasons, fields.get("reason")), causeReason: oneOf(reasons, fields.get("causeReason")),
+    code: errorCode(fields.get("code")) ?? oneOf(startupCodes, fields.get("code")),
+    causeCode: errorCode(fields.get("causeCode")),
     exit: number(fields.get("commandExit") ?? fields.get("exit")),
   };
 }
@@ -167,6 +202,8 @@ function serviceRecord(line: string, target: MaintenanceTarget) {
     time, pid: number(pid), scope, version: safeVersion(version),
     operation: oneOf(operations, details.operation),
     stage: oneOf(stages, details.stage),
+    code: errorCode(details.code), causeCode: errorCode(details.causeCode),
+    causeReason: oneOf(reasons, details.causeReason), exitCode: number(details.exitCode),
     reason: typeof reportedReason === "string" && /^ftp-[45]\d{2}$/.test(reportedReason)
       ? reportedReason : oneOf(reasons, reportedReason),
     sequence: scope === "aireq.exchange" ? number(details.sequence) : undefined,
@@ -182,14 +219,39 @@ async function readObject(read?: () => unknown | Promise<unknown>) {
   }
 }
 
-async function pathCheck(value: unknown, executable = false) {
-  if (typeof value !== "string" || !value) return { available: false, reason: "not-configured" };
+async function pathCheck(value: unknown, kind: "directory" | "file" | "executable", source: string) {
+  const check = { source, checkedAt: new Date().toISOString() };
+  if (typeof value !== "string" || !value) return { ...check, available: false, reason: "not-configured" };
   try {
-    await access(value, executable ? constants.R_OK | constants.X_OK : constants.R_OK);
-    return { available: true };
+    const entry = await stat(value);
+    if (kind === "directory" ? !entry.isDirectory() : !entry.isFile())
+      return { ...check, available: false, reason: kind === "directory" ? "not-a-directory" : "not-a-file" };
+    await access(value, kind === "file" ? constants.R_OK : constants.R_OK | constants.X_OK);
+    return { ...check, available: true };
   } catch (error) {
-    return { available: false, reason: diagnosticError(error).reason };
+    const { code, reason } = diagnosticError(error);
+    return { ...check, available: false, reason, code };
   }
+}
+
+async function cloudCheck(mode: unknown, root: string, modeSource: string) {
+  // 只验证本地依赖；不能为诊断启动云龙、创建离线库或声称远端鉴权成功。
+  if (mode === "mock")
+    return { mode, modeSource, ...await pathCheck(join(root, "clouddragon.sqlite"), "file", "offline-database") };
+  const checkedAt = new Date().toISOString();
+  if (mode === "real") {
+    const cli = Bun.which("clouddragon");
+    return { mode, modeSource, ...(cli ? await pathCheck(cli, "executable", "doctor-path")
+      : { source: "doctor-path", checkedAt, available: false, reason: "not-found" }) };
+  }
+  return { source: modeSource, checkedAt, reason: mode === "disabled" ? "disabled" : "mode-unavailable" };
+}
+
+async function defaultOutput(productRoot: string) {
+  // 首次初始化要求空根；缺少配置时连 diagnostics 子目录也不能在产品根创建。
+  const configured = await lstat(productConfigPath(productRoot)).then((info) => info.isFile(), () => false);
+  const base = configured ? productRoot : dirname(startupLogPath());
+  return join(base, "diagnostics", `diagnostics-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
 }
 
 export async function exportDiagnostics(target: MaintenanceTarget, options: DiagnosticsOptions = {}) {
@@ -212,19 +274,36 @@ export async function exportDiagnostics(target: MaintenanceTarget, options: Diag
     profileConfigured: typeof config.profile === "string" && config.profile.length !== 0,
     administratorCount: Array.isArray(config.appendAdmins) ? config.appendAdmins.length : undefined,
   };
+  const running = status.running === true;
+  // 保存配置可能尚未重启生效；运行字段缺失时也不以待生效值冒充。
+  const effective = running ? statusRuntime : config;
+  const source = running ? "running-host" : "saved-config";
   // 公司单向传输固定使用 GreeneTransClient 标准安装位置，诊断不读取也不导出路径配置。
-  const transferClient = config.mode === "company" ? companyTransferClient() : null;
-  const [workspace, exchange, transferTool, transferLog] = await Promise.all([
-    pathCheck(config.workspace), pathCheck(config.exchange),
-    pathCheck(transferClient?.executable, true), pathCheck(transferClient?.logPath),
+  const transferClient = (running ? status.mode : config.mode) === "company" ? companyTransferClient() : null;
+  const [workspace, exchange, transferTool, transferLog, cloud] = await Promise.all([
+    pathCheck(effective.workspace, "directory", source), pathCheck(effective.exchange, "directory", source),
+    pathCheck(transferClient?.executable, "executable", "standard-installation"),
+    pathCheck(transferClient?.logPath, "file", "standard-installation"),
+    cloudCheck(effective.cloud, root, source),
   ]);
   const latestStartup = startup.available ? startup.records.at(-1) : undefined;
   const foundStartup = latestStartup || !startup.available ? startup
     : { available: false, reason: "no-matching-records" };
-  const dependency = (...scopes: string[]) => {
-    const latest = logs.flatMap((log) => log.available ? log.records : [])
-      .filter((record) => scopes.includes(record.scope)).sort((a, b) => b.time.localeCompare(a.time))[0];
-    return latest ?? { available: false, reason: "not-probed-by-export" };
+  const checkedAt = new Date().toISOString();
+  const unobserved = { source: "not-probed", reason: running ? "observation-unavailable"
+    : status.running === false ? "host-stopped" : "status-unavailable" };
+  const model = object(status.modelProbe);
+  const models = running && typeof model.available === "boolean" &&
+    typeof model.checkedAt === "string" && timestampPattern.test(model.checkedAt)
+    ? { source: "host-sdk-default-model", checkedAt: model.checkedAt, available: model.available,
+        reason: oneOf(reasons, model.reason), code: errorCode(model.code) }
+    : unobserved;
+  const sdk = running ? { available: true, source: "running-host", checkedAt } : {
+    ...unobserved,
+    lastEvidence: latestStartup?.stage === "sdk" && latestStartup.reason !== "unclassified" ? latestStartup
+      : logs.flatMap((log) => log.available ? log.records : [])
+        .filter((record) => record.scope === "omp-sdk" || record.scope === "sdk-archive")
+        .sort((a, b) => b.time.localeCompare(a.time))[0],
   };
   const report = {
     format: 1,
@@ -240,16 +319,11 @@ export async function exportDiagnostics(target: MaintenanceTarget, options: Diag
     } : statusSource,
     config: configSource.available ? { available: true, ...productConfig } : configSource,
     dependencies: {
-      workspace,
-      exchange, transferTool, transferLog, cloud: dependency("clouddragon"),
-      sdk: status.running === true ? { available: true, source: "running-host" }
-        : latestStartup?.stage === "sdk" && latestStartup.reason !== "unclassified" ? latestStartup
-        : dependency("omp-sdk", "sdk-archive"),
-      models: dependency("omp-models"),
+      workspace, exchange, transferTool, transferLog, cloud, sdk, models,
     },
     logs: { startup: foundStartup, ...Object.fromEntries(serviceLogLevels.map((level, i) => [level, logs[i]])) },
   };
-  const output = options.output ? resolve(options.output) : join(target.productRoot, "diagnostics", `diagnostics-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
+  const output = options.output ? resolve(options.output) : await defaultOutput(target.productRoot);
   if (!options.output) {
     const directory = dirname(output);
     await mkdir(directory, { mode: 0o700, recursive: true });

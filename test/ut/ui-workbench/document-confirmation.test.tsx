@@ -72,6 +72,7 @@ function setup(
   const focusVersion = vi.fn();
   const readFile = vi.fn();
   const openRepairAgent = vi.fn();
+  const reload = vi.fn(async () => undefined);
   const source = makeSource();
   const tree = (g = group, mats = materials) => (
     <Providers source={source}>
@@ -81,6 +82,7 @@ function setup(
         materials={mats}
         srName={(id) => (id === "SR-001" ? "导出规格" : undefined)}
         validateVersion={validateVersion}
+        reload={reload}
         confirmVersion={confirmVersion}
         focusVersion={focusVersion}
         readFile={readFile}
@@ -92,6 +94,7 @@ function setup(
   return {
     ...view,
     validateVersion,
+    reload,
     confirmVersion,
     focusVersion,
     readFile,
@@ -251,6 +254,7 @@ describe("AIReqDocumentConfirmation", () => {
     await click(buttonByLabel(document.body, "重新检查"));
     await flush(3);
     expect(s.validateVersion).toHaveBeenCalledTimes(2);
+    expect(s.reload).toHaveBeenCalledTimes(1);
   });
 
   it("discards a late preflight after a same-file basis change, even after acknowledging the new basis", async () => {

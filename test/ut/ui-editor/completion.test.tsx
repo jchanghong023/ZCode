@@ -174,6 +174,23 @@ it("queries files as the user types, presents workspace context, and replaces on
   ]);
 });
 
+it.each([
+  ["$r", "$review"],
+  ["@But", FILE_PREFILL.markdown],
+])("keeps adjacent Chinese prose after inserting %s", async (query, markdown) => {
+  const ui = mountEditor({ mentionSources: sources });
+  focusEditor(ui.container);
+  const prose = "请审核这段正文";
+  await viaApi(() => ui.apiRef.current?.setText(prose));
+  const text = findTextNode(rootElement(ui.container), prose);
+  await selectDomRange(text, 0, text, 0);
+  await typeText(ui.container, query);
+  await flushAsync(3);
+  keyDown(ui.container, { key: "Enter" });
+  await flushAsync(3);
+  expect(ui.apiRef.current?.getMarkdown()).toBe(`${markdown} ${prose}`);
+});
+
 it("switches from a dismissed @ query to skills, wraps selection and inserts a structured skill", async () => {
   const ui = mountEditor({ mentionSources: sources });
   focusEditor(ui.container);

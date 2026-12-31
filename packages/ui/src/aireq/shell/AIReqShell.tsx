@@ -183,6 +183,10 @@ function AIReqShellContent({ onLogout, freeDiscussion }: AIReqShellProps) {
   const project = ai.view?.projects.find((item) => item.id === ai.selection.projectId);
   // 切项目后的旧投影不包含目标列表，不能先展示零条和空态。
   const listLoading = !ai.selectionReady && ai.mainView === "proposals";
+  // 首次部分失败会固定在本页目录中，普通 readWorkflow 只会再次读取这份失败快照。
+  const failedProject =
+    ai.selection.projectId && ai.view?.releaseReadFailures?.includes(ai.selection.projectId);
+  const retryRead = listLoading && (failedProject || !ai.view) ? ai.refreshProjects : ai.refresh;
   const listFeedback = (
     <div role="status" className="m-auto space-y-3 p-6 text-foreground-subtle">
       <p>
@@ -195,7 +199,7 @@ function AIReqShellContent({ onLogout, freeDiscussion }: AIReqShellProps) {
             : "Requirements are not loaded. Retry to continue."}
       </p>
       {!ai.pending && (
-        <Button variant="outline" onClick={() => void ai.refresh()}>
+        <Button variant="outline" onClick={() => void retryRead()}>
           {zh ? "重试" : "Retry"}
         </Button>
       )}
@@ -345,7 +349,7 @@ function AIReqShellContent({ onLogout, freeDiscussion }: AIReqShellProps) {
                 className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-ui-sm text-destructive"
               >
                 {ai.error}
-                <Button variant="ghost" onClick={() => void ai.refresh()}>
+                <Button variant="ghost" onClick={() => void retryRead()}>
                   {zh ? "重试" : "Retry"}
                 </Button>
               </div>

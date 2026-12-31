@@ -13,6 +13,7 @@ import type {
   V4AttachmentPutParams,
   V4AttachmentPutResult,
 } from "@zcode/shared/zcode-protocol-v4";
+import { encodeAttachmentBytes } from "@/lib/chatAttachments.js";
 import { logger } from "@/logger.js";
 import type { AttachmentUploadOptions } from "@/v4/attachmentUploadTransaction.js";
 
@@ -20,16 +21,6 @@ export type AttachmentPutFn = (
   params: V4AttachmentPutParams,
   options?: AttachmentUploadOptions,
 ) => Promise<V4AttachmentPutResult>;
-
-function encodeTextToBase64(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
-  }
-  return btoa(binary);
-}
 
 function base64ByteLength(dataBase64: string): number {
   const padding = dataBase64.endsWith("==") ? 2 : dataBase64.endsWith("=") ? 1 : 0;
@@ -64,10 +55,10 @@ export async function uploadComposerAttachment(
     };
   }
   const dataBase64 =
-    "dataBase64" in attachment && attachment.dataBase64
+    "dataBase64" in attachment && attachment.dataBase64 !== undefined
       ? attachment.dataBase64
       : "textContent" in attachment && attachment.textContent !== undefined
-        ? encodeTextToBase64(attachment.textContent)
+        ? encodeAttachmentBytes(new TextEncoder().encode(attachment.textContent))
         : null;
   if (dataBase64 === null) {
     logger.warn(
@@ -81,6 +72,6 @@ export async function uploadComposerAttachment(
     ref,
     fileName,
     mime,
-    bytes: sizeBytes ?? base64ByteLength(dataBase64),
+    bytes: base64ByteLength(dataBase64),
   };
 }

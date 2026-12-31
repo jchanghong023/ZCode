@@ -10,6 +10,7 @@ import { afterAll, beforeAll, expect, it } from "bun:test";
 import { validateDocumentVersion } from "../../../packages/server/src/aireq/document-validation.js";
 import type { AIReqNativeReviewWork } from "../../../packages/server/src/aireq/document-review.js";
 import { withAIReqIdentity } from "../../../packages/server/src/aireq/identity.js";
+import { readProjectSetting, saveProjectRepository } from "../../../packages/server/src/aireq/project-settings.js";
 import { sessionRef } from "../../../packages/server/src/aireq/session-refs.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
 import { irDocumentActivity } from "../../../packages/server/src/aireq/workflow-queries.js";
@@ -373,8 +374,8 @@ it("恢复基线只记录本轮方案材料变化并在新回合开始时作废"
   const target = { projectId: PROJECT, irId: IR };
   const sessionId = sessionRef(PROJECT, IR, "solution").sessionId;
   const before = beginManagedMaterialTurn(target, "solution");
-  expect(before?.some(({ path }) => path === DESIGN_PATH)).toBe(true);
-  expect(before?.some(({ path }) => path === REQUIREMENTS_PATH)).toBe(false);
+  expect(before?.files.some(({ path }) => path === DESIGN_PATH)).toBe(true);
+  expect(before?.files.some(({ path }) => path === REQUIREMENTS_PATH)).toBe(false);
 
   const draft = "# 设计\n\n本轮草稿。\n";
   await writeFile(workspaceFile(DESIGN_PATH), draft);
@@ -392,8 +393,15 @@ it("恢复基线只记录本轮方案材料变化并在新回合开始时作废"
   expect(recordDocumentRestoreBaseline(target, "solution", "other-session", before!)).toBe(false);
   expect(storedRequirement(harness.store, IR).documentRestore?.capturedAt).toBe(capturedAt);
 
+  // 只修改仓库地址或分支并未切换工作目录，仍可以凭原基线恢复。
+  await saveProjectRepository({
+    projectId: PROJECT, operationId: "update-remote", workDirectory: harness.workspace,
+    repositoryUrl: "https://example.invalid/updated.git", defaultBranch: "release",
+    expectedRevision: readProjectSetting(PROJECT)!.revision,
+  }, () => [], undefined, () => {});
   const restoreInput = {
     ...target,
+    baselineId: stored.documentRestore!.baselineId,
     version: 99,
     path: DESIGN_PATH,
     expected: sha256(draft),
@@ -431,9 +439,18 @@ it("恢复基线只记录本轮方案材料变化并在新回合开始时作废"
 
   // 新回合开始即作废上一轮基线，助手改稿期间不能再凭旧基线恢复。
   const before2 = beginManagedMaterialTurn(target, "solution");
-  await writeFile(workspaceFile(DESIGN_PATH), "# 设计\n\n第二轮草稿。\n");
+  // 同一会话、目录、文件、历史版本及摘要完全相同，上一轮核对凭据也不得消费新一轮基线。
+  await writeFile(workspaceFile(DESIGN_PATH), draft);
   expect(recordDocumentRestoreBaseline(target, "solution", sessionId, before2!)).toBe(true);
-  expect(storedRequirement(harness.store, IR).documentRestore).toBeDefined();
+  const replacement = storedRequirement(harness.store, IR).documentRestore!;
+  expect(replacement.baselineId).not.toBe(restoreInput.baselineId);
+  expect(() =>
+    withAIReqIdentity(DEV, () =>
+      restoreDocumentVersion({ ...restoreInput, version: 2, operationId: "stale-confirm" }, () => undefined),
+    ),
+  ).toThrow("恢复基线已变化，请重新核对。");
+  expect(await readFile(workspaceFile(DESIGN_PATH), "utf8")).toBe(draft);
+  expect(storedRequirement(harness.store, IR).documentRestore).toEqual(replacement);
   beginManagedMaterialTurn(target, "solution");
   expect(storedRequirement(harness.store, IR).documentRestore).toBeUndefined();
 });

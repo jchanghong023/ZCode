@@ -19,11 +19,13 @@ import {
 } from "./proposal-flow.js";
 import {
   confirmedRequirementBodies,
+  requireIsolatedRedZoneSync,
   submitSTHandoff,
   syncRequirementToRed,
 } from "./zone-transfer.js";
 
 async function withClient(run: (client: STClient) => Promise<void>) {
+  requireIsolatedRedZoneSync();
   const client = await connectST();
   try {
     await run(client);

@@ -181,7 +181,7 @@ readonly onDidChange: Event<AIReqRemoteEvent>;
 
 **全量交接**
 
-`proposals.syncToRedZone` 仅收 `[]`。手动同步须有至少一个项目开发角色，内置管理员可执行。同页在途请求复用原编号。接纳时固定该页已加载的云龙目录；未加载则拒绝，不额外读取或排队后重读。当前项目、Release、筛选、分页和列配置不限制范围。
+`proposals.syncToRedZone` 仅收 `[]`。手动同步须有至少一个项目开发角色，内置管理员可执行。同页在途请求复用原编号。接纳时固定该页已加载的云龙目录；未加载则拒绝。完整性探测仅核实云龙当前可用，不替换固定目录；探测和发送均受停机保护。当前项目、Release、筛选、分页和列配置不限制范围。
 
 - 固定目录只决定范围和云龙字段。轮到发送时按项目和 IR 读最近定版快照及版本；目录不完整或定版快照不可读则整包拒绝，不用草稿补齐。
 - 仅交接项目组 ID 和名称、快照内 IR 业务字段（含原始完整描述、所属 PI、进展、人员和创建时间）、可选最近定版正文及其来源版本和摘要。来源仅取随附快照，即使正文相同也接纳变化的定版号，不附较新草稿版本或保存时间。不传仓库配置、评论、其他材料、整套历史或会话。
@@ -245,7 +245,7 @@ operation map、wire argumentSchemas 和服务分派须与下表一致。`args` 
 | readPresence | `[]` | `AIReqPresenceSnapshot` |
 | readWorkflow | `[workflowTarget]` | `AIReqRemoteWorkflow` |
 | proposals.syncToRedZone | `[]` | `AIReqRequirementListSyncReceipt` |
-| handoff.readStatus | `[]` | 本区状态、编号、时间、统计、失败或待投递项 |
+| handoff.readStatus | `[]` | 本区状态、编号、时间、统计和原因；红区另按可得性返回 `acceptedSequence`、`acceptedAt`（毫秒）、`pendingProjectReasons`（项目 ID 到原因）及 `basisConflicts`（项目、IR、保留和收到的定版号） |
 | proposals.acknowledgeBasis | `[{projectId, irId, basisId, operationId}]` | 核对人、时间及生效依据 |
 | teamModels.read | `[]` | 允许管理的配置摘要及版本 |
 | teamModels.update | `[{revision, changes, operationId}]` | 已生效配置摘要及新版本 |
@@ -269,12 +269,12 @@ operation map、wire argumentSchemas 和服务分派须与下表一致。`args` 
 | clearDiscussionHistory | `[workflowTarget,sessionId,logEpoch,seq]` | `null` |
 | projects.saveRepository | `[{projectId,repositoryUrl,defaultBranch,workDirectory,expectedRevision,operationId}]` | `null` |
 | prompts.save | `[value,expectedRevision]` | `null` |
-| documents.restore | `[{projectId,irId,version,path,expected,operationId}]` | `null` |
+| documents.restore | `[{projectId,irId,version,path,baselineId,expected,operationId}]` | `null` |
 
 - `retrySession` 与 `readWorkflow` 同样按当前页云龙目录及本地工作流解析 `AIReqWorkflowTarget`，仅恢复目标已绑定的原生会话。目标不可用、会话不存在或 `sessionId` 不精确匹配均拒绝；不绕过页面目录、创建替代会话、修改材料或重放输入。
 - `projects.saveRepository` 只更新当前页快照中已登记且仍有效的云龙项目。表列六字段必填，拒绝 `name` 等额外字段，不创建或重命名项目。仓库地址及默认分支仅供只读代码访问；黄区页面保存工作目录时两项传空字符串，服务端保留原值，传仓库值时仍校验两项。红区要求两项有效。文档存储和归档独立于代码配置。
 - `requirements.create`、`requirements.delete` 仅限黄区目标项目开发、测试成员或管理员。创建核验项目及需求域；删除须确认云龙支持并核对 IR 归属，证据不足不得提交。提交结果未知不自动重放；完整目录无该 IR 仅证实不存在，不证明本次删除成功。
-- `documents.restore` 核对目标、历史定版版本、当前文件基线、路径及权限，仅恢复本区可编辑材料，不改历史快照或红区只读需求依据，不自动定版。
+- `documents.restore` 核对目标、历史定版版本、路径、权限、回合基线标识 `baselineId` 和该文件摘要 `expected`。基线由工作流在中断回合结束时生成，仅在相同实际目录及目录代次有效。切换目录或开始新回合后旧确认失效，即使新文件同名同内容也不得复用。仅恢复本区可编辑材料，不改历史快照或红区只读需求依据，不自动定版。
 
 #### Scenario: 团队新增操作校验
 - **WHEN** 成员读取本区状态，或提交需求依据核对及全局模型变更
@@ -339,6 +339,11 @@ Agent 回合由 OMP 保存项目文件，Web 不存草稿材料副本。预览�
 
 - 黄区保存不登记红区正文投递，不迁移或删除既有记录；仅通过手动或自动全量交接发送定版需求正文。
 - 红区首次配置或切换实际目录时，同一保存事务登记已接纳正文的投递；写成功才移除相应待投递项，失败保留供重试。
+
+#### Scenario: 家庭双区隔离工作目录
+
+- **WHEN** 家庭测试的两个区选择相同或包含彼此的真实项目工作目录，或修改目录期间有旧任务结束
+- **THEN** 拒绝冲突配置，禁止向冲突目录覆盖正文；旧任务不能为新目录登记恢复资格。原有效目录和已有文件保持不变。
 
 #### Scenario: 配置重试
 

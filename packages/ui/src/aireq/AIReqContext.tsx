@@ -245,9 +245,22 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
           : source.readWorkflow(target));
         if (revision !== requestRevision.current) return;
         // 初次解析显式分享链接保留原目标及错误；普通范围则和新目录一起提交。
-        let fallback = pendingObjectLink.current
-          ? undefined
-          : requirementScopeFallback(target, next);
+        // 自由讨论只记住返回业务页的范围，后台目录变化不能替用户离开当前会话。
+        const keepPage =
+          pendingObjectLink.current || navigationRef.current.mainView === "freeDiscussion";
+        const currentIR =
+          target.projectId &&
+          target.irId &&
+          target.releaseId &&
+          !next.cloudCatalogue &&
+          !next.releaseReadFailures?.includes(target.projectId)
+            ? next.requirements.find(
+                (row) => row.projectId === target.projectId && row.id === target.irId,
+              )
+            : undefined;
+        // 具体版本跟随 IR 迁移；从「全部需求」进入的讨论不额外收窄范围。
+        const moved = currentIR && currentIR.releaseId !== target.releaseId;
+        let fallback = keepPage || moved ? undefined : requirementScopeFallback(target, next);
         // 首页与项目下线后的总览回退共用默认项目，并写回当前历史槽，避免留下无项目的空总览。
         const nextMainView = fallback?.mainView ?? navigationRef.current.mainView;
         const nextProjectId = fallback ? fallback.selection.projectId : target.projectId;
@@ -292,7 +305,14 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
           !fallback && target.irId && !target.discussionPhase
             ? source.resolveSession(next, target)?.phase
             : undefined;
-        const resolved = phase ? { ...target, discussionPhase: phase } : target;
+        const resolved =
+          phase || moved
+            ? {
+                ...target,
+                ...(phase && { discussionPhase: phase }),
+                ...(moved && { releaseId: currentIR.releaseId || undefined }),
+              }
+            : target;
         if (resolved !== target) {
           selectionRef.current = resolved;
           replaceScopeInCurrentSlot(resolved, navigationRef.current);
@@ -340,7 +360,12 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
             () => setProjectRefresh({ status: "succeeded" }),
             (cause: unknown) => {
               setProjectRefresh({ status: "failed", cause });
-              if (navigationRef.current.mainView !== "proposals") report(cause);
+              // 首读失败时共创操作栏尚未挂载，刷新错误仍需显示在页面重试入口。
+              if (
+                navigationRef.current.mainView !== "proposals" ||
+                loadedSelection !== selectionRef.current
+              )
+                report(cause);
               throw cause;
             },
           )
@@ -356,7 +381,7 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         if (throwOnError) throw cause;
       }
     },
-    [load, report, refreshHandoff, source],
+    [load, loadedSelection, report, refreshHandoff, source],
   );
   const syncRequirementList = useCallback(async () => {
     if (redSyncInFlight.current || projectRefreshFlight.current) return;
@@ -445,14 +470,26 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const link = pendingObjectLink.current;
     if (!link || !view || !loadedSelection) return;
+    // 无目录或项目读取不完整时不能断言对象不存在；保留原地址供刷新和重新载入。
+    if (
+      link !== "invalid" &&
+      (view.cloudCatalogue === "unavailable" || view.releaseReadFailures?.includes(link.projectId))
+    )
+      return;
+    const resolved = link !== "invalid" ? resolveObjectLink(link, view) : undefined;
+    if (!resolved && link !== "invalid" && view.cloudCatalogue === "saved") return;
     pendingObjectLink.current = null;
+    window.history.replaceState(
+      window.history.state,
+      "",
+      withoutObjectLink(new URL(window.location.href)),
+    );
     if (link === "invalid") {
       // 链接归属错误不是数据读取失败，不能让总览误报已有快照过期。
       setLinkError("incomplete");
       return;
     }
     if (loadedSelection.projectId !== link.projectId) return;
-    const resolved = resolveObjectLink(link, view);
     if (!resolved) {
       setLinkError("not-found");
       return;
@@ -475,7 +512,6 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
           aiReqOverlay: navigationRef.current.overlay,
         },
         "",
-        initialLink.current ? withoutObjectLink(new URL(window.location.href)) : undefined,
       );
       historyInitialized.current = true;
     }
@@ -603,6 +639,10 @@ export function AIReqProvider({ children }: { children: ReactNode }) {
         );
       if (!isCurrent()) throw new Error("会话已切换，请在当前会话中重试。");
       try {
+        // 无模型时首次读取仅预留会话；模型恢复后先按原选择重读并绑定，再恢复已有会话。
+        const fresh = await source.readWorkflow(target);
+        if (!isCurrent() || source.resolveSession(fresh, target)?.sessionId !== sessionId)
+          throw new Error("会话已切换，请在当前会话中重试。");
         await source.retrySession(target, sessionId);
         if (!isCurrent()) throw new Error("会话已切换，请在当前会话中重试。");
         await load(target, true);

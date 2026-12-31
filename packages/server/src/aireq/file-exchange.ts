@@ -61,7 +61,11 @@ const payload = z.strictObject({
   projects: z.array(cloudProjectSchema.extend({ requirements: z.array(requirement) }).strict()),
 });
 const envelope = z.strictObject({ digest: z.string().regex(/^[\da-f]{64}$/), data: payload });
-const pendingEnvelope = envelope.extend({ sourceDigest: envelope.shape.digest });
+// 原包不变，冲突 IR 另存本地有效正文；两者随同一次暂存和更名恢复，收件协议不接收本地字段。
+const pendingEnvelope = envelope.extend({
+  sourceDigest: envelope.shape.digest,
+  retained: z.array(z.strictObject({ projectId: z.string(), irId: z.string(), markdown: z.string() })).optional(),
+});
 const acceptedEnvelope = pendingEnvelope.partial({ sourceDigest: true });
 export type TransferPackage = z.infer<typeof envelope>;
 export type PendingTransfer = z.infer<typeof pendingEnvelope>;
@@ -168,12 +172,13 @@ export function stageTransfer(
   store: ProductionStore,
   packet: TransferPackage,
   source: TransferSource,
+  retained?: PendingTransfer["retained"],
 ): PendingTransfer {
   const { sequence } = packet.data;
   const staging = join(store.root, randomUUID() + ".tmp");
   let stage = "write-pending";
   try {
-    const pending = { ...packet, sourceDigest: packet.digest };
+    const pending = { ...packet, sourceDigest: packet.digest, ...(retained?.length ? { retained } : {}) };
     writeFileSync(staging, JSON.stringify(pending), { flag: "wx", mode: 0o600, flush: true });
     stage = "rename-pending";
     renameSync(staging, join(store.root, pendingTransferFilename));

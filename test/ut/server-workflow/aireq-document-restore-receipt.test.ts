@@ -21,6 +21,7 @@ import type { WorkflowState } from "../../../packages/server/src/aireq/workflow-
 const projectId = "project-restore";
 const irId = "IR900005";
 const path = aireqMaterialPath(irId, "sr-dependencies.json");
+const baselineId = crypto.randomUUID();
 const confirmed = "[]\n";
 const stopped = '["draft"]\n';
 const identity = { employeeId: AIREQ_ROLE_ADMINISTRATOR, clientId: "restore-receipt-ut" };
@@ -81,6 +82,9 @@ it("恢复文件成功但回执提交失败后，同编号重试能完成且不�
               },
             ],
             documentRestore: {
+              baselineId,
+              directory: workspace,
+              directoryRevision: 1,
               sessionId: session.sessionId,
               capturedAt: "2099-01-02T00:00:00Z",
               files: [{ path, sha256: sha256(stopped), size: Buffer.byteLength(stopped) }],
@@ -116,6 +120,7 @@ it("恢复文件成功但回执提交失败后，同编号重试能完成且不�
         }),
       });
       const input: AIReqRestoreDocumentInput = {
+        baselineId,
         projectId,
         irId,
         path,
@@ -139,6 +144,7 @@ it("恢复文件成功但回执提交失败后，同编号重试能完成且不�
       await expect(restore()).resolves.toBeNull();
       await expect(restore()).resolves.toBeNull();
       await expect(restore({ ...input, version: 2 })).rejects.toThrow("操作编号不能复用于不同输入");
+      await expect(restore({ ...input, baselineId: crypto.randomUUID() })).rejects.toThrow("操作编号不能复用于不同输入");
       await expect(restore({ ...input, operationId: "fresh-restore" })).rejects.toThrow(
         "没有本轮写入基线",
       );

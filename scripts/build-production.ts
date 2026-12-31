@@ -172,15 +172,28 @@ try {
   const executableName = windows ? "aireq.exe" : "aireq";
   const executable = join(release, executableName);
   await run(root, [process.execPath, sdkHostCompiler, entrypoint, executable]);
-  // Validate loading plus a real temporary SDK session lease before publishing the artifact.
-  await run(stage, [executable, CHECK_EMBEDDED_SDK], {
+  const checkEnv = {
     ...process.env,
     OMP_CONFIG_ROOT: join(stage, "omp"),
     OMP_DAEMON_DIR: join(stage, "daemon"),
     OMP_DAEMON_TCP: undefined,
     OMP_PROFILE: undefined,
     ZCODE_OMP_COMPUTER: windows ? "1" : "0",
+  };
+  await run(stage, [executable, CHECK_EMBEDDED_SDK], checkEnv);
+  // 租约仅覆盖线程入口；另用真实独立进程验证编译后的 SDK 能接收并执行 shell 命令。
+  const shell = Bun.spawn([executable, "__omp_worker_shell_process", "--", "printf aireq-sdk-shell"], {
+    cwd: stage,
+    env: checkEnv,
+    stdout: "pipe",
+    stderr: "inherit",
   });
+  const [shellStatus, shellOutput] = await Promise.all([shell.exited, new Response(shell.stdout).text()]);
+  if (shellStatus !== 0 || shellOutput !== "aireq-sdk-shell") {
+    throw new Error(
+      `Embedded OMP SDK ${sdk.version} shell worker check failed (exit ${shellStatus}, stdout ${shellOutput.length} chars)`,
+    );
+  }
 
   const artifact = join(stage, `release${suffix}`);
   if (windows) {

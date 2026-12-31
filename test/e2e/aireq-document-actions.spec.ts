@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -16,6 +16,7 @@ import {
   type DiscussionIR,
 } from "./aireq-discussion-browser.ts";
 import { e2ePaths, e2eRoot } from "./runtime.ts";
+import { interruptOfflineYunlong } from "../offline-yunlong.ts";
 import { ResponseType } from "../../packages/rpc/src/channels.shared.ts";
 import { delayAIReqRequestAcrossDisconnect } from "./aireq-delivery-transport.ts";
 import { holdAIReqReply } from "./aireq-navigation-transport.ts";
@@ -120,6 +121,27 @@ test("阅读历史版时评审使用最新材料，同版再编辑使报告和�
   test.setTimeout(90_000);
   await openRequirementsDiscussion(page, reviewIr);
   await saveDocument(page, "请保存第一版需求。 E2E material review-v1", "时序违例汇总初版");
+  const path = join(
+    discussionWorkDirectory("yellow", collaborativeProject),
+    "docs", "areq", reviewIr.id, "requirements.md",
+  );
+  const original = await readFile(path);
+  const check = versionCheck(page);
+  try {
+    await writeFile(path, "# 非空需求\n\n含有\0不可交接字符\n");
+    await check.getByRole("button", { name: "检查定版条件", exact: true }).click();
+    const issues = check.getByTestId("document-validation-issues");
+    await expect(issues).toContainText("NUL");
+    await expect(issues).toContainText(`docs/areq/${reviewIr.id}/requirements.md`);
+    await expect(check.getByRole("button", { name: /确认需求 V\d+ 定版/ })).toHaveCount(0);
+    await issues.getByRole("button", { name: "业务需求", exact: true }).click();
+    await expect(documentPane(page).getByTestId("material")).toContainText("非空需求");
+  } finally {
+    await writeFile(path, original);
+  }
+  await check.getByRole("button", { name: "重新检查", exact: true }).click();
+  await expect(documentPane(page).getByTestId("material")).toContainText("时序违例汇总初版");
+  await check.getByRole("button", { name: "取消", exact: true }).click();
   const firstVersion = await confirmCurrentRequirementVersion(page);
   const nextVersion = firstVersion + 1;
 
@@ -469,6 +491,42 @@ test("草稿不能发送；定版后按版本与批次写入真实云龙，部�
   expect(partialBatchId).not.toBe(secondBatchId);
 });
 
+test("分条评论写入前目录读取失败，恢复后可手动补发尚未写入的整批", async ({ page, context }) => {
+  const previous = await readDeliveredComments();
+  await openCommentsWithSavedDocument(page);
+  await confirmCommentDocumentV1IfNeeded(page);
+  const comments = await openComments(page);
+  await comments.getByRole("button", { name: sendDocument, exact: true }).click();
+  await expect(documentSendConfirmation(page)).toContainText("已定版 V1");
+  const peer = await context.newPage();
+  try {
+    await signInAsAdministrator(peer);
+    await openProject(peer, collaborativeProject);
+    // 另一页真实刷新失败，当前页已有的确认窗口仍可操作，提交在云龙写端口前被拒绝。
+    const refresh = peer.getByRole("button", { name: "刷新项目", exact: true });
+    const restore = interruptOfflineYunlong(e2ePaths("yellow").cloudDragonDb);
+    try {
+      await refresh.click();
+      await expect(peer.getByRole("alert").filter({ hasText: "云龙读取失败" })).toBeVisible();
+      await confirmDocumentSend(page);
+      await expect(comments.getByRole("alert").filter({ hasText: "第 1 条写入未确认" })).toBeVisible();
+    } finally {
+      restore();
+    }
+    await refresh.click();
+    await expect(peer.getByRole("status").filter({ hasText: "已更新项目和需求" })).toBeVisible();
+  } finally {
+    await peer.close();
+  }
+  await comments.getByRole("button", { name: "重新加载评论", exact: true }).click();
+  const retry = comments.getByRole("button", { name: "补发剩余 2 条", exact: true });
+  await expect(retry).toBeEnabled();
+  expect(await readDeliveredComments()).toEqual(previous);
+  await retry.click();
+  await expect(comments.getByText("需求文档 V1 已发送，共 2 条评论。", { exact: true })).toBeVisible();
+  verifyDeliveredBatch((await readDeliveredComments()).slice(previous.length), "已确认");
+});
+
 test("云龙分条回执丢失且原写入迟到：同页重连空回读不补发，命中后只发送后续分条", async ({
   page,
 }) => {
@@ -516,27 +574,30 @@ test("首条发送前定版变化：未写入旧批次，重新确认后只发�
   const hold = await holdAIReqReply(page);
   await openCommentsWithSavedDocument(page);
   await confirmCommentDocumentV1IfNeeded(page);
+  const workspace = discussionWorkDirectory("yellow", collaborativeProject);
+  const updatedTitle = "工艺角报告更新定版";
+  const updatedBody = `# ${updatedTitle}\n\n## 目标与范围\n\n核对工艺角差异。\n\n## 业务验收标准\n\n对比各角的时序结果。\n`;
+  // V2 尚为草稿时只可确认发送 V1；打开和确认均不得触发 IR 讨论绑定。
+  await writeFile(join(workspace, "docs", "areq", commentIr.id, "requirements.md"), updatedBody);
   const comments = await openComments(page);
   const send = comments.getByRole("button", { name: sendDocument, exact: true });
+  const projectOnly = (args: unknown) =>
+    Array.isArray(args) && args[0]?.projectId === "gmockdev01" && !args[0].irId && !args[0].discussionPhase;
+  const prepared = hold("readWorkflow", projectOnly);
   await send.click();
+  (await prepared).release();
   const confirmation = documentSendConfirmation(page);
   await expect(confirmation.getByText(/已定版 V1 的正文全文/)).toBeVisible();
 
   const before = await readDeliveredComments();
   const second = await context.newPage();
-  const updatedTitle = "工艺角报告更新定版";
-  const updatedBody = `# ${updatedTitle}\n\n## 目标与范围\n\n核对工艺角差异。\n\n## 业务验收标准\n\n对比各角的时序结果。\n`;
   try {
     await signInAsAdministrator(second);
     await openProject(second, collaborativeProject);
-    const checkedV1 = hold("readWorkflow", (args) =>
-      Array.isArray(args) && args[0]?.irId === commentIr.id && !args[0].discussionPhase,
-    );
+    const checkedV1 = hold("readWorkflow", projectOnly);
     await confirmDocumentSend(page);
     const stale = await checkedV1;
     // 另一页提交真实 V2，再放行先前已读取的 V1 回执，触发服务端写入前的定版门禁。
-    const workspace = discussionWorkDirectory("yellow", collaborativeProject);
-    await writeFile(join(workspace, "docs", "areq", commentIr.id, "requirements.md"), updatedBody);
     await second.getByRole("button", { name: `查看文档 · ${commentIr.title}`, exact: true }).click();
     const docs = documentPane(second);
     await expect(docs.getByRole("heading", { name: updatedTitle, exact: true })).toBeVisible();
@@ -666,6 +727,7 @@ test("红区单份坏 UTF-8 材料按路径报错、同 IR 好材料仍可读且
   const workDirectory = join(e2ePaths("red").workspace, "aireq-invalid-material");
   const irRoot = join(workDirectory, "docs", "areq", noDocumentIr.id);
   const srRoot = join(irRoot, "SR-001");
+  const partialRoot = join(irRoot, "SR-002");
   // 红区需求正文现由黄区真实定版落地且只读；坏 UTF-8 材料放在同 IR 的可写 SR 材料中。
   const badPath = join(srRoot, "design.md");
   const goodBody = "# SR 需求正文\n\nE2E invalid-material readable file\n";
@@ -736,9 +798,35 @@ test("红区单份坏 UTF-8 材料按路径报错、同 IR 好材料仍可读且
     await preview.getByRole("button", { name: "重新检查", exact: true }).click();
     await expect(preview.getByTestId("document-validation-issues")).toHaveCount(0);
     await expect(preview.getByRole("button", { name: /确认方案 V\d+ 定版/ })).toHaveCount(1);
+
+    // 磁盘同版替换不会触发工作流通知；首次检查应重读，但不可直接签署未读过的正文。
+    await preview.getByRole("button", { name: "取消", exact: true }).click();
+    await writeFile(badPath, "# 新技术方案\n\nE2E replaced before preflight\n");
+    await expect(reader).toContainText("E2E invalid-material restored file");
+    await preview.getByRole("button", { name: "检查定版条件", exact: true }).click();
+    await expect(reader).toContainText("E2E replaced before preflight");
+    await expect(preview.getByRole("alert")).toHaveText("文档已变化，请重新检查。");
+    await expect(preview.getByRole("button", { name: /确认方案 V\d+ 定版/ })).toHaveCount(0);
+    await preview.getByRole("button", { name: "重新检查", exact: true }).click();
+    await expect(preview.getByRole("button", { name: /确认方案 V\d+ 定版/ })).toBeEnabled();
+
+    await mkdir(partialRoot, { recursive: true });
+    await writeFile(join(partialRoot, "tasks.md"), "# 第二项开发任务\n");
+    const link = new URL("/", page.url());
+    link.searchParams.set("aireqProject", "gmockdev02");
+    link.searchParams.set("aireqIr", noDocumentIr.id);
+    link.searchParams.set("aireqSr", "SR-002");
+    link.searchParams.set("aireqAgent", "solution");
+    await page.goto(link.href);
+    await expect(reader).toHaveAttribute(
+      "data-material-path",
+      `docs/areq/${noDocumentIr.id}/SR-002/tasks.md`,
+    );
+    await expect(reader).toContainText("第二项开发任务");
   } finally {
     await Promise.all([
       ...otherMaterials.map((name) => rm(join(srRoot, name), { force: true })),
+      rm(join(partialRoot, "tasks.md"), { force: true }),
       rm(join(srRoot, "spec.md"), { force: true }),
       rm(badPath, { force: true }),
       rm(dependencyPath, { force: true }),

@@ -346,6 +346,9 @@ export class ConversationProjectionStore {
   private observedModelTransitionEventId: string | null = null;
   // 订阅代际：并发 connect 只认最新一代，过期结果立即退订防服务端悬挂。
   private generation = 0;
+  // 分页期间，轮头可能还在未提交的旧页中。共享 apply 不插入窗外行，
+  // 而 rows/range 的 revision 不是订阅 seq；只暂存已接收的轮头终态，不为流式帧重读历史。
+  private pendingHistoryHeaders: Map<number, ConversationRow> | null = null;
   /**
    * subscribe ACK mode 持久到该代首个 logical frame；不能只依赖同步 activate 栈，
    * 因为 notification 可在 ACK Promise resolve 后异步到达。
@@ -620,6 +623,8 @@ export class ConversationProjectionStore {
     if (frame.payload.kind === "snapshot") {
       const hadAppliedBase = this.subscriptionHasAppliedBase;
       const snapshot = this.shareSnapshotRows(frame.payload.snapshot);
+      // 同纪元、同游标的新快照也会替换整个窗口，不能再提交旧批次。
+      this.pendingHistoryHeaders = null;
       logSubagentProjectionTransition(this.topic, this.state.snapshot, snapshot, "snapshot");
       // 规则 1：整体替换，扔掉手里的一切换新的（行对象按值复用旧引用，语义仍是整体替换）。
       this.setState({
@@ -681,6 +686,20 @@ export class ConversationProjectionStore {
       return;
     }
     const applied = applyConversationDeltas(current, frame.payload.deltas);
+    const headers = this.pendingHistoryHeaders;
+    const first = current.rows.window[0];
+    if (headers && first) {
+      for (const delta of frame.payload.deltas) {
+        if (
+          delta.op === "row.upserted" &&
+          delta.row.kind === "turnHeader" &&
+          delta.row.rowId < first.rowId &&
+          delta.row.state !== "running"
+        ) {
+          headers.set(delta.row.rowId, delta.row);
+        }
+      }
+    }
     // seq 是快照对齐水位（R-03），delta 帧应用完推进到帧右端点。
     const next = this.shareDeltaRows({ ...applied, seq: frame.toSeq }, frame.payload.deltas);
     // 先于 setState 登记分区：订阅方在同一次通知里读取新 rows 时，分区已就绪。
@@ -717,8 +736,14 @@ export class ConversationProjectionStore {
    * 一套大字符串（同一 inputText 上百份）。这里把值相等的行 / 子值换回池中旧引用。
    */
   /** rows/range 补拉的历史行与池中仍存活的旧行共享（冷打开后往上翻时常见）。 */
-  private shareRows(rows: readonly ConversationRow[]): ConversationRow[] {
-    return rows.map((row) => this.rowPool.shareRow(this.topic, row));
+  private shareHistoryRows(rows: readonly ConversationRow[]): ConversationRow[] {
+    const headers = this.pendingHistoryHeaders;
+    this.pendingHistoryHeaders = null;
+    return rows.map((row) => {
+      const settled =
+        row.kind === "turnHeader" && row.state === "running" ? headers?.get(row.rowId) : undefined;
+      return this.rowPool.shareRow(this.topic, settled ?? row);
+    });
   }
 
   private shareSnapshotRows(snapshot: ConversationSnapshot): ConversationSnapshot {
@@ -1019,8 +1044,7 @@ export class ConversationProjectionStore {
    * loadOlder：以窗口首行为游标向上拉一窗历史行并前插。
    * - 单飞：在途期间重复调用 no-op（loadingOlder 防重入）；
    * - 陈旧读防护：atLogEpoch ≠ 当前快照 epoch 的结果整体丢弃（跨 CLI 重启）；
-   * - 合并以 rowId 为键：与订阅流的 row.upserted/removed 天然一致，
-   *   在途期间到达的 delta 帧不受影响（它们只动 ≥ 窗口首行的行）。
+   * - 按 rowId 合并；已结束的窗外轮头优先于旧页的运行态。
    */
   async loadOlder({
     limit = PROTOCOL_V4_LIMITS.snapshotTailWindowRows,
@@ -1035,10 +1059,12 @@ export class ConversationProjectionStore {
     if (beforeRowId === undefined) return;
     const { logEpoch } = snapshot;
     const generation = this.generation;
+    this.pendingHistoryHeaders = new Map();
     const readCurrentCursor = () => {
       const current = this.state.snapshot;
       return !this.closed &&
         this.generation === generation &&
+        this.pendingHistoryHeaders !== null &&
         current?.logEpoch === logEpoch &&
         current.rows.window[0]?.rowId === beforeRowId
         ? current
@@ -1062,7 +1088,7 @@ export class ConversationProjectionStore {
         );
         return;
       }
-      const window = mergeOlderRows(current.rows.window, this.shareRows(result.rows));
+      const window = mergeOlderRows(current.rows.window, this.shareHistoryRows(result.rows));
       if (window === null) return;
       this.setState({
         snapshot: { ...current, rows: { ...current.rows, window } },
@@ -1073,6 +1099,7 @@ export class ConversationProjectionStore {
         `[v4-store] rowsRange ${this.topic} 失败: ${error instanceof Error ? error.message : String(error)}`,
       );
     } finally {
+      this.pendingHistoryHeaders = null;
       if (!this.closed) this.setState({ loadingOlder: false });
     }
   }
@@ -1107,6 +1134,8 @@ export class ConversationProjectionStore {
     if (!sessionId || initialBeforeRowId === undefined) return stale(snapshot.logEpoch);
 
     const initialLogEpoch = snapshot.logEpoch;
+    const generation = this.generation;
+    this.pendingHistoryHeaders = new Map();
     const preserveIncompleteLeadingTurn = shouldAutoLoadIncompleteLeadingTurn(snapshot, false);
     const pages: ConversationRow[][] = [];
     let beforeRowId = initialBeforeRowId;
@@ -1130,6 +1159,8 @@ export class ConversationProjectionStore {
         const current = this.state.snapshot;
         if (
           !current ||
+          this.generation !== generation ||
+          !this.pendingHistoryHeaders ||
           result.atLogEpoch !== initialLogEpoch ||
           current.logEpoch !== initialLogEpoch ||
           current.rows.window[0]?.rowId !== initialBeforeRowId
@@ -1173,7 +1204,7 @@ export class ConversationProjectionStore {
       );
       if (realUserQueryCount < 2) {
         if (preserveIncompleteLeadingTurn) {
-          const window = mergeOlderRows(current.rows.window, this.shareRows(olderRows));
+          const window = mergeOlderRows(current.rows.window, this.shareHistoryRows(olderRows));
           if (window === null) return stale(initialLogEpoch);
           committed = true;
           this.setState({
@@ -1204,7 +1235,7 @@ export class ConversationProjectionStore {
         this.turnNavigatorHydrationTerminal = result;
         return result;
       }
-      const window = mergeOlderRows(current.rows.window, this.shareRows(olderRows));
+      const window = mergeOlderRows(current.rows.window, this.shareHistoryRows(olderRows));
       if (window === null) return stale(initialLogEpoch);
       committed = true;
       this.setState({
@@ -1229,6 +1260,7 @@ export class ConversationProjectionStore {
       );
       return { status: "retryable-failure", logEpoch: initialLogEpoch };
     } finally {
+      if (!committed) this.pendingHistoryHeaders = null;
       if (!this.closed && !committed) this.setState({ loadingOlder: false });
     }
   }

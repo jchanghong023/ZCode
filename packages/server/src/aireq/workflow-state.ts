@@ -19,6 +19,8 @@ export interface Project {
   repositoryUrl?: string;
   workDirectory?: string;
   storageDirectory?: string;
+  /** 目录沿用时保留最初配置该目录的 revision；切换目录时以本次 revision 开始新代次。 */
+  directoryRevision?: number;
   root: string;
 }
 
@@ -52,6 +54,10 @@ export interface RequirementGroup extends Omit<
 > {
   cloudFields?: CloudDragonProposalFields;
   redBasis?: RedRequirementBasis;
+  documentRestore?: NonNullable<AIReqRequirementGroup["documentRestore"]> & {
+    directory?: string;
+    directoryRevision?: number;
+  };
   documentVersion?: AIReqDocumentVersion | AIReqDocumentSnapshot;
   documentReviews: DocumentReview[];
   sessions: NativeSessionRef[];

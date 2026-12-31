@@ -53,7 +53,10 @@ it("publishes a committed message before invalidating recent history, and stays 
   });
   const pending = Promise.withResolvers<string>();
   void pending.promise.catch(() => {});
-  h.engine.run.mockReturnValue(pending.promise);
+  h.engine.run.mockImplementation((turn) => {
+    turn.onInputDelivered?.();
+    return pending.promise;
+  });
   try {
     h.store.db.exec(`CREATE TEMP TRIGGER reject_chat_receipt BEFORE INSERT ON records
       WHEN NEW.name LIKE 'native:discussion:receipt:%' BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END;`);
@@ -138,7 +141,10 @@ it("keeps free-discussion scopes and subscriptions separate", async () => {
   });
   const pending = Promise.withResolvers<string>();
   void pending.promise.catch(() => {});
-  h.engine.run.mockReturnValue(pending.promise);
+  h.engine.run.mockImplementation((turn) => {
+    turn.onInputDelivered?.();
+    return pending.promise;
+  });
   try {
     await expect(send(a.service, leftTarget, "本区追加消息")).resolves.toMatchObject({ status: "accepted" });
     expect(left.mock.calls).toEqual([[undefined]]);
@@ -156,7 +162,7 @@ it("keeps free-discussion scopes and subscriptions separate", async () => {
   }
 });
 
-it("invalidates a published discussion first turn on model failure", async () => {
+it("keeps a first turn private when model setup fails before delivery", async () => {
   const h = createFreeDiscussionHarness();
   onTestFinished(h.cleanup);
   const { service } = h;
@@ -180,19 +186,14 @@ it("invalidates a published discussion first turn on model failure", async () =>
   });
   try {
     await expect(h.send(create)).resolves.toMatchObject({ status: "accepted" });
-    await expect(deliveries[0]?.list).resolves.toMatchObject([
-      { sessions: [{ sessionId, running: true }] },
-    ]);
-    await expect(service.listRecentChatSessions()).resolves.toMatchObject([
-      { sessions: [{ sessionId, running: true }] },
-    ]);
+    expect(deliveries).toEqual([]);
+    await expect(service.listRecentChatSessions()).resolves.toEqual([]);
   } finally {
     failure.reject(modelUnavailable());
     await vi.waitFor(() => expect(h.runtime.sessions.get(sessionId)?.phase).toBe("error"));
     await service.stop();
   }
-  expect(deliveries.map(({ change }) => change)).toEqual([undefined, undefined]);
-  await expect(deliveries[1]?.list).resolves.toEqual([]);
+  expect(deliveries).toEqual([]);
   const frames: ConversationTopicWireCandidate[] = [];
   const frameListener = service.onDynamicConversationFrame(target)((frame) => frames.push(frame));
   onTestFinished(() => frameListener.dispose());

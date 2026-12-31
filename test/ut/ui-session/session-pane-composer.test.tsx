@@ -55,6 +55,79 @@ function renderBound(transport: FakeTransport) {
 }
 
 describe("SessionPane 运行态停止分发", () => {
+  it.each(["button", "Escape"])("只读主讨论可用 %s 停止当前执行，不能发送", async (source) => {
+    const transport = new FakeTransport();
+    transport.setSnapshot("s1", runningSnapshot());
+    const { container } = render(
+      <SessionHarness transport={transport}>
+        <SessionPane
+          paneId="p1"
+          sessionId="s1"
+          workspacePath="/readonly"
+          focused
+          readOnly
+          retainReadOnlyComposer
+          loadConversationCommands={() => undefined}
+        />
+      </SessionHarness>,
+    );
+    const stop = () => container.querySelector<HTMLButtonElement>('[data-testid="v4-stop"]');
+    await until(() => Boolean(stop()), "只读停止按钮");
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull();
+    expect(container.querySelector('[data-testid="v4-composer-send"]')).toBeNull();
+    await act(async () => {
+      if (source === "button") stop()!.click();
+      else stop()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await until(() => transport.sentCommands.some((cmd) => cmd.type === "stop"), "停止已分发");
+    expect(transport.sentCommands).toMatchObject([
+      { type: "stop", sessionId: "s1", payload: { expectedForegroundExecutionId: "exec-1" } },
+    ]);
+  });
+
+  it("排空时明确未接纳，保留原稿并允许手动重新发送", async () => {
+    const transport = new FakeTransport();
+    const initial = makeSnapshot("s1", []);
+    initial.config.modelSelection = { providerId: "provider-1", modelId: "model-1" };
+    transport.setSnapshot("s1", initial);
+    transport.sendCommandImpl = async () => {
+      throw Object.assign(new Error("暂不接受新操作"), { code: "INSTANCE_DRAINING" });
+    };
+    const { container } = render(
+      <SessionHarness transport={transport}>
+        <SessionPane
+          paneId="p1"
+          sessionId="s1"
+          workspacePath="/draining"
+          pageOnlyInput
+          loadConversationCommands={() => undefined}
+          composerTools={(port) => (
+            <button data-insert disabled={port.disabled} onClick={() => port.appendText("手动重试")}>
+              插入
+            </button>
+          )}
+        />
+      </SessionHarness>,
+    );
+    const insert = () => container.querySelector<HTMLButtonElement>("[data-insert]");
+    const send = () => container.querySelector<HTMLButtonElement>('[data-testid="v4-composer-send"]');
+    await until(() => insert()?.disabled === false, "输入就绪");
+    await act(async () => insert()!.click());
+    await until(() => send()?.disabled === false, "可发送");
+    await act(async () => send()!.click());
+    await until(() => transport.sentCommands.length === 1 && send()?.disabled === false, "可重试");
+    expect(container.textContent).not.toContain("核对发送结果");
+    expect(container.querySelector('[contenteditable="true"]')?.textContent).toBe("手动重试");
+    transport.sendCommandImpl = null;
+    await act(async () => send()!.click());
+    await until(() => transport.sentCommands.length === 2, "再次发送");
+    expect(transport.sentCommands.map((cmd) => cmd.payload)).toMatchObject([
+      { text: "手动重试" },
+      { text: "手动重试" },
+    ]);
+    expect(transport.sentCommands[0]!.commandId).not.toBe(transport.sentCommands[1]!.commandId);
+  });
+
   it("首帧到达前无停止入口；运行中快照到达后停止按钮可达且点击分发 stop 信封", async () => {
     const transport = new FakeTransport();
     const { container } = renderBound(transport);

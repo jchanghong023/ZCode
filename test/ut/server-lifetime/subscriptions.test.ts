@@ -61,9 +61,7 @@ it("prewarms only a workflow-bound discussion, and a failed initial write does n
       ? { providerId: "workflow", modelId: "reviewer", reasoning: "medium" }
       : undefined;
   const frames = collect(h.service, h.workspace);
-  await expect(h.service.subscribeConversationV4(target)).rejects.toThrow(
-    /会话不存在或当前无法访问/,
-  );
+  await expect(h.service.subscribeConversationV4(target)).rejects.toThrow("OMP 默认模型不可用");
   bound = true;
   await expect(
     h.service.subscribeConversationV4({ ...target, workspaceIdentity: "another-workspace" }),
@@ -410,12 +408,13 @@ it("never delivers the first snapshot from the old epoch if the discussion is cl
   const turnId = "review-turn";
   const agentId = `review-${"a".repeat(64)}`;
   const nativeId = "archived-parent";
-  const parentFile = await journal(join(store.root, "reviews", "archived.jsonl"), {
+  const directory = join(store.root, "omp-sessions", "aireq");
+  const parentFile = await journal(join(directory, "archived.jsonl"), {
     id: nativeId,
     cwd,
   });
   const file = await journal(
-    join(store.root, "reviews", "archived", `${agentId}.jsonl`),
+    join(directory, "archived", `${agentId}.jsonl`),
     {
       id: "archived-review",
       cwd,

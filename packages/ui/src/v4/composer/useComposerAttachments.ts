@@ -60,6 +60,21 @@ interface UploadQueueEntry {
   attachmentId: string;
 }
 
+// 以实际上传引用而非 chip ID 绑定事务：换连接重传会复用 ID，退回的会话引用则没有释放权。
+interface DraftUpload {
+  release: () => Promise<void>;
+  pending: number;
+}
+const draftUploads = new WeakMap<AttachmentRef, DraftUpload>();
+
+function discardUpload(item: ComposerAttachmentUploadItem) {
+  if (item.referenceOwnership !== "composer" || !item.attachmentRef) return;
+  const upload = draftUploads.get(item.attachmentRef);
+  if (!upload) return;
+  draftUploads.delete(item.attachmentRef);
+  if (!upload.pending) void upload.release();
+}
+
 export interface ComposerAttachmentsApi {
   attachments: ComposerAttachmentUploadItem[];
   attachmentError: string | null;
@@ -87,6 +102,7 @@ export interface ComposerAttachmentsApi {
     attachments: readonly AttachmentRef[],
     merge?: boolean,
   ) => boolean;
+  reserveAttachments: () => (accepted: boolean) => void;
   /** 只返回已 ready ref；任一附件未就绪时返回 null 作 submit 二次门禁。 */
   prepareForSend: () => Promise<AttachmentRef[] | null>;
   /** 当前附件 scope 的 key；提交时冻结，供结算时传回。 */
@@ -320,12 +336,16 @@ export function useComposerAttachments(
         }
 
         const serialized = await serializeChatComposerAttachment(item);
+        let release: (() => Promise<void>) | undefined;
         const ref = await uploadComposerAttachment(
           target.attachmentPut,
           target.sessionId,
           serialized,
           {
             signal: controller.signal,
+            onCommitted(handle) {
+              release = handle;
+            },
             onProgress(progress) {
               if (controllersRef.current.get(controllerKey) !== controller) return;
               updateItem(targetScopeKey, attachmentId, (current) => ({
@@ -340,7 +360,15 @@ export function useComposerAttachments(
           },
         );
         if (!ref) throw new Error("附件缺少可读取内容");
-        if (controllersRef.current.get(controllerKey) !== controller) return;
+        // 移除可能早于 commit 回执，甚至在另一个重新挂载的输入框中发生。
+        if (
+          controllersRef.current.get(controllerKey) !== controller ||
+          !readComposerAttachmentScope(targetScopeKey).some((entry) => entry.id === attachmentId)
+        ) {
+          void release?.();
+          return;
+        }
+        if (release) draftUploads.set(ref, { release, pending: 0 });
         finishWithReady(targetScopeKey, attachmentId, ref);
       } catch (error) {
         if (controllersRef.current.get(controllerKey) !== controller || controller.signal.aborted) {
@@ -494,6 +522,7 @@ export function useComposerAttachments(
           const key = `${targetScopeKey}\u0000${item.id}`;
           controllersRef.current.get(key)?.abort();
           controllersRef.current.delete(key);
+          discardUpload(item);
           const exhausted =
             item.connectionReplacementRetryCount >= COMPOSER_ATTACHMENT_REBUILD_RETRY_LIMIT;
           // 草稿由重建后的 sessionId 唤醒；id 不变时由 connectionReplacementEpoch 唤醒。
@@ -742,6 +771,7 @@ export function useComposerAttachments(
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       completeTimersRef.current.delete(key);
       retryTimersRef.current.delete(key);
+      discardUpload(item);
       revokeChatComposerAttachment(item);
       commitScope(scopeKey, (items) => items.filter((candidate) => candidate.id !== id));
       setAttachmentError(null);
@@ -788,6 +818,7 @@ export function useComposerAttachments(
         if (retryTimer !== undefined) window.clearTimeout(retryTimer);
         completeTimersRef.current.delete(key);
         retryTimersRef.current.delete(key);
+        discardUpload(item);
         revokeChatComposerAttachment(item);
       }
       // ACK 到达后清空整个 scope，会顺手删除等待期间新加入的附件。
@@ -828,6 +859,27 @@ export function useComposerAttachments(
     [commitScope, scopeKey],
   );
 
+  const reserveAttachments = useCallback(() => {
+    const reserved = new Map<AttachmentRef, DraftUpload>();
+    for (const { attachmentRef } of readComposerAttachmentScope(scopeKey)) {
+      if (!attachmentRef) continue;
+      const upload = draftUploads.get(attachmentRef);
+      if (!upload) continue;
+      upload.pending++;
+      reserved.set(attachmentRef, upload);
+    }
+    // 接纳后由会话保留字节，浏览器只释放上传句柄。拒绝时仍在草稿中的引用留供重发；
+    // 移除和断线不代表命令已经结算，仍有待核对提交时不能提前释放。
+    return (accepted: boolean) => {
+      for (const [ref, upload] of reserved) {
+        if (accepted) draftUploads.delete(ref);
+        upload.pending--;
+        if (!upload.pending && !draftUploads.has(ref)) void upload.release();
+      }
+      reserved.clear();
+    };
+  }, [scopeKey]);
+
   const prepareForSend = useCallback(async (): Promise<AttachmentRef[] | null> => {
     const current = readComposerAttachmentScope(scopeKey);
     if (current.some((item) => item.uploadStatus !== "ready" || !item.attachmentRef)) {
@@ -856,6 +908,7 @@ export function useComposerAttachments(
       retryAttachment,
       clearAttachments,
       restoreSessionOwnedAttachments,
+      reserveAttachments,
       prepareForSend,
       setAttachmentError,
     }),
@@ -874,6 +927,7 @@ export function useComposerAttachments(
       isDraggingOverComposer,
       openAttachmentPicker,
       prepareForSend,
+      reserveAttachments,
       removeAttachment,
       retryAttachment,
     ],

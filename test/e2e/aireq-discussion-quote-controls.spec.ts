@@ -54,6 +54,9 @@ test("讨论引用可用键盘移除，撤销提示有可见焦点并能恢复�
     .locator('[data-v4-user-input-bubble="true"]')
     .getByText(prompt, { exact: true })
     .last();
+  // 待真实交付且流式回复结束再选字；自动跟随滚动会按产品规则关闭选区浮层。
+  await expect(source).toBeVisible();
+  await expect(chat.stop).toBeHidden();
   await addQuote(page, source);
 
   const chip = chat.composerGroup.getByRole("button", { name: "1 条引用", exact: true });
@@ -74,6 +77,17 @@ test("讨论引用可用键盘移除，撤销提示有可见焦点并能恢复�
   await expect(undo).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   await page.keyboard.press("Enter");
   await expect(chip).toBeVisible();
+
+  // 仅引用也是完整输入，必须交付到历史而非清空草稿后提示“内容为空”。
+  const references = chat.timeline.getByRole("button", { name: "1 条引用", exact: true });
+  const previous = await references.count();
+  await expect(chat.composer).toHaveText("");
+  await chat.send.click();
+  await expect(references).toHaveCount(previous + 1);
+  await expect(chip).toHaveCount(0);
+  await expect(chat.stop).toBeHidden();
+  await references.last().hover();
+  await expect(page.getByTitle(prompt, { exact: true })).toBeVisible();
 });
 
 test("撤销移除成功后，讨论引用的旧超限提示消失", async ({ page }) => {

@@ -70,6 +70,7 @@ export function trackUnsettledComposerSubmission(
   scopeKey: string,
   submission: UnsettledComposerSubmission,
   onAccepted?: () => void,
+  settleAttachments?: (accepted: boolean) => void,
 ): void {
   trackedByScope.get(scopeKey)?.unsubscribe();
   const tracked: TrackedSubmission = {
@@ -84,6 +85,7 @@ export function trackUnsettledComposerSubmission(
     submission.commandId,
     (resolution) => {
       if (trackedByScope.get(tracked.scopeKey) !== tracked) return;
+      settleAttachments?.(isAuthoritativeResolution(resolution));
       if (!isAuthoritativeResolution(resolution)) {
         // 明确失败或 discarded：原文继续留在草稿；unknown 不会产生结算通知。
         trackedByScope.delete(tracked.scopeKey);
@@ -151,6 +153,7 @@ export function beginComposerSubmission({
   text,
   content,
   transaction,
+  settleAttachments,
   onRestore,
   onAccept,
 }: {
@@ -160,6 +163,7 @@ export function beginComposerSubmission({
   text: string;
   content: SubmittedComposerContent;
   transaction: ComposerSubmissionDraftTransaction;
+  settleAttachments?: (accepted: boolean) => void;
   onRestore: (result: ComposerSubmissionDraftTransactionResult) => EditorRevision;
   onAccept: (
     result: ComposerSubmissionDraftTransactionResult,
@@ -176,6 +180,7 @@ export function beginComposerSubmission({
     if (closed) return;
     closed = true;
     unsubscribe?.();
+    if (outcome !== "interrupted" || !commandId) settleAttachments?.(outcome === "accepted");
     if (outcome === "accepted") {
       applyAcceptance(() => {
         const result = transaction.finalize();
@@ -192,6 +197,7 @@ export function beginComposerSubmission({
         scopeKey,
         { ...content, commandId, text: result.applied ? text : undefined, restoredAt },
         () => recordPrompt(historyKey, prompt),
+        settleAttachments,
       );
     }
   };

@@ -1,6 +1,9 @@
+import { mkdir, rename, rmdir } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import {
   configureDiscussionWorkspace,
+  discussionWorkDirectory,
   openDiscussion,
   openProject,
   prepareRedRequirementBasis,
@@ -40,6 +43,74 @@ async function expectAlignedTurns(timeline: Locator) {
   expect(Math.abs(first!.userRight - second!.userRight)).toBeLessThanOrEqual(1);
   expect(Math.abs(first!.replyLeft - second!.replyLeft)).toBeLessThanOrEqual(1);
 }
+
+test("方案讨论：发送前正式依据被移走，明确拒绝后原稿可手动重发", async ({ page }) => {
+  await startDiscussionProject(page, "red", collaborationProject, { requirements: [otherDiscussion] });
+  const chat = await openDiscussion(page, "方案", otherDiscussion);
+  const file = join(discussionWorkDirectory("red", collaborationProject),
+    "docs", "areq", otherDiscussion.id, "requirements.md");
+  const prompt = "核对恢复后可再次发送的方案说明";
+  const saved = `${file}.held`;
+  await chat.composer.fill(prompt);
+  await rename(file, saved);
+  try {
+    await chat.send.click();
+    await expect(chat.composerGroup.getByTestId("chat-error-banner")).toBeVisible();
+    await expect(chat.composer).toHaveText(prompt);
+    await expect(chat.send).toBeEnabled();
+    await expect(bubbles(chat.timeline, prompt)).toHaveCount(0);
+  } finally {
+    await rename(saved, file);
+  }
+  await chat.send.click();
+  await expect(bubbles(chat.timeline, prompt)).toHaveCount(1);
+  await expect(chat.stop).toBeHidden();
+  await expect(chat.composer).toBeEmpty();
+});
+
+test("方案讨论：正式依据暂不可用时主讨论仍可停止已有执行，不能新发输入", async ({ page }) => {
+  test.setTimeout(90_000);
+  await startDiscussionProject(page, "red", collaborationProject, { requirements: [otherDiscussion] });
+  const chat = await openDiscussion(page, "方案", otherDiscussion);
+  const file = join(
+    discussionWorkDirectory("red", collaborationProject),
+    "docs",
+    "areq",
+    otherDiscussion.id,
+    "requirements.md",
+  );
+  await chat.composer.fill("AIReq E2E 停止前的进行中回合");
+  await chat.send.click();
+  await expect(chat.stop).toBeEnabled();
+  // 真实文件路径受阻，使读模型重新核对时不再把该版本视为已落地。
+  const saved = `${file}.held`;
+  await rename(file, saved);
+  try {
+    await mkdir(file);
+    try {
+      await page.reload();
+      await expect(chat.composerGroup).toHaveAttribute("data-interaction-state", "readOnly");
+      await expect(chat.composer).not.toBeEditable();
+      await expect(chat.send).toBeHidden();
+      await expect(chat.stop).toBeEnabled();
+      // 键盘聚焦停止按钮会打开快捷键提示。首个 Esc 由提示层消费，关闭后才交给主讨论。
+      await chat.stop.focus();
+      const hint = page.getByRole("tooltip").filter({ hasText: "停止生成" });
+      await expect(hint).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(hint).toBeHidden();
+      await expect(chat.stop).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(chat.stop).toBeHidden();
+      await expect(chat.send).toBeDisabled();
+      await expect(chat.composer).not.toBeEditable();
+    } finally {
+      await rmdir(file);
+    }
+  } finally {
+    await rename(saved, file);
+  }
+});
 
 for (const { agent, zone, introduction } of [
   {

@@ -8,7 +8,7 @@ import {
 import { digestValue } from "./content-digest.js";
 import { productionStore } from "./production-store.js";
 import { businessRule } from "./errors.js";
-import type { LiveDocumentSnapshot } from "./document-versions.js";
+import { requirementBodyIssue, type LiveDocumentSnapshot } from "./document-versions.js";
 import type { RequirementGroup } from "./workflow-state.js";
 import { requirementBasisIssue } from "./requirement-basis.js";
 
@@ -73,7 +73,9 @@ export function validateDocumentVersion(
   for (const [path, file] of files) {
     const expected = required.get(path);
     let reason = file.error;
-    if (!reason && (!file.valid || !file.content?.trim())) {
+    if (!reason && scope === "requirements" && path === basisPath && file.valid) {
+      reason = requirementBodyIssue(file.content ?? "");
+    } else if (!reason && (!file.valid || !file.content?.trim())) {
       reason = "文件无效或正文为空。";
     }
     if (!reason && path === dependencyPath && !directoryIssues.length) {

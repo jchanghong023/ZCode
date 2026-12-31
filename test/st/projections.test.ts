@@ -27,6 +27,7 @@ import {
   getMaterials,
   getProposal,
 } from "./proposal-flow.js";
+import { requireIsolatedRedZoneSync } from "./zone-transfer.js";
 
 // Read the server's public projection; never call services/aireq derived functions here.
 // Rules: section-navigation.md and services/aireq/CONTRACT.md.
@@ -240,6 +241,7 @@ describe("ST same-owner workflow projections", () => {
   it(
     "preserves stable IR, Release count and confirmed history when the project working directory changes",
     async () => {
+      requireIsolatedRedZoneSync();
       await usingClient(async (client) => {
         const first = await requireTestProject(client);
         const project = canKeepMovedDirectory(first)

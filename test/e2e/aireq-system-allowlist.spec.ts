@@ -11,6 +11,7 @@ import {
 } from "./aireq-discussion-browser.ts";
 import { employeeAvatarOrigin, stubEmployeeAvatars } from "./employee-avatar-fixture.ts";
 import { holdAIReqReply } from "./aireq-delivery-transport.ts";
+import { holdAIReqReply as monitorConnection } from "./aireq-navigation-transport.ts";
 import { appendedAdministrator } from "./runtime.ts";
 
 const exact = (name: string) => ({ name, exact: true });
@@ -399,6 +400,7 @@ test("白名单拒绝后可直接修改刚提交或缓存的账号", async ({ pa
 });
 
 test("白名单并发冲突时保留表格和替换选项，重新读取后须再次确认", async ({ page }) => {
+  const transport = await monitorConnection(page);
   const other = await page.context().newPage();
   for (const tab of [page, other]) {
     await tab.goto("/");
@@ -407,8 +409,17 @@ test("白名单并发冲突时保留表格和替换选项，重新读取后须�
     await expect(tab.getByRole("button", exact("导入 XLSX"))).toBeEnabled();
   }
   const original = await download(page);
+  await page.getByRole("textbox", exact("搜索白名单")).fill(personName);
+  await expect(page.getByText("没有匹配人员。")).toBeVisible();
   await expect(await importFile(other, await workbook())).toBeHidden();
   const dialog = await importFile(page, original, true);
+  await expect(dialog.getByRole("alert")).toContainText("名单已更新");
+  // 恢复连接时后台表格已经读到他人的新增行，未重读的弹窗仍不能替换该版本。
+  const restore = await transport.disconnect();
+  restore();
+  await expect(page.getByText(personName, { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByRole("checkbox")).toBeChecked();
+  await dialog.getByRole("button", exact("确认替换")).click();
   await expect(dialog.getByRole("alert")).toContainText("名单已更新");
   await dialog.getByRole("button", exact("重新读取名单")).click();
   await expect(dialog.getByRole("alert")).toHaveCount(0);

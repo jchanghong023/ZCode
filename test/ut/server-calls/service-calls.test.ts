@@ -7,6 +7,7 @@ import type * as CloudDragonModule from "../../../packages/server/src/aireq/clou
 import type { readCloudDragonImage } from "../../../packages/server/src/aireq/clouddragon-images.js";
 import { readRequirementEdits } from "../../../packages/server/src/aireq/requirement-operations.js";
 import { AIReqService } from "../../../packages/server/src/aireq/service.js";
+import { businessRule } from "../../../packages/server/src/aireq/errors.js";
 import { sessionRef } from "../../../packages/server/src/aireq/session-refs.js";
 import type { RequirementGroup } from "../../../packages/server/src/aireq/workflow-state.js";
 import type { RequirementListSnapshot } from "../../../packages/server/src/aireq/requirement-list-transfer.js";
@@ -37,6 +38,7 @@ const cloud = vi.hoisted(() => ({
   readCloudDragonComments: vi.fn<typeof CloudDragonModule.readCloudDragonComments>(),
   addCloudDragonComment: vi.fn<typeof CloudDragonModule.addCloudDragonComment>(),
   deleteCloudDragonComment: vi.fn<typeof CloudDragonModule.deleteCloudDragonComment>(),
+  deleteCloudDragonRequirement: vi.fn<typeof CloudDragonModule.deleteCloudDragonRequirement>(),
   editCloudDragonRequirement: vi.fn<typeof CloudDragonModule.editCloudDragonRequirement>(),
 }));
 const images = vi.hoisted(() => ({ readCloudDragonImage: vi.fn<typeof readCloudDragonImage>() }));
@@ -317,6 +319,19 @@ it("addDocumentPart 只按定版快照生成分条正文，批次重放与越序
   ).rejects.toThrow("只有开发成员可以执行此操作。");
 });
 
+it("分条调用前业务拒绝可核对补发，进入云龙后的未知错误不能补发", async () => {
+  const page = await loadPage();
+  const part = { version: 1, batchId: "batch-retry", part: 1 };
+  await expect(service.call(OUTSIDER, "requirementComments.addDocumentPart", [target, part], page))
+    .rejects.toMatchObject({ code: "BUSINESS_RULE_VIOLATION", retryable: true });
+  expect(cloud.addCloudDragonComment).not.toHaveBeenCalled();
+  const unknown = businessRule("云龙评论写入结果未知。");
+  cloud.addCloudDragonComment.mockRejectedValueOnce(unknown);
+  await expect(service.call(DEV, "requirementComments.addDocumentPart", [target, part], page))
+    .rejects.toBe(unknown);
+  expect(unknown).not.toHaveProperty("retryable");
+});
+
 it("editField 换域回读无匹配时记史并明确失败，回读命中新业务号时返回新目标", async () => {
   const page = await loadPage();
   const edit = { field: "name", value: "新标题", format: "text" as const, expected: "云龙需求" };
@@ -416,6 +431,31 @@ it("proposals.syncToRedZone 页面未加载/无角色被拒，加载后真发布
   );
   await expect(service.call(DEV, "proposals.syncToRedZone", [], page)).resolves.toEqual(completed);
   expect(publish).toHaveBeenCalledTimes(3);
+});
+
+it("手动交接在云龙预读时只计一个任务，排空后仍完成已接纳的发送", async () => {
+  const isolated = new AIReqService({ publish });
+  const page = {};
+  const started = Promise.withResolvers<void>();
+  const probe = Promise.withResolvers<typeof completeRequirements>();
+  try {
+    await isolated.bootstrap(DEV, page);
+    cloud.readCloudDragonRequirements.mockImplementationOnce(() => {
+      started.resolve();
+      return probe.promise;
+    });
+    const sync = isolated.call(DEV, "proposals.syncToRedZone", [], page);
+    await started.promise;
+    isolated.pauseHandoff();
+    expect(isolated.activeHandoffCount() + isolated.activeBusinessCallCount()).toBe(1);
+    probe.resolve(completeRequirements);
+    await expect(sync).resolves.toEqual(completed);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(isolated.activeHandoffCount()).toBe(0);
+  } finally {
+    probe.resolve(completeRequirements);
+    await isolated.stopHandoff(true);
+  }
 });
 
 it("proposals.syncToRedZone 快照准备失败不发布，目录恢复后可重试", async () => {
@@ -562,8 +602,14 @@ it("retrySession 匹配的已发布会话通过，切换后的会话被拒", asy
   const page = await loadPage();
   const selection = { projectId: PROJECT, irId: IR, discussionPhase: "requirements" as const };
   const sessionId = sessionRef(PROJECT, IR, "requirements").sessionId;
+  setOmpDefaultModel(undefined);
+  await service.call(DEV, "readWorkflow", [selection], page);
+  await expect(service.call(DEV, "retrySession", [selection, sessionId], page))
+    .rejects.toThrow("OMP 默认模型不可用，请检查服务端 OMP 配置后重试。");
   setOmpDefaultModel({ providerId: "test-provider", modelId: "test-model", reasoning: "off" });
   try {
+    await expect(service.call(DEV, "retrySession", [selection, sessionId], page))
+      .rejects.toThrow("会话不存在或当前无法访问");
     await service.call(DEV, "readWorkflow", [selection], page);
     await expect(
       service.call(DEV, "retrySession", [selection, sessionId], page),
@@ -707,6 +753,47 @@ it("评审已受理但执行端未装配时显示失败报告，同编号重放�
       version: 1,
     }),
   ]);
+});
+
+it("云龙核实已移除后无需再刷新即可拦截旧页；待核对不等于已删除", async () => {
+  const page = await loadPage();
+  const another = await loadPage();
+  cloud.deleteCloudDragonRequirement.mockResolvedValueOnce({ status: "pending", irId: IR })
+    .mockResolvedValueOnce({ status: "absent", irId: IR });
+  await service.call(DEV, "requirements.delete", [{ ...target, operationId: "delete-pending" }], another);
+  await expect(service.call(DEV, "validateDocumentVersion", [target], page)).resolves.toMatchObject({ version: 1 });
+  await service.call(DEV, "requirements.delete", [{ ...target, operationId: "delete-absent" }], another);
+  await expect(service.call(DEV, "validateDocumentVersion", [target], page))
+    .rejects.toThrow("当前项目不存在该需求");
+});
+
+it("另一页刷新移除 IR 后旧标签不能再预检、定版或评审，已接纳的回执仍可重读", async () => {
+  const page = await loadPage();
+  const { snapshot } = await service.call(DEV, "validateDocumentVersion", [target], page);
+  const review = {
+    ...target, type: "reviewDocuments", agent: "requirements", operationId: "review-before-delete",
+  } as const;
+  const submit = (action: AIReqCommand) =>
+    service.call(DEV, "command", [action, target, readWorkflowRevision()], page);
+  const accepted = await submit(review);
+  cloud.readCloudDragonRequirements.mockResolvedValue({ ...completeRequirements, items: [] });
+  await service.call(DEV, "projects.refreshSnapshot", [{ projectId: PROJECT }], {});
+  await expect(submit(review)).resolves.toEqual(accepted);
+  await expect(service.call(DEV, "validateDocumentVersion", [target], page))
+    .rejects.toThrow("当前项目不存在该需求");
+  await expect(submit({ ...review, operationId: "review-after-delete" }))
+    .rejects.toThrow("当前项目不存在该需求");
+  await expect(submit({ ...target, type: "confirmDocumentVersion", operationId: "confirm-after-delete", snapshot }))
+    .rejects.toThrow("当前项目不存在该需求");
+
+  cloud.readCloudDragonRequirements.mockRejectedValueOnce(new Error("项目读取失败"));
+  await expect(service.call(DEV, "projects.refreshSnapshot", [{ projectId: PROJECT }], {}))
+    .rejects.toThrow("部分云龙项目读取失败");
+  await expect(submit(review)).resolves.toEqual(accepted);
+  await expect(submit({ ...target, type: "confirmDocumentVersion", operationId: "confirm-after-outage", snapshot }))
+    .rejects.toThrow("当前项目不存在该需求");
+  await expect(service.call(DEV, "validateDocumentVersion", [target], page))
+    .rejects.toThrow("当前项目不存在该需求");
 });
 
 it("projects.saveRepository 回执去重、并发合并、失败释放编号并真实落库", async () => {

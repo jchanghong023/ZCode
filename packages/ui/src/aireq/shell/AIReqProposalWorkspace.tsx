@@ -251,6 +251,12 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
     : zh
       ? "评审中…"
       : "Reviewing…";
+  // 右栏可切到历史版本。跨版时明确对照评审版本和最新版，避免把旧结论用于新材料。
+  const previousVersionReview =
+    review?.status === "completed" &&
+    review.stale &&
+    latestVersion !== undefined &&
+    review.version < latestVersion;
   const reviewStatus = review
     ? review.status === "running"
       ? reviewQueued
@@ -264,11 +270,15 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
         ? zh
           ? `V${review.version} 的评审失败，可重新发起。`
           : `V${review.version} review failed. You can request another review.`
-        : review.stale
+        : previousVersionReview
           ? zh
-            ? `最近一次评审对应 V${review.version} 修改前的内容。`
-            : `The latest review used an earlier snapshot of V${review.version}.`
-          : undefined
+            ? `V${review.version} 的评审结论不适用于最新版 V${latestVersion}。`
+            : `The V${review.version} review does not apply to the latest version, V${latestVersion}.`
+          : review.stale
+            ? zh
+              ? `最近一次评审对应 V${review.version} 修改前的内容。`
+              : `The latest review used an earlier snapshot of V${review.version}.`
+            : undefined
     : undefined;
   const unavailable = ai.pending
     ? zh
@@ -354,6 +364,14 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
           </div>
         )}
       </header>
+      {/* 右栏可能已收起或显示历史版本，主讨论只提示当前 IR 的最新依据。 */}
+      {selectionReady && canEnter && agent === "solution" && group?.basis?.requiresAcknowledgement && (
+        <p role="status" className="shrink-0 bg-warning-surface px-4 py-2 text-ui-caption text-warning-surface-foreground">
+          {zh
+            ? `需求依据已变更为 V${group.basis.version}，须由开发核对后才可定版。`
+            : `Requirements changed to V${group.basis.version}. A developer must review them before confirmation.`}
+        </p>
+      )}
       {selectionReady && !canEnter ? (
         <p role="status" className="m-auto p-6 text-ui-base text-foreground-subtle">
           {basisReason ?? (zh
@@ -363,7 +381,14 @@ export function AIReqProposalWorkspace({ active }: { active: boolean }) {
       ) : session ? (
         <>
           {reviewStatus && (
-            <p role="status" className="px-4 py-2 text-ui-sm text-foreground-subtle">
+            <p
+              role="status"
+              className={
+                previousVersionReview
+                  ? "bg-warning-surface px-4 py-2 text-ui-sm font-medium text-warning-surface-foreground"
+                  : "px-4 py-2 text-ui-sm text-foreground-subtle"
+              }
+            >
               {reviewStatus}
             </p>
           )}

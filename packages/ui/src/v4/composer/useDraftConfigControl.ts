@@ -57,6 +57,7 @@ export type ComposerDraftContent = Pick<V4ComposerDraft, "text" | "editorStateJs
 export interface ComposerSubmissionDraftTransactionResult {
   current: boolean;
   applied: boolean;
+  restoredAt?: { scopeToken: symbol; revision: number };
 }
 
 export interface ComposerSubmissionDraftTransaction {
@@ -81,7 +82,9 @@ export interface DraftConfigControl {
   /** 输入热路径只暂存正文，不触发父级 render 或 localStorage。 */
   stageComposerContent: (content: ComposerDraftContent) => void;
   /** 为 effect setup 捕获一次性生命周期收口；切换后仍只写回该 scope incarnation。 */
-  captureComposerContentLifecycleCommit: () => (content: ComposerDraftContent) => void;
+  captureComposerContentLifecycleCommit: (
+    restore?: RestoreComposerDraft,
+  ) => (content?: ComposerDraftContent) => void;
   /** 发送事务绑定提交时的 scope；失败恢复和成功结算都不能写入后来切换的 scope。 */
   captureComposerSubmissionDraftTransaction: (
     content: ComposerDraftContent,
@@ -106,10 +109,23 @@ export interface DraftConfigControl {
   ) => void;
 }
 
+// 仅在提交占用期间跨 pane 共享版本和当前编辑器。不按正文相等判断是否仍有写权：
+// A → B → A 可能创建全新的 hook，甚至已经输入后又主动删空。
+type RestoreComposerDraft = (
+  content: ComposerDraftContent,
+) => ComposerSubmissionDraftTransactionResult["restoredAt"];
+
+interface DraftRevision {
+  current: number;
+  restore?: RestoreComposerDraft;
+}
+
+const claimedRevisions = new Map<string, DraftRevision>();
+
 interface ComposerDraftPersistenceTarget {
   scopeKey: string;
   incarnation: symbol;
-  contentRevision: { current: number };
+  contentRevision: DraftRevision;
   baseDraft: V4ComposerDraft;
   persist: (draft: V4ComposerDraft) => boolean;
 }
@@ -331,15 +347,14 @@ export function useDraftConfigControl(params: {
   const draftPersistenceRef = useRef(draftPersistence);
   draftPersistenceRef.current = draftPersistence;
   const incarnation = currentState.incarnation;
-  const scopeContentRevisionRef = useRef(new Map<string, { current: number }>());
+  const scopeContentRevisionRef = useRef(new Map<string, DraftRevision>());
   const promotedRevisionSourceKey =
     currentState.initialization === "promotion" && storedState.scopeKey !== scopeKey
       ? storedState.scopeKey
       : scopeKey;
   const scopePersistenceTarget = useMemo<ComposerDraftPersistenceTarget>(() => {
-    const contentRevision = scopeContentRevisionRef.current.get(promotedRevisionSourceKey) ?? {
-      current: 0,
-    };
+    const contentRevision = claimedRevisions.get(promotedRevisionSourceKey) ??
+      scopeContentRevisionRef.current.get(promotedRevisionSourceKey) ?? { current: 0 };
     scopeContentRevisionRef.current.set(scopeKey, contentRevision);
     return {
       scopeKey,
@@ -565,20 +580,24 @@ export function useDraftConfigControl(params: {
     },
     [bumpScopeContentRevision, incarnation, isCurrentScope, scopeKey, scopePersistenceTarget],
   );
-  const captureComposerContentLifecycleCommit = useCallback(() => {
+  const captureComposerContentLifecycleCommit = useCallback((restore?: RestoreComposerDraft) => {
     const target = scopePersistenceTarget;
+    const revision = target.contentRevision;
+    revision.restore = restore;
     let active = true;
-    return (content: Pick<V4ComposerDraft, "text" | "editorStateJson" | "mention">) => {
+    return (content?: ComposerDraftContent) => {
       if (!active) return;
       active = false;
+      if (revision.restore === restore) delete revision.restore;
+      if (!content) return;
       const draft = {
         ...target.baseDraft,
         editorStateJson: undefined,
         mention: undefined,
         ...content,
       };
+      if (!hasSameComposerDraftContent(target.baseDraft, draft)) bumpScopeContentRevision(target);
       target.baseDraft = draft;
-      bumpScopeContentRevision(target);
       target.persist(draft);
       const pending = stagedContentRef.current;
       if (pending?.scopeKey === target.scopeKey) stagedContentRef.current = null;
@@ -593,6 +612,11 @@ export function useDraftConfigControl(params: {
         mention: content.mention,
       };
       const capturedRevision = target.contentRevision.current;
+      const releaseClaim = () => {
+        if (claimedRevisions.get(target.scopeKey) === target.contentRevision) {
+          claimedRevisions.delete(target.scopeKey);
+        }
+      };
       let state: "captured" | "claimed" | "restored" | "finalized" = "captured";
       let claimedRevision: number | null = null;
       let restoredRevision: number | null = null;
@@ -625,6 +649,7 @@ export function useDraftConfigControl(params: {
           target.baseDraft = claimedDraft;
           bumpScopeContentRevision(target);
           claimedRevision = target.contentRevision.current;
+          claimedRevisions.set(target.scopeKey, target.contentRevision);
           state = "claimed";
           target.persist(claimedDraft);
           const nextState = { ...stateRef.current, draft: claimedDraft };
@@ -647,7 +672,16 @@ export function useDraftConfigControl(params: {
             target.baseDraft = restoredDraft;
             bumpScopeContentRevision(target);
             restoredRevision = target.contentRevision.current;
-            target.persist(restoredDraft);
+            if (!current && target.contentRevision.restore) {
+              // 新挂载负责合并当前配置、保存并刷新 Lexical；旧实例不再写回过期快照。
+              const restoredAt = target.contentRevision.restore(submittedContent);
+              restoredRevision = target.contentRevision.current;
+              state = "restored";
+              clearPending();
+              return { current, applied: true, restoredAt };
+            } else {
+              target.persist(restoredDraft);
+            }
             if (current) {
               const nextState = { ...stateRef.current, draft: restoredDraft };
               stateRef.current = nextState;
@@ -655,15 +689,17 @@ export function useDraftConfigControl(params: {
             }
             state = "restored";
           }
-          clearPending();
+          if (restored) clearPending();
           return { current, applied: restored };
         },
         release: () => {
+          releaseClaim();
           state = "finalized";
         },
         finalize: () => {
           // ACK、投影和发送 Promise 可先后到达；事务唯一持有结算状态，副作用只执行一次。
           if (state === "finalized") return null;
+          releaseClaim();
           const current = isCurrent();
           const pending = stagedContentRef.current;
           if (pending?.scopeKey === target.scopeKey && pending.incarnation === target.incarnation) {
@@ -686,7 +722,8 @@ export function useDraftConfigControl(params: {
             state === "claimed" ? claimedRevision : state === "restored" ? restoredRevision : null;
           const finalized =
             expectedRevision !== null && target.contentRevision.current === expectedRevision;
-          if (finalized) {
+          // 占用时已经写空；旧 pane 不得在接纳时再次覆盖重新挂载后保存的配置或内容。
+          if (finalized && (current || state === "restored")) {
             const finalizedDraft = {
               ...target.baseDraft,
               text: "",
@@ -715,10 +752,16 @@ export function useDraftConfigControl(params: {
       if (!isCurrentScope()) return;
       // Bug 根因：350ms 自动保存走配置 setState，导致整页、Logo 和 Timeline 一起刷新。
       // 正文继续由编辑器及既有 staged buffer 持有；配置变更/发送事务仍会合并或结算它。
+      // 重挂后尚未编辑的空框发生 blur，并不代表用户改稿。
+      if (
+        !content.text &&
+        claimedRevisions.has(scopeKey) &&
+        !mergeStagedContent(stateRef.current.draft).text
+      ) return;
       stageComposerContent(content);
       persistDraft(mergeStagedContent(stateRef.current.draft));
     },
-    [isCurrentScope, stageComposerContent, persistDraft, mergeStagedContent],
+    [isCurrentScope, stageComposerContent, persistDraft, mergeStagedContent, scopeKey],
   );
   const updateComposerContent = useCallback(
     (content: Pick<V4ComposerDraft, "text" | "editorStateJson" | "mention">) => {

@@ -8,7 +8,7 @@ import {
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   configureDiscussionWorkspace,
@@ -649,6 +649,54 @@ test("Agent 指令跨角色保留独立草稿，键盘校验和放弃确认不�
   }
 });
 
+test("追加指令保存后回读到另一人的修改，下次保存不覆盖该角色", async ({ page }) => {
+  test.setTimeout(60_000);
+  const transport = await holdAIReqReply(page);
+  await signIn(page);
+  const field = (target: Page) => target.getByRole("textbox", exact("追加指令"));
+  const select = (target: Page, name: string) =>
+    selectOption(target, target.getByRole("combobox", exact("选择 Agent")), name);
+  const save = (target: Page) => saveAndExpectReceipt(target, "保存", "追加指令已保存。");
+  await openSettings(page, "AI 配置");
+  const first = await field(page).inputValue();
+  await select(page, "方案 Agent");
+  const second = await field(page).inputValue();
+  await select(page, "需求 Agent");
+  try {
+    await field(page).fill("先提交的需求指令");
+    const committed = transport("prompts.save");
+    await page.getByRole("button", exact("保存")).click();
+    const receipt = await committed;
+    try {
+      await withFreshAdmin(page, async (other) => {
+        await openSettings(other, "AI 配置");
+        await expect(field(other)).toHaveValue("先提交的需求指令");
+        await select(other, "方案 Agent");
+        await field(other).fill("随后保存的方案指令");
+        await save(other);
+      });
+    } finally {
+      receipt.release();
+    }
+    await expect(field(page)).toBeEditable();
+    await expect(page.getByRole("button", exact("保存"))).toBeDisabled();
+    await field(page).fill(first);
+    await save(page);
+    await page.reload();
+    await openSettings(page, "AI 配置");
+    await select(page, "方案 Agent");
+    await expect(field(page)).toHaveValue("随后保存的方案指令");
+  } finally {
+    await withFreshAdmin(page, async (fresh) => {
+      await openSettings(fresh, "AI 配置");
+      await field(fresh).fill(first);
+      await select(fresh, "方案 Agent");
+      await field(fresh).fill(second);
+      if (await fresh.getByRole("button", exact("保存")).isEnabled()) await save(fresh);
+    });
+  }
+});
+
 test("Agent 指令版本冲突后重读新基线并保留草稿，显式重试才保存", async ({ page }) => {
   await signIn(page);
   const openInstructions = (target: Page) => openSettings(target, "AI 配置");
@@ -1045,6 +1093,11 @@ test("实际代码块跨色系显示且保持对比度，链接键盘可达且�
     ).toBeVisible();
     await expect(linkCopied).toHaveCount(0);
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    const quoted = chat.timeline.locator("blockquote").filter({ hasText: "echo" }).last();
+    await expect(quoted.locator("pre")).toContainText("echo $HOME $PATH");
+    await quoted.getByRole("button", exact("复制代码")).click();
+    await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim()))
+      .toBe("echo $HOME $PATH");
     await copyCode.click();
     await expect(codeCopied).toBeVisible();
     await expect
@@ -1161,6 +1214,54 @@ test("实际代码块跨色系显示且保持对比度，链接键盘可达且�
   }
 });
 
+async function refreshUntilProjectVisible(settings: Locator, name: string) {
+  await expect
+    .poll(
+      async () => {
+        const refresh = settings.getByRole("button", exact("刷新项目"));
+        await refresh.click();
+        await expect(refresh).toBeEnabled();
+        return settings.getByRole("heading", exact(name)).isVisible();
+      },
+      { intervals: [3_000], timeout: 15_000 },
+    )
+    .toBe(true);
+}
+
+test("首次打开需求时没有可用模型，恢复配置后在原讨论重新连接", async ({ page }) => {
+  test.setTimeout(60_000);
+  const title = "首次绑定恢复验收";
+  const fixture = addSourceProject("模型恢复", title);
+  try {
+    await signIn(page);
+    await openSettings(page, "项目配置");
+    await refreshUntilProjectVisible(page.getByTestId("aireq-settings"), fixture.project.name);
+    await leaveSettings(page);
+    await configureDiscussionWorkspace(page, "yellow", fixture.project.name);
+    await openProject(page, fixture.project.name);
+    const path = join(e2ePaths("yellow").configRoot, "agent", "models.yml");
+    const models = await readFile(path, "utf8");
+    const chat = discussionControls(page, "需求");
+    const reconnect = chat.workspace.getByTestId("v4-retry-subscribe");
+    try {
+      await writeFile(path, JSON.stringify({ providers: {} }));
+      await page.getByRole("button", exact(`讨论需求 · ${title}`)).click();
+      await expect(reconnect).toBeVisible();
+      await expect(
+        chat.workspace.getByRole("alert").filter({ has: page.getByTestId("v4-retry-subscribe") }),
+      ).toContainText("模型");
+    } finally {
+      await writeFile(path, models);
+    }
+    await reconnect.click();
+    await expect(reconnect).toBeHidden();
+    await expect(chat.composer).toBeEditable();
+    await expect(chat.workspace.getByRole("heading", exact(title))).toBeVisible();
+  } finally {
+    fixture.remove();
+  }
+});
+
 test("设置里的刷新项目重新读取云龙目录", async ({ page }) => {
   test.setTimeout(45_000);
   await signIn(page);
@@ -1171,20 +1272,7 @@ test("设置里的刷新项目重新读取云龙目录", async ({ page }) => {
     const settings = page.getByTestId("aireq-settings");
     await settings.getByRole("textbox", exact("搜索项目")).fill(fixture.project.name);
     await expect(settings.getByRole("heading", exact(fixture.project.name))).toHaveCount(0);
-    await expect
-      .poll(
-        async () => {
-          const refresh = settings.getByRole("button", exact("刷新项目"));
-          await refresh.click();
-          await expect(refresh).toBeEnabled();
-          return settings
-            .getByRole("heading", exact(fixture.project.name))
-            .isVisible()
-            .catch(() => false);
-        },
-        { intervals: [3_000], timeout: 15_000 },
-      )
-      .toBe(true);
+    await refreshUntilProjectVisible(settings, fixture.project.name);
   } finally {
     fixture.remove();
   }

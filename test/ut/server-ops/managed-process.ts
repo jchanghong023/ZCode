@@ -12,6 +12,8 @@ interface ManagedResult {
   pid: number; supervisorPid: number; addresses: string[]; lastFailure: string; configPath: string;
   error: { code: string }; instances: ManagedResult[]; zone?: string;
   activeTasks?: number;
+  configRevision?: string;
+  modelProbe?: { available: boolean; checkedAt: string; reason?: string; code?: string };
   handoff?: { draining: boolean; transfer?: { status: string; sequence?: number } };
 }
 const script = fileURLToPath(new URL("./managed-fixture.ts", import.meta.url));

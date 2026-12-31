@@ -26,14 +26,19 @@ export function readMaterialSelection(
   const srDesign = materials.find(
     (item) => item.srId === options.srId && item.path.endsWith("/design.md"),
   );
+  // 目标 SR 尚未生成设计和规格时，先读它已有的材料，不能跳到其他 SR。
+  const srMaterial = options.srId
+    ? materials.find((item) => item.srId === options.srId)
+    : undefined;
   const solutionDocument =
     srDesign ??
     srDocument ??
+    srMaterial ??
     materials.find((item) => item.path.endsWith("/design.md")) ??
     materials.find((item) => item.srId);
   const material =
     selected ??
-    (options.preferDesign ? solutionDocument : srDocument) ??
+    (options.preferDesign ? solutionDocument : srDocument ?? srMaterial) ??
     materials.find((item) => item.path === group.documentPath) ??
     materials.find((item) => !item.srId && item.kind === "ir") ??
     materials[0];

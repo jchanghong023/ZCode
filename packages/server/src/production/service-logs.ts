@@ -138,13 +138,21 @@ export function startServiceLogs(
     if (details && typeof details === "object") {
       const fields = details as Record<string, unknown>;
       const { operation, stage, sequence } = fields;
-      const cause = fields.error;
-      const reason = fields.reason ?? (cause && typeof cause === "object" && "reason" in cause ? cause.reason : undefined);
-      if (operation !== undefined || stage !== undefined || reason !== undefined || sequence !== undefined) {
+      // doctor 不解析日志正文；保留结构化错误链，否则底层系统码和云龙退出码会在写入时丢失。
+      const cause = fields.error && typeof fields.error === "object" ? fields.error as Record<string, unknown> : {};
+      const cli = fields.cliError && typeof fields.cliError === "object" ? fields.cliError as Record<string, unknown> : {};
+      const reason = fields.reason ?? cause.reason ?? cli.reason;
+      const rawCode = fields.code ?? cause.code ?? cli.code ?? fields.status;
+      const code = rawCode === undefined ? undefined : diagnosticError({ code: rawCode }).code;
+      if (operation !== undefined || stage !== undefined || reason !== undefined || sequence !== undefined || code !== undefined) {
         metadata = serviceLogDiagnosticMarker + JSON.stringify({
           operation: typeof operation === "string" ? operation.slice(0, 80) : undefined,
           stage: typeof stage === "string" ? stage.slice(0, 80) : undefined,
           reason: typeof reason === "string" ? reason.slice(0, 80) : undefined,
+          code,
+          causeCode: cause.causeCode === undefined ? undefined : diagnosticError({ code: cause.causeCode }).code,
+          causeReason: typeof cause.causeReason === "string" ? cause.causeReason.slice(0, 80) : undefined,
+          exitCode: typeof fields.exitCode === "number" && Number.isSafeInteger(fields.exitCode) ? fields.exitCode : undefined,
           sequence: typeof sequence === "number" && Number.isSafeInteger(sequence) ? sequence : undefined,
         });
       }

@@ -512,6 +512,86 @@ test("自由讨论首发丢失回执和离线重连不重放，离开后仍完�
   expect(logs.map(({ userTexts }) => userTexts)).toEqual([[`${prefix}\n${secondLine}`, finitePrompt, finitePrompt]]);
 });
 
+test("自由讨论有草稿时 Esc 停止，退回附件超限仍可逐个移除", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto("/");
+  await signIn(page, firstEmployee);
+  const chat = discussion(page);
+  await chat.enter();
+  await chat.model(model);
+  await chat.send("退回附件合并本地草稿");
+  await expect(chat.message(defaultReply)).toBeVisible();
+  await chat.send(slowPrompt);
+  await expect(chat.stop).toBeEnabled();
+  const picker = chat.main.locator(".chat-composer-frame input[type=file]");
+  const attachments = chat.main.getByRole("button", { name: /^移除附件：/ });
+  for (let index = 0; index < 10; index++) {
+    if (index === 8) {
+      await chat.send("八个附件的引导消息");
+      await expect(chat.timeline.locator("[data-v4-pending-guide-list]")).toContainText("八个附件的引导消息");
+      await expect(attachments).toHaveCount(0);
+    }
+    await picker.setInputFiles({
+      name: `example-${index}.txt`, mimeType: "text/plain", buffer: Buffer.from(String(index)),
+    });
+    await expect(attachments).toHaveCount(index % 8 + 1);
+  }
+  await chat.editor.fill("停止前未发的正文");
+  await expect(chat.stop).toBeHidden();
+  await chat.main.getByRole("button", exact("添加")).click();
+  await expect(page.getByRole("button", exact("上传文件"))).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", exact("上传文件"))).toBeHidden();
+  await expect(attachments).toHaveCount(2);
+  await expect(chat.timeline.locator("[data-v4-pending-guide-list]")).toContainText("八个附件的引导消息");
+  // 菜单关闭后焦点回到添加按钮，Radix 会打开提示并在退出动画中继续捕获 Esc。
+  // 先实际回到编辑区，确认提示层卸载，再检验会话内的停止快捷键。
+  await chat.editor.click();
+  await expect(chat.editor).toBeFocused();
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(chat.editor.locator("p")).toHaveText(["八个附件的引导消息", "停止前未发的正文"]);
+  await expect(attachments).toHaveCount(10);
+  await attachments.first().click();
+  await expect(attachments).toHaveCount(9);
+  await expect(chat.sendButton).toBeDisabled();
+  await attachments.first().click();
+  await expect(attachments).toHaveCount(8);
+  await expect(chat.sendButton).toBeEnabled();
+});
+
+test("首发上传中切走，断线失败的附件草稿可恢复，不覆盖新编辑", async ({ page }) => {
+  const holdReply = await holdAIReqReply(page, FREE_DISCUSSION_PROTOCOL);
+  await page.goto("/");
+  await signIn(page, firstEmployee);
+  const chat = discussion(page);
+  await chat.enter();
+  await chat.model(model);
+  await chat.main.locator(".chat-composer-frame input[type=file]").setInputFiles({
+    name: "draft.txt", mimeType: "text/plain", buffer: Buffer.from("首发附件"),
+  });
+  const begin = holdReply("attachmentBeginV4");
+  await chat.send("恢复原始附件草稿");
+  const held = await begin;
+  await chat.create.click();
+  await expect(chat.editor).toBeEmpty();
+  await chat.editor.fill("新会话另一份内容");
+  const restore = await held.disconnect();
+  try {
+    await expect(chat.editor).toHaveText("新会话另一份内容");
+    await chat.main.getByRole("button", { name: /恢复草稿.*恢复原始附件草稿/ }).click();
+    await expect(chat.editor).toHaveText("恢复原始附件草稿");
+    await expect(chat.main.getByRole("button", exact("移除附件：draft.txt"))).toBeVisible();
+    await expect(chat.main.getByRole("alert")).toBeVisible();
+  } finally {
+    restore();
+  }
+  await expect(chat.sendButton).toBeEnabled({ timeout: 15_000 });
+  await chat.main.getByRole("button", { name: /恢复草稿.*新会话另一份内容/ }).click();
+  await expect(chat.editor).toHaveText("新会话另一份内容");
+  await expect(chat.main.getByRole("button", exact("移除附件：draft.txt"))).toHaveCount(0);
+});
+
 test("自由讨论附件首发拒绝团队命令，保留附件和主草稿，子对话只读", async ({ page }) => {
   test.setTimeout(75_000);
   await page.setViewportSize(viewports[1]);

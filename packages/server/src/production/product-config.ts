@@ -86,15 +86,17 @@ export function errorCode(error: unknown): string | undefined {
 }
 
 export async function readConfig(path: string, managed = false): Promise<ConfigValues> {
-  let source: string;
+  return parseConfig(await readConfigSource(path, managed), path);
+}
+
+export async function readConfigSource(path: string, managed = false): Promise<string> {
   try {
     if (managed && !(await lstat(path)).isFile()) configError(path, "配置必须是根内的普通文件");
-    source = new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path));
+    return new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path));
   } catch (cause) {
     if (cause instanceof StartupError) throw cause;
     throw new StartupError("config-unreadable", `${path}：无法读取 UTF-8 配置。请检查配置路径和读取权限。`, { cause });
   }
-  return parseConfig(source, path);
 }
 
 // 不创建目录；即使末级不存在，也要识别上级目录链接指向的实际位置。

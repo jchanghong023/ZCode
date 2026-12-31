@@ -200,8 +200,9 @@ it("admits only bound canonical drafts at the workflow workspace and does not cl
   const wrongTargets = [
     { ...target, workspacePath: f.foreignPath },
     { ...target, workspaceIdentity: "wrong-project-identity" },
-    { ...target, sessionId: unbound.sessionId },
   ];
+  await expect(owner.bound.subscribeConversationV4({ ...target, sessionId: unbound.sessionId }))
+    .rejects.toMatchObject(expectBusinessError("OMP 默认模型不可用，请检查服务端 OMP 配置后重试。"));
   for (const wrong of wrongTargets) {
     await expect(owner.bound.subscribeConversationV4(wrong)).rejects.toMatchObject(unavailable);
   }
@@ -281,7 +282,7 @@ it("admits only bound canonical drafts at the workflow workspace and does not cl
   expect(storedRequirement(f.store, IR).sessions).toContainEqual({ ...canonical, runtimeModel });
 });
 
-it("does not create or consume a receipt when membership or first-input workflow prerequisites fail", async () => {
+it("records a definite first-input refusal but creates no session until a new command succeeds", async () => {
   const owner = f.member(DEV);
   const unlisted = f.member({ employeeId: "a00000031", clientId: "valid-unlisted-client" });
   const privateId = "candidate-without-published-requirement";
@@ -291,9 +292,15 @@ it("does not create or consume a receipt when membership or first-input workflow
   await expect(unlisted.send(draft)).rejects.toMatchObject(
     expectBusinessError("当前账号未加入系统白名单。"),
   );
-  await expect(
-    owner.send(create(draft.commandId, privateId, { firstInput: { text: "尚未关联需求" } })),
-  ).rejects.toMatchObject(expectBusinessError("会话不属于当前 IR。"));
+  const first = create("rejected-first-input", privateId, { firstInput: { text: "尚未关联需求" } });
+  const denied = await owner.send(first);
+  expect(denied).toMatchObject({
+    status: "rejected", reasonCode: "guard.command.businessRule", message: "会话不属于当前 IR。",
+  });
+  const rejected = receipt(f.workspace, first);
+  await expect(owner.bound.queryConversationCommandsV4(rejected.query)).resolves.toEqual(
+    rejected.returns(denied),
+  );
   await expect(owner.bound.subscribeConversationV4(target)).rejects.toMatchObject(unavailable);
   await expect(owner.bound.queryConversationCommandsV4(check.query)).resolves.toEqual(
     check.returns("unknown"),

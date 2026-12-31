@@ -29,6 +29,9 @@ const PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
 
 // 既有原生服务中明确的业务门禁；不把任意服务端异常当成可公开文案。
 const PUBLIC_NATIVE_BUSINESS_MESSAGES: Readonly<Record<string, string>> = {
+  // 原生订阅的 lastError 只保留文本，业务错误码已丢失；仅精确放行服务端确认的缺模型提示。
+  "OMP 默认模型不可用，请检查服务端 OMP 配置后重试。":
+    "OMP 默认模型不可用，请检查服务端 OMP 配置后重试。",
   "会话已切换，请在当前会话中重试。": "会话已切换，请在当前会话中重试。",
   "相同消息编号不能用于不同正文。": "消息内容与此前的提交不一致，请重新发送。",
   "消息编号冲突。": "消息内容与此前的提交不一致，请重新发送。",

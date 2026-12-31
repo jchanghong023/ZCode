@@ -99,6 +99,27 @@ describe("AIReqProvider initial load", () => {
     captured.unmount();
   });
 
+  it("keeps the free discussion and draft when a background read removes its previous project", async () => {
+    const source = makeSource();
+    const captured = renderCapture(
+      () => useAIReq()!,
+      (children) => stack(source, children),
+    );
+    await flush();
+    act(() => captured.box.current!.setMainView("freeDiscussion"));
+    await flush();
+    const draft = captured.box.current!.freeDiscussionKey;
+    vi.mocked(source.readWorkflow).mockResolvedValue(
+      makeView({ projects: [], releases: [], requirements: [] }),
+    );
+    act(() => vi.mocked(source.subscribeWorkflow).mock.calls.at(-1)![0]());
+    await flush();
+    expect(captured.box.current!.view?.projects).toEqual([]);
+    expect(captured.box.current!.mainView).toBe("freeDiscussion");
+    expect(captured.box.current!.freeDiscussionKey).toBe(draft);
+    captured.unmount();
+  });
+
   it("freeDiscussion increments the draft key without dropping the project", async () => {
     const source = makeSource();
     const captured = renderCapture(

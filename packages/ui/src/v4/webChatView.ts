@@ -59,5 +59,7 @@ export { DEFAULT_CODE_PREVIEW_SETTINGS } from "../lib/codePreviewSettings.js";
 export { useZCodeStoreWithDefault } from "../store/StoreProvider.js";
 export { useReturnedConversationInputs } from "./useReturnedConversationInputs.js";
 export { openAttachmentPicker } from "../prompt-editor/ChatPromptActionMenu.js";
+export { registerImageComposerTarget } from "../image-preview-editor/index.js";
+export { shouldIgnoreEscapeForStopGeneration } from "./composer/escapeStop.js";
 export { createChatAttachmentBatch } from "./attachmentUploadTransaction.js";
 export { formatUserFacingError } from "../lib/errorMessage.js";
